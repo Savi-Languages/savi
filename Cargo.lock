@@ -2550,6 +2550,8 @@ dependencies = [
 name = "savi-core"
 version = "0.1.0"
 dependencies = [
+ "core-foundation",
+ "libc",
  "rusqlite",
  "serde",
  "serde_json",

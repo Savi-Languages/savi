@@ -1,5 +1,10 @@
 use crate::event::now_ms;
 
+#[cfg(target_os = "macos")]
+pub mod macos;
+#[cfg(target_os = "macos")]
+pub use macos::CoreAudioTapSource;
+
 /// A chunk of captured system audio, attributed to a source app when the
 /// platform supports per-app capture.
 pub struct AudioChunk {
@@ -15,8 +20,9 @@ pub enum CaptureError {
     Unavailable(String),
 }
 
-/// The per-OS seam. Real implementations to come: macOS Core Audio process
-/// tap (14.4+), Windows WASAPI loopback, Linux PipeWire monitor.
+/// The per-OS seam. Implemented: macOS Core Audio process tap (14.4+,
+/// [`macos::CoreAudioTapSource`]). Still to come: Windows WASAPI loopback,
+/// Linux PipeWire monitor.
 pub trait CaptureSource: Send {
     fn name(&self) -> &'static str;
     fn start(&mut self) -> Result<(), CaptureError>;
