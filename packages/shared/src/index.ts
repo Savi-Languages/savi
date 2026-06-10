@@ -1,5 +1,5 @@
-// TypeScript mirrors of flow-core's serde output (camelCase via serde rename).
-// Keep in lockstep with crates/flow-core/src/{event,stats}.rs.
+// TypeScript mirrors of savi-core's serde output (camelCase via serde rename).
+// Keep in lockstep with crates/savi-core/src/{event,stats}.rs.
 
 export interface LearningEvent {
   id: string;

@@ -5,8 +5,8 @@ use tauri::{
 };
 
 #[tauri::command]
-fn get_today_stats() -> flow_core::stats::TodayStats {
-    flow_core::stats::fake_today_stats()
+fn get_today_stats() -> savi_core::stats::TodayStats {
+    savi_core::stats::fake_today_stats()
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -14,10 +14,10 @@ pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![get_today_stats])
         .setup(|app| {
-            let show_i = MenuItem::with_id(app, "show", "Show Flow", true, None::<&str>)?;
+            let show_i = MenuItem::with_id(app, "show", "Show Savi", true, None::<&str>)?;
             let quit_i = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show_i, &quit_i])?;
-            TrayIconBuilder::with_id("flow-tray")
+            TrayIconBuilder::with_id("savi-tray")
                 .icon(app.default_window_icon().unwrap().clone())
                 .menu(&menu)
                 .show_menu_on_left_click(true)

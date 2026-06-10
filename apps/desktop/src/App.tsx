@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import type { TodayStats } from "@flow/shared";
+import type { TodayStats } from "@savi/shared";
 
 function StatCard({ label, value }: { label: string; value: string }) {
   return (

@@ -1,4 +1,4 @@
-# Flow (working codename — final product name is undecided; don't hardcode branding deeply)
+# Savi (working codename — final product name is undecided; don't hardcode branding deeply)
 
 Language-learning app for self-directed adult learners. Thesis: effectiveness = enjoyment × efficiency, and every design decision must be grounded in learning-science evidence (a research report exists as a separate artifact). The core differentiator: passively intercept system audio, transcribe it ON DEVICE, and turn what the user actually listens to into learning data — vocabulary tracking, spaced retrieval, and AI-generated personalized content.
 
@@ -6,7 +6,7 @@ Language-learning app for self-directed adult learners. Thesis: effectiveness = 
 
 Data flow: platform capture adapter → VAD → local Whisper → `LearningEvent` (append-only, client-generated UUID) → SQLite outbox → push/pull sync → cloud Postgres (single source of truth). Derived state (word knowledge, SRS schedules, streaks) is COMPUTED from events, never synced — conflicts disappear by construction.
 
-- `crates/flow-core` — plain Rust library: capture trait, pipeline, event store. MUST NEVER depend on Tauri or any UI. It is the long-term asset; shells are replaceable.
+- `crates/savi-core` — plain Rust library: capture trait, pipeline, event store. MUST NEVER depend on Tauri or any UI. It is the long-term asset; shells are replaceable.
 - `apps/desktop` — Tauri 2 shell. Tray/menu-bar utility posture: always-on, forgettable, low idle footprint.
 - `packages/shared` — TS mirrors of Rust event/stats types. Keep in sync with serde output (camelCase via serde rename).
 - `services/api` — FUTURE: thin Hono/TS API (event ingestion, sync, Claude API calls). Not created yet.
@@ -15,7 +15,7 @@ Data flow: platform capture adapter → VAD → local Whisper → `LearningEvent
 
 - `pnpm tauri dev` — run the app (window + tray)
 - `pnpm tauri build` — local unsigned bundle (target/release/bundle/macos)
-- `cargo test -p flow-core` — fast core test loop (use this; `cargo test --workspace` needs apps/desktop/dist to exist)
+- `cargo test -p savi-core` — fast core test loop (use this; `cargo test --workspace` needs apps/desktop/dist to exist)
 - `pnpm install` → if it reports ignored build scripts, run `pnpm approve-builds`
 
 ## Hard constraints (privacy & data model — do not violate)
@@ -29,7 +29,7 @@ Data flow: platform capture adapter → VAD → local Whisper → `LearningEvent
 ## Tech paths NOT to take (decided, with reasons — revisit only with explicit founder sign-off)
 
 - **No CRDT/sync platforms** (PowerSync, ElectricSQL, Automerge, Yjs). Our data is an append-only event log; `POST /events` + `GET /events?since=cursor` is the whole sync protocol. These platforms solve the hard mutable-data problem we deliberately don't have, and couple our schema to their machinery. Mutable bits (settings/profile) are last-write-wins.
-- **No UI-framework switch to Flutter/Electron/native.** Decided after explicit comparison. Web tech reuses across desktop, browser extension (which MUST be HTML/JS), and future web dashboard; Tauri keeps the always-on footprint small (Electron-style idle memory gets uninstalled). If a pivot ever happens, flow-core survives via FFI (e.g. flutter_rust_bridge) — which is WHY flow-core stays Tauri-free.
+- **No UI-framework switch to Flutter/Electron/native.** Decided after explicit comparison. Web tech reuses across desktop, browser extension (which MUST be HTML/JS), and future web dashboard; Tauri keeps the always-on footprint small (Electron-style idle memory gets uninstalled). If a pivot ever happens, savi-core survives via FFI (e.g. flutter_rust_bridge) — which is WHY savi-core stays Tauri-free.
 - **The browser extension is never the capture vehicle.** MV3 background limits + Chromium-only + can't see non-browser apps. It is a future *metadata companion* (URL/title/subtitles → enrich events over localhost), nothing more.
 - **No OS-wide audio capture on mobile — it is impossible.** iOS/Android prohibit capturing other apps' audio; no plugin or workaround changes this. Mobile = companion app (review, stats, SRS, generated content) someday; it never dictates the capture architecture.
 - **No end-to-end encryption of synced transcripts (for now).** E2EE would block server-side AI processing — half the product. Honest privacy policy + encryption at rest + real account deletion instead. Revisit only as an explicit feature decision.
@@ -51,7 +51,7 @@ First dogfooding language: **Spanish** (founder is learning it ahead of ~8-month
 
 ## Platform gotchas (verified June 2026)
 
-- `tauri::generate_context!` requires `frontendDist` (apps/desktop/dist) to exist at compile time — hence `dist/.gitkeep`. Use `cargo test -p flow-core` for the fast loop.
+- `tauri::generate_context!` requires `frontendDist` (apps/desktop/dist) to exist at compile time — hence `dist/.gitkeep`. Use `cargo test -p savi-core` for the fast loop.
 - Tray is core Tauri behind the `tray-icon` Cargo feature (no plugin). `.icon(app.default_window_icon()...)` panics if `bundle.icon` is emptied — keep `icons/`. macOS: left-click opens the menu when one is attached.
 - macOS menu-bar-app posture: `set_activation_policy(ActivationPolicy::Accessory)` is stable but hidden in docs (darwin-only cfg). Kept commented out — it removes Cmd-Tab/dock presence, painful during dev.
 - macOS system-audio capture (future) will require the Screen/Audio Recording permission; Core Audio process taps need macOS 14.4+, ScreenCaptureKit audio 13+.
@@ -69,7 +69,7 @@ Guidelines to stay inside the allowlist:
 - **Never combine `cd` with `git` in one compound command.** Per Claude Code's documented permission rules, a compound that contains both `cd` and a `git` subcommand *always* prompts — even when both pieces have explicit `allow` rules. Run the `cd` as one Bash call and the `git` command as the next. (Other compounds, e.g. `cd … && ls`, are fine when each piece matches an allow rule.)
 - **Don't insert options between `git` and the subcommand.** The allowlist matches `git <sub>` as a literal prefix, so any pre-subcommand flag (`--no-pager`, `-C <path>`, `-c <k=v>`, `--git-dir=…`) breaks the match and triggers a prompt. These flags are also rarely necessary — the pager doesn't auto-open in non-TTY bash, and you can `cd` into the worktree (in a separate Bash call, per the rule above) instead of using `-C`.
 - **Drop other shell noise that breaks pattern matching**: avoid `2>&1` and pipes when an allowed command would otherwise match cleanly. If you need to chain inspection commands, prefer separate Bash tool calls over piping.
-- **Stay inside the working directory.** Bash commands that touch paths outside `motionmentor_ai/` trigger a separate filesystem-scope check and will prompt regardless of the bash allowlist.
+- **Stay inside the working directory.** Bash commands that touch paths outside the repo directory (`savi/`) trigger a separate filesystem-scope check and will prompt regardless of the bash allowlist.
 - **Prefer the dedicated tool over Bash** for file I/O — Read/Edit/Write don't hit the bash allowlist at all.
 - **Use the user-allowed git subcommands.** For anything not in the list above (`git rebase`, `git commit`, `git push`, etc.) you'll be prompted; that's fine, just don't be surprised.
 - **Leave the permissions (`.claude/settings.local.json`) untouched** — if a command is being prompted, run it and let the user approve, or ask them to widen the rule.

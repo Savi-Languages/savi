@@ -1,11 +1,11 @@
 {
-  "name": "flow",
+  "name": "savi",
   "private": true,
   "scripts": {
-    "dev": "pnpm --filter @flow/desktop tauri dev",
-    "build": "pnpm --filter @flow/desktop tauri build",
-    "tauri": "pnpm --filter @flow/desktop tauri",
-    "test:rust": "cargo test -p flow-core"
+    "dev": "pnpm --filter @savi/desktop tauri dev",
+    "build": "pnpm --filter @savi/desktop tauri build",
+    "tauri": "pnpm --filter @savi/desktop tauri",
+    "test:rust": "cargo test -p savi-core"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

@@ -1,5 +1,5 @@
 {
-  "name": "@flow/desktop",
+  "name": "@savi/desktop",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -10,7 +10,7 @@
     "tauri": "tauri"
   },
   "dependencies": {
-    "@flow/shared": "workspace:*",
+    "@savi/shared": "workspace:*",
     "@tauri-apps/api": "^2.11.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"

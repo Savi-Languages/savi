@@ -10,7 +10,7 @@ importers:
 
   apps/desktop:
     dependencies:
-      '@flow/shared':
+      '@savi/shared':
         specifier: workspace:*
         version: link:../../packages/shared
       '@tauri-apps/api':

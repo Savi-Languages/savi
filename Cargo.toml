@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/flow-core", "apps/desktop/src-tauri"]
+members = ["crates/savi-core", "apps/desktop/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
