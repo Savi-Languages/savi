@@ -5,3 +5,4 @@ pub mod capture;
 pub mod event;
 pub mod stats;
 pub mod store;
+pub mod vocab;

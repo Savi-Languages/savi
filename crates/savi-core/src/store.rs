@@ -3,6 +3,7 @@ use std::path::Path;
 use rusqlite::{params, Connection};
 
 use crate::event::LearningEvent;
+use crate::vocab::{classify, Bucket, BucketReport, LemmaSummary, WordEvent, MATURE_INTERVAL_DAYS};
 
 /// Local SQLite event store. Doubles as the sync outbox: every event starts
 /// `pending` and is marked `synced` once the cloud acknowledges it.
@@ -42,6 +43,29 @@ impl EventStore {
                 CREATE INDEX IF NOT EXISTS idx_events_outbox
                     ON events (sync_status, created_at_ms);
                 PRAGMA user_version = 1;",
+            )?;
+        }
+        if version < 2 {
+            conn.execute_batch(
+                "CREATE TABLE IF NOT EXISTS word_events (
+                    id             TEXT PRIMARY KEY,
+                    kind           TEXT NOT NULL,
+                    lang           TEXT NOT NULL,
+                    lemma          TEXT NOT NULL,
+                    pos            TEXT,
+                    source         TEXT,
+                    interval_days  INTEGER,
+                    occurred_at_ms INTEGER NOT NULL,
+                    created_at_ms  INTEGER NOT NULL,
+                    sync_status    TEXT NOT NULL DEFAULT 'pending',
+                    sync_attempts  INTEGER NOT NULL DEFAULT 0,
+                    synced_at_ms   INTEGER
+                );
+                CREATE INDEX IF NOT EXISTS idx_word_events_lemma
+                    ON word_events (lang, lemma, occurred_at_ms);
+                CREATE INDEX IF NOT EXISTS idx_word_events_outbox
+                    ON word_events (sync_status, created_at_ms);
+                PRAGMA user_version = 2;",
             )?;
         }
         Ok(())
@@ -94,6 +118,109 @@ impl EventStore {
             |row| row.get::<_, i64>(0).map(|n| n as u64),
         )
     }
+
+    // ── Word events (vocab) ──────────────────────────────────────────────
+
+    /// Idempotent on `id`: replaying a synced/imported event is a no-op.
+    pub fn insert_word_event(&self, ev: &WordEvent) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO word_events
+                 (id, kind, lang, lemma, pos, source, interval_days, occurred_at_ms, created_at_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                ev.id,
+                ev.kind.as_str(),
+                ev.lang,
+                ev.lemma,
+                ev.pos,
+                ev.source,
+                ev.interval_days,
+                ev.occurred_at_ms,
+                ev.created_at_ms
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn count_word_events(&self, lang: &str, lemma: &str) -> rusqlite::Result<u64> {
+        self.conn.query_row(
+            "SELECT COUNT(*) FROM word_events WHERE lang = ?1 AND lemma = ?2",
+            params![lang, lemma],
+            |row| row.get::<_, i64>(0).map(|n| n as u64),
+        )
+    }
+
+    /// Computed bucket for one lemma. `None` = untracked (no events).
+    ///
+    /// The SQL computes three per-lemma aggregates; `vocab::classify` makes
+    /// the call. Known-evidence: marked_known, or anki_seed with a mature
+    /// interval. Box-evidence: flagged/mined, or young/suspended anki_seed.
+    pub fn bucket_of(&self, lang: &str, lemma: &str) -> rusqlite::Result<Option<Bucket>> {
+        self.conn.query_row(
+            "SELECT
+                MAX(CASE WHEN kind = 'marked_known'
+                           OR (kind = 'anki_seed' AND interval_days IS NOT NULL
+                               AND interval_days >= ?3)
+                    THEN occurred_at_ms END),
+                MAX(CASE WHEN kind IN ('flagged', 'mined')
+                           OR (kind = 'anki_seed' AND (interval_days IS NULL
+                               OR interval_days < ?3))
+                    THEN occurred_at_ms END),
+                COUNT(CASE WHEN kind IN ('heard', 'read') THEN 1 END)
+             FROM word_events
+             WHERE lang = ?1 AND lemma = ?2",
+            params![lang, lemma, MATURE_INTERVAL_DAYS],
+            |row| {
+                let known_at: Option<i64> = row.get(0)?;
+                let box_at: Option<i64> = row.get(1)?;
+                let exposures: i64 = row.get(2)?;
+                Ok(classify(known_at, box_at, exposures as u64))
+            },
+        )
+    }
+
+    /// New + word-box lemmas for a language, most recently seen first.
+    /// Known lemmas are excluded by definition.
+    pub fn bucket_report(&self, lang: &str) -> rusqlite::Result<BucketReport> {
+        let mut stmt = self.conn.prepare(
+            "SELECT lemma,
+                MAX(CASE WHEN kind = 'marked_known'
+                           OR (kind = 'anki_seed' AND interval_days IS NOT NULL
+                               AND interval_days >= ?2)
+                    THEN occurred_at_ms END) AS known_at,
+                MAX(CASE WHEN kind IN ('flagged', 'mined')
+                           OR (kind = 'anki_seed' AND (interval_days IS NULL
+                               OR interval_days < ?2))
+                    THEN occurred_at_ms END) AS box_at,
+                COUNT(CASE WHEN kind IN ('heard', 'read') THEN 1 END) AS exposures,
+                MAX(occurred_at_ms) AS last_seen
+             FROM word_events
+             WHERE lang = ?1
+             GROUP BY lemma
+             ORDER BY last_seen DESC",
+        )?;
+
+        let mut report = BucketReport { new: Vec::new(), word_box: Vec::new() };
+        let rows = stmt.query_map(params![lang, MATURE_INTERVAL_DAYS], |row| {
+            let lemma: String = row.get(0)?;
+            let known_at: Option<i64> = row.get(1)?;
+            let box_at: Option<i64> = row.get(2)?;
+            let exposures: i64 = row.get(3)?;
+            let last_seen_ms: i64 = row.get(4)?;
+            Ok((lemma, known_at, box_at, exposures as u64, last_seen_ms))
+        })?;
+
+        for row in rows {
+            let (lemma, known_at, box_at, exposures, last_seen_ms) = row?;
+            let summary = LemmaSummary { lemma, exposures, last_seen_ms };
+            match classify(known_at, box_at, exposures) {
+                Some(Bucket::New) => report.new.push(summary),
+                Some(Bucket::WordBox) => report.word_box.push(summary),
+                Some(Bucket::Known) | None => {}
+            }
+        }
+        Ok(report)
+    }
 }
 
 #[cfg(test)]
@@ -132,5 +259,167 @@ mod tests {
 
         assert_eq!(store.count_since(ev.created_at_ms - 1).unwrap(), 1);
         assert_eq!(store.count_since(ev.created_at_ms + 1).unwrap(), 0);
+    }
+
+    // ── Word events + bucket projections ─────────────────────────────────
+
+    fn heard_at(lang: &str, lemma: &str, at_ms: i64) -> WordEvent {
+        let mut ev = WordEvent::heard(lang, lemma, Some("episode:e1:line:1".into()));
+        ev.occurred_at_ms = at_ms;
+        ev
+    }
+
+    fn flagged_at(lang: &str, lemma: &str, at_ms: i64) -> WordEvent {
+        let mut ev = WordEvent::flagged(lang, lemma, Some("episode:e1:line:2".into()));
+        ev.occurred_at_ms = at_ms;
+        ev
+    }
+
+    fn seed_at(lang: &str, lemma: &str, interval: i64, at_ms: i64) -> WordEvent {
+        let mut ev = WordEvent::anki_seed(lang, lemma, interval, "Mining");
+        ev.occurred_at_ms = at_ms;
+        ev
+    }
+
+    fn marked_known_at(lang: &str, lemma: &str, at_ms: i64) -> WordEvent {
+        let mut ev = WordEvent::marked_known(lang, lemma);
+        ev.occurred_at_ms = at_ms;
+        ev
+    }
+
+    #[test]
+    fn word_event_insert_is_idempotent_on_id() {
+        let store = EventStore::open_in_memory().unwrap();
+        let ev = heard_at("ja", "黙秘", 1000);
+        store.insert_word_event(&ev).unwrap();
+        store.insert_word_event(&ev).unwrap(); // replay must be a no-op
+        assert_eq!(store.count_word_events("ja", "黙秘").unwrap(), 1);
+    }
+
+    #[test]
+    fn untracked_lemma_has_no_bucket() {
+        let store = EventStore::open_in_memory().unwrap();
+        assert_eq!(store.bucket_of("ja", "未知").unwrap(), None);
+    }
+
+    #[test]
+    fn first_exposure_lands_in_bucket_new() {
+        let store = EventStore::open_in_memory().unwrap();
+        store.insert_word_event(&heard_at("ja", "黙秘", 1000)).unwrap();
+        assert_eq!(store.bucket_of("ja", "黙秘").unwrap(), Some(Bucket::New));
+    }
+
+    #[test]
+    fn second_exposure_moves_to_word_box() {
+        let store = EventStore::open_in_memory().unwrap();
+        store.insert_word_event(&heard_at("ja", "黙秘", 1000)).unwrap();
+        store.insert_word_event(&heard_at("ja", "黙秘", 2000)).unwrap();
+        assert_eq!(store.bucket_of("ja", "黙秘").unwrap(), Some(Bucket::WordBox));
+    }
+
+    #[test]
+    fn flagged_on_first_encounter_goes_straight_to_word_box() {
+        let store = EventStore::open_in_memory().unwrap();
+        store.insert_word_event(&flagged_at("ja", "容疑者", 1000)).unwrap();
+        assert_eq!(store.bucket_of("ja", "容疑者").unwrap(), Some(Bucket::WordBox));
+    }
+
+    #[test]
+    fn mature_anki_seed_is_known_young_is_word_box() {
+        let store = EventStore::open_in_memory().unwrap();
+        store
+            .insert_word_event(&seed_at("ja", "承認", MATURE_INTERVAL_DAYS, 1000))
+            .unwrap();
+        store
+            .insert_word_event(&seed_at("ja", "弊社", MATURE_INTERVAL_DAYS - 1, 1000))
+            .unwrap();
+        assert_eq!(store.bucket_of("ja", "承認").unwrap(), Some(Bucket::Known));
+        assert_eq!(store.bucket_of("ja", "弊社").unwrap(), Some(Bucket::WordBox));
+    }
+
+    #[test]
+    fn marked_known_wins_over_older_flag_and_later_flag_redemotes() {
+        let store = EventStore::open_in_memory().unwrap();
+        store.insert_word_event(&flagged_at("ja", "取締役", 1000)).unwrap();
+        store.insert_word_event(&marked_known_at("ja", "取締役", 2000)).unwrap();
+        assert_eq!(store.bucket_of("ja", "取締役").unwrap(), Some(Bucket::Known));
+
+        // The user flags it again later — their latest signal wins.
+        store.insert_word_event(&flagged_at("ja", "取締役", 3000)).unwrap();
+        assert_eq!(store.bucket_of("ja", "取締役").unwrap(), Some(Bucket::WordBox));
+    }
+
+    #[test]
+    fn exposures_after_known_do_not_demote() {
+        let store = EventStore::open_in_memory().unwrap();
+        store.insert_word_event(&marked_known_at("ja", "続ける", 1000)).unwrap();
+        for t in 0..10 {
+            store
+                .insert_word_event(&heard_at("ja", "続ける", 2000 + t))
+                .unwrap();
+        }
+        assert_eq!(store.bucket_of("ja", "続ける").unwrap(), Some(Bucket::Known));
+    }
+
+    #[test]
+    fn anki_reimport_maturation_flows_to_known() {
+        let store = EventStore::open_in_memory().unwrap();
+        store.insert_word_event(&seed_at("ja", "黙秘", 5, 1000)).unwrap();
+        assert_eq!(store.bucket_of("ja", "黙秘").unwrap(), Some(Bucket::WordBox));
+
+        // Re-import a month later: the card matured.
+        store
+            .insert_word_event(&seed_at("ja", "黙秘", MATURE_INTERVAL_DAYS + 10, 2000))
+            .unwrap();
+        assert_eq!(store.bucket_of("ja", "黙秘").unwrap(), Some(Bucket::Known));
+    }
+
+    #[test]
+    fn bucket_report_partitions_and_excludes_known() {
+        let store = EventStore::open_in_memory().unwrap();
+        // New: one exposure.
+        store.insert_word_event(&heard_at("ja", "黙秘", 1000)).unwrap();
+        // WordBox: two exposures.
+        store.insert_word_event(&heard_at("ja", "容疑者", 1000)).unwrap();
+        store.insert_word_event(&heard_at("ja", "容疑者", 5000)).unwrap();
+        // Known: must not appear.
+        store.insert_word_event(&marked_known_at("ja", "承認", 1000)).unwrap();
+        store.insert_word_event(&heard_at("ja", "承認", 2000)).unwrap();
+
+        let report = store.bucket_report("ja").unwrap();
+        assert_eq!(
+            report.new,
+            vec![LemmaSummary { lemma: "黙秘".into(), exposures: 1, last_seen_ms: 1000 }]
+        );
+        assert_eq!(
+            report.word_box,
+            vec![LemmaSummary { lemma: "容疑者".into(), exposures: 2, last_seen_ms: 5000 }]
+        );
+    }
+
+    #[test]
+    fn bucket_report_is_language_scoped_and_recency_sorted() {
+        let store = EventStore::open_in_memory().unwrap();
+        store.insert_word_event(&heard_at("ja", "黙秘", 1000)).unwrap();
+        store.insert_word_event(&heard_at("es", "sospechoso", 9000)).unwrap();
+        // Two new ja lemmas, later one first.
+        store.insert_word_event(&heard_at("ja", "弊社", 8000)).unwrap();
+
+        let report = store.bucket_report("ja").unwrap();
+        let lemmas: Vec<&str> = report.new.iter().map(|s| s.lemma.as_str()).collect();
+        assert_eq!(lemmas, vec!["弊社", "黙秘"]);
+        assert!(report.word_box.is_empty());
+    }
+
+    #[test]
+    fn flagged_only_lemma_reports_zero_exposures_with_flag_time_as_last_seen() {
+        let store = EventStore::open_in_memory().unwrap();
+        store.insert_word_event(&flagged_at("ja", "黙秘", 4000)).unwrap();
+
+        let report = store.bucket_report("ja").unwrap();
+        assert_eq!(
+            report.word_box,
+            vec![LemmaSummary { lemma: "黙秘".into(), exposures: 0, last_seen_ms: 4000 }]
+        );
     }
 }
