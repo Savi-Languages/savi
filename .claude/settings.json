@@ -21,7 +21,9 @@
       "Bash(grep:*)",
       "Bash(tree:*)",
       "Bash(echo *)",
-      "WebSearch"
+      "WebSearch",
+      "Bash(cargo test:*)",
+      "Bash(pnpm tauri dev)"
     ],
     "deny": [
       "Read(//Users/leon/Documents/MotionMentor/credentials)"
