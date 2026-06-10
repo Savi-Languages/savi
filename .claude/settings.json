@@ -1,0 +1,34 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(* --version)",
+      "Bash(* --help *)",
+      "Bash(findstr:*)",
+      "Bash(dir:*)",
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
+      "Bash(git fetch:*)",
+      "Bash(git push *)",
+      "Bash(git rebase *)",
+      "Bash(git status:*)",
+      "Bash(git log:*)",
+      "Bash(git worktree add:*)",
+      "Bash(git worktree list:*)",
+      "Bash(git branch --show-current *)",
+      "Bash(git diff:*)",
+      "Bash(ls:*)",
+      "Bash(tail:*)",
+      "Bash(grep:*)",
+      "Bash(tree:*)",
+      "Bash(echo *)",
+      "WebSearch"
+    ],
+    "deny": [
+      "Read(//Users/leon/Documents/MotionMentor/credentials)"
+    ],
+    "ask": [
+      "Bash(echo * > *)",
+      "Bash(echo * >> *)"
+    ]
+  }
+}
