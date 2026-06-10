@@ -76,30 +76,30 @@ Guidelines to stay inside the allowlist:
 
 ## Parallel Development Workflow (Worktrees)
 
-Feature work in this repo runs in parallel across multiple agents, so **every feature lives on its own git worktree branched from `prod`**. Do not implement feature changes directly on `prod`, on `main`, or on an unrelated feature branch.
+Feature work in this repo runs in parallel across multiple agents, so **every feature lives on its own git worktree branched from `main`**. Do not implement feature changes directly on `main`, or on an unrelated feature branch.
 
 ### Rules
-- **One feature = one worktree = one branch off `prod`.** Never mix changes for two different features in the same worktree.
+- **One feature = one worktree = one branch off `main`.** Never mix changes for two different features in the same worktree.
 - **Before editing any code, confirm which worktree the work belongs to.** If the user's request does not clearly map to the current worktree's feature, **stop and ask**:
   - "Which existing worktree should this go on?", or
   - "What should the new worktree's branch name be?" (suggest a name like `feature/<short-description>` if helpful)
-- **Create new worktrees from `prod`**, not from the current branch:
+- **Create new worktrees from `main`**, not from the current branch:
   ```bash
   git fetch origin
-  git worktree add ../dance_mentor-<feature-slug> -b <branch-name> origin/prod
+  git worktree add ../savi-<feature-slug> -b <branch-name> origin/main
   ```
-- **Immediately set the new branch's upstream to a same-named remote branch.** `git worktree add ... origin/prod` sets the new branch's upstream to `origin/prod`, which means a bare `git push` will try to push *to prod*. Always re-point it before doing any push:
+- **Immediately set the new branch's upstream to a same-named remote branch.** `git worktree add ... origin/main` sets the new branch's upstream to `origin/main`, which means a bare `git push` will try to push *to main*. Always re-point it before doing any push:
   ```bash
   git push -u origin <branch-name>
   ```
-  This creates `origin/<branch-name>` and switches the upstream to it, so future `git push` / `git pull` operate on the feature branch, not `prod`.
-- **When work is complete: commit, do not merge.** The user handles all merging into `prod`. Never run `git merge` into `prod`/`main` or `gh pr merge`. Opening a PR is fine only if the user explicitly asks.
-- **Rebasing the feature branch onto updated `prod` is allowed and encouraged** to keep the feature branch current. This only rewrites history on the feature branch — `prod` itself stays untouched:
+  This creates `origin/<branch-name>` and switches the upstream to it, so future `git push` / `git pull` operate on the feature branch, not `main`.
+- **When work is complete: commit, do not merge.** The user handles all merging into `main`. Never run `git merge` into `main` or `gh pr merge`. Opening a PR is fine only if the user explicitly asks.
+- **Rebasing the feature branch onto updated `main` is allowed and encouraged** to keep the feature branch current. This only rewrites history on the feature branch — `main` itself stays untouched:
   ```bash
   git fetch origin
-  git rebase origin/prod
+  git rebase origin/main
   ```
-  Resolve conflicts on the feature branch; never push or force-push to `prod` to "fix" them.
+  Resolve conflicts on the feature branch; never push or force-push to `main` to "fix" them.
 - **Do not delete worktrees or branches** after committing — the user may still need them for review or merge.
 
 ### When in doubt
