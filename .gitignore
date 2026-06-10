@@ -1,0 +1,7 @@
+# Cargo workspace build output (apps/desktop and crates build here)
+/target/
+
+# pnpm workspace
+node_modules/
+
+.DS_Store

@@ -10,7 +10,13 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = "2"
 uuid = { version = "1", features = ["v4"] }
+# Japanese analyzer: pure Rust, IPADIC embedded in the binary (no external
+# runtime). Optional so the default `cargo test -p savi-core` loop stays fast.
+lindera = { version = "3.0.7", features = ["embed-ipadic"], optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10"
 libc = "0.2"
+
+[features]
+ja = ["dep:lindera"]
