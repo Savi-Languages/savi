@@ -118,8 +118,8 @@ pub fn synthesize(
 
     // Most frequent first — the words the episode keeps using are the
     // words worth mining before re-listening.
-    synthesis.new.sort_by(|a, b| b.occurrences.cmp(&a.occurrences));
-    synthesis.word_box.sort_by(|a, b| b.occurrences.cmp(&a.occurrences));
+    synthesis.new.sort_by_key(|e| std::cmp::Reverse(e.occurrences));
+    synthesis.word_box.sort_by_key(|e| std::cmp::Reverse(e.occurrences));
     Ok(synthesis)
 }
 
