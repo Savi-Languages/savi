@@ -105,6 +105,9 @@ Feature work in this repo runs in parallel across multiple agents, so **every fe
 ### When in doubt
 If you cannot tell whether a request belongs to the current worktree, a different existing worktree, or a brand-new one, **ask before touching files**. It is always cheaper to confirm than to commit feature work to the wrong branch.
 
+### Commit cadence
+
+Always commit (and push) at natural milestones — when a feature is done, a fix is verified, or a coherent chunk of work is complete. Don't leave finished work uncommitted across turns.
 
 ## Testing
 **Always** test your implementations. This includes unit tests and integration tests when applicable. Blackbox testing is preferred. For visual integration tests, please make sure to always verify visual layout, even taking screenshots sparingly if necessary.
