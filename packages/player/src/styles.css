@@ -150,19 +150,80 @@ button {
 
 .episode-card {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
+  align-items: stretch;
   width: 100%;
-  text-align: left;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 16px;
   min-height: 72px;
 }
 
-.episode-card:active {
+.episode-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  text-align: left;
+  padding: 16px;
+  border-radius: var(--radius);
+}
+
+.episode-open:active {
   background: var(--surface-2);
+}
+
+/* Per-episode offline download control */
+.dl-btn {
+  align-self: center;
+  min-width: 44px;
+  min-height: 44px;
+  margin-right: 10px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 18px;
+  flex-shrink: 0;
+}
+
+.dl-btn:active {
+  background: var(--surface-2);
+}
+
+.dl-btn.downloaded {
+  color: var(--accent);
+  border-color: var(--accent-dim);
+  background: var(--accent-dim);
+}
+
+.dl-btn.downloading {
+  color: var(--accent);
+  animation: dl-pulse 1s ease-in-out infinite;
+}
+
+@keyframes dl-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.offline-hint {
+  margin: 2px 4px 0;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.linklike.inline {
+  min-height: 0;
+  padding: 0;
 }
 
 .episode-title {

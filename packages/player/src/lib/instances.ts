@@ -2,10 +2,23 @@
 // posture as ondoku's audioPlayer singleton).
 
 import { ApiClient } from "./api";
+import { EpisodeCache } from "./episodeCache";
 import { OfflineQueue, createQueueStore } from "./offlineQueue";
 
 export const api = new ApiClient();
 export const queue = new OfflineQueue(createQueueStore());
+
+/**
+ * Offline episode downloads (Cache API). baseUrl/token are read per call so
+ * settings changes apply without a reload; `caches` is absent in non-secure
+ * contexts (plain-http LAN dev), where downloads degrade to unavailable.
+ */
+export const episodeCache = new EpisodeCache({
+  cacheStorage: () => (typeof caches !== "undefined" ? caches : null),
+  fetchFn: (input, init) => fetch(input, init),
+  getBaseUrl: () => api.baseUrl,
+  getToken: () => api.token,
+});
 
 /**
  * Fire-and-forget drain. Safe to call after every enqueue and on 'online':

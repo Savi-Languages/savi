@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { formatDuration } from "../lib/format";
-import { api } from "../lib/instances";
+import { api, episodeCache } from "../lib/instances";
 import type { EpisodeSummary } from "../lib/types";
 
 interface Props {
@@ -8,20 +8,114 @@ interface Props {
   onOpenSettings(): void;
 }
 
+type DownloadState = "downloading" | "downloaded";
+
 export default function EpisodeList({ onOpen, onOpenSettings }: Props) {
   const [episodes, setEpisodes] = useState<EpisodeSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [offline, setOffline] = useState(false);
+  const [downloads, setDownloads] = useState<ReadonlyMap<string, DownloadState>>(new Map());
+  const aliveRef = useRef(true);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
+
+  const setDownload = useCallback((id: string, state: DownloadState | null) => {
+    if (!aliveRef.current) return;
+    setDownloads((prev) => {
+      const next = new Map(prev);
+      if (state === null) next.delete(id);
+      else next.set(id, state);
+      return next;
+    });
+  }, []);
 
   const load = useCallback(() => {
     setError(null);
     setEpisodes(null);
+    setOffline(false);
+
+    const markDownloaded = () =>
+      episodeCache
+        .listDownloaded()
+        .then((ids) => {
+          if (!aliveRef.current) return;
+          setDownloads((prev) => {
+            const next = new Map(prev);
+            for (const id of ids) if (next.get(id) !== "downloading") next.set(id, "downloaded");
+            return next;
+          });
+        })
+        .catch(() => {});
+
     api
       .getEpisodes()
-      .then((r) => setEpisodes(r.episodes))
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+      .then((r) => {
+        if (!aliveRef.current) return;
+        setEpisodes(r.episodes);
+        void markDownloaded();
+      })
+      .catch(async (e: unknown) => {
+        // Daemon unreachable — fall back to episodes downloaded for offline.
+        const cached = await episodeCache.listDownloadedSummaries().catch(() => []);
+        if (!aliveRef.current) return;
+        if (cached.length > 0) {
+          setOffline(true);
+          setEpisodes(cached);
+          setDownloads(new Map(cached.map((ep) => [ep.id, "downloaded"])));
+        } else {
+          setError(e instanceof Error ? e.message : String(e));
+        }
+      });
   }, []);
 
   useEffect(load, [load]);
+
+  const download = (ep: EpisodeSummary) => {
+    setDownload(ep.id, "downloading");
+    episodeCache
+      .downloadEpisode(ep.id)
+      .then(() => setDownload(ep.id, "downloaded"))
+      .catch((e: unknown) => {
+        console.warn("[savi] episode download failed", e);
+        setDownload(ep.id, null);
+      });
+  };
+
+  const remove = (ep: EpisodeSummary) => {
+    if (!window.confirm(`Remove the offline download of “${ep.title}”?`)) return;
+    void episodeCache
+      .removeDownload(ep.id)
+      .then(() => setDownload(ep.id, null))
+      .catch(() => {});
+  };
+
+  const downloadButton = (ep: EpisodeSummary) => {
+    const state = downloads.get(ep.id);
+    if (state === "downloading") {
+      return (
+        <button className="dl-btn downloading" aria-label="Downloading…" aria-busy="true" disabled>
+          ↓
+        </button>
+      );
+    }
+    if (state === "downloaded") {
+      return (
+        <button className="dl-btn downloaded" aria-label="Downloaded — tap to remove" onClick={() => remove(ep)}>
+          ✓
+        </button>
+      );
+    }
+    return (
+      <button className="dl-btn" aria-label="Download for offline" onClick={() => download(ep)}>
+        ↓
+      </button>
+    );
+  };
 
   return (
     <div className="screen">
@@ -55,15 +149,26 @@ export default function EpisodeList({ onOpen, onOpenSettings }: Props) {
 
       {error === null && episodes !== null && episodes.length > 0 && (
         <main className="episode-list">
+          {offline && (
+            <p className="offline-hint">
+              Offline — showing downloaded episodes.{" "}
+              <button className="linklike inline" onClick={load}>
+                Retry
+              </button>
+            </p>
+          )}
           {episodes.map((ep) => (
-            <button key={ep.id} className="episode-card" onClick={() => onOpen(ep)}>
-              <span className="episode-title">{ep.title}</span>
-              <span className="episode-meta">
-                <span className="lang-chip">{ep.lang}</span>
-                <span>{ep.lineCount} lines</span>
-                <span>{formatDuration(ep.durationMs)}</span>
-              </span>
-            </button>
+            <div key={ep.id} className="episode-card">
+              <button className="episode-open" onClick={() => onOpen(ep)}>
+                <span className="episode-title">{ep.title}</span>
+                <span className="episode-meta">
+                  <span className="lang-chip">{ep.lang}</span>
+                  <span>{ep.lineCount} lines</span>
+                  <span>{formatDuration(ep.durationMs)}</span>
+                </span>
+              </button>
+              {episodeCache.available && downloadButton(ep)}
+            </div>
           ))}
         </main>
       )}
