@@ -2,6 +2,8 @@
 
 Language-learning app for self-directed adult learners. Thesis: effectiveness = enjoyment × efficiency, and every design decision must be grounded in learning-science evidence (a research report exists as a separate artifact). The core differentiator: passively intercept system audio, transcribe it ON DEVICE, and turn what the user actually listens to into learning data — vocabulary tracking, spaced retrieval, and AI-generated personalized content.
 
+Second pillar (added 2026-06-10, both builders — see [docs/immersion-loop-design.md](docs/immersion-loop-design.md)): the **re-listen loop**. Subtitle-fidelity capture of what the user watches (browser extension), condensed into dialogue-only audio served to their phone, with passive listening counted back into the same learning data. Posture: personal tool for the two builders first; startup trajectory later (see the design doc's Productization Considerations — own-playback capture never ships in product builds).
+
 ## Architecture
 
 Data flow: platform capture adapter → VAD → local Whisper → `LearningEvent` (append-only, client-generated UUID) → SQLite outbox → push/pull sync → cloud Postgres (single source of truth). Derived state (word knowledge, SRS schedules, streaks) is COMPUTED from events, never synced — conflicts disappear by construction.
@@ -10,6 +12,7 @@ Data flow: platform capture adapter → VAD → local Whisper → `LearningEvent
 - `apps/desktop` — Tauri 2 shell. Tray/menu-bar utility posture: always-on, forgettable, low idle footprint.
 - `packages/shared` — TS mirrors of Rust event/stats types. Keep in sync with serde output (camelCase via serde rename).
 - `services/api` — FUTURE: thin Hono/TS API (event ingestion, sync, Claude API calls). Not created yet.
+- `docs/immersion-loop-design.md` — approved design (2026-06-10) for the capture + re-listen loop: extension capture adapter, word buckets as event projections, condensed audio + phone player, milestones M1–M3, productization considerations.
 
 ## Commands
 
@@ -20,17 +23,17 @@ Data flow: platform capture adapter → VAD → local Whisper → `LearningEvent
 
 ## Hard constraints (privacy & data model — do not violate)
 
-1. **Raw audio NEVER leaves the device.** Transcription is local (whisper.cpp). This is a published product promise, not a setting. No "upload audio for better accuracy" features.
-2. **Transcript text is sensitivity-tiered.** Aggregates sync by default; transcript snippets are independently toggleable; raw audio is never stored or synced. "Cloud off" = the outbox never drains — offline mode and opted-out mode must remain the same code path.
+1. **Raw audio from ambient/system-tap capture NEVER leaves the device.** Transcription is local (whisper.cpp). This is a published product promise, not a setting. No "upload audio for better accuracy" features. *(Scoped 2026-06-10: the user-initiated re-listen library — condensed audio the user deliberately captured from their own playback — is the sole exemption from "never stored": it lives on local disk and is served to the user's own devices over LAN. Cloud sync of library audio stays OFF by default and is a separate explicit decision. Product builds exclude own-playback capture entirely — see docs/immersion-loop-design.md → Productization Considerations.)*
+2. **Transcript text is sensitivity-tiered.** Aggregates sync by default; transcript snippets are independently toggleable; ambient-capture raw audio is never stored or synced (the re-listen library above is the sole, explicitly-scoped exception — local-first, sync off by default). "Cloud off" = the outbox never drains — offline mode and opted-out mode must remain the same code path.
 3. **Events are append-only and immutable**, with client-generated UUIDs (idempotent sync). Never add in-place mutation of historical events; corrections are new events.
-4. **No API keys in the desktop binary.** All LLM calls go through our server.
+4. **No API keys in the desktop binary.** All LLM calls go through our server. *(Personal-mode note, 2026-06-10: until `services/api` exists, card-enrichment may read an LLM key from the local daemon's config file — never committed, never bundled into a distributed binary. Revisit at productization.)*
 5. **Capture never blocks on network.** Local SQLite write first, always.
 
 ## Tech paths NOT to take (decided, with reasons — revisit only with explicit founder sign-off)
 
 - **No CRDT/sync platforms** (PowerSync, ElectricSQL, Automerge, Yjs). Our data is an append-only event log; `POST /events` + `GET /events?since=cursor` is the whole sync protocol. These platforms solve the hard mutable-data problem we deliberately don't have, and couple our schema to their machinery. Mutable bits (settings/profile) are last-write-wins.
 - **No UI-framework switch to Flutter/Electron/native.** Decided after explicit comparison. Web tech reuses across desktop, browser extension (which MUST be HTML/JS), and future web dashboard; Tauri keeps the always-on footprint small (Electron-style idle memory gets uninstalled). If a pivot ever happens, savi-core survives via FFI (e.g. flutter_rust_bridge) — which is WHY savi-core stays Tauri-free.
-- **The browser extension is never the capture vehicle.** MV3 background limits + Chromium-only + can't see non-browser apps. It is a future *metadata companion* (URL/title/subtitles → enrich events over localhost), nothing more.
+- **The browser extension is not the *ambient* capture vehicle — but it IS the high-fidelity capture adapter for subtitled streaming.** *(Revised 2026-06-10 by both builders; see docs/immersion-loop-design.md.)* MV3 background limits + Chromium-only + can't see non-browser apps still rule it out for always-on ambient capture — that remains the OS tap's job. But for capture-while-watching (Netflix/YouTube with the tab open and the user present), the extension gets what ASR can't: exact subtitle text + millisecond timestamps, the dual-sub/line-replay watching UX (which must live in-page), and DRM-safe tab audio via the offscreen-document MediaRecorder pattern. It feeds the desktop app over localhost behind the same `CaptureSource` seam.
 - **No OS-wide audio capture on mobile — it is impossible.** iOS/Android prohibit capturing other apps' audio; no plugin or workaround changes this. Mobile = companion app (review, stats, SRS, generated content) someday; it never dictates the capture architecture.
 - **No end-to-end encryption of synced transcripts (for now).** E2EE would block server-side AI processing — half the product. Honest privacy policy + encryption at rest + real account deletion instead. Revisit only as an explicit feature decision.
 - **Don't couple to platform-proprietary cloud APIs.** API stays a portable stateless Hono/TS service; Postgres is external (Supabase/Neon); clients talk to our own domain (DNS cutover = migration). Wrap any queue/cron/workflow product behind our own `enqueue(job)`-style interface. Heavy/GPU server work (if ever) is a sidecar service reading the same Postgres, not a platform migration.
@@ -43,11 +46,11 @@ Data flow: platform capture adapter → VAD → local Whisper → `LearningEvent
 
 ## Product roadmap (from the research report — three stages, in order)
 
-1. **Spaced-retrieval efficiency engine** (spaced repetition + retrieval practice — the best-replicated findings; frequency-based vocab prioritization per Nation's lexical coverage work).
+1. **Spaced-retrieval efficiency engine** (spaced repetition + retrieval practice — the best-replicated findings; frequency-based vocab prioritization per Nation's lexical coverage work). Ships alongside an **AnkiConnect edge adapter** (known-words seed-import from existing decks + card export) — both, not either/or (decided 2026-06-10). Anki stays the power-user bridge; savi's own SRS is the product path.
 2. **SDT-aligned motivational layer** (autonomy-supportive design, competence feedback; enjoyment and anxiety are independent dimensions).
 3. **Close the production gap**: conversational AI for output/interaction practice, interleaving.
 
-First dogfooding language: **Spanish** (founder is learning it ahead of ~8-month Buenos Aires immersion 2026–27; native Mandarin, professional English, basic French — design for French→Spanish transfer: Romance scaffold, false-friend and pronunciation-interference traps). Lemmatization/tokenization is per-language — choose analyzers when a language is added, don't build a fake-generic layer.
+First dogfooding languages: **Spanish** (Leon — learning it ahead of ~8-month Buenos Aires immersion 2026–27; native Mandarin, professional English, basic French — design for French→Spanish transfer: Romance scaffold, false-friend and pronunciation-interference traps) and **Japanese** (Khalifa — advanced: fluent daily conversation, mining domain vocabulary and N1 kanji readings; low mining volume, heavy passive listening; needs MeCab-family lemmatization, pitch accent, JLPT/furigana depth — much of it ports from his ondoku app). Lemmatization/tokenization is per-language — choose analyzers when a language is added, don't build a fake-generic layer.
 
 ## Platform gotchas (verified June 2026)
 
