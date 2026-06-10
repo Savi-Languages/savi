@@ -1,0 +1,169 @@
+import { describe, expect, it } from "vitest";
+import { ApiClient, ApiError, BASE_URL_KEY, TOKEN_KEY, type KeyValueStore } from "./api";
+
+class MemoryStorage implements KeyValueStore {
+  private map = new Map<string, string>();
+  getItem(key: string): string | null {
+    return this.map.has(key) ? (this.map.get(key) as string) : null;
+  }
+  setItem(key: string, value: string): void {
+    this.map.set(key, value);
+  }
+  removeItem(key: string): void {
+    this.map.delete(key);
+  }
+}
+
+interface RecordedCall {
+  url: string;
+  init: RequestInit | undefined;
+}
+
+function stubFetch(
+  handler: (url: string, init?: RequestInit) => { status?: number; json?: unknown } = () => ({}),
+) {
+  const calls: RecordedCall[] = [];
+  const fn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    calls.push({ url, init });
+    const out = handler(url, init);
+    return new Response(JSON.stringify(out.json ?? {}), {
+      status: out.status ?? 200,
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+  return { fn, calls };
+}
+
+function makeClient(handler?: Parameters<typeof stubFetch>[0]) {
+  const storage = new MemoryStorage();
+  const { fn, calls } = stubFetch(handler);
+  const client = new ApiClient({ fetchFn: fn, storage, defaultOrigin: "http://default.local" });
+  return { client, storage, calls };
+}
+
+function headerOf(call: RecordedCall, name: string): string | undefined {
+  return (call.init?.headers as Record<string, string> | undefined)?.[name];
+}
+
+describe("base URL resolution", () => {
+  it("falls back to the default origin when savi.baseUrl is unset", () => {
+    const { client } = makeClient();
+    expect(client.baseUrl).toBe("http://default.local");
+  });
+
+  it("reads savi.baseUrl from storage and strips trailing slashes", () => {
+    const { client, storage } = makeClient();
+    storage.setItem(BASE_URL_KEY, "https://savi-mac.local:8443/");
+    expect(client.baseUrl).toBe("https://savi-mac.local:8443");
+  });
+
+  it("setBaseUrl persists; empty clears back to the default", () => {
+    const { client } = makeClient();
+    client.setBaseUrl("https://savi-mac.local:8443");
+    expect(client.baseUrl).toBe("https://savi-mac.local:8443");
+    client.setBaseUrl("");
+    expect(client.baseUrl).toBe("http://default.local");
+  });
+});
+
+describe("auth token", () => {
+  it("sends Authorization: Bearer when savi.token is set", async () => {
+    const { client, storage, calls } = makeClient();
+    storage.setItem(TOKEN_KEY, "sekrit");
+    await client.getJson("/api/episodes");
+    expect(headerOf(calls[0], "authorization")).toBe("Bearer sekrit");
+  });
+
+  it("omits the Authorization header when no token is stored", async () => {
+    const { client, calls } = makeClient();
+    await client.getJson("/api/episodes");
+    expect(headerOf(calls[0], "authorization")).toBeUndefined();
+  });
+
+  it("setToken persists; empty clears", () => {
+    const { client } = makeClient();
+    client.setToken("abc");
+    expect(client.token).toBe("abc");
+    client.setToken("");
+    expect(client.token).toBe(null);
+  });
+});
+
+describe("getJson / postJson", () => {
+  it("GETs base + path and parses JSON", async () => {
+    const { client, calls } = makeClient(() => ({ json: { hello: "world" } }));
+    const out = await client.getJson<{ hello: string }>("/api/episodes");
+    expect(calls[0].url).toBe("http://default.local/api/episodes");
+    expect(calls[0].init?.method ?? "GET").toBe("GET");
+    expect(out).toEqual({ hello: "world" });
+  });
+
+  it("POSTs a JSON body with content-type", async () => {
+    const { client, calls } = makeClient(() => ({ json: { ok: true } }));
+    const out = await client.postJson<{ ok: boolean }>("/api/words/mark-known", {
+      lang: "ja",
+      lemma: "屋根裏",
+    });
+    expect(calls[0].url).toBe("http://default.local/api/words/mark-known");
+    expect(calls[0].init?.method).toBe("POST");
+    expect(headerOf(calls[0], "content-type")).toBe("application/json");
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({ lang: "ja", lemma: "屋根裏" });
+    expect(out).toEqual({ ok: true });
+  });
+
+  it("throws ApiError with the HTTP status on non-2xx", async () => {
+    const { client } = makeClient(() => ({ status: 401, json: { error: "nope" } }));
+    const err = await client.getJson("/api/episodes").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).status).toBe(401);
+  });
+});
+
+describe("audioUrl", () => {
+  it("appends the token as a query param (audio elements cannot send headers)", () => {
+    const { client, storage } = makeClient();
+    storage.setItem(BASE_URL_KEY, "https://savi-mac.local:8443");
+    storage.setItem(TOKEN_KEY, "to/ken+x");
+    expect(client.audioUrl("ep1")).toBe(
+      "https://savi-mac.local:8443/api/episodes/ep1/audio?token=to%2Fken%2Bx",
+    );
+  });
+
+  it("omits the query param when no token is stored", () => {
+    const { client } = makeClient();
+    expect(client.audioUrl("ep1")).toBe("http://default.local/api/episodes/ep1/audio");
+  });
+
+  it("escapes the episode id", () => {
+    const { client } = makeClient();
+    expect(client.audioUrl("a b")).toBe("http://default.local/api/episodes/a%20b/audio");
+  });
+});
+
+describe("typed endpoint helpers", () => {
+  it("hit the documented paths", async () => {
+    const { client, calls } = makeClient(() => ({
+      json: { episodes: [], flagged: [], lemmas: [], ok: true, new: [], wordBox: [] },
+    }));
+    await client.getEpisodes();
+    await client.getSidecar("ep1");
+    await client.getSynthesis("ep1");
+    await client.postHeard({ episodeId: "ep1", lineId: 3, mediaTimeMs: 1234 });
+    await client.postFlag({ episodeId: "ep1", lineId: 3 });
+    await client.markKnown({ lang: "ja", lemma: "散歩" });
+    expect(calls.map((c) => c.url)).toEqual([
+      "http://default.local/api/episodes",
+      "http://default.local/api/episodes/ep1",
+      "http://default.local/api/episodes/ep1/synthesis",
+      "http://default.local/api/events/heard",
+      "http://default.local/api/events/flag",
+      "http://default.local/api/words/mark-known",
+    ]);
+    expect(JSON.parse(String(calls[3].init?.body))).toEqual({
+      episodeId: "ep1",
+      lineId: 3,
+      mediaTimeMs: 1234,
+    });
+  });
+});

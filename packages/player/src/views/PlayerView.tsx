@@ -1,0 +1,302 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { formatDuration } from "../lib/format";
+import { api, drainSoon, queue } from "../lib/instances";
+import { PlaybackTracker } from "../lib/playbackTracker";
+import { findActiveLineIndex, nextLineStart, prevLineStart } from "../lib/sidecarSync";
+import type { EpisodeSummary, Sidecar, SidecarLine } from "../lib/types";
+
+const SPEED_KEY = "savi.speed";
+const SPEEDS = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5];
+/** Pause auto-scroll for this long after the user scrubs the transcript. */
+const USER_SCROLL_HOLD_MS = 3000;
+
+function storedSpeed(): number {
+  try {
+    const v = parseFloat(localStorage.getItem(SPEED_KEY) ?? "1");
+    return SPEEDS.includes(v) ? v : 1;
+  } catch {
+    return 1;
+  }
+}
+
+interface Props {
+  episode: EpisodeSummary;
+  onBack(): void;
+  onSynthesis(): void;
+}
+
+export default function PlayerView({ episode, onBack, onSynthesis }: Props) {
+  const [sidecar, setSidecar] = useState<Sidecar | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
+  const [activeIndex, setActiveIndex] = useState(-1);
+  const [playing, setPlaying] = useState(false);
+  const [speed, setSpeed] = useState(storedSpeed);
+  const [currentMs, setCurrentMs] = useState(0);
+  const [durationMs, setDurationMs] = useState(episode.durationMs);
+  const [flagged, setFlagged] = useState<ReadonlySet<number>>(new Set<number>());
+
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const trackerRef = useRef<PlaybackTracker | null>(null);
+  const linesRef = useRef<SidecarLine[]>([]);
+  const lineElsRef = useRef(new Map<number, HTMLElement>());
+  const userScrollAtRef = useRef(0);
+
+  const audioSrc = useMemo(() => api.audioUrl(episode.id), [episode.id]);
+
+  // ── Sidecar + playback tracker ─────────────────────────────────────────
+  useEffect(() => {
+    let cancelled = false;
+    setError(null);
+    api
+      .getSidecar(episode.id)
+      .then((s) => {
+        if (cancelled) return;
+        linesRef.current = s.lines;
+        trackerRef.current = new PlaybackTracker(s.lines, (lineIndex, atMs) => {
+          const line = s.lines[lineIndex];
+          void queue
+            .enqueue("heard", {
+              episodeId: episode.id,
+              lineId: line.index,
+              mediaTimeMs: Math.round(atMs),
+            })
+            .then(drainSoon);
+        });
+        setSidecar(s);
+      })
+      .catch((e: unknown) => {
+        if (!cancelled) setError(e instanceof Error ? e.message : String(e));
+      });
+    return () => {
+      cancelled = true;
+      // Credit the in-progress line before leaving the player.
+      trackerRef.current?.flush();
+      trackerRef.current = null;
+    };
+  }, [episode.id, reloadNonce]);
+
+  // ── Audio events ───────────────────────────────────────────────────────
+  const handleTimeUpdate = useCallback(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    const tMs = audio.currentTime * 1000;
+    trackerRef.current?.tick(tMs);
+    setCurrentMs(tMs);
+    const idx = findActiveLineIndex(linesRef.current, tMs);
+    setActiveIndex((prev) => (prev === idx ? prev : idx));
+  }, []);
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (audio) audio.playbackRate = speed;
+    try {
+      localStorage.setItem(SPEED_KEY, String(speed));
+    } catch {
+      // private-mode storage failure is fine — speed just won't persist
+    }
+  }, [speed]);
+
+  // ── Controls ───────────────────────────────────────────────────────────
+  const seekToMs = useCallback((ms: number) => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.currentTime = ms / 1000;
+    setCurrentMs(ms);
+    setActiveIndex(findActiveLineIndex(linesRef.current, ms));
+  }, []);
+
+  const goPrev = useCallback(() => {
+    const t = prevLineStart(linesRef.current, (audioRef.current?.currentTime ?? 0) * 1000);
+    if (t !== null) seekToMs(t);
+  }, [seekToMs]);
+
+  const goNext = useCallback(() => {
+    const t = nextLineStart(linesRef.current, (audioRef.current?.currentTime ?? 0) * 1000);
+    if (t !== null) seekToMs(t);
+  }, [seekToMs]);
+
+  const togglePlay = useCallback(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (audio.paused) void audio.play().catch(() => setError("Playback failed — check the token in settings."));
+    else audio.pause();
+  }, []);
+
+  const cycleSpeed = () =>
+    setSpeed((s) => SPEEDS[(SPEEDS.indexOf(s) + 1) % SPEEDS.length]);
+
+  const flagLine = (line: SidecarLine) => {
+    setFlagged((prev) => {
+      const next = new Set(prev);
+      next.add(line.index);
+      return next;
+    });
+    void queue.enqueue("flag", { episodeId: episode.id, lineId: line.index }).then(drainSoon);
+  };
+
+  // ── Keyboard navigation (desktop dev convenience) ──────────────────────
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement) return;
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        goPrev();
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        goNext();
+      } else if (e.key === " ") {
+        e.preventDefault();
+        togglePlay();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [goPrev, goNext, togglePlay]);
+
+  // ── Lock-screen / earbud controls ──────────────────────────────────────
+  useEffect(() => {
+    if (!("mediaSession" in navigator)) return;
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: sidecar?.title ?? episode.title,
+      artist: "savi",
+    });
+    navigator.mediaSession.setActionHandler("play", () => {
+      void audioRef.current?.play().catch(() => {});
+    });
+    navigator.mediaSession.setActionHandler("pause", () => audioRef.current?.pause());
+    // NOTE: M3 plans to repurpose nexttrack as the earbud-tap "flag" gesture.
+    navigator.mediaSession.setActionHandler("previoustrack", goPrev);
+    navigator.mediaSession.setActionHandler("nexttrack", goNext);
+    return () => {
+      navigator.mediaSession.setActionHandler("play", null);
+      navigator.mediaSession.setActionHandler("pause", null);
+      navigator.mediaSession.setActionHandler("previoustrack", null);
+      navigator.mediaSession.setActionHandler("nexttrack", null);
+    };
+  }, [sidecar, episode.title, goPrev, goNext]);
+
+  // ── Auto-scroll to the active line ─────────────────────────────────────
+  useEffect(() => {
+    if (activeIndex < 0) return;
+    if (Date.now() - userScrollAtRef.current < USER_SCROLL_HOLD_MS) return;
+    lineElsRef.current.get(activeIndex)?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [activeIndex]);
+
+  const markUserScroll = () => {
+    userScrollAtRef.current = Date.now();
+  };
+
+  // ── Render ─────────────────────────────────────────────────────────────
+  return (
+    <div className="screen">
+      <header className="topbar">
+        <button className="icon-btn" aria-label="Back" onClick={onBack}>
+          ‹
+        </button>
+        <h1 className="topbar-title">{sidecar?.title ?? episode.title}</h1>
+        <button className="icon-btn synthesis-btn" aria-label="Synthesis report" onClick={onSynthesis}>
+          語
+        </button>
+      </header>
+
+      {error !== null && (
+        <div className="center-state">
+          <div>
+            <p>Couldn't load the episode.</p>
+            <p className="state-detail">{error}</p>
+            <button className="primary-btn" onClick={() => setReloadNonce((n) => n + 1)}>
+              Retry
+            </button>
+          </div>
+        </div>
+      )}
+
+      {error === null && sidecar === null && <div className="center-state">Loading transcript…</div>}
+
+      {error === null && sidecar !== null && (
+        <main className="transcript" onTouchMove={markUserScroll} onWheel={markUserScroll}>
+          <p className="transcript-hint">Tap a line to flag it for the synthesis report.</p>
+          {sidecar.lines.map((line, i) => (
+            <button
+              key={line.index}
+              ref={(el) => {
+                if (el) lineElsRef.current.set(i, el);
+                else lineElsRef.current.delete(i);
+              }}
+              className={[
+                "line",
+                i === activeIndex ? "active" : "",
+                flagged.has(line.index) ? "flagged" : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+              onClick={() => flagLine(line)}
+            >
+              <span className="line-time">{formatDuration(line.startMs)}</span>
+              <span className="line-text">{line.text}</span>
+              {flagged.has(line.index) && (
+                <span className="line-flag" aria-label="Flagged">
+                  ⚑
+                </span>
+              )}
+            </button>
+          ))}
+        </main>
+      )}
+
+      <footer className="controls">
+        <div className="seek-row">
+          <span>{formatDuration(currentMs)}</span>
+          <input
+            type="range"
+            min={0}
+            max={Math.max(1, Math.round(durationMs))}
+            value={Math.min(Math.round(currentMs), Math.round(durationMs))}
+            onChange={(e) => seekToMs(Number(e.currentTarget.value))}
+            aria-label="Seek"
+          />
+          <span>{formatDuration(durationMs)}</span>
+        </div>
+        <div className="buttons-row">
+          <button className="speed-btn" onClick={cycleSpeed} aria-label="Playback speed">
+            {speed.toFixed(2).replace(/0$/, "")}×
+          </button>
+          <button className="ctl-btn" onClick={goPrev} aria-label="Previous line">
+            ⏮
+          </button>
+          <button className="ctl-btn play-btn" onClick={togglePlay} aria-label={playing ? "Pause" : "Play"}>
+            {playing ? "❚❚" : "▶"}
+          </button>
+          <button className="ctl-btn" onClick={goNext} aria-label="Next line">
+            ⏭
+          </button>
+          <span className="speed-btn spacer" aria-hidden="true" />
+        </div>
+      </footer>
+
+      <audio
+        ref={audioRef}
+        src={audioSrc}
+        preload="metadata"
+        onTimeUpdate={handleTimeUpdate}
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onEnded={() => {
+          setPlaying(false);
+          trackerRef.current?.flush();
+        }}
+        onLoadedMetadata={(e) => {
+          setDurationMs(e.currentTarget.duration * 1000);
+          // Some browsers reset the rate on load() — reapply (ondoku gotcha).
+          e.currentTarget.playbackRate = speed;
+        }}
+        onDurationChange={(e) => {
+          if (Number.isFinite(e.currentTarget.duration)) {
+            setDurationMs(e.currentTarget.duration * 1000);
+          }
+        }}
+      />
+    </div>
+  );
+}

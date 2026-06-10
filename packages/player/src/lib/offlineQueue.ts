@@ -1,0 +1,227 @@
+// Offline event queue, ported from ondoku's miningQueue pattern:
+// put-keyed-by-id into IndexedDB, drain oldest-first against the API,
+// remove each entry only after a successful post.
+//
+// Differences from ondoku (per the savi player spec):
+// - drain() stops on the FIRST failure (events must reach the daemon in
+//   order — a heard/flag stream is meaningless shuffled), instead of
+//   skip-and-continue.
+// - When IndexedDB is unavailable (node/vitest, exotic webviews) a
+//   same-shaped in-memory store is used; offline durability degrades to
+//   session-lifetime but the code path stays identical.
+
+import type {
+  FlagPayload,
+  FlagResponse,
+  HeardPayload,
+  HeardResponse,
+  MarkKnownPayload,
+  MarkKnownResponse,
+} from "./types";
+
+// ── Event shapes ─────────────────────────────────────────────────────────
+
+export interface QueuePayloadMap {
+  heard: HeardPayload;
+  flag: FlagPayload;
+  markKnown: MarkKnownPayload;
+}
+
+export type QueuedEventKind = keyof QueuePayloadMap;
+
+export type QueuedEvent = {
+  [K in QueuedEventKind]: { id: string; ts: number; kind: K; payload: QueuePayloadMap[K] };
+}[QueuedEventKind];
+
+/** The slice of ApiClient that drain() needs (structurally satisfied by it). */
+export interface EventPoster {
+  postHeard(payload: HeardPayload): Promise<HeardResponse>;
+  postFlag(payload: FlagPayload): Promise<FlagResponse>;
+  markKnown(payload: MarkKnownPayload): Promise<MarkKnownResponse>;
+}
+
+// ── Stores ───────────────────────────────────────────────────────────────
+
+export interface QueueStore {
+  put(event: QueuedEvent): Promise<void>;
+  getAll(): Promise<QueuedEvent[]>;
+  delete(id: string): Promise<void>;
+  count(): Promise<number>;
+}
+
+function sortOldestFirst(events: QueuedEvent[]): QueuedEvent[] {
+  return [...events].sort((a, b) => a.ts - b.ts || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/** In-memory fallback with IndexedDB put-by-key semantics (same id overwrites). */
+export class MemoryQueueStore implements QueueStore {
+  private map = new Map<string, QueuedEvent>();
+
+  async put(event: QueuedEvent): Promise<void> {
+    this.map.set(event.id, event);
+  }
+
+  async getAll(): Promise<QueuedEvent[]> {
+    return sortOldestFirst([...this.map.values()]);
+  }
+
+  async delete(id: string): Promise<void> {
+    this.map.delete(id);
+  }
+
+  async count(): Promise<number> {
+    return this.map.size;
+  }
+}
+
+const DB_NAME = "savi-player";
+const DB_VERSION = 1;
+const STORE_NAME = "event_queue";
+
+export class IndexedDbQueueStore implements QueueStore {
+  private dbPromise: Promise<IDBDatabase> | null = null;
+
+  constructor(private readonly factory: IDBFactory = indexedDB) {}
+
+  private open(): Promise<IDBDatabase> {
+    if (!this.dbPromise) {
+      this.dbPromise = new Promise((resolve, reject) => {
+        const req = this.factory.open(DB_NAME, DB_VERSION);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(STORE_NAME)) {
+            db.createObjectStore(STORE_NAME, { keyPath: "id" });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error ?? new Error("indexedDB open failed"));
+      });
+    }
+    return this.dbPromise;
+  }
+
+  private async withStore<T>(
+    mode: IDBTransactionMode,
+    run: (store: IDBObjectStore) => IDBRequest<T>,
+  ): Promise<T> {
+    const db = await this.open();
+    return new Promise<T>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, mode);
+      const req = run(tx.objectStore(STORE_NAME));
+      tx.oncomplete = () => resolve(req.result);
+      tx.onerror = () => reject(tx.error ?? new Error("indexedDB transaction failed"));
+      tx.onabort = () => reject(tx.error ?? new Error("indexedDB transaction aborted"));
+    });
+  }
+
+  async put(event: QueuedEvent): Promise<void> {
+    await this.withStore("readwrite", (s) => s.put(event));
+  }
+
+  async getAll(): Promise<QueuedEvent[]> {
+    const rows = await this.withStore("readonly", (s) => s.getAll() as IDBRequest<QueuedEvent[]>);
+    return sortOldestFirst(rows ?? []);
+  }
+
+  async delete(id: string): Promise<void> {
+    await this.withStore("readwrite", (s) => s.delete(id));
+  }
+
+  async count(): Promise<number> {
+    return this.withStore("readonly", (s) => s.count());
+  }
+}
+
+/** Feature-detect IndexedDB; vitest (node) exercises the memory fallback. */
+export function createQueueStore(): QueueStore {
+  if (typeof indexedDB !== "undefined") {
+    try {
+      return new IndexedDbQueueStore();
+    } catch {
+      // fall through to memory
+    }
+  }
+  return new MemoryQueueStore();
+}
+
+// ── Queue ────────────────────────────────────────────────────────────────
+
+function randomId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  // crypto.randomUUID needs a secure context; LAN-http dev does not have one.
+  return `q-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export interface DrainResult {
+  posted: number;
+  remaining: number;
+}
+
+export class OfflineQueue {
+  private draining = false;
+
+  constructor(private readonly store: QueueStore) {}
+
+  async enqueue<K extends QueuedEventKind>(
+    kind: K,
+    payload: QueuePayloadMap[K],
+    options: { id?: string; ts?: number } = {},
+  ): Promise<QueuedEvent> {
+    const event = {
+      id: options.id ?? randomId(),
+      ts: options.ts ?? Date.now(),
+      kind,
+      payload,
+    } as QueuedEvent;
+    await this.store.put(event); // put-by-id: re-enqueueing the same id dedupes
+    return event;
+  }
+
+  count(): Promise<number> {
+    return this.store.count();
+  }
+
+  /**
+   * Post queued events oldest-first. Stops on the first failure (network or
+   * server) leaving the failed event and everything after it queued for the
+   * next drain. Single-flight: concurrent calls return without posting.
+   */
+  async drain(api: EventPoster): Promise<DrainResult> {
+    if (this.draining) {
+      return { posted: 0, remaining: await this.store.count() };
+    }
+    this.draining = true;
+    try {
+      const events = await this.store.getAll();
+      let posted = 0;
+      for (const event of events) {
+        try {
+          await postEvent(api, event);
+        } catch {
+          break;
+        }
+        await this.store.delete(event.id);
+        posted += 1;
+      }
+      return { posted, remaining: await this.store.count() };
+    } finally {
+      this.draining = false;
+    }
+  }
+}
+
+async function postEvent(api: EventPoster, event: QueuedEvent): Promise<void> {
+  switch (event.kind) {
+    case "heard":
+      await api.postHeard(event.payload);
+      return;
+    case "flag":
+      await api.postFlag(event.payload);
+      return;
+    case "markKnown":
+      await api.markKnown(event.payload);
+      return;
+  }
+}
