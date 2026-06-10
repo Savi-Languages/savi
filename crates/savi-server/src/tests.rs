@@ -355,6 +355,40 @@ async fn ingest_condenses_and_registers_episode() {
     assert_eq!(report["new"].as_array().unwrap().len(), 4); // hola mundo adios amigo
 }
 
+// ── Static player serving ────────────────────────────────────────────────
+
+#[tokio::test]
+async fn static_spa_serves_unauthenticated_with_index_fallback() {
+    let env = test_env();
+    let static_dir = tempfile::tempdir().unwrap();
+    std::fs::write(static_dir.path().join("index.html"), "<html>savi</html>").unwrap();
+
+    let app = build_app(env.state.clone(), Some(static_dir.path().to_path_buf()));
+
+    // Shell loads with no token…
+    let res = app
+        .clone()
+        .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // …including SPA route fallback to index.html…
+    let res = app
+        .clone()
+        .oneshot(Request::builder().uri("/episodes/ep1").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // …while the API stays tokened.
+    let res = app
+        .oneshot(Request::builder().uri("/api/episodes").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+}
+
 // ── Anki (no live Anki: upstream error mapping only) ─────────────────────
 
 #[tokio::test]

@@ -174,6 +174,51 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .with_state(state)
 }
 
+/// Full app: authed API + (optionally) the player SPA served same-origin.
+/// The static shell is deliberately UNauthenticated — it's just app code;
+/// everything that matters (API, media) stays behind the token. Same-origin
+/// serving also dissolves the player's CORS question entirely.
+pub fn build_app(state: Arc<AppState>, static_dir: Option<PathBuf>) -> Router {
+    let api = build_router(state);
+    match static_dir {
+        Some(dir) => {
+            let index = dir.join("index.html");
+            // .fallback (not .not_found_service): SPA route misses must serve
+            // index.html with 200 — not_found_service would force a 404 status.
+            let spa = tower_http::services::ServeDir::new(&dir).fallback(ServeFile::new(index));
+            api.fallback_service(spa)
+        }
+        None => api,
+    }
+}
+
+/// Random shared token for first-run config.
+pub fn generate_token() -> String {
+    uuid::Uuid::new_v4().simple().to_string()
+}
+
+/// Bind and serve. TLS when cert/key paths are configured (mkcert-issued
+/// for a stable mDNS hostname — see Runtime topology); plain HTTP
+/// otherwise (dev / pre-cert M1 fallback).
+pub async fn serve(
+    state: Arc<AppState>,
+    addr: std::net::SocketAddr,
+    tls: Option<(PathBuf, PathBuf)>,
+    static_dir: Option<PathBuf>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let app = build_app(state, static_dir);
+    match tls {
+        Some((cert, key)) => {
+            let config = axum_server::tls_rustls::RustlsConfig::from_pem_file(cert, key).await?;
+            axum_server::bind_rustls(addr, config).serve(app.into_make_service()).await?;
+        }
+        None => {
+            axum_server::bind(addr).serve(app.into_make_service()).await?;
+        }
+    }
+    Ok(())
+}
+
 #[derive(Deserialize)]
 struct TokenQuery {
     token: Option<String>,
