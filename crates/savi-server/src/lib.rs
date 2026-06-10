@@ -167,6 +167,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/events/heard", post(post_heard))
         .route("/api/events/flag", post(post_flag))
         .route("/api/words/mark-known", post(post_mark_known))
+        .route("/api/words/{lang}/report", get(get_words_report))
         .route("/api/ingest", post(post_ingest))
         .route("/api/anki/decks", get(get_anki_decks))
         .route("/api/anki/import", post(post_anki_import))
@@ -407,6 +408,16 @@ async fn post_mark_known(
     let store = state.store.lock().unwrap();
     store.insert_word_event(&WordEvent::marked_known(&body.lang, &body.lemma))?;
     Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+/// Global word-state view: bucket + word-box lemmas with exposure counts
+/// and graduation candidacy — the surface the graduate-confirm UI reads.
+async fn get_words_report(
+    State(state): State<Arc<AppState>>,
+    Path(lang): Path<String>,
+) -> Result<Json<savi_core::vocab::BucketReport>, ApiError> {
+    let store = state.store.lock().unwrap();
+    Ok(Json(store.bucket_report(&lang)?))
 }
 
 // ── Synthesis ────────────────────────────────────────────────────────────

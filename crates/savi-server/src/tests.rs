@@ -355,6 +355,27 @@ async fn ingest_condenses_and_registers_episode() {
     assert_eq!(report["new"].as_array().unwrap().len(), 4); // hola mundo adios amigo
 }
 
+#[tokio::test]
+async fn words_report_exposes_graduation_candidacy() {
+    let env = test_env();
+    {
+        let store = env.state.store.lock().unwrap();
+        // Heard on 5 distinct days → word box + graduation candidate.
+        for day in 0..5i64 {
+            let mut ev = WordEvent::heard("xx", "ganbaru", None);
+            ev.occurred_at_ms = day * 86_400_000;
+            store.insert_word_event(&ev).unwrap();
+        }
+    }
+
+    let (status, body) = send(&env, get("/api/words/xx/report")).await;
+    assert_eq!(status, StatusCode::OK);
+    let entry = &body["wordBox"].as_array().unwrap()[0];
+    assert_eq!(entry["lemma"], "ganbaru");
+    assert_eq!(entry["exposureDays"], 5);
+    assert_eq!(entry["graduationCandidate"], true);
+}
+
 // ── Static player serving ────────────────────────────────────────────────
 
 #[tokio::test]

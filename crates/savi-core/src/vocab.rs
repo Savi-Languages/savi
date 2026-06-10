@@ -19,6 +19,12 @@ use crate::event::now_ms;
 /// Anki interval (days) at or above which a card counts as known.
 pub const MATURE_INTERVAL_DAYS: i64 = 21;
 
+/// A word-box lemma heard on at least this many DISTINCT days becomes a
+/// graduation candidate (M3). Candidacy only surfaces a one-tap confirm in
+/// the UI — nothing graduates automatically; `marked_known` stays the only
+/// non-Anki path into Known.
+pub const GRADUATION_EXPOSURE_DAYS: u64 = 5;
+
 /// Canonical kind strings are snake_case in JSON, SQLite, and the TS mirror.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -199,7 +205,13 @@ pub fn classify(
 pub struct LemmaSummary {
     pub lemma: String,
     pub exposures: u64,
+    /// Distinct days with exposure events — the "spaced" in spaced
+    /// exposures. Same-day repeats count once.
+    pub exposure_days: u64,
     pub last_seen_ms: i64,
+    /// Word-box only: heard on ≥ GRADUATION_EXPOSURE_DAYS distinct days —
+    /// show the one-tap graduate confirm.
+    pub graduation_candidate: bool,
 }
 
 /// Bucket + word-box lemmas for a language. Known is excluded by definition.

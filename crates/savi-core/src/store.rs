@@ -3,7 +3,10 @@ use std::path::Path;
 use rusqlite::{params, Connection};
 
 use crate::event::LearningEvent;
-use crate::vocab::{classify, Bucket, BucketReport, LemmaSummary, WordEvent, MATURE_INTERVAL_DAYS};
+use crate::vocab::{
+    classify, Bucket, BucketReport, LemmaSummary, WordEvent, GRADUATION_EXPOSURE_DAYS,
+    MATURE_INTERVAL_DAYS,
+};
 
 /// Local SQLite event store. Doubles as the sync outbox: every event starts
 /// `pending` and is marked `synced` once the cloud acknowledges it.
@@ -193,6 +196,8 @@ impl EventStore {
                                OR interval_days < ?2))
                     THEN occurred_at_ms END) AS box_at,
                 COUNT(CASE WHEN kind IN ('heard', 'read') THEN 1 END) AS exposures,
+                COUNT(DISTINCT CASE WHEN kind IN ('heard', 'read')
+                    THEN date(occurred_at_ms / 1000, 'unixepoch') END) AS exposure_days,
                 MAX(occurred_at_ms) AS last_seen
              FROM word_events
              WHERE lang = ?1
@@ -206,14 +211,25 @@ impl EventStore {
             let known_at: Option<i64> = row.get(1)?;
             let box_at: Option<i64> = row.get(2)?;
             let exposures: i64 = row.get(3)?;
-            let last_seen_ms: i64 = row.get(4)?;
-            Ok((lemma, known_at, box_at, exposures as u64, last_seen_ms))
+            let exposure_days: i64 = row.get(4)?;
+            let last_seen_ms: i64 = row.get(5)?;
+            Ok((lemma, known_at, box_at, exposures as u64, exposure_days as u64, last_seen_ms))
         })?;
 
         for row in rows {
-            let (lemma, known_at, box_at, exposures, last_seen_ms) = row?;
-            let summary = LemmaSummary { lemma, exposures, last_seen_ms };
-            match classify(known_at, box_at, exposures) {
+            let (lemma, known_at, box_at, exposures, exposure_days, last_seen_ms) = row?;
+            let bucket = classify(known_at, box_at, exposures);
+            let summary = LemmaSummary {
+                lemma,
+                exposures,
+                exposure_days,
+                last_seen_ms,
+                // Candidacy is a word-box concept: enough spaced listening
+                // that the one-tap graduate confirm is worth showing.
+                graduation_candidate: bucket == Some(Bucket::WordBox)
+                    && exposure_days >= GRADUATION_EXPOSURE_DAYS,
+            };
+            match bucket {
                 Some(Bucket::New) => report.new.push(summary),
                 Some(Bucket::WordBox) => report.word_box.push(summary),
                 Some(Bucket::Known) | None => {}
@@ -389,11 +405,23 @@ mod tests {
         let report = store.bucket_report("ja").unwrap();
         assert_eq!(
             report.new,
-            vec![LemmaSummary { lemma: "黙秘".into(), exposures: 1, last_seen_ms: 1000 }]
+            vec![LemmaSummary {
+                lemma: "黙秘".into(),
+                exposures: 1,
+                exposure_days: 1,
+                last_seen_ms: 1000,
+                graduation_candidate: false,
+            }]
         );
         assert_eq!(
             report.word_box,
-            vec![LemmaSummary { lemma: "容疑者".into(), exposures: 2, last_seen_ms: 5000 }]
+            vec![LemmaSummary {
+                lemma: "容疑者".into(),
+                exposures: 2,
+                exposure_days: 1, // both exposures fall on the same epoch day
+                last_seen_ms: 5000,
+                graduation_candidate: false,
+            }]
         );
     }
 
@@ -419,7 +447,66 @@ mod tests {
         let report = store.bucket_report("ja").unwrap();
         assert_eq!(
             report.word_box,
-            vec![LemmaSummary { lemma: "黙秘".into(), exposures: 0, last_seen_ms: 4000 }]
+            vec![LemmaSummary {
+                lemma: "黙秘".into(),
+                exposures: 0,
+                exposure_days: 0,
+                last_seen_ms: 4000,
+                graduation_candidate: false,
+            }]
         );
+    }
+
+    // ── Graduation candidacy (M3) ─────────────────────────────────────────
+
+    const DAY_MS: i64 = 86_400_000;
+
+    #[test]
+    fn five_distinct_exposure_days_make_a_word_box_lemma_a_candidate() {
+        let store = EventStore::open_in_memory().unwrap();
+        for day in 0..GRADUATION_EXPOSURE_DAYS as i64 {
+            store
+                .insert_word_event(&heard_at("ja", "黙秘", day * DAY_MS + 3_600_000))
+                .unwrap();
+        }
+
+        let report = store.bucket_report("ja").unwrap();
+        assert_eq!(report.word_box.len(), 1);
+        let entry = &report.word_box[0];
+        assert_eq!(entry.exposure_days, GRADUATION_EXPOSURE_DAYS);
+        assert!(entry.graduation_candidate);
+        // Candidacy never auto-graduates: bucket stays WordBox until the
+        // user's one-tap confirm writes marked_known.
+        assert_eq!(store.bucket_of("ja", "黙秘").unwrap(), Some(Bucket::WordBox));
+    }
+
+    #[test]
+    fn same_day_repeats_count_one_exposure_day() {
+        let store = EventStore::open_in_memory().unwrap();
+        for hour in 0..6 {
+            store
+                .insert_word_event(&heard_at("ja", "容疑者", hour * 3_600_000))
+                .unwrap();
+        }
+
+        let report = store.bucket_report("ja").unwrap();
+        let entry = &report.word_box[0];
+        assert_eq!(entry.exposures, 6);
+        assert_eq!(entry.exposure_days, 1);
+        assert!(!entry.graduation_candidate);
+    }
+
+    #[test]
+    fn four_days_is_not_yet_a_candidate() {
+        let store = EventStore::open_in_memory().unwrap();
+        for day in 0..(GRADUATION_EXPOSURE_DAYS as i64 - 1) {
+            store
+                .insert_word_event(&heard_at("ja", "弊社", day * DAY_MS))
+                .unwrap();
+        }
+
+        let report = store.bucket_report("ja").unwrap();
+        assert!(!report.word_box[0].graduation_candidate);
+        assert_eq!(report.word_box[0].exposure_days, GRADUATION_EXPOSURE_DAYS - 1);
     }
 }

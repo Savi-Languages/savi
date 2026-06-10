@@ -46,7 +46,11 @@ export type Bucket = "new" | "word_box" | "known";
 export interface LemmaSummary {
   lemma: string;
   exposures: number;
+  /** Distinct days with exposure events (same-day repeats count once). */
+  exposureDays: number;
   lastSeenMs: number;
+  /** Word-box only: enough spaced listening to show the graduate confirm. */
+  graduationCandidate: boolean;
 }
 
 /** Known is excluded by definition. */
