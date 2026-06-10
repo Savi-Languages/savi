@@ -12,6 +12,7 @@
 //! writes from anything on the LAN; the token is not optional.
 
 pub mod anki_client;
+pub mod capture;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
