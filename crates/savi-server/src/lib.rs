@@ -14,7 +14,7 @@
 pub mod anki_client;
 pub mod capture;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -32,9 +32,10 @@ use tower_http::services::ServeFile;
 
 use savi_core::analyzer::Analyzer;
 use savi_core::condense::{self, Sidecar};
+use savi_core::recap;
 use savi_core::store::EventStore;
-use savi_core::synthesis::{synthesize, EpisodeSynthesis};
-use savi_core::vocab::{Bucket, WordEvent};
+use savi_core::synthesis::{synthesize, EpisodeSynthesis, SynthesisEntry};
+use savi_core::vocab::{Bucket, BucketReport, WordEvent};
 
 /// Daemon configuration. The Tauri shell loads this from its config file;
 /// tests construct it directly.
@@ -92,6 +93,10 @@ impl AppState {
 
     fn audio_path(&self, id: &str) -> PathBuf {
         self.config.library_dir.join(format!("{id}.m4a"))
+    }
+
+    fn recap_audio_path(&self, id: &str) -> PathBuf {
+        self.config.library_dir.join(format!("{id}.recap.m4a"))
     }
 
     fn load_sidecar(&self, id: &str) -> Result<Sidecar, ApiError> {
@@ -165,11 +170,20 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/episodes/{id}", get(get_episode))
         .route("/api/episodes/{id}/audio", get(get_audio))
         .route("/api/episodes/{id}/synthesis", get(get_synthesis))
+        .route("/api/episodes/{id}/recap", post(post_recap))
+        .route("/api/episodes/{id}/recap/audio", get(get_recap_audio))
         .route("/api/events/heard", post(post_heard))
         .route("/api/events/flag", post(post_flag))
         .route("/api/words/mark-known", post(post_mark_known))
         .route("/api/words/{lang}/report", get(get_words_report))
         .route("/api/ingest", post(post_ingest))
+        .route("/api/capture/start", post(post_capture_start))
+        .route(
+            "/api/capture/chunk",
+            post(post_capture_chunk).layer(axum::extract::DefaultBodyLimit::max(32 * 1024 * 1024)),
+        )
+        .route("/api/capture/subtitles", post(post_capture_subtitles))
+        .route("/api/capture/finish", post(post_capture_finish))
         .route("/api/anki/decks", get(get_anki_decks))
         .route("/api/anki/import", post(post_anki_import))
         .layer(middleware::from_fn_with_state(state.clone(), auth))
@@ -437,6 +451,121 @@ async fn get_synthesis(
     Ok(Json(report))
 }
 
+// ── Recap reel ───────────────────────────────────────────────────────────
+
+const DEFAULT_RECAP_LIMIT: usize = 8;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RecapBody {
+    limit: Option<usize>,
+    repeat: Option<u32>,
+}
+
+/// Which words deserve the reel: word-box entries first — graduation
+/// candidates ahead of the rest (closest to Known, cheapest win), then by
+/// in-episode frequency (the order `synthesize` already emits). An episode
+/// whose word box is empty falls back to its `new` entries so the reel is
+/// never empty for a fresh learner. Each word rides its FIRST line.
+fn select_recap_words(
+    synthesis: &EpisodeSynthesis,
+    report: &BucketReport,
+    limit: usize,
+) -> Vec<recap::RecapWord> {
+    let candidates: HashSet<&str> = report
+        .word_box
+        .iter()
+        .filter(|e| e.graduation_candidate)
+        .map(|e| e.lemma.as_str())
+        .collect();
+
+    let mut pool: Vec<&SynthesisEntry> = if synthesis.word_box.is_empty() {
+        synthesis.new.iter().collect()
+    } else {
+        synthesis.word_box.iter().collect()
+    };
+    // Stable sort: lifts graduation candidates without disturbing the
+    // occurrences-desc order within each group.
+    pool.sort_by_key(|e| !candidates.contains(e.lemma.as_str()));
+
+    pool.into_iter()
+        .take(limit)
+        .filter_map(|e| {
+            let line_index = *e.line_indexes.first()? as usize;
+            Some(recap::RecapWord { lemma: e.lemma.clone(), line_index })
+        })
+        .collect()
+}
+
+/// Build (or rebuild) the episode's recap reel: select words from the word
+/// box, plan line ×repeat blocks on the condensed timeline, assemble with
+/// ffmpeg off the request thread, write `<id>.recap.m4a` into the library.
+async fn post_recap(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    Json(body): Json<RecapBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let sidecar = state.load_sidecar(&id)?;
+    let lang = state.episode_lang(&sidecar);
+    let analyzer = state.analyzer(&lang)?;
+    let limit = body.limit.unwrap_or(DEFAULT_RECAP_LIMIT);
+    if limit == 0 {
+        return Err(ApiError::bad_request("limit must be at least 1"));
+    }
+    let repeat = body.repeat.unwrap_or(recap::DEFAULT_REPEAT);
+
+    let lines: Vec<(u32, String)> =
+        sidecar.lines.iter().map(|l| (l.index as u32, l.text.clone())).collect();
+    // Scoped: the store lock must not be held across the build await.
+    let words = {
+        let store = state.store.lock().unwrap();
+        let synthesis = synthesize(&store, analyzer.as_ref(), &id, &lines)?;
+        let report = store.bucket_report(&lang)?;
+        select_recap_words(&synthesis, &report, limit)
+    };
+    if words.is_empty() {
+        return Err(ApiError::bad_request(format!(
+            "episode '{id}' has no recap-worthy words (word box and new are both empty)"
+        )));
+    }
+
+    let library = state.config.library_dir.clone();
+    let episode_id = id.clone();
+    let output = tokio::task::spawn_blocking(move || {
+        recap::recap_for_episode(&library, &episode_id, &sidecar, &words, repeat)
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("recap task: {e}")))?
+    .map_err(|e| ApiError::bad_request(format!("recap: {e}")))?;
+
+    Ok(Json(serde_json::json!({
+        "recapPath": output.audio_path,
+        "words": output.words,
+        "durationMs": output.actual_duration_ms.unwrap_or(output.planned_duration_ms),
+    })))
+}
+
+/// Serve the recap reel like `get_audio` serves the episode: ServeFile with
+/// Range support (iOS Safari scrubbing needs 206s), 404 when absent.
+async fn get_recap_audio(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    req: Request,
+) -> Result<Response, ApiError> {
+    if !valid_id(&id) {
+        return Err(ApiError::bad_request("invalid episode id"));
+    }
+    let path = state.recap_audio_path(&id);
+    if !path.exists() {
+        return Err(ApiError::not_found(format!("recap audio for '{id}' not found")));
+    }
+    let res = ServeFile::new(path)
+        .oneshot(req)
+        .await
+        .map_err(|e| ApiError::internal(format!("serve recap audio: {e}")))?;
+    Ok(res.into_response())
+}
+
 // ── Ingest ───────────────────────────────────────────────────────────────
 
 #[derive(Deserialize)]
@@ -481,6 +610,115 @@ async fn post_ingest(
         "totalLines": output.total_lines,
         "keptDurationMs": output.kept_duration_ms,
         "sourceDurationMs": output.source_duration_ms,
+    })))
+}
+
+// ── Capture sessions (M2: extension → daemon) ───────────────────────────
+
+impl From<capture::CaptureError> for ApiError {
+    fn from(e: capture::CaptureError) -> Self {
+        use capture::CaptureError as CE;
+        match e {
+            CE::UnknownSession => ApiError::not_found("unknown capture session"),
+            CE::NoSubtitles | CE::NoSegments | CE::RateOutOfRange(_) => {
+                ApiError::bad_request(e.to_string())
+            }
+            CE::Io(_) | CE::Ffmpeg { .. } | CE::Condense(_) => ApiError::internal(e.to_string()),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CaptureStartBody {
+    episode_id: String,
+    title: Option<String>,
+    lang: Option<String>,
+}
+
+async fn post_capture_start(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<CaptureStartBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if !valid_id(&body.episode_id) {
+        return Err(ApiError::bad_request("invalid episode id"));
+    }
+    let manager = capture::CaptureManager::global(&state.config.library_dir);
+    let capture_id = manager.start(body.episode_id, body.title, body.lang)?;
+    Ok(Json(serde_json::json!({ "captureId": capture_id })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CaptureChunkQuery {
+    capture_id: String,
+    segment_id: String,
+    #[serde(default)]
+    media_time_ms: i64,
+    #[serde(default = "default_rate")]
+    rate: f32,
+    // The auth middleware consumes ?token=; tolerate it here too.
+    #[allow(dead_code)]
+    token: Option<String>,
+}
+
+fn default_rate() -> f32 {
+    1.0
+}
+
+async fn post_capture_chunk(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<CaptureChunkQuery>,
+    body: axum::body::Bytes,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let manager = capture::CaptureManager::global(&state.config.library_dir);
+    let written =
+        manager.append_chunk(&q.capture_id, &q.segment_id, q.media_time_ms, q.rate, &body)?;
+    Ok(Json(serde_json::json!({ "bytes": written })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CaptureSubtitlesBody {
+    capture_id: String,
+    content: String,
+    format: String,
+}
+
+async fn post_capture_subtitles(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<CaptureSubtitlesBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let format = match body.format.as_str() {
+        "srt" | "vtt" => body.format,
+        other => return Err(ApiError::bad_request(format!("unsupported format '{other}'"))),
+    };
+    let manager = capture::CaptureManager::global(&state.config.library_dir);
+    manager.set_subtitles(&body.capture_id, body.content, format)?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CaptureFinishBody {
+    capture_id: String,
+}
+
+async fn post_capture_finish(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<CaptureFinishBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let manager = capture::CaptureManager::global(&state.config.library_dir);
+    let session = manager.take(&body.capture_id)?;
+    let library = state.config.library_dir.clone();
+    let output = tokio::task::spawn_blocking(move || capture::finish_session(session, &library))
+        .await
+        .map_err(|e| ApiError::internal(format!("capture task: {e}")))??;
+    Ok(Json(serde_json::json!({
+        "episodeId": output.condense.audio_path.file_stem().and_then(|s| s.to_str()),
+        "segmentsStitched": output.segments_stitched,
+        "totalLines": output.condense.total_lines,
+        "keptDurationMs": output.condense.kept_duration_ms,
     })))
 }
 

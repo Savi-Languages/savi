@@ -10,6 +10,7 @@ pub mod anki;
 pub mod capture;
 pub mod condense;
 pub mod event;
+pub mod recap;
 pub mod stats;
 pub mod store;
 pub mod synthesis;
