@@ -5,9 +5,11 @@ import EpisodeList from "./views/EpisodeList";
 import PlayerView from "./views/PlayerView";
 import SettingsDrawer from "./views/SettingsDrawer";
 import SynthesisView from "./views/SynthesisView";
+import WordsView from "./views/WordsView";
 
 type Route =
   | { view: "list" }
+  | { view: "words" }
   | { view: "player"; episode: EpisodeSummary }
   | { view: "synthesis"; episode: EpisodeSummary };
 
@@ -29,9 +31,12 @@ export default function App() {
       {route.view === "list" && (
         <EpisodeList
           onOpen={(episode) => setRoute({ view: "player", episode })}
+          onOpenWords={() => setRoute({ view: "words" })}
           onOpenSettings={() => setSettingsOpen(true)}
         />
       )}
+
+      {route.view === "words" && <WordsView onBack={() => setRoute({ view: "list" })} />}
 
       {/* The player stays mounted underneath the synthesis overlay so audio
           keeps playing while the report is open. */}

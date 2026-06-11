@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { ApiError } from "../lib/api";
 import { api, drainSoon, queue } from "../lib/instances";
 import type { EpisodeSummary, SynthesisEntry, SynthesisReport } from "../lib/types";
 
@@ -7,10 +8,19 @@ interface Props {
   onBack(): void;
 }
 
+interface RecapState {
+  src: string;
+  /** Only known right after a build — the probe can't recover the word list. */
+  words: string[] | null;
+}
+
 export default function SynthesisView({ episode, onBack }: Props) {
   const [report, setReport] = useState<SynthesisReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set<string>());
+  const [recap, setRecap] = useState<RecapState | null>(null);
+  const [recapBusy, setRecapBusy] = useState(false);
+  const [recapNotice, setRecapNotice] = useState<string | null>(null);
 
   const load = useCallback(() => {
     setError(null);
@@ -22,6 +32,48 @@ export default function SynthesisView({ episode, onBack }: Props) {
   }, [episode.id]);
 
   useEffect(load, [load]);
+
+  // A reel may already exist from a previous visit — probe and show it
+  // immediately. The token rides the URL, so a plain HEAD works; 404 just
+  // means "not built yet" and any failure leaves the build button up.
+  useEffect(() => {
+    let cancelled = false;
+    fetch(api.recapAudioUrl(episode.id), { method: "HEAD" })
+      .then((res) => {
+        if (!cancelled && res.ok) {
+          // prev ?? — a build finishing before a slow probe wins (keeps its
+          // fresh word list instead of clobbering it with the bare probe).
+          setRecap((prev) => prev ?? { src: api.recapAudioUrl(episode.id), words: null });
+        }
+      })
+      .catch(() => {
+        // Daemon unreachable — same as "no reel yet".
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [episode.id]);
+
+  const buildRecap = () => {
+    setRecapBusy(true);
+    setRecapNotice(null);
+    api
+      .buildRecap(episode.id)
+      .then((res) => {
+        // Cache-bust so a rebuilt reel isn't masked by the old cached m4a.
+        const base = api.recapAudioUrl(episode.id);
+        const src = `${base}${base.includes("?") ? "&" : "?"}b=${Date.now()}`;
+        setRecap({ src, words: res.words });
+      })
+      .catch((e: unknown) => {
+        if (e instanceof ApiError && e.status === 400) {
+          setRecapNotice("No words to recap yet — listen a bit more first.");
+        } else {
+          setRecapNotice(e instanceof Error ? e.message : String(e));
+        }
+      })
+      .finally(() => setRecapBusy(false));
+  };
 
   const markKnown = (entry: SynthesisEntry) => {
     if (!report) return;
@@ -68,6 +120,40 @@ export default function SynthesisView({ episode, onBack }: Props) {
               {report.reportableTokens} tokens).
             </p>
           )}
+
+          <section>
+            <h2 className="syn-h">
+              Recap reel <span className="syn-hint">· tricky words, one line each</span>
+            </h2>
+            <div className="recap-card">
+              {recap !== null && (
+                <audio className="recap-audio" controls preload="metadata" src={recap.src} />
+              )}
+              {recap !== null && recap.words !== null && recap.words.length > 0 && (
+                <p className="recap-words">{recap.words.join(" · ")}</p>
+              )}
+              {recapNotice !== null && <p className="recap-notice">{recapNotice}</p>}
+              {recap === null ? (
+                <button
+                  className="primary-btn recap-build"
+                  onClick={buildRecap}
+                  disabled={recapBusy}
+                  aria-busy={recapBusy}
+                >
+                  {recapBusy ? "Building…" : "Build recap"}
+                </button>
+              ) : (
+                <button
+                  className="linklike recap-rebuild"
+                  onClick={buildRecap}
+                  disabled={recapBusy}
+                  aria-busy={recapBusy}
+                >
+                  {recapBusy ? "Rebuilding…" : "Rebuild"}
+                </button>
+              )}
+            </div>
+          </section>
 
           <WordSection
             title="New words"

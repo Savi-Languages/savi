@@ -12,8 +12,11 @@ import type {
   HeardResponse,
   MarkKnownPayload,
   MarkKnownResponse,
+  RecapOptions,
+  RecapResponse,
   Sidecar,
   SynthesisReport,
+  WordsReport,
 } from "./types";
 
 export const BASE_URL_KEY = "savi.baseUrl";
@@ -128,11 +131,22 @@ export class ApiClient {
     return this.parse<T>(res);
   }
 
-  /** Audio element src: token rides as ?token= because <audio> cannot set headers. */
-  audioUrl(episodeId: string): string {
-    const base = `${this.baseUrl}/api/episodes/${encodeURIComponent(episodeId)}/audio`;
+  /** Media src: token rides as ?token= because <audio> cannot set headers. */
+  private tokenizedUrl(base: string): string {
     const token = this.token;
     return token ? `${base}?token=${encodeURIComponent(token)}` : base;
+  }
+
+  /** Audio element src for the episode audio. */
+  audioUrl(episodeId: string): string {
+    return this.tokenizedUrl(`${this.baseUrl}/api/episodes/${encodeURIComponent(episodeId)}/audio`);
+  }
+
+  /** Audio element src for the recap reel (404s until built via buildRecap). */
+  recapAudioUrl(episodeId: string): string {
+    return this.tokenizedUrl(
+      `${this.baseUrl}/api/episodes/${encodeURIComponent(episodeId)}/recap/audio`,
+    );
   }
 
   // ── Typed endpoints ────────────────────────────────────────────────────
@@ -161,5 +175,17 @@ export class ApiClient {
 
   markKnown(payload: MarkKnownPayload): Promise<MarkKnownResponse> {
     return this.postJson<MarkKnownResponse>("/api/words/mark-known", payload);
+  }
+
+  wordsReport(lang: string): Promise<WordsReport> {
+    return this.getJson<WordsReport>(`/api/words/${encodeURIComponent(lang)}/report`);
+  }
+
+  /** Build (or rebuild) the episode recap reel. 400 = no recap-worthy words. */
+  buildRecap(episodeId: string, options: RecapOptions = {}): Promise<RecapResponse> {
+    return this.postJson<RecapResponse>(
+      `/api/episodes/${encodeURIComponent(episodeId)}/recap`,
+      options,
+    );
   }
 }

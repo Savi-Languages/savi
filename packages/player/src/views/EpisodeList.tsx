@@ -5,12 +5,13 @@ import type { EpisodeSummary } from "../lib/types";
 
 interface Props {
   onOpen(episode: EpisodeSummary): void;
+  onOpenWords(): void;
   onOpenSettings(): void;
 }
 
 type DownloadState = "downloading" | "downloaded";
 
-export default function EpisodeList({ onOpen, onOpenSettings }: Props) {
+export default function EpisodeList({ onOpen, onOpenWords, onOpenSettings }: Props) {
   const [episodes, setEpisodes] = useState<EpisodeSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
@@ -121,6 +122,9 @@ export default function EpisodeList({ onOpen, onOpenSettings }: Props) {
     <div className="screen">
       <header className="topbar">
         <h1 className="topbar-title">savi</h1>
+        <button className="icon-btn words-btn" aria-label="Word box" onClick={onOpenWords}>
+          箱
+        </button>
         <button className="icon-btn" aria-label="Settings" onClick={onOpenSettings}>
           ⚙︎
         </button>

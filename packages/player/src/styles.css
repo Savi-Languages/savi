@@ -11,6 +11,7 @@
   --accent-ink: #06222e;
   --accent-dim: #173243;
   --flag: #ffb454;
+  --flag-ink: #2e1d05;
   --radius: 14px;
 }
 
@@ -508,6 +509,128 @@ button {
 .know-btn:active {
   background: var(--accent);
   color: var(--accent-ink);
+}
+
+/* ── Words view ────────────────────────────────────────────────────── */
+
+.words-btn {
+  color: var(--accent);
+  font-size: 18px;
+  border: 1px solid var(--border);
+}
+
+.words-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px 8px;
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.lang-select {
+  min-height: 44px;
+  min-width: 88px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 0 10px;
+  font: inherit;
+  font-size: 15px;
+  text-transform: uppercase;
+}
+
+.lang-select:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.words-body {
+  flex: 1;
+  overflow-y: auto;
+  min-height: 0;
+  padding: 0 12px calc(env(safe-area-inset-bottom) + 24px);
+  display: flex;
+  flex-direction: column;
+}
+
+/* Graduation candidates get visual priority: amber row + badge + filled
+   one-tap confirm. */
+.syn-row.grad {
+  border-color: var(--flag);
+}
+
+.grad-badge {
+  align-self: flex-start;
+  color: var(--flag);
+  border: 1px solid var(--flag);
+  border-radius: 6px;
+  padding: 1px 6px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.grad-btn {
+  min-height: 48px;
+  padding: 0 14px;
+  border-radius: 12px;
+  background: var(--flag);
+  color: var(--flag-ink);
+  font-weight: 650;
+  flex-shrink: 0;
+}
+
+.grad-btn:active {
+  filter: brightness(1.15);
+}
+
+/* ── Recap reel ────────────────────────────────────────────────────── */
+
+.recap-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.recap-audio {
+  width: 100%;
+  min-height: 44px;
+}
+
+.recap-words {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.recap-notice {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.recap-build {
+  margin-top: 0;
+}
+
+.recap-build:disabled,
+.recap-rebuild:disabled {
+  opacity: 0.55;
+}
+
+.recap-rebuild {
+  align-self: flex-start;
+  padding: 0;
 }
 
 /* ── Settings drawer ───────────────────────────────────────────────── */

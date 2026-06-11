@@ -82,6 +82,39 @@ export interface MarkKnownResponse {
   ok: boolean;
 }
 
+// ── Words report (GET /api/words/{lang}/report) ──────────────────────────
+
+export interface LemmaSummary {
+  lemma: string;
+  exposures: number;
+  /** Distinct days with exposure events (same-day repeats count once). */
+  exposureDays: number;
+  lastSeenMs: number;
+  /** Word-box only: enough spaced listening to show the graduate confirm. */
+  graduationCandidate: boolean;
+}
+
+/** Known is excluded by definition (mirrors savi-core's BucketReport). */
+export interface WordsReport {
+  new: LemmaSummary[];
+  wordBox: LemmaSummary[];
+}
+
+// ── Recap reel (POST /api/episodes/{id}/recap) ───────────────────────────
+
+export interface RecapOptions {
+  /** Max words in the reel; daemon defaults to 8. */
+  limit?: number;
+  /** Times each word's line repeats; daemon picks its own default. */
+  repeat?: number;
+}
+
+export interface RecapResponse {
+  recapPath: string;
+  words: string[];
+  durationMs: number;
+}
+
 // ── Synthesis (GET /api/episodes/{id}/synthesis) ─────────────────────────
 
 export interface SynthesisEntry {
