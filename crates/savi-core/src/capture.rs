@@ -1,5 +1,10 @@
 use crate::event::now_ms;
 
+#[cfg(target_os = "macos")]
+pub mod macos;
+#[cfg(target_os = "macos")]
+pub use macos::CoreAudioTapSource;
+
 /// A chunk of captured system audio, attributed to a source app when the
 /// platform supports per-app capture.
 pub struct AudioChunk {
@@ -15,8 +20,9 @@ pub enum CaptureError {
     Unavailable(String),
 }
 
-/// The per-OS seam. Real implementations to come: macOS Core Audio process
-/// tap (14.4+), Windows WASAPI loopback, Linux PipeWire monitor.
+/// The per-OS seam. Implemented: macOS Core Audio process tap (14.4+,
+/// [`macos::CoreAudioTapSource`]). Still to come: Windows WASAPI loopback,
+/// Linux PipeWire monitor.
 pub trait CaptureSource: Send {
     fn name(&self) -> &'static str;
     fn start(&mut self) -> Result<(), CaptureError>;
@@ -69,9 +75,69 @@ impl CaptureSource for FakeCaptureSource {
     }
 }
 
+/// A short audio snippet held in memory for immediate local use (e.g. the
+/// desktop capture-test panel). Raw audio is never persisted or synced —
+/// hard product constraint — so there is deliberately no save/serialize
+/// support here.
+pub struct Snippet {
+    pub samples: Vec<f32>,
+    pub sample_rate_hz: u32,
+}
+
+/// Drive `source` until ~`duration` of audio is collected, then stop it.
+/// Deadline defaults to `2 × duration + 2 s` to absorb startup latency.
+pub fn record_snippet(
+    source: &mut dyn CaptureSource,
+    duration: std::time::Duration,
+) -> Result<Snippet, CaptureError> {
+    record_snippet_with_deadline(source, duration, duration * 2 + std::time::Duration::from_secs(2))
+}
+
+/// As [`record_snippet`], with an explicit wall-clock deadline. Returns
+/// whatever was captured when the deadline hits (possibly shorter than
+/// `duration`), or `Unavailable` if no audio arrived at all.
+pub fn record_snippet_with_deadline(
+    source: &mut dyn CaptureSource,
+    duration: std::time::Duration,
+    deadline: std::time::Duration,
+) -> Result<Snippet, CaptureError> {
+    source.start()?;
+    let deadline = std::time::Instant::now() + deadline;
+    let mut samples: Vec<f32> = Vec::new();
+    let mut sample_rate_hz = 0u32;
+    loop {
+        match source.poll_chunk() {
+            Some(chunk) => {
+                sample_rate_hz = chunk.sample_rate_hz;
+                samples.extend_from_slice(&chunk.samples);
+                let target = (duration.as_secs_f64() * sample_rate_hz as f64) as usize;
+                if target > 0 && samples.len() >= target {
+                    samples.truncate(target);
+                    break;
+                }
+            }
+            None => std::thread::sleep(std::time::Duration::from_millis(20)),
+        }
+        if std::time::Instant::now() >= deadline {
+            break;
+        }
+    }
+    source.stop();
+    if samples.is_empty() || sample_rate_hz == 0 {
+        return Err(CaptureError::Unavailable(
+            "no audio arrived before the recording deadline".into(),
+        ));
+    }
+    Ok(Snippet {
+        samples,
+        sample_rate_hz,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     #[test]
     fn fake_capture_lifecycle() {
@@ -88,5 +154,38 @@ mod tests {
         src.start().unwrap();
         src.stop();
         assert!(src.poll_chunk().is_none(), "no chunks after stop");
+    }
+
+    #[test]
+    fn record_snippet_collects_exactly_the_target_duration() {
+        // Fake source offers 3 × 1600 samples @ 16 kHz = 0.3 s; ask for 0.2 s.
+        let mut src = FakeCaptureSource::new(3);
+        let snippet = record_snippet(&mut src, Duration::from_millis(200)).unwrap();
+        assert_eq!(snippet.sample_rate_hz, 16_000);
+        assert_eq!(snippet.samples.len(), 3200, "truncated to the requested duration");
+    }
+
+    #[test]
+    fn record_snippet_returns_partial_capture_at_deadline() {
+        // Only 0.1 s is available but 1 s is requested: deadline wins.
+        let mut src = FakeCaptureSource::new(1);
+        let snippet = record_snippet_with_deadline(
+            &mut src,
+            Duration::from_secs(1),
+            Duration::from_millis(50),
+        )
+        .unwrap();
+        assert_eq!(snippet.samples.len(), 1600);
+    }
+
+    #[test]
+    fn record_snippet_errors_when_no_audio_arrives() {
+        let mut src = FakeCaptureSource::new(0);
+        let err = record_snippet_with_deadline(
+            &mut src,
+            Duration::from_secs(1),
+            Duration::from_millis(50),
+        );
+        assert!(err.is_err(), "empty capture should be an error");
     }
 }

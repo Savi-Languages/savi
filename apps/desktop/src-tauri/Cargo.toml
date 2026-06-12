@@ -19,3 +19,4 @@ savi-core = { path = "../../../crates/savi-core" }
 tauri = { version = "2.11.2", features = ["tray-icon"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
+base64 = "0.22"

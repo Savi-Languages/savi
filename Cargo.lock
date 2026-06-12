@@ -543,6 +543,7 @@ dependencies = [
 name = "desktop"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "savi-core",
  "serde",
  "serde_json",
@@ -2550,6 +2551,8 @@ dependencies = [
 name = "savi-core"
 version = "0.1.0"
 dependencies = [
+ "core-foundation",
+ "libc",
  "rusqlite",
  "serde",
  "serde_json",
