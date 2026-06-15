@@ -78,6 +78,12 @@ impl AppState {
         let ja = savi_core::analyzer::JaAnalyzer::new()
             .map_err(|e| ApiError::internal(format!("load ja analyzer: {e}")))?;
         analyzers.insert("ja".into(), Arc::new(ja));
+        // Recover any in-flight captures orphaned by a previous daemon exit:
+        // the first `global()` call scans `<library>/.capture/*/manifest.json`
+        // and rebuilds the in-memory sessions. Touching it here (rather than
+        // lazily on the first capture request) makes startup the recovery
+        // point, so a resumed episode is ready before the extension reconnects.
+        capture::CaptureManager::global(&config.library_dir);
         Ok(Arc::new(Self { store: Mutex::new(store), analyzers, config }))
     }
 
@@ -114,14 +120,21 @@ impl AppState {
     }
 }
 
-/// Episode ids are file stems — same traversal guard as condense.
+/// Episode ids are library-relative paths used as file stems. A valid id is
+/// either a flat single component (`ep1` — ingest/legacy) or a one-level
+/// subpath (`Show/Ep` — the per-show capture layout). Each component must be
+/// non-empty, not `.`/`..`, free of backslashes, and not start with a dot;
+/// at most one `/` is allowed (no `a/b/c`, no `/x`, no `x/`). This is the
+/// traversal guard for every `library_dir.join(id)` path build.
 fn valid_id(id: &str) -> bool {
-    !id.is_empty()
-        && id != "."
-        && id != ".."
-        && !id.contains('/')
-        && !id.contains('\\')
-        && !id.contains("..")
+    if id.is_empty() || id.contains('\\') {
+        return false;
+    }
+    let components: Vec<&str> = id.split('/').collect();
+    if components.is_empty() || components.len() > 2 {
+        return false;
+    }
+    components.iter().all(|c| !c.is_empty() && *c != "." && *c != ".." && !c.starts_with('.'))
 }
 
 // ── Errors ───────────────────────────────────────────────────────────────
@@ -281,23 +294,44 @@ pub struct EpisodeSummary {
 async fn list_episodes(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    let library = &state.config.library_dir;
     let mut episodes = Vec::new();
-    let entries = std::fs::read_dir(&state.config.library_dir)
-        .map_err(|e| ApiError::internal(format!("library dir: {e}")))?;
+    let entries =
+        std::fs::read_dir(library).map_err(|e| ApiError::internal(format!("library dir: {e}")))?;
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
-        let Some(id) = name.strip_suffix(".sidecar.json") else { continue };
-        let Ok(sidecar) = state.load_sidecar(id) else { continue };
-        episodes.push(EpisodeSummary {
-            id: id.to_string(),
-            title: sidecar.title.clone(),
-            lang: sidecar.lang.clone(),
-            line_count: sidecar.lines.len(),
-            duration_ms: sidecar.lines.last().map(|l| l.end_ms).unwrap_or(0),
-        });
+        if let Some(stem) = name.strip_suffix(".sidecar.json") {
+            // Flat legacy episode: `<library>/<id>.sidecar.json`.
+            push_episode(&state, stem.to_string(), &mut episodes);
+        } else if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+            // Per-show folder: `<library>/<show>/<ep>.sidecar.json` (one level
+            // deep only — captures live exactly one folder under the root).
+            // `.capture` (the in-flight working dir) has no sidecars, so it
+            // contributes nothing.
+            let Ok(inner) = std::fs::read_dir(entry.path()) else { continue };
+            for sub in inner.flatten() {
+                let sub_name = sub.file_name().to_string_lossy().to_string();
+                let Some(stem) = sub_name.strip_suffix(".sidecar.json") else { continue };
+                push_episode(&state, format!("{name}/{stem}"), &mut episodes);
+            }
+        }
     }
     episodes.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(Json(serde_json::json!({ "episodes": episodes })))
+}
+
+/// Load `id`'s sidecar and append its summary; silently skip ids that don't
+/// pass `valid_id` or whose sidecar is missing/corrupt (keeps a bad file from
+/// breaking the whole listing).
+fn push_episode(state: &AppState, id: String, episodes: &mut Vec<EpisodeSummary>) {
+    let Ok(sidecar) = state.load_sidecar(&id) else { return };
+    episodes.push(EpisodeSummary {
+        title: sidecar.title.clone(),
+        lang: sidecar.lang.clone(),
+        line_count: sidecar.lines.len(),
+        duration_ms: sidecar.lines.last().map(|l| l.end_ms).unwrap_or(0),
+        id,
+    });
 }
 
 async fn get_episode(
@@ -623,7 +657,9 @@ impl From<capture::CaptureError> for ApiError {
             CE::NoSubtitles | CE::NoSegments | CE::RateOutOfRange(_) => {
                 ApiError::bad_request(e.to_string())
             }
-            CE::Io(_) | CE::Ffmpeg { .. } | CE::Condense(_) => ApiError::internal(e.to_string()),
+            CE::Io(_) | CE::Ffmpeg { .. } | CE::Condense(_) | CE::Manifest(_) => {
+                ApiError::internal(e.to_string())
+            }
         }
     }
 }
@@ -632,19 +668,29 @@ impl From<capture::CaptureError> for ApiError {
 #[serde(rename_all = "camelCase")]
 struct CaptureStartBody {
     episode_id: String,
+    show: Option<String>,
     title: Option<String>,
     lang: Option<String>,
 }
 
+/// Start (or resume) a capture. The `episodeId` is the platform-stable id the
+/// extension derives (e.g. `netflix:<videoId>`); `show`/`title` are scraped
+/// page metadata. The returned `captureId` is deterministic
+/// (`safe(episodeId)`), so re-starting the same episode resumes it.
+///
+/// Note: `episodeId` here is NOT a library id — it can contain `:` and other
+/// characters `valid_id` rejects. We only reject the trivially empty case;
+/// `safe()` makes it filesystem-safe for the working dir, and the final
+/// library id is derived from the sanitized show/title at finish.
 async fn post_capture_start(
     State(state): State<Arc<AppState>>,
     Json(body): Json<CaptureStartBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    if !valid_id(&body.episode_id) {
-        return Err(ApiError::bad_request("invalid episode id"));
+    if body.episode_id.trim().is_empty() {
+        return Err(ApiError::bad_request("episodeId is required"));
     }
     let manager = capture::CaptureManager::global(&state.config.library_dir);
-    let capture_id = manager.start(body.episode_id, body.title, body.lang)?;
+    let capture_id = manager.start(body.episode_id, body.show, body.title, body.lang)?;
     Ok(Json(serde_json::json!({ "captureId": capture_id })))
 }
 
@@ -715,7 +761,9 @@ async fn post_capture_finish(
         .await
         .map_err(|e| ApiError::internal(format!("capture task: {e}")))??;
     Ok(Json(serde_json::json!({
-        "episodeId": output.condense.audio_path.file_stem().and_then(|s| s.to_str()),
+        // Relative library id `<show>/<episode>` — what the library API now
+        // addresses this episode by (not the flat file stem).
+        "episodeId": output.library_id,
         "segmentsStitched": output.segments_stitched,
         "totalLines": output.condense.total_lines,
         "keptDurationMs": output.condense.kept_duration_ms,

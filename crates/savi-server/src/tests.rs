@@ -41,14 +41,16 @@ impl Analyzer for FakeAnalyzer {
 
 struct TestEnv {
     state: Arc<AppState>,
-    _library: tempfile::TempDir,
+    // `None` for capture-route envs, whose library lives under a leaked,
+    // process-stable base (see `capture_test_env`) so the global
+    // `CaptureManager` OnceLock root is never yanked by a TempDir drop.
+    _library: Option<tempfile::TempDir>,
 }
 
-fn test_env() -> TestEnv {
-    let library = tempfile::tempdir().unwrap();
+fn make_state(library_dir: PathBuf) -> Arc<AppState> {
     let config = ServerConfig {
-        library_dir: library.path().to_path_buf(),
-        db_path: library.path().join("savi.db"),
+        db_path: library_dir.join("savi.db"),
+        library_dir,
         token: TOKEN.into(),
         default_lang: "xx".into(),
         anki_url: "http://127.0.0.1:1".into(), // nothing listens — upstream errors only
@@ -56,8 +58,32 @@ fn test_env() -> TestEnv {
     let store = EventStore::open(&config.db_path).unwrap();
     let mut analyzers: HashMap<String, Arc<dyn Analyzer>> = HashMap::new();
     analyzers.insert("xx".into(), Arc::new(FakeAnalyzer));
-    let state = Arc::new(AppState { store: Mutex::new(store), analyzers, config });
-    TestEnv { state, _library: library }
+    Arc::new(AppState { store: Mutex::new(store), analyzers, config })
+}
+
+fn test_env() -> TestEnv {
+    let library = tempfile::tempdir().unwrap();
+    let state = make_state(library.path().to_path_buf());
+    TestEnv { state, _library: Some(library) }
+}
+
+/// Env for tests that drive `CaptureManager::global()`. That manager is a
+/// process-wide `OnceLock` keyed off the FIRST caller's library root, so if
+/// that root were a per-test `TempDir` a concurrent test dropping its TempDir
+/// could delete the directory mid-flight (→ spurious 500s). We anchor capture
+/// libraries under a single leaked base dir that lives for the whole test
+/// process; each env still gets a unique subdir for store/sidecar isolation.
+fn capture_test_env() -> TestEnv {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static BASE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    // `keep()` leaks the TempDir (no auto-cleanup) so the dir backing the
+    // global CaptureManager root survives the whole process.
+    let base = BASE.get_or_init(|| tempfile::tempdir().unwrap().keep());
+    let n = SEQ.fetch_add(1, Ordering::Relaxed);
+    let library = base.join(format!("cap-env-{n}"));
+    std::fs::create_dir_all(&library).unwrap();
+    TestEnv { state: make_state(library), _library: None }
 }
 
 fn write_sidecar(env: &TestEnv, id: &str, lang: Option<&str>, lines: &[(usize, &str, i64, i64)]) {
@@ -74,11 +100,12 @@ fn write_sidecar(env: &TestEnv, id: &str, lang: Option<&str>, lines: &[(usize, &
         "title": id, "source": null, "lang": lang,
         "spans": [], "lines": lines_json
     });
-    std::fs::write(
-        env.state.sidecar_path(id),
-        serde_json::to_string_pretty(&sidecar).unwrap(),
-    )
-    .unwrap();
+    let path = env.state.sidecar_path(id);
+    // Subfolder ids (`Show/Ep`) need their show dir created first.
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    std::fs::write(path, serde_json::to_string_pretty(&sidecar).unwrap()).unwrap();
 }
 
 async fn send(env: &TestEnv, req: Request<Body>) -> (StatusCode, serde_json::Value) {
@@ -146,6 +173,23 @@ async fn auth_accepts_header_and_query_token() {
     assert_eq!(status, StatusCode::OK);
 }
 
+// ── Id validation ────────────────────────────────────────────────────────
+
+#[test]
+fn valid_id_accepts_flat_and_one_level_rejects_traversal() {
+    // Accept: flat legacy ids and one-level `Show/Ep` subpaths.
+    for ok in ["ep1", "Show/Ep", "ep-test", "ep_1", "My Show/Chapter 1", "呪術廻戦/第1話"] {
+        assert!(valid_id(ok), "expected valid: {ok:?}");
+    }
+    // Reject: traversal, absolute/trailing slashes, too-deep, dotfiles, empties.
+    for bad in [
+        "", ".", "..", "../x", "a/..", "a/b/c", "/x", "x/", ".hidden", "Show/.hidden", "a\\b",
+        "..\\x", "a/b/", "/", "//",
+    ] {
+        assert!(!valid_id(bad), "expected invalid: {bad:?}");
+    }
+}
+
 // ── Episodes ─────────────────────────────────────────────────────────────
 
 #[tokio::test]
@@ -162,6 +206,58 @@ async fn episodes_lists_library_with_metadata() {
     assert_eq!(eps[0]["lineCount"], 2);
     assert_eq!(eps[0]["durationMs"], 3000);
     assert_eq!(eps[1]["lang"], serde_json::Value::Null);
+}
+
+#[tokio::test]
+async fn episodes_lists_both_subfolder_and_flat_legacy_ids() {
+    let env = test_env();
+    // Flat legacy episode at the library root…
+    write_sidecar(&env, "legacy-ep", Some("xx"), &[(0, "hola", 0, 1000)]);
+    // …and two captured episodes nested under per-show folders.
+    write_sidecar(&env, "My Show/Chapter One", Some("xx"), &[(0, "uno", 0, 1500), (1, "dos", 1500, 3300)]);
+    write_sidecar(&env, "Other Show/Pilot", None, &[(0, "tres", 0, 700)]);
+
+    let (status, body) = send(&env, get("/api/episodes")).await;
+    assert_eq!(status, StatusCode::OK);
+    let eps = body["episodes"].as_array().unwrap();
+    let ids: Vec<&str> = eps.iter().map(|e| e["id"].as_str().unwrap()).collect();
+    // Sorted by id; subfolder ids are the relative `<show>/<ep>` path.
+    assert_eq!(ids, vec!["My Show/Chapter One", "Other Show/Pilot", "legacy-ep"]);
+
+    let chapter = eps.iter().find(|e| e["id"] == "My Show/Chapter One").unwrap();
+    assert_eq!(chapter["lineCount"], 2);
+    assert_eq!(chapter["durationMs"], 3300);
+}
+
+#[tokio::test]
+async fn synthesis_and_audio_resolve_a_subfolder_id() {
+    let env = test_env();
+    // A captured episode lives under `<library>/<show>/<ep>.*`.
+    write_sidecar(&env, "My Show/Chapter One", Some("xx"), &[(0, "kotoba mono", 0, 2000)]);
+    std::fs::write(env.state.audio_path("My Show/Chapter One"), b"0123456789").unwrap();
+
+    // The slash inside the id is sent percent-encoded (`%2F`) so it stays one
+    // path segment for `{id}` to capture; axum decodes it back to "My Show/
+    // Chapter One" in the Path extractor. Spaces are `%20`.
+    let (status, body) = send(&env, get("/api/episodes/My%20Show%2FChapter%20One/synthesis")).await;
+    assert_eq!(status, StatusCode::OK, "synthesis body: {body}");
+    assert_eq!(body["episodeId"], "My Show/Chapter One");
+    assert_eq!(body["new"].as_array().unwrap().len(), 2); // kotoba mono
+
+    // audio serves the nested file, with Range support.
+    let (status, _) = send(&env, get("/api/episodes/My%20Show%2FChapter%20One/audio")).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let ranged = Request::builder()
+        .uri("/api/episodes/My%20Show%2FChapter%20One/audio")
+        .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+        .header(header::RANGE, "bytes=0-3")
+        .body(Body::empty())
+        .unwrap();
+    let res = build_router(env.state.clone()).oneshot(ranged).await.unwrap();
+    assert_eq!(res.status(), StatusCode::PARTIAL_CONTENT);
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(&bytes[..], b"0123");
 }
 
 #[tokio::test]
@@ -590,19 +686,26 @@ async fn capture_session_through_routes_produces_an_episode() {
         eprintln!("skipping capture route test: ffmpeg not on PATH");
         return;
     }
-    let env = test_env();
+    let env = capture_test_env();
     let work = tempfile::tempdir().unwrap();
 
     let (status, body) = send(
         &env,
         post_json(
             "/api/capture/start",
-            serde_json::json!({ "episodeId": "cap-route-ep", "title": "Captured", "lang": "xx" }),
+            serde_json::json!({
+                "episodeId": "netflix:cap-route-ep",
+                "show": "Demo Show",
+                "title": "Captured",
+                "lang": "xx"
+            }),
         ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
     let capture_id = body["captureId"].as_str().unwrap().to_string();
+    // captureId is the deterministic safe() key of the episodeId.
+    assert_eq!(capture_id, "netflix_cap-route-ep");
 
     // One 4s tone segment at media time 0, posted as two chunks.
     let wav = work.path().join("seg.wav");
@@ -650,8 +753,11 @@ async fn capture_session_through_routes_produces_an_episode() {
     assert_eq!(status, StatusCode::OK, "finish body: {body}");
     assert_eq!(body["segmentsStitched"], 1);
     assert_eq!(body["totalLines"], 1);
+    // finish reports the relative library id `<show>/<episode>` (sanitized).
+    assert_eq!(body["episodeId"], "Demo Show/Captured");
 
-    // The captured episode is a first-class library citizen.
+    // The captured episode is a first-class library citizen under its show
+    // folder (not a flat root file).
     let (_, listing) = send(&env, get("/api/episodes")).await;
     let ids: Vec<&str> = listing["episodes"]
         .as_array()
@@ -659,7 +765,7 @@ async fn capture_session_through_routes_produces_an_episode() {
         .iter()
         .map(|e| e["id"].as_str().unwrap())
         .collect();
-    assert!(ids.contains(&"cap-route-ep"), "episodes: {ids:?}");
+    assert!(ids.contains(&"Demo Show/Captured"), "episodes: {ids:?}");
 
     // Finishing twice is a clean 404, not a panic.
     let (status, _) = send(
@@ -672,7 +778,7 @@ async fn capture_session_through_routes_produces_an_episode() {
 
 #[tokio::test]
 async fn capture_finish_without_subtitles_is_a_clear_400() {
-    let env = test_env();
+    let env = capture_test_env();
     let (_, body) = send(
         &env,
         post_json("/api/capture/start", serde_json::json!({ "episodeId": "cap-nosubs" })),
@@ -696,6 +802,43 @@ async fn capture_finish_without_subtitles_is_a_clear_400() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(body["error"].as_str().unwrap().contains("subtitles"), "body: {body}");
+}
+
+#[tokio::test]
+async fn capture_start_twice_returns_same_capture_id_and_resumes() {
+    // Route-level resume contract: the captureId is `safe(episodeId)`, so two
+    // `capture/start` calls for the same episode return the SAME id (and the
+    // second resumes the existing session rather than minting a new one). The
+    // segment-accumulation half of resume is proven against a dedicated root
+    // in capture.rs's `start_twice_with_same_episode_resumes_and_accumulates_
+    // segments` (the global-manager OnceLock makes filesystem assertions here
+    // shared-state-dependent, so we keep this test to the deterministic id
+    // contract).
+    let env = capture_test_env();
+
+    let start = |show: &str| {
+        post_json(
+            "/api/capture/start",
+            serde_json::json!({
+                "episodeId": "netflix:resume-me",
+                "show": show,
+                "title": "Half Watched",
+                "lang": "xx"
+            }),
+        )
+    };
+
+    let (status, body) = send(&env, start("Resume Show")).await;
+    assert_eq!(status, StatusCode::OK);
+    let first = body["captureId"].as_str().unwrap().to_string();
+    assert_eq!(first, "netflix_resume-me", "captureId = safe(episodeId)");
+
+    // Re-starting the SAME episode returns the SAME captureId (resume), not a
+    // fresh random session — this is what makes "watch half today, half
+    // tomorrow" land in one working dir.
+    let (status, body) = send(&env, start("Resume Show")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["captureId"].as_str().unwrap(), first, "same episode → same captureId");
 }
 
 // ── Anki (no live Anki: upstream error mapping only) ─────────────────────

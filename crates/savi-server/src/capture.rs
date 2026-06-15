@@ -8,7 +8,11 @@
 //! subtitle timestamps (design doc, Milestone 2).
 //!
 //! Contract (all under the bearer token, like every /api route):
-//!   POST /api/capture/start    {episodeId, title?, lang?} → {captureId}
+//!   POST /api/capture/start    {episodeId, show?, title?, lang?} → {captureId}
+//!     captureId = safe(episodeId), deterministic — resend the same
+//!     episodeId to RESUME (append to the existing session). episodeId may
+//!     contain ':' (e.g. "netflix:81932329") and is NOT run through valid_id.
+//!     show/title set the output path <show>/<episode>.m4a.
 //!   POST /api/capture/chunk?captureId=&segmentId=&mediaTimeMs=&rate=
 //!        raw body bytes (audio/webm from MediaRecorder; any
 //!        ffmpeg-readable container works) — mediaTimeMs/rate are read
@@ -26,6 +30,76 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
+/// Filesystem-safe, **deterministic** key for an episode id. The SAME
+/// `episode_id` always maps to the SAME key (and thus the same working dir),
+/// which is what makes resume work: `capture/start` for an episode whose dir
+/// already exists reopens it. Path-unsafe characters (`/`, `\`, `:`, control
+/// chars, and a handful of shell/Windows-reserved glyphs) collapse to a
+/// single `_`; the result is never empty and never `.`/`..`.
+///
+/// This is the working-dir name (one path component) — it intentionally
+/// strips ALL slashes, unlike [`sanitize`] (which keeps spaces/unicode for
+/// human-facing show/episode folder names but is still single-level).
+pub fn safe(episode_id: &str) -> String {
+    let mut out = String::with_capacity(episode_id.len());
+    let mut last_underscore = false;
+    for ch in episode_id.chars() {
+        // Allow ASCII alphanumerics, `.`, `-`, and `_`; replace everything
+        // else (path separators, `:`, control chars, unicode, spaces) with a
+        // single `_`. Keeping `.` here is fine — we reject the pure "." / ".."
+        // results below — and it preserves readability of ids like
+        // "host:slug.v2".
+        let keep = ch.is_ascii_alphanumeric() || ch == '.' || ch == '-' || ch == '_';
+        if keep {
+            out.push(ch);
+            last_underscore = false;
+        } else if !last_underscore {
+            out.push('_');
+            last_underscore = true;
+        }
+    }
+    // A leading dot would let "." / ".." (or ".foo" hidden dirs) slip through;
+    // collapse a fully-dotted or empty result to a stable placeholder.
+    if out.is_empty() || out.chars().all(|c| c == '.') {
+        return "_".to_string();
+    }
+    out
+}
+
+/// Sanitize a human-facing label (show or episode title) into a single-level
+/// filesystem name. Unlike [`safe`], this KEEPS spaces and unicode (Japanese
+/// titles must survive) — it only strips/replaces what the filesystem or the
+/// one-level library layout can't tolerate: path separators (`/`, `\`), the
+/// Windows-hostile `:`, a leading dot (would hide the file / create `..`),
+/// and any control characters. Trailing whitespace/dots are trimmed. An empty
+/// result returns `None` so callers can fall back (`Unknown Show` / captureId).
+pub fn sanitize(label: &str) -> Option<String> {
+    let replaced: String = label
+        .chars()
+        .map(|ch| {
+            if ch == '/' || ch == '\\' || ch == ':' || ch.is_control() {
+                ' '
+            } else {
+                ch
+            }
+        })
+        .collect();
+    // Trim surrounding whitespace and leading dots (so ".." / ".hidden" can't
+    // appear as a component). Trailing dots/spaces are stripped too (Windows
+    // forbids them on a name's tail).
+    let trimmed = replaced
+        .trim()
+        .trim_start_matches('.')
+        .trim_matches(|c: char| c.is_whitespace())
+        .trim_end_matches('.')
+        .trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
 /// One recorded segment: contiguous audio starting at a media-time offset.
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -41,6 +115,7 @@ pub struct SegmentMeta {
 pub struct CaptureSession {
     pub capture_id: String,
     pub episode_id: String,
+    pub show: Option<String>,
     pub title: Option<String>,
     pub lang: Option<String>,
     pub dir: PathBuf,
@@ -64,6 +139,127 @@ pub enum CaptureError {
     Ffmpeg { status: i32, stderr: String },
     #[error("condense: {0}")]
     Condense(#[from] savi_core::condense::CondenseError),
+    #[error("manifest: {0}")]
+    Manifest(#[from] serde_json::Error),
+}
+
+// ── On-disk manifest (persistence + restart recovery) ───────────────────────
+
+/// One segment as stored in `manifest.json`. The audio bytes live in `file`
+/// (a bare filename, relative to the working dir — the dir can be relocated
+/// without rewriting the manifest); the absolute path is reconstructed on
+/// load.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ManifestSegment {
+    segment_id: String,
+    media_time_ms: i64,
+    rate: f32,
+    bytes: u64,
+    file: String,
+}
+
+/// `(content, format)` subtitles, as stored in the manifest.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ManifestSubtitles {
+    content: String,
+    format: String,
+}
+
+/// The complete on-disk session state. Written on start, on every
+/// `append_chunk`, and on `set_subtitles`, so a daemon restart can rebuild
+/// the in-memory session from disk (the `.webm` bytes were never lost — only
+/// this segment→media-time/rate map was, before v2).
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Manifest {
+    episode_id: String,
+    capture_id: String,
+    show: Option<String>,
+    title: Option<String>,
+    lang: Option<String>,
+    subtitles: Option<ManifestSubtitles>,
+    segments: Vec<ManifestSegment>,
+}
+
+impl Manifest {
+    const FILE: &'static str = "manifest.json";
+
+    /// Snapshot a live session into its serializable manifest form.
+    fn from_session(session: &CaptureSession) -> Self {
+        Manifest {
+            episode_id: session.episode_id.clone(),
+            capture_id: session.capture_id.clone(),
+            show: session.show.clone(),
+            title: session.title.clone(),
+            lang: session.lang.clone(),
+            subtitles: session
+                .subtitles
+                .as_ref()
+                .map(|(content, format)| ManifestSubtitles {
+                    content: content.clone(),
+                    format: format.clone(),
+                }),
+            segments: session
+                .segments
+                .iter()
+                .map(|s| ManifestSegment {
+                    segment_id: s.segment_id.clone(),
+                    media_time_ms: s.media_time_ms,
+                    rate: s.rate,
+                    bytes: s.bytes,
+                    // File name only — the dir is implied by where the
+                    // manifest lives, so the working dir stays relocatable.
+                    file: s
+                        .path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| format!("{}.webm", s.segment_id)),
+                })
+                .collect(),
+        }
+    }
+
+    /// Rebuild a live session from a manifest found under `dir`, restoring
+    /// absolute segment paths (`dir.join(file)`).
+    fn into_session(self, dir: PathBuf) -> CaptureSession {
+        let segments = self
+            .segments
+            .into_iter()
+            .map(|s| SegmentMeta {
+                path: dir.join(&s.file),
+                segment_id: s.segment_id,
+                media_time_ms: s.media_time_ms,
+                rate: s.rate,
+                bytes: s.bytes,
+            })
+            .collect();
+        CaptureSession {
+            capture_id: self.capture_id,
+            episode_id: self.episode_id,
+            show: self.show,
+            title: self.title,
+            lang: self.lang,
+            dir,
+            segments,
+            subtitles: self.subtitles.map(|s| (s.content, s.format)),
+        }
+    }
+}
+
+/// Persist a session's manifest atomically (write to a temp sibling, then
+/// rename) so a concurrent reader/crash never sees a half-written file. The
+/// manager holds its `Mutex` across this call, so writers don't race each
+/// other; the temp+rename guards readers (and `reload` on a fresh process).
+fn write_manifest(session: &CaptureSession) -> Result<(), CaptureError> {
+    let manifest = Manifest::from_session(session);
+    let json = serde_json::to_string_pretty(&manifest)?;
+    let final_path = session.dir.join(Manifest::FILE);
+    let tmp_path = session.dir.join(format!("{}.tmp", Manifest::FILE));
+    std::fs::write(&tmp_path, json)?;
+    std::fs::rename(&tmp_path, &final_path)?;
+    Ok(())
 }
 
 /// In-memory session registry. Daemon-scale (one user, a handful of
@@ -78,37 +274,113 @@ static MANAGER: OnceLock<CaptureManager> = OnceLock::new();
 
 impl CaptureManager {
     /// Global accessor; `root` is only used on first call (library/.capture).
+    /// On that first init the manager **reloads any open sessions from disk**
+    /// (`.capture/*/manifest.json`) so a daemon restart/crash/sleep doesn't
+    /// orphan an in-flight capture.
     pub fn global(root: &Path) -> &'static CaptureManager {
-        MANAGER.get_or_init(|| CaptureManager {
-            sessions: Mutex::new(HashMap::new()),
-            root: root.join(".capture"),
+        MANAGER.get_or_init(|| {
+            let manager = CaptureManager {
+                sessions: Mutex::new(HashMap::new()),
+                root: root.join(".capture"),
+            };
+            if let Err(e) = manager.reload() {
+                eprintln!("savi: capture session reload failed: {e}");
+            }
+            manager
         })
     }
 
+    /// Scan `<root>/.capture/*/manifest.json` and load each into the
+    /// in-memory session map, rebuilding `SegmentMeta` from the manifest (the
+    /// `.webm` files are already on disk). Idempotent — re-keys by captureId,
+    /// so calling it twice just overwrites with the same data. A working dir
+    /// without a readable/parseable manifest is skipped, not fatal.
+    pub fn reload(&self) -> Result<(), CaptureError> {
+        let entries = match std::fs::read_dir(&self.root) {
+            Ok(e) => e,
+            // No `.capture` dir yet → nothing to recover.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e.into()),
+        };
+        let mut sessions = self.sessions.lock().unwrap();
+        for entry in entries.flatten() {
+            let dir = entry.path();
+            if !dir.is_dir() {
+                continue;
+            }
+            let manifest_path = dir.join(Manifest::FILE);
+            let raw = match std::fs::read_to_string(&manifest_path) {
+                Ok(raw) => raw,
+                Err(_) => continue, // no manifest in this dir — skip
+            };
+            match serde_json::from_str::<Manifest>(&raw) {
+                Ok(manifest) => {
+                    let session = manifest.into_session(dir);
+                    sessions.insert(session.capture_id.clone(), session);
+                }
+                Err(e) => eprintln!("savi: ignoring corrupt manifest {}: {e}", manifest_path.display()),
+            }
+        }
+        Ok(())
+    }
+
+    /// Start (or **resume**) a capture for `episode_id`. The capture id is
+    /// `safe(episode_id)` — deterministic, so the same episode always maps to
+    /// the same working dir. If a session for that id is already in memory OR
+    /// a `manifest.json` exists on disk, it is RESUMED (loaded, kept for
+    /// appending) instead of recreated; new segments append (fresh
+    /// segmentIds) and overlaps resolve via last-take-wins at finish. Returns
+    /// the (stable) capture id.
     pub fn start(
         &self,
         episode_id: String,
+        show: Option<String>,
         title: Option<String>,
         lang: Option<String>,
     ) -> Result<String, CaptureError> {
-        let capture_id = uuid::Uuid::new_v4().simple().to_string();
+        let capture_id = safe(&episode_id);
         let dir = self.root.join(&capture_id);
+        let mut sessions = self.sessions.lock().unwrap();
+
+        // Already live in memory → resume as-is (keep its segments/subtitles).
+        if sessions.contains_key(&capture_id) {
+            return Ok(capture_id);
+        }
+
+        // On disk from a previous process → reload and resume.
+        let manifest_path = dir.join(Manifest::FILE);
+        if manifest_path.exists() {
+            if let Ok(raw) = std::fs::read_to_string(&manifest_path) {
+                if let Ok(manifest) = serde_json::from_str::<Manifest>(&raw) {
+                    sessions.insert(capture_id.clone(), manifest.into_session(dir));
+                    return Ok(capture_id);
+                }
+            }
+            // Manifest unreadable/corrupt → fall through and start fresh
+            // (overwriting the bad manifest), so a poisoned file can't wedge
+            // an episode forever.
+        }
+
         std::fs::create_dir_all(&dir)?;
         let session = CaptureSession {
             capture_id: capture_id.clone(),
             episode_id,
+            show,
             title,
             lang,
             dir,
             segments: Vec::new(),
             subtitles: None,
         };
-        self.sessions.lock().unwrap().insert(capture_id.clone(), session);
+        write_manifest(&session)?;
+        sessions.insert(capture_id.clone(), session);
         Ok(capture_id)
     }
 
     /// First chunk of a segment creates it (recording mediaTimeMs + rate);
-    /// later chunks with the same segment_id append bytes.
+    /// later chunks with the same segment_id append bytes. The manifest is
+    /// rewritten after every chunk so a restart recovers the exact byte/rate
+    /// state.
     pub fn append_chunk(
         &self,
         capture_id: &str,
@@ -140,6 +412,7 @@ impl CaptureManager {
         };
         let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
         file.write_all(bytes)?;
+        write_manifest(session)?;
         Ok(bytes.len() as u64)
     }
 
@@ -152,6 +425,7 @@ impl CaptureManager {
         let mut sessions = self.sessions.lock().unwrap();
         let session = sessions.get_mut(capture_id).ok_or(CaptureError::UnknownSession)?;
         session.subtitles = Some((content, format));
+        write_manifest(session)?;
         Ok(())
     }
 
@@ -366,9 +640,19 @@ pub fn stitch_to_wav(steps: &[StitchStep], out_wav: &Path) -> Result<(), Capture
 pub struct FinishOutput {
     pub condense: savi_core::condense::CondenseOutput,
     pub segments_stitched: usize,
+    /// Relative library id of the finished episode: `<safeShow>/<safeEpisode>`
+    /// (the new per-show layout). This is what the library API addresses the
+    /// episode by, and what `post_capture_finish` reports as `episodeId`.
+    pub library_id: String,
 }
 
 /// Stitch + condense + clean up. Blocking — call via `spawn_blocking`.
+///
+/// The condensed episode is written under a **per-show folder**:
+/// `<library>/<safeShow>/<safeEpisode>.m4a` + `.sidecar.json`, where
+/// `safeShow = sanitize(show)` (or `Unknown Show`) and
+/// `safeEpisode = sanitize(title)` (or the captureId). The `.capture/<id>`
+/// working dir is removed at the end — its segments are temporaries.
 pub fn finish_session(
     session: CaptureSession,
     library_dir: &Path,
@@ -400,11 +684,20 @@ pub fn finish_session(
     let subs_path = session.dir.join(format!("subs.{format}"));
     std::fs::write(&subs_path, content)?;
 
-    let output =
-        savi_core::condense::condense(&subs_path, &stitched, library_dir, &session.episode_id)?;
+    // Per-show layout: <library>/<safeShow>/<safeEpisode>.{m4a,sidecar.json}.
+    // safeEpisode comes from the human title; the captureId is the fallback.
+    // condense() rejects ids containing '/' and writes <out_dir>/<id>.*, so we
+    // pass the show folder as out_dir and the bare episode name as the id.
+    let safe_show = session.show.as_deref().and_then(sanitize).unwrap_or_else(|| "Unknown Show".to_string());
+    let safe_episode =
+        session.title.as_deref().and_then(sanitize).unwrap_or_else(|| session.capture_id.clone());
+    let show_dir = library_dir.join(&safe_show);
+    std::fs::create_dir_all(&show_dir)?;
 
-    // Patch sidecar metadata like /api/ingest does.
-    let sidecar_path = library_dir.join(format!("{}.sidecar.json", session.episode_id));
+    let output = savi_core::condense::condense(&subs_path, &stitched, &show_dir, &safe_episode)?;
+
+    // Patch sidecar metadata like /api/ingest does (at the new per-show path).
+    let sidecar_path = show_dir.join(format!("{safe_episode}.sidecar.json"));
     if let Ok(raw) = std::fs::read_to_string(&sidecar_path) {
         if let Ok(mut sidecar) = serde_json::from_str::<savi_core::condense::Sidecar>(&raw) {
             if session.title.is_some() {
@@ -427,7 +720,11 @@ pub fn finish_session(
         .collect::<std::collections::HashSet<_>>()
         .len();
     let _ = std::fs::remove_dir_all(&session.dir);
-    Ok(FinishOutput { condense: output, segments_stitched })
+    Ok(FinishOutput {
+        condense: output,
+        segments_stitched,
+        library_id: format!("{safe_show}/{safe_episode}"),
+    })
 }
 
 #[cfg(test)]
@@ -549,7 +846,7 @@ mod tests {
             sessions: Mutex::new(HashMap::new()),
             root: tmp.path().join(".capture"),
         };
-        let id = mgr.start("ep1".into(), Some("T".into()), Some("ja".into())).unwrap();
+        let id = mgr.start("ep1".into(), None, Some("T".into()), Some("ja".into())).unwrap();
 
         mgr.append_chunk(&id, "seg0", 0, 1.0, b"abc").unwrap();
         mgr.append_chunk(&id, "seg0", 999, 9.0, b"def").unwrap(); // appended: meta ignored
@@ -572,7 +869,7 @@ mod tests {
             sessions: Mutex::new(HashMap::new()),
             root: tmp.path().join(".capture"),
         };
-        let id = mgr.start("ep1".into(), None, None).unwrap();
+        let id = mgr.start("ep1".into(), None, None, None).unwrap();
         mgr.append_chunk(&id, "s", 0, 1.0, b"x").unwrap();
         let session = mgr.take(&id).unwrap();
         assert!(matches!(
@@ -605,7 +902,9 @@ mod tests {
 
         // Two 3s tone "segments": seg A at media 0ms, seg B at media 6000ms
         // (a 3s gap, as if the user paused). Subtitles span both segments.
-        let id = mgr.start("cap-ep".into(), Some("Captured".into()), Some("ja".into())).unwrap();
+        let id = mgr
+            .start("cap-ep".into(), Some("My Show".into()), Some("Captured".into()), Some("ja".into()))
+            .unwrap();
         for (name, freq, at) in [("a", 440, 0i64), ("b", 660, 6000i64)] {
             let wav = tmp.path().join(format!("{name}.wav"));
             let ok = std::process::Command::new("ffmpeg")
@@ -628,14 +927,22 @@ mod tests {
         let out = finish_session(session, &library).unwrap();
         assert_eq!(out.segments_stitched, 2);
         assert_eq!(out.condense.total_lines, 2);
-        assert!(library.join("cap-ep.m4a").exists());
+
+        // Per-show layout: <library>/<safeShow>/<safeEpisode>.m4a, NOT a flat
+        // <episodeId>.m4a at the library root.
+        assert_eq!(out.library_id, "My Show/Captured");
+        let show_dir = library.join("My Show");
+        assert!(show_dir.join("Captured.m4a").exists(), "expected per-show m4a");
+        assert!(!library.join("cap-ep.m4a").exists(), "flat path must NOT exist");
+        assert!(!library.join("Captured.m4a").exists(), "episode must live under the show dir");
 
         // Sidecar metadata patched; both lines survived the stitch+condense
         // (line 2 lives entirely inside segment B's media-time placement —
         // if wall-clock concatenation had been used it would sit in silence).
-        let sidecar: savi_core::condense::Sidecar =
-            serde_json::from_str(&std::fs::read_to_string(library.join("cap-ep.sidecar.json")).unwrap())
-                .unwrap();
+        let sidecar: savi_core::condense::Sidecar = serde_json::from_str(
+            &std::fs::read_to_string(show_dir.join("Captured.sidecar.json")).unwrap(),
+        )
+        .unwrap();
         assert_eq!(sidecar.title.as_deref(), Some("Captured"));
         assert_eq!(sidecar.lang.as_deref(), Some("ja"));
         assert_eq!(sidecar.lines.len(), 2);
@@ -666,7 +973,7 @@ mod tests {
             .output()
             .ok()?;
         let stderr = String::from_utf8_lossy(&out.stderr);
-        stderr.split("mean_volume:").nth(1)?.trim().split_whitespace().next()?.parse::<f64>().ok()
+        stderr.split("mean_volume:").nth(1)?.split_whitespace().next()?.parse::<f64>().ok()
     }
 
     #[test]
@@ -712,5 +1019,155 @@ mod tests {
         assert!(tone > -30.0, "tone region should be loud, got {tone} dB");
         assert!(overlap < -60.0, "overlap should be near-silent (B won), got {overlap} dB");
         assert!(tone - overlap > 25.0, "doubling not prevented: tone {tone} vs overlap {overlap}");
+    }
+
+    // ── safe() / sanitize() key derivation ──────────────────────────────────
+
+    #[test]
+    fn safe_is_deterministic_and_filesystem_safe() {
+        // Same id → same key (the whole basis of resume).
+        assert_eq!(safe("netflix:80057281"), safe("netflix:80057281"));
+        // Path separators and ':' become '_'.
+        assert_eq!(safe("netflix:80057281"), "netflix_80057281");
+        assert_eq!(safe("a/b\\c"), "a_b_c");
+        // ALnum, '.', '-', '_' survive.
+        assert_eq!(safe("host.com:my-slug_v2"), "host.com_my-slug_v2");
+        // Runs of unsafe chars collapse to a single '_'.
+        assert_eq!(safe("a::://b"), "a_b");
+        // Spaces/unicode are not filesystem-portable as a *key*, so they fold.
+        assert_eq!(safe("Show Title 日本"), "Show_Title_");
+        // Never empty; '.'/'..' and all-dot inputs map to a stable placeholder.
+        assert_eq!(safe(""), "_");
+        assert_eq!(safe("."), "_");
+        assert_eq!(safe(".."), "_");
+        assert_eq!(safe("///"), "_");
+        // No key ever contains a path separator.
+        for id in ["a/b", "x:y", "..\\..\\etc", "", "."] {
+            let key = safe(id);
+            assert!(!key.contains('/') && !key.contains('\\'), "key {key:?} from {id:?} has a separator");
+            assert!(!key.is_empty() && key != "." && key != "..", "key {key:?} unsafe");
+        }
+    }
+
+    #[test]
+    fn sanitize_keeps_spaces_and_unicode_but_strips_path_chars() {
+        // Spaces + unicode survive (Japanese titles must round-trip).
+        assert_eq!(sanitize("呪術廻戦 第1話").as_deref(), Some("呪術廻戦 第1話"));
+        assert_eq!(sanitize("Breaking Bad").as_deref(), Some("Breaking Bad"));
+        // Path separators and ':' fold to a space (then collapse via trim).
+        assert_eq!(sanitize("Law & Order: SVU").as_deref(), Some("Law & Order  SVU"));
+        assert_eq!(sanitize("a/b").as_deref(), Some("a b"));
+        // Leading dot stripped (no hidden files / '..'); trailing dot stripped.
+        assert_eq!(sanitize(".hidden").as_deref(), Some("hidden"));
+        assert_eq!(sanitize("..").as_deref(), None);
+        assert_eq!(sanitize("trailing.").as_deref(), Some("trailing"));
+        // Empty / whitespace-only → None (caller falls back).
+        assert_eq!(sanitize(""), None);
+        assert_eq!(sanitize("   "), None);
+        assert_eq!(sanitize("/"), None);
+        // The result is always a single component.
+        for label in ["a/b/c", ".x", "Law: Order", "  spaced  ", "日本/語"] {
+            if let Some(s) = sanitize(label) {
+                assert!(!s.contains('/') && !s.contains('\\'), "sanitized {s:?} has a separator");
+                assert!(!s.starts_with('.'), "sanitized {s:?} starts with a dot");
+            }
+        }
+    }
+
+    // ── Manifest persistence + reload + resume ──────────────────────────────
+
+    fn manager_at(root: &Path) -> CaptureManager {
+        CaptureManager { sessions: Mutex::new(HashMap::new()), root: root.join(".capture") }
+    }
+
+    #[test]
+    fn manifest_round_trips_through_a_fresh_manager_reload() {
+        let tmp = tempfile::tempdir().unwrap();
+        let id = {
+            let mgr = manager_at(tmp.path());
+            let id = mgr
+                .start(
+                    "netflix:80057281".into(),
+                    Some("Stranger Things".into()),
+                    Some("Chapter One".into()),
+                    Some("ja".into()),
+                )
+                .unwrap();
+            mgr.append_chunk(&id, "seg0", 0, 1.0, b"abc").unwrap();
+            mgr.append_chunk(&id, "seg0", 0, 1.0, b"def").unwrap(); // append: bytes accumulate
+            mgr.append_chunk(&id, "seg1", 5_000, 1.25, b"xyz").unwrap();
+            mgr.set_subtitles(&id, "1\n00:00:00,000 --> 00:00:01,000\nhola\n".into(), "srt".into())
+                .unwrap();
+            id
+        };
+        // captureId is deterministic from the episode id.
+        assert_eq!(id, "netflix_80057281");
+
+        // A brand-new manager on the same root recovers the session purely
+        // from disk (the original manager is dropped, sessions map gone).
+        let recovered = manager_at(tmp.path());
+        recovered.reload().unwrap();
+        let session = recovered.take(&id).unwrap();
+
+        assert_eq!(session.episode_id, "netflix:80057281");
+        assert_eq!(session.show.as_deref(), Some("Stranger Things"));
+        assert_eq!(session.title.as_deref(), Some("Chapter One"));
+        assert_eq!(session.lang.as_deref(), Some("ja"));
+        assert_eq!(session.subtitles, Some(("1\n00:00:00,000 --> 00:00:01,000\nhola\n".into(), "srt".into())));
+        assert_eq!(session.segments.len(), 2);
+        let seg0 = &session.segments[0];
+        assert_eq!((seg0.segment_id.as_str(), seg0.media_time_ms, seg0.rate, seg0.bytes), ("seg0", 0, 1.0, 6));
+        // Absolute path rebuilt under the working dir, bytes intact on disk.
+        assert_eq!(seg0.path, session.dir.join("seg0.webm"));
+        assert_eq!(std::fs::read(&seg0.path).unwrap(), b"abcdef");
+        let seg1 = &session.segments[1];
+        assert_eq!((seg1.media_time_ms, seg1.rate, seg1.bytes), (5_000, 1.25, 3));
+    }
+
+    #[test]
+    fn start_twice_with_same_episode_resumes_and_accumulates_segments() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mgr = manager_at(tmp.path());
+
+        let id1 = mgr.start("netflix:42".into(), Some("Show".into()), Some("Ep".into()), None).unwrap();
+        mgr.append_chunk(&id1, "seg0", 0, 1.0, b"first").unwrap();
+
+        // Same episode again → same captureId, NOT a fresh session.
+        let id2 = mgr.start("netflix:42".into(), Some("Show".into()), Some("Ep".into()), None).unwrap();
+        assert_eq!(id1, id2);
+        mgr.append_chunk(&id2, "seg1", 10_000, 1.0, b"second").unwrap();
+
+        let session = mgr.take(&id1).unwrap();
+        assert_eq!(session.segments.len(), 2, "resume appended, did not reset");
+        assert_eq!(session.segments[0].segment_id, "seg0");
+        assert_eq!(session.segments[1].segment_id, "seg1");
+    }
+
+    #[test]
+    fn resume_from_disk_keeps_appending_to_the_same_dir() {
+        // Watch half "today" (manager A, then dropped), half "tomorrow"
+        // (a fresh manager reloads from disk and the second start resumes
+        // the SAME working dir — segments from both sessions coexist).
+        let tmp = tempfile::tempdir().unwrap();
+        let dir_today = {
+            let mgr = manager_at(tmp.path());
+            let id = mgr.start("netflix:7".into(), Some("S".into()), Some("E".into()), None).unwrap();
+            mgr.append_chunk(&id, "seg0", 0, 1.0, b"today").unwrap();
+            // The manifest is now on disk; the manager (and its in-memory map)
+            // goes out of scope at the end of this block, like a daemon exit.
+            tmp.path().join(".capture").join("netflix_7")
+        };
+
+        let mgr_tomorrow = manager_at(tmp.path());
+        let id = mgr_tomorrow
+            .start("netflix:7".into(), Some("S".into()), Some("E".into()), None)
+            .unwrap();
+        mgr_tomorrow.append_chunk(&id, "seg1", 20_000, 1.0, b"tomorrow").unwrap();
+
+        let session = mgr_tomorrow.take(&id).unwrap();
+        assert_eq!(session.dir, dir_today, "same working dir across sessions");
+        assert_eq!(session.segments.len(), 2);
+        assert_eq!(std::fs::read(&session.segments[0].path).unwrap(), b"today");
+        assert_eq!(std::fs::read(&session.segments[1].path).unwrap(), b"tomorrow");
     }
 }
