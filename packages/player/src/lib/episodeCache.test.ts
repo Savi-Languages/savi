@@ -347,6 +347,7 @@ describe("EpisodeCache.listDownloadedSummaries", () => {
         lang: "ja",
         lineCount: 2,
         durationMs: 4200, // last line's endMs, mirroring the daemon
+        takeCount: 1, // not cached offline → defaults to 1 (no dashboard chip)
       },
     ]);
   });
@@ -368,7 +369,7 @@ describe("EpisodeCache.listDownloadedSummaries", () => {
 
     const summaries = await ec.listDownloadedSummaries();
     expect(summaries).toEqual([
-      { id: "ep-empty", title: "Empty", lang: "ja", lineCount: 0, durationMs: 0 },
+      { id: "ep-empty", title: "Empty", lang: "ja", lineCount: 0, durationMs: 0, takeCount: 1 },
     ]);
   });
 });

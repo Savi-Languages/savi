@@ -23,9 +23,10 @@ interface Props {
   episode: EpisodeSummary;
   onBack(): void;
   onSynthesis(): void;
+  onTakes?(): void;
 }
 
-export default function PlayerView({ episode, onBack, onSynthesis }: Props) {
+export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Props) {
   const [sidecar, setSidecar] = useState<Sidecar | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -195,6 +196,11 @@ export default function PlayerView({ episode, onBack, onSynthesis }: Props) {
           ‹
         </button>
         <h1 className="topbar-title">{sidecar?.title ?? episode.title}</h1>
+        {episode.takeCount > 1 && onTakes && (
+          <button className="icon-btn takes-hdr" aria-label="Takes — choose which capture to keep" onClick={onTakes}>
+            ⧉
+          </button>
+        )}
         <button className="icon-btn synthesis-btn" aria-label="Synthesis report" onClick={onSynthesis}>
           語
         </button>

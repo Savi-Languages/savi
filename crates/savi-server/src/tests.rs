@@ -841,6 +841,176 @@ async fn capture_start_twice_returns_same_capture_id_and_resumes() {
     assert_eq!(body["captureId"].as_str().unwrap(), first, "same episode → same captureId");
 }
 
+/// Run one full capture cycle (start → one tone segment → subtitles → finish)
+/// for `episode_id`, returning the finish response body. Re-using the same
+/// `episode_id` appends another take to the same episode store.
+async fn capture_take(
+    env: &TestEnv,
+    episode_id: &str,
+    show: &str,
+    title: &str,
+    seg_media_ms: i64,
+    tone_secs: u32,
+    subtitles: &str,
+) -> serde_json::Value {
+    let (status, body) = send(
+        env,
+        post_json(
+            "/api/capture/start",
+            serde_json::json!({ "episodeId": episode_id, "show": show, "title": title, "lang": "xx" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let capture_id = body["captureId"].as_str().unwrap().to_string();
+
+    let work = tempfile::tempdir().unwrap();
+    let wav = work.path().join("seg.wav");
+    let ok = std::process::Command::new("ffmpeg")
+        .args(["-f", "lavfi", "-i", &format!("sine=frequency=440:duration={tone_secs}"), "-y"])
+        .arg(&wav)
+        .output()
+        .unwrap();
+    assert!(ok.status.success());
+    let req = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/capture/chunk?captureId={capture_id}&segmentId=s0&mediaTimeMs={seg_media_ms}&rate=1"
+        ))
+        .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+        .header(header::CONTENT_TYPE, "audio/wav")
+        .body(Body::from(std::fs::read(&wav).unwrap()))
+        .unwrap();
+    let (status, _) = send(env, req).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _) = send(
+        env,
+        post_json(
+            "/api/capture/subtitles",
+            serde_json::json!({ "captureId": capture_id, "content": subtitles, "format": "srt" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, body) = send(
+        env,
+        post_json("/api/capture/finish", serde_json::json!({ "captureId": capture_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "finish body: {body}");
+    body
+}
+
+fn delete_req(uri: &str) -> Request<Body> {
+    Request::builder()
+        .method("DELETE")
+        .uri(uri)
+        .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+        .body(Body::empty())
+        .unwrap()
+}
+
+#[tokio::test]
+async fn takes_accumulate_across_captures_and_dashboard_edits_rebuild() {
+    if !ffmpeg_available() {
+        eprintln!("skipping takes test: ffmpeg not on PATH");
+        return;
+    }
+    let env = capture_test_env();
+    // Percent-encoded deliverable id ("Takes Show/Multi") for the takes routes.
+    let id = "Takes%20Show%2FMulti";
+
+    // First watch: media 0..2s, one line ("uno") inside it.
+    let b1 = capture_take(&env, "netflix:takes-ep", "Takes Show", "Multi", 0, 2, "1\n00:00:00,500 --> 00:00:01,500\nuno\n").await;
+    assert_eq!(b1["episodeId"], "Takes Show/Multi");
+
+    let find_ep = |listing: &serde_json::Value| -> serde_json::Value {
+        listing["episodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["id"] == "Takes Show/Multi")
+            .unwrap()
+            .clone()
+    };
+    let (_, listing) = send(&env, get("/api/episodes")).await;
+    assert_eq!(find_ep(&listing)["takeCount"], 1, "one capture → one take");
+
+    // Second watch of the SAME episode: media 1..3s (overlaps 1..2s) + a new
+    // line ("dos") at 2.6..3.0s that only the second take's audio covers.
+    let subs2 = "1\n00:00:00,500 --> 00:00:01,500\nuno\n\n2\n00:00:02,600 --> 00:00:03,000\ndos\n";
+    let b2 = capture_take(&env, "netflix:takes-ep", "Takes Show", "Multi", 1000, 2, subs2).await;
+    assert_eq!(b2["episodeId"], "Takes Show/Multi", "same episode → same deliverable");
+    assert_eq!(b2["totalLines"], 2, "union 0..3s keeps both lines");
+
+    let (_, listing) = send(&env, get("/api/episodes")).await;
+    assert_eq!(find_ep(&listing)["takeCount"], 2, "re-watch appended a second take");
+
+    // List takes: two, in priority order, with their covered ranges.
+    let (status, takes) = send(&env, get(&format!("/api/episodes/{id}/takes"))).await;
+    assert_eq!(status, StatusCode::OK, "takes body: {takes}");
+    assert_eq!(takes["libraryId"], "Takes Show/Multi");
+    let max_ms = takes["episodeMaxMs"].as_i64().unwrap();
+    assert!((2900..=3100).contains(&max_ms), "episodeMaxMs was {max_ms}");
+    let arr = takes["takes"].as_array().unwrap();
+    assert_eq!(arr.len(), 2);
+    assert_eq!(arr[0]["takeId"], "take-0001");
+    assert_eq!(arr[1]["takeId"], "take-0002");
+    // Media starts are exact (passed as mediaTimeMs); ends are measured.
+    assert_eq!(arr[0]["coveredRanges"][0][0], 0);
+    assert_eq!(arr[1]["coveredRanges"][0][0], 1000);
+    assert!(arr[0]["enabled"].as_bool().unwrap() && arr[1]["enabled"].as_bool().unwrap());
+
+    // Preview a take's audio — 200, and a Range request 206.
+    let (status, _) = send(&env, get(&format!("/api/episodes/{id}/takes/take-0001/audio"))).await;
+    assert_eq!(status, StatusCode::OK);
+    let ranged = Request::builder()
+        .uri(format!("/api/episodes/{id}/takes/take-0001/audio"))
+        .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+        .header(header::RANGE, "bytes=0-3")
+        .body(Body::empty())
+        .unwrap();
+    let res = build_router(env.state.clone()).oneshot(ranged).await.unwrap();
+    assert_eq!(res.status(), StatusCode::PARTIAL_CONTENT);
+
+    // Disable take 2 → rebuild drops its unique line ("dos").
+    let (status, body) = send(
+        &env,
+        post_json(
+            &format!("/api/episodes/{id}/takes/select"),
+            serde_json::json!({ "enabled": { "take-0002": false } }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "select body: {body}");
+    assert_eq!(body["totalLines"], 1, "only take 1's line remains");
+
+    // Deleting the only enabled take is refused.
+    let (status, _) = send(&env, delete_req(&format!("/api/episodes/{id}/takes/take-0001"))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Re-enable + reorder (take 2 wins overlaps), then delete take 1 → ok.
+    let (status, _) = send(
+        &env,
+        post_json(
+            &format!("/api/episodes/{id}/takes/select"),
+            serde_json::json!({ "order": ["take-0002", "take-0001"], "enabled": { "take-0002": true } }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = send(&env, delete_req(&format!("/api/episodes/{id}/takes/take-0001"))).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // One take left; deleting it is refused (can't remove the only take).
+    let (_, takes) = send(&env, get(&format!("/api/episodes/{id}/takes"))).await;
+    assert_eq!(takes["takes"].as_array().unwrap().len(), 1);
+    let (status, _) = send(&env, delete_req(&format!("/api/episodes/{id}/takes/take-0002"))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
 // ── Anki (no live Anki: upstream error mapping only) ─────────────────────
 
 #[tokio::test]

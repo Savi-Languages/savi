@@ -633,6 +633,250 @@ button {
   padding: 0;
 }
 
+/* ── Takes dashboard ───────────────────────────────────────────────── */
+
+/* List chip: "⧉ 2" affordance shown when an episode has >1 capture. */
+.takes-btn {
+  align-self: center;
+  min-height: 44px;
+  margin-right: 8px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 12px;
+  border: 1px solid var(--accent-dim);
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 650;
+  flex-shrink: 0;
+}
+
+.takes-btn:active {
+  filter: brightness(1.2);
+}
+
+.takes-ico {
+  font-size: 16px;
+}
+
+.takes-hdr {
+  color: var(--accent);
+  font-size: 18px;
+  border: 1px solid var(--border);
+}
+
+.takes-body {
+  flex: 1;
+  overflow-y: auto;
+  min-height: 0;
+  padding: 0 12px calc(env(safe-area-inset-bottom) + 16px);
+  display: flex;
+  flex-direction: column;
+}
+
+.takes-hint {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 4px 4px 10px;
+}
+
+.takes-hint strong {
+  color: var(--text);
+}
+
+.takes-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.take-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.take-card.off {
+  opacity: 0.6;
+}
+
+.take-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.take-rank {
+  flex-shrink: 0;
+  min-width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.take-id {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.take-name {
+  font-size: 15px;
+  font-weight: 650;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.take-win {
+  color: var(--accent);
+  background: var(--accent-dim);
+  border-radius: 6px;
+  padding: 1px 6px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.take-sub {
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.take-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.take-toggle input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--accent);
+}
+
+/* Coverage bar: filled segments where this take has audio, over the episode's
+   full known length. */
+.cov-bar {
+  position: relative;
+  height: 10px;
+  border-radius: 5px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.cov-seg {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--accent);
+  border-radius: 5px;
+  min-width: 2px;
+}
+
+.cov-seg.off {
+  background: var(--muted);
+}
+
+.take-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.take-reorder {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.mini-btn {
+  min-width: 40px;
+  min-height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 16px;
+  flex-shrink: 0;
+}
+
+.mini-btn:active {
+  background: var(--border);
+}
+
+.mini-btn:disabled {
+  opacity: 0.4;
+}
+
+.mini-btn.danger {
+  color: var(--flag);
+}
+
+.take-audio {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+}
+
+.takes-foot {
+  flex-shrink: 0;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  padding: 10px 16px calc(env(safe-area-inset-bottom) + 12px);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.takes-foot .primary-btn {
+  margin-top: 0;
+}
+
+.takes-foot .primary-btn:disabled {
+  opacity: 0.5;
+}
+
+.takes-status {
+  margin: 0;
+  color: var(--accent);
+  font-size: 13px;
+  text-align: center;
+}
+
+.takes-warn {
+  margin: 0;
+  color: var(--flag);
+  font-size: 13px;
+  text-align: center;
+}
+
 /* ── Settings drawer ───────────────────────────────────────────────── */
 
 .drawer-backdrop {

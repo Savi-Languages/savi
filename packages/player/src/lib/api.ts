@@ -14,8 +14,11 @@ import type {
   MarkKnownResponse,
   RecapOptions,
   RecapResponse,
+  SelectTakesPayload,
+  SelectTakesResponse,
   Sidecar,
   SynthesisReport,
+  TakesResponse,
   WordsReport,
 } from "./types";
 
@@ -131,6 +134,14 @@ export class ApiClient {
     return this.parse<T>(res);
   }
 
+  async deleteJson<T>(path: string): Promise<T> {
+    const res = await this.fetchFn(this.baseUrl + path, {
+      method: "DELETE",
+      headers: this.headers(false),
+    });
+    return this.parse<T>(res);
+  }
+
   /** Media src: token rides as ?token= because <audio> cannot set headers. */
   private tokenizedUrl(base: string): string {
     const token = this.token;
@@ -146,6 +157,14 @@ export class ApiClient {
   recapAudioUrl(episodeId: string): string {
     return this.tokenizedUrl(
       `${this.baseUrl}/api/episodes/${encodeURIComponent(episodeId)}/recap/audio`,
+    );
+  }
+
+  /** Audio element src for previewing a single take in the takes dashboard. */
+  takeAudioUrl(episodeId: string, takeId: string): string {
+    return this.tokenizedUrl(
+      `${this.baseUrl}/api/episodes/${encodeURIComponent(episodeId)}/takes/` +
+        `${encodeURIComponent(takeId)}/audio`,
     );
   }
 
@@ -186,6 +205,29 @@ export class ApiClient {
     return this.postJson<RecapResponse>(
       `/api/episodes/${encodeURIComponent(episodeId)}/recap`,
       options,
+    );
+  }
+
+  // ── Takes ───────────────────────────────────────────────────────────────
+
+  /** List an episode's captures (takes) with coverage + enabled state. */
+  getTakes(episodeId: string): Promise<TakesResponse> {
+    return this.getJson<TakesResponse>(`/api/episodes/${encodeURIComponent(episodeId)}/takes`);
+  }
+
+  /** Apply a selection (reorder + enable/disable) and rebuild. 400 if it
+   * would leave no enabled take. */
+  selectTakes(episodeId: string, payload: SelectTakesPayload): Promise<SelectTakesResponse> {
+    return this.postJson<SelectTakesResponse>(
+      `/api/episodes/${encodeURIComponent(episodeId)}/takes/select`,
+      payload,
+    );
+  }
+
+  /** Delete a take and rebuild. 400 if it's the only (or last enabled) take. */
+  deleteTake(episodeId: string, takeId: string): Promise<SelectTakesResponse> {
+    return this.deleteJson<SelectTakesResponse>(
+      `/api/episodes/${encodeURIComponent(episodeId)}/takes/${encodeURIComponent(takeId)}`,
     );
   }
 }

@@ -164,6 +164,9 @@ export class EpisodeCache {
           lang: sidecar.lang,
           lineCount: sidecar.lines.length,
           durationMs: sidecar.lines.length > 0 ? sidecar.lines[sidecar.lines.length - 1].endMs : 0,
+          // Take count isn't cached offline; the dashboard needs the daemon
+          // anyway, so default to 1 (no chip) when listing downloaded episodes.
+          takeCount: 1,
         });
       } catch {
         // Corrupt entry — leave it out rather than break the whole list.

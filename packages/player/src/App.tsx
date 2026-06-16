@@ -5,13 +5,15 @@ import EpisodeList from "./views/EpisodeList";
 import PlayerView from "./views/PlayerView";
 import SettingsDrawer from "./views/SettingsDrawer";
 import SynthesisView from "./views/SynthesisView";
+import TakesView from "./views/TakesView";
 import WordsView from "./views/WordsView";
 
 type Route =
   | { view: "list" }
   | { view: "words" }
   | { view: "player"; episode: EpisodeSummary }
-  | { view: "synthesis"; episode: EpisodeSummary };
+  | { view: "synthesis"; episode: EpisodeSummary }
+  | { view: "takes"; episode: EpisodeSummary };
 
 export default function App() {
   const [route, setRoute] = useState<Route>({ view: "list" });
@@ -31,6 +33,7 @@ export default function App() {
       {route.view === "list" && (
         <EpisodeList
           onOpen={(episode) => setRoute({ view: "player", episode })}
+          onOpenTakes={(episode) => setRoute({ view: "takes", episode })}
           onOpenWords={() => setRoute({ view: "words" })}
           onOpenSettings={() => setSettingsOpen(true)}
         />
@@ -46,6 +49,7 @@ export default function App() {
           episode={route.episode}
           onBack={() => setRoute({ view: "list" })}
           onSynthesis={() => setRoute({ view: "synthesis", episode: route.episode })}
+          onTakes={() => setRoute({ view: "takes", episode: route.episode })}
         />
       )}
 
@@ -54,6 +58,10 @@ export default function App() {
           episode={route.episode}
           onBack={() => setRoute({ view: "player", episode: route.episode })}
         />
+      )}
+
+      {route.view === "takes" && (
+        <TakesView episode={route.episode} onBack={() => setRoute({ view: "list" })} />
       )}
 
       <SettingsDrawer open={settingsOpen} onClose={() => setSettingsOpen(false)} />

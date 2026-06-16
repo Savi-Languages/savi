@@ -166,6 +166,71 @@ describe("recapAudioUrl", () => {
   });
 });
 
+describe("takeAudioUrl", () => {
+  it("appends the token and escapes both ids", () => {
+    const { client, storage } = makeClient();
+    storage.setItem(BASE_URL_KEY, "https://savi-mac.local:8443");
+    storage.setItem(TOKEN_KEY, "to/ken+x");
+    expect(client.takeAudioUrl("My Show/Ep", "take-0001")).toBe(
+      "https://savi-mac.local:8443/api/episodes/My%20Show%2FEp/takes/take-0001/audio?token=to%2Fken%2Bx",
+    );
+  });
+
+  it("omits the query param when no token is stored", () => {
+    const { client } = makeClient();
+    expect(client.takeAudioUrl("ep1", "take-0002")).toBe(
+      "http://default.local/api/episodes/ep1/takes/take-0002/audio",
+    );
+  });
+});
+
+describe("takes endpoints", () => {
+  it("getTakes GETs the takes path with an escaped id", async () => {
+    const { client, calls } = makeClient(() => ({
+      json: { libraryId: "My Show/Ep", episodeMaxMs: 3000, takes: [] },
+    }));
+    const out = await client.getTakes("My Show/Ep");
+    expect(calls[0].url).toBe("http://default.local/api/episodes/My%20Show%2FEp/takes");
+    expect(calls[0].init?.method ?? "GET").toBe("GET");
+    expect(out.libraryId).toBe("My Show/Ep");
+  });
+
+  it("selectTakes POSTs order + enabled to the select path", async () => {
+    const { client, calls } = makeClient(() => ({
+      json: { ok: true, totalLines: 2, keptDurationMs: 4500 },
+    }));
+    const out = await client.selectTakes("ep1", {
+      order: ["take-0002", "take-0001"],
+      enabled: { "take-0001": false },
+    });
+    expect(calls[0].url).toBe("http://default.local/api/episodes/ep1/takes/select");
+    expect(calls[0].init?.method).toBe("POST");
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({
+      order: ["take-0002", "take-0001"],
+      enabled: { "take-0001": false },
+    });
+    expect(out).toEqual({ ok: true, totalLines: 2, keptDurationMs: 4500 });
+  });
+
+  it("deleteTake issues a DELETE and escapes both ids", async () => {
+    const { client, calls } = makeClient(() => ({
+      json: { ok: true, totalLines: 1, keptDurationMs: 1500 },
+    }));
+    await client.deleteTake("My Show/Ep", "take-0001");
+    expect(calls[0].url).toBe(
+      "http://default.local/api/episodes/My%20Show%2FEp/takes/take-0001",
+    );
+    expect(calls[0].init?.method).toBe("DELETE");
+  });
+
+  it("surfaces the daemon's 400 (last enabled take) as ApiError", async () => {
+    const { client } = makeClient(() => ({ status: 400, json: { error: "at least one" } }));
+    const err = await client.selectTakes("ep1", { enabled: { "take-0001": false } }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).status).toBe(400);
+  });
+});
+
 describe("wordsReport", () => {
   it("GETs /api/words/{lang}/report and parses the buckets", async () => {
     const summary = {

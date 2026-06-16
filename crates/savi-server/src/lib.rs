@@ -13,6 +13,7 @@
 
 pub mod anki_client;
 pub mod capture;
+pub mod episode_store;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -24,7 +25,7 @@ use axum::extract::{Path, Query, Request, State};
 use axum::http::{header, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use tower::ServiceExt;
@@ -197,6 +198,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/api/capture/subtitles", post(post_capture_subtitles))
         .route("/api/capture/finish", post(post_capture_finish))
+        .route("/api/episodes/{id}/takes", get(get_takes))
+        .route("/api/episodes/{id}/takes/select", post(post_select_takes))
+        .route("/api/episodes/{id}/takes/{takeId}", delete(delete_take))
+        .route("/api/episodes/{id}/takes/{takeId}/audio", get(get_take_audio))
         .route("/api/anki/decks", get(get_anki_decks))
         .route("/api/anki/import", post(post_anki_import))
         .layer(middleware::from_fn_with_state(state.clone(), auth))
@@ -289,6 +294,10 @@ pub struct EpisodeSummary {
     pub lang: Option<String>,
     pub line_count: usize,
     pub duration_ms: i64,
+    /// Number of captures (takes) folded into this episode. 1 for
+    /// legacy/ingested episodes with no take store; >1 means the takes
+    /// dashboard has choices to offer.
+    pub take_count: usize,
 }
 
 async fn list_episodes(
@@ -296,23 +305,28 @@ async fn list_episodes(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let library = &state.config.library_dir;
     let mut episodes = Vec::new();
+    // takeCount per deliverable path, scanned once from the take stores.
+    let counts = episode_store::take_counts(library);
     let entries =
         std::fs::read_dir(library).map_err(|e| ApiError::internal(format!("library dir: {e}")))?;
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
+        // Skip the daemon's own dot-dirs (`.capture` in-flight working dirs,
+        // `.episodes` take stores) — they hold no deliverable sidecars.
+        if name.starts_with('.') {
+            continue;
+        }
         if let Some(stem) = name.strip_suffix(".sidecar.json") {
             // Flat legacy episode: `<library>/<id>.sidecar.json`.
-            push_episode(&state, stem.to_string(), &mut episodes);
+            push_episode(&state, stem.to_string(), &counts, &mut episodes);
         } else if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
             // Per-show folder: `<library>/<show>/<ep>.sidecar.json` (one level
             // deep only — captures live exactly one folder under the root).
-            // `.capture` (the in-flight working dir) has no sidecars, so it
-            // contributes nothing.
             let Ok(inner) = std::fs::read_dir(entry.path()) else { continue };
             for sub in inner.flatten() {
                 let sub_name = sub.file_name().to_string_lossy().to_string();
                 let Some(stem) = sub_name.strip_suffix(".sidecar.json") else { continue };
-                push_episode(&state, format!("{name}/{stem}"), &mut episodes);
+                push_episode(&state, format!("{name}/{stem}"), &counts, &mut episodes);
             }
         }
     }
@@ -323,13 +337,21 @@ async fn list_episodes(
 /// Load `id`'s sidecar and append its summary; silently skip ids that don't
 /// pass `valid_id` or whose sidecar is missing/corrupt (keeps a bad file from
 /// breaking the whole listing).
-fn push_episode(state: &AppState, id: String, episodes: &mut Vec<EpisodeSummary>) {
+fn push_episode(
+    state: &AppState,
+    id: String,
+    counts: &std::collections::HashMap<String, usize>,
+    episodes: &mut Vec<EpisodeSummary>,
+) {
     let Ok(sidecar) = state.load_sidecar(&id) else { return };
+    // No store entry → legacy/ingested single-file episode → one take.
+    let take_count = counts.get(&id).copied().unwrap_or(1).max(1);
     episodes.push(EpisodeSummary {
         title: sidecar.title.clone(),
         lang: sidecar.lang.clone(),
         line_count: sidecar.lines.len(),
         duration_ms: sidecar.lines.last().map(|l| l.end_ms).unwrap_or(0),
+        take_count,
         id,
     });
 }
@@ -659,6 +681,8 @@ impl From<capture::CaptureError> for ApiError {
             CE::NoSubtitles | CE::NoSegments | CE::RateOutOfRange(_) => {
                 ApiError::bad_request(e.to_string())
             }
+            CE::UnknownTake(_) => ApiError::not_found(e.to_string()),
+            CE::NoEnabledTakes => ApiError::bad_request(e.to_string()),
             CE::Io(_) | CE::Ffmpeg { .. } | CE::Condense(_) | CE::Manifest(_) => {
                 ApiError::internal(e.to_string())
             }
@@ -769,6 +793,157 @@ async fn post_capture_finish(
         "segmentsStitched": output.segments_stitched,
         "totalLines": output.condense.total_lines,
         "keptDurationMs": output.condense.kept_duration_ms,
+    })))
+}
+
+// ── Takes (multi-capture accumulator dashboard) ──────────────────────────
+
+/// A take id is a single safe path component (e.g. `take-0001`).
+fn valid_take_id(take_id: &str) -> bool {
+    !take_id.is_empty()
+        && take_id.len() <= 64
+        && take_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// Resolve the take store backing a deliverable id (`<show>/<episode>`).
+fn find_store(state: &AppState, id: &str) -> Result<episode_store::EpisodeStore, ApiError> {
+    if !valid_id(id) {
+        return Err(ApiError::bad_request("invalid episode id"));
+    }
+    episode_store::EpisodeStore::find_by_library_id(&state.config.library_dir, id)?
+        .ok_or_else(|| ApiError::not_found(format!("episode '{id}' has no take store")))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TakeView {
+    take_id: String,
+    created_at_ms: i64,
+    duration_ms: i64,
+    covered_ranges: Vec<(i64, i64)>,
+    enabled: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TakesResponse {
+    library_id: String,
+    /// Furthest media-time any take reaches — the natural width for a
+    /// coverage bar in the dashboard.
+    episode_max_ms: i64,
+    takes: Vec<TakeView>,
+}
+
+/// List an episode's takes (priority order) with coverage + enabled state.
+async fn get_takes(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Result<Json<TakesResponse>, ApiError> {
+    let store = find_store(&state, &id)?;
+    let takes = store.takes()?;
+    let episode_max_ms = takes.iter().map(|t| t.duration_ms).max().unwrap_or(0);
+    let views = takes
+        .into_iter()
+        .map(|t| TakeView {
+            take_id: t.take_id,
+            created_at_ms: t.created_at_ms,
+            duration_ms: t.duration_ms,
+            covered_ranges: t.covered_ranges,
+            enabled: t.enabled,
+        })
+        .collect();
+    Ok(Json(TakesResponse { library_id: store.library_id().to_string(), episode_max_ms, takes: views }))
+}
+
+/// Serve one take's media-time-true audio (Range-aware, like episode audio)
+/// so the dashboard can preview a take before choosing.
+async fn get_take_audio(
+    State(state): State<Arc<AppState>>,
+    Path((id, take_id)): Path<(String, String)>,
+    req: Request,
+) -> Result<Response, ApiError> {
+    if !valid_take_id(&take_id) {
+        return Err(ApiError::bad_request("invalid take id"));
+    }
+    let store = find_store(&state, &id)?;
+    let path = store.take_audio_path(&take_id);
+    if !path.exists() {
+        return Err(ApiError::not_found(format!("take '{take_id}' not found")));
+    }
+    let res = ServeFile::new(path)
+        .oneshot(req)
+        .await
+        .map_err(|e| ApiError::internal(format!("serve take audio: {e}")))?;
+    Ok(res.into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SelectTakesBody {
+    /// New priority order (permutation of the existing take ids); index 0
+    /// wins overlaps.
+    order: Option<Vec<String>>,
+    /// Per-take enable flags to apply.
+    enabled: Option<HashMap<String, bool>>,
+}
+
+/// Apply a selection (reorder + enable/disable), then rebuild the condensed
+/// deliverable. Rejected if it would leave no enabled take.
+async fn post_select_takes(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    Json(body): Json<SelectTakesBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let mut store = find_store(&state, &id)?;
+    if let Some(order) = body.order {
+        store.set_order(order)?;
+    }
+    if let Some(enabled) = body.enabled {
+        for (take_id, on) in enabled {
+            store.set_enabled(&take_id, on)?;
+        }
+    }
+    if !store.takes()?.iter().any(|t| t.enabled) {
+        return Err(ApiError::bad_request("at least one take must stay enabled"));
+    }
+    rebuild_and_report(store, state.config.library_dir.clone()).await
+}
+
+/// Delete a take, then rebuild. Refuses to remove the only take, or the last
+/// enabled take.
+async fn delete_take(
+    State(state): State<Arc<AppState>>,
+    Path((id, take_id)): Path<(String, String)>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if !valid_take_id(&take_id) {
+        return Err(ApiError::bad_request("invalid take id"));
+    }
+    let mut store = find_store(&state, &id)?;
+    let remaining: Vec<_> =
+        store.takes()?.into_iter().filter(|t| t.take_id != take_id).collect();
+    if remaining.is_empty() {
+        return Err(ApiError::bad_request("can't delete the only take"));
+    }
+    if !remaining.iter().any(|t| t.enabled) {
+        return Err(ApiError::bad_request("enable another take before deleting the last enabled one"));
+    }
+    store.delete_take(&take_id)?;
+    rebuild_and_report(store, state.config.library_dir.clone()).await
+}
+
+/// Run [`episode_store::rebuild_deliverable`] off the request thread and
+/// report the resulting line/duration counts.
+async fn rebuild_and_report(
+    store: episode_store::EpisodeStore,
+    library: PathBuf,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let out = tokio::task::spawn_blocking(move || episode_store::rebuild_deliverable(&store, &library))
+        .await
+        .map_err(|e| ApiError::internal(format!("rebuild task: {e}")))??;
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "totalLines": out.total_lines,
+        "keptDurationMs": out.kept_duration_ms,
     })))
 }
 

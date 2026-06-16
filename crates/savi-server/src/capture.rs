@@ -141,6 +141,10 @@ pub enum CaptureError {
     Condense(#[from] savi_core::condense::CondenseError),
     #[error("manifest: {0}")]
     Manifest(#[from] serde_json::Error),
+    #[error("unknown take {0}")]
+    UnknownTake(String),
+    #[error("no takes are enabled — enable at least one")]
+    NoEnabledTakes,
 }
 
 // ── On-disk manifest (persistence + restart recovery) ───────────────────────
@@ -506,7 +510,7 @@ fn parse_hhmmss_ms(t: &str) -> Option<i64> {
 /// `(0, 5000)` + `(5000, 8000)` become one `(0, 8000)`). Used to turn the
 /// per-segment media spans into the covered-range set [`condense`] filters
 /// subtitle lines against.
-fn merge_ranges(mut ranges: Vec<(i64, i64)>) -> Vec<(i64, i64)> {
+pub(crate) fn merge_ranges(mut ranges: Vec<(i64, i64)>) -> Vec<(i64, i64)> {
     ranges.sort_by_key(|&(start, _)| start);
     let mut merged: Vec<(i64, i64)> = Vec::with_capacity(ranges.len());
     for (start, end) in ranges {
@@ -520,7 +524,7 @@ fn merge_ranges(mut ranges: Vec<(i64, i64)>) -> Vec<(i64, i64)> {
 
 /// Remove `[lo, hi)` from a set of disjoint media intervals, splitting an
 /// interval the cut falls inside.
-fn subtract_interval(intervals: Vec<(i64, i64)>, lo: i64, hi: i64) -> Vec<(i64, i64)> {
+pub(crate) fn subtract_interval(intervals: Vec<(i64, i64)>, lo: i64, hi: i64) -> Vec<(i64, i64)> {
     let mut out = Vec::new();
     for (s, e) in intervals {
         if hi <= s || lo >= e {
@@ -664,25 +668,32 @@ pub struct FinishOutput {
     pub library_id: String,
 }
 
-/// Stitch + condense + clean up. Blocking — call via `spawn_blocking`.
+/// Stitch this session into one media-time-true **take**, append it to the
+/// durable per-episode store, and rebuild the condensed deliverable from all
+/// enabled takes. Blocking — call via `spawn_blocking`.
 ///
-/// The condensed episode is written under a **per-show folder**:
-/// `<library>/<safeShow>/<safeEpisode>.m4a` + `.sidecar.json`, where
-/// `safeShow = sanitize(show)` (or `Unknown Show`) and
-/// `safeEpisode = sanitize(title)` (or the captureId). The `.capture/<id>`
-/// working dir is removed at the end — its segments are temporaries.
+/// Finishing no longer overwrites the episode: the same episode id appends a
+/// new take (this watch session's audio + the media ranges it covers) to
+/// `<library>/.episodes/<captureId>/`, then [`rebuild_deliverable`] re-cuts
+/// `<library>/<safeShow>/<safeEpisode>.m4a` + `.sidecar.json` from the current
+/// selection (first take wins overlaps by default). The `.capture/<id>`
+/// working dir is removed at the end — its raw segments are temporaries; the
+/// take audio now lives in the store.
 pub fn finish_session(
     session: CaptureSession,
     library_dir: &Path,
 ) -> Result<FinishOutput, CaptureError> {
+    use crate::episode_store::{now_ms, rebuild_deliverable, EpisodeStore};
+
     let (content, format) = session.subtitles.as_ref().ok_or(CaptureError::NoSubtitles)?;
+    let (content, format) = (content.clone(), format.clone());
     if session.segments.is_empty() {
         return Err(CaptureError::NoSegments);
     }
 
     // Measure each segment's audio length (needed for last-take-wins overlap
-    // resolution). A tiny header-only blob that can't be measured is skipped
-    // rather than failing the whole episode.
+    // resolution WITHIN this session). A tiny header-only blob that can't be
+    // measured is skipped rather than failing the whole episode.
     let mut timed = Vec::new();
     for meta in &session.segments {
         match measure_audio_ms(&meta.path) {
@@ -695,50 +706,31 @@ pub fn finish_session(
         return Err(CaptureError::NoSegments);
     }
 
+    // Stitch the session (replays deduped via last-take-wins) into a single
+    // media-time-true take, encoded straight to AAC for compact storage.
     let steps = plan_stitch(&timed)?;
-    let stitched = session.dir.join("stitched.wav");
-    stitch_to_wav(&steps, &stitched)?;
-
-    // Media-time regions the capture actually covers. A partial watch only
-    // stitches audio for the segments it recorded, so condense must drop
-    // subtitle lines outside these ranges or they'd become silent gaps as long
-    // as the whole subtitle track.
+    let take_audio = session.dir.join("take.m4a");
+    stitch_to_wav(&steps, &take_audio)?;
     let covered = merge_ranges(timed.iter().map(|s| (s.media_start(), s.media_end())).collect());
 
-    let subs_path = session.dir.join(format!("subs.{format}"));
-    std::fs::write(&subs_path, content)?;
+    // Append the take to the durable episode store (keyed by the STABLE
+    // episode id, so a re-watch resumes the same store), then rebuild the
+    // condensed deliverable from every enabled take.
+    let mut store = EpisodeStore::open_or_create(
+        library_dir,
+        &session.episode_id,
+        &session.capture_id,
+        session.show.clone(),
+        session.title.clone(),
+        session.lang.clone(),
+        &format,
+    )?;
+    store.write_subtitles(&content, &format)?;
+    store.add_take(&take_audio, covered, now_ms())?;
+    let output = rebuild_deliverable(&store, library_dir)?;
 
-    // Per-show layout: <library>/<safeShow>/<safeEpisode>.{m4a,sidecar.json}.
-    // safeEpisode comes from the human title; the captureId is the fallback.
-    // condense() rejects ids containing '/' and writes <out_dir>/<id>.*, so we
-    // pass the show folder as out_dir and the bare episode name as the id.
-    let safe_show = session.show.as_deref().and_then(sanitize).unwrap_or_else(|| "Unknown Show".to_string());
-    let safe_episode =
-        session.title.as_deref().and_then(sanitize).unwrap_or_else(|| session.capture_id.clone());
-    let show_dir = library_dir.join(&safe_show);
-    std::fs::create_dir_all(&show_dir)?;
-
-    let output =
-        savi_core::condense::condense(&subs_path, &stitched, &show_dir, &safe_episode, Some(&covered))?;
-
-    // Patch sidecar metadata like /api/ingest does (at the new per-show path).
-    let sidecar_path = show_dir.join(format!("{safe_episode}.sidecar.json"));
-    if let Ok(raw) = std::fs::read_to_string(&sidecar_path) {
-        if let Ok(mut sidecar) = serde_json::from_str::<savi_core::condense::Sidecar>(&raw) {
-            if session.title.is_some() {
-                sidecar.title = session.title.clone();
-            }
-            if session.lang.is_some() {
-                sidecar.lang = session.lang.clone();
-            }
-            if let Ok(pretty) = serde_json::to_string_pretty(&sidecar) {
-                let _ = std::fs::write(&sidecar_path, pretty);
-            }
-        }
-    }
-
-    // Distinct segments that contributed at least one clip (a fully-replaced
-    // take contributes none; a split take still counts once).
+    // Distinct segments that contributed at least one clip to THIS take (a
+    // fully-replaced take contributes none; a split take still counts once).
     let segments_stitched = steps
         .iter()
         .map(|s| &s.input)
@@ -748,7 +740,7 @@ pub fn finish_session(
     Ok(FinishOutput {
         condense: output,
         segments_stitched,
-        library_id: format!("{safe_show}/{safe_episode}"),
+        library_id: store.library_id().to_string(),
     })
 }
 

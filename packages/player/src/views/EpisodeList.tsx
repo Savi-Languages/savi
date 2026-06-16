@@ -5,13 +5,14 @@ import type { EpisodeSummary } from "../lib/types";
 
 interface Props {
   onOpen(episode: EpisodeSummary): void;
+  onOpenTakes(episode: EpisodeSummary): void;
   onOpenWords(): void;
   onOpenSettings(): void;
 }
 
 type DownloadState = "downloading" | "downloaded";
 
-export default function EpisodeList({ onOpen, onOpenWords, onOpenSettings }: Props) {
+export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSettings }: Props) {
   const [episodes, setEpisodes] = useState<EpisodeSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
@@ -171,6 +172,18 @@ export default function EpisodeList({ onOpen, onOpenWords, onOpenSettings }: Pro
                   <span>{formatDuration(ep.durationMs)}</span>
                 </span>
               </button>
+              {ep.takeCount > 1 && (
+                <button
+                  className="takes-btn"
+                  aria-label={`${ep.takeCount} captures — choose which to keep`}
+                  onClick={() => onOpenTakes(ep)}
+                >
+                  <span className="takes-ico" aria-hidden="true">
+                    ⧉
+                  </span>
+                  <span className="takes-n">{ep.takeCount}</span>
+                </button>
+              )}
               {episodeCache.available && downloadButton(ep)}
             </div>
           ))}

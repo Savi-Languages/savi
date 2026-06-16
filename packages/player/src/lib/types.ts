@@ -10,10 +10,46 @@ export interface EpisodeSummary {
   lang: string;
   lineCount: number;
   durationMs: number;
+  /** Captures (takes) folded into this episode. >1 means the takes
+   * dashboard has a choice to offer. Absent on legacy cached summaries. */
+  takeCount: number;
 }
 
 export interface EpisodesResponse {
   episodes: EpisodeSummary[];
+}
+
+// ── Takes (multi-capture accumulator dashboard) ──────────────────────────
+
+export interface TakeSummary {
+  takeId: string;
+  /** Capture finish time (ms since epoch). */
+  createdAtMs: number;
+  /** Furthest media-time this take reaches (its last captured second). */
+  durationMs: number;
+  /** Merged, disjoint media-time ranges this take has audio for. */
+  coveredRanges: [number, number][];
+  enabled: boolean;
+}
+
+export interface TakesResponse {
+  libraryId: string;
+  /** Furthest media-time any take reaches — natural width for a coverage bar. */
+  episodeMaxMs: number;
+  /** Takes in priority order (index 0 wins overlaps). */
+  takes: TakeSummary[];
+}
+
+/** Reorder (permutation of take ids) and/or flip enable flags, then rebuild. */
+export interface SelectTakesPayload {
+  order?: string[];
+  enabled?: Record<string, boolean>;
+}
+
+export interface SelectTakesResponse {
+  ok: boolean;
+  totalLines: number;
+  keptDurationMs: number;
 }
 
 // ── Sidecar (GET /api/episodes/{id}) ─────────────────────────────────────
