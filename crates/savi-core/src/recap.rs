@@ -625,7 +625,7 @@ mod tests {
         )
         .unwrap();
         let library = dir.join("library");
-        let out = condense::condense(&srt_path, &tone, &library, "ep1").unwrap();
+        let out = condense::condense(&srt_path, &tone, &library, "ep1", None).unwrap();
         let sidecar: Sidecar =
             serde_json::from_str(&fs::read_to_string(&out.sidecar_path).unwrap()).unwrap();
         (library, sidecar)

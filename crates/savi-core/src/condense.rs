@@ -348,6 +348,35 @@ fn padded_window(line: &SubtitleLine, total_duration_ms: Option<i64>) -> Option<
     (end > start).then_some((start, end))
 }
 
+// ── Covered-range filtering (partial captures) ───────────────────────────
+
+/// Keep only the subtitle lines whose dialogue actually has captured audio.
+///
+/// A partial capture (the user watched part of an episode) covers only some
+/// media-time `ranges`; subtitle lines outside those ranges have no audio and
+/// would otherwise become silent gaps in the condensed output. A line is kept
+/// when its `[start_ms, end_ms]` window, expanded by `pad_ms` on each side,
+/// overlaps ANY range — i.e.
+/// `line.start_ms - pad_ms < range_end && line.end_ms + pad_ms > range_start`.
+/// The `pad_ms` slack mirrors [`PAD_MS`] so a line whose padded audio window
+/// just reaches into a covered range is kept (it lines up with the span the
+/// audio actually carries). Pure — no ffmpeg, returns lines in input order.
+pub fn lines_in_ranges(
+    lines: &[SubtitleLine],
+    ranges: &[(i64, i64)],
+    pad_ms: i64,
+) -> Vec<SubtitleLine> {
+    lines
+        .iter()
+        .filter(|line| {
+            ranges.iter().any(|&(range_start, range_end)| {
+                line.start_ms - pad_ms < range_end && line.end_ms + pad_ms > range_start
+            })
+        })
+        .cloned()
+        .collect()
+}
+
 // ── Sidecar (offset remap) ───────────────────────────────────────────────
 
 /// Remap every kept line into the condensed timeline.
@@ -578,11 +607,19 @@ fn io_err(path: &Path, source: std::io::Error) -> CondenseError {
 /// `episode_id` is used verbatim as the output file stem and must not
 /// contain path separators. The input audio may be a video container — only
 /// its first audio stream is read.
+///
+/// `covered_ranges` is the set of media-time `(start_ms, end_ms)` regions the
+/// audio actually covers. For a PARTIAL capture (the user watched only part of
+/// an episode) pass `Some(ranges)` so lines outside the captured audio are
+/// dropped via [`lines_in_ranges`] instead of becoming silent gaps. Pass
+/// `None` when the audio spans the whole subtitle track (e.g. manual ingest)
+/// to keep every line.
 pub fn condense(
     subtitles_path: &Path,
     audio_path: &Path,
     out_dir: &Path,
     episode_id: &str,
+    covered_ranges: Option<&[(i64, i64)]>,
 ) -> Result<CondenseOutput, CondenseError> {
     if episode_id.is_empty()
         || episode_id.contains(['/', '\\'])
@@ -595,7 +632,15 @@ pub fn condense(
     // Lossy UTF-8: real-world SRT files arrive in odd encodings; a few
     // replacement characters beat refusing the whole episode.
     let raw = fs::read(subtitles_path).map_err(|e| io_err(subtitles_path, e))?;
-    let lines = parse_subtitles(&String::from_utf8_lossy(&raw))?;
+    let mut lines = parse_subtitles(&String::from_utf8_lossy(&raw))?;
+
+    // Partial capture: keep only lines whose dialogue has captured audio, so
+    // un-watched dialogue doesn't pad the output with silence. A capture that
+    // covers no dialogue filters to zero lines and falls through to the
+    // existing empty-spans (`NoSpans`) error below.
+    if let Some(ranges) = covered_ranges {
+        lines = lines_in_ranges(&lines, ranges, PAD_MS);
+    }
 
     let source_duration_ms = probe_duration_ms(audio_path);
     let spans = merge_spans(&lines, source_duration_ms);
@@ -754,6 +799,58 @@ mod tests {
         assert_eq!(spans, vec![Span { start_ms: 750, end_ms: 3250 }]);
     }
 
+    // ── Covered-range filtering (partial captures) ───────────────────────
+
+    /// Three well-separated lines: a partial capture covers some, not all.
+    fn ranged_lines() -> Vec<SubtitleLine> {
+        vec![sub(0, 0, 2000), sub(1, 10_000, 12_000), sub(2, 100_000, 102_000)]
+    }
+
+    fn kept_indexes(kept: &[SubtitleLine]) -> Vec<usize> {
+        kept.iter().map(|l| l.index).collect()
+    }
+
+    #[test]
+    fn lines_in_ranges_keeps_only_lines_inside_a_single_range() {
+        let kept = lines_in_ranges(&ranged_lines(), &[(0, 3000)], 250);
+        assert_eq!(kept_indexes(&kept), vec![0], "only the 0-2000ms line overlaps (0,3000)");
+    }
+
+    #[test]
+    fn lines_in_ranges_keeps_lines_across_multiple_disjoint_ranges() {
+        let kept = lines_in_ranges(&ranged_lines(), &[(0, 3000), (99_000, 103_000)], 250);
+        assert_eq!(
+            kept_indexes(&kept),
+            vec![0, 2],
+            "first and third lines are covered; the 10-12s line falls in the gap"
+        );
+    }
+
+    #[test]
+    fn lines_in_ranges_pad_pulls_in_a_line_just_outside_a_range() {
+        // Range ends 200ms before the 10000ms line starts. With pad 250 the
+        // padded line window reaches back into the range and is kept; with no
+        // pad the same line is dropped (proving the slack is what catches it).
+        let lines = ranged_lines();
+        let just_short = &[(0, 9800)];
+        assert_eq!(
+            kept_indexes(&lines_in_ranges(&lines, just_short, 250)),
+            vec![0, 1],
+            "pad 250 bridges the 200ms gap to the 10-12s line"
+        );
+        assert_eq!(
+            kept_indexes(&lines_in_ranges(&lines, just_short, 0)),
+            vec![0],
+            "without pad the 10-12s line is outside (0,9800)"
+        );
+    }
+
+    #[test]
+    fn lines_in_ranges_empty_ranges_keeps_nothing() {
+        let kept = lines_in_ranges(&ranged_lines(), &[], 250);
+        assert!(kept.is_empty(), "no covered audio → no kept lines");
+    }
+
     // ── Sidecar offset remap ─────────────────────────────────────────────
 
     /// Two lines inside one merged span + a third in its own span.
@@ -874,6 +971,7 @@ mod tests {
             Path::new("audio.m4a"),
             Path::new("out"),
             "../escape",
+            None,
         )
         .unwrap_err();
         assert!(matches!(err, CondenseError::InvalidEpisodeId(_)), "got: {err:?}");
@@ -936,7 +1034,8 @@ mod tests {
         .unwrap();
 
         let out_dir = dir.join("out");
-        let out = condense(&srt_path, &tone, &out_dir, "ep1").unwrap();
+        // Full audio (the whole tone) → no covered-range filtering.
+        let out = condense(&srt_path, &tone, &out_dir, "ep1", None).unwrap();
 
         assert_eq!(out.audio_path, out_dir.join("ep1.m4a"));
         assert_eq!(out.sidecar_path, out_dir.join("ep1.sidecar.json"));

@@ -621,7 +621,9 @@ async fn post_ingest(
     let library = state.config.library_dir.clone();
     let id = body.episode_id.clone();
     let output = tokio::task::spawn_blocking(move || {
-        condense::condense(&body.subtitle_path, &body.audio_path, &library, &id)
+        // Manual ingest: the supplied audio covers the whole subtitle track,
+        // so keep every line (no covered-range filtering).
+        condense::condense(&body.subtitle_path, &body.audio_path, &library, &id, None)
     })
     .await
     .map_err(|e| ApiError::internal(format!("ingest task: {e}")))?

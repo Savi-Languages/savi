@@ -500,6 +500,24 @@ fn parse_hhmmss_ms(t: &str) -> Option<i64> {
     Some(((h * 3600.0 + m * 60.0 + s) * 1000.0).round() as i64)
 }
 
+/// Collapse a set of media-time `(start, end)` ranges into disjoint, sorted
+/// ranges. Sorts by start, then merges any range that overlaps OR is adjacent
+/// to the running one (`start <= cur_end`, so back-to-back captures like
+/// `(0, 5000)` + `(5000, 8000)` become one `(0, 8000)`). Used to turn the
+/// per-segment media spans into the covered-range set [`condense`] filters
+/// subtitle lines against.
+fn merge_ranges(mut ranges: Vec<(i64, i64)>) -> Vec<(i64, i64)> {
+    ranges.sort_by_key(|&(start, _)| start);
+    let mut merged: Vec<(i64, i64)> = Vec::with_capacity(ranges.len());
+    for (start, end) in ranges {
+        match merged.last_mut() {
+            Some(last) if start <= last.1 => last.1 = last.1.max(end),
+            _ => merged.push((start, end)),
+        }
+    }
+    merged
+}
+
 /// Remove `[lo, hi)` from a set of disjoint media intervals, splitting an
 /// interval the cut falls inside.
 fn subtract_interval(intervals: Vec<(i64, i64)>, lo: i64, hi: i64) -> Vec<(i64, i64)> {
@@ -681,6 +699,12 @@ pub fn finish_session(
     let stitched = session.dir.join("stitched.wav");
     stitch_to_wav(&steps, &stitched)?;
 
+    // Media-time regions the capture actually covers. A partial watch only
+    // stitches audio for the segments it recorded, so condense must drop
+    // subtitle lines outside these ranges or they'd become silent gaps as long
+    // as the whole subtitle track.
+    let covered = merge_ranges(timed.iter().map(|s| (s.media_start(), s.media_end())).collect());
+
     let subs_path = session.dir.join(format!("subs.{format}"));
     std::fs::write(&subs_path, content)?;
 
@@ -694,7 +718,8 @@ pub fn finish_session(
     let show_dir = library_dir.join(&safe_show);
     std::fs::create_dir_all(&show_dir)?;
 
-    let output = savi_core::condense::condense(&subs_path, &stitched, &show_dir, &safe_episode)?;
+    let output =
+        savi_core::condense::condense(&subs_path, &stitched, &show_dir, &safe_episode, Some(&covered))?;
 
     // Patch sidecar metadata like /api/ingest does (at the new per-show path).
     let sidecar_path = show_dir.join(format!("{safe_episode}.sidecar.json"));
@@ -840,6 +865,19 @@ mod tests {
     }
 
     #[test]
+    fn merge_ranges_sorts_merges_overlapping_and_adjacent_keeps_gaps() {
+        // Unsorted input with an overlap (2000..4000 ∩ 3000..5000), an
+        // adjacent pair (5000..8000 touches 8000..9000), and a real gap.
+        let merged = merge_ranges(vec![(8000, 9000), (0, 1000), (3000, 5000), (2000, 4000), (5000, 8000)]);
+        assert_eq!(merged, vec![(0, 1000), (2000, 9000)]);
+        // Empty in → empty out; a single range is returned unchanged.
+        assert_eq!(merge_ranges(vec![]), vec![]);
+        assert_eq!(merge_ranges(vec![(10, 20)]), vec![(10, 20)]);
+        // A range fully contained in another doesn't shrink the merged span.
+        assert_eq!(merge_ranges(vec![(0, 10_000), (2000, 3000)]), vec![(0, 10_000)]);
+    }
+
+    #[test]
     fn manager_session_lifecycle_appends_and_takes() {
         let tmp = tempfile::tempdir().unwrap();
         let mgr = CaptureManager {
@@ -946,6 +984,70 @@ mod tests {
         assert_eq!(sidecar.title.as_deref(), Some("Captured"));
         assert_eq!(sidecar.lang.as_deref(), Some("ja"));
         assert_eq!(sidecar.lines.len(), 2);
+    }
+
+    #[test]
+    fn finish_partial_capture_keeps_only_lines_with_captured_audio() {
+        if !ffmpeg_available() {
+            eprintln!("skipping: ffmpeg not on PATH");
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let library = tmp.path().join("library");
+        std::fs::create_dir_all(&library).unwrap();
+        let mgr = CaptureManager {
+            sessions: Mutex::new(HashMap::new()),
+            root: tmp.path().join(".capture"),
+        };
+
+        // Partial watch: two 3s segments with a LONG media gap between them —
+        // audio at media 0..3000ms and 60000..63000ms, nothing in between. The
+        // stitched timeline still runs to ~63s (segment B is delayed to 60s),
+        // so the un-captured 30-32s line sits in real source time but over
+        // silence: only the covered-range filter can drop it (EOF clamping
+        // can't — it's well within the 63s stitched audio).
+        let id = mgr
+            .start("partial".into(), Some("Show".into()), Some("Partial".into()), Some("es".into()))
+            .unwrap();
+        for (name, freq, at) in [("a", 440, 0i64), ("b", 660, 60_000i64)] {
+            let wav = tmp.path().join(format!("{name}.wav"));
+            let ok = std::process::Command::new("ffmpeg")
+                .args(["-f", "lavfi", "-i", &format!("sine=frequency={freq}:duration=3"), "-y"])
+                .arg(&wav)
+                .output()
+                .unwrap();
+            assert!(ok.status.success());
+            mgr.append_chunk(&id, name, at, 1.0, &std::fs::read(&wav).unwrap()).unwrap();
+        }
+        // Three lines: one in segment A's window, one in the un-captured gap,
+        // one in segment B's window.
+        mgr.set_subtitles(
+            &id,
+            "1\n00:00:00,500 --> 00:00:02,000\nhola\n\n\
+             2\n00:00:30,000 --> 00:00:32,000\nnadie escucha esto\n\n\
+             3\n00:01:00,500 --> 00:01:02,000\nadios\n"
+                .into(),
+            "srt".into(),
+        )
+        .unwrap();
+
+        let session = mgr.take(&id).unwrap();
+        let out = finish_session(session, &library).unwrap();
+
+        // Only the two captured lines survive; the gap line (30-32s) is gone.
+        assert_eq!(out.condense.total_lines, 2, "gap line must be filtered out");
+        let show_dir = library.join("Show");
+        let sidecar: savi_core::condense::Sidecar = serde_json::from_str(
+            &std::fs::read_to_string(show_dir.join("Partial.sidecar.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(sidecar.lines.len(), 2, "sidecar carries only the covered lines");
+        let texts: Vec<&str> = sidecar.lines.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(texts, vec!["hola", "adios"]);
+        assert!(
+            !texts.contains(&"nadie escucha esto"),
+            "the un-captured gap line must not appear in the condensed sidecar"
+        );
     }
 
     #[test]
