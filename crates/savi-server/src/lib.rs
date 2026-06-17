@@ -86,6 +86,8 @@ impl AppState {
         // lazily on the first capture request) makes startup the recovery
         // point, so a resumed episode is ready before the extension reconnects.
         capture::CaptureManager::global(&config.library_dir);
+        // Warm the embedded JMdict index so the first hover/tap lookup is fast.
+        savi_core::dict::warm();
         Ok(Arc::new(Self { store: Mutex::new(store), analyzers, config }))
     }
 
@@ -201,6 +203,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/events/flag", post(post_flag))
         .route("/api/words/mark-known", post(post_mark_known))
         .route("/api/words/{lang}/report", get(get_words_report))
+        .route("/api/dict/{lang}/{term}", get(get_dict))
         .route("/api/ingest", post(post_ingest))
         .route("/api/capture/start", post(post_capture_start))
         .route(
@@ -500,6 +503,20 @@ async fn get_words_report(
 ) -> Result<Json<savi_core::vocab::BucketReport>, ApiError> {
     let store = state.store.lock().unwrap();
     Ok(Json(store.bucket_report(&lang)?))
+}
+
+// ── Dictionary (JMdict hover/tap lookup) ─────────────────────────────────
+
+/// JP→EN dictionary lookup for tap-to-define. Only Japanese is embedded
+/// (JMdict); other languages return an empty result so the caller falls back
+/// gracefully. `term` is a dictionary form (the player passes a token's lemma)
+/// or a surface form.
+async fn get_dict(
+    Path((lang, term)): Path<(String, String)>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let base = normalize_lang(&lang);
+    let entries = if base == "ja" { savi_core::dict::lookup(&term) } else { Vec::new() };
+    Ok(Json(serde_json::json!({ "lang": base, "term": term, "entries": entries })))
 }
 
 // ── Synthesis ────────────────────────────────────────────────────────────

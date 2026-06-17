@@ -8,6 +8,8 @@ pub use rusqlite;
 pub mod analyzer;
 pub mod annotate;
 pub mod anki;
+#[cfg(feature = "dict")]
+pub mod dict;
 pub mod capture;
 pub mod condense;
 pub mod event;

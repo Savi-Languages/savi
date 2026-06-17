@@ -254,6 +254,15 @@ describe("wordsReport", () => {
   });
 });
 
+describe("getDict", () => {
+  it("GETs the dict path with encoded lang + term", async () => {
+    const { client, calls } = makeClient(() => ({ json: { lang: "ja", term: "猫", entries: [] } }));
+    const out = await client.getDict("ja-CC", "猫");
+    expect(calls[0].url).toBe("http://default.local/api/dict/ja-CC/%E7%8C%AB");
+    expect(out.term).toBe("猫");
+  });
+});
+
 describe("getAnnotated", () => {
   it("GETs the annotated path with an escaped id", async () => {
     const { client, calls } = makeClient(() => ({ json: { lang: "ja", lines: [] } }));

@@ -5,7 +5,13 @@ import { PlaybackTracker } from "../lib/playbackTracker";
 import { resumePositionMs } from "../lib/playbackPosition";
 import { wordClass } from "../lib/annotation";
 import { findActiveLineIndex, nextLineStart, prevLineStart } from "../lib/sidecarSync";
-import type { AnnotatedToken, EpisodeSummary, Sidecar, SidecarLine } from "../lib/types";
+import type {
+  AnnotatedToken,
+  DictEntry,
+  EpisodeSummary,
+  Sidecar,
+  SidecarLine,
+} from "../lib/types";
 
 const SPEED_KEY = "savi.speed";
 const FURIGANA_KEY = "savi.furigana";
@@ -53,6 +59,12 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   const [annotated, setAnnotated] = useState<ReadonlyMap<number, AnnotatedToken[]>>(new Map());
   const [furigana, setFurigana] = useState(() => storedBool(FURIGANA_KEY, true));
   const [wordColor, setWordColor] = useState(() => storedBool(WORD_COLOR_KEY, true));
+  // Tap-to-define popup: the looked-up term + its dictionary entries.
+  const [definition, setDefinition] = useState<{
+    term: string;
+    loading: boolean;
+    entries: DictEntry[];
+  } | null>(null);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const trackerRef = useRef<PlaybackTracker | null>(null);
@@ -272,8 +284,20 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     userScrollAtRef.current = Date.now();
   };
 
+  // Tap a content word → look up its definition (the lemma, or the surface for
+  // function words) and open the popup.
+  const define = (token: AnnotatedToken) => {
+    const term = token.lemma ?? token.text;
+    setDefinition({ term, loading: true, entries: [] });
+    api
+      .getDict(episode.lang, term)
+      .then((r) => setDefinition({ term, loading: false, entries: r.entries }))
+      .catch(() => setDefinition({ term, loading: false, entries: [] }));
+  };
+
   // Render a line as plain text, or — when the daemon annotated it — as
   // per-token spans with optional furigana (ruby) and word-status color.
+  // Content words (with a lemma) are tappable for their definition.
   const renderLineText = (line: SidecarLine) => {
     const tokens = annotated.get(line.index);
     if (!tokens) return line.text;
@@ -288,6 +312,18 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         ) : (
           t.text
         );
+      if (t.lemma) {
+        return (
+          <button
+            key={i}
+            type="button"
+            className={["tok", cls].filter(Boolean).join(" ")}
+            onClick={() => define(t)}
+          >
+            {body}
+          </button>
+        );
+      }
       return (
         <span key={i} className={cls}>
           {body}
@@ -348,9 +384,9 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
               </button>
             </div>
           )}
-          <p className="transcript-hint">Tap a line to flag it for the synthesis report.</p>
+          <p className="transcript-hint">Tap a word for its meaning · tap the time to flag the line.</p>
           {sidecar.lines.map((line, i) => (
-            <button
+            <div
               key={line.index}
               ref={(el) => {
                 if (el) lineElsRef.current.set(i, el);
@@ -363,18 +399,58 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
               ]
                 .filter(Boolean)
                 .join(" ")}
-              onClick={() => flagLine(line)}
             >
-              <span className="line-time">{formatDuration(line.startMs)}</span>
+              <button
+                className="line-time"
+                onClick={() => flagLine(line)}
+                aria-label="Flag this line for review"
+              >
+                {formatDuration(line.startMs)}
+              </button>
               <span className="line-text">{renderLineText(line)}</span>
               {flagged.has(line.index) && (
                 <span className="line-flag" aria-label="Flagged">
                   ⚑
                 </span>
               )}
-            </button>
+            </div>
           ))}
         </main>
+      )}
+
+      {definition && (
+        <div className="def-backdrop" onClick={() => setDefinition(null)}>
+          <div className="def-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="def-head">
+              <span className="def-term">{definition.term}</span>
+              <button className="icon-btn" aria-label="Close" onClick={() => setDefinition(null)}>
+                ✕
+              </button>
+            </div>
+            {definition.loading && <p className="def-status">Looking up…</p>}
+            {!definition.loading && definition.entries.length === 0 && (
+              <p className="def-status">No dictionary entry.</p>
+            )}
+            {definition.entries.map((entry, ei) => (
+              <div key={ei} className="def-entry">
+                <div className="def-forms">
+                  {entry.kanji.length > 0 && <span className="def-kanji">{entry.kanji.join("、")}</span>}
+                  {entry.readings.length > 0 && (
+                    <span className="def-reading">{entry.readings.join("、")}</span>
+                  )}
+                </div>
+                <ol className="def-senses">
+                  {entry.senses.map((sense, si) => (
+                    <li key={si}>
+                      {sense.pos.length > 0 && <span className="def-pos">{sense.pos.join(", ")}</span>}
+                      {sense.glosses.join("; ")}
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            ))}
+          </div>
+        </div>
       )}
 
       <footer className="controls">

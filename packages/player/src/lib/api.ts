@@ -6,6 +6,7 @@
 
 import type {
   AnnotatedResponse,
+  DictResponse,
   EpisodesResponse,
   FlagPayload,
   FlagResponse,
@@ -190,6 +191,14 @@ export class ApiClient {
   getAnnotated(episodeId: string): Promise<AnnotatedResponse> {
     return this.getJson<AnnotatedResponse>(
       `/api/episodes/${encodeURIComponent(episodeId)}/annotated`,
+    );
+  }
+
+  /** JP→EN dictionary lookup for tap-to-define (`entries` empty if no match
+   * or no dictionary for the language). */
+  getDict(lang: string, term: string): Promise<DictResponse> {
+    return this.getJson<DictResponse>(
+      `/api/dict/${encodeURIComponent(lang)}/${encodeURIComponent(term)}`,
     );
   }
 

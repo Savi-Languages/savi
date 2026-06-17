@@ -319,6 +319,120 @@ button {
   color: var(--muted);
 }
 
+/* Tappable content word → definition popup. Colors come from the .w-* rules
+   above (the token carries the same class). */
+.tok {
+  display: inline;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.tok:active {
+  background: var(--surface-2);
+}
+
+/* The timestamp doubles as the line's flag toggle. */
+.line-time {
+  cursor: pointer;
+  text-align: left;
+}
+
+.line-time:active {
+  color: var(--accent);
+}
+
+/* ── Definition popup (tap-to-define) ──────────────────────────────────── */
+
+.def-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.def-sheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 31;
+  max-width: 640px;
+  margin: 0 auto;
+  max-height: 70vh;
+  overflow-y: auto;
+  background: var(--surface);
+  border-radius: 18px 18px 0 0;
+  border: 1px solid var(--border);
+  border-bottom: none;
+  padding: 14px 16px calc(env(safe-area-inset-bottom) + 16px);
+}
+
+.def-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+  padding-bottom: 6px;
+}
+
+.def-term {
+  flex: 1;
+  font-size: 24px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.def-status {
+  color: var(--muted);
+  font-size: 14px;
+  margin: 6px 0;
+}
+
+.def-entry {
+  border-top: 1px solid var(--border);
+  padding: 10px 0;
+}
+
+.def-forms {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+
+.def-kanji {
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.def-reading {
+  color: var(--accent);
+  font-size: 14px;
+}
+
+.def-senses {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.def-pos {
+  display: inline-block;
+  color: var(--muted);
+  font-size: 11px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0 5px;
+  margin-right: 6px;
+}
+
 .line {
   display: flex;
   align-items: flex-start;

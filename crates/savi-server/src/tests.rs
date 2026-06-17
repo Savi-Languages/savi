@@ -446,6 +446,35 @@ async fn synthesis_uses_default_lang_when_sidecar_has_none() {
     assert_eq!(body["lang"], "xx");
 }
 
+// ── Dictionary (embedded JMdict) ─────────────────────────────────────────
+
+#[tokio::test]
+async fn dict_looks_up_japanese_and_empties_other_languages() {
+    let env = test_env();
+    // 猫 (cat), percent-encoded.
+    let (status, body) = send(&env, get("/api/dict/ja/%E7%8C%AB")).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["term"], "猫");
+    let glosses: Vec<String> = body["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|e| e["senses"].as_array().unwrap())
+        .flat_map(|s| s["glosses"].as_array().unwrap())
+        .map(|g| g.as_str().unwrap().to_lowercase())
+        .collect();
+    assert!(glosses.iter().any(|g| g.contains("cat")), "expected 'cat', got {glosses:?}");
+
+    // ja-CC normalizes to ja and still resolves.
+    let (_, body) = send(&env, get("/api/dict/ja-CC/%E7%8C%AB")).await;
+    assert!(!body["entries"].as_array().unwrap().is_empty());
+
+    // No dictionary for other languages yet → empty (graceful).
+    let (status, body) = send(&env, get("/api/dict/es/gato")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["entries"].as_array().unwrap().is_empty());
+}
+
 // ── Ingest (real ffmpeg) ─────────────────────────────────────────────────
 
 fn ffmpeg_available() -> bool {

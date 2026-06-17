@@ -174,6 +174,29 @@ export interface AnnotatedResponse {
   lines: AnnotatedLine[];
 }
 
+// ── Dictionary (GET /api/dict/{lang}/{term}) ─────────────────────────────
+
+export interface DictSense {
+  /** Part-of-speech tags for this sense. */
+  pos: string[];
+  /** English glosses. */
+  glosses: string[];
+}
+
+export interface DictEntry {
+  /** Kanji form(s); empty for kana-only words. */
+  kanji: string[];
+  /** Kana reading(s). */
+  readings: string[];
+  senses: DictSense[];
+}
+
+export interface DictResponse {
+  lang: string;
+  term: string;
+  entries: DictEntry[];
+}
+
 // ── Synthesis (GET /api/episodes/{id}/synthesis) ─────────────────────────
 
 export interface SynthesisEntry {
