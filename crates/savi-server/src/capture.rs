@@ -333,8 +333,8 @@ impl CaptureManager {
     /// the same working dir. If a session for that id is already in memory OR
     /// a `manifest.json` exists on disk, it is RESUMED (loaded, kept for
     /// appending) instead of recreated; new segments append (fresh
-    /// segmentIds) and overlaps resolve via last-take-wins at finish. Returns
-    /// the (stable) capture id.
+    /// segmentIds) and overlaps resolve via first-listen-wins at finish.
+    /// Returns the (stable) capture id.
     pub fn start(
         &self,
         episode_id: String,
@@ -558,11 +558,11 @@ pub struct StitchStep {
     pub atempo: Option<f32>,
 }
 
-/// Plan the stitch with **last-take-wins** overlap resolution: a segment is
-/// heard only where no LATER-recorded segment covers the same media time, so
-/// replaying a line yields one clean copy (the most recent take) instead of
-/// the takes summed on top of each other. Input order is recording order
-/// (later index wins). Pure.
+/// Plan the stitch with **first-listen-wins** overlap resolution: a segment is
+/// heard only where no EARLIER-recorded segment already covers the same media
+/// time, so the first time you watch a line is what's kept — replaying it to
+/// study (pause-and-repeat) never overwrites or doubles the captured audio.
+/// Input order is recording order (earlier index wins). Pure.
 pub fn plan_stitch(segments: &[TimedSegment]) -> Result<Vec<StitchStep>, CaptureError> {
     for seg in segments {
         if !(0.5..=2.0).contains(&seg.meta.rate) {
@@ -573,10 +573,11 @@ pub fn plan_stitch(segments: &[TimedSegment]) -> Result<Vec<StitchStep>, Capture
     let mut steps = Vec::new();
     for (i, seg) in segments.iter().enumerate() {
         // This segment's winning media intervals = its range minus the range
-        // of every segment recorded after it.
+        // of every segment recorded BEFORE it (an earlier take already claimed
+        // that media time; this re-listen is dropped, not layered on top).
         let mut win = vec![(seg.media_start(), seg.media_end())];
-        for later in &segments[i + 1..] {
-            win = subtract_interval(win, later.media_start(), later.media_end());
+        for earlier in &segments[..i] {
+            win = subtract_interval(win, earlier.media_start(), earlier.media_end());
             if win.is_empty() {
                 break;
             }
@@ -706,7 +707,7 @@ pub fn finish_session(
         return Err(CaptureError::NoSegments);
     }
 
-    // Stitch the session (replays deduped via last-take-wins) into a single
+    // Stitch the session (replays deduped via first-listen-wins) into a single
     // media-time-true take, encoded straight to AAC for compact storage.
     let steps = plan_stitch(&timed)?;
     let take_audio = session.dir.join("take.m4a");
@@ -799,52 +800,50 @@ mod tests {
     }
 
     #[test]
-    fn replay_keeps_only_the_later_take_in_the_overlap() {
-        // A covers 0..15000; B (recorded later) replays 5000..10000.
+    fn replay_keeps_only_the_first_take_in_the_overlap() {
+        // A covers 0..15000; B (recorded later) replays 5000..10000 — the
+        // replay is ignored, the first listen (A) stays whole.
         let plan = plan_stitch(&[timed("A", 0, 1.0, 15000), timed("B", 5000, 1.0, 5000)]).unwrap();
-        assert_eq!(
-            clip_ranges(&plan),
-            vec![(0, 5000, "A".into()), (5000, 10000, "B".into()), (10000, 15000, "A".into())]
-        );
+        assert_eq!(clip_ranges(&plan), vec![(0, 15000, "A".into())]);
+        assert!(plan.iter().all(|s| !s.input.ends_with("B.webm")), "the replay contributes nothing");
     }
 
     #[test]
-    fn fully_replayed_segment_contributes_nothing() {
-        // B fully covers A's range — A drops out entirely.
+    fn re_recording_the_same_span_keeps_the_first_take() {
+        // B re-records A's exact range — the later take drops out, first wins.
         let plan = plan_stitch(&[timed("A", 0, 1.0, 5000), timed("B", 0, 1.0, 5000)]).unwrap();
         assert_eq!(plan.len(), 1);
-        assert!(plan[0].input.ends_with("B.webm"));
+        assert!(plan[0].input.ends_with("A.webm"));
     }
 
     #[test]
-    fn last_of_several_replays_wins() {
-        // A 0..15000; B and C both replay 5000..10000, C recorded last.
+    fn first_take_wins_over_repeated_replays() {
+        // A 0..15000; B and C each replay 5000..10000 to study — both ignored,
+        // only the first listen (A) survives.
         let plan = plan_stitch(&[
             timed("A", 0, 1.0, 15000),
             timed("B", 5000, 1.0, 5000),
             timed("C", 5000, 1.0, 5000),
         ])
         .unwrap();
-        assert!(plan.iter().all(|s| !s.input.ends_with("B.webm")), "B should be fully replaced");
-        assert_eq!(
-            clip_ranges(&plan),
-            vec![(0, 5000, "A".into()), (5000, 10000, "C".into()), (10000, 15000, "A".into())]
-        );
+        assert!(plan.iter().all(|s| s.input.ends_with("A.webm")), "only the first take survives");
+        assert_eq!(clip_ranges(&plan), vec![(0, 15000, "A".into())]);
     }
 
     #[test]
-    fn rate_corrected_replay_trims_in_source_wall_clock() {
-        // A (1x) covers 0..10000. B (1.25x) media start 4000, 4s wall = 5s
-        // media → covers 4000..9000, recorded later.
-        let plan = plan_stitch(&[timed("A", 0, 1.0, 10000), timed("B", 4000, 1.25, 4000)]).unwrap();
-        let a: Vec<_> = plan.iter().filter(|s| s.input.ends_with("A.webm")).collect();
-        assert_eq!(a.len(), 2);
-        assert_eq!((a[0].delay_ms, a[0].trim_start_ms, a[0].trim_end_ms), (0, 0, 4000));
-        assert_eq!((a[1].delay_ms, a[1].trim_start_ms, a[1].trim_end_ms), (9000, 9000, 10000));
+    fn rate_corrected_later_take_trims_in_source_wall_clock() {
+        // A (1x) covers 0..5000 first. B (1.25x) media start 4000, 4s wall = 5s
+        // media → 4000..9000, recorded later. First-listen-wins: A keeps
+        // 4000..5000, so B contributes only 5000..9000, trimmed in its sped-up
+        // source.
+        let plan = plan_stitch(&[timed("A", 0, 1.0, 5000), timed("B", 4000, 1.25, 4000)]).unwrap();
+        let a = plan.iter().find(|s| s.input.ends_with("A.webm")).unwrap();
+        assert_eq!((a.delay_ms, a.trim_start_ms, a.trim_end_ms, a.atempo), (0, 0, 5000, None));
         let b = plan.iter().find(|s| s.input.ends_with("B.webm")).unwrap();
+        // media 5000..9000 in B's source: (m - 4000) / 1.25 → 800..4000.
         assert_eq!(
             (b.delay_ms, b.trim_start_ms, b.trim_end_ms, b.atempo),
-            (4000, 0, 4000, Some(1.0 / 1.25))
+            (5000, 800, 4000, Some(1.0 / 1.25))
         );
     }
 
@@ -1071,16 +1070,16 @@ mod tests {
     }
 
     #[test]
-    fn replay_does_not_double_audio_in_the_overlap() {
+    fn first_listen_wins_over_a_later_silent_replay() {
         if !ffmpeg_available() {
             eprintln!("skipping: ffmpeg not on PATH");
             return;
         }
         let tmp = tempfile::tempdir().unwrap();
-        // A: 6s of 440Hz at media 0. B: 2s of SILENCE at media 2000, recorded
-        // later. Last-take-wins means B's silence wins 2000..4000, so a correct
-        // stitch is near-silent there instead of doubling A's tone (the old
-        // amix-everything behavior would leave A's tone playing there).
+        // A: 6s of 440Hz at media 0 (the first listen). B: 2s of SILENCE at
+        // media 2000, recorded later (a study replay). First-listen-wins keeps
+        // A's tone across 2000..4000; the later silent take is dropped (the old
+        // last-take-wins behavior would have blanked that region).
         let a = tmp.path().join("A.webm");
         std::process::Command::new("ffmpeg")
             .args(["-f", "lavfi", "-i", "sine=frequency=440:duration=6", "-y"])
@@ -1111,8 +1110,10 @@ mod tests {
         let tone = mean_volume_db(&out, 0.2, 1.8).expect("tone region volume");
         let overlap = mean_volume_db(&out, 2.2, 3.8).expect("overlap region volume");
         assert!(tone > -30.0, "tone region should be loud, got {tone} dB");
-        assert!(overlap < -60.0, "overlap should be near-silent (B won), got {overlap} dB");
-        assert!(tone - overlap > 25.0, "doubling not prevented: tone {tone} vs overlap {overlap}");
+        assert!(overlap > -30.0, "overlap should KEEP the first take's tone, got {overlap} dB");
+        // One take across both regions → levels ~equal, proving no doubling and
+        // that the later silent replay didn't blank the first listen.
+        assert!((tone - overlap).abs() < 6.0, "overlap should match tone: {tone} vs {overlap}");
     }
 
     // ── safe() / sanitize() key derivation ──────────────────────────────────
