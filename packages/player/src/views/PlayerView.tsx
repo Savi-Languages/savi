@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatDuration } from "../lib/format";
-import { api, drainSoon, queue } from "../lib/instances";
+import { api, drainSoon, positions, queue } from "../lib/instances";
 import { PlaybackTracker } from "../lib/playbackTracker";
+import { resumePositionMs } from "../lib/playbackPosition";
 import { findActiveLineIndex, nextLineStart, prevLineStart } from "../lib/sidecarSync";
 import type { EpisodeSummary, Sidecar, SidecarLine } from "../lib/types";
 
@@ -42,6 +43,10 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   const linesRef = useRef<SidecarLine[]>([]);
   const lineElsRef = useRef(new Map<number, HTMLElement>());
   const userScrollAtRef = useRef(0);
+  // Resume-at-position bookkeeping: whether we've already restored this mount,
+  // and the wall-clock of the last throttled position save.
+  const restoredRef = useRef(false);
+  const lastSaveRef = useRef(0);
 
   const audioSrc = useMemo(() => api.audioUrl(episode.id), [episode.id]);
 
@@ -86,7 +91,14 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     setCurrentMs(tMs);
     const idx = findActiveLineIndex(linesRef.current, tMs);
     setActiveIndex((prev) => (prev === idx ? prev : idx));
-  }, []);
+    // Throttled resume-point save (every ~5s) as insurance; pause/hide/unmount
+    // persist exact positions too.
+    const now = Date.now();
+    if (now - lastSaveRef.current > 5000) {
+      lastSaveRef.current = now;
+      positions.save(episode.id, tMs);
+    }
+  }, [episode.id]);
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -97,6 +109,28 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       // private-mode storage failure is fine — speed just won't persist
     }
   }, [speed]);
+
+  // ── Resume-at-position persistence ─────────────────────────────────────
+  // Save the current offset when the page is hidden/closed/refreshed or the
+  // player unmounts, so a reload resumes here. React unmount cleanup does NOT
+  // run on a hard browser refresh — exactly the case to cover — hence the
+  // pagehide + visibilitychange listeners.
+  useEffect(() => {
+    const persist = () => {
+      const audio = audioRef.current;
+      if (audio && !audio.ended) positions.save(episode.id, audio.currentTime * 1000);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") persist();
+    };
+    window.addEventListener("pagehide", persist);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      persist();
+      window.removeEventListener("pagehide", persist);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [episode.id]);
 
   // ── Controls ───────────────────────────────────────────────────────────
   const seekToMs = useCallback((ms: number) => {
@@ -287,15 +321,31 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         preload="metadata"
         onTimeUpdate={handleTimeUpdate}
         onPlay={() => setPlaying(true)}
-        onPause={() => setPlaying(false)}
+        onPause={() => {
+          setPlaying(false);
+          const audio = audioRef.current;
+          if (audio && !audio.ended) positions.save(episode.id, audio.currentTime * 1000);
+        }}
         onEnded={() => {
           setPlaying(false);
           trackerRef.current?.flush();
+          // Finished — next open should start fresh, not resume at the credits.
+          positions.clear(episode.id);
         }}
         onLoadedMetadata={(e) => {
-          setDurationMs(e.currentTarget.duration * 1000);
+          const durMs = e.currentTarget.duration * 1000;
+          setDurationMs(durMs);
           // Some browsers reset the rate on load() — reapply (ondoku gotcha).
           e.currentTarget.playbackRate = speed;
+          // Resume where this episode was left off (once per mount).
+          if (!restoredRef.current) {
+            restoredRef.current = true;
+            const target = resumePositionMs(positions.load(episode.id), durMs);
+            if (target > 0) {
+              e.currentTarget.currentTime = target / 1000;
+              setCurrentMs(target);
+            }
+          }
         }}
         onDurationChange={(e) => {
           if (Number.isFinite(e.currentTarget.duration)) {

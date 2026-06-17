@@ -4,9 +4,14 @@
 import { ApiClient } from "./api";
 import { EpisodeCache } from "./episodeCache";
 import { OfflineQueue, createQueueStore } from "./offlineQueue";
+import { PlaybackPositions } from "./playbackPosition";
 
 export const api = new ApiClient();
 export const queue = new OfflineQueue(createQueueStore());
+
+/** Per-episode resume points (localStorage), so a reload picks up where the
+ *  listener left off instead of restarting at 0. */
+export const positions = new PlaybackPositions();
 
 /**
  * Offline episode downloads (Cache API). baseUrl/token are read per call so
