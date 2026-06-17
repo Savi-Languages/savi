@@ -1044,6 +1044,10 @@ struct AnkiImportBody {
     lang: String,
     deck: String,
     word_field: String,
+    /// Sentence-aware: seed every content word in the field (for
+    /// sentence-mining decks), not just the first.
+    #[serde(default)]
+    seed_all_words: bool,
 }
 
 async fn post_anki_import(
@@ -1062,9 +1066,10 @@ async fn post_anki_import(
         lang: body.lang.clone(),
         deck: body.deck.clone(),
         word_field: body.word_field.clone(),
+        seed_all_words: body.seed_all_words,
     };
     let lemmatize = |cleaned: &str| {
-        analyzer.reportable_lemmas(cleaned).first().map(|t| t.lemma.clone())
+        analyzer.reportable_lemmas(cleaned).into_iter().map(|t| t.lemma).collect::<Vec<_>>()
     };
     let outcome = savi_core::anki::build_seed_events(&spec, &notes, &cards, lemmatize);
 

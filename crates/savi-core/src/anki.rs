@@ -132,12 +132,22 @@ pub struct ImportSpec {
     pub deck: String,
     /// Note field that holds the word, e.g. "Word" or "Expression".
     pub word_field: String,
+    /// Sentence-aware mode: seed EVERY content lemma in the field (after
+    /// stripping readings), not just the first — for sentence-mining decks
+    /// whose card value is a full clause the user knows, so each known word in
+    /// it lands in the bucket DB. Default (`false`) keeps the strict
+    /// one-word-per-card behavior.
+    #[serde(default)]
+    pub seed_all_words: bool,
 }
 
 /// Per-run import accounting, surfaced to the user after an import.
 ///
-/// Invariant: `total_notes == imported + skipped_empty + skipped_sentence
-/// + deduped`.
+/// Invariant (strict/word mode): `total_notes == imported + skipped_empty +
+/// skipped_sentence + deduped`. In sentence-aware mode (`seedAllWords`),
+/// `imported` counts lemma-events — one note can contribute several — so the
+/// invariant does not hold; `skipped_sentence` then counts notes with no
+/// content words.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportReport {
@@ -177,7 +187,26 @@ pub struct ImportOutcome {
 pub fn clean_field(raw: &str) -> String {
     let no_tags = strip_html_tags(raw);
     let decoded = decode_entities(&no_tags);
-    strip_bracket_groups(&decoded).trim().to_string()
+    let no_brackets = strip_bracket_groups(&decoded);
+    strip_paren_groups(&no_brackets).trim().to_string()
+}
+
+/// Drop `(…)` and `（…）` groups — mining decks put the reading (or a gloss)
+/// in parentheses after the word or sentence (`店を出た (みせ を で た)`).
+/// Mirrors [`strip_bracket_groups`]; handles both ASCII and full-width parens,
+/// nesting, and an unclosed `(` (drops the remainder).
+fn strip_paren_groups(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut depth = 0u32;
+    for c in s.chars() {
+        match c {
+            '(' | '（' => depth += 1,
+            ')' | '）' => depth = depth.saturating_sub(1),
+            _ if depth == 0 => out.push(c),
+            _ => {}
+        }
+    }
+    out
 }
 
 /// Drop `<…>` spans. An unclosed `<` drops the remainder — for word fields
@@ -293,9 +322,10 @@ fn note_interval_days_indexed(note: &NoteInfo, by_id: &HashMap<i64, &CardInfo>) 
 /// Pure import pipeline: notes + cards in, deduplicated seed events +
 /// report out. No I/O.
 ///
-/// `lemmatize` is the per-language analyzer hook; `None` falls back to the
-/// cleaned surface form (identity), which keeps this module decoupled from
-/// the analyzer choice — the daemon passes the real one.
+/// `lemmatize` is the per-language analyzer hook returning the content lemmas
+/// of the text in order; in strict mode an empty result falls back to the
+/// cleaned surface form (identity), which keeps this module decoupled from the
+/// analyzer choice — the daemon passes the real one.
 ///
 /// Dedup rationale: one import run is one snapshot of the collection.
 /// Emitting two `anki_seed` events for the same lemma in a single run would
@@ -307,7 +337,7 @@ pub fn build_seed_events(
     spec: &ImportSpec,
     notes: &[NoteInfo],
     cards: &[CardInfo],
-    lemmatize: impl Fn(&str) -> Option<String>,
+    lemmatize: impl Fn(&str) -> Vec<String>,
 ) -> ImportOutcome {
     let by_id: HashMap<i64, &CardInfo> = cards.iter().map(|c| (c.card_id, c)).collect();
     let mut events: Vec<WordEvent> = Vec::new();
@@ -322,23 +352,40 @@ pub fn build_seed_events(
             report.skipped_empty += 1;
             continue;
         }
-        if looks_like_sentence(&cleaned) {
-            report.skipped_sentence += 1;
-            continue;
-        }
-        let lemma = lemmatize(&cleaned).unwrap_or(cleaned);
-        let interval = note_interval_days_indexed(note, &by_id);
 
-        match index_by_lemma.get(&lemma) {
-            Some(&i) => {
-                report.deduped += 1;
-                if interval > events[i].interval_days.unwrap_or(0) {
-                    events[i].interval_days = Some(interval);
-                }
+        // Which lemmas this note seeds.
+        let lemmas: Vec<String> = if spec.seed_all_words {
+            // Sentence-aware: every content lemma. A note with no content words
+            // (e.g. an English-only card in a mixed deck) seeds nothing.
+            let ls = lemmatize(&cleaned);
+            if ls.is_empty() {
+                report.skipped_sentence += 1;
+                continue;
             }
-            None => {
-                index_by_lemma.insert(lemma.clone(), events.len());
-                events.push(WordEvent::anki_seed(&spec.lang, &lemma, interval, &spec.deck));
+            ls
+        } else {
+            // Strict one-word-per-card: skip anything sentence-shaped, else the
+            // first lemma (or the cleaned surface if the analyzer gave none).
+            if looks_like_sentence(&cleaned) {
+                report.skipped_sentence += 1;
+                continue;
+            }
+            vec![lemmatize(&cleaned).into_iter().next().unwrap_or(cleaned)]
+        };
+
+        let interval = note_interval_days_indexed(note, &by_id);
+        for lemma in lemmas {
+            match index_by_lemma.get(&lemma) {
+                Some(&i) => {
+                    report.deduped += 1;
+                    if interval > events[i].interval_days.unwrap_or(0) {
+                        events[i].interval_days = Some(interval);
+                    }
+                }
+                None => {
+                    index_by_lemma.insert(lemma.clone(), events.len());
+                    events.push(WordEvent::anki_seed(&spec.lang, &lemma, interval, &spec.deck));
+                }
             }
         }
     }
@@ -520,11 +567,16 @@ mod tests {
     }
 
     fn ja_spec() -> ImportSpec {
-        ImportSpec { lang: "ja".into(), deck: "Mining".into(), word_field: "Word".into() }
+        ImportSpec {
+            lang: "ja".into(),
+            deck: "Mining".into(),
+            word_field: "Word".into(),
+            seed_all_words: false,
+        }
     }
 
-    fn identity(_: &str) -> Option<String> {
-        None
+    fn identity(_: &str) -> Vec<String> {
+        Vec::new()
     }
 
     fn note(id: i64, word: &str, cards: Vec<i64>) -> NoteInfo {
@@ -624,6 +676,17 @@ mod tests {
         assert_eq!(clean_field(" 漢字[かんじ]"), "漢字");
         assert_eq!(clean_field("日本[にほん] 語[ご]"), "日本語");
         assert_eq!(clean_field(" 取[と]り 締[し]まり"), "取り締まり");
+    }
+
+    #[test]
+    fn clean_field_strips_paren_readings() {
+        // Mining decks put the reading in parens after the word/sentence.
+        assert_eq!(clean_field("店を出た (みせ を で た)"), "店を出た");
+        assert_eq!(clean_field("挿入（そうにゅう）"), "挿入");
+        // Unclosed paren drops the remainder.
+        assert_eq!(clean_field("黙秘 (もくひ"), "黙秘");
+        // Brackets AND parens both go.
+        assert_eq!(clean_field("漢字[かんじ]（reading）"), "漢字");
     }
 
     #[test]
@@ -799,8 +862,8 @@ mod tests {
         // Fake analyzer: folds both 続け* surface forms to the dictionary
         // form; knows nothing about 黙秘 (identity fallback).
         let lemmatize = |s: &str| match s {
-            "続けて" | "続けます" => Some("続ける".to_string()),
-            _ => None,
+            "続けて" | "続けます" => vec!["続ける".to_string()],
+            _ => Vec::new(),
         };
 
         let outcome = build_seed_events(&ja_spec(), &notes, &cards, lemmatize);
@@ -813,6 +876,41 @@ mod tests {
             .collect();
         assert_eq!(pairs, vec![("続ける", Some(7)), ("黙秘", Some(1))]);
         assert_eq!(outcome.report.deduped, 1);
+    }
+
+    #[test]
+    fn seed_all_words_seeds_every_content_lemma_of_a_sentence_card() {
+        // A sentence-mining card (reading in parens) the user knows.
+        let word = "店を出た旦那様は仕事に行った。 (みせ を で た だんな さま は しごと に いっ た)";
+        let notes = [note(1, word, vec![10])];
+        let cards = [card(10, 1, 60, 2)]; // mature
+        // Fake analyzer: content lemmas of the cleaned, paren-stripped clause.
+        let lemmatize = |s: &str| {
+            assert!(!s.contains('('), "reading parens should be stripped, got {s:?}");
+            if s.contains('店') {
+                vec!["店".into(), "出る".into(), "旦那様".into(), "仕事".into(), "行く".into()]
+            } else {
+                Vec::new()
+            }
+        };
+
+        // Sentence-aware: every content word lands.
+        let all = ImportSpec {
+            lang: "ja".into(),
+            deck: "Japanese".into(),
+            word_field: "Word".into(),
+            seed_all_words: true,
+        };
+        let out = build_seed_events(&all, &notes, &cards, lemmatize);
+        let lemmas: Vec<&str> = out.events.iter().map(|e| e.lemma.as_str()).collect();
+        assert_eq!(lemmas, vec!["店", "出る", "旦那様", "仕事", "行く"]);
+        assert_eq!(out.report.imported, 5);
+
+        // Strict mode skips the same card as a sentence (the old behavior).
+        let strict = ImportSpec { seed_all_words: false, ..all };
+        let out2 = build_seed_events(&strict, &notes, &cards, lemmatize);
+        assert_eq!(out2.events.len(), 0);
+        assert_eq!(out2.report.skipped_sentence, 1);
     }
 
     // ── End-to-end with the store ────────────────────────────────────────
