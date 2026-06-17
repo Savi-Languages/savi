@@ -268,6 +268,57 @@ button {
   margin: 4px 0 10px;
 }
 
+/* Furigana / color toggles above the transcript (Japanese episodes). */
+.transcript-tools {
+  display: flex;
+  gap: 8px;
+  padding: 6px 0 2px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.chip {
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.chip.on {
+  color: var(--accent);
+  border-color: var(--accent-dim);
+  background: var(--accent-dim);
+}
+
+.chip:active {
+  filter: brightness(1.2);
+}
+
+/* Furigana ruby above kanji */
+.line-text rt {
+  font-size: 0.6em;
+  color: var(--muted);
+  font-weight: 500;
+  line-height: 1;
+}
+
+/* Word-status coloring (toggled by the Colors chip): new = highlight,
+   learning = amber, known = dimmed so new words stand out. */
+.line-text .w-new {
+  color: var(--accent);
+}
+
+.line-text .w-learning {
+  color: var(--flag);
+}
+
+.line-text .w-known {
+  color: var(--muted);
+}
+
 .line {
   display: flex;
   align-items: flex-start;

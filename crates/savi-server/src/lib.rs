@@ -118,7 +118,8 @@ impl AppState {
     }
 
     fn episode_lang(&self, sidecar: &Sidecar) -> String {
-        sidecar.lang.clone().unwrap_or_else(|| self.config.default_lang.clone())
+        let raw = sidecar.lang.clone().unwrap_or_else(|| self.config.default_lang.clone());
+        normalize_lang(&raw)
     }
 }
 
@@ -137,6 +138,14 @@ fn valid_id(id: &str) -> bool {
         return false;
     }
     components.iter().all(|c| !c.is_empty() && *c != "." && *c != ".." && !c.starts_with('.'))
+}
+
+/// Base language subtag for analyzer + word-event lookup: `ja-CC` → `ja`,
+/// `es-419` → `es`. Streaming subtitle tracks report per-variant codes (CC,
+/// region), but analyzers and word events are keyed by the base language, so
+/// everything must collapse to it or buckets split and the analyzer is missed.
+fn normalize_lang(lang: &str) -> String {
+    lang.split(['-', '_']).next().unwrap_or(lang).trim().to_lowercase()
 }
 
 // ── Errors ───────────────────────────────────────────────────────────────

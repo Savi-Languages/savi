@@ -151,6 +151,29 @@ export interface RecapResponse {
   durationMs: number;
 }
 
+// ── Annotated lines (GET /api/episodes/{id}/annotated) ───────────────────
+
+export interface AnnotatedToken {
+  /** Surface text exactly as it appears in the line. */
+  text: string;
+  /** Hiragana furigana reading — present only on kanji tokens. */
+  reading?: string;
+  /** Dictionary form — present only for content words. */
+  lemma?: string;
+  /** Learning bucket for word-status coloring (content words). */
+  bucket?: Bucket;
+}
+
+export interface AnnotatedLine {
+  index: number;
+  tokens: AnnotatedToken[];
+}
+
+export interface AnnotatedResponse {
+  lang: string;
+  lines: AnnotatedLine[];
+}
+
 // ── Synthesis (GET /api/episodes/{id}/synthesis) ─────────────────────────
 
 export interface SynthesisEntry {

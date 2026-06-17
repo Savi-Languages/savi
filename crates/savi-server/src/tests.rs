@@ -190,6 +190,16 @@ fn valid_id_accepts_flat_and_one_level_rejects_traversal() {
     }
 }
 
+#[test]
+fn normalize_lang_collapses_track_variants_to_base() {
+    assert_eq!(normalize_lang("ja"), "ja");
+    assert_eq!(normalize_lang("ja-CC"), "ja");
+    assert_eq!(normalize_lang("JA-CC"), "ja");
+    assert_eq!(normalize_lang("es-419"), "es");
+    assert_eq!(normalize_lang("xx_YY"), "xx");
+    assert_eq!(normalize_lang(""), "");
+}
+
 // ── Episodes ─────────────────────────────────────────────────────────────
 
 #[tokio::test]
@@ -412,6 +422,18 @@ async fn annotated_400s_when_no_analyzer_for_the_language() {
     write_sidecar(&env, "ep1", Some("zz"), &[(0, "hola", 0, 1000)]);
     let (status, _) = send(&env, get("/api/episodes/ep1/annotated")).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn annotated_normalizes_track_language_variants() {
+    let env = test_env();
+    // The extension reports a CC variant; the base ("xx") has an analyzer, so
+    // furigana/coloring still resolves (the real-world ja-CC case).
+    write_sidecar(&env, "ep1", Some("xx-CC"), &[(0, "wakaru", 0, 1000)]);
+    let (status, body) = send(&env, get("/api/episodes/ep1/annotated")).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["lang"], "xx");
+    assert_eq!(body["lines"][0]["tokens"][0]["text"], "wakaru");
 }
 
 #[tokio::test]

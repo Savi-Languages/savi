@@ -5,6 +5,7 @@
 // - fetch + storage are injectable for tests (vitest runs in node).
 
 import type {
+  AnnotatedResponse,
   EpisodesResponse,
   FlagPayload,
   FlagResponse,
@@ -181,6 +182,14 @@ export class ApiClient {
   getSynthesis(episodeId: string): Promise<SynthesisReport> {
     return this.getJson<SynthesisReport>(
       `/api/episodes/${encodeURIComponent(episodeId)}/synthesis`,
+    );
+  }
+
+  /** Tokenized lines with furigana + per-word bucket (404/400 → no analyzer
+   * for the language; the player falls back to plain text). */
+  getAnnotated(episodeId: string): Promise<AnnotatedResponse> {
+    return this.getJson<AnnotatedResponse>(
+      `/api/episodes/${encodeURIComponent(episodeId)}/annotated`,
     );
   }
 

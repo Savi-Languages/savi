@@ -254,6 +254,23 @@ describe("wordsReport", () => {
   });
 });
 
+describe("getAnnotated", () => {
+  it("GETs the annotated path with an escaped id", async () => {
+    const { client, calls } = makeClient(() => ({ json: { lang: "ja", lines: [] } }));
+    const out = await client.getAnnotated("My Show/Ep");
+    expect(calls[0].url).toBe("http://default.local/api/episodes/My%20Show%2FEp/annotated");
+    expect(calls[0].init?.method ?? "GET").toBe("GET");
+    expect(out.lang).toBe("ja");
+  });
+
+  it("surfaces a 400 (no analyzer) as ApiError so the caller can fall back", async () => {
+    const { client } = makeClient(() => ({ status: 400, json: { error: "no analyzer" } }));
+    const err = await client.getAnnotated("ep1").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).status).toBe(400);
+  });
+});
+
 describe("buildRecap", () => {
   it("POSTs an empty options object by default", async () => {
     const { client, calls } = makeClient(() => ({

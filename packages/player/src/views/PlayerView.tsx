@@ -3,10 +3,13 @@ import { formatDuration } from "../lib/format";
 import { api, drainSoon, positions, queue } from "../lib/instances";
 import { PlaybackTracker } from "../lib/playbackTracker";
 import { resumePositionMs } from "../lib/playbackPosition";
+import { wordClass } from "../lib/annotation";
 import { findActiveLineIndex, nextLineStart, prevLineStart } from "../lib/sidecarSync";
-import type { EpisodeSummary, Sidecar, SidecarLine } from "../lib/types";
+import type { AnnotatedToken, EpisodeSummary, Sidecar, SidecarLine } from "../lib/types";
 
 const SPEED_KEY = "savi.speed";
+const FURIGANA_KEY = "savi.furigana";
+const WORD_COLOR_KEY = "savi.wordColor";
 const SPEEDS = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5];
 /** Pause auto-scroll for this long after the user scrubs the transcript. */
 const USER_SCROLL_HOLD_MS = 3000;
@@ -17,6 +20,15 @@ function storedSpeed(): number {
     return SPEEDS.includes(v) ? v : 1;
   } catch {
     return 1;
+  }
+}
+
+function storedBool(key: string, fallback: boolean): boolean {
+  try {
+    const v = localStorage.getItem(key);
+    return v === null ? fallback : v === "1";
+  } catch {
+    return fallback;
   }
 }
 
@@ -37,6 +49,10 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   const [currentMs, setCurrentMs] = useState(0);
   const [durationMs, setDurationMs] = useState(episode.durationMs);
   const [flagged, setFlagged] = useState<ReadonlySet<number>>(new Set<number>());
+  // Furigana + word-status coloring (Japanese episodes with an analyzer).
+  const [annotated, setAnnotated] = useState<ReadonlyMap<number, AnnotatedToken[]>>(new Map());
+  const [furigana, setFurigana] = useState(() => storedBool(FURIGANA_KEY, true));
+  const [wordColor, setWordColor] = useState(() => storedBool(WORD_COLOR_KEY, true));
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const trackerRef = useRef<PlaybackTracker | null>(null);
@@ -109,6 +125,40 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       // private-mode storage failure is fine — speed just won't persist
     }
   }, [speed]);
+
+  // ── Annotated lines (furigana + bucket coloring) ───────────────────────
+  // Enhances the transcript when the episode language has an analyzer; any
+  // failure (no analyzer for the language, offline) falls back to plain text.
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getAnnotated(episode.id)
+      .then((r) => {
+        if (!cancelled) setAnnotated(new Map(r.lines.map((l) => [l.index, l.tokens])));
+      })
+      .catch(() => {
+        if (!cancelled) setAnnotated(new Map());
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [episode.id]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(FURIGANA_KEY, furigana ? "1" : "0");
+    } catch {
+      // private-mode storage failure — toggle just won't persist
+    }
+  }, [furigana]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(WORD_COLOR_KEY, wordColor ? "1" : "0");
+    } catch {
+      // private-mode storage failure — toggle just won't persist
+    }
+  }, [wordColor]);
 
   // ── Resume-at-position persistence ─────────────────────────────────────
   // Save the current offset when the page is hidden/closed/refreshed or the
@@ -222,6 +272,30 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     userScrollAtRef.current = Date.now();
   };
 
+  // Render a line as plain text, or — when the daemon annotated it — as
+  // per-token spans with optional furigana (ruby) and word-status color.
+  const renderLineText = (line: SidecarLine) => {
+    const tokens = annotated.get(line.index);
+    if (!tokens) return line.text;
+    return tokens.map((t, i) => {
+      const cls = wordColor ? wordClass(t) : undefined;
+      const body =
+        furigana && t.reading ? (
+          <ruby>
+            {t.text}
+            <rt>{t.reading}</rt>
+          </ruby>
+        ) : (
+          t.text
+        );
+      return (
+        <span key={i} className={cls}>
+          {body}
+        </span>
+      );
+    });
+  };
+
   // ── Render ─────────────────────────────────────────────────────────────
   return (
     <div className="screen">
@@ -256,6 +330,24 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
 
       {error === null && sidecar !== null && (
         <main className="transcript" onTouchMove={markUserScroll} onWheel={markUserScroll}>
+          {annotated.size > 0 && (
+            <div className="transcript-tools">
+              <button
+                className={["chip", furigana ? "on" : ""].filter(Boolean).join(" ")}
+                aria-pressed={furigana}
+                onClick={() => setFurigana((v) => !v)}
+              >
+                Furigana
+              </button>
+              <button
+                className={["chip", wordColor ? "on" : ""].filter(Boolean).join(" ")}
+                aria-pressed={wordColor}
+                onClick={() => setWordColor((v) => !v)}
+              >
+                Colors
+              </button>
+            </div>
+          )}
           <p className="transcript-hint">Tap a line to flag it for the synthesis report.</p>
           {sidecar.lines.map((line, i) => (
             <button
@@ -274,7 +366,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
               onClick={() => flagLine(line)}
             >
               <span className="line-time">{formatDuration(line.startMs)}</span>
-              <span className="line-text">{line.text}</span>
+              <span className="line-text">{renderLineText(line)}</span>
               {flagged.has(line.index) && (
                 <span className="line-flag" aria-label="Flagged">
                   ⚑
