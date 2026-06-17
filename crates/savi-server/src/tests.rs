@@ -400,17 +400,25 @@ async fn annotated_returns_tokens_with_lemmas_and_buckets() {
     assert_eq!(status, StatusCode::OK, "body: {body}");
     assert_eq!(body["lang"], "xx");
     let tokens = body["lines"][0]["tokens"].as_array().unwrap();
-    // Three whitespace tokens from the fake analyzer.
-    assert_eq!(tokens.len(), 3);
+    // Three words plus the two spaces between them, re-emitted as inert gap
+    // tokens so the surfaces still concatenate back to the line (offset-safe).
+    assert_eq!(tokens.len(), 5);
+    let joined: String = tokens.iter().map(|t| t["text"].as_str().unwrap()).collect();
+    assert_eq!(joined, "wakaru shiranai noise_x");
+
     assert_eq!(tokens[0]["text"], "wakaru");
     assert_eq!(tokens[0]["lemma"], "wakaru");
+    // Gap token between words: no lemma, no bucket — it never colors.
+    assert_eq!(tokens[1]["text"], " ");
+    assert!(tokens[1].get("lemma").is_none(), "gap token has no lemma");
+    assert!(tokens[1].get("bucket").is_none(), "gap token has no bucket");
     // Flagged content word carries its bucket for coloring.
-    assert_eq!(tokens[1]["text"], "shiranai");
-    assert_eq!(tokens[1]["bucket"], "word_box");
+    assert_eq!(tokens[2]["text"], "shiranai");
+    assert_eq!(tokens[2]["bucket"], "word_box");
     // noise_ → 記号 → non-reportable: no lemma, no bucket.
-    assert_eq!(tokens[2]["text"], "noise_x");
-    assert!(tokens[2].get("lemma").is_none(), "non-content token has no lemma");
-    assert!(tokens[2].get("bucket").is_none(), "non-content token has no bucket");
+    assert_eq!(tokens[4]["text"], "noise_x");
+    assert!(tokens[4].get("lemma").is_none(), "non-content token has no lemma");
+    assert!(tokens[4].get("bucket").is_none(), "non-content token has no bucket");
     // ASCII surfaces carry no furigana reading (kanji-only).
     assert!(tokens[0].get("reading").is_none(), "no reading without kanji");
 }
@@ -486,9 +494,11 @@ async fn tokenize_splits_a_line_into_tokens() {
     assert_eq!(status, StatusCode::OK, "body: {body}");
     assert_eq!(body["lang"], "xx");
     let tokens = body["tokens"].as_array().unwrap();
-    assert_eq!(tokens.len(), 2);
+    // Two words plus the gap token for the space between them.
+    assert_eq!(tokens.len(), 3);
     assert_eq!(tokens[0]["text"], "wakaru");
-    assert_eq!(tokens[1]["text"], "shiranai");
+    assert_eq!(tokens[1]["text"], " ");
+    assert_eq!(tokens[2]["text"], "shiranai");
 
     // No analyzer for the language → 400, so the extension shows no popup.
     let (status, _) =

@@ -25,21 +25,53 @@ pub struct AnnotatedToken {
 
 /// Tokenize `text` with `analyzer`, attaching a furigana reading and (for
 /// content words) the lemma to each token, in surface order.
+///
+/// Guarantees the surfaces **concatenate back to `text` exactly**: the analyzer
+/// drops characters it treats as delimiters (Japanese subtitles use spaces at
+/// phrase boundaries, e.g. `…かなと 思うんです`), so any input skipped between
+/// two tokens is re-emitted as an inert "gap" token (no reading, no lemma).
+/// That invariant is what lets a caller map a character offset — a cursor
+/// position, a hover-highlight span — onto the correct token; without it every
+/// word after a dropped space is off by one.
 pub fn annotate_line(analyzer: &dyn Analyzer, text: &str) -> Vec<AnnotatedToken> {
-    analyzer
-        .analyze(text)
-        .into_iter()
-        .map(|t| {
-            // Furigana only helps over kanji; a kana word reads itself.
-            let reading = if contains_kanji(&t.surface) {
-                t.reading.as_deref().map(kata_to_hira)
-            } else {
-                None
-            };
-            let lemma = t.is_reportable().then(|| t.lemma.clone());
-            AnnotatedToken { text: t.surface, reading, lemma }
-        })
-        .collect()
+    let mut out = Vec::new();
+    let mut cursor = 0; // bytes of `text` accounted for so far
+
+    for t in analyzer.analyze(text) {
+        // Re-insert any input the analyzer skipped just before this surface.
+        if let Some(rel) = text.get(cursor..).and_then(|rest| rest.find(&t.surface)) {
+            if rel > 0 {
+                out.push(gap_token(&text[cursor..cursor + rel]));
+            }
+            cursor += rel + t.surface.len();
+        }
+
+        // Furigana only helps over kanji; a kana word reads itself.
+        let reading = if contains_kanji(&t.surface) {
+            t.reading.as_deref().map(kata_to_hira)
+        } else {
+            None
+        };
+        let lemma = t.is_reportable().then(|| t.lemma.clone());
+        out.push(AnnotatedToken { text: t.surface, reading, lemma });
+    }
+
+    // Trailing input the analyzer dropped (e.g. a final space or punctuation).
+    if let Some(rest) = text.get(cursor..) {
+        if !rest.is_empty() {
+            out.push(gap_token(rest));
+        }
+    }
+
+    out
+}
+
+/// An inert filler token for input the analyzer skipped (whitespace between
+/// phrases). Carries no reading or lemma, so it never colors, never gets
+/// furigana, and never resolves a dictionary entry — it only holds the line's
+/// shape together so offsets stay aligned.
+fn gap_token(text: &str) -> AnnotatedToken {
+    AnnotatedToken { text: text.to_string(), reading: None, lemma: None }
 }
 
 /// True if `s` contains a CJK ideograph (kanji) — the only case furigana
@@ -141,5 +173,27 @@ mod ja_tests {
         let line = "容疑者は黙秘を続けています";
         let joined: String = annotate_line(&a, line).into_iter().map(|t| t.text).collect();
         assert_eq!(joined, line, "rendering tokens in order reproduces the line");
+    }
+
+    #[test]
+    fn internal_spaces_survive_as_gap_tokens_so_offsets_stay_aligned() {
+        let a = analyzer();
+        // A real Netflix line with a phrase-boundary space the analyzer drops.
+        let line = "変形性関節症なんじゃないかなと 思うんです";
+        let tokens = annotate_line(&a, line);
+
+        // The whole point: surfaces still reproduce the line, space and all.
+        let joined: String = tokens.iter().map(|t| t.text.clone()).collect();
+        assert_eq!(joined, line, "the space is preserved, not dropped");
+
+        // The space is an inert gap — no furigana, no lemma, so it never
+        // colors or resolves a definition.
+        let space = tokens.iter().find(|t| t.text == " ").expect("space gap token");
+        assert_eq!(space.reading, None);
+        assert_eq!(space.lemma, None);
+
+        // The content word right after the gap still parses with its lemma.
+        let omou = tokens.iter().find(|t| t.text == "思う").expect("思う token");
+        assert_eq!(omou.lemma.as_deref(), Some("思う"));
     }
 }
