@@ -6,6 +6,7 @@
 pub use rusqlite;
 
 pub mod analyzer;
+pub mod annotate;
 pub mod anki;
 pub mod capture;
 pub mod condense;

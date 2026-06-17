@@ -32,6 +32,7 @@ use tower::ServiceExt;
 use tower_http::services::ServeFile;
 
 use savi_core::analyzer::Analyzer;
+use savi_core::annotate::{annotate_line, AnnotatedToken};
 use savi_core::condense::{self, Sidecar};
 use savi_core::recap;
 use savi_core::store::EventStore;
@@ -184,6 +185,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/episodes/{id}", get(get_episode))
         .route("/api/episodes/{id}/audio", get(get_audio))
         .route("/api/episodes/{id}/synthesis", get(get_synthesis))
+        .route("/api/episodes/{id}/annotated", get(get_annotated))
         .route("/api/episodes/{id}/recap", post(post_recap))
         .route("/api/episodes/{id}/recap/audio", get(get_recap_audio))
         .route("/api/events/heard", post(post_heard))
@@ -505,6 +507,73 @@ async fn get_synthesis(
     let store = state.store.lock().unwrap();
     let report = synthesize(&store, analyzer.as_ref(), &id, &lines)?;
     Ok(Json(report))
+}
+
+// ── Annotated lines (furigana + word-status coloring) ────────────────────
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AnnotatedTokenView {
+    text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reading: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lemma: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bucket: Option<Bucket>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AnnotatedLine {
+    index: usize,
+    tokens: Vec<AnnotatedTokenView>,
+}
+
+/// Tokenized lines with per-token furigana readings + learning bucket — what
+/// the player's furigana overlay and word-status coloring read. Requires an
+/// analyzer for the episode's language (400 otherwise; the player falls back
+/// to plain text). Tokenization runs off the request thread, then a single
+/// store-lock resolves every token's bucket.
+async fn get_annotated(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let sidecar = state.load_sidecar(&id)?;
+    let lang = state.episode_lang(&sidecar);
+    let analyzer = state.analyzer(&lang)?;
+    let lines: Vec<(usize, String)> =
+        sidecar.lines.iter().map(|l| (l.index, l.text.clone())).collect();
+    let state2 = state.clone();
+    let lang2 = lang.clone();
+
+    let annotated = tokio::task::spawn_blocking(move || {
+        // Tokenize all lines first (no store lock during lindera work), then
+        // take the lock once for every bucket lookup.
+        let tokenized: Vec<(usize, Vec<AnnotatedToken>)> = lines
+            .into_iter()
+            .map(|(idx, text)| (idx, annotate_line(analyzer.as_ref(), &text)))
+            .collect();
+        let store = state2.store.lock().unwrap();
+        tokenized
+            .into_iter()
+            .map(|(index, toks)| {
+                let tokens = toks
+                    .into_iter()
+                    .map(|t| {
+                        let bucket =
+                            t.lemma.as_ref().and_then(|l| store.bucket_of(&lang2, l).ok().flatten());
+                        AnnotatedTokenView { text: t.text, reading: t.reading, lemma: t.lemma, bucket }
+                    })
+                    .collect();
+                AnnotatedLine { index, tokens }
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("annotate task: {e}")))?;
+
+    Ok(Json(serde_json::json!({ "lang": lang, "lines": annotated })))
 }
 
 // ── Recap reel ───────────────────────────────────────────────────────────

@@ -377,6 +377,44 @@ async fn mark_known_makes_lemma_invisible_to_synthesis() {
 }
 
 #[tokio::test]
+async fn annotated_returns_tokens_with_lemmas_and_buckets() {
+    let env = test_env();
+    write_sidecar(&env, "ep1", Some("xx"), &[(0, "wakaru shiranai noise_x", 0, 2000)]);
+    // Put shiranai in the word box (a flag promotes it).
+    {
+        let store = env.state.store.lock().unwrap();
+        store.insert_word_event(&WordEvent::flagged("xx", "shiranai", None)).unwrap();
+    }
+
+    let (status, body) = send(&env, get("/api/episodes/ep1/annotated")).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["lang"], "xx");
+    let tokens = body["lines"][0]["tokens"].as_array().unwrap();
+    // Three whitespace tokens from the fake analyzer.
+    assert_eq!(tokens.len(), 3);
+    assert_eq!(tokens[0]["text"], "wakaru");
+    assert_eq!(tokens[0]["lemma"], "wakaru");
+    // Flagged content word carries its bucket for coloring.
+    assert_eq!(tokens[1]["text"], "shiranai");
+    assert_eq!(tokens[1]["bucket"], "word_box");
+    // noise_ → 記号 → non-reportable: no lemma, no bucket.
+    assert_eq!(tokens[2]["text"], "noise_x");
+    assert!(tokens[2].get("lemma").is_none(), "non-content token has no lemma");
+    assert!(tokens[2].get("bucket").is_none(), "non-content token has no bucket");
+    // ASCII surfaces carry no furigana reading (kanji-only).
+    assert!(tokens[0].get("reading").is_none(), "no reading without kanji");
+}
+
+#[tokio::test]
+async fn annotated_400s_when_no_analyzer_for_the_language() {
+    let env = test_env();
+    // 'zz' has no registered analyzer → the player falls back to plain text.
+    write_sidecar(&env, "ep1", Some("zz"), &[(0, "hola", 0, 1000)]);
+    let (status, _) = send(&env, get("/api/episodes/ep1/annotated")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
 async fn synthesis_uses_default_lang_when_sidecar_has_none() {
     let env = test_env();
     write_sidecar(&env, "ep1", None, &[(0, "kotoba", 0, 1000)]);
