@@ -475,6 +475,27 @@ async fn dict_looks_up_japanese_and_empties_other_languages() {
     assert!(body["entries"].as_array().unwrap().is_empty());
 }
 
+#[tokio::test]
+async fn tokenize_splits_a_line_into_tokens() {
+    let env = test_env();
+    let (status, body) = send(
+        &env,
+        post_json("/api/tokenize", serde_json::json!({ "lang": "xx", "text": "wakaru shiranai" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["lang"], "xx");
+    let tokens = body["tokens"].as_array().unwrap();
+    assert_eq!(tokens.len(), 2);
+    assert_eq!(tokens[0]["text"], "wakaru");
+    assert_eq!(tokens[1]["text"], "shiranai");
+
+    // No analyzer for the language → 400, so the extension shows no popup.
+    let (status, _) =
+        send(&env, post_json("/api/tokenize", serde_json::json!({ "lang": "zz", "text": "x" }))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
 // ── Ingest (real ffmpeg) ─────────────────────────────────────────────────
 
 fn ffmpeg_available() -> bool {

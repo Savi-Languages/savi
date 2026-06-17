@@ -204,6 +204,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/words/mark-known", post(post_mark_known))
         .route("/api/words/{lang}/report", get(get_words_report))
         .route("/api/dict/{lang}/{term}", get(get_dict))
+        .route("/api/tokenize", post(post_tokenize))
         .route("/api/ingest", post(post_ingest))
         .route("/api/capture/start", post(post_capture_start))
         .route(
@@ -517,6 +518,31 @@ async fn get_dict(
     let base = normalize_lang(&lang);
     let entries = if base == "ja" { savi_core::dict::lookup(&term) } else { Vec::new() };
     Ok(Json(serde_json::json!({ "lang": base, "term": term, "entries": entries })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TokenizeBody {
+    lang: String,
+    text: String,
+}
+
+/// Tokenize an arbitrary line into ordered tokens (surface + furigana + lemma)
+/// — the extension's live-subtitle hover dictionary tokenizes each on-screen
+/// subtitle this way, then maps the word under the cursor to its lemma. Tokens
+/// concatenate back to the input, so the caller can compute offsets. Requires
+/// an analyzer for the language.
+async fn post_tokenize(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<TokenizeBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let lang = normalize_lang(&body.lang);
+    let analyzer = state.analyzer(&lang)?;
+    let text = body.text;
+    let tokens = tokio::task::spawn_blocking(move || annotate_line(analyzer.as_ref(), &text))
+        .await
+        .map_err(|e| ApiError::internal(format!("tokenize task: {e}")))?;
+    Ok(Json(serde_json::json!({ "lang": lang, "tokens": tokens })))
 }
 
 // ── Synthesis ────────────────────────────────────────────────────────────
