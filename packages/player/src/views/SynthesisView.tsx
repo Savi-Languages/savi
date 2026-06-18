@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ApiError } from "../lib/api";
+import { useFakeProgress } from "../lib/fakeProgress";
+import { FakeProgressBar } from "./FakeProgressBar";
 import { api, drainSoon, queue } from "../lib/instances";
 import type { EpisodeSummary, SynthesisEntry, SynthesisReport } from "../lib/types";
 
@@ -21,6 +23,7 @@ export default function SynthesisView({ episode, onBack }: Props) {
   const [recap, setRecap] = useState<RecapState | null>(null);
   const [recapBusy, setRecapBusy] = useState(false);
   const [recapNotice, setRecapNotice] = useState<string | null>(null);
+  const recapProgress = useFakeProgress(recapBusy, 12000);
 
   const load = useCallback(() => {
     setError(null);
@@ -133,6 +136,7 @@ export default function SynthesisView({ episode, onBack }: Props) {
                 <p className="recap-words">{recap.words.join(" · ")}</p>
               )}
               {recapNotice !== null && <p className="recap-notice">{recapNotice}</p>}
+              {recapBusy && <FakeProgressBar value={recapProgress} />}
               {recap === null ? (
                 <button
                   className="primary-btn recap-build"

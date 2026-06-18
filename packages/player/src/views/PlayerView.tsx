@@ -75,6 +75,10 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   // and the wall-clock of the last throttled position save.
   const restoredRef = useRef(false);
   const lastSaveRef = useRef(0);
+  // Playback clock + seek-readiness machine.
+  const rafRef = useRef<number | null>(null);
+  const sampleAtRef = useRef(0); // wall-clock of the last throttled currentMs update
+  const pendingSeekRef = useRef<number | null>(null); // a seek requested before metadata loaded
 
   const audioSrc = useMemo(() => api.audioUrl(episode.id), [episode.id]);
 
@@ -110,23 +114,70 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     };
   }, [episode.id, reloadNonce]);
 
-  // ── Audio events ───────────────────────────────────────────────────────
-  const handleTimeUpdate = useCallback(() => {
+  // ── Playback clock (rAF-driven) + MediaSession position ────────────────
+  const updatePositionState = useCallback(() => {
+    if (!("mediaSession" in navigator) || typeof navigator.mediaSession.setPositionState !== "function") {
+      return;
+    }
+    const audio = audioRef.current;
+    if (!audio || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
+    try {
+      navigator.mediaSession.setPositionState({
+        duration: audio.duration,
+        position: Math.min(Math.max(0, audio.currentTime), audio.duration),
+        playbackRate: audio.playbackRate || 1,
+      });
+    } catch {
+      // Browsers throw on inconsistent state mid-load — safe to skip a frame.
+    }
+  }, []);
+
+  // One clock sample: drive the tracker + active line every call, but throttle
+  // the seek-bar/time re-render (and resume save) to ~10 Hz since re-rendering
+  // the large transcript every frame is wasteful. Called by both the rAF loop
+  // (smooth, foreground) and the native timeupdate (coarse, survives a
+  // backgrounded tab where rAF is paused).
+  const sample = useCallback(() => {
     const audio = audioRef.current;
     if (!audio) return;
     const tMs = audio.currentTime * 1000;
     trackerRef.current?.tick(tMs);
-    setCurrentMs(tMs);
-    const idx = findActiveLineIndex(linesRef.current, tMs);
-    setActiveIndex((prev) => (prev === idx ? prev : idx));
-    // Throttled resume-point save (every ~5s) as insurance; pause/hide/unmount
-    // persist exact positions too.
+    setActiveIndex((prev) => {
+      const idx = findActiveLineIndex(linesRef.current, tMs);
+      return prev === idx ? prev : idx;
+    });
     const now = Date.now();
-    if (now - lastSaveRef.current > 5000) {
-      lastSaveRef.current = now;
-      positions.save(episode.id, tMs);
+    if (now - sampleAtRef.current >= 100) {
+      sampleAtRef.current = now;
+      setCurrentMs(tMs);
+      updatePositionState();
+      if (now - lastSaveRef.current > 5000) {
+        lastSaveRef.current = now;
+        positions.save(episode.id, tMs);
+      }
     }
-  }, [episode.id]);
+  }, [episode.id, updatePositionState]);
+
+  const handleTimeUpdate = useCallback(() => sample(), [sample]);
+
+  const stopClock = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+  }, []);
+
+  const startClock = useCallback(() => {
+    if (rafRef.current !== null) return;
+    const loop = () => {
+      sample();
+      rafRef.current = requestAnimationFrame(loop);
+    };
+    rafRef.current = requestAnimationFrame(loop);
+  }, [sample]);
+
+  // Cancel the rAF clock on unmount.
+  useEffect(() => () => stopClock(), [stopClock]);
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -195,13 +246,24 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   }, [episode.id]);
 
   // ── Controls ───────────────────────────────────────────────────────────
-  const seekToMs = useCallback((ms: number) => {
-    const audio = audioRef.current;
-    if (!audio) return;
-    audio.currentTime = ms / 1000;
-    setCurrentMs(ms);
-    setActiveIndex(findActiveLineIndex(linesRef.current, ms));
-  }, []);
+  const seekToMs = useCallback(
+    (ms: number) => {
+      const audio = audioRef.current;
+      if (!audio) return;
+      // Optimistic UI update regardless of readiness.
+      setCurrentMs(ms);
+      setActiveIndex(findActiveLineIndex(linesRef.current, ms));
+      // Setting currentTime before metadata is loaded silently no-ops / clamps
+      // in most browsers; defer the seek to onLoadedMetadata when not ready.
+      if (audio.readyState >= 1 /* HAVE_METADATA */) {
+        audio.currentTime = ms / 1000;
+        updatePositionState();
+      } else {
+        pendingSeekRef.current = ms;
+      }
+    },
+    [updatePositionState]
+  );
 
   const goPrev = useCallback(() => {
     const t = prevLineStart(linesRef.current, (audioRef.current?.currentTime ?? 0) * 1000);
@@ -265,13 +327,29 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     // NOTE: M3 plans to repurpose nexttrack as the earbud-tap "flag" gesture.
     navigator.mediaSession.setActionHandler("previoustrack", goPrev);
     navigator.mediaSession.setActionHandler("nexttrack", goNext);
+    // Lock-screen scrubber: a position the OS can render, and seek gestures.
+    navigator.mediaSession.setActionHandler("seekbackward", (d) => {
+      const audio = audioRef.current;
+      if (audio) seekToMs(Math.max(0, (audio.currentTime - (d.seekOffset ?? 10)) * 1000));
+    });
+    navigator.mediaSession.setActionHandler("seekforward", (d) => {
+      const audio = audioRef.current;
+      if (audio) seekToMs((audio.currentTime + (d.seekOffset ?? 10)) * 1000);
+    });
+    navigator.mediaSession.setActionHandler("seekto", (d) => {
+      if (typeof d.seekTime === "number") seekToMs(d.seekTime * 1000);
+    });
+    updatePositionState();
     return () => {
       navigator.mediaSession.setActionHandler("play", null);
       navigator.mediaSession.setActionHandler("pause", null);
       navigator.mediaSession.setActionHandler("previoustrack", null);
       navigator.mediaSession.setActionHandler("nexttrack", null);
+      navigator.mediaSession.setActionHandler("seekbackward", null);
+      navigator.mediaSession.setActionHandler("seekforward", null);
+      navigator.mediaSession.setActionHandler("seekto", null);
     };
-  }, [sidecar, episode.title, goPrev, goNext]);
+  }, [sidecar, episode.title, goPrev, goNext, seekToMs, updatePositionState]);
 
   // ── Auto-scroll to the active line ─────────────────────────────────────
   useEffect(() => {
@@ -488,36 +566,52 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         src={audioSrc}
         preload="metadata"
         onTimeUpdate={handleTimeUpdate}
-        onPlay={() => setPlaying(true)}
+        onPlay={() => {
+          setPlaying(true);
+          startClock();
+          if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing";
+        }}
         onPause={() => {
           setPlaying(false);
+          stopClock();
+          sample(); // capture the exact stop position
+          if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
           const audio = audioRef.current;
           if (audio && !audio.ended) positions.save(episode.id, audio.currentTime * 1000);
         }}
         onEnded={() => {
           setPlaying(false);
+          stopClock();
+          if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "none";
           trackerRef.current?.flush();
           // Finished — next open should start fresh, not resume at the credits.
           positions.clear(episode.id);
         }}
         onLoadedMetadata={(e) => {
-          const durMs = e.currentTarget.duration * 1000;
+          const audio = e.currentTarget;
+          const durMs = audio.duration * 1000;
           setDurationMs(durMs);
           // Some browsers reset the rate on load() — reapply (ondoku gotcha).
-          e.currentTarget.playbackRate = speed;
-          // Resume where this episode was left off (once per mount).
-          if (!restoredRef.current) {
+          audio.playbackRate = speed;
+          if (pendingSeekRef.current !== null) {
+            // A user seek that arrived before metadata was ready — apply it now.
+            audio.currentTime = pendingSeekRef.current / 1000;
+            pendingSeekRef.current = null;
+          } else if (!restoredRef.current) {
+            // Otherwise resume where this episode was left off (once per mount).
             restoredRef.current = true;
             const target = resumePositionMs(positions.load(episode.id), durMs);
             if (target > 0) {
-              e.currentTarget.currentTime = target / 1000;
+              audio.currentTime = target / 1000;
               setCurrentMs(target);
             }
           }
+          updatePositionState();
         }}
         onDurationChange={(e) => {
           if (Number.isFinite(e.currentTarget.duration)) {
             setDurationMs(e.currentTarget.duration * 1000);
+            updatePositionState();
           }
         }}
       />
