@@ -344,6 +344,14 @@ impl CaptureManager {
     ) -> Result<String, CaptureError> {
         let capture_id = safe(&episode_id);
         let dir = self.root.join(&capture_id);
+
+        // Guarantee the working dir exists up front, on EVERY path. A resumed
+        // session (in memory or on disk) can outlive its directory if a prior
+        // finish deleted it — then the next manifest/chunk write fails with
+        // ENOENT ("No such file or directory"). create_dir_all is a no-op when
+        // the dir is already present, so true resumes are unaffected.
+        std::fs::create_dir_all(&dir)?;
+
         let mut sessions = self.sessions.lock().unwrap();
 
         // Already live in memory → resume as-is (keep its segments/subtitles).
@@ -365,7 +373,6 @@ impl CaptureManager {
             // an episode forever.
         }
 
-        std::fs::create_dir_all(&dir)?;
         let session = CaptureSession {
             capture_id: capture_id.clone(),
             episode_id,
@@ -905,6 +912,30 @@ mod tests {
             finish_session(session, tmp.path()),
             Err(CaptureError::NoSubtitles)
         ));
+    }
+
+    #[test]
+    fn start_recreates_the_working_dir_when_resuming_a_session_whose_dir_was_deleted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mgr = CaptureManager {
+            sessions: Mutex::new(HashMap::new()),
+            root: tmp.path().join(".capture"),
+        };
+        let id = mgr.start("netflix:ep".into(), None, Some("T".into()), None).unwrap();
+        let dir = tmp.path().join(".capture").join(&id);
+        assert!(dir.exists());
+
+        // Simulate a prior finish that removed the working dir but left the
+        // session lingering in the in-memory map — the case that made a
+        // restart fail with ENOENT on the next manifest write.
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(!dir.exists());
+
+        // Resuming must recreate the dir so the following writes succeed.
+        mgr.start("netflix:ep".into(), None, Some("T".into()), None).unwrap();
+        assert!(dir.exists(), "resume must recreate the deleted working dir");
+        mgr.set_subtitles(&id, "1\n00:00:01,000 --> 00:00:02,000\nx\n".into(), "srt".into())
+            .expect("manifest write into the recreated dir must succeed");
     }
 
     fn ffmpeg_available() -> bool {
