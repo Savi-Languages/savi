@@ -219,6 +219,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/episodes/{id}/takes/{takeId}/audio", get(get_take_audio))
         .route("/api/anki/decks", get(get_anki_decks))
         .route("/api/anki/import", post(post_anki_import))
+        .route("/api/anki/mine", post(post_anki_mine))
         .layer(middleware::from_fn_with_state(state.clone(), auth))
         .with_state(state)
 }
@@ -1119,6 +1120,183 @@ async fn post_anki_import(
     let store = state.store.lock().unwrap();
     let inserted = savi_core::anki::apply_seed(&store, &outcome.events)?;
     Ok(Json(serde_json::json!({ "report": outcome.report, "inserted": inserted })))
+}
+
+// ── Anki: mine a subtitle line → card ────────────────────────────────────
+//
+// The reverse of import: turn the word under the cursor into a new Anki note,
+// enriched with the line's audio clipped straight from the captured episode.
+// The daemon owns the audio + the per-line time map, so it does the whole job
+// (clip + AnkiConnect write) — the extension just sends the line + term.
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AnkiMineBody {
+    /// Platform-stable episode id (same value the capture used), so the daemon
+    /// can find the episode's audio + per-line windows.
+    episode_id: String,
+    /// The subtitle line as shown on screen — used to locate the captured line
+    /// (and its audio window), and the card front when no capture exists yet.
+    line_text: String,
+    /// The inflected surface (the token under the cursor) to bold in the
+    /// sentence. Optional — falls back to `term`.
+    #[serde(default)]
+    surface: Option<String>,
+    /// Headword to define: the dictionary form when the analyzer supplied one,
+    /// else the surface.
+    term: String,
+    #[serde(default)]
+    reading: Option<String>,
+    /// Target deck; defaults to "savi".
+    #[serde(default)]
+    deck: Option<String>,
+}
+
+async fn post_anki_mine(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<AnkiMineBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let anki_url = state.config.anki_url.clone();
+    let library_dir = state.config.library_dir.clone();
+    let deck = body.deck.clone().unwrap_or_else(|| "savi".to_string());
+    // The captured episode (audio + per-line windows) may not exist yet — a
+    // user can mine a definition before ever recording. Missing → text-only card.
+    let sidecar = state.load_sidecar(&body.episode_id).ok();
+    let audio_path = state.audio_path(&body.episode_id);
+
+    let outcome = tokio::task::spawn_blocking(move || {
+        mine_line_blocking(MineArgs {
+            anki_url: &anki_url,
+            library_dir: &library_dir,
+            audio_path: &audio_path,
+            episode_id: &body.episode_id,
+            sidecar: sidecar.as_ref(),
+            line_text: &body.line_text,
+            surface: body.surface.as_deref(),
+            term: &body.term,
+            reading: body.reading.as_deref(),
+            deck: &deck,
+        })
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("mine task: {e}")))?
+    .map_err(|e| ApiError::upstream(format!("AnkiConnect: {e}")))?;
+
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "noteId": outcome.note_id,
+        "hadAudio": outcome.had_audio,
+    })))
+}
+
+struct MineArgs<'a> {
+    anki_url: &'a str,
+    library_dir: &'a std::path::Path,
+    audio_path: &'a std::path::Path,
+    episode_id: &'a str,
+    sidecar: Option<&'a Sidecar>,
+    line_text: &'a str,
+    surface: Option<&'a str>,
+    term: &'a str,
+    reading: Option<&'a str>,
+    deck: &'a str,
+}
+
+struct MineOutcome {
+    note_id: i64,
+    had_audio: bool,
+}
+
+/// Synchronous mine pipeline (run under `spawn_blocking`): resolve the
+/// captured line + its audio window, look up the dictionary, clip the line's
+/// audio (best-effort), build the card, and create the Anki note. Audio is a
+/// bonus: a missing capture or an ffmpeg failure yields a text-only card, not
+/// a failed mine.
+fn mine_line_blocking(args: MineArgs) -> Result<MineOutcome, String> {
+    // 1. Resolve the canonical sentence + audio window. Prefer the captured
+    //    line (its text is exactly what was timed); fall back to on-screen text.
+    let matched = args.sidecar.and_then(|s| {
+        let want = normalize_ws(args.line_text);
+        s.lines.iter().find(|l| normalize_ws(&l.text) == want)
+    });
+    let sentence = matched.map(|l| l.text.as_str()).unwrap_or(args.line_text);
+
+    // 2. Dictionary glosses for the headword (offline JMdict).
+    let entries: Vec<savi_core::card::CardEntry> = savi_core::dict::lookup(args.term)
+        .into_iter()
+        .map(|e| savi_core::card::CardEntry {
+            kanji: e.kanji,
+            readings: e.readings,
+            senses: e
+                .senses
+                .into_iter()
+                .map(|s| savi_core::card::CardSense { pos: s.pos, glosses: s.glosses })
+                .collect(),
+        })
+        .collect();
+
+    // 3. Kanji breakdown (Lesson 6 — filled once the kanji module lands).
+    let kanji: Vec<savi_core::card::CardKanji> = Vec::new();
+
+    // 4. Clip the line's audio out of the condensed episode (best-effort).
+    let mut stored_audio: Option<String> = None;
+    if let Some(line) = matched.filter(|l| l.end_ms > l.start_ms) {
+        if args.audio_path.exists() {
+            let mine_dir = args.library_dir.join(".savi-mine");
+            if std::fs::create_dir_all(&mine_dir).is_ok() {
+                let filename =
+                    format!("savi_{}_{}.m4a", sanitize_filename(args.episode_id), line.index);
+                let out = mine_dir.join(&filename);
+                let plan =
+                    [recap::ReelSegment::Clip { start_ms: line.start_ms, end_ms: line.end_ms }];
+                match recap::build_reel(args.audio_path, &plan, &out) {
+                    Ok(()) => {
+                        if let Some(path) = out.to_str() {
+                            anki_client::store_media_file(args.anki_url, &filename, path)?;
+                            stored_audio = Some(filename);
+                        }
+                        let _ = std::fs::remove_file(&out);
+                    }
+                    Err(e) => {
+                        eprintln!("savi mine: clip failed for '{}': {e}", args.episode_id);
+                    }
+                }
+            }
+        }
+    }
+
+    // 5. Build the card from whatever we resolved.
+    let card = savi_core::card::build_card(&savi_core::card::CardInput {
+        term: args.term,
+        surface: args.surface,
+        reading: args.reading,
+        sentence,
+        entries: &entries,
+        kanji: &kanji,
+        enrichment: None,
+        audio_filename: stored_audio.as_deref(),
+    });
+
+    // 6. Ensure deck + model, then add the note.
+    anki_client::create_deck(args.anki_url, args.deck)?;
+    anki_client::ensure_savi_model(args.anki_url)?;
+    let note_id =
+        anki_client::add_note(args.anki_url, args.deck, &card.front, &card.back, &card.tags, false)?;
+
+    Ok(MineOutcome { note_id, had_audio: stored_audio.is_some() })
+}
+
+/// Strip all whitespace for matching an on-screen subtitle line to a captured
+/// one (Japanese text has no inter-word spaces; the DOM may add newlines or
+/// trailing whitespace the captured SRT doesn't).
+fn normalize_ws(s: &str) -> String {
+    s.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
+/// Filesystem-safe stem for a media filename — ASCII alphanumerics kept,
+/// everything else (episode ids carry `:`) replaced with `_`.
+fn sanitize_filename(s: &str) -> String {
+    s.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect()
 }
 
 #[cfg(test)]
