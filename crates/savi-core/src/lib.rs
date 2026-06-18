@@ -14,6 +14,7 @@ pub mod capture;
 pub mod card;
 pub mod condense;
 pub mod event;
+pub mod kanji;
 pub mod recap;
 pub mod stats;
 pub mod store;

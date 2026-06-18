@@ -86,8 +86,10 @@ impl AppState {
         // lazily on the first capture request) makes startup the recovery
         // point, so a resumed episode is ready before the extension reconnects.
         capture::CaptureManager::global(&config.library_dir);
-        // Warm the embedded JMdict index so the first hover/tap lookup is fast.
+        // Warm the embedded JMdict + kanji indexes so the first hover/tap
+        // lookup and the first kanji breakdown are fast.
         savi_core::dict::warm();
+        savi_core::kanji::warm();
         Ok(Arc::new(Self { store: Mutex::new(store), analyzers, config }))
     }
 
@@ -517,8 +519,12 @@ async fn get_dict(
     Path((lang, term)): Path<(String, String)>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let base = normalize_lang(&lang);
-    let entries = if base == "ja" { savi_core::dict::lookup(&term) } else { Vec::new() };
-    Ok(Json(serde_json::json!({ "lang": base, "term": term, "entries": entries })))
+    let (entries, kanji) = if base == "ja" {
+        (savi_core::dict::lookup(&term), savi_core::kanji::breakdown(&term))
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    Ok(Json(serde_json::json!({ "lang": base, "term": term, "entries": entries, "kanji": kanji })))
 }
 
 #[derive(Deserialize)]
@@ -1235,8 +1241,16 @@ fn mine_line_blocking(args: MineArgs) -> Result<MineOutcome, String> {
         })
         .collect();
 
-    // 3. Kanji breakdown (Lesson 6 — filled once the kanji module lands).
-    let kanji: Vec<savi_core::card::CardKanji> = Vec::new();
+    // 3. Kanji breakdown (Heisig keyword + components + mnemonic, offline).
+    let kanji: Vec<savi_core::card::CardKanji> = savi_core::kanji::breakdown(args.term)
+        .into_iter()
+        .map(|k| savi_core::card::CardKanji {
+            ch: k.kanji.chars().next().unwrap_or(' '),
+            keyword: k.keyword,
+            components: k.components,
+            story: k.story,
+        })
+        .collect();
 
     // 4. Clip the line's audio out of the condensed episode (best-effort).
     let mut stored_audio: Option<String> = None;
