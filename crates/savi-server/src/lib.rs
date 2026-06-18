@@ -13,6 +13,7 @@
 
 pub mod anki_client;
 pub mod capture;
+mod enrichment;
 pub mod episode_store;
 
 use std::collections::{HashMap, HashSet};
@@ -1252,6 +1253,20 @@ fn mine_line_blocking(args: MineArgs) -> Result<MineOutcome, String> {
         })
         .collect();
 
+    // 3b. Optional AI enrichment (Lesson 2) — only when SAVI_ANTHROPIC_API_KEY
+    //     is set. A pure enhancement, cached on disk by (term, sentence); a
+    //     missing key or a failed call just leaves the card dictionary-only.
+    let ai_enrichment = enrichment::api_key().and_then(|key| {
+        let glosses: Vec<String> = entries
+            .iter()
+            .flat_map(|e| e.senses.iter())
+            .flat_map(|s| s.glosses.iter().cloned())
+            .take(8)
+            .collect();
+        let cache_dir = args.library_dir.join(".enrichment");
+        enrichment::enrich(&key, &cache_dir, args.term, args.reading, sentence, &glosses)
+    });
+
     // 4. Clip the line's audio out of the condensed episode (best-effort).
     let mut stored_audio: Option<String> = None;
     if let Some(line) = matched.filter(|l| l.end_ms > l.start_ms) {
@@ -1287,7 +1302,7 @@ fn mine_line_blocking(args: MineArgs) -> Result<MineOutcome, String> {
         sentence,
         entries: &entries,
         kanji: &kanji,
-        enrichment: None,
+        enrichment: ai_enrichment.as_ref(),
         audio_filename: stored_audio.as_deref(),
     });
 

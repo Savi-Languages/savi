@@ -39,20 +39,24 @@ pub struct CardKanji {
 }
 
 /// One AI-generated example sentence.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CardExample {
     pub jp: String,
     pub en: String,
 }
 
 /// Optional AI enrichment (Lesson 2). Every field is optional so a partial or
-/// absent enrichment still yields a valid card.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// absent enrichment still yields a valid card. Serializable so the daemon can
+/// cache it on disk by content hash.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CardEnrichment {
     /// How the word is used *in this sentence* (vs the bare dictionary gloss).
+    #[serde(default)]
     pub contextual_meaning: Option<String>,
     /// Natural-language translation of the whole sentence.
+    #[serde(default)]
     pub sentence_translation: Option<String>,
+    #[serde(default)]
     pub examples: Vec<CardExample>,
 }
 
