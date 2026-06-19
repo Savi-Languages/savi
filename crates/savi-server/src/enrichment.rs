@@ -10,10 +10,11 @@
 //!
 //! ## Providers (tried in order until one succeeds)
 //!
-//! 1. **OpenRouter** — primary, model-flexible (set any model via
-//!    `.openrouter-model`); default free Qwen (JP specialist).
-//! 2. **Gemini** — Google's free tier (`gemini-2.5-flash`), the fallback for
-//!    when OpenRouter's free-model daily cap is hit (or any error).
+//! 1. **OpenRouter** — primary; tries a LIST of models in order (default: the
+//!    free Qwen, then a cheap paid Qwen that draws from credit). Override the
+//!    list via `.openrouter-model` (newline/comma-separated).
+//! 2. **Gemini** — Google's free tier (`gemini-2.5-flash`), reached only once
+//!    every OpenRouter model is exhausted (daily cap) or errored.
 //! 3. **Groq** — free, fastest; OpenAI-compatible.
 //! 4. **Cerebras** — free, high daily token budget; OpenAI-compatible.
 //! 5. **OpenAI** — paid, the canonical OpenAI API (`gpt-4o-mini` default).
@@ -34,10 +35,12 @@ use savi_core::card::CardEnrichment;
 
 const MAX_TOKENS: u32 = 1500;
 
-// Qwen is the Japanese specialist; this free variant has a daily cap (200/day,
-// or 50/day under $10 of OpenRouter credit), so on its cap — or any error — the
-// chain falls through to the Gemini key. Override via `.openrouter-model`.
-const DEFAULT_OPENROUTER_MODEL: &str = "qwen/qwen3-next-80b-a3b-instruct:free";
+// OpenRouter is tried as a LIST of models — the free Qwen first (50/day cap),
+// then a cheap PAID Qwen that draws from OpenRouter credit — all before the
+// chain falls through to the Gemini key. Qwen is the Japanese specialist.
+// Override the list via `.openrouter-model` (one model per line / comma-sep).
+const OPENROUTER_FREE_MODEL: &str = "qwen/qwen3-next-80b-a3b-instruct:free";
+const OPENROUTER_PAID_MODEL: &str = "qwen/qwen-2.5-72b-instruct";
 const DEFAULT_GEMINI_MODEL: &str = "gemini-2.5-flash";
 const DEFAULT_GROQ_MODEL: &str = "llama-3.3-70b-versatile";
 const DEFAULT_CEREBRAS_MODEL: &str = "llama-3.3-70b";
@@ -59,6 +62,22 @@ struct Provider {
 /// key is present (env var wins over the library file).
 fn providers(library_dir: &Path) -> Vec<Provider> {
     let mut out = Vec::new();
+
+    // OpenRouter contributes ONE chain entry per configured model — by default
+    // the free Qwen first, then a cheap paid Qwen that draws from credit — all
+    // sharing one key and tried before falling through to the next provider.
+    if let Some(key) = read_secret(library_dir, "OPENROUTER_API_KEY", ".openrouter-key") {
+        for model in openrouter_models(library_dir) {
+            out.push(Provider {
+                name: "openrouter",
+                anthropic: false,
+                url: "https://openrouter.ai/api/v1/chat/completions",
+                key: key.clone(),
+                model,
+            });
+        }
+    }
+
     let add = |out: &mut Vec<Provider>,
                name: &'static str,
                anthropic: bool,
@@ -75,17 +94,6 @@ fn providers(library_dir: &Path) -> Vec<Provider> {
         }
     };
 
-    add(
-        &mut out,
-        "openrouter",
-        false,
-        "https://openrouter.ai/api/v1/chat/completions",
-        "OPENROUTER_API_KEY",
-        ".openrouter-key",
-        "SAVI_OPENROUTER_MODEL",
-        ".openrouter-model",
-        DEFAULT_OPENROUTER_MODEL,
-    );
     add(
         &mut out,
         "gemini",
@@ -142,6 +150,28 @@ fn providers(library_dir: &Path) -> Vec<Provider> {
         DEFAULT_ANTHROPIC_MODEL,
     );
     out
+}
+
+/// The ordered list of OpenRouter models to try (free → paid by default).
+/// `.openrouter-model` / `SAVI_OPENROUTER_MODEL` may override it with a
+/// newline- or comma-separated list, in priority order.
+fn openrouter_models(library_dir: &Path) -> Vec<String> {
+    match read_secret(library_dir, "SAVI_OPENROUTER_MODEL", ".openrouter-model") {
+        Some(s) => {
+            let list: Vec<String> =
+                s.split(['\n', ',']).map(|m| m.trim().to_string()).filter(|m| !m.is_empty()).collect();
+            if list.is_empty() {
+                default_openrouter_models()
+            } else {
+                list
+            }
+        }
+        None => default_openrouter_models(),
+    }
+}
+
+fn default_openrouter_models() -> Vec<String> {
+    vec![OPENROUTER_FREE_MODEL.to_string(), OPENROUTER_PAID_MODEL.to_string()]
 }
 
 /// Read a secret/config value from an env var (wins) or a `<library>/<file>`,
@@ -368,6 +398,33 @@ mod tests {
         // (Env vars could add providers in CI; the empty-dir case is what the
         // mine handler relies on to fall back to a dictionary-only card.)
         let _ = providers(dir.path());
+    }
+
+    #[test]
+    fn openrouter_defaults_to_free_then_paid_qwen() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".openrouter-key"), "ok").unwrap();
+        let models: Vec<_> = providers(dir.path())
+            .into_iter()
+            .filter(|p| p.name == "openrouter")
+            .map(|p| p.model)
+            .collect();
+        assert_eq!(models.len(), 2, "free + paid by default: {models:?}");
+        assert!(models[0].ends_with(":free"), "free model is tried first: {models:?}");
+        assert!(!models[1].ends_with(":free"), "paid model second: {models:?}");
+    }
+
+    #[test]
+    fn openrouter_model_file_overrides_with_an_ordered_list() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".openrouter-key"), "ok").unwrap();
+        std::fs::write(dir.path().join(".openrouter-model"), "a/b:free\nc/d, e/f\n").unwrap();
+        let models: Vec<_> = providers(dir.path())
+            .into_iter()
+            .filter(|p| p.name == "openrouter")
+            .map(|p| p.model)
+            .collect();
+        assert_eq!(models, vec!["a/b:free".to_string(), "c/d".to_string(), "e/f".to_string()]);
     }
 
     #[test]
