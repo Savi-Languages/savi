@@ -11,9 +11,9 @@
 //! ## Providers (tried in order until one succeeds)
 //!
 //! 1. **OpenRouter** — primary, model-flexible (set any model via
-//!    `.openrouter-model`); default `google/gemini-2.5-flash`.
+//!    `.openrouter-model`); default free Qwen (JP specialist).
 //! 2. **Gemini** — Google's free tier (`gemini-2.5-flash`), the fallback for
-//!    when OpenRouter credits run out.
+//!    when OpenRouter's free-model daily cap is hit (or any error).
 //! 3. **Groq** — free, fastest; OpenAI-compatible.
 //! 4. **Cerebras** — free, high daily token budget; OpenAI-compatible.
 //! 5. **Anthropic** — kept for later (`claude-haiku-4-5-...`).
@@ -33,7 +33,10 @@ use savi_core::card::CardEnrichment;
 
 const MAX_TOKENS: u32 = 1500;
 
-const DEFAULT_OPENROUTER_MODEL: &str = "google/gemini-2.5-flash";
+// Qwen is the Japanese specialist; this free variant has a daily cap (200/day,
+// or 50/day under $10 of OpenRouter credit), so on its cap — or any error — the
+// chain falls through to the Gemini key. Override via `.openrouter-model`.
+const DEFAULT_OPENROUTER_MODEL: &str = "qwen/qwen3-next-80b-a3b-instruct:free";
 const DEFAULT_GEMINI_MODEL: &str = "gemini-2.5-flash";
 const DEFAULT_GROQ_MODEL: &str = "llama-3.3-70b-versatile";
 const DEFAULT_CEREBRAS_MODEL: &str = "llama-3.3-70b";
