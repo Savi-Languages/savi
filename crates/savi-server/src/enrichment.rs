@@ -41,6 +41,11 @@ use savi_core::card::CardEnrichment;
 const MAX_TOKENS: u32 = 3000;
 const TIMEOUT: Duration = Duration::from_secs(45);
 
+// A whole episode's transcript can run long (~1200 lines). For the episode-gist
+// call we sample it down to this many characters, spread evenly across the
+// episode, so the summary covers the whole arc yet fits any provider's context.
+const MAX_TRANSCRIPT_CHARS: usize = 16_000;
+
 // Qwen is the Japanese specialist. OpenRouter's free Qwen variants were
 // deprecated (they now error with "use the paid version"), so the default is
 // the paid Qwen — pennies (~$0.0003/card) — and the chain still falls through
@@ -210,10 +215,12 @@ pub fn enrich(
     kanji_context: &str,
     prev_lines: &[String],
     next_lines: &[String],
+    episode_gist: Option<&str>,
 ) -> Option<CardEnrichment> {
-    // The surrounding scene is part of the input — the same line in a different
-    // scene gets a different in-context reading, so it keys the cache too.
-    let key = cache_key(term, sentence, prev_lines, next_lines);
+    // The surrounding scene + the episode gist are part of the input — the same
+    // line in a different scene (or episode) gets a different in-context
+    // reading, so both key the cache too.
+    let key = cache_key(term, sentence, prev_lines, next_lines, episode_gist);
     if let Some(cached) = read_cache(cache_dir, &key) {
         return Some(cached);
     }
@@ -221,7 +228,8 @@ pub fn enrich(
     if providers.is_empty() {
         return None;
     }
-    let prompt = build_prompt(term, reading, sentence, glosses, kanji_context, prev_lines, next_lines);
+    let prompt =
+        build_prompt(term, reading, sentence, glosses, kanji_context, prev_lines, next_lines, episode_gist);
     for p in &providers {
         let Some(text) = call_provider(p, &prompt) else {
             continue; // network/rate-limit/HTTP error — fall through to the next
@@ -236,6 +244,83 @@ pub fn enrich(
         eprintln!("savi enrich: {} returned unparseable content: {snippet}", p.name);
     }
     None
+}
+
+/// Summarize a whole-episode transcript into a short gist (setting, characters,
+/// overall situation), cached on disk by transcript content. One provider call,
+/// reused by every card in the episode, so the scene-level lens can reason about
+/// the episode arc — not just the ±N surrounding lines. `None` with no provider,
+/// an all-fail, or a transcript too short to be worth summarizing.
+pub fn episode_gist(library_dir: &Path, cache_dir: &Path, lines: &[String]) -> Option<String> {
+    if lines.len() < 10 {
+        return None;
+    }
+    let key = gist_cache_key(lines);
+    if let Some(cached) = read_gist_cache(cache_dir, &key) {
+        return Some(cached);
+    }
+    let providers = providers(library_dir);
+    if providers.is_empty() {
+        return None;
+    }
+    let prompt = build_gist_prompt(&condense_transcript(lines));
+    for p in &providers {
+        if let Some(text) = call_provider(p, &prompt) {
+            let gist = text.trim().to_string();
+            if !gist.is_empty() {
+                eprintln!("savi enrich: episode gist from {} ({})", p.name, p.model);
+                write_gist_cache(cache_dir, &key, &gist);
+                return Some(gist);
+            }
+        }
+    }
+    None
+}
+
+fn build_gist_prompt(transcript: &str) -> String {
+    format!(
+        "You are summarizing a Japanese TV episode for a language learner. The \
+         subtitle transcript below may include speaker names in parentheses and \
+         furigana readings in parentheses. In 3-5 plain sentences, describe the \
+         setting, the main characters and their relationships, and the overall \
+         situation or arc of the episode. This is background to help explain what \
+         characters imply in individual lines. Output only the summary, no preamble.\n\n\
+         Transcript:\n{transcript}"
+    )
+}
+
+/// Join transcript lines for the gist prompt, evenly sampling down to a char
+/// budget when the episode is long — so the summary still covers the whole arc
+/// (not just the opening) while fitting any provider's context window.
+fn condense_transcript(lines: &[String]) -> String {
+    let total: usize = lines.iter().map(|l| l.chars().count() + 1).sum();
+    if total <= MAX_TRANSCRIPT_CHARS || lines.is_empty() {
+        return lines.join("\n");
+    }
+    let keep = (lines.len() * MAX_TRANSCRIPT_CHARS / total).max(1);
+    let stride = (lines.len() / keep).max(1);
+    lines.iter().step_by(stride).cloned().collect::<Vec<_>>().join("\n")
+}
+
+fn gist_cache_key(lines: &[String]) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    lines.hash(&mut h);
+    format!("gist-{:016x}", h.finish())
+}
+
+fn read_gist_cache(dir: &Path, key: &str) -> Option<String> {
+    std::fs::read_to_string(dir.join(format!("{key}.txt")))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn write_gist_cache(dir: &Path, key: &str, gist: &str) {
+    if std::fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    let _ = std::fs::write(dir.join(format!("{key}.txt")), gist);
 }
 
 fn call_provider(p: &Provider, prompt: &str) -> Option<String> {
@@ -306,6 +391,7 @@ fn extract(resp: &serde_json::Value, text: Option<&str>) -> Result<String, Strin
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_prompt(
     term: &str,
     reading: Option<&str>,
@@ -314,6 +400,7 @@ fn build_prompt(
     kanji_context: &str,
     prev_lines: &[String],
     next_lines: &[String],
+    episode_gist: Option<&str>,
 ) -> String {
     let reading = reading.map(|r| format!("\nReading: {r}")).unwrap_or_default();
     let meanings = if glosses.is_empty() { "(none)".to_string() } else { glosses.join("; ") };
@@ -322,12 +409,17 @@ fn build_prompt(
     } else {
         format!("\nKanji breakdown:\n{kanji_context}")
     };
+    let episode = episode_gist
+        .map(|g| g.trim())
+        .filter(|g| !g.is_empty())
+        .map(|g| format!("Episode context (overall gist of the whole episode):\n{g}\n\n"))
+        .unwrap_or_default();
     let dialogue = format_dialogue(sentence, prev_lines, next_lines);
     format!(
         "You are a Japanese language card generator. Generate a rich Anki card back for the word below.\n\n\
          Word: {term}{reading}\n\
          Dictionary meanings: {meanings}{kanji}\n\n\
-         {dialogue}\n\n\
+         {episode}{dialogue}\n\n\
          Output ONLY a JSON object (no markdown, no code fences) with these exact keys:\n\
          {{\n\
          \"pitch_display\": \"e.g. 【LHHHHL】 (heiban) — empty string if unknown\",\n\
@@ -339,7 +431,7 @@ fn build_prompt(
          \"interesting\": \"one interesting cultural/linguistic note, empty string if none\",\n\
          \"sentence_translation\": \"natural English translation of the target line (the ▶ line)\",\n\
          \"word_in_context\": \"what the TARGET WORD functions to do in the ▶ line, using the lines before and after — its role, nuance, and tone here (e.g. softening, emphasis, sarcasm, politeness/register, gendered or rough speech). Go beyond the dictionary gloss; one or two sentences.\",\n\
-         \"sentence_in_context\": \"what the speaker is IMPLYING by the ▶ line, given the surrounding scene — the subtext beyond the literal words, the implied (often omitted) subject, and who is likely speaking to whom. One or two sentences.\"\n\
+         \"sentence_in_context\": \"what the speaker is IMPLYING by the ▶ line, using BOTH the surrounding scene AND the episode context above — the subtext beyond the literal words, the implied (often omitted) subject, who is likely speaking to whom, and how the line fits the episode's situation. One or two sentences.\"\n\
          }}\n\n\
          Provide 3 natural example sentences. Keep similar/opposites to 2-3 items each. \
          Japanese often omits the subject and the speaker; infer them from the surrounding lines."
@@ -420,7 +512,13 @@ fn strip_code_fences(text: &str) -> String {
     t.trim().to_string()
 }
 
-fn cache_key(term: &str, sentence: &str, prev: &[String], next: &[String]) -> String {
+fn cache_key(
+    term: &str,
+    sentence: &str,
+    prev: &[String],
+    next: &[String],
+    episode_gist: Option<&str>,
+) -> String {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     term.hash(&mut h);
@@ -430,6 +528,8 @@ fn cache_key(term: &str, sentence: &str, prev: &[String], next: &[String]) -> St
     prev.hash(&mut h);
     0u8.hash(&mut h);
     next.hash(&mut h);
+    0u8.hash(&mut h);
+    episode_gist.unwrap_or("").hash(&mut h);
     format!("{:016x}", h.finish())
 }
 
@@ -540,6 +640,7 @@ mod tests {
             "",
             &["弁護士を呼んでください".to_string()],
             &["話す気はありません".to_string()],
+            None,
         );
         // The neighbors are present and the target line is marked with ▶.
         assert!(prompt.contains("Surrounding dialogue"));
@@ -551,9 +652,29 @@ mod tests {
 
     #[test]
     fn prompt_degrades_to_a_single_line_with_no_neighbors() {
-        let prompt = build_prompt("猫", None, "猫が好き", &[], "", &[], &[]);
+        let prompt = build_prompt("猫", None, "猫が好き", &[], "", &[], &[], None);
         assert!(prompt.contains("Target line: 猫が好き"));
         assert!(!prompt.contains("Surrounding dialogue"));
+    }
+
+    #[test]
+    fn prompt_includes_the_episode_gist_when_present() {
+        let with = build_prompt("猫", None, "猫が好き", &[], "", &[], &[], Some("A lonely detective adopts a cat."));
+        assert!(with.contains("Episode context"));
+        assert!(with.contains("A lonely detective adopts a cat."));
+        // Absent when no gist is supplied.
+        let without = build_prompt("猫", None, "猫が好き", &[], "", &[], &[], None);
+        assert!(!without.contains("Episode context"));
+    }
+
+    #[test]
+    fn condense_transcript_samples_a_long_episode_within_budget() {
+        let lines: Vec<String> = (0..5000).map(|i| format!("セリフ{i}です")).collect();
+        let out = condense_transcript(&lines);
+        assert!(out.chars().count() <= MAX_TRANSCRIPT_CHARS * 2, "sampled down: {}", out.chars().count());
+        // A short transcript is returned whole.
+        let short = vec!["一".to_string(), "二".to_string()];
+        assert_eq!(condense_transcript(&short), "一\n二");
     }
 
     #[test]
@@ -581,7 +702,7 @@ mod tests {
     #[test]
     fn cache_round_trips() {
         let dir = tempfile::tempdir().unwrap();
-        let key = cache_key("黙秘", "黙秘を続けています", &[], &[]);
+        let key = cache_key("黙秘", "黙秘を続けています", &[], &[], None);
         assert!(read_cache(dir.path(), &key).is_none());
         let e = parse_enrichment(r#"{"core_meaning":"x"}"#).unwrap();
         write_cache(dir.path(), &key, &e);
@@ -592,12 +713,17 @@ mod tests {
     fn cache_key_varies_with_the_surrounding_scene() {
         // The same word + line in two different scenes must not collide — the
         // in-context reading depends on the neighbors.
-        let bare = cache_key("黙秘", "黙秘します", &[], &[]);
-        let scene_a = cache_key("黙秘", "黙秘します", &["何か言って".into()], &[]);
-        let scene_b = cache_key("黙秘", "黙秘します", &["やめろ".into()], &[]);
+        let bare = cache_key("黙秘", "黙秘します", &[], &[], None);
+        let scene_a = cache_key("黙秘", "黙秘します", &["何か言って".into()], &[], None);
+        let scene_b = cache_key("黙秘", "黙秘します", &["やめろ".into()], &[], None);
         assert_ne!(bare, scene_a);
         assert_ne!(scene_a, scene_b);
         // ...but the identical line re-mined (same neighbors) reuses the cache.
-        assert_eq!(scene_a, cache_key("黙秘", "黙秘します", &["何か言って".into()], &[]));
+        assert_eq!(scene_a, cache_key("黙秘", "黙秘します", &["何か言って".into()], &[], None));
+        // The episode gist also keys the cache (same line, different episode).
+        let gist_a = cache_key("黙秘", "黙秘します", &[], &[], Some("courtroom drama"));
+        let gist_b = cache_key("黙秘", "黙秘します", &[], &[], Some("school comedy"));
+        assert_ne!(bare, gist_a);
+        assert_ne!(gist_a, gist_b);
     }
 }

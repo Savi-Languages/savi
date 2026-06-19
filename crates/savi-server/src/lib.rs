@@ -1332,6 +1332,11 @@ fn mine_line_blocking(args: MineArgs) -> Result<MineOutcome, String> {
             .take(8)
             .collect();
         let cache_dir = args.library_dir.join(".enrichment");
+        // Whole-episode gist for the scene-level lens — read the FULL transcript
+        // the capture stored (every line, not just the watched ones), summarized
+        // once and cached per episode. None for a never-captured episode.
+        let episode_gist = episode_transcript(args.library_dir, args.episode_id)
+            .and_then(|lines| enrichment::episode_gist(args.library_dir, &cache_dir, &lines));
         enrichment::enrich(
             args.library_dir,
             &cache_dir,
@@ -1342,6 +1347,7 @@ fn mine_line_blocking(args: MineArgs) -> Result<MineOutcome, String> {
             &kanji_context,
             &prev_lines,
             &next_lines,
+            episode_gist.as_deref(),
         )
     };
 
@@ -1435,6 +1441,26 @@ fn normalize_ws(s: &str) -> String {
 /// everything else (episode ids carry `:`) replaced with `_`.
 fn sanitize_filename(s: &str) -> String {
     s.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect()
+}
+
+/// Read the episode's FULL transcript — every subtitle line, not just the
+/// watched/captured ones. The capture stored the whole track at
+/// `.episodes/<captureId>/subtitles.<fmt>` when recording started (the player
+/// loads the entire subtitle file up front, before the episode is watched), so
+/// it's available even mid-episode. Returns the cue texts in order, or `None`
+/// when no capture exists for this episode.
+fn episode_transcript(library_dir: &std::path::Path, episode_id: &str) -> Option<Vec<String>> {
+    let dir = library_dir.join(".episodes").join(capture::safe(episode_id));
+    let content = ["srt", "vtt", "ass"]
+        .iter()
+        .find_map(|ext| std::fs::read_to_string(dir.join(format!("subtitles.{ext}"))).ok())?;
+    let lines: Vec<String> = savi_core::condense::parse_subtitles(&content)
+        .ok()?
+        .into_iter()
+        .map(|l| l.text)
+        .filter(|t| !t.trim().is_empty())
+        .collect();
+    (!lines.is_empty()).then_some(lines)
 }
 
 /// Translate the extension's platform episode id (`netflix:<videoId>`) into the
