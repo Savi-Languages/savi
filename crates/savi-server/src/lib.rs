@@ -1238,11 +1238,34 @@ struct MineOutcome {
 fn mine_line_blocking(args: MineArgs) -> Result<MineOutcome, String> {
     // 1. Resolve the canonical sentence + audio window. Prefer the captured
     //    line (its text is exactly what was timed); fall back to on-screen text.
-    let matched = args.sidecar.and_then(|s| {
+    //    Keep the matched line's POSITION in the sidecar so we can pull the
+    //    surrounding lines (the scene) for the AI's in-context sections.
+    let matched_pos = args.sidecar.and_then(|s| {
         let want = normalize_ws(args.line_text);
-        s.lines.iter().find(|l| normalize_ws(&l.text) == want)
+        s.lines.iter().position(|l| normalize_ws(&l.text) == want)
     });
+    let matched = match (args.sidecar, matched_pos) {
+        (Some(s), Some(i)) => Some(&s.lines[i]),
+        _ => None,
+    };
     let sentence = matched.map(|l| l.text.as_str()).unwrap_or(args.line_text);
+
+    // 1b. Surrounding dialogue window (the scene): a few lines before/after the
+    //     target in spoken order, feeding the word-in-context and scene-subtext
+    //     sections. Empty when the line isn't in a captured sidecar (text-only
+    //     mine) — enrichment then works from the single line alone.
+    const SCENE_WINDOW: usize = 6;
+    let (prev_lines, next_lines): (Vec<String>, Vec<String>) = match (args.sidecar, matched_pos) {
+        (Some(s), Some(i)) => {
+            let lo = i.saturating_sub(SCENE_WINDOW);
+            let hi = (i + 1 + SCENE_WINDOW).min(s.lines.len());
+            (
+                s.lines[lo..i].iter().map(|l| l.text.clone()).collect(),
+                s.lines[i + 1..hi].iter().map(|l| l.text.clone()).collect(),
+            )
+        }
+        _ => (Vec::new(), Vec::new()),
+    };
 
     // 2. Dictionary glosses for the headword (offline JMdict).
     let entries: Vec<savi_core::card::CardEntry> = savi_core::dict::lookup(args.term)
@@ -1316,6 +1339,8 @@ fn mine_line_blocking(args: MineArgs) -> Result<MineOutcome, String> {
             sentence,
             &glosses,
             &kanji_context,
+            &prev_lines,
+            &next_lines,
         )
     };
 

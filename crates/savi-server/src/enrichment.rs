@@ -208,8 +208,12 @@ pub fn enrich(
     sentence: &str,
     glosses: &[String],
     kanji_context: &str,
+    prev_lines: &[String],
+    next_lines: &[String],
 ) -> Option<CardEnrichment> {
-    let key = cache_key(term, sentence);
+    // The surrounding scene is part of the input — the same line in a different
+    // scene gets a different in-context reading, so it keys the cache too.
+    let key = cache_key(term, sentence, prev_lines, next_lines);
     if let Some(cached) = read_cache(cache_dir, &key) {
         return Some(cached);
     }
@@ -217,7 +221,7 @@ pub fn enrich(
     if providers.is_empty() {
         return None;
     }
-    let prompt = build_prompt(term, reading, sentence, glosses, kanji_context);
+    let prompt = build_prompt(term, reading, sentence, glosses, kanji_context, prev_lines, next_lines);
     for p in &providers {
         let Some(text) = call_provider(p, &prompt) else {
             continue; // network/rate-limit/HTTP error — fall through to the next
@@ -308,6 +312,8 @@ fn build_prompt(
     sentence: &str,
     glosses: &[String],
     kanji_context: &str,
+    prev_lines: &[String],
+    next_lines: &[String],
 ) -> String {
     let reading = reading.map(|r| format!("\nReading: {r}")).unwrap_or_default();
     let meanings = if glosses.is_empty() { "(none)".to_string() } else { glosses.join("; ") };
@@ -316,11 +322,12 @@ fn build_prompt(
     } else {
         format!("\nKanji breakdown:\n{kanji_context}")
     };
+    let dialogue = format_dialogue(sentence, prev_lines, next_lines);
     format!(
         "You are a Japanese language card generator. Generate a rich Anki card back for the word below.\n\n\
          Word: {term}{reading}\n\
-         Dictionary meanings: {meanings}{kanji}\n\
-         Context sentence: {sentence}\n\n\
+         Dictionary meanings: {meanings}{kanji}\n\n\
+         {dialogue}\n\n\
          Output ONLY a JSON object (no markdown, no code fences) with these exact keys:\n\
          {{\n\
          \"pitch_display\": \"e.g. 【LHHHHL】 (heiban) — empty string if unknown\",\n\
@@ -330,12 +337,32 @@ fn build_prompt(
          \"similar\": [{{\"word\": \"類語\", \"reading\": \"reading\", \"meaning\": \"brief meaning\"}}],\n\
          \"opposites\": [{{\"word\": \"対語\", \"reading\": \"reading\", \"meaning\": \"brief meaning\"}}],\n\
          \"interesting\": \"one interesting cultural/linguistic note, empty string if none\",\n\
-         \"sentence_translation\": \"natural English translation of the context sentence\",\n\
-         \"contextual_meaning\": \"how this specific word is used in THIS sentence — nuance/tone that adds to the dictionary definition. Empty string if the dictionary meaning is sufficient.\"\n\
+         \"sentence_translation\": \"natural English translation of the target line (the ▶ line)\",\n\
+         \"word_in_context\": \"what the TARGET WORD functions to do in the ▶ line, using the lines before and after — its role, nuance, and tone here (e.g. softening, emphasis, sarcasm, politeness/register, gendered or rough speech). Go beyond the dictionary gloss; one or two sentences.\",\n\
+         \"sentence_in_context\": \"what the speaker is IMPLYING by the ▶ line, given the surrounding scene — the subtext beyond the literal words, the implied (often omitted) subject, and who is likely speaking to whom. One or two sentences.\"\n\
          }}\n\n\
          Provide 3 natural example sentences. Keep similar/opposites to 2-3 items each. \
-         Japanese often omits the subject; infer it from the sentence."
+         Japanese often omits the subject and the speaker; infer them from the surrounding lines."
     )
+}
+
+/// Format the target line plus its surrounding lines (the scene) for the
+/// prompt, marking the target with ▶ so the model knows which line the word was
+/// mined from. With no neighbors (text-only mine) it degrades to a single
+/// labelled line.
+fn format_dialogue(sentence: &str, prev_lines: &[String], next_lines: &[String]) -> String {
+    if prev_lines.is_empty() && next_lines.is_empty() {
+        return format!("Target line: {sentence}");
+    }
+    let mut d = String::from("Surrounding dialogue (in spoken order; ▶ marks the target line):\n");
+    for l in prev_lines {
+        d.push_str(&format!("   {l}\n"));
+    }
+    d.push_str(&format!("▶  {sentence}\n"));
+    for l in next_lines {
+        d.push_str(&format!("   {l}\n"));
+    }
+    d.trim_end().to_string()
 }
 
 /// Parse a reply straight into a [`CardEnrichment`] (its field names match the
@@ -365,6 +392,8 @@ fn clean(mut e: CardEnrichment) -> Option<CardEnrichment> {
     e.interesting = opt(e.interesting);
     e.sentence_translation = opt(e.sentence_translation);
     e.contextual_meaning = opt(e.contextual_meaning);
+    e.word_in_context = opt(e.word_in_context);
+    e.sentence_in_context = opt(e.sentence_in_context);
     e.examples.retain(|x| !x.jp.trim().is_empty() && !x.en.trim().is_empty());
     e.examples.truncate(3);
     e.similar.retain(|r| !r.word.trim().is_empty());
@@ -376,6 +405,8 @@ fn clean(mut e: CardEnrichment) -> Option<CardEnrichment> {
         || e.interesting.is_some()
         || e.sentence_translation.is_some()
         || e.contextual_meaning.is_some()
+        || e.word_in_context.is_some()
+        || e.sentence_in_context.is_some()
         || !e.examples.is_empty()
         || !e.similar.is_empty()
         || !e.opposites.is_empty();
@@ -389,12 +420,16 @@ fn strip_code_fences(text: &str) -> String {
     t.trim().to_string()
 }
 
-fn cache_key(term: &str, sentence: &str) -> String {
+fn cache_key(term: &str, sentence: &str, prev: &[String], next: &[String]) -> String {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     term.hash(&mut h);
     0u8.hash(&mut h);
     sentence.hash(&mut h);
+    0u8.hash(&mut h);
+    prev.hash(&mut h);
+    0u8.hash(&mut h);
+    next.hash(&mut h);
     format!("{:016x}", h.finish())
 }
 
@@ -483,13 +518,42 @@ mod tests {
             "opposites": [{"word":"自白","reading":"じはく","meaning":"confession"}],
             "interesting": "a legal term",
             "sentence_translation": "He stays silent.",
-            "contextual_meaning": "refusing to answer"
+            "word_in_context": "here it marks an active refusal, not mere quiet",
+            "sentence_in_context": "the suspect is stonewalling the detective"
         }"#;
         let e = parse_enrichment(text).expect("usable");
         assert_eq!(e.core_meaning.as_deref(), Some("the right to remain silent"));
         assert!(e.metaphorical.is_none(), "empty string trims to None");
         assert_eq!(e.examples[0].reading, "もくひする");
         assert_eq!(e.opposites[0].word, "自白");
+        assert_eq!(e.word_in_context.as_deref(), Some("here it marks an active refusal, not mere quiet"));
+        assert_eq!(e.sentence_in_context.as_deref(), Some("the suspect is stonewalling the detective"));
+    }
+
+    #[test]
+    fn prompt_marks_the_target_line_within_the_scene() {
+        let prompt = build_prompt(
+            "黙秘",
+            Some("もくひ"),
+            "黙秘します",
+            &["何か言いなさい".to_string()],
+            "",
+            &["弁護士を呼んでください".to_string()],
+            &["話す気はありません".to_string()],
+        );
+        // The neighbors are present and the target line is marked with ▶.
+        assert!(prompt.contains("Surrounding dialogue"));
+        assert!(prompt.contains("▶  黙秘します"), "target line marked: {prompt}");
+        assert!(prompt.contains("弁護士を呼んでください") && prompt.contains("話す気はありません"));
+        // Both context lenses are requested.
+        assert!(prompt.contains("word_in_context") && prompt.contains("sentence_in_context"));
+    }
+
+    #[test]
+    fn prompt_degrades_to_a_single_line_with_no_neighbors() {
+        let prompt = build_prompt("猫", None, "猫が好き", &[], "", &[], &[]);
+        assert!(prompt.contains("Target line: 猫が好き"));
+        assert!(!prompt.contains("Surrounding dialogue"));
     }
 
     #[test]
@@ -517,10 +581,23 @@ mod tests {
     #[test]
     fn cache_round_trips() {
         let dir = tempfile::tempdir().unwrap();
-        let key = cache_key("黙秘", "黙秘を続けています");
+        let key = cache_key("黙秘", "黙秘を続けています", &[], &[]);
         assert!(read_cache(dir.path(), &key).is_none());
         let e = parse_enrichment(r#"{"core_meaning":"x"}"#).unwrap();
         write_cache(dir.path(), &key, &e);
         assert_eq!(read_cache(dir.path(), &key), Some(e));
+    }
+
+    #[test]
+    fn cache_key_varies_with_the_surrounding_scene() {
+        // The same word + line in two different scenes must not collide — the
+        // in-context reading depends on the neighbors.
+        let bare = cache_key("黙秘", "黙秘します", &[], &[]);
+        let scene_a = cache_key("黙秘", "黙秘します", &["何か言って".into()], &[]);
+        let scene_b = cache_key("黙秘", "黙秘します", &["やめろ".into()], &[]);
+        assert_ne!(bare, scene_a);
+        assert_ne!(scene_a, scene_b);
+        // ...but the identical line re-mined (same neighbors) reuses the cache.
+        assert_eq!(scene_a, cache_key("黙秘", "黙秘します", &["何か言って".into()], &[]));
     }
 }

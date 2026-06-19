@@ -99,8 +99,20 @@ pub struct CardEnrichment {
     #[serde(default)]
     pub sentence_translation: Option<String>,
     /// How the word is used *in this sentence* (vs the bare dictionary gloss).
+    /// Pre-split field, kept for back-compat; superseded by `word_in_context`
+    /// and rendered as its fallback so older cached enrichments still show.
     #[serde(default)]
     pub contextual_meaning: Option<String>,
+    /// What the target word *functions to do* in this line — its role, nuance,
+    /// and tone here, informed by the lines immediately before and after
+    /// (word-in-context).
+    #[serde(default)]
+    pub word_in_context: Option<String>,
+    /// What the speaker is *implying* by this line given the surrounding scene —
+    /// the subtext, the implied (often omitted) subject, and who is speaking to
+    /// whom (sentence-in-context).
+    #[serde(default)]
+    pub sentence_in_context: Option<String>,
 }
 
 impl CardEnrichment {
@@ -266,17 +278,31 @@ fn render_back(input: &CardInput) -> String {
         out.push_str("</div></div>");
     }
 
-    // ── In Context (AI) ─────────────────────────────────────────────────
+    // ── In Context (AI): literal translation, then two context lenses ───
+    //   • Word in context — what the mined word *does* in this line, informed
+    //     by the lines before/after (falls back to the pre-split
+    //     `contextual_meaning` so older cached enrichments still render).
+    //   • Scene & subtext — what the speaker is *implying*, given the scene.
     if let Some(e) = input.enrichment {
         let tr = e.sentence_translation.as_deref().filter(|s| !s.is_empty());
-        let cm = e.contextual_meaning.as_deref().filter(|s| !s.is_empty());
-        if tr.is_some() || cm.is_some() {
+        let word_ctx = e
+            .word_in_context
+            .as_deref()
+            .or(e.contextual_meaning.as_deref())
+            .filter(|s| !s.is_empty());
+        let scene_ctx = e.sentence_in_context.as_deref().filter(|s| !s.is_empty());
+        if tr.is_some() || word_ctx.is_some() || scene_ctx.is_some() {
             out.push_str("<hr><div class=\"section\"><div class=\"section-title\">🔍 In Context</div>");
             if let Some(t) = tr {
                 out.push_str(&format!("<div class=\"ctx-translation\">\"{}\"</div>", escape_html(t)));
             }
-            if let Some(c) = cm {
-                out.push_str(&format!("<div class=\"ctx-meaning\">{}</div>", escape_html(c)));
+            if let Some(w) = word_ctx {
+                out.push_str("<div class=\"ctx-block\"><span class=\"ctx-label\">Word in context</span>");
+                out.push_str(&format!("<div class=\"ctx-meaning\">{}</div></div>", escape_html(w)));
+            }
+            if let Some(s) = scene_ctx {
+                out.push_str("<div class=\"ctx-block\"><span class=\"ctx-label\">Scene &amp; subtext</span>");
+                out.push_str(&format!("<div class=\"ctx-meaning\">{}</div></div>", escape_html(s)));
             }
             out.push_str("</div>");
         }
@@ -460,7 +486,9 @@ mod tests {
             }],
             interesting: Some("a legal term".into()),
             sentence_translation: Some("He keeps exercising his right to silence.".into()),
-            contextual_meaning: Some("here, refusing to answer questions".into()),
+            contextual_meaning: None,
+            word_in_context: Some("here it marks an active refusal, not mere quiet".into()),
+            sentence_in_context: Some("the suspect is stonewalling the detective".into()),
         };
         let back = build_card(&CardInput { enrichment: Some(&enrich), ..base() }).back;
         assert!(back.contains("【LHL】 (nakadaka)"));
@@ -473,8 +501,25 @@ mod tests {
         assert!(back.contains("✨ Note") && back.contains("a legal term"));
         assert!(back.contains("🔍 In Context"));
         assert!(back.contains("right to silence"));
+        // Both context lenses render, each under its own label.
+        assert!(back.contains("Word in context") && back.contains("active refusal"));
+        assert!(back.contains("Scene &amp; subtext") && back.contains("stonewalling"));
         // Rich card replaces the raw gloss list.
         assert!(!back.contains("💡 Meanings"));
+    }
+
+    #[test]
+    fn legacy_contextual_meaning_falls_back_under_word_in_context() {
+        // Enrichments cached before the word/sentence split only have
+        // `contextual_meaning`; it must still surface (under "Word in context").
+        let enrich = CardEnrichment {
+            contextual_meaning: Some("refusing to answer here".into()),
+            ..Default::default()
+        };
+        let back = build_card(&CardInput { enrichment: Some(&enrich), ..base() }).back;
+        assert!(back.contains("🔍 In Context"));
+        assert!(back.contains("Word in context") && back.contains("refusing to answer here"));
+        assert!(!back.contains("Scene &amp; subtext"), "no scene field in legacy data");
     }
 
     #[test]

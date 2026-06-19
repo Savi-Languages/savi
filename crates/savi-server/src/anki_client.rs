@@ -94,7 +94,10 @@ hr { border: none; border-top: 1px solid #2a2a2a; margin: 12px 0; }
 .furigana rt { font-size: 11px; color: #C8A96E; }
 .furigana-target { color: #C8A96E; font-weight: bold; }
 .ctx-translation { font-size: 15px; color: #ccc; margin-bottom: 6px; font-style: italic; }
-.ctx-meaning { font-size: 14px; color: #aaa; border-left: 2px solid #C8A96E; padding-left: 10px; margin-top: 6px; }
+.ctx-block { margin-top: 10px; }
+.ctx-label { display: block; font-size: 11px; color: #C8A96E; font-family: sans-serif;
+             text-transform: uppercase; letter-spacing: .05em; margin-bottom: 3px; }
+.ctx-meaning { font-size: 14px; color: #aaa; border-left: 2px solid #C8A96E; padding-left: 10px; margin-top: 4px; }
 "#;
 
 /// Create `deck` if it doesn't exist. AnkiConnect's `createDeck` is
