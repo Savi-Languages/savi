@@ -57,50 +57,57 @@ pub fn deck_names(url: &str) -> Result<Vec<String>, String> {
 pub const SAVI_MODEL: &str = "savi";
 
 const SAVI_MODEL_CSS: &str = r#"
-.card { font-family: "Hiragino Mincho ProN", "Yu Mincho", serif; font-size: 18px;
-        text-align: center; background: #111; color: #eee; padding: 16px; line-height: 1.7; }
-.sentence-front { font-size: 22px; line-height: 1.8; }
-.word { font-size: 36px; margin-bottom: 4px; }
-.reading { font-size: 20px; color: #C8A96E; margin-bottom: 4px; }
-.pitch { font-size: 13px; color: #aaa; margin-bottom: 4px; }
+.card { font-family: "Hiragino Mincho ProN", "Yu Mincho", serif; font-size: 19px;
+        text-align: center; background: #202020; color: #F0EDE8; padding: 18px; line-height: 1.75; }
+.sentence-front { font-size: 24px; line-height: 1.85; }
+.word { font-size: 40px; margin-bottom: 6px; }
+.reading { font-size: 22px; color: #D9BE7C; margin-bottom: 6px; }
+.pitch { font-size: 14px; color: #BDB7AE; margin-bottom: 6px; }
 .savi-shot { display: block; max-width: 100%; border-radius: 8px; margin: 10px auto; }
-.savi-audio { margin: 6px 0; }
-hr { border: none; border-top: 1px solid #2a2a2a; margin: 12px 0; }
-.section { text-align: left; margin-bottom: 14px; }
-.section-title { font-size: 12px; color: #999; margin-bottom: 8px;
+.savi-audio { margin: 8px 0; }
+hr { border: none; border-top: 1px solid #3A3A3A; margin: 14px 0; }
+.section { text-align: left; margin-bottom: 16px; }
+.section-title { font-size: 13px; color: #BDB7AE; margin-bottom: 8px;
                  font-family: sans-serif; text-transform: uppercase; letter-spacing: .05em; }
-.sense { margin-bottom: 8px; }
-.pos { display: block; font-size: 11px; color: #999; font-family: sans-serif; margin-bottom: 2px; }
-.gloss { display: block; font-size: 15px; color: #ddd; }
-.kanji-block { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px;
-               padding: 8px 10px; background: #1a1a1a; border-radius: 8px; flex-wrap: wrap; }
-.kanji-char { font-size: 26px; color: #eee; min-width: 32px; }
-.kanji-meaning { font-size: 13px; color: #ccc; flex: 1; }
-.kanji-story { width: 100%; margin-left: 40px; font-size: 12px; color: #aaa;
-               text-align: left; line-height: 1.45; margin-top: 4px; }
-.kanji-story-src { display: inline-block; font-size: 10px; color: #C8A96E;
+.sense { margin-bottom: 10px; }
+.pos { display: block; font-size: 12px; color: #BDB7AE; font-family: sans-serif; margin-bottom: 3px; }
+.gloss { display: block; font-size: 17px; color: #F0EDE8; }
+.kanji-block { display: flex; align-items: baseline; gap: 8px; margin-bottom: 10px;
+               padding: 10px 12px; background: #262626; border-radius: 10px; flex-wrap: wrap; }
+.kanji-char { font-size: 30px; color: #F0EDE8; min-width: 36px; }
+.kanji-meaning { font-size: 15px; color: #D0CBC2; flex: 1; }
+.kanji-story { width: 100%; margin-left: 44px; font-size: 14px; color: #D0CBC2;
+               text-align: left; line-height: 1.55; margin-top: 6px; }
+.kanji-story-src { display: inline-block; font-size: 11px; color: #D9BE7C;
                    font-family: sans-serif; text-transform: uppercase; letter-spacing: .04em;
-                   margin-right: 6px; opacity: .85; }
-.kanji-readings { width: 100%; margin-left: 40px; font-size: 12px; color: #C8A96E; }
-.kanji-comp { width: 100%; margin-left: 40px; font-size: 12px; color: #8a93a0; }
-.kanji-examples { width: 100%; margin-left: 40px; font-size: 12px; color: #b8c0cc; }
-.meaning-text { font-size: 15px; color: #ddd; margin-bottom: 6px; }
-.metaphor { font-size: 13px; color: #aaa; font-style: italic; }
-.example { margin-bottom: 10px; }
-.example-jp { font-size: 16px; }
-.example-reading { font-size: 12px; color: #aaa; }
-.example-en { font-size: 13px; color: #ccc; }
-.related { font-size: 14px; margin-bottom: 4px; }
-.related-word { color: #C8A96E; }
-.interesting { font-size: 14px; color: #ccc; font-style: italic; }
-.furigana { font-size: 18px; line-height: 2.2; text-align: left; }
-.furigana rt { font-size: 11px; color: #C8A96E; }
-.furigana-target { color: #C8A96E; font-weight: bold; }
-.ctx-translation { font-size: 15px; color: #ccc; margin-bottom: 6px; font-style: italic; }
-.ctx-block { margin-top: 10px; }
-.ctx-label { display: block; font-size: 11px; color: #C8A96E; font-family: sans-serif;
+                   margin-right: 6px; opacity: .9; }
+.kanji-readings { width: 100%; margin-left: 44px; margin-top: 6px;
+                  display: flex; flex-direction: column; gap: 5px; }
+.kanji-reading-row { display: flex; align-items: flex-start; gap: 8px; }
+.kanji-reading-label { flex: 0 0 auto; min-width: 22px; font-size: 14px; color: #BDB7AE;
+                       font-family: "Hiragino Mincho ProN", "Yu Mincho", serif; padding-top: 3px; }
+.kanji-reading-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.kanji-reading-chip { font-family: sans-serif; font-size: 15px; color: #F0EDE8;
+                      background: #303030; padding: 2px 9px; border-radius: 6px; }
+.kanji-comp { width: 100%; margin-left: 44px; font-size: 14px; color: #AEB6C2; margin-top: 4px; }
+.kanji-examples { width: 100%; margin-left: 44px; font-size: 14px; color: #C8CED8; margin-top: 4px; }
+.meaning-text { font-size: 17px; color: #F0EDE8; margin-bottom: 6px; }
+.metaphor { font-size: 14px; color: #D0CBC2; font-style: italic; }
+.example { margin-bottom: 12px; }
+.example-jp { font-size: 18px; }
+.example-reading { font-size: 13px; color: #BDB7AE; }
+.example-en { font-size: 15px; color: #D0CBC2; }
+.related { font-size: 16px; margin-bottom: 5px; }
+.related-word { color: #D9BE7C; }
+.interesting { font-size: 15px; color: #D0CBC2; font-style: italic; }
+.furigana { font-size: 21px; line-height: 2.3; text-align: left; }
+.furigana rt { font-size: 12px; color: #D9BE7C; }
+.furigana-target { color: #D9BE7C; font-weight: bold; }
+.ctx-translation { font-size: 16px; color: #D0CBC2; margin-bottom: 6px; font-style: italic; }
+.ctx-block { margin-top: 12px; }
+.ctx-label { display: block; font-size: 12px; color: #D9BE7C; font-family: sans-serif;
              text-transform: uppercase; letter-spacing: .05em; margin-bottom: 3px; }
-.ctx-meaning { font-size: 14px; color: #aaa; border-left: 2px solid #C8A96E; padding-left: 10px; margin-top: 4px; }
+.ctx-meaning { font-size: 15px; color: #D0CBC2; border-left: 2px solid #D9BE7C; padding-left: 11px; margin-top: 4px; }
 "#;
 
 /// Create `deck` if it doesn't exist. AnkiConnect's `createDeck` is

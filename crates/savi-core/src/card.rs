@@ -12,7 +12,7 @@
 //! opposites, note, in-context). With no enrichment it falls back to the plain
 //! dictionary glosses. Every layer is additive: missing pieces render nothing.
 
-const GOLD: &str = "#C8A96E";
+const GOLD: &str = "#D9BE7C";
 
 /// One sense (meaning group) projected from a dictionary entry.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -211,19 +211,13 @@ fn render_back(input: &CardInput) -> String {
             let meaning =
                 if !k.keyword.is_empty() { k.keyword.clone() } else { k.meanings.join(", ") };
             out.push_str(&format!("<span class=\"kanji-meaning\">{}</span>", escape_html(&meaning)));
-            // On'yomi / kun'yomi.
-            let mut readings = String::new();
-            if !k.on.is_empty() {
-                readings.push_str(&format!("音 {}", escape_html(&k.on.join("・"))));
-            }
-            if !k.kun.is_empty() {
-                if !readings.is_empty() {
-                    readings.push_str(" ／ ");
-                }
-                readings.push_str(&format!("訓 {}", escape_html(&k.kun.join("・"))));
-            }
-            if !readings.is_empty() {
-                out.push_str(&format!("<div class=\"kanji-readings\">{readings}</div>"));
+            // On'yomi / kun'yomi — separate labelled rows, each reading its own
+            // chip (Ondoku's dictionary layout) instead of a crammed
+            // dot-joined "音 …／訓 …" line that's hard to scan.
+            let on_row = reading_row("音", &k.on);
+            let kun_row = reading_row("訓", &k.kun);
+            if !on_row.is_empty() || !kun_row.is_empty() {
+                out.push_str(&format!("<div class=\"kanji-readings\">{on_row}{kun_row}</div>"));
             }
             // RTK primitive components.
             if !k.components.is_empty() {
@@ -402,6 +396,22 @@ fn div(class: &str, inner: &str) -> String {
     format!("<div class=\"{class}\">{inner}</div>")
 }
 
+/// One kanji-reading row: a label (音/訓) plus each reading as its own chip.
+/// Empty when there are no readings, so the row is omitted entirely.
+fn reading_row(label: &str, readings: &[String]) -> String {
+    if readings.is_empty() {
+        return String::new();
+    }
+    let chips: String = readings
+        .iter()
+        .map(|r| format!("<span class=\"kanji-reading-chip\">{}</span>", escape_html(r)))
+        .collect();
+    format!(
+        "<div class=\"kanji-reading-row\"><span class=\"kanji-reading-label\">{}</span><span class=\"kanji-reading-chips\">{chips}</span></div>",
+        escape_html(label)
+    )
+}
+
 /// Escape the five HTML-significant characters.
 fn escape_html(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -573,8 +583,11 @@ mod tests {
             examples: vec![CardKanjiExample { word: "沈黙".into(), reading: "ちんもく".into() }],
         }];
         let back = build_card(&CardInput { kanji: &kanji, ..base() }).back;
-        assert!(back.contains("音 モク・ボク"), "on'yomi: {back}");
-        assert!(back.contains("訓 だま.る"), "kun'yomi");
+        // On/Kun render as labelled rows of individual chips, not a crammed line.
+        assert!(back.contains("kanji-reading-chip"), "reading chips: {back}");
+        assert!(back.contains(">モク</span>") && back.contains(">ボク</span>"), "separate on chips");
+        assert!(back.contains(">だま.る</span>"), "kun chip");
+        assert!(back.contains("kanji-reading-label"), "on/kun labels present");
         assert!(back.contains("構成: dog, black"), "components");
         assert!(back.contains("the black dog stays silent"), "story");
         // Both stories render, each under its source label.
