@@ -16,7 +16,8 @@
 //!    when OpenRouter's free-model daily cap is hit (or any error).
 //! 3. **Groq** — free, fastest; OpenAI-compatible.
 //! 4. **Cerebras** — free, high daily token budget; OpenAI-compatible.
-//! 5. **Anthropic** — kept for later (`claude-haiku-4-5-...`).
+//! 5. **OpenAI** — paid, the canonical OpenAI API (`gpt-4o-mini` default).
+//! 6. **Anthropic** — kept for later (`claude-haiku-4-5-...`).
 //!
 //! Each provider is enabled by a key in `<library>/.<provider>-key` (or the
 //! `<PROVIDER>_API_KEY` env var); its model is overridable via
@@ -40,6 +41,7 @@ const DEFAULT_OPENROUTER_MODEL: &str = "qwen/qwen3-next-80b-a3b-instruct:free";
 const DEFAULT_GEMINI_MODEL: &str = "gemini-2.5-flash";
 const DEFAULT_GROQ_MODEL: &str = "llama-3.3-70b-versatile";
 const DEFAULT_CEREBRAS_MODEL: &str = "llama-3.3-70b";
+const DEFAULT_OPENAI_MODEL: &str = "gpt-4o-mini";
 const DEFAULT_ANTHROPIC_MODEL: &str = "claude-haiku-4-5-20251001";
 
 /// A configured LLM endpoint.
@@ -116,6 +118,17 @@ fn providers(library_dir: &Path) -> Vec<Provider> {
         "SAVI_CEREBRAS_MODEL",
         ".cerebras-model",
         DEFAULT_CEREBRAS_MODEL,
+    );
+    add(
+        &mut out,
+        "openai",
+        false,
+        "https://api.openai.com/v1/chat/completions",
+        "OPENAI_API_KEY",
+        ".openai-key",
+        "SAVI_OPENAI_MODEL",
+        ".openai-model",
+        DEFAULT_OPENAI_MODEL,
     );
     add(
         &mut out,
