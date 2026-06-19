@@ -30,10 +30,12 @@
 //! provider chain + cache + parse here would move there unchanged.
 
 use std::path::Path;
+use std::time::Duration;
 
 use savi_core::card::CardEnrichment;
 
 const MAX_TOKENS: u32 = 1500;
+const TIMEOUT: Duration = Duration::from_secs(45);
 
 // Qwen is the Japanese specialist. OpenRouter's free Qwen variants were
 // deprecated (they now error with "use the paid version"), so the default is
@@ -227,47 +229,71 @@ pub fn enrich(
 }
 
 fn call_provider(p: &Provider, prompt: &str) -> Option<String> {
-    if p.anthropic {
+    let result = if p.anthropic {
         call_anthropic(p.url, &p.key, &p.model, prompt)
     } else {
         call_openai(p.url, &p.key, &p.model, prompt)
+    };
+    match result {
+        Ok(text) => Some(text),
+        Err(e) => {
+            // Logged so a silent fall-through (e.g. a deprecated model id, a
+            // rate-limit, or a timeout) is diagnosable from the daemon log.
+            eprintln!("savi enrich: {} ({}) failed: {e}", p.name, p.model);
+            None
+        }
     }
 }
 
 /// OpenAI `chat/completions` wire format (OpenRouter, Gemini-compat, Groq,
-/// Cerebras). Returns the assistant message text, or `None` on any failure.
-fn call_openai(url: &str, key: &str, model: &str, prompt: &str) -> Option<String> {
+/// Cerebras).
+fn call_openai(url: &str, key: &str, model: &str, prompt: &str) -> Result<String, String> {
     let body = serde_json::json!({
         "model": model,
         "max_tokens": MAX_TOKENS,
         "messages": [{ "role": "user", "content": prompt }],
     });
     let resp: serde_json::Value = ureq::post(url)
+        .timeout(TIMEOUT)
         .set("authorization", &format!("Bearer {key}"))
         .set("content-type", "application/json")
         .send_json(body)
-        .ok()?
+        .map_err(|e| e.to_string())?
         .into_json()
-        .ok()?;
-    resp["choices"][0]["message"]["content"].as_str().map(|s| s.to_string())
+        .map_err(|e| e.to_string())?;
+    extract(&resp, resp["choices"][0]["message"]["content"].as_str())
 }
 
 /// Anthropic `/v1/messages` wire format.
-fn call_anthropic(url: &str, key: &str, model: &str, prompt: &str) -> Option<String> {
+fn call_anthropic(url: &str, key: &str, model: &str, prompt: &str) -> Result<String, String> {
     let body = serde_json::json!({
         "model": model,
         "max_tokens": MAX_TOKENS,
         "messages": [{ "role": "user", "content": prompt }],
     });
     let resp: serde_json::Value = ureq::post(url)
+        .timeout(TIMEOUT)
         .set("x-api-key", key)
         .set("anthropic-version", "2023-06-01")
         .set("content-type", "application/json")
         .send_json(body)
-        .ok()?
+        .map_err(|e| e.to_string())?
         .into_json()
-        .ok()?;
-    resp["content"][0]["text"].as_str().map(|s| s.to_string())
+        .map_err(|e| e.to_string())?;
+    extract(&resp, resp["content"][0]["text"].as_str())
+}
+
+/// Pull the message text out, or surface a short response snippet as the error
+/// (the provider often returns an error object instead of a message — e.g. a
+/// deprecated-model notice — and that snippet is what we want in the log).
+fn extract(resp: &serde_json::Value, text: Option<&str>) -> Result<String, String> {
+    match text {
+        Some(t) => Ok(t.to_string()),
+        None => {
+            let snippet: String = resp.to_string().chars().take(200).collect();
+            Err(format!("no message text in response: {snippet}"))
+        }
+    }
 }
 
 fn build_prompt(

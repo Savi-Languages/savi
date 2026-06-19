@@ -1172,8 +1172,12 @@ async fn post_anki_mine(
     let deck = body.deck.clone().unwrap_or_else(|| "savi".to_string());
     // The captured episode (audio + per-line windows) may not exist yet — a
     // user can mine a definition before ever recording. Missing → text-only card.
-    let sidecar = state.load_sidecar(&body.episode_id).ok();
-    let audio_path = state.audio_path(&body.episode_id);
+    // The extension sends the platform id (`netflix:<videoId>`), but the
+    // stitched deliverable lives under `<show>/<ep>` — translate via the
+    // capture's episode.json so mining finds the audio + per-line timings.
+    let resolved_id = resolve_library_id(&library_dir, &body.episode_id);
+    let sidecar = state.load_sidecar(&resolved_id).ok();
+    let audio_path = state.audio_path(&resolved_id);
     // The JP analyzer drives the furigana reading line — best-effort.
     let analyzer = state.analyzer("ja").ok();
 
@@ -1391,6 +1395,24 @@ fn normalize_ws(s: &str) -> String {
 /// everything else (episode ids carry `:`) replaced with `_`.
 fn sanitize_filename(s: &str) -> String {
     s.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect()
+}
+
+/// Translate the extension's platform episode id (`netflix:<videoId>`) into the
+/// deliverable's library path (`<show>/<ep>`) by reading the capture's
+/// `episode.json`. Falls back to the raw id (flat / legacy / not-yet-captured).
+fn resolve_library_id(library_dir: &std::path::Path, episode_id: &str) -> String {
+    let capture_id = capture::safe(episode_id);
+    let meta = library_dir.join(".episodes").join(&capture_id).join("episode.json");
+    if let Ok(raw) = std::fs::read_to_string(&meta) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+            if let Some(lib) =
+                v.get("libraryId").and_then(|x| x.as_str()).filter(|s| !s.is_empty())
+            {
+                return lib.to_string();
+            }
+        }
+    }
+    episode_id.to_string()
 }
 
 /// A short hex hash for a media-filename discriminator when a line isn't in the
