@@ -82,6 +82,61 @@ pub fn lookup(term: &str) -> Vec<DictEntry> {
         .collect()
 }
 
+/// One example word containing a kanji (for the kanji breakdown).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KanjiExample {
+    pub word: String,
+    pub reading: String,
+}
+
+/// Up to `limit` common compound words containing `kanji`. Built from the
+/// JMdict surface-form index (same offline dataset as [`lookup`]). Prefers
+/// kanji-dense 2-3 char compounds and skips slang / honorific-prefixed forms
+/// (お…, サ店, …) so the examples read as real vocabulary, not noise.
+pub fn words_with_kanji(kanji: char, limit: usize) -> Vec<KanjiExample> {
+    fn is_katakana(c: char) -> bool {
+        ('\u{30A0}'..='\u{30FF}').contains(&c)
+    }
+    fn is_cjk(c: char) -> bool {
+        ('\u{4E00}'..='\u{9FFF}').contains(&c)
+    }
+
+    let mut forms: Vec<&'static str> = index()
+        .keys()
+        .filter(|form| {
+            let n = form.chars().count();
+            (2..=4).contains(&n)
+                && form.contains(kanji)
+                && !form.starts_with('お')
+                && !form.starts_with('ご')
+                && !form.chars().any(is_katakana)
+        })
+        .copied()
+        .collect();
+    // Kanji-dense words first (fewer kana = a real compound), then shorter.
+    forms.sort_by(|a, b| {
+        let kana = |s: &str| s.chars().filter(|c| !is_cjk(*c)).count();
+        kana(a)
+            .cmp(&kana(b))
+            .then_with(|| a.chars().count().cmp(&b.chars().count()))
+            .then_with(|| a.cmp(b))
+    });
+    forms
+        .into_iter()
+        .take(limit)
+        .map(|form| {
+            let reading = index()
+                .get(form)
+                .and_then(|entries| entries.first())
+                .and_then(|e| e.reading_elements().next())
+                .map(|r| r.text.to_string())
+                .unwrap_or_default();
+            KanjiExample { word: form.to_string(), reading }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

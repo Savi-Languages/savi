@@ -29,13 +29,25 @@ pub struct CardEntry {
     pub senses: Vec<CardSense>,
 }
 
-/// One kanji's breakdown (Lesson 6 — RTK keyword / components / mnemonic).
+/// One kanji's breakdown for the card: KANJIDIC readings/meanings + RTK
+/// keyword/components/mnemonic + example words.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CardKanji {
     pub ch: char,
     pub keyword: String,
+    pub on: Vec<String>,
+    pub kun: Vec<String>,
+    pub meanings: Vec<String>,
     pub components: Vec<String>,
     pub story: Option<String>,
+    pub examples: Vec<CardKanjiExample>,
+}
+
+/// One example word containing the kanji.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CardKanjiExample {
+    pub word: String,
+    pub reading: String,
 }
 
 /// One AI-generated example sentence.
@@ -174,20 +186,56 @@ fn render_back(input: &CardInput) -> String {
         out.push_str(&format!("<div class=\"savi-audio\">[sound:{a}]</div>"));
     }
 
-    // ── Kanji breakdown (offline RTK) ───────────────────────────────────
+    // ── Kanji breakdown (offline KANJIDIC + RTK) ────────────────────────
     if !input.kanji.is_empty() {
         out.push_str("<hr><div class=\"section\"><div class=\"section-title\">🧩 Kanji</div>");
         for k in input.kanji {
             out.push_str("<div class=\"kanji-block\">");
             out.push_str(&format!("<span class=\"kanji-char\">{}</span>", escape_html(&k.ch.to_string())));
-            let meaning = if k.components.is_empty() {
-                escape_html(&k.keyword)
-            } else {
-                format!("{} · {}", escape_html(&k.keyword), escape_html(&k.components.join(", ")))
-            };
-            out.push_str(&format!("<span class=\"kanji-meaning\">{meaning}</span>"));
+            // Meaning: RTK keyword, else the KANJIDIC meanings.
+            let meaning =
+                if !k.keyword.is_empty() { k.keyword.clone() } else { k.meanings.join(", ") };
+            out.push_str(&format!("<span class=\"kanji-meaning\">{}</span>", escape_html(&meaning)));
+            // On'yomi / kun'yomi.
+            let mut readings = String::new();
+            if !k.on.is_empty() {
+                readings.push_str(&format!("音 {}", escape_html(&k.on.join("・"))));
+            }
+            if !k.kun.is_empty() {
+                if !readings.is_empty() {
+                    readings.push_str(" ／ ");
+                }
+                readings.push_str(&format!("訓 {}", escape_html(&k.kun.join("・"))));
+            }
+            if !readings.is_empty() {
+                out.push_str(&format!("<div class=\"kanji-readings\">{readings}</div>"));
+            }
+            // RTK primitive components.
+            if !k.components.is_empty() {
+                out.push_str(&format!(
+                    "<div class=\"kanji-comp\">構成: {}</div>",
+                    escape_html(&k.components.join(", "))
+                ));
+            }
+            // Mnemonic story.
             if let Some(story) = k.story.as_deref().filter(|s| !s.is_empty()) {
                 out.push_str(&format!("<div class=\"kanji-story\">{}</div>", escape_html(story)));
+            }
+            // Example words containing the kanji.
+            if !k.examples.is_empty() {
+                let ex = k
+                    .examples
+                    .iter()
+                    .map(|e| {
+                        if e.reading.is_empty() {
+                            escape_html(&e.word)
+                        } else {
+                            format!("{}（{}）", escape_html(&e.word), escape_html(&e.reading))
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join("、");
+                out.push_str(&format!("<div class=\"kanji-examples\">例 {ex}</div>"));
             }
             out.push_str("</div>");
         }
@@ -452,6 +500,26 @@ mod tests {
         assert!(back.contains("読み方"));
         assert!(back.contains("<ruby>黙秘<rt>もくひ</rt></ruby>"));
         assert!(back.contains("furigana-target"));
+    }
+
+    #[test]
+    fn kanji_block_renders_readings_components_story_and_examples() {
+        let kanji = [CardKanji {
+            ch: '黙',
+            keyword: "silence".into(),
+            on: vec!["モク".into(), "ボク".into()],
+            kun: vec!["だま.る".into()],
+            meanings: vec!["silence".into()],
+            components: vec!["dog".into(), "black".into()],
+            story: Some("the black dog stays silent".into()),
+            examples: vec![CardKanjiExample { word: "沈黙".into(), reading: "ちんもく".into() }],
+        }];
+        let back = build_card(&CardInput { kanji: &kanji, ..base() }).back;
+        assert!(back.contains("音 モク・ボク"), "on'yomi: {back}");
+        assert!(back.contains("訓 だま.る"), "kun'yomi");
+        assert!(back.contains("構成: dog, black"), "components");
+        assert!(back.contains("the black dog stays silent"), "story");
+        assert!(back.contains("沈黙（ちんもく）"), "example word");
     }
 
     #[test]

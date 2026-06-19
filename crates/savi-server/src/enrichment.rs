@@ -34,7 +34,11 @@ use std::time::Duration;
 
 use savi_core::card::CardEnrichment;
 
-const MAX_TOKENS: u32 = 1500;
+// A full card (pitch + core meaning + 3 examples with JP+reading+EN + similar +
+// opposites + note + translation + contextual) in JSON runs long once the
+// Japanese is tokenized — 1500 truncated it mid-object and the reply failed to
+// parse. 3000 gives comfortable headroom.
+const MAX_TOKENS: u32 = 3000;
 const TIMEOUT: Duration = Duration::from_secs(45);
 
 // Qwen is the Japanese specialist. OpenRouter's free Qwen variants were
@@ -223,7 +227,9 @@ pub fn enrich(
             write_cache(cache_dir, &key, &enriched);
             return Some(enriched);
         }
-        // Got a reply but couldn't parse it — try the next provider.
+        // Got a reply but couldn't parse it — log a snippet and try the next.
+        let snippet: String = text.chars().take(160).collect();
+        eprintln!("savi enrich: {} returned unparseable content: {snippet}", p.name);
     }
     None
 }
@@ -336,9 +342,19 @@ fn build_prompt(
 /// prompt keys), tolerating a stray ```json fence and missing keys, then clean
 /// it. `None` when nothing usable came back.
 fn parse_enrichment(text: &str) -> Option<CardEnrichment> {
-    let cleaned = strip_code_fences(text);
+    let cleaned = extract_json_object(text);
     let parsed: CardEnrichment = serde_json::from_str(&cleaned).ok()?;
     clean(parsed)
+}
+
+/// Pull the outermost `{ … }` from a reply — handles a ```json fence AND stray
+/// prose before/after the object (some models add it despite "JSON only").
+fn extract_json_object(text: &str) -> String {
+    let t = strip_code_fences(text);
+    match (t.find('{'), t.rfind('}')) {
+        (Some(a), Some(b)) if b > a => t[a..=b].to_string(),
+        _ => t,
+    }
 }
 
 fn clean(mut e: CardEnrichment) -> Option<CardEnrichment> {
@@ -482,6 +498,13 @@ mod tests {
         let e = parse_enrichment(text).expect("usable");
         assert_eq!(e.core_meaning.as_deref(), Some("x"));
         assert_eq!(e.examples.len(), 1, "the blank example is dropped");
+    }
+
+    #[test]
+    fn extracts_json_from_surrounding_prose() {
+        let text = "Sure! Here's the card:\n{\"core_meaning\":\"x\",\"examples\":[]}\nHope it helps!";
+        let e = parse_enrichment(text).expect("usable");
+        assert_eq!(e.core_meaning.as_deref(), Some("x"));
     }
 
     #[test]

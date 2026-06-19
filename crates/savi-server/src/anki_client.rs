@@ -78,6 +78,9 @@ hr { border: none; border-top: 1px solid #2a2a2a; margin: 12px 0; }
 .kanji-meaning { font-size: 13px; color: #ccc; flex: 1; }
 .kanji-story { width: 100%; margin-left: 40px; font-size: 12px; color: #aaa;
                text-align: left; line-height: 1.45; }
+.kanji-readings { width: 100%; margin-left: 40px; font-size: 12px; color: #C8A96E; }
+.kanji-comp { width: 100%; margin-left: 40px; font-size: 12px; color: #8a93a0; }
+.kanji-examples { width: 100%; margin-left: 40px; font-size: 12px; color: #b8c0cc; }
 .meaning-text { font-size: 15px; color: #ddd; margin-bottom: 6px; }
 .metaphor { font-size: 13px; color: #aaa; font-style: italic; }
 .example { margin-bottom: 10px; }

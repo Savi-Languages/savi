@@ -1258,14 +1258,28 @@ fn mine_line_blocking(args: MineArgs) -> Result<MineOutcome, String> {
         })
         .collect();
 
-    // 3. Kanji breakdown (Heisig keyword + components + mnemonic, offline).
+    // 3. Kanji breakdown (offline KANJIDIC readings/meanings + RTK keyword /
+    //    components / mnemonic, plus example words from JMdict).
     let kanji: Vec<savi_core::card::CardKanji> = savi_core::kanji::breakdown(args.term)
         .into_iter()
-        .map(|k| savi_core::card::CardKanji {
-            ch: k.kanji.chars().next().unwrap_or(' '),
-            keyword: k.keyword,
-            components: k.components,
-            story: k.story,
+        .map(|k| {
+            let ch = k.kanji.chars().next().unwrap_or(' ');
+            let examples = savi_core::dict::words_with_kanji(ch, 6)
+                .into_iter()
+                .filter(|e| e.word != args.term) // don't list the mined word itself
+                .take(3)
+                .map(|e| savi_core::card::CardKanjiExample { word: e.word, reading: e.reading })
+                .collect();
+            savi_core::card::CardKanji {
+                ch,
+                keyword: k.keyword,
+                on: k.on,
+                kun: k.kun,
+                meanings: k.meanings,
+                components: k.components,
+                story: k.story,
+                examples,
+            }
         })
         .collect();
 
