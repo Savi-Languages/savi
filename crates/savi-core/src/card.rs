@@ -1,18 +1,18 @@
 //! Build an Anki card (front/back HTML) from a mined word + its sentence.
 //!
-//! Pure and dependency-light: the daemon projects its dictionary entries
-//! (and optional kanji breakdown / AI enrichment) into the small input types
-//! here, so this module compiles and unit-tests without the `dict`/`ja`
-//! features or their embedded datasets. The result is a *recognition* card —
-//! the subtitle line (with the mined word bolded) on the front, and the
-//! reading + glosses + kanji breakdown + optional AI notes + line audio on
-//! the back.
+//! Pure and dependency-light: the daemon projects its dictionary entries,
+//! kanji breakdown, optional AI enrichment, furigana, and media filenames into
+//! the small input types here, so this module compiles and unit-tests without
+//! the `dict`/`ja` features or their datasets.
 //!
-//! The enhancement layers (kanji breakdown — Lesson 6; AI enrichment —
-//! Lesson 2) are pure additions: an empty `kanji` slice or a `None`
-//! enrichment simply renders fewer sections. A card is always valid from the
-//! offline dictionary alone, so nothing here ever hard-depends on a network
-//! call.
+//! The card is a *recognition* card modelled on Ondoku's: the subtitle line
+//! (with the mined word highlighted) on the front; on the back the headword,
+//! the captured screenshot + line audio, the kanji breakdown, and — when AI
+//! enrichment is present — the rich sections (meaning, examples, similar,
+//! opposites, note, in-context). With no enrichment it falls back to the plain
+//! dictionary glosses. Every layer is additive: missing pieces render nothing.
+
+const GOLD: &str = "#C8A96E";
 
 /// One sense (meaning group) projected from a dictionary entry.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -39,43 +39,96 @@ pub struct CardKanji {
 }
 
 /// One AI-generated example sentence.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CardExample {
+    #[serde(default)]
     pub jp: String,
+    #[serde(default)]
+    pub reading: String,
+    #[serde(default)]
     pub en: String,
 }
 
-/// Optional AI enrichment (Lesson 2). Every field is optional so a partial or
-/// absent enrichment still yields a valid card. Serializable so the daemon can
-/// cache it on disk by content hash.
+/// One related word (similar / opposite).
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CardRelated {
+    #[serde(default)]
+    pub word: String,
+    #[serde(default)]
+    pub reading: String,
+    #[serde(default)]
+    pub meaning: String,
+}
+
+/// Optional AI enrichment (Lesson 2), mirroring Ondoku's card fields. Every
+/// field is optional so a partial or absent enrichment still yields a valid
+/// card. Serializable so the daemon can cache it on disk by content hash.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CardEnrichment {
-    /// How the word is used *in this sentence* (vs the bare dictionary gloss).
+    /// Pitch-accent display string, e.g. "【LHHHHL】 (heiban)".
     #[serde(default)]
-    pub contextual_meaning: Option<String>,
+    pub pitch_display: Option<String>,
+    /// 2-3 sentence explanation of the word incl. nuance + usage.
+    #[serde(default)]
+    pub core_meaning: Option<String>,
+    /// Metaphorical / extended usage, if any.
+    #[serde(default)]
+    pub metaphorical: Option<String>,
+    #[serde(default)]
+    pub examples: Vec<CardExample>,
+    #[serde(default)]
+    pub similar: Vec<CardRelated>,
+    #[serde(default)]
+    pub opposites: Vec<CardRelated>,
+    /// One interesting cultural/linguistic note.
+    #[serde(default)]
+    pub interesting: Option<String>,
     /// Natural-language translation of the whole sentence.
     #[serde(default)]
     pub sentence_translation: Option<String>,
+    /// How the word is used *in this sentence* (vs the bare dictionary gloss).
     #[serde(default)]
-    pub examples: Vec<CardExample>,
+    pub contextual_meaning: Option<String>,
+}
+
+impl CardEnrichment {
+    /// Whether there's enough here to render the rich meaning sections (vs
+    /// falling back to the plain dictionary glosses).
+    fn has_rich_body(&self) -> bool {
+        self.core_meaning.as_deref().is_some_and(|s| !s.is_empty())
+            || !self.examples.is_empty()
+            || !self.similar.is_empty()
+            || !self.opposites.is_empty()
+    }
+}
+
+/// One furigana token of the sentence's reading line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CardFuriganaToken {
+    pub text: String,
+    /// Hiragana reading — `Some` only for kanji-bearing tokens.
+    pub reading: Option<String>,
+    /// True for the mined word, so it's highlighted in the reading line.
+    pub is_target: bool,
 }
 
 /// Everything needed to render one card. Borrowed — the daemon owns the data.
 pub struct CardInput<'a> {
     /// Headword (dictionary form / lemma) shown on the back.
     pub term: &'a str,
-    /// The inflected surface to bold inside the sentence. Falls back to
-    /// [`CardInput::term`] when `None`.
+    /// The inflected surface to bold inside the sentence (falls back to `term`).
     pub surface: Option<&'a str>,
     pub reading: Option<&'a str>,
     /// The full subtitle line the word was mined from.
     pub sentence: &'a str,
     pub entries: &'a [CardEntry],
     pub kanji: &'a [CardKanji],
+    /// The sentence tokenized for a furigana reading line (empty = no section).
+    pub furigana: &'a [CardFuriganaToken],
     pub enrichment: Option<&'a CardEnrichment>,
-    /// Anki media filename (already stored via `storeMediaFile`), rendered as
-    /// a `[sound:...]` directive on the back. `None` when no episode audio was
-    /// available (the card is then text-only — graceful degradation).
+    /// Anki media filename of the captured video frame (`<img>` on the back).
+    pub image_filename: Option<&'a str>,
+    /// Anki media filename of the clipped line audio (`[sound:]` on the back).
     pub audio_filename: Option<&'a str>,
 }
 
@@ -87,18 +140,16 @@ pub struct Card {
     pub tags: Vec<String>,
 }
 
-/// Render `input` into front/back HTML. Never fails: missing pieces (no
-/// dictionary entry, no kanji, no audio) just render fewer sections.
+/// Render `input` into front/back HTML. Never fails: missing pieces render
+/// nothing.
 pub fn build_card(input: &CardInput) -> Card {
-    let front = render_front(input);
-    let back = render_back(input);
-    Card { front, back, tags: vec!["savi".to_string()] }
+    Card { front: render_front(input), back: render_back(input), tags: vec!["savi".to_string()] }
 }
 
 fn render_front(input: &CardInput) -> String {
     let surface = input.surface.unwrap_or(input.term);
     format!(
-        "<div class=\"savi-sentence\">{}</div>",
+        "<div class=\"sentence-front\">{}</div>",
         bold_occurrence(input.sentence, surface)
     )
 }
@@ -106,101 +157,166 @@ fn render_front(input: &CardInput) -> String {
 fn render_back(input: &CardInput) -> String {
     let mut out = String::new();
 
-    // Headword + reading.
-    out.push_str("<div class=\"savi-head\"><span class=\"savi-term\">");
-    out.push_str(&escape_html(input.term));
-    out.push_str("</span>");
-    if let Some(reading) = input.reading.filter(|r| !r.is_empty() && *r != input.term) {
-        out.push_str(" <span class=\"savi-reading\">");
-        out.push_str(&escape_html(reading));
-        out.push_str("</span>");
+    // ── Headword + reading + pitch ──────────────────────────────────────
+    out.push_str(&div("word", &escape_html(input.term)));
+    if let Some(r) = input.reading.filter(|r| !r.is_empty() && *r != input.term) {
+        out.push_str(&div("reading", &escape_html(r)));
     }
-    out.push_str("</div>");
-
-    // Glosses — one ordered list per entry (cap at 2 entries, 4 senses each).
-    for entry in input.entries.iter().take(2) {
-        let mut items = String::new();
-        for sense in entry.senses.iter().take(4) {
-            if sense.glosses.is_empty() {
-                continue;
-            }
-            items.push_str("<li>");
-            if let Some(pos) = sense.pos.first() {
-                items.push_str("<span class=\"savi-pos\">");
-                items.push_str(&escape_html(pos));
-                items.push_str("</span> ");
-            }
-            items.push_str(&escape_html(&sense.glosses.join("; ")));
-            items.push_str("</li>");
-        }
-        if !items.is_empty() {
-            out.push_str("<ol class=\"savi-senses\">");
-            out.push_str(&items);
-            out.push_str("</ol>");
-        }
+    if let Some(p) = input.enrichment.and_then(|e| e.pitch_display.as_deref()).filter(|s| !s.is_empty()) {
+        out.push_str(&div("pitch", &escape_html(p)));
     }
 
-    // Kanji breakdown (Lesson 6).
+    // ── Screenshot + audio (savi's extras over Ondoku) ──────────────────
+    if let Some(img) = input.image_filename {
+        out.push_str(&format!("<img class=\"savi-shot\" src=\"{}\">", escape_html(img)));
+    }
+    if let Some(a) = input.audio_filename {
+        out.push_str(&format!("<div class=\"savi-audio\">[sound:{a}]</div>"));
+    }
+
+    // ── Kanji breakdown (offline RTK) ───────────────────────────────────
     if !input.kanji.is_empty() {
-        out.push_str("<div class=\"savi-kanji\">");
+        out.push_str("<hr><div class=\"section\"><div class=\"section-title\">🧩 Kanji</div>");
         for k in input.kanji {
-            out.push_str("<div class=\"savi-kanji-row\"><span class=\"savi-kanji-char\">");
-            out.push_str(&escape_html(&k.ch.to_string()));
-            out.push_str("</span> <span class=\"savi-kanji-kw\">");
-            out.push_str(&escape_html(&k.keyword));
-            out.push_str("</span>");
-            if !k.components.is_empty() {
-                out.push_str(" <span class=\"savi-kanji-comp\">(");
-                out.push_str(&escape_html(&k.components.join(", ")));
-                out.push_str(")</span>");
+            out.push_str("<div class=\"kanji-block\">");
+            out.push_str(&format!("<span class=\"kanji-char\">{}</span>", escape_html(&k.ch.to_string())));
+            let meaning = if k.components.is_empty() {
+                escape_html(&k.keyword)
+            } else {
+                format!("{} · {}", escape_html(&k.keyword), escape_html(&k.components.join(", ")))
+            };
+            out.push_str(&format!("<span class=\"kanji-meaning\">{meaning}</span>"));
+            if let Some(story) = k.story.as_deref().filter(|s| !s.is_empty()) {
+                out.push_str(&format!("<div class=\"kanji-story\">{}</div>", escape_html(story)));
             }
             out.push_str("</div>");
-            if let Some(story) = k.story.as_deref().filter(|s| !s.is_empty()) {
-                out.push_str("<div class=\"savi-kanji-story\">");
-                out.push_str(&escape_html(story));
-                out.push_str("</div>");
-            }
         }
         out.push_str("</div>");
     }
 
-    // AI enrichment (Lesson 2).
-    if let Some(enrich) = input.enrichment {
-        if let Some(ctx) = enrich.contextual_meaning.as_deref().filter(|s| !s.is_empty()) {
-            out.push_str("<div class=\"savi-ai savi-context\"><b>In context:</b> ");
-            out.push_str(&escape_html(ctx));
-            out.push_str("</div>");
-        }
-        if let Some(tr) = enrich.sentence_translation.as_deref().filter(|s| !s.is_empty()) {
-            out.push_str("<div class=\"savi-ai savi-translation\">");
-            out.push_str(&escape_html(tr));
-            out.push_str("</div>");
-        }
-        if !enrich.examples.is_empty() {
-            out.push_str("<ul class=\"savi-ai savi-examples\">");
-            for ex in enrich.examples.iter().take(3) {
-                out.push_str("<li><span class=\"savi-ex-jp\">");
-                out.push_str(&escape_html(&ex.jp));
-                out.push_str("</span> — <span class=\"savi-ex-en\">");
-                out.push_str(&escape_html(&ex.en));
-                out.push_str("</span></li>");
-            }
-            out.push_str("</ul>");
-        }
+    // ── Meaning: rich (AI) or basic (dictionary glosses) ────────────────
+    match input.enrichment {
+        Some(e) if e.has_rich_body() => render_rich_meaning(&mut out, e),
+        _ => render_basic_meaning(&mut out, input.entries),
     }
 
-    // Audio — a bare Anki [sound:] directive (not escaped; Anki parses it).
-    if let Some(filename) = input.audio_filename {
-        out.push_str("<div class=\"savi-audio\">[sound:");
-        out.push_str(filename);
-        out.push_str("]</div>");
+    // ── 読み方 furigana reading line ────────────────────────────────────
+    if input.furigana.iter().any(|t| t.reading.is_some()) {
+        out.push_str("<div class=\"section\"><div class=\"section-title\">読み方</div><div class=\"furigana\">");
+        for t in input.furigana {
+            let surf = escape_html(&t.text);
+            let body = match t.reading.as_deref() {
+                Some(r) if !r.is_empty() => format!("<ruby>{surf}<rt>{}</rt></ruby>", escape_html(r)),
+                _ => surf,
+            };
+            if t.is_target {
+                out.push_str(&format!("<span class=\"furigana-target\">{body}</span>"));
+            } else {
+                out.push_str(&body);
+            }
+        }
+        out.push_str("</div></div>");
+    }
+
+    // ── In Context (AI) ─────────────────────────────────────────────────
+    if let Some(e) = input.enrichment {
+        let tr = e.sentence_translation.as_deref().filter(|s| !s.is_empty());
+        let cm = e.contextual_meaning.as_deref().filter(|s| !s.is_empty());
+        if tr.is_some() || cm.is_some() {
+            out.push_str("<hr><div class=\"section\"><div class=\"section-title\">🔍 In Context</div>");
+            if let Some(t) = tr {
+                out.push_str(&format!("<div class=\"ctx-translation\">\"{}\"</div>", escape_html(t)));
+            }
+            if let Some(c) = cm {
+                out.push_str(&format!("<div class=\"ctx-meaning\">{}</div>", escape_html(c)));
+            }
+            out.push_str("</div>");
+        }
     }
 
     out
 }
 
-/// Escape the five HTML-significant characters so dictionary/subtitle text
-/// can't inject markup into a card.
+fn render_rich_meaning(out: &mut String, e: &CardEnrichment) {
+    out.push_str("<hr><div class=\"section\"><div class=\"section-title\">💡 Meaning</div>");
+    if let Some(cm) = e.core_meaning.as_deref().filter(|s| !s.is_empty()) {
+        out.push_str(&div("meaning-text", &escape_html(cm)));
+    }
+    if let Some(m) = e.metaphorical.as_deref().filter(|s| !s.is_empty()) {
+        out.push_str(&div("metaphor", &escape_html(m)));
+    }
+    out.push_str("</div>");
+
+    if !e.examples.is_empty() {
+        out.push_str("<div class=\"section\"><div class=\"section-title\">🧾 Examples</div>");
+        for ex in e.examples.iter().take(3) {
+            out.push_str("<div class=\"example\">");
+            out.push_str(&div("example-jp", &escape_html(&ex.jp)));
+            if !ex.reading.is_empty() {
+                out.push_str(&div("example-reading", &escape_html(&ex.reading)));
+            }
+            out.push_str(&format!("<div class=\"example-en\">\"{}\"</div>", escape_html(&ex.en)));
+            out.push_str("</div>");
+        }
+        out.push_str("</div>");
+    }
+
+    if !e.similar.is_empty() || !e.opposites.is_empty() {
+        out.push_str("<hr>");
+    }
+    render_related(out, "🔁 Similar Words", &e.similar);
+    render_related(out, "⚖️ Opposites", &e.opposites);
+
+    if let Some(n) = e.interesting.as_deref().filter(|s| !s.is_empty()) {
+        out.push_str("<div class=\"section\"><div class=\"section-title\">✨ Note</div>");
+        out.push_str(&div("interesting", &escape_html(n)));
+        out.push_str("</div>");
+    }
+}
+
+fn render_basic_meaning(out: &mut String, entries: &[CardEntry]) {
+    let mut items = String::new();
+    for entry in entries.iter().take(2) {
+        for sense in entry.senses.iter().take(4) {
+            if sense.glosses.is_empty() {
+                continue;
+            }
+            items.push_str("<div class=\"sense\">");
+            if let Some(pos) = sense.pos.first() {
+                items.push_str(&format!("<span class=\"pos\">{}</span>", escape_html(pos)));
+            }
+            items.push_str(&format!("<span class=\"gloss\">{}</span>", escape_html(&sense.glosses.join("; "))));
+            items.push_str("</div>");
+        }
+    }
+    if !items.is_empty() {
+        out.push_str("<hr><div class=\"section\"><div class=\"section-title\">💡 Meanings</div>");
+        out.push_str(&items);
+        out.push_str("</div>");
+    }
+}
+
+fn render_related(out: &mut String, title: &str, items: &[CardRelated]) {
+    if items.is_empty() {
+        return;
+    }
+    out.push_str(&format!("<div class=\"section\"><div class=\"section-title\">{title}</div>"));
+    for r in items {
+        out.push_str(&format!(
+            "<div class=\"related\"><span class=\"related-word\">{}</span>（{}） — {}</div>",
+            escape_html(&r.word),
+            escape_html(&r.reading),
+            escape_html(&r.meaning)
+        ));
+    }
+    out.push_str("</div>");
+}
+
+fn div(class: &str, inner: &str) -> String {
+    format!("<div class=\"{class}\">{inner}</div>")
+}
+
+/// Escape the five HTML-significant characters.
 fn escape_html(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -216,24 +332,19 @@ fn escape_html(s: &str) -> String {
     out
 }
 
-/// HTML-escape `sentence` and wrap the first occurrence of `needle` in
-/// `<b>…</b>`. When `needle` is empty or absent (e.g. the lemma differs from
-/// every surface in the line), the sentence is escaped with no bolding.
+/// HTML-escape `sentence` and wrap the first occurrence of `needle` in a gold
+/// bold span (Ondoku's highlight). Empty/absent needle → no bolding.
 fn bold_occurrence(sentence: &str, needle: &str) -> String {
     if needle.is_empty() {
         return escape_html(sentence);
     }
     match sentence.find(needle) {
-        Some(at) => {
-            let before = &sentence[..at];
-            let after = &sentence[at + needle.len()..];
-            format!(
-                "{}<b class=\"savi-target\">{}</b>{}",
-                escape_html(before),
-                escape_html(needle),
-                escape_html(after)
-            )
-        }
+        Some(at) => format!(
+            "{}<b style=\"color:{GOLD}\">{}</b>{}",
+            escape_html(&sentence[..at]),
+            escape_html(needle),
+            escape_html(&sentence[at + needle.len()..])
+        ),
         None => escape_html(sentence),
     }
 }
@@ -242,151 +353,118 @@ fn bold_occurrence(sentence: &str, needle: &str) -> String {
 mod tests {
     use super::*;
 
-    fn entry(readings: &[&str], glosses: &[&str]) -> CardEntry {
-        CardEntry {
-            kanji: vec![],
-            readings: readings.iter().map(|s| s.to_string()).collect(),
-            senses: vec![CardSense {
-                pos: vec!["Noun".into()],
-                glosses: glosses.iter().map(|s| s.to_string()).collect(),
-            }],
+    fn base<'a>() -> CardInput<'a> {
+        CardInput {
+            term: "黙秘",
+            surface: Some("黙秘"),
+            reading: Some("もくひ"),
+            sentence: "黙秘を続けています",
+            entries: &[],
+            kanji: &[],
+            furigana: &[],
+            enrichment: None,
+            image_filename: None,
+            audio_filename: None,
         }
     }
 
     #[test]
     fn front_carries_the_sentence_with_the_surface_bolded() {
-        let input = CardInput {
-            term: "黙秘",
-            surface: Some("黙秘"),
-            reading: Some("もくひ"),
-            sentence: "黙秘を続けています",
-            entries: &[],
-            kanji: &[],
-            enrichment: None,
-            audio_filename: None,
-        };
-        let card = build_card(&input);
-        assert!(card.front.contains("<b class=\"savi-target\">黙秘</b>"), "front: {}", card.front);
+        let card = build_card(&base());
+        assert!(card.front.contains("sentence-front"));
+        assert!(card.front.contains("黙秘</b>"), "front: {}", card.front);
         assert!(card.front.contains("を続けています"));
     }
 
     #[test]
-    fn back_carries_headword_reading_and_glosses() {
-        let entries = [entry(&["もくひ"], &["silence", "keeping quiet"])];
-        let input = CardInput {
-            term: "黙秘",
-            surface: Some("黙秘"),
-            reading: Some("もくひ"),
-            sentence: "黙秘を続けています",
-            entries: &entries,
-            kanji: &[],
-            enrichment: None,
-            audio_filename: None,
-        };
-        let card = build_card(&input);
-        assert!(card.back.contains("黙秘"));
-        assert!(card.back.contains("もくひ"));
-        assert!(card.back.contains("silence; keeping quiet"));
+    fn basic_back_uses_dictionary_glosses_when_no_enrichment() {
+        let entries = [CardEntry {
+            kanji: vec![],
+            readings: vec!["もくひ".into()],
+            senses: vec![CardSense { pos: vec!["Noun".into()], glosses: vec!["silence".into()] }],
+        }];
+        let card = build_card(&CardInput { entries: &entries, ..base() });
+        assert!(card.back.contains("💡 Meanings"));
+        assert!(card.back.contains("silence"));
         assert_eq!(card.tags, vec!["savi".to_string()]);
     }
 
     #[test]
-    fn audio_filename_renders_a_sound_directive_only_when_present() {
-        let base = CardInput {
-            term: "猫",
-            surface: None,
-            reading: None,
-            sentence: "猫がいる",
-            entries: &[],
-            kanji: &[],
-            enrichment: None,
-            audio_filename: None,
-        };
-        assert!(!build_card(&base).back.contains("[sound:"));
-
-        let with_audio = CardInput { audio_filename: Some("savi_netflix_1_3.m4a"), ..base };
-        assert!(build_card(&with_audio).back.contains("[sound:savi_netflix_1_3.m4a]"));
-    }
-
-    #[test]
-    fn html_in_the_sentence_is_escaped() {
-        let input = CardInput {
-            term: "x",
-            surface: Some("x"),
-            reading: None,
-            sentence: "a <script> b & c",
-            entries: &[],
-            kanji: &[],
-            enrichment: None,
-            audio_filename: None,
-        };
-        let card = build_card(&input);
-        assert!(card.front.contains("&lt;script&gt;"));
-        assert!(card.front.contains("&amp;"));
-        assert!(!card.front.contains("<script>"));
-    }
-
-    #[test]
-    fn kanji_breakdown_renders_keyword_components_and_story() {
-        let kanji = [CardKanji {
-            ch: '黙',
-            keyword: "silence".into(),
-            components: vec!["dog".into(), "black".into()],
-            story: Some("The black dog stays silent.".into()),
-        }];
-        let input = CardInput {
-            term: "黙秘",
-            surface: Some("黙秘"),
-            reading: Some("もくひ"),
-            sentence: "黙秘",
-            entries: &[],
-            kanji: &kanji,
-            enrichment: None,
-            audio_filename: None,
-        };
-        let back = build_card(&input).back;
-        assert!(back.contains("silence"));
-        assert!(back.contains("dog, black"));
-        assert!(back.contains("The black dog stays silent."));
-    }
-
-    #[test]
-    fn enrichment_is_optional_and_additive() {
+    fn rich_back_renders_ondoku_sections() {
         let enrich = CardEnrichment {
-            contextual_meaning: Some("here it means staying silent under questioning".into()),
+            pitch_display: Some("【LHL】 (nakadaka)".into()),
+            core_meaning: Some("the right to remain silent".into()),
+            metaphorical: Some("staying tight-lipped".into()),
+            examples: vec![CardExample {
+                jp: "黙秘する".into(),
+                reading: "もくひする".into(),
+                en: "to remain silent".into(),
+            }],
+            similar: vec![CardRelated {
+                word: "沈黙".into(),
+                reading: "ちんもく".into(),
+                meaning: "silence".into(),
+            }],
+            opposites: vec![CardRelated {
+                word: "自白".into(),
+                reading: "じはく".into(),
+                meaning: "confession".into(),
+            }],
+            interesting: Some("a legal term".into()),
             sentence_translation: Some("He keeps exercising his right to silence.".into()),
-            examples: vec![CardExample { jp: "黙秘する".into(), en: "to remain silent".into() }],
+            contextual_meaning: Some("here, refusing to answer questions".into()),
         };
-        let input = CardInput {
-            term: "黙秘",
-            surface: Some("黙秘"),
-            reading: None,
-            sentence: "黙秘を続けています",
-            entries: &[],
-            kanji: &[],
-            enrichment: Some(&enrich),
-            audio_filename: None,
-        };
-        let back = build_card(&input).back;
-        assert!(back.contains("In context:"));
-        assert!(back.contains("right to silence"));
+        let back = build_card(&CardInput { enrichment: Some(&enrich), ..base() }).back;
+        assert!(back.contains("【LHL】 (nakadaka)"));
+        assert!(back.contains("💡 Meaning"));
+        assert!(back.contains("the right to remain silent"));
+        assert!(back.contains("🧾 Examples"));
         assert!(back.contains("to remain silent"));
+        assert!(back.contains("🔁 Similar Words") && back.contains("沈黙"));
+        assert!(back.contains("⚖️ Opposites") && back.contains("自白"));
+        assert!(back.contains("✨ Note") && back.contains("a legal term"));
+        assert!(back.contains("🔍 In Context"));
+        assert!(back.contains("right to silence"));
+        // Rich card replaces the raw gloss list.
+        assert!(!back.contains("💡 Meanings"));
     }
 
     #[test]
-    fn a_word_with_no_entry_still_builds_a_valid_card() {
-        let input = CardInput {
-            term: "しかし",
-            surface: Some("しかし"),
-            reading: None,
-            sentence: "しかし、それは違う",
-            entries: &[],
-            kanji: &[],
-            enrichment: None,
-            audio_filename: None,
-        };
-        let card = build_card(&input);
-        assert!(card.front.contains("しかし"));
-        assert!(card.back.contains("しかし"));
+    fn screenshot_and_audio_render_when_present() {
+        let card = build_card(&CardInput {
+            image_filename: Some("savi_netflix_1_3.jpg"),
+            audio_filename: Some("savi_netflix_1_3.m4a"),
+            ..base()
+        });
+        assert!(card.back.contains("<img class=\"savi-shot\" src=\"savi_netflix_1_3.jpg\">"));
+        assert!(card.back.contains("[sound:savi_netflix_1_3.m4a]"));
+        // And absent when not provided.
+        assert!(!build_card(&base()).back.contains("savi-shot"));
+    }
+
+    #[test]
+    fn furigana_section_renders_ruby_and_highlights_the_target() {
+        let furi = [
+            CardFuriganaToken { text: "黙秘".into(), reading: Some("もくひ".into()), is_target: true },
+            CardFuriganaToken { text: "を".into(), reading: None, is_target: false },
+        ];
+        let back = build_card(&CardInput { furigana: &furi, ..base() }).back;
+        assert!(back.contains("読み方"));
+        assert!(back.contains("<ruby>黙秘<rt>もくひ</rt></ruby>"));
+        assert!(back.contains("furigana-target"));
+    }
+
+    #[test]
+    fn html_in_data_is_escaped() {
+        let card = build_card(&CardInput { sentence: "a <b> & c", surface: Some("x"), ..base() });
+        assert!(card.front.contains("&lt;b&gt;") && card.front.contains("&amp;"));
+        assert!(!card.front.contains("<b> &"));
+    }
+
+    #[test]
+    fn a_word_with_nothing_still_builds_a_valid_card() {
+        let card = build_card(&CardInput { reading: None, ..base() });
+        assert!(card.front.contains("黙秘"));
+        assert!(card.back.contains("黙秘"));
     }
 }

@@ -1154,6 +1154,10 @@ struct AnkiMineBody {
     term: String,
     #[serde(default)]
     reading: Option<String>,
+    /// JPEG screenshot of the current video frame (base64, no `data:` prefix),
+    /// captured by the extension and stored as Anki media. Optional.
+    #[serde(default)]
+    image_base64: Option<String>,
     /// Target deck; defaults to "savi".
     #[serde(default)]
     deck: Option<String>,
@@ -1170,6 +1174,8 @@ async fn post_anki_mine(
     // user can mine a definition before ever recording. Missing → text-only card.
     let sidecar = state.load_sidecar(&body.episode_id).ok();
     let audio_path = state.audio_path(&body.episode_id);
+    // The JP analyzer drives the furigana reading line — best-effort.
+    let analyzer = state.analyzer("ja").ok();
 
     let outcome = tokio::task::spawn_blocking(move || {
         mine_line_blocking(MineArgs {
@@ -1178,10 +1184,12 @@ async fn post_anki_mine(
             audio_path: &audio_path,
             episode_id: &body.episode_id,
             sidecar: sidecar.as_ref(),
+            analyzer: analyzer.as_deref(),
             line_text: &body.line_text,
             surface: body.surface.as_deref(),
             term: &body.term,
             reading: body.reading.as_deref(),
+            image_base64: body.image_base64.as_deref(),
             deck: &deck,
         })
     })
@@ -1193,6 +1201,7 @@ async fn post_anki_mine(
         "ok": true,
         "noteId": outcome.note_id,
         "hadAudio": outcome.had_audio,
+        "hadImage": outcome.had_image,
     })))
 }
 
@@ -1202,16 +1211,19 @@ struct MineArgs<'a> {
     audio_path: &'a std::path::Path,
     episode_id: &'a str,
     sidecar: Option<&'a Sidecar>,
+    analyzer: Option<&'a dyn Analyzer>,
     line_text: &'a str,
     surface: Option<&'a str>,
     term: &'a str,
     reading: Option<&'a str>,
+    image_base64: Option<&'a str>,
     deck: &'a str,
 }
 
 struct MineOutcome {
     note_id: i64,
     had_audio: bool,
+    had_image: bool,
 }
 
 /// Synchronous mine pipeline (run under `spawn_blocking`): resolve the
@@ -1253,10 +1265,23 @@ fn mine_line_blocking(args: MineArgs) -> Result<MineOutcome, String> {
         })
         .collect();
 
-    // 3b. Optional AI enrichment (Lesson 2) — only when SAVI_ANTHROPIC_API_KEY
-    //     is set. A pure enhancement, cached on disk by (term, sentence); a
-    //     missing key or a failed call just leaves the card dictionary-only.
-    let ai_enrichment = enrichment::api_key().and_then(|key| {
+    // 3b. Concise kanji context for the AI prompt (offline RTK).
+    let kanji_context: String = kanji
+        .iter()
+        .map(|k| {
+            if k.components.is_empty() {
+                format!("{}: {}", k.ch, k.keyword)
+            } else {
+                format!("{}: {} (components: {})", k.ch, k.keyword, k.components.join(", "))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    // 3c. Optional AI enrichment (Lesson 2) — only when a key is configured.
+    //     A pure enhancement, cached on disk by (term, sentence); a missing key
+    //     or a failed call just leaves the card dictionary-only.
+    let ai_enrichment = enrichment::api_key(args.library_dir).and_then(|key| {
         let glosses: Vec<String> = entries
             .iter()
             .flat_map(|e| e.senses.iter())
@@ -1264,8 +1289,34 @@ fn mine_line_blocking(args: MineArgs) -> Result<MineOutcome, String> {
             .take(8)
             .collect();
         let cache_dir = args.library_dir.join(".enrichment");
-        enrichment::enrich(&key, &cache_dir, args.term, args.reading, sentence, &glosses)
+        enrichment::enrich(
+            &key,
+            &cache_dir,
+            args.term,
+            args.reading,
+            sentence,
+            &glosses,
+            &kanji_context,
+        )
     });
+
+    // 3d. Furigana reading line for the sentence (best-effort; needs analyzer).
+    let furigana: Vec<savi_core::card::CardFuriganaToken> = match args.analyzer {
+        Some(an) => annotate_line(an, sentence)
+            .into_iter()
+            .map(|t| {
+                let is_target = args.surface == Some(t.text.as_str());
+                savi_core::card::CardFuriganaToken { text: t.text, reading: t.reading, is_target }
+            })
+            .collect(),
+        None => Vec::new(),
+    };
+
+    // A filesystem-safe stem shared by the line's audio + screenshot media.
+    let stem = match matched {
+        Some(l) => format!("savi_{}_{}", sanitize_filename(args.episode_id), l.index),
+        None => format!("savi_{}_{}", sanitize_filename(args.episode_id), short_hash(sentence)),
+    };
 
     // 4. Clip the line's audio out of the condensed episode (best-effort).
     let mut stored_audio: Option<String> = None;
@@ -1273,8 +1324,7 @@ fn mine_line_blocking(args: MineArgs) -> Result<MineOutcome, String> {
         if args.audio_path.exists() {
             let mine_dir = args.library_dir.join(".savi-mine");
             if std::fs::create_dir_all(&mine_dir).is_ok() {
-                let filename =
-                    format!("savi_{}_{}.m4a", sanitize_filename(args.episode_id), line.index);
+                let filename = format!("{stem}.m4a");
                 let out = mine_dir.join(&filename);
                 let plan =
                     [recap::ReelSegment::Clip { start_ms: line.start_ms, end_ms: line.end_ms }];
@@ -1286,11 +1336,19 @@ fn mine_line_blocking(args: MineArgs) -> Result<MineOutcome, String> {
                         }
                         let _ = std::fs::remove_file(&out);
                     }
-                    Err(e) => {
-                        eprintln!("savi mine: clip failed for '{}': {e}", args.episode_id);
-                    }
+                    Err(e) => eprintln!("savi mine: clip failed for '{}': {e}", args.episode_id),
                 }
             }
+        }
+    }
+
+    // 4b. Store the screenshot (base64 straight to AnkiConnect — no decode).
+    let mut stored_image: Option<String> = None;
+    if let Some(b64) = args.image_base64.filter(|s| !s.is_empty()) {
+        let filename = format!("{stem}.jpg");
+        match anki_client::store_media_file_data(args.anki_url, &filename, b64) {
+            Ok(_) => stored_image = Some(filename),
+            Err(e) => eprintln!("savi mine: image store failed for '{}': {e}", args.episode_id),
         }
     }
 
@@ -1302,7 +1360,9 @@ fn mine_line_blocking(args: MineArgs) -> Result<MineOutcome, String> {
         sentence,
         entries: &entries,
         kanji: &kanji,
+        furigana: &furigana,
         enrichment: ai_enrichment.as_ref(),
+        image_filename: stored_image.as_deref(),
         audio_filename: stored_audio.as_deref(),
     });
 
@@ -1312,7 +1372,11 @@ fn mine_line_blocking(args: MineArgs) -> Result<MineOutcome, String> {
     let note_id =
         anki_client::add_note(args.anki_url, args.deck, &card.front, &card.back, &card.tags, false)?;
 
-    Ok(MineOutcome { note_id, had_audio: stored_audio.is_some() })
+    Ok(MineOutcome {
+        note_id,
+        had_audio: stored_audio.is_some(),
+        had_image: stored_image.is_some(),
+    })
 }
 
 /// Strip all whitespace for matching an on-screen subtitle line to a captured
@@ -1326,6 +1390,15 @@ fn normalize_ws(s: &str) -> String {
 /// everything else (episode ids carry `:`) replaced with `_`.
 fn sanitize_filename(s: &str) -> String {
     s.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect()
+}
+
+/// A short hex hash for a media-filename discriminator when a line isn't in the
+/// sidecar (no line index to key on).
+fn short_hash(s: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    s.hash(&mut h);
+    format!("{:x}", h.finish())
 }
 
 #[cfg(test)]

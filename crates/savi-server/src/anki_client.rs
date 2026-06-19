@@ -24,6 +24,22 @@ fn call<T: serde::de::DeserializeOwned>(
     resp.into_result().map_err(|e| format!("{action}: {e}"))
 }
 
+/// Like [`call`] but for actions whose `result` is `null` (e.g.
+/// `updateModelStyling`/`updateModelTemplates`): success is the absence of an
+/// `error` ([`call`] would reject the null result as `MissingResult`).
+fn call_unit(url: &str, action: &str, params: serde_json::Value) -> Result<(), String> {
+    let body = serde_json::json!({ "action": action, "version": 6, "params": params });
+    let resp: AnkiConnectResponse<serde_json::Value> = ureq::post(url)
+        .send_json(body)
+        .map_err(|e| format!("{action}: {e}"))?
+        .into_json()
+        .map_err(|e| format!("{action}: bad response: {e}"))?;
+    match resp.error {
+        Some(e) => Err(format!("{action}: {e}")),
+        None => Ok(()),
+    }
+}
+
 pub fn deck_names(url: &str) -> Result<Vec<String>, String> {
     call(url, "deckNames", serde_json::json!({}))
 }
@@ -40,22 +56,43 @@ pub fn deck_names(url: &str) -> Result<Vec<String>, String> {
 /// collides with the user's own models.
 pub const SAVI_MODEL: &str = "savi";
 
-const SAVI_MODEL_CSS: &str = "\
-.card { font-family: -apple-system, \"Hiragino Sans\", \"Noto Sans JP\", sans-serif; \
-font-size: 20px; color: #e8eaed; background: #171b22; text-align: left; line-height: 1.5; }\n\
-.savi-sentence { font-size: 24px; margin-bottom: 6px; }\n\
-.savi-target { color: #ffd166; }\n\
-.savi-head { font-size: 22px; font-weight: 650; margin: 10px 0 6px; }\n\
-.savi-reading { font-size: 15px; color: #4cc2ff; font-weight: 400; margin-left: 8px; }\n\
-.savi-pos { font-size: 12px; color: #8a93a0; }\n\
-.savi-senses { margin: 4px 0 8px; padding-left: 20px; font-size: 16px; }\n\
-.savi-kanji { margin: 8px 0; border-top: 1px solid #2a313c; padding-top: 8px; }\n\
-.savi-kanji-char { font-size: 22px; color: #ffd166; }\n\
-.savi-kanji-kw { font-weight: 600; }\n\
-.savi-kanji-comp { color: #8a93a0; font-size: 13px; }\n\
-.savi-kanji-story { color: #b8c0cc; font-size: 14px; margin: 2px 0 8px; }\n\
-.savi-ai { font-size: 15px; color: #b8c0cc; margin: 6px 0; }\n\
-.savi-audio { margin-top: 10px; }";
+const SAVI_MODEL_CSS: &str = r#"
+.card { font-family: "Hiragino Mincho ProN", "Yu Mincho", serif; font-size: 18px;
+        text-align: center; background: #111; color: #eee; padding: 16px; line-height: 1.7; }
+.sentence-front { font-size: 22px; line-height: 1.8; }
+.word { font-size: 36px; margin-bottom: 4px; }
+.reading { font-size: 20px; color: #C8A96E; margin-bottom: 4px; }
+.pitch { font-size: 13px; color: #aaa; margin-bottom: 4px; }
+.savi-shot { display: block; max-width: 100%; border-radius: 8px; margin: 10px auto; }
+.savi-audio { margin: 6px 0; }
+hr { border: none; border-top: 1px solid #2a2a2a; margin: 12px 0; }
+.section { text-align: left; margin-bottom: 14px; }
+.section-title { font-size: 12px; color: #999; margin-bottom: 8px;
+                 font-family: sans-serif; text-transform: uppercase; letter-spacing: .05em; }
+.sense { margin-bottom: 8px; }
+.pos { display: block; font-size: 11px; color: #999; font-family: sans-serif; margin-bottom: 2px; }
+.gloss { display: block; font-size: 15px; color: #ddd; }
+.kanji-block { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px;
+               padding: 8px 10px; background: #1a1a1a; border-radius: 8px; flex-wrap: wrap; }
+.kanji-char { font-size: 26px; color: #eee; min-width: 32px; }
+.kanji-meaning { font-size: 13px; color: #ccc; flex: 1; }
+.kanji-story { width: 100%; margin-left: 40px; font-size: 12px; color: #aaa;
+               text-align: left; line-height: 1.45; }
+.meaning-text { font-size: 15px; color: #ddd; margin-bottom: 6px; }
+.metaphor { font-size: 13px; color: #aaa; font-style: italic; }
+.example { margin-bottom: 10px; }
+.example-jp { font-size: 16px; }
+.example-reading { font-size: 12px; color: #aaa; }
+.example-en { font-size: 13px; color: #ccc; }
+.related { font-size: 14px; margin-bottom: 4px; }
+.related-word { color: #C8A96E; }
+.interesting { font-size: 14px; color: #ccc; font-style: italic; }
+.furigana { font-size: 18px; line-height: 2.2; text-align: left; }
+.furigana rt { font-size: 11px; color: #C8A96E; }
+.furigana-target { color: #C8A96E; font-weight: bold; }
+.ctx-translation { font-size: 15px; color: #ccc; margin-bottom: 6px; font-style: italic; }
+.ctx-meaning { font-size: 14px; color: #aaa; border-left: 2px solid #C8A96E; padding-left: 10px; margin-top: 6px; }
+"#;
 
 /// Create `deck` if it doesn't exist. AnkiConnect's `createDeck` is
 /// idempotent — it returns the deck id whether or not the deck already
@@ -70,25 +107,41 @@ pub fn create_deck(url: &str, deck: &str) -> Result<(), String> {
 /// it on first run.
 pub fn ensure_savi_model(url: &str) -> Result<(), String> {
     let models: Vec<String> = call(url, "modelNames", serde_json::json!({}))?;
-    if models.iter().any(|m| m == SAVI_MODEL) {
+    if !models.iter().any(|m| m == SAVI_MODEL) {
+        let _created: serde_json::Value = call(
+            url,
+            "createModel",
+            serde_json::json!({
+                "modelName": SAVI_MODEL,
+                "inOrderFields": ["Front", "Back"],
+                "css": SAVI_MODEL_CSS,
+                "isCloze": false,
+                "cardTemplates": [{
+                    "Name": "Recognition",
+                    "Front": "{{Front}}",
+                    "Back": "{{Front}}<hr>{{Back}}"
+                }]
+            }),
+        )?;
         return Ok(());
     }
-    let _created: serde_json::Value = call(
+    // Model exists — keep its template + styling in sync so card-format
+    // upgrades reach existing notes (both actions return null → call_unit).
+    call_unit(
         url,
-        "createModel",
+        "updateModelTemplates",
         serde_json::json!({
-            "modelName": SAVI_MODEL,
-            "inOrderFields": ["Front", "Back"],
-            "css": SAVI_MODEL_CSS,
-            "isCloze": false,
-            "cardTemplates": [{
-                "Name": "Recognition",
-                "Front": "{{Front}}",
-                "Back": "{{FrontSide}}\n<hr id=answer>\n{{Back}}"
-            }]
+            "model": {
+                "name": SAVI_MODEL,
+                "templates": { "Recognition": { "Front": "{{Front}}", "Back": "{{Front}}<hr>{{Back}}" } }
+            }
         }),
     )?;
-    Ok(())
+    call_unit(
+        url,
+        "updateModelStyling",
+        serde_json::json!({ "model": { "name": SAVI_MODEL, "css": SAVI_MODEL_CSS } }),
+    )
 }
 
 /// Store a media file by ABSOLUTE PATH. The daemon and AnkiConnect run on the
@@ -100,6 +153,16 @@ pub fn store_media_file(url: &str, filename: &str, abs_path: &str) -> Result<Str
         url,
         "storeMediaFile",
         serde_json::json!({ "filename": filename, "path": abs_path, "deleteExisting": true }),
+    )
+}
+
+/// Store a media file from base64 `data` (the screenshot the extension
+/// captures — no temp file, no decode). Returns the stored filename.
+pub fn store_media_file_data(url: &str, filename: &str, base64: &str) -> Result<String, String> {
+    call(
+        url,
+        "storeMediaFile",
+        serde_json::json!({ "filename": filename, "data": base64, "deleteExisting": true }),
     )
 }
 
