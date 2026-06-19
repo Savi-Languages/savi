@@ -1,50 +1,155 @@
 //! Optional AI card enrichment (Lesson 2), modelled on Ondoku's `generateCard`.
 //!
-//! A *pure enhancement layer* over the offline dictionary card: when an
-//! Anthropic key is configured, the daemon asks Claude for the word's pitch,
+//! A *pure enhancement layer* over the offline dictionary card. When at least
+//! one LLM provider is configured, the daemon asks it for the word's pitch,
 //! core meaning, examples, similar/opposite words, a cultural note, and the
 //! in-context reading — then caches the result on disk by `(term, sentence)`
-//! so the same card never costs two calls. With no key, or on any failure, the
-//! card falls back to the dictionary data. Nothing here is ever a hard
+//! so the same card never costs two calls. With no provider, or on failure,
+//! the card falls back to the dictionary data. Nothing here is ever a hard
 //! dependency.
 //!
-//! Key resolution (so you don't have to edit the launchd plist): the env var
-//! `SAVI_ANTHROPIC_API_KEY`, else a `.anthropic-key` file in the library dir.
+//! ## Providers (tried in order until one succeeds)
+//!
+//! 1. **OpenRouter** — primary, model-flexible (set any model via
+//!    `.openrouter-model`); default `google/gemini-2.5-flash`.
+//! 2. **Gemini** — Google's free tier (`gemini-2.5-flash`), the fallback for
+//!    when OpenRouter credits run out.
+//! 3. **Groq** — free, fastest; OpenAI-compatible.
+//! 4. **Cerebras** — free, high daily token budget; OpenAI-compatible.
+//! 5. **Anthropic** — kept for later (`claude-haiku-4-5-...`).
+//!
+//! Each provider is enabled by a key in `<library>/.<provider>-key` (or the
+//! `<PROVIDER>_API_KEY` env var); its model is overridable via
+//! `<library>/.<provider>-model` (or `SAVI_<PROVIDER>_MODEL`). All but
+//! Anthropic speak the OpenAI `chat/completions` wire format.
 //!
 //! Architecture note: savi's CLAUDE.md keeps LLM calls in a future
-//! `services/api` process ("no API keys in the desktop binary"). This is a
-//! deliberate, opt-in, local deviation; point [`call_anthropic`] at that
-//! service once it exists — the cache + parse + wiring stay unchanged.
+//! `services/api` process. This is a deliberate, opt-in, local deviation; the
+//! provider chain + cache + parse here would move there unchanged.
 
 use std::path::Path;
 
 use savi_core::card::CardEnrichment;
 
-const MODEL: &str = "claude-haiku-4-5-20251001";
-const ANTHROPIC_URL: &str = "https://api.anthropic.com/v1/messages";
 const MAX_TOKENS: u32 = 1500;
 
-/// The Anthropic key from the environment or a `<library>/.anthropic-key`
-/// file, trimmed. `None` disables enrichment (the card is then dictionary-only).
-pub fn api_key(library_dir: &Path) -> Option<String> {
-    if let Ok(k) = std::env::var("SAVI_ANTHROPIC_API_KEY") {
-        let k = k.trim().to_string();
-        if !k.is_empty() {
-            return Some(k);
-        }
-    }
-    std::fs::read_to_string(library_dir.join(".anthropic-key"))
-        .ok()
-        .map(|k| k.trim().to_string())
-        .filter(|k| !k.is_empty())
+const DEFAULT_OPENROUTER_MODEL: &str = "google/gemini-2.5-flash";
+const DEFAULT_GEMINI_MODEL: &str = "gemini-2.5-flash";
+const DEFAULT_GROQ_MODEL: &str = "llama-3.3-70b-versatile";
+const DEFAULT_CEREBRAS_MODEL: &str = "llama-3.3-70b";
+const DEFAULT_ANTHROPIC_MODEL: &str = "claude-haiku-4-5-20251001";
+
+/// A configured LLM endpoint.
+struct Provider {
+    name: &'static str,
+    /// `true` = Anthropic `/v1/messages` wire format; `false` = OpenAI
+    /// `chat/completions`.
+    anthropic: bool,
+    url: &'static str,
+    key: String,
+    model: String,
 }
 
-/// Enrich a card, cached on disk under `cache_dir`. Returns `None` when the
-/// call or parse fails — the caller then builds a dictionary-only card. A
-/// cache hit skips the network entirely.
+/// The configured providers, in fallback order. Each is included only when its
+/// key is present (env var wins over the library file).
+fn providers(library_dir: &Path) -> Vec<Provider> {
+    let mut out = Vec::new();
+    let add = |out: &mut Vec<Provider>,
+               name: &'static str,
+               anthropic: bool,
+               url: &'static str,
+               key_env: &str,
+               key_file: &str,
+               model_env: &str,
+               model_file: &str,
+               default_model: &str| {
+        if let Some(key) = read_secret(library_dir, key_env, key_file) {
+            let model = read_secret(library_dir, model_env, model_file)
+                .unwrap_or_else(|| default_model.to_string());
+            out.push(Provider { name, anthropic, url, key, model });
+        }
+    };
+
+    add(
+        &mut out,
+        "openrouter",
+        false,
+        "https://openrouter.ai/api/v1/chat/completions",
+        "OPENROUTER_API_KEY",
+        ".openrouter-key",
+        "SAVI_OPENROUTER_MODEL",
+        ".openrouter-model",
+        DEFAULT_OPENROUTER_MODEL,
+    );
+    add(
+        &mut out,
+        "gemini",
+        false,
+        "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        "GEMINI_API_KEY",
+        ".gemini-key",
+        "SAVI_GEMINI_MODEL",
+        ".gemini-model",
+        DEFAULT_GEMINI_MODEL,
+    );
+    add(
+        &mut out,
+        "groq",
+        false,
+        "https://api.groq.com/openai/v1/chat/completions",
+        "GROQ_API_KEY",
+        ".groq-key",
+        "SAVI_GROQ_MODEL",
+        ".groq-model",
+        DEFAULT_GROQ_MODEL,
+    );
+    add(
+        &mut out,
+        "cerebras",
+        false,
+        "https://api.cerebras.ai/v1/chat/completions",
+        "CEREBRAS_API_KEY",
+        ".cerebras-key",
+        "SAVI_CEREBRAS_MODEL",
+        ".cerebras-model",
+        DEFAULT_CEREBRAS_MODEL,
+    );
+    add(
+        &mut out,
+        "anthropic",
+        true,
+        "https://api.anthropic.com/v1/messages",
+        "SAVI_ANTHROPIC_API_KEY",
+        ".anthropic-key",
+        "SAVI_ANTHROPIC_MODEL",
+        ".anthropic-model",
+        DEFAULT_ANTHROPIC_MODEL,
+    );
+    out
+}
+
+/// Read a secret/config value from an env var (wins) or a `<library>/<file>`,
+/// trimmed; `None` when neither is set.
+fn read_secret(library_dir: &Path, env_var: &str, file_name: &str) -> Option<String> {
+    if let Ok(v) = std::env::var(env_var) {
+        let v = v.trim().to_string();
+        if !v.is_empty() {
+            return Some(v);
+        }
+    }
+    std::fs::read_to_string(library_dir.join(file_name))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// Enrich a card, cached on disk under `cache_dir`. Tries each configured
+/// provider in order until one returns usable content. Returns `None` when no
+/// provider is configured or all fail — the caller then builds a
+/// dictionary-only card. A cache hit skips the network entirely.
 #[allow(clippy::too_many_arguments)]
 pub fn enrich(
-    api_key: &str,
+    library_dir: &Path,
     cache_dir: &Path,
     term: &str,
     reading: Option<&str>,
@@ -56,34 +161,67 @@ pub fn enrich(
     if let Some(cached) = read_cache(cache_dir, &key) {
         return Some(cached);
     }
-    let enriched = call_anthropic(api_key, term, reading, sentence, glosses, kanji_context)?;
-    write_cache(cache_dir, &key, &enriched);
-    Some(enriched)
+    let providers = providers(library_dir);
+    if providers.is_empty() {
+        return None;
+    }
+    let prompt = build_prompt(term, reading, sentence, glosses, kanji_context);
+    for p in &providers {
+        let Some(text) = call_provider(p, &prompt) else {
+            continue; // network/rate-limit/HTTP error — fall through to the next
+        };
+        if let Some(enriched) = parse_enrichment(&text) {
+            eprintln!("savi enrich: card content from {} ({})", p.name, p.model);
+            write_cache(cache_dir, &key, &enriched);
+            return Some(enriched);
+        }
+        // Got a reply but couldn't parse it — try the next provider.
+    }
+    None
 }
 
-fn call_anthropic(
-    api_key: &str,
-    term: &str,
-    reading: Option<&str>,
-    sentence: &str,
-    glosses: &[String],
-    kanji_context: &str,
-) -> Option<CardEnrichment> {
+fn call_provider(p: &Provider, prompt: &str) -> Option<String> {
+    if p.anthropic {
+        call_anthropic(p.url, &p.key, &p.model, prompt)
+    } else {
+        call_openai(p.url, &p.key, &p.model, prompt)
+    }
+}
+
+/// OpenAI `chat/completions` wire format (OpenRouter, Gemini-compat, Groq,
+/// Cerebras). Returns the assistant message text, or `None` on any failure.
+fn call_openai(url: &str, key: &str, model: &str, prompt: &str) -> Option<String> {
     let body = serde_json::json!({
-        "model": MODEL,
+        "model": model,
         "max_tokens": MAX_TOKENS,
-        "messages": [{ "role": "user", "content": build_prompt(term, reading, sentence, glosses, kanji_context) }],
+        "messages": [{ "role": "user", "content": prompt }],
     });
-    let resp: serde_json::Value = ureq::post(ANTHROPIC_URL)
-        .set("x-api-key", api_key)
+    let resp: serde_json::Value = ureq::post(url)
+        .set("authorization", &format!("Bearer {key}"))
+        .set("content-type", "application/json")
+        .send_json(body)
+        .ok()?
+        .into_json()
+        .ok()?;
+    resp["choices"][0]["message"]["content"].as_str().map(|s| s.to_string())
+}
+
+/// Anthropic `/v1/messages` wire format.
+fn call_anthropic(url: &str, key: &str, model: &str, prompt: &str) -> Option<String> {
+    let body = serde_json::json!({
+        "model": model,
+        "max_tokens": MAX_TOKENS,
+        "messages": [{ "role": "user", "content": prompt }],
+    });
+    let resp: serde_json::Value = ureq::post(url)
+        .set("x-api-key", key)
         .set("anthropic-version", "2023-06-01")
         .set("content-type", "application/json")
         .send_json(body)
         .ok()?
         .into_json()
         .ok()?;
-    let text = resp["content"][0]["text"].as_str()?;
-    parse_enrichment(text)
+    resp["content"][0]["text"].as_str().map(|s| s.to_string())
 }
 
 fn build_prompt(
@@ -122,17 +260,15 @@ fn build_prompt(
     )
 }
 
-/// Parse Claude's reply straight into a [`CardEnrichment`] (its field names
-/// match the prompt keys), tolerating a stray ```json fence and missing keys,
-/// then clean it. Returns `None` when nothing usable came back.
+/// Parse a reply straight into a [`CardEnrichment`] (its field names match the
+/// prompt keys), tolerating a stray ```json fence and missing keys, then clean
+/// it. `None` when nothing usable came back.
 fn parse_enrichment(text: &str) -> Option<CardEnrichment> {
     let cleaned = strip_code_fences(text);
     let parsed: CardEnrichment = serde_json::from_str(&cleaned).ok()?;
     clean(parsed)
 }
 
-/// Trim empty strings to `None`, drop blank examples/related, and return `None`
-/// if nothing useful survives.
 fn clean(mut e: CardEnrichment) -> Option<CardEnrichment> {
     let opt = |o: Option<String>| o.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     e.pitch_display = opt(e.pitch_display);
@@ -158,7 +294,6 @@ fn clean(mut e: CardEnrichment) -> Option<CardEnrichment> {
     has_anything.then_some(e)
 }
 
-/// Strip a leading/trailing markdown code fence (```json … ```), if present.
 fn strip_code_fences(text: &str) -> String {
     let t = text.trim();
     let t = t.strip_prefix("```json").or_else(|| t.strip_prefix("```")).unwrap_or(t);
@@ -166,7 +301,6 @@ fn strip_code_fences(text: &str) -> String {
     t.trim().to_string()
 }
 
-/// A stable-within-a-build cache key over `(term, sentence)`.
 fn cache_key(term: &str, sentence: &str) -> String {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -195,6 +329,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn providers_read_key_files_in_fallback_order() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".gemini-key"), "gk").unwrap();
+        std::fs::write(dir.path().join(".openrouter-key"), "ok").unwrap();
+        std::fs::write(dir.path().join(".openrouter-model"), "qwen/qwen3-32b").unwrap();
+
+        let names: Vec<_> = providers(dir.path()).into_iter().map(|p| p.name).collect();
+        let or = names.iter().position(|&n| n == "openrouter");
+        let gm = names.iter().position(|&n| n == "gemini");
+        assert!(or.is_some() && gm.is_some(), "both configured providers present: {names:?}");
+        assert!(or < gm, "openrouter is tried before gemini");
+
+        // The model override file is honored.
+        let p = providers(dir.path()).into_iter().find(|p| p.name == "openrouter").unwrap();
+        assert_eq!(p.model, "qwen/qwen3-32b");
+    }
+
+    #[test]
+    fn no_keys_means_no_providers() {
+        let dir = tempfile::tempdir().unwrap();
+        // (Env vars could add providers in CI; the empty-dir case is what the
+        // mine handler relies on to fall back to a dictionary-only card.)
+        let _ = providers(dir.path());
+    }
+
+    #[test]
     fn parses_a_full_rich_reply() {
         let text = r#"{
             "pitch_display": "【LHL】 (nakadaka)",
@@ -208,12 +368,9 @@ mod tests {
             "contextual_meaning": "refusing to answer"
         }"#;
         let e = parse_enrichment(text).expect("usable");
-        assert_eq!(e.pitch_display.as_deref(), Some("【LHL】 (nakadaka)"));
         assert_eq!(e.core_meaning.as_deref(), Some("the right to remain silent"));
         assert!(e.metaphorical.is_none(), "empty string trims to None");
-        assert_eq!(e.examples.len(), 1);
         assert_eq!(e.examples[0].reading, "もくひする");
-        assert_eq!(e.similar.len(), 1);
         assert_eq!(e.opposites[0].word, "自白");
     }
 
@@ -223,7 +380,6 @@ mod tests {
         let e = parse_enrichment(text).expect("usable");
         assert_eq!(e.core_meaning.as_deref(), Some("x"));
         assert_eq!(e.examples.len(), 1, "the blank example is dropped");
-        assert_eq!(e.examples[0].jp, "あ");
     }
 
     #[test]

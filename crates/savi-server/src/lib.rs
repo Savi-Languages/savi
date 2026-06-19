@@ -1278,10 +1278,11 @@ fn mine_line_blocking(args: MineArgs) -> Result<MineOutcome, String> {
         .collect::<Vec<_>>()
         .join("\n");
 
-    // 3c. Optional AI enrichment (Lesson 2) — only when a key is configured.
-    //     A pure enhancement, cached on disk by (term, sentence); a missing key
-    //     or a failed call just leaves the card dictionary-only.
-    let ai_enrichment = enrichment::api_key(args.library_dir).and_then(|key| {
+    // 3c. Optional AI enrichment (Lesson 2) — tries the configured provider
+    //     chain (OpenRouter → Gemini → Groq → Cerebras → Anthropic). A pure
+    //     enhancement, cached on disk by (term, sentence); no provider or an
+    //     all-fail just leaves the card dictionary-only.
+    let ai_enrichment = {
         let glosses: Vec<String> = entries
             .iter()
             .flat_map(|e| e.senses.iter())
@@ -1290,7 +1291,7 @@ fn mine_line_blocking(args: MineArgs) -> Result<MineOutcome, String> {
             .collect();
         let cache_dir = args.library_dir.join(".enrichment");
         enrichment::enrich(
-            &key,
+            args.library_dir,
             &cache_dir,
             args.term,
             args.reading,
@@ -1298,7 +1299,7 @@ fn mine_line_blocking(args: MineArgs) -> Result<MineOutcome, String> {
             &glosses,
             &kanji_context,
         )
-    });
+    };
 
     // 3d. Furigana reading line for the sentence (best-effort; needs analyzer).
     let furigana: Vec<savi_core::card::CardFuriganaToken> = match args.analyzer {
