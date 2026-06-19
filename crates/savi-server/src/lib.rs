@@ -1301,6 +1301,7 @@ fn mine_line_blocking(args: MineArgs) -> Result<MineOutcome, String> {
                 meanings: k.meanings,
                 components: k.components,
                 story: k.story,
+                community_story: k.community_story,
                 examples,
             }
         })

@@ -39,7 +39,10 @@ pub struct CardKanji {
     pub kun: Vec<String>,
     pub meanings: Vec<String>,
     pub components: Vec<String>,
+    /// The user's own RTK mnemonic.
     pub story: Option<String>,
+    /// A second, community RTK mnemonic, shown alongside `story` when present.
+    pub community_story: Option<String>,
     pub examples: Vec<CardKanjiExample>,
 }
 
@@ -229,9 +232,18 @@ fn render_back(input: &CardInput) -> String {
                     escape_html(&k.components.join(", "))
                 ));
             }
-            // Mnemonic story.
-            if let Some(story) = k.story.as_deref().filter(|s| !s.is_empty()) {
-                out.push_str(&format!("<div class=\"kanji-story\">{}</div>", escape_html(story)));
+            // Mnemonic stories — the user's own plus the community RTK one.
+            // Labelled only when both are shown, so a single story stays clean.
+            let mine = k.story.as_deref().filter(|s| !s.is_empty());
+            let community = k.community_story.as_deref().filter(|s| !s.is_empty());
+            let both = mine.is_some() && community.is_some();
+            if let Some(story) = mine {
+                let label = if both { "<span class=\"kanji-story-src\">Mine</span> " } else { "" };
+                out.push_str(&format!("<div class=\"kanji-story\">{label}{}</div>", escape_html(story)));
+            }
+            if let Some(story) = community {
+                let label = if both { "<span class=\"kanji-story-src\">RTK</span> " } else { "" };
+                out.push_str(&format!("<div class=\"kanji-story\">{label}{}</div>", escape_html(story)));
             }
             // Example words containing the kanji.
             if !k.examples.is_empty() {
@@ -557,6 +569,7 @@ mod tests {
             meanings: vec!["silence".into()],
             components: vec!["dog".into(), "black".into()],
             story: Some("the black dog stays silent".into()),
+            community_story: Some("a computer and chihuahua thrown on the fire".into()),
             examples: vec![CardKanjiExample { word: "沈黙".into(), reading: "ちんもく".into() }],
         }];
         let back = build_card(&CardInput { kanji: &kanji, ..base() }).back;
@@ -564,7 +577,29 @@ mod tests {
         assert!(back.contains("訓 だま.る"), "kun'yomi");
         assert!(back.contains("構成: dog, black"), "components");
         assert!(back.contains("the black dog stays silent"), "story");
+        // Both stories render, each under its source label.
+        assert!(back.contains("a computer and chihuahua thrown on the fire"), "community story");
+        assert!(back.contains(">Mine</span>") && back.contains(">RTK</span>"), "both labelled: {back}");
         assert!(back.contains("沈黙（ちんもく）"), "example word");
+    }
+
+    #[test]
+    fn single_kanji_story_is_unlabelled() {
+        // With only the user's story (no community one), no source label shows.
+        let kanji = [CardKanji {
+            ch: '黙',
+            keyword: "silence".into(),
+            on: vec![],
+            kun: vec![],
+            meanings: vec!["silence".into()],
+            components: vec![],
+            story: Some("only mine".into()),
+            community_story: None,
+            examples: vec![],
+        }];
+        let back = build_card(&CardInput { kanji: &kanji, ..base() }).back;
+        assert!(back.contains("only mine"));
+        assert!(!back.contains("kanji-story-src"), "no label for a lone story");
     }
 
     #[test]

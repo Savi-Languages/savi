@@ -31,8 +31,11 @@ pub struct KanjiInfo {
     pub meanings: Vec<String>,
     /// RTK primitive components (may be empty).
     pub components: Vec<String>,
-    /// RTK mnemonic story (present for the ~3k RTK frames).
+    /// The user's own RTK mnemonic story (present for the ~3k RTK frames).
     pub story: Option<String>,
+    /// A second, community RTK mnemonic (Koohii-style). Shown alongside `story`
+    /// when both exist; the only story for kanji outside the user's set.
+    pub community_story: Option<String>,
 }
 
 /// RTK record (compact keys to keep the embedded JSON small).
@@ -62,10 +65,18 @@ struct RawReadings {
     m: Vec<String>,
 }
 
+/// Community RTK story record (keyed by kanji in the bundle: `{kw, story}`).
+#[derive(serde::Deserialize)]
+struct RawCommunity {
+    kw: String,
+    story: String,
+}
+
 static INDEX: OnceLock<HashMap<char, KanjiInfo>> = OnceLock::new();
 
 const RAW_RTK: &str = include_str!("data/rtk-kanji.json");
 const RAW_READINGS: &str = include_str!("data/kanji-readings.json");
+const RAW_COMMUNITY: &str = include_str!("data/rtk-stories-community.json");
 
 fn index() -> &'static HashMap<char, KanjiInfo> {
     INDEX.get_or_init(|| {
@@ -92,6 +103,7 @@ fn index() -> &'static HashMap<char, KanjiInfo> {
                     meanings: r.map(|r| r.m.clone()).unwrap_or_default(),
                     components: e.c,
                     story: e.story,
+                    community_story: None,
                 },
             );
         }
@@ -109,7 +121,36 @@ fn index() -> &'static HashMap<char, KanjiInfo> {
                 meanings: r.m,
                 components: Vec::new(),
                 story: None,
+                community_story: None,
             });
+        }
+
+        // Overlay the community RTK stories (a second mnemonic per kanji). For a
+        // kanji already indexed it fills `community_story`; a kanji only in this
+        // set (no readings / RTK frame) is inserted story-first with its keyword.
+        let community: HashMap<String, RawCommunity> =
+            serde_json::from_str(RAW_COMMUNITY).unwrap_or_default();
+        for (lit, c) in community {
+            let Some(ch) = lit.chars().next() else {
+                continue;
+            };
+            if let Some(info) = map.get_mut(&ch) {
+                info.community_story = Some(c.story);
+            } else {
+                map.insert(
+                    ch,
+                    KanjiInfo {
+                        keyword: c.kw,
+                        kanji: lit,
+                        on: Vec::new(),
+                        kun: Vec::new(),
+                        meanings: Vec::new(),
+                        components: Vec::new(),
+                        story: None,
+                        community_story: Some(c.story),
+                    },
+                );
+            }
         }
         map
     })
@@ -167,6 +208,9 @@ mod tests {
         assert!(info.kun.iter().any(|r| r.starts_with("だま")), "kun'yomi: {:?}", info.kun);
         assert!(!info.meanings.is_empty());
         assert!(info.story.is_some());
+        // 黙 carries a second (community) RTK story too.
+        assert!(info.community_story.is_some(), "community story for 黙");
+        assert_ne!(info.story, info.community_story, "the two stories differ");
     }
 
     #[test]
