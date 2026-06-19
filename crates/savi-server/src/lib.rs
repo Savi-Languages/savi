@@ -216,6 +216,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/api/capture/subtitles", post(post_capture_subtitles))
         .route("/api/capture/finish", post(post_capture_finish))
+        .route("/api/episode/transcript", post(post_episode_transcript))
         .route("/api/episodes/{id}/takes", get(get_takes))
         .route("/api/episodes/{id}/takes/select", post(post_select_takes))
         .route("/api/episodes/{id}/takes/{takeId}", delete(delete_take))
@@ -896,6 +897,54 @@ async fn post_capture_subtitles(
     };
     let manager = capture::CaptureManager::global(&state.config.library_dir);
     manager.set_subtitles(&body.capture_id, body.content, format)?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EpisodeTranscriptBody {
+    episode_id: String,
+    content: String,
+    #[serde(default)]
+    format: Option<String>,
+}
+
+/// Store an episode's FULL subtitle track without a capture/recording session,
+/// so the episode-gist (whole-episode context for the scene lens) works even
+/// when the user only hover-mines. The extension sends `currentSubtitles()` once
+/// per episode; we write it where [`episode_transcript`] reads from
+/// (`.episodes/<captureId>/subtitles.<fmt>`). Idempotent: re-sending the same
+/// track overwrites with identical bytes (so the gist cache key is unchanged). A
+/// later real capture writes the same path — first/last writer is harmless.
+async fn post_episode_transcript(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<EpisodeTranscriptBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if body.episode_id.trim().is_empty() {
+        return Err(ApiError::bad_request("episodeId required"));
+    }
+    if body.content.trim().is_empty() {
+        return Err(ApiError::bad_request("content required"));
+    }
+    // Allowlist the extension (path component) so a hostile `format` can't escape
+    // the episode directory.
+    let ext = match body.format.as_deref() {
+        Some("vtt") => "vtt",
+        Some("ass") => "ass",
+        _ => "srt",
+    };
+    let dir = state
+        .config
+        .library_dir
+        .join(".episodes")
+        .join(capture::safe(&body.episode_id));
+    tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join(format!("subtitles.{ext}")), body.content.as_bytes())
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("transcript task: {e}")))?
+    .map_err(|e| ApiError::internal(format!("write transcript: {e}")))?;
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 

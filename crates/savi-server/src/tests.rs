@@ -157,6 +157,61 @@ async fn auth_rejects_missing_and_wrong_tokens() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
+// ── Episode transcript (hover-only gist source) ──────────────────────────
+
+#[tokio::test]
+async fn episode_transcript_is_stored_and_read_back() {
+    let env = test_env();
+    let srt = "1\n00:00:00,500 --> 00:00:02,000\nこんにちは\n\n2\n00:00:03,000 --> 00:00:04,000\n元気ですか\n";
+    let (status, body) = send(
+        &env,
+        post_json(
+            "/api/episode/transcript",
+            serde_json::json!({ "episodeId": "netflix:12345", "content": srt, "format": "srt" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["ok"], true);
+
+    // Written where episode_transcript() reads from (captureId = safe(episodeId)).
+    let path =
+        env.state.config.library_dir.join(".episodes").join("netflix_12345").join("subtitles.srt");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), srt);
+
+    // ...and the mine path's transcript reader picks it up.
+    let lines = episode_transcript(&env.state.config.library_dir, "netflix:12345").unwrap();
+    assert_eq!(lines, vec!["こんにちは".to_string(), "元気ですか".to_string()]);
+}
+
+#[tokio::test]
+async fn episode_transcript_rejects_empty_and_sanitizes_format() {
+    let env = test_env();
+    // Blank content → 400.
+    let (status, _) = send(
+        &env,
+        post_json("/api/episode/transcript", serde_json::json!({ "episodeId": "x", "content": "  " })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // A hostile `format` can't escape the episode dir — it's coerced to srt.
+    let (status, _) = send(
+        &env,
+        post_json(
+            "/api/episode/transcript",
+            serde_json::json!({
+                "episodeId": "y",
+                "content": "1\n00:00:00,000 --> 00:00:01,000\nhi\n",
+                "format": "../../evil"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(env.state.config.library_dir.join(".episodes/y/subtitles.srt").exists());
+}
+
 #[tokio::test]
 async fn auth_accepts_header_and_query_token() {
     let env = test_env();
