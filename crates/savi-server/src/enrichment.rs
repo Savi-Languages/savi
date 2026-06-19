@@ -10,8 +10,8 @@
 //!
 //! ## Providers (tried in order until one succeeds)
 //!
-//! 1. **OpenRouter** — primary; tries a LIST of models in order (default: the
-//!    free Qwen, then a cheap paid Qwen that draws from credit). Override the
+//! 1. **OpenRouter** — primary; tries a LIST of models in order (default: a
+//!    cheap paid Qwen — the free Qwen variants were deprecated). Override the
 //!    list via `.openrouter-model` (newline/comma-separated).
 //! 2. **Gemini** — Google's free tier (`gemini-2.5-flash`), reached only once
 //!    every OpenRouter model is exhausted (daily cap) or errored.
@@ -35,12 +35,12 @@ use savi_core::card::CardEnrichment;
 
 const MAX_TOKENS: u32 = 1500;
 
-// OpenRouter is tried as a LIST of models — the free Qwen first (50/day cap),
-// then a cheap PAID Qwen that draws from OpenRouter credit — all before the
-// chain falls through to the Gemini key. Qwen is the Japanese specialist.
-// Override the list via `.openrouter-model` (one model per line / comma-sep).
-const OPENROUTER_FREE_MODEL: &str = "qwen/qwen3-next-80b-a3b-instruct:free";
-const OPENROUTER_PAID_MODEL: &str = "qwen/qwen-2.5-72b-instruct";
+// Qwen is the Japanese specialist. OpenRouter's free Qwen variants were
+// deprecated (they now error with "use the paid version"), so the default is
+// the paid Qwen — pennies (~$0.0003/card) — and the chain still falls through
+// to the free Gemini key once credit runs out. Override the list via
+// `.openrouter-model` (newline/comma-separated, in priority order).
+const DEFAULT_OPENROUTER_MODELS: &[&str] = &["qwen/qwen-2.5-72b-instruct"];
 const DEFAULT_GEMINI_MODEL: &str = "gemini-2.5-flash";
 const DEFAULT_GROQ_MODEL: &str = "llama-3.3-70b-versatile";
 const DEFAULT_CEREBRAS_MODEL: &str = "llama-3.3-70b";
@@ -171,7 +171,7 @@ fn openrouter_models(library_dir: &Path) -> Vec<String> {
 }
 
 fn default_openrouter_models() -> Vec<String> {
-    vec![OPENROUTER_FREE_MODEL.to_string(), OPENROUTER_PAID_MODEL.to_string()]
+    DEFAULT_OPENROUTER_MODELS.iter().map(|s| s.to_string()).collect()
 }
 
 /// Read a secret/config value from an env var (wins) or a `<library>/<file>`,
@@ -401,7 +401,7 @@ mod tests {
     }
 
     #[test]
-    fn openrouter_defaults_to_free_then_paid_qwen() {
+    fn openrouter_default_is_a_non_free_qwen() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(".openrouter-key"), "ok").unwrap();
         let models: Vec<_> = providers(dir.path())
@@ -409,9 +409,12 @@ mod tests {
             .filter(|p| p.name == "openrouter")
             .map(|p| p.model)
             .collect();
-        assert_eq!(models.len(), 2, "free + paid by default: {models:?}");
-        assert!(models[0].ends_with(":free"), "free model is tried first: {models:?}");
-        assert!(!models[1].ends_with(":free"), "paid model second: {models:?}");
+        assert!(!models.is_empty(), "at least one openrouter model: {models:?}");
+        assert!(models[0].contains("qwen"), "default is a qwen model: {models:?}");
+        assert!(
+            models.iter().all(|m| !m.ends_with(":free")),
+            "no deprecated :free variant in the default: {models:?}"
+        );
     }
 
     #[test]
