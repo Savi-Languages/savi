@@ -1,6 +1,6 @@
 # Savi (working codename)
 
-Language-learning app for self-directed adult learners. The desktop app passively captures system audio, transcribes it on device, and turns what you actually listen to into learning data. See [CLAUDE.md](CLAUDE.md) for architecture, hard constraints, and decided-against tech paths.
+Language-learning app for self-directed adult learners. The desktop app passively captures system audio, transcribes it on device, and turns what you actually listen to into learning data. It also closes the loop the other way: subtitle-fidelity capture of what you watch (browser extension), condensed into dialogue-only audio you re-listen to on your phone — with passive listening counted back into your vocabulary model. See [CLAUDE.md](CLAUDE.md) for architecture, hard constraints, and decided-against tech paths, and [docs/immersion-loop-design.md](docs/immersion-loop-design.md) for the approved capture + re-listen design (2026-06-10).
 
 ## Layout
 
