@@ -529,6 +529,81 @@ pub(crate) fn merge_ranges(mut ranges: Vec<(i64, i64)>) -> Vec<(i64, i64)> {
     merged
 }
 
+/// Clip ONE subtitle line's audio out of the LIVE capture buffer — the
+/// not-yet-finished `.capture/<captureId>/*.webm` segments — by media time, so a
+/// card mined *while recording* gets audio before `finish_session` has stitched
+/// a deliverable. Self-contained: the manifest carries both the captured
+/// subtitle track (to find the line's source-time window) and the segment
+/// media-time map (to locate that window in the recorded audio).
+///
+/// Best-effort — `Err` when there's no live capture, the line isn't in the
+/// captured track, no segment covers it, or ffmpeg fails; the caller then just
+/// leaves the card audio-less.
+pub fn clip_line_from_live_capture(
+    library_dir: &Path,
+    capture_id: &str,
+    line_text: &str,
+    out_path: &Path,
+) -> Result<(), CaptureError> {
+    let dir = library_dir.join(".capture").join(capture_id);
+    let manifest: Manifest =
+        serde_json::from_str(&std::fs::read_to_string(dir.join(Manifest::FILE))?)?;
+
+    // The line's source-time window, from the capture's own subtitle track.
+    let subs = manifest.subtitles.as_ref().ok_or(CaptureError::NoSubtitles)?;
+    let want = strip_ws(line_text);
+    let line = savi_core::condense::parse_subtitles(&subs.content)?
+        .into_iter()
+        .find(|l| strip_ws(&l.text) == want)
+        .ok_or(CaptureError::NoSubtitles)?;
+    let (ls, le) = (line.start_ms, line.end_ms);
+
+    // The segment whose media-time span contains the line's start. A single cue
+    // (~2-4s) almost always sits inside one segment; if it straddles a boundary
+    // we clip from the one holding its start (ffmpeg clamps the tail to EOF).
+    for s in &manifest.segments {
+        let path = dir.join(&s.file);
+        let audio_ms = match measure_audio_ms(&path) {
+            Ok(ms) if ms > 0 => ms,
+            _ => continue,
+        };
+        let media_start = s.media_time_ms.max(0);
+        let rate = if s.rate > 0.0 { s.rate as f64 } else { 1.0 };
+        let media_end = media_start + (audio_ms as f64 * rate).round() as i64;
+        if media_start <= ls && ls < media_end {
+            // Media offset → audio offset (media time is rate× wall-clock).
+            let start_s = ((ls - media_start) as f64 / rate / 1000.0).max(0.0);
+            let dur_s = (((le - ls) as f64 / rate) / 1000.0).max(0.05);
+            return clip_audio(&path, start_s, dur_s, out_path);
+        }
+    }
+    Err(CaptureError::NoSegments)
+}
+
+/// ffmpeg: extract `[start_s, start_s + dur_s]` of `src`'s audio as AAC/m4a
+/// (matching the stitched deliverable's codec/container).
+fn clip_audio(src: &Path, start_s: f64, dur_s: f64, out: &Path) -> Result<(), CaptureError> {
+    let output = std::process::Command::new("ffmpeg")
+        .args(["-y", "-ss", &format!("{start_s:.3}"), "-i"])
+        .arg(src)
+        .args(["-t", &format!("{dur_s:.3}"), "-vn", "-c:a", "aac", "-b:a", "128k"])
+        .arg(out)
+        .output()?;
+    if !output.status.success() {
+        return Err(CaptureError::Ffmpeg {
+            status: output.status.code().unwrap_or(-1),
+            stderr: String::from_utf8_lossy(&output.stderr).chars().take(400).collect(),
+        });
+    }
+    Ok(())
+}
+
+/// Strip all whitespace (Japanese cues have none; the DOM/SRT add stray
+/// newlines / LRM marks) so an on-screen line matches a captured cue.
+fn strip_ws(s: &str) -> String {
+    s.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
 /// Remove `[lo, hi)` from a set of disjoint media intervals, splitting an
 /// interval the cut falls inside.
 pub(crate) fn subtract_interval(intervals: Vec<(i64, i64)>, lo: i64, hi: i64) -> Vec<(i64, i64)> {
@@ -1006,6 +1081,51 @@ mod tests {
         assert_eq!(sidecar.title.as_deref(), Some("Captured"));
         assert_eq!(sidecar.lang.as_deref(), Some("ja"));
         assert_eq!(sidecar.lines.len(), 2);
+    }
+
+    #[test]
+    fn clips_a_line_from_the_live_capture_buffer() {
+        if !ffmpeg_available() {
+            eprintln!("skipping: ffmpeg not on PATH");
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let mgr = CaptureManager {
+            sessions: Mutex::new(HashMap::new()),
+            root: tmp.path().join(".capture"),
+        };
+        // A 3s tone "segment" recorded from media 0, with a cue at 500-2000ms
+        // sitting inside it — exactly the mid-recording mine case.
+        let id = mgr
+            .start("cap-live".into(), Some("Show".into()), Some("Ep".into()), Some("ja".into()))
+            .unwrap();
+        let wav = tmp.path().join("a.wav");
+        let ok = std::process::Command::new("ffmpeg")
+            .args(["-f", "lavfi", "-i", "sine=frequency=440:duration=3", "-y"])
+            .arg(&wav)
+            .output()
+            .unwrap();
+        assert!(ok.status.success());
+        mgr.append_chunk(&id, "a", 0, 1.0, &std::fs::read(&wav).unwrap()).unwrap();
+        mgr.set_subtitles(&id, "1\n00:00:00,500 --> 00:00:02,000\nhola mundo\n".into(), "srt".into())
+            .unwrap();
+
+        // The line is NOT in any finished deliverable (none exists) — clip it
+        // straight from the live buffer by its cue window.
+        let out = tmp.path().join("clip.m4a");
+        clip_line_from_live_capture(tmp.path(), &id, "hola mundo", &out).expect("live clip");
+        assert!(out.exists(), "clip written");
+        let ms = measure_audio_ms(&out).unwrap();
+        assert!((1000..=2200).contains(&ms), "clip ~1.5s, got {ms}ms");
+    }
+
+    #[test]
+    fn live_clip_errors_without_a_capture_or_matching_line() {
+        let tmp = tempfile::tempdir().unwrap();
+        let out = tmp.path().join("x.m4a");
+        // No `.capture/<id>` at all → Err (no live capture for this episode).
+        assert!(clip_line_from_live_capture(tmp.path(), "missing", "whatever", &out).is_err());
+        assert!(!out.exists());
     }
 
     #[test]

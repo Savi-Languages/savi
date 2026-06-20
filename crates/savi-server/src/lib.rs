@@ -1442,6 +1442,37 @@ fn mine_line_blocking(args: MineArgs) -> Result<MineOutcome, String> {
         }
     }
 
+    // 4a. Mined mid-recording? The finished deliverable doesn't have this line
+    //     yet — clip its audio straight from the LIVE capture buffer (the
+    //     in-progress .webm segments) so cards made *while watching* get audio.
+    //     A no-op (logged) when there's no active capture for this episode.
+    if stored_audio.is_none() {
+        let mine_dir = args.library_dir.join(".savi-mine");
+        if std::fs::create_dir_all(&mine_dir).is_ok() {
+            let filename = format!("{stem}.m4a");
+            let out = mine_dir.join(&filename);
+            let capture_id = capture::safe(args.episode_id);
+            match capture::clip_line_from_live_capture(
+                args.library_dir,
+                &capture_id,
+                args.line_text,
+                &out,
+            ) {
+                Ok(()) => {
+                    if let Some(path) = out.to_str() {
+                        if anki_client::store_media_file(args.anki_url, &filename, path).is_ok() {
+                            stored_audio = Some(filename);
+                        }
+                    }
+                    let _ = std::fs::remove_file(&out);
+                }
+                Err(e) => {
+                    eprintln!("savi mine: live-buffer clip skipped for '{}': {e}", args.episode_id)
+                }
+            }
+        }
+    }
+
     // 4b. Store the screenshot (base64 straight to AnkiConnect — no decode).
     let mut stored_image: Option<String> = None;
     if let Some(b64) = args.image_base64.filter(|s| !s.is_empty()) {
