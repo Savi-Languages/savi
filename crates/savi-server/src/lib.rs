@@ -522,7 +522,13 @@ async fn get_dict(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let base = normalize_lang(&lang);
     let (entries, kanji) = if base == "ja" {
-        (savi_core::dict::lookup(&term), savi_core::kanji::breakdown(&term))
+        // Lead with a grammar note for function words (particles/auxiliaries) so
+        // the grammatical role outranks any homonym; the real entries follow.
+        let mut entries = savi_core::dict::lookup(&term);
+        if let Some(g) = savi_core::dict::grammar_entry(&term) {
+            entries.insert(0, g);
+        }
+        (entries, savi_core::kanji::breakdown(&term))
     } else {
         (Vec::new(), Vec::new())
     };
