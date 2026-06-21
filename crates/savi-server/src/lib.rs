@@ -548,9 +548,13 @@ async fn post_tokenize(
     let lang = normalize_lang(&body.lang);
     let analyzer = state.analyzer(&lang)?;
     let text = body.text;
-    let tokens = tokio::task::spawn_blocking(move || annotate_line(analyzer.as_ref(), &text))
-        .await
-        .map_err(|e| ApiError::internal(format!("tokenize task: {e}")))?;
+    // Merge over-split compounds (e.g. IPADIC's 理事 + 長 → 理事長) so a hover
+    // resolves the whole dictionary word, not a bare fragment.
+    let tokens = tokio::task::spawn_blocking(move || {
+        savi_core::dict::merge_compounds(annotate_line(analyzer.as_ref(), &text))
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("tokenize task: {e}")))?;
     Ok(Json(serde_json::json!({ "lang": lang, "tokens": tokens })))
 }
 
@@ -613,7 +617,9 @@ async fn get_annotated(
         // take the lock once for every bucket lookup.
         let tokenized: Vec<(usize, Vec<AnnotatedToken>)> = lines
             .into_iter()
-            .map(|(idx, text)| (idx, annotate_line(analyzer.as_ref(), &text)))
+            .map(|(idx, text)| {
+                (idx, savi_core::dict::merge_compounds(annotate_line(analyzer.as_ref(), &text)))
+            })
             .collect();
         let store = state2.store.lock().unwrap();
         tokenized
