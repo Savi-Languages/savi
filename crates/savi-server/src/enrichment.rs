@@ -40,6 +40,10 @@ use savi_core::card::CardEnrichment;
 // parse. 3000 gives comfortable headroom.
 const MAX_TOKENS: u32 = 3000;
 const TIMEOUT: Duration = Duration::from_secs(45);
+// OpenRouter's default Qwen frequently stalls; give it a shorter leash so a slow
+// call fails fast to the (free, reliable) Gemini fallback instead of burning the
+// full timeout before falling through.
+const OPENROUTER_TIMEOUT: Duration = Duration::from_secs(25);
 
 // A whole episode's transcript can run long (~1200 lines). For the episode-gist
 // call we sample it down to this many characters, spread evenly across the
@@ -67,6 +71,9 @@ struct Provider {
     url: &'static str,
     key: String,
     model: String,
+    /// Per-call HTTP timeout — shorter for OpenRouter so a stalled call falls
+    /// through to the next provider quickly.
+    timeout: Duration,
 }
 
 /// The configured providers, in fallback order. Each is included only when its
@@ -85,6 +92,7 @@ fn providers(library_dir: &Path) -> Vec<Provider> {
                 url: "https://openrouter.ai/api/v1/chat/completions",
                 key: key.clone(),
                 model,
+                timeout: OPENROUTER_TIMEOUT,
             });
         }
     }
@@ -101,7 +109,7 @@ fn providers(library_dir: &Path) -> Vec<Provider> {
         if let Some(key) = read_secret(library_dir, key_env, key_file) {
             let model = read_secret(library_dir, model_env, model_file)
                 .unwrap_or_else(|| default_model.to_string());
-            out.push(Provider { name, anthropic, url, key, model });
+            out.push(Provider { name, anthropic, url, key, model, timeout: TIMEOUT });
         }
     };
 
@@ -324,32 +332,49 @@ fn write_gist_cache(dir: &Path, key: &str, gist: &str) {
 }
 
 fn call_provider(p: &Provider, prompt: &str) -> Option<String> {
-    let result = if p.anthropic {
-        call_anthropic(p.url, &p.key, &p.model, prompt)
-    } else {
-        call_openai(p.url, &p.key, &p.model, prompt)
-    };
-    match result {
-        Ok(text) => Some(text),
-        Err(e) => {
-            // Logged so a silent fall-through (e.g. a deprecated model id, a
-            // rate-limit, or a timeout) is diagnosable from the daemon log.
-            eprintln!("savi enrich: {} ({}) failed: {e}", p.name, p.model);
-            None
+    // One retry on a transient HTTP error (429 / 5xx) — usually a momentary blip
+    // that the next attempt clears. Timeouts are NOT retried: the (shorter, for
+    // OpenRouter) timeout already bounds the wait, and a retry would just double
+    // it before falling through to the next provider.
+    for attempt in 0..2 {
+        let result = if p.anthropic {
+            call_anthropic(p.url, &p.key, &p.model, prompt, p.timeout)
+        } else {
+            call_openai(p.url, &p.key, &p.model, prompt, p.timeout)
+        };
+        match result {
+            Ok(text) => return Some(text),
+            Err(e) => {
+                // Logged so a silent fall-through (a deprecated model id, a
+                // rate-limit, or a timeout) is diagnosable from the daemon log.
+                eprintln!("savi enrich: {} ({}) failed: {e}", p.name, p.model);
+                if attempt == 0 && is_transient(&e) {
+                    continue;
+                }
+                return None;
+            }
         }
     }
+    None
+}
+
+/// Whether a provider error is a momentary blip worth one retry — an HTTP 429
+/// (rate limit) or 5xx (server error). Timeouts and 4xx (bad model id, bad
+/// request) are not: a retry won't help.
+fn is_transient(err: &str) -> bool {
+    err.contains("status code 429") || err.contains("status code 5")
 }
 
 /// OpenAI `chat/completions` wire format (OpenRouter, Gemini-compat, Groq,
 /// Cerebras).
-fn call_openai(url: &str, key: &str, model: &str, prompt: &str) -> Result<String, String> {
+fn call_openai(url: &str, key: &str, model: &str, prompt: &str, timeout: Duration) -> Result<String, String> {
     let body = serde_json::json!({
         "model": model,
         "max_tokens": MAX_TOKENS,
         "messages": [{ "role": "user", "content": prompt }],
     });
     let resp: serde_json::Value = ureq::post(url)
-        .timeout(TIMEOUT)
+        .timeout(timeout)
         .set("authorization", &format!("Bearer {key}"))
         .set("content-type", "application/json")
         .send_json(body)
@@ -360,14 +385,14 @@ fn call_openai(url: &str, key: &str, model: &str, prompt: &str) -> Result<String
 }
 
 /// Anthropic `/v1/messages` wire format.
-fn call_anthropic(url: &str, key: &str, model: &str, prompt: &str) -> Result<String, String> {
+fn call_anthropic(url: &str, key: &str, model: &str, prompt: &str, timeout: Duration) -> Result<String, String> {
     let body = serde_json::json!({
         "model": model,
         "max_tokens": MAX_TOKENS,
         "messages": [{ "role": "user", "content": prompt }],
     });
     let resp: serde_json::Value = ureq::post(url)
-        .timeout(TIMEOUT)
+        .timeout(timeout)
         .set("x-api-key", key)
         .set("anthropic-version", "2023-06-01")
         .set("content-type", "application/json")
@@ -461,9 +486,53 @@ fn format_dialogue(sentence: &str, prev_lines: &[String], next_lines: &[String])
 /// prompt keys), tolerating a stray ```json fence and missing keys, then clean
 /// it. `None` when nothing usable came back.
 fn parse_enrichment(text: &str) -> Option<CardEnrichment> {
-    let cleaned = extract_json_object(text);
+    let cleaned = escape_control_chars_in_strings(&extract_json_object(text));
     let parsed: CardEnrichment = serde_json::from_str(&cleaned).ok()?;
     clean(parsed)
+}
+
+/// Escape raw control characters (U+0000–U+001F) that appear *inside* JSON
+/// string literals. Some models (notably `gemini-2.5-flash`) emit a multi-line
+/// string value with a literal newline — invalid JSON that makes
+/// `serde_json::from_str` reject the whole object, silently dropping the
+/// enrichment. Newline/CR/tab become their JSON escapes, other control chars
+/// become `\uXXXX`. Structural whitespace *between* tokens (outside strings) is
+/// left untouched, and already-escaped sequences pass through verbatim.
+fn escape_control_chars_in_strings(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 16);
+    let (mut in_string, mut escaped) = (false, false);
+    for c in s.chars() {
+        if in_string {
+            if escaped {
+                // The char after a backslash is part of an escape sequence —
+                // copy it as-is (don't re-interpret a `\"` as a string end).
+                out.push(c);
+                escaped = false;
+                continue;
+            }
+            match c {
+                '\\' => {
+                    out.push(c);
+                    escaped = true;
+                }
+                '"' => {
+                    out.push(c);
+                    in_string = false;
+                }
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\t' => out.push_str("\\t"),
+                c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+                _ => out.push(c),
+            }
+        } else {
+            if c == '"' {
+                in_string = true;
+            }
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// Pull the outermost `{ … }` from a reply — handles a ```json fence AND stray
@@ -690,6 +759,31 @@ mod tests {
         let text = "Sure! Here's the card:\n{\"core_meaning\":\"x\",\"examples\":[]}\nHope it helps!";
         let e = parse_enrichment(text).expect("usable");
         assert_eq!(e.core_meaning.as_deref(), Some("x"));
+    }
+
+    #[test]
+    fn salvages_a_raw_newline_inside_a_string_value() {
+        // The exact gemini-2.5-flash failure: a multi-line string value with a
+        // literal newline (invalid JSON), wrapped in a ```json fence. Before the
+        // sanitizer this returned None and the card silently lost its enrichment.
+        let text = "```json\n{\n\"pitch_display\": \"【LHL】 (nakadaka)\",\n\"core_meaning\": \"first line\nsecond line\"\n}\n```";
+        let e = parse_enrichment(text).expect("salvaged despite the raw newline");
+        assert_eq!(e.pitch_display.as_deref(), Some("【LHL】 (nakadaka)"));
+        assert_eq!(e.core_meaning.as_deref(), Some("first line\nsecond line"));
+    }
+
+    #[test]
+    fn salvages_a_raw_tab_inside_a_string_value() {
+        let e = parse_enrichment("{\"core_meaning\":\"a\tb\"}").expect("salvaged despite the raw tab");
+        assert_eq!(e.core_meaning.as_deref(), Some("a\tb"));
+    }
+
+    #[test]
+    fn escaper_leaves_well_formed_json_and_escapes_untouched() {
+        // Newlines BETWEEN fields (outside strings) stay structural; an already
+        // escaped \n inside a value is not double-escaped.
+        let src = "{\n  \"a\": \"line\\nbreak\",\n  \"b\": \"plain\"\n}";
+        assert_eq!(escape_control_chars_in_strings(src), src);
     }
 
     #[test]

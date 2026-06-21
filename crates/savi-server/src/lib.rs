@@ -1255,6 +1255,7 @@ async fn post_anki_mine(
         "noteId": outcome.note_id,
         "hadAudio": outcome.had_audio,
         "hadImage": outcome.had_image,
+        "enriched": outcome.enriched,
     })))
 }
 
@@ -1277,6 +1278,10 @@ struct MineOutcome {
     note_id: i64,
     had_audio: bool,
     had_image: bool,
+    /// Whether AI enrichment was attached. `false` = the card fell back to the
+    /// dictionary-only body (no provider, or every provider failed) — surfaced
+    /// to the extension so the toast can say so instead of silently degrading.
+    enriched: bool,
 }
 
 /// Synchronous mine pipeline (run under `spawn_blocking`): resolve the
@@ -1507,6 +1512,7 @@ fn mine_line_blocking(args: MineArgs) -> Result<MineOutcome, String> {
         note_id,
         had_audio: stored_audio.is_some(),
         had_image: stored_image.is_some(),
+        enriched: ai_enrichment.is_some(),
     })
 }
 
