@@ -44,6 +44,9 @@ const MAX_TOKENS: u32 = 3000;
 // One line of segmentation chunks is far smaller than a full card — a tighter
 // budget keeps the per-hover segmentation call cheap and fast.
 const SEGMENT_MAX_TOKENS: u32 = 1200;
+// A focused 3-5 sentence in-context explanation of one word — enough headroom for
+// Japanese + English prose (plus a fast provider's optional reasoning).
+const EXPLAIN_MAX_TOKENS: u32 = 800;
 const TIMEOUT: Duration = Duration::from_secs(45);
 // OpenRouter's default Qwen frequently stalls; give it a shorter leash so a slow
 // call fails fast to the (free, reliable) Gemini fallback instead of burning the
@@ -569,6 +572,128 @@ fn write_segment_cache(dir: &Path, key: &str, chunks: &[SegmentChunk]) {
     if let Ok(json) = serde_json::to_string(chunks) {
         let _ = std::fs::write(dir.join(format!("{key}.json")), json);
     }
+}
+
+/// A professor-style explanation of ONE word as used in a specific sentence — what
+/// it means HERE, its nuance/tone, its grammatical role, and why the speaker uses
+/// it. Cached on disk by (term, sentence, scene). Fast-first provider order (this
+/// is interactive — fires on a word tap). `None` with no provider or an all-fail.
+#[allow(clippy::too_many_arguments)]
+pub fn explain_word(
+    library_dir: &Path,
+    cache_dir: &Path,
+    term: &str,
+    reading: Option<&str>,
+    sentence: &str,
+    prev_lines: &[String],
+    next_lines: &[String],
+    episode_gist: Option<&str>,
+) -> Option<String> {
+    if term.trim().is_empty() || sentence.trim().is_empty() {
+        return None;
+    }
+    let key = explain_cache_key(term, sentence, prev_lines, next_lines, episode_gist);
+    if let Some(cached) = read_explain_cache(cache_dir, &key) {
+        return Some(cached);
+    }
+    let mut providers = providers(library_dir);
+    if providers.is_empty() {
+        return None;
+    }
+    // Interactive (fires on a tap) → prefer the fast providers, same as segmentation.
+    providers.sort_by_key(|p| match p.name {
+        "groq" | "cerebras" => 0,
+        _ => 1,
+    });
+    let prompt = build_explain_prompt(term, reading, sentence, prev_lines, next_lines, episode_gist);
+    for p in &providers {
+        if let Some(text) = call_provider(p, &prompt, EXPLAIN_MAX_TOKENS) {
+            let explanation = text.trim().to_string();
+            if !explanation.is_empty() {
+                eprintln!("savi explain: '{term}' explained by {} ({})", p.name, p.model);
+                write_explain_cache(cache_dir, &key, &explanation);
+                return Some(explanation);
+            }
+        }
+    }
+    None
+}
+
+/// A teaching prompt: explain one word in the context of its sentence, the way a
+/// patient sensei would — grounded in this exact line, not a generic gloss.
+fn build_explain_prompt(
+    term: &str,
+    reading: Option<&str>,
+    sentence: &str,
+    prev_lines: &[String],
+    next_lines: &[String],
+    episode_gist: Option<&str>,
+) -> String {
+    let reading_part = reading.map(|r| format!("（{r}）")).unwrap_or_default();
+    let mut ctx = String::new();
+    if let Some(g) = episode_gist {
+        if !g.trim().is_empty() {
+            ctx.push_str(&format!("\nEpisode context: {}\n", g.trim()));
+        }
+    }
+    if !prev_lines.is_empty() || !next_lines.is_empty() {
+        ctx.push_str("\nSurrounding dialogue:\n");
+        for l in prev_lines {
+            ctx.push_str(&format!("  {l}\n"));
+        }
+        ctx.push_str(&format!("→ {sentence}\n"));
+        for l in next_lines {
+            ctx.push_str(&format!("  {l}\n"));
+        }
+    }
+    format!(
+        "You are a warm, expert Japanese language professor teaching an intermediate \
+         learner. Explain the word 「{term}」{reading_part} exactly as it is used in THIS line:\n\n\
+         「{sentence}」\n{ctx}\n\
+         Teach it the way a great sensei would — specific and grounded in this line, not \
+         generic. In flowing prose (NOT a bullet list, no headings, no markdown), cover: \
+         what it means here (beyond the dictionary gloss); its nuance, tone, or feeling in \
+         this context; its grammatical role and how it works in the sentence; and why the \
+         speaker chose it / what it conveys. If it is a particle, set phrase, or grammar \
+         pattern, name the pattern and show how it functions. A little Japanese with \
+         readings is welcome where it illuminates. Keep it to 3-5 sentences — rich but \
+         focused. Output only the explanation."
+    )
+}
+
+fn explain_cache_key(
+    term: &str,
+    sentence: &str,
+    prev: &[String],
+    next: &[String],
+    episode_gist: Option<&str>,
+) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    term.hash(&mut h);
+    0u8.hash(&mut h);
+    sentence.hash(&mut h);
+    0u8.hash(&mut h);
+    prev.hash(&mut h);
+    0u8.hash(&mut h);
+    next.hash(&mut h);
+    0u8.hash(&mut h);
+    episode_gist.unwrap_or("").hash(&mut h);
+    format!("exp-{:016x}", h.finish())
+}
+
+fn read_explain_cache(dir: &Path, key: &str) -> Option<String> {
+    std::fs::read_to_string(dir.join(format!("{key}.txt")))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn write_explain_cache(dir: &Path, key: &str, text: &str) {
+    if std::fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    let _ = std::fs::write(dir.join(format!("{key}.txt")), text);
 }
 
 fn call_provider(p: &Provider, prompt: &str, max_tokens: u32) -> Option<String> {

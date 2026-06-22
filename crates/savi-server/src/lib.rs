@@ -209,6 +209,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/dict/{lang}/{term}", get(get_dict))
         .route("/api/tokenize", post(post_tokenize))
         .route("/api/segment", post(post_segment))
+        .route("/api/explain", post(post_explain))
         .route("/api/ingest", post(post_ingest))
         .route("/api/capture/start", post(post_capture_start))
         .route(
@@ -623,6 +624,57 @@ async fn post_segment(
     .map_err(|e| ApiError::internal(format!("segment task: {e}")))?;
 
     Ok(Json(serde_json::json!({ "lang": lang, "ai": ai, "tokens": tokens })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExplainBody {
+    term: String,
+    #[serde(default)]
+    reading: Option<String>,
+    text: String,
+    #[serde(default)]
+    prev_lines: Vec<String>,
+    #[serde(default)]
+    next_lines: Vec<String>,
+    #[serde(default)]
+    episode_id: Option<String>,
+}
+
+/// A professor-style explanation of ONE word in the context of its sentence —
+/// what it means here, its nuance, grammatical role, and why it's used. Returns
+/// `{explanation}` (null when no provider is configured or all fail — the panel
+/// keeps the dictionary entry it already showed).
+async fn post_explain(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ExplainBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let library_dir = state.config.library_dir.clone();
+    let ExplainBody { term, reading, text, prev_lines, next_lines, episode_id } = body;
+
+    let explanation = tokio::task::spawn_blocking(move || {
+        let explain_cache = library_dir.join(".explain");
+        let enrich_cache = library_dir.join(".enrichment");
+        // Reuse the episode gist (same .enrichment cache as mining) for scene context.
+        let gist = episode_id
+            .as_deref()
+            .and_then(|id| episode_transcript(&library_dir, id))
+            .and_then(|lines| enrichment::episode_gist(&library_dir, &enrich_cache, &lines));
+        enrichment::explain_word(
+            &library_dir,
+            &explain_cache,
+            &term,
+            reading.as_deref(),
+            &text,
+            &prev_lines,
+            &next_lines,
+            gist.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("explain task: {e}")))?;
+
+    Ok(Json(serde_json::json!({ "explanation": explanation })))
 }
 
 // ── Synthesis ────────────────────────────────────────────────────────────
