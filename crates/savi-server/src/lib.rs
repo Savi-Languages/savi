@@ -207,6 +207,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/words/mark-known", post(post_mark_known))
         .route("/api/words/{lang}/report", get(get_words_report))
         .route("/api/dict/{lang}/{term}", get(get_dict))
+        .route("/api/kanji/{lang}/{term}", get(get_kanji))
         .route("/api/tokenize", post(post_tokenize))
         .route("/api/segment", post(post_segment))
         .route("/api/explain", post(post_explain))
@@ -535,6 +536,45 @@ async fn get_dict(
         (Vec::new(), Vec::new())
     };
     Ok(Json(serde_json::json!({ "lang": base, "term": term, "entries": entries, "kanji": kanji })))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct KanjiFullView {
+    #[serde(flatten)]
+    info: savi_core::kanji::KanjiInfo,
+    examples: Vec<savi_core::dict::KanjiExample>,
+}
+
+/// Full per-kanji breakdown for one word — KANJIDIC readings/meanings, RTK
+/// keyword + components + mnemonic stories, plus example compound words. The
+/// example scan is heavier than a hover dict lookup, so this is its own endpoint
+/// (the tap panel calls it; the hover popup keeps the lean dict kanji).
+async fn get_kanji(
+    Path((lang, term)): Path<(String, String)>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let base = normalize_lang(&lang);
+    if base != "ja" {
+        return Ok(Json(serde_json::json!({ "lang": base, "term": term, "kanji": [] })));
+    }
+    let term_for_task = term.clone();
+    let kanji = tokio::task::spawn_blocking(move || {
+        savi_core::kanji::breakdown(&term_for_task)
+            .into_iter()
+            .map(|info| {
+                let examples = info
+                    .kanji
+                    .chars()
+                    .next()
+                    .map(|c| savi_core::dict::words_with_kanji(c, 6))
+                    .unwrap_or_default();
+                KanjiFullView { info, examples }
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("kanji task: {e}")))?;
+    Ok(Json(serde_json::json!({ "lang": base, "term": term, "kanji": kanji })))
 }
 
 #[derive(Deserialize)]
