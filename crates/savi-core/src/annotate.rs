@@ -34,36 +34,71 @@ pub struct AnnotatedToken {
 /// position, a hover-highlight span — onto the correct token; without it every
 /// word after a dropped space is off by one.
 pub fn annotate_line(analyzer: &dyn Analyzer, text: &str) -> Vec<AnnotatedToken> {
-    let mut out = Vec::new();
-    let mut cursor = 0; // bytes of `text` accounted for so far
+    let chunks: Vec<RawChunk> = analyzer
+        .analyze(text)
+        .into_iter()
+        .map(|t| {
+            // Furigana only helps over kanji; a kana word reads itself.
+            let reading = if contains_kanji(&t.surface) {
+                t.reading.as_deref().map(kata_to_hira)
+            } else {
+                None
+            };
+            let lemma = t.is_reportable().then(|| t.lemma.clone());
+            RawChunk { surface: t.surface, reading, lemma }
+        })
+        .collect();
+    // The analyzer's surfaces are substrings of `text` in order, so they always
+    // reconcile; the fallback only guards the impossible case.
+    reconcile_surfaces(text, chunks.clone())
+        .unwrap_or_else(|| chunks.into_iter().map(RawChunk::into_token).collect())
+}
 
-    for t in analyzer.analyze(text) {
-        // Re-insert any input the analyzer skipped just before this surface.
-        if let Some(rel) = text.get(cursor..).and_then(|rest| rest.find(&t.surface)) {
-            if rel > 0 {
-                out.push(gap_token(&text[cursor..cursor + rel]));
-            }
-            cursor += rel + t.surface.len();
-        }
+/// A pre-validation segmentation chunk: a surface plus its already-resolved
+/// reading + lemma. Both `annotate_line` (from the analyzer) and the AI line
+/// segmenter produce these; [`reconcile_surfaces`] is the shared gate that
+/// validates they reproduce the line, splicing dropped delimiters as gap tokens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RawChunk {
+    pub surface: String,
+    pub reading: Option<String>,
+    pub lemma: Option<String>,
+}
 
-        // Furigana only helps over kanji; a kana word reads itself.
-        let reading = if contains_kanji(&t.surface) {
-            t.reading.as_deref().map(kata_to_hira)
-        } else {
-            None
-        };
-        let lemma = t.is_reportable().then(|| t.lemma.clone());
-        out.push(AnnotatedToken { text: t.surface, reading, lemma });
+impl RawChunk {
+    fn into_token(self) -> AnnotatedToken {
+        AnnotatedToken { text: self.surface, reading: self.reading, lemma: self.lemma }
     }
+}
 
-    // Trailing input the analyzer dropped (e.g. a final space or punctuation).
+/// Validate that `chunks`' surfaces reconstruct `text` in order, splicing any
+/// delimiter the chunking dropped (a phrase-boundary space the analyzer skips)
+/// back in as an inert gap token — exactly as [`annotate_line`] does for the
+/// analyzer. `None` when a surface is empty or can't be found at/after the
+/// running cursor: the chunks don't reconcile with the line (a reorder, or a
+/// dropped / added / hallucinated character), and the caller should fall back to
+/// rule-based tokens. This is THE offset-invariant gate for AI segmentation.
+pub fn reconcile_surfaces(text: &str, chunks: Vec<RawChunk>) -> Option<Vec<AnnotatedToken>> {
+    let mut out = Vec::with_capacity(chunks.len() + 1);
+    let mut cursor = 0; // bytes of `text` accounted for so far
+    for chunk in chunks {
+        if chunk.surface.is_empty() {
+            return None;
+        }
+        let rel = text.get(cursor..).and_then(|rest| rest.find(&chunk.surface))?;
+        if rel > 0 {
+            out.push(gap_token(&text[cursor..cursor + rel]));
+        }
+        cursor += rel + chunk.surface.len();
+        out.push(chunk.into_token());
+    }
+    // Trailing input the chunks dropped (e.g. a final space or punctuation).
     if let Some(rest) = text.get(cursor..) {
         if !rest.is_empty() {
             out.push(gap_token(rest));
         }
     }
-
-    out
+    Some(out)
 }
 
 /// An inert filler token for input the analyzer skipped (whitespace between
@@ -122,6 +157,41 @@ mod tests {
         assert!(!contains_kanji("ラーメン"));
         assert!(!contains_kanji("！？ ABC"));
         assert!(!contains_kanji(""));
+    }
+
+    fn chunk(surface: &str) -> RawChunk {
+        RawChunk { surface: surface.into(), reading: None, lemma: None }
+    }
+
+    #[test]
+    fn reconcile_accepts_chunks_that_concatenate() {
+        let out = reconcile_surfaces("でもね", vec![chunk("でも"), chunk("ね")]).expect("reconciles");
+        assert_eq!(out.len(), 2);
+        let joined: String = out.iter().map(|t| t.text.clone()).collect();
+        assert_eq!(joined, "でもね");
+    }
+
+    #[test]
+    fn reconcile_splices_a_dropped_space_as_a_gap() {
+        // A chunking that omits a phrase-boundary space still reconciles, with the
+        // space re-emitted as an inert gap token (no reading, no lemma) — so the
+        // surfaces still reproduce the line and offsets stay aligned.
+        let out = reconcile_surfaces("本 でも", vec![chunk("本"), chunk("でも")]).expect("reconciles");
+        let joined: String = out.iter().map(|t| t.text.clone()).collect();
+        assert_eq!(joined, "本 でも");
+        let space = out.iter().find(|t| t.text == " ").expect("gap token for the space");
+        assert_eq!(space.reading, None);
+        assert_eq!(space.lemma, None);
+    }
+
+    #[test]
+    fn reconcile_rejects_missing_reordered_or_empty_surfaces() {
+        // Hallucinated surface (です isn't in the line) → reject.
+        assert!(reconcile_surfaces("本でも", vec![chunk("本"), chunk("です")]).is_none());
+        // Reordered (本 after でも) → the second find-after-cursor fails.
+        assert!(reconcile_surfaces("本でも", vec![chunk("でも"), chunk("本")]).is_none());
+        // Empty surface → reject (never advances).
+        assert!(reconcile_surfaces("本", vec![chunk("")]).is_none());
     }
 }
 

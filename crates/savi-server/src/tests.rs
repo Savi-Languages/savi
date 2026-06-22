@@ -561,6 +561,30 @@ async fn tokenize_splits_a_line_into_tokens() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
+#[tokio::test]
+async fn segment_falls_back_to_rule_based_and_keeps_the_line_intact() {
+    let env = test_env();
+    // lang "xx" is non-Japanese → segment_line short-circuits to None (no
+    // provider call, no network) → the endpoint returns the rule-based tokens.
+    let (status, body) = send(
+        &env,
+        post_json("/api/segment", serde_json::json!({ "lang": "xx", "text": "wakaru shiranai" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["ai"], false);
+    let tokens = body["tokens"].as_array().unwrap();
+    assert_eq!(tokens.len(), 3, "two words + the gap token, same as /api/tokenize");
+    // Offset invariant at the HTTP boundary: surfaces join back to the line.
+    let joined: String = tokens.iter().map(|t| t["text"].as_str().unwrap()).collect();
+    assert_eq!(joined, "wakaru shiranai");
+
+    // No analyzer for the language → 400 (matches /api/tokenize).
+    let (status, _) =
+        send(&env, post_json("/api/segment", serde_json::json!({ "lang": "zz", "text": "x" }))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
 // ── Ingest (real ffmpeg) ─────────────────────────────────────────────────
 
 fn ffmpeg_available() -> bool {

@@ -208,6 +208,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/words/{lang}/report", get(get_words_report))
         .route("/api/dict/{lang}/{term}", get(get_dict))
         .route("/api/tokenize", post(post_tokenize))
+        .route("/api/segment", post(post_segment))
         .route("/api/ingest", post(post_ingest))
         .route("/api/capture/start", post(post_capture_start))
         .route(
@@ -562,6 +563,66 @@ async fn post_tokenize(
     .await
     .map_err(|e| ApiError::internal(format!("tokenize task: {e}")))?;
     Ok(Json(serde_json::json!({ "lang": lang, "tokens": tokens })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SegmentBody {
+    lang: String,
+    text: String,
+    #[serde(default)]
+    prev_lines: Vec<String>,
+    #[serde(default)]
+    next_lines: Vec<String>,
+    #[serde(default)]
+    episode_id: Option<String>,
+}
+
+/// AI context-aware segmentation of one line (resolves でも-conjunction vs で+も,
+/// は-topic vs 葉, …). Returns a SUPERSET of `/api/tokenize`: `{lang, ai, tokens}`
+/// where each token carries the usual {text, reading?, lemma?} plus optional
+/// {gloss, grammar} when AI-segmented. `ai:false` falls back to the rule-based
+/// tokens, so the endpoint always returns something renderable — no provider /
+/// offline / a hallucinated split that won't reconcile → today's behavior.
+async fn post_segment(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<SegmentBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let lang = normalize_lang(&body.lang);
+    let analyzer = state.analyzer(&lang)?; // 400 for unsupported langs (matches tokenize)
+    let library_dir = state.config.library_dir.clone();
+    let lang_for_task = lang.clone(); // moved into the blocking task; `lang` stays for the response
+    let SegmentBody { text, prev_lines, next_lines, episode_id, .. } = body;
+
+    let (ai, tokens) = tokio::task::spawn_blocking(move || {
+        let seg_cache = library_dir.join(".segment");
+        let enrich_cache = library_dir.join(".enrichment");
+        // Reuse the episode gist (same .enrichment cache as mining) for scene context.
+        let gist = episode_id
+            .as_deref()
+            .and_then(|id| episode_transcript(&library_dir, id))
+            .and_then(|lines| enrichment::episode_gist(&library_dir, &enrich_cache, &lines));
+        match enrichment::segment_line(
+            &library_dir,
+            &seg_cache,
+            &lang_for_task,
+            &text,
+            &prev_lines,
+            &next_lines,
+            gist.as_deref(),
+            analyzer.as_ref(),
+        ) {
+            Some(chunks) => (true, serde_json::to_value(chunks).unwrap_or_default()),
+            None => {
+                let toks = savi_core::dict::merge_compounds(annotate_line(analyzer.as_ref(), &text));
+                (false, serde_json::to_value(toks).unwrap_or_default())
+            }
+        }
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("segment task: {e}")))?;
+
+    Ok(Json(serde_json::json!({ "lang": lang, "ai": ai, "tokens": tokens })))
 }
 
 // ── Synthesis ────────────────────────────────────────────────────────────

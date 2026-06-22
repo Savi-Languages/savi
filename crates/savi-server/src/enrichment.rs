@@ -32,6 +32,8 @@
 use std::path::Path;
 use std::time::Duration;
 
+use savi_core::analyzer::Analyzer;
+use savi_core::annotate::{annotate_line, contains_kanji, kata_to_hira, reconcile_surfaces, RawChunk};
 use savi_core::card::CardEnrichment;
 
 // A full card (pitch + core meaning + 3 examples with JP+reading+EN + similar +
@@ -39,6 +41,9 @@ use savi_core::card::CardEnrichment;
 // Japanese is tokenized — 1500 truncated it mid-object and the reply failed to
 // parse. 3000 gives comfortable headroom.
 const MAX_TOKENS: u32 = 3000;
+// One line of segmentation chunks is far smaller than a full card — a tighter
+// budget keeps the per-hover segmentation call cheap and fast.
+const SEGMENT_MAX_TOKENS: u32 = 1200;
 const TIMEOUT: Duration = Duration::from_secs(45);
 // OpenRouter's default Qwen frequently stalls; give it a shorter leash so a slow
 // call fails fast to the (free, reliable) Gemini fallback instead of burning the
@@ -239,7 +244,7 @@ pub fn enrich(
     let prompt =
         build_prompt(term, reading, sentence, glosses, kanji_context, prev_lines, next_lines, episode_gist);
     for p in &providers {
-        let Some(text) = call_provider(p, &prompt) else {
+        let Some(text) = call_provider(p, &prompt, MAX_TOKENS) else {
             continue; // network/rate-limit/HTTP error — fall through to the next
         };
         if let Some(enriched) = parse_enrichment(&text) {
@@ -273,7 +278,7 @@ pub fn episode_gist(library_dir: &Path, cache_dir: &Path, lines: &[String]) -> O
     }
     let prompt = build_gist_prompt(&condense_transcript(lines));
     for p in &providers {
-        if let Some(text) = call_provider(p, &prompt) {
+        if let Some(text) = call_provider(p, &prompt, MAX_TOKENS) {
             let gist = text.trim().to_string();
             if !gist.is_empty() {
                 eprintln!("savi enrich: episode gist from {} ({})", p.name, p.model);
@@ -331,16 +336,241 @@ fn write_gist_cache(dir: &Path, key: &str, gist: &str) {
     let _ = std::fs::write(dir.join(format!("{key}.txt")), gist);
 }
 
-fn call_provider(p: &Provider, prompt: &str) -> Option<String> {
+// ── AI context-aware line segmentation ──────────────────────────────────────
+
+/// One context-resolved chunk of a line: the surface exactly as it appears, a
+/// hiragana reading, the meaning IN THIS sentence, and the grammatical role.
+/// Serialized camelCase — carries the `AnnotatedToken` triple ({text, reading,
+/// lemma}) the extension already consumes, plus the AI gloss/grammar the popup
+/// shows. The verb side (lemma) still drives the JMdict lookup.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SegmentChunk {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reading: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lemma: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gloss: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grammar: Option<String>,
+}
+
+/// The raw per-chunk shape the model returns (before validation).
+#[derive(Debug, Clone, serde::Deserialize)]
+struct RawSegment {
+    #[serde(default)]
+    surface: String,
+    #[serde(default)]
+    reading: Option<String>,
+    #[serde(default)]
+    lemma: Option<String>,
+    #[serde(default)]
+    meaning: Option<String>,
+    #[serde(default)]
+    grammar: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+struct RawSegmentation {
+    #[serde(default)]
+    chunks: Vec<RawSegment>,
+}
+
+/// Context-aware segmentation of ONE line. Returns validated chunks, or `None`
+/// when no provider is configured, every provider fails / parses badly, OR the
+/// returned surfaces don't reconcile with the line (the offset invariant). The
+/// caller falls back to rule-based tokens on `None`. Cached on disk by
+/// (line, neighbors, gist) so a line is paid for once.
+#[allow(clippy::too_many_arguments)]
+pub fn segment_line(
+    library_dir: &Path,
+    cache_dir: &Path,
+    lang: &str,
+    line: &str,
+    prev_lines: &[String],
+    next_lines: &[String],
+    episode_gist: Option<&str>,
+    analyzer: &dyn Analyzer,
+) -> Option<Vec<SegmentChunk>> {
+    if lang != "ja" {
+        return None; // only Japanese is segmented today
+    }
+    let key = segment_cache_key(line, prev_lines, next_lines, episode_gist);
+    if let Some(cached) = read_segment_cache(cache_dir, &key) {
+        return Some(cached);
+    }
+    let providers = providers(library_dir);
+    if providers.is_empty() {
+        return None;
+    }
+    let prompt = build_segment_prompt(line, prev_lines, next_lines, episode_gist);
+    for p in &providers {
+        let Some(text) = call_provider(p, &prompt, SEGMENT_MAX_TOKENS) else {
+            continue;
+        };
+        let Some(raw) = parse_segmentation(&text) else {
+            let snippet: String = text.chars().take(160).collect();
+            eprintln!("savi segment: {} returned unparseable content: {snippet}", p.name);
+            continue;
+        };
+        // Validate the surfaces reproduce the line (offset invariant). A
+        // hallucinated boundary is rejected here → fall through to the next model.
+        let raw_chunks: Vec<RawChunk> = raw
+            .iter()
+            .map(|c| RawChunk {
+                surface: c.surface.clone(),
+                reading: None, // resolved after reconciliation (gaps may be spliced)
+                lemma: c.lemma.clone().filter(|s| !s.is_empty()),
+            })
+            .collect();
+        let Some(reconciled) = reconcile_surfaces(line, raw_chunks) else {
+            let snippet: String = line.chars().take(60).collect();
+            eprintln!("savi segment: {} chunks didn't reconcile with the line: {snippet}", p.name);
+            continue;
+        };
+        let chunks = finalize_chunks(reconciled, &raw, analyzer);
+        eprintln!("savi segment: line segmented by {} ({})", p.name, p.model);
+        write_segment_cache(cache_dir, &key, &chunks);
+        return Some(chunks);
+    }
+    None
+}
+
+/// Map the reconciled tokens (which may include spliced whitespace gaps) back to
+/// the model's chunks IN ORDER, attaching each chunk's contextual gloss/grammar
+/// and resolving its reading (AI reading preferred, else regenerated for kanji).
+fn finalize_chunks(
+    reconciled: Vec<savi_core::annotate::AnnotatedToken>,
+    raw: &[RawSegment],
+    analyzer: &dyn Analyzer,
+) -> Vec<SegmentChunk> {
+    let mut out = Vec::with_capacity(reconciled.len());
+    let mut ri = 0; // next raw chunk to consume
+    for tok in reconciled {
+        // A reconciled token is a real chunk when it matches the next raw surface;
+        // otherwise it's a spliced gap (dropped whitespace) → inert, no gloss.
+        if raw.get(ri).map(|r| r.surface == tok.text).unwrap_or(false) {
+            let r = &raw[ri];
+            ri += 1;
+            let opt =
+                |o: &Option<String>| o.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(|s| s.to_string());
+            out.push(SegmentChunk {
+                reading: chunk_reading(&tok.text, r.reading.as_deref(), analyzer),
+                lemma: tok.lemma.or_else(|| opt(&r.lemma)),
+                gloss: opt(&r.meaning),
+                grammar: opt(&r.grammar),
+                text: tok.text,
+            });
+        } else {
+            out.push(SegmentChunk { text: tok.text, reading: None, lemma: None, gloss: None, grammar: None });
+        }
+    }
+    out
+}
+
+/// Resolve a chunk's hiragana reading: prefer the AI's contextual reading (it
+/// knows は = "wa"), normalized to hiragana; else, only for kanji-bearing chunks,
+/// regenerate from the analyzer so furigana never goes blank.
+fn chunk_reading(text: &str, ai_reading: Option<&str>, analyzer: &dyn Analyzer) -> Option<String> {
+    if let Some(r) = ai_reading.map(str::trim).filter(|s| !s.is_empty()) {
+        return Some(kata_to_hira(r));
+    }
+    if !contains_kanji(text) {
+        return None;
+    }
+    let regen: String =
+        annotate_line(analyzer, text).into_iter().map(|t| t.reading.unwrap_or(t.text)).collect();
+    (!regen.is_empty()).then_some(regen)
+}
+
+fn build_segment_prompt(
+    line: &str,
+    prev_lines: &[String],
+    next_lines: &[String],
+    episode_gist: Option<&str>,
+) -> String {
+    let episode = episode_gist
+        .map(str::trim)
+        .filter(|g| !g.is_empty())
+        .map(|g| format!("Episode context (overall gist):\n{g}\n\n"))
+        .unwrap_or_default();
+    let dialogue = format_dialogue(line, prev_lines, next_lines);
+    format!(
+        "You are segmenting ONE Japanese subtitle line into meaning units for a \
+         learner, using the whole sentence (and the scene) to resolve AMBIGUOUS \
+         boundaries a rule-based tokenizer gets wrong.\n\n\
+         Segment by MEANING, not by grammar-school morphemes:\n\
+         - でも at the START of a sentence is the conjunction \"but / however\" — ONE \
+           chunk. But 本でも is 本 + で + も (\"even with a book\") — keep で and も \
+           separate. Decide from THIS sentence.\n\
+         - は as a topic marker is its own chunk (role: particle, read \"wa\"), never \
+           the noun 葉 \"leaf\".\n\
+         - Resolve particle runs (では, には, ても, でも) by what the sentence means here.\n\n\
+         HARD REQUIREMENT — the `surface` fields, concatenated IN ORDER, MUST \
+         reproduce the line EXACTLY: every kana, kanji, space, and punctuation mark, \
+         with nothing added, dropped, translated, or reordered. If unsure, prefer the \
+         literal split that still concatenates back.\n\n\
+         Output ONLY a JSON object (no markdown, no code fences):\n\
+         {{\"chunks\": [\n\
+         {{\"surface\": \"<exact substring of the line>\", \"reading\": \"<hiragana; for \
+           kana-only or punctuation, repeat the surface>\", \"lemma\": \"<dictionary form, \
+           or the surface if uninflected>\", \"meaning\": \"<meaning IN THIS sentence, \
+           short>\", \"grammar\": \"<role here, e.g. 'conjunction (but)', 'topic particle', \
+           'で + も: even with'>\"}}\n\
+         ]}}\n\n\
+         {episode}{dialogue}"
+    )
+}
+
+/// Parse the model's reply into raw chunks (pre-validation), reusing the same
+/// JSON salvage as the card enrichment (code-fence + control-char tolerant).
+fn parse_segmentation(text: &str) -> Option<Vec<RawSegment>> {
+    let cleaned = escape_control_chars_in_strings(&extract_json_object(text));
+    let parsed: RawSegmentation = serde_json::from_str(&cleaned).ok()?;
+    let chunks: Vec<RawSegment> =
+        parsed.chunks.into_iter().filter(|c| !c.surface.trim().is_empty()).collect();
+    (!chunks.is_empty()).then_some(chunks)
+}
+
+fn segment_cache_key(line: &str, prev: &[String], next: &[String], episode_gist: Option<&str>) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    line.hash(&mut h);
+    0u8.hash(&mut h);
+    prev.hash(&mut h);
+    0u8.hash(&mut h);
+    next.hash(&mut h);
+    0u8.hash(&mut h);
+    episode_gist.unwrap_or("").hash(&mut h);
+    format!("seg-{:016x}", h.finish())
+}
+
+fn read_segment_cache(dir: &Path, key: &str) -> Option<Vec<SegmentChunk>> {
+    let raw = std::fs::read_to_string(dir.join(format!("{key}.json"))).ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
+fn write_segment_cache(dir: &Path, key: &str, chunks: &[SegmentChunk]) {
+    if std::fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    if let Ok(json) = serde_json::to_string(chunks) {
+        let _ = std::fs::write(dir.join(format!("{key}.json")), json);
+    }
+}
+
+fn call_provider(p: &Provider, prompt: &str, max_tokens: u32) -> Option<String> {
     // One retry on a transient HTTP error (429 / 5xx) — usually a momentary blip
     // that the next attempt clears. Timeouts are NOT retried: the (shorter, for
     // OpenRouter) timeout already bounds the wait, and a retry would just double
     // it before falling through to the next provider.
     for attempt in 0..2 {
         let result = if p.anthropic {
-            call_anthropic(p.url, &p.key, &p.model, prompt, p.timeout)
+            call_anthropic(p.url, &p.key, &p.model, prompt, p.timeout, max_tokens)
         } else {
-            call_openai(p.url, &p.key, &p.model, prompt, p.timeout)
+            call_openai(p.url, &p.key, &p.model, prompt, p.timeout, max_tokens)
         };
         match result {
             Ok(text) => return Some(text),
@@ -367,10 +597,17 @@ fn is_transient(err: &str) -> bool {
 
 /// OpenAI `chat/completions` wire format (OpenRouter, Gemini-compat, Groq,
 /// Cerebras).
-fn call_openai(url: &str, key: &str, model: &str, prompt: &str, timeout: Duration) -> Result<String, String> {
+fn call_openai(
+    url: &str,
+    key: &str,
+    model: &str,
+    prompt: &str,
+    timeout: Duration,
+    max_tokens: u32,
+) -> Result<String, String> {
     let body = serde_json::json!({
         "model": model,
-        "max_tokens": MAX_TOKENS,
+        "max_tokens": max_tokens,
         "messages": [{ "role": "user", "content": prompt }],
     });
     let resp: serde_json::Value = ureq::post(url)
@@ -385,10 +622,17 @@ fn call_openai(url: &str, key: &str, model: &str, prompt: &str, timeout: Duratio
 }
 
 /// Anthropic `/v1/messages` wire format.
-fn call_anthropic(url: &str, key: &str, model: &str, prompt: &str, timeout: Duration) -> Result<String, String> {
+fn call_anthropic(
+    url: &str,
+    key: &str,
+    model: &str,
+    prompt: &str,
+    timeout: Duration,
+    max_tokens: u32,
+) -> Result<String, String> {
     let body = serde_json::json!({
         "model": model,
-        "max_tokens": MAX_TOKENS,
+        "max_tokens": max_tokens,
         "messages": [{ "role": "user", "content": prompt }],
     });
     let resp: serde_json::Value = ureq::post(url)
@@ -819,5 +1063,70 @@ mod tests {
         let gist_b = cache_key("黙秘", "黙秘します", &[], &[], Some("school comedy"));
         assert_ne!(bare, gist_a);
         assert_ne!(gist_a, gist_b);
+    }
+
+    // ── AI line segmentation ──
+
+    #[test]
+    fn parse_segmentation_reads_chunks() {
+        let text = r#"{"chunks":[
+            {"surface":"でも","reading":"でも","lemma":"でも","meaning":"but/however","grammar":"conjunction"},
+            {"surface":"ね","reading":"ね","lemma":"ね","meaning":"right?","grammar":"sentence-final particle"}
+        ]}"#;
+        let raw = parse_segmentation(text).expect("parses");
+        assert_eq!(raw.len(), 2);
+        assert_eq!(raw[0].surface, "でも");
+        assert_eq!(raw[0].meaning.as_deref(), Some("but/however"));
+        assert_eq!(raw[1].surface, "ね");
+    }
+
+    #[test]
+    fn parse_segmentation_tolerates_a_fence_and_drops_empty_surfaces() {
+        let text = "```json\n{\"chunks\":[{\"surface\":\"\"},{\"surface\":\"本\",\"meaning\":\"book\"}]}\n```";
+        let raw = parse_segmentation(text).expect("parses");
+        assert_eq!(raw.len(), 1, "the empty-surface chunk is dropped");
+        assert_eq!(raw[0].surface, "本");
+    }
+
+    #[test]
+    fn parse_segmentation_rejects_contentless() {
+        assert!(parse_segmentation("not json").is_none());
+        assert!(parse_segmentation(r#"{"chunks":[]}"#).is_none());
+    }
+
+    #[test]
+    fn segment_prompt_demands_exact_concatenation_with_the_でも_example() {
+        let p = build_segment_prompt("でも、行きたくない", &[], &[], None);
+        assert!(p.contains("でも at the START"), "covers the conjunction case");
+        assert!(p.contains("本でも"), "covers the で+も case");
+        assert!(p.contains("reproduce the line EXACTLY"), "hard concatenation requirement");
+        assert!(p.contains("でも、行きたくない"), "includes the line");
+    }
+
+    #[test]
+    fn segment_prompt_includes_the_gist_when_present() {
+        let with = build_segment_prompt("猫", &[], &[], Some("A lonely detective adopts a cat."));
+        assert!(with.contains("Episode context"));
+        assert!(with.contains("A lonely detective adopts a cat."));
+        assert!(!build_segment_prompt("猫", &[], &[], None).contains("Episode context"));
+    }
+
+    #[test]
+    fn segment_cache_round_trips_and_keys_vary() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = segment_cache_key("でもね", &[], &[], None);
+        assert!(read_segment_cache(dir.path(), &key).is_none());
+        let chunks = vec![SegmentChunk {
+            text: "でも".into(),
+            reading: Some("でも".into()),
+            lemma: Some("でも".into()),
+            gloss: Some("but".into()),
+            grammar: Some("conjunction".into()),
+        }];
+        write_segment_cache(dir.path(), &key, &chunks);
+        assert_eq!(read_segment_cache(dir.path(), &key), Some(chunks));
+        assert_ne!(key, segment_cache_key("でもね", &[], &[], Some("courtroom")));
+        assert_ne!(key, segment_cache_key("でもね", &["前".into()], &[], None));
+        assert!(key.starts_with("seg-"));
     }
 }
