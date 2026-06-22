@@ -401,10 +401,20 @@ pub fn segment_line(
     if let Some(cached) = read_segment_cache(cache_dir, &key) {
         return Some(cached);
     }
-    let providers = providers(library_dir);
+    let mut providers = providers(library_dir);
     if providers.is_empty() {
         return None;
     }
+    // Segmentation is interactive — it fires on a word tap — so prefer the fast
+    // providers (Groq/Cerebras answer sub-second) ahead of the slower
+    // qwen-via-OpenRouter (which can stall ~25s) and the rate-limited free Gemini.
+    // `sort_by_key` is stable, so each group keeps its configured priority.
+    // Enrichment is deliberately left qwen-first (the Japanese specialist) for card
+    // quality — only this interactive path reorders.
+    providers.sort_by_key(|p| match p.name {
+        "groq" | "cerebras" => 0,
+        _ => 1,
+    });
     let prompt = build_segment_prompt(line, prev_lines, next_lines, episode_gist);
     for p in &providers {
         let Some(text) = call_provider(p, &prompt, SEGMENT_MAX_TOKENS) else {
