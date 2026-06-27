@@ -124,8 +124,9 @@ pub use pg::PgStore;
 mod pg {
     use super::*;
     use savi_core::encounter::ActionKind;
-    use sqlx::postgres::{PgPool, PgRow};
+    use sqlx::postgres::{PgConnectOptions, PgPool, PgRow};
     use sqlx::Row;
+    use std::str::FromStr;
 
     /// Supabase Postgres backend. A single `events_seq` sequence stamps both
     /// tables so the pull stream is globally ordered. Idempotency is the
@@ -136,7 +137,13 @@ mod pg {
 
     impl PgStore {
         pub async fn connect(database_url: &str) -> anyhow::Result<Self> {
-            let pool = PgPool::connect(database_url).await?;
+            // Supabase's transaction-mode pooler (PgBouncer/Supavisor) reuses
+            // backends across clients, so persistent NAMED prepared statements
+            // collide ("prepared statement sqlx_s_N already exists"). Disabling
+            // the statement cache makes sqlx use the unnamed statement, which is
+            // safe to re-issue. Works on the pooled (6543) and direct URLs alike.
+            let opts = PgConnectOptions::from_str(database_url)?.statement_cache_capacity(0);
+            let pool = PgPool::connect_with(opts).await?;
             Ok(Self { pool })
         }
 
