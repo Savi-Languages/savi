@@ -23,6 +23,7 @@
       "Bash(echo *)",
       "WebSearch",
       "Bash(cargo test:*)",
+      "Bash(cargo build:*)",
       "Bash(pnpm tauri dev)"
     ],
     "deny": [
