@@ -53,15 +53,49 @@ export SUPABASE_JWT_SECRET=...               # Project Settings → API → JWT 
 cargo run -p savi-cloud --features postgres  # applies migrations/0001_init.sql on boot
 ```
 
-## Deploy (Google Cloud Run)
+## Provision (Supabase)
 
-Container build context is the repo root:
+1. Create a Supabase project.
+2. **Connection string** — Settings → Database → Connection string → URI. Use
+   the pooled host (`…pooler.supabase.com:6543`). → `DATABASE_URL`.
+3. **JWT secret** — Settings → API → JWT Secret (HS256, legacy; valid even with
+   the newer asymmetric keys). → `SUPABASE_JWT_SECRET`.
+4. Copy `.env.example` → `.env` and fill those in. The schema
+   (`migrations/0001_init.sql`) is applied automatically on boot.
+
+Validate the real Postgres path (no app needed):
 
 ```bash
-docker build -f crates/savi-cloud/Dockerfile -t savi-cloud .
-# push to Artifact Registry, then `gcloud run deploy` with DATABASE_URL +
-# SUPABASE_JWT_SECRET set as service env vars.
+set -a && . ./crates/savi-cloud/.env && set +a
+cargo test -p savi-cloud --features postgres --test postgres -- --nocapture
 ```
 
-The image embeds savi-core's IPADIC dictionary (lemmatization runs in the
-cloud); no external NLP runtime is required.
+Then run the service against Supabase and exercise it with a real Supabase JWT
+(grab one from your app's session, or the dashboard):
+
+```bash
+cargo run -p savi-cloud --features postgres
+curl -H "authorization: Bearer $JWT" localhost:8080/api/words/ja/report
+```
+
+## Deploy (Google Cloud Run)
+
+Build context is the repo root; the image embeds savi-core's IPADIC dictionary
+(lemmatization runs in the cloud — no external NLP runtime).
+
+```bash
+PROJECT=<gcp-project>; REGION=<region>
+gcloud artifacts repositories create savi --repository-format=docker --location=$REGION
+IMG=$REGION-docker.pkg.dev/$PROJECT/savi/savi-cloud
+
+docker build -f crates/savi-cloud/Dockerfile -t $IMG .
+docker push $IMG     # or: gcloud builds submit --tag $IMG (with a cloudbuild that points at the Dockerfile)
+
+gcloud run deploy savi-cloud \
+  --image $IMG --region $REGION --allow-unauthenticated --port 8080 \
+  --set-env-vars "SUPABASE_JWT_SECRET=$SUPABASE_JWT_SECRET,SUPABASE_JWT_AUD=authenticated,DATABASE_URL=$DATABASE_URL"
+```
+
+`--allow-unauthenticated` is for Cloud Run's network layer; app auth is the
+Supabase JWT on every `/api` and `/v1` route. Point clients (`apps/web`,
+daemon) at the resulting `https://…run.app` URL.
