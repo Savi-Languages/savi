@@ -237,24 +237,18 @@ struct LemmaAgg {
     latest_box_at: Option<i64>,
 }
 
-/// Pure Level-2 projection over the source event streams: lemmatize surface
-/// [`TokenEncounter`]s, fold in deliberate [`LearningAction`]s, and partition
-/// lemmas into the New / WordBox report for one language. Known lemmas are
-/// excluded by definition.
-///
-/// `lemmatize` maps a surface encounter to its dictionary lemma, or `None` to
-/// drop it (noise: punctuation, numerals, proper nouns, or no analyzer for the
-/// language). Keeping it a closure makes this function database- AND
-/// analyzer-agnostic: the daemon and the cloud each fetch raw events from
-/// their own store (SQLite / Postgres) and call exactly this code, so their
-/// reports cannot diverge. Because lemmas are derived here and never stored,
-/// improving the analyzer re-derives them with no event mutation.
-pub fn report_over(
+/// Fold the two source streams into per-lemma aggregates for one language.
+/// Shared by every Level-2 projection so the bucket rules are computed exactly
+/// one way. `lemmatize` maps a surface encounter to its lemma, or `None` to
+/// drop it (noise / no analyzer for the language). Because lemmas are derived
+/// here and never stored, improving the analyzer re-derives them with no event
+/// mutation.
+fn aggregate(
     lang: &str,
     encounters: &[TokenEncounter],
     actions: &[LearningAction],
     lemmatize: impl Fn(&TokenEncounter) -> Option<String>,
-) -> BucketReport {
+) -> HashMap<String, LemmaAgg> {
     let mut aggs: HashMap<String, LemmaAgg> = HashMap::new();
 
     for e in encounters.iter().filter(|e| e.lang == lang) {
@@ -277,6 +271,23 @@ pub fn report_over(
             agg.latest_box_at = Some(cur.max(a.occurred_at_ms));
         }
     }
+
+    aggs
+}
+
+/// Pure Level-2 projection over the source event streams: lemmatize surface
+/// [`TokenEncounter`]s, fold in deliberate [`LearningAction`]s, and partition
+/// lemmas into the New / WordBox report for one language. Known lemmas are
+/// excluded by definition. The daemon and the cloud each fetch raw events
+/// from their own store (SQLite / Postgres) and call exactly this code, so
+/// their reports cannot diverge.
+pub fn report_over(
+    lang: &str,
+    encounters: &[TokenEncounter],
+    actions: &[LearningAction],
+    lemmatize: impl Fn(&TokenEncounter) -> Option<String>,
+) -> BucketReport {
+    let aggs = aggregate(lang, encounters, actions, lemmatize);
 
     let mut report = BucketReport { new: Vec::new(), word_box: Vec::new() };
     for (lemma, agg) in aggs {
@@ -307,6 +318,24 @@ pub fn report_over(
     report
 }
 
+/// Per-lemma bucket for every tracked lemma in a language — Known INCLUDED,
+/// untracked lemmas simply absent. Episode synthesis needs the prior bucket of
+/// each episode lemma (Known ones too, to count comprehension), which the
+/// New/WordBox-only [`report_over`] cannot give.
+pub fn buckets_over(
+    lang: &str,
+    encounters: &[TokenEncounter],
+    actions: &[LearningAction],
+    lemmatize: impl Fn(&TokenEncounter) -> Option<String>,
+) -> HashMap<String, Bucket> {
+    aggregate(lang, encounters, actions, lemmatize)
+        .into_iter()
+        .filter_map(|(lemma, agg)| {
+            classify(agg.latest_known_at, agg.latest_box_at, agg.exposures).map(|b| (lemma, b))
+        })
+        .collect()
+}
+
 /// Read seam for Level-2 projections: fetch a language's raw source streams.
 /// The daemon's SQLite store and (later) the cloud's Postgres store both
 /// implement this, so [`report`] runs unchanged over either — one projection
@@ -329,6 +358,18 @@ pub fn report<L: EventLog>(
     let encounters = log.encounters(lang)?;
     let actions = log.actions(lang)?;
     Ok(report_over(lang, &encounters, &actions, lemmatize))
+}
+
+/// Convenience: fetch a language's events from any [`EventLog`] and compute
+/// the per-lemma bucket map (Known included) via [`buckets_over`].
+pub fn buckets<L: EventLog>(
+    log: &L,
+    lang: &str,
+    lemmatize: impl Fn(&TokenEncounter) -> Option<String>,
+) -> Result<HashMap<String, Bucket>, L::Error> {
+    let encounters = log.encounters(lang)?;
+    let actions = log.actions(lang)?;
+    Ok(buckets_over(lang, &encounters, &actions, lemmatize))
 }
 
 #[cfg(test)]

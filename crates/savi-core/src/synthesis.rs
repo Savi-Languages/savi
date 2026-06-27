@@ -15,8 +15,7 @@
 use std::collections::BTreeMap;
 
 use crate::analyzer::Analyzer;
-use crate::store::EventStore;
-use crate::vocab::Bucket;
+use crate::vocab::{buckets, Bucket, EventLog};
 
 /// One lemma the user doesn't know yet, with enough context to render the
 /// report row and to mine a card from a real line.
@@ -51,15 +50,17 @@ pub struct EpisodeSynthesis {
     pub word_box: Vec<SynthesisEntry>,
 }
 
-/// Diff episode lines against the store's bucket projections.
+/// Diff episode lines against the user's prior bucket projections, read from
+/// any [`EventLog`] (the daemon's SQLite store now, the cloud's Postgres store
+/// later — same code path).
 ///
 /// `lines` are `(subtitle_index, text)` pairs in episode order.
-pub fn synthesize(
-    store: &EventStore,
+pub fn synthesize<L: EventLog>(
+    log: &L,
     analyzer: &dyn Analyzer,
     episode_id: &str,
     lines: &[(u32, String)],
-) -> rusqlite::Result<EpisodeSynthesis> {
+) -> Result<EpisodeSynthesis, L::Error> {
     struct Acc {
         reading: Option<String>,
         pos: String,
@@ -88,6 +89,17 @@ pub fn synthesize(
         }
     }
 
+    // Prior buckets over the user's history. Encounters are lemmatized the
+    // SAME way as the episode lines (analyzer.reportable_lemmas on each
+    // surface) so the two lemma spaces line up.
+    let prior = buckets(log, lang, |e| {
+        analyzer
+            .reportable_lemmas(&e.surface)
+            .into_iter()
+            .next()
+            .map(|t| t.lemma)
+    })?;
+
     let mut synthesis = EpisodeSynthesis {
         episode_id: episode_id.into(),
         lang: lang.into(),
@@ -98,7 +110,7 @@ pub fn synthesize(
     };
 
     for (lemma, data) in acc {
-        let bucket = store.bucket_of(lang, &lemma)?;
+        let bucket = prior.get(&lemma).copied();
         let entry = SynthesisEntry {
             lemma,
             reading: data.reading,
@@ -127,7 +139,8 @@ pub fn synthesize(
 mod tests {
     use super::*;
     use crate::analyzer::AnalyzedToken;
-    use crate::vocab::WordEvent;
+    use crate::encounter::LearningAction;
+    use crate::store::EventStore;
 
     /// Canned analyzer: whitespace-split tokens, lemma == surface, every
     /// token reportable except those prefixed "noise_". Lets the synthesis
@@ -183,7 +196,7 @@ mod tests {
     fn known_lemmas_are_excluded_but_counted_for_comprehension() {
         let store = EventStore::open_in_memory().unwrap();
         store
-            .insert_word_event(&WordEvent::marked_known("xx", "wakaru"))
+            .insert_action(&LearningAction::marked_known("xx", "wakaru"))
             .unwrap();
 
         let report = synthesize(
@@ -204,7 +217,7 @@ mod tests {
     fn word_box_lemmas_partition_separately_with_prior_bucket() {
         let store = EventStore::open_in_memory().unwrap();
         store
-            .insert_word_event(&WordEvent::flagged("xx", "muzukashii", None))
+            .insert_action(&LearningAction::flagged("xx", "muzukashii", None))
             .unwrap();
 
         let report =
@@ -249,17 +262,19 @@ mod tests {
 mod ja_tests {
     use super::*;
     use crate::analyzer::JaAnalyzer;
-    use crate::vocab::{WordEvent, MATURE_INTERVAL_DAYS};
+    use crate::encounter::LearningAction;
+    use crate::store::EventStore;
+    use crate::vocab::MATURE_INTERVAL_DAYS;
 
     #[test]
     fn japanese_episode_diff_end_to_end() {
         let store = EventStore::open_in_memory().unwrap();
         // 続ける is mature in Anki; 黙秘 was flagged once before.
         store
-            .insert_word_event(&WordEvent::anki_seed("ja", "続ける", MATURE_INTERVAL_DAYS, "Mining"))
+            .insert_action(&LearningAction::anki_seed("ja", "続ける", MATURE_INTERVAL_DAYS, "Mining"))
             .unwrap();
         store
-            .insert_word_event(&WordEvent::flagged("ja", "黙秘", None))
+            .insert_action(&LearningAction::flagged("ja", "黙秘", None))
             .unwrap();
 
         let analyzer = JaAnalyzer::new().unwrap();
