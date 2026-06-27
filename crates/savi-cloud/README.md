@@ -12,9 +12,12 @@ daemon runs** — so reports never diverge.
 | GET  | `/health` | liveness |
 | POST | `/v1/events` | idempotent batch ingest (`EventBatch`) → `PushResponse` |
 | GET  | `/v1/events?since=<seq>` | pull events after a server-`seq` cursor → `PulledEvents` |
-| GET  | `/v1/words/{lang}/report` | New/WordBox projection (`BucketReport`) |
+| GET  | `/api/words/{lang}/report` | New/WordBox projection (`BucketReport`) |
+| POST | `/api/words/mark-known` | record `marked_known` for the user |
 
-All `/v1` routes require `Authorization: Bearer <supabase-jwt>`.
+`/v1/*` is the daemon↔cloud sync protocol; `/api/*` MIRRORS the daemon's read/
+write contract so the shared UI's ApiClient hits either backend unchanged. All
+routes require `Authorization: Bearer <supabase-jwt>`.
 Read endpoints still to port from the daemon (same fetch → savi-core shape):
 synthesis, word detail (`/v1/words/{lang}/{term}`), review-due, stats/today.
 
@@ -42,7 +45,7 @@ A `Store` trait with two impls:
 ```bash
 # No DB, dev auth (explicit opt-in — disables authentication, local only):
 SAVI_ALLOW_DEV_AUTH=1 cargo run -p savi-cloud
-curl -H 'Authorization: Bearer dev:me' localhost:8080/v1/words/ja/report
+curl -H 'Authorization: Bearer dev:me' localhost:8080/api/words/ja/report
 
 # With Postgres (Supabase):
 export DATABASE_URL=postgres://...           # Supabase connection string

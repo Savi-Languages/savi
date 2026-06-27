@@ -43,11 +43,12 @@ impl AppState {
 pub fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/health", get(routes::health))
-        // Sync: idempotent batch ingest + cursor pull.
+        // Sync (daemon↔cloud): idempotent batch ingest + cursor pull.
         .route("/v1/events", post(routes::post_events).get(routes::get_events))
-        // Read contract (Level-2): mirrors the daemon's so the shared UI is
-        // source-agnostic. More endpoints (synthesis, word detail, stats)
-        // follow the same fetch → savi-core projection shape.
-        .route("/v1/words/{lang}/report", get(routes::get_words_report))
+        // Read/write contract (Level-2): paths MIRROR the daemon's `/api/...`
+        // so the shared UI's ApiClient hits either backend unchanged. More
+        // endpoints (synthesis, word detail, stats) follow the same shape.
+        .route("/api/words/{lang}/report", get(routes::get_words_report))
+        .route("/api/words/mark-known", post(routes::post_mark_known))
         .with_state(state)
 }

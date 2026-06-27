@@ -55,7 +55,7 @@ fn get(uri: &str) -> Request<Body> {
 #[tokio::test]
 async fn read_endpoints_require_auth() {
     let res = app()
-        .oneshot(Request::builder().uri("/v1/words/ja/report").body(Body::empty()).unwrap())
+        .oneshot(Request::builder().uri("/api/words/ja/report").body(Body::empty()).unwrap())
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
@@ -78,7 +78,7 @@ async fn ingest_then_report_projects_in_the_cloud() {
     assert_eq!(status, StatusCode::OK, "body: {body}");
     assert_eq!(body["stored"], 3);
 
-    let (status, report) = send(&app, get("/v1/words/ja/report")).await;
+    let (status, report) = send(&app, get("/api/words/ja/report")).await;
     assert_eq!(status, StatusCode::OK, "body: {report}");
     let box_lemmas: Vec<&str> = report["wordBox"]
         .as_array()
@@ -88,6 +88,25 @@ async fn ingest_then_report_projects_in_the_cloud() {
         .collect();
     assert!(box_lemmas.contains(&"黙秘"), "wordBox: {report}");
     assert!(box_lemmas.contains(&"容疑者"), "wordBox: {report}");
+}
+
+#[tokio::test]
+async fn mark_known_writes_to_the_cloud_and_excludes_from_report() {
+    let app = app();
+    // Hear 黙秘 once (would be "new"), then mark it known via the web write path.
+    let batch = serde_json::json!({
+        "encounters": [{"id":"e1","lang":"ja","surface":"黙秘","reading":null,"pos":null,"source":null,"occurredAtMs":1000,"createdAtMs":1000}],
+        "actions": []
+    });
+    send(&app, post("/v1/events", batch)).await;
+
+    let (status, ok) = send(&app, post("/api/words/mark-known", serde_json::json!({"lang":"ja","lemma":"黙秘"}))).await;
+    assert_eq!(status, StatusCode::OK, "body: {ok}");
+
+    let (_, report) = send(&app, get("/api/words/ja/report")).await;
+    let new: Vec<&str> =
+        report["new"].as_array().unwrap().iter().filter_map(|s| s["lemma"].as_str()).collect();
+    assert!(!new.contains(&"黙秘"), "marked-known must be excluded from the report: {report}");
 }
 
 #[tokio::test]
