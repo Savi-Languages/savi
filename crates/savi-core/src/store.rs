@@ -2,6 +2,7 @@ use std::path::Path;
 
 use rusqlite::{params, Connection};
 
+use crate::encounter::{ActionKind, LearningAction, TokenEncounter};
 use crate::event::LearningEvent;
 use crate::vocab::{
     classify, Bucket, BucketReport, LemmaSummary, WordEvent, GRADUATION_EXPOSURE_DAYS,
@@ -69,6 +70,58 @@ impl EventStore {
                 CREATE INDEX IF NOT EXISTS idx_word_events_outbox
                     ON word_events (sync_status, created_at_ms);
                 PRAGMA user_version = 2;",
+            )?;
+        }
+        if version < 3 {
+            // Restructure 2026-06: the Level-1/Level-2 split. Raw surface
+            // encounters (Level 1, lemmatized only at Level 2) and deliberate
+            // lemma-resolved actions become separate source streams. Outbox
+            // columns mirror the older tables; `sync_state` holds the pull
+            // cursor (highest server `seq` already pulled).
+            conn.execute_batch(
+                "CREATE TABLE IF NOT EXISTS token_encounters (
+                    id             TEXT PRIMARY KEY,
+                    lang           TEXT NOT NULL,
+                    surface        TEXT NOT NULL,
+                    reading        TEXT,
+                    pos            TEXT,
+                    source         TEXT,
+                    occurred_at_ms INTEGER NOT NULL,
+                    created_at_ms  INTEGER NOT NULL,
+                    sync_status    TEXT NOT NULL DEFAULT 'pending',
+                    sync_attempts  INTEGER NOT NULL DEFAULT 0,
+                    synced_at_ms   INTEGER
+                );
+                CREATE INDEX IF NOT EXISTS idx_token_encounters_lang
+                    ON token_encounters (lang, occurred_at_ms);
+                CREATE INDEX IF NOT EXISTS idx_token_encounters_outbox
+                    ON token_encounters (sync_status, created_at_ms);
+
+                CREATE TABLE IF NOT EXISTS learning_actions (
+                    id             TEXT PRIMARY KEY,
+                    kind           TEXT NOT NULL,
+                    lang           TEXT NOT NULL,
+                    lemma          TEXT NOT NULL,
+                    pos            TEXT,
+                    source         TEXT,
+                    interval_days  INTEGER,
+                    occurred_at_ms INTEGER NOT NULL,
+                    created_at_ms  INTEGER NOT NULL,
+                    sync_status    TEXT NOT NULL DEFAULT 'pending',
+                    sync_attempts  INTEGER NOT NULL DEFAULT 0,
+                    synced_at_ms   INTEGER
+                );
+                CREATE INDEX IF NOT EXISTS idx_learning_actions_lemma
+                    ON learning_actions (lang, lemma, occurred_at_ms);
+                CREATE INDEX IF NOT EXISTS idx_learning_actions_outbox
+                    ON learning_actions (sync_status, created_at_ms);
+
+                CREATE TABLE IF NOT EXISTS sync_state (
+                    id              INTEGER PRIMARY KEY CHECK (id = 1),
+                    last_pulled_seq INTEGER NOT NULL DEFAULT 0
+                );
+                INSERT OR IGNORE INTO sync_state (id, last_pulled_seq) VALUES (1, 0);
+                PRAGMA user_version = 3;",
             )?;
         }
         Ok(())
@@ -140,6 +193,49 @@ impl EventStore {
                 ev.interval_days,
                 ev.occurred_at_ms,
                 ev.created_at_ms
+            ],
+        )?;
+        Ok(())
+    }
+
+    // ── New model: token encounters (Level 1) + learning actions ─────────
+
+    /// Idempotent on `id`: replaying a synced/pulled encounter is a no-op.
+    pub fn insert_encounter(&self, e: &TokenEncounter) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO token_encounters
+                 (id, lang, surface, reading, pos, source, occurred_at_ms, created_at_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                e.id,
+                e.lang,
+                e.surface,
+                e.reading,
+                e.pos,
+                e.source,
+                e.occurred_at_ms,
+                e.created_at_ms
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Idempotent on `id`: replaying a synced/pulled action is a no-op.
+    pub fn insert_action(&self, a: &LearningAction) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO learning_actions
+                 (id, kind, lang, lemma, pos, source, interval_days, occurred_at_ms, created_at_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                a.id,
+                a.kind.as_str(),
+                a.lang,
+                a.lemma,
+                a.pos,
+                a.source,
+                a.interval_days,
+                a.occurred_at_ms,
+                a.created_at_ms
             ],
         )?;
         Ok(())
@@ -236,6 +332,66 @@ impl EventStore {
             }
         }
         Ok(report)
+    }
+}
+
+/// Read seam: the SQLite store satisfies the projection contract so
+/// `vocab::report`/`report_over` run over it unchanged. The cloud's Postgres
+/// store will impl the same trait, sharing one projection implementation.
+impl crate::vocab::EventLog for EventStore {
+    type Error = rusqlite::Error;
+
+    fn encounters(&self, lang: &str) -> rusqlite::Result<Vec<TokenEncounter>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, lang, surface, reading, pos, source, occurred_at_ms, created_at_ms
+             FROM token_encounters
+             WHERE lang = ?1
+             ORDER BY occurred_at_ms ASC",
+        )?;
+        let rows = stmt.query_map([lang], |row| {
+            Ok(TokenEncounter {
+                id: row.get(0)?,
+                lang: row.get(1)?,
+                surface: row.get(2)?,
+                reading: row.get(3)?,
+                pos: row.get(4)?,
+                source: row.get(5)?,
+                occurred_at_ms: row.get(6)?,
+                created_at_ms: row.get(7)?,
+            })
+        })?;
+        rows.collect()
+    }
+
+    fn actions(&self, lang: &str) -> rusqlite::Result<Vec<LearningAction>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, kind, lang, lemma, pos, source, interval_days, occurred_at_ms, created_at_ms
+             FROM learning_actions
+             WHERE lang = ?1
+             ORDER BY occurred_at_ms ASC",
+        )?;
+        let rows = stmt.query_map([lang], |row| {
+            let kind_str: String = row.get(1)?;
+            let kind = ActionKind::parse(&kind_str).ok_or_else(|| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    1,
+                    rusqlite::types::Type::Text,
+                    format!("unknown action kind: {kind_str}").into(),
+                )
+            })?;
+            Ok(LearningAction {
+                id: row.get(0)?,
+                kind,
+                lang: row.get(2)?,
+                lemma: row.get(3)?,
+                pos: row.get(4)?,
+                source: row.get(5)?,
+                interval_days: row.get(6)?,
+                occurred_at_ms: row.get(7)?,
+                created_at_ms: row.get(8)?,
+            })
+        })?;
+        rows.collect()
     }
 }
 
@@ -508,5 +664,61 @@ mod tests {
         let report = store.bucket_report("ja").unwrap();
         assert!(!report.word_box[0].graduation_candidate);
         assert_eq!(report.word_box[0].exposure_days, GRADUATION_EXPOSURE_DAYS - 1);
+    }
+
+    // ── New model: encounters + actions through the EventLog seam ─────────
+
+    fn enc_at(lang: &str, surface: &str, at_ms: i64) -> TokenEncounter {
+        let mut e = TokenEncounter::new(lang, surface, Some("episode:e1:line:1".into()));
+        e.occurred_at_ms = at_ms;
+        e
+    }
+
+    #[test]
+    fn insert_encounter_is_idempotent_on_id() {
+        let store = EventStore::open_in_memory().unwrap();
+        let e = enc_at("ja", "黙秘", 1000);
+        store.insert_encounter(&e).unwrap();
+        store.insert_encounter(&e).unwrap(); // replay must be a no-op
+        let encs = crate::vocab::EventLog::encounters(&store, "ja").unwrap();
+        assert_eq!(encs.len(), 1);
+        assert_eq!(encs[0].surface, "黙秘");
+    }
+
+    #[test]
+    fn report_through_eventlog_partitions_and_excludes_known() {
+        let store = EventStore::open_in_memory().unwrap();
+        // New: one exposure.
+        store.insert_encounter(&enc_at("ja", "黙秘", 1000)).unwrap();
+        // WordBox: two exposures.
+        store.insert_encounter(&enc_at("ja", "容疑者", 1000)).unwrap();
+        store.insert_encounter(&enc_at("ja", "容疑者", 5000)).unwrap();
+        // Known via marked-known action: must not appear.
+        let mut k = LearningAction::marked_known("ja", "承認");
+        k.occurred_at_ms = 1000;
+        store.insert_action(&k).unwrap();
+        store.insert_encounter(&enc_at("ja", "承認", 2000)).unwrap();
+
+        // Identity lemmatizer (surface == lemma) keeps the test analyzer-free.
+        let report = crate::vocab::report(&store, "ja", |e| Some(e.surface.clone())).unwrap();
+        assert_eq!(
+            report.new.iter().map(|s| s.lemma.as_str()).collect::<Vec<_>>(),
+            vec!["黙秘"]
+        );
+        assert_eq!(
+            report.word_box.iter().map(|s| s.lemma.as_str()).collect::<Vec<_>>(),
+            vec!["容疑者"]
+        );
+    }
+
+    #[test]
+    fn actions_round_trip_through_eventlog_preserve_kind() {
+        let store = EventStore::open_in_memory().unwrap();
+        let seed = LearningAction::anki_seed("ja", "黙秘", 30, "Mining");
+        store.insert_action(&seed).unwrap();
+        let got = crate::vocab::EventLog::actions(&store, "ja").unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].kind, ActionKind::AnkiSeed);
+        assert_eq!(got[0].interval_days, Some(30));
     }
 }

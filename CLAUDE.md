@@ -6,13 +6,17 @@ Second pillar (added 2026-06-10, both builders — see [docs/immersion-loop-desi
 
 ## Architecture
 
-Data flow: platform capture adapter → VAD → local Whisper → `LearningEvent` (append-only, client-generated UUID) → SQLite outbox → push/pull sync → cloud Postgres (single source of truth). Derived state (word knowledge, SRS schedules, streaks) is COMPUTED from events, never synced — conflicts disappear by construction.
+Data flow: platform capture adapter → VAD → local Whisper → tokenize → **`TokenEncounter`** (Level-1 raw surface tokens) + **`LearningAction`** (deliberate/import, lemma-resolved), both append-only with client-generated UUIDs → SQLite outbox → push/pull sync → cloud Postgres (single source of truth). **Level-2** derivation — lemmatization → word knowledge, SRS schedules, streaks, synthesis — is COMPUTED from events, never synced, and runs identically on the daemon and the cloud through the shared `vocab::EventLog` + `report_over`/`classify` seam. Conflicts disappear by construction.
 
-- `crates/savi-core` — plain Rust library: capture trait, pipeline, event store. MUST NEVER depend on Tauri or any UI. It is the long-term asset; shells are replaceable.
-- `apps/desktop` — Tauri 2 shell. Tray/menu-bar utility posture: always-on, forgettable, low idle footprint.
+- `crates/savi-core` — plain Rust library: event types, per-language analyzers, and the **Level-2** projection seam (`EventLog` + `report_over`/`classify`). MUST NEVER depend on Tauri or any UI. The long-term asset; both shells (daemon, cloud) link it. (Level-1 capture/audio modules — `capture`/`condense`/`recap` — move out to the daemon as the restructure lands.)
+- `crates/savi-server` — the **daemon**: localhost API, Level-1 capture, local SQLite replica, and the sync client. Embeds savi-core; embeddable in the Tauri shell.
+- `apps/desktop` — Tauri 2 shell. Tray/menu-bar utility posture: always-on, forgettable, low idle footprint. Webview hosts the shared UI over localhost.
+- `packages/player` — the learning UI / offline-capable PWA (re-listen, words, synthesis). Becomes the shared UI across desktop/web/mobile (base-URL configurable).
 - `packages/shared` — TS mirrors of Rust event/stats types. Keep in sync with serde output (camelCase via serde rename).
-- `services/api` — FUTURE: thin Hono/TS API (event ingestion, sync, Claude API calls). Not created yet.
+- `crates/savi-cloud` (planned) — all-Rust (axum) cloud: Postgres source-of-truth, Level-2 via savi-core, Supabase-OIDC JWT verification, LLM proxy, audio object storage. Replaces the earlier "thin Hono/TS `services/api`" idea.
 - `docs/immersion-loop-design.md` — approved design (2026-06-10) for the capture + re-listen loop: extension capture adapter, word buckets as event projections, condensed audio + phone player, milestones M1–M3, productization considerations.
+
+**Restructure (2026-06, in progress).** Cloud-centric, two-level processing: all clients pull aggregated Level-2 data from an all-Rust cloud; the daemon is localhost-only + Origin-allowlisted (no UI token — clients carry the user's Supabase JWT); audio lives in the cloud, user-approved only (ambient raw audio never leaves the device). Sync is `POST /events` (idempotent on client UUID) + `GET /events?since=<seq>` (server-assigned monotonic `seq` cursor, small overlap window, UUID dedupe). savi-core stays free of capture; the daemon owns Level 1.
 
 ## Commands
 
