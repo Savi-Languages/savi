@@ -137,11 +137,13 @@ mod pg {
 
     impl PgStore {
         pub async fn connect(database_url: &str) -> anyhow::Result<Self> {
-            // Supabase's transaction-mode pooler (PgBouncer/Supavisor) reuses
-            // backends across clients, so persistent NAMED prepared statements
-            // collide ("prepared statement sqlx_s_N already exists"). Disabling
-            // the statement cache makes sqlx use the unnamed statement, which is
-            // safe to re-issue. Works on the pooled (6543) and direct URLs alike.
+            // Supabase's transaction-mode pooler multiplexes server backends,
+            // which breaks sqlx's assumption that a prepared statement persists
+            // on "its" connection. `statement_cache_capacity(0)` stops sqlx from
+            // caching prepared statements, so it never relies on one still
+            // existing server-side — which is what makes the per-operation
+            // `DEALLOCATE ALL` (see `deallocate_all`) safe rather than a source
+            // of "prepared statement does not exist" cache-staleness errors.
             let opts = PgConnectOptions::from_str(database_url)?.statement_cache_capacity(0);
             let pool = PgPool::connect_with(opts).await?;
             Ok(Self { pool })
@@ -152,6 +154,19 @@ mod pg {
             sqlx::raw_sql(include_str!("../migrations/0001_init.sql"))
                 .execute(&self.pool)
                 .await?;
+            Ok(())
+        }
+
+        /// Drop any prepared statements left on the connection's backend.
+        /// Supabase's transaction pooler multiplexes server backends, so sqlx's
+        /// named prepared statements leak across runs and collide ("sqlx_s_N
+        /// already exists"). `DEALLOCATE ALL` runs over the SIMPLE protocol (no
+        /// Parse, so it can't itself collide) and wipes the slate. Called at the
+        /// start of each operation; the pool hands sequential calls the same
+        /// (MRU) connection, so the just-cleared backend carries into the
+        /// queries that follow.
+        async fn deallocate_all(&self) -> anyhow::Result<()> {
+            sqlx::raw_sql("DEALLOCATE ALL").execute(&self.pool).await?;
             Ok(())
         }
     }
@@ -187,6 +202,7 @@ mod pg {
     #[async_trait]
     impl Store for PgStore {
         async fn ingest(&self, user_id: &str, batch: EventBatch) -> anyhow::Result<PushResponse> {
+            self.deallocate_all().await?;
             let mut tx = self.pool.begin().await?;
             let mut stored = 0usize;
             for e in &batch.encounters {
@@ -241,6 +257,7 @@ mod pg {
         }
 
         async fn pull(&self, user_id: &str, since: i64) -> anyhow::Result<PulledEvents> {
+            self.deallocate_all().await?;
             let enc_rows = sqlx::query(
                 "SELECT id, lang, surface, reading, pos, source, occurred_at_ms, created_at_ms, seq
                  FROM token_encounters WHERE user_id = $1 AND seq > $2 ORDER BY seq ASC",
@@ -276,6 +293,7 @@ mod pg {
         }
 
         async fn streams(&self, user_id: &str, lang: &str) -> anyhow::Result<Streams> {
+            self.deallocate_all().await?;
             let enc_rows = sqlx::query(
                 "SELECT id, lang, surface, reading, pos, source, occurred_at_ms, created_at_ms
                  FROM token_encounters WHERE user_id = $1 AND lang = $2 ORDER BY occurred_at_ms ASC",
