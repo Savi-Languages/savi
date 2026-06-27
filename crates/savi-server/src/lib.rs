@@ -35,10 +35,11 @@ use tower_http::services::ServeFile;
 use savi_core::analyzer::Analyzer;
 use savi_core::annotate::{annotate_line, AnnotatedToken};
 use savi_core::condense::{self, Sidecar};
+use savi_core::encounter::{LearningAction, TokenEncounter};
 use savi_core::recap;
 use savi_core::store::EventStore;
 use savi_core::synthesis::{synthesize, EpisodeSynthesis, SynthesisEntry};
-use savi_core::vocab::{Bucket, BucketReport, WordEvent};
+use savi_core::vocab::{Bucket, BucketReport};
 
 /// Daemon configuration. The Tauri shell loads this from its config file;
 /// tests construct it directly.
@@ -417,9 +418,10 @@ struct HeardBody {
     media_time_ms: Option<i64>,
 }
 
-/// Playback exposure: ALL reportable lemmas in the line get a `heard`
-/// event — the projection shields Known lemmas, and complete exposure data
-/// is what makes ear-time stats possible. (Only FLAG fan-out filters
+/// Playback exposure (Level 1): every reportable token in the line is stored
+/// as a raw `TokenEncounter` (SURFACE form, not lemma — lemmatization is a
+/// Level-2 derivation). Complete exposure data is what makes ear-time stats
+/// possible; the projection shields Known lemmas. (Only FLAG fan-out filters
 /// Known, per the design.)
 async fn post_heard(
     State(state): State<Arc<AppState>>,
@@ -438,7 +440,10 @@ async fn post_heard(
     let store = state.store.lock().unwrap();
     let mut n = 0u64;
     for token in analyzer.reportable_lemmas(&line.text) {
-        store.insert_word_event(&WordEvent::heard(&lang, &token.lemma, source.clone()))?;
+        let mut e = TokenEncounter::new(&lang, &token.surface, source.clone());
+        e.reading = token.reading;
+        e.pos = Some(token.pos);
+        store.insert_encounter(&e)?;
         n += 1;
     }
     Ok(Json(serde_json::json!({ "lemmas": n })))
@@ -476,13 +481,18 @@ async fn post_flag(
 
     let source = Some(format!("episode:{}:line:{}", body.episode_id, body.line_id));
     let store = state.store.lock().unwrap();
+    // One Level-2 pass over the user's history gives every lemma's prior
+    // bucket, so the Known shield is applied without a per-token DB round-trip.
+    let prior = savi_core::vocab::buckets(&*store, &lang, |e| {
+        analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
+    })?;
     let mut flagged = Vec::new();
     for token in analyzer.reportable_lemmas(&line.text) {
-        let bucket = store.bucket_of(&lang, &token.lemma)?;
+        let bucket = prior.get(&token.lemma).copied();
         if bucket == Some(Bucket::Known) {
             continue;
         }
-        store.insert_word_event(&WordEvent::flagged(&lang, &token.lemma, source.clone()))?;
+        store.insert_action(&LearningAction::flagged(&lang, &token.lemma, source.clone()))?;
         flagged.push(FlaggedLemma { lemma: token.lemma, reading: token.reading, bucket });
     }
     Ok(Json(serde_json::json!({ "flagged": flagged })))
@@ -500,7 +510,7 @@ async fn post_mark_known(
     Json(body): Json<MarkKnownBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let store = state.store.lock().unwrap();
-    store.insert_word_event(&WordEvent::marked_known(&body.lang, &body.lemma))?;
+    store.insert_action(&LearningAction::marked_known(&body.lang, &body.lemma))?;
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
@@ -511,7 +521,15 @@ async fn get_words_report(
     Path(lang): Path<String>,
 ) -> Result<Json<savi_core::vocab::BucketReport>, ApiError> {
     let store = state.store.lock().unwrap();
-    Ok(Json(store.bucket_report(&lang)?))
+    // Lemmatize encounters with the language's analyzer; languages without one
+    // contribute actions only (no exposures), which is the daemon's reality.
+    let report = match state.analyzers.get(&lang) {
+        Some(analyzer) => savi_core::vocab::report(&*store, &lang, |e| {
+            analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
+        })?,
+        None => savi_core::vocab::report(&*store, &lang, |_| None)?,
+    };
+    Ok(Json(report))
 }
 
 // ── Dictionary (JMdict hover/tap lookup) ─────────────────────────────────
@@ -729,7 +747,7 @@ async fn get_synthesis(
     let lines: Vec<(u32, String)> =
         sidecar.lines.iter().map(|l| (l.index as u32, l.text.clone())).collect();
     let store = state.store.lock().unwrap();
-    let report = synthesize(&store, analyzer.as_ref(), &id, &lines)?;
+    let report = synthesize(&*store, analyzer.as_ref(), &id, &lines)?;
     Ok(Json(report))
 }
 
@@ -781,14 +799,20 @@ async fn get_annotated(
             })
             .collect();
         let store = state2.store.lock().unwrap();
+        // One Level-2 pass resolves every lemma's bucket up front; the
+        // per-token lookups below are then a plain HashMap read.
+        let prior = savi_core::vocab::buckets(&*store, &lang2, |e| {
+            analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
+        })
+        .unwrap_or_default();
+        drop(store);
         tokenized
             .into_iter()
             .map(|(index, toks)| {
                 let tokens = toks
                     .into_iter()
                     .map(|t| {
-                        let bucket =
-                            t.lemma.as_ref().and_then(|l| store.bucket_of(&lang2, l).ok().flatten());
+                        let bucket = t.lemma.as_ref().and_then(|l| prior.get(l).copied());
                         AnnotatedTokenView { text: t.text, reading: t.reading, lemma: t.lemma, bucket }
                     })
                     .collect();
@@ -870,8 +894,10 @@ async fn post_recap(
     // Scoped: the store lock must not be held across the build await.
     let words = {
         let store = state.store.lock().unwrap();
-        let synthesis = synthesize(&store, analyzer.as_ref(), &id, &lines)?;
-        let report = store.bucket_report(&lang)?;
+        let synthesis = synthesize(&*store, analyzer.as_ref(), &id, &lines)?;
+        let report = savi_core::vocab::report(&*store, &lang, |e| {
+            analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
+        })?;
         select_recap_words(&synthesis, &report, limit)
     };
     if words.is_empty() {

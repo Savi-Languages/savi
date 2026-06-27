@@ -12,8 +12,9 @@ use http_body_util::BodyExt;
 use tower::ServiceExt;
 
 use savi_core::analyzer::{AnalyzedToken, Analyzer};
+use savi_core::encounter::{LearningAction, TokenEncounter};
 use savi_core::store::EventStore;
-use savi_core::vocab::{Bucket, WordEvent};
+use savi_core::vocab::{Bucket, EventLog};
 
 use super::*;
 
@@ -377,9 +378,13 @@ async fn heard_writes_exposures_for_all_reportable_lemmas() {
     assert_eq!(body["lemmas"], 2); // noise_wa filtered by the analyzer
 
     let store = env.state.store.lock().unwrap();
-    assert_eq!(store.count_word_events("xx", "mokuhi").unwrap(), 1);
-    assert_eq!(store.count_word_events("xx", "keigo").unwrap(), 1);
-    assert_eq!(store.count_word_events("xx", "noise_wa").unwrap(), 0);
+    // Exposures are stored as raw surface TokenEncounters (noise filtered out).
+    let surfaces: std::collections::HashSet<String> =
+        store.encounters("xx").unwrap().into_iter().map(|e| e.surface).collect();
+    assert_eq!(surfaces.len(), 2);
+    assert!(surfaces.contains("mokuhi"));
+    assert!(surfaces.contains("keigo"));
+    assert!(!surfaces.contains("noise_wa"));
 }
 
 #[tokio::test]
@@ -401,7 +406,7 @@ async fn flag_skips_known_lemmas_and_reports_the_rest() {
     write_sidecar(&env, "ep1", Some("xx"), &[(0, "shitteru shiranai", 0, 2000)]);
     {
         let store = env.state.store.lock().unwrap();
-        store.insert_word_event(&WordEvent::marked_known("xx", "shitteru")).unwrap();
+        store.insert_action(&LearningAction::marked_known("xx", "shitteru")).unwrap();
     }
 
     let (status, body) = send(
@@ -416,8 +421,11 @@ async fn flag_skips_known_lemmas_and_reports_the_rest() {
     assert_eq!(flagged[0]["reading"], "yomi-shiranai");
 
     let store = env.state.store.lock().unwrap();
-    assert_eq!(store.bucket_of("xx", "shiranai").unwrap(), Some(Bucket::WordBox));
-    assert_eq!(store.bucket_of("xx", "shitteru").unwrap(), Some(Bucket::Known));
+    // Lemma-only actions (flag/mark-known) — no encounters, so the lemmatizer
+    // is never consulted; `|_| None` is fine here.
+    let buckets = savi_core::vocab::buckets(&*store, "xx", |_| None).unwrap();
+    assert_eq!(buckets.get("shiranai").copied(), Some(Bucket::WordBox));
+    assert_eq!(buckets.get("shitteru").copied(), Some(Bucket::Known));
 }
 
 #[tokio::test]
@@ -448,7 +456,7 @@ async fn annotated_returns_tokens_with_lemmas_and_buckets() {
     // Put shiranai in the word box (a flag promotes it).
     {
         let store = env.state.store.lock().unwrap();
-        store.insert_word_event(&WordEvent::flagged("xx", "shiranai", None)).unwrap();
+        store.insert_action(&LearningAction::flagged("xx", "shiranai", None)).unwrap();
     }
 
     let (status, body) = send(&env, get("/api/episodes/ep1/annotated")).await;
@@ -657,9 +665,9 @@ async fn words_report_exposes_graduation_candidacy() {
         let store = env.state.store.lock().unwrap();
         // Heard on 5 distinct days → word box + graduation candidate.
         for day in 0..5i64 {
-            let mut ev = WordEvent::heard("xx", "ganbaru", None);
-            ev.occurred_at_ms = day * 86_400_000;
-            store.insert_word_event(&ev).unwrap();
+            let mut e = TokenEncounter::new("xx", "ganbaru", None);
+            e.occurred_at_ms = day * 86_400_000;
+            store.insert_encounter(&e).unwrap();
         }
     }
 
