@@ -1,0 +1,50 @@
+# `POST /v1/explain`
+
+> A professor-style prose explanation of one word as used in the context of its sentence.
+
+> New here? See the [concepts primer](../README.md).
+
+- **Surface:** daemon (savi-server, localhost)
+- **Auth:** daemon bearer token (`Authorization: Bearer <token>` or `?token=`)
+- **Handler:** `crates/savi-server/src/lib.rs::post_explain`
+
+## Request
+
+Path params: None. Query params: None.
+
+JSON body (`ExplainBody`):
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `term` | string | Yes | Headword to explain (dictionary form, or surface). |
+| `reading` | string \| null | No | Optional reading shown alongside the term in the prompt. |
+| `text` | string | Yes | The sentence the word appears in (the target line). |
+| `prevLines` | array of string | No (defaults `[]`) | Preceding scene lines. |
+| `nextLines` | array of string | No (defaults `[]`) | Following scene lines. |
+| `episodeId` | string \| null | No | Library episode id; loads + summarizes its transcript into the episode gist for scene context. |
+
+## Response
+
+| Status | Meaning |
+| --- | --- |
+| `200 OK` | Body `{ explanation }`. |
+| `401 Unauthorized` | Missing/wrong token. |
+| `500 Internal Server Error` | Explain task join failure. |
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `explanation` | string \| null | The 3–5 sentence explanation, or `null` when no provider is configured or every provider failed (the panel keeps the dictionary entry it already showed). |
+
+```json
+{ "explanation": "Here 黙秘 marks an active refusal to speak rather than mere quiet…" }
+```
+
+## Behaviour
+
+Runs off the request thread (`spawn_blocking`). Resolves the episode gist (same `.enrichment` cache as mining) when `episodeId` is set, then calls `enrichment::explain_word`, which prefers the fast providers (Groq/Cerebras) since this fires interactively on a word tap. The result is cached on disk under `<library>/.explain`, keyed by `(term, sentence, prev, next, gist)`. Returns `null` (not an error) when there is no provider or all fail. No events written; provider keys come from local config / env vars (personal-mode LLM deviation).
+
+## Related
+
+- [`POST /v1/segment`](./post-segment.md) — per-token gloss/grammar for the whole line
+- [`POST /v1/tokenize`](./post-tokenize.md) — rule-based tokenization
+- [`POST /v1/anki/mine`](./post-anki-mine.md) — turns the same word + line into an Anki card

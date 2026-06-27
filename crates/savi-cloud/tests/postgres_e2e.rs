@@ -75,7 +75,7 @@ async fn live_auth_and_postgres_roundtrip() {
 
     // No token → 401 (real verification rejects the missing header).
     let (status, _) =
-        send(&app, Request::builder().uri("/api/words/ja/report").body(Body::empty()).unwrap())
+        send(&app, Request::builder().uri("/v1/words/ja/report").body(Body::empty()).unwrap())
             .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 
@@ -83,7 +83,7 @@ async fn live_auth_and_postgres_roundtrip() {
     let (status, _) = send(
         &app,
         Request::builder()
-            .uri("/api/words/ja/report")
+            .uri("/v1/words/ja/report")
             .header(header::AUTHORIZATION, "Bearer not.a.jwt")
             .body(Body::empty())
             .unwrap(),
@@ -120,7 +120,7 @@ async fn live_auth_and_postgres_roundtrip() {
     let (status, report) = send(
         &app,
         Request::builder()
-            .uri("/api/words/ja/report")
+            .uri("/v1/words/ja/report")
             .header(header::AUTHORIZATION, format!("Bearer {jwt}"))
             .body(Body::empty())
             .unwrap(),

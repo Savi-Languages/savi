@@ -145,12 +145,12 @@ fn post_json(uri: &str, body: serde_json::Value) -> Request<Body> {
 async fn auth_rejects_missing_and_wrong_tokens() {
     let env = test_env();
 
-    let bare = Request::builder().uri("/api/health").body(Body::empty()).unwrap();
+    let bare = Request::builder().uri("/v1/health").body(Body::empty()).unwrap();
     let (status, _) = send(&env, bare).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 
     let wrong = Request::builder()
-        .uri("/api/health")
+        .uri("/v1/health")
         .header(header::AUTHORIZATION, "Bearer nope")
         .body(Body::empty())
         .unwrap();
@@ -167,7 +167,7 @@ async fn episode_transcript_is_stored_and_read_back() {
     let (status, body) = send(
         &env,
         post_json(
-            "/api/episode/transcript",
+            "/v1/episode/transcript",
             serde_json::json!({ "episodeId": "netflix:12345", "content": srt, "format": "srt" }),
         ),
     )
@@ -191,7 +191,7 @@ async fn episode_transcript_rejects_empty_and_sanitizes_format() {
     // Blank content → 400.
     let (status, _) = send(
         &env,
-        post_json("/api/episode/transcript", serde_json::json!({ "episodeId": "x", "content": "  " })),
+        post_json("/v1/episode/transcript", serde_json::json!({ "episodeId": "x", "content": "  " })),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -200,7 +200,7 @@ async fn episode_transcript_rejects_empty_and_sanitizes_format() {
     let (status, _) = send(
         &env,
         post_json(
-            "/api/episode/transcript",
+            "/v1/episode/transcript",
             serde_json::json!({
                 "episodeId": "y",
                 "content": "1\n00:00:00,000 --> 00:00:01,000\nhi\n",
@@ -217,12 +217,12 @@ async fn episode_transcript_rejects_empty_and_sanitizes_format() {
 async fn auth_accepts_header_and_query_token() {
     let env = test_env();
 
-    let (status, body) = send(&env, get("/api/health")).await;
+    let (status, body) = send(&env, get("/v1/health")).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["ok"], true);
 
     let query = Request::builder()
-        .uri(format!("/api/health?token={TOKEN}"))
+        .uri(format!("/v1/health?token={TOKEN}"))
         .body(Body::empty())
         .unwrap();
     let (status, _) = send(&env, query).await;
@@ -264,7 +264,7 @@ async fn episodes_lists_library_with_metadata() {
     write_sidecar(&env, "ep1", Some("xx"), &[(0, "hola mundo", 0, 1500), (1, "adios", 2000, 3000)]);
     write_sidecar(&env, "ep2", None, &[(0, "solo", 0, 900)]);
 
-    let (status, body) = send(&env, get("/api/episodes")).await;
+    let (status, body) = send(&env, get("/v1/episodes")).await;
     assert_eq!(status, StatusCode::OK);
     let eps = body["episodes"].as_array().unwrap();
     assert_eq!(eps.len(), 2);
@@ -283,7 +283,7 @@ async fn episodes_lists_both_subfolder_and_flat_legacy_ids() {
     write_sidecar(&env, "My Show/Chapter One", Some("xx"), &[(0, "uno", 0, 1500), (1, "dos", 1500, 3300)]);
     write_sidecar(&env, "Other Show/Pilot", None, &[(0, "tres", 0, 700)]);
 
-    let (status, body) = send(&env, get("/api/episodes")).await;
+    let (status, body) = send(&env, get("/v1/episodes")).await;
     assert_eq!(status, StatusCode::OK);
     let eps = body["episodes"].as_array().unwrap();
     let ids: Vec<&str> = eps.iter().map(|e| e["id"].as_str().unwrap()).collect();
@@ -305,17 +305,17 @@ async fn synthesis_and_audio_resolve_a_subfolder_id() {
     // The slash inside the id is sent percent-encoded (`%2F`) so it stays one
     // path segment for `{id}` to capture; axum decodes it back to "My Show/
     // Chapter One" in the Path extractor. Spaces are `%20`.
-    let (status, body) = send(&env, get("/api/episodes/My%20Show%2FChapter%20One/synthesis")).await;
+    let (status, body) = send(&env, get("/v1/episodes/My%20Show%2FChapter%20One/synthesis")).await;
     assert_eq!(status, StatusCode::OK, "synthesis body: {body}");
     assert_eq!(body["episodeId"], "My Show/Chapter One");
     assert_eq!(body["new"].as_array().unwrap().len(), 2); // kotoba mono
 
     // audio serves the nested file, with Range support.
-    let (status, _) = send(&env, get("/api/episodes/My%20Show%2FChapter%20One/audio")).await;
+    let (status, _) = send(&env, get("/v1/episodes/My%20Show%2FChapter%20One/audio")).await;
     assert_eq!(status, StatusCode::OK);
 
     let ranged = Request::builder()
-        .uri("/api/episodes/My%20Show%2FChapter%20One/audio")
+        .uri("/v1/episodes/My%20Show%2FChapter%20One/audio")
         .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
         .header(header::RANGE, "bytes=0-3")
         .body(Body::empty())
@@ -331,11 +331,11 @@ async fn get_episode_returns_sidecar_and_404s_unknown() {
     let env = test_env();
     write_sidecar(&env, "ep1", Some("xx"), &[(0, "hola", 0, 1000)]);
 
-    let (status, body) = send(&env, get("/api/episodes/ep1")).await;
+    let (status, body) = send(&env, get("/v1/episodes/ep1")).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["lines"][0]["text"], "hola");
 
-    let (status, _) = send(&env, get("/api/episodes/nope")).await;
+    let (status, _) = send(&env, get("/v1/episodes/nope")).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
@@ -344,11 +344,11 @@ async fn audio_serves_ranges() {
     let env = test_env();
     std::fs::write(env.state.audio_path("ep1"), b"0123456789").unwrap();
 
-    let (status, _) = send(&env, get("/api/episodes/ep1/audio")).await;
+    let (status, _) = send(&env, get("/v1/episodes/ep1/audio")).await;
     assert_eq!(status, StatusCode::OK);
 
     let ranged = Request::builder()
-        .uri("/api/episodes/ep1/audio")
+        .uri("/v1/episodes/ep1/audio")
         .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
         .header(header::RANGE, "bytes=0-3")
         .body(Body::empty())
@@ -369,7 +369,7 @@ async fn heard_writes_exposures_for_all_reportable_lemmas() {
     let (status, body) = send(
         &env,
         post_json(
-            "/api/events/heard",
+            "/v1/events/heard",
             serde_json::json!({ "episodeId": "ep1", "lineId": 0, "mediaTimeMs": 500 }),
         ),
     )
@@ -394,7 +394,7 @@ async fn heard_404s_unknown_line() {
 
     let (status, _) = send(
         &env,
-        post_json("/api/events/heard", serde_json::json!({ "episodeId": "ep1", "lineId": 9 })),
+        post_json("/v1/events/heard", serde_json::json!({ "episodeId": "ep1", "lineId": 9 })),
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -411,7 +411,7 @@ async fn flag_skips_known_lemmas_and_reports_the_rest() {
 
     let (status, body) = send(
         &env,
-        post_json("/api/events/flag", serde_json::json!({ "episodeId": "ep1", "lineId": 0 })),
+        post_json("/v1/events/flag", serde_json::json!({ "episodeId": "ep1", "lineId": 0 })),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -435,13 +435,13 @@ async fn mark_known_makes_lemma_invisible_to_synthesis() {
 
     let (status, body) = send(
         &env,
-        post_json("/api/words/mark-known", serde_json::json!({ "lang": "xx", "lemma": "wakaru" })),
+        post_json("/v1/words/mark-known", serde_json::json!({ "lang": "xx", "lemma": "wakaru" })),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["ok"], true);
 
-    let (status, body) = send(&env, get("/api/episodes/ep1/synthesis")).await;
+    let (status, body) = send(&env, get("/v1/episodes/ep1/synthesis")).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["knownTokens"], 1);
     let new_lemmas: Vec<&str> =
@@ -459,7 +459,7 @@ async fn annotated_returns_tokens_with_lemmas_and_buckets() {
         store.insert_action(&LearningAction::flagged("xx", "shiranai", None)).unwrap();
     }
 
-    let (status, body) = send(&env, get("/api/episodes/ep1/annotated")).await;
+    let (status, body) = send(&env, get("/v1/episodes/ep1/annotated")).await;
     assert_eq!(status, StatusCode::OK, "body: {body}");
     assert_eq!(body["lang"], "xx");
     let tokens = body["lines"][0]["tokens"].as_array().unwrap();
@@ -491,7 +491,7 @@ async fn annotated_400s_when_no_analyzer_for_the_language() {
     let env = test_env();
     // 'zz' has no registered analyzer → the player falls back to plain text.
     write_sidecar(&env, "ep1", Some("zz"), &[(0, "hola", 0, 1000)]);
-    let (status, _) = send(&env, get("/api/episodes/ep1/annotated")).await;
+    let (status, _) = send(&env, get("/v1/episodes/ep1/annotated")).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
@@ -501,7 +501,7 @@ async fn annotated_normalizes_track_language_variants() {
     // The extension reports a CC variant; the base ("xx") has an analyzer, so
     // furigana/coloring still resolves (the real-world ja-CC case).
     write_sidecar(&env, "ep1", Some("xx-CC"), &[(0, "wakaru", 0, 1000)]);
-    let (status, body) = send(&env, get("/api/episodes/ep1/annotated")).await;
+    let (status, body) = send(&env, get("/v1/episodes/ep1/annotated")).await;
     assert_eq!(status, StatusCode::OK, "body: {body}");
     assert_eq!(body["lang"], "xx");
     assert_eq!(body["lines"][0]["tokens"][0]["text"], "wakaru");
@@ -512,7 +512,7 @@ async fn synthesis_uses_default_lang_when_sidecar_has_none() {
     let env = test_env();
     write_sidecar(&env, "ep1", None, &[(0, "kotoba", 0, 1000)]);
 
-    let (status, body) = send(&env, get("/api/episodes/ep1/synthesis")).await;
+    let (status, body) = send(&env, get("/v1/episodes/ep1/synthesis")).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["lang"], "xx");
 }
@@ -523,7 +523,7 @@ async fn synthesis_uses_default_lang_when_sidecar_has_none() {
 async fn dict_looks_up_japanese_and_empties_other_languages() {
     let env = test_env();
     // 猫 (cat), percent-encoded.
-    let (status, body) = send(&env, get("/api/dict/ja/%E7%8C%AB")).await;
+    let (status, body) = send(&env, get("/v1/dict/ja/%E7%8C%AB")).await;
     assert_eq!(status, StatusCode::OK, "body: {body}");
     assert_eq!(body["term"], "猫");
     let glosses: Vec<String> = body["entries"]
@@ -537,11 +537,11 @@ async fn dict_looks_up_japanese_and_empties_other_languages() {
     assert!(glosses.iter().any(|g| g.contains("cat")), "expected 'cat', got {glosses:?}");
 
     // ja-CC normalizes to ja and still resolves.
-    let (_, body) = send(&env, get("/api/dict/ja-CC/%E7%8C%AB")).await;
+    let (_, body) = send(&env, get("/v1/dict/ja-CC/%E7%8C%AB")).await;
     assert!(!body["entries"].as_array().unwrap().is_empty());
 
     // No dictionary for other languages yet → empty (graceful).
-    let (status, body) = send(&env, get("/api/dict/es/gato")).await;
+    let (status, body) = send(&env, get("/v1/dict/es/gato")).await;
     assert_eq!(status, StatusCode::OK);
     assert!(body["entries"].as_array().unwrap().is_empty());
 }
@@ -551,7 +551,7 @@ async fn tokenize_splits_a_line_into_tokens() {
     let env = test_env();
     let (status, body) = send(
         &env,
-        post_json("/api/tokenize", serde_json::json!({ "lang": "xx", "text": "wakaru shiranai" })),
+        post_json("/v1/tokenize", serde_json::json!({ "lang": "xx", "text": "wakaru shiranai" })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body: {body}");
@@ -565,7 +565,7 @@ async fn tokenize_splits_a_line_into_tokens() {
 
     // No analyzer for the language → 400, so the extension shows no popup.
     let (status, _) =
-        send(&env, post_json("/api/tokenize", serde_json::json!({ "lang": "zz", "text": "x" }))).await;
+        send(&env, post_json("/v1/tokenize", serde_json::json!({ "lang": "zz", "text": "x" }))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
@@ -576,20 +576,20 @@ async fn segment_falls_back_to_rule_based_and_keeps_the_line_intact() {
     // provider call, no network) → the endpoint returns the rule-based tokens.
     let (status, body) = send(
         &env,
-        post_json("/api/segment", serde_json::json!({ "lang": "xx", "text": "wakaru shiranai" })),
+        post_json("/v1/segment", serde_json::json!({ "lang": "xx", "text": "wakaru shiranai" })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body: {body}");
     assert_eq!(body["ai"], false);
     let tokens = body["tokens"].as_array().unwrap();
-    assert_eq!(tokens.len(), 3, "two words + the gap token, same as /api/tokenize");
+    assert_eq!(tokens.len(), 3, "two words + the gap token, same as /v1/tokenize");
     // Offset invariant at the HTTP boundary: surfaces join back to the line.
     let joined: String = tokens.iter().map(|t| t["text"].as_str().unwrap()).collect();
     assert_eq!(joined, "wakaru shiranai");
 
-    // No analyzer for the language → 400 (matches /api/tokenize).
+    // No analyzer for the language → 400 (matches /v1/tokenize).
     let (status, _) =
-        send(&env, post_json("/api/segment", serde_json::json!({ "lang": "zz", "text": "x" }))).await;
+        send(&env, post_json("/v1/segment", serde_json::json!({ "lang": "zz", "text": "x" }))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
@@ -630,7 +630,7 @@ async fn ingest_condenses_and_registers_episode() {
     let (status, body) = send(
         &env,
         post_json(
-            "/api/ingest",
+            "/v1/ingest",
             serde_json::json!({
                 "episodeId": "ep-test",
                 "subtitlePath": srt,
@@ -645,7 +645,7 @@ async fn ingest_condenses_and_registers_episode() {
     assert_eq!(body["totalLines"], 2);
 
     // Sidecar metadata patched + episode listed.
-    let (_, listing) = send(&env, get("/api/episodes")).await;
+    let (_, listing) = send(&env, get("/v1/episodes")).await;
     let eps = listing["episodes"].as_array().unwrap();
     assert_eq!(eps.len(), 1);
     assert_eq!(eps[0]["title"], "Test Episode");
@@ -653,7 +653,7 @@ async fn ingest_condenses_and_registers_episode() {
     assert!(env.state.audio_path("ep-test").exists());
 
     // And the loop closes: synthesis works on the ingested episode.
-    let (status, report) = send(&env, get("/api/episodes/ep-test/synthesis")).await;
+    let (status, report) = send(&env, get("/v1/episodes/ep-test/synthesis")).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(report["new"].as_array().unwrap().len(), 4); // hola mundo adios amigo
 }
@@ -671,7 +671,7 @@ async fn words_report_exposes_graduation_candidacy() {
         }
     }
 
-    let (status, body) = send(&env, get("/api/words/xx/report")).await;
+    let (status, body) = send(&env, get("/v1/words/xx/report")).await;
     assert_eq!(status, StatusCode::OK);
     let entry = &body["wordBox"].as_array().unwrap()[0];
     assert_eq!(entry["lemma"], "ganbaru");
@@ -707,7 +707,7 @@ async fn static_spa_serves_unauthenticated_with_index_fallback() {
 
     // …while the API stays tokened.
     let res = app
-        .oneshot(Request::builder().uri("/api/episodes").body(Body::empty()).unwrap())
+        .oneshot(Request::builder().uri("/v1/episodes").body(Body::empty()).unwrap())
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
@@ -809,7 +809,7 @@ async fn recap_builds_reel_from_flagged_words_and_serves_it_with_ranges() {
     let (status, body) = send(
         &env,
         post_json(
-            "/api/ingest",
+            "/v1/ingest",
             serde_json::json!({
                 "episodeId": "ep-recap",
                 "subtitlePath": srt,
@@ -824,14 +824,14 @@ async fn recap_builds_reel_from_flagged_words_and_serves_it_with_ranges() {
     // Flag line 0 → word box {hola, mundo} drives the selection.
     let (status, _) = send(
         &env,
-        post_json("/api/events/flag", serde_json::json!({ "episodeId": "ep-recap", "lineId": 0 })),
+        post_json("/v1/events/flag", serde_json::json!({ "episodeId": "ep-recap", "lineId": 0 })),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
 
     let (status, body) = send(
         &env,
-        post_json("/api/episodes/ep-recap/recap", serde_json::json!({ "limit": 8, "repeat": 2 })),
+        post_json("/v1/episodes/ep-recap/recap", serde_json::json!({ "limit": 8, "repeat": 2 })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body: {body}");
@@ -845,11 +845,11 @@ async fn recap_builds_reel_from_flagged_words_and_serves_it_with_ranges() {
     assert!(env.state.recap_audio_path("ep-recap").is_file(), "recap m4a must exist");
 
     // Served like episode audio: 200, and 206 on a Range request.
-    let (status, _) = send(&env, get("/api/episodes/ep-recap/recap/audio")).await;
+    let (status, _) = send(&env, get("/v1/episodes/ep-recap/recap/audio")).await;
     assert_eq!(status, StatusCode::OK);
 
     let ranged = Request::builder()
-        .uri("/api/episodes/ep-recap/recap/audio")
+        .uri("/v1/episodes/ep-recap/recap/audio")
         .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
         .header(header::RANGE, "bytes=0-3")
         .body(Body::empty())
@@ -865,12 +865,12 @@ async fn recap_audio_404s_when_no_recap_was_built() {
     let env = test_env();
     write_sidecar(&env, "ep1", Some("xx"), &[(0, "hola", 0, 1000)]);
 
-    let (status, _) = send(&env, get("/api/episodes/ep1/recap/audio")).await;
+    let (status, _) = send(&env, get("/v1/episodes/ep1/recap/audio")).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     // And building a recap for an unknown episode 404s too.
     let (status, _) =
-        send(&env, post_json("/api/episodes/nope/recap", serde_json::json!({}))).await;
+        send(&env, post_json("/v1/episodes/nope/recap", serde_json::json!({}))).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
@@ -881,7 +881,7 @@ async fn recap_400s_when_episode_has_no_recap_worthy_words() {
     write_sidecar(&env, "ep1", Some("xx"), &[(0, "noise_wa noise_desu", 0, 1000)]);
 
     let (status, body) =
-        send(&env, post_json("/api/episodes/ep1/recap", serde_json::json!({}))).await;
+        send(&env, post_json("/v1/episodes/ep1/recap", serde_json::json!({}))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "body: {body}");
 }
 
@@ -899,7 +899,7 @@ async fn capture_session_through_routes_produces_an_episode() {
     let (status, body) = send(
         &env,
         post_json(
-            "/api/capture/start",
+            "/v1/capture/start",
             serde_json::json!({
                 "episodeId": "netflix:cap-route-ep",
                 "show": "Demo Show",
@@ -928,7 +928,7 @@ async fn capture_session_through_routes_produces_an_episode() {
         let req = Request::builder()
             .method("POST")
             .uri(format!(
-                "/api/capture/chunk?captureId={capture_id}&segmentId=s0&mediaTimeMs=0&rate=1"
+                "/v1/capture/chunk?captureId={capture_id}&segmentId=s0&mediaTimeMs=0&rate=1"
             ))
             .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
             .header(header::CONTENT_TYPE, "audio/wav")
@@ -941,7 +941,7 @@ async fn capture_session_through_routes_produces_an_episode() {
     let (status, _) = send(
         &env,
         post_json(
-            "/api/capture/subtitles",
+            "/v1/capture/subtitles",
             serde_json::json!({
                 "captureId": capture_id,
                 "content": "1\n00:00:00,500 --> 00:00:02,000\nhola mundo\n",
@@ -954,7 +954,7 @@ async fn capture_session_through_routes_produces_an_episode() {
 
     let (status, body) = send(
         &env,
-        post_json("/api/capture/finish", serde_json::json!({ "captureId": capture_id })),
+        post_json("/v1/capture/finish", serde_json::json!({ "captureId": capture_id })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "finish body: {body}");
@@ -965,7 +965,7 @@ async fn capture_session_through_routes_produces_an_episode() {
 
     // The captured episode is a first-class library citizen under its show
     // folder (not a flat root file).
-    let (_, listing) = send(&env, get("/api/episodes")).await;
+    let (_, listing) = send(&env, get("/v1/episodes")).await;
     let ids: Vec<&str> = listing["episodes"]
         .as_array()
         .unwrap()
@@ -977,7 +977,7 @@ async fn capture_session_through_routes_produces_an_episode() {
     // Finishing twice is a clean 404, not a panic.
     let (status, _) = send(
         &env,
-        post_json("/api/capture/finish", serde_json::json!({ "captureId": capture_id })),
+        post_json("/v1/capture/finish", serde_json::json!({ "captureId": capture_id })),
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -988,14 +988,14 @@ async fn capture_finish_without_subtitles_is_a_clear_400() {
     let env = capture_test_env();
     let (_, body) = send(
         &env,
-        post_json("/api/capture/start", serde_json::json!({ "episodeId": "cap-nosubs" })),
+        post_json("/v1/capture/start", serde_json::json!({ "episodeId": "cap-nosubs" })),
     )
     .await;
     let capture_id = body["captureId"].as_str().unwrap().to_string();
 
     let req = Request::builder()
         .method("POST")
-        .uri(format!("/api/capture/chunk?captureId={capture_id}&segmentId=s0&mediaTimeMs=0&rate=1"))
+        .uri(format!("/v1/capture/chunk?captureId={capture_id}&segmentId=s0&mediaTimeMs=0&rate=1"))
         .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
         .body(Body::from(vec![0u8; 16]))
         .unwrap();
@@ -1004,7 +1004,7 @@ async fn capture_finish_without_subtitles_is_a_clear_400() {
 
     let (status, body) = send(
         &env,
-        post_json("/api/capture/finish", serde_json::json!({ "captureId": capture_id })),
+        post_json("/v1/capture/finish", serde_json::json!({ "captureId": capture_id })),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -1025,7 +1025,7 @@ async fn capture_start_twice_returns_same_capture_id_and_resumes() {
 
     let start = |show: &str| {
         post_json(
-            "/api/capture/start",
+            "/v1/capture/start",
             serde_json::json!({
                 "episodeId": "netflix:resume-me",
                 "show": show,
@@ -1063,7 +1063,7 @@ async fn capture_take(
     let (status, body) = send(
         env,
         post_json(
-            "/api/capture/start",
+            "/v1/capture/start",
             serde_json::json!({ "episodeId": episode_id, "show": show, "title": title, "lang": "xx" }),
         ),
     )
@@ -1082,7 +1082,7 @@ async fn capture_take(
     let req = Request::builder()
         .method("POST")
         .uri(format!(
-            "/api/capture/chunk?captureId={capture_id}&segmentId=s0&mediaTimeMs={seg_media_ms}&rate=1"
+            "/v1/capture/chunk?captureId={capture_id}&segmentId=s0&mediaTimeMs={seg_media_ms}&rate=1"
         ))
         .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
         .header(header::CONTENT_TYPE, "audio/wav")
@@ -1094,7 +1094,7 @@ async fn capture_take(
     let (status, _) = send(
         env,
         post_json(
-            "/api/capture/subtitles",
+            "/v1/capture/subtitles",
             serde_json::json!({ "captureId": capture_id, "content": subtitles, "format": "srt" }),
         ),
     )
@@ -1103,7 +1103,7 @@ async fn capture_take(
 
     let (status, body) = send(
         env,
-        post_json("/api/capture/finish", serde_json::json!({ "captureId": capture_id })),
+        post_json("/v1/capture/finish", serde_json::json!({ "captureId": capture_id })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "finish body: {body}");
@@ -1142,7 +1142,7 @@ async fn takes_accumulate_across_captures_and_dashboard_edits_rebuild() {
             .unwrap()
             .clone()
     };
-    let (_, listing) = send(&env, get("/api/episodes")).await;
+    let (_, listing) = send(&env, get("/v1/episodes")).await;
     assert_eq!(find_ep(&listing)["takeCount"], 1, "one capture → one take");
 
     // Second watch of the SAME episode: media 1..3s (overlaps 1..2s) + a new
@@ -1152,11 +1152,11 @@ async fn takes_accumulate_across_captures_and_dashboard_edits_rebuild() {
     assert_eq!(b2["episodeId"], "Takes Show/Multi", "same episode → same deliverable");
     assert_eq!(b2["totalLines"], 2, "union 0..3s keeps both lines");
 
-    let (_, listing) = send(&env, get("/api/episodes")).await;
+    let (_, listing) = send(&env, get("/v1/episodes")).await;
     assert_eq!(find_ep(&listing)["takeCount"], 2, "re-watch appended a second take");
 
     // List takes: two, in priority order, with their covered ranges.
-    let (status, takes) = send(&env, get(&format!("/api/episodes/{id}/takes"))).await;
+    let (status, takes) = send(&env, get(&format!("/v1/episodes/{id}/takes"))).await;
     assert_eq!(status, StatusCode::OK, "takes body: {takes}");
     assert_eq!(takes["libraryId"], "Takes Show/Multi");
     let max_ms = takes["episodeMaxMs"].as_i64().unwrap();
@@ -1171,10 +1171,10 @@ async fn takes_accumulate_across_captures_and_dashboard_edits_rebuild() {
     assert!(arr[0]["enabled"].as_bool().unwrap() && arr[1]["enabled"].as_bool().unwrap());
 
     // Preview a take's audio — 200, and a Range request 206.
-    let (status, _) = send(&env, get(&format!("/api/episodes/{id}/takes/take-0001/audio"))).await;
+    let (status, _) = send(&env, get(&format!("/v1/episodes/{id}/takes/take-0001/audio"))).await;
     assert_eq!(status, StatusCode::OK);
     let ranged = Request::builder()
-        .uri(format!("/api/episodes/{id}/takes/take-0001/audio"))
+        .uri(format!("/v1/episodes/{id}/takes/take-0001/audio"))
         .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
         .header(header::RANGE, "bytes=0-3")
         .body(Body::empty())
@@ -1186,7 +1186,7 @@ async fn takes_accumulate_across_captures_and_dashboard_edits_rebuild() {
     let (status, body) = send(
         &env,
         post_json(
-            &format!("/api/episodes/{id}/takes/select"),
+            &format!("/v1/episodes/{id}/takes/select"),
             serde_json::json!({ "enabled": { "take-0002": false } }),
         ),
     )
@@ -1195,26 +1195,26 @@ async fn takes_accumulate_across_captures_and_dashboard_edits_rebuild() {
     assert_eq!(body["totalLines"], 1, "only take 1's line remains");
 
     // Deleting the only enabled take is refused.
-    let (status, _) = send(&env, delete_req(&format!("/api/episodes/{id}/takes/take-0001"))).await;
+    let (status, _) = send(&env, delete_req(&format!("/v1/episodes/{id}/takes/take-0001"))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
     // Re-enable + reorder (take 2 wins overlaps), then delete take 1 → ok.
     let (status, _) = send(
         &env,
         post_json(
-            &format!("/api/episodes/{id}/takes/select"),
+            &format!("/v1/episodes/{id}/takes/select"),
             serde_json::json!({ "order": ["take-0002", "take-0001"], "enabled": { "take-0002": true } }),
         ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let (status, _) = send(&env, delete_req(&format!("/api/episodes/{id}/takes/take-0001"))).await;
+    let (status, _) = send(&env, delete_req(&format!("/v1/episodes/{id}/takes/take-0001"))).await;
     assert_eq!(status, StatusCode::OK);
 
     // One take left; deleting it is refused (can't remove the only take).
-    let (_, takes) = send(&env, get(&format!("/api/episodes/{id}/takes"))).await;
+    let (_, takes) = send(&env, get(&format!("/v1/episodes/{id}/takes"))).await;
     assert_eq!(takes["takes"].as_array().unwrap().len(), 1);
-    let (status, _) = send(&env, delete_req(&format!("/api/episodes/{id}/takes/take-0002"))).await;
+    let (status, _) = send(&env, delete_req(&format!("/v1/episodes/{id}/takes/take-0002"))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
@@ -1224,13 +1224,13 @@ async fn takes_accumulate_across_captures_and_dashboard_edits_rebuild() {
 async fn anki_routes_map_connection_failure_to_bad_gateway() {
     let env = test_env();
 
-    let (status, _) = send(&env, get("/api/anki/decks")).await;
+    let (status, _) = send(&env, get("/v1/anki/decks")).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
 
     let (status, _) = send(
         &env,
         post_json(
-            "/api/anki/import",
+            "/v1/anki/import",
             serde_json::json!({ "lang": "xx", "deck": "Mining", "wordField": "Word" }),
         ),
     )

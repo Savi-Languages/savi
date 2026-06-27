@@ -71,13 +71,13 @@ describe("auth token", () => {
   it("sends Authorization: Bearer when savi.token is set", async () => {
     const { client, storage, calls } = makeClient();
     storage.setItem(TOKEN_KEY, "sekrit");
-    await client.getJson("/api/episodes");
+    await client.getJson("/v1/episodes");
     expect(headerOf(calls[0], "authorization")).toBe("Bearer sekrit");
   });
 
   it("omits the Authorization header when no token is stored", async () => {
     const { client, calls } = makeClient();
-    await client.getJson("/api/episodes");
+    await client.getJson("/v1/episodes");
     expect(headerOf(calls[0], "authorization")).toBeUndefined();
   });
 
@@ -93,19 +93,19 @@ describe("auth token", () => {
 describe("getJson / postJson", () => {
   it("GETs base + path and parses JSON", async () => {
     const { client, calls } = makeClient(() => ({ json: { hello: "world" } }));
-    const out = await client.getJson<{ hello: string }>("/api/episodes");
-    expect(calls[0].url).toBe("http://default.local/api/episodes");
+    const out = await client.getJson<{ hello: string }>("/v1/episodes");
+    expect(calls[0].url).toBe("http://default.local/v1/episodes");
     expect(calls[0].init?.method ?? "GET").toBe("GET");
     expect(out).toEqual({ hello: "world" });
   });
 
   it("POSTs a JSON body with content-type", async () => {
     const { client, calls } = makeClient(() => ({ json: { ok: true } }));
-    const out = await client.postJson<{ ok: boolean }>("/api/words/mark-known", {
+    const out = await client.postJson<{ ok: boolean }>("/v1/words/mark-known", {
       lang: "ja",
       lemma: "屋根裏",
     });
-    expect(calls[0].url).toBe("http://default.local/api/words/mark-known");
+    expect(calls[0].url).toBe("http://default.local/v1/words/mark-known");
     expect(calls[0].init?.method).toBe("POST");
     expect(headerOf(calls[0], "content-type")).toBe("application/json");
     expect(JSON.parse(String(calls[0].init?.body))).toEqual({ lang: "ja", lemma: "屋根裏" });
@@ -114,7 +114,7 @@ describe("getJson / postJson", () => {
 
   it("throws ApiError with the HTTP status on non-2xx", async () => {
     const { client } = makeClient(() => ({ status: 401, json: { error: "nope" } }));
-    const err = await client.getJson("/api/episodes").catch((e: unknown) => e);
+    const err = await client.getJson("/v1/episodes").catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ApiError);
     expect((err as ApiError).status).toBe(401);
   });
@@ -126,18 +126,18 @@ describe("audioUrl", () => {
     storage.setItem(BASE_URL_KEY, "https://savi-mac.local:8443");
     storage.setItem(TOKEN_KEY, "to/ken+x");
     expect(client.audioUrl("ep1")).toBe(
-      "https://savi-mac.local:8443/api/episodes/ep1/audio?token=to%2Fken%2Bx",
+      "https://savi-mac.local:8443/v1/episodes/ep1/audio?token=to%2Fken%2Bx",
     );
   });
 
   it("omits the query param when no token is stored", () => {
     const { client } = makeClient();
-    expect(client.audioUrl("ep1")).toBe("http://default.local/api/episodes/ep1/audio");
+    expect(client.audioUrl("ep1")).toBe("http://default.local/v1/episodes/ep1/audio");
   });
 
   it("escapes the episode id", () => {
     const { client } = makeClient();
-    expect(client.audioUrl("a b")).toBe("http://default.local/api/episodes/a%20b/audio");
+    expect(client.audioUrl("a b")).toBe("http://default.local/v1/episodes/a%20b/audio");
   });
 });
 
@@ -147,21 +147,21 @@ describe("recapAudioUrl", () => {
     storage.setItem(BASE_URL_KEY, "https://savi-mac.local:8443");
     storage.setItem(TOKEN_KEY, "to/ken+x");
     expect(client.recapAudioUrl("ep1")).toBe(
-      "https://savi-mac.local:8443/api/episodes/ep1/recap/audio?token=to%2Fken%2Bx",
+      "https://savi-mac.local:8443/v1/episodes/ep1/recap/audio?token=to%2Fken%2Bx",
     );
   });
 
   it("omits the query param when no token is stored", () => {
     const { client } = makeClient();
     expect(client.recapAudioUrl("ep1")).toBe(
-      "http://default.local/api/episodes/ep1/recap/audio",
+      "http://default.local/v1/episodes/ep1/recap/audio",
     );
   });
 
   it("escapes the episode id", () => {
     const { client } = makeClient();
     expect(client.recapAudioUrl("a b")).toBe(
-      "http://default.local/api/episodes/a%20b/recap/audio",
+      "http://default.local/v1/episodes/a%20b/recap/audio",
     );
   });
 });
@@ -172,14 +172,14 @@ describe("takeAudioUrl", () => {
     storage.setItem(BASE_URL_KEY, "https://savi-mac.local:8443");
     storage.setItem(TOKEN_KEY, "to/ken+x");
     expect(client.takeAudioUrl("My Show/Ep", "take-0001")).toBe(
-      "https://savi-mac.local:8443/api/episodes/My%20Show%2FEp/takes/take-0001/audio?token=to%2Fken%2Bx",
+      "https://savi-mac.local:8443/v1/episodes/My%20Show%2FEp/takes/take-0001/audio?token=to%2Fken%2Bx",
     );
   });
 
   it("omits the query param when no token is stored", () => {
     const { client } = makeClient();
     expect(client.takeAudioUrl("ep1", "take-0002")).toBe(
-      "http://default.local/api/episodes/ep1/takes/take-0002/audio",
+      "http://default.local/v1/episodes/ep1/takes/take-0002/audio",
     );
   });
 });
@@ -190,7 +190,7 @@ describe("takes endpoints", () => {
       json: { libraryId: "My Show/Ep", episodeMaxMs: 3000, takes: [] },
     }));
     const out = await client.getTakes("My Show/Ep");
-    expect(calls[0].url).toBe("http://default.local/api/episodes/My%20Show%2FEp/takes");
+    expect(calls[0].url).toBe("http://default.local/v1/episodes/My%20Show%2FEp/takes");
     expect(calls[0].init?.method ?? "GET").toBe("GET");
     expect(out.libraryId).toBe("My Show/Ep");
   });
@@ -203,7 +203,7 @@ describe("takes endpoints", () => {
       order: ["take-0002", "take-0001"],
       enabled: { "take-0001": false },
     });
-    expect(calls[0].url).toBe("http://default.local/api/episodes/ep1/takes/select");
+    expect(calls[0].url).toBe("http://default.local/v1/episodes/ep1/takes/select");
     expect(calls[0].init?.method).toBe("POST");
     expect(JSON.parse(String(calls[0].init?.body))).toEqual({
       order: ["take-0002", "take-0001"],
@@ -218,7 +218,7 @@ describe("takes endpoints", () => {
     }));
     await client.deleteTake("My Show/Ep", "take-0001");
     expect(calls[0].url).toBe(
-      "http://default.local/api/episodes/My%20Show%2FEp/takes/take-0001",
+      "http://default.local/v1/episodes/My%20Show%2FEp/takes/take-0001",
     );
     expect(calls[0].init?.method).toBe("DELETE");
   });
@@ -232,7 +232,7 @@ describe("takes endpoints", () => {
 });
 
 describe("wordsReport", () => {
-  it("GETs /api/words/{lang}/report and parses the buckets", async () => {
+  it("GETs /v1/words/{lang}/report and parses the buckets", async () => {
     const summary = {
       lemma: "屋根裏",
       exposures: 4,
@@ -242,7 +242,7 @@ describe("wordsReport", () => {
     };
     const { client, calls } = makeClient(() => ({ json: { new: [], wordBox: [summary] } }));
     const out = await client.wordsReport("ja");
-    expect(calls[0].url).toBe("http://default.local/api/words/ja/report");
+    expect(calls[0].url).toBe("http://default.local/v1/words/ja/report");
     expect(calls[0].init?.method ?? "GET").toBe("GET");
     expect(out).toEqual({ new: [], wordBox: [summary] });
   });
@@ -250,7 +250,7 @@ describe("wordsReport", () => {
   it("escapes the language code", async () => {
     const { client, calls } = makeClient(() => ({ json: { new: [], wordBox: [] } }));
     await client.wordsReport("a b");
-    expect(calls[0].url).toBe("http://default.local/api/words/a%20b/report");
+    expect(calls[0].url).toBe("http://default.local/v1/words/a%20b/report");
   });
 });
 
@@ -258,7 +258,7 @@ describe("getDict", () => {
   it("GETs the dict path with encoded lang + term", async () => {
     const { client, calls } = makeClient(() => ({ json: { lang: "ja", term: "猫", entries: [] } }));
     const out = await client.getDict("ja-CC", "猫");
-    expect(calls[0].url).toBe("http://default.local/api/dict/ja-CC/%E7%8C%AB");
+    expect(calls[0].url).toBe("http://default.local/v1/dict/ja-CC/%E7%8C%AB");
     expect(out.term).toBe("猫");
   });
 });
@@ -267,7 +267,7 @@ describe("getAnnotated", () => {
   it("GETs the annotated path with an escaped id", async () => {
     const { client, calls } = makeClient(() => ({ json: { lang: "ja", lines: [] } }));
     const out = await client.getAnnotated("My Show/Ep");
-    expect(calls[0].url).toBe("http://default.local/api/episodes/My%20Show%2FEp/annotated");
+    expect(calls[0].url).toBe("http://default.local/v1/episodes/My%20Show%2FEp/annotated");
     expect(calls[0].init?.method ?? "GET").toBe("GET");
     expect(out.lang).toBe("ja");
   });
@@ -286,7 +286,7 @@ describe("buildRecap", () => {
       json: { recapPath: "/lib/ep1.recap.m4a", words: ["散歩"], durationMs: 12_000 },
     }));
     const out = await client.buildRecap("ep1");
-    expect(calls[0].url).toBe("http://default.local/api/episodes/ep1/recap");
+    expect(calls[0].url).toBe("http://default.local/v1/episodes/ep1/recap");
     expect(calls[0].init?.method).toBe("POST");
     expect(JSON.parse(String(calls[0].init?.body))).toEqual({});
     expect(out).toEqual({ recapPath: "/lib/ep1.recap.m4a", words: ["散歩"], durationMs: 12_000 });
@@ -297,7 +297,7 @@ describe("buildRecap", () => {
       json: { recapPath: "p", words: [], durationMs: 0 },
     }));
     await client.buildRecap("a b", { limit: 5, repeat: 2 });
-    expect(calls[0].url).toBe("http://default.local/api/episodes/a%20b/recap");
+    expect(calls[0].url).toBe("http://default.local/v1/episodes/a%20b/recap");
     expect(JSON.parse(String(calls[0].init?.body))).toEqual({ limit: 5, repeat: 2 });
   });
 
@@ -323,14 +323,14 @@ describe("typed endpoint helpers", () => {
     await client.wordsReport("ja");
     await client.buildRecap("ep1");
     expect(calls.map((c) => c.url)).toEqual([
-      "http://default.local/api/episodes",
-      "http://default.local/api/episodes/ep1",
-      "http://default.local/api/episodes/ep1/synthesis",
-      "http://default.local/api/events/heard",
-      "http://default.local/api/events/flag",
-      "http://default.local/api/words/mark-known",
-      "http://default.local/api/words/ja/report",
-      "http://default.local/api/episodes/ep1/recap",
+      "http://default.local/v1/episodes",
+      "http://default.local/v1/episodes/ep1",
+      "http://default.local/v1/episodes/ep1/synthesis",
+      "http://default.local/v1/events/heard",
+      "http://default.local/v1/events/flag",
+      "http://default.local/v1/words/mark-known",
+      "http://default.local/v1/words/ja/report",
+      "http://default.local/v1/episodes/ep1/recap",
     ]);
     expect(JSON.parse(String(calls[3].init?.body))).toEqual({
       episodeId: "ep1",

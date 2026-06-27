@@ -91,21 +91,21 @@ Add-ons; if missing, add code `2055492159`, restart). AnkiConnect listens on
 ```sh
 # See your decks
 curl -s -H "Authorization: Bearer $TOKEN" \
-  http://localhost:4670/api/anki/decks | python3 -m json.tool
+  http://localhost:4670/v1/anki/decks | python3 -m json.tool
 
 # Import one deck. word_field = the note field holding the target word
 # (e.g. "Word", "Expression", "Front"). Mature cards (interval >= 21d) seed
 # Known; younger/suspended seed the word box. Re-running is safe + idempotent.
 curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"lang":"ja","deck":"YOUR DECK NAME","wordField":"Word"}' \
-  http://localhost:4670/api/anki/import | python3 -m json.tool
+  http://localhost:4670/v1/anki/import | python3 -m json.tool
 ```
 
 **Pass criteria**
 
 - The response `report` shows `imported` > 0 and the skip counts
   (`skipped_empty`, `skipped_sentence`) look sane for your deck.
-- `GET /api/words/ja/report` (or the player's 箱 view, section 3) now shows your
+- `GET /v1/words/ja/report` (or the player's 箱 view, section 3) now shows your
   known words excluded and seen-not-known words in the word box.
 - Field cleaning worked: furigana like `漢字[かんじ]` imported as `漢字`, not the
   bracket form. Sentence-shaped notes were skipped, not imported as one "word".
@@ -158,7 +158,7 @@ paths from step B (absolute paths):
 
 Note the **token** already in that file. Re-run `pnpm tauri dev`. The app now
 serves the player over HTTPS on the LAN. (Ingest a couple of episodes first via
-section 1, or `POST /api/ingest` with a subtitle + audio file, so there's
+section 1, or `POST /v1/ingest` with a subtitle + audio file, so there's
 something to download.)
 
 **D. Trust the CA on the iPhone**

@@ -1,0 +1,49 @@
+# `POST /v1/capture/chunk`
+
+> Append one MediaRecorder audio chunk to a capture session's media-time-keyed segment.
+
+> New here? See the [concepts primer](../README.md).
+
+- **Surface:** daemon (savi-server, localhost)
+- **Auth:** daemon bearer token (`Authorization: Bearer <token>` or `?token=`)
+- **Handler:** `crates/savi-server/src/lib.rs::post_capture_chunk`
+
+## Request
+
+Path params: None.
+
+Query params (`CaptureChunkQuery`):
+
+| Param | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `captureId` | string | Yes | The session id from `/v1/capture/start`. |
+| `segmentId` | string | Yes | Segment this chunk belongs to. A new `segmentId` starts a new segment; chunks with an existing one append. |
+| `mediaTimeMs` | integer (i64) | No (defaults `0`) | Media-time offset of the segment start. Read from the FIRST chunk of a segment; ignored on appends. |
+| `rate` | float (f32) | No (defaults `1.0`) | Playback rate the segment was recorded at. Read from the first chunk; ignored on appends. (Rates outside 0.5–2.0 are rejected later, at finish, not here.) |
+| `token` | string | No | Auth token via query; consumed by the auth middleware and tolerated here. |
+
+**Body:** raw bytes (`audio/webm` from MediaRecorder, or any ffmpeg-readable container) — NOT JSON. The route raises the body limit to **32 MiB** (`DefaultBodyLimit::max(32 * 1024 * 1024)`) for this endpoint only.
+
+## Response
+
+| Status | Meaning |
+| --- | --- |
+| `200 OK` | Body `{ bytes }` — bytes written this call. |
+| `400 Bad Request` | Body exceeds the 32 MiB limit (axum `DefaultBodyLimit`). |
+| `401 Unauthorized` | Missing/wrong token. |
+| `404 Not Found` | Unknown `captureId` (`{ "error": "unknown capture session" }`). |
+| `500 Internal Server Error` | Disk write / manifest write failure. |
+
+```json
+{ "bytes": 65536 }
+```
+
+## Behaviour
+
+Delegates to `CaptureManager::append_chunk` (`crates/savi-server/src/capture.rs`). The first chunk of a `segmentId` creates the segment (recording its `mediaTimeMs` + `rate`) and a `<segmentId>.webm` file under the working dir; later chunks open it `append` and add bytes. The session's `manifest.json` is rewritten atomically after every chunk so a daemon restart recovers the exact byte/rate/media-time state (the `.webm` bytes themselves were never lost). Wall-clock never enters the timeline math — each segment is placed at its media-time offset at finish, so pauses/replays can't desync audio from subtitle timestamps. No event rows written.
+
+## Related
+
+- [`POST /v1/capture/start`](./post-capture-start.md) — obtain the `captureId`
+- [`POST /v1/capture/subtitles`](./post-capture-subtitles.md) — attach the subtitle track
+- [`POST /v1/capture/finish`](./post-capture-finish.md) — stitch the segments into a take

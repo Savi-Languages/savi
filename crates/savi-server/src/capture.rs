@@ -8,17 +8,17 @@
 //! subtitle timestamps (design doc, Milestone 2).
 //!
 //! Contract (all under the bearer token, like every /api route):
-//!   POST /api/capture/start    {episodeId, show?, title?, lang?} → {captureId}
+//!   POST /v1/capture/start    {episodeId, show?, title?, lang?} → {captureId}
 //!     captureId = safe(episodeId), deterministic — resend the same
 //!     episodeId to RESUME (append to the existing session). episodeId may
 //!     contain ':' (e.g. "netflix:81932329") and is NOT run through valid_id.
 //!     show/title set the output path <show>/<episode>.m4a.
-//!   POST /api/capture/chunk?captureId=&segmentId=&mediaTimeMs=&rate=
+//!   POST /v1/capture/chunk?captureId=&segmentId=&mediaTimeMs=&rate=
 //!        raw body bytes (audio/webm from MediaRecorder; any
 //!        ffmpeg-readable container works) — mediaTimeMs/rate are read
 //!        from the FIRST chunk of a segment, ignored on appends
-//!   POST /api/capture/subtitles {captureId, content, format: "srt"|"vtt"}
-//!   POST /api/capture/finish   {captureId} → stitch → condense → episode
+//!   POST /v1/capture/subtitles {captureId, content, format: "srt"|"vtt"}
+//!   POST /v1/capture/finish   {captureId} → stitch → condense → episode
 //!
 //! Rate handling: a segment recorded at rate R plays R× faster than media
 //! time; atempo=1/R stretches it back. ffmpeg's atempo supports 0.5–2.0 —
@@ -127,7 +127,7 @@ pub struct CaptureSession {
 pub enum CaptureError {
     #[error("unknown capture session")]
     UnknownSession,
-    #[error("capture has no subtitles — POST /api/capture/subtitles first")]
+    #[error("capture has no subtitles — POST /v1/capture/subtitles first")]
     NoSubtitles,
     #[error("capture has no audio segments")]
     NoSegments,

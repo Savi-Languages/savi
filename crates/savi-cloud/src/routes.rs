@@ -44,7 +44,7 @@ pub async fn get_events(
     Ok(Json(state.store.pull(&user, q.since).await?))
 }
 
-/// `GET /api/words/{lang}/report` — the New/WordBox projection, computed in the
+/// `GET /v1/words/{lang}/report` — the New/WordBox projection, computed in the
 /// cloud with the exact code the daemon runs locally. Path mirrors the daemon
 /// so the shared UI's ApiClient hits either backend unchanged. Languages
 /// without an analyzer contribute actions only (no exposures).
@@ -69,7 +69,7 @@ pub struct MarkKnownBody {
     lemma: String,
 }
 
-/// `POST /api/words/mark-known` — record a one-tap "I know this" as a
+/// `POST /v1/words/mark-known` — record a one-tap "I know this" as a
 /// `marked_known` action for the authenticated user, then ingest it. The web
 /// client writes straight to the cloud (the daemon writes locally and syncs);
 /// the path mirrors the daemon so the shared UI is unchanged.

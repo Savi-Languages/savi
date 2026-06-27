@@ -1,0 +1,51 @@
+# `POST /v1/tokenize`
+
+> Tokenize one arbitrary line into ordered tokens (surface + furigana reading + lemma) using the language's analyzer.
+
+> New here? See the [concepts primer](../README.md).
+
+- **Surface:** daemon (savi-server, localhost)
+- **Auth:** daemon bearer token (`Authorization: Bearer <token>` or `?token=`)
+- **Handler:** `crates/savi-server/src/lib.rs::post_tokenize`
+
+## Request
+
+Path params: None. Query params: None.
+
+JSON body (`TokenizeBody`):
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `lang` | string | Yes | Language code; normalized to its base subtag (`ja-CC` → `ja`). An analyzer must be registered for it, else `400`. |
+| `text` | string | Yes | The line to tokenize. Tokens concatenate back to this exact input, so the caller can compute character offsets. |
+
+## Response
+
+| Status | Meaning |
+| --- | --- |
+| `200 OK` | Body `{ lang, tokens }`. |
+| `400 Bad Request` | No analyzer registered for `lang`. Body: `{ "error": "<message>" }`. |
+| `401 Unauthorized` | Missing/wrong token. |
+| `500 Internal Server Error` | Tokenize task join failure. |
+
+`tokens` is an ordered array of `AnnotatedToken` (`crates/savi-core/src/annotate.rs`):
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `text` | string | Surface substring of the input. |
+| `reading` | string \| null | Furigana reading (omitted when absent). |
+| `lemma` | string \| null | Dictionary form (omitted when absent). |
+
+```json
+{ "lang": "ja", "tokens": [ { "text": "理事長", "reading": "りじちょう", "lemma": "理事長" } ] }
+```
+
+## Behaviour
+
+The extension's live-subtitle hover dictionary tokenizes each on-screen subtitle this way, then maps the word under the cursor to its lemma for a JMdict lookup. Work runs off the request thread (`spawn_blocking`): `annotate_line` over the analyzer, then `dict::merge_compounds` folds over-split compounds (e.g. IPADIC's 理事 + 長 → 理事長) so a hover resolves the whole dictionary word. Read-only — no events written, no disk side effects.
+
+## Related
+
+- [`POST /v1/segment`](./post-segment.md) — AI context-aware superset of this endpoint
+- [`POST /v1/explain`](./post-explain.md) — per-word in-context explanation
+- [`GET /v1/episodes/{id}/annotated`](./get-episodes-id-annotated.md) — same tokenization applied to a whole episode with bucket coloring

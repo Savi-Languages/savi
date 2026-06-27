@@ -196,39 +196,39 @@ impl From<rusqlite::Error> for ApiError {
 
 pub fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
-        .route("/api/health", get(|| async { Json(serde_json::json!({"ok": true})) }))
-        .route("/api/episodes", get(list_episodes))
-        .route("/api/episodes/{id}", get(get_episode))
-        .route("/api/episodes/{id}/audio", get(get_audio))
-        .route("/api/episodes/{id}/synthesis", get(get_synthesis))
-        .route("/api/episodes/{id}/annotated", get(get_annotated))
-        .route("/api/episodes/{id}/recap", post(post_recap))
-        .route("/api/episodes/{id}/recap/audio", get(get_recap_audio))
-        .route("/api/events/heard", post(post_heard))
-        .route("/api/events/flag", post(post_flag))
-        .route("/api/words/mark-known", post(post_mark_known))
-        .route("/api/words/{lang}/report", get(get_words_report))
-        .route("/api/dict/{lang}/{term}", get(get_dict))
-        .route("/api/kanji/{lang}/{term}", get(get_kanji))
-        .route("/api/tokenize", post(post_tokenize))
-        .route("/api/segment", post(post_segment))
-        .route("/api/explain", post(post_explain))
-        .route("/api/ingest", post(post_ingest))
-        .route("/api/capture/start", post(post_capture_start))
+        .route("/v1/health", get(|| async { Json(serde_json::json!({"ok": true})) }))
+        .route("/v1/episodes", get(list_episodes))
+        .route("/v1/episodes/{id}", get(get_episode))
+        .route("/v1/episodes/{id}/audio", get(get_audio))
+        .route("/v1/episodes/{id}/synthesis", get(get_synthesis))
+        .route("/v1/episodes/{id}/annotated", get(get_annotated))
+        .route("/v1/episodes/{id}/recap", post(post_recap))
+        .route("/v1/episodes/{id}/recap/audio", get(get_recap_audio))
+        .route("/v1/events/heard", post(post_heard))
+        .route("/v1/events/flag", post(post_flag))
+        .route("/v1/words/mark-known", post(post_mark_known))
+        .route("/v1/words/{lang}/report", get(get_words_report))
+        .route("/v1/dict/{lang}/{term}", get(get_dict))
+        .route("/v1/kanji/{lang}/{term}", get(get_kanji))
+        .route("/v1/tokenize", post(post_tokenize))
+        .route("/v1/segment", post(post_segment))
+        .route("/v1/explain", post(post_explain))
+        .route("/v1/ingest", post(post_ingest))
+        .route("/v1/capture/start", post(post_capture_start))
         .route(
-            "/api/capture/chunk",
+            "/v1/capture/chunk",
             post(post_capture_chunk).layer(axum::extract::DefaultBodyLimit::max(32 * 1024 * 1024)),
         )
-        .route("/api/capture/subtitles", post(post_capture_subtitles))
-        .route("/api/capture/finish", post(post_capture_finish))
-        .route("/api/episode/transcript", post(post_episode_transcript))
-        .route("/api/episodes/{id}/takes", get(get_takes))
-        .route("/api/episodes/{id}/takes/select", post(post_select_takes))
-        .route("/api/episodes/{id}/takes/{takeId}", delete(delete_take))
-        .route("/api/episodes/{id}/takes/{takeId}/audio", get(get_take_audio))
-        .route("/api/anki/decks", get(get_anki_decks))
-        .route("/api/anki/import", post(post_anki_import))
-        .route("/api/anki/mine", post(post_anki_mine))
+        .route("/v1/capture/subtitles", post(post_capture_subtitles))
+        .route("/v1/capture/finish", post(post_capture_finish))
+        .route("/v1/episode/transcript", post(post_episode_transcript))
+        .route("/v1/episodes/{id}/takes", get(get_takes))
+        .route("/v1/episodes/{id}/takes/select", post(post_select_takes))
+        .route("/v1/episodes/{id}/takes/{takeId}", delete(delete_take))
+        .route("/v1/episodes/{id}/takes/{takeId}/audio", get(get_take_audio))
+        .route("/v1/anki/decks", get(get_anki_decks))
+        .route("/v1/anki/import", post(post_anki_import))
+        .route("/v1/anki/mine", post(post_anki_mine))
         .layer(middleware::from_fn_with_state(state.clone(), auth))
         .with_state(state)
 }
@@ -639,7 +639,7 @@ struct SegmentBody {
 }
 
 /// AI context-aware segmentation of one line (resolves でも-conjunction vs で+も,
-/// は-topic vs 葉, …). Returns a SUPERSET of `/api/tokenize`: `{lang, ai, tokens}`
+/// は-topic vs 葉, …). Returns a SUPERSET of `/v1/tokenize`: `{lang, ai, tokens}`
 /// where each token carries the usual {text, reading?, lemma?} plus optional
 /// {gloss, grammar} when AI-segmented. `ai:false` falls back to the rule-based
 /// tokens, so the endpoint always returns something renderable — no provider /

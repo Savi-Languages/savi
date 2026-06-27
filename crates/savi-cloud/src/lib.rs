@@ -45,10 +45,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/health", get(routes::health))
         // Sync (daemon↔cloud): idempotent batch ingest + cursor pull.
         .route("/v1/events", post(routes::post_events).get(routes::get_events))
-        // Read/write contract (Level-2): paths MIRROR the daemon's `/api/...`
+        // Read/write contract (Level-2): paths MIRROR the daemon's `/v1/...`
         // so the shared UI's ApiClient hits either backend unchanged. More
         // endpoints (synthesis, word detail, stats) follow the same shape.
-        .route("/api/words/{lang}/report", get(routes::get_words_report))
-        .route("/api/words/mark-known", post(routes::post_mark_known))
+        .route("/v1/words/{lang}/report", get(routes::get_words_report))
+        .route("/v1/words/mark-known", post(routes::post_mark_known))
         .with_state(state)
 }

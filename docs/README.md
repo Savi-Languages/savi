@@ -1,0 +1,107 @@
+# Savi docs
+
+Savi is a language-learning tool that turns what you actually listen to and
+watch into learning data — vocabulary tracking, spaced review, and AI-generated
+practice. This folder is the reference for its APIs and data; this page gives
+you the project layout and the vocabulary the other docs use.
+
+(Product thesis and the bigger design decisions live in [`../CLAUDE.md`](../CLAUDE.md)
+and [`immersion-loop-design.md`](immersion-loop-design.md). This page is the
+orientation; the per-endpoint and per-table pages are the detail.)
+
+## Project structure
+
+| Path | What it is |
+|---|---|
+| `crates/savi-core` | Plain Rust library: the event types, per-language analyzers, and the **Level-2** projection logic. Has no UI/HTTP of its own — both backends below link it, so they compute identical results. |
+| `crates/savi-server` | The **daemon**: a localhost HTTP API on the user's machine. Owns **Level 1** (capture → transcribe → events), a local **SQLite** copy of the event log, and the sync client. |
+| `crates/savi-cloud` | The **cloud**: the all-Rust source-of-truth API, backed by **Postgres** (Supabase). Stores everyone's events, runs the same Level-2 code as the daemon, verifies Supabase JWTs. |
+| `apps/desktop` | The Tauri desktop shell — embeds the daemon and shows the shared UI in a webview. |
+| `apps/web` | The browser client — the shared UI pointed at the cloud. |
+| `packages/ui` | The **shared UI** (React): the learning screens — re-listen player, word lists, synthesis. One codebase for desktop and web. |
+| `packages/shared` | TypeScript mirrors of the Rust event/stats types (kept in sync with the Rust serde output). |
+| `docs/` | You are here. See the [map](#the-docs) at the bottom. |
+
+## Concepts
+
+The handful of terms the API and database docs lean on.
+
+### Two levels of processing
+
+Savi processes what you hear/read in two stages:
+
+- **Level 1** — runs *on the device*, in the daemon. Capture audio/subtitles →
+  transcribe/segment → emit small, append-only events. Level 1 does **not**
+  decide what a word "is"; it only records that a *surface form* was encountered.
+- **Level 2** — *derived* state, computed from the Level-1 events. It lemmatizes,
+  counts exposures, classifies each word, and builds reports. Level-2 results are
+  **never stored as source data** — they're recomputed from the event log on
+  demand, so improving an analyzer just re-derives them. The **same Level-2 code
+  runs in both the daemon and the cloud**, so they never disagree.
+
+### Surface vs lemma
+
+- **Surface form** ("surface") — a word exactly as it appeared: Japanese 話した,
+  Spanish *hablé*.
+- **Lemma** — its dictionary/base form: 話す, *hablar*. One lemma covers many
+  surfaces.
+
+Level 1 stores **surfaces**; turning a surface into a lemma (**lemmatization**)
+is a **Level-2** step — so it stays recomputable and is never baked into the
+stored events.
+
+### The two event streams (the source of truth)
+
+Both are append-only, and every row carries a **client-generated UUID** so
+re-sending the same event is a harmless no-op (idempotent):
+
+- **`TokenEncounter`** — one Level-1 raw **surface**-token encounter: *this
+  surface was heard/read at this time, from this source*. High-volume; on the
+  ambient path these are decontextualized (no readable transcript leaves the
+  device).
+- **`LearningAction`** — a deliberate or imported, already-**lemma**-resolved
+  event: the user **flagged** a word, **mined** it, **marked it known**, or an
+  **Anki** card was imported (`anki_seed`).
+
+### Word state: buckets
+
+Level 2 sorts each lemma into a **bucket**, computed from the streams above:
+
+- **New** — encountered once, no other evidence.
+- **WordBox** ("word box") — seen 2+ times, or explicitly flagged/mined, or a
+  *young* Anki card: you're actively learning it.
+- **Known** — explicitly marked known, or a *mature* Anki card (interval ≥ 21
+  days). Excluded from "what to study" reports.
+
+The rule is **latest explicit evidence wins** — a later flag can demote a Known
+lemma back to WordBox.
+
+### Sync (daemon ↔ cloud)
+
+The entire protocol is two endpoints: `POST /v1/events` (push a batch — idempotent
+on the UUID) and `GET /v1/events?since=<seq>` (pull events authored elsewhere).
+The cloud stamps each stored event with a monotonic server **`seq`**; a client
+pulls everything past its cursor. Derived (Level-2) state is **never synced** —
+each side recomputes it from the events, so devices converge with no merge logic.
+
+### The two backends
+
+- **Daemon** (`savi-server`) — a localhost HTTP API, backed by **local SQLite**;
+  owns Level 1 plus a local replica of the event log. Auth today is a bearer
+  token (heading toward localhost-only + an Origin allowlist).
+- **Cloud** (`savi-cloud`) — the source-of-truth API, backed by **Postgres**
+  (Supabase); runs the *same* Level-2 code as the daemon. Auth is a
+  Supabase-issued **JWT** the cloud verifies (HS256).
+
+Both expose the same `/v1/...` read/write contract, so the shared UI talks to
+either backend unchanged.
+
+## The docs
+
+- [`cloud-api/`](cloud-api/) — the cloud (`savi-cloud`) HTTP API, one page per endpoint.
+- [`daemon-api/`](daemon-api/) — the daemon (`savi-server`) HTTP API, one page per endpoint.
+- [`database/`](database/) — the SQLite (local) and Postgres (cloud) schema, one page per table.
+
+API versioning note: paths are under `/v1/`. We document the **current** version
+only; older versions live in git history (a tag/commit per release), so doc
+filenames carry no version token.

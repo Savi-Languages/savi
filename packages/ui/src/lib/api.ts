@@ -152,20 +152,20 @@ export class ApiClient {
 
   /** Audio element src for the episode audio. */
   audioUrl(episodeId: string): string {
-    return this.tokenizedUrl(`${this.baseUrl}/api/episodes/${encodeURIComponent(episodeId)}/audio`);
+    return this.tokenizedUrl(`${this.baseUrl}/v1/episodes/${encodeURIComponent(episodeId)}/audio`);
   }
 
   /** Audio element src for the recap reel (404s until built via buildRecap). */
   recapAudioUrl(episodeId: string): string {
     return this.tokenizedUrl(
-      `${this.baseUrl}/api/episodes/${encodeURIComponent(episodeId)}/recap/audio`,
+      `${this.baseUrl}/v1/episodes/${encodeURIComponent(episodeId)}/recap/audio`,
     );
   }
 
   /** Audio element src for previewing a single take in the takes dashboard. */
   takeAudioUrl(episodeId: string, takeId: string): string {
     return this.tokenizedUrl(
-      `${this.baseUrl}/api/episodes/${encodeURIComponent(episodeId)}/takes/` +
+      `${this.baseUrl}/v1/episodes/${encodeURIComponent(episodeId)}/takes/` +
         `${encodeURIComponent(takeId)}/audio`,
     );
   }
@@ -173,16 +173,16 @@ export class ApiClient {
   // ── Typed endpoints ────────────────────────────────────────────────────
 
   getEpisodes(): Promise<EpisodesResponse> {
-    return this.getJson<EpisodesResponse>("/api/episodes");
+    return this.getJson<EpisodesResponse>("/v1/episodes");
   }
 
   getSidecar(episodeId: string): Promise<Sidecar> {
-    return this.getJson<Sidecar>(`/api/episodes/${encodeURIComponent(episodeId)}`);
+    return this.getJson<Sidecar>(`/v1/episodes/${encodeURIComponent(episodeId)}`);
   }
 
   getSynthesis(episodeId: string): Promise<SynthesisReport> {
     return this.getJson<SynthesisReport>(
-      `/api/episodes/${encodeURIComponent(episodeId)}/synthesis`,
+      `/v1/episodes/${encodeURIComponent(episodeId)}/synthesis`,
     );
   }
 
@@ -190,7 +190,7 @@ export class ApiClient {
    * for the language; the player falls back to plain text). */
   getAnnotated(episodeId: string): Promise<AnnotatedResponse> {
     return this.getJson<AnnotatedResponse>(
-      `/api/episodes/${encodeURIComponent(episodeId)}/annotated`,
+      `/v1/episodes/${encodeURIComponent(episodeId)}/annotated`,
     );
   }
 
@@ -198,30 +198,30 @@ export class ApiClient {
    * or no dictionary for the language). */
   getDict(lang: string, term: string): Promise<DictResponse> {
     return this.getJson<DictResponse>(
-      `/api/dict/${encodeURIComponent(lang)}/${encodeURIComponent(term)}`,
+      `/v1/dict/${encodeURIComponent(lang)}/${encodeURIComponent(term)}`,
     );
   }
 
   postHeard(payload: HeardPayload): Promise<HeardResponse> {
-    return this.postJson<HeardResponse>("/api/events/heard", payload);
+    return this.postJson<HeardResponse>("/v1/events/heard", payload);
   }
 
   postFlag(payload: FlagPayload): Promise<FlagResponse> {
-    return this.postJson<FlagResponse>("/api/events/flag", payload);
+    return this.postJson<FlagResponse>("/v1/events/flag", payload);
   }
 
   markKnown(payload: MarkKnownPayload): Promise<MarkKnownResponse> {
-    return this.postJson<MarkKnownResponse>("/api/words/mark-known", payload);
+    return this.postJson<MarkKnownResponse>("/v1/words/mark-known", payload);
   }
 
   wordsReport(lang: string): Promise<WordsReport> {
-    return this.getJson<WordsReport>(`/api/words/${encodeURIComponent(lang)}/report`);
+    return this.getJson<WordsReport>(`/v1/words/${encodeURIComponent(lang)}/report`);
   }
 
   /** Build (or rebuild) the episode recap reel. 400 = no recap-worthy words. */
   buildRecap(episodeId: string, options: RecapOptions = {}): Promise<RecapResponse> {
     return this.postJson<RecapResponse>(
-      `/api/episodes/${encodeURIComponent(episodeId)}/recap`,
+      `/v1/episodes/${encodeURIComponent(episodeId)}/recap`,
       options,
     );
   }
@@ -230,14 +230,14 @@ export class ApiClient {
 
   /** List an episode's captures (takes) with coverage + enabled state. */
   getTakes(episodeId: string): Promise<TakesResponse> {
-    return this.getJson<TakesResponse>(`/api/episodes/${encodeURIComponent(episodeId)}/takes`);
+    return this.getJson<TakesResponse>(`/v1/episodes/${encodeURIComponent(episodeId)}/takes`);
   }
 
   /** Apply a selection (reorder + enable/disable) and rebuild. 400 if it
    * would leave no enabled take. */
   selectTakes(episodeId: string, payload: SelectTakesPayload): Promise<SelectTakesResponse> {
     return this.postJson<SelectTakesResponse>(
-      `/api/episodes/${encodeURIComponent(episodeId)}/takes/select`,
+      `/v1/episodes/${encodeURIComponent(episodeId)}/takes/select`,
       payload,
     );
   }
@@ -245,7 +245,7 @@ export class ApiClient {
   /** Delete a take and rebuild. 400 if it's the only (or last enabled) take. */
   deleteTake(episodeId: string, takeId: string): Promise<SelectTakesResponse> {
     return this.deleteJson<SelectTakesResponse>(
-      `/api/episodes/${encodeURIComponent(episodeId)}/takes/${encodeURIComponent(takeId)}`,
+      `/v1/episodes/${encodeURIComponent(episodeId)}/takes/${encodeURIComponent(takeId)}`,
     );
   }
 }

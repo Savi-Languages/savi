@@ -1,0 +1,68 @@
+# `POST /v1/anki/mine`
+
+> Turn the word under the cursor into a new Anki note — enriched with dictionary/kanji data, AI explanation, the line's clipped audio, and a screenshot.
+
+> New here? See the [concepts primer](../README.md).
+
+- **Surface:** daemon (savi-server, localhost)
+- **Auth:** daemon bearer token (`Authorization: Bearer <token>` or `?token=`)
+- **Handler:** `crates/savi-server/src/lib.rs::post_anki_mine`
+
+## Request
+
+Path params: None. Query params: None.
+
+JSON body (`AnkiMineBody`):
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `episodeId` | string | Yes | Platform-stable episode id (same value the capture used), so the daemon can locate the episode audio + per-line windows. |
+| `lineText` | string | Yes | The subtitle line as shown on screen — used to match the captured line (and its audio window), and as the card front when no capture exists. |
+| `surface` | string \| null | No | The inflected surface (token under the cursor) to bold in the sentence; falls back to `term`. |
+| `term` | string | Yes | Headword to define (dictionary form when the analyzer supplied one, else the surface). |
+| `reading` | string \| null | No | Reading for the headword (drives the furigana line). |
+| `imageBase64` | string \| null | No | JPEG screenshot of the current frame (base64, no `data:` prefix); stored as Anki media. |
+| `deck` | string \| null | No | Target deck; defaults to `"savi"`. |
+
+## Response
+
+| Status | Meaning |
+| --- | --- |
+| `200 OK` | Body with the mine outcome (below). |
+| `401 Unauthorized` | Missing/wrong token. |
+| `500 Internal Server Error` | Mine task join failure. |
+| `502 Bad Gateway` | AnkiConnect unreachable / errored, or `addNote` rejected (e.g. duplicate) — `{ "error": "AnkiConnect: <message>" }`. |
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `ok` | boolean | Always `true` on success. |
+| `noteId` | integer (i64) | The new Anki note id. |
+| `hadAudio` | boolean | Whether a line-audio clip was attached. |
+| `hadImage` | boolean | Whether the screenshot was attached. |
+| `enriched` | boolean | Whether AI enrichment was attached (`false` = dictionary-only fallback). |
+
+```json
+{ "ok": true, "noteId": 1718000000123, "hadAudio": true, "hadImage": true, "enriched": true }
+```
+
+## Behaviour
+
+The whole pipeline runs off the request thread (`spawn_blocking`, `mine_line_blocking`). The daemon owns the audio + per-line time map, so it does the full job; the extension just sends the line + term.
+
+1. **Resolve the episode.** `resolve_library_id` translates the platform id (`netflix:<id>`) to the deliverable's `<show>/<ep>` path via the capture's `episode.json`; the sidecar + condensed audio are loaded if they exist (a never-captured episode yields a text-only card).
+2. **Match the line** in the sidecar (whitespace-stripped) to get its exact text + a ±6-line scene window for AI context.
+3. **Dictionary + kanji** glosses (offline JMdict / KANJIDIC + RTK).
+4. **AI enrichment** (`enrichment::enrich`) — optional; tries the provider chain (OpenRouter → Gemini → Groq → Cerebras → OpenAI → Anthropic), reuses the episode gist (`.episodes/<id>/subtitles.*` → cached `.enrichment` summary), and caches per `(term, sentence, scene, gist)`. No provider / all-fail → dictionary-only card (`enriched:false`).
+5. **Furigana** line (best-effort; uses the JP analyzer, bolding the target surface).
+6. **Audio clip** — best-effort: clip the line's window out of the condensed deliverable with ffmpeg; if that has no audio (mined mid-recording), clip straight from the LIVE `.capture` buffer (`clip_line_from_live_capture`). Stored to Anki by absolute path (`storeMediaFile`, same-machine).
+7. **Screenshot** — base64 straight to AnkiConnect (no decode).
+8. **Write** — `createDeck` (idempotent), `ensureSaviModel` (creates/updates the `savi` two-field note type), then `addNote` (duplicates rejected → surfaced as `502`).
+
+A missing capture or an ffmpeg failure yields a text-only card, not a failed mine. No event rows are written by this endpoint.
+
+## Related
+
+- [`POST /v1/anki/import`](./post-anki-import.md) — the read-side reverse (deck → known-word events)
+- [`GET /v1/anki/decks`](./get-anki-decks.md) — list decks
+- [`POST /v1/explain`](./post-explain.md) / [`segment`](./post-segment.md) — share the `.enrichment` episode-gist cache
+- [`POST /v1/episode/transcript`](./post-episode-transcript.md) — stores the full track the episode gist reads

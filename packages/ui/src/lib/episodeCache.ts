@@ -8,8 +8,8 @@
 //
 // Cache layout (one cache per episode, so removal is a single delete):
 //   cache name : "savi-episode-<id>"            — keyed by EPISODE ID, never by token
-//   entries    : <baseUrl>/api/episodes/<id>        (sidecar JSON)
-//                <baseUrl>/api/episodes/<id>/audio  (full 200 audio body)
+//   entries    : <baseUrl>/v1/episodes/<id>        (sidecar JSON)
+//                <baseUrl>/v1/episodes/<id>/audio  (full 200 audio body)
 //
 // Keys are normalized by construction: downloadEpisode builds them from
 // baseUrl + path with NO query string, so no ?token= can ever appear in a
@@ -33,7 +33,7 @@ export function episodeIdFromCacheName(cacheName: string): string | null {
 }
 
 export function sidecarPath(episodeId: string): string {
-  return `/api/episodes/${encodeURIComponent(episodeId)}`;
+  return `/v1/episodes/${encodeURIComponent(episodeId)}`;
 }
 
 export function audioPath(episodeId: string): string {
@@ -144,7 +144,7 @@ export class EpisodeCache {
 
   /**
    * EpisodeSummary rows reconstructed from cached sidecars — lets the
-   * episode list render downloaded episodes when /api/episodes is
+   * episode list render downloaded episodes when /v1/episodes is
    * unreachable. Mirrors the daemon's summary derivation (durationMs =
    * last line's endMs). Episodes with unreadable sidecars are skipped.
    */

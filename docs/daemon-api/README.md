@@ -1,0 +1,54 @@
+# Savi daemon (savi-server) HTTP API
+
+Per-endpoint reference for the always-on daemon the Tauri shell embeds. The daemon serves the player SPA, episode/recap media, the dictionary, and the event store over localhost (LAN interface; TLS termination is the shell's concern). It owns **Level 1** capture and runs **Level-2** projections through `savi-core` (`vocab::report`/`buckets`, `synthesis::synthesize`).
+
+> New here? See the [concepts primer](../README.md) — it defines Level 1/Level 2, surface vs lemma, `TokenEncounter`/`LearningAction`, the New/WordBox/Known buckets, and the sync `seq` cursor that these docs lean on.
+
+## Auth & posture
+
+- **Every API route is behind the bearer-token middleware** (`crates/savi-server/src/lib.rs::auth`). Supply the shared token as `Authorization: Bearer <token>` **or** `?token=<token>` — the query form exists because the `<audio>` element can't set headers. There is no unauthenticated mode; a bad/missing token returns `401`.
+- The static player shell (SPA) is served same-origin and is deliberately UNauthenticated — it is just app code; the API and media stay behind the token.
+- **Posture (restructure, in progress):** the daemon is intended to become localhost-only + Origin-allowlisted. Ambient raw audio never leaves the device; the served `.m4a`s are the user-initiated re-listen library (the scoped exemption — see `CLAUDE.md` hard constraints).
+
+## Two-level event model
+
+- `POST /v1/events/heard` writes raw surface **`TokenEncounter`s** (Level 1; lemmatization deferred to Level 2).
+- `POST /v1/events/flag` and `POST /v1/words/mark-known` write **`LearningAction`s** (Level 2, lemma-resolved).
+- Reads (`words/report`, `synthesis`, `annotated`, `recap`) compute Level-2 projections from the event log every call — buckets are never stored. Events are append-only and immutable with client-generated UUIDs.
+
+## Endpoint index
+
+| Method | Path | Purpose | Doc |
+| --- | --- | --- | --- |
+| GET | `/v1/health` | Liveness + token check. | [get-health.md](get-health.md) |
+| GET | `/v1/episodes` | List library episodes with summary metadata. | [get-episodes.md](get-episodes.md) |
+| GET | `/v1/episodes/{id}` | Full sidecar (metadata + spans + lines) for one episode. | [get-episodes-id.md](get-episodes-id.md) |
+| GET | `/v1/episodes/{id}/audio` | Stream condensed episode `.m4a` (Range-aware). | [get-episodes-id-audio.md](get-episodes-id-audio.md) |
+| GET | `/v1/episodes/{id}/synthesis` | Episode-vs-buckets diff (new / word-box / comprehension). | [get-episodes-id-synthesis.md](get-episodes-id-synthesis.md) |
+| GET | `/v1/episodes/{id}/annotated` | Tokenized lines with furigana + per-token bucket coloring. | [get-episodes-id-annotated.md](get-episodes-id-annotated.md) |
+| POST | `/v1/episodes/{id}/recap` | Build/rebuild the recap reel `<id>.recap.m4a`. | [post-episodes-id-recap.md](post-episodes-id-recap.md) |
+| GET | `/v1/episodes/{id}/recap/audio` | Stream the recap reel `.recap.m4a` (Range-aware). | [get-episodes-id-recap-audio.md](get-episodes-id-recap-audio.md) |
+| POST | `/v1/events/heard` | Record playback exposure as Level-1 `TokenEncounter`s. | [post-events-heard.md](post-events-heard.md) |
+| POST | `/v1/events/flag` | Flag a line → `flagged` actions for non-Known lemmas. | [post-events-flag.md](post-events-flag.md) |
+| POST | `/v1/words/mark-known` | Write a `marked_known` action for a lemma. | [post-words-mark-known.md](post-words-mark-known.md) |
+| GET | `/v1/words/{lang}/report` | Global New / Word-Box bucket report for a language. | [get-words-lang-report.md](get-words-lang-report.md) |
+| GET | `/v1/dict/{lang}/{term}` | JP→EN dictionary lookup + lean kanji breakdown. | [get-dict-lang-term.md](get-dict-lang-term.md) |
+| GET | `/v1/kanji/{lang}/{term}` | Full per-kanji breakdown + example words. | [get-kanji-lang-term.md](get-kanji-lang-term.md) |
+| POST | `/v1/tokenize` | Rule-based tokenization of one line (surface + furigana + lemma). | [post-tokenize.md](post-tokenize.md) |
+| POST | `/v1/segment` | AI context-aware segmentation of one line (superset of tokenize). | [post-segment.md](post-segment.md) |
+| POST | `/v1/explain` | AI professor-style explanation of one word in context. | [post-explain.md](post-explain.md) |
+| POST | `/v1/ingest` | Manual M1 ingest: condense a subtitle+audio pair into an episode. | [post-ingest.md](post-ingest.md) |
+| POST | `/v1/capture/start` | Start (or resume) an extension capture session. | [post-capture-start.md](post-capture-start.md) |
+| POST | `/v1/capture/chunk` | Append a captured audio chunk (32 MiB body limit). | [post-capture-chunk.md](post-capture-chunk.md) |
+| POST | `/v1/capture/subtitles` | Attach the subtitle track to a capture session. | [post-capture-subtitles.md](post-capture-subtitles.md) |
+| POST | `/v1/capture/finish` | Finish a capture: stitch + condense into a deliverable episode. | [post-capture-finish.md](post-capture-finish.md) |
+| POST | `/v1/episode/transcript` | Store a full subtitle track without a capture (for episode gist). | [post-episode-transcript.md](post-episode-transcript.md) |
+| GET | `/v1/episodes/{id}/takes` | List an episode's takes with coverage + enabled state. | [get-episodes-id-takes.md](get-episodes-id-takes.md) |
+| POST | `/v1/episodes/{id}/takes/select` | Reorder/enable takes, then rebuild the deliverable. | [post-episodes-id-takes-select.md](post-episodes-id-takes-select.md) |
+| DELETE | `/v1/episodes/{id}/takes/{takeId}` | Delete a take, then rebuild the deliverable. | [delete-episodes-id-takes-takeid.md](delete-episodes-id-takes-takeid.md) |
+| GET | `/v1/episodes/{id}/takes/{takeId}/audio` | Stream one take's media-time-true audio (Range-aware). | [get-episodes-id-takes-takeid-audio.md](get-episodes-id-takes-takeid-audio.md) |
+| GET | `/v1/anki/decks` | List AnkiConnect deck names. | [get-anki-decks.md](get-anki-decks.md) |
+| POST | `/v1/anki/import` | Seed known-word evidence from an Anki deck. | [post-anki-import.md](post-anki-import.md) |
+| POST | `/v1/anki/mine` | Mine a subtitle line into a new enriched Anki note. | [post-anki-mine.md](post-anki-mine.md) |
+
+> Filenames are version-less method-path slugs (no `v1`/`api` token — git history archives old versions). The live paths above stay `/v1/...`.
