@@ -16,6 +16,7 @@
       "Bash(git worktree list:*)",
       "Bash(git branch --show-current *)",
       "Bash(git diff:*)",
+      "Bash(git pr view:*)",
       "Bash(ls:*)",
       "Bash(tail:*)",
       "Bash(grep:*)",
@@ -23,7 +24,8 @@
       "Bash(echo *)",
       "WebSearch",
       "Bash(cargo test:*)",
-      "Bash(pnpm tauri dev)"
+      "Bash(pnpm tauri dev:*)",
+      "Bash(pnpm tauri build:*)"
     ],
     "deny": [
       "Read(//Users/leon/Documents/MotionMentor/credentials)"
