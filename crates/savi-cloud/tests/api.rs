@@ -1,0 +1,107 @@
+//! End-to-end HTTP tests over the in-memory store (no Postgres). Proves the
+//! cloud's sync + Level-2 projection + JWT auth, with the real Japanese
+//! analyzer doing lemmatization server-side.
+
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::http::{header, Request, StatusCode};
+use http_body_util::BodyExt;
+use tower::ServiceExt;
+
+use savi_cloud::auth::Auth;
+use savi_cloud::store::InMemoryStore;
+use savi_cloud::{build_router, AppState};
+
+fn app() -> axum::Router {
+    let state = Arc::new(AppState {
+        store: Arc::new(InMemoryStore::default()),
+        analyzers: AppState::analyzers().unwrap(),
+        auth: Auth::Dev,
+    });
+    build_router(state)
+}
+
+async fn send(app: &axum::Router, req: Request<Body>) -> (StatusCode, serde_json::Value) {
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    let json = if bytes.is_empty() {
+        serde_json::Value::Null
+    } else {
+        serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null)
+    };
+    (status, json)
+}
+
+fn post(uri: &str, body: serde_json::Value) -> Request<Body> {
+    Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header(header::AUTHORIZATION, "Bearer dev:leon")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap()
+}
+
+fn get(uri: &str) -> Request<Body> {
+    Request::builder()
+        .uri(uri)
+        .header(header::AUTHORIZATION, "Bearer dev:leon")
+        .body(Body::empty())
+        .unwrap()
+}
+
+#[tokio::test]
+async fn read_endpoints_require_auth() {
+    let res = app()
+        .oneshot(Request::builder().uri("/v1/words/ja/report").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn ingest_then_report_projects_in_the_cloud() {
+    let app = app();
+    // 黙秘 heard twice (→ word box); 容疑者 flagged (→ word box).
+    let batch = serde_json::json!({
+        "encounters": [
+            {"id":"e1","lang":"ja","surface":"黙秘","reading":null,"pos":null,"source":null,"occurredAtMs":1000,"createdAtMs":1000},
+            {"id":"e2","lang":"ja","surface":"黙秘","reading":null,"pos":null,"source":null,"occurredAtMs":2000,"createdAtMs":2000}
+        ],
+        "actions": [
+            {"id":"a1","kind":"flagged","lang":"ja","lemma":"容疑者","pos":null,"source":null,"intervalDays":null,"occurredAtMs":1500,"createdAtMs":1500}
+        ]
+    });
+    let (status, body) = send(&app, post("/v1/events", batch)).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["stored"], 3);
+
+    let (status, report) = send(&app, get("/v1/words/ja/report")).await;
+    assert_eq!(status, StatusCode::OK, "body: {report}");
+    let box_lemmas: Vec<&str> = report["wordBox"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["lemma"].as_str().unwrap())
+        .collect();
+    assert!(box_lemmas.contains(&"黙秘"), "wordBox: {report}");
+    assert!(box_lemmas.contains(&"容疑者"), "wordBox: {report}");
+}
+
+#[tokio::test]
+async fn pull_returns_pushed_events_tagged_with_seq() {
+    let app = app();
+    let batch = serde_json::json!({
+        "encounters": [{"id":"e1","lang":"ja","surface":"黙秘","reading":null,"pos":null,"source":null,"occurredAtMs":1000,"createdAtMs":1000}],
+        "actions": []
+    });
+    send(&app, post("/v1/events", batch)).await;
+
+    let (status, pulled) = send(&app, get("/v1/events?since=0")).await;
+    assert_eq!(status, StatusCode::OK, "body: {pulled}");
+    assert_eq!(pulled["encounters"].as_array().unwrap().len(), 1);
+    assert_eq!(pulled["encounters"][0]["seq"], 1);
+    assert_eq!(pulled["encounters"][0]["surface"], "黙秘");
+}

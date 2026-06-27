@@ -1,0 +1,34 @@
+[package]
+name = "savi-cloud"
+version.workspace = true
+description = "Savi cloud: all-Rust source-of-truth API — event ingest/pull, Level-2 projections, Supabase JWT auth"
+edition.workspace = true
+
+[features]
+default = []
+# Postgres (Supabase) backend for deployment. Off by default so the crate
+# compiles and its full test suite runs against the in-memory store with no
+# database. Enable for `main`'s real backend: `--features postgres`.
+postgres = ["dep:sqlx"]
+
+[dependencies]
+axum = { workspace = true }
+tokio = { workspace = true, features = ["net"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
+thiserror = { workspace = true }
+savi-core = { path = "../savi-core", features = ["ja", "dict"] }
+async-trait = "0.1"
+anyhow = "1"
+jsonwebtoken = "9"
+tower = { version = "0.5.3", features = ["util"] }
+sqlx = { version = "0.8", default-features = false, features = [
+    "runtime-tokio",
+    "tls-rustls-ring",
+    "postgres",
+], optional = true }
+
+[dev-dependencies]
+http-body-util = "0.1.3"
+tower = { version = "0.5.3", features = ["util"] }
