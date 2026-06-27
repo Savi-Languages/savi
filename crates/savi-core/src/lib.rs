@@ -19,5 +19,6 @@ pub mod kanji;
 pub mod recap;
 pub mod stats;
 pub mod store;
+pub mod sync;
 pub mod synthesis;
 pub mod vocab;

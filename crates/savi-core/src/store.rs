@@ -241,6 +241,73 @@ impl EventStore {
         Ok(())
     }
 
+    // ── Sync: outbox drain + pull cursor ─────────────────────────────────
+
+    /// Outbox read: encounters not yet pushed to the cloud, oldest first.
+    pub fn pending_encounters(&self, limit: u32) -> rusqlite::Result<Vec<TokenEncounter>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, lang, surface, reading, pos, source, occurred_at_ms, created_at_ms
+             FROM token_encounters
+             WHERE sync_status = 'pending'
+             ORDER BY created_at_ms ASC
+             LIMIT ?1",
+        )?;
+        let rows = stmt.query_map([limit], row_to_encounter)?;
+        rows.collect()
+    }
+
+    /// Outbox read: actions not yet pushed to the cloud, oldest first.
+    pub fn pending_actions(&self, limit: u32) -> rusqlite::Result<Vec<LearningAction>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, kind, lang, lemma, pos, source, interval_days, occurred_at_ms, created_at_ms
+             FROM learning_actions
+             WHERE sync_status = 'pending'
+             ORDER BY created_at_ms ASC
+             LIMIT ?1",
+        )?;
+        let rows = stmt.query_map([limit], row_to_action)?;
+        rows.collect()
+    }
+
+    /// Mark encounters as pushed (cloud acknowledged). Idempotent.
+    pub fn mark_encounters_synced(&self, ids: &[String]) -> rusqlite::Result<()> {
+        let now = crate::event::now_ms();
+        let mut stmt = self.conn.prepare(
+            "UPDATE token_encounters SET sync_status = 'synced', synced_at_ms = ?2 WHERE id = ?1",
+        )?;
+        for id in ids {
+            stmt.execute(params![id, now])?;
+        }
+        Ok(())
+    }
+
+    /// Mark actions as pushed (cloud acknowledged). Idempotent.
+    pub fn mark_actions_synced(&self, ids: &[String]) -> rusqlite::Result<()> {
+        let now = crate::event::now_ms();
+        let mut stmt = self.conn.prepare(
+            "UPDATE learning_actions SET sync_status = 'synced', synced_at_ms = ?2 WHERE id = ?1",
+        )?;
+        for id in ids {
+            stmt.execute(params![id, now])?;
+        }
+        Ok(())
+    }
+
+    /// Highest server `seq` already pulled (the pull cursor); 0 before any pull.
+    pub fn last_pulled_seq(&self) -> rusqlite::Result<i64> {
+        self.conn
+            .query_row("SELECT last_pulled_seq FROM sync_state WHERE id = 1", [], |r| r.get(0))
+    }
+
+    /// Advance the pull cursor; never moves it backward.
+    pub fn set_last_pulled_seq(&self, seq: i64) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "UPDATE sync_state SET last_pulled_seq = MAX(last_pulled_seq, ?1) WHERE id = 1",
+            [seq],
+        )?;
+        Ok(())
+    }
+
     pub fn count_word_events(&self, lang: &str, lemma: &str) -> rusqlite::Result<u64> {
         self.conn.query_row(
             "SELECT COUNT(*) FROM word_events WHERE lang = ?1 AND lemma = ?2",
@@ -335,6 +402,45 @@ impl EventStore {
     }
 }
 
+/// Column order: `id, lang, surface, reading, pos, source, occurred_at_ms,
+/// created_at_ms`. Every encounter SELECT must project these in order.
+fn row_to_encounter(row: &rusqlite::Row) -> rusqlite::Result<TokenEncounter> {
+    Ok(TokenEncounter {
+        id: row.get(0)?,
+        lang: row.get(1)?,
+        surface: row.get(2)?,
+        reading: row.get(3)?,
+        pos: row.get(4)?,
+        source: row.get(5)?,
+        occurred_at_ms: row.get(6)?,
+        created_at_ms: row.get(7)?,
+    })
+}
+
+/// Column order: `id, kind, lang, lemma, pos, source, interval_days,
+/// occurred_at_ms, created_at_ms`. Every action SELECT must match.
+fn row_to_action(row: &rusqlite::Row) -> rusqlite::Result<LearningAction> {
+    let kind_str: String = row.get(1)?;
+    let kind = ActionKind::parse(&kind_str).ok_or_else(|| {
+        rusqlite::Error::FromSqlConversionFailure(
+            1,
+            rusqlite::types::Type::Text,
+            format!("unknown action kind: {kind_str}").into(),
+        )
+    })?;
+    Ok(LearningAction {
+        id: row.get(0)?,
+        kind,
+        lang: row.get(2)?,
+        lemma: row.get(3)?,
+        pos: row.get(4)?,
+        source: row.get(5)?,
+        interval_days: row.get(6)?,
+        occurred_at_ms: row.get(7)?,
+        created_at_ms: row.get(8)?,
+    })
+}
+
 /// Read seam: the SQLite store satisfies the projection contract so
 /// `vocab::report`/`report_over` run over it unchanged. The cloud's Postgres
 /// store will impl the same trait, sharing one projection implementation.
@@ -348,18 +454,7 @@ impl crate::vocab::EventLog for EventStore {
              WHERE lang = ?1
              ORDER BY occurred_at_ms ASC",
         )?;
-        let rows = stmt.query_map([lang], |row| {
-            Ok(TokenEncounter {
-                id: row.get(0)?,
-                lang: row.get(1)?,
-                surface: row.get(2)?,
-                reading: row.get(3)?,
-                pos: row.get(4)?,
-                source: row.get(5)?,
-                occurred_at_ms: row.get(6)?,
-                created_at_ms: row.get(7)?,
-            })
-        })?;
+        let rows = stmt.query_map([lang], row_to_encounter)?;
         rows.collect()
     }
 
@@ -370,27 +465,7 @@ impl crate::vocab::EventLog for EventStore {
              WHERE lang = ?1
              ORDER BY occurred_at_ms ASC",
         )?;
-        let rows = stmt.query_map([lang], |row| {
-            let kind_str: String = row.get(1)?;
-            let kind = ActionKind::parse(&kind_str).ok_or_else(|| {
-                rusqlite::Error::FromSqlConversionFailure(
-                    1,
-                    rusqlite::types::Type::Text,
-                    format!("unknown action kind: {kind_str}").into(),
-                )
-            })?;
-            Ok(LearningAction {
-                id: row.get(0)?,
-                kind,
-                lang: row.get(2)?,
-                lemma: row.get(3)?,
-                pos: row.get(4)?,
-                source: row.get(5)?,
-                interval_days: row.get(6)?,
-                occurred_at_ms: row.get(7)?,
-                created_at_ms: row.get(8)?,
-            })
-        })?;
+        let rows = stmt.query_map([lang], row_to_action)?;
         rows.collect()
     }
 }
@@ -720,5 +795,137 @@ mod tests {
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].kind, ActionKind::AnkiSeed);
         assert_eq!(got[0].interval_days, Some(30));
+    }
+
+    // ── Sync: outbox drain, cursor, and two-device convergence ───────────
+
+    #[test]
+    fn pending_drains_and_mark_synced_clears_the_outbox() {
+        let store = EventStore::open_in_memory().unwrap();
+        store.insert_encounter(&TokenEncounter::new("ja", "黙秘", None)).unwrap();
+        store.insert_action(&LearningAction::flagged("ja", "容疑者", None)).unwrap();
+
+        let pe = store.pending_encounters(100).unwrap();
+        let pa = store.pending_actions(100).unwrap();
+        assert_eq!((pe.len(), pa.len()), (1, 1));
+
+        store.mark_encounters_synced(&pe.iter().map(|e| e.id.clone()).collect::<Vec<_>>()).unwrap();
+        store.mark_actions_synced(&pa.iter().map(|a| a.id.clone()).collect::<Vec<_>>()).unwrap();
+        assert!(store.pending_encounters(100).unwrap().is_empty());
+        assert!(store.pending_actions(100).unwrap().is_empty());
+    }
+
+    #[test]
+    fn pull_cursor_advances_and_never_regresses() {
+        let store = EventStore::open_in_memory().unwrap();
+        assert_eq!(store.last_pulled_seq().unwrap(), 0);
+        store.set_last_pulled_seq(10).unwrap();
+        store.set_last_pulled_seq(5).unwrap(); // a stale page must not rewind
+        assert_eq!(store.last_pulled_seq().unwrap(), 10);
+        store.set_last_pulled_seq(12).unwrap();
+        assert_eq!(store.last_pulled_seq().unwrap(), 12);
+    }
+
+    /// A trivial stand-in for the cloud: assigns a monotonic `seq` on push
+    /// (UUID-deduped) and serves a pull since a cursor — the real
+    /// POST /events + GET /events?since semantics, so the protocol can be
+    /// proven without HTTP or Postgres.
+    #[derive(Default)]
+    struct FakeCloud {
+        seq: i64,
+        encounters: Vec<(i64, TokenEncounter)>,
+        actions: Vec<(i64, LearningAction)>,
+        seen: std::collections::HashSet<String>,
+    }
+
+    impl FakeCloud {
+        fn push(&mut self, batch: crate::sync::EventBatch) {
+            for e in batch.encounters {
+                if self.seen.insert(e.id.clone()) {
+                    self.seq += 1;
+                    self.encounters.push((self.seq, e));
+                }
+            }
+            for a in batch.actions {
+                if self.seen.insert(a.id.clone()) {
+                    self.seq += 1;
+                    self.actions.push((self.seq, a));
+                }
+            }
+        }
+
+        fn pull(&self, since: i64) -> (Vec<(i64, TokenEncounter)>, Vec<(i64, LearningAction)>, i64) {
+            let encs: Vec<_> =
+                self.encounters.iter().filter(|(s, _)| *s > since).cloned().collect();
+            let acts: Vec<_> = self.actions.iter().filter(|(s, _)| *s > since).cloned().collect();
+            let max = encs
+                .iter()
+                .map(|(s, _)| *s)
+                .chain(acts.iter().map(|(s, _)| *s))
+                .max()
+                .unwrap_or(since);
+            (encs, acts, max)
+        }
+    }
+
+    /// One sync cycle for a device: drain the outbox up, then pull everything
+    /// new down (idempotent merge), advancing the cursor.
+    fn sync(store: &EventStore, cloud: &mut FakeCloud) {
+        let encs = store.pending_encounters(1000).unwrap();
+        let acts = store.pending_actions(1000).unwrap();
+        let enc_ids: Vec<String> = encs.iter().map(|e| e.id.clone()).collect();
+        let act_ids: Vec<String> = acts.iter().map(|a| a.id.clone()).collect();
+        cloud.push(crate::sync::EventBatch { encounters: encs, actions: acts });
+        store.mark_encounters_synced(&enc_ids).unwrap();
+        store.mark_actions_synced(&act_ids).unwrap();
+
+        let (pe, pa, cursor) = cloud.pull(store.last_pulled_seq().unwrap());
+        for (_, e) in pe {
+            store.insert_encounter(&e).unwrap();
+        }
+        for (_, a) in pa {
+            store.insert_action(&a).unwrap();
+        }
+        store.set_last_pulled_seq(cursor).unwrap();
+    }
+
+    #[test]
+    fn two_devices_converge_to_the_same_report() {
+        let a = EventStore::open_in_memory().unwrap();
+        let b = EventStore::open_in_memory().unwrap();
+        let mut cloud = FakeCloud::default();
+
+        // A heard 黙秘 twice (→ word box); B flagged 容疑者.
+        a.insert_encounter(&TokenEncounter::new("ja", "黙秘", None)).unwrap();
+        a.insert_encounter(&TokenEncounter::new("ja", "黙秘", None)).unwrap();
+        b.insert_action(&LearningAction::flagged("ja", "容疑者", None)).unwrap();
+
+        // Independent writers: both push, both pull, A pulls once more to see B.
+        sync(&a, &mut cloud);
+        sync(&b, &mut cloud);
+        sync(&a, &mut cloud);
+
+        let identity = |e: &TokenEncounter| Some(e.surface.clone());
+        let ra = crate::vocab::report(&a, "ja", identity).unwrap();
+        let rb = crate::vocab::report(&b, "ja", identity).unwrap();
+        assert_eq!(ra, rb, "devices must converge to the same projection");
+
+        let box_lemmas: Vec<&str> = ra.word_box.iter().map(|s| s.lemma.as_str()).collect();
+        assert!(box_lemmas.contains(&"黙秘"));
+        assert!(box_lemmas.contains(&"容疑者"));
+    }
+
+    #[test]
+    fn replaying_a_pull_is_idempotent() {
+        let a = EventStore::open_in_memory().unwrap();
+        let mut cloud = FakeCloud::default();
+        a.insert_encounter(&TokenEncounter::new("ja", "黙秘", None)).unwrap();
+        sync(&a, &mut cloud);
+        // Re-pull the same range from seq 0: dedup keeps a single row.
+        let (pe, _, _) = cloud.pull(0);
+        for (_, e) in pe {
+            a.insert_encounter(&e).unwrap();
+        }
+        assert_eq!(crate::vocab::EventLog::encounters(&a, "ja").unwrap().len(), 1);
     }
 }
