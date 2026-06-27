@@ -24,7 +24,8 @@
       "WebSearch",
       "Bash(cargo test:*)",
       "Bash(cargo build:*)",
-      "Bash(pnpm tauri dev)"
+      "Bash(pnpm tauri dev)",
+      "Bash(pnpm * build:*)"
     ],
     "deny": [
       "Read(//Users/leon/Documents/MotionMentor/credentials)"
