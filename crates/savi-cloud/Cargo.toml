@@ -32,3 +32,4 @@ sqlx = { version = "0.8", default-features = false, features = [
 [dev-dependencies]
 http-body-util = "0.1.3"
 tower = { version = "0.5.3", features = ["util"] }
+jsonwebtoken = "9"
