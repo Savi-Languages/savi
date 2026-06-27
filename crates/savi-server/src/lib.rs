@@ -15,6 +15,7 @@ pub mod anki_client;
 pub mod capture;
 mod enrichment;
 pub mod episode_store;
+pub mod sync;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;

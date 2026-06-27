@@ -3,8 +3,10 @@
 //!
 //! Env:
 //! - `PORT`                 (default 8080)
-//! - `SUPABASE_JWT_SECRET`  HS256 secret; unset → DEV auth (local only)
+//! - `SUPABASE_JWT_SECRET`  HS256 secret — REQUIRED (fail-closed auth)
 //! - `SUPABASE_JWT_AUD`     audience (default "authenticated")
+//! - `SAVI_ALLOW_DEV_AUTH`  set to `1` to permit DEV auth when no secret is
+//!                          set — LOCAL DEV ONLY; it disables authentication
 //! - `DATABASE_URL`         required when built `--features postgres`
 
 use std::sync::Arc;
@@ -17,15 +19,20 @@ use savi_cloud::{build_router, AppState};
 async fn main() -> anyhow::Result<()> {
     let port: u16 = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080);
 
+    // Fail closed: refuse to start without a real verifier unless dev auth is
+    // explicitly opted into. A forgotten secret must not silently disable auth.
     let auth = match std::env::var("SUPABASE_JWT_SECRET") {
         Ok(secret) if !secret.is_empty() => Auth::Supabase {
             secret,
             audience: std::env::var("SUPABASE_JWT_AUD").unwrap_or_else(|_| "authenticated".into()),
         },
-        _ => {
-            eprintln!("WARNING: SUPABASE_JWT_SECRET unset — DEV auth (no real authentication)");
+        _ if std::env::var("SAVI_ALLOW_DEV_AUTH").as_deref() == Ok("1") => {
+            eprintln!("WARNING: DEV auth enabled via SAVI_ALLOW_DEV_AUTH=1 — NO real authentication");
             Auth::Dev
         }
+        _ => anyhow::bail!(
+            "SUPABASE_JWT_SECRET is required; set SAVI_ALLOW_DEV_AUTH=1 for local dev only"
+        ),
     };
 
     let store = build_store().await?;

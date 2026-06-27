@@ -23,7 +23,9 @@ synthesis, word detail (`/v1/words/{lang}/{term}`), review-due, stats/today.
 Supabase Auth issues the JWT; this service only **verifies** it (HS256 with the
 project JWT secret) and reads `sub` as the user id. No sessions, no API keys in
 clients. Set `SUPABASE_JWT_SECRET` (and optionally `SUPABASE_JWT_AUD`, default
-`authenticated`). Unset → **DEV auth** (`Bearer dev:<user-id>`), local only.
+`authenticated`). Auth is **fail-closed**: the service refuses to start without
+the secret unless `SAVI_ALLOW_DEV_AUTH=1` is set, which enables **DEV auth**
+(`Bearer dev:<user-id>`) for local use only and disables real authentication.
 
 ## Backends
 
@@ -38,8 +40,8 @@ A `Store` trait with two impls:
 ## Run locally
 
 ```bash
-# No DB, dev auth:
-cargo run -p savi-cloud
+# No DB, dev auth (explicit opt-in — disables authentication, local only):
+SAVI_ALLOW_DEV_AUTH=1 cargo run -p savi-cloud
 curl -H 'Authorization: Bearer dev:me' localhost:8080/v1/words/ja/report
 
 # With Postgres (Supabase):
