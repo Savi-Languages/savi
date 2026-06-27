@@ -1,0 +1,197 @@
+# Manual verification runbook
+
+The automated suites cover everything that can run headless (280 tests across
+savi-core, savi-server, the player, and the extension fork). Three things can
+only be proven on real hardware with real accounts. This is the step-by-step
+for each. See [immersion-loop-design.md](immersion-loop-design.md) for the why.
+
+Prerequisites once: `cargo` (rustup stable), `pnpm`, `ffmpeg` on PATH.
+
+---
+
+## 1. Real Netflix episode through the extension
+
+Proves the M2 capture path: subtitles + tab audio from a real stream become a
+condensed, aligned episode in the library. Runs entirely on the Mac, so the
+plain-HTTP dev daemon is fine (localhost is a secure context).
+
+**A. Start the daemon**
+
+```sh
+cd ~/Projects/savi-listen-loop
+cargo run -p savi-server --bin savi-dev
+```
+
+It prints the library path, the URL (`http://localhost:4670`), and a **token**
+(persisted at `~/savi-library/.token`). Leave it running; copy the token.
+
+**B. Build + load the extension**
+
+```sh
+cd ~/Projects/asbplayer-savi
+node .yarn/releases/yarn-3.2.0.cjs install
+node .yarn/releases/yarn-3.2.0.cjs workspace @project/extension run build
+```
+
+Chrome → `chrome://extensions` → enable **Developer mode** → **Load unpacked** →
+select `~/Projects/asbplayer-savi/extension/.output/chrome-mv3`.
+
+**C. Point the extension at the daemon**
+
+Extension popup (or its options page) → **Misc** → **Savi capture**:
+- Daemon URL: `http://127.0.0.1:4670`
+- Token: paste from step A
+- Enable auto-capture: on
+
+**D. Watch**
+
+1. Open a Netflix episode, load its subtitles through asbplayer as you normally
+   would (the extension detects the track).
+2. Expect a **"Savi: capturing episode"** toast. The daemon log should show
+   `capture/start` then `capture/subtitles`.
+3. Watch at least a minute. **Deliberately pause once, seek back to replay a
+   line, and switch to 1.25× speed.** Each of those should produce a
+   `capture/chunk` request with a new `segmentId` and the right `mediaTimeMs` /
+   `rate` (watch the daemon log).
+4. (Optional) mine a card mid-capture with asbplayer's shortcut — the card clip
+   audio must still record (≤0.5s monitor mute is expected).
+5. Let the episode end, or hit **Stop** in the popup. Expect a
+   **"episode saved — N lines, M min"** toast.
+
+**Pass criteria**
+
+- `~/savi-library/<episode-id>.m4a` and `<episode-id>.sidecar.json` exist.
+- The condensed audio lines up with the subtitle text **at the pause/seek/rate
+  boundaries** — this is the whole point of media-time-keyed capture; wall-clock
+  concatenation would drift there. Spot-check by opening the episode in the
+  player (section 3) and confirming the transcript tracks the audio after the
+  seek.
+- DRM sanity: the captured audio is real speech, not silence (Netflix tab audio
+  via `tabCapture` is asbplayer's battle-tested path, but confirm on your Chrome
+  version).
+
+---
+
+## 2. Live Anki seed import
+
+Seeds the three buckets from your real deck so synthesis stops flagging words
+you already know. Daemon routes exist; there's no player button yet, so trigger
+it with `curl`.
+
+**A. Anki running with AnkiConnect**
+
+Open Anki desktop. Confirm the **AnkiConnect** add-on is installed (Tools →
+Add-ons; if missing, add code `2055492159`, restart). AnkiConnect listens on
+`http://127.0.0.1:8765` — the daemon's default.
+
+**B. Daemon running** (section 1A). `TOKEN=$(cat ~/savi-library/.token)`.
+
+**C. List decks, then import**
+
+```sh
+# See your decks
+curl -s -H "Authorization: Bearer $TOKEN" \
+  http://localhost:4670/api/anki/decks | python3 -m json.tool
+
+# Import one deck. word_field = the note field holding the target word
+# (e.g. "Word", "Expression", "Front"). Mature cards (interval >= 21d) seed
+# Known; younger/suspended seed the word box. Re-running is safe + idempotent.
+curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"lang":"ja","deck":"YOUR DECK NAME","wordField":"Word"}' \
+  http://localhost:4670/api/anki/import | python3 -m json.tool
+```
+
+**Pass criteria**
+
+- The response `report` shows `imported` > 0 and the skip counts
+  (`skipped_empty`, `skipped_sentence`) look sane for your deck.
+- `GET /api/words/ja/report` (or the player's 箱 view, section 3) now shows your
+  known words excluded and seen-not-known words in the word box.
+- Field cleaning worked: furigana like `漢字[かんじ]` imported as `漢字`, not the
+  bracket form. Sentence-shaped notes were skipped, not imported as one "word".
+
+---
+
+## 3. iPhone TLS + offline playback
+
+The one path that needs HTTPS: iOS service workers + PWA install require a
+secure context, so this uses the **Tauri app** (the dev daemon is HTTP-only).
+The cert is for a stable `.local` hostname — never a DHCP IP, which would break
+on the next lease.
+
+**A. Build the player**
+
+```sh
+cd ~/Projects/savi-listen-loop/packages/player
+pnpm install && pnpm build      # -> packages/player/dist
+```
+
+**B. Generate the TLS cert**
+
+```sh
+cd ~/Projects/savi-listen-loop
+brew install mkcert   # once, if needed
+./scripts/setup-tls.sh
+```
+
+It installs a local CA, issues a cert for `<your-mac>.local`, and prints the
+**cert path, key path, the player origin** (`https://<mac>.local:4670`), and the
+**root CA path** (`rootCA.pem`) to put on the phone.
+
+**C. First Tauri run creates the config, then point it at TLS + the player**
+
+```sh
+cd ~/Projects/savi-listen-loop/apps/desktop
+pnpm tauri dev        # creates the config on first launch, then quit it
+```
+
+Edit `~/Library/Application Support/dev.leoncao.savi/daemon.json` — add the three
+paths from step B (absolute paths):
+
+```json
+{
+  "tlsCert": "/Users/<you>/.savi/tls/<mac>.local.pem",
+  "tlsKey":  "/Users/<you>/.savi/tls/<mac>.local-key.pem",
+  "staticDir": "/Users/<you>/Projects/savi-listen-loop/packages/player/dist"
+}
+```
+
+Note the **token** already in that file. Re-run `pnpm tauri dev`. The app now
+serves the player over HTTPS on the LAN. (Ingest a couple of episodes first via
+section 1, or `POST /api/ingest` with a subtitle + audio file, so there's
+something to download.)
+
+**D. Trust the CA on the iPhone**
+
+1. AirDrop / email `rootCA.pem` (path from step B) to the phone, open it.
+2. Settings → General → VPN & Device Management → install the profile.
+3. **The step everyone misses:** Settings → General → About → Certificate Trust
+   Settings → toggle **full trust** on for the mkcert root. Without this, HTTPS
+   fails and the service worker won't register.
+
+**E. Install + test the PWA** (Mac and phone on the same Wi-Fi)
+
+1. iPhone Safari → `https://<mac>.local:4670` → should load with a valid lock.
+2. Gear → set the **token** (from daemon.json). Allow Local Network if prompted.
+3. Share → **Add to Home Screen**. Open the installed app.
+4. Tap **↓** on an episode → wait for ✓ (downloaded).
+5. **The critical test:** turn on **airplane mode**, relaunch the PWA from the
+   home screen.
+
+**Pass criteria**
+
+- Offline, the app shell loads and shows "Offline — showing downloaded
+  episodes".
+- The downloaded episode **plays offline in standalone mode** — start playback,
+  **scrub aggressively**, change speed, background the app and use the
+  lock-screen controls. This exercises the 206-from-cache range path that can't
+  be proven off-device.
+- Flag a few lines / finish some lines while offline; back online, the queued
+  events drain (Settings shows the count returning to 0) and the daemon records
+  them.
+- A non-downloaded episode still streams + scrubs normally when online.
+
+**Known follow-up (not blocking):** the earbud-tap flag (MediaSession
+`nexttrack`) and lock-screen flag ride the same iOS API; if standalone-PWA
+MediaSession is flaky on your iOS version, the in-app tap + watch-later flag is
+the guaranteed baseline. Verify on-device which works.

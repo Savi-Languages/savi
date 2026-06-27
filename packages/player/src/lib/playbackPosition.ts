@@ -1,0 +1,98 @@
+// Per-episode playback position memory, so a page reload (or close, or
+// backgrounding the PWA) resumes where you left off instead of jumping to 0.
+//
+// Positions live in localStorage under one key per episode. The store and the
+// "where should I start?" decision are split so the decision is pure and
+// unit-testable (vitest runs in node, no DOM).
+
+const KEY_PREFIX = "savi.pos:";
+
+/** Below this, a position isn't worth remembering — you'd barely have started. */
+export const MIN_RESUME_MS = 3000;
+
+/** Within this of the end, treat the episode as finished and start fresh
+ *  rather than resuming two seconds before the credits. */
+export const END_GUARD_MS = 3000;
+
+export interface PositionStore {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+function defaultStorage(): PositionStore | null {
+  try {
+    if (typeof localStorage !== "undefined") return localStorage;
+  } catch {
+    // Some WebKit privacy modes throw on localStorage access.
+  }
+  return null;
+}
+
+/** Remembers the last playback offset (ms) for each episode id. */
+export class PlaybackPositions {
+  private readonly storage: PositionStore | null;
+
+  // Pass `null` to disable persistence; omit to use localStorage.
+  constructor(storage?: PositionStore | null) {
+    this.storage = storage === undefined ? defaultStorage() : storage;
+  }
+
+  private key(episodeId: string): string {
+    return KEY_PREFIX + episodeId;
+  }
+
+  /** Persist a position. Positions below {@link MIN_RESUME_MS} clear any stored
+   *  value instead (you've effectively restarted the episode). */
+  save(episodeId: string, positionMs: number): void {
+    if (!this.storage) return;
+    if (!Number.isFinite(positionMs) || positionMs < MIN_RESUME_MS) {
+      this.clear(episodeId);
+      return;
+    }
+    try {
+      this.storage.setItem(this.key(episodeId), String(Math.round(positionMs)));
+    } catch {
+      // storage full / private mode — losing a resume point is non-fatal
+    }
+  }
+
+  /** Stored position in ms, or null if none worth restoring. */
+  load(episodeId: string): number | null {
+    if (!this.storage) return null;
+    try {
+      const raw = this.storage.getItem(this.key(episodeId));
+      if (raw === null) return null;
+      const ms = Number(raw);
+      return Number.isFinite(ms) && ms >= MIN_RESUME_MS ? ms : null;
+    } catch {
+      return null;
+    }
+  }
+
+  clear(episodeId: string): void {
+    if (!this.storage) return;
+    try {
+      this.storage.removeItem(this.key(episodeId));
+    } catch {
+      // ignore
+    }
+  }
+}
+
+/**
+ * Where playback should start given a saved position and the episode's known
+ * duration. Returns 0 (start fresh) when there's nothing worth resuming, or
+ * the saved spot is within {@link END_GUARD_MS} of the end, or it lands past
+ * the end entirely — the latter happens when a takes-dashboard rebuild
+ * shortened the condensed episode under a stale saved position. Pure.
+ */
+export function resumePositionMs(savedMs: number | null, durationMs: number): number {
+  if (savedMs === null || !Number.isFinite(savedMs) || savedMs < MIN_RESUME_MS) {
+    return 0;
+  }
+  if (Number.isFinite(durationMs) && durationMs > 0 && savedMs >= durationMs - END_GUARD_MS) {
+    return 0;
+  }
+  return savedMs;
+}

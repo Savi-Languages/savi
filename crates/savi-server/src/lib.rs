@@ -1,0 +1,1745 @@
+//! Savi daemon: the always-on HTTP server the Tauri shell embeds.
+//!
+//! Topology (docs/immersion-loop-design.md → Runtime topology): binds the
+//! LAN interface, serves the player + episode media, receives events back
+//! from the player, runs ingest (condense) and Anki import off the request
+//! thread. TLS termination is the shell's concern (axum-server +
+//! mkcert-issued cert for a stable mDNS hostname); tests run plain HTTP.
+//!
+//! Auth: every route requires the shared bearer token — either
+//! `Authorization: Bearer <token>` or `?token=<token>` (the `<audio>`
+//! element cannot set headers). This serves personal audio and accepts
+//! writes from anything on the LAN; the token is not optional.
+
+pub mod anki_client;
+pub mod capture;
+mod enrichment;
+pub mod episode_store;
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use savi_core::rusqlite;
+
+use axum::extract::{Path, Query, Request, State};
+use axum::http::{header, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, post};
+use axum::{Json, Router};
+use serde::{Deserialize, Serialize};
+use tower::ServiceExt;
+use tower_http::services::ServeFile;
+
+use savi_core::analyzer::Analyzer;
+use savi_core::annotate::{annotate_line, AnnotatedToken};
+use savi_core::condense::{self, Sidecar};
+use savi_core::recap;
+use savi_core::store::EventStore;
+use savi_core::synthesis::{synthesize, EpisodeSynthesis, SynthesisEntry};
+use savi_core::vocab::{Bucket, BucketReport, WordEvent};
+
+/// Daemon configuration. The Tauri shell loads this from its config file;
+/// tests construct it directly.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ServerConfig {
+    /// Directory holding `<id>.m4a` + `<id>.sidecar.json` pairs.
+    pub library_dir: PathBuf,
+    pub db_path: PathBuf,
+    /// Shared bearer token. Required — there is no unauthenticated mode.
+    pub token: String,
+    /// Default language when a sidecar has none (e.g. "ja").
+    #[serde(default = "default_lang")]
+    pub default_lang: String,
+    /// AnkiConnect endpoint.
+    #[serde(default = "default_anki_url")]
+    pub anki_url: String,
+}
+
+fn default_lang() -> String {
+    "ja".into()
+}
+
+fn default_anki_url() -> String {
+    "http://127.0.0.1:8765".into()
+}
+
+pub struct AppState {
+    pub store: Mutex<EventStore>,
+    pub analyzers: HashMap<String, Arc<dyn Analyzer>>,
+    pub config: ServerConfig,
+}
+
+impl AppState {
+    /// Production state: opens the store and registers the Japanese
+    /// analyzer (embedded dictionary — built once, shared).
+    pub fn new(config: ServerConfig) -> Result<Arc<Self>, ApiError> {
+        let store = EventStore::open(&config.db_path)
+            .map_err(|e| ApiError::internal(format!("open store: {e}")))?;
+        let mut analyzers: HashMap<String, Arc<dyn Analyzer>> = HashMap::new();
+        let ja = savi_core::analyzer::JaAnalyzer::new()
+            .map_err(|e| ApiError::internal(format!("load ja analyzer: {e}")))?;
+        analyzers.insert("ja".into(), Arc::new(ja));
+        // Recover any in-flight captures orphaned by a previous daemon exit:
+        // the first `global()` call scans `<library>/.capture/*/manifest.json`
+        // and rebuilds the in-memory sessions. Touching it here (rather than
+        // lazily on the first capture request) makes startup the recovery
+        // point, so a resumed episode is ready before the extension reconnects.
+        capture::CaptureManager::global(&config.library_dir);
+        // Warm the embedded JMdict + kanji indexes so the first hover/tap
+        // lookup and the first kanji breakdown are fast.
+        savi_core::dict::warm();
+        savi_core::kanji::warm();
+        Ok(Arc::new(Self { store: Mutex::new(store), analyzers, config }))
+    }
+
+    fn analyzer(&self, lang: &str) -> Result<Arc<dyn Analyzer>, ApiError> {
+        self.analyzers.get(lang).cloned().ok_or_else(|| {
+            ApiError::bad_request(format!("no analyzer registered for language '{lang}'"))
+        })
+    }
+
+    fn sidecar_path(&self, id: &str) -> PathBuf {
+        self.config.library_dir.join(format!("{id}.sidecar.json"))
+    }
+
+    fn audio_path(&self, id: &str) -> PathBuf {
+        self.config.library_dir.join(format!("{id}.m4a"))
+    }
+
+    fn recap_audio_path(&self, id: &str) -> PathBuf {
+        self.config.library_dir.join(format!("{id}.recap.m4a"))
+    }
+
+    fn load_sidecar(&self, id: &str) -> Result<Sidecar, ApiError> {
+        if !valid_id(id) {
+            return Err(ApiError::bad_request("invalid episode id"));
+        }
+        let raw = std::fs::read_to_string(self.sidecar_path(id))
+            .map_err(|_| ApiError::not_found(format!("episode '{id}' not found")))?;
+        serde_json::from_str(&raw)
+            .map_err(|e| ApiError::internal(format!("corrupt sidecar for '{id}': {e}")))
+    }
+
+    fn episode_lang(&self, sidecar: &Sidecar) -> String {
+        let raw = sidecar.lang.clone().unwrap_or_else(|| self.config.default_lang.clone());
+        normalize_lang(&raw)
+    }
+}
+
+/// Episode ids are library-relative paths used as file stems. A valid id is
+/// either a flat single component (`ep1` — ingest/legacy) or a one-level
+/// subpath (`Show/Ep` — the per-show capture layout). Each component must be
+/// non-empty, not `.`/`..`, free of backslashes, and not start with a dot;
+/// at most one `/` is allowed (no `a/b/c`, no `/x`, no `x/`). This is the
+/// traversal guard for every `library_dir.join(id)` path build.
+fn valid_id(id: &str) -> bool {
+    if id.is_empty() || id.contains('\\') {
+        return false;
+    }
+    let components: Vec<&str> = id.split('/').collect();
+    if components.is_empty() || components.len() > 2 {
+        return false;
+    }
+    components.iter().all(|c| !c.is_empty() && *c != "." && *c != ".." && !c.starts_with('.'))
+}
+
+/// Base language subtag for analyzer + word-event lookup: `ja-CC` → `ja`,
+/// `es-419` → `es`. Streaming subtitle tracks report per-variant codes (CC,
+/// region), but analyzers and word events are keyed by the base language, so
+/// everything must collapse to it or buckets split and the analyzer is missed.
+fn normalize_lang(lang: &str) -> String {
+    lang.split(['-', '_']).next().unwrap_or(lang).trim().to_lowercase()
+}
+
+// ── Errors ───────────────────────────────────────────────────────────────
+
+#[derive(Debug, thiserror::Error)]
+#[error("{status}: {message}")]
+pub struct ApiError {
+    pub status: StatusCode,
+    pub message: String,
+}
+
+impl ApiError {
+    fn bad_request(m: impl Into<String>) -> Self {
+        Self { status: StatusCode::BAD_REQUEST, message: m.into() }
+    }
+    fn not_found(m: impl Into<String>) -> Self {
+        Self { status: StatusCode::NOT_FOUND, message: m.into() }
+    }
+    fn internal(m: impl Into<String>) -> Self {
+        Self { status: StatusCode::INTERNAL_SERVER_ERROR, message: m.into() }
+    }
+    fn upstream(m: impl Into<String>) -> Self {
+        Self { status: StatusCode::BAD_GATEWAY, message: m.into() }
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let body = Json(serde_json::json!({ "error": self.message }));
+        (self.status, body).into_response()
+    }
+}
+
+impl From<rusqlite::Error> for ApiError {
+    fn from(e: rusqlite::Error) -> Self {
+        ApiError::internal(format!("store: {e}"))
+    }
+}
+
+// ── Router ───────────────────────────────────────────────────────────────
+
+pub fn build_router(state: Arc<AppState>) -> Router {
+    Router::new()
+        .route("/api/health", get(|| async { Json(serde_json::json!({"ok": true})) }))
+        .route("/api/episodes", get(list_episodes))
+        .route("/api/episodes/{id}", get(get_episode))
+        .route("/api/episodes/{id}/audio", get(get_audio))
+        .route("/api/episodes/{id}/synthesis", get(get_synthesis))
+        .route("/api/episodes/{id}/annotated", get(get_annotated))
+        .route("/api/episodes/{id}/recap", post(post_recap))
+        .route("/api/episodes/{id}/recap/audio", get(get_recap_audio))
+        .route("/api/events/heard", post(post_heard))
+        .route("/api/events/flag", post(post_flag))
+        .route("/api/words/mark-known", post(post_mark_known))
+        .route("/api/words/{lang}/report", get(get_words_report))
+        .route("/api/dict/{lang}/{term}", get(get_dict))
+        .route("/api/kanji/{lang}/{term}", get(get_kanji))
+        .route("/api/tokenize", post(post_tokenize))
+        .route("/api/segment", post(post_segment))
+        .route("/api/explain", post(post_explain))
+        .route("/api/ingest", post(post_ingest))
+        .route("/api/capture/start", post(post_capture_start))
+        .route(
+            "/api/capture/chunk",
+            post(post_capture_chunk).layer(axum::extract::DefaultBodyLimit::max(32 * 1024 * 1024)),
+        )
+        .route("/api/capture/subtitles", post(post_capture_subtitles))
+        .route("/api/capture/finish", post(post_capture_finish))
+        .route("/api/episode/transcript", post(post_episode_transcript))
+        .route("/api/episodes/{id}/takes", get(get_takes))
+        .route("/api/episodes/{id}/takes/select", post(post_select_takes))
+        .route("/api/episodes/{id}/takes/{takeId}", delete(delete_take))
+        .route("/api/episodes/{id}/takes/{takeId}/audio", get(get_take_audio))
+        .route("/api/anki/decks", get(get_anki_decks))
+        .route("/api/anki/import", post(post_anki_import))
+        .route("/api/anki/mine", post(post_anki_mine))
+        .layer(middleware::from_fn_with_state(state.clone(), auth))
+        .with_state(state)
+}
+
+/// Full app: authed API + (optionally) the player SPA served same-origin.
+/// The static shell is deliberately UNauthenticated — it's just app code;
+/// everything that matters (API, media) stays behind the token. Same-origin
+/// serving also dissolves the player's CORS question entirely.
+pub fn build_app(state: Arc<AppState>, static_dir: Option<PathBuf>) -> Router {
+    let api = build_router(state);
+    match static_dir {
+        Some(dir) => {
+            let index = dir.join("index.html");
+            // .fallback (not .not_found_service): SPA route misses must serve
+            // index.html with 200 — not_found_service would force a 404 status.
+            let spa = tower_http::services::ServeDir::new(&dir).fallback(ServeFile::new(index));
+            api.fallback_service(spa)
+        }
+        None => api,
+    }
+}
+
+/// Random shared token for first-run config.
+pub fn generate_token() -> String {
+    uuid::Uuid::new_v4().simple().to_string()
+}
+
+/// Bind and serve. TLS when cert/key paths are configured (mkcert-issued
+/// for a stable mDNS hostname — see Runtime topology); plain HTTP
+/// otherwise (dev / pre-cert M1 fallback).
+pub async fn serve(
+    state: Arc<AppState>,
+    addr: std::net::SocketAddr,
+    tls: Option<(PathBuf, PathBuf)>,
+    static_dir: Option<PathBuf>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let app = build_app(state, static_dir);
+    match tls {
+        Some((cert, key)) => {
+            let config = axum_server::tls_rustls::RustlsConfig::from_pem_file(cert, key).await?;
+            axum_server::bind_rustls(addr, config).serve(app.into_make_service()).await?;
+        }
+        None => {
+            axum_server::bind(addr).serve(app.into_make_service()).await?;
+        }
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct TokenQuery {
+    token: Option<String>,
+}
+
+/// Bearer-token auth: header preferred; `?token=` accepted because the
+/// `<audio>` element can't set headers.
+async fn auth(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<TokenQuery>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let expected = state.config.token.as_str();
+    let header_ok = req
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(|t| t == expected)
+        .unwrap_or(false);
+    let query_ok = q.token.as_deref() == Some(expected);
+
+    if header_ok || query_ok {
+        next.run(req).await
+    } else {
+        ApiError { status: StatusCode::UNAUTHORIZED, message: "missing or wrong token".into() }
+            .into_response()
+    }
+}
+
+// ── Episodes ─────────────────────────────────────────────────────────────
+
+#[derive(Serialize, PartialEq, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct EpisodeSummary {
+    pub id: String,
+    pub title: Option<String>,
+    pub lang: Option<String>,
+    pub line_count: usize,
+    pub duration_ms: i64,
+    /// Number of captures (takes) folded into this episode. 1 for
+    /// legacy/ingested episodes with no take store; >1 means the takes
+    /// dashboard has choices to offer.
+    pub take_count: usize,
+}
+
+async fn list_episodes(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let library = &state.config.library_dir;
+    let mut episodes = Vec::new();
+    // takeCount per deliverable path, scanned once from the take stores.
+    let counts = episode_store::take_counts(library);
+    let entries =
+        std::fs::read_dir(library).map_err(|e| ApiError::internal(format!("library dir: {e}")))?;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        // Skip the daemon's own dot-dirs (`.capture` in-flight working dirs,
+        // `.episodes` take stores) — they hold no deliverable sidecars.
+        if name.starts_with('.') {
+            continue;
+        }
+        if let Some(stem) = name.strip_suffix(".sidecar.json") {
+            // Flat legacy episode: `<library>/<id>.sidecar.json`.
+            push_episode(&state, stem.to_string(), &counts, &mut episodes);
+        } else if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+            // Per-show folder: `<library>/<show>/<ep>.sidecar.json` (one level
+            // deep only — captures live exactly one folder under the root).
+            let Ok(inner) = std::fs::read_dir(entry.path()) else { continue };
+            for sub in inner.flatten() {
+                let sub_name = sub.file_name().to_string_lossy().to_string();
+                let Some(stem) = sub_name.strip_suffix(".sidecar.json") else { continue };
+                push_episode(&state, format!("{name}/{stem}"), &counts, &mut episodes);
+            }
+        }
+    }
+    episodes.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(Json(serde_json::json!({ "episodes": episodes })))
+}
+
+/// Load `id`'s sidecar and append its summary; silently skip ids that don't
+/// pass `valid_id` or whose sidecar is missing/corrupt (keeps a bad file from
+/// breaking the whole listing).
+fn push_episode(
+    state: &AppState,
+    id: String,
+    counts: &std::collections::HashMap<String, usize>,
+    episodes: &mut Vec<EpisodeSummary>,
+) {
+    let Ok(sidecar) = state.load_sidecar(&id) else { return };
+    // No store entry → legacy/ingested single-file episode → one take.
+    let take_count = counts.get(&id).copied().unwrap_or(1).max(1);
+    episodes.push(EpisodeSummary {
+        title: sidecar.title.clone(),
+        lang: sidecar.lang.clone(),
+        line_count: sidecar.lines.len(),
+        duration_ms: sidecar.lines.last().map(|l| l.end_ms).unwrap_or(0),
+        take_count,
+        id,
+    });
+}
+
+async fn get_episode(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Result<Json<Sidecar>, ApiError> {
+    Ok(Json(state.load_sidecar(&id)?))
+}
+
+async fn get_audio(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    req: Request,
+) -> Result<Response, ApiError> {
+    if !valid_id(&id) {
+        return Err(ApiError::bad_request("invalid episode id"));
+    }
+    let path = state.audio_path(&id);
+    if !path.exists() {
+        return Err(ApiError::not_found(format!("audio for '{id}' not found")));
+    }
+    // ServeFile handles Range requests (scrubbing on iOS Safari needs 206s).
+    let res = ServeFile::new(path)
+        .oneshot(req)
+        .await
+        .map_err(|e| ApiError::internal(format!("serve audio: {e}")))?;
+    Ok(res.into_response())
+}
+
+// ── Events ───────────────────────────────────────────────────────────────
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HeardBody {
+    episode_id: String,
+    line_id: usize,
+    #[allow(dead_code)] // logged with the event source later; accepted now
+    media_time_ms: Option<i64>,
+}
+
+/// Playback exposure: ALL reportable lemmas in the line get a `heard`
+/// event — the projection shields Known lemmas, and complete exposure data
+/// is what makes ear-time stats possible. (Only FLAG fan-out filters
+/// Known, per the design.)
+async fn post_heard(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<HeardBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let sidecar = state.load_sidecar(&body.episode_id)?;
+    let lang = state.episode_lang(&sidecar);
+    let analyzer = state.analyzer(&lang)?;
+    let line = sidecar
+        .lines
+        .iter()
+        .find(|l| l.index == body.line_id)
+        .ok_or_else(|| ApiError::not_found(format!("line {} not in episode", body.line_id)))?;
+
+    let source = Some(format!("episode:{}:line:{}", body.episode_id, body.line_id));
+    let store = state.store.lock().unwrap();
+    let mut n = 0u64;
+    for token in analyzer.reportable_lemmas(&line.text) {
+        store.insert_word_event(&WordEvent::heard(&lang, &token.lemma, source.clone()))?;
+        n += 1;
+    }
+    Ok(Json(serde_json::json!({ "lemmas": n })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FlagBody {
+    episode_id: String,
+    line_id: usize,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FlaggedLemma {
+    lemma: String,
+    reading: Option<String>,
+    bucket: Option<Bucket>,
+}
+
+/// Line flag: fan out per-lemma `flagged` events ONLY for non-Known lemmas
+/// (design: flagging a line must not demote words the user already knows).
+async fn post_flag(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<FlagBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let sidecar = state.load_sidecar(&body.episode_id)?;
+    let lang = state.episode_lang(&sidecar);
+    let analyzer = state.analyzer(&lang)?;
+    let line = sidecar
+        .lines
+        .iter()
+        .find(|l| l.index == body.line_id)
+        .ok_or_else(|| ApiError::not_found(format!("line {} not in episode", body.line_id)))?;
+
+    let source = Some(format!("episode:{}:line:{}", body.episode_id, body.line_id));
+    let store = state.store.lock().unwrap();
+    let mut flagged = Vec::new();
+    for token in analyzer.reportable_lemmas(&line.text) {
+        let bucket = store.bucket_of(&lang, &token.lemma)?;
+        if bucket == Some(Bucket::Known) {
+            continue;
+        }
+        store.insert_word_event(&WordEvent::flagged(&lang, &token.lemma, source.clone()))?;
+        flagged.push(FlaggedLemma { lemma: token.lemma, reading: token.reading, bucket });
+    }
+    Ok(Json(serde_json::json!({ "flagged": flagged })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MarkKnownBody {
+    lang: String,
+    lemma: String,
+}
+
+async fn post_mark_known(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<MarkKnownBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let store = state.store.lock().unwrap();
+    store.insert_word_event(&WordEvent::marked_known(&body.lang, &body.lemma))?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+/// Global word-state view: bucket + word-box lemmas with exposure counts
+/// and graduation candidacy — the surface the graduate-confirm UI reads.
+async fn get_words_report(
+    State(state): State<Arc<AppState>>,
+    Path(lang): Path<String>,
+) -> Result<Json<savi_core::vocab::BucketReport>, ApiError> {
+    let store = state.store.lock().unwrap();
+    Ok(Json(store.bucket_report(&lang)?))
+}
+
+// ── Dictionary (JMdict hover/tap lookup) ─────────────────────────────────
+
+/// JP→EN dictionary lookup for tap-to-define. Only Japanese is embedded
+/// (JMdict); other languages return an empty result so the caller falls back
+/// gracefully. `term` is a dictionary form (the player passes a token's lemma)
+/// or a surface form.
+async fn get_dict(
+    Path((lang, term)): Path<(String, String)>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let base = normalize_lang(&lang);
+    let (entries, kanji) = if base == "ja" {
+        // Lead with a grammar note for function words (particles/auxiliaries) so
+        // the grammatical role outranks any homonym; the real entries follow.
+        let mut entries = savi_core::dict::lookup(&term);
+        if let Some(g) = savi_core::dict::grammar_entry(&term) {
+            entries.insert(0, g);
+        }
+        (entries, savi_core::kanji::breakdown(&term))
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    Ok(Json(serde_json::json!({ "lang": base, "term": term, "entries": entries, "kanji": kanji })))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct KanjiFullView {
+    #[serde(flatten)]
+    info: savi_core::kanji::KanjiInfo,
+    examples: Vec<savi_core::dict::KanjiExample>,
+}
+
+/// Full per-kanji breakdown for one word — KANJIDIC readings/meanings, RTK
+/// keyword + components + mnemonic stories, plus example compound words. The
+/// example scan is heavier than a hover dict lookup, so this is its own endpoint
+/// (the tap panel calls it; the hover popup keeps the lean dict kanji).
+async fn get_kanji(
+    Path((lang, term)): Path<(String, String)>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let base = normalize_lang(&lang);
+    if base != "ja" {
+        return Ok(Json(serde_json::json!({ "lang": base, "term": term, "kanji": [] })));
+    }
+    let term_for_task = term.clone();
+    let kanji = tokio::task::spawn_blocking(move || {
+        savi_core::kanji::breakdown(&term_for_task)
+            .into_iter()
+            .map(|info| {
+                let examples = info
+                    .kanji
+                    .chars()
+                    .next()
+                    .map(|c| savi_core::dict::words_with_kanji(c, 6))
+                    .unwrap_or_default();
+                KanjiFullView { info, examples }
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("kanji task: {e}")))?;
+    Ok(Json(serde_json::json!({ "lang": base, "term": term, "kanji": kanji })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TokenizeBody {
+    lang: String,
+    text: String,
+}
+
+/// Tokenize an arbitrary line into ordered tokens (surface + furigana + lemma)
+/// — the extension's live-subtitle hover dictionary tokenizes each on-screen
+/// subtitle this way, then maps the word under the cursor to its lemma. Tokens
+/// concatenate back to the input, so the caller can compute offsets. Requires
+/// an analyzer for the language.
+async fn post_tokenize(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<TokenizeBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let lang = normalize_lang(&body.lang);
+    let analyzer = state.analyzer(&lang)?;
+    let text = body.text;
+    // Merge over-split compounds (e.g. IPADIC's 理事 + 長 → 理事長) so a hover
+    // resolves the whole dictionary word, not a bare fragment.
+    let tokens = tokio::task::spawn_blocking(move || {
+        savi_core::dict::merge_compounds(annotate_line(analyzer.as_ref(), &text))
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("tokenize task: {e}")))?;
+    Ok(Json(serde_json::json!({ "lang": lang, "tokens": tokens })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SegmentBody {
+    lang: String,
+    text: String,
+    #[serde(default)]
+    prev_lines: Vec<String>,
+    #[serde(default)]
+    next_lines: Vec<String>,
+    #[serde(default)]
+    episode_id: Option<String>,
+}
+
+/// AI context-aware segmentation of one line (resolves でも-conjunction vs で+も,
+/// は-topic vs 葉, …). Returns a SUPERSET of `/api/tokenize`: `{lang, ai, tokens}`
+/// where each token carries the usual {text, reading?, lemma?} plus optional
+/// {gloss, grammar} when AI-segmented. `ai:false` falls back to the rule-based
+/// tokens, so the endpoint always returns something renderable — no provider /
+/// offline / a hallucinated split that won't reconcile → today's behavior.
+async fn post_segment(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<SegmentBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let lang = normalize_lang(&body.lang);
+    let analyzer = state.analyzer(&lang)?; // 400 for unsupported langs (matches tokenize)
+    let library_dir = state.config.library_dir.clone();
+    let lang_for_task = lang.clone(); // moved into the blocking task; `lang` stays for the response
+    let SegmentBody { text, prev_lines, next_lines, episode_id, .. } = body;
+
+    let (ai, tokens) = tokio::task::spawn_blocking(move || {
+        let seg_cache = library_dir.join(".segment");
+        let enrich_cache = library_dir.join(".enrichment");
+        // Reuse the episode gist (same .enrichment cache as mining) for scene context.
+        let gist = episode_id
+            .as_deref()
+            .and_then(|id| episode_transcript(&library_dir, id))
+            .and_then(|lines| enrichment::episode_gist(&library_dir, &enrich_cache, &lines));
+        match enrichment::segment_line(
+            &library_dir,
+            &seg_cache,
+            &lang_for_task,
+            &text,
+            &prev_lines,
+            &next_lines,
+            gist.as_deref(),
+            analyzer.as_ref(),
+        ) {
+            Some(chunks) => (true, serde_json::to_value(chunks).unwrap_or_default()),
+            None => {
+                let toks = savi_core::dict::merge_compounds(annotate_line(analyzer.as_ref(), &text));
+                (false, serde_json::to_value(toks).unwrap_or_default())
+            }
+        }
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("segment task: {e}")))?;
+
+    Ok(Json(serde_json::json!({ "lang": lang, "ai": ai, "tokens": tokens })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExplainBody {
+    term: String,
+    #[serde(default)]
+    reading: Option<String>,
+    text: String,
+    #[serde(default)]
+    prev_lines: Vec<String>,
+    #[serde(default)]
+    next_lines: Vec<String>,
+    #[serde(default)]
+    episode_id: Option<String>,
+}
+
+/// A professor-style explanation of ONE word in the context of its sentence —
+/// what it means here, its nuance, grammatical role, and why it's used. Returns
+/// `{explanation}` (null when no provider is configured or all fail — the panel
+/// keeps the dictionary entry it already showed).
+async fn post_explain(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ExplainBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let library_dir = state.config.library_dir.clone();
+    let ExplainBody { term, reading, text, prev_lines, next_lines, episode_id } = body;
+
+    let explanation = tokio::task::spawn_blocking(move || {
+        let explain_cache = library_dir.join(".explain");
+        let enrich_cache = library_dir.join(".enrichment");
+        // Reuse the episode gist (same .enrichment cache as mining) for scene context.
+        let gist = episode_id
+            .as_deref()
+            .and_then(|id| episode_transcript(&library_dir, id))
+            .and_then(|lines| enrichment::episode_gist(&library_dir, &enrich_cache, &lines));
+        enrichment::explain_word(
+            &library_dir,
+            &explain_cache,
+            &term,
+            reading.as_deref(),
+            &text,
+            &prev_lines,
+            &next_lines,
+            gist.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("explain task: {e}")))?;
+
+    Ok(Json(serde_json::json!({ "explanation": explanation })))
+}
+
+// ── Synthesis ────────────────────────────────────────────────────────────
+
+async fn get_synthesis(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Result<Json<EpisodeSynthesis>, ApiError> {
+    let sidecar = state.load_sidecar(&id)?;
+    let lang = state.episode_lang(&sidecar);
+    let analyzer = state.analyzer(&lang)?;
+    let lines: Vec<(u32, String)> =
+        sidecar.lines.iter().map(|l| (l.index as u32, l.text.clone())).collect();
+    let store = state.store.lock().unwrap();
+    let report = synthesize(&store, analyzer.as_ref(), &id, &lines)?;
+    Ok(Json(report))
+}
+
+// ── Annotated lines (furigana + word-status coloring) ────────────────────
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AnnotatedTokenView {
+    text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reading: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lemma: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bucket: Option<Bucket>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AnnotatedLine {
+    index: usize,
+    tokens: Vec<AnnotatedTokenView>,
+}
+
+/// Tokenized lines with per-token furigana readings + learning bucket — what
+/// the player's furigana overlay and word-status coloring read. Requires an
+/// analyzer for the episode's language (400 otherwise; the player falls back
+/// to plain text). Tokenization runs off the request thread, then a single
+/// store-lock resolves every token's bucket.
+async fn get_annotated(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let sidecar = state.load_sidecar(&id)?;
+    let lang = state.episode_lang(&sidecar);
+    let analyzer = state.analyzer(&lang)?;
+    let lines: Vec<(usize, String)> =
+        sidecar.lines.iter().map(|l| (l.index, l.text.clone())).collect();
+    let state2 = state.clone();
+    let lang2 = lang.clone();
+
+    let annotated = tokio::task::spawn_blocking(move || {
+        // Tokenize all lines first (no store lock during lindera work), then
+        // take the lock once for every bucket lookup.
+        let tokenized: Vec<(usize, Vec<AnnotatedToken>)> = lines
+            .into_iter()
+            .map(|(idx, text)| {
+                (idx, savi_core::dict::merge_compounds(annotate_line(analyzer.as_ref(), &text)))
+            })
+            .collect();
+        let store = state2.store.lock().unwrap();
+        tokenized
+            .into_iter()
+            .map(|(index, toks)| {
+                let tokens = toks
+                    .into_iter()
+                    .map(|t| {
+                        let bucket =
+                            t.lemma.as_ref().and_then(|l| store.bucket_of(&lang2, l).ok().flatten());
+                        AnnotatedTokenView { text: t.text, reading: t.reading, lemma: t.lemma, bucket }
+                    })
+                    .collect();
+                AnnotatedLine { index, tokens }
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("annotate task: {e}")))?;
+
+    Ok(Json(serde_json::json!({ "lang": lang, "lines": annotated })))
+}
+
+// ── Recap reel ───────────────────────────────────────────────────────────
+
+const DEFAULT_RECAP_LIMIT: usize = 8;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RecapBody {
+    limit: Option<usize>,
+    repeat: Option<u32>,
+}
+
+/// Which words deserve the reel: word-box entries first — graduation
+/// candidates ahead of the rest (closest to Known, cheapest win), then by
+/// in-episode frequency (the order `synthesize` already emits). An episode
+/// whose word box is empty falls back to its `new` entries so the reel is
+/// never empty for a fresh learner. Each word rides its FIRST line.
+fn select_recap_words(
+    synthesis: &EpisodeSynthesis,
+    report: &BucketReport,
+    limit: usize,
+) -> Vec<recap::RecapWord> {
+    let candidates: HashSet<&str> = report
+        .word_box
+        .iter()
+        .filter(|e| e.graduation_candidate)
+        .map(|e| e.lemma.as_str())
+        .collect();
+
+    let mut pool: Vec<&SynthesisEntry> = if synthesis.word_box.is_empty() {
+        synthesis.new.iter().collect()
+    } else {
+        synthesis.word_box.iter().collect()
+    };
+    // Stable sort: lifts graduation candidates without disturbing the
+    // occurrences-desc order within each group.
+    pool.sort_by_key(|e| !candidates.contains(e.lemma.as_str()));
+
+    pool.into_iter()
+        .take(limit)
+        .filter_map(|e| {
+            let line_index = *e.line_indexes.first()? as usize;
+            Some(recap::RecapWord { lemma: e.lemma.clone(), line_index })
+        })
+        .collect()
+}
+
+/// Build (or rebuild) the episode's recap reel: select words from the word
+/// box, plan line ×repeat blocks on the condensed timeline, assemble with
+/// ffmpeg off the request thread, write `<id>.recap.m4a` into the library.
+async fn post_recap(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    Json(body): Json<RecapBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let sidecar = state.load_sidecar(&id)?;
+    let lang = state.episode_lang(&sidecar);
+    let analyzer = state.analyzer(&lang)?;
+    let limit = body.limit.unwrap_or(DEFAULT_RECAP_LIMIT);
+    if limit == 0 {
+        return Err(ApiError::bad_request("limit must be at least 1"));
+    }
+    let repeat = body.repeat.unwrap_or(recap::DEFAULT_REPEAT);
+
+    let lines: Vec<(u32, String)> =
+        sidecar.lines.iter().map(|l| (l.index as u32, l.text.clone())).collect();
+    // Scoped: the store lock must not be held across the build await.
+    let words = {
+        let store = state.store.lock().unwrap();
+        let synthesis = synthesize(&store, analyzer.as_ref(), &id, &lines)?;
+        let report = store.bucket_report(&lang)?;
+        select_recap_words(&synthesis, &report, limit)
+    };
+    if words.is_empty() {
+        return Err(ApiError::bad_request(format!(
+            "episode '{id}' has no recap-worthy words (word box and new are both empty)"
+        )));
+    }
+
+    let library = state.config.library_dir.clone();
+    let episode_id = id.clone();
+    let output = tokio::task::spawn_blocking(move || {
+        recap::recap_for_episode(&library, &episode_id, &sidecar, &words, repeat)
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("recap task: {e}")))?
+    .map_err(|e| ApiError::bad_request(format!("recap: {e}")))?;
+
+    Ok(Json(serde_json::json!({
+        "recapPath": output.audio_path,
+        "words": output.words,
+        "durationMs": output.actual_duration_ms.unwrap_or(output.planned_duration_ms),
+    })))
+}
+
+/// Serve the recap reel like `get_audio` serves the episode: ServeFile with
+/// Range support (iOS Safari scrubbing needs 206s), 404 when absent.
+async fn get_recap_audio(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    req: Request,
+) -> Result<Response, ApiError> {
+    if !valid_id(&id) {
+        return Err(ApiError::bad_request("invalid episode id"));
+    }
+    let path = state.recap_audio_path(&id);
+    if !path.exists() {
+        return Err(ApiError::not_found(format!("recap audio for '{id}' not found")));
+    }
+    let res = ServeFile::new(path)
+        .oneshot(req)
+        .await
+        .map_err(|e| ApiError::internal(format!("serve recap audio: {e}")))?;
+    Ok(res.into_response())
+}
+
+// ── Ingest ───────────────────────────────────────────────────────────────
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct IngestBody {
+    episode_id: String,
+    subtitle_path: PathBuf,
+    audio_path: PathBuf,
+    title: Option<String>,
+    lang: Option<String>,
+}
+
+/// Manual M1 ingest: condense runs off the request thread; sidecar metadata
+/// (title/lang) is patched after, since condense doesn't know it.
+async fn post_ingest(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<IngestBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let library = state.config.library_dir.clone();
+    let id = body.episode_id.clone();
+    let output = tokio::task::spawn_blocking(move || {
+        // Manual ingest: the supplied audio covers the whole subtitle track,
+        // so keep every line (no covered-range filtering).
+        condense::condense(&body.subtitle_path, &body.audio_path, &library, &id, None)
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("ingest task: {e}")))?
+    .map_err(|e| ApiError::bad_request(format!("condense: {e}")))?;
+
+    // Patch sidecar metadata (read-modify-write; struct is Deserialize).
+    let mut sidecar = state.load_sidecar(&body.episode_id)?;
+    if body.title.is_some() {
+        sidecar.title = body.title;
+    }
+    sidecar.lang = body.lang.or(Some(state.config.default_lang.clone()));
+    let pretty = serde_json::to_string_pretty(&sidecar)
+        .map_err(|e| ApiError::internal(format!("sidecar rewrite: {e}")))?;
+    std::fs::write(state.sidecar_path(&body.episode_id), pretty)
+        .map_err(|e| ApiError::internal(format!("sidecar write: {e}")))?;
+
+    Ok(Json(serde_json::json!({
+        "audioPath": output.audio_path,
+        "sidecarPath": output.sidecar_path,
+        "totalLines": output.total_lines,
+        "keptDurationMs": output.kept_duration_ms,
+        "sourceDurationMs": output.source_duration_ms,
+    })))
+}
+
+// ── Capture sessions (M2: extension → daemon) ───────────────────────────
+
+impl From<capture::CaptureError> for ApiError {
+    fn from(e: capture::CaptureError) -> Self {
+        use capture::CaptureError as CE;
+        match e {
+            CE::UnknownSession => ApiError::not_found("unknown capture session"),
+            CE::NoSubtitles | CE::NoSegments | CE::RateOutOfRange(_) => {
+                ApiError::bad_request(e.to_string())
+            }
+            CE::UnknownTake(_) => ApiError::not_found(e.to_string()),
+            CE::NoEnabledTakes => ApiError::bad_request(e.to_string()),
+            CE::Io(_) | CE::Ffmpeg { .. } | CE::Condense(_) | CE::Manifest(_) => {
+                ApiError::internal(e.to_string())
+            }
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CaptureStartBody {
+    episode_id: String,
+    show: Option<String>,
+    title: Option<String>,
+    lang: Option<String>,
+}
+
+/// Start (or resume) a capture. The `episodeId` is the platform-stable id the
+/// extension derives (e.g. `netflix:<videoId>`); `show`/`title` are scraped
+/// page metadata. The returned `captureId` is deterministic
+/// (`safe(episodeId)`), so re-starting the same episode resumes it.
+///
+/// Note: `episodeId` here is NOT a library id — it can contain `:` and other
+/// characters `valid_id` rejects. We only reject the trivially empty case;
+/// `safe()` makes it filesystem-safe for the working dir, and the final
+/// library id is derived from the sanitized show/title at finish.
+async fn post_capture_start(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<CaptureStartBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if body.episode_id.trim().is_empty() {
+        return Err(ApiError::bad_request("episodeId is required"));
+    }
+    let manager = capture::CaptureManager::global(&state.config.library_dir);
+    let capture_id = manager.start(body.episode_id, body.show, body.title, body.lang)?;
+    Ok(Json(serde_json::json!({ "captureId": capture_id })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CaptureChunkQuery {
+    capture_id: String,
+    segment_id: String,
+    #[serde(default)]
+    media_time_ms: i64,
+    #[serde(default = "default_rate")]
+    rate: f32,
+    // The auth middleware consumes ?token=; tolerate it here too.
+    #[allow(dead_code)]
+    token: Option<String>,
+}
+
+fn default_rate() -> f32 {
+    1.0
+}
+
+async fn post_capture_chunk(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<CaptureChunkQuery>,
+    body: axum::body::Bytes,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let manager = capture::CaptureManager::global(&state.config.library_dir);
+    let written =
+        manager.append_chunk(&q.capture_id, &q.segment_id, q.media_time_ms, q.rate, &body)?;
+    Ok(Json(serde_json::json!({ "bytes": written })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CaptureSubtitlesBody {
+    capture_id: String,
+    content: String,
+    format: String,
+}
+
+async fn post_capture_subtitles(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<CaptureSubtitlesBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let format = match body.format.as_str() {
+        "srt" | "vtt" => body.format,
+        other => return Err(ApiError::bad_request(format!("unsupported format '{other}'"))),
+    };
+    let manager = capture::CaptureManager::global(&state.config.library_dir);
+    manager.set_subtitles(&body.capture_id, body.content, format)?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EpisodeTranscriptBody {
+    episode_id: String,
+    content: String,
+    #[serde(default)]
+    format: Option<String>,
+}
+
+/// Store an episode's FULL subtitle track without a capture/recording session,
+/// so the episode-gist (whole-episode context for the scene lens) works even
+/// when the user only hover-mines. The extension sends `currentSubtitles()` once
+/// per episode; we write it where [`episode_transcript`] reads from
+/// (`.episodes/<captureId>/subtitles.<fmt>`). Idempotent: re-sending the same
+/// track overwrites with identical bytes (so the gist cache key is unchanged). A
+/// later real capture writes the same path — first/last writer is harmless.
+async fn post_episode_transcript(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<EpisodeTranscriptBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if body.episode_id.trim().is_empty() {
+        return Err(ApiError::bad_request("episodeId required"));
+    }
+    if body.content.trim().is_empty() {
+        return Err(ApiError::bad_request("content required"));
+    }
+    // Allowlist the extension (path component) so a hostile `format` can't escape
+    // the episode directory.
+    let ext = match body.format.as_deref() {
+        Some("vtt") => "vtt",
+        Some("ass") => "ass",
+        _ => "srt",
+    };
+    let dir = state
+        .config
+        .library_dir
+        .join(".episodes")
+        .join(capture::safe(&body.episode_id));
+    tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join(format!("subtitles.{ext}")), body.content.as_bytes())
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("transcript task: {e}")))?
+    .map_err(|e| ApiError::internal(format!("write transcript: {e}")))?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CaptureFinishBody {
+    capture_id: String,
+}
+
+async fn post_capture_finish(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<CaptureFinishBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let manager = capture::CaptureManager::global(&state.config.library_dir);
+    let session = manager.take(&body.capture_id)?;
+    let library = state.config.library_dir.clone();
+    let output = tokio::task::spawn_blocking(move || capture::finish_session(session, &library))
+        .await
+        .map_err(|e| ApiError::internal(format!("capture task: {e}")))??;
+    Ok(Json(serde_json::json!({
+        // Relative library id `<show>/<episode>` — what the library API now
+        // addresses this episode by (not the flat file stem).
+        "episodeId": output.library_id,
+        "segmentsStitched": output.segments_stitched,
+        "totalLines": output.condense.total_lines,
+        "keptDurationMs": output.condense.kept_duration_ms,
+    })))
+}
+
+// ── Takes (multi-capture accumulator dashboard) ──────────────────────────
+
+/// A take id is a single safe path component (e.g. `take-0001`).
+fn valid_take_id(take_id: &str) -> bool {
+    !take_id.is_empty()
+        && take_id.len() <= 64
+        && take_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// Resolve the take store backing a deliverable id (`<show>/<episode>`).
+fn find_store(state: &AppState, id: &str) -> Result<episode_store::EpisodeStore, ApiError> {
+    if !valid_id(id) {
+        return Err(ApiError::bad_request("invalid episode id"));
+    }
+    episode_store::EpisodeStore::find_by_library_id(&state.config.library_dir, id)?
+        .ok_or_else(|| ApiError::not_found(format!("episode '{id}' has no take store")))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TakeView {
+    take_id: String,
+    created_at_ms: i64,
+    duration_ms: i64,
+    covered_ranges: Vec<(i64, i64)>,
+    enabled: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TakesResponse {
+    library_id: String,
+    /// Furthest media-time any take reaches — the natural width for a
+    /// coverage bar in the dashboard.
+    episode_max_ms: i64,
+    takes: Vec<TakeView>,
+}
+
+/// List an episode's takes (priority order) with coverage + enabled state.
+async fn get_takes(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Result<Json<TakesResponse>, ApiError> {
+    let store = find_store(&state, &id)?;
+    let takes = store.takes()?;
+    let episode_max_ms = takes.iter().map(|t| t.duration_ms).max().unwrap_or(0);
+    let views = takes
+        .into_iter()
+        .map(|t| TakeView {
+            take_id: t.take_id,
+            created_at_ms: t.created_at_ms,
+            duration_ms: t.duration_ms,
+            covered_ranges: t.covered_ranges,
+            enabled: t.enabled,
+        })
+        .collect();
+    Ok(Json(TakesResponse { library_id: store.library_id().to_string(), episode_max_ms, takes: views }))
+}
+
+/// Serve one take's media-time-true audio (Range-aware, like episode audio)
+/// so the dashboard can preview a take before choosing.
+async fn get_take_audio(
+    State(state): State<Arc<AppState>>,
+    Path((id, take_id)): Path<(String, String)>,
+    req: Request,
+) -> Result<Response, ApiError> {
+    if !valid_take_id(&take_id) {
+        return Err(ApiError::bad_request("invalid take id"));
+    }
+    let store = find_store(&state, &id)?;
+    let path = store.take_audio_path(&take_id);
+    if !path.exists() {
+        return Err(ApiError::not_found(format!("take '{take_id}' not found")));
+    }
+    let res = ServeFile::new(path)
+        .oneshot(req)
+        .await
+        .map_err(|e| ApiError::internal(format!("serve take audio: {e}")))?;
+    Ok(res.into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SelectTakesBody {
+    /// New priority order (permutation of the existing take ids); index 0
+    /// wins overlaps.
+    order: Option<Vec<String>>,
+    /// Per-take enable flags to apply.
+    enabled: Option<HashMap<String, bool>>,
+}
+
+/// Apply a selection (reorder + enable/disable), then rebuild the condensed
+/// deliverable. Rejected if it would leave no enabled take.
+async fn post_select_takes(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    Json(body): Json<SelectTakesBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let mut store = find_store(&state, &id)?;
+    if let Some(order) = body.order {
+        store.set_order(order)?;
+    }
+    if let Some(enabled) = body.enabled {
+        for (take_id, on) in enabled {
+            store.set_enabled(&take_id, on)?;
+        }
+    }
+    if !store.takes()?.iter().any(|t| t.enabled) {
+        return Err(ApiError::bad_request("at least one take must stay enabled"));
+    }
+    rebuild_and_report(store, state.config.library_dir.clone()).await
+}
+
+/// Delete a take, then rebuild. Refuses to remove the only take, or the last
+/// enabled take.
+async fn delete_take(
+    State(state): State<Arc<AppState>>,
+    Path((id, take_id)): Path<(String, String)>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if !valid_take_id(&take_id) {
+        return Err(ApiError::bad_request("invalid take id"));
+    }
+    let mut store = find_store(&state, &id)?;
+    let remaining: Vec<_> =
+        store.takes()?.into_iter().filter(|t| t.take_id != take_id).collect();
+    if remaining.is_empty() {
+        return Err(ApiError::bad_request("can't delete the only take"));
+    }
+    if !remaining.iter().any(|t| t.enabled) {
+        return Err(ApiError::bad_request("enable another take before deleting the last enabled one"));
+    }
+    store.delete_take(&take_id)?;
+    rebuild_and_report(store, state.config.library_dir.clone()).await
+}
+
+/// Run [`episode_store::rebuild_deliverable`] off the request thread and
+/// report the resulting line/duration counts.
+async fn rebuild_and_report(
+    store: episode_store::EpisodeStore,
+    library: PathBuf,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let out = tokio::task::spawn_blocking(move || episode_store::rebuild_deliverable(&store, &library))
+        .await
+        .map_err(|e| ApiError::internal(format!("rebuild task: {e}")))??;
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "totalLines": out.total_lines,
+        "keptDurationMs": out.kept_duration_ms,
+    })))
+}
+
+// ── Anki ─────────────────────────────────────────────────────────────────
+
+async fn get_anki_decks(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let url = state.config.anki_url.clone();
+    let decks = tokio::task::spawn_blocking(move || anki_client::deck_names(&url))
+        .await
+        .map_err(|e| ApiError::internal(format!("anki task: {e}")))?
+        .map_err(|e| ApiError::upstream(format!("AnkiConnect: {e}")))?;
+    Ok(Json(serde_json::json!({ "decks": decks })))
+}
+
+#[derive(Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct AnkiImportBody {
+    lang: String,
+    deck: String,
+    word_field: String,
+    /// Sentence-aware: seed every content word in the field (for
+    /// sentence-mining decks), not just the first.
+    #[serde(default)]
+    seed_all_words: bool,
+}
+
+async fn post_anki_import(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<AnkiImportBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let analyzer = state.analyzer(&body.lang)?;
+    let url = state.config.anki_url.clone();
+    let deck = body.deck.clone();
+    let (notes, cards) = tokio::task::spawn_blocking(move || anki_client::fetch_deck(&url, &deck))
+        .await
+        .map_err(|e| ApiError::internal(format!("anki task: {e}")))?
+        .map_err(|e| ApiError::upstream(format!("AnkiConnect: {e}")))?;
+
+    let spec = savi_core::anki::ImportSpec {
+        lang: body.lang.clone(),
+        deck: body.deck.clone(),
+        word_field: body.word_field.clone(),
+        seed_all_words: body.seed_all_words,
+    };
+    let lemmatize = |cleaned: &str| {
+        analyzer.reportable_lemmas(cleaned).into_iter().map(|t| t.lemma).collect::<Vec<_>>()
+    };
+    let outcome = savi_core::anki::build_seed_events(&spec, &notes, &cards, lemmatize);
+
+    let store = state.store.lock().unwrap();
+    let inserted = savi_core::anki::apply_seed(&store, &outcome.events)?;
+    Ok(Json(serde_json::json!({ "report": outcome.report, "inserted": inserted })))
+}
+
+// ── Anki: mine a subtitle line → card ────────────────────────────────────
+//
+// The reverse of import: turn the word under the cursor into a new Anki note,
+// enriched with the line's audio clipped straight from the captured episode.
+// The daemon owns the audio + the per-line time map, so it does the whole job
+// (clip + AnkiConnect write) — the extension just sends the line + term.
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AnkiMineBody {
+    /// Platform-stable episode id (same value the capture used), so the daemon
+    /// can find the episode's audio + per-line windows.
+    episode_id: String,
+    /// The subtitle line as shown on screen — used to locate the captured line
+    /// (and its audio window), and the card front when no capture exists yet.
+    line_text: String,
+    /// The inflected surface (the token under the cursor) to bold in the
+    /// sentence. Optional — falls back to `term`.
+    #[serde(default)]
+    surface: Option<String>,
+    /// Headword to define: the dictionary form when the analyzer supplied one,
+    /// else the surface.
+    term: String,
+    #[serde(default)]
+    reading: Option<String>,
+    /// JPEG screenshot of the current video frame (base64, no `data:` prefix),
+    /// captured by the extension and stored as Anki media. Optional.
+    #[serde(default)]
+    image_base64: Option<String>,
+    /// Target deck; defaults to "savi".
+    #[serde(default)]
+    deck: Option<String>,
+}
+
+async fn post_anki_mine(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<AnkiMineBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let anki_url = state.config.anki_url.clone();
+    let library_dir = state.config.library_dir.clone();
+    let deck = body.deck.clone().unwrap_or_else(|| "savi".to_string());
+    // The captured episode (audio + per-line windows) may not exist yet — a
+    // user can mine a definition before ever recording. Missing → text-only card.
+    // The extension sends the platform id (`netflix:<videoId>`), but the
+    // stitched deliverable lives under `<show>/<ep>` — translate via the
+    // capture's episode.json so mining finds the audio + per-line timings.
+    let resolved_id = resolve_library_id(&library_dir, &body.episode_id);
+    let sidecar = state.load_sidecar(&resolved_id).ok();
+    let audio_path = state.audio_path(&resolved_id);
+    // The JP analyzer drives the furigana reading line — best-effort.
+    let analyzer = state.analyzer("ja").ok();
+
+    let outcome = tokio::task::spawn_blocking(move || {
+        mine_line_blocking(MineArgs {
+            anki_url: &anki_url,
+            library_dir: &library_dir,
+            audio_path: &audio_path,
+            episode_id: &body.episode_id,
+            sidecar: sidecar.as_ref(),
+            analyzer: analyzer.as_deref(),
+            line_text: &body.line_text,
+            surface: body.surface.as_deref(),
+            term: &body.term,
+            reading: body.reading.as_deref(),
+            image_base64: body.image_base64.as_deref(),
+            deck: &deck,
+        })
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("mine task: {e}")))?
+    .map_err(|e| ApiError::upstream(format!("AnkiConnect: {e}")))?;
+
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "noteId": outcome.note_id,
+        "hadAudio": outcome.had_audio,
+        "hadImage": outcome.had_image,
+        "enriched": outcome.enriched,
+    })))
+}
+
+struct MineArgs<'a> {
+    anki_url: &'a str,
+    library_dir: &'a std::path::Path,
+    audio_path: &'a std::path::Path,
+    episode_id: &'a str,
+    sidecar: Option<&'a Sidecar>,
+    analyzer: Option<&'a dyn Analyzer>,
+    line_text: &'a str,
+    surface: Option<&'a str>,
+    term: &'a str,
+    reading: Option<&'a str>,
+    image_base64: Option<&'a str>,
+    deck: &'a str,
+}
+
+struct MineOutcome {
+    note_id: i64,
+    had_audio: bool,
+    had_image: bool,
+    /// Whether AI enrichment was attached. `false` = the card fell back to the
+    /// dictionary-only body (no provider, or every provider failed) — surfaced
+    /// to the extension so the toast can say so instead of silently degrading.
+    enriched: bool,
+}
+
+/// Synchronous mine pipeline (run under `spawn_blocking`): resolve the
+/// captured line + its audio window, look up the dictionary, clip the line's
+/// audio (best-effort), build the card, and create the Anki note. Audio is a
+/// bonus: a missing capture or an ffmpeg failure yields a text-only card, not
+/// a failed mine.
+fn mine_line_blocking(args: MineArgs) -> Result<MineOutcome, String> {
+    // 1. Resolve the canonical sentence + audio window. Prefer the captured
+    //    line (its text is exactly what was timed); fall back to on-screen text.
+    //    Keep the matched line's POSITION in the sidecar so we can pull the
+    //    surrounding lines (the scene) for the AI's in-context sections.
+    let matched_pos = args.sidecar.and_then(|s| {
+        let want = normalize_ws(args.line_text);
+        s.lines.iter().position(|l| normalize_ws(&l.text) == want)
+    });
+    let matched = match (args.sidecar, matched_pos) {
+        (Some(s), Some(i)) => Some(&s.lines[i]),
+        _ => None,
+    };
+    let sentence = matched.map(|l| l.text.as_str()).unwrap_or(args.line_text);
+
+    // 1b. Surrounding dialogue window (the scene): a few lines before/after the
+    //     target in spoken order, feeding the word-in-context and scene-subtext
+    //     sections. Empty when the line isn't in a captured sidecar (text-only
+    //     mine) — enrichment then works from the single line alone.
+    const SCENE_WINDOW: usize = 6;
+    let (prev_lines, next_lines): (Vec<String>, Vec<String>) = match (args.sidecar, matched_pos) {
+        (Some(s), Some(i)) => {
+            let lo = i.saturating_sub(SCENE_WINDOW);
+            let hi = (i + 1 + SCENE_WINDOW).min(s.lines.len());
+            (
+                s.lines[lo..i].iter().map(|l| l.text.clone()).collect(),
+                s.lines[i + 1..hi].iter().map(|l| l.text.clone()).collect(),
+            )
+        }
+        _ => (Vec::new(), Vec::new()),
+    };
+
+    // 2. Dictionary glosses for the headword (offline JMdict).
+    let entries: Vec<savi_core::card::CardEntry> = savi_core::dict::lookup(args.term)
+        .into_iter()
+        .map(|e| savi_core::card::CardEntry {
+            kanji: e.kanji,
+            readings: e.readings,
+            senses: e
+                .senses
+                .into_iter()
+                .map(|s| savi_core::card::CardSense { pos: s.pos, glosses: s.glosses })
+                .collect(),
+        })
+        .collect();
+
+    // 3. Kanji breakdown (offline KANJIDIC readings/meanings + RTK keyword /
+    //    components / mnemonic, plus example words from JMdict).
+    let kanji: Vec<savi_core::card::CardKanji> = savi_core::kanji::breakdown(args.term)
+        .into_iter()
+        .map(|k| {
+            let ch = k.kanji.chars().next().unwrap_or(' ');
+            let examples = savi_core::dict::words_with_kanji(ch, 6)
+                .into_iter()
+                .filter(|e| e.word != args.term) // don't list the mined word itself
+                .take(3)
+                .map(|e| savi_core::card::CardKanjiExample { word: e.word, reading: e.reading })
+                .collect();
+            savi_core::card::CardKanji {
+                ch,
+                keyword: k.keyword,
+                on: k.on,
+                kun: k.kun,
+                meanings: k.meanings,
+                components: k.components,
+                story: k.story,
+                community_story: k.community_story,
+                examples,
+            }
+        })
+        .collect();
+
+    // 3b. Concise kanji context for the AI prompt (offline RTK).
+    let kanji_context: String = kanji
+        .iter()
+        .map(|k| {
+            if k.components.is_empty() {
+                format!("{}: {}", k.ch, k.keyword)
+            } else {
+                format!("{}: {} (components: {})", k.ch, k.keyword, k.components.join(", "))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    // 3c. Optional AI enrichment (Lesson 2) — tries the configured provider
+    //     chain (OpenRouter → Gemini → Groq → Cerebras → Anthropic). A pure
+    //     enhancement, cached on disk by (term, sentence); no provider or an
+    //     all-fail just leaves the card dictionary-only.
+    let ai_enrichment = {
+        let glosses: Vec<String> = entries
+            .iter()
+            .flat_map(|e| e.senses.iter())
+            .flat_map(|s| s.glosses.iter().cloned())
+            .take(8)
+            .collect();
+        let cache_dir = args.library_dir.join(".enrichment");
+        // Whole-episode gist for the scene-level lens — read the FULL transcript
+        // the capture stored (every line, not just the watched ones), summarized
+        // once and cached per episode. None for a never-captured episode.
+        let episode_gist = episode_transcript(args.library_dir, args.episode_id)
+            .and_then(|lines| enrichment::episode_gist(args.library_dir, &cache_dir, &lines));
+        enrichment::enrich(
+            args.library_dir,
+            &cache_dir,
+            args.term,
+            args.reading,
+            sentence,
+            &glosses,
+            &kanji_context,
+            &prev_lines,
+            &next_lines,
+            episode_gist.as_deref(),
+        )
+    };
+
+    // 3d. Furigana reading line for the sentence (best-effort; needs analyzer).
+    let furigana: Vec<savi_core::card::CardFuriganaToken> = match args.analyzer {
+        Some(an) => annotate_line(an, sentence)
+            .into_iter()
+            .map(|t| {
+                let is_target = args.surface == Some(t.text.as_str());
+                savi_core::card::CardFuriganaToken { text: t.text, reading: t.reading, is_target }
+            })
+            .collect(),
+        None => Vec::new(),
+    };
+
+    // A filesystem-safe stem shared by the line's audio + screenshot media.
+    let stem = match matched {
+        Some(l) => format!("savi_{}_{}", sanitize_filename(args.episode_id), l.index),
+        None => format!("savi_{}_{}", sanitize_filename(args.episode_id), short_hash(sentence)),
+    };
+
+    // 4. Clip the line's audio out of the condensed episode (best-effort).
+    let mut stored_audio: Option<String> = None;
+    if let Some(line) = matched.filter(|l| l.end_ms > l.start_ms) {
+        if args.audio_path.exists() {
+            let mine_dir = args.library_dir.join(".savi-mine");
+            if std::fs::create_dir_all(&mine_dir).is_ok() {
+                let filename = format!("{stem}.m4a");
+                let out = mine_dir.join(&filename);
+                let plan =
+                    [recap::ReelSegment::Clip { start_ms: line.start_ms, end_ms: line.end_ms }];
+                match recap::build_reel(args.audio_path, &plan, &out) {
+                    Ok(()) => {
+                        if let Some(path) = out.to_str() {
+                            anki_client::store_media_file(args.anki_url, &filename, path)?;
+                            stored_audio = Some(filename);
+                        }
+                        let _ = std::fs::remove_file(&out);
+                    }
+                    Err(e) => eprintln!("savi mine: clip failed for '{}': {e}", args.episode_id),
+                }
+            }
+        }
+    }
+
+    // 4a. Mined mid-recording? The finished deliverable doesn't have this line
+    //     yet — clip its audio straight from the LIVE capture buffer (the
+    //     in-progress .webm segments) so cards made *while watching* get audio.
+    //     A no-op (logged) when there's no active capture for this episode.
+    if stored_audio.is_none() {
+        let mine_dir = args.library_dir.join(".savi-mine");
+        if std::fs::create_dir_all(&mine_dir).is_ok() {
+            let filename = format!("{stem}.m4a");
+            let out = mine_dir.join(&filename);
+            let capture_id = capture::safe(args.episode_id);
+            match capture::clip_line_from_live_capture(
+                args.library_dir,
+                &capture_id,
+                args.line_text,
+                &out,
+            ) {
+                Ok(()) => {
+                    if let Some(path) = out.to_str() {
+                        if anki_client::store_media_file(args.anki_url, &filename, path).is_ok() {
+                            stored_audio = Some(filename);
+                        }
+                    }
+                    let _ = std::fs::remove_file(&out);
+                }
+                Err(e) => {
+                    eprintln!("savi mine: live-buffer clip skipped for '{}': {e}", args.episode_id)
+                }
+            }
+        }
+    }
+
+    // 4b. Store the screenshot (base64 straight to AnkiConnect — no decode).
+    let mut stored_image: Option<String> = None;
+    if let Some(b64) = args.image_base64.filter(|s| !s.is_empty()) {
+        let filename = format!("{stem}.jpg");
+        match anki_client::store_media_file_data(args.anki_url, &filename, b64) {
+            Ok(_) => stored_image = Some(filename),
+            Err(e) => eprintln!("savi mine: image store failed for '{}': {e}", args.episode_id),
+        }
+    }
+
+    // 5. Build the card from whatever we resolved.
+    let card = savi_core::card::build_card(&savi_core::card::CardInput {
+        term: args.term,
+        surface: args.surface,
+        reading: args.reading,
+        sentence,
+        entries: &entries,
+        kanji: &kanji,
+        furigana: &furigana,
+        enrichment: ai_enrichment.as_ref(),
+        image_filename: stored_image.as_deref(),
+        audio_filename: stored_audio.as_deref(),
+    });
+
+    // 6. Ensure deck + model, then add the note.
+    anki_client::create_deck(args.anki_url, args.deck)?;
+    anki_client::ensure_savi_model(args.anki_url)?;
+    let note_id =
+        anki_client::add_note(args.anki_url, args.deck, &card.front, &card.back, &card.tags, false)?;
+
+    Ok(MineOutcome {
+        note_id,
+        had_audio: stored_audio.is_some(),
+        had_image: stored_image.is_some(),
+        enriched: ai_enrichment.is_some(),
+    })
+}
+
+/// Strip all whitespace for matching an on-screen subtitle line to a captured
+/// one (Japanese text has no inter-word spaces; the DOM may add newlines or
+/// trailing whitespace the captured SRT doesn't).
+fn normalize_ws(s: &str) -> String {
+    s.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
+/// Filesystem-safe stem for a media filename — ASCII alphanumerics kept,
+/// everything else (episode ids carry `:`) replaced with `_`.
+fn sanitize_filename(s: &str) -> String {
+    s.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect()
+}
+
+/// Read the episode's FULL transcript — every subtitle line, not just the
+/// watched/captured ones. The capture stored the whole track at
+/// `.episodes/<captureId>/subtitles.<fmt>` when recording started (the player
+/// loads the entire subtitle file up front, before the episode is watched), so
+/// it's available even mid-episode. Returns the cue texts in order, or `None`
+/// when no capture exists for this episode.
+fn episode_transcript(library_dir: &std::path::Path, episode_id: &str) -> Option<Vec<String>> {
+    let dir = library_dir.join(".episodes").join(capture::safe(episode_id));
+    let content = ["srt", "vtt", "ass"]
+        .iter()
+        .find_map(|ext| std::fs::read_to_string(dir.join(format!("subtitles.{ext}"))).ok())?;
+    let lines: Vec<String> = savi_core::condense::parse_subtitles(&content)
+        .ok()?
+        .into_iter()
+        .map(|l| l.text)
+        .filter(|t| !t.trim().is_empty())
+        .collect();
+    (!lines.is_empty()).then_some(lines)
+}
+
+/// Translate the extension's platform episode id (`netflix:<videoId>`) into the
+/// deliverable's library path (`<show>/<ep>`) by reading the capture's
+/// `episode.json`. Falls back to the raw id (flat / legacy / not-yet-captured).
+fn resolve_library_id(library_dir: &std::path::Path, episode_id: &str) -> String {
+    let capture_id = capture::safe(episode_id);
+    let meta = library_dir.join(".episodes").join(&capture_id).join("episode.json");
+    if let Ok(raw) = std::fs::read_to_string(&meta) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+            if let Some(lib) =
+                v.get("libraryId").and_then(|x| x.as_str()).filter(|s| !s.is_empty())
+            {
+                return lib.to_string();
+            }
+        }
+    }
+    episode_id.to_string()
+}
+
+/// A short hex hash for a media-filename discriminator when a line isn't in the
+/// sidecar (no line index to key on).
+fn short_hash(s: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    s.hash(&mut h);
+    format!("{:x}", h.finish())
+}
+
+#[cfg(test)]
+mod tests;

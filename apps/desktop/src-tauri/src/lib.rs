@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use tauri::{
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
@@ -70,11 +72,105 @@ async fn record_system_audio(seconds: f32) -> Result<RecordedSnippet, String> {
     }
 }
 
+/// Daemon settings persisted in the app config dir. First run generates a
+/// token and sensible paths; users edit the JSON to add TLS cert paths
+/// (scripts/setup-tls.sh) or point at a player build.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct DaemonSettings {
+    port: u16,
+    token: String,
+    library_dir: PathBuf,
+    db_path: PathBuf,
+    default_lang: String,
+    anki_url: String,
+    tls_cert: Option<PathBuf>,
+    tls_key: Option<PathBuf>,
+    static_dir: Option<PathBuf>,
+}
+
+impl DaemonSettings {
+    fn load_or_create(config_dir: &std::path::Path, data_dir: &std::path::Path) -> std::io::Result<Self> {
+        std::fs::create_dir_all(config_dir)?;
+        let path = config_dir.join("daemon.json");
+        if let Ok(raw) = std::fs::read_to_string(&path) {
+            if let Ok(settings) = serde_json::from_str(&raw) {
+                return Ok(settings);
+            }
+        }
+        let library_dir = data_dir.join("library");
+        std::fs::create_dir_all(&library_dir)?;
+        let settings = Self {
+            port: 4670,
+            token: savi_server::generate_token(),
+            library_dir: library_dir.clone(),
+            db_path: data_dir.join("savi.db"),
+            default_lang: "ja".into(),
+            anki_url: "http://127.0.0.1:8765".into(),
+            tls_cert: None,
+            tls_key: None,
+            static_dir: None,
+        };
+        std::fs::write(&path, serde_json::to_string_pretty(&settings)?)?;
+        Ok(settings)
+    }
+}
+
+/// Pairing info the UI shows so the phone can connect.
+#[derive(serde::Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct ServerInfo {
+    url: String,
+    token: String,
+    tls: bool,
+}
+
+#[tauri::command]
+fn get_server_info(state: tauri::State<ServerInfo>) -> ServerInfo {
+    state.inner().clone()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![get_today_stats, record_system_audio])
+        .invoke_handler(tauri::generate_handler![
+            get_today_stats,
+            record_system_audio,
+            get_server_info
+        ])
         .setup(|app| {
+            // ── Daemon: the always-on server the whole design hangs off ──
+            let config_dir = app.path().app_config_dir()?;
+            let data_dir = app.path().app_data_dir()?;
+            let settings = DaemonSettings::load_or_create(&config_dir, &data_dir)?;
+
+            let tls = match (&settings.tls_cert, &settings.tls_key) {
+                (Some(c), Some(k)) => Some((c.clone(), k.clone())),
+                _ => None,
+            };
+            let scheme = if tls.is_some() { "https" } else { "http" };
+            let info = ServerInfo {
+                url: format!("{scheme}://localhost:{}", settings.port),
+                token: settings.token.clone(),
+                tls: tls.is_some(),
+            };
+            app.manage(info);
+
+            let server_config = savi_server::ServerConfig {
+                library_dir: settings.library_dir.clone(),
+                db_path: settings.db_path.clone(),
+                token: settings.token.clone(),
+                default_lang: settings.default_lang.clone(),
+                anki_url: settings.anki_url.clone(),
+            };
+            let state = savi_server::AppState::new(server_config)
+                .map_err(|e| format!("daemon state: {e}"))?;
+            let addr: std::net::SocketAddr = ([0, 0, 0, 0], settings.port).into();
+            let static_dir = settings.static_dir.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = savi_server::serve(state, addr, tls, static_dir).await {
+                    eprintln!("[savi] daemon exited: {e}");
+                }
+            });
             let show_i = MenuItem::with_id(app, "show", "Show Savi", true, None::<&str>)?;
             let quit_i = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show_i, &quit_i])?;

@@ -1,0 +1,63 @@
+//! Dev daemon: run the savi server without the Tauri shell.
+//!
+//! ```sh
+//! cargo run -p savi-server --bin savi-dev -- [library_dir] [port] [static_dir]
+//! ```
+//!
+//! Defaults: library `~/savi-library` (created), port 4670, no static dir.
+//! Prints the URL + token to paste into the player's settings drawer.
+//! Plain HTTP — fine for same-machine/dev use; the iPhone PWA path needs
+//! the TLS setup (scripts/setup-tls.sh) and the Tauri shell.
+
+use std::path::PathBuf;
+
+use savi_server::{generate_token, serve, AppState, ServerConfig};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let mut args = std::env::args().skip(1);
+    let library_dir = args
+        .next()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| dirs_home().join("savi-library"));
+    let port: u16 = args.next().and_then(|p| p.parse().ok()).unwrap_or(4670);
+    let static_dir = args.next().map(PathBuf::from);
+
+    std::fs::create_dir_all(&library_dir)?;
+    let token_path = library_dir.join(".token");
+    let token = match std::fs::read_to_string(&token_path) {
+        Ok(t) if !t.trim().is_empty() => t.trim().to_string(),
+        _ => {
+            let t = generate_token();
+            std::fs::write(&token_path, &t)?;
+            t
+        }
+    };
+
+    let config = ServerConfig {
+        library_dir: library_dir.clone(),
+        db_path: library_dir.join("savi.db"),
+        token: token.clone(),
+        default_lang: "ja".into(),
+        anki_url: "http://127.0.0.1:8765".into(),
+    };
+    let state = AppState::new(config)?;
+
+    let addr: std::net::SocketAddr = ([0, 0, 0, 0], port).into();
+    println!("savi dev daemon");
+    println!("  library : {}", library_dir.display());
+    println!("  url     : http://localhost:{port}  (LAN: http://<this-mac>.local:{port})");
+    println!("  token   : {token}");
+    if let Some(dir) = &static_dir {
+        println!("  player  : serving {}", dir.display());
+    } else {
+        println!("  player  : not served (pass a static dir, e.g. packages/player/dist)");
+    }
+    println!("  anki    : POST /api/anki/import (Anki + AnkiConnect must be running)");
+
+    serve(state, addr, None, static_dir).await
+}
+
+fn dirs_home() -> PathBuf {
+    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
+}

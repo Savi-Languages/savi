@@ -1,0 +1,218 @@
+// Mirrors of the savi daemon HTTP API contract (Rust serde camelCase).
+// Kept self-contained on purpose — the player talks to the daemon over HTTP
+// and must not grow compile-time coupling to other packages.
+
+// ── Episodes ─────────────────────────────────────────────────────────────
+
+export interface EpisodeSummary {
+  id: string;
+  title: string;
+  lang: string;
+  lineCount: number;
+  durationMs: number;
+  /** Captures (takes) folded into this episode. >1 means the takes
+   * dashboard has a choice to offer. Absent on legacy cached summaries. */
+  takeCount: number;
+}
+
+export interface EpisodesResponse {
+  episodes: EpisodeSummary[];
+}
+
+// ── Takes (multi-capture accumulator dashboard) ──────────────────────────
+
+export interface TakeSummary {
+  takeId: string;
+  /** Capture finish time (ms since epoch). */
+  createdAtMs: number;
+  /** Furthest media-time this take reaches (its last captured second). */
+  durationMs: number;
+  /** Merged, disjoint media-time ranges this take has audio for. */
+  coveredRanges: [number, number][];
+  enabled: boolean;
+}
+
+export interface TakesResponse {
+  libraryId: string;
+  /** Furthest media-time any take reaches — natural width for a coverage bar. */
+  episodeMaxMs: number;
+  /** Takes in priority order (index 0 wins overlaps). */
+  takes: TakeSummary[];
+}
+
+/** Reorder (permutation of take ids) and/or flip enable flags, then rebuild. */
+export interface SelectTakesPayload {
+  order?: string[];
+  enabled?: Record<string, boolean>;
+}
+
+export interface SelectTakesResponse {
+  ok: boolean;
+  totalLines: number;
+  keptDurationMs: number;
+}
+
+// ── Sidecar (GET /api/episodes/{id}) ─────────────────────────────────────
+// `startMs`/`endMs` on lines are CONDENSED-timeline times (post-cut audio);
+// `source*Ms` fields refer back to the original media timeline.
+
+export interface SidecarSpan {
+  sourceStartMs: number;
+  sourceEndMs: number;
+  condensedStartMs: number;
+}
+
+export interface SidecarLine {
+  index: number;
+  text: string;
+  startMs: number;
+  endMs: number;
+  sourceStartMs: number;
+}
+
+export interface Sidecar {
+  title: string;
+  source: string;
+  lang: string;
+  spans: SidecarSpan[];
+  lines: SidecarLine[];
+}
+
+// ── Events ───────────────────────────────────────────────────────────────
+
+export interface HeardPayload {
+  episodeId: string;
+  lineId: number;
+  mediaTimeMs: number;
+}
+
+export interface HeardResponse {
+  /** Count of reportable lemmas the daemon recorded for the line. */
+  lemmas: number;
+}
+
+export interface FlagPayload {
+  episodeId: string;
+  lineId: number;
+}
+
+/** Matches @savi/shared `Bucket` (serde snake_case values). */
+export type Bucket = "new" | "word_box" | "known";
+
+export interface FlaggedWord {
+  lemma: string;
+  reading: string;
+  bucket: Bucket;
+}
+
+export interface FlagResponse {
+  flagged: FlaggedWord[];
+}
+
+export interface MarkKnownPayload {
+  lang: string;
+  lemma: string;
+}
+
+export interface MarkKnownResponse {
+  ok: boolean;
+}
+
+// ── Words report (GET /api/words/{lang}/report) ──────────────────────────
+
+export interface LemmaSummary {
+  lemma: string;
+  exposures: number;
+  /** Distinct days with exposure events (same-day repeats count once). */
+  exposureDays: number;
+  lastSeenMs: number;
+  /** Word-box only: enough spaced listening to show the graduate confirm. */
+  graduationCandidate: boolean;
+}
+
+/** Known is excluded by definition (mirrors savi-core's BucketReport). */
+export interface WordsReport {
+  new: LemmaSummary[];
+  wordBox: LemmaSummary[];
+}
+
+// ── Recap reel (POST /api/episodes/{id}/recap) ───────────────────────────
+
+export interface RecapOptions {
+  /** Max words in the reel; daemon defaults to 8. */
+  limit?: number;
+  /** Times each word's line repeats; daemon picks its own default. */
+  repeat?: number;
+}
+
+export interface RecapResponse {
+  recapPath: string;
+  words: string[];
+  durationMs: number;
+}
+
+// ── Annotated lines (GET /api/episodes/{id}/annotated) ───────────────────
+
+export interface AnnotatedToken {
+  /** Surface text exactly as it appears in the line. */
+  text: string;
+  /** Hiragana furigana reading — present only on kanji tokens. */
+  reading?: string;
+  /** Dictionary form — present only for content words. */
+  lemma?: string;
+  /** Learning bucket for word-status coloring (content words). */
+  bucket?: Bucket;
+}
+
+export interface AnnotatedLine {
+  index: number;
+  tokens: AnnotatedToken[];
+}
+
+export interface AnnotatedResponse {
+  lang: string;
+  lines: AnnotatedLine[];
+}
+
+// ── Dictionary (GET /api/dict/{lang}/{term}) ─────────────────────────────
+
+export interface DictSense {
+  /** Part-of-speech tags for this sense. */
+  pos: string[];
+  /** English glosses. */
+  glosses: string[];
+}
+
+export interface DictEntry {
+  /** Kanji form(s); empty for kana-only words. */
+  kanji: string[];
+  /** Kana reading(s). */
+  readings: string[];
+  senses: DictSense[];
+}
+
+export interface DictResponse {
+  lang: string;
+  term: string;
+  entries: DictEntry[];
+}
+
+// ── Synthesis (GET /api/episodes/{id}/synthesis) ─────────────────────────
+
+export interface SynthesisEntry {
+  lemma: string;
+  reading: string;
+  pos: string;
+  occurrences: number;
+  lineIndexes: number[];
+  bucket: Bucket;
+}
+
+export interface SynthesisReport {
+  episodeId: string;
+  lang: string;
+  reportableTokens: number;
+  knownTokens: number;
+  new: SynthesisEntry[];
+  wordBox: SynthesisEntry[];
+}

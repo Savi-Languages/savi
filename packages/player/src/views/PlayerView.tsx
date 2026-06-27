@@ -1,0 +1,620 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { formatDuration } from "../lib/format";
+import { api, drainSoon, positions, queue } from "../lib/instances";
+import { PlaybackTracker } from "../lib/playbackTracker";
+import { resumePositionMs } from "../lib/playbackPosition";
+import { wordClass } from "../lib/annotation";
+import { findActiveLineIndex, nextLineStart, prevLineStart } from "../lib/sidecarSync";
+import type {
+  AnnotatedToken,
+  DictEntry,
+  EpisodeSummary,
+  Sidecar,
+  SidecarLine,
+} from "../lib/types";
+
+const SPEED_KEY = "savi.speed";
+const FURIGANA_KEY = "savi.furigana";
+const WORD_COLOR_KEY = "savi.wordColor";
+const SPEEDS = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5];
+/** Pause auto-scroll for this long after the user scrubs the transcript. */
+const USER_SCROLL_HOLD_MS = 3000;
+
+function storedSpeed(): number {
+  try {
+    const v = parseFloat(localStorage.getItem(SPEED_KEY) ?? "1");
+    return SPEEDS.includes(v) ? v : 1;
+  } catch {
+    return 1;
+  }
+}
+
+function storedBool(key: string, fallback: boolean): boolean {
+  try {
+    const v = localStorage.getItem(key);
+    return v === null ? fallback : v === "1";
+  } catch {
+    return fallback;
+  }
+}
+
+interface Props {
+  episode: EpisodeSummary;
+  onBack(): void;
+  onSynthesis(): void;
+  onTakes?(): void;
+}
+
+export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Props) {
+  const [sidecar, setSidecar] = useState<Sidecar | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
+  const [activeIndex, setActiveIndex] = useState(-1);
+  const [playing, setPlaying] = useState(false);
+  const [speed, setSpeed] = useState(storedSpeed);
+  const [currentMs, setCurrentMs] = useState(0);
+  const [durationMs, setDurationMs] = useState(episode.durationMs);
+  const [flagged, setFlagged] = useState<ReadonlySet<number>>(new Set<number>());
+  // Furigana + word-status coloring (Japanese episodes with an analyzer).
+  const [annotated, setAnnotated] = useState<ReadonlyMap<number, AnnotatedToken[]>>(new Map());
+  const [furigana, setFurigana] = useState(() => storedBool(FURIGANA_KEY, true));
+  const [wordColor, setWordColor] = useState(() => storedBool(WORD_COLOR_KEY, true));
+  // Tap-to-define popup: the looked-up term + its dictionary entries.
+  const [definition, setDefinition] = useState<{
+    term: string;
+    loading: boolean;
+    entries: DictEntry[];
+  } | null>(null);
+
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const trackerRef = useRef<PlaybackTracker | null>(null);
+  const linesRef = useRef<SidecarLine[]>([]);
+  const lineElsRef = useRef(new Map<number, HTMLElement>());
+  const userScrollAtRef = useRef(0);
+  // Resume-at-position bookkeeping: whether we've already restored this mount,
+  // and the wall-clock of the last throttled position save.
+  const restoredRef = useRef(false);
+  const lastSaveRef = useRef(0);
+  // Playback clock + seek-readiness machine.
+  const rafRef = useRef<number | null>(null);
+  const sampleAtRef = useRef(0); // wall-clock of the last throttled currentMs update
+  const pendingSeekRef = useRef<number | null>(null); // a seek requested before metadata loaded
+
+  const audioSrc = useMemo(() => api.audioUrl(episode.id), [episode.id]);
+
+  // ── Sidecar + playback tracker ─────────────────────────────────────────
+  useEffect(() => {
+    let cancelled = false;
+    setError(null);
+    api
+      .getSidecar(episode.id)
+      .then((s) => {
+        if (cancelled) return;
+        linesRef.current = s.lines;
+        trackerRef.current = new PlaybackTracker(s.lines, (lineIndex, atMs) => {
+          const line = s.lines[lineIndex];
+          void queue
+            .enqueue("heard", {
+              episodeId: episode.id,
+              lineId: line.index,
+              mediaTimeMs: Math.round(atMs),
+            })
+            .then(drainSoon);
+        });
+        setSidecar(s);
+      })
+      .catch((e: unknown) => {
+        if (!cancelled) setError(e instanceof Error ? e.message : String(e));
+      });
+    return () => {
+      cancelled = true;
+      // Credit the in-progress line before leaving the player.
+      trackerRef.current?.flush();
+      trackerRef.current = null;
+    };
+  }, [episode.id, reloadNonce]);
+
+  // ── Playback clock (rAF-driven) + MediaSession position ────────────────
+  const updatePositionState = useCallback(() => {
+    if (!("mediaSession" in navigator) || typeof navigator.mediaSession.setPositionState !== "function") {
+      return;
+    }
+    const audio = audioRef.current;
+    if (!audio || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
+    try {
+      navigator.mediaSession.setPositionState({
+        duration: audio.duration,
+        position: Math.min(Math.max(0, audio.currentTime), audio.duration),
+        playbackRate: audio.playbackRate || 1,
+      });
+    } catch {
+      // Browsers throw on inconsistent state mid-load — safe to skip a frame.
+    }
+  }, []);
+
+  // One clock sample: drive the tracker + active line every call, but throttle
+  // the seek-bar/time re-render (and resume save) to ~10 Hz since re-rendering
+  // the large transcript every frame is wasteful. Called by both the rAF loop
+  // (smooth, foreground) and the native timeupdate (coarse, survives a
+  // backgrounded tab where rAF is paused).
+  const sample = useCallback(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    const tMs = audio.currentTime * 1000;
+    trackerRef.current?.tick(tMs);
+    setActiveIndex((prev) => {
+      const idx = findActiveLineIndex(linesRef.current, tMs);
+      return prev === idx ? prev : idx;
+    });
+    const now = Date.now();
+    if (now - sampleAtRef.current >= 100) {
+      sampleAtRef.current = now;
+      setCurrentMs(tMs);
+      updatePositionState();
+      if (now - lastSaveRef.current > 5000) {
+        lastSaveRef.current = now;
+        positions.save(episode.id, tMs);
+      }
+    }
+  }, [episode.id, updatePositionState]);
+
+  const handleTimeUpdate = useCallback(() => sample(), [sample]);
+
+  const stopClock = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+  }, []);
+
+  const startClock = useCallback(() => {
+    if (rafRef.current !== null) return;
+    const loop = () => {
+      sample();
+      rafRef.current = requestAnimationFrame(loop);
+    };
+    rafRef.current = requestAnimationFrame(loop);
+  }, [sample]);
+
+  // Cancel the rAF clock on unmount.
+  useEffect(() => () => stopClock(), [stopClock]);
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (audio) audio.playbackRate = speed;
+    try {
+      localStorage.setItem(SPEED_KEY, String(speed));
+    } catch {
+      // private-mode storage failure is fine — speed just won't persist
+    }
+  }, [speed]);
+
+  // ── Annotated lines (furigana + bucket coloring) ───────────────────────
+  // Enhances the transcript when the episode language has an analyzer; any
+  // failure (no analyzer for the language, offline) falls back to plain text.
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getAnnotated(episode.id)
+      .then((r) => {
+        if (!cancelled) setAnnotated(new Map(r.lines.map((l) => [l.index, l.tokens])));
+      })
+      .catch(() => {
+        if (!cancelled) setAnnotated(new Map());
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [episode.id]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(FURIGANA_KEY, furigana ? "1" : "0");
+    } catch {
+      // private-mode storage failure — toggle just won't persist
+    }
+  }, [furigana]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(WORD_COLOR_KEY, wordColor ? "1" : "0");
+    } catch {
+      // private-mode storage failure — toggle just won't persist
+    }
+  }, [wordColor]);
+
+  // ── Resume-at-position persistence ─────────────────────────────────────
+  // Save the current offset when the page is hidden/closed/refreshed or the
+  // player unmounts, so a reload resumes here. React unmount cleanup does NOT
+  // run on a hard browser refresh — exactly the case to cover — hence the
+  // pagehide + visibilitychange listeners.
+  useEffect(() => {
+    const persist = () => {
+      const audio = audioRef.current;
+      if (audio && !audio.ended) positions.save(episode.id, audio.currentTime * 1000);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") persist();
+    };
+    window.addEventListener("pagehide", persist);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      persist();
+      window.removeEventListener("pagehide", persist);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [episode.id]);
+
+  // ── Controls ───────────────────────────────────────────────────────────
+  const seekToMs = useCallback(
+    (ms: number) => {
+      const audio = audioRef.current;
+      if (!audio) return;
+      // Optimistic UI update regardless of readiness.
+      setCurrentMs(ms);
+      setActiveIndex(findActiveLineIndex(linesRef.current, ms));
+      // Setting currentTime before metadata is loaded silently no-ops / clamps
+      // in most browsers; defer the seek to onLoadedMetadata when not ready.
+      if (audio.readyState >= 1 /* HAVE_METADATA */) {
+        audio.currentTime = ms / 1000;
+        updatePositionState();
+      } else {
+        pendingSeekRef.current = ms;
+      }
+    },
+    [updatePositionState]
+  );
+
+  const goPrev = useCallback(() => {
+    const t = prevLineStart(linesRef.current, (audioRef.current?.currentTime ?? 0) * 1000);
+    if (t !== null) seekToMs(t);
+  }, [seekToMs]);
+
+  const goNext = useCallback(() => {
+    const t = nextLineStart(linesRef.current, (audioRef.current?.currentTime ?? 0) * 1000);
+    if (t !== null) seekToMs(t);
+  }, [seekToMs]);
+
+  const togglePlay = useCallback(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (audio.paused) void audio.play().catch(() => setError("Playback failed — check the token in settings."));
+    else audio.pause();
+  }, []);
+
+  const cycleSpeed = () =>
+    setSpeed((s) => SPEEDS[(SPEEDS.indexOf(s) + 1) % SPEEDS.length]);
+
+  const flagLine = (line: SidecarLine) => {
+    setFlagged((prev) => {
+      const next = new Set(prev);
+      next.add(line.index);
+      return next;
+    });
+    void queue.enqueue("flag", { episodeId: episode.id, lineId: line.index }).then(drainSoon);
+  };
+
+  // ── Keyboard navigation (desktop dev convenience) ──────────────────────
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement) return;
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        goPrev();
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        goNext();
+      } else if (e.key === " ") {
+        e.preventDefault();
+        togglePlay();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [goPrev, goNext, togglePlay]);
+
+  // ── Lock-screen / earbud controls ──────────────────────────────────────
+  useEffect(() => {
+    if (!("mediaSession" in navigator)) return;
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: sidecar?.title ?? episode.title,
+      artist: "savi",
+    });
+    navigator.mediaSession.setActionHandler("play", () => {
+      void audioRef.current?.play().catch(() => {});
+    });
+    navigator.mediaSession.setActionHandler("pause", () => audioRef.current?.pause());
+    // NOTE: M3 plans to repurpose nexttrack as the earbud-tap "flag" gesture.
+    navigator.mediaSession.setActionHandler("previoustrack", goPrev);
+    navigator.mediaSession.setActionHandler("nexttrack", goNext);
+    // Lock-screen scrubber: a position the OS can render, and seek gestures.
+    navigator.mediaSession.setActionHandler("seekbackward", (d) => {
+      const audio = audioRef.current;
+      if (audio) seekToMs(Math.max(0, (audio.currentTime - (d.seekOffset ?? 10)) * 1000));
+    });
+    navigator.mediaSession.setActionHandler("seekforward", (d) => {
+      const audio = audioRef.current;
+      if (audio) seekToMs((audio.currentTime + (d.seekOffset ?? 10)) * 1000);
+    });
+    navigator.mediaSession.setActionHandler("seekto", (d) => {
+      if (typeof d.seekTime === "number") seekToMs(d.seekTime * 1000);
+    });
+    updatePositionState();
+    return () => {
+      navigator.mediaSession.setActionHandler("play", null);
+      navigator.mediaSession.setActionHandler("pause", null);
+      navigator.mediaSession.setActionHandler("previoustrack", null);
+      navigator.mediaSession.setActionHandler("nexttrack", null);
+      navigator.mediaSession.setActionHandler("seekbackward", null);
+      navigator.mediaSession.setActionHandler("seekforward", null);
+      navigator.mediaSession.setActionHandler("seekto", null);
+    };
+  }, [sidecar, episode.title, goPrev, goNext, seekToMs, updatePositionState]);
+
+  // ── Auto-scroll to the active line ─────────────────────────────────────
+  useEffect(() => {
+    if (activeIndex < 0) return;
+    if (Date.now() - userScrollAtRef.current < USER_SCROLL_HOLD_MS) return;
+    lineElsRef.current.get(activeIndex)?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [activeIndex]);
+
+  const markUserScroll = () => {
+    userScrollAtRef.current = Date.now();
+  };
+
+  // Tap a content word → look up its definition (the lemma, or the surface for
+  // function words) and open the popup.
+  const define = (token: AnnotatedToken) => {
+    const term = token.lemma ?? token.text;
+    setDefinition({ term, loading: true, entries: [] });
+    api
+      .getDict(episode.lang, term)
+      .then((r) => setDefinition({ term, loading: false, entries: r.entries }))
+      .catch(() => setDefinition({ term, loading: false, entries: [] }));
+  };
+
+  // Render a line as plain text, or — when the daemon annotated it — as
+  // per-token spans with optional furigana (ruby) and word-status color.
+  // Content words (with a lemma) are tappable for their definition.
+  const renderLineText = (line: SidecarLine) => {
+    const tokens = annotated.get(line.index);
+    if (!tokens) return line.text;
+    return tokens.map((t, i) => {
+      const cls = wordColor ? wordClass(t) : undefined;
+      const body =
+        furigana && t.reading ? (
+          <ruby>
+            {t.text}
+            <rt>{t.reading}</rt>
+          </ruby>
+        ) : (
+          t.text
+        );
+      if (t.lemma) {
+        return (
+          <button
+            key={i}
+            type="button"
+            className={["tok", cls].filter(Boolean).join(" ")}
+            onClick={() => define(t)}
+          >
+            {body}
+          </button>
+        );
+      }
+      return (
+        <span key={i} className={cls}>
+          {body}
+        </span>
+      );
+    });
+  };
+
+  // ── Render ─────────────────────────────────────────────────────────────
+  return (
+    <div className="screen">
+      <header className="topbar">
+        <button className="icon-btn" aria-label="Back" onClick={onBack}>
+          ‹
+        </button>
+        <h1 className="topbar-title">{sidecar?.title ?? episode.title}</h1>
+        {episode.takeCount > 1 && onTakes && (
+          <button className="icon-btn takes-hdr" aria-label="Takes — choose which capture to keep" onClick={onTakes}>
+            ⧉
+          </button>
+        )}
+        <button className="icon-btn synthesis-btn" aria-label="Synthesis report" onClick={onSynthesis}>
+          語
+        </button>
+      </header>
+
+      {error !== null && (
+        <div className="center-state">
+          <div>
+            <p>Couldn't load the episode.</p>
+            <p className="state-detail">{error}</p>
+            <button className="primary-btn" onClick={() => setReloadNonce((n) => n + 1)}>
+              Retry
+            </button>
+          </div>
+        </div>
+      )}
+
+      {error === null && sidecar === null && <div className="center-state">Loading transcript…</div>}
+
+      {error === null && sidecar !== null && (
+        <main className="transcript" onTouchMove={markUserScroll} onWheel={markUserScroll}>
+          {annotated.size > 0 && (
+            <div className="transcript-tools">
+              <button
+                className={["chip", furigana ? "on" : ""].filter(Boolean).join(" ")}
+                aria-pressed={furigana}
+                onClick={() => setFurigana((v) => !v)}
+              >
+                Furigana
+              </button>
+              <button
+                className={["chip", wordColor ? "on" : ""].filter(Boolean).join(" ")}
+                aria-pressed={wordColor}
+                onClick={() => setWordColor((v) => !v)}
+              >
+                Colors
+              </button>
+            </div>
+          )}
+          <p className="transcript-hint">Tap a word for its meaning · tap the time to flag the line.</p>
+          {sidecar.lines.map((line, i) => (
+            <div
+              key={line.index}
+              ref={(el) => {
+                if (el) lineElsRef.current.set(i, el);
+                else lineElsRef.current.delete(i);
+              }}
+              className={[
+                "line",
+                i === activeIndex ? "active" : "",
+                flagged.has(line.index) ? "flagged" : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+            >
+              <button
+                className="line-time"
+                onClick={() => flagLine(line)}
+                aria-label="Flag this line for review"
+              >
+                {formatDuration(line.startMs)}
+              </button>
+              <span className="line-text">{renderLineText(line)}</span>
+              {flagged.has(line.index) && (
+                <span className="line-flag" aria-label="Flagged">
+                  ⚑
+                </span>
+              )}
+            </div>
+          ))}
+        </main>
+      )}
+
+      {definition && (
+        <div className="def-backdrop" onClick={() => setDefinition(null)}>
+          <div className="def-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="def-head">
+              <span className="def-term">{definition.term}</span>
+              <button className="icon-btn" aria-label="Close" onClick={() => setDefinition(null)}>
+                ✕
+              </button>
+            </div>
+            {definition.loading && <p className="def-status">Looking up…</p>}
+            {!definition.loading && definition.entries.length === 0 && (
+              <p className="def-status">No dictionary entry.</p>
+            )}
+            {definition.entries.map((entry, ei) => (
+              <div key={ei} className="def-entry">
+                <div className="def-forms">
+                  {entry.kanji.length > 0 && <span className="def-kanji">{entry.kanji.join("、")}</span>}
+                  {entry.readings.length > 0 && (
+                    <span className="def-reading">{entry.readings.join("、")}</span>
+                  )}
+                </div>
+                <ol className="def-senses">
+                  {entry.senses.map((sense, si) => (
+                    <li key={si}>
+                      {sense.pos.length > 0 && <span className="def-pos">{sense.pos.join(", ")}</span>}
+                      {sense.glosses.join("; ")}
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <footer className="controls">
+        <div className="seek-row">
+          <span>{formatDuration(currentMs)}</span>
+          <input
+            type="range"
+            min={0}
+            max={Math.max(1, Math.round(durationMs))}
+            value={Math.min(Math.round(currentMs), Math.round(durationMs))}
+            onChange={(e) => seekToMs(Number(e.currentTarget.value))}
+            aria-label="Seek"
+          />
+          <span>{formatDuration(durationMs)}</span>
+        </div>
+        <div className="buttons-row">
+          <button className="speed-btn" onClick={cycleSpeed} aria-label="Playback speed">
+            {speed.toFixed(2).replace(/0$/, "")}×
+          </button>
+          <button className="ctl-btn" onClick={goPrev} aria-label="Previous line">
+            ⏮
+          </button>
+          <button className="ctl-btn play-btn" onClick={togglePlay} aria-label={playing ? "Pause" : "Play"}>
+            {playing ? "❚❚" : "▶"}
+          </button>
+          <button className="ctl-btn" onClick={goNext} aria-label="Next line">
+            ⏭
+          </button>
+          <span className="speed-btn spacer" aria-hidden="true" />
+        </div>
+      </footer>
+
+      <audio
+        ref={audioRef}
+        src={audioSrc}
+        preload="metadata"
+        onTimeUpdate={handleTimeUpdate}
+        onPlay={() => {
+          setPlaying(true);
+          startClock();
+          if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing";
+        }}
+        onPause={() => {
+          setPlaying(false);
+          stopClock();
+          sample(); // capture the exact stop position
+          if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
+          const audio = audioRef.current;
+          if (audio && !audio.ended) positions.save(episode.id, audio.currentTime * 1000);
+        }}
+        onEnded={() => {
+          setPlaying(false);
+          stopClock();
+          if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "none";
+          trackerRef.current?.flush();
+          // Finished — next open should start fresh, not resume at the credits.
+          positions.clear(episode.id);
+        }}
+        onLoadedMetadata={(e) => {
+          const audio = e.currentTarget;
+          const durMs = audio.duration * 1000;
+          setDurationMs(durMs);
+          // Some browsers reset the rate on load() — reapply (ondoku gotcha).
+          audio.playbackRate = speed;
+          if (pendingSeekRef.current !== null) {
+            // A user seek that arrived before metadata was ready — apply it now.
+            audio.currentTime = pendingSeekRef.current / 1000;
+            pendingSeekRef.current = null;
+          } else if (!restoredRef.current) {
+            // Otherwise resume where this episode was left off (once per mount).
+            restoredRef.current = true;
+            const target = resumePositionMs(positions.load(episode.id), durMs);
+            if (target > 0) {
+              audio.currentTime = target / 1000;
+              setCurrentMs(target);
+            }
+          }
+          updatePositionState();
+        }}
+        onDurationChange={(e) => {
+          if (Number.isFinite(e.currentTarget.duration)) {
+            setDurationMs(e.currentTarget.duration * 1000);
+            updatePositionState();
+          }
+        }}
+      />
+    </div>
+  );
+}
