@@ -60,6 +60,53 @@ pub trait Analyzer: Send + Sync {
     }
 }
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+/// Lazily builds and caches per-language analyzers. Building one is expensive —
+/// the Japanese analyzer embeds a ~50 MB dictionary — so a language's analyzer
+/// is built only the FIRST time it's actually needed. A Spanish-only user never
+/// pays to load Japanese. Cheap to construct, `Send + Sync`, shared app-wide.
+#[derive(Default)]
+pub struct AnalyzerRegistry {
+    // `None` caches "this language has no analyzer" so we don't retry the build.
+    cache: Mutex<HashMap<String, Option<Arc<dyn Analyzer>>>>,
+}
+
+impl AnalyzerRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Pre-seed an analyzer for a language — for tests, or to register one the
+    /// built-in factory doesn't know about.
+    pub fn preload(&self, lang: &str, analyzer: Arc<dyn Analyzer>) {
+        self.cache.lock().unwrap().insert(lang.to_string(), Some(analyzer));
+    }
+
+    /// The analyzer for a language, built and cached on first use; `None` if
+    /// no analyzer exists for it.
+    pub fn get(&self, lang: &str) -> Option<Arc<dyn Analyzer>> {
+        let mut cache = self.cache.lock().unwrap();
+        if let Some(found) = cache.get(lang) {
+            return found.clone();
+        }
+        let built = build_analyzer(lang);
+        cache.insert(lang.to_string(), built.clone());
+        built
+    }
+}
+
+/// The built-in analyzer factory: which languages savi-core can analyze, and
+/// the only place a language analyzer is constructed.
+fn build_analyzer(lang: &str) -> Option<Arc<dyn Analyzer>> {
+    match lang {
+        #[cfg(feature = "ja")]
+        "ja" => JaAnalyzer::new().ok().map(|a| Arc::new(a) as Arc<dyn Analyzer>),
+        _ => None,
+    }
+}
+
 #[cfg(feature = "ja")]
 pub use ja::JaAnalyzer;
 
@@ -159,6 +206,25 @@ mod tests {
         assert!(!tok("感動詞", "*").is_reportable());
         assert!(!tok("記号", "句点").is_reportable());
     }
+
+    struct Fake;
+    impl Analyzer for Fake {
+        fn lang(&self) -> &'static str {
+            "xx"
+        }
+        fn analyze(&self, _text: &str) -> Vec<AnalyzedToken> {
+            vec![]
+        }
+    }
+
+    #[test]
+    fn registry_serves_preloaded_and_none_for_unknown() {
+        let reg = AnalyzerRegistry::new();
+        reg.preload("xx", Arc::new(Fake));
+        assert_eq!(reg.get("xx").map(|a| a.lang()), Some("xx"));
+        // A language with no built-in analyzer and no preload resolves to None.
+        assert!(reg.get("zz").is_none());
+    }
 }
 
 #[cfg(all(test, feature = "ja"))]
@@ -167,6 +233,16 @@ mod ja_tests {
 
     fn analyzer() -> JaAnalyzer {
         JaAnalyzer::new().expect("embedded IPADIC loads")
+    }
+
+    #[test]
+    fn registry_builds_japanese_lazily_on_first_get() {
+        let reg = AnalyzerRegistry::new();
+        // Nothing is loaded until asked; the first get for "ja" builds it.
+        let ja = reg.get("ja").expect("ja analyzer builds lazily");
+        assert_eq!(ja.lang(), "ja");
+        // Cached afterwards — a second get resolves from the cache.
+        assert!(reg.get("ja").is_some());
     }
 
     #[test]

@@ -3,7 +3,6 @@
 //! keeps the default loop independent of the embedded JA dictionary; the
 //! production JaAnalyzer path is covered by savi-core's ja-gated tests.
 
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
@@ -57,8 +56,8 @@ fn make_state(library_dir: PathBuf) -> Arc<AppState> {
         anki_url: "http://127.0.0.1:1".into(), // nothing listens — upstream errors only
     };
     let store = EventStore::open(&config.db_path).unwrap();
-    let mut analyzers: HashMap<String, Arc<dyn Analyzer>> = HashMap::new();
-    analyzers.insert("xx".into(), Arc::new(FakeAnalyzer));
+    let analyzers = AnalyzerRegistry::new();
+    analyzers.preload("xx", Arc::new(FakeAnalyzer));
     Arc::new(AppState { store: Mutex::new(store), analyzers, config })
 }
 

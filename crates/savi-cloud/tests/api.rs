@@ -9,6 +9,8 @@ use axum::http::{header, Request, StatusCode};
 use http_body_util::BodyExt;
 use tower::ServiceExt;
 
+use savi_core::analyzer::AnalyzerRegistry;
+
 use savi_cloud::auth::Auth;
 use savi_cloud::store::InMemoryStore;
 use savi_cloud::{build_router, AppState};
@@ -16,7 +18,7 @@ use savi_cloud::{build_router, AppState};
 fn app() -> axum::Router {
     let state = Arc::new(AppState {
         store: Arc::new(InMemoryStore::default()),
-        analyzers: AppState::analyzers().unwrap(),
+        analyzers: AnalyzerRegistry::new(),
         auth: Auth::Dev,
     });
     build_router(state)

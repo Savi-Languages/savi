@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
 
-use savi_core::analyzer::Analyzer;
+use savi_core::analyzer::{Analyzer, AnalyzerRegistry};
 use savi_core::annotate::{annotate_line, AnnotatedToken};
 use savi_core::condense::{self, Sidecar};
 use savi_core::encounter::{LearningAction, TokenEncounter};
@@ -69,35 +69,34 @@ fn default_anki_url() -> String {
 
 pub struct AppState {
     pub store: Mutex<EventStore>,
-    pub analyzers: HashMap<String, Arc<dyn Analyzer>>,
+    /// Per-language analyzers (Level-2 lemmatization), built lazily on first
+    /// use so a non-Japanese user never loads the Japanese dictionary.
+    pub analyzers: AnalyzerRegistry,
     pub config: ServerConfig,
 }
 
 impl AppState {
-    /// Production state: opens the store and registers the Japanese
-    /// analyzer (embedded dictionary — built once, shared).
+    /// Production state: opens the store. Language analyzers and the embedded
+    /// JMdict/kanji indexes load lazily on first use (per language), so a user
+    /// who never studies Japanese never loads its ~50 MB dictionary.
     pub fn new(config: ServerConfig) -> Result<Arc<Self>, ApiError> {
         let store = EventStore::open(&config.db_path)
             .map_err(|e| ApiError::internal(format!("open store: {e}")))?;
-        let mut analyzers: HashMap<String, Arc<dyn Analyzer>> = HashMap::new();
-        let ja = savi_core::analyzer::JaAnalyzer::new()
-            .map_err(|e| ApiError::internal(format!("load ja analyzer: {e}")))?;
-        analyzers.insert("ja".into(), Arc::new(ja));
         // Recover any in-flight captures orphaned by a previous daemon exit:
         // the first `global()` call scans `<library>/.capture/*/manifest.json`
         // and rebuilds the in-memory sessions. Touching it here (rather than
         // lazily on the first capture request) makes startup the recovery
         // point, so a resumed episode is ready before the extension reconnects.
         capture::CaptureManager::global(&config.library_dir);
-        // Warm the embedded JMdict + kanji indexes so the first hover/tap
-        // lookup and the first kanji breakdown are fast.
-        savi_core::dict::warm();
-        savi_core::kanji::warm();
-        Ok(Arc::new(Self { store: Mutex::new(store), analyzers, config }))
+        Ok(Arc::new(Self {
+            store: Mutex::new(store),
+            analyzers: AnalyzerRegistry::new(),
+            config,
+        }))
     }
 
     fn analyzer(&self, lang: &str) -> Result<Arc<dyn Analyzer>, ApiError> {
-        self.analyzers.get(lang).cloned().ok_or_else(|| {
+        self.analyzers.get(lang).ok_or_else(|| {
             ApiError::bad_request(format!("no analyzer registered for language '{lang}'"))
         })
     }

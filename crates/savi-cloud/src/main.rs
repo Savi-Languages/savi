@@ -11,6 +11,8 @@
 
 use std::sync::Arc;
 
+use savi_core::analyzer::AnalyzerRegistry;
+
 use savi_cloud::auth::Auth;
 use savi_cloud::store::Store;
 use savi_cloud::{build_router, AppState};
@@ -36,8 +38,7 @@ async fn main() -> anyhow::Result<()> {
     };
 
     let store = build_store().await?;
-    let analyzers = AppState::analyzers()?;
-    let state = Arc::new(AppState { store, analyzers, auth });
+    let state = Arc::new(AppState { store, analyzers: AnalyzerRegistry::new(), auth });
 
     let addr = format!("0.0.0.0:{port}");
     let listener = tokio::net::TcpListener::bind(&addr).await?;

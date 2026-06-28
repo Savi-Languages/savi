@@ -11,33 +11,21 @@ pub mod error;
 pub mod routes;
 pub mod store;
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::routing::{get, post};
 use axum::Router;
-use savi_core::analyzer::Analyzer;
+use savi_core::analyzer::AnalyzerRegistry;
 
 use crate::auth::Auth;
 use crate::store::Store;
 
 pub struct AppState {
     pub store: Arc<dyn Store>,
-    /// Per-language analyzers (Level-2 lemmatization), same registry shape as
-    /// the daemon. Japanese is embedded; more are added per language.
-    pub analyzers: HashMap<String, Arc<dyn Analyzer>>,
+    /// Per-language analyzers (Level-2 lemmatization), built lazily on first
+    /// use so a non-Japanese user never loads the Japanese dictionary.
+    pub analyzers: AnalyzerRegistry,
     pub auth: Auth,
-}
-
-impl AppState {
-    /// The analyzers savi-core ships (Japanese embedded IPADIC).
-    pub fn analyzers() -> anyhow::Result<HashMap<String, Arc<dyn Analyzer>>> {
-        let mut analyzers: HashMap<String, Arc<dyn Analyzer>> = HashMap::new();
-        let ja = savi_core::analyzer::JaAnalyzer::new()
-            .map_err(|e| anyhow::anyhow!("load ja analyzer: {e}"))?;
-        analyzers.insert("ja".into(), Arc::new(ja));
-        Ok(analyzers)
-    }
 }
 
 pub fn build_router(state: Arc<AppState>) -> Router {

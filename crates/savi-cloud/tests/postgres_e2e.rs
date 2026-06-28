@@ -16,6 +16,8 @@ use http_body_util::BodyExt;
 use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
 use tower::ServiceExt;
 
+use savi_core::analyzer::AnalyzerRegistry;
+
 use savi_cloud::auth::Auth;
 use savi_cloud::store::PgStore;
 use savi_cloud::{build_router, AppState};
@@ -64,7 +66,7 @@ async fn live_auth_and_postgres_roundtrip() {
     store.migrate().await.unwrap();
     let state = Arc::new(AppState {
         store: Arc::new(store),
-        analyzers: AppState::analyzers().unwrap(),
+        analyzers: AnalyzerRegistry::new(),
         auth: Auth::Supabase { secret: secret.clone(), audience: "authenticated".into() },
     });
     let app = build_router(state);
