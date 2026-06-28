@@ -1,19 +1,21 @@
 //! savi-cloud entry point. Stateless 12-factor: all config via env, so the
 //! same binary runs locally and on Cloud Run.
 //!
-//! Env:
+//! Env (auth: set ONE of JWKS / secret / dev — checked in that order):
 //! - `PORT`                 (default 8080)
-//! - `SUPABASE_JWT_SECRET`  HS256 secret — REQUIRED (fail-closed auth)
+//! - `SUPABASE_JWKS_URL`    Supabase JWKS endpoint for asymmetric (ES256/RS256)
+//!                          verification — PREFERRED; no secret on our side
+//! - `SUPABASE_JWT_SECRET`  HS256 shared secret (legacy fallback)
 //! - `SUPABASE_JWT_AUD`     audience (default "authenticated")
-//! - `SAVI_ALLOW_DEV_AUTH`  set to `1` to permit DEV auth when no secret is
-//!                          set — LOCAL DEV ONLY; it disables authentication
+//! - `SAVI_ALLOW_DEV_AUTH`  set to `1` to permit DEV auth when neither of the
+//!                          above is set — LOCAL DEV ONLY; disables auth
 //! - `DATABASE_URL`         required when built `--features postgres`
 
 use std::sync::Arc;
 
 use savi_core::analyzer::AnalyzerRegistry;
 
-use savi_cloud::auth::Auth;
+use savi_cloud::auth::{Auth, JwksVerifier};
 use savi_cloud::store::Store;
 use savi_cloud::{build_router, AppState};
 
@@ -22,19 +24,41 @@ async fn main() -> anyhow::Result<()> {
     let port: u16 = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080);
 
     // Fail closed: refuse to start without a real verifier unless dev auth is
-    // explicitly opted into. A forgotten secret must not silently disable auth.
-    let auth = match std::env::var("SUPABASE_JWT_SECRET") {
-        Ok(secret) if !secret.is_empty() => Auth::Supabase {
-            secret,
-            audience: std::env::var("SUPABASE_JWT_AUD").unwrap_or_else(|_| "authenticated".into()),
-        },
-        _ if std::env::var("SAVI_ALLOW_DEV_AUTH").as_deref() == Ok("1") => {
-            eprintln!("WARNING: DEV auth enabled via SAVI_ALLOW_DEV_AUTH=1 — NO real authentication");
-            Auth::Dev
-        }
-        _ => anyhow::bail!(
-            "SUPABASE_JWT_SECRET is required; set SAVI_ALLOW_DEV_AUTH=1 for local dev only"
-        ),
+    // explicitly opted into. Preference order: asymmetric JWKS (no secret on our
+    // side) > HS256 shared secret. A forgotten config must not disable auth.
+    let audience = std::env::var("SUPABASE_JWT_AUD").unwrap_or_else(|_| "authenticated".into());
+    let jwks_url = std::env::var("SUPABASE_JWKS_URL").ok().filter(|s| !s.is_empty());
+    let secret = std::env::var("SUPABASE_JWT_SECRET").ok().filter(|s| !s.is_empty());
+    let auth = if let Some(url) = jwks_url {
+        let verifier = Arc::new(JwksVerifier::new(url, audience));
+        // Load the keys before serving; refuse to boot if the JWKS is
+        // unreachable (fail-closed — never serve with no way to verify tokens).
+        verifier
+            .refresh()
+            .await
+            .map_err(|e| anyhow::anyhow!("failed to load Supabase JWKS: {e}"))?;
+        // Follow signing-key rotation without a restart.
+        let bg = verifier.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+                if let Err(e) = bg.refresh().await {
+                    eprintln!("WARNING: JWKS refresh failed (keeping cached keys): {e}");
+                }
+            }
+        });
+        eprintln!("auth: Supabase asymmetric JWT verified via JWKS");
+        Auth::SupabaseJwks(verifier)
+    } else if let Some(secret) = secret {
+        eprintln!("auth: Supabase HS256 shared secret (legacy — prefer SUPABASE_JWKS_URL)");
+        Auth::Supabase { secret, audience }
+    } else if std::env::var("SAVI_ALLOW_DEV_AUTH").as_deref() == Ok("1") {
+        eprintln!("WARNING: DEV auth enabled via SAVI_ALLOW_DEV_AUTH=1 — NO real authentication");
+        Auth::Dev
+    } else {
+        anyhow::bail!(
+            "set SUPABASE_JWKS_URL (preferred) or SUPABASE_JWT_SECRET; or SAVI_ALLOW_DEV_AUTH=1 for local dev only"
+        )
     };
 
     let store = build_store().await?;

@@ -23,12 +23,24 @@ synthesis, word detail (`/v1/words/{lang}/{term}`), review-due, stats/today.
 
 ## Auth
 
-Supabase Auth issues the JWT; this service only **verifies** it (HS256 with the
-project JWT secret) and reads `sub` as the user id. No sessions, no API keys in
-clients. Set `SUPABASE_JWT_SECRET` (and optionally `SUPABASE_JWT_AUD`, default
-`authenticated`). Auth is **fail-closed**: the service refuses to start without
-the secret unless `SAVI_ALLOW_DEV_AUTH=1` is set, which enables **DEV auth**
-(`Bearer dev:<user-id>`) for local use only and disables real authentication.
+Supabase Auth issues the JWT; this service only **verifies** it and reads `sub`
+as the user id. No sessions, no API keys in clients. Two modes, tried in order:
+
+1. **Asymmetric (preferred)** — `SUPABASE_JWKS_URL`. Supabase signs with a
+   private ECC/RSA key and publishes the matching **public** keys at the JWKS
+   URL; the service fetches them and verifies ES256/RS256. **No signing secret
+   lives here**, so a config leak can't forge tokens. Keys refresh hourly in the
+   background, so signing-key rotation needs no restart. The algorithm is pinned
+   to each key's declared `alg` (not the token header) to defeat alg-confusion.
+2. **HS256 (legacy)** — `SUPABASE_JWT_SECRET`. One shared secret both signs and
+   verifies; it is effectively a master key (anyone holding it can mint tokens
+   for any user). Kept for the migration window; prefer JWKS.
+
+Optionally set `SUPABASE_JWT_AUD` (default `authenticated`). Auth is
+**fail-closed**: the service refuses to start unless one of the two is set (or
+`SAVI_ALLOW_DEV_AUTH=1`, which enables **DEV auth** — `Bearer dev:<user-id>`,
+local only, disables real authentication). With JWKS it also refuses to boot if
+the JWKS endpoint is unreachable — never serve with no way to verify tokens.
 
 ## Backends
 
@@ -58,8 +70,11 @@ cargo run -p savi-cloud --features postgres  # applies migrations/0001_init.sql 
 1. Create a Supabase project.
 2. **Connection string** — Settings → Database → Connection string → URI. Use
    the pooled host (`…pooler.supabase.com:6543`). → `DATABASE_URL`.
-3. **JWT secret** — Settings → API → JWT Secret (HS256, legacy; valid even with
-   the newer asymmetric keys). → `SUPABASE_JWT_SECRET`.
+3. **JWT verification** — Settings → JWT Keys. Confirm the current key is
+   **asymmetric (ECC/RSA)**; use the JWKS URL
+   `https://<project-ref>.supabase.co/auth/v1/.well-known/jwks.json`
+   → `SUPABASE_JWKS_URL`. (Legacy fallback: the shared HS256 secret on the same
+   page → `SUPABASE_JWT_SECRET`.)
 4. Copy `.env.example` → `.env` and fill those in. The schema
    (`migrations/0001_init.sql`) is applied automatically on boot.
 
@@ -85,7 +100,7 @@ external NLP runtime). Run everything from the **repo root**; first load your
 Supabase creds so they're in the shell:
 
 ```bash
-set -a && . ./crates/savi-cloud/.env && set +a        # SUPABASE_JWT_SECRET, DATABASE_URL
+set -a && . ./crates/savi-cloud/.env && set +a        # SUPABASE_JWKS_URL, DATABASE_URL
 
 # 0. Project/region + one-time setup.
 export PROJECT=<gcp-project>  REGION=<region>          # e.g. REGION=asia-southeast1
@@ -102,7 +117,7 @@ gcloud builds submit --config cloudbuild.yaml --substitutions _IMAGE="$IMG"
 #    special chars don't break --set-env-vars:
 gcloud run deploy savi-cloud \
   --image "$IMG" --region "$REGION" --allow-unauthenticated --port 8080 \
-  --set-env-vars "^@@^SUPABASE_JWT_AUD=authenticated@@SUPABASE_JWT_SECRET=$SUPABASE_JWT_SECRET@@DATABASE_URL=$DATABASE_URL"
+  --set-env-vars "^@@^SUPABASE_JWT_AUD=authenticated@@SUPABASE_JWKS_URL=$SUPABASE_JWKS_URL@@DATABASE_URL=$DATABASE_URL"
 
 # 3. Verify (the URL is printed by deploy):
 export URL=$(gcloud run services describe savi-cloud --region "$REGION" --format='value(status.url)')
@@ -112,7 +127,9 @@ curl -H "authorization: Bearer $JWT" "$URL/v1/words/ja/report"  # $JWT = a real 
 
 `--allow-unauthenticated` only opens Cloud Run's network layer; **app auth is
 the Supabase JWT on every `/v1/*` route** (the service fails to boot without
-`SUPABASE_JWT_SECRET`). Then point clients at `$URL`: build the web app with
-`VITE_SAVI_API_URL="$URL"`, and configure the daemon's sync client with the
-same base URL. For a hardened setup, move the secret to Secret Manager
-(`--set-secrets SUPABASE_JWT_SECRET=...:latest`) instead of an env var.
+`SUPABASE_JWKS_URL` or `SUPABASE_JWT_SECRET`). The JWKS URL is **public**, so
+it's safe as a plain env var; the sensitive value is now `DATABASE_URL` — for a
+hardened setup, move it to Secret Manager (`--set-secrets
+DATABASE_URL=...:latest`) instead of an env var. Then point clients at `$URL`:
+build the web app with `VITE_SAVI_API_URL="$URL"`, and configure the daemon's
+sync client with the same base URL.
