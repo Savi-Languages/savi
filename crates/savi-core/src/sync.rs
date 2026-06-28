@@ -1,9 +1,7 @@
-//! Sync wire types — the push/pull payloads exchanged between the daemon and
-//! the cloud. This IS the whole sync protocol (CLAUDE.md): `POST /events` with
-//! a batch (idempotent on the client-generated UUID), `GET /events?since=<seq>`
-//! to pull events authored elsewhere, ordered by a server-assigned monotonic
-//! `seq`. Derived state is never synced — it is recomputed from these events,
-//! so convergence is a property of the event *set*, independent of order.
+//! Sync wire types — the push payload exchanged between a client and the cloud.
+//! Sync is **push-only** (CLAUDE.md): `POST /events` with a batch, idempotent on
+//! the client-generated UUID. There is no pull and no cursor — clients read
+//! derived state (Level-2) from the cloud, which is the sole source of truth.
 
 use crate::encounter::{LearningAction, TokenEncounter};
 
@@ -30,33 +28,12 @@ impl EventBatch {
 }
 
 /// Cloud response to a push: how many rows were newly stored (dedup-aware) and
-/// the highest server `seq` now assigned.
+/// the highest server `seq` now assigned (the cloud orders ingest by `seq`).
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PushResponse {
     pub stored: usize,
     pub max_seq: i64,
-}
-
-/// An event tagged with the server `seq` it was assigned at ingest. The pull
-/// stream interleaves encounters and actions; the client dedupes by UUID and
-/// advances its cursor to the max `seq` seen.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Seq<T> {
-    pub seq: i64,
-    #[serde(flatten)]
-    pub event: T,
-}
-
-/// Cloud response to a pull. `cursor` is the max `seq` in this page (the
-/// client's next `since`); it equals the requested cursor when nothing is new.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PulledEvents {
-    pub encounters: Vec<Seq<TokenEncounter>>,
-    pub actions: Vec<Seq<LearningAction>>,
-    pub cursor: i64,
 }
 
 #[cfg(test)]
@@ -71,17 +48,6 @@ mod tests {
         b.actions.push(LearningAction::flagged("ja", "容疑者", None));
         assert_eq!(b.len(), 2);
         assert!(!b.is_empty());
-    }
-
-    #[test]
-    fn seq_wrapper_flattens_the_event_inline() {
-        let s = Seq { seq: 7, event: TokenEncounter::new("ja", "黙秘", None) };
-        let json = serde_json::to_value(&s).unwrap();
-        // `seq` and the encounter's fields live at the same level (flattened).
-        assert_eq!(json["seq"], 7);
-        assert_eq!(json["surface"], "黙秘");
-        let round: Seq<TokenEncounter> = serde_json::from_value(json).unwrap();
-        assert_eq!(round, s);
     }
 
     #[test]

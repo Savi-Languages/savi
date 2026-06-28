@@ -53,7 +53,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     } else {
         println!("  player  : not served (pass a static dir, e.g. packages/player/dist)");
     }
-    println!("  anki    : POST /v1/anki/import (Anki + AnkiConnect must be running)");
+    println!("  anki    : POST /v2/anki/import (Anki + AnkiConnect must be running)");
 
     serve(state, addr, None, static_dir).await
 }

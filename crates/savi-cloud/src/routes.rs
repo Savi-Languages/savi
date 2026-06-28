@@ -3,10 +3,10 @@
 
 use std::sync::Arc;
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::Json;
 use savi_core::encounter::LearningAction;
-use savi_core::sync::{EventBatch, PulledEvents, PushResponse};
+use savi_core::sync::{EventBatch, PushResponse};
 use savi_core::vocab::{report_over, BucketReport};
 use serde::Deserialize;
 
@@ -18,7 +18,7 @@ pub async fn health() -> &'static str {
     "ok"
 }
 
-/// `POST /v1/events` — idempotent batch ingest for the authenticated user.
+/// `POST /v2/events` — idempotent batch ingest for the authenticated user.
 pub async fn post_events(
     State(state): State<Arc<AppState>>,
     AuthUser(user): AuthUser,
@@ -27,24 +27,7 @@ pub async fn post_events(
     Ok(Json(state.store.ingest(&user, batch).await?))
 }
 
-#[derive(Deserialize)]
-pub struct PullQuery {
-    /// Highest server `seq` already pulled; 0 (or absent) means from the start.
-    #[serde(default)]
-    since: i64,
-}
-
-/// `GET /v1/events?since=<seq>` — events authored by/for this user after the
-/// cursor, ordered by `seq`.
-pub async fn get_events(
-    State(state): State<Arc<AppState>>,
-    AuthUser(user): AuthUser,
-    Query(q): Query<PullQuery>,
-) -> ApiResult<Json<PulledEvents>> {
-    Ok(Json(state.store.pull(&user, q.since).await?))
-}
-
-/// `GET /v1/words/{lang}/report` — the New/WordBox projection, computed in the
+/// `GET /v2/words/{lang}/report` — the New/WordBox projection, computed in the
 /// cloud with the exact code the daemon runs locally. Path mirrors the daemon
 /// so the shared UI's ApiClient hits either backend unchanged. Languages
 /// without an analyzer contribute actions only (no exposures).
@@ -69,7 +52,7 @@ pub struct MarkKnownBody {
     lemma: String,
 }
 
-/// `POST /v1/words/mark-known` — record a one-tap "I know this" as a
+/// `POST /v2/words/mark-known` — record a one-tap "I know this" as a
 /// `marked_known` action for the authenticated user, then ingest it. The web
 /// client writes straight to the cloud (the daemon writes locally and syncs);
 /// the path mirrors the daemon so the shared UI is unchanged.

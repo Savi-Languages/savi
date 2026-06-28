@@ -57,7 +57,7 @@ fn get(uri: &str) -> Request<Body> {
 #[tokio::test]
 async fn read_endpoints_require_auth() {
     let res = app()
-        .oneshot(Request::builder().uri("/v1/words/ja/report").body(Body::empty()).unwrap())
+        .oneshot(Request::builder().uri("/v2/words/ja/report").body(Body::empty()).unwrap())
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
@@ -76,11 +76,11 @@ async fn ingest_then_report_projects_in_the_cloud() {
             {"id":"a1","kind":"flagged","lang":"ja","lemma":"容疑者","pos":null,"source":null,"intervalDays":null,"occurredAtMs":1500,"createdAtMs":1500}
         ]
     });
-    let (status, body) = send(&app, post("/v1/events", batch)).await;
+    let (status, body) = send(&app, post("/v2/events", batch)).await;
     assert_eq!(status, StatusCode::OK, "body: {body}");
     assert_eq!(body["stored"], 3);
 
-    let (status, report) = send(&app, get("/v1/words/ja/report")).await;
+    let (status, report) = send(&app, get("/v2/words/ja/report")).await;
     assert_eq!(status, StatusCode::OK, "body: {report}");
     let box_lemmas: Vec<&str> = report["wordBox"]
         .as_array()
@@ -100,29 +100,16 @@ async fn mark_known_writes_to_the_cloud_and_excludes_from_report() {
         "encounters": [{"id":"e1","lang":"ja","surface":"黙秘","reading":null,"pos":null,"source":null,"occurredAtMs":1000,"createdAtMs":1000}],
         "actions": []
     });
-    send(&app, post("/v1/events", batch)).await;
+    send(&app, post("/v2/events", batch)).await;
 
-    let (status, ok) = send(&app, post("/v1/words/mark-known", serde_json::json!({"lang":"ja","lemma":"黙秘"}))).await;
+    let (status, ok) = send(&app, post("/v2/words/mark-known", serde_json::json!({"lang":"ja","lemma":"黙秘"}))).await;
     assert_eq!(status, StatusCode::OK, "body: {ok}");
 
-    let (_, report) = send(&app, get("/v1/words/ja/report")).await;
+    let (_, report) = send(&app, get("/v2/words/ja/report")).await;
     let new: Vec<&str> =
         report["new"].as_array().unwrap().iter().filter_map(|s| s["lemma"].as_str()).collect();
     assert!(!new.contains(&"黙秘"), "marked-known must be excluded from the report: {report}");
 }
 
-#[tokio::test]
-async fn pull_returns_pushed_events_tagged_with_seq() {
-    let app = app();
-    let batch = serde_json::json!({
-        "encounters": [{"id":"e1","lang":"ja","surface":"黙秘","reading":null,"pos":null,"source":null,"occurredAtMs":1000,"createdAtMs":1000}],
-        "actions": []
-    });
-    send(&app, post("/v1/events", batch)).await;
-
-    let (status, pulled) = send(&app, get("/v1/events?since=0")).await;
-    assert_eq!(status, StatusCode::OK, "body: {pulled}");
-    assert_eq!(pulled["encounters"].as_array().unwrap().len(), 1);
-    assert_eq!(pulled["encounters"][0]["seq"], 1);
-    assert_eq!(pulled["encounters"][0]["surface"], "黙秘");
-}
+// (Pull endpoint removed — sync is push-only; clients read words from the
+// cloud's report endpoint, covered above.)

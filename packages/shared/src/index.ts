@@ -94,8 +94,10 @@ export interface LearningAction {
 }
 
 // ── Sync wire types (sync.rs) ───────────────────────────────────────────
-// The daemon↔cloud protocol. POST a batch (idempotent on UUID); GET events
-// after a server-assigned monotonic `seq` cursor.
+// Push-only: a client POSTs a batch (idempotent on the client UUID). There is
+// no pull and no cursor — clients read derived state (Level-2) from the cloud.
+// The desktop drains the daemon's outbox (`GET /v2/outbox` → `EventBatch`) and
+// pushes it to the cloud itself.
 
 export interface EventBatch {
   encounters: TokenEncounter[];
@@ -105,15 +107,4 @@ export interface EventBatch {
 export interface PushResponse {
   stored: number;
   maxSeq: number;
-}
-
-/** An event tagged with its server `seq` (flattened: `seq` sits beside the
- * event's own fields, matching serde `#[serde(flatten)]`). */
-export type Seq<T> = T & { seq: number };
-
-export interface PulledEvents {
-  encounters: Seq<TokenEncounter>[];
-  actions: Seq<LearningAction>[];
-  /** Max `seq` in this page — the client's next `since`. */
-  cursor: number;
 }

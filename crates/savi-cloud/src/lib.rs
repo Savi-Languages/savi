@@ -1,7 +1,7 @@
 //! Savi cloud: the all-Rust source-of-truth API.
 //!
 //! Responsibilities (CLAUDE.md restructure): store the append-only event log
-//! (Postgres), serve event sync (`POST/GET /v1/events`), and compute Level-2
+//! (Postgres), serve event sync (`POST/GET /v2/events`), and compute Level-2
 //! projections for thin web/mobile clients via savi-core — the SAME code the
 //! daemon runs, so reports never diverge. Auth is Supabase-issued JWT
 //! verification only (the cloud owns no sessions).
@@ -31,12 +31,12 @@ pub struct AppState {
 pub fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/health", get(routes::health))
-        // Sync (daemon↔cloud): idempotent batch ingest + cursor pull.
-        .route("/v1/events", post(routes::post_events).get(routes::get_events))
-        // Read/write contract (Level-2): paths MIRROR the daemon's `/v1/...`
-        // so the shared UI's ApiClient hits either backend unchanged. More
-        // endpoints (synthesis, word detail, stats) follow the same shape.
-        .route("/v1/words/{lang}/report", get(routes::get_words_report))
-        .route("/v1/words/mark-known", post(routes::post_mark_known))
+        // Sync: idempotent batch ingest (push-only — clients never pull).
+        .route("/v2/events", post(routes::post_events))
+        // Read/write contract (Level-2): the cloud is the sole source of truth +
+        // Level-2 engine; web AND desktop read words from here. More endpoints
+        // (synthesis, word detail, stats) follow the same shape.
+        .route("/v2/words/{lang}/report", get(routes::get_words_report))
+        .route("/v2/words/mark-known", post(routes::post_mark_known))
         .with_state(state)
 }

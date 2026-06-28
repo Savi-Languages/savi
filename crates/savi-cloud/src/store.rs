@@ -14,7 +14,7 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 use savi_core::encounter::{LearningAction, TokenEncounter};
-use savi_core::sync::{EventBatch, PulledEvents, PushResponse, Seq};
+use savi_core::sync::{EventBatch, PushResponse};
 
 /// Raw streams for one user + language, for Level-2 projection.
 pub type Streams = (Vec<TokenEncounter>, Vec<LearningAction>);
@@ -24,9 +24,6 @@ pub trait Store: Send + Sync {
     /// Ingest a batch for a user. Idempotent on the client UUID; assigns a
     /// monotonic server `seq` to each newly stored row.
     async fn ingest(&self, user_id: &str, batch: EventBatch) -> anyhow::Result<PushResponse>;
-
-    /// Events for a user with `seq > since`, ordered by `seq`.
-    async fn pull(&self, user_id: &str, since: i64) -> anyhow::Result<PulledEvents>;
 
     /// Raw encounter + action streams for one user + language.
     async fn streams(&self, user_id: &str, lang: &str) -> anyhow::Result<Streams>;
@@ -72,29 +69,6 @@ impl Store for InMemoryStore {
             }
         }
         Ok(PushResponse { stored, max_seq: inner.seq })
-    }
-
-    async fn pull(&self, user_id: &str, since: i64) -> anyhow::Result<PulledEvents> {
-        let inner = self.inner.lock().unwrap();
-        let encounters: Vec<Seq<TokenEncounter>> = inner
-            .encounters
-            .iter()
-            .filter(|(u, s, _)| u == user_id && *s > since)
-            .map(|(_, s, e)| Seq { seq: *s, event: e.clone() })
-            .collect();
-        let actions: Vec<Seq<LearningAction>> = inner
-            .actions
-            .iter()
-            .filter(|(u, s, _)| u == user_id && *s > since)
-            .map(|(_, s, a)| Seq { seq: *s, event: a.clone() })
-            .collect();
-        let cursor = encounters
-            .iter()
-            .map(|s| s.seq)
-            .chain(actions.iter().map(|s| s.seq))
-            .max()
-            .unwrap_or(since);
-        Ok(PulledEvents { encounters, actions, cursor })
     }
 
     async fn streams(&self, user_id: &str, lang: &str) -> anyhow::Result<Streams> {
@@ -256,42 +230,6 @@ mod pg {
             Ok(PushResponse { stored, max_seq })
         }
 
-        async fn pull(&self, user_id: &str, since: i64) -> anyhow::Result<PulledEvents> {
-            self.deallocate_all().await?;
-            let enc_rows = sqlx::query(
-                "SELECT id, lang, surface, reading, pos, source, occurred_at_ms, created_at_ms, seq
-                 FROM token_encounters WHERE user_id = $1 AND seq > $2 ORDER BY seq ASC",
-            )
-            .bind(user_id)
-            .bind(since)
-            .fetch_all(&self.pool)
-            .await?;
-            let act_rows = sqlx::query(
-                "SELECT id, kind, lang, lemma, pos, source, interval_days, occurred_at_ms, created_at_ms, seq
-                 FROM learning_actions WHERE user_id = $1 AND seq > $2 ORDER BY seq ASC",
-            )
-            .bind(user_id)
-            .bind(since)
-            .fetch_all(&self.pool)
-            .await?;
-
-            let encounters: Vec<Seq<TokenEncounter>> = enc_rows
-                .iter()
-                .map(|r| Seq { seq: r.get("seq"), event: row_to_encounter(r) })
-                .collect();
-            let actions: Vec<Seq<LearningAction>> = act_rows
-                .iter()
-                .map(|r| Seq { seq: r.get("seq"), event: row_to_action(r) })
-                .collect();
-            let cursor = encounters
-                .iter()
-                .map(|s| s.seq)
-                .chain(actions.iter().map(|s| s.seq))
-                .max()
-                .unwrap_or(since);
-            Ok(PulledEvents { encounters, actions, cursor })
-        }
-
         async fn streams(&self, user_id: &str, lang: &str) -> anyhow::Result<Streams> {
             self.deallocate_all().await?;
             let enc_rows = sqlx::query(
@@ -337,7 +275,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn pull_is_per_user_and_cursor_advances() {
+    async fn streams_are_per_user() {
         let store = InMemoryStore::default();
         store
             .ingest("u1", EventBatch { encounters: vec![TokenEncounter::new("ja", "黙秘", None)], actions: vec![] })
@@ -348,12 +286,8 @@ mod tests {
             .await
             .unwrap();
 
-        let pulled = store.pull("u1", 0).await.unwrap();
-        assert_eq!(pulled.encounters.len(), 1, "u1 must not see u2's events");
-        assert_eq!(pulled.encounters[0].event.surface, "黙秘");
-        // Re-pull from the cursor: nothing new.
-        let again = store.pull("u1", pulled.cursor).await.unwrap();
-        assert!(again.encounters.is_empty());
-        assert_eq!(again.cursor, pulled.cursor);
+        let (encs, _acts) = store.streams("u1", "ja").await.unwrap();
+        assert_eq!(encs.len(), 1, "u1 must not see u2's events");
+        assert_eq!(encs[0].surface, "黙秘");
     }
 }

@@ -157,23 +157,23 @@ describe("cache key helpers", () => {
   });
 
   it("percent-encodes episode ids in request paths", () => {
-    expect(sidecarPath("ep#1")).toBe("/v1/episodes/ep%231");
-    expect(audioPath("ep#1")).toBe("/v1/episodes/ep%231/audio");
+    expect(sidecarPath("ep#1")).toBe("/v2/episodes/ep%231");
+    expect(audioPath("ep#1")).toBe("/v2/episodes/ep%231/audio");
   });
 });
 
 describe("matchByPathname", () => {
   it("matches regardless of origin and query string (the SW lookup)", async () => {
     const cache = new FakeCache();
-    await cache.put(new Request(`${BASE}/v1/episodes/ep-1/audio`), audioResponse());
+    await cache.put(new Request(`${BASE}/v2/episodes/ep-1/audio`), audioResponse());
 
     // <audio> requests arrive with ?token= and possibly a different origin —
     // pathname matching must still find the token-free key.
-    const hit = await matchByPathname(cache as unknown as Cache, "/v1/episodes/ep-1/audio");
+    const hit = await matchByPathname(cache as unknown as Cache, "/v2/episodes/ep-1/audio");
     expect(hit).toBeDefined();
     expect([...new Uint8Array(await (hit as Response).arrayBuffer())]).toEqual(AUDIO_BYTES);
 
-    const miss = await matchByPathname(cache as unknown as Cache, "/v1/episodes/ep-2/audio");
+    const miss = await matchByPathname(cache as unknown as Cache, "/v2/episodes/ep-2/audio");
     expect(miss).toBeUndefined();
   });
 
@@ -181,8 +181,8 @@ describe("matchByPathname", () => {
     const cache = new FakeCache();
     // Should never happen via downloadEpisode, but a tokened key must not
     // hide the entry from pathname lookups.
-    await cache.put(new Request(`${BASE}/v1/episodes/ep-1/audio?token=LEAKED`), audioResponse());
-    const hit = await matchByPathname(cache as unknown as Cache, "/v1/episodes/ep-1/audio");
+    await cache.put(new Request(`${BASE}/v2/episodes/ep-1/audio?token=LEAKED`), audioResponse());
+    const hit = await matchByPathname(cache as unknown as Cache, "/v2/episodes/ep-1/audio");
     expect(hit).toBeDefined();
   });
 });
@@ -198,8 +198,8 @@ describe("EpisodeCache.downloadEpisode", () => {
     await ec.downloadEpisode("ep-1");
 
     expect(calls.map((c) => c.url)).toEqual([
-      `${BASE}/v1/episodes/ep-1`,
-      `${BASE}/v1/episodes/ep-1/audio`,
+      `${BASE}/v2/episodes/ep-1`,
+      `${BASE}/v2/episodes/ep-1/audio`,
     ]);
     for (const call of calls) {
       expect(call.headers.authorization).toBe("Bearer tok-123");
@@ -214,7 +214,7 @@ describe("EpisodeCache.downloadEpisode", () => {
 
     expect([...cs.store.keys()]).toEqual(["savi-episode-ep-1"]);
     const keys = [...(cs.store.get("savi-episode-ep-1") as FakeCache).entries.keys()].sort();
-    expect(keys).toEqual([`${BASE}/v1/episodes/ep-1`, `${BASE}/v1/episodes/ep-1/audio`]);
+    expect(keys).toEqual([`${BASE}/v2/episodes/ep-1`, `${BASE}/v2/episodes/ep-1/audio`]);
     for (const key of keys) expect(key).not.toContain("token");
   });
 

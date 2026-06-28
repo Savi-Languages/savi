@@ -47,14 +47,6 @@ async fn ingest_pull_streams_roundtrip_on_real_postgres() {
     assert_eq!(r2.stored, 0, "replay is idempotent on the client UUID");
     assert!(r2.max_seq >= r1.max_seq);
 
-    let pulled = store.pull(&user, 0).await.unwrap();
-    assert_eq!(pulled.encounters.len(), 3);
-    assert_eq!(pulled.actions.len(), 2);
-    assert!(pulled.cursor > 0);
-    assert!(pulled.encounters.iter().all(|s| s.seq > 0), "rows carry a server seq");
-    // Re-pull from the cursor: nothing new.
-    assert!(store.pull(&user, pulled.cursor).await.unwrap().encounters.is_empty());
-
     let (encs, acts) = store.streams(&user, "ja").await.unwrap();
     assert_eq!(encs.len(), 3);
     assert_eq!(acts.len(), 2);

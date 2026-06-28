@@ -9,11 +9,11 @@
 //
 // ROUTING (GET only — POSTs pass through untouched; the app's offlineQueue
 // owns write buffering and the SW must never intercept or re-order it):
-//   /v1/episodes/<id>/audio  → if episode cache has the full body, serve
+//   /v2/episodes/<id>/audio  → if episode cache has the full body, serve
 //                               real 206 range slices from it (iOS <audio>
 //                               sends Range requests — see rangeResponse.ts);
 //                               otherwise plain network passthrough.
-//   /v1/*                    → network-first; offline fallback to the cached
+//   /v2/*                    → network-first; offline fallback to the cached
 //                               sidecar for downloaded episodes (and refresh
 //                               the cached sidecar on successful fetches).
 //   same-origin /assets/*     → cache-first (Vite content-hashes these).
@@ -108,7 +108,7 @@ sw.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (url.pathname.startsWith("/v1/")) {
+  if (url.pathname.startsWith("/v2/")) {
     event.respondWith(serveApi(request, url.pathname));
     return;
   }

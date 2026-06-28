@@ -52,7 +52,7 @@ export interface SelectTakesResponse {
   keptDurationMs: number;
 }
 
-// ── Sidecar (GET /v1/episodes/{id}) ─────────────────────────────────────
+// ── Sidecar (GET /v2/episodes/{id}) ─────────────────────────────────────
 // `startMs`/`endMs` on lines are CONDENSED-timeline times (post-cut audio);
 // `source*Ms` fields refer back to the original media timeline.
 
@@ -118,7 +118,7 @@ export interface MarkKnownResponse {
   ok: boolean;
 }
 
-// ── Words report (GET /v1/words/{lang}/report) ──────────────────────────
+// ── Words report (GET /v2/words/{lang}/report) ──────────────────────────
 
 export interface LemmaSummary {
   lemma: string;
@@ -136,7 +136,7 @@ export interface WordsReport {
   wordBox: LemmaSummary[];
 }
 
-// ── Recap reel (POST /v1/episodes/{id}/recap) ───────────────────────────
+// ── Recap reel (POST /v2/episodes/{id}/recap) ───────────────────────────
 
 export interface RecapOptions {
   /** Max words in the reel; daemon defaults to 8. */
@@ -151,7 +151,7 @@ export interface RecapResponse {
   durationMs: number;
 }
 
-// ── Annotated lines (GET /v1/episodes/{id}/annotated) ───────────────────
+// ── Annotated lines (GET /v2/episodes/{id}/annotated) ───────────────────
 
 export interface AnnotatedToken {
   /** Surface text exactly as it appears in the line. */
@@ -174,7 +174,7 @@ export interface AnnotatedResponse {
   lines: AnnotatedLine[];
 }
 
-// ── Dictionary (GET /v1/dict/{lang}/{term}) ─────────────────────────────
+// ── Dictionary (GET /v2/dict/{lang}/{term}) ─────────────────────────────
 
 export interface DictSense {
   /** Part-of-speech tags for this sense. */
@@ -197,7 +197,7 @@ export interface DictResponse {
   entries: DictEntry[];
 }
 
-// ── Synthesis (GET /v1/episodes/{id}/synthesis) ─────────────────────────
+// ── Synthesis (GET /v2/episodes/{id}/synthesis) ─────────────────────────
 
 export interface SynthesisEntry {
   lemma: string;
