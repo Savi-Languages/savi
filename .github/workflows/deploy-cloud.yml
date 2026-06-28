@@ -1,9 +1,16 @@
 name: Deploy savi-cloud (Cloud Run)
 
-# Builds the savi-cloud image (Cloud Build) and deploys it to Cloud Run on merge
-# to main. Only env-affecting paths trigger it. Runtime env vars (DATABASE_URL,
-# SUPABASE_JWKS_URL, …) are NOT set here — `gcloud run deploy --image` preserves
-# the existing revision's env vars, so secrets live on the service, never in CI.
+# One workflow for the cloud, mirroring deploy-web.yml:
+#   • push to main                    → build + deploy to production + /health
+#   • PR w/ `backend preview` label   → build + deploy a tagged, NO-TRAFFIC
+#                                        preview revision (pr-N---…run.app)
+#   • PR closed (still labeled)        → remove the preview tag
+#
+# Backend previews are LABEL-gated (not automatic) because each is a full Rust
+# build; the tagged revision scales to zero, so it costs ~nothing at rest. A
+# preview inherits the live service's env vars, so it hits the prod Supabase —
+# use a throwaway user. Runtime secrets (DATABASE_URL, SUPABASE_JWKS_URL, …) live
+# on the service; `gcloud run deploy --image` preserves them, so none touch CI.
 
 on:
   push:
@@ -14,11 +21,14 @@ on:
       - "Cargo.lock"
       - "cloudbuild.yaml"
       - ".github/workflows/deploy-cloud.yml"
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, closed]
   workflow_dispatch: {}
 
-concurrency:
-  group: deploy-cloud
-  cancel-in-progress: false
+permissions:
+  contents: read
+  id-token: write # Workload Identity Federation
+  pull-requests: write # preview URL comment
 
 env:
   PROJECT_ID: savi-languages-prod
@@ -26,29 +36,24 @@ env:
   SERVICE: savi-cloud
   IMAGE_BASE: asia-northeast2-docker.pkg.dev/savi-languages-prod/savi/savi-cloud
 
-permissions:
-  contents: read
-  id-token: write # required for Workload Identity Federation
-
 jobs:
-  deploy:
+  production:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    concurrency:
+      group: deploy-cloud-production
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
-
-      - id: auth
-        uses: google-github-actions/auth@v2
+      - uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
           service_account: ${{ secrets.GCP_DEPLOY_SA }}
-
       - uses: google-github-actions/setup-gcloud@v2
 
-      # Build + push a commit-tagged image (so rollbacks pin to a SHA).
       - name: Build image
         run: |
-          gcloud builds submit \
-            --config cloudbuild.yaml \
+          gcloud builds submit --config cloudbuild.yaml \
             --substitutions _IMAGE="$IMAGE_BASE:$GITHUB_SHA" \
             --project "$PROJECT_ID"
 
@@ -63,8 +68,67 @@ jobs:
         run: |
           URL=$(gcloud run services describe "$SERVICE" --region "$REGION" \
             --project "$PROJECT_ID" --format='value(status.url)')
-          # -f fails the step on any non-2xx / unreachable response; the body
-          # assertion additionally fails it on a 200 that isn't "ok".
+          # -f fails on non-2xx / unreachable; the body assertion catches a 200
+          # whose body isn't "ok".
           BODY=$(curl -fsS "$URL/health")
           echo "GET $URL/health -> '$BODY'"
           test "$BODY" = "ok"
+
+  preview:
+    if: github.event_name == 'pull_request' && github.event.action != 'closed' && contains(github.event.pull_request.labels.*.name, 'backend preview')
+    runs-on: ubuntu-latest
+    concurrency:
+      group: deploy-cloud-preview-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    env:
+      PR_NUM: ${{ github.event.pull_request.number }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_DEPLOY_SA }}
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Build image
+        run: |
+          gcloud builds submit --config cloudbuild.yaml \
+            --substitutions _IMAGE="$IMAGE_BASE:pr-$PR_NUM-$GITHUB_SHA" \
+            --project "$PROJECT_ID"
+
+      - name: Deploy tagged revision (no traffic)
+        run: |
+          gcloud run deploy "$SERVICE" \
+            --image "$IMAGE_BASE:pr-$PR_NUM-$GITHUB_SHA" \
+            --tag "pr-$PR_NUM" --no-traffic \
+            --region "$REGION" --project "$PROJECT_ID" --quiet
+
+      # The tagged URL is stable across pushes, so only comment when the preview
+      # is first set up (label added / PR opened), not on every rebuild.
+      - name: Comment preview URL
+        if: github.event.action == 'labeled' || github.event.action == 'opened' || github.event.action == 'reopened'
+        run: |
+          BASE=$(gcloud run services describe "$SERVICE" --region "$REGION" \
+            --project "$PROJECT_ID" --format='value(status.url)')
+          PREVIEW="https://pr-${PR_NUM}---${BASE#https://}"
+          gh pr comment "$PR_NUM" --repo "$GITHUB_REPOSITORY" --body \
+            "🚀 **Backend preview:** ${PREVIEW} — tagged revision \`pr-${PR_NUM}\`, 0% production traffic, rebuilt on each push while the \`backend preview\` label is set. (Talks to the prod Supabase — use a throwaway user.)"
+
+  cleanup:
+    if: github.event_name == 'pull_request' && github.event.action == 'closed' && contains(github.event.pull_request.labels.*.name, 'backend preview')
+    runs-on: ubuntu-latest
+    env:
+      PR_NUM: ${{ github.event.pull_request.number }}
+    steps:
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_DEPLOY_SA }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Remove preview tag
+        run: |
+          gcloud run services update-traffic "$SERVICE" \
+            --region "$REGION" --project "$PROJECT_ID" \
+            --remove-tags "pr-$PR_NUM" --quiet \
+            || echo "No preview tag pr-$PR_NUM to remove."

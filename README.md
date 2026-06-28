@@ -4,10 +4,15 @@ Language-learning app for self-directed adult learners. The desktop app passivel
 
 ## Layout
 
-- `apps/desktop` — Tauri 2 shell (React + TS + Vite + Tailwind)
-- `crates/savi-core` — plain Rust core: capture seam, learning events, SQLite event store
-- `packages/shared` — TS mirrors of core types
-- `services/` — reserved for the future cloud API (Hono/TS + Postgres); will join `pnpm-workspace.yaml` when created
+- `crates/savi-core` — plain Rust library: event types, per-language analyzers, Level-2 projections (never depends on Tauri/UI)
+- `crates/savi-daemon` — the daemon: localhost API, Level-1 capture, local SQLite replica, sync client
+- `crates/savi-cloud` — all-Rust (axum) cloud: Postgres source-of-truth, Level-2 via savi-core, Supabase JWT auth
+- `apps/desktop` — Tauri 2 shell (hosts the shared UI over the local daemon)
+- `apps/web` — browser client: the shared UI pointed at the cloud
+- `packages/ui` — shared learning UI / offline-capable PWA (used by both shells)
+- `packages/shared` — TS mirrors of Rust event/stats types
+
+See [CLAUDE.md](CLAUDE.md) for the full architecture and the cloud-centric restructure.
 
 ## Commands
 
@@ -19,3 +24,9 @@ cargo test -p savi-core # fast Rust test loop
 ```
 
 Prerequisites: Rust (rustup stable), Node ≥ 20.19, pnpm. If `cargo` isn't found, `source "$HOME/.cargo/env"`.
+
+## Deployment & CI
+
+- **Cloud** (`savi-cloud`) runs on Google Cloud Run; **web** (`apps/web`) on Firebase Hosting at <https://savi-languages-prod.web.app>, which also proxies `/v1/**` to the cloud (same origin — no CORS).
+- **Merge to `main` auto-deploys** both, via GitHub Actions ([deploy-cloud.yml](.github/workflows/deploy-cloud.yml), [deploy-web.yml](.github/workflows/deploy-web.yml)).
+- **PR previews:** every PR gets a Firebase preview channel automatically; add the **`backend preview`** label to a PR to also spin up a no-traffic Cloud Run preview. Setup + details in [docs/ci-cd.md](docs/ci-cd.md).

@@ -1,17 +1,30 @@
 # CI/CD
 
-Two GitHub Actions workflows deploy on merge to `main` (path-filtered, so each
-fires only for its own changes):
+Two GitHub Actions workflows — one per deploy target — each handle both
+production (merge to `main`) and PR previews:
 
-| Workflow | Trigger | Does |
+| Workflow | Production (push to `main`) | Preview (PR) |
 |---|---|---|
-| [`deploy-cloud.yml`](../.github/workflows/deploy-cloud.yml) | push to `main` under `crates/**`, `Cargo.*`, `cloudbuild.yaml` | Cloud Build → image → `gcloud run deploy savi-cloud` → `/health` check |
-| [`deploy-web.yml`](../.github/workflows/deploy-web.yml) | push to `main` (live) / any PR (preview) under `apps/web/**`, `packages/{ui,shared}/**`, `firebase.json` | `pnpm build` → Firebase Hosting |
+| [`deploy-cloud.yml`](../.github/workflows/deploy-cloud.yml) | Cloud Build → image → `gcloud run deploy` → `/health` check (paths: `crates/**`, `Cargo.*`, `cloudbuild.yaml`) | **opt-in:** label a PR `backend preview` → tagged, no-traffic revision (`pr-N---…run.app`); tag removed on close |
+| [`deploy-web.yml`](../.github/workflows/deploy-web.yml) | `pnpm build` → Firebase Hosting live channel (paths: `apps/web/**`, `packages/{ui,shared}/**`, `firebase.json`) | **automatic:** every PR → Firebase preview channel, URL commented |
+
+Web previews are automatic (a cheap static build); backend previews are
+label-gated (each is a full Rust build) — see below.
 
 **Runtime secrets stay on the services, not in CI.** `gcloud run deploy --image`
 preserves the current revision's env vars, so `DATABASE_URL` / `SUPABASE_JWKS_URL`
 are never handled by GitHub Actions. The web build needs no `VITE_SAVI_API_URL`
 (same-origin proxy). So CI only needs *deploy* credentials, below.
+
+## Backend previews
+
+Add the **`backend preview`** label to a PR (create the label once in
+Repo → Issues → Labels) to deploy that PR's code as a **tagged, no-traffic**
+Cloud Run revision with its own URL. It scales to zero — cost is just the build —
+and rebuilds on each push while the label is set; closing the PR removes the tag.
+The preview inherits the live service's env vars, so it talks to the **prod
+Supabase** — use a throwaway user. Only same-repo PRs can deploy one (GitHub
+withholds secrets from fork PRs), and the label is a manual gate.
 
 ## GitHub secrets to create
 
