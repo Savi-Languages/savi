@@ -3,7 +3,7 @@
 //! and drives the actual HTTP routes against the real database — the exact
 //! path a deployed client takes.
 //!
-//! Skipped unless BOTH `DATABASE_URL` and `SUPABASE_JWT_SECRET` are set:
+//! Skipped unless BOTH `DATABASE_URL` and `SUPABASE_JWT_URL` are set:
 //!   set -a && . crates/savi-cloud/.env && set +a
 //!   cargo test -p savi-cloud --features postgres --test postgres_e2e -- --nocapture
 #![cfg(feature = "postgres")]
@@ -52,13 +52,13 @@ async fn send(app: &axum::Router, req: Request<Body>) -> (StatusCode, serde_json
 #[tokio::test]
 async fn live_auth_and_postgres_roundtrip() {
     let (Ok(url), Ok(secret)) =
-        (std::env::var("DATABASE_URL"), std::env::var("SUPABASE_JWT_SECRET"))
+        (std::env::var("DATABASE_URL"), std::env::var("SUPABASE_JWT_URL"))
     else {
-        eprintln!("DATABASE_URL / SUPABASE_JWT_SECRET unset — skipping live e2e");
+        eprintln!("DATABASE_URL / SUPABASE_JWT_URL unset — skipping live e2e");
         return;
     };
     if url.is_empty() || secret.is_empty() {
-        eprintln!("DATABASE_URL / SUPABASE_JWT_SECRET empty — skipping live e2e");
+        eprintln!("DATABASE_URL / SUPABASE_JWT_URL empty — skipping live e2e");
         return;
     }
 
