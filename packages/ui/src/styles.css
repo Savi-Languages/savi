@@ -1122,3 +1122,98 @@ button {
 .drawer-close {
   align-self: center;
 }
+
+/* ── Auth (shared <LoginForm>) ─────────────────────────────────────────────── */
+.auth {
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 340px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 28px 24px;
+}
+
+.auth-title {
+  margin: 0;
+  font-size: 28px;
+  text-align: center;
+  color: var(--accent);
+}
+
+.auth-sub {
+  margin: 0 0 6px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.auth-label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.auth-input {
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 11px 12px;
+}
+
+.auth-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.auth-error {
+  margin: 0;
+  color: var(--flag);
+  font-size: 13px;
+}
+
+.auth-button {
+  margin-top: 4px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+  border-radius: 10px;
+  padding: 12px;
+  text-align: center;
+}
+
+.auth-button:disabled {
+  opacity: 0.6;
+}
+
+/* Web shell: a small fixed sign-out, clear of WordsView's topbar. */
+.web-signout {
+  position: fixed;
+  bottom: 16px;
+  right: 16px;
+  z-index: 50;
+  background: var(--surface-2);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 8px 14px;
+  font-size: 13px;
+}
+
+.web-signout:hover {
+  color: var(--text);
+}

@@ -14,3 +14,11 @@ export { default as WordsView } from "./views/WordsView";
 export { api, drainSoon } from "./lib/instances";
 export { ApiClient } from "./lib/api";
 export type * from "./lib/types";
+
+// Auth (cloud clients only — web + future mobile + the desktop's sync setup).
+// Separate from the views, which stay backend-agnostic: a host signs in with
+// `<LoginForm>` / `useSession` and routes the token where it belongs.
+export { createAuthClient } from "./auth/client";
+export { default as LoginForm } from "./auth/LoginForm";
+export { useSession } from "./auth/useSession";
+export type { Session, SupabaseClient } from "./auth/client";
