@@ -1,4 +1,4 @@
-# `POST /v1/explain`
+# `POST /v2/explain`
 
 > A professor-style prose explanation of one word as used in the context of its sentence.
 
@@ -45,6 +45,6 @@ Runs off the request thread (`spawn_blocking`). Resolves the episode gist (same 
 
 ## Related
 
-- [`POST /v1/segment`](./post-segment.md) — per-token gloss/grammar for the whole line
-- [`POST /v1/tokenize`](./post-tokenize.md) — rule-based tokenization
-- [`POST /v1/anki/mine`](./post-anki-mine.md) — turns the same word + line into an Anki card
+- [`POST /v2/segment`](./post-segment.md) — per-token gloss/grammar for the whole line
+- [`POST /v2/tokenize`](./post-tokenize.md) — rule-based tokenization
+- [`POST /v2/anki/mine`](./post-anki-mine.md) — turns the same word + line into an Anki card

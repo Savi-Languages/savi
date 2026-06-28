@@ -1,4 +1,4 @@
-# `POST /v1/ingest`
+# `POST /v2/ingest`
 
 > Manual (M1) episode ingest: condense a subtitle file + audio file into a library episode (`<id>.m4a` + sidecar).
 
@@ -46,9 +46,9 @@ JSON body (`IngestBody`):
 
 ## Behaviour
 
-`condense::condense` runs off the request thread (`spawn_blocking`) and uses ffmpeg to cut the dialogue-only audio and emit the sidecar. Because the supplied audio covers the whole track, no covered-range filtering is applied (every line survives). After condense, the handler reads the freshly written sidecar, patches `title`/`lang` (condense doesn't know them), and rewrites it (read-modify-write). This is the legacy/manual path; capture-driven episodes go through `/v1/capture/finish` and the multi-take store instead.
+`condense::condense` runs off the request thread (`spawn_blocking`) and uses ffmpeg to cut the dialogue-only audio and emit the sidecar. Because the supplied audio covers the whole track, no covered-range filtering is applied (every line survives). After condense, the handler reads the freshly written sidecar, patches `title`/`lang` (condense doesn't know them), and rewrites it (read-modify-write). This is the legacy/manual path; capture-driven episodes go through `/v2/capture/finish` and the multi-take store instead.
 
 ## Related
 
-- [`POST /v1/capture/finish`](./post-capture-finish.md) — the capture-driven equivalent (appends a take + rebuilds)
+- [`POST /v2/capture/finish`](./post-capture-finish.md) — the capture-driven equivalent (appends a take + rebuilds)
 - `../database/` — ingest writes no event rows; it produces library files only

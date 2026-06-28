@@ -34,7 +34,7 @@
   - `idx_learning_actions_lemma (lang, lemma, occurred_at_ms)` — serves per-lemma evidence lookups and the Level-2 projection read.
   - `idx_learning_actions_outbox (sync_status, created_at_ms)` — serves the outbox drain (`pending` rows oldest-first).
 - **Cloud Postgres**
-  - `idx_act_user_seq (user_id, seq)` — serves the pull stream (`GET /v1/events?since=<seq>`: `user_id = $1 AND seq > $2 ORDER BY seq`).
+  - `idx_act_user_seq (user_id, seq)` — serves the pull stream (`GET /v2/events?since=<seq>`: `user_id = $1 AND seq > $2 ORDER BY seq`).
   - `idx_act_user_lang (user_id, lang, occurred_at_ms)` — serves the per-user, per-language Level-2 projection (`streams`).
 
 ## Semantics
@@ -48,9 +48,9 @@
 
 ## Related
 
-- Cloud ingest: [`POST /v1/events`](../cloud-api/post-events.md)
-- Cloud pull: [`GET /v1/events`](../cloud-api/get-events.md)
-- Cloud mark-known write: [`POST /v1/words/mark-known`](../cloud-api/post-words-mark-known.md)
-- Daemon mark-known write: [`POST /v1/words/mark-known`](../daemon-api/post-words-mark-known.md)
-- Cloud / daemon Level-2 read: [`GET /v1/words/{lang}/report`](../cloud-api/get-words-lang-report.md)
-- Companion stream: [`token_encounters`](./token_encounters.md); pull cursor: [`sync_state`](./sync_state.md), [`events_seq`](./events_seq.md)
+- Cloud ingest: [`POST /v2/events`](../cloud-api/post-events.md)
+- Cloud pull: [`GET /v2/events`](../cloud-api/get-events.md)
+- Cloud mark-known write: [`POST /v2/words/mark-known`](../cloud-api/post-words-mark-known.md)
+- Daemon mark-known write: [`POST /v2/words/mark-known`](../daemon-api/post-words-mark-known.md)
+- Cloud / daemon Level-2 read: [`GET /v2/words/{lang}/report`](../cloud-api/get-words-lang-report.md)
+- Companion stream: [`token_encounters`](./token_encounters.md); ingest order: [`events_seq`](./events_seq.md)

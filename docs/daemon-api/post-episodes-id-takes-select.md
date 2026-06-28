@@ -1,4 +1,4 @@
-# `POST /v1/episodes/{id}/takes/select`
+# `POST /v2/episodes/{id}/takes/select`
 
 > Apply a take selection (reorder priority and/or enable-disable), then rebuild the condensed deliverable.
 
@@ -51,6 +51,6 @@ Applies `set_order` and/or `set_enabled` to the `EpisodeStore`, guards that at l
 
 ## Related
 
-- [`GET /v1/episodes/{id}/takes`](./get-episodes-id-takes.md) — list takes
-- [`DELETE /v1/episodes/{id}/takes/{takeId}`](./delete-episodes-id-takes-takeid.md) — delete then rebuild
-- [`POST /v1/capture/finish`](./post-capture-finish.md) — how takes accumulate
+- [`GET /v2/episodes/{id}/takes`](./get-episodes-id-takes.md) — list takes
+- [`DELETE /v2/episodes/{id}/takes/{takeId}`](./delete-episodes-id-takes-takeid.md) — delete then rebuild
+- [`POST /v2/capture/finish`](./post-capture-finish.md) — how takes accumulate

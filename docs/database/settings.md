@@ -26,7 +26,7 @@ The composite PRIMARY KEY `(user_id, key)` provides the only index — sufficien
 ## Semantics
 
 - **Last-write-wins:** reconciliation is by `(version, updated_at_ms)` (per the migration comment). This is the explicitly-chosen strategy for mutable data, deliberately separate from the conflict-free append-only event log — see CLAUDE.md ("Mutable bits (settings/profile) are last-write-wins").
-- **Not an event stream:** no `id`/`seq`, not part of the `events_seq`-ordered pull, and not idempotency-keyed on a UUID. It does not flow through `POST /v1/events` / `GET /v1/events`.
+- **Not an event stream:** no `id`/`seq`, not part of the `events_seq`-ordered pull, and not idempotency-keyed on a UUID. It does not flow through `POST /v2/events` / `GET /v2/events`.
 - **Cloud-only:** there is no local SQLite mirror of this table in `savi-core/src/store.rs`.
 
 ## Related

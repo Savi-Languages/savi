@@ -1,4 +1,4 @@
-# `GET /v1/episodes`
+# `GET /v2/episodes`
 
 > List every deliverable episode in the library with summary metadata (title, language, line/duration counts, take count).
 
@@ -44,6 +44,6 @@ Scans the library directory once. Skips dot-dirs (`.capture` in-flight working d
 
 ## Related
 
-- [`GET /v1/episodes/{id}`](get-episodes-id.md) — full sidecar for one episode.
-- [`GET /v1/episodes/{id}/takes`](get-episodes-id-takes.md) — per-episode take dashboard.
+- [`GET /v2/episodes/{id}`](get-episodes-id.md) — full sidecar for one episode.
+- [`GET /v2/episodes/{id}/takes`](get-episodes-id-takes.md) — per-episode take dashboard.
 - [`README.md`](README.md) — daemon endpoint index.

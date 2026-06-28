@@ -1,4 +1,4 @@
-# `POST /v1/words/mark-known`
+# `POST /v2/words/mark-known`
 
 > Mark a lemma as known: write a `marked_known` Level-2 `LearningAction`, shielding it from reports.
 
@@ -38,8 +38,8 @@ JSON body:
 
 ## Related
 
-- [`POST /v1/events/flag`](post-events-flag.md) — the demoting counterpart (write not-known evidence).
-- [`GET /v1/words/{lang}/report`](get-words-lang-report.md) — the report this action removes the lemma from.
-- [`GET /v1/episodes/{id}/synthesis`](get-episodes-id-synthesis.md) — the "I know this" dismiss is read off this report.
+- [`POST /v2/events/flag`](post-events-flag.md) — the demoting counterpart (write not-known evidence).
+- [`GET /v2/words/{lang}/report`](../cloud-api/get-words-lang-report.md) — the report this action removes the lemma from.
+- [`GET /v2/episodes/{id}/synthesis`](get-episodes-id-synthesis.md) — the "I know this" dismiss is read off this report.
 - [`../database/`](../database/) — `learning_actions` storage.
 - [`README.md`](README.md) — daemon endpoint index.

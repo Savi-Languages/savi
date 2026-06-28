@@ -14,7 +14,7 @@ orientation; the per-endpoint and per-table pages are the detail.)
 | Path | What it is |
 |---|---|
 | `crates/savi-core` | Plain Rust library: the event types, per-language analyzers, and the **Level-2** projection logic. Has no UI/HTTP of its own — both backends below link it, so they compute identical results. |
-| `crates/savi-daemon` | The **daemon**: a localhost HTTP API on the user's machine. Owns **Level 1** (capture → transcribe → events), a local **SQLite** copy of the event log, and the sync client. |
+| `crates/savi-daemon` | The **daemon**: a localhost HTTP API on the user's machine. Owns **Level 1** (capture → transcribe → events) and a local **SQLite** outbox the client drains to the cloud. Credential-free — it never talks to the cloud itself. |
 | `crates/savi-cloud` | The **cloud**: the all-Rust source-of-truth API, backed by **Postgres** (Supabase). Stores everyone's events, runs the same Level-2 code as the daemon, verifies Supabase JWTs. |
 | `apps/desktop` | The Tauri desktop shell — embeds the daemon and shows the shared UI in a webview. |
 | `apps/web` | The browser client — the shared UI pointed at the cloud. |
@@ -133,30 +133,31 @@ Two **capture paths** feed all this:
   ingest. This is the scoped exemption from "audio never stored" (see
   `CLAUDE.md` hard constraints) — local-first, cloud sync off by default.
 
-### Sync (daemon ↔ cloud)
+### Sync (push-only)
 
-The entire protocol is two endpoints: `POST /v1/events` (push a batch — idempotent
-on the UUID) and `GET /v1/events?since=<seq>` (pull events authored elsewhere).
-The cloud stamps each stored event with a monotonic server **`seq`**; a client
-pulls everything past its cursor. Derived (Level-2) state is **never synced** —
-each side recomputes it from the events, so devices converge with no merge logic.
+The whole protocol is one endpoint: `POST /v2/events` (push a batch — idempotent
+on the client UUID). **There is no pull and no cursor.** The daemon captures
+into a local **outbox** and exposes it over localhost (`GET /v2/outbox`); the
+**client** drains it and pushes to the cloud under the user's token, then
+`POST /v2/outbox/ack`s what the cloud accepted. The daemon never talks to the
+cloud and holds no credential. Derived (Level-2) state is **never synced** — the
+cloud recomputes it from the events.
 
 ### The two backends
 
 - **Daemon** (`savi-daemon`) — a localhost HTTP API, backed by **local SQLite**;
-  owns Level 1 plus a local replica of the event log. Auth today is a bearer
-  token (heading toward localhost-only + an Origin allowlist).
-- **Cloud** (`savi-cloud`) — the source-of-truth API, backed by **Postgres**
-  (Supabase); runs the *same* Level-2 code as the daemon. Auth is a
-  Supabase-issued **JWT** the cloud verifies (HS256).
+  owns Level 1 plus a local **outbox** (and the re-listen library). It is a
+  credential-free local agent. Auth is a bearer token (heading toward
+  localhost-only + an Origin allowlist).
+- **Cloud** (`savi-cloud`) — the **sole source of truth + Level-2 engine**,
+  backed by **Postgres** (Supabase); web AND desktop read words from it. Auth is
+  a Supabase-issued **JWT** the cloud verifies (JWKS/ES256, HS256 fallback).
 
-Only the **overlapping** routes match — event sync (`/v1/events`) and the words
-report + mark-known — so the shared UI's calls to *those* work against either
-backend unchanged. The daemon additionally serves the episode / take / capture /
-dict / kanji / Anki routes (the re-listen + capture half); the cloud is the
-smaller sync-and-report subset. Even `/health` differs: the daemon's
-`/v1/health` requires a token and returns JSON, while the cloud's `/health` is
-unauthenticated text.
+The shared UI reads words from the **cloud** on both hosts. The daemon
+additionally serves the episode / take / capture / dict / kanji / Anki routes
+(the re-listen + capture half) plus the outbox. Even `/health` differs: the
+daemon's `/v2/health` requires a token and returns JSON, while the cloud's
+`/health` is unauthenticated text.
 
 ## The docs
 
@@ -164,6 +165,6 @@ unauthenticated text.
 - [`daemon-api/`](daemon-api/) — the daemon (`savi-daemon`) HTTP API, one page per endpoint.
 - [`database/`](database/) — the SQLite (local) and Postgres (cloud) schema, one page per table.
 
-API versioning note: paths are under `/v1/`. We document the **current** version
+API versioning note: paths are under `/v2/`. We document the **current** version
 only; older versions live in git history (a tag/commit per release), so doc
 filenames carry no version token.

@@ -1,4 +1,4 @@
-# `GET /v1/episodes/{id}/takes`
+# `GET /v2/episodes/{id}/takes`
 
 > List an episode's accumulated capture takes, in priority order, with coverage and enabled state.
 
@@ -56,7 +56,7 @@ Resolves the take store via `EpisodeStore::find_by_library_id` (scans `.episodes
 
 ## Related
 
-- [`POST /v1/episodes/{id}/takes/select`](./post-episodes-id-takes-select.md) — reorder/enable then rebuild
-- [`DELETE /v1/episodes/{id}/takes/{takeId}`](./delete-episodes-id-takes-takeid.md) — remove a take then rebuild
-- [`GET /v1/episodes/{id}/takes/{takeId}/audio`](./get-episodes-id-takes-takeid-audio.md) — preview one take's audio
-- [`POST /v1/capture/finish`](./post-capture-finish.md) — how takes are created
+- [`POST /v2/episodes/{id}/takes/select`](./post-episodes-id-takes-select.md) — reorder/enable then rebuild
+- [`DELETE /v2/episodes/{id}/takes/{takeId}`](./delete-episodes-id-takes-takeid.md) — remove a take then rebuild
+- [`GET /v2/episodes/{id}/takes/{takeId}/audio`](./get-episodes-id-takes-takeid-audio.md) — preview one take's audio
+- [`POST /v2/capture/finish`](./post-capture-finish.md) — how takes are created

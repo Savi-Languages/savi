@@ -14,9 +14,10 @@ It binds the **LAN interface today** (see [Auth & posture](#auth--posture) for w
 
 ## Two-level event model
 
-- `POST /v1/events/heard` writes raw surface **`TokenEncounter`s** (Level 1; lemmatization deferred to Level 2).
-- `POST /v1/events/flag` and `POST /v1/words/mark-known` write **`LearningAction`s** (Level 2, lemma-resolved).
-- Reads (`words/report`, `synthesis`, `annotated`, `recap`) compute Level-2 projections from the event log every call — buckets are never stored. Events are append-only and immutable with client-generated UUIDs.
+- `POST /v2/events/heard` writes raw surface **`TokenEncounter`s** (Level 1; lemmatization deferred to Level 2).
+- `POST /v2/events/flag` and `POST /v2/words/mark-known` write **`LearningAction`s** (Level 2, lemma-resolved).
+- The **word report is read from the cloud**, not the daemon (the cloud is the sole Level-2 engine for words). The daemon's remaining reads (`synthesis`, `annotated`, `recap`) compute Level-2 projections locally from its outbox every call — buckets are never stored. Events are append-only and immutable with client-generated UUIDs.
+- **Sync is push-only.** `GET /v2/outbox` hands the client pending events; the client pushes them to the cloud under the user's token and `POST /v2/outbox/ack`s the ids the cloud accepted. The daemon never talks to the cloud and holds no credential.
 
 ## Episode IDs
 
@@ -30,14 +31,14 @@ Which id each endpoint expects (request) or returns (response):
 
 | Endpoint | id in request | id in response |
 | --- | --- | --- |
-| `POST /v1/capture/start` | **platform id** (`episodeId`) | **captureId** |
-| `POST /v1/capture/chunk` | **captureId** (`captureId`) | — |
-| `POST /v1/capture/subtitles` | **captureId** (`captureId`) | — |
-| `POST /v1/capture/finish` | **captureId** (`captureId`) | **library id** (in a field named `episodeId`) |
-| `POST /v1/episode/transcript` | **platform id** (`episodeId`) | — |
-| `POST /v1/anki/mine` | **platform id** (`episodeId`) | — |
-| `POST /v1/events/heard`, `POST /v1/events/flag` | **library id** (`episodeId`) | — |
-| `GET`/`POST`/`DELETE` `/v1/episodes/{id}/...` | **library id** (`{id}` path param) | — |
+| `POST /v2/capture/start` | **platform id** (`episodeId`) | **captureId** |
+| `POST /v2/capture/chunk` | **captureId** (`captureId`) | — |
+| `POST /v2/capture/subtitles` | **captureId** (`captureId`) | — |
+| `POST /v2/capture/finish` | **captureId** (`captureId`) | **library id** (in a field named `episodeId`) |
+| `POST /v2/episode/transcript` | **platform id** (`episodeId`) | — |
+| `POST /v2/anki/mine` | **platform id** (`episodeId`) | — |
+| `POST /v2/events/heard`, `POST /v2/events/flag` | **library id** (`episodeId`) | — |
+| `GET`/`POST`/`DELETE` `/v2/episodes/{id}/...` | **library id** (`{id}` path param) | — |
 
 The trap: **`capture/start` takes the platform id `episodeId` but `capture/finish` returns the library id in a field *also* named `episodeId`** — same field name, different id-space, and you can't pass the latter back to `start`. `anki/mine` and `episode/transcript` take the *platform* id (they `safe()` it internally to find the capture's working data, and `mine` then resolves it to the library id via the capture's `episode.json`); the `events/*` and `episodes/{id}/...` routes take the *library* id, because by then the episode is a durable library entry.
 
@@ -45,35 +46,36 @@ The trap: **`capture/start` takes the platform id `episodeId` but `capture/finis
 
 | Method | Path | Purpose | Doc |
 | --- | --- | --- | --- |
-| GET | `/v1/health` | Liveness + token check. | [get-health.md](get-health.md) |
-| GET | `/v1/episodes` | List library episodes with summary metadata. | [get-episodes.md](get-episodes.md) |
-| GET | `/v1/episodes/{id}` | Full sidecar (metadata + spans + lines) for one episode. | [get-episodes-id.md](get-episodes-id.md) |
-| GET | `/v1/episodes/{id}/audio` | Stream condensed episode `.m4a` (Range-aware). | [get-episodes-id-audio.md](get-episodes-id-audio.md) |
-| GET | `/v1/episodes/{id}/synthesis` | Episode-vs-buckets diff (new / word-box / comprehension). | [get-episodes-id-synthesis.md](get-episodes-id-synthesis.md) |
-| GET | `/v1/episodes/{id}/annotated` | Tokenized lines with furigana + per-token bucket coloring. | [get-episodes-id-annotated.md](get-episodes-id-annotated.md) |
-| POST | `/v1/episodes/{id}/recap` | Build/rebuild the recap reel `<id>.recap.m4a`. | [post-episodes-id-recap.md](post-episodes-id-recap.md) |
-| GET | `/v1/episodes/{id}/recap/audio` | Stream the recap reel `.recap.m4a` (Range-aware). | [get-episodes-id-recap-audio.md](get-episodes-id-recap-audio.md) |
-| POST | `/v1/events/heard` | Record playback exposure as Level-1 `TokenEncounter`s. | [post-events-heard.md](post-events-heard.md) |
-| POST | `/v1/events/flag` | Flag a line → `flagged` actions for non-Known lemmas. | [post-events-flag.md](post-events-flag.md) |
-| POST | `/v1/words/mark-known` | Write a `marked_known` action for a lemma. | [post-words-mark-known.md](post-words-mark-known.md) |
-| GET | `/v1/words/{lang}/report` | Global New / Word-Box bucket report for a language. | [get-words-lang-report.md](get-words-lang-report.md) |
-| GET | `/v1/dict/{lang}/{term}` | JP→EN dictionary lookup + lean kanji breakdown. | [get-dict-lang-term.md](get-dict-lang-term.md) |
-| GET | `/v1/kanji/{lang}/{term}` | Full per-kanji breakdown + example words. | [get-kanji-lang-term.md](get-kanji-lang-term.md) |
-| POST | `/v1/tokenize` | Rule-based tokenization of one line (surface + furigana + lemma). | [post-tokenize.md](post-tokenize.md) |
-| POST | `/v1/segment` | AI context-aware segmentation of one line (superset of tokenize). | [post-segment.md](post-segment.md) |
-| POST | `/v1/explain` | AI professor-style explanation of one word in context. | [post-explain.md](post-explain.md) |
-| POST | `/v1/ingest` | Manual M1 ingest: condense a subtitle+audio pair into an episode. | [post-ingest.md](post-ingest.md) |
-| POST | `/v1/capture/start` | Start (or resume) an extension capture session. | [post-capture-start.md](post-capture-start.md) |
-| POST | `/v1/capture/chunk` | Append a captured audio chunk (32 MiB body limit). | [post-capture-chunk.md](post-capture-chunk.md) |
-| POST | `/v1/capture/subtitles` | Attach the subtitle track to a capture session. | [post-capture-subtitles.md](post-capture-subtitles.md) |
-| POST | `/v1/capture/finish` | Finish a capture: stitch + condense into a deliverable episode. | [post-capture-finish.md](post-capture-finish.md) |
-| POST | `/v1/episode/transcript` | Store a full subtitle track without a capture (for episode gist). | [post-episode-transcript.md](post-episode-transcript.md) |
-| GET | `/v1/episodes/{id}/takes` | List an episode's takes with coverage + enabled state. | [get-episodes-id-takes.md](get-episodes-id-takes.md) |
-| POST | `/v1/episodes/{id}/takes/select` | Reorder/enable takes, then rebuild the deliverable. | [post-episodes-id-takes-select.md](post-episodes-id-takes-select.md) |
-| DELETE | `/v1/episodes/{id}/takes/{takeId}` | Delete a take, then rebuild the deliverable. | [delete-episodes-id-takes-takeid.md](delete-episodes-id-takes-takeid.md) |
-| GET | `/v1/episodes/{id}/takes/{takeId}/audio` | Stream one take's media-time-true audio (Range-aware). | [get-episodes-id-takes-takeid-audio.md](get-episodes-id-takes-takeid-audio.md) |
-| GET | `/v1/anki/decks` | List AnkiConnect deck names. | [get-anki-decks.md](get-anki-decks.md) |
-| POST | `/v1/anki/import` | Seed known-word evidence from an Anki deck. | [post-anki-import.md](post-anki-import.md) |
-| POST | `/v1/anki/mine` | Mine a subtitle line into a new enriched Anki note. | [post-anki-mine.md](post-anki-mine.md) |
+| GET | `/v2/health` | Liveness + token check. | [get-health.md](get-health.md) |
+| GET | `/v2/episodes` | List library episodes with summary metadata. | [get-episodes.md](get-episodes.md) |
+| GET | `/v2/episodes/{id}` | Full sidecar (metadata + spans + lines) for one episode. | [get-episodes-id.md](get-episodes-id.md) |
+| GET | `/v2/episodes/{id}/audio` | Stream condensed episode `.m4a` (Range-aware). | [get-episodes-id-audio.md](get-episodes-id-audio.md) |
+| GET | `/v2/episodes/{id}/synthesis` | Episode-vs-buckets diff (new / word-box / comprehension). | [get-episodes-id-synthesis.md](get-episodes-id-synthesis.md) |
+| GET | `/v2/episodes/{id}/annotated` | Tokenized lines with furigana + per-token bucket coloring. | [get-episodes-id-annotated.md](get-episodes-id-annotated.md) |
+| POST | `/v2/episodes/{id}/recap` | Build/rebuild the recap reel `<id>.recap.m4a`. | [post-episodes-id-recap.md](post-episodes-id-recap.md) |
+| GET | `/v2/episodes/{id}/recap/audio` | Stream the recap reel `.recap.m4a` (Range-aware). | [get-episodes-id-recap-audio.md](get-episodes-id-recap-audio.md) |
+| POST | `/v2/events/heard` | Record playback exposure as Level-1 `TokenEncounter`s. | [post-events-heard.md](post-events-heard.md) |
+| POST | `/v2/events/flag` | Flag a line → `flagged` actions for non-Known lemmas. | [post-events-flag.md](post-events-flag.md) |
+| POST | `/v2/words/mark-known` | Write a `marked_known` action for a lemma. | [post-words-mark-known.md](post-words-mark-known.md) |
+| GET | `/v2/outbox` | Drain pending events for the client to push to the cloud. | [get-outbox.md](get-outbox.md) |
+| POST | `/v2/outbox/ack` | Mark outbox rows the cloud accepted as synced. | [post-outbox-ack.md](post-outbox-ack.md) |
+| GET | `/v2/dict/{lang}/{term}` | JP→EN dictionary lookup + lean kanji breakdown. | [get-dict-lang-term.md](get-dict-lang-term.md) |
+| GET | `/v2/kanji/{lang}/{term}` | Full per-kanji breakdown + example words. | [get-kanji-lang-term.md](get-kanji-lang-term.md) |
+| POST | `/v2/tokenize` | Rule-based tokenization of one line (surface + furigana + lemma). | [post-tokenize.md](post-tokenize.md) |
+| POST | `/v2/segment` | AI context-aware segmentation of one line (superset of tokenize). | [post-segment.md](post-segment.md) |
+| POST | `/v2/explain` | AI professor-style explanation of one word in context. | [post-explain.md](post-explain.md) |
+| POST | `/v2/ingest` | Manual M1 ingest: condense a subtitle+audio pair into an episode. | [post-ingest.md](post-ingest.md) |
+| POST | `/v2/capture/start` | Start (or resume) an extension capture session. | [post-capture-start.md](post-capture-start.md) |
+| POST | `/v2/capture/chunk` | Append a captured audio chunk (32 MiB body limit). | [post-capture-chunk.md](post-capture-chunk.md) |
+| POST | `/v2/capture/subtitles` | Attach the subtitle track to a capture session. | [post-capture-subtitles.md](post-capture-subtitles.md) |
+| POST | `/v2/capture/finish` | Finish a capture: stitch + condense into a deliverable episode. | [post-capture-finish.md](post-capture-finish.md) |
+| POST | `/v2/episode/transcript` | Store a full subtitle track without a capture (for episode gist). | [post-episode-transcript.md](post-episode-transcript.md) |
+| GET | `/v2/episodes/{id}/takes` | List an episode's takes with coverage + enabled state. | [get-episodes-id-takes.md](get-episodes-id-takes.md) |
+| POST | `/v2/episodes/{id}/takes/select` | Reorder/enable takes, then rebuild the deliverable. | [post-episodes-id-takes-select.md](post-episodes-id-takes-select.md) |
+| DELETE | `/v2/episodes/{id}/takes/{takeId}` | Delete a take, then rebuild the deliverable. | [delete-episodes-id-takes-takeid.md](delete-episodes-id-takes-takeid.md) |
+| GET | `/v2/episodes/{id}/takes/{takeId}/audio` | Stream one take's media-time-true audio (Range-aware). | [get-episodes-id-takes-takeid-audio.md](get-episodes-id-takes-takeid-audio.md) |
+| GET | `/v2/anki/decks` | List AnkiConnect deck names. | [get-anki-decks.md](get-anki-decks.md) |
+| POST | `/v2/anki/import` | Seed known-word evidence from an Anki deck. | [post-anki-import.md](post-anki-import.md) |
+| POST | `/v2/anki/mine` | Mine a subtitle line into a new enriched Anki note. | [post-anki-mine.md](post-anki-mine.md) |
 
-> Filenames are version-less method-path slugs (no `v1`/`api` token — git history archives old versions). The live paths above stay `/v1/...`.
+> Filenames are version-less method-path slugs (no `v1`/`api` token — git history archives old versions). The live paths above stay `/v2/...`.

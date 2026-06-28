@@ -1,4 +1,4 @@
-# `POST /v1/capture/chunk`
+# `POST /v2/capture/chunk`
 
 > Append one MediaRecorder audio chunk to a capture session's media-time-keyed segment.
 
@@ -16,7 +16,7 @@ Query params (`CaptureChunkQuery`):
 
 | Param | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `captureId` | string | Yes | The session id from `/v1/capture/start`. |
+| `captureId` | string | Yes | The session id from `/v2/capture/start`. |
 | `segmentId` | string | Yes | Segment this chunk belongs to. A new `segmentId` starts a new segment; chunks with an existing one append. |
 | `mediaTimeMs` | integer (i64) | No (defaults `0`) | Media-time offset of the segment start. Read from the FIRST chunk of a segment; ignored on appends. |
 | `rate` | float (f32) | No (defaults `1.0`) | Playback rate the segment was recorded at. Read from the first chunk; ignored on appends. (Rates outside 0.5–2.0 are rejected later, at finish, not here.) |
@@ -46,6 +46,6 @@ Delegates to `CaptureManager::append_chunk` (`crates/savi-daemon/src/capture.rs`
 
 ## Related
 
-- [`POST /v1/capture/start`](./post-capture-start.md) — obtain the `captureId`
-- [`POST /v1/capture/subtitles`](./post-capture-subtitles.md) — attach the subtitle track
-- [`POST /v1/capture/finish`](./post-capture-finish.md) — stitch the segments into a take
+- [`POST /v2/capture/start`](./post-capture-start.md) — obtain the `captureId`
+- [`POST /v2/capture/subtitles`](./post-capture-subtitles.md) — attach the subtitle track
+- [`POST /v2/capture/finish`](./post-capture-finish.md) — stitch the segments into a take

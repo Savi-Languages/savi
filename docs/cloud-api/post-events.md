@@ -1,4 +1,4 @@
-# `POST /v1/events`
+# `POST /v2/events`
 
 > New here? See the [concepts primer](../README.md).
 
@@ -95,18 +95,17 @@ JSON body — an `EventBatch` (`crates/savi-core/src/sync.rs`). Both arrays are 
 { "stored": 2, "maxSeq": 147 }
 ```
 
-> **Do not use `maxSeq` as your `since` cursor for pulling.** `maxSeq` is the high-water mark of the *single global* `events_seq` sequence, shared across **all** users. Because other users consume `seq` values too, it can be far ahead of your own events — pulling with `since=maxSeq` would skip your own future events. To advance a pull cursor, use the per-user `cursor` returned by [`GET /v1/events`](./get-events.md). `maxSeq` is informational only.
+> `maxSeq` is **informational only** — the global high-water mark of the shared `events_seq` sequence. Sync is push-only, so it is not a cursor and clients do not persist it (there is no pull).
 
 ## Behaviour
 
-Stores the batch into the append-only event log for the authenticated user (`AuthUser.0` = the JWT `sub`). Encounters land in `token_encounters`, actions in `learning_actions`.
+Stores the batch into the append-only event log for the authenticated user (`AuthUser.0` = the JWT `sub`). Encounters land in `token_encounters`, actions in `learning_actions`. This is the **whole** sync protocol — push-only; clients read derived state from `GET /v2/words/{lang}/report`, never by pulling events.
 
-- **Idempotent on the client UUID.** Each event's `id` is the primary key; insertion is `ON CONFLICT (id) DO NOTHING`. Re-pushing the same UUIDs is a no-op, so `stored` only counts rows that did not already exist. This makes retries and overlapping sync windows safe.
-- **Server-assigned monotonic `seq`.** Each newly stored row gets the next value of a single `events_seq` sequence shared by both tables *and all users*, so the pull stream (`GET /v1/events`) is globally ordered. `maxSeq` reflects that global sequence's current high-water mark — not a per-user value (see the warning above the JSON example).
+- **Idempotent on the client UUID.** Each event's `id` is the primary key; insertion is `ON CONFLICT (id) DO NOTHING`. Re-pushing the same UUIDs is a no-op, so `stored` only counts rows that did not already exist. This makes retries safe — a client that crashes between push and ack re-pushes harmlessly.
+- **Server-assigned monotonic `seq`.** Each newly stored row gets the next value of a single `events_seq` sequence shared by both tables *and all users*, ordering ingest. `maxSeq` reflects that sequence's current global high-water mark — not a per-user value.
 - Events are immutable once stored; corrections are new events, never in-place mutation.
 
 ## Related
 
-- [`GET /v1/events?since=<seq>`](./get-events.md) — the pull half of the sync protocol
-- [`POST /v1/words/mark-known`](./post-words-mark-known.md) — a thin write that ingests one `marked_known` action through this same path
+- [`POST /v2/words/mark-known`](./post-words-mark-known.md) — a thin write that ingests one `marked_known` action through this same path
 - `../database/token_encounters.md`, `../database/learning_actions.md` — table docs

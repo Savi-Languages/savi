@@ -1,4 +1,4 @@
-# `POST /v1/anki/import`
+# `POST /v2/anki/import`
 
 > Seed known-word events from an existing Anki deck (the AnkiConnect read-side bridge).
 
@@ -67,6 +67,6 @@ Invariant (strict mode only): `totalNotes == imported + skippedEmpty + skippedSe
 
 ## Related
 
-- [`GET /v1/anki/decks`](./get-anki-decks.md) — pick the deck to import
-- [`POST /v1/anki/mine`](./post-anki-mine.md) — the write-side reverse (line → Anki note)
+- [`GET /v2/anki/decks`](./get-anki-decks.md) — pick the deck to import
+- [`POST /v2/anki/mine`](./post-anki-mine.md) — the write-side reverse (line → Anki note)
 - `../database/learning_actions.md` — `anki_seed` actions land here

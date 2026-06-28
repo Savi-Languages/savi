@@ -1,4 +1,4 @@
-# `GET /v1/episodes/{id}/audio`
+# `GET /v2/episodes/{id}/audio`
 
 > Stream an episode's condensed `.m4a` audio, with HTTP Range support.
 
@@ -36,6 +36,6 @@ Validates `id`, resolves `AppState::audio_path` (`<library>/<id>.m4a`), 404s if 
 
 ## Related
 
-- [`GET /v1/episodes/{id}`](get-episodes-id.md) — the sidecar that maps this audio's timeline.
-- [`GET /v1/episodes/{id}/recap/audio`](get-episodes-id-recap-audio.md) — the recap reel audio, served the same way.
+- [`GET /v2/episodes/{id}`](get-episodes-id.md) — the sidecar that maps this audio's timeline.
+- [`GET /v2/episodes/{id}/recap/audio`](get-episodes-id-recap-audio.md) — the recap reel audio, served the same way.
 - [`README.md`](README.md) — daemon endpoint index.

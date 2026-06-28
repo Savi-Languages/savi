@@ -1,4 +1,4 @@
-# `POST /v1/episodes/{id}/recap`
+# `POST /v2/episodes/{id}/recap`
 
 > Build (or rebuild) the episode's recap reel — select the most learning-worthy words, plan line×repeat blocks on the condensed timeline, and assemble `<id>.recap.m4a` with ffmpeg.
 
@@ -56,6 +56,6 @@ Computes synthesis + bucket report under one store lock (scoped — the lock is 
 
 ## Related
 
-- [`GET /v1/episodes/{id}/recap/audio`](get-episodes-id-recap-audio.md) — stream the reel this builds.
-- [`GET /v1/episodes/{id}/synthesis`](get-episodes-id-synthesis.md) — the word source the reel draws from.
+- [`GET /v2/episodes/{id}/recap/audio`](get-episodes-id-recap-audio.md) — stream the reel this builds.
+- [`GET /v2/episodes/{id}/synthesis`](get-episodes-id-synthesis.md) — the word source the reel draws from.
 - [`README.md`](README.md) — daemon endpoint index.

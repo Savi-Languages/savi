@@ -1,4 +1,4 @@
-# `GET /v1/episodes/{id}`
+# `GET /v2/episodes/{id}`
 
 > Return one episode's full condensed-timeline sidecar (metadata + spans + lines).
 
@@ -41,7 +41,7 @@ Reads and deserializes `<library>/<id>.sidecar.json` via `AppState::load_sidecar
 
 ## Related
 
-- [`GET /v1/episodes`](get-episodes.md) — list episodes.
-- [`GET /v1/episodes/{id}/audio`](get-episodes-id-audio.md) — the condensed audio this sidecar maps.
-- [`GET /v1/episodes/{id}/annotated`](get-episodes-id-annotated.md) — tokenized + bucket-colored lines.
+- [`GET /v2/episodes`](get-episodes.md) — list episodes.
+- [`GET /v2/episodes/{id}/audio`](get-episodes-id-audio.md) — the condensed audio this sidecar maps.
+- [`GET /v2/episodes/{id}/annotated`](get-episodes-id-annotated.md) — tokenized + bucket-colored lines.
 - [`README.md`](README.md) — daemon endpoint index.

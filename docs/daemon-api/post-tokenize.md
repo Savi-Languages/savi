@@ -1,4 +1,4 @@
-# `POST /v1/tokenize`
+# `POST /v2/tokenize`
 
 > Tokenize one arbitrary line into ordered tokens (surface + furigana reading + lemma) using the language's analyzer.
 
@@ -46,6 +46,6 @@ The extension's live-subtitle hover dictionary tokenizes each on-screen subtitle
 
 ## Related
 
-- [`POST /v1/segment`](./post-segment.md) — AI context-aware superset of this endpoint
-- [`POST /v1/explain`](./post-explain.md) — per-word in-context explanation
-- [`GET /v1/episodes/{id}/annotated`](./get-episodes-id-annotated.md) — same tokenization applied to a whole episode with bucket coloring
+- [`POST /v2/segment`](./post-segment.md) — AI context-aware superset of this endpoint
+- [`POST /v2/explain`](./post-explain.md) — per-word in-context explanation
+- [`GET /v2/episodes/{id}/annotated`](./get-episodes-id-annotated.md) — same tokenization applied to a whole episode with bucket coloring

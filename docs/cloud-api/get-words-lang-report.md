@@ -1,4 +1,4 @@
-# `GET /v1/words/{lang}/report`
+# `GET /v2/words/{lang}/report`
 
 > New here? See the [concepts primer](../README.md).
 
@@ -16,7 +16,7 @@
 | (query params) | — | — | None |
 | (body) | — | — | None |
 
-Example: `GET /v1/words/ja/report`
+Example: `GET /v2/words/ja/report`
 
 ## Response
 
@@ -60,13 +60,13 @@ Both arrays are sorted by `lastSeenMs` descending, with a lemma tie-break (deter
 
 ## Behaviour
 
-Fetches the user's raw `TokenEncounter` + `LearningAction` streams for `{lang}` from the store, then projects them through savi-core's `report_over` (`crates/savi-core/src/vocab.rs`) — **the SAME Level-2 code the daemon runs locally**, so the cloud and daemon reports cannot diverge. The path deliberately mirrors the daemon's `/v1/...` so the shared UI's `ApiClient` hits either backend unchanged.
+Fetches the user's raw `TokenEncounter` + `LearningAction` streams for `{lang}` from the store, then projects them through savi-core's `report_over` (`crates/savi-core/src/vocab.rs`) — **the SAME Level-2 code the daemon runs locally**, so the cloud and daemon reports cannot diverge. The path deliberately mirrors the daemon's `/v2/...` so the shared UI's `ApiClient` hits either backend unchanged.
 
 - **Lemmatization is per-language and computed at read time.** If an analyzer is registered for `{lang}` (Japanese ships embedded), each encounter's surface is lemmatized via `analyzer.reportable_lemmas(surface)` (first lemma wins). For languages **without** an analyzer, encounters contribute no exposures (`lemmatize` returns `None`); only `LearningAction`s (which are already lemma-resolved) populate the report. Because lemmas are derived, never stored, improving the analyzer re-derives them with no event mutation.
 - **Bucket rule** (`classify`): latest explicit evidence wins — a `marked_known` / mature `anki_seed` after a flag shields the lemma to Known (excluded); a later flag/mine re-demotes it to WordBox. Absent explicit evidence: 0 exposures → untracked, 1 → New, 2+ → WordBox.
 
 ## Related
 
-- [`POST /v1/words/mark-known`](./post-words-mark-known.md) — the write that moves a lemma to Known (excludes it from this report)
-- [`POST /v1/events`](./post-events.md) / [`GET /v1/events`](./get-events.md) — the events this report is computed from
+- [`POST /v2/words/mark-known`](./post-words-mark-known.md) — the write that moves a lemma to Known (excludes it from this report)
+- [`POST /v2/events`](./post-events.md) — the events this report is computed from
 - `../database/token_encounters.md`, `../database/learning_actions.md` — source table docs

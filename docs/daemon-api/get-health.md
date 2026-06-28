@@ -1,4 +1,4 @@
-# `GET /v1/health`
+# `GET /v2/health`
 
 > Liveness probe: confirms the daemon is up and the bearer token is accepted.
 

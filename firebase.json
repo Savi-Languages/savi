@@ -3,7 +3,7 @@
     "public": "apps/web/dist",
     "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
     "rewrites": [
-      { "source": "/v1/**", "run": { "serviceId": "savi-cloud", "region": "asia-northeast2" } },
+      { "source": "/v2/**", "run": { "serviceId": "savi-cloud", "region": "asia-northeast2" } },
       { "source": "**", "destination": "/index.html" }
     ]
   }

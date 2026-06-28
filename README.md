@@ -27,6 +27,6 @@ Prerequisites: Rust (rustup stable), Node ≥ 20.19, pnpm. If `cargo` isn't foun
 
 ## Deployment & CI
 
-- **Cloud** (`savi-cloud`) runs on Google Cloud Run; **web** (`apps/web`) on Firebase Hosting at <https://savi-languages-prod.web.app>, which also proxies `/v1/**` to the cloud (same origin — no CORS).
+- **Cloud** (`savi-cloud`) runs on Google Cloud Run; **web** (`apps/web`) on Firebase Hosting at <https://savi-languages-prod.web.app>, which also proxies `/v2/**` to the cloud (same origin — no CORS).
 - **Merge to `main` auto-deploys** both, via GitHub Actions ([deploy-cloud.yml](.github/workflows/deploy-cloud.yml), [deploy-web.yml](.github/workflows/deploy-web.yml)).
 - **PR previews:** every PR gets a Firebase preview channel automatically; add the **`backend preview`** label to a PR to also spin up a no-traffic Cloud Run preview. Setup + details in [docs/ci-cd.md](docs/ci-cd.md).

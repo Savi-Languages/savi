@@ -1,4 +1,4 @@
-# `DELETE /v1/episodes/{id}/takes/{takeId}`
+# `DELETE /v2/episodes/{id}/takes/{takeId}`
 
 > Delete one capture take from an episode, then rebuild the condensed deliverable.
 
@@ -45,6 +45,6 @@ Guards against removing the only take, and against removing the last enabled tak
 
 ## Related
 
-- [`GET /v1/episodes/{id}/takes`](./get-episodes-id-takes.md) — list takes
-- [`POST /v1/episodes/{id}/takes/select`](./post-episodes-id-takes-select.md) — reorder/enable then rebuild
-- [`GET /v1/episodes/{id}/takes/{takeId}/audio`](./get-episodes-id-takes-takeid-audio.md) — preview a take before deleting
+- [`GET /v2/episodes/{id}/takes`](./get-episodes-id-takes.md) — list takes
+- [`POST /v2/episodes/{id}/takes/select`](./post-episodes-id-takes-select.md) — reorder/enable then rebuild
+- [`GET /v2/episodes/{id}/takes/{takeId}/audio`](./get-episodes-id-takes-takeid-audio.md) — preview a take before deleting

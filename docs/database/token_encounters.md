@@ -33,7 +33,7 @@
   - `idx_token_encounters_lang (lang, occurred_at_ms)` — serves the Level-2 projection read (`EventLog::encounters`, language-scoped, time-ordered).
   - `idx_token_encounters_outbox (sync_status, created_at_ms)` — serves the outbox drain (`pending` rows oldest-first).
 - **Cloud Postgres**
-  - `idx_enc_user_seq (user_id, seq)` — serves the pull stream (`GET /v1/events?since=<seq>`: `user_id = $1 AND seq > $2 ORDER BY seq`).
+  - `idx_enc_user_seq (user_id, seq)` — serves the pull stream (`GET /v2/events?since=<seq>`: `user_id = $1 AND seq > $2 ORDER BY seq`).
   - `idx_enc_user_lang (user_id, lang, occurred_at_ms)` — serves the per-user, per-language Level-2 projection (`streams`).
 
 ## Semantics
@@ -42,12 +42,12 @@
 - **Outbox (local only):** every locally-authored row starts `sync_status = 'pending'` and is flipped to `'synced'` (with `synced_at_ms`) once the cloud acknowledges. "Cloud off" simply means the outbox never drains — same code path as offline.
 - **This is a Level-1 source stream.** It is never lemmatized at rest; the lemmas, and the word-state *buckets* a word lands in (New → WordBox → Known — see the [primer](../README.md)), are all **derived at read time** (Level 2) via savi-core's `report_over` / `classify`, identically on daemon and cloud.
 - **Local ↔ cloud differences:** the cloud row adds `user_id` and the server-assigned `seq`; the local row adds the outbox columns (`sync_status`, `sync_attempts`, `synced_at_ms`). The portable wire payload (the `TokenEncounter` struct) contains neither set — it is exactly the language/surface/reading/pos/source/timestamp fields plus `id`.
-- **`seq` (cloud):** assigned from the shared `events_seq` SEQUENCE on insert, giving a single global order across both event tables for the `GET /v1/events?since=<seq>` pull cursor.
+- **`seq` (cloud):** assigned from the shared `events_seq` SEQUENCE on insert, giving a single global order across both event tables for the `GET /v2/events?since=<seq>` pull cursor.
 
 ## Related
 
-- Cloud ingest: [`POST /v1/events`](../cloud-api/post-events.md)
-- Cloud pull: [`GET /v1/events`](../cloud-api/get-events.md)
-- Cloud Level-2 read: [`GET /v1/words/{lang}/report`](../cloud-api/get-words-lang-report.md)
-- Daemon Level-2 read: [`GET /v1/words/{lang}/report`](../daemon-api/get-words-lang-report.md)
-- Companion stream: [`learning_actions`](./learning_actions.md); pull cursor: [`sync_state`](./sync_state.md), [`events_seq`](./events_seq.md)
+- Cloud ingest: [`POST /v2/events`](../cloud-api/post-events.md)
+- Cloud pull: [`GET /v2/events`](../cloud-api/get-events.md)
+- Cloud Level-2 read: [`GET /v2/words/{lang}/report`](../cloud-api/get-words-lang-report.md)
+- Daemon Level-2 read: [`GET /v2/words/{lang}/report`](../daemon-api/get-words-lang-report.md)
+- Companion stream: [`learning_actions`](./learning_actions.md); ingest order: [`events_seq`](./events_seq.md)

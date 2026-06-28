@@ -1,4 +1,4 @@
-# `GET /v1/anki/decks`
+# `GET /v2/anki/decks`
 
 > List the user's Anki deck names via the local AnkiConnect.
 
@@ -31,9 +31,9 @@ Path params: None. Query params: None. Body: None.
 
 ## Behaviour
 
-Runs `anki_client::deck_names` off the request thread (`spawn_blocking`), which POSTs the `deckNames` action (AnkiConnect v6) to the configured `anki_url` (default `http://127.0.0.1:8765`). The daemon's failure mode here is "Anki isn't running", mapped to `502`. Read-only — no decks created, no event rows. This is the picker that feeds the deck choice for `/v1/anki/import`.
+Runs `anki_client::deck_names` off the request thread (`spawn_blocking`), which POSTs the `deckNames` action (AnkiConnect v6) to the configured `anki_url` (default `http://127.0.0.1:8765`). The daemon's failure mode here is "Anki isn't running", mapped to `502`. Read-only — no decks created, no event rows. This is the picker that feeds the deck choice for `/v2/anki/import`.
 
 ## Related
 
-- [`POST /v1/anki/import`](./post-anki-import.md) — seed known-word events from a chosen deck
-- [`POST /v1/anki/mine`](./post-anki-mine.md) — the reverse: create an Anki note from a line
+- [`POST /v2/anki/import`](./post-anki-import.md) — seed known-word events from a chosen deck
+- [`POST /v2/anki/mine`](./post-anki-mine.md) — the reverse: create an Anki note from a line

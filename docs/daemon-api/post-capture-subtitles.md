@@ -1,4 +1,4 @@
-# `POST /v1/capture/subtitles`
+# `POST /v2/capture/subtitles`
 
 > Attach the full subtitle track (content + format) to an in-flight capture session.
 
@@ -16,7 +16,7 @@ JSON body (`CaptureSubtitlesBody`):
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `captureId` | string | Yes | The session id from `/v1/capture/start`. |
+| `captureId` | string | Yes | The session id from `/v2/capture/start`. |
 | `content` | string | Yes | The full subtitle file content. |
 | `format` | string | Yes | Must be `"srt"` or `"vtt"`; any other value is rejected with `400`. |
 
@@ -36,10 +36,10 @@ JSON body (`CaptureSubtitlesBody`):
 
 ## Behaviour
 
-Validates the format, then `CaptureManager::set_subtitles` stores `(content, format)` on the in-memory session and rewrites the session `manifest.json`. The subtitle track is required for `/v1/capture/finish` (which errors `NoSubtitles` without it) — it provides the per-line time windows that condense filters against, and it's what `clip_line_from_live_capture` uses to mine audio mid-recording. No event rows written.
+Validates the format, then `CaptureManager::set_subtitles` stores `(content, format)` on the in-memory session and rewrites the session `manifest.json`. The subtitle track is required for `/v2/capture/finish` (which errors `NoSubtitles` without it) — it provides the per-line time windows that condense filters against, and it's what `clip_line_from_live_capture` uses to mine audio mid-recording. No event rows written.
 
 ## Related
 
-- [`POST /v1/capture/start`](./post-capture-start.md) — obtain the `captureId`
-- [`POST /v1/capture/finish`](./post-capture-finish.md) — requires subtitles to be set
-- [`POST /v1/episode/transcript`](./post-episode-transcript.md) — store the full track without a recording session (e.g. hover-only mining)
+- [`POST /v2/capture/start`](./post-capture-start.md) — obtain the `captureId`
+- [`POST /v2/capture/finish`](./post-capture-finish.md) — requires subtitles to be set
+- [`POST /v2/episode/transcript`](./post-episode-transcript.md) — store the full track without a recording session (e.g. hover-only mining)

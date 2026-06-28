@@ -1,4 +1,4 @@
-# `POST /v1/events/flag`
+# `POST /v2/events/flag`
 
 > Flag a line as not-understood: fan out a `flagged` Level-2 `LearningAction` for each non-Known lemma in the line.
 
@@ -52,8 +52,8 @@ JSON body:
 
 ## Related
 
-- [`POST /v1/events/heard`](post-events-heard.md) — passive exposure (does NOT filter Known).
-- [`POST /v1/words/mark-known`](post-words-mark-known.md) — the inverse action (mark a lemma Known).
-- [`GET /v1/words/{lang}/report`](get-words-lang-report.md) — read projection these actions feed.
+- [`POST /v2/events/heard`](post-events-heard.md) — passive exposure (does NOT filter Known).
+- [`POST /v2/words/mark-known`](post-words-mark-known.md) — the inverse action (mark a lemma Known).
+- [`GET /v2/words/{lang}/report`](../cloud-api/get-words-lang-report.md) — read projection these actions feed.
 - [`../database/`](../database/) — `learning_actions` storage.
 - [`README.md`](README.md) — daemon endpoint index.

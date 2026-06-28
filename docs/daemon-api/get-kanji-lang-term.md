@@ -1,4 +1,4 @@
-# `GET /v1/kanji/{lang}/{term}`
+# `GET /v2/kanji/{lang}/{term}`
 
 > Full per-kanji breakdown for one word: KANJIDIC readings/meanings, RTK keyword + components + mnemonic stories, plus example compound words.
 
@@ -58,9 +58,9 @@ Each `KanjiFullView` flattens a `KanjiInfo` (`kanji`, `keyword`, `on[]`, `kun[]`
 
 ## Behaviour
 
-**Read-only**, no store access. Non-`ja` short-circuits to `{ lang, term, kanji: [] }`. For `ja`, runs off the request thread (`spawn_blocking`) because the example scan (`dict::words_with_kanji`, 6 per kanji) is heavier than a hover lookup: `kanji::breakdown(term)` yields one `KanjiInfo` per character, and each is enriched with example compounds. This is the tap-panel endpoint; the lean kanji on the hover popup comes from `GET /v1/dict/...` instead.
+**Read-only**, no store access. Non-`ja` short-circuits to `{ lang, term, kanji: [] }`. For `ja`, runs off the request thread (`spawn_blocking`) because the example scan (`dict::words_with_kanji`, 6 per kanji) is heavier than a hover lookup: `kanji::breakdown(term)` yields one `KanjiInfo` per character, and each is enriched with example compounds. This is the tap-panel endpoint; the lean kanji on the hover popup comes from `GET /v2/dict/...` instead.
 
 ## Related
 
-- [`GET /v1/dict/{lang}/{term}`](get-dict-lang-term.md) — dictionary entries + the lean kanji breakdown.
+- [`GET /v2/dict/{lang}/{term}`](get-dict-lang-term.md) — dictionary entries + the lean kanji breakdown.
 - [`README.md`](README.md) — daemon endpoint index.

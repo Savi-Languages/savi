@@ -1,4 +1,4 @@
-# `GET /v1/episodes/{id}/annotated`
+# `GET /v2/episodes/{id}/annotated`
 
 > Return the episode's subtitle lines tokenized, with per-token furigana readings and learning bucket — the furigana overlay + word-status coloring source.
 
@@ -58,6 +58,6 @@ Level-2 read projection, run off the request thread (`spawn_blocking`). Tokenize
 
 ## Related
 
-- [`GET /v1/episodes/{id}/synthesis`](get-episodes-id-synthesis.md) — episode-level new/word-box rollup.
-- [`GET /v1/episodes/{id}`](get-episodes-id.md) — the raw (un-tokenized) sidecar.
+- [`GET /v2/episodes/{id}/synthesis`](get-episodes-id-synthesis.md) — episode-level new/word-box rollup.
+- [`GET /v2/episodes/{id}`](get-episodes-id.md) — the raw (un-tokenized) sidecar.
 - [`README.md`](README.md) — daemon endpoint index.

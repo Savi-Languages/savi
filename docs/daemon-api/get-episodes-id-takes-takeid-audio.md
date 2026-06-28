@@ -1,4 +1,4 @@
-# `GET /v1/episodes/{id}/takes/{takeId}/audio`
+# `GET /v2/episodes/{id}/takes/{takeId}/audio`
 
 > Serve one take's media-time-true audio (Range-aware) so the dashboard can preview a take before choosing.
 
@@ -34,10 +34,10 @@ Body is the raw audio stream (`<takeId>` take's `take.m4a`), not JSON.
 
 ## Behaviour
 
-Resolves the take store, builds the take audio path (`takes/<takeId>/take.m4a`), and streams it with `tower_http::services::ServeFile`, which handles HTTP Range requests (206) for scrubbing. Read-only — no rebuild, no event rows. The take audio is the internal media-time-true accumulator (file offset == media time), distinct from the user-facing condensed deliverable served by `/v1/episodes/{id}/audio`.
+Resolves the take store, builds the take audio path (`takes/<takeId>/take.m4a`), and streams it with `tower_http::services::ServeFile`, which handles HTTP Range requests (206) for scrubbing. Read-only — no rebuild, no event rows. The take audio is the internal media-time-true accumulator (file offset == media time), distinct from the user-facing condensed deliverable served by `/v2/episodes/{id}/audio`.
 
 ## Related
 
-- [`GET /v1/episodes/{id}/takes`](./get-episodes-id-takes.md) — list takes (the dashboard source)
-- [`POST /v1/episodes/{id}/takes/select`](./post-episodes-id-takes-select.md) — choose between previewed takes
-- [`DELETE /v1/episodes/{id}/takes/{takeId}`](./delete-episodes-id-takes-takeid.md) — remove a take
+- [`GET /v2/episodes/{id}/takes`](./get-episodes-id-takes.md) — list takes (the dashboard source)
+- [`POST /v2/episodes/{id}/takes/select`](./post-episodes-id-takes-select.md) — choose between previewed takes
+- [`DELETE /v2/episodes/{id}/takes/{takeId}`](./delete-episodes-id-takes-takeid.md) — remove a take

@@ -1,4 +1,4 @@
-# `POST /v1/anki/mine`
+# `POST /v2/anki/mine`
 
 > Turn the word under the cursor into a new Anki note — enriched with dictionary/kanji data, AI explanation, the line's clipped audio, and a screenshot.
 
@@ -71,7 +71,7 @@ Every layer is additive — any piece that's missing (no audio, no enrichment, n
 
 ## Related
 
-- [`POST /v1/anki/import`](./post-anki-import.md) — the read-side reverse (deck → known-word events)
-- [`GET /v1/anki/decks`](./get-anki-decks.md) — list decks
-- [`POST /v1/explain`](./post-explain.md) / [`segment`](./post-segment.md) — share the `.enrichment` episode-gist cache
-- [`POST /v1/episode/transcript`](./post-episode-transcript.md) — stores the full track the episode gist reads
+- [`POST /v2/anki/import`](./post-anki-import.md) — the read-side reverse (deck → known-word events)
+- [`GET /v2/anki/decks`](./get-anki-decks.md) — list decks
+- [`POST /v2/explain`](./post-explain.md) / [`segment`](./post-segment.md) — share the `.enrichment` episode-gist cache
+- [`POST /v2/episode/transcript`](./post-episode-transcript.md) — stores the full track the episode gist reads

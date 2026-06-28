@@ -1,4 +1,4 @@
-# `GET /v1/episodes/{id}/recap/audio`
+# `GET /v2/episodes/{id}/recap/audio`
 
 > Stream the episode's recap reel `.recap.m4a`, with HTTP Range support.
 
@@ -32,10 +32,10 @@ Body is raw audio bytes, not JSON.
 
 ## Behaviour
 
-Same code path as `get_audio`: validates `id`, resolves `AppState::recap_audio_path` (`<library>/<id>.recap.m4a`), 404s if absent, and serves via `ServeFile::oneshot` for Range support. Read-only; no event-store access. The reel must be built first with `POST /v1/episodes/{id}/recap`; until then this 404s.
+Same code path as `get_audio`: validates `id`, resolves `AppState::recap_audio_path` (`<library>/<id>.recap.m4a`), 404s if absent, and serves via `ServeFile::oneshot` for Range support. Read-only; no event-store access. The reel must be built first with `POST /v2/episodes/{id}/recap`; until then this 404s.
 
 ## Related
 
-- [`POST /v1/episodes/{id}/recap`](post-episodes-id-recap.md) — builds the file this serves.
-- [`GET /v1/episodes/{id}/audio`](get-episodes-id-audio.md) — the full episode audio, served identically.
+- [`POST /v2/episodes/{id}/recap`](post-episodes-id-recap.md) — builds the file this serves.
+- [`GET /v2/episodes/{id}/audio`](get-episodes-id-audio.md) — the full episode audio, served identically.
 - [`README.md`](README.md) — daemon endpoint index.

@@ -10,16 +10,17 @@ daemon runs** — so reports never diverge.
 | Method | Path | Purpose |
 |---|---|---|
 | GET  | `/health` | liveness |
-| POST | `/v1/events` | idempotent batch ingest (`EventBatch`) → `PushResponse` |
-| GET  | `/v1/events?since=<seq>` | pull events after a server-`seq` cursor → `PulledEvents` |
-| GET  | `/v1/words/{lang}/report` | New/WordBox projection (`BucketReport`) |
-| POST | `/v1/words/mark-known` | record `marked_known` for the user |
+| POST | `/v2/events` | idempotent batch ingest (`EventBatch`) → `PushResponse` |
+| GET  | `/v2/words/{lang}/report` | New/WordBox projection (`BucketReport`) |
+| POST | `/v2/words/mark-known` | record `marked_known` for the user |
 
-`/v1/*` is the daemon↔cloud sync protocol; `/v1/*` MIRRORS the daemon's read/
-write contract so the shared UI's ApiClient hits either backend unchanged. All
-routes require `Authorization: Bearer <supabase-jwt>`.
-Read endpoints still to port from the daemon (same fetch → savi-core shape):
-synthesis, word detail (`/v1/words/{lang}/{term}`), review-due, stats/today.
+The cloud is the **sole source of truth + Level-2 engine**: web AND desktop read
+words from here. Sync is **push-only** — clients (the web app, and the desktop
+draining the daemon's local outbox) `POST /v2/events` under the user's token;
+there is no pull and no cursor. All routes require
+`Authorization: Bearer <supabase-jwt>`. Read endpoints still to add (same fetch →
+savi-core shape): synthesis, word detail (`/v2/words/{lang}/{term}`),
+review-due, stats/today.
 
 ## Auth
 
@@ -49,15 +50,15 @@ A `Store` trait with two impls:
 - **In-memory** (default build): zero dependencies, used by the test suite and
   local dev. `cargo test -p savi-cloud` runs the full HTTP suite with no DB.
 - **Postgres** (`--features postgres`): Supabase Postgres via sqlx. A single
-  `events_seq` sequence stamps both tables for a globally-ordered pull stream;
-  idempotency is the UUID primary key + `ON CONFLICT DO NOTHING`.
+  `events_seq` sequence stamps both tables to order ingest; idempotency is the
+  UUID primary key + `ON CONFLICT DO NOTHING`.
 
 ## Run locally
 
 ```bash
 # No DB, dev auth (explicit opt-in — disables authentication, local only):
 SAVI_ALLOW_DEV_AUTH=1 cargo run -p savi-cloud
-curl -H 'Authorization: Bearer dev:me' localhost:8080/v1/words/ja/report
+curl -H 'Authorization: Bearer dev:me' localhost:8080/v2/words/ja/report
 
 # With Postgres (Supabase):
 export DATABASE_URL=postgres://...           # Supabase connection string
@@ -93,7 +94,7 @@ Then run the service against Supabase and exercise it with a real Supabase JWT
 
 ```bash
 cargo run -p savi-cloud --features postgres
-curl -H "authorization: Bearer $JWT" localhost:8080/v1/words/ja/report
+curl -H "authorization: Bearer $JWT" localhost:8080/v2/words/ja/report
 ```
 
 ## Deploy (Google Cloud Run)
@@ -125,11 +126,11 @@ gcloud run deploy savi-cloud \
 # 3. Verify (the URL is printed by deploy):
 export URL=$(gcloud run services describe savi-cloud --region "$REGION" --format='value(status.url)')
 curl "$URL/health"                                              # -> ok
-curl -H "authorization: Bearer $JWT" "$URL/v1/words/ja/report"  # $JWT = a real Supabase access token
+curl -H "authorization: Bearer $JWT" "$URL/v2/words/ja/report"  # $JWT = a real Supabase access token
 ```
 
 `--allow-unauthenticated` only opens Cloud Run's network layer; **app auth is
-the Supabase JWT on every `/v1/*` route** (the service fails to boot without
+the Supabase JWT on every `/v2/*` route** (the service fails to boot without
 `SUPABASE_JWKS_URL` or `SUPABASE_JWT_SECRET`). The JWKS URL is **public**, so
 it's safe as a plain env var; the sensitive value is now `DATABASE_URL` — for a
 hardened setup, move it to Secret Manager (`--set-secrets

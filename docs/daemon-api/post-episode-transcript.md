@@ -1,4 +1,4 @@
-# `POST /v1/episode/transcript`
+# `POST /v2/episode/transcript`
 
 > Store an episode's full subtitle track without a recording session, so episode-gist context works for hover-only mining.
 
@@ -35,9 +35,9 @@ JSON body (`EpisodeTranscriptBody`):
 
 ## Behaviour
 
-Writes the track to `<library>/.episodes/<safe(episodeId)>/subtitles.<ext>` off the request thread (`spawn_blocking`), creating the dir as needed. This is exactly where `episode_transcript(...)` reads from when computing the episode gist for `/v1/segment`, `/v1/explain`, and `/v1/anki/mine` — so the whole-episode scene lens works even when the user only hover-mines and never records. Idempotent: re-sending the same track overwrites with identical bytes (the gist cache key is unchanged); a later real capture writes the same path harmlessly. The extension sends `currentSubtitles()` once per episode. No event rows written.
+Writes the track to `<library>/.episodes/<safe(episodeId)>/subtitles.<ext>` off the request thread (`spawn_blocking`), creating the dir as needed. This is exactly where `episode_transcript(...)` reads from when computing the episode gist for `/v2/segment`, `/v2/explain`, and `/v2/anki/mine` — so the whole-episode scene lens works even when the user only hover-mines and never records. Idempotent: re-sending the same track overwrites with identical bytes (the gist cache key is unchanged); a later real capture writes the same path harmlessly. The extension sends `currentSubtitles()` once per episode. No event rows written.
 
 ## Related
 
-- [`POST /v1/capture/subtitles`](./post-capture-subtitles.md) — the recording-session equivalent
-- [`POST /v1/segment`](./post-segment.md) / [`explain`](./post-explain.md) / [`anki/mine`](./post-anki-mine.md) — consumers of the stored transcript (episode gist)
+- [`POST /v2/capture/subtitles`](./post-capture-subtitles.md) — the recording-session equivalent
+- [`POST /v2/segment`](./post-segment.md) / [`explain`](./post-explain.md) / [`anki/mine`](./post-anki-mine.md) — consumers of the stored transcript (episode gist)

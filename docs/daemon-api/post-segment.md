@@ -1,4 +1,4 @@
-# `POST /v1/segment`
+# `POST /v2/segment`
 
 > AI context-aware segmentation of one line (resolves ambiguous boundaries like でも-conjunction vs で+も, は-topic vs 葉), falling back to rule-based tokens.
 
@@ -33,7 +33,7 @@ JSON body (`SegmentBody`):
 
 `ai` is a boolean: `true` when the LLM segmented the line, `false` on fallback (no provider configured / offline / a hallucinated split that didn't reconcile). The shape of `tokens` depends on `ai`:
 
-- `ai: false` — array of `AnnotatedToken` `{ text, reading?, lemma? }` (identical to `/v1/tokenize`).
+- `ai: false` — array of `AnnotatedToken` `{ text, reading?, lemma? }` (identical to `/v2/tokenize`).
 - `ai: true` — array of `SegmentChunk` (`crates/savi-daemon/src/enrichment.rs`): the `AnnotatedToken` triple plus optional context fields.
 
 | Field | Type | Notes |
@@ -54,6 +54,6 @@ Runs entirely off the request thread (`spawn_blocking`). When `episodeId` is giv
 
 ## Related
 
-- [`POST /v1/tokenize`](./post-tokenize.md) — the rule-based subset this falls back to
-- [`POST /v1/explain`](./post-explain.md) — prose explanation of one word
-- [`POST /v1/anki/mine`](./post-anki-mine.md) — shares the same `.enrichment` episode-gist cache
+- [`POST /v2/tokenize`](./post-tokenize.md) — the rule-based subset this falls back to
+- [`POST /v2/explain`](./post-explain.md) — prose explanation of one word
+- [`POST /v2/anki/mine`](./post-anki-mine.md) — shares the same `.enrichment` episode-gist cache

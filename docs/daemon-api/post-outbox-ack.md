@@ -1,0 +1,44 @@
+# `POST /v2/outbox/ack`
+
+> Mark outbox rows the cloud has accepted as synced, clearing them from the drain. Idempotent.
+
+> New here? See the [concepts primer](../README.md).
+
+- **Surface:** daemon (savi-daemon, localhost)
+- **Auth:** daemon bearer token (`Authorization: Bearer <token>` or `?token=`)
+- **Handler:** `crates/savi-daemon/src/lib.rs::post_outbox_ack`
+
+## Request
+
+JSON body (camelCase):
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `encounterIds` | string[] | no | `token_encounters` ids the cloud accepted. Defaults to `[]`. |
+| `actionIds` | string[] | no | `learning_actions` ids the cloud accepted. Defaults to `[]`. |
+
+```json
+{ "encounterIds": ["e1", "e2"], "actionIds": ["a1"] }
+```
+
+## Response
+
+| Status | When |
+| --- | --- |
+| `200 OK` | Rows marked synced (unknown ids are ignored). |
+| `401 Unauthorized` | Missing/wrong daemon token. |
+| `500 Internal Server Error` | Store error. |
+
+```json
+{ "ok": true }
+```
+
+## Behaviour
+
+Sets `sync_status = 'synced'` on the given ids via `EventStore::mark_encounters_synced` + `mark_actions_synced`. Idempotent: acking an already-synced or unknown id is a no-op, so a retried ack is safe. The client calls this only AFTER the cloud's [`POST /v2/events`](../cloud-api/post-events.md) returns OK; if the client crashes before acking, the rows stay `pending` and re-push next drain (the cloud dedupes on UUID).
+
+## Related
+
+- [`GET /v2/outbox`](get-outbox.md) — drain pending events.
+- [`POST /v2/events`](../cloud-api/post-events.md) — the push that must succeed before acking.
+- [`README.md`](README.md) — daemon endpoint index.

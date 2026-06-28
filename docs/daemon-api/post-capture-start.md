@@ -1,4 +1,4 @@
-# `POST /v1/capture/start`
+# `POST /v2/capture/start`
 
 > Start (or resume) a capture session for an episode the extension is recording.
 
@@ -44,7 +44,7 @@ Delegates to `CaptureManager::global(...).start(...)` (`crates/savi-daemon/src/c
 
 ## Related
 
-- [`POST /v1/capture/chunk`](./post-capture-chunk.md) — stream audio segment bytes
-- [`POST /v1/capture/subtitles`](./post-capture-subtitles.md) — attach the subtitle track
-- [`POST /v1/capture/finish`](./post-capture-finish.md) — stitch, append a take, rebuild the deliverable
-- [`POST /v1/episode/transcript`](./post-episode-transcript.md) — store a full track without recording
+- [`POST /v2/capture/chunk`](./post-capture-chunk.md) — stream audio segment bytes
+- [`POST /v2/capture/subtitles`](./post-capture-subtitles.md) — attach the subtitle track
+- [`POST /v2/capture/finish`](./post-capture-finish.md) — stitch, append a take, rebuild the deliverable
+- [`POST /v2/episode/transcript`](./post-episode-transcript.md) — store a full track without recording

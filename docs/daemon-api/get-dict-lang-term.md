@@ -1,4 +1,4 @@
-# `GET /v1/dict/{lang}/{term}`
+# `GET /v2/dict/{lang}/{term}`
 
 > JP→EN dictionary lookup for tap/hover-to-define: JMdict entries plus a lean kanji breakdown.
 
@@ -41,7 +41,7 @@ No query params or body.
 | `lang` | string | Normalized base language. |
 | `term` | string | Echoes the requested term. |
 | `entries` | array | `DictEntry[]` — `{ kanji: string[], readings: string[], senses: [{ pos: string[], glosses: string[] }] }`. Empty for non-`ja`. |
-| `kanji` | array | `KanjiInfo[]` — the lean per-kanji breakdown (see `GET /v1/kanji/...` for the full view). Empty for non-`ja`. |
+| `kanji` | array | `KanjiInfo[]` — the lean per-kanji breakdown (see `GET /v2/kanji/...` for the full view). Empty for non-`ja`. |
 
 ## Behaviour
 
@@ -49,5 +49,5 @@ No query params or body.
 
 ## Related
 
-- [`GET /v1/kanji/{lang}/{term}`](get-kanji-lang-term.md) — the heavier full per-kanji breakdown with example words.
+- [`GET /v2/kanji/{lang}/{term}`](get-kanji-lang-term.md) — the heavier full per-kanji breakdown with example words.
 - [`README.md`](README.md) — daemon endpoint index.

@@ -1,4 +1,4 @@
-# `POST /v1/events/heard`
+# `POST /v2/events/heard`
 
 > Record playback exposure: store every reportable token in a played line as a raw Level-1 `TokenEncounter`.
 
@@ -43,12 +43,12 @@ JSON body:
 
 **Level 1 (write).** For each reportable token in the line, inserts a `TokenEncounter` carrying the **surface** form (NOT a lemma — lemmatization is deferred to Level 2), plus the analyzer's `reading` and `pos` hints, with `source = "episode:<episodeId>:line:<lineId>"`. Inserts run under one store lock via `EventStore::insert_encounter`.
 
-Complete exposure data is stored deliberately — even tokens whose lemmas are already `Known` — because that is what makes ear-time/comprehension stats possible; the Known shield is applied later by the read-side projections, not here. (Only `POST /v1/events/flag` filters Known at write time.) Events are append-only and immutable with client-generated UUIDs.
+Complete exposure data is stored deliberately — even tokens whose lemmas are already `Known` — because that is what makes ear-time/comprehension stats possible; the Known shield is applied later by the read-side projections, not here. (Only `POST /v2/events/flag` filters Known at write time.) Events are append-only and immutable with client-generated UUIDs.
 
 ## Related
 
-- [`POST /v1/events/flag`](post-events-flag.md) — explicit not-known action (filters Known).
-- [`GET /v1/episodes/{id}/synthesis`](get-episodes-id-synthesis.md) — read projection these encounters feed.
-- [`GET /v1/words/{lang}/report`](get-words-lang-report.md) — global bucket view these feed.
+- [`POST /v2/events/flag`](post-events-flag.md) — explicit not-known action (filters Known).
+- [`GET /v2/episodes/{id}/synthesis`](get-episodes-id-synthesis.md) — read projection these encounters feed.
+- [`GET /v2/words/{lang}/report`](../cloud-api/get-words-lang-report.md) — global bucket view these feed.
 - [`../database/`](../database/) — `token_encounters` storage.
 - [`README.md`](README.md) — daemon endpoint index.

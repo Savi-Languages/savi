@@ -1,4 +1,4 @@
-# `POST /v1/capture/finish`
+# `POST /v2/capture/finish`
 
 > Finish a capture: stitch its segments into one media-time-true take, append it to the episode store, and rebuild the condensed deliverable.
 
@@ -16,7 +16,7 @@ JSON body (`CaptureFinishBody`):
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `captureId` | string | Yes | The session id from `/v1/capture/start`. The session is removed from the registry (taken) by this call. |
+| `captureId` | string | Yes | The session id from `/v2/capture/start`. The session is removed from the registry (taken) by this call. |
 
 ## Response
 
@@ -45,7 +45,7 @@ JSON body (`CaptureFinishBody`):
 
 ## Related
 
-- [`POST /v1/capture/start`](./post-capture-start.md) / [`chunk`](./post-capture-chunk.md) / [`subtitles`](./post-capture-subtitles.md) — the rest of the capture pipeline
-- [`GET /v1/episodes/{id}/takes`](./get-episodes-id-takes.md) — list the accumulated takes
-- [`POST /v1/episodes/{id}/takes/select`](./post-episodes-id-takes-select.md) — reorder/enable then rebuild
-- [`POST /v1/ingest`](./post-ingest.md) — the manual single-file equivalent
+- [`POST /v2/capture/start`](./post-capture-start.md) / [`chunk`](./post-capture-chunk.md) / [`subtitles`](./post-capture-subtitles.md) — the rest of the capture pipeline
+- [`GET /v2/episodes/{id}/takes`](./get-episodes-id-takes.md) — list the accumulated takes
+- [`POST /v2/episodes/{id}/takes/select`](./post-episodes-id-takes-select.md) — reorder/enable then rebuild
+- [`POST /v2/ingest`](./post-ingest.md) — the manual single-file equivalent
