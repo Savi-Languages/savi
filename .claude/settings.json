@@ -24,6 +24,7 @@
       "Bash(git diff:*)",
       "Bash(pnpm * typecheck:*)",
       "Bash(cargo test:*)",
+      "Bash(cargo check:*)",
       "Bash(cargo build:*)",
       "Bash(pnpm * build:*)",
       "Bash(pnpm tauri dev)"
