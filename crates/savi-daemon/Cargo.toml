@@ -1,5 +1,5 @@
 [package]
-name = "savi-server"
+name = "savi-daemon"
 version.workspace = true
 description = "Savi daemon: HTTPS-on-LAN API serving the player, media, events, ingest, and Anki import"
 edition.workspace = true

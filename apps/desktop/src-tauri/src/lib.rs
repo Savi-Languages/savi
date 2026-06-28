@@ -101,7 +101,7 @@ impl DaemonSettings {
         std::fs::create_dir_all(&library_dir)?;
         let settings = Self {
             port: 4670,
-            token: savi_server::generate_token(),
+            token: savi_daemon::generate_token(),
             library_dir: library_dir.clone(),
             db_path: data_dir.join("savi.db"),
             default_lang: "ja".into(),
@@ -155,19 +155,19 @@ pub fn run() {
             };
             app.manage(info);
 
-            let server_config = savi_server::ServerConfig {
+            let server_config = savi_daemon::ServerConfig {
                 library_dir: settings.library_dir.clone(),
                 db_path: settings.db_path.clone(),
                 token: settings.token.clone(),
                 default_lang: settings.default_lang.clone(),
                 anki_url: settings.anki_url.clone(),
             };
-            let state = savi_server::AppState::new(server_config)
+            let state = savi_daemon::AppState::new(server_config)
                 .map_err(|e| format!("daemon state: {e}"))?;
             let addr: std::net::SocketAddr = ([0, 0, 0, 0], settings.port).into();
             let static_dir = settings.static_dir.clone();
             tauri::async_runtime::spawn(async move {
-                if let Err(e) = savi_server::serve(state, addr, tls, static_dir).await {
+                if let Err(e) = savi_daemon::serve(state, addr, tls, static_dir).await {
                     eprintln!("[savi] daemon exited: {e}");
                 }
             });

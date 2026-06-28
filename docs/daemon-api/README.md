@@ -1,4 +1,4 @@
-# Savi daemon (savi-server) HTTP API
+# Savi daemon (savi-daemon) HTTP API
 
 Per-endpoint reference for the always-on daemon the Tauri shell embeds. The daemon serves the player SPA, episode/recap media, the dictionary, and the event store (TLS termination is the shell's concern). It owns **Level 1** capture and runs **Level-2** projections through `savi-core` (`vocab::report`/`buckets`, `synthesis::synthesize`).
 
@@ -8,7 +8,7 @@ It binds the **LAN interface today** (see [Auth & posture](#auth--posture) for w
 
 ## Auth & posture
 
-- **Every API route is behind the bearer-token middleware** (`crates/savi-server/src/lib.rs::auth`). Supply the shared token as `Authorization: Bearer <token>` **or** `?token=<token>` — the query form exists because the `<audio>` element can't set headers. There is no unauthenticated mode; a bad/missing token returns `401`.
+- **Every API route is behind the bearer-token middleware** (`crates/savi-daemon/src/lib.rs::auth`). Supply the shared token as `Authorization: Bearer <token>` **or** `?token=<token>` — the query form exists because the `<audio>` element can't set headers. There is no unauthenticated mode; a bad/missing token returns `401`.
 - The static player shell (SPA) is served same-origin and is deliberately UNauthenticated — it is just app code; the API and media stay behind the token.
 - **Posture — current vs. intended.** *Today* the daemon **binds the LAN interface** so the user's phone can fetch re-listen audio directly off their machine. The *restructure (in progress)* moves it to **localhost-only + an Origin allowlist**; phone audio then comes from the cloud instead, not over the LAN. Both statements are true at different points on the same timeline. Either way, ambient raw audio never leaves the device; the served `.m4a`s are the user-initiated re-listen library (the scoped exemption — see `CLAUDE.md` hard constraints).
 

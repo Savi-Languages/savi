@@ -14,7 +14,7 @@ orientation; the per-endpoint and per-table pages are the detail.)
 | Path | What it is |
 |---|---|
 | `crates/savi-core` | Plain Rust library: the event types, per-language analyzers, and the **Level-2** projection logic. Has no UI/HTTP of its own — both backends below link it, so they compute identical results. |
-| `crates/savi-server` | The **daemon**: a localhost HTTP API on the user's machine. Owns **Level 1** (capture → transcribe → events), a local **SQLite** copy of the event log, and the sync client. |
+| `crates/savi-daemon` | The **daemon**: a localhost HTTP API on the user's machine. Owns **Level 1** (capture → transcribe → events), a local **SQLite** copy of the event log, and the sync client. |
 | `crates/savi-cloud` | The **cloud**: the all-Rust source-of-truth API, backed by **Postgres** (Supabase). Stores everyone's events, runs the same Level-2 code as the daemon, verifies Supabase JWTs. |
 | `apps/desktop` | The Tauri desktop shell — embeds the daemon and shows the shared UI in a webview. |
 | `apps/web` | The browser client — the shared UI pointed at the cloud. |
@@ -143,7 +143,7 @@ each side recomputes it from the events, so devices converge with no merge logic
 
 ### The two backends
 
-- **Daemon** (`savi-server`) — a localhost HTTP API, backed by **local SQLite**;
+- **Daemon** (`savi-daemon`) — a localhost HTTP API, backed by **local SQLite**;
   owns Level 1 plus a local replica of the event log. Auth today is a bearer
   token (heading toward localhost-only + an Origin allowlist).
 - **Cloud** (`savi-cloud`) — the source-of-truth API, backed by **Postgres**
@@ -161,7 +161,7 @@ unauthenticated text.
 ## The docs
 
 - [`cloud-api/`](cloud-api/) — the cloud (`savi-cloud`) HTTP API, one page per endpoint.
-- [`daemon-api/`](daemon-api/) — the daemon (`savi-server`) HTTP API, one page per endpoint.
+- [`daemon-api/`](daemon-api/) — the daemon (`savi-daemon`) HTTP API, one page per endpoint.
 - [`database/`](database/) — the SQLite (local) and Postgres (cloud) schema, one page per table.
 
 API versioning note: paths are under `/v1/`. We document the **current** version

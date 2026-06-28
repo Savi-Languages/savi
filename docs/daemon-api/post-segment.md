@@ -4,9 +4,9 @@
 
 > New here? See the [concepts primer](../README.md).
 
-- **Surface:** daemon (savi-server, localhost)
+- **Surface:** daemon (savi-daemon, localhost)
 - **Auth:** daemon bearer token (`Authorization: Bearer <token>` or `?token=`)
-- **Handler:** `crates/savi-server/src/lib.rs::post_segment`
+- **Handler:** `crates/savi-daemon/src/lib.rs::post_segment`
 
 ## Request
 
@@ -34,7 +34,7 @@ JSON body (`SegmentBody`):
 `ai` is a boolean: `true` when the LLM segmented the line, `false` on fallback (no provider configured / offline / a hallucinated split that didn't reconcile). The shape of `tokens` depends on `ai`:
 
 - `ai: false` — array of `AnnotatedToken` `{ text, reading?, lemma? }` (identical to `/v1/tokenize`).
-- `ai: true` — array of `SegmentChunk` (`crates/savi-server/src/enrichment.rs`): the `AnnotatedToken` triple plus optional context fields.
+- `ai: true` — array of `SegmentChunk` (`crates/savi-daemon/src/enrichment.rs`): the `AnnotatedToken` triple plus optional context fields.
 
 | Field | Type | Notes |
 | --- | --- | --- |

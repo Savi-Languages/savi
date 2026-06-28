@@ -4,9 +4,9 @@
 
 > New here? See the [concepts primer](../README.md).
 
-- **Surface:** daemon (savi-server, localhost)
+- **Surface:** daemon (savi-daemon, localhost)
 - **Auth:** daemon bearer token (`Authorization: Bearer <token>` or `?token=`)
-- **Handler:** `crates/savi-server/src/lib.rs::list_episodes`
+- **Handler:** `crates/savi-daemon/src/lib.rs::list_episodes`
 
 ## Request
 

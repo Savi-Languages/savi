@@ -1,7 +1,7 @@
 # Manual verification runbook
 
 The automated suites cover everything that can run headless (280 tests across
-savi-core, savi-server, the player, and the extension fork). Three things can
+savi-core, savi-daemon, the player, and the extension fork). Three things can
 only be proven on real hardware with real accounts. This is the step-by-step
 for each. See [immersion-loop-design.md](immersion-loop-design.md) for the why.
 
@@ -19,7 +19,7 @@ plain-HTTP dev daemon is fine (localhost is a secure context).
 
 ```sh
 cd ~/Projects/savi-listen-loop
-cargo run -p savi-server --bin savi-dev
+cargo run -p savi-daemon --bin savi-dev
 ```
 
 It prints the library path, the URL (`http://localhost:4670`), and a **token**

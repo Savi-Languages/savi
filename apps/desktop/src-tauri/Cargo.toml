@@ -16,7 +16,7 @@ tauri-build = { version = "2.6.2", features = [] }
 
 [dependencies]
 savi-core = { path = "../../../crates/savi-core" }
-savi-server = { path = "../../../crates/savi-server" }
+savi-daemon = { path = "../../../crates/savi-daemon" }
 tauri = { version = "2.11.2", features = ["tray-icon"] }
 serde = { workspace = true }
 serde_json = { workspace = true }

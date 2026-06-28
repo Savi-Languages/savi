@@ -4,9 +4,9 @@
 
 > New here? See the [concepts primer](../README.md).
 
-- **Surface:** daemon (savi-server, localhost)
+- **Surface:** daemon (savi-daemon, localhost)
 - **Auth:** daemon bearer token (`Authorization: Bearer <token>` or `?token=`)
-- **Handler:** `crates/savi-server/src/lib.rs::post_capture_start`
+- **Handler:** `crates/savi-daemon/src/lib.rs::post_capture_start`
 
 ## Request
 
@@ -40,7 +40,7 @@ JSON body (`CaptureStartBody`):
 
 ## Behaviour
 
-Delegates to `CaptureManager::global(...).start(...)` (`crates/savi-server/src/capture.rs`). The working dir `<library>/.capture/<captureId>/` is created on every path. If a session for that id is already in memory, or a `manifest.json` exists on disk from a previous daemon process, the session is RESUMED (its existing segments/subtitles kept) rather than recreated — so re-starting the same episode appends. A fresh session writes its initial `manifest.json`. Subsequent `chunk`/`subtitles`/`finish` calls reference the returned `captureId`. No event rows written.
+Delegates to `CaptureManager::global(...).start(...)` (`crates/savi-daemon/src/capture.rs`). The working dir `<library>/.capture/<captureId>/` is created on every path. If a session for that id is already in memory, or a `manifest.json` exists on disk from a previous daemon process, the session is RESUMED (its existing segments/subtitles kept) rather than recreated — so re-starting the same episode appends. A fresh session writes its initial `manifest.json`. Subsequent `chunk`/`subtitles`/`finish` calls reference the returned `captureId`. No event rows written.
 
 ## Related
 

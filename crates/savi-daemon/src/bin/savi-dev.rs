@@ -1,7 +1,7 @@
 //! Dev daemon: run the savi server without the Tauri shell.
 //!
 //! ```sh
-//! cargo run -p savi-server --bin savi-dev -- [library_dir] [port] [static_dir]
+//! cargo run -p savi-daemon --bin savi-dev -- [library_dir] [port] [static_dir]
 //! ```
 //!
 //! Defaults: library `~/savi-library` (created), port 4670, no static dir.
@@ -11,7 +11,7 @@
 
 use std::path::PathBuf;
 
-use savi_server::{generate_token, serve, AppState, ServerConfig};
+use savi_daemon::{generate_token, serve, AppState, ServerConfig};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
