@@ -16,9 +16,11 @@ export { ApiClient } from "./lib/api";
 export type * from "./lib/types";
 
 // Auth (cloud clients only — web + future mobile + the desktop's sync setup).
-// Separate from the views, which stay backend-agnostic: a host signs in with
-// `<LoginForm>` / `useSession` and routes the token where it belongs.
+// Separate from the views, which stay backend-agnostic. `<AuthGate>` is the
+// SHARED gate (login / token sync / loading) every host uses identically; the
+// lower-level `<LoginForm>` / `useSession` are exposed for bespoke flows.
 export { createAuthClient } from "./auth/client";
+export { default as AuthGate } from "./auth/AuthGate";
 export { default as LoginForm } from "./auth/LoginForm";
 export { useSession } from "./auth/useSession";
 export type { Session, SupabaseClient } from "./auth/client";
