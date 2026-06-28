@@ -42,3 +42,24 @@ Supabase JWT, set after sign-in — not a manual step.)
 ```bash
 pnpm --filter @savi/web build   # vite build → dist/
 ```
+
+## Deploy (Firebase Hosting)
+
+Hosted on Firebase Hosting in the **same GCP project as savi-cloud**
+(`savi-languages-prod`), which also **proxies the API**: the repo-root
+[`firebase.json`](../../firebase.json) rewrites `/v1/**` to the `savi-cloud`
+Cloud Run service (`asia-northeast2`). The app and API therefore share one
+origin — **no CORS**, and **no `VITE_SAVI_API_URL`** in the deployed build (the
+ApiClient defaults to `window.location.origin`, which the proxy forwards).
+
+```bash
+pnpm --filter @savi/web build
+firebase deploy --only hosting --project savi-languages-prod
+```
+
+Live: <https://savi-languages-prod.web.app>. Custom domain: Firebase Console →
+Hosting → Add custom domain (free TLS; one domain covers both the app and the
+proxied `/v1` API).
+
+Until a Supabase login UI exists, authenticate out-of-band:
+`localStorage["savi.token"] = "<supabase-access-token>"`.
