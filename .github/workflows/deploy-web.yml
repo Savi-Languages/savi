@@ -51,6 +51,13 @@ jobs:
 
       - run: pnpm --filter @savi/web build
 
+      # Stamp PR builds with the commit SHA so the preview's version hash never
+      # dedupes to the live version — Firebase rejects releasing the live
+      # channel's active version to a preview channel (FAILED_PRECONDITION).
+      - name: Stamp preview build
+        if: github.event_name == 'pull_request'
+        run: echo "preview $GITHUB_SHA" > apps/web/dist/preview-build.txt
+
       # channelId 'live' on push to main → production; empty on PRs → the action
       # creates a preview channel and comments its URL on the PR.
       - uses: FirebaseExtended/action-hosting-deploy@v0
