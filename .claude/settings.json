@@ -14,7 +14,6 @@
       "Bash(git add:*)",
       "Bash(git commit:*)",
       "Bash(git fetch:*)",
-      "Bash(git push: *)",
       "Bash(git rebase: *)",
       "Bash(git status:*)",
       "Bash(git log:*)",
@@ -30,7 +29,8 @@
       "Bash(pnpm tauri dev)"
     ],
     "deny": [
-      "Read(//Users/leon/Documents/MotionMentor/credentials)"
+      "Bash(git push: *)",
+      "Read(/credentials)"
     ],
     "ask": [
       "Bash(echo * > *)",
