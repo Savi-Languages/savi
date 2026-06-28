@@ -1,0 +1,55 @@
+name: Deploy apps/web (Firebase Hosting)
+
+# Builds apps/web and deploys it to Firebase Hosting: the live channel on merge
+# to main, an ephemeral preview channel (URL commented on the PR) for pull
+# requests. Only web-affecting paths trigger it.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/web/**"
+      - "packages/ui/**"
+      - "packages/shared/**"
+      - "firebase.json"
+      - ".firebaserc"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/deploy-web.yml"
+  pull_request:
+    paths:
+      - "apps/web/**"
+      - "packages/ui/**"
+      - "packages/shared/**"
+      - "firebase.json"
+      - ".github/workflows/deploy-web.yml"
+  workflow_dispatch: {}
+
+concurrency:
+  group: deploy-web-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm --filter @savi/web build
+
+      # channelId 'live' on push to main → production; empty on PRs → the action
+      # creates a preview channel and comments its URL on the PR.
+      - uses: FirebaseExtended/action-hosting-deploy@v0
+        with:
+          repoToken: ${{ secrets.GITHUB_TOKEN }}
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          projectId: savi-languages-prod
+          channelId: ${{ github.event_name == 'push' && 'live' || '' }}

@@ -1,0 +1,66 @@
+name: Deploy savi-cloud (Cloud Run)
+
+# Builds the savi-cloud image (Cloud Build) and deploys it to Cloud Run on merge
+# to main. Only env-affecting paths trigger it. Runtime env vars (DATABASE_URL,
+# SUPABASE_JWKS_URL, …) are NOT set here — `gcloud run deploy --image` preserves
+# the existing revision's env vars, so secrets live on the service, never in CI.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "cloudbuild.yaml"
+      - ".github/workflows/deploy-cloud.yml"
+  workflow_dispatch: {}
+
+concurrency:
+  group: deploy-cloud
+  cancel-in-progress: false
+
+env:
+  PROJECT_ID: savi-languages-prod
+  REGION: asia-northeast2
+  SERVICE: savi-cloud
+  IMAGE_BASE: asia-northeast2-docker.pkg.dev/savi-languages-prod/savi/savi-cloud
+
+permissions:
+  contents: read
+  id-token: write # required for Workload Identity Federation
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_DEPLOY_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      # Build + push a commit-tagged image (so rollbacks pin to a SHA).
+      - name: Build image
+        run: |
+          gcloud builds submit \
+            --config cloudbuild.yaml \
+            --substitutions _IMAGE="$IMAGE_BASE:$GITHUB_SHA" \
+            --project "$PROJECT_ID"
+
+      - name: Deploy to Cloud Run
+        run: |
+          gcloud run deploy "$SERVICE" \
+            --image "$IMAGE_BASE:$GITHUB_SHA" \
+            --region "$REGION" --project "$PROJECT_ID" \
+            --platform managed --quiet
+
+      - name: Smoke-check /health
+        run: |
+          URL=$(gcloud run services describe "$SERVICE" --region "$REGION" \
+            --project "$PROJECT_ID" --format='value(status.url)')
+          curl -fsS "$URL/health" && echo " — healthy"
