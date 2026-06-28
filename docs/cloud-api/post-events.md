@@ -89,18 +89,20 @@ JSON body — an `EventBatch` (`crates/savi-core/src/sync.rs`). Both arrays are 
 | Field | Type | Notes |
 | --- | --- | --- |
 | `stored` | integer (usize) | Count of rows NEWLY stored this call (dedup-aware; replays report `0`). |
-| `maxSeq` | integer (i64) | Highest server `seq` now assigned across the whole log. |
+| `maxSeq` | integer (i64) | The **global** `events_seq` high-water mark — informational only (see warning). |
 
 ```json
 { "stored": 2, "maxSeq": 147 }
 ```
+
+> **Do not use `maxSeq` as your `since` cursor for pulling.** `maxSeq` is the high-water mark of the *single global* `events_seq` sequence, shared across **all** users. Because other users consume `seq` values too, it can be far ahead of your own events — pulling with `since=maxSeq` would skip your own future events. To advance a pull cursor, use the per-user `cursor` returned by [`GET /v1/events`](./get-events.md). `maxSeq` is informational only.
 
 ## Behaviour
 
 Stores the batch into the append-only event log for the authenticated user (`AuthUser.0` = the JWT `sub`). Encounters land in `token_encounters`, actions in `learning_actions`.
 
 - **Idempotent on the client UUID.** Each event's `id` is the primary key; insertion is `ON CONFLICT (id) DO NOTHING`. Re-pushing the same UUIDs is a no-op, so `stored` only counts rows that did not already exist. This makes retries and overlapping sync windows safe.
-- **Server-assigned monotonic `seq`.** Each newly stored row gets the next value of a single `events_seq` sequence shared by both tables, so the pull stream (`GET /v1/events`) is globally ordered. `maxSeq` reflects the sequence's current high-water mark.
+- **Server-assigned monotonic `seq`.** Each newly stored row gets the next value of a single `events_seq` sequence shared by both tables *and all users*, so the pull stream (`GET /v1/events`) is globally ordered. `maxSeq` reflects that global sequence's current high-water mark — not a per-user value (see the warning above the JSON example).
 - Events are immutable once stored; corrections are new events, never in-place mutation.
 
 ## Related

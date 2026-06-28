@@ -42,6 +42,8 @@ Query params (`CaptureChunkQuery`):
 
 Delegates to `CaptureManager::append_chunk` (`crates/savi-server/src/capture.rs`). The first chunk of a `segmentId` creates the segment (recording its `mediaTimeMs` + `rate`) and a `<segmentId>.webm` file under the working dir; later chunks open it `append` and add bytes. The session's `manifest.json` is rewritten atomically after every chunk so a daemon restart recovers the exact byte/rate/media-time state (the `.webm` bytes themselves were never lost). Wall-clock never enters the timeline math — each segment is placed at its media-time offset at finish, so pauses/replays can't desync audio from subtitle timestamps. No event rows written.
 
+**No idempotency key — retry safety is the caller's job.** Unlike the UUID-idempotent event endpoints (`events/heard`, `events/flag`), a chunk has nothing to dedupe on: every call simply appends its bytes to the segment file. A retried or duplicated chunk therefore appends those bytes **again**, corrupting the segment with a duplicate stretch. The caller must not retry a chunk it can't confirm failed; on an ambiguous failure, start a **new `segmentId`** rather than resending into the old one.
+
 ## Related
 
 - [`POST /v1/capture/start`](./post-capture-start.md) — obtain the `captureId`

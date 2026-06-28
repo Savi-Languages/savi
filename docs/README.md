@@ -39,6 +39,11 @@ Savi processes what you hear/read in two stages:
   demand, so improving an analyzer just re-derives them. The **same Level-2 code
   runs in both the daemon and the cloud**, so they never disagree.
 
+The Level-2 functions the API docs name: `classify` decides a single lemma's
+bucket; `report_over` (and its `EventLog` wrapper `report`) builds the words
+report; `buckets` is the per-lemma bucket map; `synthesize` builds a per-episode
+report (the episode-vs-buckets diff).
+
 ### Surface vs lemma
 
 - **Surface form** ("surface") — a word exactly as it appeared: Japanese 話した,
@@ -49,6 +54,13 @@ Savi processes what you hear/read in two stages:
 Level 1 stores **surfaces**; turning a surface into a lemma (**lemmatization**)
 is a **Level-2** step — so it stays recomputable and is never baked into the
 stored events.
+
+### Reportable token
+
+A **reportable token** is a content word the analyzer keeps. Particles,
+punctuation, proper nouns, numerals, and other function words are dropped as
+noise. Exposure counts and reports are over **reportable tokens only** — when a
+doc says "tokens seen" or a comprehension denominator, it means these.
 
 ### The two event streams (the source of truth)
 
@@ -76,6 +88,51 @@ Level 2 sorts each lemma into a **bucket**, computed from the streams above:
 The rule is **latest explicit evidence wins** — a later flag can demote a Known
 lemma back to WordBox.
 
+#### Maturity, graduation, and JSON casing
+
+- **Mature vs still-learning.** An Anki card is **mature** when its review
+  interval is ≥ 21 days. Anything less — a *young* card, or a *suspended* one —
+  counts as still-learning (WordBox). The only Anki signal we store is the
+  interval (`interval_days`), so "young/suspended" just means *not mature*; don't
+  expect a separate suspended flag.
+- **Graduation.** A WordBox lemma heard on **≥ 5 distinct days** becomes a
+  *graduation candidate*: the UI surfaces a one-tap "I know this" that promotes it
+  to Known. Nothing graduates automatically — promotion is always an explicit
+  action.
+- **JSON casing.** The bucket *value* in JSON is **snake_case** (`"new"`,
+  `"word_box"`, `"known"`), while the words report *groups* lemmas under
+  **camelCase** fields (`new`, `wordBox`). Watch the `word_box` (value) vs
+  `wordBox` (field) difference when writing a client.
+
+### Re-listen & capture
+
+The daemon's other half is the re-listen loop — capturing what you watch and
+serving it back as condensed, dialogue-only audio. Its nouns:
+
+- **Capture session** — the live stream from the browser extension (or app):
+  subtitle text + tab audio pushed to the daemon while you watch. `start` →
+  `chunk`/`subtitles` → `finish`.
+- **Episode** — a captured or ingested piece of content: its transcript plus
+  audio. Addressed by a **library id** (`<show>/<episode>`).
+- **Take** — one capture pass of an episode. Multiple takes can be **layered**
+  on the same episode; they sit in a **priority order** (index 0 wins) that
+  resolves overlapping media-time when the deliverable is rebuilt.
+- **Sidecar** — the per-episode `.sidecar.json`: the transcript + timing metadata
+  (spans and lines) that the player and Level-2 reads consume.
+- **Condensed / "deliverable" audio** — the dialogue-only `.m4a` built from the
+  enabled takes (un-captured gaps cut out). The thing you actually re-listen to.
+- **Recap reel** — a short audio drill (`<id>.recap.m4a`) of an episode's most
+  learning-worthy word-box words, each line repeated a few times.
+
+Two **capture paths** feed all this:
+
+- **Ambient path** — the OS system-audio tap. Raw audio is transcribed on device
+  and **never leaves it**; only decontextualized exposure events are kept.
+- **Episode path** — re-listen content the user *deliberately* captured or
+  uploaded: the browser extension's subtitle + tab-audio capture, or a manual
+  ingest. This is the scoped exemption from "audio never stored" (see
+  `CLAUDE.md` hard constraints) — local-first, cloud sync off by default.
+
 ### Sync (daemon ↔ cloud)
 
 The entire protocol is two endpoints: `POST /v1/events` (push a batch — idempotent
@@ -93,8 +150,13 @@ each side recomputes it from the events, so devices converge with no merge logic
   (Supabase); runs the *same* Level-2 code as the daemon. Auth is a
   Supabase-issued **JWT** the cloud verifies (HS256).
 
-Both expose the same `/v1/...` read/write contract, so the shared UI talks to
-either backend unchanged.
+Only the **overlapping** routes match — event sync (`/v1/events`) and the words
+report + mark-known — so the shared UI's calls to *those* work against either
+backend unchanged. The daemon additionally serves the episode / take / capture /
+dict / kanji / Anki routes (the re-listen + capture half); the cloud is the
+smaller sync-and-report subset. Even `/health` differs: the daemon's
+`/v1/health` requires a token and returns JSON, while the cloud's `/health` is
+unauthenticated text.
 
 ## The docs
 

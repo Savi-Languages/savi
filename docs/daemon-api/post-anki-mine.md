@@ -56,9 +56,18 @@ The whole pipeline runs off the request thread (`spawn_blocking`, `mine_line_blo
 5. **Furigana** line (best-effort; uses the JP analyzer, bolding the target surface).
 6. **Audio clip** — best-effort: clip the line's window out of the condensed deliverable with ffmpeg; if that has no audio (mined mid-recording), clip straight from the LIVE `.capture` buffer (`clip_line_from_live_capture`). Stored to Anki by absolute path (`storeMediaFile`, same-machine).
 7. **Screenshot** — base64 straight to AnkiConnect (no decode).
-8. **Write** — `createDeck` (idempotent), `ensureSaviModel` (creates/updates the `savi` two-field note type), then `addNote` (duplicates rejected → surfaced as `502`).
+8. **Write** — `createDeck` (idempotent), `ensureSaviModel` (creates the `savi` note type on first run, otherwise re-syncs its template + CSS), then `addNote` (duplicates rejected → surfaced as `502`).
 
 A missing capture or an ffmpeg failure yields a text-only card, not a failed mine. No event rows are written by this endpoint.
+
+## The `savi` note type
+
+`ensureSaviModel` creates a recognition model named **`savi`** with exactly two fields, **`Front`** and **`Back`** (`inOrderFields: ["Front", "Back"]`); the single card template renders the front as `{{Front}}` and the back as `{{Front}}<hr>{{Back}}`. So the *whole card* is built into these two HTML blobs by `savi_core::card::build_card` — Anki sees no structured fields, just rendered HTML:
+
+- **`Front`** — only the subtitle sentence, with the mined `surface` (falling back to `term`) wrapped in a gold bold span. Nothing else.
+- **`Back`** — everything else, stacked in order: the headword (`term`), its `reading`, and the AI **pitch-accent** line; then the **screenshot** (`<img>` → the stored `.jpg`) and clipped **line audio** (`[sound:<file>.m4a]`); the **kanji breakdown** (KANJIDIC readings/meanings + RTK keyword/components/mnemonics + example words); the **meaning** — the rich AI block (core meaning, examples, similar/opposite words, a cultural note) when enrichment is present, else the plain JMdict **glosses**; the **furigana** "読み方" reading line (with the target token highlighted); and the AI **explanation** ("🔍 In Context": sentence translation, word-in-context, scene & subtext).
+
+Every layer is additive — any piece that's missing (no audio, no enrichment, no kanji) simply renders nothing, so a text-only mine still produces a valid two-field card.
 
 ## Related
 

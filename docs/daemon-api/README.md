@@ -1,6 +1,8 @@
 # Savi daemon (savi-server) HTTP API
 
-Per-endpoint reference for the always-on daemon the Tauri shell embeds. The daemon serves the player SPA, episode/recap media, the dictionary, and the event store over localhost (LAN interface; TLS termination is the shell's concern). It owns **Level 1** capture and runs **Level-2** projections through `savi-core` (`vocab::report`/`buckets`, `synthesis::synthesize`).
+Per-endpoint reference for the always-on daemon the Tauri shell embeds. The daemon serves the player SPA, episode/recap media, the dictionary, and the event store (TLS termination is the shell's concern). It owns **Level 1** capture and runs **Level-2** projections through `savi-core` (`vocab::report`/`buckets`, `synthesis::synthesize`).
+
+It binds the **LAN interface today** (see [Auth & posture](#auth--posture) for why, and where it's headed).
 
 > New here? See the [concepts primer](../README.md) — it defines Level 1/Level 2, surface vs lemma, `TokenEncounter`/`LearningAction`, the New/WordBox/Known buckets, and the sync `seq` cursor that these docs lean on.
 
@@ -8,13 +10,36 @@ Per-endpoint reference for the always-on daemon the Tauri shell embeds. The daem
 
 - **Every API route is behind the bearer-token middleware** (`crates/savi-server/src/lib.rs::auth`). Supply the shared token as `Authorization: Bearer <token>` **or** `?token=<token>` — the query form exists because the `<audio>` element can't set headers. There is no unauthenticated mode; a bad/missing token returns `401`.
 - The static player shell (SPA) is served same-origin and is deliberately UNauthenticated — it is just app code; the API and media stay behind the token.
-- **Posture (restructure, in progress):** the daemon is intended to become localhost-only + Origin-allowlisted. Ambient raw audio never leaves the device; the served `.m4a`s are the user-initiated re-listen library (the scoped exemption — see `CLAUDE.md` hard constraints).
+- **Posture — current vs. intended.** *Today* the daemon **binds the LAN interface** so the user's phone can fetch re-listen audio directly off their machine. The *restructure (in progress)* moves it to **localhost-only + an Origin allowlist**; phone audio then comes from the cloud instead, not over the LAN. Both statements are true at different points on the same timeline. Either way, ambient raw audio never leaves the device; the served `.m4a`s are the user-initiated re-listen library (the scoped exemption — see `CLAUDE.md` hard constraints).
 
 ## Two-level event model
 
 - `POST /v1/events/heard` writes raw surface **`TokenEncounter`s** (Level 1; lemmatization deferred to Level 2).
 - `POST /v1/events/flag` and `POST /v1/words/mark-known` write **`LearningAction`s** (Level 2, lemma-resolved).
 - Reads (`words/report`, `synthesis`, `annotated`, `recap`) compute Level-2 projections from the event log every call — buckets are never stored. Events are append-only and immutable with client-generated UUIDs.
+
+## Episode IDs
+
+Three id-spaces coexist for one episode, and **a field named `episodeId` means different things by endpoint and direction** — the most common way to call the capture/mine routes wrong. Send the right one:
+
+- **platform id** — what the extension derives from the page, e.g. `netflix:81932329`. Contains a `:` (and other characters a library id can't hold). This is the stable handle for an episode *while it's being watched/captured*.
+- **captureId** — `safe(<platform id>)`: the platform id with every non-`[A-Za-z0-9.-_]` character collapsed to a single `_`, e.g. `netflix_81932329`. The path-safe working-dir name used *during* a capture session. Deterministic, so re-starting the same episode resumes it.
+- **library id** — `<show>/<episode>` (e.g. `My Show/Captured`), derived from the sanitized show/title at finish. The **durable** id a stitched episode lives under; everything in the library API addresses an episode by this.
+
+Which id each endpoint expects (request) or returns (response):
+
+| Endpoint | id in request | id in response |
+| --- | --- | --- |
+| `POST /v1/capture/start` | **platform id** (`episodeId`) | **captureId** |
+| `POST /v1/capture/chunk` | **captureId** (`captureId`) | — |
+| `POST /v1/capture/subtitles` | **captureId** (`captureId`) | — |
+| `POST /v1/capture/finish` | **captureId** (`captureId`) | **library id** (in a field named `episodeId`) |
+| `POST /v1/episode/transcript` | **platform id** (`episodeId`) | — |
+| `POST /v1/anki/mine` | **platform id** (`episodeId`) | — |
+| `POST /v1/events/heard`, `POST /v1/events/flag` | **library id** (`episodeId`) | — |
+| `GET`/`POST`/`DELETE` `/v1/episodes/{id}/...` | **library id** (`{id}` path param) | — |
+
+The trap: **`capture/start` takes the platform id `episodeId` but `capture/finish` returns the library id in a field *also* named `episodeId`** — same field name, different id-space, and you can't pass the latter back to `start`. `anki/mine` and `episode/transcript` take the *platform* id (they `safe()` it internally to find the capture's working data, and `mine` then resolves it to the library id via the capture's `episode.json`); the `events/*` and `episodes/{id}/...` routes take the *library* id, because by then the episode is a durable library entry.
 
 ## Endpoint index
 

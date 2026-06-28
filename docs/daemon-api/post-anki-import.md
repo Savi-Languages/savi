@@ -33,11 +33,32 @@ JSON body (`AnkiImportBody`):
 
 | Field | Type | Notes |
 | --- | --- | --- |
-| `report` | object | The `savi_core::anki` import report (per-note seeding summary). |
-| `inserted` | integer | Count of seed events newly inserted into the local store. |
+| `report` | object | Per-run seeding accounting (`savi_core::anki::ImportReport`). Fields below. |
+| `inserted` | integer | Count of seed events **newly** inserted into the local store (a re-import of an unchanged deck inserts 0 — idempotent on the event UUID). May be < `report.imported` when some lemmas were already seeded. |
+
+`report` fields (all `usize`, camelCase):
+
+| Field | Notes |
+| --- | --- |
+| `totalNotes` | Notes returned by `notesInfo` for the deck (the denominator). |
+| `imported` | Seed events emitted = unique lemmas that survived cleaning + dedup. In `seedAllWords` mode this counts lemma-events, so one note can contribute several. |
+| `skippedEmpty` | Notes whose `wordField` was missing or cleaned down to nothing (HTML/ruby/`[sound:]`/paren-reading stripping left it empty). |
+| `skippedSentence` | Strict mode: notes whose cleaned field looks like a full sentence (a sentence-ending mark anywhere, or > 12 chars) — skipped rather than seeded as a bogus lemma. In `seedAllWords` mode: notes that yielded no content words. |
+| `deduped` | Notes folded into another note's event because they lemmatized to the same word; the highest card interval was kept. |
+
+Invariant (strict mode only): `totalNotes == imported + skippedEmpty + skippedSentence + deduped`. It does **not** hold under `seedAllWords`, where `imported` counts lemma-events (one note → many).
 
 ```json
-{ "report": { "...": "..." }, "inserted": 412 }
+{
+  "report": {
+    "totalNotes": 1240,
+    "imported": 1118,
+    "skippedEmpty": 14,
+    "skippedSentence": 73,
+    "deduped": 35
+  },
+  "inserted": 1118
+}
 ```
 
 ## Behaviour

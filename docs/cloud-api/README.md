@@ -16,8 +16,10 @@ Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API
 
 ## Two route families
 
-- **`/v1/*` is the daemon↔cloud sync protocol.** `POST /v1/events` + `GET /v1/events?since=<seq>` is the *whole* sync protocol: an append-only event log, idempotent on the client-generated UUID, ordered by a server-assigned monotonic `seq`. Derived (Level-2) state is never synced — it is recomputed from these events.
-- **`/v1/*` mirrors the daemon's read/write contract.** These paths intentionally match the daemon's own `/v1/...` routes so the shared UI's `ApiClient` can hit either backend (local daemon or cloud) unchanged. Reads (e.g. the words report) are computed in the cloud through savi-core's `report_over` — the SAME Level-2 code the daemon runs locally — so reports never diverge.
+- **Sync — `POST /v1/events` + `GET /v1/events?since=<seq>` (daemon↔cloud).** The *whole* sync protocol: an append-only event log, idempotent on the client-generated UUID, ordered by a server-assigned monotonic `seq`. Derived (Level-2) state is never synced — it is recomputed from these events.
+- **Read/write — `/v1/words/...` (the report + mark-known).** `GET /v1/words/{lang}/report` and `POST /v1/words/mark-known` intentionally match the daemon's own routes so the shared UI's `ApiClient` can hit either backend on those calls. Reads are computed in the cloud through savi-core's `report_over` — the SAME Level-2 code the daemon runs locally — so reports never diverge.
+
+These two families are only the **overlapping** routes. The cloud is a small subset of the daemon's surface (see the primer's [two backends](../README.md#the-two-backends)): the daemon additionally serves the episode / take / capture / dict / kanji / Anki routes. So the shared UI's calls match across backends only for the routes both expose — not the whole API.
 
 ## Auth
 

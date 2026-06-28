@@ -30,8 +30,8 @@ Example: `GET /v1/words/ja/report`
 
 | Field | Type | Notes |
 | --- | --- | --- |
-| `new` | array of `LemmaSummary` | Lemmas with exactly one exposure and no explicit evidence — Khalifa's "bucket". |
-| `wordBox` | array of `LemmaSummary` | Seen-but-not-known: 2+ exposures, or explicit flagged/mined, or young/suspended Anki evidence. |
+| `new` | array of `LemmaSummary` | Lemmas with exactly one exposure and no explicit evidence — the **New** bucket (a first encounter). |
+| `wordBox` | array of `LemmaSummary` | Seen-but-not-known: 2+ exposures, or explicit flagged/mined, or a not-yet-*mature* Anki card (`interval_days` < 21). |
 
 Known lemmas are excluded by definition (never appear in either array).
 
