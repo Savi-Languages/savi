@@ -63,4 +63,8 @@ jobs:
         run: |
           URL=$(gcloud run services describe "$SERVICE" --region "$REGION" \
             --project "$PROJECT_ID" --format='value(status.url)')
-          curl -fsS "$URL/health" && echo " — healthy"
+          # -f fails the step on any non-2xx / unreachable response; the body
+          # assertion additionally fails it on a 200 that isn't "ok".
+          BODY=$(curl -fsS "$URL/health")
+          echo "GET $URL/health -> '$BODY'"
+          test "$BODY" = "ok"
