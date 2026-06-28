@@ -68,8 +68,11 @@ cargo run -p savi-cloud --features postgres  # applies migrations/0001_init.sql 
 ## Provision (Supabase)
 
 1. Create a Supabase project.
-2. **Connection string** — Settings → Database → Connection string → URI. Use
-   the pooled host (`…pooler.supabase.com:6543`). → `DATABASE_URL`.
+2. **Connection string** — Connect → **Session pooler** (`…pooler.supabase.com`
+   port **5432**). → `DATABASE_URL`. Do NOT use the *transaction* pooler (6543):
+   it multiplexes backends and collides with sqlx's prepared statements
+   (`sqlx_s_N already exists`). The direct connection is IPv6-only, which Cloud
+   Run's IPv4 egress can't reach — so the session pooler is the right choice.
 3. **JWT verification** — Settings → JWT Keys. Confirm the current key is
    **asymmetric (ECC/RSA)**; use the JWKS URL
    `https://<project-ref>.supabase.co/auth/v1/.well-known/jwks.json`
