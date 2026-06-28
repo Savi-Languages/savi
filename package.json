@@ -1,6 +1,7 @@
 {
   "name": "savi",
   "private": true,
+  "packageManager": "pnpm@10.33.0",
   "scripts": {
     "dev": "pnpm --filter @savi/desktop tauri dev",
     "build": "pnpm --filter @savi/desktop tauri build",
