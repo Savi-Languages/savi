@@ -3,6 +3,11 @@
 
 FROM rust:1-bookworm AS build
 WORKDIR /app
+# aws-lc-rs (pulled transitively via rustls) builds its C library with cmake,
+# which the slim rust image doesn't ship. Without this the release build fails.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends cmake \
+    && rm -rf /var/lib/apt/lists/*
 COPY . .
 # Only savi-cloud (+ savi-core); the Tauri desktop crate is never built here.
 RUN cargo build --release -p savi-cloud --features postgres
