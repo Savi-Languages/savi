@@ -897,7 +897,6 @@ name = "desktop"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
- "savi-core",
  "savi-daemon",
  "serde",
  "serde_json",
@@ -3926,11 +3925,7 @@ dependencies = [
 name = "savi-core"
 version = "0.1.0"
 dependencies = [
- "core-foundation 0.10.1",
- "jmdict",
- "libc",
  "lindera",
- "rusqlite",
  "serde",
  "serde_json",
  "thiserror 2.0.18",
@@ -3943,7 +3938,11 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "axum-server",
+ "core-foundation 0.10.1",
  "http-body-util",
+ "jmdict",
+ "libc",
+ "rusqlite",
  "savi-core",
  "serde",
  "serde_json",

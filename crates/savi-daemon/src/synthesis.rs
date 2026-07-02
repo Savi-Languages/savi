@@ -14,8 +14,8 @@
 
 use std::collections::BTreeMap;
 
-use crate::analyzer::Analyzer;
-use crate::vocab::{buckets, Bucket, EventLog};
+use savi_core::analyzer::Analyzer;
+use savi_core::vocab::{buckets, Bucket, EventLog};
 
 /// One lemma the user doesn't know yet, with enough context to render the
 /// report row and to mine a card from a real line.
@@ -138,8 +138,8 @@ pub fn synthesize<L: EventLog>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::analyzer::AnalyzedToken;
-    use crate::encounter::LearningAction;
+    use savi_core::analyzer::AnalyzedToken;
+    use savi_core::encounter::LearningAction;
     use crate::store::EventStore;
 
     /// Canned analyzer: whitespace-split tokens, lemma == surface, every
@@ -258,13 +258,13 @@ mod tests {
     }
 }
 
-#[cfg(all(test, feature = "ja"))]
+#[cfg(test)]
 mod ja_tests {
     use super::*;
-    use crate::analyzer::JaAnalyzer;
-    use crate::encounter::LearningAction;
+    use savi_core::analyzer::JaAnalyzer;
+    use savi_core::encounter::LearningAction;
     use crate::store::EventStore;
-    use crate::vocab::MATURE_INTERVAL_DAYS;
+    use savi_core::vocab::MATURE_INTERVAL_DAYS;
 
     #[test]
     fn japanese_episode_diff_end_to_end() {

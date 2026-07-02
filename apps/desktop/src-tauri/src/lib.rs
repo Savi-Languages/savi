@@ -7,8 +7,8 @@ use tauri::{
 };
 
 #[tauri::command]
-fn get_today_stats() -> savi_core::stats::TodayStats {
-    savi_core::stats::fake_today_stats()
+fn get_today_stats() -> savi_daemon::stats::TodayStats {
+    savi_daemon::stats::fake_today_stats()
 }
 
 /// Dev capture test: a snippet recorded into memory and handed straight to
@@ -44,8 +44,8 @@ async fn record_system_audio(seconds: f32) -> Result<RecordedSnippet, String> {
             return Err("a recording is already in progress".into());
         }
         let result = tauri::async_runtime::spawn_blocking(move || {
-            let mut source = savi_core::capture::CoreAudioTapSource::new();
-            savi_core::capture::record_snippet(
+            let mut source = savi_daemon::tap::CoreAudioTapSource::new();
+            savi_daemon::tap::record_snippet(
                 &mut source,
                 std::time::Duration::from_secs_f32(seconds),
             )

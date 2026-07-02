@@ -1,11 +1,10 @@
 [package]
 name = "savi-core"
 version.workspace = true
-description = "Savi core engine: capture seam, learning events, local event store"
+description = "Savi core engine: learning events, the analyzer seam, and the Level-2 projection (shared by cloud + daemon)"
 edition.workspace = true
 
 [dependencies]
-rusqlite = { version = "0.40.1", features = ["bundled"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = "2"
@@ -13,18 +12,6 @@ uuid = { version = "1", features = ["v4"] }
 # Japanese analyzer: pure Rust, IPADIC embedded in the binary (no external
 # runtime). Optional so the default `cargo test -p savi-core` loop stays fast.
 lindera = { version = "3.0.7", features = ["embed-ipadic"], optional = true }
-# JP→EN dictionary (JMdict) embedded in the binary for offline hover/tap
-# lookups. Optional + behind `dict` so the analyzer-only and default test
-# loops don't pay its (large) build.
-jmdict = { version = "2", optional = true, default-features = false, features = [
-    "translations-eng",
-    "scope-uncommon",
-] }
-
-[target.'cfg(target_os = "macos")'.dependencies]
-core-foundation = "0.10"
-libc = "0.2"
 
 [features]
 ja = ["dep:lindera"]
-dict = ["dep:jmdict"]

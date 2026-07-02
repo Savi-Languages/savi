@@ -1,4 +1,4 @@
-use crate::event::now_ms;
+use savi_core::event::now_ms;
 
 #[cfg(target_os = "macos")]
 pub mod macos;

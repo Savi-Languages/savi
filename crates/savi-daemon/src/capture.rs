@@ -138,7 +138,7 @@ pub enum CaptureError {
     #[error("ffmpeg failed ({status}): {stderr}")]
     Ffmpeg { status: i32, stderr: String },
     #[error("condense: {0}")]
-    Condense(#[from] savi_core::condense::CondenseError),
+    Condense(#[from] crate::condense::CondenseError),
     #[error("manifest: {0}")]
     Manifest(#[from] serde_json::Error),
     #[error("unknown take {0}")]
@@ -552,7 +552,7 @@ pub fn clip_line_from_live_capture(
     // The line's source-time window, from the capture's own subtitle track.
     let subs = manifest.subtitles.as_ref().ok_or(CaptureError::NoSubtitles)?;
     let want = strip_ws(line_text);
-    let line = savi_core::condense::parse_subtitles(&subs.content)?
+    let line = crate::condense::parse_subtitles(&subs.content)?
         .into_iter()
         .find(|l| strip_ws(&l.text) == want)
         .ok_or(CaptureError::NoSubtitles)?;
@@ -743,7 +743,7 @@ pub fn stitch_to_wav(steps: &[StitchStep], out_wav: &Path) -> Result<(), Capture
 }
 
 pub struct FinishOutput {
-    pub condense: savi_core::condense::CondenseOutput,
+    pub condense: crate::condense::CondenseOutput,
     pub segments_stitched: usize,
     /// Relative library id of the finished episode: `<safeShow>/<safeEpisode>`
     /// (the new per-show layout). This is what the library API addresses the
@@ -1074,7 +1074,7 @@ mod tests {
         // Sidecar metadata patched; both lines survived the stitch+condense
         // (line 2 lives entirely inside segment B's media-time placement —
         // if wall-clock concatenation had been used it would sit in silence).
-        let sidecar: savi_core::condense::Sidecar = serde_json::from_str(
+        let sidecar: crate::condense::Sidecar = serde_json::from_str(
             &std::fs::read_to_string(show_dir.join("Captured.sidecar.json")).unwrap(),
         )
         .unwrap();
@@ -1179,7 +1179,7 @@ mod tests {
         // Only the two captured lines survive; the gap line (30-32s) is gone.
         assert_eq!(out.condense.total_lines, 2, "gap line must be filtered out");
         let show_dir = library.join("Show");
-        let sidecar: savi_core::condense::Sidecar = serde_json::from_str(
+        let sidecar: crate::condense::Sidecar = serde_json::from_str(
             &std::fs::read_to_string(show_dir.join("Partial.sidecar.json")).unwrap(),
         )
         .unwrap();

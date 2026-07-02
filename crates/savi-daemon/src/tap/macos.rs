@@ -28,7 +28,7 @@ use core_foundation::dictionary::CFDictionary;
 use core_foundation::string::{CFString, CFStringRef};
 
 use super::{AudioChunk, CaptureError, CaptureSource};
-use crate::event::now_ms;
+use savi_core::event::now_ms;
 
 mod ffi {
     #![allow(non_snake_case, non_upper_case_globals, clippy::upper_case_acronyms)]

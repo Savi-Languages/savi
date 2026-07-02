@@ -2,9 +2,9 @@ use std::path::Path;
 
 use rusqlite::{params, Connection};
 
-use crate::encounter::{ActionKind, LearningAction, TokenEncounter};
-use crate::event::LearningEvent;
-use crate::vocab::{
+use savi_core::encounter::{ActionKind, LearningAction, TokenEncounter};
+use savi_core::event::LearningEvent;
+use savi_core::vocab::{
     classify, Bucket, BucketReport, LemmaSummary, WordEvent, GRADUATION_EXPOSURE_DAYS,
     MATURE_INTERVAL_DAYS,
 };
@@ -264,7 +264,7 @@ impl EventStore {
 
     /// Mark encounters as pushed (cloud acknowledged). Idempotent.
     pub fn mark_encounters_synced(&self, ids: &[String]) -> rusqlite::Result<()> {
-        let now = crate::event::now_ms();
+        let now = savi_core::event::now_ms();
         let mut stmt = self.conn.prepare(
             "UPDATE token_encounters SET sync_status = 'synced', synced_at_ms = ?2 WHERE id = ?1",
         )?;
@@ -276,7 +276,7 @@ impl EventStore {
 
     /// Mark actions as pushed (cloud acknowledged). Idempotent.
     pub fn mark_actions_synced(&self, ids: &[String]) -> rusqlite::Result<()> {
-        let now = crate::event::now_ms();
+        let now = savi_core::event::now_ms();
         let mut stmt = self.conn.prepare(
             "UPDATE learning_actions SET sync_status = 'synced', synced_at_ms = ?2 WHERE id = ?1",
         )?;
@@ -422,7 +422,7 @@ fn row_to_action(row: &rusqlite::Row) -> rusqlite::Result<LearningAction> {
 /// Read seam: the SQLite store satisfies the projection contract so
 /// `vocab::report`/`report_over` run over it unchanged. The cloud's Postgres
 /// store will impl the same trait, sharing one projection implementation.
-impl crate::vocab::EventLog for EventStore {
+impl savi_core::vocab::EventLog for EventStore {
     type Error = rusqlite::Error;
 
     fn encounters(&self, lang: &str) -> rusqlite::Result<Vec<TokenEncounter>> {
@@ -733,7 +733,7 @@ mod tests {
         let e = enc_at("ja", "黙秘", 1000);
         store.insert_encounter(&e).unwrap();
         store.insert_encounter(&e).unwrap(); // replay must be a no-op
-        let encs = crate::vocab::EventLog::encounters(&store, "ja").unwrap();
+        let encs = savi_core::vocab::EventLog::encounters(&store, "ja").unwrap();
         assert_eq!(encs.len(), 1);
         assert_eq!(encs[0].surface, "黙秘");
     }
@@ -753,7 +753,7 @@ mod tests {
         store.insert_encounter(&enc_at("ja", "承認", 2000)).unwrap();
 
         // Identity lemmatizer (surface == lemma) keeps the test analyzer-free.
-        let report = crate::vocab::report(&store, "ja", |e| Some(e.surface.clone())).unwrap();
+        let report = savi_core::vocab::report(&store, "ja", |e| Some(e.surface.clone())).unwrap();
         assert_eq!(
             report.new.iter().map(|s| s.lemma.as_str()).collect::<Vec<_>>(),
             vec!["黙秘"]
@@ -769,7 +769,7 @@ mod tests {
         let store = EventStore::open_in_memory().unwrap();
         let seed = LearningAction::anki_seed("ja", "黙秘", 30, "Mining");
         store.insert_action(&seed).unwrap();
-        let got = crate::vocab::EventLog::actions(&store, "ja").unwrap();
+        let got = savi_core::vocab::EventLog::actions(&store, "ja").unwrap();
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].kind, ActionKind::AnkiSeed);
         assert_eq!(got[0].interval_days, Some(30));

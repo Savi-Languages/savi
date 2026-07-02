@@ -33,8 +33,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use savi_core::analyzer::Analyzer;
-use savi_core::annotate::{annotate_line, contains_kanji, kata_to_hira, reconcile_surfaces, RawChunk};
-use savi_core::card::CardEnrichment;
+use crate::annotate::{annotate_line, contains_kanji, kata_to_hira, reconcile_surfaces, RawChunk};
+use crate::card::CardEnrichment;
 
 // A full card (pitch + core meaning + 3 examples with JP+reading+EN + similar +
 // opposites + note + translation + contextual) in JSON runs long once the
@@ -455,7 +455,7 @@ pub fn segment_line(
 /// the model's chunks IN ORDER, attaching each chunk's contextual gloss/grammar
 /// and resolving its reading (AI reading preferred, else regenerated for kanji).
 fn finalize_chunks(
-    reconciled: Vec<savi_core::annotate::AnnotatedToken>,
+    reconciled: Vec<crate::annotate::AnnotatedToken>,
     raw: &[RawSegment],
     analyzer: &dyn Analyzer,
 ) -> Vec<SegmentChunk> {

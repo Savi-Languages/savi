@@ -11,16 +11,26 @@
 //! element cannot set headers). This serves personal audio and accepts
 //! writes from anything on the LAN; the token is not optional.
 
+// Level-1 + serving + dictionary modules, absorbed from savi-core in the strip.
+pub mod annotate;
+pub mod anki;
 pub mod anki_client;
 pub mod capture;
+pub mod card;
+pub mod condense;
+pub mod dict;
 mod enrichment;
 pub mod episode_store;
+pub mod kanji;
+pub mod recap;
+pub mod stats;
+pub mod store;
+pub mod synthesis;
+pub mod tap;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-
-use savi_core::rusqlite;
 
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{header, StatusCode};
@@ -33,12 +43,11 @@ use tower::ServiceExt;
 use tower_http::services::ServeFile;
 
 use savi_core::analyzer::{Analyzer, AnalyzerRegistry};
-use savi_core::annotate::{annotate_line, AnnotatedToken};
-use savi_core::condense::{self, Sidecar};
+use crate::annotate::{annotate_line, AnnotatedToken};
+use crate::condense::Sidecar;
 use savi_core::encounter::{LearningAction, TokenEncounter};
-use savi_core::recap;
-use savi_core::store::EventStore;
-use savi_core::synthesis::{synthesize, EpisodeSynthesis, SynthesisEntry};
+use crate::store::EventStore;
+use crate::synthesis::{synthesize, EpisodeSynthesis, SynthesisEntry};
 use savi_core::vocab::{Bucket, BucketReport};
 
 /// Daemon configuration. The Tauri shell loads this from its config file;
@@ -568,11 +577,11 @@ async fn get_dict(
     let (entries, kanji) = if base == "ja" {
         // Lead with a grammar note for function words (particles/auxiliaries) so
         // the grammatical role outranks any homonym; the real entries follow.
-        let mut entries = savi_core::dict::lookup(&term);
-        if let Some(g) = savi_core::dict::grammar_entry(&term) {
+        let mut entries = crate::dict::lookup(&term);
+        if let Some(g) = crate::dict::grammar_entry(&term) {
             entries.insert(0, g);
         }
-        (entries, savi_core::kanji::breakdown(&term))
+        (entries, crate::kanji::breakdown(&term))
     } else {
         (Vec::new(), Vec::new())
     };
@@ -583,8 +592,8 @@ async fn get_dict(
 #[serde(rename_all = "camelCase")]
 struct KanjiFullView {
     #[serde(flatten)]
-    info: savi_core::kanji::KanjiInfo,
-    examples: Vec<savi_core::dict::KanjiExample>,
+    info: crate::kanji::KanjiInfo,
+    examples: Vec<crate::dict::KanjiExample>,
 }
 
 /// Full per-kanji breakdown for one word — KANJIDIC readings/meanings, RTK
@@ -600,14 +609,14 @@ async fn get_kanji(
     }
     let term_for_task = term.clone();
     let kanji = tokio::task::spawn_blocking(move || {
-        savi_core::kanji::breakdown(&term_for_task)
+        crate::kanji::breakdown(&term_for_task)
             .into_iter()
             .map(|info| {
                 let examples = info
                     .kanji
                     .chars()
                     .next()
-                    .map(|c| savi_core::dict::words_with_kanji(c, 6))
+                    .map(|c| crate::dict::words_with_kanji(c, 6))
                     .unwrap_or_default();
                 KanjiFullView { info, examples }
             })
@@ -640,7 +649,7 @@ async fn post_tokenize(
     // Merge over-split compounds (e.g. IPADIC's 理事 + 長 → 理事長) so a hover
     // resolves the whole dictionary word, not a bare fragment.
     let tokens = tokio::task::spawn_blocking(move || {
-        savi_core::dict::merge_compounds(annotate_line(analyzer.as_ref(), &text))
+        crate::dict::merge_compounds(annotate_line(analyzer.as_ref(), &text))
     })
     .await
     .map_err(|e| ApiError::internal(format!("tokenize task: {e}")))?;
@@ -696,7 +705,7 @@ async fn post_segment(
         ) {
             Some(chunks) => (true, serde_json::to_value(chunks).unwrap_or_default()),
             None => {
-                let toks = savi_core::dict::merge_compounds(annotate_line(analyzer.as_ref(), &text));
+                let toks = crate::dict::merge_compounds(annotate_line(analyzer.as_ref(), &text));
                 (false, serde_json::to_value(toks).unwrap_or_default())
             }
         }
@@ -818,7 +827,7 @@ async fn get_annotated(
         let tokenized: Vec<(usize, Vec<AnnotatedToken>)> = lines
             .into_iter()
             .map(|(idx, text)| {
-                (idx, savi_core::dict::merge_compounds(annotate_line(analyzer.as_ref(), &text)))
+                (idx, crate::dict::merge_compounds(annotate_line(analyzer.as_ref(), &text)))
             })
             .collect();
         let store = state2.store.lock().unwrap();
@@ -1376,7 +1385,7 @@ async fn post_anki_import(
         .map_err(|e| ApiError::internal(format!("anki task: {e}")))?
         .map_err(|e| ApiError::upstream(format!("AnkiConnect: {e}")))?;
 
-    let spec = savi_core::anki::ImportSpec {
+    let spec = crate::anki::ImportSpec {
         lang: body.lang.clone(),
         deck: body.deck.clone(),
         word_field: body.word_field.clone(),
@@ -1385,10 +1394,10 @@ async fn post_anki_import(
     let lemmatize = |cleaned: &str| {
         analyzer.reportable_lemmas(cleaned).into_iter().map(|t| t.lemma).collect::<Vec<_>>()
     };
-    let outcome = savi_core::anki::build_seed_events(&spec, &notes, &cards, lemmatize);
+    let outcome = crate::anki::build_seed_events(&spec, &notes, &cards, lemmatize);
 
     let store = state.store.lock().unwrap();
-    let inserted = savi_core::anki::apply_seed(&store, &outcome.events)?;
+    let inserted = crate::anki::apply_seed(&store, &outcome.events)?;
     Ok(Json(serde_json::json!({ "report": outcome.report, "inserted": inserted })))
 }
 
@@ -1536,32 +1545,32 @@ fn mine_line_blocking(args: MineArgs) -> Result<MineOutcome, String> {
     };
 
     // 2. Dictionary glosses for the headword (offline JMdict).
-    let entries: Vec<savi_core::card::CardEntry> = savi_core::dict::lookup(args.term)
+    let entries: Vec<crate::card::CardEntry> = crate::dict::lookup(args.term)
         .into_iter()
-        .map(|e| savi_core::card::CardEntry {
+        .map(|e| crate::card::CardEntry {
             kanji: e.kanji,
             readings: e.readings,
             senses: e
                 .senses
                 .into_iter()
-                .map(|s| savi_core::card::CardSense { pos: s.pos, glosses: s.glosses })
+                .map(|s| crate::card::CardSense { pos: s.pos, glosses: s.glosses })
                 .collect(),
         })
         .collect();
 
     // 3. Kanji breakdown (offline KANJIDIC readings/meanings + RTK keyword /
     //    components / mnemonic, plus example words from JMdict).
-    let kanji: Vec<savi_core::card::CardKanji> = savi_core::kanji::breakdown(args.term)
+    let kanji: Vec<crate::card::CardKanji> = crate::kanji::breakdown(args.term)
         .into_iter()
         .map(|k| {
             let ch = k.kanji.chars().next().unwrap_or(' ');
-            let examples = savi_core::dict::words_with_kanji(ch, 6)
+            let examples = crate::dict::words_with_kanji(ch, 6)
                 .into_iter()
                 .filter(|e| e.word != args.term) // don't list the mined word itself
                 .take(3)
-                .map(|e| savi_core::card::CardKanjiExample { word: e.word, reading: e.reading })
+                .map(|e| crate::card::CardKanjiExample { word: e.word, reading: e.reading })
                 .collect();
-            savi_core::card::CardKanji {
+            crate::card::CardKanji {
                 ch,
                 keyword: k.keyword,
                 on: k.on,
@@ -1620,12 +1629,12 @@ fn mine_line_blocking(args: MineArgs) -> Result<MineOutcome, String> {
     };
 
     // 3d. Furigana reading line for the sentence (best-effort; needs analyzer).
-    let furigana: Vec<savi_core::card::CardFuriganaToken> = match args.analyzer {
+    let furigana: Vec<crate::card::CardFuriganaToken> = match args.analyzer {
         Some(an) => annotate_line(an, sentence)
             .into_iter()
             .map(|t| {
                 let is_target = args.surface == Some(t.text.as_str());
-                savi_core::card::CardFuriganaToken { text: t.text, reading: t.reading, is_target }
+                crate::card::CardFuriganaToken { text: t.text, reading: t.reading, is_target }
             })
             .collect(),
         None => Vec::new(),
@@ -1703,7 +1712,7 @@ fn mine_line_blocking(args: MineArgs) -> Result<MineOutcome, String> {
     }
 
     // 5. Build the card from whatever we resolved.
-    let card = savi_core::card::build_card(&savi_core::card::CardInput {
+    let card = crate::card::build_card(&crate::card::CardInput {
         term: args.term,
         surface: args.surface,
         reading: args.reading,
@@ -1754,7 +1763,7 @@ fn episode_transcript(library_dir: &std::path::Path, episode_id: &str) -> Option
     let content = ["srt", "vtt", "ass"]
         .iter()
         .find_map(|ext| std::fs::read_to_string(dir.join(format!("subtitles.{ext}"))).ok())?;
-    let lines: Vec<String> = savi_core::condense::parse_subtitles(&content)
+    let lines: Vec<String> = crate::condense::parse_subtitles(&content)
         .ok()?
         .into_iter()
         .map(|l| l.text)

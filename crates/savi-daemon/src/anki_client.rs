@@ -1,12 +1,12 @@
 //! Thin blocking AnkiConnect v6 client (call from `spawn_blocking`).
 //!
 //! Glue only: response parsing and the import pipeline live in
-//! `savi_core::anki` and are tested there. This module's failure mode is
+//! `crate::anki` and are tested there. This module's failure mode is
 //! "Anki isn't running" — mapped to 502 by the route layer. Id lists are
 //! chunked (AnkiConnect handles large arrays, but chunking keeps request
 //! bodies bounded and the pipeline is batch-agnostic by design).
 
-use savi_core::anki::{AnkiConnectResponse, CardInfo, CardsInfoResponse, NoteInfo, NotesInfoResponse};
+use crate::anki::{AnkiConnectResponse, CardInfo, CardsInfoResponse, NoteInfo, NotesInfoResponse};
 
 const CHUNK: usize = 500;
 

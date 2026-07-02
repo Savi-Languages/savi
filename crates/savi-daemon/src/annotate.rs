@@ -7,7 +7,7 @@
 //! for coloring). Pure given an analyzer — the bucket join lives in the daemon,
 //! which owns the store.
 
-use crate::analyzer::Analyzer;
+use savi_core::analyzer::Analyzer;
 
 /// One token of an annotated line.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -195,10 +195,10 @@ mod tests {
     }
 }
 
-#[cfg(all(test, feature = "ja"))]
+#[cfg(test)]
 mod ja_tests {
     use super::*;
-    use crate::analyzer::JaAnalyzer;
+    use savi_core::analyzer::JaAnalyzer;
 
     fn analyzer() -> JaAnalyzer {
         JaAnalyzer::new().expect("embedded IPADIC loads")

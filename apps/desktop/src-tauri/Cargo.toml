@@ -15,7 +15,8 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2.6.2", features = [] }
 
 [dependencies]
-savi-core = { path = "../../../crates/savi-core" }
+# savi-core is reached transitively through savi-daemon (which now owns the
+# tap + stats the shell uses); no direct dependency needed.
 savi-daemon = { path = "../../../crates/savi-daemon" }
 tauri = { version = "2.11.2", features = ["tray-icon"] }
 # Webview-CORS-free HTTP: the client's cloud + daemon requests run Rust-side.

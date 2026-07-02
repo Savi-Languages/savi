@@ -26,7 +26,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use savi_core::condense::{self, CondenseOutput, Sidecar};
+use crate::condense::{self, CondenseOutput, Sidecar};
 
 use crate::capture::{merge_ranges, sanitize, stitch_to_wav, subtract_interval, CaptureError, StitchStep};
 

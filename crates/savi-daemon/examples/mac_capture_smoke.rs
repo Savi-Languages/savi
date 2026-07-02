@@ -3,7 +3,7 @@
 //! Run with audio playing somewhere on the system:
 //!
 //! ```sh
-//! cargo run -p savi-core --example mac_capture_smoke
+//! cargo run -p savi-daemon --example mac_capture_smoke
 //! ```
 //!
 //! The first run triggers the macOS system-audio recording permission
@@ -13,7 +13,7 @@
 
 #[cfg(target_os = "macos")]
 fn main() {
-    use savi_core::capture::{CaptureSource, CoreAudioTapSource};
+    use savi_daemon::tap::{CaptureSource, CoreAudioTapSource};
 
     let mut source = CoreAudioTapSource::new();
     if let Err(err) = source.start() {

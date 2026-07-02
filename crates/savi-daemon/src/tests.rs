@@ -12,7 +12,7 @@ use tower::ServiceExt;
 
 use savi_core::analyzer::{AnalyzedToken, Analyzer};
 use savi_core::encounter::{LearningAction, TokenEncounter};
-use savi_core::store::EventStore;
+use crate::store::EventStore;
 use savi_core::vocab::{Bucket, EventLog};
 
 use super::*;

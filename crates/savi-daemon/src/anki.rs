@@ -26,7 +26,7 @@
 use std::collections::HashMap;
 
 use crate::store::EventStore;
-use crate::vocab::WordEvent;
+use savi_core::vocab::WordEvent;
 
 // ── AnkiConnect v6 response shapes ───────────────────────────────────────
 
@@ -419,7 +419,7 @@ pub fn apply_seed(store: &EventStore, events: &[WordEvent]) -> rusqlite::Result<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vocab::{Bucket, WordEventKind, MATURE_INTERVAL_DAYS};
+    use savi_core::vocab::{Bucket, WordEventKind, MATURE_INTERVAL_DAYS};
 
     // ── Realistic AnkiConnect v6 fixtures ────────────────────────────────
     // A Japanese mining deck: (1) a furigana+sound word note, (2) a
