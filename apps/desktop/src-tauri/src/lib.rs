@@ -132,6 +132,8 @@ fn get_server_info(state: tauri::State<ServerInfo>) -> ServerInfo {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // Rust-side fetch so the webview's cloud + daemon calls bypass CORS.
+        .plugin(tauri_plugin_http::init())
         .invoke_handler(tauri::generate_handler![
             get_today_stats,
             record_system_audio,

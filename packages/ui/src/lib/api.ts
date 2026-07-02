@@ -76,7 +76,7 @@ export interface ApiClientOptions {
 }
 
 export class ApiClient {
-  private readonly fetchFn: typeof fetch;
+  private fetchFn: typeof fetch;
   private readonly storage: KeyValueStore;
   private readonly defaultOrigin: string;
 
@@ -107,6 +107,13 @@ export class ApiClient {
     const v = token.trim();
     if (v) this.storage.setItem(TOKEN_KEY, v);
     else this.storage.removeItem(TOKEN_KEY);
+  }
+
+  /** Swap the underlying fetch after construction. The desktop host injects a
+   *  Tauri HTTP-plugin fetch (Rust-side requests) so cloud + daemon calls from
+   *  the webview bypass CORS; the default is the browser's fetch. */
+  setFetchFn(fn: typeof fetch): void {
+    this.fetchFn = fn;
   }
 
   private headers(withJsonBody: boolean): Record<string, string> {
