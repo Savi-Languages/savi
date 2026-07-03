@@ -1,13 +1,17 @@
 import { useEffect } from "react";
+import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import { AuthGate, WordsView, createAuthClient } from "@savi/ui";
 import { startPushLoop } from "./sync";
 
 // The desktop is a CLOUD client (same Supabase login as web) that ALSO drains
 // its local daemon's outbox to the cloud. Supabase config is public — from
-// apps/desktop/.env.
+// apps/desktop/.env. Supabase's own login/refresh calls go through the Tauri
+// HTTP plugin (Rust-side) so they bypass webview CORS, exactly like the
+// ApiClient's cloud/daemon calls.
 const supabase = createAuthClient(
   import.meta.env.VITE_SUPABASE_URL,
   import.meta.env.VITE_SUPABASE_ANON_KEY,
+  { fetch: (input, init) => tauriFetch(input as string | URL | Request, init) },
 );
 
 // While signed in, run the background push loop (daemon outbox → cloud). It
