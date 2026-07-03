@@ -43,6 +43,24 @@ Optionally set `SUPABASE_JWT_AUD` (default `authenticated`). Auth is
 local only, disables real authentication). With JWKS it also refuses to boot if
 the JWKS endpoint is unreachable — never serve with no way to verify tokens.
 
+## CORS
+
+`build_router` applies a **scoped** CORS layer allowing this Firebase project's
+own origins — the live site `https://savi-languages-prod.web.app` and its
+preview channels `https://savi-languages-prod--<channel>.web.app` (+ the
+`.firebaseapp.com` twins), https only, matched with an anchored predicate so
+lookalikes never pass. It exists so a **web preview channel can call a PR's
+tagged backend revision** cross-origin (production web uses the same-origin
+Firebase `/v2` proxy and needs no CORS).
+
+CORS here is **not** access control — every `/v2` route still requires a valid
+JWT — it only governs which browser origins may read responses.
+`allow_credentials` is deliberately **off**: auth is a Bearer header token, not a
+cookie, so there is no ambient credential to protect, and a stray allowed origin
+can at worst read unauthenticated responses. **Do not enable credentials** (nor
+move auth to cookies) without revisiting this — that combination is the classic
+cross-origin account-takeover vector. `is_allowed_web_origin` is unit-tested.
+
 ## Backends
 
 A `Store` trait with two impls:

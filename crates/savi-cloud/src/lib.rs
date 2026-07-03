@@ -13,9 +13,11 @@ pub mod store;
 
 use std::sync::Arc;
 
+use axum::http::{header, HeaderValue, Method};
 use axum::routing::{get, post};
 use axum::Router;
 use savi_core::analyzer::AnalyzerRegistry;
+use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::auth::Auth;
 use crate::store::Store;
@@ -38,5 +40,81 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // (synthesis, word detail, stats) follow the same shape.
         .route("/v2/words/{lang}/report", get(routes::get_words_report))
         .route("/v2/words/mark-known", post(routes::post_mark_known))
+        .layer(cors_layer())
         .with_state(state)
+}
+
+/// Firebase Hosting origins this project owns — the live site and its ephemeral
+/// preview channels, https only. Anchored on the exact site id so lookalikes
+/// (`https://savi-languages-prod.evil.com`, `https://x.evil.web.app`) never
+/// match. CORS is NOT access control: every `/v2` route still requires a valid
+/// Supabase JWT. This only lets our own browser frontends read cross-origin
+/// responses — e.g. a web PREVIEW channel talking to a PR's tagged backend
+/// revision, which can't be reached through the same-origin Firebase proxy.
+fn is_allowed_web_origin(origin: &str) -> bool {
+    const SITE: &str = "savi-languages-prod";
+    for suffix in [".web.app", ".firebaseapp.com"] {
+        // Live channel: https://savi-languages-prod.web.app
+        if origin == format!("https://{SITE}{suffix}") {
+            return true;
+        }
+        // Preview channels: https://savi-languages-prod--<channel>.web.app,
+        // where <channel> is a single DNS label (no dot) — so an injected
+        // sub-subdomain like `--x.evil.web.app` fails the no-dot check.
+        if let Some(rest) = origin.strip_prefix(&format!("https://{SITE}--")) {
+            if let Some(channel) = rest.strip_suffix(suffix) {
+                if !channel.is_empty() && !channel.contains('.') {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Scoped CORS for our own web frontends. Deliberately WITHOUT
+/// `allow_credentials`: auth is a Bearer header token, not a cookie, so there is
+/// no ambient credential to ride — a stray allowed origin can at worst read
+/// unauthenticated responses, never act as a signed-in user. Enabling
+/// credentials alongside any origin broadening would turn this into an
+/// account-takeover vector; revisit ONLY if auth ever moves to cookies.
+fn cors_layer() -> CorsLayer {
+    CorsLayer::new()
+        .allow_origin(AllowOrigin::predicate(|origin: &HeaderValue, _parts| {
+            origin.to_str().map(is_allowed_web_origin).unwrap_or(false)
+        }))
+        .allow_methods([Method::GET, Method::POST])
+        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
+}
+
+#[cfg(test)]
+mod cors_tests {
+    use super::is_allowed_web_origin;
+
+    #[test]
+    fn allows_our_live_and_preview_firebase_origins() {
+        assert!(is_allowed_web_origin("https://savi-languages-prod.web.app"));
+        assert!(is_allowed_web_origin("https://savi-languages-prod.firebaseapp.com"));
+        assert!(is_allowed_web_origin("https://savi-languages-prod--pr5-ab12cd.web.app"));
+        assert!(is_allowed_web_origin(
+            "https://savi-languages-prod--pr5-ab12cd.firebaseapp.com"
+        ));
+    }
+
+    #[test]
+    fn rejects_lookalikes_non_https_and_injection() {
+        // lookalike parent domain
+        assert!(!is_allowed_web_origin("https://savi-languages-prod.evil.com"));
+        // some other project's firebase site
+        assert!(!is_allowed_web_origin("https://evil.web.app"));
+        // sub-subdomain injected past the suffix (channel must be one label)
+        assert!(!is_allowed_web_origin("https://savi-languages-prod--x.evil.web.app"));
+        // http, not https
+        assert!(!is_allowed_web_origin("http://savi-languages-prod.web.app"));
+        // prefix must be exact — no extra chars before the dot or the `--`
+        assert!(!is_allowed_web_origin("https://notsavi-languages-prod.web.app"));
+        assert!(!is_allowed_web_origin("https://savi-languages-prod-evil.web.app"));
+        // empty channel
+        assert!(!is_allowed_web_origin("https://savi-languages-prod--.web.app"));
+    }
 }

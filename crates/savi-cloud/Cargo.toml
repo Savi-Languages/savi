@@ -25,6 +25,9 @@ jsonwebtoken = "9"
 # JWKS fetch for asymmetric JWT verification (matches the daemon's client).
 ureq = { version = "2", features = ["json"] }
 tower = { version = "0.5.3", features = ["util"] }
+# Scoped CORS so our own web frontends (incl. PR preview channels) can call the
+# cloud cross-origin. NOT an access control — every /v2 route still needs a JWT.
+tower-http = { version = "0.6", features = ["cors"] }
 sqlx = { version = "0.8", default-features = false, features = [
     "runtime-tokio",
     "tls-rustls-ring",
