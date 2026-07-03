@@ -8,7 +8,7 @@ Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API
 
 | Method | Path | Purpose | Doc |
 | --- | --- | --- | --- |
-| `GET` | `/health` | Liveness probe (no auth). | [get-health.md](./get-health.md) |
+| `GET` | `/v2/health` | Liveness probe (no auth). | [get-health.md](./get-health.md) |
 | `POST` | `/v2/events` | Idempotent batch ingest of encounters + actions (push-only). | [post-events.md](./post-events.md) |
 | `GET` | `/v2/words/{lang}/report` | New / WordBox vocabulary report, computed via savi-core. | [get-words-lang-report.md](./get-words-lang-report.md) |
 | `POST` | `/v2/words/mark-known` | Record a one-tap "I know this" as a `marked_known` action. | [post-words-mark-known.md](./post-words-mark-known.md) |
@@ -22,7 +22,7 @@ These two families are only the **overlapping** routes. The cloud is a small sub
 
 ## Auth
 
-Every endpoint except `/health` requires a Supabase-issued JWT forwarded as `Authorization: Bearer <jwt>`. The cloud owns no sessions: it only **verifies** the token (HS256, via the Supabase project's JWT secret) and reads the `sub` claim as the user id (`crates/savi-cloud/src/auth.rs`, the `AuthUser` extractor). A missing or invalid token yields `401 Unauthorized` with a `{ "error": "<message>" }` body. (A `Dev` auth mode trusting `dev:<user-id>` tokens exists for tests/local dev only — never enabled in production.)
+Every endpoint except `/v2/health` requires a Supabase-issued JWT forwarded as `Authorization: Bearer <jwt>`. The cloud owns no sessions: it only **verifies** the token (HS256, via the Supabase project's JWT secret) and reads the `sub` claim as the user id (`crates/savi-cloud/src/auth.rs`, the `AuthUser` extractor). A missing or invalid token yields `401 Unauthorized` with a `{ "error": "<message>" }` body. (A `Dev` auth mode trusting `dev:<user-id>` tokens exists for tests/local dev only — never enabled in production.)
 
 ## Related
 

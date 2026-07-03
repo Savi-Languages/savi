@@ -32,7 +32,10 @@ pub struct AppState {
 
 pub fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
-        .route("/health", get(routes::health))
+        // Liveness — the one UNauthenticated /v2 route. Under /v2 so it's reached
+        // through the same-origin Firebase `/v2/**` proxy (and matches the
+        // daemon's `/v2/health`).
+        .route("/v2/health", get(routes::health))
         // Sync: idempotent batch ingest (push-only — clients never pull).
         .route("/v2/events", post(routes::post_events))
         // Read/write contract (Level-2): the cloud is the sole source of truth +

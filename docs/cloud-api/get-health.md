@@ -1,4 +1,4 @@
-# `GET /health`
+# `GET /v2/health`
 
 > New here? See the [concepts primer](../README.md).
 

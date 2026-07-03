@@ -2,7 +2,7 @@ name: Deploy savi-cloud (Cloud Run)
 
 # One job, mirroring deploy-web.yml, so it reports a single green check (never
 # "skipped"). The branching is at the STEP level:
-#   • push to main / manual          → build + deploy to production + /health
+#   • push to main / manual          → build + deploy to production + /v2/health
 #   • PR w/ `backend preview` label   → build + deploy a tagged, NO-TRAFFIC
 #                                        preview revision (pr-N---…run.app)
 #   • PR closed (still labeled)        → remove the preview tag
@@ -81,7 +81,7 @@ jobs:
             --region "$REGION" --project "$PROJECT_ID" --platform managed --quiet
           URL=$(gcloud run services describe "$SERVICE" --region "$REGION" \
             --project "$PROJECT_ID" --format='value(status.url)')
-          BODY=$(curl -fsS "$URL/health"); echo "GET $URL/health -> '$BODY'"; test "$BODY" = "ok"
+          BODY=$(curl -fsS "$URL/v2/health"); echo "GET $URL/v2/health -> '$BODY'"; test "$BODY" = "ok"
 
       - name: Deploy preview (no traffic)
         if: env.IS_PREVIEW == 'true'

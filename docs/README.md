@@ -155,9 +155,9 @@ cloud recomputes it from the events.
 
 The shared UI reads words from the **cloud** on both hosts. The daemon
 additionally serves the episode / take / capture / dict / kanji / Anki routes
-(the re-listen + capture half) plus the outbox. Even `/health` differs: the
-daemon's `/v2/health` requires a token and returns JSON, while the cloud's
-`/health` is unauthenticated text.
+(the re-listen + capture half) plus the outbox. Both expose `/v2/health`, but
+differently: the daemon's requires a token and returns JSON, while the cloud's
+is unauthenticated text.
 
 ## The docs
 

@@ -9,7 +9,7 @@ daemon runs** — so reports never diverge.
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET  | `/health` | liveness |
+| GET  | `/v2/health` | liveness (no auth) |
 | POST | `/v2/events` | idempotent batch ingest (`EventBatch`) → `PushResponse` |
 | GET  | `/v2/words/{lang}/report` | New/WordBox projection (`BucketReport`) |
 | POST | `/v2/words/mark-known` | record `marked_known` for the user |
@@ -143,7 +143,7 @@ gcloud run deploy savi-cloud \
 
 # 3. Verify (the URL is printed by deploy):
 export URL=$(gcloud run services describe savi-cloud --region "$REGION" --format='value(status.url)')
-curl "$URL/health"                                              # -> ok
+curl "$URL/v2/health"                                              # -> ok
 curl -H "authorization: Bearer $JWT" "$URL/v2/words/ja/report"  # $JWT = a real Supabase access token
 ```
 
