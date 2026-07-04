@@ -188,7 +188,7 @@ export class OfflineQueue {
    * server) leaving the failed event and everything after it queued for the
    * next drain. Single-flight: concurrent calls return without posting.
    */
-  async drain(api: EventPoster): Promise<DrainResult> {
+  async drain(cloudApi: EventPoster, daemonApi: EventPoster): Promise<DrainResult> {
     if (this.draining) {
       return { posted: 0, remaining: await this.store.count() };
     }
@@ -198,7 +198,7 @@ export class OfflineQueue {
       let posted = 0;
       for (const event of events) {
         try {
-          await postEvent(api, event);
+          await postEvent(cloudApi, daemonApi, event);
         } catch {
           break;
         }
@@ -212,16 +212,22 @@ export class OfflineQueue {
   }
 }
 
-async function postEvent(api: EventPoster, event: QueuedEvent): Promise<void> {
+// Route by destination: heard/flag are re-listen playback events (the daemon
+// records them into its outbox); markKnown is a words action (the cloud).
+async function postEvent(
+  cloudApi: EventPoster,
+  daemonApi: EventPoster,
+  event: QueuedEvent,
+): Promise<void> {
   switch (event.kind) {
     case "heard":
-      await api.postHeard(event.payload);
+      await daemonApi.postHeard(event.payload);
       return;
     case "flag":
-      await api.postFlag(event.payload);
+      await daemonApi.postFlag(event.payload);
       return;
     case "markKnown":
-      await api.markKnown(event.payload);
+      await cloudApi.markKnown(event.payload);
       return;
   }
 }

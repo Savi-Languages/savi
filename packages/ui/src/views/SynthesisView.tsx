@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { ApiError } from "../lib/api";
+import { ApiError, describeError } from "../lib/api";
 import { useFakeProgress } from "../lib/fakeProgress";
 import { FakeProgressBar } from "./FakeProgressBar";
-import { api, drainSoon, queue } from "../lib/instances";
+import { daemonApi as api, drainSoon, queue } from "../lib/instances";
 import type { EpisodeSummary, SynthesisEntry, SynthesisReport } from "../lib/types";
 
 interface Props {
@@ -31,7 +31,7 @@ export default function SynthesisView({ episode, onBack }: Props) {
     api
       .getSynthesis(episode.id)
       .then(setReport)
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+      .catch((e: unknown) => setError(describeError(e)));
   }, [episode.id]);
 
   useEffect(load, [load]);

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatDuration } from "../lib/format";
-import { api, drainSoon, positions, queue } from "../lib/instances";
+import { describeError } from "../lib/api";
+import { daemonApi as api, drainSoon, positions, queue } from "../lib/instances";
 import { PlaybackTracker } from "../lib/playbackTracker";
 import { resumePositionMs } from "../lib/playbackPosition";
 import { wordClass } from "../lib/annotation";
@@ -104,7 +105,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         setSidecar(s);
       })
       .catch((e: unknown) => {
-        if (!cancelled) setError(e instanceof Error ? e.message : String(e));
+        if (!cancelled) setError(describeError(e));
       });
     return () => {
       cancelled = true;

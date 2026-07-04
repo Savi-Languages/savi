@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, queue } from "../lib/instances";
+import { api, daemonApi, queue } from "../lib/instances";
 
 interface Props {
   open: boolean;
@@ -14,10 +14,12 @@ export default function SettingsDrawer({ open, onClose, onSignOut }: Props) {
   const [queued, setQueued] = useState(0);
   const [status, setStatus] = useState<string | null>(null);
 
+  // The Server URL / Access token configure the local DAEMON connection (the
+  // re-listen source + the LAN-pairing target); words always come from the cloud.
   useEffect(() => {
     if (!open) return;
-    setBaseUrl(api.baseUrl);
-    setToken(api.token ?? "");
+    setBaseUrl(daemonApi.baseUrl);
+    setToken(daemonApi.token ?? "");
     setStatus(null);
     void queue.count().then(setQueued);
   }, [open]);
@@ -25,15 +27,15 @@ export default function SettingsDrawer({ open, onClose, onSignOut }: Props) {
   if (!open) return null;
 
   const save = () => {
-    api.setBaseUrl(baseUrl);
-    api.setToken(token);
+    daemonApi.setBaseUrl(baseUrl);
+    daemonApi.setToken(token);
     setStatus("Saved.");
   };
 
   const syncNow = async () => {
     setStatus("Syncing…");
     try {
-      const result = await queue.drain(api);
+      const result = await queue.drain(api, daemonApi);
       setQueued(result.remaining);
       setStatus(
         result.remaining === 0

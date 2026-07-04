@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { ApiClient, ApiError, BASE_URL_KEY, TOKEN_KEY, type KeyValueStore } from "./api";
+import {
+  ApiClient,
+  ApiError,
+  BASE_URL_KEY,
+  TOKEN_KEY,
+  describeError,
+  type KeyValueStore,
+} from "./api";
 
 class MemoryStorage implements KeyValueStore {
   private map = new Map<string, string>();
@@ -337,5 +344,46 @@ describe("typed endpoint helpers", () => {
       lineId: 3,
       mediaTimeMs: 1234,
     });
+  });
+});
+
+describe("granular request errors", () => {
+  it("throws ApiError(0) with the URL when the host is unreachable", async () => {
+    const storage = new MemoryStorage();
+    storage.setItem(BASE_URL_KEY, "https://cloud.example");
+    const boom = (() => Promise.reject(new TypeError("Failed to fetch"))) as typeof fetch;
+    const client = new ApiClient({ fetchFn: boom, storage, defaultOrigin: "http://default.local" });
+    const err = (await client.getJson("/v2/words/ja/report").catch((e) => e)) as ApiError;
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.status).toBe(0);
+    expect(err.unreachable).toBe(true);
+    expect(err.url).toBe("https://cloud.example/v2/words/ja/report");
+  });
+
+  it("throws ApiError(status) with the URL on an HTTP error", async () => {
+    const { client, storage } = makeClient(() => ({ status: 404 }));
+    storage.setItem(BASE_URL_KEY, "https://cloud.example");
+    const err = (await client.getJson("/v2/episodes").catch((e) => e)) as ApiError;
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.status).toBe(404);
+    expect(err.url).toBe("https://cloud.example/v2/episodes");
+  });
+});
+
+describe("describeError", () => {
+  it("names the backend host and the failure kind", () => {
+    expect(describeError(new ApiError(0, "x", "http://localhost:4670/v2/episodes"))).toMatch(
+      /couldn't reach.*localhost:4670/,
+    );
+    expect(describeError(new ApiError(404, "x", "https://api.run.app/v2/episodes"))).toMatch(
+      /not found.*api\.run\.app/,
+    );
+    expect(describeError(new ApiError(401, "x"))).toMatch(/not authorized/);
+    expect(describeError(new ApiError(503, "x", "https://api.run.app/x"))).toMatch(/server error 503/);
+  });
+
+  it("passes through non-ApiError values", () => {
+    expect(describeError(new Error("boom"))).toBe("boom");
+    expect(describeError("nope")).toBe("nope");
   });
 });

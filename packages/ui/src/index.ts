@@ -7,8 +7,10 @@
 export { default as App } from "./App";
 // Individual views are also exported so a host can compose a subset.
 export { default as WordsView } from "./views/WordsView";
-export { api, drainSoon } from "./lib/instances";
-export { ApiClient } from "./lib/api";
+// `api` = cloud (words); `daemonApi` = local daemon (re-listen). The desktop
+// host configures daemonApi from its embedded daemon.
+export { api, daemonApi, drainSoon } from "./lib/instances";
+export { ApiClient, ApiError, describeError } from "./lib/api";
 export type * from "./lib/types";
 
 // Auth (cloud clients only — web + future mobile + the desktop's sync setup).

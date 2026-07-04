@@ -35,12 +35,46 @@ export interface KeyValueStore {
 
 export class ApiError extends Error {
   constructor(
+    /** HTTP status, or 0 when the request never reached a server (network
+     *  failure: host down, DNS, offline, CORS). */
     public readonly status: number,
     message: string,
+    /** The requested URL, so callers can tell WHICH backend failed. */
+    public readonly url?: string,
   ) {
     super(message);
     this.name = "ApiError";
   }
+
+  /** No HTTP response came back — the host was unreachable. */
+  get unreachable(): boolean {
+    return this.status === 0;
+  }
+}
+
+/** Host[:port] of a URL, for error text ("localhost:4670" ≈ the daemon,
+ *  "…run.app" ≈ the cloud). Falls back to the raw string if it won't parse. */
+export function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
+/** A clear, granular one-liner for any request error — names the backend host
+ *  and the failure kind (unreachable / auth / not-found / server). Callers pair
+ *  it with an operation headline, e.g. `Couldn't load episodes — ${describeError(e)}`. */
+export function describeError(e: unknown): string {
+  if (e instanceof ApiError) {
+    const where = e.url ? ` (${hostOf(e.url)})` : "";
+    if (e.unreachable) return `couldn't reach the server${where} — is it running?`;
+    if (e.status === 401 || e.status === 403) return `not authorized${where} — try signing in again`;
+    if (e.status === 404) return `not found${where} — that endpoint isn't there`;
+    if (e.status >= 500) return `server error ${e.status}${where}`;
+    return `request failed (${e.status})${where}`;
+  }
+  return e instanceof Error ? e.message : String(e);
 }
 
 class MemoryKeyValueStore implements KeyValueStore {
@@ -124,31 +158,39 @@ export class ApiClient {
     return h;
   }
 
-  private async parse<T>(res: Response): Promise<T> {
-    if (!res.ok) throw new ApiError(res.status, `Request failed: HTTP ${res.status}`);
+  /** One request path for GET/POST/DELETE, with granular errors: a network
+   *  failure (host unreachable) becomes `ApiError(0)`; an HTTP error carries the
+   *  status + host. Both include the URL so the caller knows WHICH backend. */
+  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const url = this.baseUrl + path;
+    let res: Response;
+    try {
+      res = await this.fetchFn(url, {
+        method,
+        headers: this.headers(body !== undefined),
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    } catch {
+      // fetch only rejects on a network-level failure — a 4xx/5xx still
+      // resolves with res.ok === false (handled below).
+      throw new ApiError(0, `could not reach ${hostOf(url)}`, url);
+    }
+    if (!res.ok) {
+      throw new ApiError(res.status, `HTTP ${res.status} from ${hostOf(url)}${path}`, url);
+    }
     return (await res.json()) as T;
   }
 
   async getJson<T>(path: string): Promise<T> {
-    const res = await this.fetchFn(this.baseUrl + path, { headers: this.headers(false) });
-    return this.parse<T>(res);
+    return this.request<T>("GET", path);
   }
 
   async postJson<T>(path: string, body: unknown): Promise<T> {
-    const res = await this.fetchFn(this.baseUrl + path, {
-      method: "POST",
-      headers: this.headers(true),
-      body: JSON.stringify(body),
-    });
-    return this.parse<T>(res);
+    return this.request<T>("POST", path, body);
   }
 
   async deleteJson<T>(path: string): Promise<T> {
-    const res = await this.fetchFn(this.baseUrl + path, {
-      method: "DELETE",
-      headers: this.headers(false),
-    });
-    return this.parse<T>(res);
+    return this.request<T>("DELETE", path);
   }
 
   /** Media src: token rides as ?token= because <audio> cannot set headers. */

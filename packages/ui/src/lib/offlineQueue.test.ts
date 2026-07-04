@@ -62,7 +62,7 @@ describe("MemoryQueueStore via OfflineQueue.enqueue", () => {
     await queue.enqueue("flag", flag(1), { id: "same", ts: 5 });
     expect(await queue.count()).toBe(1);
     const { poster, posted } = stubPoster();
-    await queue.drain(poster);
+    await queue.drain(poster, poster);
     expect(posted).toHaveLength(1);
   });
 });
@@ -75,7 +75,7 @@ describe("OfflineQueue.drain", () => {
     await queue.enqueue("flag", flag(1), { id: "b", ts: 20 });
 
     const { poster, posted } = stubPoster();
-    const result = await queue.drain(poster);
+    const result = await queue.drain(poster, poster);
 
     expect(result).toEqual({ posted: 3, remaining: 0 });
     expect(posted.map((p) => p.kind)).toEqual(["heard", "flag", "markKnown"]);
@@ -90,7 +90,7 @@ describe("OfflineQueue.drain", () => {
     await queue.enqueue("heard", heard(2), { id: "c", ts: 3 });
 
     const { poster, posted } = stubPoster((rec) => rec.kind === "flag");
-    const result = await queue.drain(poster);
+    const result = await queue.drain(poster, poster);
 
     expect(result).toEqual({ posted: 1, remaining: 2 });
     expect(posted.map((p) => p.kind)).toEqual(["heard"]);
@@ -98,7 +98,7 @@ describe("OfflineQueue.drain", () => {
 
     // Recovery: a later drain with a healthy poster flushes the rest, in order.
     const retry = stubPoster();
-    expect(await queue.drain(retry.poster)).toEqual({ posted: 2, remaining: 0 });
+    expect(await queue.drain(retry.poster, retry.poster)).toEqual({ posted: 2, remaining: 0 });
     expect(retry.posted.map((p) => p.kind)).toEqual(["flag", "heard"]);
   });
 
@@ -121,8 +121,8 @@ describe("OfflineQueue.drain", () => {
       markKnown: async () => ({ ok: true }),
     };
 
-    const first = queue.drain(slowPoster);
-    const second = await queue.drain(slowPoster); // returns immediately, no double-post
+    const first = queue.drain(slowPoster, slowPoster);
+    const second = await queue.drain(slowPoster, slowPoster); // returns immediately, no double-post
     expect(second.posted).toBe(0);
     release();
     expect(await first).toEqual({ posted: 1, remaining: 0 });
@@ -132,7 +132,7 @@ describe("OfflineQueue.drain", () => {
   it("drains an empty queue as a no-op", async () => {
     const queue = new OfflineQueue(new MemoryQueueStore());
     const { poster, posted } = stubPoster();
-    expect(await queue.drain(poster)).toEqual({ posted: 0, remaining: 0 });
+    expect(await queue.drain(poster, poster)).toEqual({ posted: 0, remaining: 0 });
     expect(posted).toHaveLength(0);
   });
 });

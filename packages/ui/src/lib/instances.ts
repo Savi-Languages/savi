@@ -6,7 +6,14 @@ import { EpisodeCache } from "./episodeCache";
 import { OfflineQueue, createQueueStore } from "./offlineQueue";
 import { PlaybackPositions } from "./playbackPosition";
 
+// TWO backends. `api` = the CLOUD (words report + mark-known — the source of
+// truth). `daemonApi` = the LOCAL DAEMON (re-listen: episodes, audio, synthesis,
+// takes, and the heard/flag playback events). The desktop host points daemonApi
+// at its embedded daemon; on web it stays unconfigured until the cloud-audio PR
+// gives re-listen a cloud source. Keeping them separate is why an episodes
+// failure now names the daemon and a words failure names the cloud.
 export const api = new ApiClient();
+export const daemonApi = new ApiClient();
 export const queue = new OfflineQueue(createQueueStore());
 
 /** Per-episode resume points (localStorage), so a reload picks up where the
@@ -14,24 +21,25 @@ export const queue = new OfflineQueue(createQueueStore());
 export const positions = new PlaybackPositions();
 
 /**
- * Offline episode downloads (Cache API). baseUrl/token are read per call so
- * settings changes apply without a reload; `caches` is absent in non-secure
- * contexts (plain-http LAN dev), where downloads degrade to unavailable.
+ * Offline episode downloads (Cache API). Audio lives on the daemon, so
+ * baseUrl/token come from daemonApi (read per call so settings changes apply
+ * without a reload); `caches` is absent in non-secure contexts (plain-http LAN
+ * dev), where downloads degrade to unavailable.
  */
 export const episodeCache = new EpisodeCache({
   cacheStorage: () => (typeof caches !== "undefined" ? caches : null),
   fetchFn: (input, init) => fetch(input, init),
-  getBaseUrl: () => api.baseUrl,
-  getToken: () => api.token,
+  getBaseUrl: () => daemonApi.baseUrl,
+  getToken: () => daemonApi.token,
 });
 
 /**
  * Fire-and-forget drain. Safe to call after every enqueue and on 'online':
  * OfflineQueue.drain is single-flight and stops on the first failure, so
- * spamming this is cheap.
+ * spamming this is cheap. Routes markKnown → cloud, heard/flag → daemon.
  */
 export function drainSoon(): void {
-  void queue.drain(api).catch(() => {
-    // Daemon unreachable — events stay queued for the next drain.
+  void queue.drain(api, daemonApi).catch(() => {
+    // A backend was unreachable — events stay queued for the next drain.
   });
 }

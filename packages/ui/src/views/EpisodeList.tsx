@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatDuration } from "../lib/format";
-import { api, episodeCache } from "../lib/instances";
+import { describeError } from "../lib/api";
+import { daemonApi as api, episodeCache } from "../lib/instances";
 import type { EpisodeSummary } from "../lib/types";
 
 interface Props {
@@ -70,7 +71,7 @@ export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSe
           setEpisodes(cached);
           setDownloads(new Map(cached.map((ep) => [ep.id, "downloaded"])));
         } else {
-          setError(e instanceof Error ? e.message : String(e));
+          setError(describeError(e));
         }
       });
   }, []);
@@ -134,9 +135,11 @@ export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSe
       {error !== null && (
         <div className="center-state">
           <div>
-            <p>Couldn't reach the savi daemon.</p>
-            <p className="state-detail">{error}</p>
-            <p className="state-detail">Check the server URL and token in settings.</p>
+            <p>Couldn't load episodes — {error}</p>
+            <p className="state-detail">
+              Re-listen episodes come from the local daemon. Check it's running,
+              or the server URL/token in settings.
+            </p>
             <button className="primary-btn" onClick={load}>
               Retry
             </button>

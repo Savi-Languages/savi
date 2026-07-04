@@ -1,21 +1,43 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
+import { invoke } from "@tauri-apps/api/core";
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
-import { api } from "@savi/ui";
+import { api, daemonApi } from "@savi/ui";
 import "@savi/ui/styles.css";
 import App from "./App";
 import "./index.css";
 
-// The desktop reads words from the CLOUD and drains its local daemon's outbox
-// to the cloud. Both targets are cross-origin to the Tauri webview, so route
-// every ApiClient request through the Tauri HTTP plugin (Rust-side fetch) — it
-// bypasses webview CORS for the cloud (and the push loop reuses it for the
-// daemon too). VITE_SAVI_API_URL is required (no same-origin proxy on desktop).
-api.setBaseUrl(import.meta.env.VITE_SAVI_API_URL);
-api.setFetchFn((input, init) => tauriFetch(input as string | URL | Request, init));
+// Both clients route through the Tauri HTTP plugin (Rust-side fetch) so the
+// webview's cloud AND daemon calls bypass CORS. `api` → the CLOUD (words;
+// VITE_SAVI_API_URL, no same-origin proxy on desktop). `daemonApi` → the
+// embedded LOCAL DAEMON (re-listen: episodes/audio/synthesis/takes), configured
+// from get_server_info BEFORE first render so the episode views don't race an
+// unset base URL.
+const tauriHttp: typeof fetch = (input, init) =>
+  tauriFetch(input as string | URL | Request, init);
 
-ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>,
-);
+interface ServerInfo {
+  url: string;
+  token: string;
+  tls: boolean;
+}
+
+async function boot(): Promise<void> {
+  api.setBaseUrl(import.meta.env.VITE_SAVI_API_URL);
+  api.setFetchFn(tauriHttp);
+  daemonApi.setFetchFn(tauriHttp);
+  try {
+    const info = await invoke<ServerInfo>("get_server_info");
+    daemonApi.setBaseUrl(info.url);
+    daemonApi.setToken(info.token);
+  } catch (e) {
+    console.warn("[savi] embedded daemon not reachable at startup", e);
+  }
+  ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+    <React.StrictMode>
+      <App />
+    </React.StrictMode>,
+  );
+}
+
+void boot();
