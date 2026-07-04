@@ -11,7 +11,7 @@ Data flow: platform capture adapter → VAD → local Whisper → tokenize → *
 - `crates/savi-core` — plain Rust library, kept **lean**: event types (`encounter`/`event`), the per-language `analyzer`, the wire DTOs (`sync`), and the **Level-2** projection seam (`vocab`: `EventLog` + `report_over`/`classify`). MUST NEVER depend on Tauri or any UI. The long-term asset; both shells (daemon, cloud) link it — and the cloud links *only* this shared slice. All Level-1 / serving / dictionary code — the macOS `tap`, `condense`/`recap`, `dict`/`kanji`, `anki`, `card`, the SQLite `store`, `annotate`, `synthesis`, `stats` — was moved OUT to `savi-daemon` (2026-06). Don't add daemon-only modules here.
 - `crates/savi-daemon` — the **daemon**: localhost API, Level-1 capture, and a local SQLite **outbox** the client drains to the cloud. **Holds no cloud credential** — all cloud I/O is the client's. Owns everything Level-1 + serving (the audio `tap`, `condense`/`recap`, `dict`/`kanji`, `anki`, `card`, the `store`, `annotate`, `synthesis`, `stats`), absorbed from savi-core. Links savi-core for the shared event types + analyzer + `vocab`; embeddable in the Tauri shell.
 - `apps/desktop` — Tauri 2 shell. Tray/menu-bar utility posture: always-on, forgettable, low idle footprint. Webview hosts the shared UI over localhost.
-- `packages/ui` — the shared learning UI / offline-capable PWA (re-listen, words, synthesis) + the `ApiClient` SDK + auth helpers; both `apps/desktop` and `apps/web` read words from the **cloud**, base-URL configurable (the desktop also hits its local daemon for re-listen audio). (Renamed from `packages/player`.)
+- `packages/ui` — the shared learning UI (re-listen, words, synthesis views) + the `ApiClient` SDK + auth helpers. A **pure library, consumed as source** by the hosts — it is NOT independently built or run; each host renders the exported `App` behind its own `<AuthGate>`. Both `apps/desktop` and `apps/web` read words from the **cloud**, base-URL configurable (the desktop also hits its local daemon for re-listen audio). The offline service-worker modules (`sw.ts`, `episodeCache`, `rangeResponse`) live here but are **dormant** — the SW build + registration move to `apps/web` when the offline/cloud-audio PR lands. (Renamed from `packages/player`.)
 - `apps/web` — browser client: the shared `packages/ui` pointed at the cloud.
 - `packages/shared` — TS mirrors of Rust event/stats types. Keep in sync with serde output (camelCase via serde rename).
 - `crates/savi-cloud` — all-Rust (axum) cloud: Postgres (Supabase) source-of-truth, Level-2 via savi-core, Supabase JWT verification (JWKS/ES256, HS256 fallback), LLM proxy, audio object storage. Replaces the earlier "thin Hono/TS `services/api`" idea.
@@ -23,7 +23,8 @@ Data flow: platform capture adapter → VAD → local Whisper → tokenize → *
 
 ## Commands
 
-- `pnpm tauri dev` — run the app (window + tray)
+- `pnpm dev` (= `pnpm tauri dev`) — run the desktop app (window + tray); the faithful desktop replica
+- `pnpm dev:web` — run the web app (`apps/web`) dev server; the faithful web replica. (`@savi/ui` has no dev server of its own — it's a pure library; run the UI through a host.)
 - `pnpm tauri build` — local unsigned bundle (target/release/bundle/macos)
 - `cargo test -p savi-core` — fast core test loop (use this; `cargo test --workspace` needs apps/desktop/dist to exist)
 - `pnpm install` → if it reports ignored build scripts, run `pnpm approve-builds`

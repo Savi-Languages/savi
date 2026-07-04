@@ -4,6 +4,7 @@
   "packageManager": "pnpm@10.33.0",
   "scripts": {
     "dev": "pnpm --filter @savi/desktop tauri dev",
+    "dev:web": "pnpm --filter @savi/web dev",
     "build": "pnpm --filter @savi/desktop tauri build",
     "tauri": "pnpm --filter @savi/desktop tauri",
     "test:rust": "cargo test -p savi-core"
