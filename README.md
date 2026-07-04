@@ -18,8 +18,8 @@ See [CLAUDE.md](CLAUDE.md) for the full architecture and the cloud-centric restr
 
 ```sh
 pnpm install            # once; run `pnpm approve-builds` if scripts were ignored
-pnpm tauri dev          # run the app (window + tray)
-pnpm tauri build        # local unsigned bundle
+pnpm dev                # run full app
+pnpm build        			# local unsigned bundle
 cargo test -p savi-core # fast Rust test loop
 ```
 
