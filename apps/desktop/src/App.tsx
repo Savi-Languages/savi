@@ -4,15 +4,21 @@ import { AuthGate, App as SaviApp, createAuthClient } from "@savi/ui";
 import { startPushLoop } from "./sync";
 
 // The desktop is a CLOUD client (same Supabase login as web) that ALSO drains
-// its local daemon's outbox to the cloud. Supabase config is public — from
-// apps/desktop/.env. Supabase's own login/refresh calls go through the Tauri
-// HTTP plugin (Rust-side) so they bypass webview CORS, like the ApiClient's
-// cloud/daemon calls.
-const supabase = createAuthClient(
-  import.meta.env.VITE_SUPABASE_URL,
-  import.meta.env.VITE_SUPABASE_ANON_KEY,
-  { fetch: (input, init) => tauriFetch(input as string | URL | Request, init) },
-);
+// its local daemon's outbox to the cloud. Supabase config is public — shared
+// via apps/.env (the .env symlink). Supabase's own login/refresh calls go
+// through the Tauri HTTP plugin (Rust-side) so they bypass webview CORS, like
+// the ApiClient's cloud/daemon calls.
+//
+// Guard the config so a missing .env renders a clear message instead of
+// throwing at module load (which would blank the whole window).
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
+const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+const supabase =
+  supabaseUrl && supabaseAnonKey
+    ? createAuthClient(supabaseUrl, supabaseAnonKey, {
+        fetch: (input, init) => tauriFetch(input as string | URL | Request, init),
+      })
+    : null;
 
 // While signed in: run the background push loop (daemon outbox → cloud) and
 // mount the whole @savi/ui app. Re-listen views read episodes from api.baseUrl
@@ -27,6 +33,17 @@ function SignedIn({ onSignOut }: { onSignOut: () => void }) {
 // The SAME shared <AuthGate> as apps/web — the desktop differs only in the
 // background push loop.
 export default function App() {
+  if (!supabase) {
+    return (
+      <div className="auth">
+        <p className="auth-sub">
+          Missing Supabase config. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY
+          in <code>apps/.env</code>, and VITE_SAVI_API_URL in{" "}
+          <code>apps/desktop/.env.local</code>.
+        </p>
+      </div>
+    );
+  }
   return (
     <AuthGate
       client={supabase}
