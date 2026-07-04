@@ -4,4 +4,13 @@
 # pnpm workspace
 node_modules/
 
+# Firebase Hosting deploy cache
+.firebase/
+
+# Env files — NEVER commit, not even public/publishable keys. Vite loads .env +
+# .env.local; only the committed .env.example templates live in git. CI gets the
+# values from GitHub secrets/variables instead.
+.env
+*.local
+
 .DS_Store
