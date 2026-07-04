@@ -4,9 +4,11 @@ import { api, queue } from "../lib/instances";
 interface Props {
   open: boolean;
   onClose(): void;
+  /** When provided (the web/desktop hosts pass it), render a sign-out action. */
+  onSignOut?(): void;
 }
 
-export default function SettingsDrawer({ open, onClose }: Props) {
+export default function SettingsDrawer({ open, onClose, onSignOut }: Props) {
   const [baseUrl, setBaseUrl] = useState("");
   const [token, setToken] = useState("");
   const [queued, setQueued] = useState(0);
@@ -92,6 +94,12 @@ export default function SettingsDrawer({ open, onClose }: Props) {
         </div>
 
         {status && <p className="drawer-status">{status}</p>}
+
+        {onSignOut && (
+          <button className="linklike" onClick={onSignOut}>
+            Sign out
+          </button>
+        )}
 
         <button className="linklike drawer-close" onClick={onClose}>
           Close

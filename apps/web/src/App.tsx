@@ -1,4 +1,4 @@
-import { AuthGate, WordsView, createAuthClient } from "@savi/ui";
+import { AuthGate, App as SaviApp, createAuthClient } from "@savi/ui";
 
 // The web app is a CLOUD client, so it must sign in. Supabase config is public
 // (safe in the bundle, like a Firebase web config) — from apps/web/.env.
@@ -7,25 +7,16 @@ const supabase = createAuthClient(
   import.meta.env.VITE_SUPABASE_ANON_KEY,
 );
 
-// The auth gate (login / token sync / loading) lives in @savi/ui so every host
-// uses it identically — this shell only supplies what to render once signed in.
-// The desktop client uses the SAME <AuthGate>, with its own signed-in content.
+// The shared <AuthGate> handles login/token; once signed in we mount the whole
+// @savi/ui app (episodes + words + synthesis + takes). The re-listen views read
+// episodes from api.baseUrl (the cloud), which has no episode source yet — they
+// render empty until the cloud-audio PR wires one up. Sign-out lives in the
+// app's settings drawer.
 export default function App() {
   return (
     <AuthGate
       client={supabase}
-      signedIn={(session, signOut) => (
-        <>
-          <WordsView onBack={() => {}} />
-          <button
-            className="web-signout"
-            title={`Signed in as ${session.user.email ?? ""}`}
-            onClick={signOut}
-          >
-            Sign out
-          </button>
-        </>
-      )}
+      signedIn={(_session, signOut) => <SaviApp onSignOut={signOut} />}
     />
   );
 }

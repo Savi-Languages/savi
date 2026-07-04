@@ -15,7 +15,13 @@ type Route =
   | { view: "synthesis"; episode: EpisodeSummary }
   | { view: "takes"; episode: EpisodeSummary };
 
-export default function App() {
+interface Props {
+  /** Optional sign-out action, surfaced in the settings drawer (hosts pass it;
+   *  the standalone dev entry omits it). */
+  onSignOut?(): void;
+}
+
+export default function App({ onSignOut }: Props = {}) {
   const [route, setRoute] = useState<Route>({ view: "list" });
   const [settingsOpen, setSettingsOpen] = useState(false);
 
@@ -64,7 +70,11 @@ export default function App() {
         <TakesView episode={route.episode} onBack={() => setRoute({ view: "list" })} />
       )}
 
-      <SettingsDrawer open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <SettingsDrawer
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        onSignOut={onSignOut}
+      />
     </div>
   );
 }
