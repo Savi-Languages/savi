@@ -366,6 +366,9 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   // Tap a content word → look up its definition (the lemma, or the surface for
   // function words) and open the popup.
   const define = (token: AnnotatedToken) => {
+    if (episode.lang == null) {
+      return; // language unknown → no dictionary to consult
+    }
     const term = token.lemma ?? token.text;
     setDefinition({ term, loading: true, entries: [] });
     api

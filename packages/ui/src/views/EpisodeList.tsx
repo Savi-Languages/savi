@@ -44,8 +44,11 @@ export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSe
 
   // App-wide language mode (set in Settings) filters the library like it
   // filters words. The full list stays cached; switching is instant.
+  // An episode with NO language (a capture whose subtitle language was
+  // unknown, e.g. sideloaded subs) shows under every mode — a null lang must
+  // never make an episode unreachable.
   const lang = useAppLang();
-  const visibleEpisodes = episodes?.filter((ep) => ep.lang === lang) ?? null;
+  const visibleEpisodes = episodes?.filter((ep) => ep.lang == null || ep.lang === lang) ?? null;
 
   const load = useCallback(() => {
     if (unwired) {
@@ -188,7 +191,7 @@ export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSe
               <button className="episode-open" onClick={() => onOpen(ep)}>
                 <span className="episode-title">{ep.title}</span>
                 <span className="episode-meta">
-                  <span className="lang-chip">{ep.lang}</span>
+                  <span className="lang-chip">{ep.lang ?? "?"}</span>
                   <span>{ep.lineCount} lines</span>
                   <span>{formatDuration(ep.durationMs)}</span>
                 </span>

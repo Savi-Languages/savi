@@ -7,7 +7,7 @@
 export interface EpisodeSummary {
   id: string;
   title: string;
-  lang: string;
+  lang: string | null;
   lineCount: number;
   durationMs: number;
   /** Captures (takes) folded into this episode. >1 means the takes
