@@ -5,6 +5,8 @@
   "scripts": {
     "dev": "pnpm --filter @savi/desktop tauri dev",
     "dev:web": "pnpm --filter @savi/web dev",
+    "dev:local": "scripts/dev-local.sh desktop",
+    "dev:web:local": "scripts/dev-local.sh web",
     "build": "pnpm --filter @savi/desktop tauri build",
     "tauri": "pnpm --filter @savi/desktop tauri",
     "test:rust": "cargo test -p savi-core"

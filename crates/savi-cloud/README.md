@@ -91,6 +91,14 @@ cargo run -p savi-cloud --features postgres  # applies migrations/0001_init.sql 
 
 ### The full dev stack (local cloud + dev web + dev desktop)
 
+**Shorthand:** `pnpm dev:local` (desktop) or `pnpm dev:web:local` (web) does all
+of the below in one command — it reuses a cloud already serving on :8080, else
+spawns the in-memory one and stops it when the app exits. Append `-- --db` to
+run the spawned cloud against the **real Supabase Postgres** instead (loads
+`crates/savi-cloud/.env`; writes are live). See `scripts/dev-local.sh`.
+
+Manually, the pieces are:
+
 1. **Cloud** — the JWKS + in-memory line above (or `--features postgres` after
    `set -a && . ./crates/savi-cloud/.env && set +a` to hit the real Supabase DB).
 2. **Web** — `pnpm dev:web`. The Vite dev server proxies `/v2` same-origin to
