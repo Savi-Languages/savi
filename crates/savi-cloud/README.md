@@ -124,12 +124,14 @@ Supabase creds so they're in the shell:
 ```bash
 set -a && . ./crates/savi-cloud/.env && set +a        # SUPABASE_JWKS_URL, DATABASE_URL
 
-# 0. Project/region + one-time setup.
-export PROJECT=<gcp-project>  REGION=<region>          # e.g. REGION=asia-southeast1
+# 0. Project/regions + one-time setup. TWO regions: IMG_REGION is where the
+#    Artifact Registry repo lives (ours: asia-southeast1 — the only `savi` repo),
+#    RUN_REGION is where the Cloud Run service runs (ours: asia-northeast2).
+export PROJECT=savi-languages-prod  IMG_REGION=asia-southeast1  RUN_REGION=asia-northeast2
 gcloud config set project "$PROJECT"
 gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com
-gcloud artifacts repositories create savi --repository-format=docker --location="$REGION" 2>/dev/null || true
-export IMG="$REGION-docker.pkg.dev/$PROJECT/savi/savi-cloud"
+gcloud artifacts repositories create savi --repository-format=docker --location="$IMG_REGION" 2>/dev/null || true
+export IMG="$IMG_REGION-docker.pkg.dev/$PROJECT/savi/savi-cloud"
 
 # 1. Build + push the image, server-side (no local Docker needed):
 gcloud builds submit --config cloudbuild.yaml --substitutions _IMAGE="$IMG"
@@ -138,11 +140,11 @@ gcloud builds submit --config cloudbuild.yaml --substitutions _IMAGE="$IMG"
 # 2. Deploy. The `^@@^` sets `@@` as the delimiter so the DATABASE_URL's commas/
 #    special chars don't break --set-env-vars:
 gcloud run deploy savi-cloud \
-  --image "$IMG" --region "$REGION" --allow-unauthenticated --port 8080 \
+  --image "$IMG" --region "$RUN_REGION" --allow-unauthenticated --port 8080 \
   --set-env-vars "^@@^SUPABASE_JWT_AUD=authenticated@@SUPABASE_JWKS_URL=$SUPABASE_JWKS_URL@@DATABASE_URL=$DATABASE_URL"
 
 # 3. Verify (the URL is printed by deploy):
-export URL=$(gcloud run services describe savi-cloud --region "$REGION" --format='value(status.url)')
+export URL=$(gcloud run services describe savi-cloud --region "$RUN_REGION" --format='value(status.url)')
 curl "$URL/v2/health"                                              # -> ok
 curl -H "authorization: Bearer $JWT" "$URL/v2/words/ja/report"  # $JWT = a real Supabase access token
 ```

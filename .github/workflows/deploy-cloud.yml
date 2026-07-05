@@ -39,9 +39,11 @@ permissions:
 
 env:
   PROJECT_ID: savi-languages-prod
+  # REGION = where the Cloud Run service runs; the image lives in the (separate)
+  # asia-southeast1 Artifact Registry repo — the only `savi` repo that exists.
   REGION: asia-northeast2
   SERVICE: savi-cloud
-  IMAGE_BASE: asia-northeast2-docker.pkg.dev/savi-languages-prod/savi/savi-cloud
+  IMAGE_BASE: asia-southeast1-docker.pkg.dev/savi-languages-prod/savi/savi-cloud
 
 jobs:
   deploy:
