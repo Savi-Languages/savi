@@ -22,7 +22,7 @@ cd ~/Projects/savi-listen-loop
 cargo run -p savi-daemon --bin savi-dev
 ```
 
-It prints the library path, the URL (`http://localhost:4670`), and a **token**
+It prints the library path, the URL (`http://localhost:4030`), and a **token**
 (persisted at `~/savi-library/.token`). Leave it running; copy the token.
 
 **B. Build + load the extension**
@@ -39,7 +39,7 @@ select `~/Projects/asbplayer-savi/extension/.output/chrome-mv3`.
 **C. Point the extension at the daemon**
 
 Extension popup (or its options page) → **Misc** → **Savi capture**:
-- Daemon URL: `http://127.0.0.1:4670`
+- Daemon URL: `http://127.0.0.1:4030`
 - Token: paste from step A
 - Enable auto-capture: on
 
@@ -91,14 +91,14 @@ Add-ons; if missing, add code `2055492159`, restart). AnkiConnect listens on
 ```sh
 # See your decks
 curl -s -H "Authorization: Bearer $TOKEN" \
-  http://localhost:4670/v2/anki/decks | python3 -m json.tool
+  http://localhost:4030/v2/anki/decks | python3 -m json.tool
 
 # Import one deck. word_field = the note field holding the target word
 # (e.g. "Word", "Expression", "Front"). Mature cards (interval >= 21d) seed
 # Known; younger/suspended seed the word box. Re-running is safe + idempotent.
 curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"lang":"ja","deck":"YOUR DECK NAME","wordField":"Word"}' \
-  http://localhost:4670/v2/anki/import | python3 -m json.tool
+  http://localhost:4030/v2/anki/import | python3 -m json.tool
 ```
 
 **Pass criteria**
@@ -135,7 +135,7 @@ brew install mkcert   # once, if needed
 ```
 
 It installs a local CA, issues a cert for `<your-mac>.local`, and prints the
-**cert path, key path, the player origin** (`https://<mac>.local:4670`), and the
+**cert path, key path, the player origin** (`https://<mac>.local:4030`), and the
 **root CA path** (`rootCA.pem`) to put on the phone.
 
 **C. First Tauri run creates the config, then point it at TLS + the player**
@@ -171,7 +171,7 @@ something to download.)
 
 **E. Install + test the PWA** (Mac and phone on the same Wi-Fi)
 
-1. iPhone Safari → `https://<mac>.local:4670` → should load with a valid lock.
+1. iPhone Safari → `https://<mac>.local:4030` → should load with a valid lock.
 2. Gear → set the **token** (from daemon.json). Allow Local Network if prompted.
 3. Share → **Add to Home Screen**. Open the installed app.
 4. Tap **↓** on an episode → wait for ✓ (downloaded).

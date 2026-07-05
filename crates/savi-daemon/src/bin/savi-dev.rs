@@ -4,7 +4,7 @@
 //! cargo run -p savi-daemon --bin savi-dev -- [library_dir] [port] [static_dir]
 //! ```
 //!
-//! Defaults: library `~/savi-library` (created), port 4670, no static dir.
+//! Defaults: library `~/savi-library` (created), port 4030, no static dir.
 //! Prints the URL + token to paste into the player's settings drawer.
 //! Plain HTTP — fine for same-machine/dev use; the iPhone PWA path needs
 //! the TLS setup (scripts/setup-tls.sh) and the Tauri shell.
@@ -20,7 +20,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .next()
         .map(PathBuf::from)
         .unwrap_or_else(|| dirs_home().join("savi-library"));
-    let port: u16 = args.next().and_then(|p| p.parse().ok()).unwrap_or(4670);
+    let port: u16 = args.next().and_then(|p| p.parse().ok()).unwrap_or(4030);
     let static_dir = args.next().map(PathBuf::from);
 
     std::fs::create_dir_all(&library_dir)?;

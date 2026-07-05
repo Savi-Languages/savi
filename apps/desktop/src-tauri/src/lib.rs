@@ -100,7 +100,7 @@ impl DaemonSettings {
         let library_dir = data_dir.join("library");
         std::fs::create_dir_all(&library_dir)?;
         let settings = Self {
-            port: 4670,
+            port: 4030,
             token: savi_daemon::generate_token(),
             library_dir: library_dir.clone(),
             db_path: data_dir.join("savi.db"),
@@ -115,7 +115,9 @@ impl DaemonSettings {
     }
 }
 
-/// Pairing info the UI shows so the phone can connect.
+/// The embedded daemon's connection info, handed to the webview over IPC
+/// (`get_server_info`) — the Rust side is the only party that knows which
+/// port the daemon actually bound.
 #[derive(serde::Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct ServerInfo {
@@ -124,16 +126,22 @@ struct ServerInfo {
     tls: bool,
 }
 
-/// Port fallback: prefer the configured port, else walk the next few — another
-/// program may already own it. Everything downstream (ServerInfo → the client's
-/// push loop; the browser extension's discovery probe) uses the CHOSEN port, so
-/// both sides must agree on this candidate walk (extension probes the same
-/// preferred..preferred+5 range). Bind-tests with a throwaway listener on the
-/// same loopback address the daemon binds; the instant between drop and the
-/// daemon's own bind is a tolerable race on a local machine.
+/// Candidate ports, most-preferred first: 4030 ("Savi" ASCII-sum ×10, the
+/// default), 4350 ("savi"), 3070 ("SAVI"), 6880 ("Khalifa"), 8290 ("Tianxiao").
+/// None are registered or common local-dev ports. The browser extension probes
+/// the SAME list to discover the daemon — keep them in sync.
+const PORT_CANDIDATES: [u16; 5] = [4030, 4350, 3070, 6880, 8290];
+
+/// Port fallback: prefer the configured port, then walk the candidate family —
+/// another program may already own one. Everything downstream (ServerInfo →
+/// the webview; the extension's health probe) uses the CHOSEN port. Bind-tests
+/// with a throwaway listener on the same loopback address the daemon binds;
+/// the instant between drop and the daemon's own bind is a tolerable race on
+/// a local machine.
 fn pick_port(preferred: u16) -> u16 {
-    for offset in 0..6u16 {
-        let candidate = preferred.saturating_add(offset);
+    let walk =
+        std::iter::once(preferred).chain(PORT_CANDIDATES.into_iter().filter(|p| *p != preferred));
+    for candidate in walk {
         if std::net::TcpListener::bind(("127.0.0.1", candidate)).is_ok() {
             if candidate != preferred {
                 eprintln!("[savi] port {preferred} is taken — daemon moving to {candidate}");
@@ -141,7 +149,7 @@ fn pick_port(preferred: u16) -> u16 {
             return candidate;
         }
     }
-    eprintln!("[savi] ports {preferred}..{} all taken — trying {preferred} anyway", preferred + 5);
+    eprintln!("[savi] all candidate ports taken — trying {preferred} anyway");
     preferred
 }
 
