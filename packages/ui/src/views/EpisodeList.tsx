@@ -161,7 +161,7 @@ export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSe
         <div className="center-state">
           {unwired
             ? "Re-listen isn't available on this device yet — episodes live on the desktop's local daemon. (Cloud audio is on the roadmap.)"
-            : "No episodes yet — send one from the desktop app and it will show up here."}
+            : "No episodes in your library yet — capture one with the browser extension while you watch (or ingest a subtitle + audio pair) and it will show up here."}
         </div>
       )}
 
