@@ -17,6 +17,7 @@ jmdict = { version = "2", default-features = false, features = [
     "translations-eng",
     "scope-uncommon",
 ] }
+mime = "0.3"
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = "2"

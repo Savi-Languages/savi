@@ -32,7 +32,7 @@ Body is raw audio bytes, not JSON. Content-Type / Content-Length / Accept-Ranges
 
 ## Behaviour
 
-Validates `id`, resolves `AppState::audio_path` (`<library>/<id>.m4a`), 404s if absent, then hands the request to `ServeFile::oneshot` so Range/conditional headers work. Read-only; no event-store access. This is local re-listen library audio — the user-initiated capture exemption to the "ambient raw audio never stored" rule (see CLAUDE.md hard constraint #1). The `?token=` path matters here specifically: `<audio src>` can't attach an `Authorization` header.
+Validates `id`, resolves `AppState::audio_path` (`<library>/<id>.m4a`), 404s if absent, then hands the request to `ServeFile::oneshot` so Range/conditional headers work — with the Content-Type forced to **`audio/mp4`** (the registered type for AAC-in-MP4): the extension-guessed `audio/m4a` is nonstandard and WebKit/AVFoundation refuses to play it, and since this URL carries no file extension, the header is all the player has to go on. Read-only; no event-store access. This is local re-listen library audio — the user-initiated capture exemption to the "ambient raw audio never stored" rule (see CLAUDE.md hard constraint #1). The `?token=` path matters here specifically: `<audio src>` can't attach an `Authorization` header.
 
 ## Related
 

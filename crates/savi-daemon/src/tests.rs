@@ -468,6 +468,12 @@ async fn audio_serves_ranges() {
         .unwrap();
     let res = build_router(env.state.clone()).oneshot(ranged).await.unwrap();
     assert_eq!(res.status(), StatusCode::PARTIAL_CONTENT);
+    // audio/mp4, NOT the extension-guessed audio/m4a — WebKit/AVFoundation
+    // rejects the latter (the desktop webview's player broke on it).
+    assert_eq!(
+        res.headers().get(header::CONTENT_TYPE).unwrap(),
+        "audio/mp4"
+    );
     let bytes = res.into_body().collect().await.unwrap().to_bytes();
     assert_eq!(&bytes[..], b"0123");
 }

@@ -441,6 +441,17 @@ async fn get_episode(
     Ok(Json(state.load_sidecar(&id)?))
 }
 
+/// Serve `.m4a` audio as **`audio/mp4`** — the registered MIME type for AAC in
+/// an MP4 container. ServeFile's extension-based guess yields the nonstandard
+/// `audio/m4a`, which WebKit/AVFoundation rejects outright: the desktop
+/// webview's `<audio>` failed with NotSupportedError, because the audio URLs
+/// carry no file extension (`/v2/episodes/{id}/audio?token=…`), so the
+/// Content-Type is all AVFoundation has to go on. Chrome sniffs and forgives;
+/// Safari/WKWebView does not.
+fn m4a_mime() -> mime::Mime {
+    "audio/mp4".parse().expect("static mime string")
+}
+
 async fn get_audio(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
@@ -454,7 +465,7 @@ async fn get_audio(
         return Err(ApiError::not_found(format!("audio for '{id}' not found")));
     }
     // ServeFile handles Range requests (scrubbing on iOS Safari needs 206s).
-    let res = ServeFile::new(path)
+    let res = ServeFile::new_with_mime(path, &m4a_mime())
         .oneshot(req)
         .await
         .map_err(|e| ApiError::internal(format!("serve audio: {e}")))?;
@@ -1013,7 +1024,7 @@ async fn get_recap_audio(
     if !path.exists() {
         return Err(ApiError::not_found(format!("recap audio for '{id}' not found")));
     }
-    let res = ServeFile::new(path)
+    let res = ServeFile::new_with_mime(path, &m4a_mime())
         .oneshot(req)
         .await
         .map_err(|e| ApiError::internal(format!("serve recap audio: {e}")))?;
@@ -1316,7 +1327,7 @@ async fn get_take_audio(
     if !path.exists() {
         return Err(ApiError::not_found(format!("take '{take_id}' not found")));
     }
-    let res = ServeFile::new(path)
+    let res = ServeFile::new_with_mime(path, &m4a_mime())
         .oneshot(req)
         .await
         .map_err(|e| ApiError::internal(format!("serve take audio: {e}")))?;
