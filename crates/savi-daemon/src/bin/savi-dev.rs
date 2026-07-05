@@ -43,7 +43,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     };
     let state = AppState::new(config)?;
 
-    let addr: std::net::SocketAddr = ([0, 0, 0, 0], port).into();
+    let addr: std::net::SocketAddr = ([127, 0, 0, 1], port).into();
     println!("savi dev daemon");
     println!("  library : {}", library_dir.display());
     println!("  url     : http://localhost:{port}  (LAN: http://<this-mac>.local:{port})");

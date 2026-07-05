@@ -2,7 +2,7 @@
 
 Per-endpoint reference for the always-on daemon the Tauri shell embeds. The daemon serves the player SPA, episode/recap media, the dictionary, and the event store (TLS termination is the shell's concern). It owns **Level 1** capture and runs **Level-2** projections through `savi-core` (`vocab::report`/`buckets`, `synthesis::synthesize`).
 
-It binds the **LAN interface today** (see [Auth & posture](#auth--posture) for why, and where it's headed).
+It binds **loopback only** (`127.0.0.1`; see [Auth & posture](#auth--posture)).
 
 > New here? See the [concepts primer](../README.md) — it defines Level 1/Level 2, surface vs lemma, `TokenEncounter`/`LearningAction`, the New/WordBox/Known buckets, and the sync `seq` cursor that these docs lean on.
 
@@ -10,7 +10,7 @@ It binds the **LAN interface today** (see [Auth & posture](#auth--posture) for w
 
 - **Every API route is behind the bearer-token middleware** (`crates/savi-daemon/src/lib.rs::auth`). Supply the shared token as `Authorization: Bearer <token>` **or** `?token=<token>` — the query form exists because the `<audio>` element can't set headers. There is no unauthenticated mode; a bad/missing token returns `401`.
 - The static player shell (SPA) is served same-origin and is deliberately UNauthenticated — it is just app code; the API and media stay behind the token.
-- **Posture — current vs. intended.** *Today* the daemon **binds the LAN interface** so the user's phone can fetch re-listen audio directly off their machine. The *restructure (in progress)* moves it to **localhost-only + an Origin allowlist**; phone audio then comes from the cloud instead, not over the LAN. Both statements are true at different points on the same timeline. Either way, ambient raw audio never leaves the device; the served `.m4a`s are the user-initiated re-listen library (the scoped exemption — see `CLAUDE.md` hard constraints).
+- **Posture.** The daemon binds **`127.0.0.1` only** — its clients are the desktop webview and the browser extension on the same machine. (Pre-restructure it bound the LAN so a phone could stream re-listen audio directly; phone audio arrives via the cloud instead.) Loopback is NOT a trust boundary — any local process, and via CSRF any website the user visits, can reach these routes — hence the mandatory token. If the daemon's port is taken, the desktop shell walks `preferred..preferred+5` and binds the first free port; clients follow via `get_server_info` (webview) or a token-authed `/v2/health` probe over the same range (extension). Ambient raw audio never leaves the device; the served `.m4a`s are the user-initiated re-listen library (the scoped exemption — see `CLAUDE.md` hard constraints).
 
 ## Two-level event model
 

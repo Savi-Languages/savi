@@ -129,12 +129,12 @@ struct ServerInfo {
 /// push loop; the browser extension's discovery probe) uses the CHOSEN port, so
 /// both sides must agree on this candidate walk (extension probes the same
 /// preferred..preferred+5 range). Bind-tests with a throwaway listener on the
-/// same wildcard address the daemon binds; the instant between drop and the
+/// same loopback address the daemon binds; the instant between drop and the
 /// daemon's own bind is a tolerable race on a local machine.
 fn pick_port(preferred: u16) -> u16 {
     for offset in 0..6u16 {
         let candidate = preferred.saturating_add(offset);
-        if std::net::TcpListener::bind(("0.0.0.0", candidate)).is_ok() {
+        if std::net::TcpListener::bind(("127.0.0.1", candidate)).is_ok() {
             if candidate != preferred {
                 eprintln!("[savi] port {preferred} is taken — daemon moving to {candidate}");
             }
@@ -188,7 +188,7 @@ pub fn run() {
             };
             let state = savi_daemon::AppState::new(server_config)
                 .map_err(|e| format!("daemon state: {e}"))?;
-            let addr: std::net::SocketAddr = ([0, 0, 0, 0], port).into();
+            let addr: std::net::SocketAddr = ([127, 0, 0, 1], port).into();
             let static_dir = settings.static_dir.clone();
             tauri::async_runtime::spawn(async move {
                 if let Err(e) = savi_daemon::serve(state, addr, tls, static_dir).await {

@@ -1,15 +1,19 @@
 //! Savi daemon: the always-on HTTP server the Tauri shell embeds.
 //!
-//! Topology (docs/immersion-loop-design.md → Runtime topology): binds the
-//! LAN interface, serves the player + episode media, receives events back
-//! from the player, runs ingest (condense) and Anki import off the request
-//! thread. TLS termination is the shell's concern (axum-server +
-//! mkcert-issued cert for a stable mDNS hostname); tests run plain HTTP.
+//! Topology: binds **loopback only** (127.0.0.1) — its clients are the desktop
+//! webview and the browser extension on the same machine. (It bound the LAN
+//! interface pre-restructure so a phone could stream re-listen audio directly;
+//! phone audio now arrives via the cloud instead.) Serves episode media,
+//! receives capture/events, runs ingest (condense) and Anki import off the
+//! request thread. `serve()` still takes the bind address + optional TLS from
+//! the caller, so tests and dev binaries choose their own.
 //!
 //! Auth: every route requires the shared bearer token — either
 //! `Authorization: Bearer <token>` or `?token=<token>` (the `<audio>`
-//! element cannot set headers). This serves personal audio and accepts
-//! writes from anything on the LAN; the token is not optional.
+//! element cannot set headers). Loopback is not a trust boundary: any local
+//! process — and, via CSRF, any website the user visits — can hit these
+//! routes, and they serve personal audio and accept writes; the token is
+//! not optional.
 
 // Level-1 + serving + dictionary modules, absorbed from savi-core in the strip.
 pub mod annotate;
