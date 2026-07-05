@@ -5,11 +5,11 @@ Language-learning app for self-directed adult learners. The desktop app passivel
 ## Layout
 
 - `crates/savi-core` — plain Rust library: event types, per-language analyzers, Level-2 projections (never depends on Tauri/UI)
-- `crates/savi-daemon` — the daemon: localhost API, Level-1 capture, local SQLite replica, sync client
+- `crates/savi-daemon` — the daemon: localhost API, Level-1 capture, a local SQLite outbox the client drains to the cloud (holds no cloud credential)
 - `crates/savi-cloud` — all-Rust (axum) cloud: Postgres source-of-truth, Level-2 via savi-core, Supabase JWT auth
-- `apps/desktop` — Tauri 2 shell (hosts the shared UI over the local daemon)
+- `apps/desktop` — Tauri 2 shell: the shared UI as a cloud client + the embedded daemon (re-listen + outbox push)
 - `apps/web` — browser client: the shared UI pointed at the cloud
-- `packages/ui` — shared learning UI / offline-capable PWA (used by both shells)
+- `packages/ui` — shared learning UI + `ApiClient` SDK + auth helpers (a pure library; both shells render it)
 - `packages/shared` — TS mirrors of Rust event/stats types
 
 See [CLAUDE.md](CLAUDE.md) for the full architecture and the cloud-centric restructure.
@@ -45,3 +45,47 @@ pnpm dev:remote:web      # run web app
 - **Cloud** (`savi-cloud`) runs on Google Cloud Run; **web** (`apps/web`) on Firebase Hosting at <https://savi-languages-prod.web.app>, which also proxies `/v2/**` to the cloud (same origin — no CORS).
 - **Merge to `main` auto-deploys** both, via GitHub Actions ([deploy-cloud.yml](.github/workflows/deploy-cloud.yml), [deploy-web.yml](.github/workflows/deploy-web.yml)).
 - **PR previews:** every PR gets a Firebase preview channel automatically; add the **`backend preview`** label to a PR to also spin up a no-traffic Cloud Run preview. Setup + details in [docs/ci-cd.md](docs/ci-cd.md).
+
+## Domains & URLs
+
+The API's canonical address is **`https://savi.tianxiaocao.com`** — a Firebase
+Hosting **custom domain** whose `/v2/**` rewrite targets Cloud Run **by
+`serviceId`** ([firebase.json](firebase.json)). Clients (desktop, dev scripts,
+prod web same-origin) all use the domain, never the raw `run.app` URL. The
+domain mapping itself lives OUTSIDE the repo: Firebase Console → Hosting →
+Custom domains, plus DNS records at the domain's DNS host.
+
+The raw Cloud Run host appears in exactly one place — the GitHub Actions
+variable **`SAVI_CLOUD_RUN_HOST`** — because PR-preview **tagged revisions**
+(`https://pr-N---<host>`) are only reachable directly; the proxy always hits
+the live revision. Do NOT set it to the domain (backend previews would silently
+test against production).
+
+### Checklist: switching the custom domain
+
+1. **Firebase Console** — Hosting → Custom domains → add the new domain to the
+   `savi-languages-prod` site; complete DNS verification + `A`/`AAAA` records at
+   the DNS host. (The old domain can stay connected during the transition.)
+2. **Supabase** — Auth → URL Configuration: update the **Site URL** (+ redirect
+   allowlist) if email confirmation / magic links are on.
+3. **Repo** — replace the domain in:
+   - [package.json](package.json) `dev:remote:*` scripts
+   - [apps/desktop/.env.example](apps/desktop/.env.example) + each machine's
+     `apps/desktop/.env.local`
+   - the Tauri HTTP scope:
+     [apps/desktop/src-tauri/capabilities/default.json](apps/desktop/src-tauri/capabilities/default.json)
+4. **Unchanged:** `SAVI_CLOUD_RUN_HOST` (see above) and the cloud's CORS
+   allowlist (it lists the `*.web.app` preview origins; prod is same-origin, so
+   the vanity domain never appears in it).
+
+### Checklist: Cloud Run changes
+
+Clients need **no** edits in any of these cases (the domain re-resolves via the
+`serviceId` rewrite):
+
+| Change | Update |
+| --- | --- |
+| New revision / redeploy / new URL hash | nothing |
+| Service **renamed** | `serviceId` in [firebase.json](firebase.json); `SERVICE` in [deploy-cloud.yml](.github/workflows/deploy-cloud.yml); `SAVI_CLOUD_RUN_HOST` |
+| **Region** moved | `region` in [firebase.json](firebase.json); `REGION` in deploy-cloud.yml; `SAVI_CLOUD_RUN_HOST` (the host embeds the region) |
+| Image repo moved | `IMAGE_BASE` in deploy-cloud.yml + the README deploy snippet (`IMG_REGION`) |
