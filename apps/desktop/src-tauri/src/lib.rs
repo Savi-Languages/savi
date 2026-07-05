@@ -139,8 +139,10 @@ const PORT_CANDIDATES: [u16; 5] = [4030, 4350, 3070, 6880, 8290];
 /// the instant between drop and the daemon's own bind is a tolerable race on
 /// a local machine.
 fn pick_port(preferred: u16) -> u16 {
-    let walk =
-        std::iter::once(preferred).chain(PORT_CANDIDATES.into_iter().filter(|p| *p != preferred));
+    // Configured port → the named family → preferred+1..+5 as a last resort.
+    let walk = std::iter::once(preferred)
+        .chain(PORT_CANDIDATES.into_iter().filter(move |p| *p != preferred))
+        .chain((1..=5u16).map(move |off| preferred.saturating_add(off)));
     for candidate in walk {
         if std::net::TcpListener::bind(("127.0.0.1", candidate)).is_ok() {
             if candidate != preferred {
