@@ -24,7 +24,7 @@ Data flow: platform capture adapter → VAD → local Whisper → tokenize → *
 ## Commands
 
 - `pnpm dev` (= `pnpm tauri dev`) — run the desktop app (window + tray); the faithful desktop replica
-- `pnpm dev:web` — run the web app (`apps/web`) dev server; the faithful web replica. (`@savi/ui` has no dev server of its own — it's a pure library; run the UI through a host.)
+- `pnpm dev:web` — run the web app (`apps/web`) dev server; the faithful web replica. (`@savi/ui` has no dev server of its own — it's a pure library; run the UI through a host.) Vite proxies `/v2` same-origin to a local cloud (`SAVI_CLOUD_PROXY`, default `http://localhost:8080`) — mirroring prod's Firebase proxy; full recipe in crates/savi-cloud/README.md → "The full dev stack".
 - `pnpm tauri build` — local unsigned bundle (target/release/bundle/macos)
 - `cargo test -p savi-core` — fast core test loop (use this; `cargo test --workspace` needs apps/desktop/dist to exist)
 - `pnpm install` → if it reports ignored build scripts, run `pnpm approve-builds`

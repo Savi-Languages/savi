@@ -78,11 +78,30 @@ A `Store` trait with two impls:
 SAVI_ALLOW_DEV_AUTH=1 cargo run -p savi-cloud
 curl -H 'Authorization: Bearer dev:me' localhost:8080/v2/words/ja/report
 
+# No DB, REAL auth (JWKS is public — no secret needed). Real app logins verify;
+# data is in-memory and resets on restart. The right mode for app-driven dev:
+SUPABASE_JWKS_URL=https://<project-ref>.supabase.co/auth/v1/.well-known/jwks.json \
+  cargo run -p savi-cloud
+
 # With Postgres (Supabase):
 export DATABASE_URL=postgres://...           # Supabase connection string
 export SUPABASE_JWT_SECRET=...               # Project Settings → API → JWT secret
 cargo run -p savi-cloud --features postgres  # applies migrations/0001_init.sql on boot
 ```
+
+### The full dev stack (local cloud + dev web + dev desktop)
+
+1. **Cloud** — the JWKS + in-memory line above (or `--features postgres` after
+   `set -a && . ./crates/savi-cloud/.env && set +a` to hit the real Supabase DB).
+2. **Web** — `pnpm dev:web`. The Vite dev server proxies `/v2` same-origin to
+   `http://localhost:8080` (override: `SAVI_CLOUD_PROXY=<url> pnpm dev:web`),
+   mirroring the production Firebase proxy — no CORS, no env change.
+3. **Desktop** — set `VITE_SAVI_API_URL=http://localhost:8080` in
+   `apps/desktop/.env.local` and run `pnpm dev` (restart to pick up env edits;
+   revert the line to point back at the deployed cloud).
+
+Both apps sign in with the real Supabase login either way; only the backend the
+JWT is sent to changes.
 
 ## Provision (Supabase)
 
