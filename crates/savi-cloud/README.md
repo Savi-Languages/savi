@@ -93,7 +93,7 @@ cargo run -p savi-cloud --features postgres  # applies migrations/0001_init.sql 
 
 **Shorthand:** `pnpm dev:local:desktop` or `pnpm dev:local:web` does all of the
 below in one command — it reuses a cloud already serving on :8080, else spawns
-the in-memory one and stops it when the app exits. Append `-- --db` to run the
+the in-memory one and stops it when the app exits. Append `--db` to run the
 spawned cloud against the **real Supabase Postgres** instead (loads
 `crates/savi-cloud/.env`; writes are live). See `scripts/dev-local.sh`. (To run
 an app against the **deployed** cloud instead, use `pnpm dev:remote:desktop` /

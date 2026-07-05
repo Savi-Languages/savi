@@ -32,7 +32,7 @@ Local run with local backend:
 pnpm dev:local:desktop  # run desktop app
 pnpm dev:local:web      # run web app
 ```
-Add a trailing `-- --db` to the above commands to link to the prod Supabase database.
+Add a trailing `--db` to the above commands to link to the prod Supabase database.
 
 Local run with remote (deployed prod) backend:
 ```sh
