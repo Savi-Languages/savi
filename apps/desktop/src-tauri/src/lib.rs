@@ -124,6 +124,27 @@ struct ServerInfo {
     tls: bool,
 }
 
+/// Port fallback: prefer the configured port, else walk the next few — another
+/// program may already own it. Everything downstream (ServerInfo → the client's
+/// push loop; the browser extension's discovery probe) uses the CHOSEN port, so
+/// both sides must agree on this candidate walk (extension probes the same
+/// preferred..preferred+5 range). Bind-tests with a throwaway listener on the
+/// same wildcard address the daemon binds; the instant between drop and the
+/// daemon's own bind is a tolerable race on a local machine.
+fn pick_port(preferred: u16) -> u16 {
+    for offset in 0..6u16 {
+        let candidate = preferred.saturating_add(offset);
+        if std::net::TcpListener::bind(("0.0.0.0", candidate)).is_ok() {
+            if candidate != preferred {
+                eprintln!("[savi] port {preferred} is taken — daemon moving to {candidate}");
+            }
+            return candidate;
+        }
+    }
+    eprintln!("[savi] ports {preferred}..{} all taken — trying {preferred} anyway", preferred + 5);
+    preferred
+}
+
 #[tauri::command]
 fn get_server_info(state: tauri::State<ServerInfo>) -> ServerInfo {
     state.inner().clone()
@@ -150,8 +171,9 @@ pub fn run() {
                 _ => None,
             };
             let scheme = if tls.is_some() { "https" } else { "http" };
+            let port = pick_port(settings.port);
             let info = ServerInfo {
-                url: format!("{scheme}://localhost:{}", settings.port),
+                url: format!("{scheme}://localhost:{port}"),
                 token: settings.token.clone(),
                 tls: tls.is_some(),
             };
@@ -166,7 +188,7 @@ pub fn run() {
             };
             let state = savi_daemon::AppState::new(server_config)
                 .map_err(|e| format!("daemon state: {e}"))?;
-            let addr: std::net::SocketAddr = ([0, 0, 0, 0], settings.port).into();
+            let addr: std::net::SocketAddr = ([0, 0, 0, 0], port).into();
             let static_dir = settings.static_dir.clone();
             tauri::async_runtime::spawn(async move {
                 if let Err(e) = savi_daemon::serve(state, addr, tls, static_dir).await {
