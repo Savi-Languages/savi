@@ -13,7 +13,9 @@ import { PlaybackPositions } from "./playbackPosition";
 // gives re-listen a cloud source. Keeping them separate is why an episodes
 // failure now names the daemon and a words failure names the cloud.
 export const api = new ApiClient();
-export const daemonApi = new ApiClient();
+// Own storage namespace — sharing keys with `api` clobbered the daemon's LAN
+// token with the cloud JWT (daemon then 401'd every re-listen call).
+export const daemonApi = new ApiClient({ storagePrefix: "savi.daemon." });
 export const queue = new OfflineQueue(createQueueStore());
 
 /** Per-episode resume points (localStorage), so a reload picks up where the

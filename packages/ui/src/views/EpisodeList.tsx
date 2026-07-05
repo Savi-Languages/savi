@@ -37,7 +37,15 @@ export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSe
     });
   }, []);
 
+  // No daemon configured on this host (web today) — that's an expected state,
+  // not an error: don't fire a doomed request, say what's missing.
+  const unwired = !api.hasBaseUrl;
+
   const load = useCallback(() => {
+    if (unwired) {
+      setEpisodes([]);
+      return;
+    }
     setError(null);
     setEpisodes(null);
     setOffline(false);
@@ -74,7 +82,7 @@ export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSe
           setError(describeError(e));
         }
       });
-  }, []);
+  }, [unwired]);
 
   useEffect(load, [load]);
 
@@ -151,7 +159,9 @@ export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSe
 
       {error === null && episodes !== null && episodes.length === 0 && (
         <div className="center-state">
-          No episodes yet — send one from the desktop app and it will show up here.
+          {unwired
+            ? "Re-listen isn't available on this device yet — episodes live on the desktop's local daemon. (Cloud audio is on the roadmap.)"
+            : "No episodes yet — send one from the desktop app and it will show up here."}
         </div>
       )}
 

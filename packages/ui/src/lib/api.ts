@@ -24,6 +24,9 @@ import type {
   WordsReport,
 } from "./types";
 
+// Default storage keys (the cloud client's). Every ApiClient instance MUST get
+// its own `storagePrefix` — two instances sharing keys silently clobber each
+// other's baseUrl/token (the cloud JWT overwrote the daemon's LAN token).
 export const BASE_URL_KEY = "savi.baseUrl";
 export const TOKEN_KEY = "savi.token";
 
@@ -107,12 +110,18 @@ export interface ApiClientOptions {
   fetchFn?: typeof fetch;
   storage?: KeyValueStore;
   defaultOrigin?: string;
+  /** Namespace for the persisted baseUrl/token keys (default `"savi."`). Give
+   *  every additional instance its own prefix (e.g. `"savi.daemon."`) so two
+   *  clients never share — and clobber — each other's stored config. */
+  storagePrefix?: string;
 }
 
 export class ApiClient {
   private fetchFn: typeof fetch;
   private readonly storage: KeyValueStore;
   private readonly defaultOrigin: string;
+  private readonly baseUrlKey: string;
+  private readonly tokenKey: string;
 
   constructor(options: ApiClientOptions = {}) {
     // Wrap instead of referencing fetch directly: an unbound window.fetch
@@ -120,27 +129,37 @@ export class ApiClient {
     this.fetchFn = options.fetchFn ?? ((input, init) => fetch(input, init));
     this.storage = options.storage ?? defaultStorage();
     this.defaultOrigin = options.defaultOrigin ?? defaultOriginFallback();
+    const prefix = options.storagePrefix ?? "savi.";
+    this.baseUrlKey = `${prefix}baseUrl`;
+    this.tokenKey = `${prefix}token`;
   }
 
   get baseUrl(): string {
-    const stored = this.storage.getItem(BASE_URL_KEY)?.trim();
+    const stored = this.storage.getItem(this.baseUrlKey)?.trim();
     return (stored || this.defaultOrigin).replace(/\/+$/, "");
+  }
+
+  /** True once a base URL has been explicitly configured (stored), as opposed
+   *  to falling back to the page origin. Views use this to tell "backend not
+   *  wired up on this host" apart from "backend down". */
+  get hasBaseUrl(): boolean {
+    return Boolean(this.storage.getItem(this.baseUrlKey)?.trim());
   }
 
   setBaseUrl(url: string): void {
     const v = url.trim();
-    if (v) this.storage.setItem(BASE_URL_KEY, v);
-    else this.storage.removeItem(BASE_URL_KEY);
+    if (v) this.storage.setItem(this.baseUrlKey, v);
+    else this.storage.removeItem(this.baseUrlKey);
   }
 
   get token(): string | null {
-    return this.storage.getItem(TOKEN_KEY);
+    return this.storage.getItem(this.tokenKey);
   }
 
   setToken(token: string): void {
     const v = token.trim();
-    if (v) this.storage.setItem(TOKEN_KEY, v);
-    else this.storage.removeItem(TOKEN_KEY);
+    if (v) this.storage.setItem(this.tokenKey, v);
+    else this.storage.removeItem(this.tokenKey);
   }
 
   /** Swap the underlying fetch after construction. The desktop host injects a

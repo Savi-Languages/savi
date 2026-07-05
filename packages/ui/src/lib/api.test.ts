@@ -347,6 +347,37 @@ describe("typed endpoint helpers", () => {
   });
 });
 
+describe("storage prefixes", () => {
+  it("two clients with distinct prefixes never clobber each other (cloud JWT vs daemon LAN token)", () => {
+    const storage = new MemoryStorage();
+    const cloud = new ApiClient({ storage, defaultOrigin: "http://origin.local" });
+    const daemon = new ApiClient({
+      storage,
+      defaultOrigin: "http://origin.local",
+      storagePrefix: "savi.daemon.",
+    });
+
+    cloud.setBaseUrl("https://cloud.example");
+    cloud.setToken("jwt");
+    daemon.setBaseUrl("http://localhost:4670");
+    daemon.setToken("lan-token");
+
+    expect(cloud.baseUrl).toBe("https://cloud.example");
+    expect(cloud.token).toBe("jwt");
+    expect(daemon.baseUrl).toBe("http://localhost:4670");
+    expect(daemon.token).toBe("lan-token");
+  });
+
+  it("hasBaseUrl distinguishes configured from origin-fallback", () => {
+    const { client } = makeClient();
+    expect(client.hasBaseUrl).toBe(false);
+    client.setBaseUrl("https://cloud.example");
+    expect(client.hasBaseUrl).toBe(true);
+    client.setBaseUrl("");
+    expect(client.hasBaseUrl).toBe(false);
+  });
+});
+
 describe("granular request errors", () => {
   it("throws ApiError(0) with the URL when the host is unreachable", async () => {
     const storage = new MemoryStorage();
