@@ -299,6 +299,15 @@ export class ApiClient {
     return this.postJson<MarkKnownResponse>("/v2/words/mark-known", payload);
   }
 
+  /** Durably set an episode's language (daemon: sidecar + capture metadata,
+   *  so take-rebuilds keep it). Used to tag null-lang captures. */
+  setEpisodeLang(episodeId: string, lang: string): Promise<{ ok: boolean; lang: string }> {
+    return this.postJson<{ ok: boolean; lang: string }>(
+      `/v2/episodes/${encodeURIComponent(episodeId)}/lang`,
+      { lang },
+    );
+  }
+
   wordsReport(lang: string): Promise<WordsReport> {
     return this.getJson<WordsReport>(`/v2/words/${encodeURIComponent(lang)}/report`);
   }

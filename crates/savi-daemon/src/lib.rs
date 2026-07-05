@@ -233,6 +233,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/auth/trust", post(post_auth_trust))
         .route("/v2/episodes", get(list_episodes))
         .route("/v2/episodes/{id}", get(get_episode))
+        .route("/v2/episodes/{id}/lang", post(post_episode_lang))
         .route("/v2/episodes/{id}/audio", get(get_audio))
         .route("/v2/episodes/{id}/synthesis", get(get_synthesis))
         .route("/v2/episodes/{id}/annotated", get(get_annotated))
@@ -452,6 +453,59 @@ async fn get_episode(
     Path(id): Path<String>,
 ) -> Result<Json<Sidecar>, ApiError> {
     Ok(Json(state.load_sidecar(&id)?))
+}
+
+#[derive(serde::Deserialize)]
+struct EpisodeLangBody {
+    lang: String,
+}
+
+/// `POST /v2/episodes/{id}/lang` — set an episode's language, durably.
+///
+/// Captures whose subtitle language is unknown (sideloaded subs) store
+/// `lang: null`; the client tags those with the app's current language mode.
+/// Written to BOTH the sidecar (what list/report reads) and the capture's
+/// `.episodes/<captureId>/episode.json` (what a take-rebuild regenerates the
+/// sidecar from) — a sidecar-only edit is silently undone by the next rebuild.
+async fn post_episode_lang(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    Json(body): Json<EpisodeLangBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if !valid_id(&id) {
+        return Err(ApiError::bad_request("invalid episode id"));
+    }
+    let lang = body.lang.trim().to_lowercase();
+    if lang.is_empty() || lang.len() > 8 || !lang.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Err(ApiError::bad_request("invalid lang"));
+    }
+
+    // Sidecar — via serde_json::Value to preserve fields this build ignores.
+    let sidecar_path = state.sidecar_path(&id);
+    let raw = std::fs::read_to_string(&sidecar_path)
+        .map_err(|_| ApiError::not_found(format!("episode '{id}' not found")))?;
+    let mut sidecar: serde_json::Value =
+        serde_json::from_str(&raw).map_err(|e| ApiError::internal(format!("sidecar parse: {e}")))?;
+    sidecar["lang"] = serde_json::Value::String(lang.clone());
+    std::fs::write(&sidecar_path, serde_json::to_string_pretty(&sidecar).unwrap())
+        .map_err(|e| ApiError::internal(format!("sidecar write: {e}")))?;
+
+    // The capture metadata (if this episode came from a capture): match on
+    // libraryId so future take-rebuilds regenerate the sidecar WITH the lang.
+    let captures_dir = state.config.library_dir.join(".episodes");
+    if let Ok(entries) = std::fs::read_dir(&captures_dir) {
+        for entry in entries.flatten() {
+            let meta_path = entry.path().join("episode.json");
+            let Ok(meta_raw) = std::fs::read_to_string(&meta_path) else { continue };
+            let Ok(mut meta) = serde_json::from_str::<serde_json::Value>(&meta_raw) else { continue };
+            if meta["libraryId"].as_str() == Some(id.as_str()) {
+                meta["lang"] = serde_json::Value::String(lang.clone());
+                let _ = std::fs::write(&meta_path, serde_json::to_string_pretty(&meta).unwrap());
+            }
+        }
+    }
+
+    Ok(Json(serde_json::json!({ "ok": true, "lang": lang })))
 }
 
 /// Serve `.m4a` audio as **`audio/mp4`** — the registered MIME type for AAC in

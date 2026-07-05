@@ -1385,3 +1385,25 @@ async fn info_reports_version_and_build_stamp_behind_auth() {
     let res = build_router(env.state.clone()).oneshot(bare).await.unwrap();
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn episode_lang_tag_updates_sidecar_durably() {
+    let env = test_env();
+    write_sidecar(&env, "ep-null", None, &[(0, "hola mundo", 0, 1000)]);
+
+    let (status, body) =
+        send(&env, post_json("/v2/episodes/ep-null/lang", serde_json::json!({ "lang": "ES" }))).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["lang"], "es"); // normalized lowercase
+
+    let (_, listed) = send(&env, get("/v2/episodes")).await;
+    assert_eq!(listed["episodes"][0]["lang"], "es");
+
+    // Garbage lang / unknown episode → 4xx.
+    let (status, _) =
+        send(&env, post_json("/v2/episodes/ep-null/lang", serde_json::json!({ "lang": "e s!" }))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) =
+        send(&env, post_json("/v2/episodes/nope/lang", serde_json::json!({ "lang": "es" }))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

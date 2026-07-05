@@ -50,6 +50,27 @@ export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSe
   const lang = useAppLang();
   const visibleEpisodes = episodes?.filter((ep) => ep.lang == null || ep.lang === lang) ?? null;
 
+  // Auto-tag null-lang episodes with the CURRENT language mode (founder call:
+  // you're normally in the language you're capturing). Durable on the daemon
+  // (sidecar + capture metadata), optimistic in local state; mislabels are
+  // correctable — tagging again just rewrites the metadata. Runs before any
+  // playback, so heard events carry the tagged language.
+  useEffect(() => {
+    if (episodes === null) return;
+    for (const ep of episodes) {
+      if (ep.lang != null) continue;
+      api
+        .setEpisodeLang(ep.id, lang)
+        .then(({ lang: tagged }) => {
+          if (!aliveRef.current) return;
+          setEpisodes((prev) => prev?.map((e) => (e.id === ep.id ? { ...e, lang: tagged } : e)) ?? prev);
+        })
+        .catch(() => {
+          // Offline / cached list — stays null (still visible everywhere).
+        });
+    }
+  }, [episodes, lang]);
+
   const load = useCallback(() => {
     if (unwired) {
       setEpisodes([]);
