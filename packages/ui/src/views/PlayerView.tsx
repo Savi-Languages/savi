@@ -435,7 +435,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
           </button>
         )}
         <button className="icon-btn synthesis-btn" aria-label="Synthesis report" onClick={onSynthesis}>
-          語
+          📖
         </button>
       </header>
 

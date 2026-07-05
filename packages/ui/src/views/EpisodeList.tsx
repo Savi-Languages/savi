@@ -142,7 +142,7 @@ export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSe
       <header className="topbar">
         <h1 className="topbar-title">savi</h1>
         <button className="icon-btn words-btn" aria-label="Word box" onClick={onOpenWords}>
-          箱
+          📦
         </button>
         <button className="icon-btn" aria-label="Settings" onClick={onOpenSettings}>
           ⚙︎
