@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { LANGS, setAppLang, useAppLang } from "../lib/appLang";
 import { api, daemonApi, queue } from "../lib/instances";
 
 interface Props {
@@ -15,6 +16,11 @@ interface Props {
 export default function SettingsDrawer({ open, onClose, onSignOut }: Props) {
   const [queued, setQueued] = useState(0);
   const [status, setStatus] = useState<string | null>(null);
+  // App-wide language mode — filters words, episodes, everything.
+  const lang = useAppLang();
+  // A stored value may predate the fixed list (or be hand-edited) — keep it
+  // selectable instead of silently snapping to another language.
+  const langOptions = LANGS.includes(lang) ? LANGS : [lang, ...LANGS];
 
   useEffect(() => {
     if (!open) return;
@@ -44,6 +50,22 @@ export default function SettingsDrawer({ open, onClose, onSignOut }: Props) {
       <div className="drawer-backdrop" onClick={onClose} />
       <div className="drawer" role="dialog" aria-label="Settings">
         <h2 className="drawer-title">Settings</h2>
+
+        <div className="field">
+          <label htmlFor="savi-lang">Language</label>
+          <select
+            id="savi-lang"
+            className="lang-select"
+            value={lang}
+            onChange={(e) => setAppLang(e.target.value)}
+          >
+            {langOptions.map((code) => (
+              <option key={code} value={code}>
+                {code}
+              </option>
+            ))}
+          </select>
+        </div>
 
         <div className="row-between">
           <span>

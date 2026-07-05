@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useAppLang } from "../lib/appLang";
 import { formatDuration } from "../lib/format";
 import { describeError } from "../lib/api";
 import { daemonApi as api, episodeCache } from "../lib/instances";
@@ -40,6 +41,11 @@ export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSe
   // No daemon configured on this host (web today) — that's an expected state,
   // not an error: don't fire a doomed request, say what's missing.
   const unwired = !api.hasBaseUrl;
+
+  // App-wide language mode (set in Settings) filters the library like it
+  // filters words. The full list stays cached; switching is instant.
+  const lang = useAppLang();
+  const visibleEpisodes = episodes?.filter((ep) => ep.lang === lang) ?? null;
 
   const load = useCallback(() => {
     if (unwired) {
@@ -157,15 +163,17 @@ export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSe
 
       {error === null && episodes === null && <div className="center-state">Loading…</div>}
 
-      {error === null && episodes !== null && episodes.length === 0 && (
+      {error === null && visibleEpisodes !== null && visibleEpisodes.length === 0 && (
         <div className="center-state">
           {unwired
             ? "Re-listen isn't available on this device yet — episodes live on the desktop's local daemon. (Cloud audio is on the roadmap.)"
-            : "No episodes in your library yet — capture one with the browser extension while you watch (or ingest a subtitle + audio pair) and it will show up here."}
+            : episodes !== null && episodes.length > 0
+              ? `No “${lang}” episodes — the library has ${episodes.length} in other languages. Switch language in settings.`
+              : "No episodes in your library yet — capture one with the browser extension while you watch (or ingest a subtitle + audio pair) and it will show up here."}
         </div>
       )}
 
-      {error === null && episodes !== null && episodes.length > 0 && (
+      {error === null && visibleEpisodes !== null && visibleEpisodes.length > 0 && (
         <main className="episode-list">
           {offline && (
             <p className="offline-hint">
@@ -175,7 +183,7 @@ export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSe
               </button>
             </p>
           )}
-          {episodes.map((ep) => (
+          {visibleEpisodes.map((ep) => (
             <div key={ep.id} className="episode-card">
               <button className="episode-open" onClick={() => onOpen(ep)}>
                 <span className="episode-title">{ep.title}</span>

@@ -1,27 +1,17 @@
 import { useEffect, useState } from "react";
+import { useAppLang } from "../lib/appLang";
 import { api, drainSoon, queue } from "../lib/instances";
 import type { LemmaSummary, WordsReport } from "../lib/types";
 import { orderLemmas } from "../lib/wordsReport";
-
-const LANG_KEY = "savi.lang";
-/** Daemon ships a ja analyzer today; the report route is store-only, so any
- * language with recorded word events works. */
-const LANGS = ["ja", "en", "es", "fr", "de", "ko", "zh"];
-
-function storedLang(): string {
-  try {
-    return localStorage.getItem(LANG_KEY)?.trim() || "ja";
-  } catch {
-    return "ja";
-  }
-}
 
 interface Props {
   onBack(): void;
 }
 
 export default function WordsView({ onBack }: Props) {
-  const [lang, setLang] = useState(storedLang);
+  // App-wide language mode (set in Settings) — filters this report like
+  // everything else.
+  const lang = useAppLang();
   const [report, setReport] = useState<WordsReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -45,15 +35,6 @@ export default function WordsView({ onBack }: Props) {
     };
   }, [lang, reloadNonce]);
 
-  const changeLang = (next: string) => {
-    try {
-      localStorage.setItem(LANG_KEY, next);
-    } catch {
-      // private-mode storage failure is fine — the choice just won't persist
-    }
-    setLang(next);
-  };
-
   const markKnown = (entry: LemmaSummary) => {
     // Optimistic removal — the daemon write rides the offline queue.
     setRemoved((prev) => new Set(prev).add(entry.lemma));
@@ -62,10 +43,6 @@ export default function WordsView({ onBack }: Props) {
 
   const visible = (entries: LemmaSummary[]) =>
     orderLemmas(entries.filter((e) => !removed.has(e.lemma)));
-
-  // The stored value may predate the fixed list (or be hand-edited) — keep
-  // it selectable instead of silently snapping to another language.
-  const langOptions = LANGS.includes(lang) ? LANGS : [lang, ...LANGS];
 
   return (
     <div className="screen">
@@ -82,22 +59,6 @@ export default function WordsView({ onBack }: Props) {
           ↻
         </button>
       </header>
-
-      <div className="words-toolbar">
-        <label htmlFor="savi-lang">Language</label>
-        <select
-          id="savi-lang"
-          className="lang-select"
-          value={lang}
-          onChange={(e) => changeLang(e.target.value)}
-        >
-          {langOptions.map((code) => (
-            <option key={code} value={code}>
-              {code}
-            </option>
-          ))}
-        </select>
-      </div>
 
       {error !== null && (
         <div className="center-state">
