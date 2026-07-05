@@ -112,6 +112,15 @@ Manually, the pieces are:
 Both apps sign in with the real Supabase login either way; only the backend the
 JWT is sent to changes.
 
+**⚠ In-memory cloud eats outbox pushes.** The desktop's push loop drains the
+daemon outbox into whatever cloud the app points at. Against the DEFAULT
+(in-memory) local cloud, the push is acked — rows get marked `synced` — and the
+events vanish when that cloud exits. Use `--db` (or `dev:remote:*`) whenever
+captured events matter. Recovery is always possible because outbox rows are
+never deleted: set `sync_status='pending'` again in the daemon SQLite
+(`~/Library/Application Support/dev.leoncao.savi/savi.db`) and the next drain
+re-pushes (idempotent on UUID — double-push is harmless).
+
 ## Provision (Supabase)
 
 1. Create a Supabase project.

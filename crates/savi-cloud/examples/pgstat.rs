@@ -31,6 +31,22 @@ async fn main() -> anyhow::Result<()> {
             r.get::<Option<String>, _>("state"),
         );
     }
+    for q in [
+        "SELECT lang, count(*)::bigint AS n FROM token_encounters GROUP BY lang",
+        "SELECT count(DISTINCT user_id)::bigint AS n FROM token_encounters",
+        "SELECT count(*)::bigint AS n FROM learning_actions",
+    ] {
+        match sqlx::query(q).fetch_all(&pool).await {
+            Ok(rows) => {
+                for r in &rows {
+                    let lang: Option<String> = r.try_get("lang").ok();
+                    println!("{q} -> lang={lang:?} n={}", r.get::<i64, _>("n"));
+                }
+                if rows.is_empty() { println!("{q} -> (no rows)"); }
+            }
+            Err(e) => println!("{q} -> err {e}"),
+        }
+    }
     let total: i64 = sqlx::query("SELECT count(*) AS n FROM pg_stat_activity")
         .fetch_one(&pool)
         .await?
