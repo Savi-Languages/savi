@@ -1,6 +1,8 @@
 import { useEffect } from "react";
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import { AuthGate, App as SaviApp, createAuthClient } from "@savi/ui";
+import type { Session } from "@savi/ui";
+import { provisionDaemonTrust } from "./daemon-auth";
 import { startPushLoop } from "./sync";
 
 // The desktop is a CLOUD client (same Supabase login as web) that ALSO drains
@@ -20,13 +22,18 @@ const supabase =
       })
     : null;
 
-// While signed in: run the background push loop (daemon outbox → cloud) and
+// While signed in: run the background push loop (daemon outbox → cloud),
+// provision the daemon's account-JWT trust (JWKS + owner pin — re-runs on
+// every session change, so token refreshes and key rotation propagate), and
 // mount the whole @savi/ui app. Re-listen views read episodes from api.baseUrl
 // (the cloud) for now — no episode source there yet, so they render empty until
 // the next PR wires local-daemon episodes / cloud audio in. Sign-out lives in
 // the app's settings drawer.
-function SignedIn({ onSignOut }: { onSignOut: () => void }) {
+function SignedIn({ session, onSignOut }: { session: Session; onSignOut: () => void }) {
   useEffect(() => startPushLoop(), []);
+  useEffect(() => {
+    void provisionDaemonTrust(session);
+  }, [session]);
   return <SaviApp onSignOut={onSignOut} />;
 }
 
@@ -47,7 +54,7 @@ export default function App() {
   return (
     <AuthGate
       client={supabase}
-      signedIn={(_session, signOut) => <SignedIn onSignOut={signOut} />}
+      signedIn={(session, signOut) => <SignedIn session={session} onSignOut={signOut} />}
     />
   );
 }

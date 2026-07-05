@@ -8,17 +8,21 @@
 //! request thread. `serve()` still takes the bind address + optional TLS from
 //! the caller, so tests and dev binaries choose their own.
 //!
-//! Auth: every route requires the shared bearer token — either
+//! Auth: every route accepts either the shared LAN token — as
 //! `Authorization: Bearer <token>` or `?token=<token>` (the `<audio>`
-//! element cannot set headers). Loopback is not a trust boundary: any local
-//! process — and, via CSRF, any website the user visits — can hit these
-//! routes, and they serve personal audio and accept writes; the token is
-//! not optional.
+//! element cannot set headers; ONLY the LAN token may ride the query, a JWT
+//! there would leak into logs/history) — or the pinned owner's Supabase JWT
+//! as the bearer, once the desktop webview has provisioned trust via
+//! `POST /v2/auth/trust` (see `auth_jwt`). Loopback is not a trust boundary:
+//! any local process — and, via CSRF, any website the user visits — can hit
+//! these routes, and they serve personal audio and accept writes; a
+//! credential is not optional.
 
 // Level-1 + serving + dictionary modules, absorbed from savi-core in the strip.
 pub mod annotate;
 pub mod anki;
 pub mod anki_client;
+pub mod auth_jwt;
 pub mod capture;
 pub mod card;
 pub mod condense;
@@ -85,6 +89,10 @@ pub struct AppState {
     /// use so a non-Japanese user never loads the Japanese dictionary.
     pub analyzers: AnalyzerRegistry,
     pub config: ServerConfig,
+    /// Account-JWT trust (JWKS + pinned owner), provisioned by the desktop
+    /// webview via `POST /v2/auth/trust`. Empty until provisioned — the LAN
+    /// token is then the only accepted credential.
+    pub trust: auth_jwt::TrustState,
 }
 
 impl AppState {
@@ -104,6 +112,7 @@ impl AppState {
             store: Mutex::new(store),
             analyzers: AnalyzerRegistry::new(),
             config,
+            trust: auth_jwt::TrustState::default(),
         }))
     }
 
@@ -208,6 +217,7 @@ impl From<rusqlite::Error> for ApiError {
 pub fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/v2/health", get(|| async { Json(serde_json::json!({"ok": true})) }))
+        .route("/v2/auth/trust", post(post_auth_trust))
         .route("/v2/episodes", get(list_episodes))
         .route("/v2/episodes/{id}", get(get_episode))
         .route("/v2/episodes/{id}/audio", get(get_audio))
@@ -295,8 +305,16 @@ struct TokenQuery {
     token: Option<String>,
 }
 
-/// Bearer-token auth: header preferred; `?token=` accepted because the
-/// `<audio>` element can't set headers.
+/// Auth middleware — two accepted credentials, tried in order:
+///
+/// 1. **LAN token**: `Authorization: Bearer <token>` or `?token=<token>` (the
+///    `<audio>` element can't set headers). The transition path for existing
+///    clients, the shell↔daemon provisioning secret, and how `/v2/auth/trust`
+///    itself is called. ONLY the LAN token may ride the query — a JWT in a URL
+///    would leak into logs/history.
+/// 2. **Owner JWT** (bearer only): the pinned owner's Supabase access token,
+///    verified against the provisioned JWKS (see [`auth_jwt`]). Fails closed
+///    until `/v2/auth/trust` has provisioned keys + owner.
 async fn auth(
     State(state): State<Arc<AppState>>,
     Query(q): Query<TokenQuery>,
@@ -304,21 +322,44 @@ async fn auth(
     next: Next,
 ) -> Response {
     let expected = state.config.token.as_str();
-    let header_ok = req
+    let bearer = req
         .headers()
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .map(|t| t == expected)
-        .unwrap_or(false);
-    let query_ok = q.token.as_deref() == Some(expected);
+        .and_then(|v| v.strip_prefix("Bearer "));
+    let lan_ok = bearer == Some(expected) || q.token.as_deref() == Some(expected);
+    let jwt_ok =
+        || bearer.map(|b| state.trust.verify_owner(b).is_ok()).unwrap_or(false);
 
-    if header_ok || query_ok {
+    if lan_ok || jwt_ok() {
         next.run(req).await
     } else {
         ApiError { status: StatusCode::UNAUTHORIZED, message: "missing or wrong token".into() }
             .into_response()
     }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TrustBody {
+    /// The project JWKS document, exactly as served at
+    /// `<supabase>/auth/v1/.well-known/jwks.json`.
+    jwks: serde_json::Value,
+    /// The signed-in user's `sub` (Supabase user id) to pin as the owner.
+    owner_sub: String,
+}
+
+/// Provision account-JWT trust. The daemon performs no outbound I/O, so the
+/// desktop webview fetches the Supabase JWKS and posts it here (with the
+/// signed-in user's sub) on every app boot + auth change — which is also how
+/// rotated signing keys arrive. In-memory only; until this is called, the LAN
+/// token is the only accepted credential.
+async fn post_auth_trust(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<TrustBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let keys = state.trust.install(&body.jwks, &body.owner_sub).map_err(ApiError::bad_request)?;
+    Ok(Json(serde_json::json!({ "ok": true, "keys": keys })))
 }
 
 // ── Episodes ─────────────────────────────────────────────────────────────

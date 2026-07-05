@@ -29,7 +29,11 @@ async function boot(): Promise<void> {
   try {
     const info = await invoke<ServerInfo>("get_server_info");
     daemonApi.setBaseUrl(info.url);
+    // LAN token as the bearer until sign-in provisions account trust and
+    // swaps in the Supabase JWT (daemon-auth.ts); it stays on mediaToken
+    // permanently — <audio> ?token= URLs accept only the LAN token.
     daemonApi.setToken(info.token);
+    daemonApi.setMediaToken(info.token);
   } catch (e) {
     console.warn("[savi] embedded daemon not reachable at startup", e);
   }

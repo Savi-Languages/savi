@@ -3942,6 +3942,7 @@ dependencies = [
  "core-foundation 0.10.1",
  "http-body-util",
  "jmdict",
+ "jsonwebtoken",
  "libc",
  "rusqlite",
  "savi-core",

@@ -147,17 +147,41 @@ cloud recomputes it from the events.
 
 - **Daemon** (`savi-daemon`) — a localhost HTTP API, backed by **local SQLite**;
   owns Level 1 plus a local **outbox** (and the re-listen library). It is a
-  credential-free local agent. Auth is a bearer token (heading toward
-  localhost-only + an Origin allowlist).
+  credential-free local agent.
 - **Cloud** (`savi-cloud`) — the **sole source of truth + Level-2 engine**,
   backed by **Postgres** (Supabase); web AND desktop read words from it. Auth is
   a Supabase-issued **JWT** the cloud verifies (JWKS/ES256, HS256 fallback).
 
+### Auth: one account everywhere
+
+Every client signs in with the same **Savi account** (Supabase Auth); the
+backends only *verify* the resulting JWT, so the identity provider stays
+swappable. The cloud fetches the project's public **JWKS** keys itself and
+checks ES256 signatures (`crates/savi-cloud/src/auth.rs`). The daemon verifies
+the *same* JWTs but **never fetches anything** — the desktop webview fetches
+the JWKS and provisions it over localhost via
+[`POST /v2/auth/trust`](daemon-api/post-auth-trust.md), pinning the signed-in
+user's `sub` as the machine's **owner**: only that account's JWTs are accepted,
+in-memory only, re-provisioned on every boot + auth change (that's also how
+key rotation propagates). Loopback is not a trust boundary (any local process,
+or via CSRF any website, can reach the daemon), and header-based identity
+(extension-id / Origin allowlists) is forgeable by any local process — hence a
+real credential on every route.
+
+The daemon's **LAN token** (a shared secret in its config) remains a second,
+equal credential: the shell↔daemon provisioning secret, the transition
+fallback, and the only token accepted in `?token=` query strings (the `<audio>`
+element can't set headers; a JWT in a URL would leak into logs). It is not
+shown in any UI. Honest framing: account auth on the daemon is an identity +
+UX upgrade (nothing to paste, automatic expiry/rotation, requests that name an
+account), not a stronger trust mechanism — a JWT is still a bearer secret over
+loopback. Full details: [daemon-api/README.md → Auth & posture](daemon-api/README.md#auth--posture).
+
 The shared UI reads words from the **cloud** on both hosts. The daemon
 additionally serves the episode / take / capture / dict / kanji / Anki routes
 (the re-listen + capture half) plus the outbox. Both expose `/v2/health`, but
-differently: the daemon's requires a token and returns JSON, while the cloud's
-is unauthenticated text.
+differently: the daemon's requires a credential and returns JSON, while the
+cloud's is unauthenticated text.
 
 ## The docs
 

@@ -8,6 +8,9 @@ edition.workspace = true
 axum = "0.8.9"
 axum-server = { version = "0.8.0", features = ["tls-rustls"] }
 savi-core = { path = "../savi-core", features = ["ja"] }
+# Account-JWT verification (auth_jwt): same crate + major as savi-cloud so the
+# two verifiers behave identically.
+jsonwebtoken = "9"
 # Absorbed from savi-core in the strip: the local SQLite store + embedded JMdict.
 rusqlite = { version = "0.40.1", features = ["bundled"] }
 jmdict = { version = "2", default-features = false, features = [

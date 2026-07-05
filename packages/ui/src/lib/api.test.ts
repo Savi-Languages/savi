@@ -146,6 +146,25 @@ describe("audioUrl", () => {
     const { client } = makeClient();
     expect(client.audioUrl("a b")).toBe("http://default.local/v2/episodes/a%20b/audio");
   });
+
+  it("prefers the media token over the bearer token in the query", () => {
+    // The desktop switches the bearer to the account JWT after provisioning
+    // daemon trust, but ?token= stays the LAN token — the daemon rejects JWTs
+    // in a query string (they'd leak into logs/history).
+    const { client } = makeClient();
+    client.setToken("account-jwt");
+    client.setMediaToken("lan-token");
+    expect(client.audioUrl("ep1")).toBe(
+      "http://default.local/v2/episodes/ep1/audio?token=lan-token",
+    );
+    // Bearer requests still carry the JWT.
+    expect(client.token).toBe("account-jwt");
+    // Clearing the media token falls back to the bearer token.
+    client.setMediaToken("");
+    expect(client.audioUrl("ep1")).toBe(
+      "http://default.local/v2/episodes/ep1/audio?token=account-jwt",
+    );
+  });
 });
 
 describe("recapAudioUrl", () => {

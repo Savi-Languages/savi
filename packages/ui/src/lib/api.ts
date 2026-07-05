@@ -122,6 +122,7 @@ export class ApiClient {
   private readonly defaultOrigin: string;
   private readonly baseUrlKey: string;
   private readonly tokenKey: string;
+  private readonly mediaTokenKey: string;
 
   constructor(options: ApiClientOptions = {}) {
     // Wrap instead of referencing fetch directly: an unbound window.fetch
@@ -132,6 +133,7 @@ export class ApiClient {
     const prefix = options.storagePrefix ?? "savi.";
     this.baseUrlKey = `${prefix}baseUrl`;
     this.tokenKey = `${prefix}token`;
+    this.mediaTokenKey = `${prefix}mediaToken`;
   }
 
   get baseUrl(): string {
@@ -160,6 +162,21 @@ export class ApiClient {
     const v = token.trim();
     if (v) this.storage.setItem(this.tokenKey, v);
     else this.storage.removeItem(this.tokenKey);
+  }
+
+  /** Token for media (`?token=`) URLs when it must differ from the bearer.
+   *  The daemon accepts ONLY its LAN token in a query string (a JWT there
+   *  would leak into logs/history), so once the desktop switches the bearer
+   *  to the account JWT it parks the LAN token here for `<audio>` srcs.
+   *  Falls back to `token` when unset (single-credential setups). */
+  get mediaToken(): string | null {
+    return this.storage.getItem(this.mediaTokenKey) ?? this.token;
+  }
+
+  setMediaToken(token: string): void {
+    const v = token.trim();
+    if (v) this.storage.setItem(this.mediaTokenKey, v);
+    else this.storage.removeItem(this.mediaTokenKey);
   }
 
   /** Swap the underlying fetch after construction. The desktop host injects a
@@ -214,7 +231,7 @@ export class ApiClient {
 
   /** Media src: token rides as ?token= because <audio> cannot set headers. */
   private tokenizedUrl(base: string): string {
-    const token = this.token;
+    const token = this.mediaToken;
     return token ? `${base}?token=${encodeURIComponent(token)}` : base;
   }
 

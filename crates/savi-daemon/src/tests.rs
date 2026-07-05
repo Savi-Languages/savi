@@ -58,7 +58,12 @@ fn make_state(library_dir: PathBuf) -> Arc<AppState> {
     let store = EventStore::open(&config.db_path).unwrap();
     let analyzers = AnalyzerRegistry::new();
     analyzers.preload("xx", Arc::new(FakeAnalyzer));
-    Arc::new(AppState { store: Mutex::new(store), analyzers, config })
+    Arc::new(AppState {
+        store: Mutex::new(store),
+        analyzers,
+        config,
+        trust: auth_jwt::TrustState::default(),
+    })
 }
 
 fn test_env() -> TestEnv {
@@ -154,6 +159,115 @@ async fn auth_rejects_missing_and_wrong_tokens() {
         .body(Body::empty())
         .unwrap();
     let (status, _) = send(&env, wrong).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+/// GET with a JWT bearer instead of the LAN token (the extension's port
+/// discovery probes `/v2/health` this way once signed in).
+fn get_jwt(uri: &str, jwt: &str) -> Request<Body> {
+    Request::builder()
+        .uri(uri)
+        .header(header::AUTHORIZATION, format!("Bearer {jwt}"))
+        .body(Body::empty())
+        .unwrap()
+}
+
+#[tokio::test]
+async fn auth_trust_provisions_owner_jwt_auth() {
+    let env = test_env();
+    let owner_jwt = auth_jwt::test_keys::token("owner-sub");
+
+    // Before provisioning: only the LAN token works.
+    let (status, _) = send(&env, get_jwt("/v2/health", &owner_jwt)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Provision trust — authenticated by the LAN token (post_json carries it).
+    let (status, body) = send(
+        &env,
+        post_json(
+            "/v2/auth/trust",
+            serde_json::json!({ "jwks": auth_jwt::test_keys::jwks(), "ownerSub": "owner-sub" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["keys"], 1);
+
+    // The owner's JWT now authenticates — /v2/health included (port discovery).
+    let (status, body) = send(&env, get_jwt("/v2/health", &owner_jwt)).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["ok"], true);
+    let (status, _) = send(&env, get_jwt("/v2/episodes", &owner_jwt)).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // ...but a different account's (validly signed) JWT does not.
+    let other = auth_jwt::test_keys::token("someone-else");
+    let (status, _) = send(&env, get_jwt("/v2/health", &other)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // And the LAN token keeps working (transition path + provisioning secret).
+    let (status, _) = send(&env, get("/v2/health")).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn auth_trust_requires_a_credential_and_valid_body() {
+    let env = test_env();
+
+    // No credential → the middleware rejects the trust call itself.
+    let unauthed = Request::builder()
+        .method("POST")
+        .uri("/v2/auth/trust")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            serde_json::json!({ "jwks": auth_jwt::test_keys::jwks(), "ownerSub": "x" }).to_string(),
+        ))
+        .unwrap();
+    let (status, _) = send(&env, unauthed).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Authed but useless payloads → 400, and JWT auth stays fail-closed.
+    let (status, _) = send(
+        &env,
+        post_json("/v2/auth/trust", serde_json::json!({ "jwks": { "keys": [] }, "ownerSub": "x" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = send(
+        &env,
+        post_json(
+            "/v2/auth/trust",
+            serde_json::json!({ "jwks": auth_jwt::test_keys::jwks(), "ownerSub": "" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) =
+        send(&env, get_jwt("/v2/health", &auth_jwt::test_keys::token("x"))).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn auth_rejects_jwt_in_the_query_string() {
+    // `?token=` is the <audio> fallback and stays LAN-token-only: a JWT in a
+    // URL would leak into logs/history, so it must NOT authenticate there.
+    let env = test_env();
+    let jwt = auth_jwt::test_keys::token("owner-sub");
+    let (status, _) = send(
+        &env,
+        post_json(
+            "/v2/auth/trust",
+            serde_json::json!({ "jwks": auth_jwt::test_keys::jwks(), "ownerSub": "owner-sub" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let via_query = Request::builder()
+        .uri(format!("/v2/health?token={jwt}"))
+        .body(Body::empty())
+        .unwrap();
+    let (status, _) = send(&env, via_query).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 

@@ -8,9 +8,11 @@ It binds **loopback only** (`127.0.0.1`; see [Auth & posture](#auth--posture)).
 
 ## Auth & posture
 
-- **Every API route is behind the bearer-token middleware** (`crates/savi-daemon/src/lib.rs::auth`). Supply the shared token as `Authorization: Bearer <token>` **or** `?token=<token>` — the query form exists because the `<audio>` element can't set headers. There is no unauthenticated mode; a bad/missing token returns `401`.
-- The static player shell (SPA) is served same-origin and is deliberately UNauthenticated — it is just app code; the API and media stay behind the token.
-- **Posture.** The daemon binds **`127.0.0.1` only** — its clients are the desktop webview and the browser extension on the same machine. (Pre-restructure it bound the LAN so a phone could stream re-listen audio directly; phone audio arrives via the cloud instead.) Loopback is NOT a trust boundary — any local process, and via CSRF any website the user visits, can reach these routes — hence the mandatory token. If the daemon's port is taken, the desktop shell walks `preferred..preferred+5` and binds the first free port; clients follow via `get_server_info` (webview) or a token-authed `/v2/health` probe over the same range (extension). Ambient raw audio never leaves the device; the served `.m4a`s are the user-initiated re-listen library (the scoped exemption — see `CLAUDE.md` hard constraints).
+- **Every API route is behind the auth middleware** (`crates/savi-daemon/src/lib.rs::auth`), which accepts either of two credentials. There is no unauthenticated mode; a bad/missing credential returns `401`.
+  1. **The LAN token** — the shared secret from the daemon's config, as `Authorization: Bearer <token>` **or** `?token=<token>` (the query form exists because the `<audio>` element can't set headers, and is the ONLY place the LAN token is required — a JWT in a URL would leak into logs/history). End state: this token is the shell↔daemon provisioning secret and transition fallback, never shown in any UI.
+  2. **The pinned owner's Supabase JWT** (header only) — the same account token the cloud accepts. The desktop webview provisions this via [`POST /v2/auth/trust`](post-auth-trust.md): it fetches the project JWKS (the daemon itself performs no outbound I/O) and pins the signed-in user's `sub` as the owner, re-provisioning on every boot + auth change (which is also how rotated keys arrive). A JWT is accepted only if it verifies against those keys (alg pinned per key, `aud=authenticated`) **and** its `sub` equals the pinned owner; until provisioning, JWT auth fails closed. Verification lives in `crates/savi-daemon/src/auth_jwt.rs`.
+- The static player shell (SPA) is served same-origin and is deliberately UNauthenticated — it is just app code; the API and media stay behind the credential.
+- **Posture.** The daemon binds **`127.0.0.1` only** — its clients are the desktop webview and the browser extension on the same machine. (Pre-restructure it bound the LAN so a phone could stream re-listen audio directly; phone audio arrives via the cloud instead.) Loopback is NOT a trust boundary — any local process, and via CSRF any website the user visits, can reach these routes — hence the mandatory credential. Header-based identity (extension id / Origin allowlists) is NOT auth — any local process can forge headers — which is why the extension signs in with the account instead. If the daemon's port is taken, the desktop shell walks `preferred..preferred+5` and binds the first free port; clients follow via `get_server_info` (webview) or an authed `/v2/health` probe over the same range (the extension probes with the account JWT). Ambient raw audio never leaves the device; the served `.m4a`s are the user-initiated re-listen library (the scoped exemption — see `CLAUDE.md` hard constraints).
 
 ## Two-level event model
 
@@ -46,7 +48,8 @@ The trap: **`capture/start` takes the platform id `episodeId` but `capture/finis
 
 | Method | Path | Purpose | Doc |
 | --- | --- | --- | --- |
-| GET | `/v2/health` | Liveness + token check. | [get-health.md](get-health.md) |
+| GET | `/v2/health` | Liveness + credential check. | [get-health.md](get-health.md) |
+| POST | `/v2/auth/trust` | Provision account-JWT trust (JWKS + pinned owner). | [post-auth-trust.md](post-auth-trust.md) |
 | GET | `/v2/episodes` | List library episodes with summary metadata. | [get-episodes.md](get-episodes.md) |
 | GET | `/v2/episodes/{id}` | Full sidecar (metadata + spans + lines) for one episode. | [get-episodes-id.md](get-episodes-id.md) |
 | GET | `/v2/episodes/{id}/audio` | Stream condensed episode `.m4a` (Range-aware). | [get-episodes-id-audio.md](get-episodes-id-audio.md) |
