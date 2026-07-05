@@ -24,7 +24,7 @@ Data flow: platform capture adapter → VAD → local Whisper → tokenize → *
 ## Commands
 
 - Dev scripts are `dev:<backend>:<host>` — `<backend>` picks where `/v2` goes, `<host>` which app runs. (`@savi/ui` has no dev server of its own — it's a pure library; run the UI through a host.)
-  - `pnpm dev:remote:desktop` / `pnpm dev:remote:web` — app against the **deployed** cloud (the run.app URL is baked into the script; web reaches it through Vite's same-origin `/v2` proxy, mirroring prod's Firebase proxy).
+  - `pnpm dev:remote:desktop` / `pnpm dev:remote:web` — app against the **deployed** cloud via `https://savi.tianxiaocao.com` (our domain's `/v2` proxy targets Cloud Run by serviceId, so clients survive Cloud Run URL changes; web reaches it through Vite's same-origin `/v2` proxy, mirroring prod's Firebase proxy). The raw run.app host lives ONLY in the GitHub `SAVI_CLOUD_RUN_HOST` var — PR-preview tagged revisions are only reachable directly.
   - `pnpm dev:local:desktop` / `pnpm dev:local:web` — app plus a **local cloud** (`scripts/dev-local.sh`): reuses one already serving on :8080, else spawns `cargo run -p savi-cloud` (in-memory store, real JWKS logins) and stops it on exit. Append `-- --db` to run the spawned cloud against the REAL Supabase Postgres (loads crates/savi-cloud/.env; writes are live).
 - `pnpm build:desktop` — local unsigned bundle (target/release/bundle/macos); `pnpm build:web` — the web bundle
 - `cargo test -p savi-core` — fast core test loop (use this; `cargo test --workspace` needs apps/desktop/dist to exist)
