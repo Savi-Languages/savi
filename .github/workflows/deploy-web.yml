@@ -63,8 +63,13 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      # Supabase config comes from repo VARIABLES (public — the publishable key
+      # ships in every client bundle anyway); .env files are gitignored, so CI
+      # must inject them here or the build produces a config-less bundle.
       - name: Build web
         env:
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
           VITE_SAVI_API_URL: ${{ env.WIRE_BACKEND_PREVIEW == 'true' && env.PREVIEW_API_URL || '' }}
         run: pnpm --filter @savi/web build
 
