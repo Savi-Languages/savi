@@ -46,7 +46,7 @@ const MAX_TOKENS: u32 = 3000;
 const SEGMENT_MAX_TOKENS: u32 = 1200;
 // A focused 3-5 sentence in-context explanation of one word — enough headroom for
 // Japanese + English prose (plus a fast provider's optional reasoning).
-const EXPLAIN_MAX_TOKENS: u32 = 800;
+const EXPLAIN_MAX_TOKENS: u32 = 220;
 const TIMEOUT: Duration = Duration::from_secs(45);
 // OpenRouter's default Qwen frequently stalls; give it a shorter leash so a slow
 // call fails fast to the (free, reliable) Gemini fallback instead of burning the
@@ -647,17 +647,14 @@ fn build_explain_prompt(
         }
     }
     format!(
-        "You are a warm, expert Japanese language professor teaching an intermediate \
-         learner. Explain the word 「{term}」{reading_part} exactly as it is used in THIS line:\n\n\
-         「{sentence}」\n{ctx}\n\
-         Teach it the way a great sensei would — specific and grounded in this line, not \
-         generic. In flowing prose (NOT a bullet list, no headings, no markdown), cover: \
-         what it means here (beyond the dictionary gloss); its nuance, tone, or feeling in \
-         this context; its grammatical role and how it works in the sentence; and why the \
-         speaker chose it / what it conveys. If it is a particle, set phrase, or grammar \
-         pattern, name the pattern and show how it functions. A little Japanese with \
-         readings is welcome where it illuminates. Keep it to 3-5 sentences — rich but \
-         focused. Output only the explanation."
+        "You are an expert Japanese tutor. Explain how 「{term}」{reading_part} works in \
+         THIS line:\n\n「{sentence}」\n{ctx}\n\
+         Be concise but complete. In 2-3 sentences of flowing prose (about 60 words, max \
+         80; no lists, headings, or markdown), cover all three: what it means HERE beyond \
+         the dictionary gloss; its grammatical role — and if it is a particle, set phrase, \
+         or grammar pattern, name the pattern; and the nuance, or why the speaker chose it. \
+         Pack it tight — every clause earns its place, no filler or restating the obvious. \
+         Output only the explanation."
     )
 }
 
