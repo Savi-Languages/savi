@@ -135,6 +135,16 @@ set -a && . ./crates/savi-cloud/.env && set +a
 cargo test -p savi-cloud --features postgres --test postgres -- --nocapture
 ```
 
+**Troubleshooting: `pool timed out` on :5432 (locally) while :6543 connects.**
+Check what the pooler host resolves to — if it's `198.18.x.x`, your machine's
+proxy/VPN client is intercepting DNS (fake-IP mode) and its rules stall port
+5432 while passing 6543. Add a DIRECT/bypass rule for
+`*.pooler.supabase.com` in the proxy app (or disable it for local `--db`
+work). The service itself refuses `:6543` at boot — the transaction pooler
+multiplexes backends and breaks sqlx prepared statements
+(`sqlx_s_N already exists` 500s). `examples/pgstat.rs` inspects
+`pg_stat_activity` when you need to see who's holding backends.
+
 Then run the service against Supabase and exercise it with a real Supabase JWT
 (grab one from your app's session, or the dashboard):
 

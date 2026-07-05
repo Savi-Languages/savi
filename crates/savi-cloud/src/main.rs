@@ -75,6 +75,16 @@ async fn main() -> anyhow::Result<()> {
 async fn build_store() -> anyhow::Result<Arc<dyn Store>> {
     let url = std::env::var("DATABASE_URL")
         .map_err(|_| anyhow::anyhow!("DATABASE_URL is required (built with --features postgres)"))?;
+    // Supabase's TRANSACTION pooler (port 6543) multiplexes backends and
+    // collides with sqlx's prepared statements ("sqlx_s_N already exists" 500s
+    // on every query). The session pooler (5432) is the supported path — refuse
+    // to boot on the known-broken config instead of failing at request time.
+    if url.contains(":6543") {
+        anyhow::bail!(
+            "DATABASE_URL points at the Supabase TRANSACTION pooler (:6543), which breaks \
+             sqlx prepared statements — use the SESSION pooler (same host, port 5432)"
+        );
+    }
     let store = savi_cloud::store::PgStore::connect(&url).await?;
     store.migrate().await?;
     Ok(Arc::new(store))
