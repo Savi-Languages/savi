@@ -279,7 +279,14 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   const togglePlay = useCallback(() => {
     const audio = audioRef.current;
     if (!audio) return;
-    if (audio.paused) void audio.play().catch(() => setError("Playback failed — check the token in settings."));
+    if (audio.paused)
+      void audio.play().catch((e: unknown) => {
+        // Surface the REAL failure — a DOMException name like
+        // NotSupportedError (source failed to load / codec) or
+        // NotAllowedError (autoplay policy) points straight at the cause.
+        const detail = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+        setError(`Playback failed — ${detail}`);
+      });
     else audio.pause();
   }, []);
 
@@ -569,6 +576,18 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         ref={audioRef}
         src={audioSrc}
         preload="metadata"
+        onError={() => {
+          // MediaError codes: 1 aborted, 2 network (auth/unreachable),
+          // 3 decode, 4 src-not-supported (load refused). Name the code so a
+          // playback bug report is diagnosable.
+          const me = audioRef.current?.error;
+          const names = ["", "aborted", "network error", "decode error", "source not supported"];
+          setError(
+            `Audio failed to load — ${me ? (names[me.code] ?? `code ${me.code}`) : "unknown"}${
+              me?.message ? ` (${me.message})` : ""
+            }`,
+          );
+        }}
         onTimeUpdate={handleTimeUpdate}
         onPlay={() => {
           setPlaying(true);
