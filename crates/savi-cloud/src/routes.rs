@@ -18,6 +18,19 @@ pub async fn health() -> &'static str {
     "ok"
 }
 
+/// `GET /v2/info` — build identification: the global semver (workspace
+/// version, synced from the root package.json), the git SHA, and the build
+/// time. Unauthenticated like health (nothing user-specific; answers "what is
+/// deployed?" with one curl). Health stays a bare "ok" — Cloud Run probes it.
+pub async fn info() -> Json<serde_json::Value> {
+    Json(serde_json::json!({
+        "service": "savi-cloud",
+        "version": env!("CARGO_PKG_VERSION"),
+        "gitSha": env!("SAVI_GIT_SHA"),
+        "builtAt": env!("SAVI_BUILT_AT"),
+    }))
+}
+
 /// `POST /v2/events` — idempotent batch ingest for the authenticated user.
 pub async fn post_events(
     State(state): State<Arc<AppState>>,

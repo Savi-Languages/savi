@@ -78,7 +78,7 @@ jobs:
         if: env.IS_PROD == 'true'
         run: |
           gcloud builds submit --config cloudbuild.yaml \
-            --substitutions _IMAGE="$IMAGE_BASE:$GITHUB_SHA" --project "$PROJECT_ID"
+            --substitutions _IMAGE="$IMAGE_BASE:$GITHUB_SHA",_GIT_SHA="$GITHUB_SHA" --project "$PROJECT_ID"
           gcloud run deploy "$SERVICE" --image "$IMAGE_BASE:$GITHUB_SHA" \
             --region "$REGION" --project "$PROJECT_ID" --platform managed --quiet
           URL=$(gcloud run services describe "$SERVICE" --region "$REGION" \
@@ -89,7 +89,7 @@ jobs:
         if: env.IS_PREVIEW == 'true'
         run: |
           gcloud builds submit --config cloudbuild.yaml \
-            --substitutions _IMAGE="$IMAGE_BASE:pr-$PR_NUM-$GITHUB_SHA" --project "$PROJECT_ID"
+            --substitutions _IMAGE="$IMAGE_BASE:pr-$PR_NUM-$GITHUB_SHA",_GIT_SHA="$GITHUB_SHA" --project "$PROJECT_ID"
           gcloud run deploy "$SERVICE" --image "$IMAGE_BASE:pr-$PR_NUM-$GITHUB_SHA" \
             --tag "pr-$PR_NUM" --no-traffic --region "$REGION" --project "$PROJECT_ID" --quiet
 

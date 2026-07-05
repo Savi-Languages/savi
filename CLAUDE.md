@@ -30,6 +30,10 @@ Data flow: platform capture adapter → VAD → local Whisper → tokenize → *
 - `cargo test -p savi-core` — fast core test loop (use this; `cargo test --workspace` needs apps/desktop/dist to exist)
 - `pnpm install` → if it reports ignored build scripts, run `pnpm approve-builds`
 
+## Versioning (global semver — bump & sync on notable changes)
+
+One **global semver** covers every component except the asbplayer fork. The root `package.json` is the source of truth; `pnpm version:set X.Y.Z` (`scripts/set-version.mjs`) fans it out to all workspace package.jsons, the Cargo `[workspace.package]` version, and `tauri.conf.json` — **never hand-edit a component's version individually**; `pnpm version:check` verifies sync. **When you ship a notable change (feature, endpoint, breaking fix), bump the version as part of that work** — minor for features, patch for fixes; the `/v2/` API path only moves on breaking contract changes. Both API surfaces serve the build identity at `GET /v2/info` (semver + git SHA + built-at, baked in by each crate's `build.rs`; CI/cloudbuild pass the SHA via `_GIT_SHA` since Docker contexts have no `.git`) — check it before diagnosing "is the deployed thing current?".
+
 ## Hard constraints (privacy & data model — do not violate)
 
 1. **Raw audio from ambient/system-tap capture NEVER leaves the device without user consent.** Transcription is local (whisper.cpp). This is a published product promise, not a setting. No "upload audio for better accuracy" features. *(Scoped 2026-06-10: the user-initiated re-listen library — condensed audio the user deliberately captured from their own playback — is the sole exemption from "never stored". Cloud sync of library audio stays OFF by default but can be enabled by the user. Product builds exclude own-playback capture entirely — see docs/immersion-loop-design.md → Productization Considerations.)*

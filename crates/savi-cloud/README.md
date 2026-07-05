@@ -10,6 +10,7 @@ daemon runs** — so reports never diverge.
 | Method | Path | Purpose |
 |---|---|---|
 | GET  | `/v2/health` | liveness (no auth) |
+| GET  | `/v2/info` | build info: global semver + git SHA + built-at (no auth) |
 | POST | `/v2/events` | idempotent batch ingest (`EventBatch`) → `PushResponse` |
 | GET  | `/v2/words/{lang}/report` | New/WordBox projection (`BucketReport`) |
 | POST | `/v2/words/mark-known` | record `marked_known` for the user |

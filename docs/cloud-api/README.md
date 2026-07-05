@@ -9,6 +9,7 @@ Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API
 | Method | Path | Purpose | Doc |
 | --- | --- | --- | --- |
 | `GET` | `/v2/health` | Liveness probe (no auth). | [get-health.md](./get-health.md) |
+| `GET` | `/v2/info` | Build info: global semver + git SHA + built-at (no auth). | [get-info.md](./get-info.md) |
 | `POST` | `/v2/events` | Idempotent batch ingest of encounters + actions (push-only). | [post-events.md](./post-events.md) |
 | `GET` | `/v2/words/{lang}/report` | New / WordBox vocabulary report, computed via savi-core. | [get-words-lang-report.md](./get-words-lang-report.md) |
 | `POST` | `/v2/words/mark-known` | Record a one-tap "I know this" as a `marked_known` action. | [post-words-mark-known.md](./post-words-mark-known.md) |

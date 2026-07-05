@@ -10,7 +10,7 @@
 
 steps:
   - name: gcr.io/cloud-builders/docker
-    args: ['build', '-f', 'crates/savi-cloud/Dockerfile', '-t', '${_IMAGE}', '.']
+    args: ['build', '-f', 'crates/savi-cloud/Dockerfile', '--build-arg', 'GIT_SHA=${_GIT_SHA}', '-t', '${_IMAGE}', '.']
   - name: gcr.io/cloud-builders/docker
     args: ['push', '${_IMAGE}']
 
@@ -19,6 +19,8 @@ images:
 
 substitutions:
   _IMAGE: 'REGION-docker.pkg.dev/PROJECT/savi/savi-cloud'
+  # Baked into the binary for GET /v2/info (the context has no .git).
+  _GIT_SHA: ''
 
 # The release build embeds the IPADIC dictionary + compiles sqlx/axum, so give
 # it a bigger machine and a generous timeout.

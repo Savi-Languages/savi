@@ -217,6 +217,19 @@ impl From<rusqlite::Error> for ApiError {
 pub fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/v2/health", get(|| async { Json(serde_json::json!({"ok": true})) }))
+        // Build identification: global semver + git SHA + build time. Behind
+        // the same auth as everything else (loopback is not a trust boundary).
+        .route(
+            "/v2/info",
+            get(|| async {
+                Json(serde_json::json!({
+                    "service": "savi-daemon",
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "gitSha": env!("SAVI_GIT_SHA"),
+                    "builtAt": env!("SAVI_BUILT_AT"),
+                }))
+            }),
+        )
         .route("/v2/auth/trust", post(post_auth_trust))
         .route("/v2/episodes", get(list_episodes))
         .route("/v2/episodes/{id}", get(get_episode))

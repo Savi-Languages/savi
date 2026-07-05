@@ -9,6 +9,10 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends cmake \
     && rm -rf /var/lib/apt/lists/*
 COPY . .
+# Build stamp: the build context has no .git (gcloud strips it), so the SHA
+# arrives as a build arg (cloudbuild.yaml passes _GIT_SHA) → /v2/info.
+ARG GIT_SHA=""
+ENV SAVI_GIT_SHA=$GIT_SHA
 # Only savi-cloud (+ savi-core); the Tauri desktop crate is never built here.
 RUN cargo build --release -p savi-cloud --features postgres
 

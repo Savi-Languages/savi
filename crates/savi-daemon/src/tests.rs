@@ -1370,3 +1370,18 @@ async fn anki_routes_map_connection_failure_to_bad_gateway() {
     .await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
 }
+
+#[tokio::test]
+async fn info_reports_version_and_build_stamp_behind_auth() {
+    let env = test_env();
+    let (status, body) = send(&env, get("/v2/info")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["service"], "savi-daemon");
+    assert_eq!(body["version"], env!("CARGO_PKG_VERSION"));
+    assert!(!body["gitSha"].as_str().unwrap().is_empty());
+
+    // No credential → 401, like every other route.
+    let bare = Request::builder().uri("/v2/info").body(Body::empty()).unwrap();
+    let res = build_router(env.state.clone()).oneshot(bare).await.unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+}

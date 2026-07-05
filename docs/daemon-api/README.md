@@ -49,6 +49,7 @@ The trap: **`capture/start` takes the platform id `episodeId` but `capture/finis
 | Method | Path | Purpose | Doc |
 | --- | --- | --- | --- |
 | GET | `/v2/health` | Liveness + credential check. | [get-health.md](get-health.md) |
+| GET | `/v2/info` | Build info: global semver + git SHA + built-at. | [get-info.md](get-info.md) |
 | POST | `/v2/auth/trust` | Provision account-JWT trust (JWKS + pinned owner). | [post-auth-trust.md](post-auth-trust.md) |
 | GET | `/v2/episodes` | List library episodes with summary metadata. | [get-episodes.md](get-episodes.md) |
 | GET | `/v2/episodes/{id}` | Full sidecar (metadata + spans + lines) for one episode. | [get-episodes-id.md](get-episodes-id.md) |
