@@ -91,22 +91,23 @@ cargo run -p savi-cloud --features postgres  # applies migrations/0001_init.sql 
 
 ### The full dev stack (local cloud + dev web + dev desktop)
 
-**Shorthand:** `pnpm dev:local` (desktop) or `pnpm dev:web:local` (web) does all
-of the below in one command — it reuses a cloud already serving on :8080, else
-spawns the in-memory one and stops it when the app exits. Append `-- --db` to
-run the spawned cloud against the **real Supabase Postgres** instead (loads
-`crates/savi-cloud/.env`; writes are live). See `scripts/dev-local.sh`.
+**Shorthand:** `pnpm dev:local:desktop` or `pnpm dev:local:web` does all of the
+below in one command — it reuses a cloud already serving on :8080, else spawns
+the in-memory one and stops it when the app exits. Append `-- --db` to run the
+spawned cloud against the **real Supabase Postgres** instead (loads
+`crates/savi-cloud/.env`; writes are live). See `scripts/dev-local.sh`. (To run
+an app against the **deployed** cloud instead, use `pnpm dev:remote:desktop` /
+`pnpm dev:remote:web` — the run.app URL is baked into those scripts.)
 
 Manually, the pieces are:
 
 1. **Cloud** — the JWKS + in-memory line above (or `--features postgres` after
    `set -a && . ./crates/savi-cloud/.env && set +a` to hit the real Supabase DB).
-2. **Web** — `pnpm dev:web`. The Vite dev server proxies `/v2` same-origin to
-   `http://localhost:8080` (override: `SAVI_CLOUD_PROXY=<url> pnpm dev:web`),
-   mirroring the production Firebase proxy — no CORS, no env change.
-3. **Desktop** — set `VITE_SAVI_API_URL=http://localhost:8080` in
-   `apps/desktop/.env.local` and run `pnpm dev` (restart to pick up env edits;
-   revert the line to point back at the deployed cloud).
+2. **Web** — the Vite dev server proxies `/v2` same-origin to
+   `http://localhost:8080` (override: `SAVI_CLOUD_PROXY=<url>`), mirroring the
+   production Firebase proxy — no CORS, no env change.
+3. **Desktop** — `VITE_SAVI_API_URL` picks the cloud (process env beats
+   `apps/desktop/.env.local`; restart to pick up env edits).
 
 Both apps sign in with the real Supabase login either way; only the backend the
 JWT is sent to changes.

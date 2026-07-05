@@ -3,11 +3,12 @@
   "private": true,
   "packageManager": "pnpm@10.33.0",
   "scripts": {
-    "dev": "pnpm --filter @savi/desktop tauri dev",
-    "dev:web": "pnpm --filter @savi/web dev",
-    "dev:local": "scripts/dev-local.sh desktop",
-    "dev:web:local": "scripts/dev-local.sh web",
-    "build": "pnpm --filter @savi/desktop tauri build",
+    "dev:remote:desktop": "VITE_SAVI_API_URL=https://savi-cloud-503292349846.asia-northeast2.run.app pnpm --filter @savi/desktop tauri dev",
+    "dev:remote:web": "SAVI_CLOUD_PROXY=https://savi-cloud-503292349846.asia-northeast2.run.app pnpm --filter @savi/web dev",
+    "dev:local:desktop": "scripts/dev-local.sh desktop",
+    "dev:local:web": "scripts/dev-local.sh web",
+    "build:desktop": "pnpm --filter @savi/desktop tauri build",
+    "build:web": "pnpm --filter @savi/web build",
     "tauri": "pnpm --filter @savi/desktop tauri",
     "test:rust": "cargo test -p savi-core"
   },

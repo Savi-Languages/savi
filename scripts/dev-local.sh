@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One-command local dev stack: `scripts/dev-local.sh web|desktop [--db]`
-# (via `pnpm dev:web:local` / `pnpm dev:local`; pass the flag as `-- --db`).
+# (via `pnpm dev:local:web` / `pnpm dev:local:desktop`; pass the flag as `-- --db`).
 #
 # Ensures a LOCAL savi-cloud is serving on :8080, then starts the chosen app
 # wired to it:

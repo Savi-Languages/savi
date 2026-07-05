@@ -16,14 +16,29 @@ See [CLAUDE.md](CLAUDE.md) for the full architecture and the cloud-centric restr
 
 ## Commands
 
+Prerequisites: Rust (rustup stable), Node ≥ 20.19, pnpm. If `cargo` isn't found, `source "$HOME/.cargo/env"`.
+
+Setup & testing:
+
 ```sh
 pnpm install            # once; run `pnpm approve-builds` if scripts were ignored
-pnpm dev                # run full app
-pnpm build        			# local unsigned bundle
 cargo test -p savi-core # fast Rust test loop
+pnpm build:desktop      # build desktop local unsigned bundle
+pnpm build:web          # build web
 ```
 
-Prerequisites: Rust (rustup stable), Node ≥ 20.19, pnpm. If `cargo` isn't found, `source "$HOME/.cargo/env"`.
+Local run with local backend:
+```sh
+pnpm dev:local:desktop  # run desktop app
+pnpm dev:local:web      # run web app
+```
+Add a trailing `-- --db` to the above commands to link to the prod Supabase database.
+
+Local run with remote (deployed prod) backend:
+```sh
+pnpm dev:remote:desktop  # run desktop app
+pnpm dev:remote:web      # run web app
+```
 
 ## Deployment & CI
 
