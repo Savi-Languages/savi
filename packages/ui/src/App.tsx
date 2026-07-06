@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { drainSoon } from "./lib/instances";
+import { loadAudioSync, resetAudioSync } from "./lib/audioSyncSettings";
+import { api, drainSoon, drive } from "./lib/instances";
 import type { EpisodeSummary } from "./lib/types";
 import EpisodeList from "./views/EpisodeList";
 import PlayerView from "./views/PlayerView";
@@ -19,9 +20,12 @@ interface Props {
   /** Optional sign-out action, surfaced in the settings drawer (hosts pass it;
    *  the standalone dev entry omits it). */
   onSignOut?(): void;
+  /** Open a URL in the system browser (Drive OAuth consent). Desktop passes the
+   *  Tauri opener; web omits it and the drawer falls back to window.open. */
+  openExternal?(url: string): void;
 }
 
-export default function App({ onSignOut }: Props = {}) {
+export default function App({ onSignOut, openExternal }: Props = {}) {
   const [route, setRoute] = useState<Route>({ view: "list" });
   const [settingsOpen, setSettingsOpen] = useState(false);
 
@@ -32,6 +36,17 @@ export default function App({ onSignOut }: Props = {}) {
     const onOnline = () => drainSoon();
     window.addEventListener("online", onOnline);
     return () => window.removeEventListener("online", onOnline);
+  }, []);
+
+  // Load the roaming audio-sync setting once the cloud client is authed. On
+  // unmount (sign-out) drop the in-memory Drive token and reset the cached
+  // setting — the cloud row survives, so signing back in restores it.
+  useEffect(() => {
+    void loadAudioSync(api);
+    return () => {
+      drive.clearToken();
+      resetAudioSync();
+    };
   }, []);
 
   return (
@@ -74,6 +89,7 @@ export default function App({ onSignOut }: Props = {}) {
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         onSignOut={onSignOut}
+        openExternal={openExternal}
       />
     </div>
   );

@@ -1,19 +1,27 @@
 import { useEffect, useState } from "react";
 import { LANGS, setAppLang, useAppLang } from "../lib/appLang";
 import { api, daemonApi, queue } from "../lib/instances";
+import DriveSyncSection from "./DriveSyncSection";
 
 interface Props {
   open: boolean;
   onClose(): void;
   /** When provided (the web/desktop hosts pass it), render a sign-out action. */
   onSignOut?(): void;
+  /** Open a URL in the system browser (Drive OAuth consent). Desktop passes the
+   *  Tauri opener; defaults to window.open. */
+  openExternal?(url: string): void;
+}
+
+function defaultOpenExternal(url: string): void {
+  if (typeof window !== "undefined") window.open(url, "_blank", "noopener");
 }
 
 // Settings: offline-queue status + sign-out. The old manual "Server URL /
 // Access token" fields (the LAN phone-pairing flow) are gone — the desktop
 // auto-configures its daemon connection at boot, web has no daemon yet, and a
 // hand-edited token was a foot-gun. A pairing flow returns with the phone PR.
-export default function SettingsDrawer({ open, onClose, onSignOut }: Props) {
+export default function SettingsDrawer({ open, onClose, onSignOut, openExternal }: Props) {
   const [queued, setQueued] = useState(0);
   const [status, setStatus] = useState<string | null>(null);
   // App-wide language mode — filters words, episodes, everything.
@@ -77,6 +85,8 @@ export default function SettingsDrawer({ open, onClose, onSignOut }: Props) {
         </div>
 
         {status && <p className="drawer-status">{status}</p>}
+
+        <DriveSyncSection openExternal={openExternal ?? defaultOpenExternal} />
 
         {onSignOut && (
           <button className="linklike" onClick={onSignOut}>

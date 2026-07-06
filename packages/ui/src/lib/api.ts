@@ -7,6 +7,7 @@
 import type {
   AnnotatedResponse,
   DictResponse,
+  DriveStatus,
   EpisodesResponse,
   FlagPayload,
   FlagResponse,
@@ -18,6 +19,8 @@ import type {
   RecapResponse,
   SelectTakesPayload,
   SelectTakesResponse,
+  SettingRow,
+  SettingsResponse,
   Sidecar,
   SynthesisReport,
   TakesResponse,
@@ -310,6 +313,52 @@ export class ApiClient {
 
   wordsReport(lang: string): Promise<WordsReport> {
     return this.getJson<WordsReport>(`/v2/words/${encodeURIComponent(lang)}/report`);
+  }
+
+  // ── Settings (cloud, LWW) ────────────────────────────────────────────────
+
+  /** All mutable per-user settings, keyed by name (e.g. `audioSync`). */
+  getSettings(): Promise<SettingsResponse> {
+    return this.getJson<SettingsResponse>("/v2/settings");
+  }
+
+  /** Last-write-wins upsert; returns the WINNING row (a lost race converges
+   *  without a re-fetch). `updatedAtMs` is the client clock (the tiebreaker). */
+  putSetting(key: string, value: unknown, updatedAtMs: number): Promise<SettingRow> {
+    return this.request<SettingRow>("PUT", `/v2/settings/${encodeURIComponent(key)}`, {
+      value,
+      updatedAtMs,
+    });
+  }
+
+  // ── Google Drive token broker (audio sync) ───────────────────────────────
+
+  /** Begin connecting Drive: returns the Google consent URL to open in the
+   *  system browser (Google blocks OAuth inside embedded webviews). */
+  startDriveOauth(): Promise<{ authUrl: string }> {
+    return this.postJson<{ authUrl: string }>("/v2/drive/oauth/start", {});
+  }
+
+  /** Finalize a pending link after the user approves the shown account. */
+  confirmDrive(): Promise<{ ok: boolean; googleEmail: string | null }> {
+    return this.postJson<{ ok: boolean; googleEmail: string | null }>("/v2/drive/confirm", {});
+  }
+
+  /** Connection state: not-connected / pending-confirmation / connected. */
+  getDriveStatus(): Promise<DriveStatus> {
+    return this.getJson<DriveStatus>("/v2/drive/status");
+  }
+
+  /** Mint a short-lived Drive access token. 404 not connected; 409 pending
+   *  confirmation; 410 revoked-at-Google (reconnect). */
+  getDriveToken(): Promise<{ accessToken: string; expiresAtMs: number }> {
+    return this.getJson<{ accessToken: string; expiresAtMs: number }>("/v2/drive/token");
+  }
+
+  /** Disconnect: revoke at Google + forget the refresh token. Also the way to
+   *  reject a pending link whose account the user doesn't recognize. */
+  disconnectDrive(): Promise<{ ok: boolean }> {
+    return this.deleteJson<{ ok: boolean }>("/v2/drive");
   }
 
   /** Build (or rebuild) the episode recap reel. 400 = no recap-worthy words. */

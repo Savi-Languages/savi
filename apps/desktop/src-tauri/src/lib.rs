@@ -165,6 +165,8 @@ pub fn run() {
     tauri::Builder::default()
         // Rust-side fetch so the webview's cloud + daemon calls bypass CORS.
         .plugin(tauri_plugin_http::init())
+        // Open external URLs (Drive OAuth consent) in the system browser.
+        .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             get_today_stats,
             record_system_audio,

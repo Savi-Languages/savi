@@ -1,9 +1,17 @@
 import { useEffect } from "react";
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { AuthGate, App as SaviApp, createAuthClient } from "@savi/ui";
 import type { Session } from "@savi/ui";
 import { provisionDaemonTrust } from "./daemon-auth";
 import { startPushLoop } from "./sync";
+
+// Drive OAuth consent must open in the SYSTEM browser (Google rejects embedded
+// webviews); the opener plugin is scoped to accounts.google.com in the
+// capability manifest.
+function openExternal(url: string): void {
+  void openUrl(url);
+}
 
 // The desktop is a CLOUD client (same Supabase login as web) that ALSO drains
 // its local daemon's outbox to the cloud. Supabase config is public — shared
@@ -34,7 +42,7 @@ function SignedIn({ session, onSignOut }: { session: Session; onSignOut: () => v
   useEffect(() => {
     void provisionDaemonTrust(session);
   }, [session]);
-  return <SaviApp onSignOut={onSignOut} />;
+  return <SaviApp onSignOut={onSignOut} openExternal={openExternal} />;
 }
 
 // The SAME shared <AuthGate> as apps/web — the desktop differs only in the

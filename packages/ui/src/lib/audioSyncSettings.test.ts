@@ -1,0 +1,113 @@
+// The roaming audioSync store: cloud load, optimistic write-through, and the
+// normalize guard. Uses a real ApiClient over a scripted fetch.
+
+import { afterEach, describe, expect, it } from "vitest";
+import { ApiClient, type KeyValueStore } from "./api";
+import {
+  getAudioSync,
+  isAudioSyncLoaded,
+  loadAudioSync,
+  resetAudioSync,
+  updateAudioSync,
+} from "./audioSyncSettings";
+
+class MemoryStorage implements KeyValueStore {
+  private map = new Map<string, string>();
+  getItem(k: string): string | null {
+    return this.map.get(k) ?? null;
+  }
+  setItem(k: string, v: string): void {
+    this.map.set(k, v);
+  }
+  removeItem(k: string): void {
+    this.map.delete(k);
+  }
+}
+
+/** ApiClient over a handler that sees (method, path, body). */
+function client(handler: (method: string, path: string, body: unknown) => { status?: number; json?: unknown }) {
+  const fn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    const body = init?.body ? JSON.parse(init.body as string) : undefined;
+    const out = handler(init?.method ?? "GET", url.pathname, body);
+    return new Response(JSON.stringify(out.json ?? {}), {
+      status: out.status ?? 200,
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+  return new ApiClient({ fetchFn: fn, storage: new MemoryStorage(), defaultOrigin: "http://c.local" });
+}
+
+afterEach(() => resetAudioSync());
+
+describe("loadAudioSync", () => {
+  it("populates from the cloud settings row and marks loaded", async () => {
+    const api = client((method, path) => {
+      if (method === "GET" && path === "/v2/settings") {
+        return {
+          json: {
+            settings: {
+              audioSync: {
+                value: { enabled: true, vaultPath: "Learning/Savi", vaultFolderId: "f1" },
+                version: 3,
+                updatedAtMs: 100,
+              },
+            },
+          },
+        };
+      }
+      return {};
+    });
+
+    expect(isAudioSyncLoaded()).toBe(false);
+    await loadAudioSync(api);
+    expect(isAudioSyncLoaded()).toBe(true);
+    expect(getAudioSync()).toEqual({ enabled: true, vaultPath: "Learning/Savi", vaultFolderId: "f1" });
+  });
+
+  it("keeps the disabled default when the cloud is unreachable", async () => {
+    const api = client(() => ({ status: 500 }));
+    await loadAudioSync(api);
+    expect(getAudioSync().enabled).toBe(false);
+    expect(isAudioSyncLoaded()).toBe(true); // loaded-with-default, not stuck
+  });
+
+  it("normalizes a malformed stored value", async () => {
+    const api = client(() => ({
+      json: { settings: { audioSync: { value: { enabled: "yes", vaultPath: 42 }, version: 1, updatedAtMs: 1 } } },
+    }));
+    await loadAudioSync(api);
+    // enabled coerced to false (only true===true enables); vaultPath falls back.
+    expect(getAudioSync()).toEqual({ enabled: false, vaultPath: "Savi", vaultFolderId: null });
+  });
+});
+
+describe("updateAudioSync", () => {
+  it("writes through with the client clock and adopts the winning row", async () => {
+    let putBody: unknown;
+    const api = client((method, path, body) => {
+      if (method === "PUT" && path === "/v2/settings/audioSync") {
+        putBody = body;
+        // The cloud echoes the winning row.
+        return { json: { value: (body as { value: unknown }).value, version: 2, updatedAtMs: 999 } };
+      }
+      return {};
+    });
+
+    const next = await updateAudioSync(api, { enabled: true, vaultFolderId: "fx" });
+    expect(next.enabled).toBe(true);
+    expect(next.vaultFolderId).toBe("fx");
+    // updatedAtMs is the client's clock (a positive number), the LWW tiebreaker.
+    expect(typeof (putBody as { updatedAtMs: number }).updatedAtMs).toBe("number");
+    expect((putBody as { updatedAtMs: number }).updatedAtMs).toBeGreaterThan(0);
+  });
+
+  it("reflects the cloud's winning value when this write lost the LWW race", async () => {
+    const api = client(() => ({
+      // Server rejects our write and returns the previously-stored row.
+      json: { value: { enabled: false, vaultPath: "Other", vaultFolderId: null }, version: 5, updatedAtMs: 10_000 },
+    }));
+    const next = await updateAudioSync(api, { enabled: true });
+    expect(next).toEqual({ enabled: false, vaultPath: "Other", vaultFolderId: null });
+  });
+});

@@ -1,0 +1,92 @@
+// The roaming `audioSync` setting (Drive audio sync config). Unlike appLang
+// (localStorage only), this lives in the CLOUD settings table so it follows
+// the user across devices — but it's cached in memory here and exposed via
+// useSyncExternalStore, the same reactive-store shape as appLang.
+//
+// Load once (from the cloud) on sign-in; write-through on every change (LWW,
+// so the cloud reconciles concurrent devices).
+
+import { useSyncExternalStore } from "react";
+import type { ApiClient } from "./api";
+import { DEFAULT_AUDIO_SYNC } from "./drive";
+import type { AudioSyncSettings } from "./types";
+
+const SETTING_KEY = "audioSync";
+
+let current: AudioSyncSettings = { ...DEFAULT_AUDIO_SYNC };
+let loaded = false;
+const listeners = new Set<() => void>();
+
+function emit(): void {
+  for (const l of listeners) l();
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+export function getAudioSync(): AudioSyncSettings {
+  return current;
+}
+
+/** Whether the cloud value has been loaded yet (vs. the default placeholder).
+ *  The drawer shows a muted "loading" state until this is true. */
+export function isAudioSyncLoaded(): boolean {
+  return loaded;
+}
+
+function normalize(value: unknown): AudioSyncSettings {
+  const v = (value ?? {}) as Partial<AudioSyncSettings>;
+  return {
+    enabled: v.enabled === true,
+    vaultPath: typeof v.vaultPath === "string" && v.vaultPath.trim() ? v.vaultPath : DEFAULT_AUDIO_SYNC.vaultPath,
+    vaultFolderId: typeof v.vaultFolderId === "string" ? v.vaultFolderId : null,
+  };
+}
+
+/** Load the setting from the cloud (call on sign-in). Failures leave the
+ *  default in place — same code path as offline / opted-out. */
+export async function loadAudioSync(api: ApiClient): Promise<void> {
+  try {
+    const res = await api.getSettings();
+    const row = res.settings[SETTING_KEY];
+    if (row) current = normalize(row.value);
+  } catch {
+    // Unreachable cloud → keep the default (disabled); retried on next load.
+  } finally {
+    loaded = true;
+    emit();
+  }
+}
+
+/** Merge a partial change, write through to the cloud (LWW), and notify. The
+ *  in-memory value updates immediately (optimistic); a lost LWW race is
+ *  reconciled on the next load. Throws if the cloud write fails so the caller
+ *  can surface it (and the toggle can revert). */
+export async function updateAudioSync(
+  api: ApiClient,
+  patch: Partial<AudioSyncSettings>,
+): Promise<AudioSyncSettings> {
+  const next = normalize({ ...current, ...patch });
+  const winner = await api.putSetting(SETTING_KEY, next, Date.now());
+  current = normalize(winner.value);
+  emit();
+  return current;
+}
+
+/** Reset to the disabled default in memory (on sign-out — does not touch the
+ *  cloud row, so signing back in restores the saved config). */
+export function resetAudioSync(): void {
+  current = { ...DEFAULT_AUDIO_SYNC };
+  loaded = false;
+  emit();
+}
+
+export function useAudioSync(): AudioSyncSettings {
+  return useSyncExternalStore(subscribe, getAudioSync);
+}
+
+export function useAudioSyncLoaded(): boolean {
+  return useSyncExternalStore(subscribe, isAudioSyncLoaded);
+}

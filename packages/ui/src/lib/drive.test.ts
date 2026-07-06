@@ -1,0 +1,220 @@
+// DriveClient unit tests against a scripted fetch (vitest runs in node —
+// Request/Response/Headers come from undici globals).
+
+import { describe, expect, it, vi } from "vitest";
+import {
+  DriveClient,
+  escapeQueryValue,
+  vaultSegments,
+  type MintedToken,
+} from "./drive";
+
+interface Call {
+  url: string;
+  method: string;
+  headers: Record<string, string>;
+  body?: string;
+}
+
+/** A fetch double: a queue of responder functions, plus a call ledger. */
+function scriptedFetch(responders: Array<(call: Call) => Response>) {
+  const calls: Call[] = [];
+  let i = 0;
+  const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input.toString();
+    const headers = (init?.headers ?? {}) as Record<string, string>;
+    const call: Call = {
+      url,
+      method: init?.method ?? "GET",
+      headers,
+      body: typeof init?.body === "string" ? init.body : undefined,
+    };
+    calls.push(call);
+    const responder = responders[Math.min(i, responders.length - 1)];
+    i += 1;
+    return responder(call);
+  }) as unknown as typeof fetch;
+  return { fetchFn, calls };
+}
+
+function jsonRes(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json", ...headers },
+  });
+}
+
+const freshToken = (): MintedToken => ({
+  accessToken: "tok-1",
+  expiresAtMs: Date.now() + 3600_000,
+});
+
+describe("query helpers", () => {
+  it("escapes single quotes and backslashes for Drive q literals", () => {
+    expect(escapeQueryValue("Bob's \\ folder")).toBe("Bob\\'s \\\\ folder");
+  });
+
+  it("splits vault paths, dropping empty and dot segments", () => {
+    expect(vaultSegments(" Learning / Japanese / Savi ")).toEqual([
+      "Learning",
+      "Japanese",
+      "Savi",
+    ]);
+    expect(vaultSegments("/./Savi//")).toEqual(["Savi"]);
+  });
+});
+
+describe("access token", () => {
+  it("caches a minted token and only re-mints near expiry", async () => {
+    const mintToken = vi.fn(async () => freshToken());
+    const { fetchFn } = scriptedFetch([() => jsonRes({})]);
+    const drive = new DriveClient({ mintToken, fetchFn });
+
+    expect(await drive.accessToken()).toBe("tok-1");
+    expect(await drive.accessToken()).toBe("tok-1");
+    expect(mintToken).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-mints a token expiring within the slack window", async () => {
+    let n = 0;
+    const mintToken = vi.fn(async () => ({
+      accessToken: `tok-${++n}`,
+      expiresAtMs: Date.now() + 10_000, // inside the 60s slack → always stale
+    }));
+    const { fetchFn } = scriptedFetch([() => jsonRes({})]);
+    const drive = new DriveClient({ mintToken, fetchFn });
+
+    expect(await drive.accessToken()).toBe("tok-1");
+    expect(await drive.accessToken()).toBe("tok-2");
+  });
+
+  it("re-mints once and retries after a 401 from Drive", async () => {
+    let n = 0;
+    const mintToken = vi.fn(async () => ({ accessToken: `tok-${++n}`, expiresAtMs: Date.now() + 3600_000 }));
+    const { fetchFn, calls } = scriptedFetch([
+      () => jsonRes({ error: "unauthorized" }, 401),
+      () => jsonRes({ files: [] }),
+    ]);
+    const drive = new DriveClient({ mintToken, fetchFn });
+
+    await drive.listSaviFiles();
+    expect(mintToken).toHaveBeenCalledTimes(2);
+    // Second attempt carried the fresh token.
+    expect(calls[1].headers.authorization).toBe("Bearer tok-2");
+  });
+});
+
+describe("ensureFolderPath", () => {
+  it("finds existing segments and creates missing ones under the right parent", async () => {
+    const { fetchFn, calls } = scriptedFetch([
+      // segment "Learning": list finds it
+      () => jsonRes({ files: [{ id: "folder-learning" }] }),
+      // segment "Savi": list finds nothing
+      () => jsonRes({ files: [] }),
+      // segment "Savi": create returns a new id
+      () => jsonRes({ id: "folder-savi" }),
+    ]);
+    const drive = new DriveClient({ mintToken: async () => freshToken(), fetchFn });
+
+    const leaf = await drive.ensureFolderPath("Learning/Savi");
+    expect(leaf).toBe("folder-savi");
+
+    // The create nested "Savi" under the resolved "Learning" id.
+    const createCall = calls.find((c) => c.method === "POST");
+    expect(createCall).toBeDefined();
+    const parents = JSON.parse(createCall!.body!).parents;
+    expect(parents).toEqual(["folder-learning"]);
+    // The "Learning" search was rooted at 'root'.
+    expect(decodeURIComponent(calls[0].url)).toContain("'root' in parents");
+  });
+});
+
+describe("listSaviFiles", () => {
+  it("pages through results and coerces size to a number", async () => {
+    const { fetchFn, calls } = scriptedFetch([
+      () => jsonRes({ files: [{ id: "a", name: "a.m4a", size: "11" }], nextPageToken: "p2" }),
+      () => jsonRes({ files: [{ id: "b", name: "b.m4a", size: "22" }] }),
+    ]);
+    const drive = new DriveClient({ mintToken: async () => freshToken(), fetchFn });
+
+    const files = await drive.listSaviFiles();
+    expect(files.map((f) => f.id)).toEqual(["a", "b"]);
+    expect(files[0].size).toBe(11);
+    expect(calls[1].url).toContain("pageToken=p2");
+    // The query anchors on the schema-version appProperty (URLSearchParams
+    // encodes spaces as '+', so normalize before matching).
+    expect(decodeURIComponent(calls[0].url).replace(/\+/g, " ")).toContain(
+      "key='saviV' and value='1'",
+    );
+  });
+});
+
+describe("resumableCreate", () => {
+  it("initiates a session, PUTs the bytes to the Location URL, returns the id + md5", async () => {
+    const sessionUrl = "https://www.googleapis.com/upload/drive/v3/files?upload_id=xyz";
+    const { fetchFn, calls } = scriptedFetch([
+      // resumable init → 200 with a Location header, no body needed
+      () => new Response(null, { status: 200, headers: { location: sessionUrl } }),
+      // byte PUT → the created file metadata
+      () => jsonRes({ id: "file-1", md5Checksum: "abc123", size: "11" }),
+    ]);
+    const drive = new DriveClient({ mintToken: async () => freshToken(), fetchFn });
+
+    const created = await drive.resumableCreate(new Uint8Array([1, 2, 3]), "audio/mp4", {
+      name: "Ep1.m4a",
+      parents: ["folder-savi"],
+      appProperties: {
+        saviV: "1",
+        saviType: "audio",
+        saviCaptureId: "netflix_81",
+        saviEpisodeId: "Show/Ep1",
+        saviLang: "ja",
+      },
+    });
+
+    expect(created).toMatchObject({ id: "file-1", md5Checksum: "abc123", size: 11 });
+    expect(calls[0].url).toContain("uploadType=resumable");
+    expect(calls[1].url).toBe(sessionUrl);
+    expect(calls[1].method).toBe("PUT");
+  });
+
+  it("throws when the resumable init returns no Location", async () => {
+    const { fetchFn } = scriptedFetch([() => new Response(null, { status: 200 })]);
+    const drive = new DriveClient({ mintToken: async () => freshToken(), fetchFn });
+    await expect(
+      drive.resumableCreate(new Uint8Array([1]), "audio/mp4", {
+        name: "x",
+        parents: ["p"],
+        appProperties: {
+          saviV: "1",
+          saviType: "audio",
+          saviCaptureId: "c",
+          saviEpisodeId: "e",
+          saviLang: "ja",
+        },
+      }),
+    ).rejects.toThrow(/session/i);
+  });
+});
+
+describe("folderExists", () => {
+  it("is false for a trashed vault and for a 404", async () => {
+    const trashed = new DriveClient({
+      mintToken: async () => freshToken(),
+      fetchFn: scriptedFetch([() => jsonRes({ trashed: true })]).fetchFn,
+    });
+    expect(await trashed.folderExists("f")).toBe(false);
+
+    const gone = new DriveClient({
+      mintToken: async () => freshToken(),
+      fetchFn: scriptedFetch([() => new Response(null, { status: 404 })]).fetchFn,
+    });
+    expect(await gone.folderExists("f")).toBe(false);
+
+    const live = new DriveClient({
+      mintToken: async () => freshToken(),
+      fetchFn: scriptedFetch([() => jsonRes({ trashed: false })]).fetchFn,
+    });
+    expect(await live.folderExists("f")).toBe(true);
+  });
+});

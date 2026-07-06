@@ -1123,6 +1123,50 @@ button {
   align-self: center;
 }
 
+/* ── Drive audio sync (settings section) ───────────────────────────────────── */
+.drive-sync {
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* The toggle is a checkbox — opt it out of the full-width .field input rule. */
+.drive-sync input[type="checkbox"] {
+  width: auto;
+  min-height: auto;
+  accent-color: var(--accent);
+}
+
+.drive-sync .hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.drive-pending,
+.drive-connected {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.drive-pending p,
+.drive-connected p {
+  margin: 0;
+  font-size: 13px;
+}
+
+.drawer-status.error {
+  color: var(--danger, #d9534f);
+}
+
 /* ── Auth (shared <LoginForm>) ─────────────────────────────────────────────── */
 .auth {
   min-height: 100dvh;

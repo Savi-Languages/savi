@@ -216,3 +216,60 @@ export interface SynthesisReport {
   new: SynthesisEntry[];
   wordBox: SynthesisEntry[];
 }
+
+// ── Settings (cloud, LWW: GET /v2/settings, PUT /v2/settings/{key}) ──────
+
+export interface SettingRow {
+  value: unknown;
+  version: number;
+  updatedAtMs: number;
+}
+
+export interface SettingsResponse {
+  settings: Record<string, SettingRow>;
+}
+
+/** The `audioSync` setting value — roams the Drive-sync config across devices. */
+export interface AudioSyncSettings {
+  enabled: boolean;
+  /** User-chosen vault path (nested allowed, e.g. "Learning/Savi"). */
+  vaultPath: string;
+  /** Drive folder id of the vault leaf, once created (stable across renames). */
+  vaultFolderId: string | null;
+}
+
+// ── Google Drive token broker (GET /v2/drive/status) ────────────────────
+
+export interface DriveStatus {
+  connected: boolean;
+  /** Present when a completed dance awaits in-app confirmation. */
+  pendingConfirmation?: boolean;
+  /** The linked Google account (shown at confirm time; null if unknown). */
+  googleEmail?: string | null;
+  updatedAtMs?: number;
+}
+
+// ── Audio sync manifest (daemon: GET /v2/episodes/{id}/sync-manifest) ────
+
+export type SyncFileKind = "audio" | "sidecar" | "subtitles" | "recap";
+
+export interface SyncFileEntry {
+  kind: SyncFileKind;
+  size: number;
+  /** Lowercase hex MD5 — matches Drive's md5Checksum for verification. */
+  md5: string;
+}
+
+export interface SyncManifest {
+  episodeId: string;
+  /** Durable identity Drive files key on; null for legacy flat ingests. */
+  captureId: string | null;
+  lang: string | null;
+  title: string | null;
+  /** A capture session is open right now — don't sync. */
+  capturing: boolean;
+  /** Newest take's wall-clock time — the quiescence signal. */
+  lastTakeAtMs: number | null;
+  subtitlesFormat: string | null;
+  files: SyncFileEntry[];
+}

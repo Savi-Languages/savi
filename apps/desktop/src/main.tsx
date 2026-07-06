@@ -2,7 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
-import { api, daemonApi } from "@savi/ui";
+import { api, daemonApi, drive } from "@savi/ui";
 import "@savi/ui/styles.css";
 import App from "./App";
 import "./index.css";
@@ -26,6 +26,9 @@ async function boot(): Promise<void> {
   api.setBaseUrl(import.meta.env.VITE_SAVI_API_URL);
   api.setFetchFn(tauriHttp);
   daemonApi.setFetchFn(tauriHttp);
+  // Drive uploads/listing go Rust-side too (googleapis.com is on the Tauri HTTP
+  // allowlist); the webview's fetch would be blocked by the CSP/allowlist.
+  drive.setFetchFn(tauriHttp);
   try {
     const info = await invoke<ServerInfo>("get_server_info");
     daemonApi.setBaseUrl(info.url);

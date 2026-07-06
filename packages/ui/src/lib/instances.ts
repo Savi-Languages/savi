@@ -2,6 +2,7 @@
 // posture as ondoku's audioPlayer singleton).
 
 import { ApiClient } from "./api";
+import { DriveClient } from "./drive";
 import { EpisodeCache } from "./episodeCache";
 import { OfflineQueue, createQueueStore } from "./offlineQueue";
 import { PlaybackPositions } from "./playbackPosition";
@@ -17,6 +18,15 @@ export const api = new ApiClient();
 // token with the cloud JWT (daemon then 401'd every re-listen call).
 export const daemonApi = new ApiClient({ storagePrefix: "savi.daemon." });
 export const queue = new OfflineQueue(createQueueStore());
+
+/** The user's own Google Drive, for audio sync. The access token is minted by
+ *  the cloud broker (`api.getDriveToken`) and held only in memory. The desktop
+ *  host swaps in the Tauri fetch (googleapis.com is on its allowlist); web uses
+ *  the browser's fetch (Drive v3 supports CORS). */
+export const drive = new DriveClient({
+  mintToken: () => api.getDriveToken(),
+  fetchFn: (input, init) => fetch(input, init),
+});
 
 /** Per-episode resume points (localStorage), so a reload picks up where the
  *  listener left off instead of restarting at 0. */
