@@ -217,6 +217,20 @@ export interface SynthesisReport {
   wordBox: SynthesisEntry[];
 }
 
+// ── Cloud heard-by-text (POST /v2/events/heard) — Drive-sourced playback ──
+
+export interface HeardTextPayload {
+  lang: string;
+  /** The subtitle line text; the cloud tokenizes it (web/phone have no analyzer). */
+  text: string;
+  source?: string;
+  occurredAtMs?: number;
+}
+
+export interface HeardTextResponse {
+  lemmas: number;
+}
+
 // ── Settings (cloud, LWW: GET /v2/settings, PUT /v2/settings/{key}) ──────
 
 export interface SettingRow {

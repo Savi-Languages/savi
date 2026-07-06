@@ -116,13 +116,22 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         linesRef.current = s.lines;
         trackerRef.current = new PlaybackTracker(s.lines, (lineIndex, atMs) => {
           const line = s.lines[lineIndex];
-          void queue
-            .enqueue("heard", {
-              episodeId: episode.id,
-              lineId: line.index,
-              mediaTimeMs: Math.round(atMs),
-            })
-            .then(drainSoon);
+          // Local episode → daemon tokenizes from its sidecar. Drive episode →
+          // no daemon here, so send the line TEXT to the cloud to tokenize.
+          const enqueued =
+            episode.source === "daemon"
+              ? queue.enqueue("heard", {
+                  episodeId: episode.id,
+                  lineId: line.index,
+                  mediaTimeMs: Math.round(atMs),
+                })
+              : queue.enqueue("heardText", {
+                  lang: episode.lang ?? "und",
+                  text: line.text,
+                  source: `episode:${episode.id}:line:${line.index}`,
+                  occurredAtMs: Math.round(atMs),
+                });
+          void enqueued.then(drainSoon);
         });
         setSidecar(s);
       })
@@ -323,6 +332,11 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     setSpeed((s) => SPEEDS[(SPEEDS.indexOf(s) + 1) % SPEEDS.length]);
 
   const flagLine = (line: SidecarLine) => {
+    // Flagging fans out per-lemma actions on the daemon (it needs the sidecar +
+    // Known projection). A Drive-sourced episode has no daemon here, so a
+    // daemon-bound flag would sit un-postable and block the ordered queue
+    // drain — skip it. (Flag-from-Drive can revisit with a cloud flag route.)
+    if (!daemonBacked) return;
     setFlagged((prev) => {
       const next = new Set(prev);
       next.add(line.index);

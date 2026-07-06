@@ -45,6 +45,9 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/info", get(routes::info))
         // Sync: idempotent batch ingest (push-only — clients never pull).
         .route("/v2/events", post(routes::post_events))
+        // Playback exposure for Drive-sourced episodes (web/phone have no
+        // daemon to tokenize the line) — the cloud tokenizes + ingests.
+        .route("/v2/events/heard", post(routes::post_heard))
         // Read/write contract (Level-2): the cloud is the sole source of truth +
         // Level-2 engine; web AND desktop read words from here. More endpoints
         // (synthesis, word detail, stats) follow the same shape.

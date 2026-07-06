@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use axum::extract::{Path, State};
 use axum::Json;
-use savi_core::encounter::LearningAction;
+use savi_core::encounter::{LearningAction, TokenEncounter};
 use savi_core::sync::{EventBatch, PushResponse};
 use savi_core::vocab::{report_over, BucketReport};
 use serde::Deserialize;
@@ -64,6 +64,53 @@ pub async fn get_words_report(
 pub struct MarkKnownBody {
     lang: String,
     lemma: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HeardTextBody {
+    lang: String,
+    /// The subtitle line text — the cloud tokenizes it (the client on web /
+    /// phone has no analyzer). For a LOCAL episode the daemon does this from
+    /// its sidecar; this is the same thing for a Drive-sourced episode.
+    text: String,
+    source: Option<String>,
+    occurred_at_ms: Option<i64>,
+}
+
+/// Base language subtag ("ja-CC" → "ja"), matching the daemon's normalize.
+fn base_lang(lang: &str) -> String {
+    lang.split(['-', '_']).next().unwrap_or(lang).trim().to_lowercase()
+}
+
+/// `POST /v2/events/heard` — playback exposure for a Drive-sourced episode
+/// (web / phone, no daemon). Tokenizes the line with the SAME savi-core
+/// analyzer the daemon runs and ingests one Level-1 `TokenEncounter` per
+/// reportable token, so passive listening still feeds the word report. A
+/// language without an analyzer records nothing (returns 0). Server-generated
+/// UUIDs — the exposure stream is high-volume and approximate, matching the
+/// daemon's `post_heard`.
+pub async fn post_heard(
+    State(state): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Json(body): Json<HeardTextBody>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let lang = base_lang(&body.lang);
+    let mut encounters = Vec::new();
+    if let Some(analyzer) = state.analyzers.get(&lang) {
+        for token in analyzer.reportable_lemmas(&body.text) {
+            let mut e = TokenEncounter::new(&lang, &token.surface, body.source.clone());
+            e.reading = token.reading;
+            e.pos = Some(token.pos);
+            if let Some(ms) = body.occurred_at_ms {
+                e.occurred_at_ms = ms;
+            }
+            encounters.push(e);
+        }
+    }
+    let lemmas = encounters.len();
+    state.store.ingest(&user, EventBatch { encounters, actions: vec![] }).await?;
+    Ok(Json(serde_json::json!({ "lemmas": lemmas })))
 }
 
 /// `GET /v2/settings` — every mutable setting for the authenticated user.

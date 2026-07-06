@@ -116,6 +116,61 @@ async fn mark_known_writes_to_the_cloud_and_excludes_from_report() {
 // cloud's report endpoint, covered above.)
 
 #[tokio::test]
+async fn heard_text_tokenizes_in_the_cloud_and_feeds_the_report() {
+    let app = app();
+    // A Drive-sourced episode on web: the client sends the LINE TEXT; the cloud
+    // tokenizes it with the JA analyzer and records exposures.
+    let (status, body) = send(
+        &app,
+        post(
+            "/v2/events/heard",
+            serde_json::json!({
+                "lang": "ja",
+                "text": "黙秘 黙秘",
+                "source": "episode:Show/Ep1:line:3",
+                "occurredAtMs": 1000
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert!(body["lemmas"].as_i64().unwrap() >= 1, "tokenized something: {body}");
+
+    // Hearing 黙秘 twice (across the same or repeated calls) moves it into the
+    // word box, exactly as the daemon's heard path would.
+    send(&app, post("/v2/events/heard", serde_json::json!({ "lang": "ja", "text": "黙秘" }))).await;
+    let (_, report) = send(&app, get("/v2/words/ja/report")).await;
+    let box_lemmas: Vec<&str> =
+        report["wordBox"].as_array().unwrap().iter().filter_map(|s| s["lemma"].as_str()).collect();
+    assert!(box_lemmas.contains(&"黙秘"), "wordBox: {report}");
+}
+
+#[tokio::test]
+async fn heard_text_requires_auth_and_ignores_unanalyzed_languages() {
+    let app = app();
+    // No auth → 401.
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v2/events/heard")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"lang":"ja","text":"黙秘"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+
+    // A language with no analyzer records nothing (0 lemmas), not an error.
+    let (status, body) =
+        send(&app, post("/v2/events/heard", serde_json::json!({ "lang": "xx", "text": "hola" }))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["lemmas"], 0);
+}
+
+#[tokio::test]
 async fn info_reports_version_and_build_stamp_without_auth() {
     let app = app();
     let req = Request::builder().uri("/v2/info").body(Body::empty()).unwrap();

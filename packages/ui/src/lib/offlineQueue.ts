@@ -15,6 +15,8 @@ import type {
   FlagResponse,
   HeardPayload,
   HeardResponse,
+  HeardTextPayload,
+  HeardTextResponse,
   MarkKnownPayload,
   MarkKnownResponse,
 } from "./types";
@@ -23,6 +25,8 @@ import type {
 
 export interface QueuePayloadMap {
   heard: HeardPayload;
+  /** Cloud-bound playback exposure by line text (Drive-sourced episodes). */
+  heardText: HeardTextPayload;
   flag: FlagPayload;
   markKnown: MarkKnownPayload;
 }
@@ -36,6 +40,7 @@ export type QueuedEvent = {
 /** The slice of ApiClient that drain() needs (structurally satisfied by it). */
 export interface EventPoster {
   postHeard(payload: HeardPayload): Promise<HeardResponse>;
+  postHeardText(payload: HeardTextPayload): Promise<HeardTextResponse>;
   postFlag(payload: FlagPayload): Promise<FlagResponse>;
   markKnown(payload: MarkKnownPayload): Promise<MarkKnownResponse>;
 }
@@ -212,8 +217,9 @@ export class OfflineQueue {
   }
 }
 
-// Route by destination: heard/flag are re-listen playback events (the daemon
-// records them into its outbox); markKnown is a words action (the cloud).
+// Route by destination: heard/flag are LOCAL re-listen playback events (the
+// daemon records them into its outbox); heardText is the Drive-sourced
+// equivalent tokenized in the CLOUD; markKnown is a words action (the cloud).
 async function postEvent(
   cloudApi: EventPoster,
   daemonApi: EventPoster,
@@ -222,6 +228,9 @@ async function postEvent(
   switch (event.kind) {
     case "heard":
       await daemonApi.postHeard(event.payload);
+      return;
+    case "heardText":
+      await cloudApi.postHeardText(event.payload);
       return;
     case "flag":
       await daemonApi.postFlag(event.payload);

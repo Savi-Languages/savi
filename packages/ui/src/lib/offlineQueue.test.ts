@@ -5,10 +5,10 @@ import {
   createQueueStore,
   type EventPoster,
 } from "./offlineQueue";
-import type { FlagPayload, HeardPayload, MarkKnownPayload } from "./types";
+import type { FlagPayload, HeardPayload, HeardTextPayload, MarkKnownPayload } from "./types";
 
 interface PostedRecord {
-  kind: "heard" | "flag" | "markKnown";
+  kind: "heard" | "heardText" | "flag" | "markKnown";
   payload: unknown;
 }
 
@@ -22,6 +22,10 @@ function stubPoster(failWhen: (rec: PostedRecord) => boolean = () => false) {
   const poster: EventPoster = {
     postHeard: async (p: HeardPayload) => {
       await attempt("heard", p);
+      return { lemmas: 0 };
+    },
+    postHeardText: async (p: HeardTextPayload) => {
+      await attempt("heardText", p);
       return { lemmas: 0 };
     },
     postFlag: async (p: FlagPayload) => {
@@ -83,6 +87,21 @@ describe("OfflineQueue.drain", () => {
     expect(await queue.count()).toBe(0);
   });
 
+  it("routes each kind to the right backend (heardText + markKnown → cloud)", async () => {
+    const queue = new OfflineQueue(new MemoryQueueStore());
+    await queue.enqueue("heard", heard(0), { id: "a", ts: 1 });
+    await queue.enqueue("heardText", { lang: "ja", text: "黙秘", source: "episode:S/E:line:3" }, { id: "b", ts: 2 });
+    await queue.enqueue("flag", flag(4), { id: "c", ts: 3 });
+    await queue.enqueue("markKnown", known, { id: "d", ts: 4 });
+
+    const cloud = stubPoster();
+    const daemon = stubPoster();
+    await queue.drain(cloud.poster, daemon.poster);
+
+    expect(daemon.posted.map((p) => p.kind).sort()).toEqual(["flag", "heard"]);
+    expect(cloud.posted.map((p) => p.kind).sort()).toEqual(["heardText", "markKnown"]);
+  });
+
   it("stops on the first network failure and keeps the failed + later events", async () => {
     const queue = new OfflineQueue(new MemoryQueueStore());
     await queue.enqueue("heard", heard(0), { id: "a", ts: 1 });
@@ -117,6 +136,7 @@ describe("OfflineQueue.drain", () => {
         posted.push({ kind: "heard", payload: p });
         return { lemmas: 0 };
       },
+      postHeardText: async () => ({ lemmas: 0 }),
       postFlag: async () => ({ flagged: [] }),
       markKnown: async () => ({ ok: true }),
     };

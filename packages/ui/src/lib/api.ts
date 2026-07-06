@@ -13,6 +13,8 @@ import type {
   FlagResponse,
   HeardPayload,
   HeardResponse,
+  HeardTextPayload,
+  HeardTextResponse,
   MarkKnownPayload,
   MarkKnownResponse,
   RecapOptions,
@@ -292,6 +294,12 @@ export class ApiClient {
 
   postHeard(payload: HeardPayload): Promise<HeardResponse> {
     return this.postJson<HeardResponse>("/v2/events/heard", payload);
+  }
+
+  /** Cloud playback exposure by line TEXT (Drive-sourced episodes on web/phone,
+   *  where there's no daemon to tokenize from a sidecar). */
+  postHeardText(payload: HeardTextPayload): Promise<HeardTextResponse> {
+    return this.postJson<HeardTextResponse>("/v2/events/heard", payload);
   }
 
   postFlag(payload: FlagPayload): Promise<FlagResponse> {
