@@ -10,6 +10,13 @@
 //! - `SAVI_ALLOW_DEV_AUTH`  set to `1` to permit DEV auth when neither of the
 //!                          above is set — LOCAL DEV ONLY; disables auth
 //! - `DATABASE_URL`         required when built `--features postgres`
+//!
+//! Google Drive token broker (audio sync) — all four or none; when unset the
+//! /v2/drive routes answer 501 and the rest of the API is unaffected:
+//! - `GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET`
+//! - `GOOGLE_OAUTH_REDIRECT_URL`  e.g. https://savi.tianxiaocao.com/v2/drive/oauth/callback
+//! - `DRIVE_TOKEN_KEY`            base64 of 32 random bytes (Secret Manager);
+//!                                seals refresh tokens at rest
 
 use std::sync::Arc;
 
@@ -62,13 +69,52 @@ async fn main() -> anyhow::Result<()> {
     };
 
     let store = build_store().await?;
-    let state = Arc::new(AppState { store, analyzers: AnalyzerRegistry::new(), auth });
+    let drive = build_drive()?;
+    let state = Arc::new(AppState { store, analyzers: AnalyzerRegistry::new(), auth, drive });
 
     let addr = format!("0.0.0.0:{port}");
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     eprintln!("savi-cloud listening on http://{addr}");
     axum::serve(listener, build_router(state)).await?;
     Ok(())
+}
+
+/// Assemble the Drive token broker from env, or `None` (→ 501s) when unset.
+/// Half-set config is a hard boot error — a typo must not silently disable
+/// the feature.
+fn build_drive() -> anyhow::Result<Option<Arc<savi_cloud::drive::DriveState>>> {
+    let vars = [
+        "GOOGLE_OAUTH_CLIENT_ID",
+        "GOOGLE_OAUTH_CLIENT_SECRET",
+        "GOOGLE_OAUTH_REDIRECT_URL",
+        "DRIVE_TOKEN_KEY",
+    ];
+    let values: Vec<Option<String>> =
+        vars.iter().map(|v| std::env::var(v).ok().filter(|s| !s.is_empty())).collect();
+    let set = values.iter().filter(|v| v.is_some()).count();
+    if set == 0 {
+        eprintln!("drive: not configured (GOOGLE_OAUTH_* unset) — /v2/drive routes answer 501");
+        return Ok(None);
+    }
+    if set < vars.len() {
+        let missing: Vec<&str> =
+            vars.iter().zip(&values).filter(|(_, v)| v.is_none()).map(|(n, _)| *n).collect();
+        anyhow::bail!("drive: partial config — missing {}", missing.join(", "));
+    }
+    let mut values = values.into_iter().map(Option::unwrap);
+    let (client_id, client_secret, redirect_url, key_b64) = (
+        values.next().unwrap(),
+        values.next().unwrap(),
+        values.next().unwrap(),
+        values.next().unwrap(),
+    );
+    let key = savi_cloud::crypto::TokenKey::from_base64(&key_b64)?;
+    eprintln!("drive: token broker configured (redirect: {redirect_url})");
+    Ok(Some(Arc::new(savi_cloud::drive::DriveState::new(
+        savi_cloud::google::OAuthClient { client_id, client_secret, redirect_url },
+        key,
+        Arc::new(savi_cloud::google::UreqGoogle),
+    ))))
 }
 
 #[cfg(feature = "postgres")]

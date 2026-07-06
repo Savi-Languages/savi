@@ -29,6 +29,29 @@ pub struct SettingRow {
     pub updated_at_ms: i64,
 }
 
+/// One row of `drive_tokens` — the SEALED Google refresh token (see
+/// `crypto::seal`; the store never sees plaintext) plus bookkeeping.
+#[derive(Debug, Clone)]
+pub struct DriveTokenRow {
+    pub refresh_token_enc: Vec<u8>,
+    pub google_sub: Option<String>,
+    pub scope: String,
+    pub created_at_ms: i64,
+    pub updated_at_ms: i64,
+}
+
+/// One row of `drive_oauth_states` — the single-use CSRF/PKCE binding for an
+/// in-flight OAuth dance.
+#[derive(Debug, Clone)]
+pub struct OauthStateRow {
+    pub user_id: String,
+    pub pkce_verifier: String,
+    pub created_at_ms: i64,
+}
+
+/// OAuth states older than this are dead: expired on take, swept on put.
+pub const OAUTH_STATE_TTL_MS: i64 = 10 * 60 * 1000;
+
 #[async_trait]
 pub trait Store: Send + Sync {
     /// Ingest a batch for a user. Idempotent on the client UUID; assigns a
@@ -52,6 +75,36 @@ pub trait Store: Send + Sync {
         value: serde_json::Value,
         updated_at_ms: i64,
     ) -> anyhow::Result<SettingRow>;
+
+    /// The user's sealed Drive refresh token, if connected.
+    async fn drive_token_get(&self, user_id: &str) -> anyhow::Result<Option<DriveTokenRow>>;
+
+    /// Upsert the sealed refresh token (re-connect replaces; `created_at_ms`
+    /// is preserved on replace).
+    async fn drive_token_put(
+        &self,
+        user_id: &str,
+        refresh_token_enc: Vec<u8>,
+        google_sub: Option<String>,
+        scope: &str,
+        now_ms: i64,
+    ) -> anyhow::Result<()>;
+
+    async fn drive_token_delete(&self, user_id: &str) -> anyhow::Result<()>;
+
+    /// Record an in-flight OAuth dance; sweeps expired rows as a side effect.
+    async fn oauth_state_put(
+        &self,
+        state: &str,
+        user_id: &str,
+        pkce_verifier: &str,
+        now_ms: i64,
+    ) -> anyhow::Result<()>;
+
+    /// SINGLE-USE take: removes and returns the row (None = unknown or
+    /// already used). Expiry (OAUTH_STATE_TTL_MS) is the caller's check so the
+    /// row is consumed either way.
+    async fn oauth_state_take(&self, state: &str) -> anyhow::Result<Option<OauthStateRow>>;
 }
 
 // ── In-memory store ─────────────────────────────────────────────────────────
@@ -64,6 +117,8 @@ struct Inner {
     seen: HashSet<String>,
     /// (user_id, key) → row. BTreeMap values keep GET output ordering stable.
     settings: HashMap<(String, String), SettingRow>,
+    drive_tokens: HashMap<String, DriveTokenRow>,
+    oauth_states: HashMap<String, OauthStateRow>,
 }
 
 /// In-memory event log — the FakeCloud semantics, production-shaped: monotonic
@@ -149,6 +204,63 @@ impl Store for InMemoryStore {
         };
         Ok(row.clone())
     }
+
+    async fn drive_token_get(&self, user_id: &str) -> anyhow::Result<Option<DriveTokenRow>> {
+        Ok(self.inner.lock().unwrap().drive_tokens.get(user_id).cloned())
+    }
+
+    async fn drive_token_put(
+        &self,
+        user_id: &str,
+        refresh_token_enc: Vec<u8>,
+        google_sub: Option<String>,
+        scope: &str,
+        now_ms: i64,
+    ) -> anyhow::Result<()> {
+        let mut inner = self.inner.lock().unwrap();
+        let created_at_ms =
+            inner.drive_tokens.get(user_id).map(|r| r.created_at_ms).unwrap_or(now_ms);
+        inner.drive_tokens.insert(
+            user_id.to_string(),
+            DriveTokenRow {
+                refresh_token_enc,
+                google_sub,
+                scope: scope.to_string(),
+                created_at_ms,
+                updated_at_ms: now_ms,
+            },
+        );
+        Ok(())
+    }
+
+    async fn drive_token_delete(&self, user_id: &str) -> anyhow::Result<()> {
+        self.inner.lock().unwrap().drive_tokens.remove(user_id);
+        Ok(())
+    }
+
+    async fn oauth_state_put(
+        &self,
+        state: &str,
+        user_id: &str,
+        pkce_verifier: &str,
+        now_ms: i64,
+    ) -> anyhow::Result<()> {
+        let mut inner = self.inner.lock().unwrap();
+        inner.oauth_states.retain(|_, row| now_ms - row.created_at_ms <= OAUTH_STATE_TTL_MS);
+        inner.oauth_states.insert(
+            state.to_string(),
+            OauthStateRow {
+                user_id: user_id.to_string(),
+                pkce_verifier: pkce_verifier.to_string(),
+                created_at_ms: now_ms,
+            },
+        );
+        Ok(())
+    }
+
+    async fn oauth_state_take(&self, state: &str) -> anyhow::Result<Option<OauthStateRow>> {
+        Ok(self.inner.lock().unwrap().oauth_states.remove(state))
+    }
 }
 
 // ── Postgres store (deployment) ─────────────────────────────────────────────
@@ -188,6 +300,9 @@ mod pg {
         /// Apply the embedded schema. Idempotent (`IF NOT EXISTS`).
         pub async fn migrate(&self) -> anyhow::Result<()> {
             sqlx::raw_sql(include_str!("../migrations/0001_init.sql"))
+                .execute(&self.pool)
+                .await?;
+            sqlx::raw_sql(include_str!("../migrations/0002_drive.sql"))
                 .execute(&self.pool)
                 .await?;
             Ok(())
@@ -373,6 +488,103 @@ mod pg {
                 }
             };
             setting_row(&row)
+        }
+
+        async fn drive_token_get(&self, user_id: &str) -> anyhow::Result<Option<DriveTokenRow>> {
+            self.deallocate_all().await?;
+            let row = sqlx::query(
+                "SELECT refresh_token_enc, google_sub, scope, created_at_ms, updated_at_ms
+                 FROM drive_tokens WHERE user_id = $1",
+            )
+            .bind(user_id)
+            .fetch_optional(&self.pool)
+            .await?;
+            Ok(row.map(|row| DriveTokenRow {
+                refresh_token_enc: row.get("refresh_token_enc"),
+                google_sub: row.get("google_sub"),
+                scope: row.get("scope"),
+                created_at_ms: row.get("created_at_ms"),
+                updated_at_ms: row.get("updated_at_ms"),
+            }))
+        }
+
+        async fn drive_token_put(
+            &self,
+            user_id: &str,
+            refresh_token_enc: Vec<u8>,
+            google_sub: Option<String>,
+            scope: &str,
+            now_ms: i64,
+        ) -> anyhow::Result<()> {
+            self.deallocate_all().await?;
+            sqlx::query(
+                "INSERT INTO drive_tokens
+                   (user_id, refresh_token_enc, google_sub, scope, created_at_ms, updated_at_ms)
+                 VALUES ($1, $2, $3, $4, $5, $5)
+                 ON CONFLICT (user_id) DO UPDATE
+                   SET refresh_token_enc = EXCLUDED.refresh_token_enc,
+                       google_sub = EXCLUDED.google_sub,
+                       scope = EXCLUDED.scope,
+                       updated_at_ms = EXCLUDED.updated_at_ms",
+            )
+            .bind(user_id)
+            .bind(&refresh_token_enc)
+            .bind(&google_sub)
+            .bind(scope)
+            .bind(now_ms)
+            .execute(&self.pool)
+            .await?;
+            Ok(())
+        }
+
+        async fn drive_token_delete(&self, user_id: &str) -> anyhow::Result<()> {
+            self.deallocate_all().await?;
+            sqlx::query("DELETE FROM drive_tokens WHERE user_id = $1")
+                .bind(user_id)
+                .execute(&self.pool)
+                .await?;
+            Ok(())
+        }
+
+        async fn oauth_state_put(
+            &self,
+            state: &str,
+            user_id: &str,
+            pkce_verifier: &str,
+            now_ms: i64,
+        ) -> anyhow::Result<()> {
+            self.deallocate_all().await?;
+            sqlx::query("DELETE FROM drive_oauth_states WHERE created_at_ms < $1")
+                .bind(now_ms - OAUTH_STATE_TTL_MS)
+                .execute(&self.pool)
+                .await?;
+            sqlx::query(
+                "INSERT INTO drive_oauth_states (state, user_id, pkce_verifier, created_at_ms)
+                 VALUES ($1, $2, $3, $4)",
+            )
+            .bind(state)
+            .bind(user_id)
+            .bind(pkce_verifier)
+            .bind(now_ms)
+            .execute(&self.pool)
+            .await?;
+            Ok(())
+        }
+
+        async fn oauth_state_take(&self, state: &str) -> anyhow::Result<Option<OauthStateRow>> {
+            self.deallocate_all().await?;
+            let row = sqlx::query(
+                "DELETE FROM drive_oauth_states WHERE state = $1
+                 RETURNING user_id, pkce_verifier, created_at_ms",
+            )
+            .bind(state)
+            .fetch_optional(&self.pool)
+            .await?;
+            Ok(row.map(|row| OauthStateRow {
+                user_id: row.get("user_id"),
+                pkce_verifier: row.get("pkce_verifier"),
+                created_at_ms: row.get("created_at_ms"),
+            }))
         }
     }
 

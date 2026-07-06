@@ -68,6 +68,7 @@ async fn live_auth_and_postgres_roundtrip() {
         store: Arc::new(store),
         analyzers: AnalyzerRegistry::new(),
         auth: Auth::Supabase { secret: secret.clone(), audience: "authenticated".into() },
+        drive: None,
     });
     let app = build_router(state);
 

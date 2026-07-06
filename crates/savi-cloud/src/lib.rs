@@ -7,14 +7,17 @@
 //! verification only (the cloud owns no sessions).
 
 pub mod auth;
+pub mod crypto;
+pub mod drive;
 pub mod error;
+pub mod google;
 pub mod routes;
 pub mod store;
 
 use std::sync::Arc;
 
 use axum::http::{header, HeaderValue, Method};
-use axum::routing::{get, post, put};
+use axum::routing::{delete, get, post, put};
 use axum::Router;
 use savi_core::analyzer::AnalyzerRegistry;
 use tower_http::cors::{AllowOrigin, CorsLayer};
@@ -28,6 +31,9 @@ pub struct AppState {
     /// use so a non-Japanese user never loads the Japanese dictionary.
     pub analyzers: AnalyzerRegistry,
     pub auth: Auth,
+    /// The Google Drive token broker; `None` when the OAuth env isn't set,
+    /// in which case every /v2/drive route answers 501.
+    pub drive: Option<Arc<drive::DriveState>>,
 }
 
 pub fn build_router(state: Arc<AppState>) -> Router {
@@ -48,6 +54,14 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // append-only event model. Roams UI prefs (e.g. audioSync) across devices.
         .route("/v2/settings", get(routes::get_settings))
         .route("/v2/settings/{key}", put(routes::put_setting))
+        // Google Drive token broker (audio sync). The callback is the second
+        // UNauthenticated route: it is Google redirecting the user's browser,
+        // authenticated by its single-use `state` row instead of a JWT.
+        .route("/v2/drive/oauth/start", post(drive::post_oauth_start))
+        .route("/v2/drive/oauth/callback", get(drive::get_oauth_callback))
+        .route("/v2/drive/token", get(drive::get_token))
+        .route("/v2/drive/status", get(drive::get_status))
+        .route("/v2/drive", delete(drive::delete_drive))
         .layer(cors_layer())
         .with_state(state)
 }

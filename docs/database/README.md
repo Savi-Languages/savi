@@ -2,7 +2,7 @@
 
 > New here? See the [concepts primer](../README.md) for the vocabulary (Level 1/2, surface vs lemma, encounters/actions, buckets, the `seq` cursor, the two backends).
 
-Per-table reference for Savi's two stores: the daemon's **local SQLite** (`crates/savi-core/src/store.rs`, migrated by `PRAGMA user_version`) and the cloud's **Postgres** (`crates/savi-cloud/migrations/0001_init.sql`).
+Per-table reference for Savi's two stores: the daemon's **local SQLite** (`crates/savi-core/src/store.rs`, migrated by `PRAGMA user_version`) and the cloud's **Postgres** (`crates/savi-cloud/migrations/`, applied in filename order by `PgStore::migrate`).
 
 ## Data model in three sentences
 
@@ -15,6 +15,8 @@ Almost everything is an **append-only event log**: captured exposures and delibe
 | [`token_encounters`](./token_encounters.md) | both (SQLite + Postgres) | active | Passive exposures: raw words in their **surface** form as heard/read (Level 1). The high-volume synced stream. |
 | [`learning_actions`](./learning_actions.md) | both (SQLite + Postgres) | active | Deliberate/imported evidence about a **lemma** (flag, mine, Anki seed, mark-known). |
 | [`settings`](./settings.md) | cloud Postgres only | active | Mutable per-user profile/settings; last-write-wins (the one non-event store). |
+| [`drive_tokens`](./drive_tokens.md) | cloud Postgres only | active | Sealed Google Drive refresh token per user (audio-sync token broker; no read-back route). |
+| [`drive_oauth_states`](./drive_oauth_states.md) | cloud Postgres only | active | Single-use CSRF/PKCE state for in-flight Drive OAuth dances (10-min TTL). |
 | [`events_seq`](./events_seq.md) | cloud Postgres only | active | The shared `seq` counter (`SEQUENCE`) stamping both event tables for one global pull order. |
 | [`events`](./events.md) | local SQLite only | **DEPRECATED** | Original transcript-text log; superseded by `token_encounters`, no longer written. |
 | [`word_events`](./word_events.md) | local SQLite only | **DEPRECATED** | Older combined log; split into `token_encounters` + `learning_actions`. |

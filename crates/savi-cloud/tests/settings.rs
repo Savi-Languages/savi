@@ -20,6 +20,7 @@ fn app() -> axum::Router {
         store: Arc::new(InMemoryStore::default()),
         analyzers: AnalyzerRegistry::new(),
         auth: Auth::Dev,
+        drive: None,
     });
     build_router(state)
 }
