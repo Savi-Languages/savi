@@ -123,6 +123,14 @@ serving it back as condensed, dialogue-only audio. Its nouns:
   enabled takes (un-captured gaps cut out). The thing you actually re-listen to.
 - **Recap reel** — a short audio drill (`<id>.recap.m4a`) of an episode's most
   learning-worthy word-box words, each line repeated a few times.
+- **Audio sync / vault** — optional, off by default: when the user connects
+  **Google Drive**, the deliverable audio + subtitles + sidecar upload to a
+  **vault** folder in *their own* Drive and the local copies are deleted after a
+  checksum-verified upload. The cloud only **brokers** the OAuth token (it never
+  touches the audio bytes), which keeps captured media off Savi's servers.
+  Afterwards the **Drive library** is a third read source (below): any signed-in
+  device lists it from a flat Drive query and **streams** each episode from
+  Drive. See [immersion-loop-design.md](immersion-loop-design.md) (Open Q7).
 
 Two **capture paths** feed all this:
 
@@ -150,7 +158,13 @@ cloud recomputes it from the events.
   credential-free local agent.
 - **Cloud** (`savi-cloud`) — the **sole source of truth + Level-2 engine**,
   backed by **Postgres** (Supabase); web AND desktop read words from it. Auth is
-  a Supabase-issued **JWT** the cloud verifies (JWKS/ES256, HS256 fallback).
+  a Supabase-issued **JWT** the cloud verifies (JWKS/ES256, HS256 fallback). Also
+  brokers Google Drive OAuth for audio sync (holds the refresh token; never the
+  audio).
+- **The user's Google Drive** — a third read source when audio sync is on: the
+  synced re-listen library lives here, and clients stream episodes directly from
+  Drive (the cloud brokers only the access token). Audio bytes never pass through
+  Savi infrastructure.
 
 ### Auth: one account everywhere
 

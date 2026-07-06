@@ -195,3 +195,82 @@ something to download.)
 `nexttrack`) and lock-screen flag ride the same iOS API; if standalone-PWA
 MediaSession is flaky on your iOS version, the in-app tap + watch-later flag is
 the guaranteed baseline. Verify on-device which works.
+
+---
+
+## 4. Google Drive audio sync (end-to-end)
+
+Proves the audio-sync loop that can't run headless: real Google OAuth, real
+Drive upload + local delete, and cross-device streaming playback. See the
+`docs/{cloud-api,daemon-api}/` `drive/*` + sync pages for the contracts.
+
+**Prerequisites once (outside the repo)**
+
+1. Google Cloud project → OAuth consent screen: **External**, published **"In
+   production"** (unverified is fine — `drive.file` is non-sensitive). Scope:
+   `https://www.googleapis.com/auth/drive.file`.
+2. OAuth client, type **Web application**; redirect URIs
+   `https://savi.tianxiaocao.com/v2/drive/oauth/callback` and (for local)
+   `http://localhost:8080/v2/drive/oauth/callback`.
+3. Cloud env (or `crates/savi-cloud/.env` for `--db` local runs, kept
+   untracked): `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`,
+   `GOOGLE_OAUTH_REDIRECT_URL`, and `DRIVE_TOKEN_KEY` (base64 of 32 random
+   bytes). With these unset the `/v2/drive/*` routes answer `501` and the rest
+   of the app is unaffected.
+
+**A. Connect + confirm (desktop)**
+
+1. `pnpm dev:local:desktop --db` (cloud against real Postgres so settings +
+   tokens persist). Sign in.
+2. Settings → **Sync audio to Google Drive** → toggle on. Confirm the consent
+   opens in the **system browser** (NOT the embedded webview — Google rejects
+   webviews). Approve.
+3. Back in Settings, the drawer shows **"Connect this Google account?
+   `<email>`"** — verify it's *your* account, then **Yes, connect**. (This is
+   the account-linking-CSRF guard: an unconfirmed link mints nothing.)
+4. Set a nested **vault folder** (e.g. `Learning/Japanese/Savi`), Save.
+
+**B. Capture → sync → local delete**
+
+1. Capture (or ingest) an episode. Confirm it does **not** upload within ~10 min
+   of the last take (the quiescence window).
+2. After quiescence, watch the vault appear in drive.google.com at the nested
+   path, containing `<Ep>.m4a`, `<Ep>.sidecar.json`, `<Ep>.<srt|vtt|ass>`
+   (and `.recap.m4a` if built). Visually confirm the folder/name scheme.
+3. Confirm the local files vanish: `ls "~/Library/Application Support/…/library"`
+   no longer lists the episode; the episode still shows in the list with a
+   **☁︎ cloud badge**.
+
+**C. Cross-device streaming (web / phone)**
+
+1. `pnpm dev:remote:web` (or the phone against the deployed site). Sign in with
+   the same account; turn on audio sync (already connected → no re-consent).
+2. The synced episode lists (cloud badge) and **plays with scrubbing**. In
+   devtools confirm the media requests hit **`/drive-audio/<fileId>`** and that
+   **no token appears in any URL**, and responses are **206**.
+3. Play a few lines; back on desktop, `GET /v2/words/ja/report` reflects the
+   listening (the cloud `POST /v2/events/heard` tokenized the lines).
+4. Desktop playback of the synced (local-deleted) episode also works (blob
+   path, no service worker in the Tauri webview).
+
+**D. Recapture + revoke + crash-safety**
+
+1. Re-watch the synced episode → the Drive file is **updated in place** (same
+   fileId, new md5), not duplicated.
+2. Revoke access at myaccount.google.com → the UI flips to **"Reconnect Google
+   Drive"** (mint returns 410). Reconnect works.
+3. Kill the app between a verified upload and the local delete → relaunch
+   converges (md5s match → uploads skipped → delete re-issued) with **no
+   duplicate** Drive files.
+
+**Pass criteria**
+
+- Consent is in the system browser; a foreign/unconfirmed link never uploads.
+- After sync, Drive holds the only copy (local files gone), and the library
+  streams from Drive on a second device with 206 range responses and no token
+  in any URL.
+- Listening on web/phone still moves words in the report.
+
+**Known follow-up (not blocking):** line-flagging is disabled for
+Drive-sourced episodes (a daemon-bound flag would block the ordered offline
+queue on a daemon-less host) — revisit with a cloud flag route.
