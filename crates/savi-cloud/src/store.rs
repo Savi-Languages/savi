@@ -9,15 +9,25 @@
 //! - [`InMemoryStore`] — tests and local dev; no database.
 //! - `PgStore` (feature `postgres`) — Supabase Postgres for deployment.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;
 
 use async_trait::async_trait;
 use savi_core::encounter::{LearningAction, TokenEncounter};
 use savi_core::sync::{EventBatch, PushResponse};
+use serde::Serialize;
 
 /// Raw streams for one user + language, for Level-2 projection.
 pub type Streams = (Vec<TokenEncounter>, Vec<LearningAction>);
+
+/// One row of the mutable `settings` table (LWW — see docs/database/settings.md).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingRow {
+    pub value: serde_json::Value,
+    pub version: i64,
+    pub updated_at_ms: i64,
+}
 
 #[async_trait]
 pub trait Store: Send + Sync {
@@ -27,6 +37,21 @@ pub trait Store: Send + Sync {
 
     /// Raw encounter + action streams for one user + language.
     async fn streams(&self, user_id: &str, lang: &str) -> anyhow::Result<Streams>;
+
+    /// All settings rows for one user, keyed by setting name.
+    async fn settings(&self, user_id: &str) -> anyhow::Result<BTreeMap<String, SettingRow>>;
+
+    /// Last-write-wins upsert: applied iff `updated_at_ms >=` the stored
+    /// timestamp (ties accept — two builders' devices, not a consensus
+    /// problem). Returns the WINNING row either way, so the caller always
+    /// converges on the stored state.
+    async fn put_setting(
+        &self,
+        user_id: &str,
+        key: &str,
+        value: serde_json::Value,
+        updated_at_ms: i64,
+    ) -> anyhow::Result<SettingRow>;
 }
 
 // ── In-memory store ─────────────────────────────────────────────────────────
@@ -37,6 +62,8 @@ struct Inner {
     encounters: Vec<(String, i64, TokenEncounter)>,
     actions: Vec<(String, i64, LearningAction)>,
     seen: HashSet<String>,
+    /// (user_id, key) → row. BTreeMap values keep GET output ordering stable.
+    settings: HashMap<(String, String), SettingRow>,
 }
 
 /// In-memory event log — the FakeCloud semantics, production-shaped: monotonic
@@ -86,6 +113,41 @@ impl Store for InMemoryStore {
             .map(|(_, _, a)| a.clone())
             .collect();
         Ok((encs, acts))
+    }
+
+    async fn settings(&self, user_id: &str) -> anyhow::Result<BTreeMap<String, SettingRow>> {
+        let inner = self.inner.lock().unwrap();
+        Ok(inner
+            .settings
+            .iter()
+            .filter(|((u, _), _)| u == user_id)
+            .map(|((_, k), row)| (k.clone(), row.clone()))
+            .collect())
+    }
+
+    async fn put_setting(
+        &self,
+        user_id: &str,
+        key: &str,
+        value: serde_json::Value,
+        updated_at_ms: i64,
+    ) -> anyhow::Result<SettingRow> {
+        let mut inner = self.inner.lock().unwrap();
+        let slot = inner.settings.entry((user_id.to_string(), key.to_string()));
+        use std::collections::hash_map::Entry;
+        let row = match slot {
+            Entry::Vacant(v) => v.insert(SettingRow { value, version: 1, updated_at_ms }),
+            Entry::Occupied(o) => {
+                let row = o.into_mut();
+                if updated_at_ms >= row.updated_at_ms {
+                    row.value = value;
+                    row.version += 1;
+                    row.updated_at_ms = updated_at_ms;
+                }
+                row
+            }
+        };
+        Ok(row.clone())
     }
 }
 
@@ -253,6 +315,74 @@ mod pg {
                 act_rows.iter().map(row_to_action).collect(),
             ))
         }
+
+        async fn settings(
+            &self,
+            user_id: &str,
+        ) -> anyhow::Result<std::collections::BTreeMap<String, SettingRow>> {
+            self.deallocate_all().await?;
+            let rows = sqlx::query(
+                "SELECT key, value::text AS value_text, version, updated_at_ms
+                 FROM settings WHERE user_id = $1",
+            )
+            .bind(user_id)
+            .fetch_all(&self.pool)
+            .await?;
+            rows.iter()
+                .map(|row| Ok((row.get::<String, _>("key"), setting_row(row)?)))
+                .collect()
+        }
+
+        async fn put_setting(
+            &self,
+            user_id: &str,
+            key: &str,
+            value: serde_json::Value,
+            updated_at_ms: i64,
+        ) -> anyhow::Result<SettingRow> {
+            self.deallocate_all().await?;
+            // LWW in one statement: the WHERE clause rejects stale writes, in
+            // which case RETURNING yields no row and we read back the winner.
+            let applied = sqlx::query(
+                "INSERT INTO settings (user_id, key, value, version, updated_at_ms)
+                 VALUES ($1, $2, $3::jsonb, 1, $4)
+                 ON CONFLICT (user_id, key) DO UPDATE
+                   SET value = EXCLUDED.value,
+                       version = settings.version + 1,
+                       updated_at_ms = EXCLUDED.updated_at_ms
+                   WHERE settings.updated_at_ms <= EXCLUDED.updated_at_ms
+                 RETURNING value::text AS value_text, version, updated_at_ms",
+            )
+            .bind(user_id)
+            .bind(key)
+            .bind(value.to_string())
+            .bind(updated_at_ms)
+            .fetch_optional(&self.pool)
+            .await?;
+            let row = match applied {
+                Some(row) => row,
+                None => {
+                    sqlx::query(
+                        "SELECT value::text AS value_text, version, updated_at_ms FROM settings
+                         WHERE user_id = $1 AND key = $2",
+                    )
+                    .bind(user_id)
+                    .bind(key)
+                    .fetch_one(&self.pool)
+                    .await?
+                }
+            };
+            setting_row(&row)
+        }
+    }
+
+    /// Decode a row carrying `value::text AS value_text, version, updated_at_ms`.
+    fn setting_row(row: &PgRow) -> anyhow::Result<SettingRow> {
+        Ok(SettingRow {
+            value: serde_json::from_str(&row.get::<String, _>("value_text"))?,
+            version: row.get("version"),
+            updated_at_ms: row.get("updated_at_ms"),
+        })
     }
 }
 

@@ -894,7 +894,7 @@ dependencies = [
 
 [[package]]
 name = "desktop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "savi-daemon",
@@ -3903,7 +3903,7 @@ dependencies = [
 
 [[package]]
 name = "savi-cloud"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3924,7 +3924,7 @@ dependencies = [
 
 [[package]]
 name = "savi-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "lindera",
  "serde",
@@ -3935,7 +3935,7 @@ dependencies = [
 
 [[package]]
 name = "savi-daemon"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "axum-server",

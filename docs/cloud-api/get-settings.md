@@ -1,0 +1,54 @@
+# `GET /v2/settings`
+
+> New here? See the [concepts primer](../README.md).
+
+> Every mutable setting for the authenticated user, keyed by setting name. Settings are the deliberate last-write-wins exception to the append-only event model; clients read this once at startup and roam UI preferences (e.g. `audioSync`) across devices.
+
+- **Surface:** cloud (savi-cloud)
+- **Auth:** Supabase JWT as `Authorization: Bearer <jwt>`
+- **Handler:** `crates/savi-cloud/src/routes.rs::get_settings`
+
+## Request
+
+Path params: None. Query params: None. No body.
+
+## Response
+
+| Status | Meaning |
+| --- | --- |
+| `200 OK` | Body is `{ "settings": { "<key>": <SettingRow> } }` (empty object when the user has none). |
+| `401 Unauthorized` | Missing/invalid `Authorization: Bearer <jwt>`. Body: `{ "error": "<message>" }`. |
+| `500 Internal Server Error` | Store failure. Body: `{ "error": "<message>" }`. |
+
+`SettingRow` (`crates/savi-cloud/src/store.rs`):
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `value` | any JSON | The setting value exactly as last written. |
+| `version` | integer (i64) | Server-side counter, +1 per **accepted** write. Informational. |
+| `updatedAtMs` | integer (i64) | Client clock of the accepted write; the LWW tiebreaker. |
+
+```json
+{
+  "settings": {
+    "audioSync": {
+      "value": { "enabled": true, "vaultPath": "Learning/Savi", "vaultFolderId": "1AbC…" },
+      "version": 3,
+      "updatedAtMs": 1751800000000
+    }
+  }
+}
+```
+
+## Behaviour
+
+Reads all rows of the [`settings`](../database/settings.md) table for the authenticated user (`AuthUser.0` = the JWT `sub`). Keys are app-defined names, not user text. Well-known keys:
+
+| Key | Value shape | Used by |
+| --- | --- | --- |
+| `audioSync` | `{ "enabled": bool, "vaultPath": string, "vaultFolderId": string \| null }` | Google Drive audio sync (settings drawer + the desktop upload loop). |
+
+## Related
+
+- [`PUT /v2/settings/{key}`](./put-settings-key.md) — the write side (LWW)
+- [`../database/settings.md`](../database/settings.md) — table doc

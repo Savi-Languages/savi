@@ -28,6 +28,9 @@ tower = { version = "0.5.3", features = ["util"] }
 # Scoped CORS so our own web frontends (incl. PR preview channels) can call the
 # cloud cross-origin. NOT an access control — every /v2 route still needs a JWT.
 tower-http = { version = "0.6", features = ["cors"] }
+# NOTE: no sqlx `json` feature — it pulls sqlx-sqlite, whose libsqlite3-sys
+# conflicts with the daemon's rusqlite (`links = "sqlite3"` may appear once in
+# the workspace). settings.value (JSONB) is bound as TEXT with `::jsonb` casts.
 sqlx = { version = "0.8", default-features = false, features = [
     "runtime-tokio",
     "tls-rustls-ring",

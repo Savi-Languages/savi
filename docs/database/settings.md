@@ -25,11 +25,11 @@ The composite PRIMARY KEY `(user_id, key)` provides the only index — sufficien
 
 ## Semantics
 
-- **Last-write-wins:** reconciliation is by `(version, updated_at_ms)` (per the migration comment). This is the explicitly-chosen strategy for mutable data, deliberately separate from the conflict-free append-only event log — see CLAUDE.md ("Mutable bits (settings/profile) are last-write-wins").
+- **Last-write-wins:** a write applies iff its `updated_at_ms >=` the stored row's (ties accept); `version` increments server-side on each accepted write. This is the explicitly-chosen strategy for mutable data, deliberately separate from the conflict-free append-only event log — see CLAUDE.md ("Mutable bits (settings/profile) are last-write-wins").
 - **Not an event stream:** no `id`/`seq`, not part of the `events_seq`-ordered pull, and not idempotency-keyed on a UUID. It does not flow through `POST /v2/events` / `GET /v2/events`.
 - **Cloud-only:** there is no local SQLite mirror of this table in `savi-core/src/store.rs`.
 
 ## Related
 
-- (Settings API endpoints, when documented, live under [`../cloud-api/`](../cloud-api/).)
+- [`GET /v2/settings`](../cloud-api/get-settings.md) / [`PUT /v2/settings/{key}`](../cloud-api/put-settings-key.md) — the HTTP surface over this table
 - Contrast with the append-only event tables: [`token_encounters`](./token_encounters.md), [`learning_actions`](./learning_actions.md)

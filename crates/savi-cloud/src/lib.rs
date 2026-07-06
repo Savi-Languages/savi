@@ -14,7 +14,7 @@ pub mod store;
 use std::sync::Arc;
 
 use axum::http::{header, HeaderValue, Method};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::Router;
 use savi_core::analyzer::AnalyzerRegistry;
 use tower_http::cors::{AllowOrigin, CorsLayer};
@@ -44,6 +44,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // (synthesis, word detail, stats) follow the same shape.
         .route("/v2/words/{lang}/report", get(routes::get_words_report))
         .route("/v2/words/mark-known", post(routes::post_mark_known))
+        // Mutable per-user settings (LWW) — the one deliberate exception to the
+        // append-only event model. Roams UI prefs (e.g. audioSync) across devices.
+        .route("/v2/settings", get(routes::get_settings))
+        .route("/v2/settings/{key}", put(routes::put_setting))
         .layer(cors_layer())
         .with_state(state)
 }
@@ -87,7 +91,7 @@ fn cors_layer() -> CorsLayer {
         .allow_origin(AllowOrigin::predicate(|origin: &HeaderValue, _parts| {
             origin.to_str().map(is_allowed_web_origin).unwrap_or(false)
         }))
-        .allow_methods([Method::GET, Method::POST])
+        .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE])
         .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
 }
 
