@@ -144,13 +144,15 @@ export class DriveClient {
 
   // ── Folder path ──────────────────────────────────────────────────────────
 
-  /** Find-or-create each segment of the vault path, returning the leaf folder
-   *  id. Under the `drive.file` scope the app only sees folders it created, so
-   *  a same-named pre-existing folder is invisible and a fresh one is made
+  /** Find-or-create each segment of `path`, returning the leaf folder id.
+   *  `startParent` defaults to Drive root (used to create the vault); pass a
+   *  folder id to create the per-episode `<lang>/<show>` subfolders under the
+   *  vault. Under the `drive.file` scope the app only sees folders it created,
+   *  so a same-named pre-existing folder is invisible and a fresh one is made
    *  (documented caveat). Idempotent: re-running returns the same ids. */
-  async ensureFolderPath(vaultPath: string): Promise<string> {
-    let parent = "root";
-    for (const segment of vaultSegments(vaultPath)) {
+  async ensureFolderPath(path: string, startParent = "root"): Promise<string> {
+    let parent = startParent;
+    for (const segment of vaultSegments(path)) {
       parent = await this.findOrCreateFolder(segment, parent);
     }
     return parent;

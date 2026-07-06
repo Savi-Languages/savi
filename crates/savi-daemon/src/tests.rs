@@ -1484,6 +1484,38 @@ async fn sync_manifest_flat_ingest_has_no_capture_identity() {
 }
 
 #[tokio::test]
+async fn raw_sidecar_bytes_match_the_manifest_md5() {
+    use md5::Digest;
+    let env = test_env();
+    seed_synced_episode(&env, "netflix:raw-ep", "raw_cap", "RawShow", "Ep1");
+
+    // The manifest hashes the ON-DISK sidecar file.
+    let (_, m) = send(&env, get("/v2/episodes/RawShow%2FEp1/sync-manifest")).await;
+    let want = m["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["kind"] == "sidecar")
+        .unwrap()["md5"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // The raw endpoint must serve byte-identical content (same md5) — this is
+    // what makes upload verification consistent (parsed /v2/episodes/{id}
+    // re-serializes and would NOT match).
+    let res = build_router(env.state.clone())
+        .oneshot(get("/v2/episodes/RawShow%2FEp1/sidecar"))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers()[header::CONTENT_TYPE].to_str().unwrap(), "application/json");
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    let got: String = md5::Md5::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(got, want, "raw sidecar md5 must equal the manifest md5");
+}
+
+#[tokio::test]
 async fn subtitles_route_serves_the_raw_track() {
     let env = test_env();
     seed_synced_episode(&env, "netflix:subs-ep", "subs_cap", "SubsShow", "Ep1");

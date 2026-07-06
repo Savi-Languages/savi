@@ -13,7 +13,9 @@ export { default as WordsView } from "./views/WordsView";
 export { api, daemonApi, drive, drainSoon } from "./lib/instances";
 export { ApiClient, ApiError, describeError } from "./lib/api";
 export { DriveClient, DriveError } from "./lib/drive";
+export type { DriveFile, MintedToken, SaviAppProperties } from "./lib/drive";
 export {
+  getAudioSync,
   loadAudioSync,
   resetAudioSync,
   updateAudioSync,

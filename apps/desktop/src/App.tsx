@@ -4,6 +4,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { AuthGate, App as SaviApp, createAuthClient } from "@savi/ui";
 import type { Session } from "@savi/ui";
 import { provisionDaemonTrust } from "./daemon-auth";
+import { startDriveSyncLoop } from "./driveSync";
 import { startPushLoop } from "./sync";
 
 // Drive OAuth consent must open in the SYSTEM browser (Google rejects embedded
@@ -39,6 +40,9 @@ const supabase =
 // the app's settings drawer.
 function SignedIn({ session, onSignOut }: { session: Session; onSignOut: () => void }) {
   useEffect(() => startPushLoop(), []);
+  // The Drive upload loop: gated on the audioSync setting, so it no-ops until
+  // the user turns sync on (same early return as offline/opted-out).
+  useEffect(() => startDriveSyncLoop(), []);
   useEffect(() => {
     void provisionDaemonTrust(session);
   }, [session]);

@@ -241,6 +241,9 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/episodes/{id}/lang", post(post_episode_lang))
         .route("/v2/episodes/{id}/audio", get(get_audio))
         .route("/v2/episodes/{id}/subtitles", get(get_subtitles))
+        // Raw sidecar bytes (byte-exact for upload; the parsed /v2/episodes/{id}
+        // re-serializes and would not match the sync-manifest md5).
+        .route("/v2/episodes/{id}/sidecar", get(get_sidecar_raw))
         .route("/v2/episodes/{id}/sync-manifest", get(get_sync_manifest))
         .route("/v2/episodes/{id}/synthesis", get(get_synthesis))
         .route("/v2/episodes/{id}/annotated", get(get_annotated))
@@ -564,6 +567,21 @@ async fn get_subtitles(
     let bytes = std::fs::read(store.subtitles_path())
         .map_err(|_| ApiError::not_found(format!("subtitles for '{id}' not found")))?;
     Ok(([(axum::http::header::CONTENT_TYPE, "text/plain; charset=utf-8")], bytes).into_response())
+}
+
+/// `GET /v2/episodes/{id}/sidecar` — the sidecar file's raw bytes, byte-exact
+/// so its MD5 matches the sync-manifest (the parsed `/v2/episodes/{id}`
+/// re-serializes and would not). Used by the upload loop.
+async fn get_sidecar_raw(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    if !valid_id(&id) {
+        return Err(ApiError::bad_request("invalid episode id"));
+    }
+    let bytes = std::fs::read(state.sidecar_path(&id))
+        .map_err(|_| ApiError::not_found(format!("episode '{id}' not found")))?;
+    Ok(([(axum::http::header::CONTENT_TYPE, "application/json")], bytes).into_response())
 }
 
 #[derive(Serialize)]

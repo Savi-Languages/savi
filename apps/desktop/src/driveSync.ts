@@ -1,0 +1,403 @@
+// The desktop Drive upload loop: enumerate local episodes, upload each to the
+// user's own Google Drive, and — only after every file's checksum is verified
+// in Drive — ask the daemon to delete the local copies. Modeled on sync.ts
+// (the outbox drain): the daemon holds no cloud credential; this signed-in
+// client does all the cloud/Drive I/O.
+//
+// Invariants:
+// - Toggle-off / signed-out / not-connected all take the SAME early return
+//   (0 uploaded), so "sync off" is the same code path as offline.
+// - A file is uploaded then VERIFIED (Drive's md5Checksum vs the daemon's
+//   sync-manifest md5) before the episode is deleted. A mismatch never
+//   deletes anything.
+// - audio is uploaded LAST, so a half-synced episode (missing audio) stays
+//   invisible to readers, which require audio+sidecar.
+
+import { invoke } from "@tauri-apps/api/core";
+import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
+import {
+  api,
+  drive as driveSingleton,
+  getAudioSync,
+  type SyncFileKind,
+  type SyncManifest,
+} from "@savi/ui";
+import type { AudioSyncSettings } from "@savi/ui";
+import type { DriveClient, DriveFile, SaviAppProperties } from "@savi/ui";
+
+const POLL_MS = 60_000;
+/** Don't sync an episode whose newest take is younger than this — it's
+ *  probably still being watched (and would be deleted out from under a
+ *  re-capture). */
+const QUIESCENCE_MS = 10 * 60_000;
+/** Upload order — audio LAST so half-synced episodes stay invisible. */
+const UPLOAD_ORDER: SyncFileKind[] = ["subtitles", "recap", "sidecar", "audio"];
+
+interface EpisodeSummary {
+  id: string;
+  title: string | null;
+  lang: string | null;
+  lineCount: number;
+  durationMs: number;
+}
+
+export interface DriveSyncResult {
+  uploaded: number;
+  deleted: number;
+  failed: number;
+  /** A Google rate limit was hit — the caller should back off. */
+  rateLimited: boolean;
+  /** Human-readable stop reason (vault trashed, revoked, unreachable…). */
+  note?: string;
+}
+
+/** Injected so the loop is unit-testable without Tauri or a real Drive. */
+export interface DriveSyncDeps {
+  /** Local daemon base URL + bearer (from `get_server_info` / trust). */
+  getDaemon: () => Promise<{ url: string; token: string }>;
+  /** The user's Drive client (upload/list/trash). */
+  drive: Pick<
+    DriveClient,
+    "listSaviFiles" | "ensureFolderPath" | "resumableCreate" | "resumableUpdate" | "trashFile" | "folderExists"
+  >;
+  /** The roaming audioSync setting. */
+  settings: () => AudioSyncSettings;
+  /** Supabase access token, or null when signed out. */
+  cloudToken: () => string | null;
+  /** Transport for daemon byte fetches (Tauri fetch in production). */
+  fetchFn: typeof fetch;
+  /** Injectable clock (quiescence window). */
+  now: () => number;
+}
+
+const MIME: Record<SyncFileKind, string> = {
+  audio: "audio/mp4",
+  sidecar: "application/json",
+  subtitles: "text/plain",
+  recap: "audio/mp4",
+};
+
+/** Base language subtag ("ja-CC" → "ja"); "und" when unknown. */
+function baseLang(lang: string | null): string {
+  const base = (lang ?? "").split(/[-_]/)[0]?.trim().toLowerCase();
+  return base || "und";
+}
+
+/** Split a library id into [show, episode]. Flat ids (no "/") have no show. */
+function splitLibraryId(id: string): { show: string | null; ep: string } {
+  const slash = id.indexOf("/");
+  if (slash < 0) return { show: null, ep: id };
+  return { show: id.slice(0, slash), ep: id.slice(slash + 1) };
+}
+
+/** Drive filename for one artifact kind. */
+function fileName(ep: string, kind: SyncFileKind, subtitlesFormat: string | null): string {
+  switch (kind) {
+    case "audio":
+      return `${ep}.m4a`;
+    case "sidecar":
+      return `${ep}.sidecar.json`;
+    case "recap":
+      return `${ep}.recap.m4a`;
+    case "subtitles":
+      return `${ep}.${subtitlesFormat ?? "srt"}`;
+  }
+}
+
+/** The daemon endpoint serving one kind's raw bytes (md5 matches the manifest). */
+function bytesPath(id: string, kind: SyncFileKind): string {
+  const e = encodeURIComponent(id);
+  switch (kind) {
+    case "audio":
+      return `/v2/episodes/${e}/audio`;
+    case "sidecar":
+      return `/v2/episodes/${e}/sidecar`;
+    case "subtitles":
+      return `/v2/episodes/${e}/subtitles`;
+    case "recap":
+      return `/v2/episodes/${e}/recap/audio`;
+  }
+}
+
+function truncate(s: string, maxBytes: number): string {
+  // appProperties values are byte-capped; keep it simple (chars ≈ bytes for the
+  // Latin metadata we stamp, and Drive tolerates a little slack).
+  return s.length > maxBytes ? s.slice(0, maxBytes) : s;
+}
+
+/** One index key per (episode identity, artifact kind). */
+function indexKey(captureId: string, kind: SyncFileKind): string {
+  return `${captureId}::${kind}`;
+}
+
+/**
+ * One sync cycle. Returns counts + a rate-limit flag. Never throws for the
+ * expected "not ready" cases (signed out, sync off, not connected, unreachable
+ * daemon) — those return `{ uploaded: 0, … }` so the caller idles quietly.
+ */
+export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResult> {
+  const empty: DriveSyncResult = { uploaded: 0, deleted: 0, failed: 0, rateLimited: false };
+
+  // ── Gates (all share the offline/opted-out early return) ──────────────────
+  if (!deps.cloudToken()) return empty;
+  const cfg = deps.settings();
+  if (!cfg.enabled || !cfg.vaultFolderId) return empty;
+
+  let daemon: { url: string; token: string };
+  try {
+    daemon = await deps.getDaemon();
+  } catch {
+    return { ...empty, note: "daemon unreachable" };
+  }
+  const daemonBase = daemon.url.replace(/\/+$/, "");
+  const daemonAuth = { authorization: `Bearer ${daemon.token}` };
+
+  // The vault being trashed hides the whole library on other devices — surface
+  // it instead of silently re-creating folders next to the trashed ones.
+  try {
+    if (!(await deps.drive.folderExists(cfg.vaultFolderId))) {
+      return { ...empty, note: "vault folder is in the Trash — restore it or choose a new folder" };
+    }
+  } catch (e) {
+    if (isRateLimit(e)) return { ...empty, rateLimited: true };
+    return { ...empty, note: "couldn't reach Google Drive" };
+  }
+
+  // ── Enumerate local episodes + index the remote library once ──────────────
+  let episodes: EpisodeSummary[];
+  try {
+    const res = await deps.fetchFn(`${daemonBase}/v2/episodes`, { headers: daemonAuth });
+    if (!res.ok) return { ...empty, note: `daemon episodes ${res.status}` };
+    episodes = ((await res.json()) as { episodes: EpisodeSummary[] }).episodes;
+  } catch {
+    return { ...empty, note: "daemon unreachable" };
+  }
+  if (episodes.length === 0) return empty;
+
+  let remote: DriveFile[];
+  try {
+    remote = await deps.drive.listSaviFiles();
+  } catch (e) {
+    if (isRateLimit(e)) return { ...empty, rateLimited: true };
+    return { ...empty, note: "couldn't list Google Drive" };
+  }
+  const index = buildIndex(remote);
+
+  // ── Per-episode upload → verify → delete ──────────────────────────────────
+  const folderCache = new Map<string, Promise<string>>();
+  const result: DriveSyncResult = { uploaded: 0, deleted: 0, failed: 0, rateLimited: false };
+
+  for (const episode of episodes) {
+    let manifest: SyncManifest;
+    try {
+      const res = await deps.fetchFn(`${daemonBase}/v2/episodes/${encodeURIComponent(episode.id)}/sync-manifest`, {
+        headers: daemonAuth,
+      });
+      if (!res.ok) continue;
+      manifest = (await res.json()) as SyncManifest;
+    } catch {
+      continue;
+    }
+
+    // Skip rules: mid-capture, too recent (still watching), or incomplete.
+    if (manifest.capturing) continue;
+    if (manifest.lastTakeAtMs != null && deps.now() - manifest.lastTakeAtMs < QUIESCENCE_MS) continue;
+    const kinds = new Set(manifest.files.map((f) => f.kind));
+    if (!kinds.has("audio") || !kinds.has("sidecar")) continue;
+
+    const captureId = manifest.captureId ?? `ingest:${manifest.episodeId}`;
+    const lang = baseLang(manifest.lang);
+    const { show, ep } = splitLibraryId(manifest.episodeId);
+    const folderPath = show ? `${lang}/${show}` : lang;
+    const folderKey = folderPath;
+
+    try {
+      if (!folderCache.has(folderKey)) {
+        folderCache.set(folderKey, deps.drive.ensureFolderPath(folderPath, cfg.vaultFolderId!));
+      }
+      const parentId = await folderCache.get(folderKey)!;
+
+      let allVerified = true;
+      for (const kind of UPLOAD_ORDER) {
+        const entry = manifest.files.find((f) => f.kind === kind);
+        if (!entry) continue;
+        const existing = index.get(indexKey(captureId, kind));
+        if (existing && existing.md5Checksum === entry.md5) continue; // already synced
+
+        const bytes = await fetchBytes(deps, daemonBase, daemonAuth, manifest.episodeId, kind);
+        const props = appProps(kind, captureId, manifest, episode, lang);
+        const name = fileName(ep, kind, manifest.subtitlesFormat);
+
+        let stored: DriveFile;
+        if (existing) {
+          stored = await deps.drive.resumableUpdate(existing.id, bytes, MIME[kind], { appProperties: props });
+        } else {
+          stored = await deps.drive.resumableCreate(bytes, MIME[kind], {
+            name,
+            parents: [parentId],
+            appProperties: props,
+          });
+          index.set(indexKey(captureId, kind), stored);
+        }
+
+        if (stored.md5Checksum !== entry.md5 || (stored.size != null && stored.size !== entry.size)) {
+          // Corrupt transfer: never delete local. Trash a freshly-created bad
+          // file (an update-mismatch is retried in place next cycle).
+          allVerified = false;
+          if (!existing) {
+            try {
+              await deps.drive.trashFile(stored.id);
+            } catch {
+              /* best-effort */
+            }
+            index.delete(indexKey(captureId, kind));
+          }
+          break;
+        }
+        result.uploaded += 1;
+      }
+
+      if (allVerified) {
+        // Every artifact is verified in Drive → drop all local copies.
+        const del = await deps.fetchFn(`${daemonBase}/v2/episodes/${encodeURIComponent(manifest.episodeId)}`, {
+          method: "DELETE",
+          headers: daemonAuth,
+        });
+        if (del.ok) result.deleted += 1;
+      } else {
+        result.failed += 1;
+      }
+    } catch (e) {
+      if (isRateLimit(e)) {
+        result.rateLimited = true;
+        break; // abort the cycle; resume next tick after backoff
+      }
+      result.failed += 1;
+    }
+  }
+
+  return result;
+}
+
+/** Oldest-createdTime wins per (captureId, kind); dedupe collisions arbitrarily
+ *  (a later cycle trashes younger duplicates it re-encounters). */
+function buildIndex(files: DriveFile[]): Map<string, DriveFile> {
+  const index = new Map<string, DriveFile>();
+  for (const f of files) {
+    const captureId = f.appProperties?.saviCaptureId;
+    const kind = f.appProperties?.saviType;
+    if (!captureId || !kind) continue;
+    const key = indexKey(captureId, kind);
+    const prev = index.get(key);
+    if (!prev || (f.createdTime ?? "") < (prev.createdTime ?? "")) index.set(key, f);
+  }
+  return index;
+}
+
+function appProps(
+  kind: SyncFileKind,
+  captureId: string,
+  manifest: SyncManifest,
+  episode: EpisodeSummary,
+  lang: string,
+): SaviAppProperties {
+  const props: SaviAppProperties = {
+    saviV: "1",
+    saviType: kind,
+    saviCaptureId: truncate(captureId, 120),
+    saviEpisodeId: truncate(manifest.episodeId, 120),
+    saviLang: lang,
+  };
+  const title = manifest.title ?? episode.title;
+  if (title) props.saviTitle = truncate(title, 100);
+  if (kind === "subtitles" && manifest.subtitlesFormat) props.saviFmt = manifest.subtitlesFormat;
+  if (kind === "audio") {
+    props.saviDurationMs = String(episode.durationMs);
+    props.saviLineCount = String(episode.lineCount);
+  }
+  return props;
+}
+
+async function fetchBytes(
+  deps: DriveSyncDeps,
+  daemonBase: string,
+  daemonAuth: Record<string, string>,
+  episodeId: string,
+  kind: SyncFileKind,
+): Promise<Uint8Array> {
+  const res = await deps.fetchFn(`${daemonBase}${bytesPath(episodeId, kind)}`, { headers: daemonAuth });
+  if (!res.ok) throw new Error(`daemon ${kind} bytes ${res.status}`);
+  return new Uint8Array(await res.arrayBuffer());
+}
+
+function isRateLimit(e: unknown): boolean {
+  return typeof e === "object" && e !== null && (e as { rateLimited?: boolean }).rateLimited === true;
+}
+
+// ── Loop ───────────────────────────────────────────────────────────────────
+
+interface ServerInfo {
+  url: string;
+  token: string;
+  tls: boolean;
+}
+
+function tauriDeps(): DriveSyncDeps {
+  return {
+    getDaemon: async () => {
+      const info = await invoke<ServerInfo>("get_server_info");
+      return { url: info.url, token: info.token };
+    },
+    drive: driveSingleton,
+    settings: () => getAudioSync(),
+    cloudToken: () => api.token,
+    fetchFn: (input, init) => tauriFetch(input as string | URL | Request, init),
+    now: () => Date.now(),
+  };
+}
+
+/**
+ * Start the background upload loop while signed in. Interval + focus/visibility
+ * (a hidden webview throttles timers). Backs off exponentially on a Google rate
+ * limit. Returns a cleanup fn (call on sign-out / unmount).
+ */
+export function startDriveSyncLoop(deps: DriveSyncDeps = tauriDeps()): () => void {
+  let stopped = false;
+  let running = false;
+  let backoffMs = 0;
+  let nextAllowedAt = 0;
+
+  async function tick(): Promise<void> {
+    if (running || stopped) return;
+    if (backoffMs > 0 && deps.now() < nextAllowedAt) return;
+    running = true;
+    try {
+      const result = await driveSyncCycle(deps);
+      if (result.rateLimited) {
+        backoffMs = backoffMs === 0 ? 1000 : Math.min(backoffMs * 2, 64_000);
+        nextAllowedAt = deps.now() + backoffMs;
+      } else {
+        backoffMs = 0;
+      }
+    } catch {
+      // Unexpected error — idle until the next tick.
+    } finally {
+      running = false;
+    }
+  }
+
+  const timer = window.setInterval(() => void tick(), POLL_MS);
+  const onWake = (): void => {
+    if (!document.hidden) void tick();
+  };
+  window.addEventListener("focus", onWake);
+  document.addEventListener("visibilitychange", onWake);
+  void tick();
+
+  return () => {
+    stopped = true;
+    window.clearInterval(timer);
+    window.removeEventListener("focus", onWake);
+    document.removeEventListener("visibilitychange", onWake);
+  };
+}

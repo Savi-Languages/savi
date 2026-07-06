@@ -46,6 +46,15 @@ Path params: `id` — the library-relative episode id (`Show/Ep` or flat), perce
 | `files[].kind` | `audio` (deliverable `.m4a`) \| `sidecar` (transcript JSON) \| `subtitles` (raw track, only with a take store) \| `recap` (reel, only if built). Missing artifacts are omitted, not errored. |
 | `files[].md5` | Lowercase hex, streaming-computed per request off the request thread. |
 
+Fetch each kind's raw bytes (md5 matches the manifest) from:
+
+| `kind` | Bytes endpoint |
+| --- | --- |
+| `audio` | [`GET /v2/episodes/{id}/audio`](./get-episodes-id-audio.md) |
+| `sidecar` | [`GET /v2/episodes/{id}/sidecar`](./get-episodes-id-sidecar.md) (raw — not the parsed `/v2/episodes/{id}`) |
+| `subtitles` | [`GET /v2/episodes/{id}/subtitles`](./get-episodes-id-subtitles.md) |
+| `recap` | [`GET /v2/episodes/{id}/recap/audio`](./get-episodes-id-recap-audio.md) |
+
 ## Related
 
 - [`DELETE /v2/episodes/{id}`](./delete-episodes-id.md) — the post-verification ack
