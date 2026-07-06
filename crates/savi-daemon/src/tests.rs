@@ -1407,3 +1407,177 @@ async fn episode_lang_tag_updates_sidecar_durably() {
         send(&env, post_json("/v2/episodes/nope/lang", serde_json::json!({ "lang": "es" }))).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+
+// ── Audio sync surface (sync-manifest / subtitles / delete) ───────────────
+
+/// md5("hello world") — proves the manifest hashes the actual bytes.
+const HELLO_MD5: &str = "5eb63bbbe01eeed093cb22bb8f5acdc3";
+
+/// Seed a captured episode end-to-end on disk: take store (subtitles + two
+/// takes), deliverable sidecar + audio (`b"hello world"`), and a recap file.
+/// Returns the library id (`SyncShow/Ep1`-style).
+fn seed_synced_episode(env: &TestEnv, episode_id: &str, capture_id: &str, show: &str, ep: &str) -> String {
+    let lib = &env.state.config.library_dir;
+    let src = lib.join("src.m4a");
+    std::fs::write(&src, b"take-bytes").unwrap();
+    let mut store = episode_store::EpisodeStore::open_or_create(
+        lib,
+        episode_id,
+        capture_id,
+        Some(show.into()),
+        Some(ep.into()),
+        Some("ja".into()),
+        "srt",
+    )
+    .unwrap();
+    store.write_subtitles("1\n00:00:00,000 --> 00:00:01,000\nhi\n", "srt").unwrap();
+    store.add_take(&src, vec![(0, 1000)], 111).unwrap();
+    store.add_take(&src, vec![(500, 2000)], 999).unwrap();
+    let id = store.library_id().to_string();
+
+    write_sidecar(env, &id, Some("ja"), &[(0, "hi", 0, 1000)]);
+    std::fs::write(env.state.audio_path(&id), b"hello world").unwrap();
+    std::fs::write(env.state.recap_audio_path(&id), b"recap-bytes").unwrap();
+    id
+}
+
+#[tokio::test]
+async fn sync_manifest_reports_hashes_identity_and_quiescence() {
+    let env = test_env();
+    let id = seed_synced_episode(&env, "netflix:sync-ep", "sync_cap", "SyncShow", "Ep1");
+    assert_eq!(id, "SyncShow/Ep1");
+
+    let (status, m) = send(&env, get("/v2/episodes/SyncShow%2FEp1/sync-manifest")).await;
+    assert_eq!(status, StatusCode::OK, "manifest: {m}");
+    assert_eq!(m["episodeId"], "SyncShow/Ep1");
+    assert_eq!(m["captureId"], "sync_cap", "identity is the capture id, not the path");
+    assert_eq!(m["lang"], "ja");
+    assert_eq!(m["capturing"], false);
+    assert_eq!(m["lastTakeAtMs"], 999, "newest take, not the first");
+    assert_eq!(m["subtitlesFormat"], "srt");
+
+    let files = m["files"].as_array().unwrap();
+    let kinds: Vec<&str> = files.iter().map(|f| f["kind"].as_str().unwrap()).collect();
+    assert_eq!(kinds, vec!["audio", "sidecar", "recap", "subtitles"], "{m}");
+    let audio = files.iter().find(|f| f["kind"] == "audio").unwrap();
+    assert_eq!(audio["md5"], HELLO_MD5, "md5 must be of the real bytes");
+    assert_eq!(audio["size"], 11);
+}
+
+#[tokio::test]
+async fn sync_manifest_flat_ingest_has_no_capture_identity() {
+    let env = test_env();
+    write_sidecar(&env, "flat-ep", Some("es"), &[(0, "hola", 0, 1000)]);
+    std::fs::write(env.state.audio_path("flat-ep"), b"hello world").unwrap();
+
+    let (status, m) = send(&env, get("/v2/episodes/flat-ep/sync-manifest")).await;
+    assert_eq!(status, StatusCode::OK, "manifest: {m}");
+    assert!(m["captureId"].is_null());
+    assert!(m["lastTakeAtMs"].is_null());
+    assert!(m["subtitlesFormat"].is_null());
+    let kinds: Vec<&str> =
+        m["files"].as_array().unwrap().iter().map(|f| f["kind"].as_str().unwrap()).collect();
+    assert_eq!(kinds, vec!["audio", "sidecar"]);
+
+    let (status, _) = send(&env, get("/v2/episodes/nope/sync-manifest")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn subtitles_route_serves_the_raw_track() {
+    let env = test_env();
+    seed_synced_episode(&env, "netflix:subs-ep", "subs_cap", "SubsShow", "Ep1");
+
+    let res = build_router(env.state.clone())
+        .oneshot(get("/v2/episodes/SubsShow%2FEp1/subtitles"))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(
+        res.headers()[header::CONTENT_TYPE].to_str().unwrap(),
+        "text/plain; charset=utf-8"
+    );
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    assert!(String::from_utf8_lossy(&body).contains("00:00:00,000 --> 00:00:01,000"));
+
+    // Flat ingests have no preserved subtitle track.
+    write_sidecar(&env, "flat-ep", None, &[(0, "hola", 0, 1000)]);
+    let (status, _) = send(&env, get("/v2/episodes/flat-ep/subtitles")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn delete_episode_removes_every_artifact_and_prunes_the_show_dir() {
+    let env = test_env();
+    let id = seed_synced_episode(&env, "netflix:del-ep", "del_cap", "DelShow", "Ep1");
+    let lib = env.state.config.library_dir.clone();
+
+    let (status, body) = send(&env, delete_req("/v2/episodes/DelShow%2FEp1")).await;
+    assert_eq!(status, StatusCode::OK, "delete: {body}");
+    assert_eq!(body["ok"], true);
+    let deleted: Vec<&str> =
+        body["deleted"].as_array().unwrap().iter().map(|d| d.as_str().unwrap()).collect();
+    assert!(deleted.contains(&"DelShow/Ep1.m4a"), "{body}");
+    assert!(deleted.contains(&".episodes/del_cap"), "{body}");
+
+    assert!(!env.state.audio_path(&id).exists());
+    assert!(!env.state.sidecar_path(&id).exists());
+    assert!(!env.state.recap_audio_path(&id).exists());
+    assert!(!lib.join(".episodes/del_cap").exists(), "take store must be gone");
+    assert!(!lib.join("DelShow").exists(), "emptied show dir must be pruned");
+
+    let (_, listed) = send(&env, get("/v2/episodes")).await;
+    assert_eq!(listed["episodes"].as_array().unwrap().len(), 0);
+
+    // Idempotence boundary: a second delete has nothing to act on.
+    let (status, _) = send(&env, delete_req("/v2/episodes/DelShow%2FEp1")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn delete_episode_rejects_traversal_ids() {
+    let env = test_env();
+    for id in ["%2E%2E%2Fx", "a%2Fb%2Fc", ".hidden"] {
+        let (status, _) = send(&env, delete_req(&format!("/v2/episodes/{id}"))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "id: {id}");
+    }
+}
+
+#[tokio::test]
+async fn delete_episode_conflicts_with_an_active_capture() {
+    let env = capture_test_env();
+    // Open a live capture session, then give the SAME capture id a finished
+    // take store + deliverable — i.e. a previously-synced episode being
+    // re-watched right now.
+    let (status, body) = send(
+        &env,
+        post_json(
+            "/v2/capture/start",
+            serde_json::json!({ "episodeId": "netflix:conflict-ep", "show": "NineShow", "title": "Conflict" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "start: {body}");
+    let capture_id = body["captureId"].as_str().unwrap().to_string();
+
+    let lib = env.state.config.library_dir.clone();
+    let src = lib.join("src.m4a");
+    std::fs::write(&src, b"take-bytes").unwrap();
+    let mut store = episode_store::EpisodeStore::open_or_create(
+        &lib,
+        "netflix:conflict-ep",
+        &capture_id,
+        Some("NineShow".into()),
+        Some("Conflict".into()),
+        None,
+        "srt",
+    )
+    .unwrap();
+    store.add_take(&src, vec![(0, 1000)], 1).unwrap();
+    let id = store.library_id().to_string();
+    write_sidecar(&env, &id, None, &[(0, "hi", 0, 1000)]);
+
+    let (status, body) = send(&env, delete_req("/v2/episodes/NineShow%2FConflict")).await;
+    assert_eq!(status, StatusCode::CONFLICT, "must refuse mid-capture: {body}");
+    assert!(env.state.sidecar_path(&id).exists(), "nothing may be deleted on 409");
+}

@@ -4035,6 +4035,7 @@ dependencies = [
  "jmdict",
  "jsonwebtoken",
  "libc",
+ "md-5",
  "mime",
  "rusqlite",
  "savi-core",

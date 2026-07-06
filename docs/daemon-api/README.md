@@ -53,8 +53,11 @@ The trap: **`capture/start` takes the platform id `episodeId` but `capture/finis
 | POST | `/v2/auth/trust` | Provision account-JWT trust (JWKS + pinned owner). | [post-auth-trust.md](post-auth-trust.md) |
 | GET | `/v2/episodes` | List library episodes with summary metadata. | [get-episodes.md](get-episodes.md) |
 | GET | `/v2/episodes/{id}` | Full sidecar (metadata + spans + lines) for one episode. | [get-episodes-id.md](get-episodes-id.md) |
+| DELETE | `/v2/episodes/{id}` | Audio-sync ack: remove ALL local artifacts after verified upload. | [delete-episodes-id.md](delete-episodes-id.md) |
 | POST | `/v2/episodes/{id}/lang` | Durably set an episode's language (survives rebuilds). | [post-episodes-id-lang.md](post-episodes-id-lang.md) |
 | GET | `/v2/episodes/{id}/audio` | Stream condensed episode `.m4a` (Range-aware). | [get-episodes-id-audio.md](get-episodes-id-audio.md) |
+| GET | `/v2/episodes/{id}/subtitles` | Raw subtitle track as captured (SRT/VTT/ASS). | [get-episodes-id-subtitles.md](get-episodes-id-subtitles.md) |
+| GET | `/v2/episodes/{id}/sync-manifest` | Per-file sizes + MD5s + capture signals for the Drive upload loop. | [get-episodes-id-sync-manifest.md](get-episodes-id-sync-manifest.md) |
 | GET | `/v2/episodes/{id}/synthesis` | Episode-vs-buckets diff (new / word-box / comprehension). | [get-episodes-id-synthesis.md](get-episodes-id-synthesis.md) |
 | GET | `/v2/episodes/{id}/annotated` | Tokenized lines with furigana + per-token bucket coloring. | [get-episodes-id-annotated.md](get-episodes-id-annotated.md) |
 | POST | `/v2/episodes/{id}/recap` | Build/rebuild the recap reel `<id>.recap.m4a`. | [post-episodes-id-recap.md](post-episodes-id-recap.md) |

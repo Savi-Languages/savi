@@ -448,6 +448,13 @@ impl CaptureManager {
             .remove(capture_id)
             .ok_or(CaptureError::UnknownSession)
     }
+
+    /// Whether a capture session is currently open for `capture_id`. Guards
+    /// destructive episode operations (audio-sync delete) against racing an
+    /// in-flight capture.
+    pub fn is_active(&self, capture_id: &str) -> bool {
+        self.sessions.lock().unwrap().contains_key(capture_id)
+    }
 }
 
 /// A recorded segment paired with its measured wall-clock audio length.

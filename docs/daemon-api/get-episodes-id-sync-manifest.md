@@ -1,0 +1,52 @@
+# `GET /v2/episodes/{id}/sync-manifest`
+
+> New here? See the [concepts primer](../README.md).
+
+> Everything the client's Drive-upload loop needs about one episode: the durable identity (`captureId`), the capture-activity/quiescence signals, and per-file sizes + **MD5s** — Drive reports `md5Checksum` for uploads, so the client verifies the whole disk→webview→Drive chain byte-for-byte before asking the daemon to [delete](./delete-episodes-id.md). The daemon stays Drive-unaware: it serves bytes and checksums; all cloud I/O is the client's.
+
+- **Surface:** daemon (savi-daemon)
+- **Auth:** LAN token or owner JWT (standard daemon auth)
+- **Handler:** `crates/savi-daemon/src/lib.rs::get_sync_manifest`
+
+## Request
+
+Path params: `id` — the library-relative episode id (`Show/Ep` or flat), percent-encoded (`Show%2FEp`).
+
+## Response
+
+| Status | Meaning |
+| --- | --- |
+| `200 OK` | The manifest (below). |
+| `400 Bad Request` | Invalid id (traversal guard). |
+| `404 Not Found` | No such episode (no sidecar). |
+
+```json
+{
+  "episodeId": "SyncShow/Ep1",
+  "captureId": "netflix_81234",
+  "lang": "ja",
+  "title": "Ep 1",
+  "capturing": false,
+  "lastTakeAtMs": 1751801234567,
+  "subtitlesFormat": "srt",
+  "files": [
+    { "kind": "audio",     "size": 11534336, "md5": "5eb63bbbe01eeed093cb22bb8f5acdc3" },
+    { "kind": "sidecar",   "size": 48211,    "md5": "…" },
+    { "kind": "recap",     "size": 2097152,  "md5": "…" },
+    { "kind": "subtitles", "size": 60122,    "md5": "…" }
+  ]
+}
+```
+
+| Field | Notes |
+| --- | --- |
+| `captureId` | The **durable** episode identity (deterministic per real-world episode; never recycled, unlike the path-shaped `episodeId`, which returns to the free pool after deletion). Drive files are keyed on this. `null` for legacy flat ingests — the client substitutes `ingest:<episodeId>`. |
+| `capturing` | A capture session is open for this episode right now — do not sync. |
+| `lastTakeAtMs` | Wall-clock time of the newest take; the client skips episodes with a take newer than its quiescence window (~10 min): a just-captured episode is probably still being watched. |
+| `files[].kind` | `audio` (deliverable `.m4a`) \| `sidecar` (transcript JSON) \| `subtitles` (raw track, only with a take store) \| `recap` (reel, only if built). Missing artifacts are omitted, not errored. |
+| `files[].md5` | Lowercase hex, streaming-computed per request off the request thread. |
+
+## Related
+
+- [`DELETE /v2/episodes/{id}`](./delete-episodes-id.md) — the post-verification ack
+- [`GET /v2/episodes/{id}/subtitles`](./get-episodes-id-subtitles.md), [`GET /v2/episodes/{id}/audio`](./get-episodes-id-audio.md)

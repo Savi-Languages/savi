@@ -232,11 +232,28 @@ impl EpisodeStore {
     pub fn library_id(&self) -> &str {
         &self.record.library_id
     }
+    /// The durable episode identity (deterministic per real-world episode,
+    /// e.g. `netflix_81234`). Unlike `library_id`, which returns to the free
+    /// pool once a store is deleted, this never gets recycled — it's what
+    /// audio sync keys Drive files on.
+    pub fn capture_id(&self) -> &str {
+        &self.record.capture_id
+    }
+    pub fn subtitles_format(&self) -> &str {
+        &self.record.subtitles_format
+    }
     pub fn title(&self) -> Option<&str> {
         self.record.title.as_deref()
     }
     pub fn lang(&self) -> Option<&str> {
         self.record.lang.as_deref()
+    }
+    /// Wall-clock time of the NEWEST take (max over `created_at_ms`), or
+    /// `None` when the store has no takes yet. The audio-sync quiescence
+    /// signal: an episode captured minutes ago is probably still being
+    /// watched, so uploading (and then deleting it locally) waits.
+    pub fn last_take_at_ms(&self) -> Result<Option<i64>, CaptureError> {
+        Ok(self.takes()?.iter().map(|t| t.created_at_ms).max())
     }
     /// Take ids in priority order (index 0 wins overlaps).
     pub fn take_ids(&self) -> &[String] {
@@ -466,6 +483,36 @@ pub fn rebuild_deliverable(
     }
 
     Ok(output)
+}
+
+/// Remove EVERY local artifact of an episode after a confirmed cloud upload
+/// (audio sync): the deliverable `.m4a` + `.sidecar.json` + `.recap.m4a`, the
+/// whole take store `.episodes/<captureId>/`, and the show folder if that
+/// left it empty. Returns the library-relative paths actually removed.
+/// Missing pieces are skipped, not errors — the operation is idempotent.
+pub fn delete_episode_artifacts(
+    library_dir: &Path,
+    library_id: &str,
+) -> Result<Vec<String>, CaptureError> {
+    let mut deleted = Vec::new();
+    for suffix in ["m4a", "sidecar.json", "recap.m4a"] {
+        let rel = format!("{library_id}.{suffix}");
+        match std::fs::remove_file(library_dir.join(&rel)) {
+            Ok(()) => deleted.push(rel),
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    if let Some(store) = EpisodeStore::find_by_library_id(library_dir, library_id)? {
+        std::fs::remove_dir_all(&store.dir)?;
+        deleted.push(format!(".episodes/{}", store.capture_id()));
+    }
+    // Prune `<library>/<show>/` when this was its last episode. remove_dir
+    // refuses non-empty dirs, so a plain failure means "still in use" — fine.
+    if let Some((show, _)) = library_id.split_once('/') {
+        let _ = std::fs::remove_dir(library_dir.join(show));
+    }
+    Ok(deleted)
 }
 
 #[cfg(test)]

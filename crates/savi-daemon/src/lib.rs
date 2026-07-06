@@ -191,6 +191,9 @@ impl ApiError {
     fn not_found(m: impl Into<String>) -> Self {
         Self { status: StatusCode::NOT_FOUND, message: m.into() }
     }
+    fn conflict(m: impl Into<String>) -> Self {
+        Self { status: StatusCode::CONFLICT, message: m.into() }
+    }
     fn internal(m: impl Into<String>) -> Self {
         Self { status: StatusCode::INTERNAL_SERVER_ERROR, message: m.into() }
     }
@@ -232,9 +235,13 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/v2/auth/trust", post(post_auth_trust))
         .route("/v2/episodes", get(list_episodes))
-        .route("/v2/episodes/{id}", get(get_episode))
+        // DELETE is the audio-sync ack: the client confirmed the upload
+        // (checksums matched in Drive), so every local artifact goes.
+        .route("/v2/episodes/{id}", get(get_episode).delete(delete_episode))
         .route("/v2/episodes/{id}/lang", post(post_episode_lang))
         .route("/v2/episodes/{id}/audio", get(get_audio))
+        .route("/v2/episodes/{id}/subtitles", get(get_subtitles))
+        .route("/v2/episodes/{id}/sync-manifest", get(get_sync_manifest))
         .route("/v2/episodes/{id}/synthesis", get(get_synthesis))
         .route("/v2/episodes/{id}/annotated", get(get_annotated))
         .route("/v2/episodes/{id}/recap", post(post_recap))
@@ -537,6 +544,154 @@ async fn get_audio(
         .await
         .map_err(|e| ApiError::internal(format!("serve audio: {e}")))?;
     Ok(res.into_response())
+}
+
+// ── Audio sync surface ─────────────────────────────────────────────────────
+//
+// Three routes the (credentialed) client's Drive-upload loop drives. The
+// daemon stays deliberately Drive-unaware: it serves bytes + checksums and
+// deletes on command; all cloud I/O happens in the client under the user's
+// token (CLAUDE.md: the daemon holds no cloud credential).
+
+/// `GET /v2/episodes/{id}/subtitles` — the raw subtitle track exactly as
+/// captured (`.episodes/<captureId>/subtitles.<fmt>`). 404 for episodes with
+/// no take store (legacy flat ingests have no preserved subtitle file).
+async fn get_subtitles(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    let store = find_store(&state, &id)?;
+    let bytes = std::fs::read(store.subtitles_path())
+        .map_err(|_| ApiError::not_found(format!("subtitles for '{id}' not found")))?;
+    Ok(([(axum::http::header::CONTENT_TYPE, "text/plain; charset=utf-8")], bytes).into_response())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SyncFileEntry {
+    /// `audio` | `sidecar` | `subtitles` | `recap`.
+    kind: &'static str,
+    size: u64,
+    /// Lowercase hex MD5 — Drive reports the same (`md5Checksum`), so the
+    /// client can verify the whole disk→webview→Drive chain byte-for-byte
+    /// before asking the daemon to delete.
+    md5: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SyncManifest {
+    episode_id: String,
+    /// The durable identity Drive files are keyed on (never recycled, unlike
+    /// the episode id). `None` for legacy flat ingests without a take store —
+    /// the client substitutes `ingest:<episodeId>`.
+    capture_id: Option<String>,
+    lang: Option<String>,
+    title: Option<String>,
+    /// A capture session is open right now — don't sync.
+    capturing: bool,
+    /// Newest take's wall-clock time — the client's quiescence signal.
+    last_take_at_ms: Option<i64>,
+    subtitles_format: Option<String>,
+    files: Vec<SyncFileEntry>,
+}
+
+/// `GET /v2/episodes/{id}/sync-manifest` — everything the upload loop needs
+/// to decide skip/create/update and to verify uploads: per-file sizes + MD5s
+/// (computed streaming, off the request thread) plus the capture-activity
+/// signals.
+async fn get_sync_manifest(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Result<Json<SyncManifest>, ApiError> {
+    let sidecar = state.load_sidecar(&id)?; // includes the valid_id guard
+    let store = episode_store::EpisodeStore::find_by_library_id(&state.config.library_dir, &id)?;
+    let (capture_id, subtitles_format, last_take_at_ms, subtitles_path) = match &store {
+        Some(s) => (
+            Some(s.capture_id().to_string()),
+            Some(s.subtitles_format().to_string()),
+            s.last_take_at_ms()?,
+            Some(s.subtitles_path()),
+        ),
+        None => (None, None, None, None),
+    };
+    let capturing = capture_id
+        .as_deref()
+        .map(|cid| capture::CaptureManager::global(&state.config.library_dir).is_active(cid))
+        .unwrap_or(false);
+
+    let mut candidates: Vec<(&'static str, PathBuf)> = vec![
+        ("audio", state.audio_path(&id)),
+        ("sidecar", state.sidecar_path(&id)),
+        ("recap", state.recap_audio_path(&id)),
+    ];
+    if let Some(path) = subtitles_path {
+        candidates.push(("subtitles", path));
+    }
+    let files = tokio::task::spawn_blocking(move || -> std::io::Result<Vec<SyncFileEntry>> {
+        let mut files = Vec::new();
+        for (kind, path) in candidates {
+            match md5_file(&path) {
+                Ok((size, md5)) => files.push(SyncFileEntry { kind, size, md5 }),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(files)
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("manifest task: {e}")))?
+    .map_err(|e| ApiError::internal(format!("manifest hash: {e}")))?;
+
+    Ok(Json(SyncManifest {
+        episode_id: id,
+        capture_id,
+        lang: sidecar.lang.clone(),
+        title: sidecar.title.clone(),
+        capturing,
+        last_take_at_ms,
+        subtitles_format,
+        files,
+    }))
+}
+
+/// Streaming MD5 + size of one file (blocking; call under `spawn_blocking`).
+fn md5_file(path: &std::path::Path) -> std::io::Result<(u64, String)> {
+    use md5::Digest;
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = md5::Md5::new();
+    let size = std::io::copy(&mut file, &mut hasher)?;
+    let hex: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    Ok((size, hex))
+}
+
+/// `DELETE /v2/episodes/{id}` — the audio-sync ack: the client verified every
+/// uploaded checksum against Drive, so ALL local artifacts go (deliverable,
+/// sidecar, recap, the whole take store). 409 while a capture session is open
+/// for this episode. Deliberately destructive-by-contract: after this, the
+/// user's Drive holds the only copy.
+async fn delete_episode(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if !valid_id(&id) {
+        return Err(ApiError::bad_request("invalid episode id"));
+    }
+    let store = episode_store::EpisodeStore::find_by_library_id(&state.config.library_dir, &id)?;
+    if let Some(s) = &store {
+        if capture::CaptureManager::global(&state.config.library_dir).is_active(s.capture_id()) {
+            return Err(ApiError::conflict(format!("capture in progress for '{id}'")));
+        }
+    }
+    if store.is_none() && !state.sidecar_path(&id).exists() && !state.audio_path(&id).exists() {
+        return Err(ApiError::not_found(format!("episode '{id}' not found")));
+    }
+    let library = state.config.library_dir.clone();
+    let deleted =
+        tokio::task::spawn_blocking(move || episode_store::delete_episode_artifacts(&library, &id))
+            .await
+            .map_err(|e| ApiError::internal(format!("delete task: {e}")))??;
+    Ok(Json(serde_json::json!({ "ok": true, "deleted": deleted })))
 }
 
 // ── Events ───────────────────────────────────────────────────────────────
