@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppLang } from "../lib/appLang";
+import { useAudioSync } from "../lib/audioSyncSettings";
+import { loadDriveLibrary, mergeLibrary, type DriveEpisode, type LibraryEpisode } from "../lib/driveLibrary";
 import { formatDuration } from "../lib/format";
 import { describeError } from "../lib/api";
-import { daemonApi as api, episodeCache } from "../lib/instances";
+import { daemonApi as api, drive, episodeCache } from "../lib/instances";
 import type { EpisodeSummary } from "../lib/types";
 
 interface Props {
-  onOpen(episode: EpisodeSummary): void;
-  onOpenTakes(episode: EpisodeSummary): void;
+  onOpen(episode: LibraryEpisode): void;
+  onOpenTakes(episode: LibraryEpisode): void;
   onOpenWords(): void;
   onOpenSettings(): void;
 }
@@ -16,10 +18,12 @@ type DownloadState = "downloading" | "downloaded";
 
 export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSettings }: Props) {
   const [episodes, setEpisodes] = useState<EpisodeSummary[] | null>(null);
+  const [driveEps, setDriveEps] = useState<DriveEpisode[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
   const [downloads, setDownloads] = useState<ReadonlyMap<string, DownloadState>>(new Map());
   const aliveRef = useRef(true);
+  const audioSync = useAudioSync();
 
   useEffect(() => {
     aliveRef.current = true;
@@ -39,7 +43,8 @@ export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSe
   }, []);
 
   // No daemon configured on this host (web today) — that's an expected state,
-  // not an error: don't fire a doomed request, say what's missing.
+  // not an error: don't fire a doomed request, say what's missing. Drive
+  // episodes can still fill the library on such a host.
   const unwired = !api.hasBaseUrl;
 
   // App-wide language mode (set in Settings) filters the library like it
@@ -48,7 +53,30 @@ export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSe
   // unknown, e.g. sideloaded subs) shows under every mode — a null lang must
   // never make an episode unreachable.
   const lang = useAppLang();
-  const visibleEpisodes = episodes?.filter((ep) => ep.lang == null || ep.lang === lang) ?? null;
+  // Merge local (daemon) + Drive episodes; local wins on a display-id
+  // collision (a re-captured episode hides its still-present Drive copy).
+  const merged = mergeLibrary(episodes ?? [], driveEps);
+  const visibleEpisodes = merged.filter((ep) => ep.lang == null || ep.lang === lang);
+
+  // Load the Drive library when audio sync is on. Best-effort: a mint failure
+  // (not connected on this device, revoked) just leaves the Drive list empty.
+  useEffect(() => {
+    if (!audioSync.enabled) {
+      setDriveEps([]);
+      return;
+    }
+    let alive = true;
+    loadDriveLibrary(drive)
+      .then((eps) => {
+        if (alive) setDriveEps(eps);
+      })
+      .catch(() => {
+        if (alive) setDriveEps([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [audioSync.enabled]);
 
   // Auto-tag null-lang episodes with the CURRENT language mode (founder call:
   // you're normally in the language you're capturing). Durable on the daemon
@@ -185,19 +213,21 @@ export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSe
         </div>
       )}
 
-      {error === null && episodes === null && <div className="center-state">Loading…</div>}
+      {error === null && episodes === null && visibleEpisodes.length === 0 && (
+        <div className="center-state">Loading…</div>
+      )}
 
-      {error === null && visibleEpisodes !== null && visibleEpisodes.length === 0 && (
+      {error === null && episodes !== null && visibleEpisodes.length === 0 && (
         <div className="center-state">
-          {unwired
-            ? "Re-listen isn't available on this device yet — episodes live on the desktop's local daemon. (Cloud audio is on the roadmap.)"
-            : episodes !== null && episodes.length > 0
-              ? `No “${lang}” episodes — the library has ${episodes.length} in other languages. Switch language in settings.`
+          {unwired && !audioSync.enabled
+            ? "Re-listen isn't available on this device yet — episodes live on the desktop's local daemon, or turn on Google Drive audio sync in settings to play your synced library here."
+            : merged.length > 0
+              ? `No “${lang}” episodes — the library has ${merged.length} in other languages. Switch language in settings.`
               : "No episodes in your library yet — capture one with the browser extension while you watch (or ingest a subtitle + audio pair) and it will show up here."}
         </div>
       )}
 
-      {error === null && visibleEpisodes !== null && visibleEpisodes.length > 0 && (
+      {error === null && visibleEpisodes.length > 0 && (
         <main className="episode-list">
           {offline && (
             <p className="offline-hint">
@@ -208,16 +238,23 @@ export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSe
             </p>
           )}
           {visibleEpisodes.map((ep) => (
-            <div key={ep.id} className="episode-card">
+            <div key={`${ep.source}:${ep.id}`} className="episode-card">
               <button className="episode-open" onClick={() => onOpen(ep)}>
                 <span className="episode-title">{ep.title}</span>
                 <span className="episode-meta">
                   <span className="lang-chip">{ep.lang ?? "?"}</span>
                   <span>{ep.lineCount} lines</span>
                   <span>{formatDuration(ep.durationMs)}</span>
+                  {ep.source === "drive" && (
+                    <span className="cloud-chip" title="Synced to your Google Drive">
+                      ☁︎
+                    </span>
+                  )}
                 </span>
               </button>
-              {ep.takeCount > 1 && (
+              {/* Takes + offline download are daemon-only (a Drive episode has
+                  no local take store and streams from Drive). */}
+              {ep.source === "daemon" && ep.takeCount > 1 && (
                 <button
                   className="takes-btn"
                   aria-label={`${ep.takeCount} captures — choose which to keep`}
@@ -229,7 +266,7 @@ export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSe
                   <span className="takes-n">{ep.takeCount}</span>
                 </button>
               )}
-              {episodeCache.available && downloadButton(ep)}
+              {ep.source === "daemon" && episodeCache.available && downloadButton(ep)}
             </div>
           ))}
         </main>

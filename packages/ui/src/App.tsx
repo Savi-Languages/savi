@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { loadAudioSync, resetAudioSync } from "./lib/audioSyncSettings";
+import type { LibraryEpisode } from "./lib/driveLibrary";
 import { api, drainSoon, drive } from "./lib/instances";
-import type { EpisodeSummary } from "./lib/types";
 import EpisodeList from "./views/EpisodeList";
 import PlayerView from "./views/PlayerView";
 import SettingsDrawer from "./views/SettingsDrawer";
@@ -12,9 +12,9 @@ import WordsView from "./views/WordsView";
 type Route =
   | { view: "list" }
   | { view: "words" }
-  | { view: "player"; episode: EpisodeSummary }
-  | { view: "synthesis"; episode: EpisodeSummary }
-  | { view: "takes"; episode: EpisodeSummary };
+  | { view: "player"; episode: LibraryEpisode }
+  | { view: "synthesis"; episode: LibraryEpisode }
+  | { view: "takes"; episode: LibraryEpisode };
 
 interface Props {
   /** Optional sign-out action, surfaced in the settings drawer (hosts pass it;

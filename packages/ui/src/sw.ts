@@ -25,6 +25,7 @@
 // requests never reaches a cache key. Shell caches are versioned by content
 // hash; activate deletes stale shell caches but NEVER episode caches.
 
+import { driveAudioFileId } from "./lib/driveAudioPath";
 import { audioPath, episodeCacheName, matchByPathname, sidecarPath } from "./lib/episodeCache";
 import { buildRangeResponse } from "./lib/rangeResponse";
 
@@ -56,8 +57,13 @@ const sw = self as unknown as SwGlobal;
 const SHELL_CACHE_PREFIX = "savi-shell-";
 const SHELL_CACHE = SHELL_CACHE_PREFIX + __SW_VERSION__;
 
-const AUDIO_RE = /^\/api\/episodes\/([^/]+)\/audio$/;
-const SIDECAR_RE = /^\/api\/episodes\/([^/]+)$/;
+const AUDIO_RE = /^\/v2\/episodes\/([^/]+)\/audio$/;
+const SIDECAR_RE = /^\/v2\/episodes\/([^/]+)$/;
+
+// The Drive access token, delivered by the page (DRIVE_TOKEN message) and held
+// in memory only — never cached, dies with the worker. The /drive-audio proxy
+// injects it as the Authorization header the <audio> element cannot set.
+let driveToken: string | null = null;
 
 // ── Lifecycle ────────────────────────────────────────────────────────────
 
@@ -89,8 +95,12 @@ sw.addEventListener("activate", (event) => {
 
 sw.addEventListener("message", (event) => {
   const data: unknown = event.data;
-  if (typeof data === "object" && data !== null && (data as { type?: unknown }).type === "SKIP_WAITING") {
+  if (typeof data !== "object" || data === null) return;
+  const msg = data as { type?: unknown; token?: unknown };
+  if (msg.type === "SKIP_WAITING") {
     void sw.skipWaiting();
+  } else if (msg.type === "DRIVE_TOKEN" && typeof msg.token === "string") {
+    driveToken = msg.token;
   }
 });
 
@@ -101,6 +111,14 @@ sw.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return; // writes pass through — offlineQueue owns them
 
   const url = new URL(request.url);
+
+  // Drive media: proxy to googleapis with the bearer the page handed us,
+  // forwarding the Range header so <audio> scrubbing streams (206 passthrough).
+  const driveFileId = driveAudioFileId(url.pathname);
+  if (driveFileId) {
+    event.respondWith(serveDriveAudio(request, driveFileId));
+    return;
+  }
 
   const audioMatch = AUDIO_RE.exec(url.pathname);
   if (audioMatch) {
@@ -122,6 +140,29 @@ sw.addEventListener("fetch", (event) => {
 
   event.respondWith(networkFirstShell(request));
 });
+
+/**
+ * Drive media proxy. The token rides ONLY as an Authorization header here (never
+ * a query string — a token in a URL leaks into logs/history); the <audio>
+ * element requests the token-free /drive-audio/<id> URL, and this adds the
+ * bearer + forwards the Range header, streaming Drive's 200/206 straight
+ * through. 401 when the page hasn't primed a token yet (it re-primes + retries).
+ */
+async function serveDriveAudio(request: Request, fileId: string): Promise<Response> {
+  if (!driveToken) {
+    return new Response("drive token not primed", { status: 401 });
+  }
+  const headers: Record<string, string> = { authorization: `Bearer ${driveToken}` };
+  const range = request.headers.get("range");
+  if (range) headers.range = range;
+  const upstream = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`;
+  const res = await fetch(upstream, { headers });
+  // Force the media MIME (Drive may report application/octet-stream, which
+  // WebKit's <audio> rejects); preserve status (200/206) and range headers.
+  const out = new Headers(res.headers);
+  out.set("content-type", "audio/mp4");
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers: out });
+}
 
 /**
  * Audio: serve range slices from the cached full body when the episode is

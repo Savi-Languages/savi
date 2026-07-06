@@ -252,6 +252,13 @@ button {
   padding: 2px 6px;
 }
 
+/* Marks an episode that streams from the user's Google Drive (synced, no
+   local copy). */
+.cloud-chip {
+  font-size: 12px;
+  color: var(--muted);
+}
+
 /* ── Player transcript ─────────────────────────────────────────────── */
 
 .transcript {

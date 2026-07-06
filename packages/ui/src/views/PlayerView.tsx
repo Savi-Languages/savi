@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { resolveAudioUrl, resolveSidecar } from "../lib/audioSource";
+import type { LibraryEpisode } from "../lib/driveLibrary";
 import { formatDuration } from "../lib/format";
 import { describeError } from "../lib/api";
 import { daemonApi as api, drainSoon, positions, queue } from "../lib/instances";
@@ -9,7 +11,6 @@ import { findActiveLineIndex, nextLineStart, prevLineStart } from "../lib/sideca
 import type {
   AnnotatedToken,
   DictEntry,
-  EpisodeSummary,
   Sidecar,
   SidecarLine,
 } from "../lib/types";
@@ -40,7 +41,7 @@ function storedBool(key: string, fallback: boolean): boolean {
 }
 
 interface Props {
-  episode: EpisodeSummary;
+  episode: LibraryEpisode;
   onBack(): void;
   onSynthesis(): void;
   onTakes?(): void;
@@ -81,14 +82,35 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   const sampleAtRef = useRef(0); // wall-clock of the last throttled currentMs update
   const pendingSeekRef = useRef<number | null>(null); // a seek requested before metadata loaded
 
-  const audioSrc = useMemo(() => api.audioUrl(episode.id), [episode.id]);
+  // The <audio> src resolves per source: a daemon URL, the SW-proxied Drive
+  // URL, or (no SW) a blob URL that must be revoked on unmount.
+  const [audioSrc, setAudioSrc] = useState<string | null>(null);
+  useEffect(() => {
+    let revoke: (() => void) | undefined;
+    let cancelled = false;
+    resolveAudioUrl(episode)
+      .then((resolved) => {
+        if (cancelled) {
+          resolved.revoke?.();
+          return;
+        }
+        revoke = resolved.revoke;
+        setAudioSrc(resolved.url);
+      })
+      .catch((e: unknown) => {
+        if (!cancelled) setError(describeError(e));
+      });
+    return () => {
+      cancelled = true;
+      revoke?.();
+    };
+  }, [episode]);
 
   // ── Sidecar + playback tracker ─────────────────────────────────────────
   useEffect(() => {
     let cancelled = false;
     setError(null);
-    api
-      .getSidecar(episode.id)
+    resolveSidecar(episode)
       .then((s) => {
         if (cancelled) return;
         linesRef.current = s.lines;
@@ -193,7 +215,14 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   // ── Annotated lines (furigana + bucket coloring) ───────────────────────
   // Enhances the transcript when the episode language has an analyzer; any
   // failure (no analyzer for the language, offline) falls back to plain text.
+  // Daemon-only: a Drive-sourced episode has no daemon to annotate against, so
+  // it falls back to plain text (dict tap-to-define is likewise disabled).
+  const daemonBacked = episode.source === "daemon";
   useEffect(() => {
+    if (!daemonBacked) {
+      setAnnotated(new Map());
+      return;
+    }
     let cancelled = false;
     api
       .getAnnotated(episode.id)
@@ -206,7 +235,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     return () => {
       cancelled = true;
     };
-  }, [episode.id]);
+  }, [episode.id, daemonBacked]);
 
   useEffect(() => {
     try {
@@ -373,8 +402,8 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   // Tap a content word → look up its definition (the lemma, or the surface for
   // function words) and open the popup.
   const define = (token: AnnotatedToken) => {
-    if (episode.lang == null) {
-      return; // language unknown → no dictionary to consult
+    if (episode.lang == null || !daemonBacked) {
+      return; // no language, or Drive-sourced (no daemon dictionary)
     }
     const term = token.lemma ?? token.text;
     setDefinition({ term, loading: true, entries: [] });
@@ -429,14 +458,18 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
           ‹
         </button>
         <h1 className="topbar-title">{sidecar?.title ?? episode.title}</h1>
-        {episode.takeCount > 1 && onTakes && (
+        {daemonBacked && episode.takeCount > 1 && onTakes && (
           <button className="icon-btn takes-hdr" aria-label="Takes — choose which capture to keep" onClick={onTakes}>
             ⧉
           </button>
         )}
-        <button className="icon-btn synthesis-btn" aria-label="Synthesis report" onClick={onSynthesis}>
-          📖
-        </button>
+        {/* Synthesis is a daemon Level-2 projection — unavailable for a
+            Drive-sourced episode (no local daemon to compute it). */}
+        {daemonBacked && (
+          <button className="icon-btn synthesis-btn" aria-label="Synthesis report" onClick={onSynthesis}>
+            📖
+          </button>
+        )}
       </header>
 
       {error !== null && (
@@ -574,7 +607,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
 
       <audio
         ref={audioRef}
-        src={audioSrc}
+        src={audioSrc ?? undefined}
         preload="metadata"
         onError={() => {
           // MediaError codes: 1 aborted, 2 network (auth/unreachable),
