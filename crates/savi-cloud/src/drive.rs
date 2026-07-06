@@ -13,6 +13,14 @@
 //!   added to the router, it MUST exclude `/v2/drive/oauth/callback`'s query.
 //! - Tokens never ride URLs we construct; the mint response is a JSON body
 //!   with `Cache-Control: no-store`.
+//! - Account-linking CSRF defense: the browser callback cannot prove it's the
+//!   user who started the dance (desktop consent runs in the SYSTEM browser,
+//!   outside any savi session — cookie binding is impossible by design), so a
+//!   completed dance lands UNCONFIRMED and mints nothing until the signed-in
+//!   app calls `POST /v2/drive/confirm`, with the linked Google account's
+//!   email shown to the user. An attacker who lures the victim's `state` into
+//!   a dance completed with the attacker's Google account only ever produces
+//!   a pending row whose foreign email the victim sees and rejects.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -209,27 +217,48 @@ pub async fn get_oauth_callback(
         );
     };
 
+    // Which Google account did the consent actually link? Fetched with the
+    // fresh access token and stored for the confirm step. Best-effort: a
+    // failure leaves the email unknown, which the app surfaces as such.
+    let ds = drive.clone();
+    let access_token = tokens.access_token.clone();
+    let email = tokio::task::spawn_blocking(move || ds.google.user_email(&access_token))
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .flatten();
+
     let sealed = crypto::seal(&drive.key, refresh_token.as_bytes());
     if let Err(e) =
-        state.store.drive_token_put(&row.user_id, sealed, None, &tokens.scope, now_ms()).await
+        state.store.drive_token_put(&row.user_id, sealed, email, &tokens.scope, now_ms()).await
     {
         eprintln!("drive oauth: storing token failed: {e}");
         return page(StatusCode::INTERNAL_SERVER_ERROR, "Internal error", "");
     }
-    // Prime the mint cache with the exchange's access token — the first
-    // /v2/drive/token after connecting needs no Google round-trip.
-    drive.cache_put(
-        &row.user_id,
-        CachedToken {
-            access_token: tokens.access_token,
-            expires_at_ms: now_ms() + tokens.expires_in_secs * 1000,
-        },
-    );
+    // Deliberately UNCONFIRMED (and no mint-cache priming): nothing can use
+    // this link until the signed-in app confirms it — see the module header.
     page(
         StatusCode::OK,
-        "Google Drive connected",
-        "You can close this tab and return to Savi.",
+        "Almost connected",
+        "Return to Savi and confirm the Google account to finish connecting.",
     )
+}
+
+// ── POST /v2/drive/confirm ──────────────────────────────────────────────────
+
+/// Finalize a pending link. The client shows the pending `googleEmail` from
+/// [`get_status`] and calls this on the user's explicit confirmation — the
+/// authenticated half of the two-party handshake the unauthenticated browser
+/// callback can't complete alone.
+pub async fn post_confirm(
+    State(state): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+) -> ApiResult<Json<serde_json::Value>> {
+    configured(&state)?;
+    let Some(row) = state.store.drive_token_confirm(&user).await? else {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "no google drive link to confirm"));
+    };
+    Ok(Json(serde_json::json!({ "ok": true, "googleEmail": row.google_email })))
 }
 
 /// A minimal, secret-free, script-free HTML page for the browser tab the
@@ -266,6 +295,13 @@ pub async fn get_token(
     let Some(row) = state.store.drive_token_get(&user).await? else {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "google drive is not connected"));
     };
+    if !row.confirmed {
+        // A pending link mints nothing — see the module header (CSRF defense).
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "google drive link is awaiting confirmation",
+        ));
+    }
     let refresh_token = String::from_utf8(crypto::open(&drive.key, &row.refresh_token_enc)?)
         .map_err(|_| ApiError::internal("stored token is not utf-8"))?;
 
@@ -310,6 +346,8 @@ fn token_response(token: &CachedToken) -> Response {
 
 // ── GET /v2/drive/status ────────────────────────────────────────────────────
 
+/// Three states: not connected, pending confirmation (the dance completed but
+/// the user hasn't approved the linked account yet), connected.
 pub async fn get_status(
     State(state): State<Arc<AppState>>,
     AuthUser(user): AuthUser,
@@ -317,9 +355,15 @@ pub async fn get_status(
     configured(&state)?;
     let row = state.store.drive_token_get(&user).await?;
     Ok(Json(match row {
-        Some(row) => serde_json::json!({
+        Some(row) if row.confirmed => serde_json::json!({
             "connected": true,
-            "googleSub": row.google_sub,
+            "googleEmail": row.google_email,
+            "updatedAtMs": row.updated_at_ms,
+        }),
+        Some(row) => serde_json::json!({
+            "connected": false,
+            "pendingConfirmation": true,
+            "googleEmail": row.google_email,
             "updatedAtMs": row.updated_at_ms,
         }),
         None => serde_json::json!({ "connected": false }),

@@ -59,6 +59,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // authenticated by its single-use `state` row instead of a JWT.
         .route("/v2/drive/oauth/start", post(drive::post_oauth_start))
         .route("/v2/drive/oauth/callback", get(drive::get_oauth_callback))
+        .route("/v2/drive/confirm", post(drive::post_confirm))
         .route("/v2/drive/token", get(drive::get_token))
         .route("/v2/drive/status", get(drive::get_status))
         .route("/v2/drive", delete(drive::delete_drive))

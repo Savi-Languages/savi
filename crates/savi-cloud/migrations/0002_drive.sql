@@ -7,10 +7,18 @@
 -- sealed by the app (12-byte nonce || ciphertext || 16-byte tag); the key
 -- lives ONLY in the DRIVE_TOKEN_KEY env var, never in this database — a DB
 -- dump alone yields nothing. There is NO route that reads this back out.
+--
+-- `confirmed` defends against OAuth account-linking CSRF: the browser
+-- callback can't prove it's the user who started the dance (the desktop
+-- consent runs in the system browser, outside any savi session), so a link
+-- lands UNCONFIRMED and is unusable until the signed-in app calls
+-- POST /v2/drive/confirm — with `google_email` shown to the user, so a
+-- foreign account planted by an attacker-completed callback is visible.
 CREATE TABLE IF NOT EXISTS drive_tokens (
     user_id           TEXT PRIMARY KEY,
     refresh_token_enc BYTEA  NOT NULL,
-    google_sub        TEXT,
+    google_email      TEXT,
+    confirmed         BOOLEAN NOT NULL DEFAULT FALSE,
     scope             TEXT   NOT NULL,
     created_at_ms     BIGINT NOT NULL,
     updated_at_ms     BIGINT NOT NULL

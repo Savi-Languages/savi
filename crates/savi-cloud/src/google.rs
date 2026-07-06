@@ -47,12 +47,19 @@ pub trait GoogleAuth: Send + Sync {
 
     /// Revoke a refresh token (kills all derived access tokens server-side).
     fn revoke(&self, token: &str) -> Result<(), GoogleError>;
+
+    /// The email of the Google account an access token belongs to, via the
+    /// Drive `about` endpoint (works under the bare drive.file scope; no
+    /// openid needed). Shown to the user at link-confirmation time, so a
+    /// foreign account is visible before anything uploads.
+    fn user_email(&self, access_token: &str) -> Result<Option<String>, GoogleError>;
 }
 
 // ── Real implementation ─────────────────────────────────────────────────────
 
 const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 const REVOKE_URL: &str = "https://oauth2.googleapis.com/revoke";
+const ABOUT_URL: &str = "https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)";
 
 #[derive(Deserialize)]
 struct TokenResponse {
@@ -122,6 +129,26 @@ impl GoogleAuth for UreqGoogle {
             .map(|_| ())
             .map_err(redact)
     }
+
+    fn user_email(&self, access_token: &str) -> Result<Option<String>, GoogleError> {
+        #[derive(Deserialize)]
+        struct About {
+            #[serde(default)]
+            user: AboutUser,
+        }
+        #[derive(Deserialize, Default)]
+        #[serde(rename_all = "camelCase")]
+        struct AboutUser {
+            email_address: Option<String>,
+        }
+        let about: About = ureq::get(ABOUT_URL)
+            .set("Authorization", &format!("Bearer {access_token}"))
+            .call()
+            .map_err(redact)?
+            .into_json()
+            .map_err(|_| GoogleError::Other("unparseable about response".into()))?;
+        Ok(about.user.email_address)
+    }
 }
 
 /// Reduce a ureq failure to the OAuth error CODE only. The response body may
@@ -183,8 +210,11 @@ impl GoogleAuth for FakeGoogle {
         if self.refresh_revoked.load(Ordering::SeqCst) {
             return Err(GoogleError::InvalidGrant);
         }
+        // Derived from the refresh token WITHOUT embedding it — the test
+        // suite sweeps responses for refresh-token substrings.
+        let stem = refresh_token.strip_prefix("refresh-for-").unwrap_or("planted");
         Ok(GoogleTokens {
-            access_token: format!("minted-from-{refresh_token}"),
+            access_token: format!("minted-for-{stem}"),
             refresh_token: None,
             expires_in_secs: 3600,
             scope: "https://www.googleapis.com/auth/drive.file".into(),
@@ -194,6 +224,10 @@ impl GoogleAuth for FakeGoogle {
     fn revoke(&self, token: &str) -> Result<(), GoogleError> {
         self.revoked.lock().unwrap().push(token.to_string());
         Ok(())
+    }
+
+    fn user_email(&self, _access_token: &str) -> Result<Option<String>, GoogleError> {
+        Ok(Some("fake-user@gmail.com".into()))
     }
 }
 

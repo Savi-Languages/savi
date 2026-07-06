@@ -16,7 +16,8 @@ Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API
 | `GET` | `/v2/settings` | All mutable per-user settings (LWW), e.g. `audioSync`. | [get-settings.md](./get-settings.md) |
 | `PUT` | `/v2/settings/{key}` | Last-write-wins upsert of one setting; returns the winning row. | [put-settings-key.md](./put-settings-key.md) |
 | `POST` | `/v2/drive/oauth/start` | Begin connecting the user's Google Drive; returns the consent URL. | [post-drive-oauth-start.md](./post-drive-oauth-start.md) |
-| `GET` | `/v2/drive/oauth/callback` | Google's browser redirect target (no JWT — state-nonce authed). | [get-drive-oauth-callback.md](./get-drive-oauth-callback.md) |
+| `GET` | `/v2/drive/oauth/callback` | Google's browser redirect target (no JWT — state-nonce authed); stores the link **unconfirmed**. | [get-drive-oauth-callback.md](./get-drive-oauth-callback.md) |
+| `POST` | `/v2/drive/confirm` | Approve the pending link after seeing its Google account (CSRF defense). | [post-drive-confirm.md](./post-drive-confirm.md) |
 | `GET` | `/v2/drive/token` | Mint a short-lived Drive access token for any signed-in device. | [get-drive-token.md](./get-drive-token.md) |
 | `GET` | `/v2/drive/status` | Is Drive connected for this user? | [get-drive-status.md](./get-drive-status.md) |
 | `DELETE` | `/v2/drive` | Disconnect: revoke at Google + forget the refresh token. | [delete-drive.md](./delete-drive.md) |

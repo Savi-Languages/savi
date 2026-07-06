@@ -22,7 +22,7 @@ Path params: None. Query params: None. No body.
 
 ## Behaviour
 
-Revocation at Google is best-effort: the local row is deleted regardless, so a Google outage cannot leave the account "stuck connected". Clients additionally zero their in-memory access token and flip `audioSync.enabled` to `false` (see [`PUT /v2/settings/{key}`](./put-settings-key.md)).
+Revocation at Google is best-effort: the local row is deleted regardless, so a Google outage cannot leave the account "stuck connected". Clients additionally zero their in-memory access token and flip `audioSync.enabled` to `false` (see [`PUT /v2/settings/{key}`](./put-settings-key.md)). This is also how a user **rejects a pending link** whose `googleEmail` they don't recognize (see [`POST /v2/drive/confirm`](./post-drive-confirm.md)).
 
 ## Related
 

@@ -79,8 +79,9 @@ fn authed(method: &str, uri: &str, user: &str) -> Request<Body> {
         .unwrap()
 }
 
-/// Run the full start→callback dance for `user`; returns the state nonce used.
-async fn connect(h: &Harness, user: &str) -> String {
+/// Run the start→callback half of the dance for `user` — the part any browser
+/// can complete. Returns the state nonce used. Does NOT confirm.
+async fn dance(h: &Harness, user: &str) -> String {
     let (status, body) = send(&h.app, authed("POST", "/v2/drive/oauth/start", user)).await;
     assert_eq!(status, StatusCode::OK, "start: {body}");
     let json: serde_json::Value = serde_json::from_str(&body).unwrap();
@@ -94,14 +95,22 @@ async fn connect(h: &Harness, user: &str) -> String {
     let cb = format!("/v2/drive/oauth/callback?state={nonce}&code=good-code");
     let (status, body) = send(&h.app, Request::builder().uri(cb).body(Body::empty()).unwrap()).await;
     assert_eq!(status, StatusCode::OK, "callback: {body}");
-    assert!(body.contains("connected"), "success page: {body}");
+    assert!(body.contains("confirm"), "callback page must direct back to the app: {body}");
+    nonce
+}
+
+/// The full flow including the in-app confirmation.
+async fn connect(h: &Harness, user: &str) -> String {
+    let nonce = dance(h, user).await;
+    let (status, body) = send(&h.app, authed("POST", "/v2/drive/confirm", user)).await;
+    assert_eq!(status, StatusCode::OK, "confirm: {body}");
     nonce
 }
 
 #[tokio::test]
-async fn full_dance_stores_a_sealed_token_and_mints() {
+async fn full_dance_stores_a_sealed_token_and_mints_after_confirm() {
     let h = harness();
-    connect(&h, "leon").await;
+    dance(&h, "leon").await;
 
     // At rest: the stored blob must be ciphertext, decryptable with our key.
     let row = h.store.drive_token_get("leon").await.unwrap().expect("row stored");
@@ -113,21 +122,59 @@ async fn full_dance_stores_a_sealed_token_and_mints() {
     let opened = savi_cloud::crypto::open(&key(), &row.refresh_token_enc).unwrap();
     assert_eq!(opened, plain);
 
-    // Status reflects the connection.
+    // Pre-confirm: status pending (with the linked account visible), no mint.
+    let (status, body) = send(&h.app, authed("GET", "/v2/drive/status", "leon")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("\"connected\":false"), "{body}");
+    assert!(body.contains("\"pendingConfirmation\":true"), "{body}");
+    assert!(body.contains("fake-user@gmail.com"), "the linked account must be shown: {body}");
+    let (status, _) = send(&h.app, authed("GET", "/v2/drive/token", "leon")).await;
+    assert_eq!(status, StatusCode::CONFLICT, "unconfirmed links must not mint");
+
+    // Confirm → connected, and minting works (one refresh, then cached).
+    let (status, body) = send(&h.app, authed("POST", "/v2/drive/confirm", "leon")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("fake-user@gmail.com"), "{body}");
     let (status, body) = send(&h.app, authed("GET", "/v2/drive/status", "leon")).await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("\"connected\":true"), "{body}");
 
-    // Mint: the callback primed the cache, so no refresh round-trip yet.
     let (status, body) = send(&h.app, authed("GET", "/v2/drive/token", "leon")).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let json: serde_json::Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(json["accessToken"], "access-for-good-code");
-    assert_eq!(h.google.refreshes.load(Ordering::SeqCst), 0, "cache must serve the first mint");
+    assert_eq!(json["accessToken"], "minted-for-good-code");
+    assert_eq!(h.google.refreshes.load(Ordering::SeqCst), 1);
 
-    // Second mint still cached.
+    // Second mint served from the cache.
     send(&h.app, authed("GET", "/v2/drive/token", "leon")).await;
-    assert_eq!(h.google.refreshes.load(Ordering::SeqCst), 0);
+    assert_eq!(h.google.refreshes.load(Ordering::SeqCst), 1, "cache must serve repeat mints");
+}
+
+/// The account-linking-CSRF scenario the confirm step exists for: someone
+/// OTHER than the initiating user completes the callback (with their own
+/// Google account). The victim must end up with a visibly-pending foreign
+/// link that mints nothing and is trivially rejected.
+#[tokio::test]
+async fn attacker_completed_callback_stays_pending_and_rejectable() {
+    let h = harness();
+    // Victim starts; the callback is completed out-of-band (no victim JWT).
+    dance(&h, "victim").await;
+
+    // Nothing usable came out of it: pending, no minting.
+    let (status, body) = send(&h.app, authed("GET", "/v2/drive/status", "victim")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("\"pendingConfirmation\":true"), "{body}");
+    let (status, _) = send(&h.app, authed("GET", "/v2/drive/token", "victim")).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // The victim sees a Google account they don't recognize and rejects.
+    let (status, _) = send(&h.app, authed("DELETE", "/v2/drive", "victim")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(h.store.drive_token_get("victim").await.unwrap().is_none());
+
+    // With no pending row, confirm has nothing to act on.
+    let (status, _) = send(&h.app, authed("POST", "/v2/drive/confirm", "victim")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
@@ -230,11 +277,12 @@ async fn consent_url_carries_pkce_and_offline_access() {
 #[tokio::test]
 async fn revoked_at_google_answers_410_and_forgets_the_row() {
     let h = harness();
-    // Plant a token row directly (bypassing the dance) so there is no primed
-    // mint cache — the handler must hit the refresh path, which we script to
-    // fail with invalid_grant (= the user revoked access at Google).
+    // Plant a CONFIRMED token row directly (bypassing the dance) so the
+    // handler hits the refresh path, which we script to fail with
+    // invalid_grant (= the user revoked access at Google).
     let sealed = savi_cloud::crypto::seal(&key(), b"dead-refresh");
     h.store.drive_token_put("khalifa", sealed, None, "scope", 1).await.unwrap();
+    h.store.drive_token_confirm("khalifa").await.unwrap();
     h.google.refresh_revoked.store(true, Ordering::SeqCst);
 
     let (status, body) = send(&h.app, authed("GET", "/v2/drive/token", "khalifa")).await;
@@ -290,6 +338,7 @@ async fn drive_routes_require_auth_except_the_callback() {
     let h = harness();
     for (method, uri) in [
         ("POST", "/v2/drive/oauth/start"),
+        ("POST", "/v2/drive/confirm"),
         ("GET", "/v2/drive/token"),
         ("GET", "/v2/drive/status"),
         ("DELETE", "/v2/drive"),
@@ -305,6 +354,7 @@ async fn unconfigured_deployment_answers_501() {
     let app = unconfigured_app();
     for (method, uri) in [
         ("POST", "/v2/drive/oauth/start"),
+        ("POST", "/v2/drive/confirm"),
         ("GET", "/v2/drive/token"),
         ("GET", "/v2/drive/status"),
         ("DELETE", "/v2/drive"),

@@ -34,7 +34,13 @@ pub struct SettingRow {
 #[derive(Debug, Clone)]
 pub struct DriveTokenRow {
     pub refresh_token_enc: Vec<u8>,
-    pub google_sub: Option<String>,
+    /// The linked Google account, shown to the user at confirm time so a
+    /// foreign account (planted via an attacker-completed callback) is
+    /// visible before anything uploads.
+    pub google_email: Option<String>,
+    /// False until the signed-in app confirms the link (`/v2/drive/confirm`).
+    /// Unconfirmed rows never mint access tokens.
+    pub confirmed: bool,
     pub scope: String,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
@@ -79,16 +85,20 @@ pub trait Store: Send + Sync {
     /// The user's sealed Drive refresh token, if connected.
     async fn drive_token_get(&self, user_id: &str) -> anyhow::Result<Option<DriveTokenRow>>;
 
-    /// Upsert the sealed refresh token (re-connect replaces; `created_at_ms`
-    /// is preserved on replace).
+    /// Upsert the sealed refresh token as UNCONFIRMED (re-connect replaces and
+    /// resets confirmation; `created_at_ms` is preserved on replace).
     async fn drive_token_put(
         &self,
         user_id: &str,
         refresh_token_enc: Vec<u8>,
-        google_sub: Option<String>,
+        google_email: Option<String>,
         scope: &str,
         now_ms: i64,
     ) -> anyhow::Result<()>;
+
+    /// Mark the user's pending link confirmed. Returns the row, or `None`
+    /// when there is nothing to confirm. Idempotent.
+    async fn drive_token_confirm(&self, user_id: &str) -> anyhow::Result<Option<DriveTokenRow>>;
 
     async fn drive_token_delete(&self, user_id: &str) -> anyhow::Result<()>;
 
@@ -213,7 +223,7 @@ impl Store for InMemoryStore {
         &self,
         user_id: &str,
         refresh_token_enc: Vec<u8>,
-        google_sub: Option<String>,
+        google_email: Option<String>,
         scope: &str,
         now_ms: i64,
     ) -> anyhow::Result<()> {
@@ -224,13 +234,22 @@ impl Store for InMemoryStore {
             user_id.to_string(),
             DriveTokenRow {
                 refresh_token_enc,
-                google_sub,
+                google_email,
+                confirmed: false,
                 scope: scope.to_string(),
                 created_at_ms,
                 updated_at_ms: now_ms,
             },
         );
         Ok(())
+    }
+
+    async fn drive_token_confirm(&self, user_id: &str) -> anyhow::Result<Option<DriveTokenRow>> {
+        let mut inner = self.inner.lock().unwrap();
+        Ok(inner.drive_tokens.get_mut(user_id).map(|row| {
+            row.confirmed = true;
+            row.clone()
+        }))
     }
 
     async fn drive_token_delete(&self, user_id: &str) -> anyhow::Result<()> {
@@ -493,48 +512,55 @@ mod pg {
         async fn drive_token_get(&self, user_id: &str) -> anyhow::Result<Option<DriveTokenRow>> {
             self.deallocate_all().await?;
             let row = sqlx::query(
-                "SELECT refresh_token_enc, google_sub, scope, created_at_ms, updated_at_ms
+                "SELECT refresh_token_enc, google_email, confirmed, scope, created_at_ms, updated_at_ms
                  FROM drive_tokens WHERE user_id = $1",
             )
             .bind(user_id)
             .fetch_optional(&self.pool)
             .await?;
-            Ok(row.map(|row| DriveTokenRow {
-                refresh_token_enc: row.get("refresh_token_enc"),
-                google_sub: row.get("google_sub"),
-                scope: row.get("scope"),
-                created_at_ms: row.get("created_at_ms"),
-                updated_at_ms: row.get("updated_at_ms"),
-            }))
+            Ok(row.as_ref().map(drive_token_row))
         }
 
         async fn drive_token_put(
             &self,
             user_id: &str,
             refresh_token_enc: Vec<u8>,
-            google_sub: Option<String>,
+            google_email: Option<String>,
             scope: &str,
             now_ms: i64,
         ) -> anyhow::Result<()> {
             self.deallocate_all().await?;
             sqlx::query(
                 "INSERT INTO drive_tokens
-                   (user_id, refresh_token_enc, google_sub, scope, created_at_ms, updated_at_ms)
-                 VALUES ($1, $2, $3, $4, $5, $5)
+                   (user_id, refresh_token_enc, google_email, confirmed, scope, created_at_ms, updated_at_ms)
+                 VALUES ($1, $2, $3, FALSE, $4, $5, $5)
                  ON CONFLICT (user_id) DO UPDATE
                    SET refresh_token_enc = EXCLUDED.refresh_token_enc,
-                       google_sub = EXCLUDED.google_sub,
+                       google_email = EXCLUDED.google_email,
+                       confirmed = FALSE,
                        scope = EXCLUDED.scope,
                        updated_at_ms = EXCLUDED.updated_at_ms",
             )
             .bind(user_id)
             .bind(&refresh_token_enc)
-            .bind(&google_sub)
+            .bind(&google_email)
             .bind(scope)
             .bind(now_ms)
             .execute(&self.pool)
             .await?;
             Ok(())
+        }
+
+        async fn drive_token_confirm(&self, user_id: &str) -> anyhow::Result<Option<DriveTokenRow>> {
+            self.deallocate_all().await?;
+            let row = sqlx::query(
+                "UPDATE drive_tokens SET confirmed = TRUE WHERE user_id = $1
+                 RETURNING refresh_token_enc, google_email, confirmed, scope, created_at_ms, updated_at_ms",
+            )
+            .bind(user_id)
+            .fetch_optional(&self.pool)
+            .await?;
+            Ok(row.as_ref().map(drive_token_row))
         }
 
         async fn drive_token_delete(&self, user_id: &str) -> anyhow::Result<()> {
@@ -595,6 +621,17 @@ mod pg {
             version: row.get("version"),
             updated_at_ms: row.get("updated_at_ms"),
         })
+    }
+
+    fn drive_token_row(row: &PgRow) -> DriveTokenRow {
+        DriveTokenRow {
+            refresh_token_enc: row.get("refresh_token_enc"),
+            google_email: row.get("google_email"),
+            confirmed: row.get("confirmed"),
+            scope: row.get("scope"),
+            created_at_ms: row.get("created_at_ms"),
+            updated_at_ms: row.get("updated_at_ms"),
+        }
     }
 }
 

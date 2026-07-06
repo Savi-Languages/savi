@@ -24,14 +24,14 @@ Always `text/html` — a human is looking at this. Static, script-free, secret-f
 
 | Status | Page |
 | --- | --- |
-| `200 OK` | "Google Drive connected — you can close this tab and return to Savi." |
+| `200 OK` | "Almost connected — return to Savi and confirm the Google account to finish connecting." |
 | `400 Bad Request` | Invalid/replayed/expired state, user denial, or missing code. |
 | `502 Bad Gateway` | The exchange with Google failed, or Google issued no refresh token. |
 | `501 Not Implemented` | Broker not configured. |
 
 ## Behaviour
 
-On success: the refresh token is AES-256-GCM sealed (`crates/savi-cloud/src/crypto.rs`) and upserted into [`drive_tokens`](../database/drive_tokens.md); the exchange's access token primes the in-memory mint cache so the first [`GET /v2/drive/token`](./get-drive-token.md) needs no Google round-trip.
+On success: the refresh token is AES-256-GCM sealed (`crates/savi-cloud/src/crypto.rs`) and upserted into [`drive_tokens`](../database/drive_tokens.md) as **unconfirmed**, together with the linked Google account's email (Drive `about` lookup, best-effort). An unconfirmed link mints nothing — the signed-in app must finish with [`POST /v2/drive/confirm`](./post-drive-confirm.md) after showing the user which Google account was linked. This split is the defense against OAuth account-linking CSRF: the browser callback alone cannot prove it belongs to the user who started the dance.
 
 **Security notes** (see the invariants comment atop `drive.rs`):
 

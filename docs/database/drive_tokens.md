@@ -15,7 +15,8 @@
 |---|---|---|---|
 | `user_id` | TEXT | no | PRIMARY KEY. Supabase JWT `sub`. |
 | `refresh_token_enc` | BYTEA | no | AES-256-GCM sealed refresh token: `nonce(12) ‖ ciphertext ‖ tag(16)` (`crates/savi-cloud/src/crypto.rs`). |
-| `google_sub` | TEXT | yes | Reserved (always NULL today — the dance requests no `openid` scope). |
+| `google_email` | TEXT | yes | The linked Google account (Drive `about` lookup at link time; NULL if it failed). Shown to the user at confirm time so a foreign account is visible. |
+| `confirmed` | BOOLEAN | no | FALSE until the signed-in app calls [`POST /v2/drive/confirm`](../cloud-api/post-drive-confirm.md). Unconfirmed rows mint nothing — the OAuth account-linking-CSRF defense (the browser callback can't prove it's the initiating user). Reset to FALSE on every reconnect. |
 | `scope` | TEXT | no | Granted scope, normally `https://www.googleapis.com/auth/drive.file`. |
 | `created_at_ms` | BIGINT | no | First connect; preserved across reconnects. |
 | `updated_at_ms` | BIGINT | no | Last (re)connect. |

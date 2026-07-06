@@ -19,6 +19,7 @@ Path params: None. Query params: None.
 | `200 OK` | Body: `{ "accessToken": "ya29…", "expiresAtMs": 1751803600000 }`. Served with `Cache-Control: no-store`. |
 | `401 Unauthorized` | Missing/invalid JWT. |
 | `404 Not Found` | Google Drive is not connected for this user. |
+| `409 Conflict` | The link is **pending confirmation** ([`POST /v2/drive/confirm`](./post-drive-confirm.md)) — unconfirmed links mint nothing. |
 | `410 Gone` | The refresh token is dead — the user revoked access at Google. The stored row is **deleted**; the client should surface "Reconnect Google Drive". |
 | `502 Bad Gateway` | Google's token endpoint failed (transient; retry later). |
 | `501 Not Implemented` | Broker not configured. |
