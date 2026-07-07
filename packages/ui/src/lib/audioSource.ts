@@ -53,7 +53,12 @@ export async function resolveAudioUrl(episode: LibraryEpisode): Promise<Resolved
   }
   const res = await drive.getMedia(fileId);
   if (!res.ok) throw new Error(`Drive audio ${res.status}`);
-  const url = URL.createObjectURL(await res.blob());
+  // Force audio/mp4: Drive's alt=media serves the bytes as octet-stream (and
+  // the Tauri fetch doesn't carry a usable blob type), and WebKit's <audio>
+  // rejects anything that isn't exactly audio/mp4 ("source not supported") —
+  // the same reason the daemon forces this MIME when serving local audio.
+  const blob = new Blob([await res.arrayBuffer()], { type: "audio/mp4" });
+  const url = URL.createObjectURL(blob);
   return { url, revoke: () => URL.revokeObjectURL(url) };
 }
 
