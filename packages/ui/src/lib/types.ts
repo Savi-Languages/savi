@@ -13,6 +13,10 @@ export interface EpisodeSummary {
   /** Captures (takes) folded into this episode. >1 means the takes
    * dashboard has a choice to offer. Absent on legacy cached summaries. */
   takeCount: number;
+  /** Durable capture identity (null for legacy/ingested episodes). Unlike the
+   * recyclable `id` path, this is stable per real-world episode — used to dedup
+   * local vs Drive episodes so a reclaimed path can't hide a distinct one. */
+  captureId?: string | null;
 }
 
 export interface EpisodesResponse {

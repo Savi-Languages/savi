@@ -413,17 +413,29 @@ fn assign_library_id(
     base
 }
 
-/// `library_id -> take count`, by scanning every store once. Used to stamp
-/// `takeCount` onto the episode list so the UI knows when to offer the
-/// takes dashboard. Episodes with no store (legacy/ingested) are absent (the
-/// caller defaults them to 1).
-pub fn take_counts(library_dir: &Path) -> HashMap<String, usize> {
+/// Per-library-id store metadata for the episode list.
+#[derive(Default)]
+pub struct StoreMeta {
+    pub take_count: usize,
+    /// The durable capture identity — stable per real-world episode, unlike the
+    /// recyclable `library_id`. Lets the client dedup local vs Drive episodes
+    /// even when a freed library path has been reclaimed by a new episode.
+    pub capture_id: String,
+}
+
+/// `library_id -> {take_count, capture_id}`, by scanning every store once.
+/// Episodes with no store (legacy/ingested) are absent (the caller defaults
+/// them to take_count 1 and no capture id).
+pub fn store_index(library_dir: &Path) -> HashMap<String, StoreMeta> {
     let mut map = HashMap::new();
     if let Ok(entries) = std::fs::read_dir(episodes_root(library_dir)) {
         for entry in entries.flatten() {
             if let Ok(raw) = std::fs::read_to_string(entry.path().join(RECORD_FILE)) {
                 if let Ok(record) = serde_json::from_str::<EpisodeRecord>(&raw) {
-                    map.insert(record.library_id, record.take_order.len());
+                    map.insert(
+                        record.library_id,
+                        StoreMeta { take_count: record.take_order.len(), capture_id: record.capture_id },
+                    );
                 }
             }
         }
@@ -675,9 +687,12 @@ mod tests {
         assert_eq!(a.library_id(), "Show/Ep");
         assert_eq!(b.library_id(), "Show/Ep (2)", "collision suffixed");
 
-        let counts = take_counts(lib);
-        assert_eq!(counts.get("Show/Ep").copied(), Some(0));
-        assert_eq!(counts.get("Show/Ep (2)").copied(), Some(0));
+        let index = store_index(lib);
+        assert_eq!(index.get("Show/Ep").map(|m| m.take_count), Some(0));
+        assert_eq!(index.get("Show/Ep (2)").map(|m| m.take_count), Some(0));
+        // Distinct capture ids even though the paths collide-and-suffix.
+        assert_eq!(index.get("Show/Ep").map(|m| m.capture_id.as_str()), Some("a"));
+        assert_eq!(index.get("Show/Ep (2)").map(|m| m.capture_id.as_str()), Some("b"));
     }
 
     #[test]

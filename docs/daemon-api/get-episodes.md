@@ -29,18 +29,19 @@ Body is `{ "episodes": [EpisodeSummary, ...] }`, sorted ascending by `id`. Each 
 | `lineCount` | number | Count of subtitle lines in the sidecar. |
 | `durationMs` | number | End-ms of the last line (0 if no lines). |
 | `takeCount` | number | Captures folded into this episode; `1` for legacy/ingested episodes with no take store, `>1` means the takes dashboard has choices. |
+| `captureId` | string \| null | Durable capture identity (`null` for legacy/ingested episodes). Unlike `id` — a recyclable library path, freed when an episode syncs+deletes — this is stable per real-world episode. Clients dedup local vs Drive-synced episodes on it, so a reclaimed path can't hide a distinct synced episode. |
 
 ```json
 {
   "episodes": [
-    { "id": "Show/Ep1", "title": "Episode 1", "lang": "ja", "lineCount": 312, "durationMs": 1380000, "takeCount": 2 }
+    { "id": "Show/Ep1", "title": "Episode 1", "lang": "ja", "lineCount": 312, "durationMs": 1380000, "takeCount": 2, "captureId": "netflix_81234" }
   ]
 }
 ```
 
 ## Behaviour
 
-Scans the library directory once. Skips dot-dirs (`.capture` in-flight working dirs, `.episodes` take stores) — they hold no deliverable sidecars. Picks up two layouts: flat `<library>/<id>.sidecar.json` (legacy) and per-show `<library>/<show>/<ep>.sidecar.json` (exactly one folder deep). `takeCount` per id is read once via `episode_store::take_counts`. Ids that fail `valid_id` or whose sidecar is missing/corrupt are silently skipped so one bad file can't break the whole listing. Read-only — no event-store access, no side effects.
+Scans the library directory once. Skips dot-dirs (`.capture` in-flight working dirs, `.episodes` take stores) — they hold no deliverable sidecars. Picks up two layouts: flat `<library>/<id>.sidecar.json` (legacy) and per-show `<library>/<show>/<ep>.sidecar.json` (exactly one folder deep). `takeCount` + `captureId` per id are read once via `episode_store::store_index`. Ids that fail `valid_id` or whose sidecar is missing/corrupt are silently skipped so one bad file can't break the whole listing. Read-only — no event-store access, no side effects.
 
 ## Related
 

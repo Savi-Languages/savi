@@ -102,16 +102,26 @@ export function driveLibraryEpisode(ep: DriveEpisode): LibraryEpisode {
   };
 }
 
+/** The durable identity shared by a local summary and its Drive copy. A stored
+ *  episode keys on its capture id; a legacy/ingested one (no store, no capture
+ *  id) keys on `ingest:<path>` — the SAME convention the daemon's sync-manifest
+ *  and the upload loop use, so the two sides line up. */
+function localIdentity(id: string, captureId?: string | null): string {
+  return captureId ?? `ingest:${id}`;
+}
+
 /**
- * Merge local (daemon) episodes with Drive episodes into one list. Local wins
- * on a display-id collision — a re-captured episode showing locally hides its
- * still-present Drive copy (which the next sync cycle will update in place).
+ * Merge local (daemon) episodes with Drive episodes into one list. A Drive
+ * episode is hidden only when the SAME episode is present locally — matched on
+ * the durable identity above, NOT the display path. This is what stops a new
+ * local episode that reclaimed a freed library path from covering up a distinct
+ * synced episode that happens to share that path.
  */
 export function mergeLibrary(local: EpisodeSummary[], drive: DriveEpisode[]): LibraryEpisode[] {
-  const localIds = new Set(local.map((e) => e.id));
+  const localKeys = new Set(local.map((e) => localIdentity(e.id, e.captureId)));
   const merged: LibraryEpisode[] = local.map((e) => ({ ...e, source: "daemon" }));
   for (const ep of drive) {
-    if (!localIds.has(ep.episodeId)) merged.push(driveLibraryEpisode(ep));
+    if (!localKeys.has(localIdentity(ep.episodeId, ep.captureId))) merged.push(driveLibraryEpisode(ep));
   }
   merged.sort((a, b) => a.id.localeCompare(b.id));
   return merged;

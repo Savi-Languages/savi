@@ -406,6 +406,12 @@ pub struct EpisodeSummary {
     /// legacy/ingested episodes with no take store; >1 means the takes
     /// dashboard has choices to offer.
     pub take_count: usize,
+    /// The durable capture identity (`null` for legacy/ingested episodes with
+    /// no take store). The library `id` is a recyclable path; this is stable
+    /// per real-world episode, so the client dedups local vs Drive episodes on
+    /// it instead of on the path (a reclaimed path must not hide a distinct
+    /// synced episode).
+    pub capture_id: Option<String>,
 }
 
 async fn list_episodes(
@@ -413,8 +419,8 @@ async fn list_episodes(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let library = &state.config.library_dir;
     let mut episodes = Vec::new();
-    // takeCount per deliverable path, scanned once from the take stores.
-    let counts = episode_store::take_counts(library);
+    // takeCount + captureId per deliverable path, scanned once from the stores.
+    let counts = episode_store::store_index(library);
     let entries =
         std::fs::read_dir(library).map_err(|e| ApiError::internal(format!("library dir: {e}")))?;
     for entry in entries.flatten() {
@@ -448,18 +454,21 @@ async fn list_episodes(
 fn push_episode(
     state: &AppState,
     id: String,
-    counts: &std::collections::HashMap<String, usize>,
+    stores: &std::collections::HashMap<String, episode_store::StoreMeta>,
     episodes: &mut Vec<EpisodeSummary>,
 ) {
     let Ok(sidecar) = state.load_sidecar(&id) else { return };
-    // No store entry → legacy/ingested single-file episode → one take.
-    let take_count = counts.get(&id).copied().unwrap_or(1).max(1);
+    // No store entry → legacy/ingested single-file episode → one take, no id.
+    let meta = stores.get(&id);
+    let take_count = meta.map(|m| m.take_count).unwrap_or(1).max(1);
+    let capture_id = meta.map(|m| m.capture_id.clone());
     episodes.push(EpisodeSummary {
         title: sidecar.title.clone(),
         lang: sidecar.lang.clone(),
         line_count: sidecar.lines.len(),
         duration_ms: sidecar.lines.last().map(|l| l.end_ms).unwrap_or(0),
         take_count,
+        capture_id,
         id,
     });
 }

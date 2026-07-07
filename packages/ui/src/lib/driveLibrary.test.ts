@@ -77,11 +77,17 @@ describe("assembleDriveEpisodes", () => {
 });
 
 describe("mergeLibrary", () => {
-  const local: EpisodeSummary[] = [
-    { id: "Show/Ep1", title: "Local Ep1", lang: "ja", lineCount: 10, durationMs: 1000, takeCount: 2 },
-  ];
-  const driveEp = (episodeId: string): DriveEpisode => ({
-    captureId: `cap-${episodeId}`,
+  const localEp = (id: string, captureId: string | null): EpisodeSummary => ({
+    id,
+    title: `Local ${id}`,
+    lang: "ja",
+    lineCount: 10,
+    durationMs: 1000,
+    takeCount: 1,
+    captureId,
+  });
+  const driveEp = (episodeId: string, captureId: string): DriveEpisode => ({
+    captureId,
     episodeId,
     lang: "ja",
     title: `Drive ${episodeId}`,
@@ -93,19 +99,39 @@ describe("mergeLibrary", () => {
     recapFileId: null,
   });
 
-  it("local wins on a display-id collision; distinct Drive episodes are added", () => {
-    const merged = mergeLibrary(local, [driveEp("Show/Ep1"), driveEp("Show/Ep2")]);
+  it("hides a Drive episode only when the SAME capture id is present locally", () => {
+    const merged = mergeLibrary(
+      [localEp("Show/Ep1", "cap-1")],
+      [driveEp("Show/Ep1", "cap-1"), driveEp("Show/Ep2", "cap-2")],
+    );
     expect(merged.map((e) => e.id)).toEqual(["Show/Ep1", "Show/Ep2"]);
-    const ep1 = merged.find((e) => e.id === "Show/Ep1")!;
-    expect(ep1.source).toBe("daemon");
-    expect(ep1.title).toBe("Local Ep1");
-    const ep2 = merged.find((e) => e.id === "Show/Ep2")!;
-    expect(ep2.source).toBe("drive");
-    expect(ep2.drive?.audioFileId).toBe("a");
+    expect(merged.find((e) => e.id === "Show/Ep1")!.source).toBe("daemon");
+    expect(merged.find((e) => e.id === "Show/Ep2")!.source).toBe("drive");
+  });
+
+  it("shows BOTH when a new local episode reclaimed a synced episode's freed path", () => {
+    // The old episode (cap-old) is in Drive at Show/Ep1; a new, distinct local
+    // episode (cap-new) reclaimed the freed Show/Ep1 path. The old one must NOT
+    // be covered up — different capture ids, so both stay visible.
+    const merged = mergeLibrary(
+      [localEp("Show/Ep1", "cap-new")],
+      [driveEp("Show/Ep1", "cap-old")],
+    );
+    expect(merged).toHaveLength(2);
+    expect(merged.map((e) => e.source).sort()).toEqual(["daemon", "drive"]);
+  });
+
+  it("falls back to path dedup for a legacy local episode with no capture id", () => {
+    const merged = mergeLibrary(
+      [localEp("ingest1", null)],
+      [driveEp("ingest1", "ingest:ingest1")],
+    );
+    expect(merged).toHaveLength(1);
+    expect(merged[0].source).toBe("daemon");
   });
 
   it("tags every local episode as daemon-sourced", () => {
-    const merged = mergeLibrary(local, []);
+    const merged = mergeLibrary([localEp("Show/Ep1", "cap-1")], []);
     expect(merged.every((e) => e.source === "daemon")).toBe(true);
   });
 });
