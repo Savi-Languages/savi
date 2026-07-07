@@ -191,6 +191,14 @@ gcloud run deploy savi-cloud \
   --image "$IMG" --region "$RUN_REGION" --allow-unauthenticated --port 8080 \
   --set-env-vars "^@@^SUPABASE_JWT_AUD=authenticated@@SUPABASE_JWKS_URL=$SUPABASE_JWKS_URL@@DATABASE_URL=$DATABASE_URL"
 
+# 2b. (OPTIONAL) Google Drive audio sync. Add these four — all or none; the
+#     service boots without them (the /v2/drive/* routes just answer 501).
+#     Client id/redirect are non-sensitive; the secret + key belong in Secret
+#     Manager (--set-secrets), shown here inline only for brevity:
+#   gcloud run services update savi-cloud --region "$RUN_REGION" \
+#     --update-env-vars "GOOGLE_OAUTH_CLIENT_ID=$GOOGLE_OAUTH_CLIENT_ID,GOOGLE_OAUTH_REDIRECT_URL=https://savi.tianxiaocao.com/v2/drive/oauth/callback" \
+#     --update-secrets "GOOGLE_OAUTH_CLIENT_SECRET=google-oauth-secret:latest,DRIVE_TOKEN_KEY=drive-token-key:latest"
+
 # 3. Verify (the URL is printed by deploy):
 export URL=$(gcloud run services describe savi-cloud --region "$RUN_REGION" --format='value(status.url)')
 curl "$URL/v2/health"                                              # -> ok

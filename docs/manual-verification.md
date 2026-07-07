@@ -204,19 +204,37 @@ Proves the audio-sync loop that can't run headless: real Google OAuth, real
 Drive upload + local delete, and cross-device streaming playback. See the
 `docs/{cloud-api,daemon-api}/` `drive/*` + sync pages for the contracts.
 
-**Prerequisites once (outside the repo)**
+**Prerequisites once (setup)**
 
-1. Google Cloud project → OAuth consent screen: **External**, published **"In
-   production"** (unverified is fine — `drive.file` is non-sensitive). Scope:
+*In the Google Cloud console:*
+
+1. **OAuth consent screen** (APIs & Services → OAuth consent screen): user type
+   **External**, then **Publish → "In production"** (unverified is fine —
+   `drive.file` is non-sensitive, so Google shows an "unverified app" warning
+   but no verification is required). Add the scope
    `https://www.googleapis.com/auth/drive.file`.
-2. OAuth client, type **Web application**; redirect URIs
-   `https://savi.tianxiaocao.com/v2/drive/oauth/callback` and (for local)
-   `http://localhost:8080/v2/drive/oauth/callback`.
-3. Cloud env (or `crates/savi-cloud/.env` for `--db` local runs, kept
-   untracked): `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`,
-   `GOOGLE_OAUTH_REDIRECT_URL`, and `DRIVE_TOKEN_KEY` (base64 of 32 random
-   bytes). With these unset the `/v2/drive/*` routes answer `501` and the rest
-   of the app is unaffected.
+2. **OAuth client** (APIs & Services → Credentials → Create credentials → OAuth
+   client ID): type **Web application**. Under *Authorized redirect URIs* add
+   **both**:
+   - `https://savi.tianxiaocao.com/v2/drive/oauth/callback` (deployed)
+   - `http://localhost:8080/v2/drive/oauth/callback` (local `--db` runs)
+
+   Copy the generated **Client ID** and **Client secret**.
+
+*Then give the cloud its four env vars.* When they're unset the `/v2/drive/*`
+routes answer `501` and nothing else changes; a **half-set** config is a hard
+boot error (so a typo can't silently disable sync). Generate the sealing key
+once: `openssl rand -base64 32`.
+
+- **Local (`--db`)** — copy `crates/savi-cloud/.env.example` to
+  `crates/savi-cloud/.env` (gitignored) and uncomment/fill the four Drive lines
+  at the bottom (`GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`,
+  `GOOGLE_OAUTH_REDIRECT_URL`, `DRIVE_TOKEN_KEY`). `pnpm dev:local:desktop --db`
+  sources this file automatically.
+- **Deployed** — set the same four as Cloud Run env vars; see
+  `crates/savi-cloud/README.md` → Deploy step 2b (`gcloud run services update
+  … --update-env-vars/--update-secrets`; the secret + key belong in Secret
+  Manager).
 
 **A. Connect + confirm (desktop)**
 
