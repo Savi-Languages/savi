@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { describeError } from "../lib/api";
 import { updateAudioSync, useAudioSync, useAudioSyncLoaded } from "../lib/audioSyncSettings";
 import { loadDriveLibrary, type DriveEpisode } from "../lib/driveLibrary";
+import { useDriveSyncStatus } from "../lib/driveSyncStatus";
 import { api, daemonApi, drive } from "../lib/instances";
 import { restoreEpisodeFromDrive } from "../lib/restoreFromDrive";
 import type { DriveStatus } from "../lib/types";
@@ -20,9 +21,21 @@ interface Props {
 
 type Busy = null | "connecting" | "confirming" | "saving" | "disconnecting" | "toggling";
 
+/** A one-line description of what the desktop upload loop is doing. */
+function syncStatusText(s: ReturnType<typeof useDriveSyncStatus>): string {
+  if (s.note) return s.note;
+  if (s.active) return "Syncing…";
+  if (s.waiting > 0) {
+    return `${s.waiting} episode${s.waiting === 1 ? "" : "s"} waiting — new recordings sync about 10 minutes after you finish capturing.`;
+  }
+  if (s.lastUploadedAtMs) return "Library synced to your Drive.";
+  return "Watching for new episodes to sync (they upload ~10 min after capture).";
+}
+
 export default function DriveSyncSection({ openExternal }: Props) {
   const settings = useAudioSync();
   const settingsLoaded = useAudioSyncLoaded();
+  const syncStatus = useDriveSyncStatus();
   const [status, setStatus] = useState<DriveStatus | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
   const [error, setError] = useState<string | null>(null);
@@ -288,6 +301,11 @@ export default function DriveSyncSection({ openExternal }: Props) {
                 <p className="hint warn">Choose a vault folder to start syncing.</p>
               )}
             </>
+          )}
+
+          {/* What the upload loop is doing (desktop only — the loop runs there). */}
+          {daemonAvailable && hasVault && !disconnectPrompt && (
+            <p className="hint">{syncStatusText(syncStatus)}</p>
           )}
 
           {disconnectPrompt ? (

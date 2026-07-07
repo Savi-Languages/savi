@@ -248,20 +248,22 @@ describe("driveSyncCycle upload", () => {
 });
 
 describe("driveSyncCycle skip rules", () => {
-  it("skips an episode with an active capture", async () => {
+  it("skips an episode with an active capture (counts it as waiting)", async () => {
     const drive = new FakeDrive();
     const { fetchFn } = daemonFetch({ manifests: { "Show/Ep1": manifest({ capturing: true }) } });
     const r = await driveSyncCycle(deps({ drive, fetchFn }));
     expect(r.uploaded).toBe(0);
+    expect(r.waiting).toBe(1);
     expect(drive.created).toHaveLength(0);
   });
 
-  it("skips an episode whose newest take is within the quiescence window", async () => {
+  it("skips an episode within the quiescence window (counts it as waiting)", async () => {
     const now = 1_000_000_000;
     const drive = new FakeDrive();
     const { fetchFn } = daemonFetch({ manifests: { "Show/Ep1": manifest({ lastTakeAtMs: now - 60_000 }) } });
     const r = await driveSyncCycle(deps({ drive, fetchFn, now: () => now }));
     expect(r.uploaded).toBe(0);
+    expect(r.waiting).toBe(1);
   });
 
   it("skips an episode missing audio or sidecar", async () => {

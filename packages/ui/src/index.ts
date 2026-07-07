@@ -21,6 +21,7 @@ export {
   updateAudioSync,
   useAudioSync,
 } from "./lib/audioSyncSettings";
+export { setDriveSyncStatus, useDriveSyncStatus } from "./lib/driveSyncStatus";
 export type * from "./lib/types";
 
 // Auth (cloud clients only — web + future mobile + the desktop's sync setup).

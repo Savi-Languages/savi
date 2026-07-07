@@ -19,6 +19,7 @@ import {
   api,
   drive as driveSingleton,
   getAudioSync,
+  setDriveSyncStatus,
   type SyncFileKind,
   type SyncManifest,
 } from "@savi/ui";
@@ -45,6 +46,9 @@ export interface DriveSyncResult {
   uploaded: number;
   deleted: number;
   failed: number;
+  /** Episodes skipped because they're mid-capture or within the quiescence
+   *  window (recently recorded) — they'll sync on a later cycle. */
+  waiting: number;
   /** A Google rate limit was hit — the caller should back off. */
   rateLimited: boolean;
   /** Human-readable stop reason (vault trashed, revoked, unreachable…). */
@@ -136,7 +140,7 @@ function indexKey(captureId: string, kind: SyncFileKind): string {
  * daemon) — those return `{ uploaded: 0, … }` so the caller idles quietly.
  */
 export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResult> {
-  const empty: DriveSyncResult = { uploaded: 0, deleted: 0, failed: 0, rateLimited: false };
+  const empty: DriveSyncResult = { uploaded: 0, deleted: 0, failed: 0, waiting: 0, rateLimited: false };
 
   // ── Gates (all share the offline/opted-out early return) ──────────────────
   if (!deps.cloudToken()) return empty;
@@ -185,7 +189,7 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
 
   // ── Per-episode upload → verify → delete ──────────────────────────────────
   const folderCache = new Map<string, Promise<string>>();
-  const result: DriveSyncResult = { uploaded: 0, deleted: 0, failed: 0, rateLimited: false };
+  const result: DriveSyncResult = { uploaded: 0, deleted: 0, failed: 0, waiting: 0, rateLimited: false };
 
   for (const episode of episodes) {
     let manifest: SyncManifest;
@@ -200,8 +204,15 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
     }
 
     // Skip rules: mid-capture, too recent (still watching), or incomplete.
-    if (manifest.capturing) continue;
-    if (manifest.lastTakeAtMs != null && deps.now() - manifest.lastTakeAtMs < QUIESCENCE_MS) continue;
+    // The first two are "waiting" — they'll sync on a later cycle.
+    if (manifest.capturing) {
+      result.waiting += 1;
+      continue;
+    }
+    if (manifest.lastTakeAtMs != null && deps.now() - manifest.lastTakeAtMs < QUIESCENCE_MS) {
+      result.waiting += 1;
+      continue;
+    }
     const kinds = new Set(manifest.files.map((f) => f.kind));
     if (!kinds.has("audio") || !kinds.has("sidecar")) continue;
 
@@ -371,6 +382,7 @@ export function startDriveSyncLoop(deps: DriveSyncDeps = tauriDeps()): () => voi
     if (running || stopped) return;
     if (backoffMs > 0 && deps.now() < nextAllowedAt) return;
     running = true;
+    setDriveSyncStatus({ active: true });
     try {
       const result = await driveSyncCycle(deps);
       if (result.rateLimited) {
@@ -379,8 +391,18 @@ export function startDriveSyncLoop(deps: DriveSyncDeps = tauriDeps()): () => voi
       } else {
         backoffMs = 0;
       }
+      // Publish a snapshot the settings drawer can show.
+      const now = deps.now();
+      setDriveSyncStatus({
+        active: false,
+        lastCycleAtMs: now,
+        waiting: result.waiting,
+        note: result.note ?? (result.rateLimited ? "Google rate limit — retrying shortly." : null),
+        ...(result.uploaded > 0 || result.deleted > 0 ? { lastUploadedAtMs: now } : {}),
+      });
     } catch {
       // Unexpected error — idle until the next tick.
+      setDriveSyncStatus({ active: false });
     } finally {
       running = false;
     }
