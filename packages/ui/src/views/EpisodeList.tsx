@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppLang } from "../lib/appLang";
 import { useAudioSync } from "../lib/audioSyncSettings";
 import { loadDriveLibrary, mergeLibrary, type DriveEpisode, type LibraryEpisode } from "../lib/driveLibrary";
+import { useLibraryRevision } from "../lib/libraryRevision";
 import { formatDuration } from "../lib/format";
 import { describeError } from "../lib/api";
 import { daemonApi as api, drive, episodeCache } from "../lib/instances";
@@ -142,7 +143,12 @@ export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSe
       });
   }, [unwired]);
 
-  useEffect(load, [load]);
+  // Reload on mount, and whenever the library changes elsewhere (e.g. episodes
+  // restored to disk on Drive disconnect, so they show up without an app reload).
+  const libraryRevision = useLibraryRevision();
+  useEffect(() => {
+    load();
+  }, [load, libraryRevision]);
 
   const download = (ep: EpisodeSummary) => {
     setDownload(ep.id, "downloading");

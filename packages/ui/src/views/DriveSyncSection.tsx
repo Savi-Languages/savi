@@ -9,6 +9,7 @@ import { describeError } from "../lib/api";
 import { updateAudioSync, useAudioSync, useAudioSyncLoaded } from "../lib/audioSyncSettings";
 import { loadDriveLibrary, type DriveEpisode } from "../lib/driveLibrary";
 import { useDriveSyncStatus } from "../lib/driveSyncStatus";
+import { bumpLibrary } from "../lib/libraryRevision";
 import { api, daemonApi, drive } from "../lib/instances";
 import { restoreEpisodeFromDrive } from "../lib/restoreFromDrive";
 import type { DriveStatus } from "../lib/types";
@@ -211,6 +212,9 @@ export default function DriveSyncSection({ openExternal }: Props) {
           await restoreEpisodeFromDrive(drive, daemonApi, eps[i]);
           setRestoreProgress({ done: i + 1, total: eps.length });
         }
+        // The restored episodes are now local — tell the list to reload so they
+        // reappear immediately (they'd otherwise show only after an app reload).
+        bumpLibrary();
         await finishDisconnect();
       }),
     [driveEpisodes, finishDisconnect, runOp],

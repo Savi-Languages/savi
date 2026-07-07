@@ -12,7 +12,9 @@ import type { DriveEpisode } from "./driveLibrary";
  *  browsers and node. */
 export function bytesToBase64(bytes: Uint8Array): string {
   let binary = "";
-  const chunk = 0x8000;
+  // Small chunk: `fromCharCode(...args)` is bounded by the engine's argument
+  // limit, which is lower on JavaScriptCore (the Tauri webview) than V8.
+  const chunk = 0x2000;
   for (let i = 0; i < bytes.length; i += chunk) {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
   }
