@@ -1174,6 +1174,25 @@ button {
   color: var(--danger, #d9534f);
 }
 
+/* Persistent "vault saved / here's where it's going" confirmation. */
+.drive-saved {
+  margin: 0;
+  font-size: 13px;
+  color: var(--success, #2e9e5b);
+}
+
+/* Prompt when connected but no vault is chosen yet. */
+.hint.warn {
+  color: var(--warning, #c9821a);
+}
+
+.drive-sync .primary-btn {
+  align-self: flex-start;
+}
+.drive-sync .primary-btn:disabled {
+  opacity: 0.5;
+}
+
 /* ── Auth (shared <LoginForm>) ─────────────────────────────────────────────── */
 .auth {
   min-height: 100dvh;

@@ -1,8 +1,8 @@
 // The "Sync audio to Google Drive" settings section. Drives the whole link
 // lifecycle: connect (consent opens in the SYSTEM browser — Google blocks
 // embedded webviews) → confirm the shown Google account (CSRF defense) →
-// choose a vault folder → toggle sync on. Audio bytes go client → the user's
-// own Drive; this UI only manages the credential + config.
+// choose a vault folder. Audio bytes go client → the user's own Drive; this UI
+// only manages the credential + config.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { describeError } from "../lib/api";
@@ -16,7 +16,7 @@ interface Props {
   openExternal(url: string): void;
 }
 
-type Busy = null | "connecting" | "confirming" | "saving" | "disconnecting";
+type Busy = null | "connecting" | "confirming" | "saving" | "disconnecting" | "toggling";
 
 export default function DriveSyncSection({ openExternal }: Props) {
   const settings = useAudioSync();
@@ -28,6 +28,11 @@ export default function DriveSyncSection({ openExternal }: Props) {
   // True from opening the consent URL until status becomes pending/connected.
   const [awaitingBrowser, setAwaitingBrowser] = useState(false);
   const pollRef = useRef<number | null>(null);
+  // Synchronous re-entrancy guard: `busy` is React state and updates a tick
+  // late, so a rapid double-click (or a click during an in-flight op) would
+  // otherwise start a SECOND mutating op — which for vault creation raced in
+  // Drive and created duplicate folders. This ref blocks that immediately.
+  const opRef = useRef(false);
 
   const refreshStatus = useCallback(async (): Promise<DriveStatus | null> => {
     try {
@@ -46,7 +51,7 @@ export default function DriveSyncSection({ openExternal }: Props) {
     void refreshStatus();
   }, [refreshStatus]);
 
-  // Keep the vault input in sync with the loaded setting (until the user edits).
+  // Adopt the saved vault path into the input (until the user edits it).
   useEffect(() => {
     setVaultDraft(settings.vaultPath);
   }, [settings.vaultPath]);
@@ -66,92 +71,86 @@ export default function DriveSyncSection({ openExternal }: Props) {
 
   const connected = status?.connected === true;
   const pending = status?.pendingConfirmation === true;
+  const hasVault = Boolean(settings.vaultFolderId);
+  const trimmedDraft = vaultDraft.trim();
+  // Savable when there's text AND it's either a first vault or a real change.
+  const canSaveVault =
+    trimmedDraft.length > 0 && (!settings.vaultFolderId || trimmedDraft !== settings.vaultPath);
 
-  /** Create the vault folder path and persist enabled + its folder id. */
-  const enableWithVault = useCallback(async () => {
-    setBusy("saving");
+  /** Run a mutating op at most once at a time (see `opRef`), routing failures
+   *  to the error line and always clearing `busy`. */
+  const runOp = useCallback(async (kind: Busy, fn: () => Promise<void>): Promise<void> => {
+    if (opRef.current) return;
+    opRef.current = true;
+    setBusy(kind);
+    setError(null);
     try {
-      const folderId = await drive.ensureFolderPath(vaultDraft.trim() || "Savi");
-      await updateAudioSync(api, {
-        enabled: true,
-        vaultPath: vaultDraft.trim() || "Savi",
-        vaultFolderId: folderId,
-      });
-      setError(null);
+      await fn();
     } catch (e) {
       setError(describeError(e));
     } finally {
+      opRef.current = false;
       setBusy(null);
     }
-  }, [vaultDraft]);
+  }, []);
 
   const onToggle = useCallback(
-    async (checked: boolean) => {
-      setError(null);
-      if (!checked) {
-        setBusy("saving");
-        try {
+    (checked: boolean) =>
+      void runOp("toggling", async () => {
+        if (!checked) {
+          // Keep the connection + vault so re-enabling is instant.
           await updateAudioSync(api, { enabled: false });
-        } catch (e) {
-          setError(describeError(e));
-        } finally {
-          setBusy(null);
+          return;
         }
-        return;
-      }
-      // Turning ON: connected → create vault + enable; otherwise start OAuth.
-      if (connected) {
-        await enableWithVault();
-        return;
-      }
-      setBusy("connecting");
-      try {
+        if (connected) {
+          // Already linked → just turn sync on (don't re-create the vault). If
+          // no vault is set yet, the section below prompts for one.
+          await updateAudioSync(api, { enabled: true });
+          return;
+        }
+        // Not linked → start the OAuth dance; opens in the system browser.
         const { authUrl } = await api.startDriveOauth();
         openExternal(authUrl);
         setAwaitingBrowser(true);
-      } catch (e) {
-        setError(describeError(e));
-      } finally {
-        setBusy(null);
-      }
-    },
-    [connected, enableWithVault, openExternal],
+      }),
+    [connected, openExternal, runOp],
   );
 
-  const onConfirm = useCallback(async () => {
-    setBusy("confirming");
-    setError(null);
-    try {
-      await api.confirmDrive();
-      await refreshStatus();
-      await enableWithVault();
-    } catch (e) {
-      setError(describeError(e));
-    } finally {
-      setBusy(null);
-    }
-  }, [enableWithVault, refreshStatus]);
+  const onConfirm = useCallback(
+    () =>
+      void runOp("confirming", async () => {
+        await api.confirmDrive();
+        await refreshStatus();
+        // Turn sync on, but DON'T auto-create a vault — the user picks the
+        // folder explicitly below (auto-creating here made a stray "Savi"
+        // vault before they'd chosen their real one).
+        await updateAudioSync(api, { enabled: true });
+      }),
+    [refreshStatus, runOp],
+  );
 
-  const onDisconnect = useCallback(async () => {
-    setBusy("disconnecting");
-    setError(null);
-    try {
-      await api.disconnectDrive();
-      drive.clearToken();
-      await updateAudioSync(api, { enabled: false, vaultFolderId: null });
-      await refreshStatus();
-      setAwaitingBrowser(false);
-    } catch (e) {
-      setError(describeError(e));
-    } finally {
-      setBusy(null);
-    }
-  }, [refreshStatus]);
+  const onSaveVault = useCallback(
+    () =>
+      void runOp("saving", async () => {
+        if (!connected || !canSaveVault) return;
+        const path = trimmedDraft || "Savi";
+        const folderId = await drive.ensureFolderPath(path);
+        await updateAudioSync(api, { enabled: true, vaultPath: path, vaultFolderId: folderId });
+      }),
+    [connected, canSaveVault, trimmedDraft, runOp],
+  );
 
-  const onSaveVault = useCallback(async () => {
-    if (!connected) return;
-    await enableWithVault();
-  }, [connected, enableWithVault]);
+  const onDisconnect = useCallback(
+    () =>
+      void runOp("disconnecting", async () => {
+        await api.disconnectDrive();
+        drive.clearToken();
+        await updateAudioSync(api, { enabled: false, vaultFolderId: null });
+        await refreshStatus();
+        setAwaitingBrowser(false);
+      }),
+    [refreshStatus, runOp],
+  );
 
   return (
     <div className="field drive-sync">
@@ -162,7 +161,7 @@ export default function DriveSyncSection({ openExternal }: Props) {
           type="checkbox"
           checked={settings.enabled}
           disabled={busy !== null || !settingsLoaded}
-          onChange={(e) => void onToggle(e.target.checked)}
+          onChange={(e) => onToggle(e.target.checked)}
         />
       </div>
       <p className="hint">
@@ -187,10 +186,10 @@ export default function DriveSyncSection({ openExternal }: Props) {
             <strong>{status?.googleEmail ?? "unknown account"}</strong>
           </p>
           <div className="row-between">
-            <button className="linklike" disabled={busy !== null} onClick={() => void onConfirm()}>
+            <button className="linklike" disabled={busy !== null} onClick={onConfirm}>
               {busy === "confirming" ? "Confirming…" : "Yes, connect"}
             </button>
-            <button className="linklike" disabled={busy !== null} onClick={() => void onDisconnect()}>
+            <button className="linklike" disabled={busy !== null} onClick={onDisconnect}>
               Not my account
             </button>
           </div>
@@ -202,31 +201,47 @@ export default function DriveSyncSection({ openExternal }: Props) {
           <p className="hint">
             Connected as <strong>{status?.googleEmail ?? "your Google account"}</strong>
           </p>
-          <label htmlFor="drive-vault">Vault folder</label>
-          <input
-            id="drive-vault"
-            className="text-input"
-            value={vaultDraft}
-            placeholder="Savi"
-            disabled={busy !== null}
-            onChange={(e) => setVaultDraft(e.target.value)}
-          />
-          <p className="hint">
-            Created in your Drive if it doesn’t exist. Nested paths are allowed (e.g.
-            “Learning/Savi”). Savi only sees the folders it creates.
-          </p>
-          <div className="row-between">
-            <button
-              className="linklike"
-              disabled={busy !== null || vaultDraft.trim() === settings.vaultPath}
-              onClick={() => void onSaveVault()}
-            >
-              {busy === "saving" ? "Saving…" : "Save vault folder"}
-            </button>
-            <button className="linklike" disabled={busy !== null} onClick={() => void onDisconnect()}>
-              {busy === "disconnecting" ? "Disconnecting…" : "Disconnect"}
-            </button>
-          </div>
+
+          {hasVault && !canSaveVault ? (
+            // Saved + unchanged: the clear "it worked / where it's going" state.
+            <p className="drive-saved">
+              ✓ Syncing to <strong>{settings.vaultPath}</strong> in your Drive.{" "}
+              <button className="linklike inline" onClick={() => setVaultDraft(`${settings.vaultPath}/`)}>
+                Change
+              </button>
+            </p>
+          ) : (
+            <>
+              <label htmlFor="drive-vault">Vault folder</label>
+              <input
+                id="drive-vault"
+                className="text-input"
+                value={vaultDraft}
+                placeholder="Savi"
+                disabled={busy !== null}
+                onChange={(e) => setVaultDraft(e.target.value)}
+              />
+              <p className="hint">
+                {hasVault
+                  ? "Renaming makes a new folder; the old one stays in your Drive."
+                  : "Created in your Drive if it doesn’t exist. Nested paths are allowed (e.g. “Learning/Savi”). Savi only sees the folders it creates."}
+              </p>
+              <button
+                className="primary-btn"
+                disabled={busy !== null || !canSaveVault}
+                onClick={onSaveVault}
+              >
+                {busy === "saving" ? "Saving…" : hasVault ? "Update vault folder" : "Save vault folder"}
+              </button>
+              {!hasVault && (
+                <p className="hint warn">Choose a vault folder to start syncing.</p>
+              )}
+            </>
+          )}
+
+          <button className="linklike" disabled={busy !== null} onClick={onDisconnect}>
+            {busy === "disconnecting" ? "Disconnecting…" : "Disconnect Google Drive"}
+          </button>
         </div>
       )}
 
