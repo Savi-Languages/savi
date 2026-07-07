@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { loadAudioSync, resetAudioSync } from "./lib/audioSyncSettings";
+import { resetAudioSync } from "./lib/audioSyncSettings";
 import type { LibraryEpisode } from "./lib/driveLibrary";
-import { api, drainSoon, drive } from "./lib/instances";
+import { drainSoon, drive } from "./lib/instances";
 import EpisodeList from "./views/EpisodeList";
 import PlayerView from "./views/PlayerView";
 import SettingsDrawer from "./views/SettingsDrawer";
@@ -38,11 +38,11 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
     return () => window.removeEventListener("online", onOnline);
   }, []);
 
-  // Load the roaming audio-sync setting once the cloud client is authed. On
+  // The roaming audio-sync setting is loaded by <AuthGate> right after it sets
+  // the auth token (loading here would race the token — see AuthGate). On
   // unmount (sign-out) drop the in-memory Drive token and reset the cached
-  // setting — the cloud row survives, so signing back in restores it.
+  // setting; the cloud row survives, so signing back in restores it.
   useEffect(() => {
-    void loadAudioSync(api);
     return () => {
       drive.clearToken();
       resetAudioSync();

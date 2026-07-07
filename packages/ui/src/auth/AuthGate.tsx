@@ -1,5 +1,6 @@
 import { useEffect, type ReactNode } from "react";
 import type { Session, SupabaseClient } from "@supabase/supabase-js";
+import { loadAudioSync } from "../lib/audioSyncSettings";
 import { api } from "../lib/instances";
 import { useSession } from "./useSession";
 import LoginForm from "./LoginForm";
@@ -21,7 +22,14 @@ export default function AuthGate({ client, signedIn }: Props) {
   const { session, ready } = useSession(client);
 
   useEffect(() => {
-    api.setToken(session?.access_token ?? "");
+    const token = session?.access_token ?? "";
+    api.setToken(token);
+    // Load the user's roaming cloud settings (audio-sync config) HERE, right
+    // after the token is set — not in <App>. App is a child, so its effects
+    // run BEFORE this parent effect; loading there raced the token and fell
+    // back to defaults on a fresh device (sync looked "off" until re-enabled).
+    // Re-runs on token refresh, so a change made on another device propagates.
+    if (token) void loadAudioSync(api);
   }, [session]);
 
   if (!ready) {
