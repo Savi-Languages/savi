@@ -49,6 +49,7 @@ export default function DriveSyncSection({ openExternal }: Props) {
   const [disconnectPrompt, setDisconnectPrompt] = useState(false);
   const [driveEpisodes, setDriveEpisodes] = useState<DriveEpisode[] | null>(null);
   const [restoreProgress, setRestoreProgress] = useState<{ done: number; total: number } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   // A daemon (local disk to restore onto) only exists on desktop.
   const daemonAvailable = daemonApi.hasBaseUrl;
   // Synchronous re-entrancy guard: `busy` is React state and updates a tick
@@ -107,6 +108,7 @@ export default function DriveSyncSection({ openExternal }: Props) {
     opRef.current = true;
     setBusy(kind);
     setError(null);
+    setNotice(null);
     try {
       await fn();
     } catch (e) {
@@ -207,14 +209,33 @@ export default function DriveSyncSection({ openExternal }: Props) {
     () =>
       void runOp("disconnecting", async () => {
         const eps = driveEpisodes ?? [];
+        if (eps.length === 0) {
+          await finishDisconnect();
+          return;
+        }
+        // 1. Stop the upload loop FIRST — otherwise it could re-upload and
+        //    re-delete a just-restored episode before we revoke (the restored
+        //    deliverable has no take store, so it isn't quiescence-protected).
+        await updateAudioSync(api, { enabled: false });
+        // 2. Download each episode back to local disk (token still valid).
         setRestoreProgress({ done: 0, total: eps.length });
         for (let i = 0; i < eps.length; i += 1) {
           await restoreEpisodeFromDrive(drive, daemonApi, eps[i]);
           setRestoreProgress({ done: i + 1, total: eps.length });
         }
-        // The restored episodes are now local — tell the list to reload so they
-        // reappear immediately (they'd otherwise show only after an app reload).
-        bumpLibrary();
+        // 3. VERIFY every episode is actually on disk before revoking Drive
+        //    access — a silent restore failure must not lose them.
+        const local = await daemonApi.getEpisodes();
+        const localIds = new Set(local.episodes.map((e) => e.id));
+        const missing = eps.filter((e) => !localIds.has(e.episodeId));
+        if (missing.length > 0) {
+          throw new Error(
+            `${missing.length} of ${eps.length} episode${eps.length === 1 ? "" : "s"} didn't download to this device — staying connected so nothing is lost. Please try again.`,
+          );
+        }
+        bumpLibrary(); // restored episodes are local now → reload the list
+        setNotice(`Downloaded ${eps.length} episode${eps.length === 1 ? "" : "s"} back to this device.`);
+        // 4. Now it's safe to revoke.
         await finishDisconnect();
       }),
     [driveEpisodes, finishDisconnect, runOp],
@@ -382,6 +403,7 @@ export default function DriveSyncSection({ openExternal }: Props) {
         </div>
       )}
 
+      {notice && <p className="drawer-status success">{notice}</p>}
       {error && <p className="drawer-status error">{error}</p>}
     </div>
   );
