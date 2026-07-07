@@ -1567,6 +1567,75 @@ async fn delete_episode_removes_every_artifact_and_prunes_the_show_dir() {
 }
 
 #[tokio::test]
+async fn restore_writes_a_synced_episode_back_to_disk() {
+    use base64::Engine as _;
+    let env = test_env();
+    let b64 = base64::engine::general_purpose::STANDARD;
+
+    let sidecar = serde_json::json!({
+        "title": "Restored Ep", "source": null, "lang": "ja",
+        "spans": [],
+        "lines": [{ "index": 0, "text": "hi", "startMs": 0, "endMs": 1000, "sourceStartMs": 0 }]
+    });
+    let body = serde_json::json!({
+        "sidecarJson": serde_json::to_string(&sidecar).unwrap(),
+        "audioBase64": b64.encode(b"hello world"),
+        "recapBase64": b64.encode(b"recap-bytes"),
+    });
+
+    let (status, out) =
+        send(&env, post_json("/v2/episodes/RestoreShow%2FEp1/restore", body)).await;
+    assert_eq!(status, StatusCode::OK, "restore: {out}");
+    assert_eq!(out["episodeId"], "RestoreShow/Ep1");
+
+    // The files landed where the deliverable lives.
+    assert_eq!(std::fs::read(env.state.audio_path("RestoreShow/Ep1")).unwrap(), b"hello world");
+    assert_eq!(std::fs::read(env.state.recap_audio_path("RestoreShow/Ep1")).unwrap(), b"recap-bytes");
+
+    // And it's a first-class library episode again: listed + playable.
+    let (_, listed) = send(&env, get("/v2/episodes")).await;
+    let ids: Vec<&str> =
+        listed["episodes"].as_array().unwrap().iter().map(|e| e["id"].as_str().unwrap()).collect();
+    assert!(ids.contains(&"RestoreShow/Ep1"), "{listed}");
+    let (status, _) = send(&env, get("/v2/episodes/RestoreShow%2FEp1/audio")).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn restore_rejects_bad_input() {
+    use base64::Engine as _;
+    let env = test_env();
+    let b64 = base64::engine::general_purpose::STANDARD;
+
+    // Corrupt sidecar → 400, nothing written.
+    let bad_sidecar = serde_json::json!({
+        "sidecarJson": "{not valid",
+        "audioBase64": b64.encode(b"x"),
+    });
+    let (status, _) =
+        send(&env, post_json("/v2/episodes/S%2FE/restore", bad_sidecar)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(!env.state.audio_path("S/E").exists(), "nothing written on a bad sidecar");
+
+    // Non-base64 audio → 400.
+    let sidecar = serde_json::json!({ "title": "T", "source": null, "lang": "ja", "spans": [], "lines": [] });
+    let bad_audio = serde_json::json!({
+        "sidecarJson": serde_json::to_string(&sidecar).unwrap(),
+        "audioBase64": "!!! not base64 !!!",
+    });
+    let (status, _) = send(&env, post_json("/v2/episodes/S%2FE/restore", bad_audio)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Traversal id → 400 (with an otherwise-valid body, so it reaches the guard).
+    let ok_body = serde_json::json!({
+        "sidecarJson": serde_json::to_string(&sidecar).unwrap(),
+        "audioBase64": b64.encode(b"x"),
+    });
+    let (status, _) = send(&env, post_json("/v2/episodes/a%2Fb%2Fc/restore", ok_body)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
 async fn delete_episode_rejects_traversal_ids() {
     let env = test_env();
     for id in ["%2E%2E%2Fx", "a%2Fb%2Fc", ".hidden"] {

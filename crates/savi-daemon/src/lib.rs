@@ -245,6 +245,12 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // re-serializes and would not match the sync-manifest md5).
         .route("/v2/episodes/{id}/sidecar", get(get_sidecar_raw))
         .route("/v2/episodes/{id}/sync-manifest", get(get_sync_manifest))
+        // Restore a Drive-synced episode back onto local disk (on disconnect),
+        // so the library survives. Audio rides as base64 in a JSON body.
+        .route(
+            "/v2/episodes/{id}/restore",
+            post(post_restore).layer(axum::extract::DefaultBodyLimit::max(96 * 1024 * 1024)),
+        )
         .route("/v2/episodes/{id}/synthesis", get(get_synthesis))
         .route("/v2/episodes/{id}/annotated", get(get_annotated))
         .route("/v2/episodes/{id}/recap", post(post_recap))
@@ -710,6 +716,70 @@ async fn delete_episode(
             .await
             .map_err(|e| ApiError::internal(format!("delete task: {e}")))??;
     Ok(Json(serde_json::json!({ "ok": true, "deleted": deleted })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RestoreBody {
+    /// The sidecar file's exact text (written verbatim after validation).
+    sidecar_json: String,
+    /// The condensed `.m4a`, base64 (standard).
+    audio_base64: String,
+    /// Optional recap reel, base64.
+    recap_base64: Option<String>,
+}
+
+/// `POST /v2/episodes/{id}/restore` — write a Drive-synced episode back onto
+/// local disk. The inverse of `DELETE /v2/episodes/{id}`: recreates the
+/// deliverable (`<id>.m4a` + `.sidecar.json`, and `.recap.m4a` if provided) so
+/// the library survives a Drive disconnect. Restored episodes have no take
+/// store (the takes were deleted at upload) — they behave like a flat ingest.
+async fn post_restore(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    Json(body): Json<RestoreBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if !valid_id(&id) {
+        return Err(ApiError::bad_request("invalid episode id"));
+    }
+    // Validate the sidecar parses (so we never write a corrupt library file),
+    // but keep the exact bytes.
+    serde_json::from_str::<Sidecar>(&body.sidecar_json)
+        .map_err(|e| ApiError::bad_request(format!("invalid sidecar: {e}")))?;
+    use base64::Engine as _;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let audio = b64
+        .decode(body.audio_base64.as_bytes())
+        .map_err(|_| ApiError::bad_request("audio is not valid base64"))?;
+    let recap = match body.recap_base64.as_deref() {
+        Some(r) => {
+            Some(b64.decode(r.as_bytes()).map_err(|_| ApiError::bad_request("recap is not valid base64"))?)
+        }
+        None => None,
+    };
+
+    let audio_path = state.audio_path(&id);
+    let sidecar_path = state.sidecar_path(&id);
+    let recap_path = state.recap_audio_path(&id);
+    tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+        if let Some(parent) = audio_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        // Audio (+ recap) first, sidecar LAST: the library lists by sidecar
+        // presence, so a mid-restore failure never surfaces a half-written
+        // episode.
+        std::fs::write(&audio_path, &audio)?;
+        if let Some(recap) = recap {
+            std::fs::write(&recap_path, &recap)?;
+        }
+        std::fs::write(&sidecar_path, body.sidecar_json.as_bytes())?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("restore task: {e}")))?
+    .map_err(|e| ApiError::internal(format!("restore write: {e}")))?;
+
+    Ok(Json(serde_json::json!({ "ok": true, "episodeId": id })))
 }
 
 // ── Events ───────────────────────────────────────────────────────────────

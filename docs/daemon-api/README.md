@@ -54,6 +54,7 @@ The trap: **`capture/start` takes the platform id `episodeId` but `capture/finis
 | GET | `/v2/episodes` | List library episodes with summary metadata. | [get-episodes.md](get-episodes.md) |
 | GET | `/v2/episodes/{id}` | Full sidecar (metadata + spans + lines) for one episode. | [get-episodes-id.md](get-episodes-id.md) |
 | DELETE | `/v2/episodes/{id}` | Audio-sync ack: remove ALL local artifacts after verified upload. | [delete-episodes-id.md](delete-episodes-id.md) |
+| POST | `/v2/episodes/{id}/restore` | Write a Drive-synced episode back to local disk (on disconnect). | [post-episodes-id-restore.md](post-episodes-id-restore.md) |
 | POST | `/v2/episodes/{id}/lang` | Durably set an episode's language (survives rebuilds). | [post-episodes-id-lang.md](post-episodes-id-lang.md) |
 | GET | `/v2/episodes/{id}/audio` | Stream condensed episode `.m4a` (Range-aware). | [get-episodes-id-audio.md](get-episodes-id-audio.md) |
 | GET | `/v2/episodes/{id}/subtitles` | Raw subtitle track as captured (SRT/VTT/ASS). | [get-episodes-id-subtitles.md](get-episodes-id-subtitles.md) |

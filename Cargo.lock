@@ -4279,6 +4279,7 @@ version = "0.3.0"
 dependencies = [
  "axum",
  "axum-server",
+ "base64 0.22.1",
  "core-foundation 0.10.1",
  "http-body-util",
  "jmdict",

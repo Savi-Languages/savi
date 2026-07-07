@@ -1154,7 +1154,8 @@ button {
 }
 
 .drive-pending,
-.drive-connected {
+.drive-connected,
+.drive-disconnect {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1165,7 +1166,8 @@ button {
 }
 
 .drive-pending p,
-.drive-connected p {
+.drive-connected p,
+.drive-disconnect p {
   margin: 0;
   font-size: 13px;
 }

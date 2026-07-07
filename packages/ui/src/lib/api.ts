@@ -399,4 +399,17 @@ export class ApiClient {
       `/v2/episodes/${encodeURIComponent(episodeId)}/takes/${encodeURIComponent(takeId)}`,
     );
   }
+
+  /** Write a Drive-synced episode back onto local disk (the inverse of the
+   *  audio-sync delete) — used when disconnecting Drive so the library
+   *  survives. Audio/recap ride as base64 in the JSON body. */
+  restoreEpisode(
+    episodeId: string,
+    body: { sidecarJson: string; audioBase64: string; recapBase64?: string },
+  ): Promise<{ ok: boolean; episodeId: string }> {
+    return this.postJson<{ ok: boolean; episodeId: string }>(
+      `/v2/episodes/${encodeURIComponent(episodeId)}/restore`,
+      body,
+    );
+  }
 }
