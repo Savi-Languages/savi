@@ -315,17 +315,20 @@ async fn token_mint_404s_when_not_connected_and_response_is_no_store() {
 }
 
 #[tokio::test]
-async fn disconnect_revokes_and_forgets() {
+async fn disconnect_forgets_the_token_without_revoking_the_grant() {
     let h = harness();
     connect(&h, "leon").await;
 
     let (status, body) = send(&h.app, authed("DELETE", "/v2/drive", "leon")).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    // Our copy of the refresh token is gone …
     assert!(h.store.drive_token_get("leon").await.unwrap().is_none());
-    assert_eq!(
-        h.google.revoked.lock().unwrap().as_slice(),
-        &["refresh-for-good-code".to_string()],
-        "the refresh token must be revoked at Google"
+    // … but we deliberately DON'T revoke the Google grant, so a reconnect can
+    // still see the user's previously-created files/vault (drive.file access is
+    // grant-bound). See delete_drive for the rationale.
+    assert!(
+        h.google.revoked.lock().unwrap().is_empty(),
+        "disconnect must not revoke the Google grant"
     );
 
     let (status, body) = send(&h.app, authed("GET", "/v2/drive/status", "leon")).await;

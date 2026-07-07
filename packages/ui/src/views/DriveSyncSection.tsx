@@ -165,11 +165,14 @@ export default function DriveSyncSection({ openExternal }: Props) {
     [connected, canSaveVault, trimmedDraft, runOp],
   );
 
-  // The actual revoke + forget. Called only after any restore has finished.
+  // Forget the Drive token on our side. Called only after any restore has
+  // finished. Keep the vault config (path + folder id) so a reconnect resumes
+  // the SAME vault instead of creating a duplicate — the grant isn't revoked
+  // (see the cloud's delete_drive), so the folder is still there to reuse.
   const finishDisconnect = useCallback(async () => {
     await api.disconnectDrive();
     drive.clearToken();
-    await updateAudioSync(api, { enabled: false, vaultFolderId: null });
+    await updateAudioSync(api, { enabled: false });
     await refreshStatus();
     setAwaitingBrowser(false);
     setDisconnectPrompt(false);
@@ -312,7 +315,7 @@ export default function DriveSyncSection({ openExternal }: Props) {
               />
               <p className="hint">
                 {hasVault
-                  ? "Renaming makes a new folder; the old one stays in your Drive."
+                  ? "Only affects where NEW recordings upload — your existing episodes stay accessible either way. The old folder remains in your Drive (delete it there if you like)."
                   : "Created in your Drive if it doesn’t exist. Nested paths are allowed (e.g. “Learning/Savi”). Savi only sees the folders it creates."}
               </p>
               <button

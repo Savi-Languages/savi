@@ -21,6 +21,11 @@
 //!   email shown to the user. An attacker who lures the victim's `state` into
 //!   a dance completed with the attacker's Google account only ever produces
 //!   a pending row whose foreign email the victim sees and rejects.
+//! - Disconnect FORGETS (deletes our sealed refresh token) but does NOT revoke
+//!   the Google grant — see `delete_drive` for why (drive.file per-file access
+//!   is grant-bound, so revoking would orphan the user's synced library on the
+//!   next reconnect). We alone held the token and delete it, so we can mint no
+//!   more access tokens; a hard revoke is the user's to make at Google.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -372,22 +377,23 @@ pub async fn get_status(
 
 // ── DELETE /v2/drive ────────────────────────────────────────────────────────
 
-/// Disconnect: revoke at Google (best-effort — the row is deleted regardless,
-/// and revoking the refresh token kills every derived access token
-/// server-side), then forget everything on our side.
+/// Disconnect: FORGET the token on our side (delete the row + drop the cached
+/// access token) WITHOUT revoking the Google grant.
+///
+/// Why not revoke: under the `drive.file` scope the app's access is per-file
+/// and tied to the OAuth *grant*. Revoking destroys the grant, so a later
+/// reconnect creates a brand-new grant that can't see any of the files/folders
+/// the app made before — the user loses sight of their whole synced library
+/// and vault, ends up creating a duplicate vault, etc. Forgetting our refresh
+/// token (which we alone held, and now delete) already means we can mint no
+/// more access tokens; the grant staying intact is exactly what lets a
+/// reconnect resume the same vault and episodes. A user who wants a hard
+/// revoke can remove the app at myaccount.google.com.
 pub async fn delete_drive(
     State(state): State<Arc<AppState>>,
     AuthUser(user): AuthUser,
 ) -> ApiResult<Json<serde_json::Value>> {
     let drive = configured(&state)?;
-    if let Some(row) = state.store.drive_token_get(&user).await? {
-        if let Ok(bytes) = crypto::open(&drive.key, &row.refresh_token_enc) {
-            if let Ok(refresh_token) = String::from_utf8(bytes) {
-                let ds = drive.clone();
-                let _ = tokio::task::spawn_blocking(move || ds.google.revoke(&refresh_token)).await;
-            }
-        }
-    }
     state.store.drive_token_delete(&user).await?;
     drive.cache_drop(&user);
     Ok(Json(serde_json::json!({ "ok": true })))

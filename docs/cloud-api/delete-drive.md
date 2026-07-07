@@ -2,7 +2,7 @@
 
 > New here? See the [concepts primer](../README.md).
 
-> Disconnect Google Drive: revoke the refresh token at Google (best-effort — revocation kills every derived access token server-side too), delete the stored row, and drop the mint cache. Files already in the user's Drive are untouched — they belong to the user.
+> Disconnect Google Drive: **forget** the refresh token on our side (delete the stored row + drop the mint cache) **without revoking** the Google grant. Files already in the user's Drive are untouched — they belong to the user.
 
 - **Surface:** cloud (savi-cloud)
 - **Auth:** Supabase JWT as `Authorization: Bearer <jwt>`
@@ -22,7 +22,9 @@ Path params: None. Query params: None. No body.
 
 ## Behaviour
 
-Revocation at Google is best-effort: the local row is deleted regardless, so a Google outage cannot leave the account "stuck connected". Clients additionally zero their in-memory access token and flip `audioSync.enabled` to `false` (see [`PUT /v2/settings/{key}`](./put-settings-key.md)). This is also how a user **rejects a pending link** whose `googleEmail` they don't recognize (see [`POST /v2/drive/confirm`](./post-drive-confirm.md)).
+**Why we don't revoke:** under the `drive.file` scope the app's access is per-file and bound to the OAuth *grant*. Revoking destroys the grant, so a later reconnect gets a fresh grant that can't see any files/folders the app created before — the user loses their whole synced library + vault and ends up making a duplicate vault. We alone held the refresh token and now delete it, so we can mint no further access tokens; leaving the grant intact is exactly what lets a reconnect resume the same vault and episodes. A user who wants a hard revoke removes the app at myaccount.google.com.
+
+Clients additionally zero their in-memory access token and flip `audioSync.enabled` to `false` (keeping `vaultFolderId` so a reconnect reuses the same folder; see [`PUT /v2/settings/{key}`](./put-settings-key.md)). This is also how a user **rejects a pending link** whose `googleEmail` they don't recognize (see [`POST /v2/drive/confirm`](./post-drive-confirm.md)).
 
 ## Related
 
