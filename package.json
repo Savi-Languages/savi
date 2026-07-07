@@ -13,7 +13,8 @@
     "tauri": "pnpm --filter @savi/desktop tauri",
     "test:rust": "cargo test -p savi-core",
     "version:set": "node scripts/set-version.mjs",
-    "version:check": "node scripts/set-version.mjs --check"
+    "version:check": "node scripts/set-version.mjs --check",
+    "sync-env": "scripts/sync-worktree-env.sh"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
