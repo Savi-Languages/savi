@@ -60,12 +60,12 @@ export default function SettingsDrawer({ open, onClose, onSignOut, openExternal 
         <h2 className="drawer-title">Settings</h2>
 
         <div className="field">
-          <label htmlFor="savi-lang">Language</label>
+          <label htmlFor="savi-lang">Learning language</label>
           <select
             id="savi-lang"
             className="lang-select"
             value={lang}
-            onChange={(e) => setAppLang(e.target.value)}
+            onChange={(e) => setAppLang(e.target.value, api)}
           >
             {langOptions.map((code) => (
               <option key={code} value={code}>

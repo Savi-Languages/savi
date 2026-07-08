@@ -47,6 +47,7 @@ Reads all rows of the [`settings`](../database/settings.md) table for the authen
 | Key | Value shape | Used by |
 | --- | --- | --- |
 | `audioSync` | `{ "enabled": bool, "vaultPath": string, "vaultFolderId": string \| null }` | Google Drive audio sync (settings drawer + the desktop upload loop). |
+| `targetLanguage` | string (BCP-47 code, e.g. `"es"`, `"ja"`) | The learner's target-language mode. One system-wide value shared by the desktop/web UI (`appLang`) and the browser extension's subtitle auto-load. |
 
 ## Related
 

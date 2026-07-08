@@ -1,6 +1,7 @@
 import { useEffect, type ReactNode } from "react";
 import type { Session, SupabaseClient } from "@supabase/supabase-js";
 import { loadAudioSync } from "../lib/audioSyncSettings";
+import { loadAppLang } from "../lib/appLang";
 import { api } from "../lib/instances";
 import { useSession } from "./useSession";
 import LoginForm from "./LoginForm";
@@ -29,7 +30,11 @@ export default function AuthGate({ client, signedIn }: Props) {
     // run BEFORE this parent effect; loading there raced the token and fell
     // back to defaults on a fresh device (sync looked "off" until re-enabled).
     // Re-runs on token refresh, so a change made on another device propagates.
-    if (token) void loadAudioSync(api);
+    if (token) {
+      void loadAudioSync(api);
+      // The roaming target language, shared with the browser extension (SV-8).
+      void loadAppLang(api);
+    }
   }, [session]);
 
   if (!ready) {
