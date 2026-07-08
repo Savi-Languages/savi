@@ -49,6 +49,7 @@ fn harness() -> Harness {
         analyzers: AnalyzerRegistry::new(),
         auth: Auth::Dev,
         drive: Some(Arc::new(drive)),
+        ai: None,
     });
     Harness { app: build_router(state), store, google }
 }
@@ -59,6 +60,7 @@ fn unconfigured_app() -> axum::Router {
         analyzers: AnalyzerRegistry::new(),
         auth: Auth::Dev,
         drive: None,
+        ai: None,
     });
     build_router(state)
 }

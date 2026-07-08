@@ -20,13 +20,139 @@ use serde::Serialize;
 /// Raw streams for one user + language, for Level-2 projection.
 pub type Streams = (Vec<TokenEncounter>, Vec<LearningAction>);
 
-/// One row of the mutable `settings` table (LWW — see docs/database/settings.md).
+/// One setting as seen by the HTTP layer (the reassembled object + LWW meta).
+/// The wire shape is unchanged; the STORAGE is decomposed into typed scalar rows
+/// (SV-16 chore) — see the `settings` table doc and `flatten`/`reassemble` below.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingRow {
     pub value: serde_json::Value,
     pub version: i64,
     pub updated_at_ms: i64,
+}
+
+// ── Settings decomposition (SV-16: no raw JSON persisted) ────────────────────
+//
+// A setting value is stored NOT as one JSON blob but as one row per scalar leaf:
+// `key` is the flattened dotted path (`audioSync.enabled`), `value` the scalar
+// as text, `value_type` its JSON type. On read the leaves reassemble into the
+// original nested value, so the `/v2/settings` contract is unchanged.
+
+/// A stored leaf: dotted key + typed scalar + LWW meta. All leaves of one
+/// top-level key share a `version` and `updated_at_ms` (they are written atomically).
+#[derive(Debug, Clone)]
+pub(crate) struct Leaf {
+    pub key: String,
+    pub value: String,
+    pub value_type: String,
+    pub version: i64,
+    pub updated_at_ms: i64,
+}
+
+/// Flatten a setting value into `(dotted_key, scalar_text, type)` leaves. A
+/// scalar yields one leaf keyed exactly `top_key`; an object recurses with
+/// dotted keys. Arrays are rejected — settings are objects of scalars.
+pub(crate) fn flatten(
+    top_key: &str,
+    value: &serde_json::Value,
+) -> Result<Vec<(String, String, &'static str)>, String> {
+    let mut out = Vec::new();
+    flatten_into(top_key, value, &mut out)?;
+    Ok(out)
+}
+
+fn flatten_into(
+    key: &str,
+    value: &serde_json::Value,
+    out: &mut Vec<(String, String, &'static str)>,
+) -> Result<(), String> {
+    use serde_json::Value;
+    match value {
+        Value::Object(map) => {
+            for (k, v) in map {
+                flatten_into(&format!("{key}.{k}"), v, out)?;
+            }
+            Ok(())
+        }
+        Value::Bool(b) => {
+            out.push((key.to_string(), b.to_string(), "bool"));
+            Ok(())
+        }
+        Value::Number(n) => {
+            out.push((key.to_string(), n.to_string(), "number"));
+            Ok(())
+        }
+        Value::String(s) => {
+            out.push((key.to_string(), s.clone(), "string"));
+            Ok(())
+        }
+        Value::Null => {
+            out.push((key.to_string(), String::new(), "null"));
+            Ok(())
+        }
+        Value::Array(_) => Err("settings values cannot contain arrays".into()),
+    }
+}
+
+/// Rebuild a typed scalar leaf back into a JSON value.
+fn leaf_to_json(value: &str, value_type: &str) -> serde_json::Value {
+    use serde_json::Value;
+    match value_type {
+        "bool" => Value::Bool(value == "true"),
+        "number" => value
+            .parse::<i64>()
+            .map(Value::from)
+            .or_else(|_| value.parse::<f64>().map(Value::from))
+            .unwrap_or(Value::Null),
+        "string" => Value::String(value.to_string()),
+        _ => Value::Null, // "null" and any unknown tag
+    }
+}
+
+fn insert_path(map: &mut serde_json::Map<String, serde_json::Value>, path: &str, value: serde_json::Value) {
+    match path.split_once('.') {
+        None => {
+            map.insert(path.to_string(), value);
+        }
+        Some((head, rest)) => {
+            let entry =
+                map.entry(head.to_string()).or_insert_with(|| serde_json::Value::Object(Default::default()));
+            if let serde_json::Value::Object(child) = entry {
+                insert_path(child, rest, value);
+            }
+        }
+    }
+}
+
+/// Reassemble the leaves of ONE top-level key into its nested value. A single
+/// leaf keyed exactly `top_key` is a scalar; otherwise dotted keys build objects.
+fn reassemble(top_key: &str, leaves: &[Leaf]) -> serde_json::Value {
+    if leaves.len() == 1 && leaves[0].key == top_key {
+        return leaf_to_json(&leaves[0].value, &leaves[0].value_type);
+    }
+    let prefix = format!("{top_key}.");
+    let mut root = serde_json::Map::new();
+    for leaf in leaves {
+        let path = leaf.key.strip_prefix(&prefix).unwrap_or(&leaf.key);
+        insert_path(&mut root, path, leaf_to_json(&leaf.value, &leaf.value_type));
+    }
+    serde_json::Value::Object(root)
+}
+
+/// Build the returned `SettingRow` from a top-level key's current leaves. Empty
+/// leaves (an empty object was stored) reassemble to `{}`; `fallback_*` seed the
+/// meta so a just-applied empty write still reports a sane version/timestamp.
+fn setting_row_from_leaves(top_key: &str, leaves: &[Leaf], fallback_version: i64, fallback_ts: i64) -> SettingRow {
+    SettingRow {
+        value: reassemble(top_key, leaves),
+        version: leaves.iter().map(|l| l.version).max().unwrap_or(fallback_version),
+        updated_at_ms: leaves.iter().map(|l| l.updated_at_ms).max().unwrap_or(fallback_ts),
+    }
+}
+
+/// The top-level key a leaf belongs to (`audioSync.enabled` → `audioSync`).
+fn top_key_of(leaf_key: &str) -> &str {
+    leaf_key.split('.').next().unwrap_or(leaf_key)
 }
 
 /// One row of `drive_tokens` — the SEALED Google refresh token (see
@@ -125,8 +251,9 @@ struct Inner {
     encounters: Vec<(String, i64, TokenEncounter)>,
     actions: Vec<(String, i64, LearningAction)>,
     seen: HashSet<String>,
-    /// (user_id, key) → row. BTreeMap values keep GET output ordering stable.
-    settings: HashMap<(String, String), SettingRow>,
+    /// (user_id, leaf_key) → leaf. Settings are stored decomposed into typed
+    /// scalar leaves (SV-16), same as the Postgres table; reads reassemble them.
+    settings: HashMap<(String, String), Leaf>,
     drive_tokens: HashMap<String, DriveTokenRow>,
     oauth_states: HashMap<String, OauthStateRow>,
 }
@@ -182,11 +309,19 @@ impl Store for InMemoryStore {
 
     async fn settings(&self, user_id: &str) -> anyhow::Result<BTreeMap<String, SettingRow>> {
         let inner = self.inner.lock().unwrap();
-        Ok(inner
-            .settings
-            .iter()
-            .filter(|((u, _), _)| u == user_id)
-            .map(|((_, k), row)| (k.clone(), row.clone()))
+        // Group this user's leaves by top-level key, reassemble each.
+        let mut groups: BTreeMap<String, Vec<Leaf>> = BTreeMap::new();
+        for ((u, leaf_key), leaf) in inner.settings.iter() {
+            if u == user_id {
+                groups.entry(top_key_of(leaf_key).to_string()).or_default().push(leaf.clone());
+            }
+        }
+        Ok(groups
+            .into_iter()
+            .map(|(k, leaves)| {
+                let row = setting_row_from_leaves(&k, &leaves, 0, 0);
+                (k, row)
+            })
             .collect())
     }
 
@@ -197,22 +332,45 @@ impl Store for InMemoryStore {
         value: serde_json::Value,
         updated_at_ms: i64,
     ) -> anyhow::Result<SettingRow> {
+        let leaves = flatten(key, &value).map_err(|e| anyhow::anyhow!(e))?;
         let mut inner = self.inner.lock().unwrap();
-        let slot = inner.settings.entry((user_id.to_string(), key.to_string()));
-        use std::collections::hash_map::Entry;
-        let row = match slot {
-            Entry::Vacant(v) => v.insert(SettingRow { value, version: 1, updated_at_ms }),
-            Entry::Occupied(o) => {
-                let row = o.into_mut();
-                if updated_at_ms >= row.updated_at_ms {
-                    row.value = value;
-                    row.version += 1;
-                    row.updated_at_ms = updated_at_ms;
-                }
-                row
+        // Top-key-level LWW: the whole object replaces atomically iff its clock is
+        // >= the newest stored leaf under this key (leaves move in lockstep).
+        let prefix = format!("{key}.");
+        let existing: Vec<(String, String)> = inner
+            .settings
+            .keys()
+            .filter(|(u, k)| u == user_id && (k == key || k.starts_with(&prefix)))
+            .cloned()
+            .collect();
+        let cur_max_ts = existing.iter().map(|k| inner.settings[k].updated_at_ms).max();
+        let new_version = existing.iter().map(|k| inner.settings[k].version).max().unwrap_or(0) + 1;
+        let apply = cur_max_ts.map(|t| updated_at_ms >= t).unwrap_or(true);
+        if apply {
+            for k in &existing {
+                inner.settings.remove(k);
             }
-        };
-        Ok(row.clone())
+            for (leaf_key, val, vtype) in &leaves {
+                inner.settings.insert(
+                    (user_id.to_string(), leaf_key.clone()),
+                    Leaf {
+                        key: leaf_key.clone(),
+                        value: val.clone(),
+                        value_type: (*vtype).to_string(),
+                        version: new_version,
+                        updated_at_ms,
+                    },
+                );
+            }
+        }
+        // Reassemble the current (post-write) state under `key` — the winning row.
+        let current: Vec<Leaf> = inner
+            .settings
+            .iter()
+            .filter(|((u, k), _)| u == user_id && (k == key || k.starts_with(&prefix)))
+            .map(|(_, leaf)| leaf.clone())
+            .collect();
+        Ok(setting_row_from_leaves(key, &current, new_version, updated_at_ms))
     }
 
     async fn drive_token_get(&self, user_id: &str) -> anyhow::Result<Option<DriveTokenRow>> {
@@ -322,6 +480,9 @@ mod pg {
                 .execute(&self.pool)
                 .await?;
             sqlx::raw_sql(include_str!("../migrations/0002_drive.sql"))
+                .execute(&self.pool)
+                .await?;
+            sqlx::raw_sql(include_str!("../migrations/0003_settings_kv.sql"))
                 .execute(&self.pool)
                 .await?;
             Ok(())
@@ -456,15 +617,25 @@ mod pg {
         ) -> anyhow::Result<std::collections::BTreeMap<String, SettingRow>> {
             self.deallocate_all().await?;
             let rows = sqlx::query(
-                "SELECT key, value::text AS value_text, version, updated_at_ms
+                "SELECT key, value, value_type, version, updated_at_ms
                  FROM settings WHERE user_id = $1",
             )
             .bind(user_id)
             .fetch_all(&self.pool)
             .await?;
-            rows.iter()
-                .map(|row| Ok((row.get::<String, _>("key"), setting_row(row)?)))
-                .collect()
+            // Group leaves by top-level key, reassemble each into its value.
+            let mut groups: std::collections::BTreeMap<String, Vec<Leaf>> = std::collections::BTreeMap::new();
+            for row in &rows {
+                let leaf = row_to_leaf(row);
+                groups.entry(top_key_of(&leaf.key).to_string()).or_default().push(leaf);
+            }
+            Ok(groups
+                .into_iter()
+                .map(|(k, leaves)| {
+                    let row = setting_row_from_leaves(&k, &leaves, 0, 0);
+                    (k, row)
+                })
+                .collect())
         }
 
         async fn put_setting(
@@ -475,38 +646,59 @@ mod pg {
             updated_at_ms: i64,
         ) -> anyhow::Result<SettingRow> {
             self.deallocate_all().await?;
-            // LWW in one statement: the WHERE clause rejects stale writes, in
-            // which case RETURNING yields no row and we read back the winner.
-            let applied = sqlx::query(
-                "INSERT INTO settings (user_id, key, value, version, updated_at_ms)
-                 VALUES ($1, $2, $3::jsonb, 1, $4)
-                 ON CONFLICT (user_id, key) DO UPDATE
-                   SET value = EXCLUDED.value,
-                       version = settings.version + 1,
-                       updated_at_ms = EXCLUDED.updated_at_ms
-                   WHERE settings.updated_at_ms <= EXCLUDED.updated_at_ms
-                 RETURNING value::text AS value_text, version, updated_at_ms",
+            let leaves = flatten(key, &value).map_err(|e| anyhow::anyhow!(e))?;
+            let mut tx = self.pool.begin().await?;
+            // Top-key-level LWW: the object's leaves are written atomically, so the
+            // whole write applies iff its clock is >= the newest stored leaf.
+            let meta = sqlx::query(
+                "SELECT COALESCE(MAX(updated_at_ms), 0) AS max_ts,
+                        COALESCE(MAX(version), 0) AS max_ver,
+                        COUNT(*) AS n
+                 FROM settings WHERE user_id = $1 AND (key = $2 OR starts_with(key, $2 || '.'))",
             )
             .bind(user_id)
             .bind(key)
-            .bind(value.to_string())
-            .bind(updated_at_ms)
-            .fetch_optional(&self.pool)
+            .fetch_one(&mut *tx)
             .await?;
-            let row = match applied {
-                Some(row) => row,
-                None => {
+            let max_ts: i64 = meta.get("max_ts");
+            let max_ver: i64 = meta.get("max_ver");
+            let n: i64 = meta.get("n");
+            let new_version = max_ver + 1;
+            if n == 0 || updated_at_ms >= max_ts {
+                sqlx::query(
+                    "DELETE FROM settings WHERE user_id = $1 AND (key = $2 OR starts_with(key, $2 || '.'))",
+                )
+                .bind(user_id)
+                .bind(key)
+                .execute(&mut *tx)
+                .await?;
+                for (leaf_key, val, vtype) in &leaves {
                     sqlx::query(
-                        "SELECT value::text AS value_text, version, updated_at_ms FROM settings
-                         WHERE user_id = $1 AND key = $2",
+                        "INSERT INTO settings (user_id, key, value, value_type, version, updated_at_ms)
+                         VALUES ($1, $2, $3, $4, $5, $6)",
                     )
                     .bind(user_id)
-                    .bind(key)
-                    .fetch_one(&self.pool)
-                    .await?
+                    .bind(leaf_key)
+                    .bind(val)
+                    .bind(*vtype)
+                    .bind(new_version)
+                    .bind(updated_at_ms)
+                    .execute(&mut *tx)
+                    .await?;
                 }
-            };
-            setting_row(&row)
+            }
+            // Read back the winning state under `key` and reassemble it.
+            let rows = sqlx::query(
+                "SELECT key, value, value_type, version, updated_at_ms FROM settings
+                 WHERE user_id = $1 AND (key = $2 OR starts_with(key, $2 || '.'))",
+            )
+            .bind(user_id)
+            .bind(key)
+            .fetch_all(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            let current: Vec<Leaf> = rows.iter().map(row_to_leaf).collect();
+            Ok(setting_row_from_leaves(key, &current, new_version, updated_at_ms))
         }
 
         async fn drive_token_get(&self, user_id: &str) -> anyhow::Result<Option<DriveTokenRow>> {
@@ -614,13 +806,15 @@ mod pg {
         }
     }
 
-    /// Decode a row carrying `value::text AS value_text, version, updated_at_ms`.
-    fn setting_row(row: &PgRow) -> anyhow::Result<SettingRow> {
-        Ok(SettingRow {
-            value: serde_json::from_str(&row.get::<String, _>("value_text"))?,
+    /// Decode a `settings` leaf row (`key, value, value_type, version, updated_at_ms`).
+    fn row_to_leaf(row: &PgRow) -> Leaf {
+        Leaf {
+            key: row.get("key"),
+            value: row.get("value"),
+            value_type: row.get("value_type"),
             version: row.get("version"),
             updated_at_ms: row.get("updated_at_ms"),
-        })
+        }
     }
 
     fn drive_token_row(row: &PgRow) -> DriveTokenRow {
@@ -668,5 +862,72 @@ mod tests {
         let (encs, _acts) = store.streams("u1", "ja").await.unwrap();
         assert_eq!(encs.len(), 1, "u1 must not see u2's events");
         assert_eq!(encs[0].surface, "黙秘");
+    }
+
+    // ── Settings decomposition (SV-16) ───────────────────────────────────────
+
+    fn leaf(key: &str, value: &str, ty: &str, v: i64, ts: i64) -> Leaf {
+        Leaf { key: key.into(), value: value.into(), value_type: ty.into(), version: v, updated_at_ms: ts }
+    }
+
+    #[test]
+    fn flatten_and_reassemble_round_trip_an_object() {
+        let v = serde_json::json!({ "enabled": true, "vaultPath": "Learning/Savi", "vaultFolderId": null });
+        let leaves = flatten("audioSync", &v).unwrap();
+        let keys: Vec<_> = leaves.iter().map(|(k, _, _)| k.as_str()).collect();
+        assert!(keys.contains(&"audioSync.enabled"));
+        assert!(keys.contains(&"audioSync.vaultPath"));
+        assert!(keys.contains(&"audioSync.vaultFolderId"));
+        let stored: Vec<Leaf> =
+            leaves.iter().map(|(k, val, t)| leaf(k, val, t, 1, 1)).collect();
+        assert_eq!(reassemble("audioSync", &stored), v, "leaves reassemble to the original object");
+    }
+
+    #[test]
+    fn scalar_setting_round_trips_without_wrapping() {
+        let v = serde_json::json!("hello");
+        let leaves = flatten("greeting", &v).unwrap();
+        assert_eq!(leaves.len(), 1);
+        assert_eq!(leaves[0].0, "greeting", "a scalar keys exactly the top key");
+        assert_eq!(reassemble("greeting", &[leaf("greeting", "hello", "string", 1, 1)]), v);
+    }
+
+    #[test]
+    fn type_fidelity_is_preserved() {
+        assert_eq!(leaf_to_json("true", "bool"), serde_json::json!(true));
+        assert_eq!(leaf_to_json("false", "bool"), serde_json::json!(false));
+        assert_eq!(leaf_to_json("42", "number"), serde_json::json!(42));
+        assert_eq!(leaf_to_json("hi", "string"), serde_json::json!("hi"));
+        assert_eq!(leaf_to_json("", "null"), serde_json::Value::Null);
+    }
+
+    #[test]
+    fn flatten_rejects_arrays() {
+        assert!(flatten("k", &serde_json::json!([1, 2, 3])).is_err());
+    }
+
+    #[tokio::test]
+    async fn in_memory_settings_decompose_and_reassemble() {
+        let store = InMemoryStore::default();
+        let v = serde_json::json!({ "enabled": true, "vaultPath": "Learning/Savi", "vaultFolderId": null });
+        let row = store.put_setting("u1", "audioSync", v.clone(), 100).await.unwrap();
+        assert_eq!(row.value, v);
+        assert_eq!(row.version, 1);
+        assert_eq!(row.updated_at_ms, 100);
+        // GET reassembles the identical object.
+        let all = store.settings("u1").await.unwrap();
+        assert_eq!(all["audioSync"].value, v);
+
+        // A later write that drops a field removes that leaf; version bumps.
+        let v2 = serde_json::json!({ "enabled": false });
+        let row2 = store.put_setting("u1", "audioSync", v2.clone(), 200).await.unwrap();
+        assert_eq!(row2.value, v2);
+        assert_eq!(row2.version, 2);
+        assert_eq!(store.settings("u1").await.unwrap()["audioSync"].value, v2);
+
+        // A stale write is rejected atomically (returns the winner, no bump).
+        let stale = store.put_setting("u1", "audioSync", serde_json::json!({ "enabled": true }), 150).await.unwrap();
+        assert_eq!(stale.value, v2, "stale write must not apply");
+        assert_eq!(stale.version, 2, "rejected write must not bump the version");
     }
 }

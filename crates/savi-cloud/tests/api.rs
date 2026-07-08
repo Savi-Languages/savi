@@ -21,6 +21,7 @@ fn app() -> axum::Router {
         analyzers: AnalyzerRegistry::new(),
         auth: Auth::Dev,
         drive: None,
+        ai: None,
     });
     build_router(state)
 }

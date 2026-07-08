@@ -34,12 +34,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }
     };
 
+    // AI proxy target (SV-16). Override with SAVI_CLOUD_URL to point at a local
+    // cloud (e.g. http://localhost:8080) for a live end-to-end test.
+    let cloud_url = std::env::var("SAVI_CLOUD_URL")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "https://savi.tianxiaocao.com".into());
     let config = ServerConfig {
         library_dir: library_dir.clone(),
         db_path: library_dir.join("savi.db"),
         token: token.clone(),
         default_lang: "ja".into(),
         anki_url: "http://127.0.0.1:8765".into(),
+        cloud_url: cloud_url.clone(),
     };
     let state = AppState::new(config)?;
 
@@ -48,6 +55,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     println!("  library : {}", library_dir.display());
     println!("  url     : http://localhost:{port}  (LAN: http://<this-mac>.local:{port})");
     println!("  token   : {token}");
+    println!("  cloud   : {cloud_url}  (AI proxy; set SAVI_CLOUD_URL to override)");
     if let Some(dir) = &static_dir {
         println!("  player  : serving {}", dir.display());
     } else {

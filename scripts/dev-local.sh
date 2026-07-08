@@ -9,12 +9,14 @@
 #   - otherwise one is spawned and stopped again when the app exits:
 #       default → in-memory store (fresh data each run, prod untouched), REAL
 #                 JWT verification via the project's public JWKS (derived from
-#                 apps/.env's VITE_SUPABASE_URL);
+#                 apps/.env's VITE_SUPABASE_URL). AI provider keys are loaded
+#                 from crates/savi-cloud/.env if present, so /v2/ai works (SV-16);
 #       --db    → the REAL Supabase Postgres: loads crates/savi-cloud/.env
-#                 (DATABASE_URL + SUPABASE_JWKS_URL) and builds with
+#                 (DATABASE_URL + SUPABASE_JWKS_URL + AI keys) and builds with
 #                 --features postgres. Writes hit production data — beware.
 #   - web  → Vite's /v2 dev proxy targets it (same-origin, like prod);
-#     desktop → VITE_SAVI_API_URL is set for this run (beats .env.local).
+#     desktop → VITE_SAVI_API_URL (webview) + SAVI_CLOUD_URL (the embedded
+#               daemon's AI-proxy target, SV-16) both point at the local cloud.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -74,8 +76,17 @@ else
     exit 1
   fi
   echo "[dev-local] starting a local cloud at $cloud_url (in-memory store, real logins)"
-  SUPABASE_JWKS_URL="$supabase_url/auth/v1/.well-known/jwks.json" \
-    cargo run -p savi-cloud &
+  (
+    # SV-16: load AI provider keys (OPENROUTER_API_KEY, DEEPL_API_KEYS, …) from
+    # the cloud env if present, so /v2/ai works locally. The derived JWKS and the
+    # chosen port below win over whatever the file sets.
+    set -a
+    [[ -f crates/savi-cloud/.env ]] && . ./crates/savi-cloud/.env
+    export SUPABASE_JWKS_URL="$supabase_url/auth/v1/.well-known/jwks.json"
+    export PORT="$port"
+    set +a
+    exec cargo run -p savi-cloud
+  ) &
   cloud_pid=$!
 fi
 
@@ -95,5 +106,9 @@ fi
 if [[ "$app" == "web" ]]; then
   SAVI_CLOUD_PROXY="$cloud_url" pnpm --filter @savi/web dev
 else
-  VITE_SAVI_API_URL="$cloud_url" pnpm --filter @savi/desktop tauri dev
+  # VITE_SAVI_API_URL → the webview's cloud base; SAVI_CLOUD_URL → the embedded
+  # daemon's AI-proxy target (SV-16), so segment/explain/mine relay to the LOCAL
+  # cloud instead of the prod default.
+  VITE_SAVI_API_URL="$cloud_url" SAVI_CLOUD_URL="$cloud_url" \
+    pnpm --filter @savi/desktop tauri dev
 fi

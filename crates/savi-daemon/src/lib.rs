@@ -45,7 +45,7 @@ use axum::http::{header, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use serde::{Deserialize, Serialize};
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
@@ -73,6 +73,11 @@ pub struct ServerConfig {
     /// AnkiConnect endpoint.
     #[serde(default = "default_anki_url")]
     pub anki_url: String,
+    /// The cloud AI proxy base URL (SV-16). Segment/explain/mine relay the
+    /// caller's Supabase JWT here for LLM completions — the daemon holds no key.
+    /// Defaults to the production domain; a dev build points it at a local cloud.
+    #[serde(default = "default_cloud_url")]
+    pub cloud_url: String,
 }
 
 fn default_lang() -> String {
@@ -81,6 +86,10 @@ fn default_lang() -> String {
 
 fn default_anki_url() -> String {
     "http://127.0.0.1:8765".into()
+}
+
+fn default_cloud_url() -> String {
+    "https://savi.tianxiaocao.com".into()
 }
 
 pub struct AppState {
@@ -345,23 +354,37 @@ struct TokenQuery {
 /// 2. **Owner JWT** (bearer only): the pinned owner's Supabase access token,
 ///    verified against the provisioned JWKS (see [`auth_jwt`]). Fails closed
 ///    until `/v2/auth/trust` has provisioned keys + owner.
+/// The caller's relayable Supabase JWT, stashed by [`auth`] into request
+/// extensions. Empty for a LAN-token-only caller (no signed-in identity) — AI
+/// features then fall back. AI handlers read it via `Extension<OwnerJwt>` and
+/// forward it to the cloud AI proxy (SV-16); the daemon holds no cloud key.
+#[derive(Clone)]
+pub struct OwnerJwt(pub String);
+
 async fn auth(
     State(state): State<Arc<AppState>>,
     Query(q): Query<TokenQuery>,
-    req: Request,
+    mut req: Request,
     next: Next,
 ) -> Response {
     let expected = state.config.token.as_str();
+    // Own the bearer up front so the immutable header borrow ends before we
+    // insert the extension below.
     let bearer = req
         .headers()
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "));
-    let lan_ok = bearer == Some(expected) || q.token.as_deref() == Some(expected);
-    let jwt_ok =
-        || bearer.map(|b| state.trust.verify_owner(b).is_ok()).unwrap_or(false);
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(str::to_string);
+    let lan_ok = bearer.as_deref() == Some(expected) || q.token.as_deref() == Some(expected);
+    // A bearer that verifies as the pinned owner's Supabase JWT is the token the
+    // daemon relays to the cloud AI proxy. The LAN token isn't a JWT, so this is
+    // None for LAN-only callers (AI then falls back).
+    let owner_jwt =
+        bearer.as_deref().filter(|b| state.trust.verify_owner(b).is_ok()).map(str::to_string);
 
-    if lan_ok || jwt_ok() {
+    if lan_ok || owner_jwt.is_some() {
+        req.extensions_mut().insert(OwnerJwt(owner_jwt.unwrap_or_default()));
         next.run(req).await
     } else {
         ApiError { status: StatusCode::UNAUTHORIZED, message: "missing or wrong token".into() }
@@ -1052,24 +1075,29 @@ struct SegmentBody {
 /// offline / a hallucinated split that won't reconcile → today's behavior.
 async fn post_segment(
     State(state): State<Arc<AppState>>,
+    Extension(OwnerJwt(jwt)): Extension<OwnerJwt>,
     Json(body): Json<SegmentBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let lang = normalize_lang(&body.lang);
     let analyzer = state.analyzer(&lang)?; // 400 for unsupported langs (matches tokenize)
     let library_dir = state.config.library_dir.clone();
+    let cloud_url = state.config.cloud_url.clone();
     let lang_for_task = lang.clone(); // moved into the blocking task; `lang` stays for the response
     let SegmentBody { text, prev_lines, next_lines, episode_id, .. } = body;
 
     let (ai, tokens) = tokio::task::spawn_blocking(move || {
+        // Relay the caller's JWT to the cloud AI proxy (SV-16). Empty jwt (a
+        // LAN-token caller) → the cloud call is skipped, falling back below.
+        let cloud = enrichment::Cloud { base_url: &cloud_url, jwt: &jwt };
         let seg_cache = library_dir.join(".segment");
         let enrich_cache = library_dir.join(".enrichment");
         // Reuse the episode gist (same .enrichment cache as mining) for scene context.
         let gist = episode_id
             .as_deref()
             .and_then(|id| episode_transcript(&library_dir, id))
-            .and_then(|lines| enrichment::episode_gist(&library_dir, &enrich_cache, &lines));
+            .and_then(|lines| enrichment::episode_gist(&cloud, &enrich_cache, &lines));
         match enrichment::segment_line(
-            &library_dir,
+            &cloud,
             &seg_cache,
             &lang_for_task,
             &text,
@@ -1112,21 +1140,24 @@ struct ExplainBody {
 /// keeps the dictionary entry it already showed).
 async fn post_explain(
     State(state): State<Arc<AppState>>,
+    Extension(OwnerJwt(jwt)): Extension<OwnerJwt>,
     Json(body): Json<ExplainBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let library_dir = state.config.library_dir.clone();
+    let cloud_url = state.config.cloud_url.clone();
     let ExplainBody { term, reading, text, prev_lines, next_lines, episode_id } = body;
 
     let explanation = tokio::task::spawn_blocking(move || {
+        let cloud = enrichment::Cloud { base_url: &cloud_url, jwt: &jwt };
         let explain_cache = library_dir.join(".explain");
         let enrich_cache = library_dir.join(".enrichment");
         // Reuse the episode gist (same .enrichment cache as mining) for scene context.
         let gist = episode_id
             .as_deref()
             .and_then(|id| episode_transcript(&library_dir, id))
-            .and_then(|lines| enrichment::episode_gist(&library_dir, &enrich_cache, &lines));
+            .and_then(|lines| enrichment::episode_gist(&cloud, &enrich_cache, &lines));
         enrichment::explain_word(
-            &library_dir,
+            &cloud,
             &explain_cache,
             &term,
             reading.as_deref(),
@@ -1812,10 +1843,12 @@ struct AnkiMineBody {
 
 async fn post_anki_mine(
     State(state): State<Arc<AppState>>,
+    Extension(OwnerJwt(jwt)): Extension<OwnerJwt>,
     Json(body): Json<AnkiMineBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let anki_url = state.config.anki_url.clone();
     let library_dir = state.config.library_dir.clone();
+    let cloud_url = state.config.cloud_url.clone();
     let deck = body.deck.clone().unwrap_or_else(|| "savi".to_string());
     // The captured episode (audio + per-line windows) may not exist yet — a
     // user can mine a definition before ever recording. Missing → text-only card.
@@ -1829,9 +1862,11 @@ async fn post_anki_mine(
     let analyzer = state.analyzer("ja").ok();
 
     let outcome = tokio::task::spawn_blocking(move || {
+        let cloud = enrichment::Cloud { base_url: &cloud_url, jwt: &jwt };
         mine_line_blocking(MineArgs {
             anki_url: &anki_url,
             library_dir: &library_dir,
+            cloud: &cloud,
             audio_path: &audio_path,
             episode_id: &body.episode_id,
             sidecar: sidecar.as_ref(),
@@ -1860,6 +1895,8 @@ async fn post_anki_mine(
 struct MineArgs<'a> {
     anki_url: &'a str,
     library_dir: &'a std::path::Path,
+    /// The cloud AI proxy handle (base URL + relayed JWT) for card enrichment.
+    cloud: &'a enrichment::Cloud<'a>,
     audio_path: &'a std::path::Path,
     episode_id: &'a str,
     sidecar: Option<&'a Sidecar>,
@@ -1988,9 +2025,9 @@ fn mine_line_blocking(args: MineArgs) -> Result<MineOutcome, String> {
         // the capture stored (every line, not just the watched ones), summarized
         // once and cached per episode. None for a never-captured episode.
         let episode_gist = episode_transcript(args.library_dir, args.episode_id)
-            .and_then(|lines| enrichment::episode_gist(args.library_dir, &cache_dir, &lines));
+            .and_then(|lines| enrichment::episode_gist(args.cloud, &cache_dir, &lines));
         enrichment::enrich(
-            args.library_dir,
+            args.cloud,
             &cache_dir,
             args.term,
             args.reading,

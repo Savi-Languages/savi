@@ -17,6 +17,18 @@
 //! - `GOOGLE_OAUTH_REDIRECT_URL`  e.g. https://savi.tianxiaocao.com/v2/drive/oauth/callback
 //! - `DRIVE_TOKEN_KEY`            base64 of 32 random bytes (Secret Manager);
 //!                                seals refresh tokens at rest
+//!
+//! AI proxy (SV-16) — the cloud is the SOLE holder of LLM/translation keys. Any
+//! subset may be set; a provider is used only when its key is present. When
+//! none is set the /v2/ai routes answer 501. All are Secret Manager values in
+//! prod (never plain env vars):
+//! - `OPENROUTER_API_KEY` / `GEMINI_API_KEY` / `GROQ_API_KEY` /
+//!   `CEREBRAS_API_KEY` / `OPENAI_API_KEY` / `SAVI_ANTHROPIC_API_KEY`
+//!   — the chat fallback chain, tried in that order.
+//! - `SAVI_<PROVIDER>_MODEL`     per-provider model override (OpenRouter takes a
+//!                               comma/newline list via `SAVI_OPENROUTER_MODEL`).
+//! - `DEEPL_API_KEYS`            comma-separated DeepL keys (quota-fallthrough);
+//!                               `DEEPL_API_KEY` also accepted for a single key.
 
 use std::sync::Arc;
 
@@ -70,7 +82,10 @@ async fn main() -> anyhow::Result<()> {
 
     let store = build_store().await?;
     let drive = build_drive()?;
-    let state = Arc::new(AppState { store, analyzers: AnalyzerRegistry::new(), auth, drive });
+    // The AI proxy holds every LLM/DeepL key (SV-16). `None` when no provider
+    // key is set → /v2/ai routes answer 501; the rest of the API is unaffected.
+    let ai = savi_cloud::ai::AiState::from_env();
+    let state = Arc::new(AppState { store, analyzers: AnalyzerRegistry::new(), auth, drive, ai });
 
     let addr = format!("0.0.0.0:{port}");
     let listener = tokio::net::TcpListener::bind(&addr).await?;

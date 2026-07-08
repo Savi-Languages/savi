@@ -33,7 +33,7 @@ JSON body (`ExplainBody`):
 
 | Field | Type | Notes |
 | --- | --- | --- |
-| `explanation` | string \| null | The 3–5 sentence explanation, or `null` when no provider is configured or every provider failed (the panel keeps the dictionary entry it already showed). |
+| `explanation` | string \| null | The 3–5 sentence explanation, or `null` when the caller isn't signed in or the cloud fails (the panel keeps the dictionary entry it already showed). |
 
 ```json
 { "explanation": "Here 黙秘 marks an active refusal to speak rather than mere quiet…" }
@@ -41,7 +41,7 @@ JSON body (`ExplainBody`):
 
 ## Behaviour
 
-Runs off the request thread (`spawn_blocking`). Resolves the episode gist (same `.enrichment` cache as mining) when `episodeId` is set, then calls `enrichment::explain_word`, which prefers the fast providers (Groq/Cerebras) since this fires interactively on a word tap. The result is cached on disk under `<library>/.explain`, keyed by `(term, sentence, prev, next, gist)`. Returns `null` (not an error) when there is no provider or all fail. No events written; provider keys come from local config / env vars (personal-mode LLM deviation).
+Runs off the request thread (`spawn_blocking`). Resolves the episode gist (same `.enrichment` cache as mining) when `episodeId` is set, then calls `enrichment::explain_word`, which asks the **cloud AI proxy** ([`POST /v2/ai/chat`](../cloud-api/post-ai-chat.md), `fast` profile — this fires interactively on a word tap). The result is cached on disk under `<library>/.explain`, keyed by `(term, sentence, prev, next, gist)`. Returns `null` (not an error) when the caller isn't signed in or the cloud fails. No events written. **The daemon holds no AI key (SV-16):** it relays the caller's Supabase JWT to the cloud, which holds the keys.
 
 ## Related
 

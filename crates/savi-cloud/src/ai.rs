@@ -1,0 +1,803 @@
+//! The cloud AI proxy suite — the ONE place API keys live (SV-16).
+//!
+//! Two endpoints, one shared "try providers in order, fall through on failure"
+//! core:
+//! - `POST /v2/ai/chat` — a generic LLM completion proxy. The daemon builds the
+//!   prompt (card enrichment, in-context segmentation, word explanation) and
+//!   POSTs the messages here; the cloud runs the multi-provider fallback chain
+//!   with keys it holds and returns the completion. Clients hold no LLM key.
+//! - `POST /v2/ai/translate` — text translation, DeepL first (multiple keys,
+//!   quota-fallthrough on HTTP 456) then the LLM chain as a final fallback.
+//!
+//! The chat provider chain (OpenRouter → Gemini → Groq → Cerebras → OpenAI →
+//! Anthropic) is lifted verbatim from the daemon's old `enrichment.rs` — that
+//! module's own header predicted this move ("the provider chain would move
+//! [to the server] unchanged"). Keys come from env (Secret Manager in prod),
+//! same var names as before: `<PROVIDER>_API_KEY` / `SAVI_ANTHROPIC_API_KEY`,
+//! models overridable via `SAVI_<PROVIDER>_MODEL`, DeepL via `DEEPL_API_KEYS`.
+//!
+//! Outbound HTTP sits behind the [`LlmTransport`] trait (mirroring
+//! `google.rs::GoogleAuth`), so the fallback logic is unit-testable with a
+//! [`FakeLlm`] and no network. The real [`UreqLlm`] uses blocking `ureq`, run
+//! inside `tokio::task::spawn_blocking` like the rest of the crate.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::Json;
+use serde::{Deserialize, Serialize};
+
+use crate::auth::AuthUser;
+use crate::error::{ApiError, ApiResult};
+use crate::AppState;
+
+// ── Provider defaults (ported from the daemon's enrichment.rs) ───────────────
+
+const OPENROUTER_URL: &str = "https://openrouter.ai/api/v1/chat/completions";
+const GEMINI_URL: &str = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
+const GROQ_URL: &str = "https://api.groq.com/openai/v1/chat/completions";
+const CEREBRAS_URL: &str = "https://api.cerebras.ai/v1/chat/completions";
+const OPENAI_URL: &str = "https://api.openai.com/v1/chat/completions";
+const ANTHROPIC_URL: &str = "https://api.anthropic.com/v1/messages";
+
+const DEFAULT_OPENROUTER_MODELS: &[&str] = &["qwen/qwen-2.5-72b-instruct"];
+const DEFAULT_GEMINI_MODEL: &str = "gemini-2.5-flash";
+const DEFAULT_GROQ_MODEL: &str = "llama-3.3-70b-versatile";
+const DEFAULT_CEREBRAS_MODEL: &str = "llama-3.3-70b";
+const DEFAULT_OPENAI_MODEL: &str = "gpt-4o-mini";
+const DEFAULT_ANTHROPIC_MODEL: &str = "claude-haiku-4-5-20251001";
+
+const TIMEOUT: Duration = Duration::from_secs(45);
+// OpenRouter's default Qwen frequently stalls; a shorter leash falls through to
+// the (free, reliable) Gemini fallback fast instead of burning the full budget.
+const OPENROUTER_TIMEOUT: Duration = Duration::from_secs(25);
+const DEEPL_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Default completion budget when the caller omits `maxTokens`, and the hard
+/// cap we clamp any request to (a card runs ~3000; nothing legit needs more).
+const DEFAULT_CHAT_MAX_TOKENS: u32 = 2048;
+const MAX_TOKENS_CAP: u32 = 4096;
+/// Translations are short — a tight budget keeps the LLM fallback cheap.
+const TRANSLATE_MAX_TOKENS: u32 = 1024;
+
+const DEEPL_FREE_URL: &str = "https://api-free.deepl.com/v2/translate";
+const DEEPL_PRO_URL: &str = "https://api.deepl.com/v2/translate";
+
+// ── Wire types ───────────────────────────────────────────────────────────────
+
+/// One chat message. Public because it appears in [`LlmTransport::chat`].
+#[derive(Debug, Clone, Deserialize)]
+pub struct ChatMessage {
+    pub role: String,
+    pub content: String,
+}
+
+/// Which end of the provider chain to prefer. `fast` pulls Groq/Cerebras
+/// (sub-second) to the front for interactive calls (segmentation, explanation,
+/// translation fallback); `quality` keeps the configured order (OpenRouter's
+/// Qwen first) for card enrichment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Profile {
+    #[default]
+    Quality,
+    Fast,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatRequest {
+    messages: Vec<ChatMessage>,
+    #[serde(default)]
+    max_tokens: Option<u32>,
+    #[serde(default)]
+    profile: Profile,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatResponse {
+    text: String,
+    /// Which provider served it (for logging / debugging which key was used).
+    provider: String,
+    model: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranslateRequest {
+    text: String,
+    /// e.g. "en", "es", "ja" — mapped to DeepL's uppercase codes.
+    target_lang: String,
+    #[serde(default)]
+    source_lang: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranslateResponse {
+    text: String,
+    /// "deepl" or "llm:<provider>".
+    provider: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    detected_source_lang: Option<String>,
+}
+
+// ── Transport seam ───────────────────────────────────────────────────────────
+
+/// A configured LLM endpoint. Public because it is a [`LlmTransport::chat`]
+/// argument (so tests can script the fake per provider).
+#[derive(Debug, Clone)]
+pub struct ChatProvider {
+    pub name: String,
+    /// `true` = Anthropic `/v1/messages` wire; `false` = OpenAI `chat/completions`.
+    pub anthropic: bool,
+    pub url: String,
+    pub key: String,
+    pub model: String,
+    pub timeout: Duration,
+}
+
+impl ChatProvider {
+    /// Terse constructor for tests (url/key are irrelevant to a fake transport).
+    pub fn new(name: impl Into<String>, anthropic: bool, model: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            anthropic,
+            url: String::new(),
+            key: "test-key".into(),
+            model: model.into(),
+            timeout: Duration::from_secs(1),
+        }
+    }
+}
+
+/// A DeepL translation result.
+#[derive(Debug, Clone)]
+pub struct DeeplResult {
+    pub text: String,
+    pub detected_source_lang: Option<String>,
+}
+
+/// A provider-call failure. `Status` carries the HTTP code so the fallback core
+/// can tell a transient blip (retry) from a hard fail (fall through).
+#[derive(Debug, thiserror::Error)]
+pub enum LlmError {
+    #[error("http {0}: {1}")]
+    Status(u16, String),
+    #[error("{0}")]
+    Other(String),
+}
+
+impl LlmError {
+    /// A momentary blip worth ONE retry: 429 (rate limit) or 5xx. NOT 456
+    /// (DeepL quota exhausted) or 403 (bad key) — those never recover, so we
+    /// fall straight through to the next key/provider.
+    fn is_transient(&self) -> bool {
+        matches!(self, LlmError::Status(s, _) if *s == 429 || (500..600).contains(s))
+    }
+}
+
+/// The outbound-HTTP seam. `UreqLlm` is the real impl; `FakeLlm` the test double
+/// (both public, mirroring `google.rs`).
+pub trait LlmTransport: Send + Sync {
+    /// One chat completion. `anthropic` on the provider selects the wire format.
+    fn chat(&self, provider: &ChatProvider, messages: &[ChatMessage], max_tokens: u32)
+        -> Result<String, LlmError>;
+
+    /// One DeepL translate call to `url` with `key`.
+    fn translate(
+        &self,
+        key: &str,
+        url: &str,
+        text: &str,
+        target_lang: &str,
+        source_lang: Option<&str>,
+        timeout: Duration,
+    ) -> Result<DeeplResult, LlmError>;
+}
+
+/// The real transport: blocking `ureq`. Callers wrap in `spawn_blocking`.
+pub struct UreqLlm;
+
+impl LlmTransport for UreqLlm {
+    fn chat(
+        &self,
+        p: &ChatProvider,
+        messages: &[ChatMessage],
+        max_tokens: u32,
+    ) -> Result<String, LlmError> {
+        if p.anthropic {
+            call_anthropic(p, messages, max_tokens)
+        } else {
+            call_openai(p, messages, max_tokens)
+        }
+    }
+
+    fn translate(
+        &self,
+        key: &str,
+        url: &str,
+        text: &str,
+        target_lang: &str,
+        source_lang: Option<&str>,
+        timeout: Duration,
+    ) -> Result<DeeplResult, LlmError> {
+        let mut body = serde_json::json!({ "text": [text], "target_lang": target_lang });
+        if let Some(src) = source_lang {
+            body["source_lang"] = serde_json::json!(src);
+        }
+        let req = ureq::post(url)
+            .timeout(timeout)
+            .set("authorization", &format!("DeepL-Auth-Key {key}"))
+            .set("content-type", "application/json");
+        let resp = send_json(req, body)?;
+        let translated = resp["translations"][0]["text"]
+            .as_str()
+            .ok_or_else(|| LlmError::Other(snippet("deepl", &resp)))?
+            .to_string();
+        let detected = resp["translations"][0]["detected_source_language"]
+            .as_str()
+            .map(str::to_string);
+        Ok(DeeplResult { text: translated, detected_source_lang: detected })
+    }
+}
+
+/// OpenAI `chat/completions` wire (OpenRouter, Gemini-compat, Groq, Cerebras, OpenAI).
+fn call_openai(p: &ChatProvider, messages: &[ChatMessage], max_tokens: u32) -> Result<String, LlmError> {
+    let msgs: Vec<_> = messages
+        .iter()
+        .map(|m| serde_json::json!({ "role": m.role, "content": m.content }))
+        .collect();
+    let body = serde_json::json!({ "model": p.model, "max_tokens": max_tokens, "messages": msgs });
+    let req = ureq::post(&p.url)
+        .timeout(p.timeout)
+        .set("authorization", &format!("Bearer {}", p.key))
+        .set("content-type", "application/json");
+    let resp = send_json(req, body)?;
+    resp["choices"][0]["message"]["content"]
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| LlmError::Other(snippet(&p.name, &resp)))
+}
+
+/// Anthropic `/v1/messages` wire — system messages go in a top-level `system`
+/// field, not the `messages` array.
+fn call_anthropic(p: &ChatProvider, messages: &[ChatMessage], max_tokens: u32) -> Result<String, LlmError> {
+    let system = messages
+        .iter()
+        .filter(|m| m.role == "system")
+        .map(|m| m.content.as_str())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let msgs: Vec<_> = messages
+        .iter()
+        .filter(|m| m.role != "system")
+        .map(|m| serde_json::json!({ "role": m.role, "content": m.content }))
+        .collect();
+    let mut body = serde_json::json!({ "model": p.model, "max_tokens": max_tokens, "messages": msgs });
+    if !system.is_empty() {
+        body["system"] = serde_json::json!(system);
+    }
+    let req = ureq::post(&p.url)
+        .timeout(p.timeout)
+        .set("x-api-key", &p.key)
+        .set("anthropic-version", "2023-06-01")
+        .set("content-type", "application/json");
+    let resp = send_json(req, body)?;
+    resp["content"][0]["text"]
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| LlmError::Other(snippet(&p.name, &resp)))
+}
+
+/// Send a JSON body and parse a JSON reply, mapping a non-2xx into
+/// `LlmError::Status` (so the fallback core sees the code) and a transport/parse
+/// failure into `LlmError::Other`.
+fn send_json(req: ureq::Request, body: serde_json::Value) -> Result<serde_json::Value, LlmError> {
+    match req.send_json(body) {
+        Ok(resp) => resp.into_json().map_err(|e| LlmError::Other(e.to_string())),
+        Err(ureq::Error::Status(code, resp)) => {
+            let body = resp.into_string().unwrap_or_default();
+            Err(LlmError::Status(code, body.chars().take(200).collect()))
+        }
+        Err(ureq::Error::Transport(t)) => Err(LlmError::Other(t.to_string())),
+    }
+}
+
+fn snippet(who: &str, resp: &serde_json::Value) -> String {
+    let s: String = resp.to_string().chars().take(200).collect();
+    format!("{who}: no usable text in response: {s}")
+}
+
+// ── State ─────────────────────────────────────────────────────────────────────
+
+/// The AI proxy config, present only when at least one provider is configured
+/// (`AppState.ai = None` → every /v2/ai route answers 501).
+pub struct AiState {
+    /// Chat providers in fallback order (only those with a key present).
+    chat_providers: Vec<ChatProvider>,
+    /// DeepL keys in order; a quota-exhausted key falls through to the next.
+    deepl_keys: Vec<String>,
+    transport: Arc<dyn LlmTransport>,
+}
+
+impl AiState {
+    /// Build from env. `None` when nothing is configured (no chat provider AND
+    /// no DeepL key) — the routes then answer 501, like the Drive broker.
+    pub fn from_env() -> Option<Arc<Self>> {
+        let chat_providers = chat_providers_from_env();
+        let deepl_keys = deepl_keys_from_env();
+        if chat_providers.is_empty() && deepl_keys.is_empty() {
+            eprintln!("ai: not configured (no provider keys) — /v2/ai routes answer 501");
+            return None;
+        }
+        let mut names: Vec<&str> = chat_providers.iter().map(|p| p.name.as_str()).collect();
+        names.dedup();
+        eprintln!(
+            "ai: configured — chat providers [{}], {} deepl key(s)",
+            names.join(", "),
+            deepl_keys.len()
+        );
+        Some(Arc::new(Self { chat_providers, deepl_keys, transport: Arc::new(UreqLlm) }))
+    }
+
+    /// Assemble from explicit parts — the seam for tests (inject a `FakeLlm`).
+    pub fn from_parts(
+        chat_providers: Vec<ChatProvider>,
+        deepl_keys: Vec<String>,
+        transport: Arc<dyn LlmTransport>,
+    ) -> Arc<Self> {
+        Arc::new(Self { chat_providers, deepl_keys, transport })
+    }
+
+    /// The provider list ordered for a profile (fast → Groq/Cerebras first).
+    fn ordered(&self, profile: Profile) -> Vec<ChatProvider> {
+        let mut v = self.chat_providers.clone();
+        if profile == Profile::Fast {
+            // Stable sort keeps each group's configured priority.
+            v.sort_by_key(|p| if p.name == "groq" || p.name == "cerebras" { 0 } else { 1 });
+        }
+        v
+    }
+}
+
+fn env_val(name: &str) -> Option<String> {
+    std::env::var(name).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+}
+
+/// The chat providers configured by env, in fallback order. Each is included
+/// only when its key is present. Mirrors the daemon's old `providers()`.
+fn chat_providers_from_env() -> Vec<ChatProvider> {
+    let mut out = Vec::new();
+
+    // OpenRouter contributes one chain entry per configured model, all sharing
+    // its key, tried before falling through to the next provider.
+    if let Some(key) = env_val("OPENROUTER_API_KEY") {
+        for model in openrouter_models() {
+            out.push(ChatProvider {
+                name: "openrouter".into(),
+                anthropic: false,
+                url: OPENROUTER_URL.into(),
+                key: key.clone(),
+                model,
+                timeout: OPENROUTER_TIMEOUT,
+            });
+        }
+    }
+
+    let mut add = |name: &str, anthropic: bool, url: &str, key_env: &str, model_env: &str, default_model: &str| {
+        if let Some(key) = env_val(key_env) {
+            let model = env_val(model_env).unwrap_or_else(|| default_model.to_string());
+            out.push(ChatProvider {
+                name: name.into(),
+                anthropic,
+                url: url.into(),
+                key,
+                model,
+                timeout: TIMEOUT,
+            });
+        }
+    };
+    add("gemini", false, GEMINI_URL, "GEMINI_API_KEY", "SAVI_GEMINI_MODEL", DEFAULT_GEMINI_MODEL);
+    add("groq", false, GROQ_URL, "GROQ_API_KEY", "SAVI_GROQ_MODEL", DEFAULT_GROQ_MODEL);
+    add("cerebras", false, CEREBRAS_URL, "CEREBRAS_API_KEY", "SAVI_CEREBRAS_MODEL", DEFAULT_CEREBRAS_MODEL);
+    add("openai", false, OPENAI_URL, "OPENAI_API_KEY", "SAVI_OPENAI_MODEL", DEFAULT_OPENAI_MODEL);
+    add("anthropic", true, ANTHROPIC_URL, "SAVI_ANTHROPIC_API_KEY", "SAVI_ANTHROPIC_MODEL", DEFAULT_ANTHROPIC_MODEL);
+    out
+}
+
+/// The OpenRouter model list (override via `SAVI_OPENROUTER_MODEL`, comma/newline).
+fn openrouter_models() -> Vec<String> {
+    match env_val("SAVI_OPENROUTER_MODEL") {
+        Some(s) => {
+            let list: Vec<String> =
+                s.split(['\n', ',']).map(|m| m.trim().to_string()).filter(|m| !m.is_empty()).collect();
+            if list.is_empty() {
+                default_openrouter_models()
+            } else {
+                list
+            }
+        }
+        None => default_openrouter_models(),
+    }
+}
+
+fn default_openrouter_models() -> Vec<String> {
+    DEFAULT_OPENROUTER_MODELS.iter().map(|s| s.to_string()).collect()
+}
+
+/// DeepL keys from `DEEPL_API_KEYS` (comma/newline) plus a single `DEEPL_API_KEY`.
+fn deepl_keys_from_env() -> Vec<String> {
+    let mut keys: Vec<String> = Vec::new();
+    if let Some(list) = env_val("DEEPL_API_KEYS") {
+        keys.extend(list.split([',', '\n']).map(|k| k.trim().to_string()).filter(|k| !k.is_empty()));
+    }
+    if let Some(single) = env_val("DEEPL_API_KEY") {
+        if !keys.contains(&single) {
+            keys.push(single);
+        }
+    }
+    keys
+}
+
+// ── Fallback core (transport-agnostic — the tested logic) ────────────────────
+
+/// Try `f` once, retrying a single time on a transient error (429/5xx). `None`
+/// means "give up on this provider, fall through to the next."
+fn with_retry<T>(f: impl Fn() -> Result<T, LlmError>) -> Option<T> {
+    for attempt in 0..2 {
+        match f() {
+            Ok(v) => return Some(v),
+            Err(e) => {
+                eprintln!("savi ai: {e}");
+                if attempt == 0 && e.is_transient() {
+                    continue;
+                }
+                return None;
+            }
+        }
+    }
+    None
+}
+
+/// Run the chat chain: first provider that returns non-empty text wins.
+fn run_chat(
+    transport: &dyn LlmTransport,
+    providers: &[ChatProvider],
+    messages: &[ChatMessage],
+    max_tokens: u32,
+) -> Option<ChatResponse> {
+    for p in providers {
+        if let Some(text) = with_retry(|| transport.chat(p, messages, max_tokens)) {
+            let text = text.trim().to_string();
+            if !text.is_empty() {
+                return Some(ChatResponse { text, provider: p.name.clone(), model: p.model.clone() });
+            }
+        }
+    }
+    None
+}
+
+/// Run the translate chain: DeepL keys in order (quota/hard-fail → next key),
+/// then the LLM chain as a final fallback.
+fn run_translate(ai: &AiState, req: &TranslateRequest) -> Option<TranslateResponse> {
+    let target = deepl_target(&req.target_lang);
+    let source = req.source_lang.as_deref().map(deepl_source);
+    for key in &ai.deepl_keys {
+        let url = deepl_url(key);
+        let out = with_retry(|| {
+            ai.transport.translate(key, url, &req.text, &target, source.as_deref(), DEEPL_TIMEOUT)
+        });
+        if let Some(r) = out {
+            return Some(TranslateResponse {
+                text: r.text,
+                provider: "deepl".into(),
+                detected_source_lang: r.detected_source_lang,
+            });
+        }
+    }
+    // LLM fallback — translation is short + interactive, so prefer fast providers.
+    let messages = translate_messages(&req.text, &req.target_lang, req.source_lang.as_deref());
+    let chat = run_chat(ai.transport.as_ref(), &ai.ordered(Profile::Fast), &messages, TRANSLATE_MAX_TOKENS)?;
+    Some(TranslateResponse {
+        text: chat.text,
+        provider: format!("llm:{}", chat.provider),
+        detected_source_lang: None,
+    })
+}
+
+fn translate_messages(text: &str, target_lang: &str, source_lang: Option<&str>) -> Vec<ChatMessage> {
+    let from = source_lang.map(|s| format!(" from {s}")).unwrap_or_default();
+    vec![
+        ChatMessage {
+            role: "system".into(),
+            content: "You are a professional translator. Translate the user's text accurately and \
+                      naturally. Output ONLY the translation — no quotes, notes, or explanation."
+                .into(),
+        },
+        ChatMessage {
+            role: "user".into(),
+            content: format!("Translate the following{from} into {target_lang}:\n\n{text}"),
+        },
+    ]
+}
+
+/// DeepL free keys carry a `:fx` suffix and use the free host.
+fn deepl_url(key: &str) -> &'static str {
+    if key.ends_with(":fx") {
+        DEEPL_FREE_URL
+    } else {
+        DEEPL_PRO_URL
+    }
+}
+
+/// DeepL target code: base subtag uppercased; `en` needs a regional variant
+/// (bare `EN` is deprecated as a target).
+fn deepl_target(lang: &str) -> String {
+    let base = lang.split(['-', '_']).next().unwrap_or(lang).trim().to_ascii_lowercase();
+    match base.as_str() {
+        "en" => "EN-US".into(),
+        other => other.to_ascii_uppercase(),
+    }
+}
+
+/// DeepL source code: base subtag uppercased (`ES`, `JA`, `EN`).
+fn deepl_source(lang: &str) -> String {
+    lang.split(['-', '_']).next().unwrap_or(lang).trim().to_ascii_uppercase()
+}
+
+// ── Handlers ──────────────────────────────────────────────────────────────────
+
+/// The `Option<AiState>` gate: 501 when the deployment configured no keys.
+fn configured(state: &AppState) -> Result<Arc<AiState>, ApiError> {
+    state
+        .ai
+        .clone()
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_IMPLEMENTED, "AI is not configured on this deployment"))
+}
+
+/// `POST /v2/ai/chat` — proxy an LLM completion through the provider chain.
+pub async fn chat(
+    State(state): State<Arc<AppState>>,
+    AuthUser(_user): AuthUser,
+    Json(req): Json<ChatRequest>,
+) -> ApiResult<Json<ChatResponse>> {
+    let ai = configured(&state)?;
+    if req.messages.is_empty() {
+        return Err(ApiError::bad_request("messages must not be empty"));
+    }
+    if ai.chat_providers.is_empty() {
+        return Err(ApiError::new(StatusCode::BAD_GATEWAY, "no chat provider is configured"));
+    }
+    let out = tokio::task::spawn_blocking(move || {
+        let max_tokens = req.max_tokens.unwrap_or(DEFAULT_CHAT_MAX_TOKENS).min(MAX_TOKENS_CAP);
+        run_chat(ai.transport.as_ref(), &ai.ordered(req.profile), &req.messages, max_tokens)
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("ai chat task: {e}")))?;
+    out.map(Json)
+        .ok_or_else(|| ApiError::new(StatusCode::BAD_GATEWAY, "all AI providers failed"))
+}
+
+/// `POST /v2/ai/translate` — DeepL-first translation with LLM fallback.
+pub async fn translate(
+    State(state): State<Arc<AppState>>,
+    AuthUser(_user): AuthUser,
+    Json(req): Json<TranslateRequest>,
+) -> ApiResult<Json<TranslateResponse>> {
+    let ai = configured(&state)?;
+    if req.text.trim().is_empty() {
+        return Err(ApiError::bad_request("text must not be empty"));
+    }
+    if req.target_lang.trim().is_empty() {
+        return Err(ApiError::bad_request("targetLang is required"));
+    }
+    if ai.deepl_keys.is_empty() && ai.chat_providers.is_empty() {
+        return Err(ApiError::new(StatusCode::BAD_GATEWAY, "no translation provider is configured"));
+    }
+    let out = tokio::task::spawn_blocking(move || run_translate(&ai, &req))
+        .await
+        .map_err(|e| ApiError::internal(format!("ai translate task: {e}")))?;
+    out.map(Json)
+        .ok_or_else(|| ApiError::new(StatusCode::BAD_GATEWAY, "all translation providers failed"))
+}
+
+// ── Test double ───────────────────────────────────────────────────────────────
+
+/// In-memory fake transport for tests: scripted per provider-name / DeepL-key,
+/// recording call order so fallback + retry are assertable. Public (not
+/// `#[cfg(test)]`) so integration tests in `tests/` can use it, like `FakeGoogle`.
+#[derive(Default)]
+pub struct FakeLlm {
+    chat: std::collections::HashMap<String, Result<String, u16>>,
+    deepl: std::collections::HashMap<String, Result<(String, Option<String>), u16>>,
+    chat_log: std::sync::Mutex<Vec<String>>,
+    deepl_log: std::sync::Mutex<Vec<String>>,
+}
+
+impl FakeLlm {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Script a provider's response: `Ok(text)` or `Err(http_status)`.
+    pub fn with_chat(mut self, provider: &str, resp: Result<&str, u16>) -> Self {
+        self.chat.insert(provider.into(), resp.map(str::to_string));
+        self
+    }
+
+    /// Script a DeepL key's response: `Ok((text, detected))` or `Err(status)`.
+    pub fn with_deepl(mut self, key: &str, resp: Result<(&str, Option<&str>), u16>) -> Self {
+        self.deepl
+            .insert(key.into(), resp.map(|(t, d)| (t.to_string(), d.map(str::to_string))));
+        self
+    }
+
+    /// Provider names in the order `chat` was called (proves fallback + retry).
+    pub fn chat_calls(&self) -> Vec<String> {
+        self.chat_log.lock().unwrap().clone()
+    }
+
+    /// DeepL keys in the order `translate` was called.
+    pub fn deepl_calls(&self) -> Vec<String> {
+        self.deepl_log.lock().unwrap().clone()
+    }
+}
+
+impl LlmTransport for FakeLlm {
+    fn chat(&self, p: &ChatProvider, _messages: &[ChatMessage], _max_tokens: u32) -> Result<String, LlmError> {
+        self.chat_log.lock().unwrap().push(p.name.clone());
+        match self.chat.get(&p.name) {
+            Some(Ok(t)) => Ok(t.clone()),
+            Some(Err(s)) => Err(LlmError::Status(*s, "fake".into())),
+            None => Err(LlmError::Other(format!("fake: unscripted provider {}", p.name))),
+        }
+    }
+
+    fn translate(
+        &self,
+        key: &str,
+        _url: &str,
+        _text: &str,
+        _target: &str,
+        _source: Option<&str>,
+        _timeout: Duration,
+    ) -> Result<DeeplResult, LlmError> {
+        self.deepl_log.lock().unwrap().push(key.to_string());
+        match self.deepl.get(key) {
+            Some(Ok((t, d))) => Ok(DeeplResult { text: t.clone(), detected_source_lang: d.clone() }),
+            Some(Err(s)) => Err(LlmError::Status(*s, "fake".into())),
+            None => Err(LlmError::Other("fake: unscripted deepl key".into())),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn msgs() -> Vec<ChatMessage> {
+        vec![ChatMessage { role: "user".into(), content: "hi".into() }]
+    }
+
+    fn chain() -> Vec<ChatProvider> {
+        vec![
+            ChatProvider::new("openrouter", false, "qwen"),
+            ChatProvider::new("groq", false, "llama"),
+            ChatProvider::new("openai", false, "gpt"),
+        ]
+    }
+
+    #[test]
+    fn chat_falls_through_to_the_first_success() {
+        let fake = FakeLlm::new()
+            .with_chat("openrouter", Err(500))
+            .with_chat("groq", Ok("answer"));
+        let out = run_chat(&fake, &chain(), &msgs(), 100).unwrap();
+        assert_eq!(out.text, "answer");
+        assert_eq!(out.provider, "groq");
+        // openrouter retried once (transient 500) → called twice, then groq.
+        assert_eq!(fake.chat_calls(), vec!["openrouter", "openrouter", "groq"]);
+    }
+
+    #[test]
+    fn chat_does_not_retry_a_non_transient_error() {
+        let fake = FakeLlm::new()
+            .with_chat("openrouter", Err(400)) // client error → no retry
+            .with_chat("groq", Ok("answer"));
+        let out = run_chat(&fake, &chain(), &msgs(), 100).unwrap();
+        assert_eq!(out.provider, "groq");
+        assert_eq!(fake.chat_calls(), vec!["openrouter", "groq"], "400 must not retry");
+    }
+
+    #[test]
+    fn chat_all_fail_returns_none() {
+        let fake = FakeLlm::new()
+            .with_chat("openrouter", Err(500))
+            .with_chat("groq", Err(500))
+            .with_chat("openai", Err(500));
+        assert!(run_chat(&fake, &chain(), &msgs(), 100).is_none());
+    }
+
+    #[test]
+    fn fast_profile_prefers_groq_and_cerebras() {
+        let ai = AiState::from_parts(
+            vec![
+                ChatProvider::new("openrouter", false, "qwen"),
+                ChatProvider::new("cerebras", false, "llama"),
+                ChatProvider::new("groq", false, "llama"),
+            ],
+            vec![],
+            Arc::new(FakeLlm::new()),
+        );
+        let fast: Vec<_> = ai.ordered(Profile::Fast).into_iter().map(|p| p.name).collect();
+        assert_eq!(fast, vec!["cerebras", "groq", "openrouter"]);
+        let quality: Vec<_> = ai.ordered(Profile::Quality).into_iter().map(|p| p.name).collect();
+        assert_eq!(quality, vec!["openrouter", "cerebras", "groq"], "quality keeps configured order");
+    }
+
+    #[test]
+    fn translate_uses_first_deepl_key() {
+        let ai = AiState::from_parts(
+            chain(),
+            vec!["k1".into(), "k2".into()],
+            Arc::new(FakeLlm::new().with_deepl("k1", Ok(("hola", Some("EN"))))),
+        );
+        let req = TranslateRequest { text: "hi".into(), target_lang: "es".into(), source_lang: None };
+        let out = run_translate(&ai, &req).unwrap();
+        assert_eq!(out.text, "hola");
+        assert_eq!(out.provider, "deepl");
+        assert_eq!(out.detected_source_lang.as_deref(), Some("EN"));
+    }
+
+    #[test]
+    fn translate_falls_through_exhausted_deepl_keys_then_to_llm() {
+        // k1 quota (456, no retry), k2 quota → LLM fallback (groq answers).
+        let fake = FakeLlm::new()
+            .with_deepl("k1", Err(456))
+            .with_deepl("k2", Err(456))
+            .with_chat("openrouter", Err(500))
+            .with_chat("groq", Ok("hola (llm)"));
+        let ai = AiState::from_parts(chain(), vec!["k1".into(), "k2".into()], Arc::new(fake));
+        let req = TranslateRequest { text: "hi".into(), target_lang: "es".into(), source_lang: None };
+        let out = run_translate(&ai, &req).unwrap();
+        assert_eq!(out.text, "hola (llm)");
+        assert_eq!(out.provider, "llm:groq");
+        assert_eq!(out.detected_source_lang, None);
+    }
+
+    #[test]
+    fn translate_429_on_deepl_retries_once_then_next_key() {
+        // Keep an Arc<FakeLlm> handle so the call log is inspectable after the
+        // fake is shared into AiState (Arc<FakeLlm> coerces to Arc<dyn LlmTransport>).
+        let fake = Arc::new(
+            FakeLlm::new()
+                .with_deepl("k1", Err(429)) // rate limit → retry once, still fails
+                .with_deepl("k2", Ok(("hola", None))),
+        );
+        let ai = AiState::from_parts(vec![], vec!["k1".into(), "k2".into()], fake.clone());
+        let req = TranslateRequest { text: "hi".into(), target_lang: "ES".into(), source_lang: None };
+        let out = run_translate(&ai, &req).unwrap();
+        assert_eq!(out.text, "hola");
+        assert_eq!(out.provider, "deepl");
+        // k1 hit twice (429 is transient → one retry), then k2 once.
+        assert_eq!(fake.deepl_calls(), vec!["k1", "k1", "k2"]);
+    }
+
+    #[test]
+    fn deepl_url_selects_free_for_fx_keys() {
+        assert_eq!(deepl_url("abc:fx"), DEEPL_FREE_URL);
+        assert_eq!(deepl_url("abc"), DEEPL_PRO_URL);
+    }
+
+    #[test]
+    fn deepl_lang_codes_map_correctly() {
+        assert_eq!(deepl_target("es"), "ES");
+        assert_eq!(deepl_target("en"), "EN-US");
+        assert_eq!(deepl_target("ja-JP"), "JA");
+        assert_eq!(deepl_source("en"), "EN");
+    }
+}

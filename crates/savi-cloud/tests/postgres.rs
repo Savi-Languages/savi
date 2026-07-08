@@ -51,3 +51,37 @@ async fn ingest_pull_streams_roundtrip_on_real_postgres() {
     assert_eq!(encs.len(), 3);
     assert_eq!(acts.len(), 2);
 }
+
+/// SV-16 Part B: settings decompose into typed scalar rows and reassemble on
+/// read, with atomic top-key-level LWW — all through the real Postgres SQL.
+#[tokio::test]
+async fn settings_decompose_roundtrip_on_real_postgres() {
+    let Some(store) = connect().await else {
+        eprintln!("DATABASE_URL unset — skipping Postgres settings test");
+        return;
+    };
+    let user = format!("itest-{}", uuid::Uuid::new_v4());
+    let v = serde_json::json!({ "enabled": true, "vaultPath": "Learning/Savi", "vaultFolderId": null });
+
+    let row = store.put_setting(&user, "audioSync", v.clone(), 1000).await.unwrap();
+    assert_eq!(row.value, v, "put returns the reassembled object");
+    assert_eq!(row.version, 1);
+    assert_eq!(row.updated_at_ms, 1000);
+
+    // GET reassembles the identical object from the leaf rows.
+    let all = store.settings(&user).await.unwrap();
+    assert_eq!(all["audioSync"].value, v);
+
+    // A stale write is rejected atomically — returns the winner, no version bump.
+    let stale =
+        store.put_setting(&user, "audioSync", serde_json::json!({ "enabled": false }), 500).await.unwrap();
+    assert_eq!(stale.value, v, "stale write must not apply");
+    assert_eq!(stale.version, 1);
+
+    // A newer write that drops a field removes that leaf; version bumps.
+    let v2 = serde_json::json!({ "enabled": false });
+    let row2 = store.put_setting(&user, "audioSync", v2.clone(), 2000).await.unwrap();
+    assert_eq!(row2.value, v2);
+    assert_eq!(row2.version, 2);
+    assert_eq!(store.settings(&user).await.unwrap()["audioSync"].value, v2);
+}

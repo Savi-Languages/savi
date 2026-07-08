@@ -201,6 +201,17 @@ export interface DictResponse {
   entries: DictEntry[];
 }
 
+// ── AI translation (POST /v2/ai/translate) — cloud AI proxy (SV-16) ──────
+
+export interface TranslateResponse {
+  /** The translated text. */
+  text: string;
+  /** Which provider served it: "deepl" or "llm:<provider>". */
+  provider: string;
+  /** DeepL's detected source language (uppercase ISO), when it served the call. */
+  detectedSourceLang?: string;
+}
+
 // ── Synthesis (GET /v2/episodes/{id}/synthesis) ─────────────────────────
 
 export interface SynthesisEntry {
