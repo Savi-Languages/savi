@@ -1,0 +1,11 @@
+# Keep the Docker/Cloud Build context small and clean. The image builds
+# savi-cloud from source inside the container, so host build artifacts,
+# JS deps, VCS, and secrets must NOT be copied in.
+target
+**/target
+node_modules
+**/node_modules
+**/dist
+.git
+**/.env
+**/*.local

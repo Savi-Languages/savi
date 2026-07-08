@@ -1,0 +1,57 @@
+// App-wide singletons (module-level, never recreated on re-render — same
+// posture as ondoku's audioPlayer singleton).
+
+import { ApiClient } from "./api";
+import { DriveClient } from "./drive";
+import { EpisodeCache } from "./episodeCache";
+import { OfflineQueue, createQueueStore } from "./offlineQueue";
+import { PlaybackPositions } from "./playbackPosition";
+
+// TWO backends. `api` = the CLOUD (words report + mark-known — the source of
+// truth). `daemonApi` = the LOCAL DAEMON (re-listen: episodes, audio, synthesis,
+// takes, and the heard/flag playback events). The desktop host points daemonApi
+// at its embedded daemon; on web it stays unconfigured until the cloud-audio PR
+// gives re-listen a cloud source. Keeping them separate is why an episodes
+// failure now names the daemon and a words failure names the cloud.
+export const api = new ApiClient();
+// Own storage namespace — sharing keys with `api` clobbered the daemon's LAN
+// token with the cloud JWT (daemon then 401'd every re-listen call).
+export const daemonApi = new ApiClient({ storagePrefix: "savi.daemon." });
+export const queue = new OfflineQueue(createQueueStore());
+
+/** The user's own Google Drive, for audio sync. The access token is minted by
+ *  the cloud broker (`api.getDriveToken`) and held only in memory. The desktop
+ *  host swaps in the Tauri fetch (googleapis.com is on its allowlist); web uses
+ *  the browser's fetch (Drive v3 supports CORS). */
+export const drive = new DriveClient({
+  mintToken: () => api.getDriveToken(),
+  fetchFn: (input, init) => fetch(input, init),
+});
+
+/** Per-episode resume points (localStorage), so a reload picks up where the
+ *  listener left off instead of restarting at 0. */
+export const positions = new PlaybackPositions();
+
+/**
+ * Offline episode downloads (Cache API). Audio lives on the daemon, so
+ * baseUrl/token come from daemonApi (read per call so settings changes apply
+ * without a reload); `caches` is absent in non-secure contexts (plain-http LAN
+ * dev), where downloads degrade to unavailable.
+ */
+export const episodeCache = new EpisodeCache({
+  cacheStorage: () => (typeof caches !== "undefined" ? caches : null),
+  fetchFn: (input, init) => fetch(input, init),
+  getBaseUrl: () => daemonApi.baseUrl,
+  getToken: () => daemonApi.token,
+});
+
+/**
+ * Fire-and-forget drain. Safe to call after every enqueue and on 'online':
+ * OfflineQueue.drain is single-flight and stops on the first failure, so
+ * spamming this is cheap. Routes markKnown → cloud, heard/flag → daemon.
+ */
+export function drainSoon(): void {
+  void queue.drain(api, daemonApi).catch(() => {
+    // A backend was unreachable — events stay queued for the next drain.
+  });
+}

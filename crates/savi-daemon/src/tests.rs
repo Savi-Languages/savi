@@ -1,0 +1,1684 @@
+//! Route tests over `tower::oneshot` — no sockets, no TLS (TLS binding is
+//! the shell's concern). A fake whitespace analyzer registered as "xx"
+//! keeps the default loop independent of the embedded JA dictionary; the
+//! production JaAnalyzer path is covered by savi-core's ja-gated tests.
+
+use std::sync::{Arc, Mutex};
+
+use axum::body::Body;
+use axum::http::{header, Request, StatusCode};
+use http_body_util::BodyExt;
+use tower::ServiceExt;
+
+use savi_core::analyzer::{AnalyzedToken, Analyzer};
+use savi_core::encounter::{LearningAction, TokenEncounter};
+use crate::store::EventStore;
+use savi_core::vocab::{Bucket, EventLog};
+
+use super::*;
+
+const TOKEN: &str = "test-token";
+
+struct FakeAnalyzer;
+
+impl Analyzer for FakeAnalyzer {
+    fn lang(&self) -> &'static str {
+        "xx"
+    }
+
+    fn analyze(&self, text: &str) -> Vec<AnalyzedToken> {
+        text.split_whitespace()
+            .map(|w| AnalyzedToken {
+                surface: w.into(),
+                lemma: w.into(),
+                pos: if w.starts_with("noise_") { "記号".into() } else { "名詞".into() },
+                pos_sub: "一般".into(),
+                reading: Some(format!("yomi-{w}")),
+            })
+            .collect()
+    }
+}
+
+struct TestEnv {
+    state: Arc<AppState>,
+    // `None` for capture-route envs, whose library lives under a leaked,
+    // process-stable base (see `capture_test_env`) so the global
+    // `CaptureManager` OnceLock root is never yanked by a TempDir drop.
+    _library: Option<tempfile::TempDir>,
+}
+
+fn make_state(library_dir: PathBuf) -> Arc<AppState> {
+    let config = ServerConfig {
+        db_path: library_dir.join("savi.db"),
+        library_dir,
+        token: TOKEN.into(),
+        default_lang: "xx".into(),
+        anki_url: "http://127.0.0.1:1".into(), // nothing listens — upstream errors only
+    };
+    let store = EventStore::open(&config.db_path).unwrap();
+    let analyzers = AnalyzerRegistry::new();
+    analyzers.preload("xx", Arc::new(FakeAnalyzer));
+    Arc::new(AppState {
+        store: Mutex::new(store),
+        analyzers,
+        config,
+        trust: auth_jwt::TrustState::default(),
+    })
+}
+
+fn test_env() -> TestEnv {
+    let library = tempfile::tempdir().unwrap();
+    let state = make_state(library.path().to_path_buf());
+    TestEnv { state, _library: Some(library) }
+}
+
+/// Env for tests that drive `CaptureManager::global()`. That manager is a
+/// process-wide `OnceLock` keyed off the FIRST caller's library root, so if
+/// that root were a per-test `TempDir` a concurrent test dropping its TempDir
+/// could delete the directory mid-flight (→ spurious 500s). We anchor capture
+/// libraries under a single leaked base dir that lives for the whole test
+/// process; each env still gets a unique subdir for store/sidecar isolation.
+fn capture_test_env() -> TestEnv {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static BASE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    // `keep()` leaks the TempDir (no auto-cleanup) so the dir backing the
+    // global CaptureManager root survives the whole process.
+    let base = BASE.get_or_init(|| tempfile::tempdir().unwrap().keep());
+    let n = SEQ.fetch_add(1, Ordering::Relaxed);
+    let library = base.join(format!("cap-env-{n}"));
+    std::fs::create_dir_all(&library).unwrap();
+    TestEnv { state: make_state(library), _library: None }
+}
+
+fn write_sidecar(env: &TestEnv, id: &str, lang: Option<&str>, lines: &[(usize, &str, i64, i64)]) {
+    let lines_json: Vec<serde_json::Value> = lines
+        .iter()
+        .map(|(index, text, start, end)| {
+            serde_json::json!({
+                "index": index, "text": text,
+                "startMs": start, "endMs": end, "sourceStartMs": start
+            })
+        })
+        .collect();
+    let sidecar = serde_json::json!({
+        "title": id, "source": null, "lang": lang,
+        "spans": [], "lines": lines_json
+    });
+    let path = env.state.sidecar_path(id);
+    // Subfolder ids (`Show/Ep`) need their show dir created first.
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    std::fs::write(path, serde_json::to_string_pretty(&sidecar).unwrap()).unwrap();
+}
+
+async fn send(env: &TestEnv, req: Request<Body>) -> (StatusCode, serde_json::Value) {
+    let res = build_router(env.state.clone()).oneshot(req).await.unwrap();
+    let status = res.status();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    let value = if bytes.is_empty() {
+        serde_json::Value::Null
+    } else {
+        serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null)
+    };
+    (status, value)
+}
+
+fn get(uri: &str) -> Request<Body> {
+    Request::builder()
+        .uri(uri)
+        .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+        .body(Body::empty())
+        .unwrap()
+}
+
+fn post_json(uri: &str, body: serde_json::Value) -> Request<Body> {
+    Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap()
+}
+
+// ── Auth ─────────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn auth_rejects_missing_and_wrong_tokens() {
+    let env = test_env();
+
+    let bare = Request::builder().uri("/v2/health").body(Body::empty()).unwrap();
+    let (status, _) = send(&env, bare).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let wrong = Request::builder()
+        .uri("/v2/health")
+        .header(header::AUTHORIZATION, "Bearer nope")
+        .body(Body::empty())
+        .unwrap();
+    let (status, _) = send(&env, wrong).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+/// GET with a JWT bearer instead of the LAN token (the extension's port
+/// discovery probes `/v2/health` this way once signed in).
+fn get_jwt(uri: &str, jwt: &str) -> Request<Body> {
+    Request::builder()
+        .uri(uri)
+        .header(header::AUTHORIZATION, format!("Bearer {jwt}"))
+        .body(Body::empty())
+        .unwrap()
+}
+
+#[tokio::test]
+async fn auth_trust_provisions_owner_jwt_auth() {
+    let env = test_env();
+    let owner_jwt = auth_jwt::test_keys::token("owner-sub");
+
+    // Before provisioning: only the LAN token works.
+    let (status, _) = send(&env, get_jwt("/v2/health", &owner_jwt)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Provision trust — authenticated by the LAN token (post_json carries it).
+    let (status, body) = send(
+        &env,
+        post_json(
+            "/v2/auth/trust",
+            serde_json::json!({ "jwks": auth_jwt::test_keys::jwks(), "ownerSub": "owner-sub" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["keys"], 1);
+
+    // The owner's JWT now authenticates — /v2/health included (port discovery).
+    let (status, body) = send(&env, get_jwt("/v2/health", &owner_jwt)).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["ok"], true);
+    let (status, _) = send(&env, get_jwt("/v2/episodes", &owner_jwt)).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // ...but a different account's (validly signed) JWT does not.
+    let other = auth_jwt::test_keys::token("someone-else");
+    let (status, _) = send(&env, get_jwt("/v2/health", &other)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // And the LAN token keeps working (transition path + provisioning secret).
+    let (status, _) = send(&env, get("/v2/health")).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn auth_trust_requires_a_credential_and_valid_body() {
+    let env = test_env();
+
+    // No credential → the middleware rejects the trust call itself.
+    let unauthed = Request::builder()
+        .method("POST")
+        .uri("/v2/auth/trust")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            serde_json::json!({ "jwks": auth_jwt::test_keys::jwks(), "ownerSub": "x" }).to_string(),
+        ))
+        .unwrap();
+    let (status, _) = send(&env, unauthed).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Authed but useless payloads → 400, and JWT auth stays fail-closed.
+    let (status, _) = send(
+        &env,
+        post_json("/v2/auth/trust", serde_json::json!({ "jwks": { "keys": [] }, "ownerSub": "x" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = send(
+        &env,
+        post_json(
+            "/v2/auth/trust",
+            serde_json::json!({ "jwks": auth_jwt::test_keys::jwks(), "ownerSub": "" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) =
+        send(&env, get_jwt("/v2/health", &auth_jwt::test_keys::token("x"))).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn auth_rejects_jwt_in_the_query_string() {
+    // `?token=` is the <audio> fallback and stays LAN-token-only: a JWT in a
+    // URL would leak into logs/history, so it must NOT authenticate there.
+    let env = test_env();
+    let jwt = auth_jwt::test_keys::token("owner-sub");
+    let (status, _) = send(
+        &env,
+        post_json(
+            "/v2/auth/trust",
+            serde_json::json!({ "jwks": auth_jwt::test_keys::jwks(), "ownerSub": "owner-sub" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let via_query = Request::builder()
+        .uri(format!("/v2/health?token={jwt}"))
+        .body(Body::empty())
+        .unwrap();
+    let (status, _) = send(&env, via_query).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+// ── Episode transcript (hover-only gist source) ──────────────────────────
+
+#[tokio::test]
+async fn episode_transcript_is_stored_and_read_back() {
+    let env = test_env();
+    let srt = "1\n00:00:00,500 --> 00:00:02,000\nこんにちは\n\n2\n00:00:03,000 --> 00:00:04,000\n元気ですか\n";
+    let (status, body) = send(
+        &env,
+        post_json(
+            "/v2/episode/transcript",
+            serde_json::json!({ "episodeId": "netflix:12345", "content": srt, "format": "srt" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["ok"], true);
+
+    // Written where episode_transcript() reads from (captureId = safe(episodeId)).
+    let path =
+        env.state.config.library_dir.join(".episodes").join("netflix_12345").join("subtitles.srt");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), srt);
+
+    // ...and the mine path's transcript reader picks it up.
+    let lines = episode_transcript(&env.state.config.library_dir, "netflix:12345").unwrap();
+    assert_eq!(lines, vec!["こんにちは".to_string(), "元気ですか".to_string()]);
+}
+
+#[tokio::test]
+async fn episode_transcript_rejects_empty_and_sanitizes_format() {
+    let env = test_env();
+    // Blank content → 400.
+    let (status, _) = send(
+        &env,
+        post_json("/v2/episode/transcript", serde_json::json!({ "episodeId": "x", "content": "  " })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // A hostile `format` can't escape the episode dir — it's coerced to srt.
+    let (status, _) = send(
+        &env,
+        post_json(
+            "/v2/episode/transcript",
+            serde_json::json!({
+                "episodeId": "y",
+                "content": "1\n00:00:00,000 --> 00:00:01,000\nhi\n",
+                "format": "../../evil"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(env.state.config.library_dir.join(".episodes/y/subtitles.srt").exists());
+}
+
+#[tokio::test]
+async fn auth_accepts_header_and_query_token() {
+    let env = test_env();
+
+    let (status, body) = send(&env, get("/v2/health")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["ok"], true);
+
+    let query = Request::builder()
+        .uri(format!("/v2/health?token={TOKEN}"))
+        .body(Body::empty())
+        .unwrap();
+    let (status, _) = send(&env, query).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+// ── Id validation ────────────────────────────────────────────────────────
+
+#[test]
+fn valid_id_accepts_flat_and_one_level_rejects_traversal() {
+    // Accept: flat legacy ids and one-level `Show/Ep` subpaths.
+    for ok in ["ep1", "Show/Ep", "ep-test", "ep_1", "My Show/Chapter 1", "呪術廻戦/第1話"] {
+        assert!(valid_id(ok), "expected valid: {ok:?}");
+    }
+    // Reject: traversal, absolute/trailing slashes, too-deep, dotfiles, empties.
+    for bad in [
+        "", ".", "..", "../x", "a/..", "a/b/c", "/x", "x/", ".hidden", "Show/.hidden", "a\\b",
+        "..\\x", "a/b/", "/", "//",
+    ] {
+        assert!(!valid_id(bad), "expected invalid: {bad:?}");
+    }
+}
+
+#[test]
+fn normalize_lang_collapses_track_variants_to_base() {
+    assert_eq!(normalize_lang("ja"), "ja");
+    assert_eq!(normalize_lang("ja-CC"), "ja");
+    assert_eq!(normalize_lang("JA-CC"), "ja");
+    assert_eq!(normalize_lang("es-419"), "es");
+    assert_eq!(normalize_lang("xx_YY"), "xx");
+    assert_eq!(normalize_lang(""), "");
+}
+
+// ── Episodes ─────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn episodes_lists_library_with_metadata() {
+    let env = test_env();
+    write_sidecar(&env, "ep1", Some("xx"), &[(0, "hola mundo", 0, 1500), (1, "adios", 2000, 3000)]);
+    write_sidecar(&env, "ep2", None, &[(0, "solo", 0, 900)]);
+
+    let (status, body) = send(&env, get("/v2/episodes")).await;
+    assert_eq!(status, StatusCode::OK);
+    let eps = body["episodes"].as_array().unwrap();
+    assert_eq!(eps.len(), 2);
+    assert_eq!(eps[0]["id"], "ep1");
+    assert_eq!(eps[0]["lineCount"], 2);
+    assert_eq!(eps[0]["durationMs"], 3000);
+    assert_eq!(eps[1]["lang"], serde_json::Value::Null);
+}
+
+#[tokio::test]
+async fn episodes_lists_both_subfolder_and_flat_legacy_ids() {
+    let env = test_env();
+    // Flat legacy episode at the library root…
+    write_sidecar(&env, "legacy-ep", Some("xx"), &[(0, "hola", 0, 1000)]);
+    // …and two captured episodes nested under per-show folders.
+    write_sidecar(&env, "My Show/Chapter One", Some("xx"), &[(0, "uno", 0, 1500), (1, "dos", 1500, 3300)]);
+    write_sidecar(&env, "Other Show/Pilot", None, &[(0, "tres", 0, 700)]);
+
+    let (status, body) = send(&env, get("/v2/episodes")).await;
+    assert_eq!(status, StatusCode::OK);
+    let eps = body["episodes"].as_array().unwrap();
+    let ids: Vec<&str> = eps.iter().map(|e| e["id"].as_str().unwrap()).collect();
+    // Sorted by id; subfolder ids are the relative `<show>/<ep>` path.
+    assert_eq!(ids, vec!["My Show/Chapter One", "Other Show/Pilot", "legacy-ep"]);
+
+    let chapter = eps.iter().find(|e| e["id"] == "My Show/Chapter One").unwrap();
+    assert_eq!(chapter["lineCount"], 2);
+    assert_eq!(chapter["durationMs"], 3300);
+}
+
+#[tokio::test]
+async fn synthesis_and_audio_resolve_a_subfolder_id() {
+    let env = test_env();
+    // A captured episode lives under `<library>/<show>/<ep>.*`.
+    write_sidecar(&env, "My Show/Chapter One", Some("xx"), &[(0, "kotoba mono", 0, 2000)]);
+    std::fs::write(env.state.audio_path("My Show/Chapter One"), b"0123456789").unwrap();
+
+    // The slash inside the id is sent percent-encoded (`%2F`) so it stays one
+    // path segment for `{id}` to capture; axum decodes it back to "My Show/
+    // Chapter One" in the Path extractor. Spaces are `%20`.
+    let (status, body) = send(&env, get("/v2/episodes/My%20Show%2FChapter%20One/synthesis")).await;
+    assert_eq!(status, StatusCode::OK, "synthesis body: {body}");
+    assert_eq!(body["episodeId"], "My Show/Chapter One");
+    assert_eq!(body["new"].as_array().unwrap().len(), 2); // kotoba mono
+
+    // audio serves the nested file, with Range support.
+    let (status, _) = send(&env, get("/v2/episodes/My%20Show%2FChapter%20One/audio")).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let ranged = Request::builder()
+        .uri("/v2/episodes/My%20Show%2FChapter%20One/audio")
+        .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+        .header(header::RANGE, "bytes=0-3")
+        .body(Body::empty())
+        .unwrap();
+    let res = build_router(env.state.clone()).oneshot(ranged).await.unwrap();
+    assert_eq!(res.status(), StatusCode::PARTIAL_CONTENT);
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(&bytes[..], b"0123");
+}
+
+#[tokio::test]
+async fn get_episode_returns_sidecar_and_404s_unknown() {
+    let env = test_env();
+    write_sidecar(&env, "ep1", Some("xx"), &[(0, "hola", 0, 1000)]);
+
+    let (status, body) = send(&env, get("/v2/episodes/ep1")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["lines"][0]["text"], "hola");
+
+    let (status, _) = send(&env, get("/v2/episodes/nope")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn audio_serves_ranges() {
+    let env = test_env();
+    std::fs::write(env.state.audio_path("ep1"), b"0123456789").unwrap();
+
+    let (status, _) = send(&env, get("/v2/episodes/ep1/audio")).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let ranged = Request::builder()
+        .uri("/v2/episodes/ep1/audio")
+        .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+        .header(header::RANGE, "bytes=0-3")
+        .body(Body::empty())
+        .unwrap();
+    let res = build_router(env.state.clone()).oneshot(ranged).await.unwrap();
+    assert_eq!(res.status(), StatusCode::PARTIAL_CONTENT);
+    // audio/mp4, NOT the extension-guessed audio/m4a — WebKit/AVFoundation
+    // rejects the latter (the desktop webview's player broke on it).
+    assert_eq!(
+        res.headers().get(header::CONTENT_TYPE).unwrap(),
+        "audio/mp4"
+    );
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(&bytes[..], b"0123");
+}
+
+// ── Events ───────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn heard_writes_exposures_for_all_reportable_lemmas() {
+    let env = test_env();
+    write_sidecar(&env, "ep1", Some("xx"), &[(0, "mokuhi noise_wa keigo", 0, 2000)]);
+
+    let (status, body) = send(
+        &env,
+        post_json(
+            "/v2/events/heard",
+            serde_json::json!({ "episodeId": "ep1", "lineId": 0, "mediaTimeMs": 500 }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["lemmas"], 2); // noise_wa filtered by the analyzer
+
+    let store = env.state.store.lock().unwrap();
+    // Exposures are stored as raw surface TokenEncounters (noise filtered out).
+    let surfaces: std::collections::HashSet<String> =
+        store.encounters("xx").unwrap().into_iter().map(|e| e.surface).collect();
+    assert_eq!(surfaces.len(), 2);
+    assert!(surfaces.contains("mokuhi"));
+    assert!(surfaces.contains("keigo"));
+    assert!(!surfaces.contains("noise_wa"));
+}
+
+#[tokio::test]
+async fn heard_404s_unknown_line() {
+    let env = test_env();
+    write_sidecar(&env, "ep1", Some("xx"), &[(0, "hola", 0, 1000)]);
+
+    let (status, _) = send(
+        &env,
+        post_json("/v2/events/heard", serde_json::json!({ "episodeId": "ep1", "lineId": 9 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn flag_skips_known_lemmas_and_reports_the_rest() {
+    let env = test_env();
+    write_sidecar(&env, "ep1", Some("xx"), &[(0, "shitteru shiranai", 0, 2000)]);
+    {
+        let store = env.state.store.lock().unwrap();
+        store.insert_action(&LearningAction::marked_known("xx", "shitteru")).unwrap();
+    }
+
+    let (status, body) = send(
+        &env,
+        post_json("/v2/events/flag", serde_json::json!({ "episodeId": "ep1", "lineId": 0 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let flagged = body["flagged"].as_array().unwrap();
+    assert_eq!(flagged.len(), 1);
+    assert_eq!(flagged[0]["lemma"], "shiranai");
+    assert_eq!(flagged[0]["reading"], "yomi-shiranai");
+
+    let store = env.state.store.lock().unwrap();
+    // Lemma-only actions (flag/mark-known) — no encounters, so the lemmatizer
+    // is never consulted; `|_| None` is fine here.
+    let buckets = savi_core::vocab::buckets(&*store, "xx", |_| None).unwrap();
+    assert_eq!(buckets.get("shiranai").copied(), Some(Bucket::WordBox));
+    assert_eq!(buckets.get("shitteru").copied(), Some(Bucket::Known));
+}
+
+#[tokio::test]
+async fn mark_known_makes_lemma_invisible_to_synthesis() {
+    let env = test_env();
+    write_sidecar(&env, "ep1", Some("xx"), &[(0, "wakaru shiranai", 0, 2000)]);
+
+    let (status, body) = send(
+        &env,
+        post_json("/v2/words/mark-known", serde_json::json!({ "lang": "xx", "lemma": "wakaru" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["ok"], true);
+
+    let (status, body) = send(&env, get("/v2/episodes/ep1/synthesis")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["knownTokens"], 1);
+    let new_lemmas: Vec<&str> =
+        body["new"].as_array().unwrap().iter().map(|e| e["lemma"].as_str().unwrap()).collect();
+    assert_eq!(new_lemmas, vec!["shiranai"]);
+}
+
+#[tokio::test]
+async fn annotated_returns_tokens_with_lemmas_and_buckets() {
+    let env = test_env();
+    write_sidecar(&env, "ep1", Some("xx"), &[(0, "wakaru shiranai noise_x", 0, 2000)]);
+    // Put shiranai in the word box (a flag promotes it).
+    {
+        let store = env.state.store.lock().unwrap();
+        store.insert_action(&LearningAction::flagged("xx", "shiranai", None)).unwrap();
+    }
+
+    let (status, body) = send(&env, get("/v2/episodes/ep1/annotated")).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["lang"], "xx");
+    let tokens = body["lines"][0]["tokens"].as_array().unwrap();
+    // Three words plus the two spaces between them, re-emitted as inert gap
+    // tokens so the surfaces still concatenate back to the line (offset-safe).
+    assert_eq!(tokens.len(), 5);
+    let joined: String = tokens.iter().map(|t| t["text"].as_str().unwrap()).collect();
+    assert_eq!(joined, "wakaru shiranai noise_x");
+
+    assert_eq!(tokens[0]["text"], "wakaru");
+    assert_eq!(tokens[0]["lemma"], "wakaru");
+    // Gap token between words: no lemma, no bucket — it never colors.
+    assert_eq!(tokens[1]["text"], " ");
+    assert!(tokens[1].get("lemma").is_none(), "gap token has no lemma");
+    assert!(tokens[1].get("bucket").is_none(), "gap token has no bucket");
+    // Flagged content word carries its bucket for coloring.
+    assert_eq!(tokens[2]["text"], "shiranai");
+    assert_eq!(tokens[2]["bucket"], "word_box");
+    // noise_ → 記号 → non-reportable: no lemma, no bucket.
+    assert_eq!(tokens[4]["text"], "noise_x");
+    assert!(tokens[4].get("lemma").is_none(), "non-content token has no lemma");
+    assert!(tokens[4].get("bucket").is_none(), "non-content token has no bucket");
+    // ASCII surfaces carry no furigana reading (kanji-only).
+    assert!(tokens[0].get("reading").is_none(), "no reading without kanji");
+}
+
+#[tokio::test]
+async fn annotated_400s_when_no_analyzer_for_the_language() {
+    let env = test_env();
+    // 'zz' has no registered analyzer → the player falls back to plain text.
+    write_sidecar(&env, "ep1", Some("zz"), &[(0, "hola", 0, 1000)]);
+    let (status, _) = send(&env, get("/v2/episodes/ep1/annotated")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn annotated_normalizes_track_language_variants() {
+    let env = test_env();
+    // The extension reports a CC variant; the base ("xx") has an analyzer, so
+    // furigana/coloring still resolves (the real-world ja-CC case).
+    write_sidecar(&env, "ep1", Some("xx-CC"), &[(0, "wakaru", 0, 1000)]);
+    let (status, body) = send(&env, get("/v2/episodes/ep1/annotated")).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["lang"], "xx");
+    assert_eq!(body["lines"][0]["tokens"][0]["text"], "wakaru");
+}
+
+#[tokio::test]
+async fn synthesis_uses_default_lang_when_sidecar_has_none() {
+    let env = test_env();
+    write_sidecar(&env, "ep1", None, &[(0, "kotoba", 0, 1000)]);
+
+    let (status, body) = send(&env, get("/v2/episodes/ep1/synthesis")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["lang"], "xx");
+}
+
+// ── Dictionary (embedded JMdict) ─────────────────────────────────────────
+
+#[tokio::test]
+async fn dict_looks_up_japanese_and_empties_other_languages() {
+    let env = test_env();
+    // 猫 (cat), percent-encoded.
+    let (status, body) = send(&env, get("/v2/dict/ja/%E7%8C%AB")).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["term"], "猫");
+    let glosses: Vec<String> = body["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|e| e["senses"].as_array().unwrap())
+        .flat_map(|s| s["glosses"].as_array().unwrap())
+        .map(|g| g.as_str().unwrap().to_lowercase())
+        .collect();
+    assert!(glosses.iter().any(|g| g.contains("cat")), "expected 'cat', got {glosses:?}");
+
+    // ja-CC normalizes to ja and still resolves.
+    let (_, body) = send(&env, get("/v2/dict/ja-CC/%E7%8C%AB")).await;
+    assert!(!body["entries"].as_array().unwrap().is_empty());
+
+    // No dictionary for other languages yet → empty (graceful).
+    let (status, body) = send(&env, get("/v2/dict/es/gato")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["entries"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn tokenize_splits_a_line_into_tokens() {
+    let env = test_env();
+    let (status, body) = send(
+        &env,
+        post_json("/v2/tokenize", serde_json::json!({ "lang": "xx", "text": "wakaru shiranai" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["lang"], "xx");
+    let tokens = body["tokens"].as_array().unwrap();
+    // Two words plus the gap token for the space between them.
+    assert_eq!(tokens.len(), 3);
+    assert_eq!(tokens[0]["text"], "wakaru");
+    assert_eq!(tokens[1]["text"], " ");
+    assert_eq!(tokens[2]["text"], "shiranai");
+
+    // No analyzer for the language → 400, so the extension shows no popup.
+    let (status, _) =
+        send(&env, post_json("/v2/tokenize", serde_json::json!({ "lang": "zz", "text": "x" }))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn segment_falls_back_to_rule_based_and_keeps_the_line_intact() {
+    let env = test_env();
+    // lang "xx" is non-Japanese → segment_line short-circuits to None (no
+    // provider call, no network) → the endpoint returns the rule-based tokens.
+    let (status, body) = send(
+        &env,
+        post_json("/v2/segment", serde_json::json!({ "lang": "xx", "text": "wakaru shiranai" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["ai"], false);
+    let tokens = body["tokens"].as_array().unwrap();
+    assert_eq!(tokens.len(), 3, "two words + the gap token, same as /v2/tokenize");
+    // Offset invariant at the HTTP boundary: surfaces join back to the line.
+    let joined: String = tokens.iter().map(|t| t["text"].as_str().unwrap()).collect();
+    assert_eq!(joined, "wakaru shiranai");
+
+    // No analyzer for the language → 400 (matches /v2/tokenize).
+    let (status, _) =
+        send(&env, post_json("/v2/segment", serde_json::json!({ "lang": "zz", "text": "x" }))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+// ── Ingest (real ffmpeg) ─────────────────────────────────────────────────
+
+fn ffmpeg_available() -> bool {
+    std::process::Command::new("ffmpeg")
+        .arg("-version")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+#[tokio::test]
+async fn ingest_condenses_and_registers_episode() {
+    if !ffmpeg_available() {
+        eprintln!("skipping ingest test: ffmpeg not on PATH");
+        return;
+    }
+    let env = test_env();
+    let work = tempfile::tempdir().unwrap();
+
+    let audio = work.path().join("source.wav");
+    let status = std::process::Command::new("ffmpeg")
+        .args(["-f", "lavfi", "-i", "sine=frequency=440:duration=10", "-y"])
+        .arg(&audio)
+        .output()
+        .unwrap();
+    assert!(status.status.success());
+
+    let srt = work.path().join("ep.srt");
+    std::fs::write(
+        &srt,
+        "1\n00:00:01,000 --> 00:00:02,500\nhola mundo\n\n2\n00:00:05,000 --> 00:00:06,000\nadios amigo\n",
+    )
+    .unwrap();
+
+    let (status, body) = send(
+        &env,
+        post_json(
+            "/v2/ingest",
+            serde_json::json!({
+                "episodeId": "ep-test",
+                "subtitlePath": srt,
+                "audioPath": audio,
+                "title": "Test Episode",
+                "lang": "xx"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["totalLines"], 2);
+
+    // Sidecar metadata patched + episode listed.
+    let (_, listing) = send(&env, get("/v2/episodes")).await;
+    let eps = listing["episodes"].as_array().unwrap();
+    assert_eq!(eps.len(), 1);
+    assert_eq!(eps[0]["title"], "Test Episode");
+    assert_eq!(eps[0]["lang"], "xx");
+    assert!(env.state.audio_path("ep-test").exists());
+
+    // And the loop closes: synthesis works on the ingested episode.
+    let (status, report) = send(&env, get("/v2/episodes/ep-test/synthesis")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(report["new"].as_array().unwrap().len(), 4); // hola mundo adios amigo
+}
+
+#[tokio::test]
+async fn outbox_drains_pending_events_and_ack_clears_them() {
+    // Push-only sync: the client drains the daemon's outbox and pushes to the
+    // cloud itself (the daemon never talks to the cloud). The word report is
+    // read from the cloud, not the daemon.
+    let env = test_env();
+    {
+        let store = env.state.store.lock().unwrap();
+        store.insert_encounter(&TokenEncounter::new("xx", "ganbaru", None)).unwrap();
+        store.insert_action(&LearningAction::flagged("xx", "yameru", None)).unwrap();
+    }
+
+    let (status, batch) = send(&env, get("/v2/outbox")).await;
+    assert_eq!(status, StatusCode::OK, "body: {batch}");
+    assert_eq!(batch["encounters"].as_array().unwrap().len(), 1);
+    assert_eq!(batch["actions"].as_array().unwrap().len(), 1);
+    let enc_id = batch["encounters"][0]["id"].as_str().unwrap().to_string();
+    let act_id = batch["actions"][0]["id"].as_str().unwrap().to_string();
+
+    // Ack the ids the cloud accepted → the outbox is empty.
+    let (status, _) = send(
+        &env,
+        post_json(
+            "/v2/outbox/ack",
+            serde_json::json!({ "encounterIds": [enc_id], "actionIds": [act_id] }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (_, batch2) = send(&env, get("/v2/outbox")).await;
+    assert!(batch2["encounters"].as_array().unwrap().is_empty());
+    assert!(batch2["actions"].as_array().unwrap().is_empty());
+}
+
+// ── Static player serving ────────────────────────────────────────────────
+
+#[tokio::test]
+async fn static_spa_serves_unauthenticated_with_index_fallback() {
+    let env = test_env();
+    let static_dir = tempfile::tempdir().unwrap();
+    std::fs::write(static_dir.path().join("index.html"), "<html>savi</html>").unwrap();
+
+    let app = build_app(env.state.clone(), Some(static_dir.path().to_path_buf()));
+
+    // Shell loads with no token…
+    let res = app
+        .clone()
+        .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // …including SPA route fallback to index.html…
+    let res = app
+        .clone()
+        .oneshot(Request::builder().uri("/episodes/ep1").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // …while the API stays tokened.
+    let res = app
+        .oneshot(Request::builder().uri("/v2/episodes").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+}
+
+// ── Recap reel ───────────────────────────────────────────────────────────
+
+fn syn_entry(lemma: &str, occurrences: u64, line_indexes: &[u32]) -> SynthesisEntry {
+    SynthesisEntry {
+        lemma: lemma.into(),
+        reading: None,
+        pos: "名詞".into(),
+        occurrences,
+        line_indexes: line_indexes.to_vec(),
+        bucket: Some(Bucket::WordBox),
+    }
+}
+
+fn box_summary(lemma: &str, graduation_candidate: bool) -> savi_core::vocab::LemmaSummary {
+    savi_core::vocab::LemmaSummary {
+        lemma: lemma.into(),
+        exposures: 0,
+        exposure_days: 0,
+        last_seen_ms: 0,
+        graduation_candidate,
+    }
+}
+
+fn empty_synthesis() -> EpisodeSynthesis {
+    EpisodeSynthesis {
+        episode_id: "ep1".into(),
+        lang: "xx".into(),
+        reportable_tokens: 0,
+        known_tokens: 0,
+        new: vec![],
+        word_box: vec![],
+    }
+}
+
+#[test]
+fn recap_selection_prefers_graduation_candidates_then_frequency() {
+    let mut synthesis = empty_synthesis();
+    // synthesize() emits word_box occurrences-desc; c is the rarest but a
+    // graduation candidate, so it jumps the queue.
+    synthesis.word_box =
+        vec![syn_entry("a", 5, &[3, 4]), syn_entry("b", 3, &[1]), syn_entry("c", 1, &[9])];
+    let report = BucketReport { new: vec![], word_box: vec![box_summary("c", true)] };
+
+    let words = select_recap_words(&synthesis, &report, 2);
+    assert_eq!(
+        words,
+        vec![
+            recap::RecapWord { lemma: "c".into(), line_index: 9 },
+            recap::RecapWord { lemma: "a".into(), line_index: 3 }, // FIRST line index
+        ]
+    );
+}
+
+#[test]
+fn recap_selection_falls_back_to_new_entries_when_word_box_is_empty() {
+    let mut synthesis = empty_synthesis();
+    synthesis.new = vec![syn_entry("x", 4, &[2]), syn_entry("y", 1, &[5])];
+    let report = BucketReport { new: vec![], word_box: vec![] };
+
+    let words = select_recap_words(&synthesis, &report, 8);
+    assert_eq!(
+        words,
+        vec![
+            recap::RecapWord { lemma: "x".into(), line_index: 2 },
+            recap::RecapWord { lemma: "y".into(), line_index: 5 },
+        ]
+    );
+    assert_eq!(select_recap_words(&synthesis, &report, 1).len(), 1);
+}
+
+#[tokio::test]
+async fn recap_builds_reel_from_flagged_words_and_serves_it_with_ranges() {
+    if !ffmpeg_available() {
+        eprintln!("skipping recap test: ffmpeg not on PATH");
+        return;
+    }
+    let env = test_env();
+    let work = tempfile::tempdir().unwrap();
+
+    // Ingest a synthetic episode (same fixture as the ingest test).
+    let audio = work.path().join("source.wav");
+    let status = std::process::Command::new("ffmpeg")
+        .args(["-f", "lavfi", "-i", "sine=frequency=440:duration=10", "-y"])
+        .arg(&audio)
+        .output()
+        .unwrap();
+    assert!(status.status.success());
+    let srt = work.path().join("ep.srt");
+    std::fs::write(
+        &srt,
+        "1\n00:00:01,000 --> 00:00:02,500\nhola mundo\n\n2\n00:00:05,000 --> 00:00:06,000\nadios amigo\n",
+    )
+    .unwrap();
+    let (status, body) = send(
+        &env,
+        post_json(
+            "/v2/ingest",
+            serde_json::json!({
+                "episodeId": "ep-recap",
+                "subtitlePath": srt,
+                "audioPath": audio,
+                "lang": "xx"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+
+    // Flag line 0 → word box {hola, mundo} drives the selection.
+    let (status, _) = send(
+        &env,
+        post_json("/v2/events/flag", serde_json::json!({ "episodeId": "ep-recap", "lineId": 0 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, body) = send(
+        &env,
+        post_json("/v2/episodes/ep-recap/recap", serde_json::json!({ "limit": 8, "repeat": 2 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    let words: Vec<&str> =
+        body["words"].as_array().unwrap().iter().map(|w| w.as_str().unwrap()).collect();
+    assert_eq!(words, vec!["hola", "mundo"]);
+    // Both words ride line 0 (condensed window [0, 2000]): per word
+    // 2000 + 400 + 2000 = 4400; plus one 900 word gap → 9700 ms planned.
+    let duration = body["durationMs"].as_i64().unwrap();
+    assert!((duration - 9700).abs() <= 400, "durationMs was {duration}");
+    assert!(env.state.recap_audio_path("ep-recap").is_file(), "recap m4a must exist");
+
+    // Served like episode audio: 200, and 206 on a Range request.
+    let (status, _) = send(&env, get("/v2/episodes/ep-recap/recap/audio")).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let ranged = Request::builder()
+        .uri("/v2/episodes/ep-recap/recap/audio")
+        .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+        .header(header::RANGE, "bytes=0-3")
+        .body(Body::empty())
+        .unwrap();
+    let res = build_router(env.state.clone()).oneshot(ranged).await.unwrap();
+    assert_eq!(res.status(), StatusCode::PARTIAL_CONTENT);
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(bytes.len(), 4);
+}
+
+#[tokio::test]
+async fn recap_audio_404s_when_no_recap_was_built() {
+    let env = test_env();
+    write_sidecar(&env, "ep1", Some("xx"), &[(0, "hola", 0, 1000)]);
+
+    let (status, _) = send(&env, get("/v2/episodes/ep1/recap/audio")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // And building a recap for an unknown episode 404s too.
+    let (status, _) =
+        send(&env, post_json("/v2/episodes/nope/recap", serde_json::json!({}))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn recap_400s_when_episode_has_no_recap_worthy_words() {
+    let env = test_env();
+    // Only noise tokens → synthesis new AND word box are both empty.
+    write_sidecar(&env, "ep1", Some("xx"), &[(0, "noise_wa noise_desu", 0, 1000)]);
+
+    let (status, body) =
+        send(&env, post_json("/v2/episodes/ep1/recap", serde_json::json!({}))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "body: {body}");
+}
+
+// ── Capture session routes ───────────────────────────────────────────────
+
+#[tokio::test]
+async fn capture_session_through_routes_produces_an_episode() {
+    if !ffmpeg_available() {
+        eprintln!("skipping capture route test: ffmpeg not on PATH");
+        return;
+    }
+    let env = capture_test_env();
+    let work = tempfile::tempdir().unwrap();
+
+    let (status, body) = send(
+        &env,
+        post_json(
+            "/v2/capture/start",
+            serde_json::json!({
+                "episodeId": "netflix:cap-route-ep",
+                "show": "Demo Show",
+                "title": "Captured",
+                "lang": "xx"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let capture_id = body["captureId"].as_str().unwrap().to_string();
+    // captureId is the deterministic safe() key of the episodeId.
+    assert_eq!(capture_id, "netflix_cap-route-ep");
+
+    // One 4s tone segment at media time 0, posted as two chunks.
+    let wav = work.path().join("seg.wav");
+    let ok = std::process::Command::new("ffmpeg")
+        .args(["-f", "lavfi", "-i", "sine=frequency=440:duration=4", "-y"])
+        .arg(&wav)
+        .output()
+        .unwrap();
+    assert!(ok.status.success());
+    let bytes = std::fs::read(&wav).unwrap();
+    let (a, b) = bytes.split_at(bytes.len() / 2);
+    for part in [a, b] {
+        let req = Request::builder()
+            .method("POST")
+            .uri(format!(
+                "/v2/capture/chunk?captureId={capture_id}&segmentId=s0&mediaTimeMs=0&rate=1"
+            ))
+            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .header(header::CONTENT_TYPE, "audio/wav")
+            .body(Body::from(part.to_vec()))
+            .unwrap();
+        let (status, _) = send(&env, req).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    let (status, _) = send(
+        &env,
+        post_json(
+            "/v2/capture/subtitles",
+            serde_json::json!({
+                "captureId": capture_id,
+                "content": "1\n00:00:00,500 --> 00:00:02,000\nhola mundo\n",
+                "format": "srt"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, body) = send(
+        &env,
+        post_json("/v2/capture/finish", serde_json::json!({ "captureId": capture_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "finish body: {body}");
+    assert_eq!(body["segmentsStitched"], 1);
+    assert_eq!(body["totalLines"], 1);
+    // finish reports the relative library id `<show>/<episode>` (sanitized).
+    assert_eq!(body["episodeId"], "Demo Show/Captured");
+
+    // The captured episode is a first-class library citizen under its show
+    // folder (not a flat root file).
+    let (_, listing) = send(&env, get("/v2/episodes")).await;
+    let ids: Vec<&str> = listing["episodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["id"].as_str().unwrap())
+        .collect();
+    assert!(ids.contains(&"Demo Show/Captured"), "episodes: {ids:?}");
+
+    // Finishing twice is a clean 404, not a panic.
+    let (status, _) = send(
+        &env,
+        post_json("/v2/capture/finish", serde_json::json!({ "captureId": capture_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn capture_finish_without_subtitles_is_a_clear_400() {
+    let env = capture_test_env();
+    let (_, body) = send(
+        &env,
+        post_json("/v2/capture/start", serde_json::json!({ "episodeId": "cap-nosubs" })),
+    )
+    .await;
+    let capture_id = body["captureId"].as_str().unwrap().to_string();
+
+    let req = Request::builder()
+        .method("POST")
+        .uri(format!("/v2/capture/chunk?captureId={capture_id}&segmentId=s0&mediaTimeMs=0&rate=1"))
+        .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+        .body(Body::from(vec![0u8; 16]))
+        .unwrap();
+    let (status, _) = send(&env, req).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, body) = send(
+        &env,
+        post_json("/v2/capture/finish", serde_json::json!({ "captureId": capture_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body["error"].as_str().unwrap().contains("subtitles"), "body: {body}");
+}
+
+#[tokio::test]
+async fn capture_start_twice_returns_same_capture_id_and_resumes() {
+    // Route-level resume contract: the captureId is `safe(episodeId)`, so two
+    // `capture/start` calls for the same episode return the SAME id (and the
+    // second resumes the existing session rather than minting a new one). The
+    // segment-accumulation half of resume is proven against a dedicated root
+    // in capture.rs's `start_twice_with_same_episode_resumes_and_accumulates_
+    // segments` (the global-manager OnceLock makes filesystem assertions here
+    // shared-state-dependent, so we keep this test to the deterministic id
+    // contract).
+    let env = capture_test_env();
+
+    let start = |show: &str| {
+        post_json(
+            "/v2/capture/start",
+            serde_json::json!({
+                "episodeId": "netflix:resume-me",
+                "show": show,
+                "title": "Half Watched",
+                "lang": "xx"
+            }),
+        )
+    };
+
+    let (status, body) = send(&env, start("Resume Show")).await;
+    assert_eq!(status, StatusCode::OK);
+    let first = body["captureId"].as_str().unwrap().to_string();
+    assert_eq!(first, "netflix_resume-me", "captureId = safe(episodeId)");
+
+    // Re-starting the SAME episode returns the SAME captureId (resume), not a
+    // fresh random session — this is what makes "watch half today, half
+    // tomorrow" land in one working dir.
+    let (status, body) = send(&env, start("Resume Show")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["captureId"].as_str().unwrap(), first, "same episode → same captureId");
+}
+
+/// Run one full capture cycle (start → one tone segment → subtitles → finish)
+/// for `episode_id`, returning the finish response body. Re-using the same
+/// `episode_id` appends another take to the same episode store.
+async fn capture_take(
+    env: &TestEnv,
+    episode_id: &str,
+    show: &str,
+    title: &str,
+    seg_media_ms: i64,
+    tone_secs: u32,
+    subtitles: &str,
+) -> serde_json::Value {
+    let (status, body) = send(
+        env,
+        post_json(
+            "/v2/capture/start",
+            serde_json::json!({ "episodeId": episode_id, "show": show, "title": title, "lang": "xx" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let capture_id = body["captureId"].as_str().unwrap().to_string();
+
+    let work = tempfile::tempdir().unwrap();
+    let wav = work.path().join("seg.wav");
+    let ok = std::process::Command::new("ffmpeg")
+        .args(["-f", "lavfi", "-i", &format!("sine=frequency=440:duration={tone_secs}"), "-y"])
+        .arg(&wav)
+        .output()
+        .unwrap();
+    assert!(ok.status.success());
+    let req = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/v2/capture/chunk?captureId={capture_id}&segmentId=s0&mediaTimeMs={seg_media_ms}&rate=1"
+        ))
+        .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+        .header(header::CONTENT_TYPE, "audio/wav")
+        .body(Body::from(std::fs::read(&wav).unwrap()))
+        .unwrap();
+    let (status, _) = send(env, req).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _) = send(
+        env,
+        post_json(
+            "/v2/capture/subtitles",
+            serde_json::json!({ "captureId": capture_id, "content": subtitles, "format": "srt" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, body) = send(
+        env,
+        post_json("/v2/capture/finish", serde_json::json!({ "captureId": capture_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "finish body: {body}");
+    body
+}
+
+fn delete_req(uri: &str) -> Request<Body> {
+    Request::builder()
+        .method("DELETE")
+        .uri(uri)
+        .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+        .body(Body::empty())
+        .unwrap()
+}
+
+#[tokio::test]
+async fn takes_accumulate_across_captures_and_dashboard_edits_rebuild() {
+    if !ffmpeg_available() {
+        eprintln!("skipping takes test: ffmpeg not on PATH");
+        return;
+    }
+    let env = capture_test_env();
+    // Percent-encoded deliverable id ("Takes Show/Multi") for the takes routes.
+    let id = "Takes%20Show%2FMulti";
+
+    // First watch: media 0..2s, one line ("uno") inside it.
+    let b1 = capture_take(&env, "netflix:takes-ep", "Takes Show", "Multi", 0, 2, "1\n00:00:00,500 --> 00:00:01,500\nuno\n").await;
+    assert_eq!(b1["episodeId"], "Takes Show/Multi");
+
+    let find_ep = |listing: &serde_json::Value| -> serde_json::Value {
+        listing["episodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["id"] == "Takes Show/Multi")
+            .unwrap()
+            .clone()
+    };
+    let (_, listing) = send(&env, get("/v2/episodes")).await;
+    assert_eq!(find_ep(&listing)["takeCount"], 1, "one capture → one take");
+
+    // Second watch of the SAME episode: media 1..3s (overlaps 1..2s) + a new
+    // line ("dos") at 2.6..3.0s that only the second take's audio covers.
+    let subs2 = "1\n00:00:00,500 --> 00:00:01,500\nuno\n\n2\n00:00:02,600 --> 00:00:03,000\ndos\n";
+    let b2 = capture_take(&env, "netflix:takes-ep", "Takes Show", "Multi", 1000, 2, subs2).await;
+    assert_eq!(b2["episodeId"], "Takes Show/Multi", "same episode → same deliverable");
+    assert_eq!(b2["totalLines"], 2, "union 0..3s keeps both lines");
+
+    let (_, listing) = send(&env, get("/v2/episodes")).await;
+    assert_eq!(find_ep(&listing)["takeCount"], 2, "re-watch appended a second take");
+
+    // List takes: two, in priority order, with their covered ranges.
+    let (status, takes) = send(&env, get(&format!("/v2/episodes/{id}/takes"))).await;
+    assert_eq!(status, StatusCode::OK, "takes body: {takes}");
+    assert_eq!(takes["libraryId"], "Takes Show/Multi");
+    let max_ms = takes["episodeMaxMs"].as_i64().unwrap();
+    assert!((2900..=3100).contains(&max_ms), "episodeMaxMs was {max_ms}");
+    let arr = takes["takes"].as_array().unwrap();
+    assert_eq!(arr.len(), 2);
+    assert_eq!(arr[0]["takeId"], "take-0001");
+    assert_eq!(arr[1]["takeId"], "take-0002");
+    // Media starts are exact (passed as mediaTimeMs); ends are measured.
+    assert_eq!(arr[0]["coveredRanges"][0][0], 0);
+    assert_eq!(arr[1]["coveredRanges"][0][0], 1000);
+    assert!(arr[0]["enabled"].as_bool().unwrap() && arr[1]["enabled"].as_bool().unwrap());
+
+    // Preview a take's audio — 200, and a Range request 206.
+    let (status, _) = send(&env, get(&format!("/v2/episodes/{id}/takes/take-0001/audio"))).await;
+    assert_eq!(status, StatusCode::OK);
+    let ranged = Request::builder()
+        .uri(format!("/v2/episodes/{id}/takes/take-0001/audio"))
+        .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+        .header(header::RANGE, "bytes=0-3")
+        .body(Body::empty())
+        .unwrap();
+    let res = build_router(env.state.clone()).oneshot(ranged).await.unwrap();
+    assert_eq!(res.status(), StatusCode::PARTIAL_CONTENT);
+
+    // Disable take 2 → rebuild drops its unique line ("dos").
+    let (status, body) = send(
+        &env,
+        post_json(
+            &format!("/v2/episodes/{id}/takes/select"),
+            serde_json::json!({ "enabled": { "take-0002": false } }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "select body: {body}");
+    assert_eq!(body["totalLines"], 1, "only take 1's line remains");
+
+    // Deleting the only enabled take is refused.
+    let (status, _) = send(&env, delete_req(&format!("/v2/episodes/{id}/takes/take-0001"))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Re-enable + reorder (take 2 wins overlaps), then delete take 1 → ok.
+    let (status, _) = send(
+        &env,
+        post_json(
+            &format!("/v2/episodes/{id}/takes/select"),
+            serde_json::json!({ "order": ["take-0002", "take-0001"], "enabled": { "take-0002": true } }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = send(&env, delete_req(&format!("/v2/episodes/{id}/takes/take-0001"))).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // One take left; deleting it is refused (can't remove the only take).
+    let (_, takes) = send(&env, get(&format!("/v2/episodes/{id}/takes"))).await;
+    assert_eq!(takes["takes"].as_array().unwrap().len(), 1);
+    let (status, _) = send(&env, delete_req(&format!("/v2/episodes/{id}/takes/take-0002"))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+// ── Anki (no live Anki: upstream error mapping only) ─────────────────────
+
+#[tokio::test]
+async fn anki_routes_map_connection_failure_to_bad_gateway() {
+    let env = test_env();
+
+    let (status, _) = send(&env, get("/v2/anki/decks")).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+
+    let (status, _) = send(
+        &env,
+        post_json(
+            "/v2/anki/import",
+            serde_json::json!({ "lang": "xx", "deck": "Mining", "wordField": "Word" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+}
+
+#[tokio::test]
+async fn info_reports_version_and_build_stamp_behind_auth() {
+    let env = test_env();
+    let (status, body) = send(&env, get("/v2/info")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["service"], "savi-daemon");
+    assert_eq!(body["version"], env!("CARGO_PKG_VERSION"));
+    assert!(!body["gitSha"].as_str().unwrap().is_empty());
+
+    // No credential → 401, like every other route.
+    let bare = Request::builder().uri("/v2/info").body(Body::empty()).unwrap();
+    let res = build_router(env.state.clone()).oneshot(bare).await.unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn episode_lang_tag_updates_sidecar_durably() {
+    let env = test_env();
+    write_sidecar(&env, "ep-null", None, &[(0, "hola mundo", 0, 1000)]);
+
+    let (status, body) =
+        send(&env, post_json("/v2/episodes/ep-null/lang", serde_json::json!({ "lang": "ES" }))).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["lang"], "es"); // normalized lowercase
+
+    let (_, listed) = send(&env, get("/v2/episodes")).await;
+    assert_eq!(listed["episodes"][0]["lang"], "es");
+
+    // Garbage lang / unknown episode → 4xx.
+    let (status, _) =
+        send(&env, post_json("/v2/episodes/ep-null/lang", serde_json::json!({ "lang": "e s!" }))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) =
+        send(&env, post_json("/v2/episodes/nope/lang", serde_json::json!({ "lang": "es" }))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+// ── Audio sync surface (sync-manifest / subtitles / delete) ───────────────
+
+/// md5("hello world") — proves the manifest hashes the actual bytes.
+const HELLO_MD5: &str = "5eb63bbbe01eeed093cb22bb8f5acdc3";
+
+/// Seed a captured episode end-to-end on disk: take store (subtitles + two
+/// takes), deliverable sidecar + audio (`b"hello world"`), and a recap file.
+/// Returns the library id (`SyncShow/Ep1`-style).
+fn seed_synced_episode(env: &TestEnv, episode_id: &str, capture_id: &str, show: &str, ep: &str) -> String {
+    let lib = &env.state.config.library_dir;
+    let src = lib.join("src.m4a");
+    std::fs::write(&src, b"take-bytes").unwrap();
+    let mut store = episode_store::EpisodeStore::open_or_create(
+        lib,
+        episode_id,
+        capture_id,
+        Some(show.into()),
+        Some(ep.into()),
+        Some("ja".into()),
+        "srt",
+    )
+    .unwrap();
+    store.write_subtitles("1\n00:00:00,000 --> 00:00:01,000\nhi\n", "srt").unwrap();
+    store.add_take(&src, vec![(0, 1000)], 111).unwrap();
+    store.add_take(&src, vec![(500, 2000)], 999).unwrap();
+    let id = store.library_id().to_string();
+
+    write_sidecar(env, &id, Some("ja"), &[(0, "hi", 0, 1000)]);
+    std::fs::write(env.state.audio_path(&id), b"hello world").unwrap();
+    std::fs::write(env.state.recap_audio_path(&id), b"recap-bytes").unwrap();
+    id
+}
+
+#[tokio::test]
+async fn sync_manifest_reports_hashes_identity_and_quiescence() {
+    let env = test_env();
+    let id = seed_synced_episode(&env, "netflix:sync-ep", "sync_cap", "SyncShow", "Ep1");
+    assert_eq!(id, "SyncShow/Ep1");
+
+    let (status, m) = send(&env, get("/v2/episodes/SyncShow%2FEp1/sync-manifest")).await;
+    assert_eq!(status, StatusCode::OK, "manifest: {m}");
+    assert_eq!(m["episodeId"], "SyncShow/Ep1");
+    assert_eq!(m["captureId"], "sync_cap", "identity is the capture id, not the path");
+    assert_eq!(m["lang"], "ja");
+    assert_eq!(m["capturing"], false);
+    assert_eq!(m["lastTakeAtMs"], 999, "newest take, not the first");
+    assert_eq!(m["subtitlesFormat"], "srt");
+
+    let files = m["files"].as_array().unwrap();
+    let kinds: Vec<&str> = files.iter().map(|f| f["kind"].as_str().unwrap()).collect();
+    assert_eq!(kinds, vec!["audio", "sidecar", "recap", "subtitles"], "{m}");
+    let audio = files.iter().find(|f| f["kind"] == "audio").unwrap();
+    assert_eq!(audio["md5"], HELLO_MD5, "md5 must be of the real bytes");
+    assert_eq!(audio["size"], 11);
+}
+
+#[tokio::test]
+async fn sync_manifest_flat_ingest_has_no_capture_identity() {
+    let env = test_env();
+    write_sidecar(&env, "flat-ep", Some("es"), &[(0, "hola", 0, 1000)]);
+    std::fs::write(env.state.audio_path("flat-ep"), b"hello world").unwrap();
+
+    let (status, m) = send(&env, get("/v2/episodes/flat-ep/sync-manifest")).await;
+    assert_eq!(status, StatusCode::OK, "manifest: {m}");
+    assert!(m["captureId"].is_null());
+    assert!(m["lastTakeAtMs"].is_null());
+    assert!(m["subtitlesFormat"].is_null());
+    let kinds: Vec<&str> =
+        m["files"].as_array().unwrap().iter().map(|f| f["kind"].as_str().unwrap()).collect();
+    assert_eq!(kinds, vec!["audio", "sidecar"]);
+
+    let (status, _) = send(&env, get("/v2/episodes/nope/sync-manifest")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn raw_sidecar_bytes_match_the_manifest_md5() {
+    use md5::Digest;
+    let env = test_env();
+    seed_synced_episode(&env, "netflix:raw-ep", "raw_cap", "RawShow", "Ep1");
+
+    // The manifest hashes the ON-DISK sidecar file.
+    let (_, m) = send(&env, get("/v2/episodes/RawShow%2FEp1/sync-manifest")).await;
+    let want = m["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["kind"] == "sidecar")
+        .unwrap()["md5"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // The raw endpoint must serve byte-identical content (same md5) — this is
+    // what makes upload verification consistent (parsed /v2/episodes/{id}
+    // re-serializes and would NOT match).
+    let res = build_router(env.state.clone())
+        .oneshot(get("/v2/episodes/RawShow%2FEp1/sidecar"))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers()[header::CONTENT_TYPE].to_str().unwrap(), "application/json");
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    let got: String = md5::Md5::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(got, want, "raw sidecar md5 must equal the manifest md5");
+}
+
+#[tokio::test]
+async fn subtitles_route_serves_the_raw_track() {
+    let env = test_env();
+    seed_synced_episode(&env, "netflix:subs-ep", "subs_cap", "SubsShow", "Ep1");
+
+    let res = build_router(env.state.clone())
+        .oneshot(get("/v2/episodes/SubsShow%2FEp1/subtitles"))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(
+        res.headers()[header::CONTENT_TYPE].to_str().unwrap(),
+        "text/plain; charset=utf-8"
+    );
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    assert!(String::from_utf8_lossy(&body).contains("00:00:00,000 --> 00:00:01,000"));
+
+    // Flat ingests have no preserved subtitle track.
+    write_sidecar(&env, "flat-ep", None, &[(0, "hola", 0, 1000)]);
+    let (status, _) = send(&env, get("/v2/episodes/flat-ep/subtitles")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn delete_episode_removes_every_artifact_and_prunes_the_show_dir() {
+    let env = test_env();
+    let id = seed_synced_episode(&env, "netflix:del-ep", "del_cap", "DelShow", "Ep1");
+    let lib = env.state.config.library_dir.clone();
+
+    let (status, body) = send(&env, delete_req("/v2/episodes/DelShow%2FEp1")).await;
+    assert_eq!(status, StatusCode::OK, "delete: {body}");
+    assert_eq!(body["ok"], true);
+    let deleted: Vec<&str> =
+        body["deleted"].as_array().unwrap().iter().map(|d| d.as_str().unwrap()).collect();
+    assert!(deleted.contains(&"DelShow/Ep1.m4a"), "{body}");
+    assert!(deleted.contains(&".episodes/del_cap"), "{body}");
+
+    assert!(!env.state.audio_path(&id).exists());
+    assert!(!env.state.sidecar_path(&id).exists());
+    assert!(!env.state.recap_audio_path(&id).exists());
+    assert!(!lib.join(".episodes/del_cap").exists(), "take store must be gone");
+    assert!(!lib.join("DelShow").exists(), "emptied show dir must be pruned");
+
+    let (_, listed) = send(&env, get("/v2/episodes")).await;
+    assert_eq!(listed["episodes"].as_array().unwrap().len(), 0);
+
+    // Idempotence boundary: a second delete has nothing to act on.
+    let (status, _) = send(&env, delete_req("/v2/episodes/DelShow%2FEp1")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn restore_writes_a_synced_episode_back_to_disk() {
+    use base64::Engine as _;
+    let env = test_env();
+    let b64 = base64::engine::general_purpose::STANDARD;
+
+    let sidecar = serde_json::json!({
+        "title": "Restored Ep", "source": null, "lang": "ja",
+        "spans": [],
+        "lines": [{ "index": 0, "text": "hi", "startMs": 0, "endMs": 1000, "sourceStartMs": 0 }]
+    });
+    let body = serde_json::json!({
+        "sidecarJson": serde_json::to_string(&sidecar).unwrap(),
+        "audioBase64": b64.encode(b"hello world"),
+        "recapBase64": b64.encode(b"recap-bytes"),
+    });
+
+    let (status, out) =
+        send(&env, post_json("/v2/episodes/RestoreShow%2FEp1/restore", body)).await;
+    assert_eq!(status, StatusCode::OK, "restore: {out}");
+    assert_eq!(out["episodeId"], "RestoreShow/Ep1");
+
+    // The files landed where the deliverable lives.
+    assert_eq!(std::fs::read(env.state.audio_path("RestoreShow/Ep1")).unwrap(), b"hello world");
+    assert_eq!(std::fs::read(env.state.recap_audio_path("RestoreShow/Ep1")).unwrap(), b"recap-bytes");
+
+    // And it's a first-class library episode again: listed + playable.
+    let (_, listed) = send(&env, get("/v2/episodes")).await;
+    let ids: Vec<&str> =
+        listed["episodes"].as_array().unwrap().iter().map(|e| e["id"].as_str().unwrap()).collect();
+    assert!(ids.contains(&"RestoreShow/Ep1"), "{listed}");
+    let (status, _) = send(&env, get("/v2/episodes/RestoreShow%2FEp1/audio")).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn restore_rejects_bad_input() {
+    use base64::Engine as _;
+    let env = test_env();
+    let b64 = base64::engine::general_purpose::STANDARD;
+
+    // Corrupt sidecar → 400, nothing written.
+    let bad_sidecar = serde_json::json!({
+        "sidecarJson": "{not valid",
+        "audioBase64": b64.encode(b"x"),
+    });
+    let (status, _) =
+        send(&env, post_json("/v2/episodes/S%2FE/restore", bad_sidecar)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(!env.state.audio_path("S/E").exists(), "nothing written on a bad sidecar");
+
+    // Non-base64 audio → 400.
+    let sidecar = serde_json::json!({ "title": "T", "source": null, "lang": "ja", "spans": [], "lines": [] });
+    let bad_audio = serde_json::json!({
+        "sidecarJson": serde_json::to_string(&sidecar).unwrap(),
+        "audioBase64": "!!! not base64 !!!",
+    });
+    let (status, _) = send(&env, post_json("/v2/episodes/S%2FE/restore", bad_audio)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Traversal id → 400 (with an otherwise-valid body, so it reaches the guard).
+    let ok_body = serde_json::json!({
+        "sidecarJson": serde_json::to_string(&sidecar).unwrap(),
+        "audioBase64": b64.encode(b"x"),
+    });
+    let (status, _) = send(&env, post_json("/v2/episodes/a%2Fb%2Fc/restore", ok_body)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn delete_episode_rejects_traversal_ids() {
+    let env = test_env();
+    for id in ["%2E%2E%2Fx", "a%2Fb%2Fc", ".hidden"] {
+        let (status, _) = send(&env, delete_req(&format!("/v2/episodes/{id}"))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "id: {id}");
+    }
+}
+
+#[tokio::test]
+async fn delete_episode_conflicts_with_an_active_capture() {
+    let env = capture_test_env();
+    // Open a live capture session, then give the SAME capture id a finished
+    // take store + deliverable — i.e. a previously-synced episode being
+    // re-watched right now.
+    let (status, body) = send(
+        &env,
+        post_json(
+            "/v2/capture/start",
+            serde_json::json!({ "episodeId": "netflix:conflict-ep", "show": "NineShow", "title": "Conflict" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "start: {body}");
+    let capture_id = body["captureId"].as_str().unwrap().to_string();
+
+    let lib = env.state.config.library_dir.clone();
+    let src = lib.join("src.m4a");
+    std::fs::write(&src, b"take-bytes").unwrap();
+    let mut store = episode_store::EpisodeStore::open_or_create(
+        &lib,
+        "netflix:conflict-ep",
+        &capture_id,
+        Some("NineShow".into()),
+        Some("Conflict".into()),
+        None,
+        "srt",
+    )
+    .unwrap();
+    store.add_take(&src, vec![(0, 1000)], 1).unwrap();
+    let id = store.library_id().to_string();
+    write_sidecar(&env, &id, None, &[(0, "hi", 0, 1000)]);
+
+    let (status, body) = send(&env, delete_req("/v2/episodes/NineShow%2FConflict")).await;
+    assert_eq!(status, StatusCode::CONFLICT, "must refuse mid-capture: {body}");
+    assert!(env.state.sidecar_path(&id).exists(), "nothing may be deleted on 409");
+}

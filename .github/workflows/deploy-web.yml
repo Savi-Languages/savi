@@ -1,0 +1,93 @@
+name: Deploy apps/web (Firebase Hosting)
+
+# Builds apps/web and deploys it to Firebase Hosting: the live channel on merge
+# to main, an ephemeral preview channel (URL commented on the PR) for pull
+# requests. Only web-affecting paths trigger it.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/web/**"
+      - "packages/ui/**"
+      - "packages/shared/**"
+      - "firebase.json"
+      - ".firebaserc"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/deploy-web.yml"
+  pull_request:
+    # labeled/unlabeled so toggling `backend preview` re-runs and re-points the
+    # web preview at (or away from) this PR's tagged backend revision.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+    paths:
+      - "apps/web/**"
+      - "packages/ui/**"
+      - "packages/shared/**"
+      - "firebase.json"
+      - ".github/workflows/deploy-web.yml"
+  workflow_dispatch: {}
+
+concurrency:
+  group: deploy-web-${{ github.ref }}
+  cancel-in-progress: true
+
+# The Firebase action posts a "Deploy Preview" check run + a PR comment.
+permissions:
+  contents: read
+  checks: write
+  pull-requests: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      # Wire the web PREVIEW to THIS PR's tagged backend revision when the PR
+      # carries the `backend preview` label AND the repo variable
+      # SAVI_CLOUD_RUN_HOST is set to the Cloud Run service host (no scheme,
+      # e.g. savi-cloud-503292349846.asia-northeast2.run.app). The tagged URL
+      # (pr-N---<host>) is cross-origin to the Firebase channel, so the cloud's
+      # scoped CORS (savi-cloud build_router) allows our *.web.app preview
+      # origins. Var unset / unlabeled / push → empty → the web build falls back
+      # to the same-origin /v2 proxy (prod backend), i.e. today's behavior.
+      WIRE_BACKEND_PREVIEW: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'backend preview') && vars.SAVI_CLOUD_RUN_HOST != '' }}
+      PREVIEW_API_URL: https://pr-${{ github.event.pull_request.number }}---${{ vars.SAVI_CLOUD_RUN_HOST }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      # Supabase config comes from repo VARIABLES (public — the publishable key
+      # ships in every client bundle anyway); .env files are gitignored, so CI
+      # must inject them here or the build produces a config-less bundle.
+      - name: Build web
+        env:
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+          VITE_SAVI_API_URL: ${{ env.WIRE_BACKEND_PREVIEW == 'true' && env.PREVIEW_API_URL || '' }}
+        run: pnpm --filter @savi/web build
+
+      # channelId 'live' on push to main → production; empty on PRs → the action
+      # creates a preview channel and comments its URL on the PR.
+      - uses: FirebaseExtended/action-hosting-deploy@v0
+        with:
+          repoToken: ${{ secrets.GITHUB_TOKEN }}
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          projectId: savi-languages-prod
+          channelId: ${{ github.event_name == 'push' && 'live' || '' }}
+
+      # Tell the dev the preview talks to the PR backend, not prod — once, when
+      # the label is first added (mirrors deploy-cloud's preview-URL comment).
+      - name: Note backend wiring
+        if: env.WIRE_BACKEND_PREVIEW == 'true' && github.event.action == 'labeled'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh pr comment ${{ github.event.pull_request.number }} --repo "$GITHUB_REPOSITORY" \
+            --body "🔗 The web preview for this PR is built against its **backend preview** (\`${{ env.PREVIEW_API_URL }}\`), not production."

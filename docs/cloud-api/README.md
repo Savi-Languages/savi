@@ -1,0 +1,40 @@
+# savi-cloud HTTP API
+
+> New here? See the [concepts primer](../README.md) for the vocabulary (Level 1/2, surface vs lemma, encounters/actions, buckets, the `seq` cursor, the two backends).
+
+Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API defined in `crates/savi-cloud`. Routes are registered in `crates/savi-cloud/src/lib.rs::build_router`; handlers live in `crates/savi-cloud/src/routes.rs`.
+
+## Endpoints
+
+| Method | Path | Purpose | Doc |
+| --- | --- | --- | --- |
+| `GET` | `/v2/health` | Liveness probe (no auth). | [get-health.md](./get-health.md) |
+| `GET` | `/v2/info` | Build info: global semver + git SHA + built-at (no auth). | [get-info.md](./get-info.md) |
+| `POST` | `/v2/events` | Idempotent batch ingest of encounters + actions (push-only). | [post-events.md](./post-events.md) |
+| `POST` | `/v2/events/heard` | Tokenize a line's text + record exposure (Drive-sourced playback). | [post-events-heard.md](./post-events-heard.md) |
+| `GET` | `/v2/words/{lang}/report` | New / WordBox vocabulary report, computed via savi-core. | [get-words-lang-report.md](./get-words-lang-report.md) |
+| `POST` | `/v2/words/mark-known` | Record a one-tap "I know this" as a `marked_known` action. | [post-words-mark-known.md](./post-words-mark-known.md) |
+| `GET` | `/v2/settings` | All mutable per-user settings (LWW), e.g. `audioSync`. | [get-settings.md](./get-settings.md) |
+| `PUT` | `/v2/settings/{key}` | Last-write-wins upsert of one setting; returns the winning row. | [put-settings-key.md](./put-settings-key.md) |
+| `POST` | `/v2/drive/oauth/start` | Begin connecting the user's Google Drive; returns the consent URL. | [post-drive-oauth-start.md](./post-drive-oauth-start.md) |
+| `GET` | `/v2/drive/oauth/callback` | Google's browser redirect target (no JWT — state-nonce authed); stores the link **unconfirmed**. | [get-drive-oauth-callback.md](./get-drive-oauth-callback.md) |
+| `POST` | `/v2/drive/confirm` | Approve the pending link after seeing its Google account (CSRF defense). | [post-drive-confirm.md](./post-drive-confirm.md) |
+| `GET` | `/v2/drive/token` | Mint a short-lived Drive access token for any signed-in device. | [get-drive-token.md](./get-drive-token.md) |
+| `GET` | `/v2/drive/status` | Is Drive connected for this user? | [get-drive-status.md](./get-drive-status.md) |
+| `DELETE` | `/v2/drive` | Disconnect: revoke at Google + forget the refresh token. | [delete-drive.md](./delete-drive.md) |
+
+## Two route families
+
+- **Sync — `POST /v2/events` (push-only).** The *whole* sync protocol: an append-only event log, idempotent on the client-generated UUID. There is no pull and no cursor — clients read derived state from the report endpoint below. Derived (Level-2) state is never synced; it is recomputed from these events.
+- **Read/write — `/v2/words/...` (the report + mark-known).** The cloud is the **sole source of truth + Level-2 engine**: web AND desktop read `GET /v2/words/{lang}/report` from here, and `POST /v2/words/mark-known` writes here. Reads are computed through savi-core's `report_over` — the same Level-2 code, run in the cloud.
+
+These two families are only the **overlapping** routes. The cloud is a small subset of the daemon's surface (see the primer's [two backends](../README.md#the-two-backends)): the daemon additionally serves the episode / take / capture / dict / kanji / Anki routes. So the shared UI's calls match across backends only for the routes both expose — not the whole API.
+
+## Auth
+
+Every endpoint except `/v2/health`, `/v2/info`, and `/v2/drive/oauth/callback` requires a Supabase-issued JWT forwarded as `Authorization: Bearer <jwt>`. (The OAuth callback is Google redirecting the user's *browser* — it is authenticated by its single-use `state` nonce instead; see [get-drive-oauth-callback.md](./get-drive-oauth-callback.md).) The cloud owns no sessions: it only **verifies** the token (HS256, via the Supabase project's JWT secret) and reads the `sub` claim as the user id (`crates/savi-cloud/src/auth.rs`, the `AuthUser` extractor). A missing or invalid token yields `401 Unauthorized` with a `{ "error": "<message>" }` body. (A `Dev` auth mode trusting `dev:<user-id>` tokens exists for tests/local dev only — never enabled in production.)
+
+## Related
+
+- `../database/` — table docs for `token_encounters` and `learning_actions` (schema: `crates/savi-cloud/migrations/0001_init.sql`)
+- `../immersion-loop-design.md` — bucket semantics (New / WordBox / Known) behind the words report

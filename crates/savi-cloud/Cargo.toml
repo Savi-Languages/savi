@@ -1,0 +1,50 @@
+[package]
+name = "savi-cloud"
+version.workspace = true
+description = "Savi cloud: all-Rust source-of-truth API — event ingest/pull, Level-2 projections, Supabase JWT auth"
+edition.workspace = true
+
+[features]
+default = []
+# Postgres (Supabase) backend for deployment. Off by default so the crate
+# compiles and its full test suite runs against the in-memory store with no
+# database. Enable for `main`'s real backend: `--features postgres`.
+postgres = ["dep:sqlx"]
+
+[dependencies]
+axum = { workspace = true }
+tokio = { workspace = true, features = ["net", "time"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
+thiserror = { workspace = true }
+savi-core = { path = "../savi-core", features = ["ja"] }
+async-trait = "0.1"
+anyhow = "1"
+jsonwebtoken = "9"
+# JWKS fetch for asymmetric JWT verification (matches the daemon's client).
+ureq = { version = "2", features = ["json"] }
+# Drive token broker: refresh tokens are AES-256-GCM sealed at rest; PKCE S256
+# for the OAuth dance; rand for nonces/state; url for consent-URL encoding.
+aes-gcm = "0.10"
+sha2 = "0.10"
+rand = "0.8"
+base64 = "0.22"
+url = "2"
+tower = { version = "0.5.3", features = ["util"] }
+# Scoped CORS so our own web frontends (incl. PR preview channels) can call the
+# cloud cross-origin. NOT an access control — every /v2 route still needs a JWT.
+tower-http = { version = "0.6", features = ["cors"] }
+# NOTE: no sqlx `json` feature — it pulls sqlx-sqlite, whose libsqlite3-sys
+# conflicts with the daemon's rusqlite (`links = "sqlite3"` may appear once in
+# the workspace). settings.value (JSONB) is bound as TEXT with `::jsonb` casts.
+sqlx = { version = "0.8", default-features = false, features = [
+    "runtime-tokio",
+    "tls-rustls-ring",
+    "postgres",
+], optional = true }
+
+[dev-dependencies]
+http-body-util = "0.1.3"
+tower = { version = "0.5.3", features = ["util"] }
+jsonwebtoken = "9"

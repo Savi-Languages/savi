@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# One-command local dev stack: `scripts/dev-local.sh web|desktop [--db]`
+# (via `pnpm dev:local:web` / `pnpm dev:local:desktop`; pass the flag as `--db`).
+#
+# Ensures a LOCAL savi-cloud is serving on :8080, then starts the chosen app
+# wired to it:
+#   - a cloud already listening there is REUSED as-is (and left running
+#     afterwards) — the --db flag can't change an already-running cloud;
+#   - otherwise one is spawned and stopped again when the app exits:
+#       default → in-memory store (fresh data each run, prod untouched), REAL
+#                 JWT verification via the project's public JWKS (derived from
+#                 apps/.env's VITE_SUPABASE_URL);
+#       --db    → the REAL Supabase Postgres: loads crates/savi-cloud/.env
+#                 (DATABASE_URL + SUPABASE_JWKS_URL) and builds with
+#                 --features postgres. Writes hit production data — beware.
+#   - web  → Vite's /v2 dev proxy targets it (same-origin, like prod);
+#     desktop → VITE_SAVI_API_URL is set for this run (beats .env.local).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+app=""
+use_db=0
+for arg in "$@"; do
+  case "$arg" in
+    web|desktop) app="$arg" ;;
+    --db) use_db=1 ;;
+    *)
+      echo "usage: $0 web|desktop [--db]" >&2
+      exit 1
+      ;;
+  esac
+done
+if [[ -z "$app" ]]; then
+  echo "usage: $0 web|desktop [--db]" >&2
+  exit 1
+fi
+
+port="${SAVI_CLOUD_PORT:-8080}"
+cloud_url="http://localhost:$port"
+cloud_pid=""
+
+cleanup() {
+  if [[ -n "$cloud_pid" ]]; then
+    echo "[dev-local] stopping the cloud we started (pid $cloud_pid)"
+    pkill -P "$cloud_pid" 2>/dev/null || true # the savi-cloud binary under cargo
+    kill "$cloud_pid" 2>/dev/null || true
+  fi
+}
+trap cleanup EXIT
+
+if curl -fsS --max-time 1 "$cloud_url/v2/health" >/dev/null 2>&1; then
+  echo "[dev-local] reusing the cloud already serving at $cloud_url"
+  if [[ "$use_db" == 1 ]]; then
+    echo "[dev-local] note: --db ignored — can't change an already-running cloud"
+  fi
+elif [[ "$use_db" == 1 ]]; then
+  if [[ ! -f crates/savi-cloud/.env ]]; then
+    echo "[dev-local] --db needs crates/savi-cloud/.env (DATABASE_URL, SUPABASE_JWKS_URL)" >&2
+    exit 1
+  fi
+  echo "[dev-local] starting a local cloud at $cloud_url — REAL Supabase database (writes are LIVE)"
+  (
+    set -a
+    # shellcheck disable=SC1091
+    . ./crates/savi-cloud/.env
+    set +a
+    exec cargo run -p savi-cloud --features postgres
+  ) &
+  cloud_pid=$!
+else
+  supabase_url="$(grep -E '^VITE_SUPABASE_URL=' apps/.env 2>/dev/null | cut -d= -f2- || true)"
+  if [[ -z "$supabase_url" ]]; then
+    echo "[dev-local] VITE_SUPABASE_URL not found in apps/.env — see apps/.env.example" >&2
+    exit 1
+  fi
+  echo "[dev-local] starting a local cloud at $cloud_url (in-memory store, real logins)"
+  SUPABASE_JWKS_URL="$supabase_url/auth/v1/.well-known/jwks.json" \
+    cargo run -p savi-cloud &
+  cloud_pid=$!
+fi
+
+if [[ -n "$cloud_pid" ]]; then
+  echo "[dev-local] waiting for $cloud_url/v2/health (first run may compile for a few minutes)…"
+  until curl -fsS --max-time 1 "$cloud_url/v2/health" >/dev/null 2>&1; do
+    if ! kill -0 "$cloud_pid" 2>/dev/null; then
+      echo "[dev-local] the cloud exited before serving — see the build output above" >&2
+      cloud_pid=""
+      exit 1
+    fi
+    sleep 1
+  done
+  echo "[dev-local] cloud is up"
+fi
+
+if [[ "$app" == "web" ]]; then
+  SAVI_CLOUD_PROXY="$cloud_url" pnpm --filter @savi/web dev
+else
+  VITE_SAVI_API_URL="$cloud_url" pnpm --filter @savi/desktop tauri dev
+fi

@@ -1,0 +1,59 @@
+# `POST /v2/segment`
+
+> AI context-aware segmentation of one line (resolves ambiguous boundaries like でも-conjunction vs で+も, は-topic vs 葉), falling back to rule-based tokens.
+
+> New here? See the [concepts primer](../README.md).
+
+- **Surface:** daemon (savi-daemon, localhost)
+- **Auth:** daemon bearer token (`Authorization: Bearer <token>` or `?token=`)
+- **Handler:** `crates/savi-daemon/src/lib.rs::post_segment`
+
+## Request
+
+Path params: None. Query params: None.
+
+JSON body (`SegmentBody`):
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `lang` | string | Yes | Normalized to its base subtag. An analyzer must be registered, else `400` (matches tokenize). AI segmentation runs for Japanese only; other langs return rule-based tokens. |
+| `text` | string | Yes | The single line to segment. |
+| `prevLines` | array of string | No (defaults `[]`) | Preceding scene lines, for AI context. |
+| `nextLines` | array of string | No (defaults `[]`) | Following scene lines, for AI context. |
+| `episodeId` | string \| null | No | Library episode id; if set, its full transcript is loaded and summarized into an episode gist reused for scene context. |
+
+## Response
+
+| Status | Meaning |
+| --- | --- |
+| `200 OK` | Body `{ lang, ai, tokens }` — always renderable. |
+| `400 Bad Request` | No analyzer registered for `lang`. |
+| `401 Unauthorized` | Missing/wrong token. |
+| `500 Internal Server Error` | Segment task join failure. |
+
+`ai` is a boolean: `true` when the LLM segmented the line, `false` on fallback (no provider configured / offline / a hallucinated split that didn't reconcile). The shape of `tokens` depends on `ai`:
+
+- `ai: false` — array of `AnnotatedToken` `{ text, reading?, lemma? }` (identical to `/v2/tokenize`).
+- `ai: true` — array of `SegmentChunk` (`crates/savi-daemon/src/enrichment.rs`): the `AnnotatedToken` triple plus optional context fields.
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `text` | string | Exact surface substring; chunks concatenate back to the line. |
+| `reading` | string \| null | Hiragana reading (omitted when absent). |
+| `lemma` | string \| null | Dictionary form; drives the JMdict lookup. |
+| `gloss` | string \| null | Meaning IN THIS sentence (AI only). |
+| `grammar` | string \| null | Grammatical role here, e.g. `topic particle` (AI only). |
+
+```json
+{ "lang": "ja", "ai": true, "tokens": [ { "text": "でも", "reading": "でも", "lemma": "でも", "gloss": "but/however", "grammar": "conjunction" } ] }
+```
+
+## Behaviour
+
+Runs entirely off the request thread (`spawn_blocking`). When `episodeId` is given, the daemon reads the episode's stored full transcript (`.episodes/<captureId>/subtitles.<fmt>`) and computes/reuses the cached episode gist (`.enrichment` cache). `enrichment::segment_line` then tries each configured LLM provider (interactive path reorders to fast providers Groq/Cerebras first), validates that the returned surfaces reconcile exactly with the line (offset invariant), and caches the result on disk under `<library>/.segment`. Any failure — no provider, parse error, or non-reconciling split — falls back to `merge_compounds(annotate_line(...))` with `ai:false`. No events written. Provider keys are read from local config files / env vars (personal-mode LLM deviation; never bundled).
+
+## Related
+
+- [`POST /v2/tokenize`](./post-tokenize.md) — the rule-based subset this falls back to
+- [`POST /v2/explain`](./post-explain.md) — prose explanation of one word
+- [`POST /v2/anki/mine`](./post-anki-mine.md) — shares the same `.enrichment` episode-gist cache

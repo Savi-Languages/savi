@@ -1,0 +1,50 @@
+# `GET /v2/episodes`
+
+> List every deliverable episode in the library with summary metadata (title, language, line/duration counts, take count).
+
+> New here? See the [concepts primer](../README.md).
+
+- **Surface:** daemon (savi-daemon, localhost)
+- **Auth:** daemon bearer token (`Authorization: Bearer <token>` or `?token=`)
+- **Handler:** `crates/savi-daemon/src/lib.rs::list_episodes`
+
+## Request
+
+None. No path params, query params, or body.
+
+## Response
+
+| Status | When |
+| --- | --- |
+| `200 OK` | Listing produced (possibly empty). |
+| `500 Internal Server Error` | The library directory can't be read. |
+
+Body is `{ "episodes": [EpisodeSummary, ...] }`, sorted ascending by `id`. Each `EpisodeSummary`:
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `id` | string | Library id: a flat stem (`ep1`) for legacy/ingested episodes, or a one-level subpath (`Show/Ep`) for the per-show capture layout. |
+| `title` | string \| null | From the sidecar; null when none. |
+| `lang` | string \| null | Raw sidecar language (not normalized). |
+| `lineCount` | number | Count of subtitle lines in the sidecar. |
+| `durationMs` | number | End-ms of the last line (0 if no lines). |
+| `takeCount` | number | Captures folded into this episode; `1` for legacy/ingested episodes with no take store, `>1` means the takes dashboard has choices. |
+| `captureId` | string \| null | Durable capture identity (`null` for legacy/ingested episodes). Unlike `id` — a recyclable library path, freed when an episode syncs+deletes — this is stable per real-world episode. Clients dedup local vs Drive-synced episodes on it, so a reclaimed path can't hide a distinct synced episode. |
+
+```json
+{
+  "episodes": [
+    { "id": "Show/Ep1", "title": "Episode 1", "lang": "ja", "lineCount": 312, "durationMs": 1380000, "takeCount": 2, "captureId": "netflix_81234" }
+  ]
+}
+```
+
+## Behaviour
+
+Scans the library directory once. Skips dot-dirs (`.capture` in-flight working dirs, `.episodes` take stores) — they hold no deliverable sidecars. Picks up two layouts: flat `<library>/<id>.sidecar.json` (legacy) and per-show `<library>/<show>/<ep>.sidecar.json` (exactly one folder deep). `takeCount` + `captureId` per id are read once via `episode_store::store_index`. Ids that fail `valid_id` or whose sidecar is missing/corrupt are silently skipped so one bad file can't break the whole listing. Read-only — no event-store access, no side effects.
+
+## Related
+
+- [`GET /v2/episodes/{id}`](get-episodes-id.md) — full sidecar for one episode.
+- [`GET /v2/episodes/{id}/takes`](get-episodes-id-takes.md) — per-episode take dashboard.
+- [`README.md`](README.md) — daemon endpoint index.

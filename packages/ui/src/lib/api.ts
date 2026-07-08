@@ -1,0 +1,415 @@
+// Tiny daemon API client.
+// - Bearer token from localStorage "savi.token" on every fetch.
+// - Audio elements cannot send headers, so audioUrl() appends ?token= as the
+//   documented fallback; fetch() requests use the Authorization header.
+// - fetch + storage are injectable for tests (vitest runs in node).
+
+import type {
+  AnnotatedResponse,
+  DictResponse,
+  DriveStatus,
+  EpisodesResponse,
+  FlagPayload,
+  FlagResponse,
+  HeardPayload,
+  HeardResponse,
+  HeardTextPayload,
+  HeardTextResponse,
+  MarkKnownPayload,
+  MarkKnownResponse,
+  RecapOptions,
+  RecapResponse,
+  SelectTakesPayload,
+  SelectTakesResponse,
+  SettingRow,
+  SettingsResponse,
+  Sidecar,
+  SynthesisReport,
+  TakesResponse,
+  WordsReport,
+} from "./types";
+
+// Default storage keys (the cloud client's). Every ApiClient instance MUST get
+// its own `storagePrefix` — two instances sharing keys silently clobber each
+// other's baseUrl/token (the cloud JWT overwrote the daemon's LAN token).
+export const BASE_URL_KEY = "savi.baseUrl";
+export const TOKEN_KEY = "savi.token";
+
+export interface KeyValueStore {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+export class ApiError extends Error {
+  constructor(
+    /** HTTP status, or 0 when the request never reached a server (network
+     *  failure: host down, DNS, offline, CORS). */
+    public readonly status: number,
+    message: string,
+    /** The requested URL, so callers can tell WHICH backend failed. */
+    public readonly url?: string,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+
+  /** No HTTP response came back — the host was unreachable. */
+  get unreachable(): boolean {
+    return this.status === 0;
+  }
+}
+
+/** Host[:port] of a URL, for error text ("localhost:4670" ≈ the daemon,
+ *  "…run.app" ≈ the cloud). Falls back to the raw string if it won't parse. */
+export function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
+/** A clear, granular one-liner for any request error — names the backend host
+ *  and the failure kind (unreachable / auth / not-found / server). Callers pair
+ *  it with an operation headline, e.g. `Couldn't load episodes — ${describeError(e)}`. */
+export function describeError(e: unknown): string {
+  if (e instanceof ApiError) {
+    const where = e.url ? ` (${hostOf(e.url)})` : "";
+    if (e.unreachable) return `couldn't reach the server${where} — is it running?`;
+    if (e.status === 401 || e.status === 403) return `not authorized${where} — try signing in again`;
+    if (e.status === 404) return `not found${where} — that endpoint isn't there`;
+    if (e.status >= 500) return `server error ${e.status}${where}`;
+    return `request failed (${e.status})${where}`;
+  }
+  return e instanceof Error ? e.message : String(e);
+}
+
+class MemoryKeyValueStore implements KeyValueStore {
+  private map = new Map<string, string>();
+  getItem(key: string): string | null {
+    return this.map.has(key) ? (this.map.get(key) as string) : null;
+  }
+  setItem(key: string, value: string): void {
+    this.map.set(key, value);
+  }
+  removeItem(key: string): void {
+    this.map.delete(key);
+  }
+}
+
+function defaultStorage(): KeyValueStore {
+  try {
+    if (typeof localStorage !== "undefined") return localStorage;
+  } catch {
+    // Some WebKit privacy modes throw on localStorage access.
+  }
+  return new MemoryKeyValueStore();
+}
+
+function defaultOriginFallback(): string {
+  return typeof window !== "undefined" ? window.location.origin : "http://localhost";
+}
+
+export interface ApiClientOptions {
+  fetchFn?: typeof fetch;
+  storage?: KeyValueStore;
+  defaultOrigin?: string;
+  /** Namespace for the persisted baseUrl/token keys (default `"savi."`). Give
+   *  every additional instance its own prefix (e.g. `"savi.daemon."`) so two
+   *  clients never share — and clobber — each other's stored config. */
+  storagePrefix?: string;
+}
+
+export class ApiClient {
+  private fetchFn: typeof fetch;
+  private readonly storage: KeyValueStore;
+  private readonly defaultOrigin: string;
+  private readonly baseUrlKey: string;
+  private readonly tokenKey: string;
+  private readonly mediaTokenKey: string;
+
+  constructor(options: ApiClientOptions = {}) {
+    // Wrap instead of referencing fetch directly: an unbound window.fetch
+    // throws "Illegal invocation" in browsers.
+    this.fetchFn = options.fetchFn ?? ((input, init) => fetch(input, init));
+    this.storage = options.storage ?? defaultStorage();
+    this.defaultOrigin = options.defaultOrigin ?? defaultOriginFallback();
+    const prefix = options.storagePrefix ?? "savi.";
+    this.baseUrlKey = `${prefix}baseUrl`;
+    this.tokenKey = `${prefix}token`;
+    this.mediaTokenKey = `${prefix}mediaToken`;
+  }
+
+  get baseUrl(): string {
+    const stored = this.storage.getItem(this.baseUrlKey)?.trim();
+    return (stored || this.defaultOrigin).replace(/\/+$/, "");
+  }
+
+  /** True once a base URL has been explicitly configured (stored), as opposed
+   *  to falling back to the page origin. Views use this to tell "backend not
+   *  wired up on this host" apart from "backend down". */
+  get hasBaseUrl(): boolean {
+    return Boolean(this.storage.getItem(this.baseUrlKey)?.trim());
+  }
+
+  setBaseUrl(url: string): void {
+    const v = url.trim();
+    if (v) this.storage.setItem(this.baseUrlKey, v);
+    else this.storage.removeItem(this.baseUrlKey);
+  }
+
+  get token(): string | null {
+    return this.storage.getItem(this.tokenKey);
+  }
+
+  setToken(token: string): void {
+    const v = token.trim();
+    if (v) this.storage.setItem(this.tokenKey, v);
+    else this.storage.removeItem(this.tokenKey);
+  }
+
+  /** Token for media (`?token=`) URLs when it must differ from the bearer.
+   *  The daemon accepts ONLY its LAN token in a query string (a JWT there
+   *  would leak into logs/history), so once the desktop switches the bearer
+   *  to the account JWT it parks the LAN token here for `<audio>` srcs.
+   *  Falls back to `token` when unset (single-credential setups). */
+  get mediaToken(): string | null {
+    return this.storage.getItem(this.mediaTokenKey) ?? this.token;
+  }
+
+  setMediaToken(token: string): void {
+    const v = token.trim();
+    if (v) this.storage.setItem(this.mediaTokenKey, v);
+    else this.storage.removeItem(this.mediaTokenKey);
+  }
+
+  /** Swap the underlying fetch after construction. The desktop host injects a
+   *  Tauri HTTP-plugin fetch (Rust-side requests) so cloud + daemon calls from
+   *  the webview bypass CORS; the default is the browser's fetch. */
+  setFetchFn(fn: typeof fetch): void {
+    this.fetchFn = fn;
+  }
+
+  private headers(withJsonBody: boolean): Record<string, string> {
+    const h: Record<string, string> = {};
+    if (withJsonBody) h["content-type"] = "application/json";
+    const token = this.token;
+    if (token) h["authorization"] = `Bearer ${token}`;
+    return h;
+  }
+
+  /** One request path for GET/POST/DELETE, with granular errors: a network
+   *  failure (host unreachable) becomes `ApiError(0)`; an HTTP error carries the
+   *  status + host. Both include the URL so the caller knows WHICH backend. */
+  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const url = this.baseUrl + path;
+    let res: Response;
+    try {
+      res = await this.fetchFn(url, {
+        method,
+        headers: this.headers(body !== undefined),
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    } catch {
+      // fetch only rejects on a network-level failure — a 4xx/5xx still
+      // resolves with res.ok === false (handled below).
+      throw new ApiError(0, `could not reach ${hostOf(url)}`, url);
+    }
+    if (!res.ok) {
+      throw new ApiError(res.status, `HTTP ${res.status} from ${hostOf(url)}${path}`, url);
+    }
+    return (await res.json()) as T;
+  }
+
+  async getJson<T>(path: string): Promise<T> {
+    return this.request<T>("GET", path);
+  }
+
+  async postJson<T>(path: string, body: unknown): Promise<T> {
+    return this.request<T>("POST", path, body);
+  }
+
+  async deleteJson<T>(path: string): Promise<T> {
+    return this.request<T>("DELETE", path);
+  }
+
+  /** Media src: token rides as ?token= because <audio> cannot set headers. */
+  private tokenizedUrl(base: string): string {
+    const token = this.mediaToken;
+    return token ? `${base}?token=${encodeURIComponent(token)}` : base;
+  }
+
+  /** Audio element src for the episode audio. */
+  audioUrl(episodeId: string): string {
+    return this.tokenizedUrl(`${this.baseUrl}/v2/episodes/${encodeURIComponent(episodeId)}/audio`);
+  }
+
+  /** Audio element src for the recap reel (404s until built via buildRecap). */
+  recapAudioUrl(episodeId: string): string {
+    return this.tokenizedUrl(
+      `${this.baseUrl}/v2/episodes/${encodeURIComponent(episodeId)}/recap/audio`,
+    );
+  }
+
+  /** Audio element src for previewing a single take in the takes dashboard. */
+  takeAudioUrl(episodeId: string, takeId: string): string {
+    return this.tokenizedUrl(
+      `${this.baseUrl}/v2/episodes/${encodeURIComponent(episodeId)}/takes/` +
+        `${encodeURIComponent(takeId)}/audio`,
+    );
+  }
+
+  // ── Typed endpoints ────────────────────────────────────────────────────
+
+  getEpisodes(): Promise<EpisodesResponse> {
+    return this.getJson<EpisodesResponse>("/v2/episodes");
+  }
+
+  getSidecar(episodeId: string): Promise<Sidecar> {
+    return this.getJson<Sidecar>(`/v2/episodes/${encodeURIComponent(episodeId)}`);
+  }
+
+  getSynthesis(episodeId: string): Promise<SynthesisReport> {
+    return this.getJson<SynthesisReport>(
+      `/v2/episodes/${encodeURIComponent(episodeId)}/synthesis`,
+    );
+  }
+
+  /** Tokenized lines with furigana + per-word bucket (404/400 → no analyzer
+   * for the language; the player falls back to plain text). */
+  getAnnotated(episodeId: string): Promise<AnnotatedResponse> {
+    return this.getJson<AnnotatedResponse>(
+      `/v2/episodes/${encodeURIComponent(episodeId)}/annotated`,
+    );
+  }
+
+  /** JP→EN dictionary lookup for tap-to-define (`entries` empty if no match
+   * or no dictionary for the language). */
+  getDict(lang: string, term: string): Promise<DictResponse> {
+    return this.getJson<DictResponse>(
+      `/v2/dict/${encodeURIComponent(lang)}/${encodeURIComponent(term)}`,
+    );
+  }
+
+  postHeard(payload: HeardPayload): Promise<HeardResponse> {
+    return this.postJson<HeardResponse>("/v2/events/heard", payload);
+  }
+
+  /** Cloud playback exposure by line TEXT (Drive-sourced episodes on web/phone,
+   *  where there's no daemon to tokenize from a sidecar). */
+  postHeardText(payload: HeardTextPayload): Promise<HeardTextResponse> {
+    return this.postJson<HeardTextResponse>("/v2/events/heard", payload);
+  }
+
+  postFlag(payload: FlagPayload): Promise<FlagResponse> {
+    return this.postJson<FlagResponse>("/v2/events/flag", payload);
+  }
+
+  markKnown(payload: MarkKnownPayload): Promise<MarkKnownResponse> {
+    return this.postJson<MarkKnownResponse>("/v2/words/mark-known", payload);
+  }
+
+  /** Durably set an episode's language (daemon: sidecar + capture metadata,
+   *  so take-rebuilds keep it). Used to tag null-lang captures. */
+  setEpisodeLang(episodeId: string, lang: string): Promise<{ ok: boolean; lang: string }> {
+    return this.postJson<{ ok: boolean; lang: string }>(
+      `/v2/episodes/${encodeURIComponent(episodeId)}/lang`,
+      { lang },
+    );
+  }
+
+  wordsReport(lang: string): Promise<WordsReport> {
+    return this.getJson<WordsReport>(`/v2/words/${encodeURIComponent(lang)}/report`);
+  }
+
+  // ── Settings (cloud, LWW) ────────────────────────────────────────────────
+
+  /** All mutable per-user settings, keyed by name (e.g. `audioSync`). */
+  getSettings(): Promise<SettingsResponse> {
+    return this.getJson<SettingsResponse>("/v2/settings");
+  }
+
+  /** Last-write-wins upsert; returns the WINNING row (a lost race converges
+   *  without a re-fetch). `updatedAtMs` is the client clock (the tiebreaker). */
+  putSetting(key: string, value: unknown, updatedAtMs: number): Promise<SettingRow> {
+    return this.request<SettingRow>("PUT", `/v2/settings/${encodeURIComponent(key)}`, {
+      value,
+      updatedAtMs,
+    });
+  }
+
+  // ── Google Drive token broker (audio sync) ───────────────────────────────
+
+  /** Begin connecting Drive: returns the Google consent URL to open in the
+   *  system browser (Google blocks OAuth inside embedded webviews). */
+  startDriveOauth(): Promise<{ authUrl: string }> {
+    return this.postJson<{ authUrl: string }>("/v2/drive/oauth/start", {});
+  }
+
+  /** Finalize a pending link after the user approves the shown account. */
+  confirmDrive(): Promise<{ ok: boolean; googleEmail: string | null }> {
+    return this.postJson<{ ok: boolean; googleEmail: string | null }>("/v2/drive/confirm", {});
+  }
+
+  /** Connection state: not-connected / pending-confirmation / connected. */
+  getDriveStatus(): Promise<DriveStatus> {
+    return this.getJson<DriveStatus>("/v2/drive/status");
+  }
+
+  /** Mint a short-lived Drive access token. 404 not connected; 409 pending
+   *  confirmation; 410 revoked-at-Google (reconnect). */
+  getDriveToken(): Promise<{ accessToken: string; expiresAtMs: number }> {
+    return this.getJson<{ accessToken: string; expiresAtMs: number }>("/v2/drive/token");
+  }
+
+  /** Disconnect: revoke at Google + forget the refresh token. Also the way to
+   *  reject a pending link whose account the user doesn't recognize. */
+  disconnectDrive(): Promise<{ ok: boolean }> {
+    return this.deleteJson<{ ok: boolean }>("/v2/drive");
+  }
+
+  /** Build (or rebuild) the episode recap reel. 400 = no recap-worthy words. */
+  buildRecap(episodeId: string, options: RecapOptions = {}): Promise<RecapResponse> {
+    return this.postJson<RecapResponse>(
+      `/v2/episodes/${encodeURIComponent(episodeId)}/recap`,
+      options,
+    );
+  }
+
+  // ── Takes ───────────────────────────────────────────────────────────────
+
+  /** List an episode's captures (takes) with coverage + enabled state. */
+  getTakes(episodeId: string): Promise<TakesResponse> {
+    return this.getJson<TakesResponse>(`/v2/episodes/${encodeURIComponent(episodeId)}/takes`);
+  }
+
+  /** Apply a selection (reorder + enable/disable) and rebuild. 400 if it
+   * would leave no enabled take. */
+  selectTakes(episodeId: string, payload: SelectTakesPayload): Promise<SelectTakesResponse> {
+    return this.postJson<SelectTakesResponse>(
+      `/v2/episodes/${encodeURIComponent(episodeId)}/takes/select`,
+      payload,
+    );
+  }
+
+  /** Delete a take and rebuild. 400 if it's the only (or last enabled) take. */
+  deleteTake(episodeId: string, takeId: string): Promise<SelectTakesResponse> {
+    return this.deleteJson<SelectTakesResponse>(
+      `/v2/episodes/${encodeURIComponent(episodeId)}/takes/${encodeURIComponent(takeId)}`,
+    );
+  }
+
+  /** Write a Drive-synced episode back onto local disk (the inverse of the
+   *  audio-sync delete) — used when disconnecting Drive so the library
+   *  survives. Audio/recap ride as base64 in the JSON body. */
+  restoreEpisode(
+    episodeId: string,
+    body: { sidecarJson: string; audioBase64: string; recapBase64?: string },
+  ): Promise<{ ok: boolean; episodeId: string }> {
+    return this.postJson<{ ok: boolean; episodeId: string }>(
+      `/v2/episodes/${encodeURIComponent(episodeId)}/restore`,
+      body,
+    );
+  }
+}

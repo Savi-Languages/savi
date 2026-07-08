@@ -1,0 +1,146 @@
+//! Savi cloud: the all-Rust source-of-truth API.
+//!
+//! Responsibilities (CLAUDE.md restructure): store the append-only event log
+//! (Postgres), serve event sync (`POST/GET /v2/events`), and compute Level-2
+//! projections for thin web/mobile clients via savi-core — the SAME code the
+//! daemon runs, so reports never diverge. Auth is Supabase-issued JWT
+//! verification only (the cloud owns no sessions).
+
+pub mod auth;
+pub mod crypto;
+pub mod drive;
+pub mod error;
+pub mod google;
+pub mod routes;
+pub mod store;
+
+use std::sync::Arc;
+
+use axum::http::{header, HeaderValue, Method};
+use axum::routing::{delete, get, post, put};
+use axum::Router;
+use savi_core::analyzer::AnalyzerRegistry;
+use tower_http::cors::{AllowOrigin, CorsLayer};
+
+use crate::auth::Auth;
+use crate::store::Store;
+
+pub struct AppState {
+    pub store: Arc<dyn Store>,
+    /// Per-language analyzers (Level-2 lemmatization), built lazily on first
+    /// use so a non-Japanese user never loads the Japanese dictionary.
+    pub analyzers: AnalyzerRegistry,
+    pub auth: Auth,
+    /// The Google Drive token broker; `None` when the OAuth env isn't set,
+    /// in which case every /v2/drive route answers 501.
+    pub drive: Option<Arc<drive::DriveState>>,
+}
+
+pub fn build_router(state: Arc<AppState>) -> Router {
+    Router::new()
+        // Liveness — the one UNauthenticated /v2 route. Under /v2 so it's reached
+        // through the same-origin Firebase `/v2/**` proxy (and matches the
+        // daemon's `/v2/health`).
+        .route("/v2/health", get(routes::health))
+        .route("/v2/info", get(routes::info))
+        // Sync: idempotent batch ingest (push-only — clients never pull).
+        .route("/v2/events", post(routes::post_events))
+        // Playback exposure for Drive-sourced episodes (web/phone have no
+        // daemon to tokenize the line) — the cloud tokenizes + ingests.
+        .route("/v2/events/heard", post(routes::post_heard))
+        // Read/write contract (Level-2): the cloud is the sole source of truth +
+        // Level-2 engine; web AND desktop read words from here. More endpoints
+        // (synthesis, word detail, stats) follow the same shape.
+        .route("/v2/words/{lang}/report", get(routes::get_words_report))
+        .route("/v2/words/mark-known", post(routes::post_mark_known))
+        // Mutable per-user settings (LWW) — the one deliberate exception to the
+        // append-only event model. Roams UI prefs (e.g. audioSync) across devices.
+        .route("/v2/settings", get(routes::get_settings))
+        .route("/v2/settings/{key}", put(routes::put_setting))
+        // Google Drive token broker (audio sync). The callback is the second
+        // UNauthenticated route: it is Google redirecting the user's browser,
+        // authenticated by its single-use `state` row instead of a JWT.
+        .route("/v2/drive/oauth/start", post(drive::post_oauth_start))
+        .route("/v2/drive/oauth/callback", get(drive::get_oauth_callback))
+        .route("/v2/drive/confirm", post(drive::post_confirm))
+        .route("/v2/drive/token", get(drive::get_token))
+        .route("/v2/drive/status", get(drive::get_status))
+        .route("/v2/drive", delete(drive::delete_drive))
+        .layer(cors_layer())
+        .with_state(state)
+}
+
+/// Firebase Hosting origins this project owns — the live site and its ephemeral
+/// preview channels, https only. Anchored on the exact site id so lookalikes
+/// (`https://savi-languages-prod.evil.com`, `https://x.evil.web.app`) never
+/// match. CORS is NOT access control: every `/v2` route still requires a valid
+/// Supabase JWT. This only lets our own browser frontends read cross-origin
+/// responses — e.g. a web PREVIEW channel talking to a PR's tagged backend
+/// revision, which can't be reached through the same-origin Firebase proxy.
+fn is_allowed_web_origin(origin: &str) -> bool {
+    const SITE: &str = "savi-languages-prod";
+    for suffix in [".web.app", ".firebaseapp.com"] {
+        // Live channel: https://savi-languages-prod.web.app
+        if origin == format!("https://{SITE}{suffix}") {
+            return true;
+        }
+        // Preview channels: https://savi-languages-prod--<channel>.web.app,
+        // where <channel> is a single DNS label (no dot) — so an injected
+        // sub-subdomain like `--x.evil.web.app` fails the no-dot check.
+        if let Some(rest) = origin.strip_prefix(&format!("https://{SITE}--")) {
+            if let Some(channel) = rest.strip_suffix(suffix) {
+                if !channel.is_empty() && !channel.contains('.') {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Scoped CORS for our own web frontends. Deliberately WITHOUT
+/// `allow_credentials`: auth is a Bearer header token, not a cookie, so there is
+/// no ambient credential to ride — a stray allowed origin can at worst read
+/// unauthenticated responses, never act as a signed-in user. Enabling
+/// credentials alongside any origin broadening would turn this into an
+/// account-takeover vector; revisit ONLY if auth ever moves to cookies.
+fn cors_layer() -> CorsLayer {
+    CorsLayer::new()
+        .allow_origin(AllowOrigin::predicate(|origin: &HeaderValue, _parts| {
+            origin.to_str().map(is_allowed_web_origin).unwrap_or(false)
+        }))
+        .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE])
+        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
+}
+
+#[cfg(test)]
+mod cors_tests {
+    use super::is_allowed_web_origin;
+
+    #[test]
+    fn allows_our_live_and_preview_firebase_origins() {
+        assert!(is_allowed_web_origin("https://savi-languages-prod.web.app"));
+        assert!(is_allowed_web_origin("https://savi-languages-prod.firebaseapp.com"));
+        assert!(is_allowed_web_origin("https://savi-languages-prod--pr5-ab12cd.web.app"));
+        assert!(is_allowed_web_origin(
+            "https://savi-languages-prod--pr5-ab12cd.firebaseapp.com"
+        ));
+    }
+
+    #[test]
+    fn rejects_lookalikes_non_https_and_injection() {
+        // lookalike parent domain
+        assert!(!is_allowed_web_origin("https://savi-languages-prod.evil.com"));
+        // some other project's firebase site
+        assert!(!is_allowed_web_origin("https://evil.web.app"));
+        // sub-subdomain injected past the suffix (channel must be one label)
+        assert!(!is_allowed_web_origin("https://savi-languages-prod--x.evil.web.app"));
+        // http, not https
+        assert!(!is_allowed_web_origin("http://savi-languages-prod.web.app"));
+        // prefix must be exact — no extra chars before the dot or the `--`
+        assert!(!is_allowed_web_origin("https://notsavi-languages-prod.web.app"));
+        assert!(!is_allowed_web_origin("https://savi-languages-prod-evil.web.app"));
+        // empty channel
+        assert!(!is_allowed_web_origin("https://savi-languages-prod--.web.app"));
+    }
+}

@@ -1,0 +1,208 @@
+# Savi docs
+
+Savi is a language-learning tool that turns what you actually listen to and
+watch into learning data — vocabulary tracking, spaced review, and AI-generated
+practice. This folder is the reference for its APIs and data; this page gives
+you the project layout and the vocabulary the other docs use.
+
+(Product thesis and the bigger design decisions live in [`../CLAUDE.md`](../CLAUDE.md)
+and [`immersion-loop-design.md`](immersion-loop-design.md). This page is the
+orientation; the per-endpoint and per-table pages are the detail.)
+
+## Project structure
+
+| Path | What it is |
+|---|---|
+| `crates/savi-core` | Plain Rust library, kept **lean**: the event types, the per-language analyzer, and the **Level-2** projection logic (`vocab`). Has no UI/HTTP of its own — both backends below link it (the cloud links *only* this shared slice). All Level-1 / serving / dictionary code was moved out to `savi-daemon`. |
+| `crates/savi-daemon` | The **daemon**: a localhost HTTP API on the user's machine. Owns **Level 1** (capture → transcribe → events) and a local **SQLite** outbox the client drains to the cloud. Credential-free — it never talks to the cloud itself. |
+| `crates/savi-cloud` | The **cloud**: the all-Rust source-of-truth API, backed by **Postgres** (Supabase). Stores everyone's events, runs the same Level-2 code as the daemon, verifies Supabase JWTs. |
+| `apps/desktop` | The Tauri desktop shell — embeds the daemon and shows the shared UI in a webview. |
+| `apps/web` | The browser client — the shared UI pointed at the cloud. |
+| `packages/ui` | The **shared UI** (React): the learning screens — re-listen player, word lists, synthesis. One codebase for desktop and web. |
+| `packages/shared` | TypeScript mirrors of the Rust event/stats types (kept in sync with the Rust serde output). |
+| `docs/` | You are here. See the [map](#the-docs) at the bottom. |
+
+## Concepts
+
+The handful of terms the API and database docs lean on.
+
+### Two levels of processing
+
+Savi processes what you hear/read in two stages:
+
+- **Level 1** — runs *on the device*, in the daemon. Capture audio/subtitles →
+  transcribe/segment → emit small, append-only events. Level 1 does **not**
+  decide what a word "is"; it only records that a *surface form* was encountered.
+- **Level 2** — *derived* state, computed from the Level-1 events. It lemmatizes,
+  counts exposures, classifies each word, and builds reports. Level-2 results are
+  **never stored as source data** — they're recomputed from the event log on
+  demand, so improving an analyzer just re-derives them. The **same Level-2 code
+  runs in both the daemon and the cloud**, so they never disagree.
+
+The Level-2 functions the API docs name: `classify` decides a single lemma's
+bucket; `report_over` (and its `EventLog` wrapper `report`) builds the words
+report; `buckets` is the per-lemma bucket map; `synthesize` builds a per-episode
+report (the episode-vs-buckets diff).
+
+### Surface vs lemma
+
+- **Surface form** ("surface") — a word exactly as it appeared: Japanese 話した,
+  Spanish *hablé*.
+- **Lemma** — its dictionary/base form: 話す, *hablar*. One lemma covers many
+  surfaces.
+
+Level 1 stores **surfaces**; turning a surface into a lemma (**lemmatization**)
+is a **Level-2** step — so it stays recomputable and is never baked into the
+stored events.
+
+### Reportable token
+
+A **reportable token** is a content word the analyzer keeps. Particles,
+punctuation, proper nouns, numerals, and other function words are dropped as
+noise. Exposure counts and reports are over **reportable tokens only** — when a
+doc says "tokens seen" or a comprehension denominator, it means these.
+
+### The two event streams (the source of truth)
+
+Both are append-only, and every row carries a **client-generated UUID** so
+re-sending the same event is a harmless no-op (idempotent):
+
+- **`TokenEncounter`** — one Level-1 raw **surface**-token encounter: *this
+  surface was heard/read at this time, from this source*. High-volume; on the
+  ambient path these are decontextualized (no readable transcript leaves the
+  device).
+- **`LearningAction`** — a deliberate or imported, already-**lemma**-resolved
+  event: the user **flagged** a word, **mined** it, **marked it known**, or an
+  **Anki** card was imported (`anki_seed`).
+
+### Word state: buckets
+
+Level 2 sorts each lemma into a **bucket**, computed from the streams above:
+
+- **New** — encountered once, no other evidence.
+- **WordBox** ("word box") — seen 2+ times, or explicitly flagged/mined, or a
+  *young* Anki card: you're actively learning it.
+- **Known** — explicitly marked known, or a *mature* Anki card (interval ≥ 21
+  days). Excluded from "what to study" reports.
+
+The rule is **latest explicit evidence wins** — a later flag can demote a Known
+lemma back to WordBox.
+
+#### Maturity, graduation, and JSON casing
+
+- **Mature vs still-learning.** An Anki card is **mature** when its review
+  interval is ≥ 21 days. Anything less — a *young* card, or a *suspended* one —
+  counts as still-learning (WordBox). The only Anki signal we store is the
+  interval (`interval_days`), so "young/suspended" just means *not mature*; don't
+  expect a separate suspended flag.
+- **Graduation.** A WordBox lemma heard on **≥ 5 distinct days** becomes a
+  *graduation candidate*: the UI surfaces a one-tap "I know this" that promotes it
+  to Known. Nothing graduates automatically — promotion is always an explicit
+  action.
+- **JSON casing.** The bucket *value* in JSON is **snake_case** (`"new"`,
+  `"word_box"`, `"known"`), while the words report *groups* lemmas under
+  **camelCase** fields (`new`, `wordBox`). Watch the `word_box` (value) vs
+  `wordBox` (field) difference when writing a client.
+
+### Re-listen & capture
+
+The daemon's other half is the re-listen loop — capturing what you watch and
+serving it back as condensed, dialogue-only audio. Its nouns:
+
+- **Capture session** — the live stream from the browser extension (or app):
+  subtitle text + tab audio pushed to the daemon while you watch. `start` →
+  `chunk`/`subtitles` → `finish`.
+- **Episode** — a captured or ingested piece of content: its transcript plus
+  audio. Addressed by a **library id** (`<show>/<episode>`).
+- **Take** — one capture pass of an episode. Multiple takes can be **layered**
+  on the same episode; they sit in a **priority order** (index 0 wins) that
+  resolves overlapping media-time when the deliverable is rebuilt.
+- **Sidecar** — the per-episode `.sidecar.json`: the transcript + timing metadata
+  (spans and lines) that the player and Level-2 reads consume.
+- **Condensed / "deliverable" audio** — the dialogue-only `.m4a` built from the
+  enabled takes (un-captured gaps cut out). The thing you actually re-listen to.
+- **Recap reel** — a short audio drill (`<id>.recap.m4a`) of an episode's most
+  learning-worthy word-box words, each line repeated a few times.
+- **Audio sync / vault** — optional, off by default: when the user connects
+  **Google Drive**, the deliverable audio + subtitles + sidecar upload to a
+  **vault** folder in *their own* Drive and the local copies are deleted after a
+  checksum-verified upload. The cloud only **brokers** the OAuth token (it never
+  touches the audio bytes), which keeps captured media off Savi's servers.
+  Afterwards the **Drive library** is a third read source (below): any signed-in
+  device lists it from a flat Drive query and **streams** each episode from
+  Drive. See [immersion-loop-design.md](immersion-loop-design.md) (Open Q7).
+
+Two **capture paths** feed all this:
+
+- **Ambient path** — the OS system-audio tap. Raw audio is transcribed on device
+  and **never leaves it**; only decontextualized exposure events are kept.
+- **Episode path** — re-listen content the user *deliberately* captured or
+  uploaded: the browser extension's subtitle + tab-audio capture, or a manual
+  ingest. This is the scoped exemption from "audio never stored" (see
+  `CLAUDE.md` hard constraints) — local-first, cloud sync off by default.
+
+### Sync (push-only)
+
+The whole protocol is one endpoint: `POST /v2/events` (push a batch — idempotent
+on the client UUID). **There is no pull and no cursor.** The daemon captures
+into a local **outbox** and exposes it over localhost (`GET /v2/outbox`); the
+**client** drains it and pushes to the cloud under the user's token, then
+`POST /v2/outbox/ack`s what the cloud accepted. The daemon never talks to the
+cloud and holds no credential. Derived (Level-2) state is **never synced** — the
+cloud recomputes it from the events.
+
+### The two backends
+
+- **Daemon** (`savi-daemon`) — a localhost HTTP API, backed by **local SQLite**;
+  owns Level 1 plus a local **outbox** (and the re-listen library). It is a
+  credential-free local agent.
+- **Cloud** (`savi-cloud`) — the **sole source of truth + Level-2 engine**,
+  backed by **Postgres** (Supabase); web AND desktop read words from it. Auth is
+  a Supabase-issued **JWT** the cloud verifies (JWKS/ES256, HS256 fallback). Also
+  brokers Google Drive OAuth for audio sync (holds the refresh token; never the
+  audio).
+- **The user's Google Drive** — a third read source when audio sync is on: the
+  synced re-listen library lives here, and clients stream episodes directly from
+  Drive (the cloud brokers only the access token). Audio bytes never pass through
+  Savi infrastructure.
+
+### Auth: one account everywhere
+
+Every client signs in with the same **Savi account** (Supabase Auth); the
+backends only *verify* the resulting JWT, so the identity provider stays
+swappable. The cloud fetches the project's public **JWKS** keys itself and
+checks ES256 signatures (`crates/savi-cloud/src/auth.rs`). The daemon verifies
+the *same* JWTs but **never fetches anything** — the desktop webview fetches
+the JWKS and provisions it over localhost via
+[`POST /v2/auth/trust`](daemon-api/post-auth-trust.md), pinning the signed-in
+user's `sub` as the machine's **owner**: only that account's JWTs are accepted,
+in-memory only, re-provisioned on every boot + auth change (that's also how
+key rotation propagates). Loopback is not a trust boundary (any local process,
+or via CSRF any website, can reach the daemon), and header-based identity
+(extension-id / Origin allowlists) is forgeable by any local process — hence a
+real credential on every route.
+
+The daemon's **LAN token** (a shared secret in its config) remains a second,
+equal credential: the shell↔daemon provisioning secret, the transition
+fallback, and the only token accepted in `?token=` query strings (the `<audio>`
+element can't set headers; a JWT in a URL would leak into logs). It is not
+shown in any UI. Honest framing: account auth on the daemon is an identity +
+UX upgrade (nothing to paste, automatic expiry/rotation, requests that name an
+account), not a stronger trust mechanism — a JWT is still a bearer secret over
+loopback. Full details: [daemon-api/README.md → Auth & posture](daemon-api/README.md#auth--posture).
+
+The shared UI reads words from the **cloud** on both hosts. The daemon
+additionally serves the episode / take / capture / dict / kanji / Anki routes
+(the re-listen + capture half) plus the outbox. Both expose `/v2/health`, but
+differently: the daemon's requires a credential and returns JSON, while the
+cloud's is unauthenticated text.
+
+## The docs
+
+- [`cloud-api/`](cloud-api/) — the cloud (`savi-cloud`) HTTP API, one page per endpoint.
+- [`daemon-api/`](daemon-api/) — the daemon (`savi-daemon`) HTTP API, one page per endpoint.
+- [`database/`](database/) — the SQLite (local) and Postgres (cloud) schema, one page per table.
+
+API versioning note: paths are under `/v2/`. We document the **current** version
+only; older versions live in git history (a tag/commit per release), so doc
+filenames carry no version token.

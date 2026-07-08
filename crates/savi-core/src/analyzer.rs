@@ -38,8 +38,12 @@ impl AnalyzedToken {
             ),
             "動詞" | "形容詞" => self.pos_sub == "自立",
             "副詞" => true,
+            // The universal tagset for analyzers without a real POS tagger
+            // (e.g. Spanish): the analyzer already decided content vs noise.
+            "content" => true,
             // 助詞/助動詞 (function words), 感動詞 (interjections), 記号
-            // (symbols), 接続詞, 連体詞, フィラー, その他 — all noise.
+            // (symbols), 接続詞, 連体詞, フィラー, その他 — all noise; ditto
+            // the universal "function" tag.
             _ => false,
         }
     }
@@ -57,6 +61,119 @@ pub trait Analyzer: Send + Sync {
             .into_iter()
             .filter(AnalyzedToken::is_reportable)
             .collect()
+    }
+}
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+/// Lazily builds and caches per-language analyzers. Building one is expensive —
+/// the Japanese analyzer embeds a ~50 MB dictionary — so a language's analyzer
+/// is built only the FIRST time it's actually needed. A Spanish-only user never
+/// pays to load Japanese. Cheap to construct, `Send + Sync`, shared app-wide.
+#[derive(Default)]
+pub struct AnalyzerRegistry {
+    // `None` caches "this language has no analyzer" so we don't retry the build.
+    cache: Mutex<HashMap<String, Option<Arc<dyn Analyzer>>>>,
+}
+
+impl AnalyzerRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Pre-seed an analyzer for a language — for tests, or to register one the
+    /// built-in factory doesn't know about.
+    pub fn preload(&self, lang: &str, analyzer: Arc<dyn Analyzer>) {
+        self.cache.lock().unwrap().insert(lang.to_string(), Some(analyzer));
+    }
+
+    /// The analyzer for a language, built and cached on first use; `None` if
+    /// no analyzer exists for it.
+    pub fn get(&self, lang: &str) -> Option<Arc<dyn Analyzer>> {
+        let mut cache = self.cache.lock().unwrap();
+        if let Some(found) = cache.get(lang) {
+            return found.clone();
+        }
+        let built = build_analyzer(lang);
+        cache.insert(lang.to_string(), built.clone());
+        built
+    }
+}
+
+/// The built-in analyzer factory: which languages savi-core can analyze, and
+/// the only place a language analyzer is constructed.
+fn build_analyzer(lang: &str) -> Option<Arc<dyn Analyzer>> {
+    match lang {
+        #[cfg(feature = "ja")]
+        "ja" => JaAnalyzer::new().ok().map(|a| Arc::new(a) as Arc<dyn Analyzer>),
+        // Spanish is a first dogfood language (Leon). No feature gate: the
+        // analyzer is a few KB of stopwords, not a 50 MB dictionary.
+        "es" => Some(Arc::new(es::EsAnalyzer) as Arc<dyn Analyzer>),
+        _ => None,
+    }
+}
+
+pub use es::EsAnalyzer;
+
+mod es {
+    use super::{AnalyzedToken, Analyzer};
+    use std::collections::HashSet;
+    use std::sync::OnceLock;
+
+    /// Spanish analyzer, deliberately simple for the first dogfood pass:
+    /// Unicode-letter tokenization, lowercase surface as the lemma (real
+    /// lemmatization — hablé → hablar — is a later analyzer upgrade; events
+    /// store surfaces, so Level-2 reports improve retroactively when it
+    /// lands), and a function-word stoplist as the noise policy, expressed
+    /// through the universal `content`/`function` tagset.
+    pub struct EsAnalyzer;
+
+    /// Function words: articles, pronouns, prepositions, conjunctions, the
+    /// ser/estar/haber cores, and grammar adverbs. Lowercase.
+    const STOPWORDS: &[&str] = &[
+        "a", "al", "algo", "ante", "aquel", "aquella", "aquello", "aqui", "aquí", "así",
+        "aunque", "bajo", "bien", "como", "cómo", "con", "contra", "cual", "cuál", "cuando",
+        "cuándo", "de", "del", "desde", "donde", "dónde", "e", "el", "él", "ella", "ellas",
+        "ellos", "en", "entre", "era", "eran", "eres", "es", "esa", "ese", "eso", "esta",
+        "está", "estaba", "estamos", "están", "estar", "estas", "este", "esto", "estos",
+        "estoy", "fue", "fueron", "ha", "haber", "había", "han", "has", "hasta", "hay",
+        "he", "la", "las", "le", "les", "lo", "los", "más", "me", "mi", "mis", "muy",
+        "ni", "no", "nos", "nosotros", "nuestra", "nuestro", "o", "os", "para", "pero",
+        "por", "porque", "pues", "que", "qué", "quien", "quién", "se", "según", "ser",
+        "si", "sí", "sido", "sin", "sobre", "somos", "son", "soy", "su", "sus", "también",
+        "tampoco", "te", "tras", "tu", "tú", "tus", "u", "un", "una", "unas", "unos",
+        "usted", "ustedes", "vosotros", "y", "ya", "yo",
+    ];
+
+    fn stopwords() -> &'static HashSet<&'static str> {
+        static SET: OnceLock<HashSet<&'static str>> = OnceLock::new();
+        SET.get_or_init(|| STOPWORDS.iter().copied().collect())
+    }
+
+    impl Analyzer for EsAnalyzer {
+        fn lang(&self) -> &'static str {
+            "es"
+        }
+
+        fn analyze(&self, text: &str) -> Vec<AnalyzedToken> {
+            // Words are runs of alphabetic chars (covers á é í ó ú ü ñ).
+            // Digits/punctuation split and are never emitted as tokens.
+            text.split(|c: char| !c.is_alphabetic())
+                .filter(|w| !w.is_empty())
+                .map(|surface| {
+                    let lemma = surface.to_lowercase();
+                    let noise = lemma.chars().count() < 2 || stopwords().contains(lemma.as_str());
+                    AnalyzedToken {
+                        surface: surface.to_string(),
+                        pos: if noise { "function" } else { "content" }.to_string(),
+                        pos_sub: String::new(),
+                        reading: None,
+                        lemma,
+                    }
+                })
+                .collect()
+        }
     }
 }
 
@@ -159,6 +276,52 @@ mod tests {
         assert!(!tok("感動詞", "*").is_reportable());
         assert!(!tok("記号", "句点").is_reportable());
     }
+
+    struct Fake;
+    impl Analyzer for Fake {
+        fn lang(&self) -> &'static str {
+            "xx"
+        }
+        fn analyze(&self, _text: &str) -> Vec<AnalyzedToken> {
+            vec![]
+        }
+    }
+
+    #[test]
+    fn registry_serves_preloaded_and_none_for_unknown() {
+        let reg = AnalyzerRegistry::new();
+        reg.preload("xx", Arc::new(Fake));
+        assert_eq!(reg.get("xx").map(|a| a.lang()), Some("xx"));
+        // A language with no built-in analyzer and no preload resolves to None.
+        assert!(reg.get("zz").is_none());
+    }
+
+    #[test]
+    fn registry_builds_spanish() {
+        let reg = AnalyzerRegistry::new();
+        assert_eq!(reg.get("es").map(|a| a.lang()), Some("es"));
+    }
+
+    #[test]
+    fn spanish_tokenizes_accents_and_lowercases_lemmas() {
+        let tokens = EsAnalyzer.analyze("¡La niña COMIÓ manzanas rápidamente!");
+        let lemmas: Vec<&str> = tokens.iter().map(|t| t.lemma.as_str()).collect();
+        assert_eq!(lemmas, vec!["la", "niña", "comió", "manzanas", "rápidamente"]);
+        // Surfaces keep their original casing; punctuation never tokenizes.
+        assert_eq!(tokens[2].surface, "COMIÓ");
+    }
+
+    #[test]
+    fn spanish_noise_policy_drops_function_words_and_short_tokens() {
+        let lemmas: Vec<String> = EsAnalyzer
+            .reportable_lemmas("Yo no quería hablar con ella de eso, ¿sabes? 123")
+            .into_iter()
+            .map(|t| t.lemma)
+            .collect();
+        // Content words survive; yo/no/con/ella/de/eso are stopwords, numbers
+        // never tokenize, and single letters are noise.
+        assert_eq!(lemmas, vec!["quería", "hablar", "sabes"]);
+    }
 }
 
 #[cfg(all(test, feature = "ja"))]
@@ -167,6 +330,16 @@ mod ja_tests {
 
     fn analyzer() -> JaAnalyzer {
         JaAnalyzer::new().expect("embedded IPADIC loads")
+    }
+
+    #[test]
+    fn registry_builds_japanese_lazily_on_first_get() {
+        let reg = AnalyzerRegistry::new();
+        // Nothing is loaded until asked; the first get for "ja" builds it.
+        let ja = reg.get("ja").expect("ja analyzer builds lazily");
+        assert_eq!(ja.lang(), "ja");
+        // Cached afterwards — a second get resolves from the cache.
+        assert!(reg.get("ja").is_some());
     }
 
     #[test]

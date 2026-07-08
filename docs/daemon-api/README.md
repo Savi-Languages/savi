@@ -1,0 +1,91 @@
+# Savi daemon (savi-daemon) HTTP API
+
+Per-endpoint reference for the always-on daemon the Tauri shell embeds. The daemon serves the player SPA, episode/recap media, the dictionary, and the event store (TLS termination is the shell's concern). It owns **Level 1** capture and runs **Level-2** projections through `savi-core` (`vocab::report`/`buckets`, `synthesis::synthesize`).
+
+It binds **loopback only** (`127.0.0.1`; see [Auth & posture](#auth--posture)).
+
+> New here? See the [concepts primer](../README.md) — it defines Level 1/Level 2, surface vs lemma, `TokenEncounter`/`LearningAction`, the New/WordBox/Known buckets, and the sync `seq` cursor that these docs lean on.
+
+## Auth & posture
+
+- **Every API route is behind the auth middleware** (`crates/savi-daemon/src/lib.rs::auth`), which accepts either of two credentials. There is no unauthenticated mode; a bad/missing credential returns `401`.
+  1. **The LAN token** — the shared secret from the daemon's config, as `Authorization: Bearer <token>` **or** `?token=<token>` (the query form exists because the `<audio>` element can't set headers, and is the ONLY place the LAN token is required — a JWT in a URL would leak into logs/history). End state: this token is the shell↔daemon provisioning secret and transition fallback, never shown in any UI.
+  2. **The pinned owner's Supabase JWT** (header only) — the same account token the cloud accepts. The desktop webview provisions this via [`POST /v2/auth/trust`](post-auth-trust.md): it fetches the project JWKS (the daemon itself performs no outbound I/O) and pins the signed-in user's `sub` as the owner, re-provisioning on every boot + auth change (which is also how rotated keys arrive). A JWT is accepted only if it verifies against those keys (alg pinned per key, `aud=authenticated`) **and** its `sub` equals the pinned owner; until provisioning, JWT auth fails closed. Verification lives in `crates/savi-daemon/src/auth_jwt.rs`.
+- The static player shell (SPA) is served same-origin and is deliberately UNauthenticated — it is just app code; the API and media stay behind the credential.
+- **Posture.** The daemon binds **`127.0.0.1` only** — its clients are the desktop webview and the browser extension on the same machine. (Pre-restructure it bound the LAN so a phone could stream re-listen audio directly; phone audio arrives via the cloud instead.) Loopback is NOT a trust boundary — any local process, and via CSRF any website the user visits, can reach these routes — hence the mandatory credential. Header-based identity (extension id / Origin allowlists) is NOT auth — any local process can forge headers — which is why the extension signs in with the account instead. If the daemon's port is taken, the desktop shell walks `preferred..preferred+5` and binds the first free port; clients follow via `get_server_info` (webview) or an authed `/v2/health` probe over the same range (the extension probes with the account JWT). Ambient raw audio never leaves the device; the served `.m4a`s are the user-initiated re-listen library (the scoped exemption — see `CLAUDE.md` hard constraints).
+
+## Two-level event model
+
+- `POST /v2/events/heard` writes raw surface **`TokenEncounter`s** (Level 1; lemmatization deferred to Level 2).
+- `POST /v2/events/flag` and `POST /v2/words/mark-known` write **`LearningAction`s** (Level 2, lemma-resolved).
+- The **word report is read from the cloud**, not the daemon (the cloud is the sole Level-2 engine for words). The daemon's remaining reads (`synthesis`, `annotated`, `recap`) compute Level-2 projections locally from its outbox every call — buckets are never stored. Events are append-only and immutable with client-generated UUIDs.
+- **Sync is push-only.** `GET /v2/outbox` hands the client pending events; the client pushes them to the cloud under the user's token and `POST /v2/outbox/ack`s the ids the cloud accepted. The daemon never talks to the cloud and holds no credential.
+
+## Episode IDs
+
+Three id-spaces coexist for one episode, and **a field named `episodeId` means different things by endpoint and direction** — the most common way to call the capture/mine routes wrong. Send the right one:
+
+- **platform id** — what the extension derives from the page, e.g. `netflix:81932329`. Contains a `:` (and other characters a library id can't hold). This is the stable handle for an episode *while it's being watched/captured*.
+- **captureId** — `safe(<platform id>)`: the platform id with every non-`[A-Za-z0-9.-_]` character collapsed to a single `_`, e.g. `netflix_81932329`. The path-safe working-dir name used *during* a capture session. Deterministic, so re-starting the same episode resumes it.
+- **library id** — `<show>/<episode>` (e.g. `My Show/Captured`), derived from the sanitized show/title at finish. The **durable** id a stitched episode lives under; everything in the library API addresses an episode by this.
+
+Which id each endpoint expects (request) or returns (response):
+
+| Endpoint | id in request | id in response |
+| --- | --- | --- |
+| `POST /v2/capture/start` | **platform id** (`episodeId`) | **captureId** |
+| `POST /v2/capture/chunk` | **captureId** (`captureId`) | — |
+| `POST /v2/capture/subtitles` | **captureId** (`captureId`) | — |
+| `POST /v2/capture/finish` | **captureId** (`captureId`) | **library id** (in a field named `episodeId`) |
+| `POST /v2/episode/transcript` | **platform id** (`episodeId`) | — |
+| `POST /v2/anki/mine` | **platform id** (`episodeId`) | — |
+| `POST /v2/events/heard`, `POST /v2/events/flag` | **library id** (`episodeId`) | — |
+| `GET`/`POST`/`DELETE` `/v2/episodes/{id}/...` | **library id** (`{id}` path param) | — |
+
+The trap: **`capture/start` takes the platform id `episodeId` but `capture/finish` returns the library id in a field *also* named `episodeId`** — same field name, different id-space, and you can't pass the latter back to `start`. `anki/mine` and `episode/transcript` take the *platform* id (they `safe()` it internally to find the capture's working data, and `mine` then resolves it to the library id via the capture's `episode.json`); the `events/*` and `episodes/{id}/...` routes take the *library* id, because by then the episode is a durable library entry.
+
+## Endpoint index
+
+| Method | Path | Purpose | Doc |
+| --- | --- | --- | --- |
+| GET | `/v2/health` | Liveness + credential check. | [get-health.md](get-health.md) |
+| GET | `/v2/info` | Build info: global semver + git SHA + built-at. | [get-info.md](get-info.md) |
+| POST | `/v2/auth/trust` | Provision account-JWT trust (JWKS + pinned owner). | [post-auth-trust.md](post-auth-trust.md) |
+| GET | `/v2/episodes` | List library episodes with summary metadata. | [get-episodes.md](get-episodes.md) |
+| GET | `/v2/episodes/{id}` | Full sidecar (metadata + spans + lines) for one episode. | [get-episodes-id.md](get-episodes-id.md) |
+| DELETE | `/v2/episodes/{id}` | Audio-sync ack: remove ALL local artifacts after verified upload. | [delete-episodes-id.md](delete-episodes-id.md) |
+| POST | `/v2/episodes/{id}/restore` | Write a Drive-synced episode back to local disk (on disconnect). | [post-episodes-id-restore.md](post-episodes-id-restore.md) |
+| POST | `/v2/episodes/{id}/lang` | Durably set an episode's language (survives rebuilds). | [post-episodes-id-lang.md](post-episodes-id-lang.md) |
+| GET | `/v2/episodes/{id}/audio` | Stream condensed episode `.m4a` (Range-aware). | [get-episodes-id-audio.md](get-episodes-id-audio.md) |
+| GET | `/v2/episodes/{id}/subtitles` | Raw subtitle track as captured (SRT/VTT/ASS). | [get-episodes-id-subtitles.md](get-episodes-id-subtitles.md) |
+| GET | `/v2/episodes/{id}/sidecar` | Raw sidecar bytes (byte-exact for upload; md5 matches the manifest). | [get-episodes-id-sidecar.md](get-episodes-id-sidecar.md) |
+| GET | `/v2/episodes/{id}/sync-manifest` | Per-file sizes + MD5s + capture signals for the Drive upload loop. | [get-episodes-id-sync-manifest.md](get-episodes-id-sync-manifest.md) |
+| GET | `/v2/episodes/{id}/synthesis` | Episode-vs-buckets diff (new / word-box / comprehension). | [get-episodes-id-synthesis.md](get-episodes-id-synthesis.md) |
+| GET | `/v2/episodes/{id}/annotated` | Tokenized lines with furigana + per-token bucket coloring. | [get-episodes-id-annotated.md](get-episodes-id-annotated.md) |
+| POST | `/v2/episodes/{id}/recap` | Build/rebuild the recap reel `<id>.recap.m4a`. | [post-episodes-id-recap.md](post-episodes-id-recap.md) |
+| GET | `/v2/episodes/{id}/recap/audio` | Stream the recap reel `.recap.m4a` (Range-aware). | [get-episodes-id-recap-audio.md](get-episodes-id-recap-audio.md) |
+| POST | `/v2/events/heard` | Record playback exposure as Level-1 `TokenEncounter`s. | [post-events-heard.md](post-events-heard.md) |
+| POST | `/v2/events/flag` | Flag a line → `flagged` actions for non-Known lemmas. | [post-events-flag.md](post-events-flag.md) |
+| POST | `/v2/words/mark-known` | Write a `marked_known` action for a lemma. | [post-words-mark-known.md](post-words-mark-known.md) |
+| GET | `/v2/outbox` | Drain pending events for the client to push to the cloud. | [get-outbox.md](get-outbox.md) |
+| POST | `/v2/outbox/ack` | Mark outbox rows the cloud accepted as synced. | [post-outbox-ack.md](post-outbox-ack.md) |
+| GET | `/v2/dict/{lang}/{term}` | JP→EN dictionary lookup + lean kanji breakdown. | [get-dict-lang-term.md](get-dict-lang-term.md) |
+| GET | `/v2/kanji/{lang}/{term}` | Full per-kanji breakdown + example words. | [get-kanji-lang-term.md](get-kanji-lang-term.md) |
+| POST | `/v2/tokenize` | Rule-based tokenization of one line (surface + furigana + lemma). | [post-tokenize.md](post-tokenize.md) |
+| POST | `/v2/segment` | AI context-aware segmentation of one line (superset of tokenize). | [post-segment.md](post-segment.md) |
+| POST | `/v2/explain` | AI professor-style explanation of one word in context. | [post-explain.md](post-explain.md) |
+| POST | `/v2/ingest` | Manual M1 ingest: condense a subtitle+audio pair into an episode. | [post-ingest.md](post-ingest.md) |
+| POST | `/v2/capture/start` | Start (or resume) an extension capture session. | [post-capture-start.md](post-capture-start.md) |
+| POST | `/v2/capture/chunk` | Append a captured audio chunk (32 MiB body limit). | [post-capture-chunk.md](post-capture-chunk.md) |
+| POST | `/v2/capture/subtitles` | Attach the subtitle track to a capture session. | [post-capture-subtitles.md](post-capture-subtitles.md) |
+| POST | `/v2/capture/finish` | Finish a capture: stitch + condense into a deliverable episode. | [post-capture-finish.md](post-capture-finish.md) |
+| POST | `/v2/episode/transcript` | Store a full subtitle track without a capture (for episode gist). | [post-episode-transcript.md](post-episode-transcript.md) |
+| GET | `/v2/episodes/{id}/takes` | List an episode's takes with coverage + enabled state. | [get-episodes-id-takes.md](get-episodes-id-takes.md) |
+| POST | `/v2/episodes/{id}/takes/select` | Reorder/enable takes, then rebuild the deliverable. | [post-episodes-id-takes-select.md](post-episodes-id-takes-select.md) |
+| DELETE | `/v2/episodes/{id}/takes/{takeId}` | Delete a take, then rebuild the deliverable. | [delete-episodes-id-takes-takeid.md](delete-episodes-id-takes-takeid.md) |
+| GET | `/v2/episodes/{id}/takes/{takeId}/audio` | Stream one take's media-time-true audio (Range-aware). | [get-episodes-id-takes-takeid-audio.md](get-episodes-id-takes-takeid-audio.md) |
+| GET | `/v2/anki/decks` | List AnkiConnect deck names. | [get-anki-decks.md](get-anki-decks.md) |
+| POST | `/v2/anki/import` | Seed known-word evidence from an Anki deck. | [post-anki-import.md](post-anki-import.md) |
+| POST | `/v2/anki/mine` | Mine a subtitle line into a new enriched Anki note. | [post-anki-mine.md](post-anki-mine.md) |
+
+> Filenames are version-less method-path slugs (no `v1`/`api` token — git history archives old versions). The live paths above stay `/v2/...`.

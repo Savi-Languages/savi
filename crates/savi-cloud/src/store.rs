@@ -1,0 +1,672 @@
+//! The cloud's source-of-truth store.
+//!
+//! The event log is append-only and idempotent on the client UUID; a
+//! monotonic server `seq` orders the pull stream. Derived state is never
+//! stored here — it is recomputed from these events via savi-core, so this
+//! trait only stores and serves raw events.
+//!
+//! Two implementations behind one trait:
+//! - [`InMemoryStore`] — tests and local dev; no database.
+//! - `PgStore` (feature `postgres`) — Supabase Postgres for deployment.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Mutex;
+
+use async_trait::async_trait;
+use savi_core::encounter::{LearningAction, TokenEncounter};
+use savi_core::sync::{EventBatch, PushResponse};
+use serde::Serialize;
+
+/// Raw streams for one user + language, for Level-2 projection.
+pub type Streams = (Vec<TokenEncounter>, Vec<LearningAction>);
+
+/// One row of the mutable `settings` table (LWW — see docs/database/settings.md).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingRow {
+    pub value: serde_json::Value,
+    pub version: i64,
+    pub updated_at_ms: i64,
+}
+
+/// One row of `drive_tokens` — the SEALED Google refresh token (see
+/// `crypto::seal`; the store never sees plaintext) plus bookkeeping.
+#[derive(Debug, Clone)]
+pub struct DriveTokenRow {
+    pub refresh_token_enc: Vec<u8>,
+    /// The linked Google account, shown to the user at confirm time so a
+    /// foreign account (planted via an attacker-completed callback) is
+    /// visible before anything uploads.
+    pub google_email: Option<String>,
+    /// False until the signed-in app confirms the link (`/v2/drive/confirm`).
+    /// Unconfirmed rows never mint access tokens.
+    pub confirmed: bool,
+    pub scope: String,
+    pub created_at_ms: i64,
+    pub updated_at_ms: i64,
+}
+
+/// One row of `drive_oauth_states` — the single-use CSRF/PKCE binding for an
+/// in-flight OAuth dance.
+#[derive(Debug, Clone)]
+pub struct OauthStateRow {
+    pub user_id: String,
+    pub pkce_verifier: String,
+    pub created_at_ms: i64,
+}
+
+/// OAuth states older than this are dead: expired on take, swept on put.
+pub const OAUTH_STATE_TTL_MS: i64 = 10 * 60 * 1000;
+
+#[async_trait]
+pub trait Store: Send + Sync {
+    /// Ingest a batch for a user. Idempotent on the client UUID; assigns a
+    /// monotonic server `seq` to each newly stored row.
+    async fn ingest(&self, user_id: &str, batch: EventBatch) -> anyhow::Result<PushResponse>;
+
+    /// Raw encounter + action streams for one user + language.
+    async fn streams(&self, user_id: &str, lang: &str) -> anyhow::Result<Streams>;
+
+    /// All settings rows for one user, keyed by setting name.
+    async fn settings(&self, user_id: &str) -> anyhow::Result<BTreeMap<String, SettingRow>>;
+
+    /// Last-write-wins upsert: applied iff `updated_at_ms >=` the stored
+    /// timestamp (ties accept — two builders' devices, not a consensus
+    /// problem). Returns the WINNING row either way, so the caller always
+    /// converges on the stored state.
+    async fn put_setting(
+        &self,
+        user_id: &str,
+        key: &str,
+        value: serde_json::Value,
+        updated_at_ms: i64,
+    ) -> anyhow::Result<SettingRow>;
+
+    /// The user's sealed Drive refresh token, if connected.
+    async fn drive_token_get(&self, user_id: &str) -> anyhow::Result<Option<DriveTokenRow>>;
+
+    /// Upsert the sealed refresh token as UNCONFIRMED (re-connect replaces and
+    /// resets confirmation; `created_at_ms` is preserved on replace).
+    async fn drive_token_put(
+        &self,
+        user_id: &str,
+        refresh_token_enc: Vec<u8>,
+        google_email: Option<String>,
+        scope: &str,
+        now_ms: i64,
+    ) -> anyhow::Result<()>;
+
+    /// Mark the user's pending link confirmed. Returns the row, or `None`
+    /// when there is nothing to confirm. Idempotent.
+    async fn drive_token_confirm(&self, user_id: &str) -> anyhow::Result<Option<DriveTokenRow>>;
+
+    async fn drive_token_delete(&self, user_id: &str) -> anyhow::Result<()>;
+
+    /// Record an in-flight OAuth dance; sweeps expired rows as a side effect.
+    async fn oauth_state_put(
+        &self,
+        state: &str,
+        user_id: &str,
+        pkce_verifier: &str,
+        now_ms: i64,
+    ) -> anyhow::Result<()>;
+
+    /// SINGLE-USE take: removes and returns the row (None = unknown or
+    /// already used). Expiry (OAUTH_STATE_TTL_MS) is the caller's check so the
+    /// row is consumed either way.
+    async fn oauth_state_take(&self, state: &str) -> anyhow::Result<Option<OauthStateRow>>;
+}
+
+// ── In-memory store ─────────────────────────────────────────────────────────
+
+#[derive(Default)]
+struct Inner {
+    seq: i64,
+    encounters: Vec<(String, i64, TokenEncounter)>,
+    actions: Vec<(String, i64, LearningAction)>,
+    seen: HashSet<String>,
+    /// (user_id, key) → row. BTreeMap values keep GET output ordering stable.
+    settings: HashMap<(String, String), SettingRow>,
+    drive_tokens: HashMap<String, DriveTokenRow>,
+    oauth_states: HashMap<String, OauthStateRow>,
+}
+
+/// In-memory event log — the FakeCloud semantics, production-shaped: monotonic
+/// `seq`, UUID dedup, per-user isolation. Used by the test suite and as a
+/// zero-dependency local backend.
+#[derive(Default)]
+pub struct InMemoryStore {
+    inner: Mutex<Inner>,
+}
+
+#[async_trait]
+impl Store for InMemoryStore {
+    async fn ingest(&self, user_id: &str, batch: EventBatch) -> anyhow::Result<PushResponse> {
+        let mut inner = self.inner.lock().unwrap();
+        let mut stored = 0;
+        for e in batch.encounters {
+            if inner.seen.insert(e.id.clone()) {
+                inner.seq += 1;
+                let seq = inner.seq;
+                inner.encounters.push((user_id.to_string(), seq, e));
+                stored += 1;
+            }
+        }
+        for a in batch.actions {
+            if inner.seen.insert(a.id.clone()) {
+                inner.seq += 1;
+                let seq = inner.seq;
+                inner.actions.push((user_id.to_string(), seq, a));
+                stored += 1;
+            }
+        }
+        Ok(PushResponse { stored, max_seq: inner.seq })
+    }
+
+    async fn streams(&self, user_id: &str, lang: &str) -> anyhow::Result<Streams> {
+        let inner = self.inner.lock().unwrap();
+        let encs = inner
+            .encounters
+            .iter()
+            .filter(|(u, _, e)| u == user_id && e.lang == lang)
+            .map(|(_, _, e)| e.clone())
+            .collect();
+        let acts = inner
+            .actions
+            .iter()
+            .filter(|(u, _, a)| u == user_id && a.lang == lang)
+            .map(|(_, _, a)| a.clone())
+            .collect();
+        Ok((encs, acts))
+    }
+
+    async fn settings(&self, user_id: &str) -> anyhow::Result<BTreeMap<String, SettingRow>> {
+        let inner = self.inner.lock().unwrap();
+        Ok(inner
+            .settings
+            .iter()
+            .filter(|((u, _), _)| u == user_id)
+            .map(|((_, k), row)| (k.clone(), row.clone()))
+            .collect())
+    }
+
+    async fn put_setting(
+        &self,
+        user_id: &str,
+        key: &str,
+        value: serde_json::Value,
+        updated_at_ms: i64,
+    ) -> anyhow::Result<SettingRow> {
+        let mut inner = self.inner.lock().unwrap();
+        let slot = inner.settings.entry((user_id.to_string(), key.to_string()));
+        use std::collections::hash_map::Entry;
+        let row = match slot {
+            Entry::Vacant(v) => v.insert(SettingRow { value, version: 1, updated_at_ms }),
+            Entry::Occupied(o) => {
+                let row = o.into_mut();
+                if updated_at_ms >= row.updated_at_ms {
+                    row.value = value;
+                    row.version += 1;
+                    row.updated_at_ms = updated_at_ms;
+                }
+                row
+            }
+        };
+        Ok(row.clone())
+    }
+
+    async fn drive_token_get(&self, user_id: &str) -> anyhow::Result<Option<DriveTokenRow>> {
+        Ok(self.inner.lock().unwrap().drive_tokens.get(user_id).cloned())
+    }
+
+    async fn drive_token_put(
+        &self,
+        user_id: &str,
+        refresh_token_enc: Vec<u8>,
+        google_email: Option<String>,
+        scope: &str,
+        now_ms: i64,
+    ) -> anyhow::Result<()> {
+        let mut inner = self.inner.lock().unwrap();
+        let created_at_ms =
+            inner.drive_tokens.get(user_id).map(|r| r.created_at_ms).unwrap_or(now_ms);
+        inner.drive_tokens.insert(
+            user_id.to_string(),
+            DriveTokenRow {
+                refresh_token_enc,
+                google_email,
+                confirmed: false,
+                scope: scope.to_string(),
+                created_at_ms,
+                updated_at_ms: now_ms,
+            },
+        );
+        Ok(())
+    }
+
+    async fn drive_token_confirm(&self, user_id: &str) -> anyhow::Result<Option<DriveTokenRow>> {
+        let mut inner = self.inner.lock().unwrap();
+        Ok(inner.drive_tokens.get_mut(user_id).map(|row| {
+            row.confirmed = true;
+            row.clone()
+        }))
+    }
+
+    async fn drive_token_delete(&self, user_id: &str) -> anyhow::Result<()> {
+        self.inner.lock().unwrap().drive_tokens.remove(user_id);
+        Ok(())
+    }
+
+    async fn oauth_state_put(
+        &self,
+        state: &str,
+        user_id: &str,
+        pkce_verifier: &str,
+        now_ms: i64,
+    ) -> anyhow::Result<()> {
+        let mut inner = self.inner.lock().unwrap();
+        inner.oauth_states.retain(|_, row| now_ms - row.created_at_ms <= OAUTH_STATE_TTL_MS);
+        inner.oauth_states.insert(
+            state.to_string(),
+            OauthStateRow {
+                user_id: user_id.to_string(),
+                pkce_verifier: pkce_verifier.to_string(),
+                created_at_ms: now_ms,
+            },
+        );
+        Ok(())
+    }
+
+    async fn oauth_state_take(&self, state: &str) -> anyhow::Result<Option<OauthStateRow>> {
+        Ok(self.inner.lock().unwrap().oauth_states.remove(state))
+    }
+}
+
+// ── Postgres store (deployment) ─────────────────────────────────────────────
+
+#[cfg(feature = "postgres")]
+pub use pg::PgStore;
+
+#[cfg(feature = "postgres")]
+mod pg {
+    use super::*;
+    use savi_core::encounter::ActionKind;
+    use sqlx::postgres::{PgConnectOptions, PgPool, PgRow};
+    use sqlx::Row;
+    use std::str::FromStr;
+
+    /// Supabase Postgres backend. A single `events_seq` sequence stamps both
+    /// tables so the pull stream is globally ordered. Idempotency is the
+    /// `id` primary key + `ON CONFLICT DO NOTHING`.
+    pub struct PgStore {
+        pool: PgPool,
+    }
+
+    impl PgStore {
+        pub async fn connect(database_url: &str) -> anyhow::Result<Self> {
+            // Supabase's transaction-mode pooler multiplexes server backends,
+            // which breaks sqlx's assumption that a prepared statement persists
+            // on "its" connection. `statement_cache_capacity(0)` stops sqlx from
+            // caching prepared statements, so it never relies on one still
+            // existing server-side — which is what makes the per-operation
+            // `DEALLOCATE ALL` (see `deallocate_all`) safe rather than a source
+            // of "prepared statement does not exist" cache-staleness errors.
+            let opts = PgConnectOptions::from_str(database_url)?.statement_cache_capacity(0);
+            let pool = PgPool::connect_with(opts).await?;
+            Ok(Self { pool })
+        }
+
+        /// Apply the embedded schema. Idempotent (`IF NOT EXISTS`).
+        pub async fn migrate(&self) -> anyhow::Result<()> {
+            sqlx::raw_sql(include_str!("../migrations/0001_init.sql"))
+                .execute(&self.pool)
+                .await?;
+            sqlx::raw_sql(include_str!("../migrations/0002_drive.sql"))
+                .execute(&self.pool)
+                .await?;
+            Ok(())
+        }
+
+        /// Drop any prepared statements left on the connection's backend.
+        /// Supabase's transaction pooler multiplexes server backends, so sqlx's
+        /// named prepared statements leak across runs and collide ("sqlx_s_N
+        /// already exists"). `DEALLOCATE ALL` runs over the SIMPLE protocol (no
+        /// Parse, so it can't itself collide) and wipes the slate. Called at the
+        /// start of each operation; the pool hands sequential calls the same
+        /// (MRU) connection, so the just-cleared backend carries into the
+        /// queries that follow.
+        async fn deallocate_all(&self) -> anyhow::Result<()> {
+            sqlx::raw_sql("DEALLOCATE ALL").execute(&self.pool).await?;
+            Ok(())
+        }
+    }
+
+    fn row_to_encounter(row: &PgRow) -> TokenEncounter {
+        TokenEncounter {
+            id: row.get("id"),
+            lang: row.get("lang"),
+            surface: row.get("surface"),
+            reading: row.get("reading"),
+            pos: row.get("pos"),
+            source: row.get("source"),
+            occurred_at_ms: row.get("occurred_at_ms"),
+            created_at_ms: row.get("created_at_ms"),
+        }
+    }
+
+    fn row_to_action(row: &PgRow) -> LearningAction {
+        let kind: String = row.get("kind");
+        LearningAction {
+            id: row.get("id"),
+            kind: ActionKind::parse(&kind).unwrap_or(ActionKind::Flagged),
+            lang: row.get("lang"),
+            lemma: row.get("lemma"),
+            pos: row.get("pos"),
+            source: row.get("source"),
+            interval_days: row.get("interval_days"),
+            occurred_at_ms: row.get("occurred_at_ms"),
+            created_at_ms: row.get("created_at_ms"),
+        }
+    }
+
+    #[async_trait]
+    impl Store for PgStore {
+        async fn ingest(&self, user_id: &str, batch: EventBatch) -> anyhow::Result<PushResponse> {
+            self.deallocate_all().await?;
+            let mut tx = self.pool.begin().await?;
+            let mut stored = 0usize;
+            for e in &batch.encounters {
+                let res = sqlx::query(
+                    "INSERT INTO token_encounters
+                       (id, user_id, lang, surface, reading, pos, source, occurred_at_ms, created_at_ms)
+                     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+                     ON CONFLICT (id) DO NOTHING",
+                )
+                .bind(&e.id)
+                .bind(user_id)
+                .bind(&e.lang)
+                .bind(&e.surface)
+                .bind(&e.reading)
+                .bind(&e.pos)
+                .bind(&e.source)
+                .bind(e.occurred_at_ms)
+                .bind(e.created_at_ms)
+                .execute(&mut *tx)
+                .await?;
+                stored += res.rows_affected() as usize;
+            }
+            for a in &batch.actions {
+                let res = sqlx::query(
+                    "INSERT INTO learning_actions
+                       (id, user_id, kind, lang, lemma, pos, source, interval_days, occurred_at_ms, created_at_ms)
+                     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+                     ON CONFLICT (id) DO NOTHING",
+                )
+                .bind(&a.id)
+                .bind(user_id)
+                .bind(a.kind.as_str())
+                .bind(&a.lang)
+                .bind(&a.lemma)
+                .bind(&a.pos)
+                .bind(&a.source)
+                .bind(a.interval_days)
+                .bind(a.occurred_at_ms)
+                .bind(a.created_at_ms)
+                .execute(&mut *tx)
+                .await?;
+                stored += res.rows_affected() as usize;
+            }
+            let max_seq: i64 = sqlx::query_scalar(
+                "SELECT COALESCE(last_value, 0) FROM events_seq",
+            )
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap_or(0);
+            tx.commit().await?;
+            Ok(PushResponse { stored, max_seq })
+        }
+
+        async fn streams(&self, user_id: &str, lang: &str) -> anyhow::Result<Streams> {
+            self.deallocate_all().await?;
+            let enc_rows = sqlx::query(
+                "SELECT id, lang, surface, reading, pos, source, occurred_at_ms, created_at_ms
+                 FROM token_encounters WHERE user_id = $1 AND lang = $2 ORDER BY occurred_at_ms ASC",
+            )
+            .bind(user_id)
+            .bind(lang)
+            .fetch_all(&self.pool)
+            .await?;
+            let act_rows = sqlx::query(
+                "SELECT id, kind, lang, lemma, pos, source, interval_days, occurred_at_ms, created_at_ms
+                 FROM learning_actions WHERE user_id = $1 AND lang = $2 ORDER BY occurred_at_ms ASC",
+            )
+            .bind(user_id)
+            .bind(lang)
+            .fetch_all(&self.pool)
+            .await?;
+            Ok((
+                enc_rows.iter().map(row_to_encounter).collect(),
+                act_rows.iter().map(row_to_action).collect(),
+            ))
+        }
+
+        async fn settings(
+            &self,
+            user_id: &str,
+        ) -> anyhow::Result<std::collections::BTreeMap<String, SettingRow>> {
+            self.deallocate_all().await?;
+            let rows = sqlx::query(
+                "SELECT key, value::text AS value_text, version, updated_at_ms
+                 FROM settings WHERE user_id = $1",
+            )
+            .bind(user_id)
+            .fetch_all(&self.pool)
+            .await?;
+            rows.iter()
+                .map(|row| Ok((row.get::<String, _>("key"), setting_row(row)?)))
+                .collect()
+        }
+
+        async fn put_setting(
+            &self,
+            user_id: &str,
+            key: &str,
+            value: serde_json::Value,
+            updated_at_ms: i64,
+        ) -> anyhow::Result<SettingRow> {
+            self.deallocate_all().await?;
+            // LWW in one statement: the WHERE clause rejects stale writes, in
+            // which case RETURNING yields no row and we read back the winner.
+            let applied = sqlx::query(
+                "INSERT INTO settings (user_id, key, value, version, updated_at_ms)
+                 VALUES ($1, $2, $3::jsonb, 1, $4)
+                 ON CONFLICT (user_id, key) DO UPDATE
+                   SET value = EXCLUDED.value,
+                       version = settings.version + 1,
+                       updated_at_ms = EXCLUDED.updated_at_ms
+                   WHERE settings.updated_at_ms <= EXCLUDED.updated_at_ms
+                 RETURNING value::text AS value_text, version, updated_at_ms",
+            )
+            .bind(user_id)
+            .bind(key)
+            .bind(value.to_string())
+            .bind(updated_at_ms)
+            .fetch_optional(&self.pool)
+            .await?;
+            let row = match applied {
+                Some(row) => row,
+                None => {
+                    sqlx::query(
+                        "SELECT value::text AS value_text, version, updated_at_ms FROM settings
+                         WHERE user_id = $1 AND key = $2",
+                    )
+                    .bind(user_id)
+                    .bind(key)
+                    .fetch_one(&self.pool)
+                    .await?
+                }
+            };
+            setting_row(&row)
+        }
+
+        async fn drive_token_get(&self, user_id: &str) -> anyhow::Result<Option<DriveTokenRow>> {
+            self.deallocate_all().await?;
+            let row = sqlx::query(
+                "SELECT refresh_token_enc, google_email, confirmed, scope, created_at_ms, updated_at_ms
+                 FROM drive_tokens WHERE user_id = $1",
+            )
+            .bind(user_id)
+            .fetch_optional(&self.pool)
+            .await?;
+            Ok(row.as_ref().map(drive_token_row))
+        }
+
+        async fn drive_token_put(
+            &self,
+            user_id: &str,
+            refresh_token_enc: Vec<u8>,
+            google_email: Option<String>,
+            scope: &str,
+            now_ms: i64,
+        ) -> anyhow::Result<()> {
+            self.deallocate_all().await?;
+            sqlx::query(
+                "INSERT INTO drive_tokens
+                   (user_id, refresh_token_enc, google_email, confirmed, scope, created_at_ms, updated_at_ms)
+                 VALUES ($1, $2, $3, FALSE, $4, $5, $5)
+                 ON CONFLICT (user_id) DO UPDATE
+                   SET refresh_token_enc = EXCLUDED.refresh_token_enc,
+                       google_email = EXCLUDED.google_email,
+                       confirmed = FALSE,
+                       scope = EXCLUDED.scope,
+                       updated_at_ms = EXCLUDED.updated_at_ms",
+            )
+            .bind(user_id)
+            .bind(&refresh_token_enc)
+            .bind(&google_email)
+            .bind(scope)
+            .bind(now_ms)
+            .execute(&self.pool)
+            .await?;
+            Ok(())
+        }
+
+        async fn drive_token_confirm(&self, user_id: &str) -> anyhow::Result<Option<DriveTokenRow>> {
+            self.deallocate_all().await?;
+            let row = sqlx::query(
+                "UPDATE drive_tokens SET confirmed = TRUE WHERE user_id = $1
+                 RETURNING refresh_token_enc, google_email, confirmed, scope, created_at_ms, updated_at_ms",
+            )
+            .bind(user_id)
+            .fetch_optional(&self.pool)
+            .await?;
+            Ok(row.as_ref().map(drive_token_row))
+        }
+
+        async fn drive_token_delete(&self, user_id: &str) -> anyhow::Result<()> {
+            self.deallocate_all().await?;
+            sqlx::query("DELETE FROM drive_tokens WHERE user_id = $1")
+                .bind(user_id)
+                .execute(&self.pool)
+                .await?;
+            Ok(())
+        }
+
+        async fn oauth_state_put(
+            &self,
+            state: &str,
+            user_id: &str,
+            pkce_verifier: &str,
+            now_ms: i64,
+        ) -> anyhow::Result<()> {
+            self.deallocate_all().await?;
+            sqlx::query("DELETE FROM drive_oauth_states WHERE created_at_ms < $1")
+                .bind(now_ms - OAUTH_STATE_TTL_MS)
+                .execute(&self.pool)
+                .await?;
+            sqlx::query(
+                "INSERT INTO drive_oauth_states (state, user_id, pkce_verifier, created_at_ms)
+                 VALUES ($1, $2, $3, $4)",
+            )
+            .bind(state)
+            .bind(user_id)
+            .bind(pkce_verifier)
+            .bind(now_ms)
+            .execute(&self.pool)
+            .await?;
+            Ok(())
+        }
+
+        async fn oauth_state_take(&self, state: &str) -> anyhow::Result<Option<OauthStateRow>> {
+            self.deallocate_all().await?;
+            let row = sqlx::query(
+                "DELETE FROM drive_oauth_states WHERE state = $1
+                 RETURNING user_id, pkce_verifier, created_at_ms",
+            )
+            .bind(state)
+            .fetch_optional(&self.pool)
+            .await?;
+            Ok(row.map(|row| OauthStateRow {
+                user_id: row.get("user_id"),
+                pkce_verifier: row.get("pkce_verifier"),
+                created_at_ms: row.get("created_at_ms"),
+            }))
+        }
+    }
+
+    /// Decode a row carrying `value::text AS value_text, version, updated_at_ms`.
+    fn setting_row(row: &PgRow) -> anyhow::Result<SettingRow> {
+        Ok(SettingRow {
+            value: serde_json::from_str(&row.get::<String, _>("value_text"))?,
+            version: row.get("version"),
+            updated_at_ms: row.get("updated_at_ms"),
+        })
+    }
+
+    fn drive_token_row(row: &PgRow) -> DriveTokenRow {
+        DriveTokenRow {
+            refresh_token_enc: row.get("refresh_token_enc"),
+            google_email: row.get("google_email"),
+            confirmed: row.get("confirmed"),
+            scope: row.get("scope"),
+            created_at_ms: row.get("created_at_ms"),
+            updated_at_ms: row.get("updated_at_ms"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn ingest_is_idempotent_and_assigns_monotonic_seq() {
+        let store = InMemoryStore::default();
+        let e = TokenEncounter::new("ja", "黙秘", None);
+        let batch = EventBatch { encounters: vec![e.clone()], actions: vec![] };
+
+        let r1 = store.ingest("u1", batch.clone()).await.unwrap();
+        assert_eq!(r1.stored, 1);
+        // Replay: dedup, nothing new stored, seq unchanged.
+        let r2 = store.ingest("u1", batch).await.unwrap();
+        assert_eq!(r2.stored, 0);
+        assert_eq!(r1.max_seq, r2.max_seq);
+    }
+
+    #[tokio::test]
+    async fn streams_are_per_user() {
+        let store = InMemoryStore::default();
+        store
+            .ingest("u1", EventBatch { encounters: vec![TokenEncounter::new("ja", "黙秘", None)], actions: vec![] })
+            .await
+            .unwrap();
+        store
+            .ingest("u2", EventBatch { encounters: vec![TokenEncounter::new("ja", "容疑者", None)], actions: vec![] })
+            .await
+            .unwrap();
+
+        let (encs, _acts) = store.streams("u1", "ja").await.unwrap();
+        assert_eq!(encs.len(), 1, "u1 must not see u2's events");
+        assert_eq!(encs[0].surface, "黙秘");
+    }
+}

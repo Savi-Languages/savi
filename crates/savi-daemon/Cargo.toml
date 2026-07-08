@@ -1,0 +1,44 @@
+[package]
+name = "savi-daemon"
+version.workspace = true
+description = "Savi daemon: loopback-only API for Level-1 capture, episode media, the outbox, ingest, and Anki import"
+edition.workspace = true
+
+[dependencies]
+axum = "0.8.9"
+axum-server = { version = "0.8.0", features = ["tls-rustls"] }
+savi-core = { path = "../savi-core", features = ["ja"] }
+# Account-JWT verification (auth_jwt): same crate + major as savi-cloud so the
+# two verifiers behave identically.
+jsonwebtoken = "9"
+# Absorbed from savi-core in the strip: the local SQLite store + embedded JMdict.
+rusqlite = { version = "0.40.1", features = ["bundled"] }
+jmdict = { version = "2", default-features = false, features = [
+    "translations-eng",
+    "scope-uncommon",
+] }
+# Sync-manifest checksums: Drive reports md5Checksum, so the upload loop
+# verifies uploads byte-for-byte against the daemon's own hash before the
+# delete-local ack.
+md-5 = "0.10"
+# Restore-from-Drive carries the episode audio as base64 in a JSON body.
+base64 = "0.22"
+mime = "0.3"
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = "2"
+tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros"] }
+tower = { version = "0.5.3", features = ["util"] }
+tower-http = { version = "0.6.11", features = ["fs"] }
+ureq = { version = "2", features = ["json"] }
+uuid = { version = "1.23.3", features = ["v4"] }
+
+# macOS system-audio tap (Level-1), absorbed from savi-core (module `tap`).
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.10"
+libc = "0.2"
+
+[dev-dependencies]
+http-body-util = "0.1.3"
+tempfile = "3.27.0"
+tower = { version = "0.5.3", features = ["util"] }

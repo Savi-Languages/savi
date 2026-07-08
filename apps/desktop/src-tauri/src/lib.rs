@@ -7,8 +7,8 @@ use tauri::{
 };
 
 #[tauri::command]
-fn get_today_stats() -> savi_core::stats::TodayStats {
-    savi_core::stats::fake_today_stats()
+fn get_today_stats() -> savi_daemon::stats::TodayStats {
+    savi_daemon::stats::fake_today_stats()
 }
 
 /// Dev capture test: a snippet recorded into memory and handed straight to
@@ -44,8 +44,8 @@ async fn record_system_audio(seconds: f32) -> Result<RecordedSnippet, String> {
             return Err("a recording is already in progress".into());
         }
         let result = tauri::async_runtime::spawn_blocking(move || {
-            let mut source = savi_core::capture::CoreAudioTapSource::new();
-            savi_core::capture::record_snippet(
+            let mut source = savi_daemon::tap::CoreAudioTapSource::new();
+            savi_daemon::tap::record_snippet(
                 &mut source,
                 std::time::Duration::from_secs_f32(seconds),
             )
@@ -100,8 +100,8 @@ impl DaemonSettings {
         let library_dir = data_dir.join("library");
         std::fs::create_dir_all(&library_dir)?;
         let settings = Self {
-            port: 4670,
-            token: savi_server::generate_token(),
+            port: 4030,
+            token: savi_daemon::generate_token(),
             library_dir: library_dir.clone(),
             db_path: data_dir.join("savi.db"),
             default_lang: "ja".into(),
@@ -115,13 +115,44 @@ impl DaemonSettings {
     }
 }
 
-/// Pairing info the UI shows so the phone can connect.
+/// The embedded daemon's connection info, handed to the webview over IPC
+/// (`get_server_info`) — the Rust side is the only party that knows which
+/// port the daemon actually bound.
 #[derive(serde::Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct ServerInfo {
     url: String,
     token: String,
     tls: bool,
+}
+
+/// Candidate ports, most-preferred first: 4030 ("Savi" ASCII-sum ×10, the
+/// default), 4350 ("savi"), 3070 ("SAVI"), 6880 ("Khalifa"), 8290 ("Tianxiao").
+/// None are registered or common local-dev ports. The browser extension probes
+/// the SAME list to discover the daemon — keep them in sync.
+const PORT_CANDIDATES: [u16; 5] = [4030, 4350, 3070, 6880, 8290];
+
+/// Port fallback: prefer the configured port, then walk the candidate family —
+/// another program may already own one. Everything downstream (ServerInfo →
+/// the webview; the extension's health probe) uses the CHOSEN port. Bind-tests
+/// with a throwaway listener on the same loopback address the daemon binds;
+/// the instant between drop and the daemon's own bind is a tolerable race on
+/// a local machine.
+fn pick_port(preferred: u16) -> u16 {
+    // Configured port → the named family → preferred+1..+5 as a last resort.
+    let walk = std::iter::once(preferred)
+        .chain(PORT_CANDIDATES.into_iter().filter(move |p| *p != preferred))
+        .chain((1..=5u16).map(move |off| preferred.saturating_add(off)));
+    for candidate in walk {
+        if std::net::TcpListener::bind(("127.0.0.1", candidate)).is_ok() {
+            if candidate != preferred {
+                eprintln!("[savi] port {preferred} is taken — daemon moving to {candidate}");
+            }
+            return candidate;
+        }
+    }
+    eprintln!("[savi] all candidate ports taken — trying {preferred} anyway");
+    preferred
 }
 
 #[tauri::command]
@@ -132,6 +163,10 @@ fn get_server_info(state: tauri::State<ServerInfo>) -> ServerInfo {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // Rust-side fetch so the webview's cloud + daemon calls bypass CORS.
+        .plugin(tauri_plugin_http::init())
+        // Open external URLs (Drive OAuth consent) in the system browser.
+        .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             get_today_stats,
             record_system_audio,
@@ -148,26 +183,27 @@ pub fn run() {
                 _ => None,
             };
             let scheme = if tls.is_some() { "https" } else { "http" };
+            let port = pick_port(settings.port);
             let info = ServerInfo {
-                url: format!("{scheme}://localhost:{}", settings.port),
+                url: format!("{scheme}://localhost:{port}"),
                 token: settings.token.clone(),
                 tls: tls.is_some(),
             };
             app.manage(info);
 
-            let server_config = savi_server::ServerConfig {
+            let server_config = savi_daemon::ServerConfig {
                 library_dir: settings.library_dir.clone(),
                 db_path: settings.db_path.clone(),
                 token: settings.token.clone(),
                 default_lang: settings.default_lang.clone(),
                 anki_url: settings.anki_url.clone(),
             };
-            let state = savi_server::AppState::new(server_config)
+            let state = savi_daemon::AppState::new(server_config)
                 .map_err(|e| format!("daemon state: {e}"))?;
-            let addr: std::net::SocketAddr = ([0, 0, 0, 0], settings.port).into();
+            let addr: std::net::SocketAddr = ([127, 0, 0, 1], port).into();
             let static_dir = settings.static_dir.clone();
             tauri::async_runtime::spawn(async move {
-                if let Err(e) = savi_server::serve(state, addr, tls, static_dir).await {
+                if let Err(e) = savi_daemon::serve(state, addr, tls, static_dir).await {
                     eprintln!("[savi] daemon exited: {e}");
                 }
             });

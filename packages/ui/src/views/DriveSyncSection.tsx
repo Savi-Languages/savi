@@ -1,0 +1,413 @@
+// The "Sync audio to Google Drive" settings section. Drives the whole link
+// lifecycle: connect (consent opens in the SYSTEM browser — Google blocks
+// embedded webviews) → confirm the shown Google account (CSRF defense) →
+// choose a vault folder. Audio bytes go client → the user's own Drive; this UI
+// only manages the credential + config.
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { describeError } from "../lib/api";
+import { updateAudioSync, useAudioSync, useAudioSyncLoaded } from "../lib/audioSyncSettings";
+import { loadDriveLibrary, type DriveEpisode } from "../lib/driveLibrary";
+import { useDriveSyncStatus } from "../lib/driveSyncStatus";
+import { bumpLibrary } from "../lib/libraryRevision";
+import { api, daemonApi, drive } from "../lib/instances";
+import { restoreEpisodeFromDrive } from "../lib/restoreFromDrive";
+import type { DriveStatus } from "../lib/types";
+
+interface Props {
+  /** Open a URL in the system browser. Desktop injects the Tauri opener; web
+   *  falls back to window.open. */
+  openExternal(url: string): void;
+}
+
+type Busy = null | "connecting" | "confirming" | "saving" | "disconnecting" | "toggling";
+
+/** A one-line description of what the desktop upload loop is doing. */
+function syncStatusText(s: ReturnType<typeof useDriveSyncStatus>): string {
+  if (s.note) return s.note;
+  if (s.active) return "Syncing…";
+  if (s.waiting > 0) {
+    return `${s.waiting} episode${s.waiting === 1 ? "" : "s"} waiting — new recordings sync about 10 minutes after you finish capturing.`;
+  }
+  if (s.lastUploadedAtMs) return "Library synced to your Drive.";
+  return "Watching for new episodes to sync (they upload ~10 min after capture).";
+}
+
+export default function DriveSyncSection({ openExternal }: Props) {
+  const settings = useAudioSync();
+  const settingsLoaded = useAudioSyncLoaded();
+  const syncStatus = useDriveSyncStatus();
+  const [status, setStatus] = useState<DriveStatus | null>(null);
+  const [busy, setBusy] = useState<Busy>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [vaultDraft, setVaultDraft] = useState(settings.vaultPath);
+  // True from opening the consent URL until status becomes pending/connected.
+  const [awaitingBrowser, setAwaitingBrowser] = useState(false);
+  const pollRef = useRef<number | null>(null);
+  // Disconnect confirmation: episodes stay in Drive but the app loses access
+  // after revoking, so offer to download them back to this device first.
+  const [disconnectPrompt, setDisconnectPrompt] = useState(false);
+  const [driveEpisodes, setDriveEpisodes] = useState<DriveEpisode[] | null>(null);
+  const [restoreProgress, setRestoreProgress] = useState<{ done: number; total: number } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  // A daemon (local disk to restore onto) only exists on desktop.
+  const daemonAvailable = daemonApi.hasBaseUrl;
+  // Synchronous re-entrancy guard: `busy` is React state and updates a tick
+  // late, so a rapid double-click (or a click during an in-flight op) would
+  // otherwise start a SECOND mutating op — which for vault creation raced in
+  // Drive and created duplicate folders. This ref blocks that immediately.
+  const opRef = useRef(false);
+
+  const refreshStatus = useCallback(async (): Promise<DriveStatus | null> => {
+    try {
+      const s = await api.getDriveStatus();
+      setStatus(s);
+      return s;
+    } catch (e) {
+      // 501 = broker not configured on this deployment: treat as unavailable.
+      setStatus({ connected: false });
+      setError(describeError(e));
+      return null;
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshStatus();
+  }, [refreshStatus]);
+
+  // Adopt the saved vault path into the input (until the user edits it).
+  useEffect(() => {
+    setVaultDraft(settings.vaultPath);
+  }, [settings.vaultPath]);
+
+  // Poll while waiting for the browser consent to complete.
+  useEffect(() => {
+    if (!awaitingBrowser) return;
+    const tick = async () => {
+      const s = await refreshStatus();
+      if (s && (s.connected || s.pendingConfirmation)) setAwaitingBrowser(false);
+    };
+    pollRef.current = window.setInterval(() => void tick(), 3000);
+    return () => {
+      if (pollRef.current !== null) window.clearInterval(pollRef.current);
+    };
+  }, [awaitingBrowser, refreshStatus]);
+
+  const connected = status?.connected === true;
+  const pending = status?.pendingConfirmation === true;
+  const hasVault = Boolean(settings.vaultFolderId);
+  const trimmedDraft = vaultDraft.trim();
+  // Savable when there's text AND it's either a first vault or a real change.
+  const canSaveVault =
+    trimmedDraft.length > 0 && (!settings.vaultFolderId || trimmedDraft !== settings.vaultPath);
+
+  /** Run a mutating op at most once at a time (see `opRef`), routing failures
+   *  to the error line and always clearing `busy`. */
+  const runOp = useCallback(async (kind: Busy, fn: () => Promise<void>): Promise<void> => {
+    if (opRef.current) return;
+    opRef.current = true;
+    setBusy(kind);
+    setError(null);
+    setNotice(null);
+    try {
+      await fn();
+    } catch (e) {
+      setError(describeError(e));
+    } finally {
+      opRef.current = false;
+      setBusy(null);
+    }
+  }, []);
+
+  const onToggle = useCallback(
+    (checked: boolean) =>
+      void runOp("toggling", async () => {
+        if (!checked) {
+          // Keep the connection + vault so re-enabling is instant.
+          await updateAudioSync(api, { enabled: false });
+          return;
+        }
+        if (connected) {
+          // Already linked → just turn sync on (don't re-create the vault). If
+          // no vault is set yet, the section below prompts for one.
+          await updateAudioSync(api, { enabled: true });
+          return;
+        }
+        // Not linked → start the OAuth dance; opens in the system browser.
+        const { authUrl } = await api.startDriveOauth();
+        openExternal(authUrl);
+        setAwaitingBrowser(true);
+      }),
+    [connected, openExternal, runOp],
+  );
+
+  const onConfirm = useCallback(
+    () =>
+      void runOp("confirming", async () => {
+        await api.confirmDrive();
+        await refreshStatus();
+        // Turn sync on, but DON'T auto-create a vault — the user picks the
+        // folder explicitly below (auto-creating here made a stray "Savi"
+        // vault before they'd chosen their real one).
+        await updateAudioSync(api, { enabled: true });
+      }),
+    [refreshStatus, runOp],
+  );
+
+  const onSaveVault = useCallback(
+    () =>
+      void runOp("saving", async () => {
+        if (!connected || !canSaveVault) return;
+        const path = trimmedDraft || "Savi";
+        const folderId = await drive.ensureFolderPath(path);
+        await updateAudioSync(api, { enabled: true, vaultPath: path, vaultFolderId: folderId });
+      }),
+    [connected, canSaveVault, trimmedDraft, runOp],
+  );
+
+  // Forget the Drive token on our side. Called only after any restore has
+  // finished. Keep the vault config (path + folder id) so a reconnect resumes
+  // the SAME vault instead of creating a duplicate — the grant isn't revoked
+  // (see the cloud's delete_drive), so the folder is still there to reuse.
+  const finishDisconnect = useCallback(async () => {
+    await api.disconnectDrive();
+    drive.clearToken();
+    await updateAudioSync(api, { enabled: false });
+    await refreshStatus();
+    setAwaitingBrowser(false);
+    setDisconnectPrompt(false);
+    setDriveEpisodes(null);
+    setRestoreProgress(null);
+  }, [refreshStatus]);
+
+  const disconnectOnly = useCallback(
+    () => void runOp("disconnecting", finishDisconnect),
+    [finishDisconnect, runOp],
+  );
+
+  // Open the confirmation and (on desktop) load the synced library so we can
+  // show a count and download it back.
+  const openDisconnectPrompt = useCallback(() => {
+    setError(null);
+    setRestoreProgress(null);
+    setDisconnectPrompt(true);
+    setDriveEpisodes(null);
+    if (daemonAvailable) {
+      loadDriveLibrary(drive)
+        .then(setDriveEpisodes)
+        .catch(() => setDriveEpisodes([]));
+    }
+  }, [daemonAvailable]);
+
+  const cancelDisconnect = useCallback(() => {
+    setDisconnectPrompt(false);
+    setDriveEpisodes(null);
+    setRestoreProgress(null);
+  }, []);
+
+  // Download each synced episode back to local disk, THEN disconnect. If any
+  // download fails we stop and keep the connection (never revoke access while
+  // a restore is incomplete) — runOp routes the throw to the error line.
+  const downloadAndDisconnect = useCallback(
+    () =>
+      void runOp("disconnecting", async () => {
+        const eps = driveEpisodes ?? [];
+        if (eps.length === 0) {
+          await finishDisconnect();
+          return;
+        }
+        // 1. Stop the upload loop FIRST — otherwise it could re-upload and
+        //    re-delete a just-restored episode before we revoke (the restored
+        //    deliverable has no take store, so it isn't quiescence-protected).
+        await updateAudioSync(api, { enabled: false });
+        // 2. Download each episode back to local disk (token still valid).
+        setRestoreProgress({ done: 0, total: eps.length });
+        for (let i = 0; i < eps.length; i += 1) {
+          await restoreEpisodeFromDrive(drive, daemonApi, eps[i]);
+          setRestoreProgress({ done: i + 1, total: eps.length });
+        }
+        // 3. VERIFY every episode is actually on disk before revoking Drive
+        //    access — a silent restore failure must not lose them.
+        const local = await daemonApi.getEpisodes();
+        const localIds = new Set(local.episodes.map((e) => e.id));
+        const missing = eps.filter((e) => !localIds.has(e.episodeId));
+        if (missing.length > 0) {
+          throw new Error(
+            `${missing.length} of ${eps.length} episode${eps.length === 1 ? "" : "s"} didn't download to this device — staying connected so nothing is lost. Please try again.`,
+          );
+        }
+        bumpLibrary(); // restored episodes are local now → reload the list
+        setNotice(`Downloaded ${eps.length} episode${eps.length === 1 ? "" : "s"} back to this device.`);
+        // 4. Now it's safe to revoke.
+        await finishDisconnect();
+      }),
+    [driveEpisodes, finishDisconnect, runOp],
+  );
+
+  return (
+    <div className="field drive-sync">
+      <div className="row-between">
+        <label htmlFor="drive-sync-toggle">Sync audio to Google Drive</label>
+        <input
+          id="drive-sync-toggle"
+          type="checkbox"
+          checked={settings.enabled}
+          disabled={busy !== null || !settingsLoaded}
+          onChange={(e) => onToggle(e.target.checked)}
+        />
+      </div>
+      <p className="hint">
+        Your recordings upload to your own Google Drive; the local copy is deleted after upload,
+        and you can play them back from any device.
+      </p>
+
+      {busy === "connecting" && <p className="drawer-status">Opening Google…</p>}
+      {awaitingBrowser && (
+        <p className="drawer-status">
+          Waiting for you to approve access in your browser…{" "}
+          <button className="linklike" onClick={() => void refreshStatus()}>
+            Check again
+          </button>
+        </p>
+      )}
+
+      {pending && (
+        <div className="drive-pending">
+          <p>
+            Connect this Google account?{" "}
+            <strong>{status?.googleEmail ?? "unknown account"}</strong>
+          </p>
+          <div className="row-between">
+            <button className="linklike" disabled={busy !== null} onClick={onConfirm}>
+              {busy === "confirming" ? "Confirming…" : "Yes, connect"}
+            </button>
+            <button className="linklike" disabled={busy !== null} onClick={disconnectOnly}>
+              Not my account
+            </button>
+          </div>
+        </div>
+      )}
+
+      {connected && (
+        <div className="drive-connected">
+          <p className="hint">
+            Connected as <strong>{status?.googleEmail ?? "your Google account"}</strong>
+          </p>
+
+          {hasVault && !canSaveVault ? (
+            // Saved + unchanged: the clear "it worked / where it's going" state.
+            <p className="drive-saved">
+              ✓ Syncing to <strong>{settings.vaultPath}</strong> in your Drive.{" "}
+              <button className="linklike inline" onClick={() => setVaultDraft(`${settings.vaultPath}/`)}>
+                Change
+              </button>
+            </p>
+          ) : (
+            <>
+              <label htmlFor="drive-vault">Vault folder</label>
+              <input
+                id="drive-vault"
+                className="text-input"
+                value={vaultDraft}
+                placeholder="Savi"
+                disabled={busy !== null}
+                onChange={(e) => setVaultDraft(e.target.value)}
+              />
+              <p className="hint">
+                {hasVault
+                  ? "Only affects where NEW recordings upload — your existing episodes stay accessible either way. The old folder remains in your Drive (delete it there if you like)."
+                  : "Created in your Drive if it doesn’t exist. Nested paths are allowed (e.g. “Learning/Savi”). Savi only sees the folders it creates."}
+              </p>
+              <button
+                className="primary-btn"
+                disabled={busy !== null || !canSaveVault}
+                onClick={onSaveVault}
+              >
+                {busy === "saving" ? "Saving…" : hasVault ? "Update vault folder" : "Save vault folder"}
+              </button>
+              {!hasVault && (
+                <p className="hint warn">Choose a vault folder to start syncing.</p>
+              )}
+            </>
+          )}
+
+          {/* What the upload loop is doing (desktop only — the loop runs there). */}
+          {daemonAvailable && hasVault && !disconnectPrompt && (
+            <p className="hint">{syncStatusText(syncStatus)}</p>
+          )}
+
+          {disconnectPrompt ? (
+            <div className="drive-disconnect">
+              {!daemonAvailable ? (
+                <>
+                  <p>
+                    Your episodes stay in your Google Drive, but Savi loses access to them here
+                    after disconnecting. Reconnect on your desktop to download them back.
+                  </p>
+                  <div className="row-between">
+                    <button className="linklike" disabled={busy !== null} onClick={disconnectOnly}>
+                      {busy === "disconnecting" ? "Disconnecting…" : "Disconnect"}
+                    </button>
+                    <button className="linklike" disabled={busy !== null} onClick={cancelDisconnect}>
+                      Cancel
+                    </button>
+                  </div>
+                </>
+              ) : driveEpisodes === null ? (
+                <p className="drawer-status">Checking your synced library…</p>
+              ) : driveEpisodes.length === 0 ? (
+                <>
+                  <p>No synced episodes to download. Disconnect Google Drive?</p>
+                  <div className="row-between">
+                    <button className="linklike" disabled={busy !== null} onClick={disconnectOnly}>
+                      {busy === "disconnecting" ? "Disconnecting…" : "Disconnect"}
+                    </button>
+                    <button className="linklike" disabled={busy !== null} onClick={cancelDisconnect}>
+                      Cancel
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p>
+                    You have <strong>{driveEpisodes.length}</strong> episode
+                    {driveEpisodes.length === 1 ? "" : "s"} synced to Drive. Download them back to
+                    this device before disconnecting? (They stay in your Drive either way, but Savi
+                    loses access here after disconnecting.)
+                  </p>
+                  {restoreProgress && (
+                    <p className="drawer-status">
+                      Downloading {restoreProgress.done}/{restoreProgress.total}…
+                    </p>
+                  )}
+                  <button
+                    className="primary-btn"
+                    disabled={busy !== null}
+                    onClick={downloadAndDisconnect}
+                  >
+                    {busy === "disconnecting" ? "Downloading…" : "Download & disconnect"}
+                  </button>
+                  <div className="row-between">
+                    <button className="linklike" disabled={busy !== null} onClick={disconnectOnly}>
+                      Disconnect anyway
+                    </button>
+                    <button className="linklike" disabled={busy !== null} onClick={cancelDisconnect}>
+                      Cancel
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          ) : (
+            <button className="linklike" disabled={busy !== null} onClick={openDisconnectPrompt}>
+              Disconnect Google Drive
+            </button>
+          )}
+        </div>
+      )}
+
+      {notice && <p className="drawer-status success">{notice}</p>}
+      {error && <p className="drawer-status error">{error}</p>}
+    </div>
+  );
+}

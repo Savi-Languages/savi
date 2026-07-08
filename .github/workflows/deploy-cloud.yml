@@ -1,0 +1,111 @@
+name: Deploy savi-cloud (Cloud Run)
+
+# One job, mirroring deploy-web.yml, so it reports a single green check (never
+# "skipped"). The branching is at the STEP level:
+#   • push to main / manual          → build + deploy to production + /v2/health
+#   • PR w/ `backend preview` label   → build + deploy a tagged, NO-TRAFFIC
+#                                        preview revision (pr-N---…run.app)
+#   • PR closed (still labeled)        → remove the preview tag
+#
+# Backend previews are LABEL-gated (each is a full Rust build); the tagged
+# revision scales to zero, so it costs ~nothing at rest. A preview inherits the
+# live service's env vars, so it hits the prod Supabase — use a throwaway user.
+# Runtime secrets live on the service; `gcloud run deploy --image` preserves
+# them, so none touch CI.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "cloudbuild.yaml"
+      - ".github/workflows/deploy-cloud.yml"
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, closed]
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "cloudbuild.yaml"
+      - ".github/workflows/deploy-cloud.yml"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  id-token: write # Workload Identity Federation
+  pull-requests: write # preview URL comment
+
+env:
+  PROJECT_ID: savi-languages-prod
+  # REGION = where the Cloud Run service runs; the image lives in the (separate)
+  # asia-southeast1 Artifact Registry repo — the only `savi` repo that exists.
+  REGION: asia-northeast2
+  SERVICE: savi-cloud
+  IMAGE_BASE: asia-southeast1-docker.pkg.dev/savi-languages-prod/savi/savi-cloud
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && format('deploy-cloud-pr-{0}', github.event.pull_request.number) || 'deploy-cloud-production' }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    env:
+      PR_NUM: ${{ github.event.pull_request.number }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # `true` when this event actually deploys/cleans (so we skip auth + the
+      # rest on, e.g., an unlabeled PR — the job still reports green).
+      IS_PROD: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+      IS_PREVIEW: ${{ github.event_name == 'pull_request' && github.event.action != 'closed' && contains(github.event.pull_request.labels.*.name, 'backend preview') }}
+      IS_CLEANUP: ${{ github.event_name == 'pull_request' && github.event.action == 'closed' && contains(github.event.pull_request.labels.*.name, 'backend preview') }}
+    steps:
+      - name: Checkout
+        if: env.IS_PROD == 'true' || env.IS_PREVIEW == 'true'
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        if: env.IS_PROD == 'true' || env.IS_PREVIEW == 'true' || env.IS_CLEANUP == 'true'
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_DEPLOY_SA }}
+      - name: Set up gcloud
+        if: env.IS_PROD == 'true' || env.IS_PREVIEW == 'true' || env.IS_CLEANUP == 'true'
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Deploy production
+        if: env.IS_PROD == 'true'
+        run: |
+          gcloud builds submit --config cloudbuild.yaml \
+            --substitutions _IMAGE="$IMAGE_BASE:$GITHUB_SHA",_GIT_SHA="$GITHUB_SHA" --project "$PROJECT_ID"
+          gcloud run deploy "$SERVICE" --image "$IMAGE_BASE:$GITHUB_SHA" \
+            --region "$REGION" --project "$PROJECT_ID" --platform managed --quiet
+          URL=$(gcloud run services describe "$SERVICE" --region "$REGION" \
+            --project "$PROJECT_ID" --format='value(status.url)')
+          BODY=$(curl -fsS "$URL/v2/health"); echo "GET $URL/v2/health -> '$BODY'"; test "$BODY" = "ok"
+
+      - name: Deploy preview (no traffic)
+        if: env.IS_PREVIEW == 'true'
+        run: |
+          gcloud builds submit --config cloudbuild.yaml \
+            --substitutions _IMAGE="$IMAGE_BASE:pr-$PR_NUM-$GITHUB_SHA",_GIT_SHA="$GITHUB_SHA" --project "$PROJECT_ID"
+          gcloud run deploy "$SERVICE" --image "$IMAGE_BASE:pr-$PR_NUM-$GITHUB_SHA" \
+            --tag "pr-$PR_NUM" --no-traffic --region "$REGION" --project "$PROJECT_ID" --quiet
+
+      # Comment only when the preview is first set up (the tagged URL is stable).
+      - name: Comment preview URL
+        if: env.IS_PREVIEW == 'true' && (github.event.action == 'labeled' || github.event.action == 'opened' || github.event.action == 'reopened')
+        run: |
+          BASE=$(gcloud run services describe "$SERVICE" --region "$REGION" \
+            --project "$PROJECT_ID" --format='value(status.url)')
+          PREVIEW="https://pr-${PR_NUM}---${BASE#https://}"
+          gh pr comment "$PR_NUM" --repo "$GITHUB_REPOSITORY" --body \
+            "🚀 **Backend preview:** ${PREVIEW} — tagged revision \`pr-${PR_NUM}\`, 0% production traffic, rebuilt on each push while the \`backend preview\` label is set. (Talks to the prod Supabase — use a throwaway user.)"
+
+      - name: Remove preview tag
+        if: env.IS_CLEANUP == 'true'
+        run: |
+          gcloud run services update-traffic "$SERVICE" --region "$REGION" \
+            --project "$PROJECT_ID" --remove-tags "pr-$PR_NUM" --quiet \
+            || echo "No preview tag pr-$PR_NUM to remove."

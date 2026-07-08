@@ -1,0 +1,35 @@
+// @savi/ui — the shared learning UI, a PURE LIBRARY consumed as source by the
+// app hosts (apps/web, apps/desktop). It is not independently built or run:
+// each host renders it behind its own <AuthGate>, after configuring the backend
+// on the shared `api` singleton (`api.setBaseUrl(<cloud-url>)` etc.). Run the UI
+// via a host — `pnpm --filter @savi/web dev` or `pnpm dev` (desktop).
+
+export { default as App } from "./App";
+// Individual views are also exported so a host can compose a subset.
+export { default as WordsView } from "./views/WordsView";
+// `api` = cloud (words); `daemonApi` = local daemon (re-listen). The desktop
+// host configures daemonApi from its embedded daemon. `drive` = the user's own
+// Google Drive (audio sync); the desktop host swaps in its Tauri fetch.
+export { api, daemonApi, drive, drainSoon } from "./lib/instances";
+export { ApiClient, ApiError, describeError } from "./lib/api";
+export { DriveClient, DriveError } from "./lib/drive";
+export type { DriveFile, MintedToken, SaviAppProperties } from "./lib/drive";
+export {
+  getAudioSync,
+  loadAudioSync,
+  resetAudioSync,
+  updateAudioSync,
+  useAudioSync,
+} from "./lib/audioSyncSettings";
+export { setDriveSyncStatus, useDriveSyncStatus } from "./lib/driveSyncStatus";
+export type * from "./lib/types";
+
+// Auth (cloud clients only — web + future mobile + the desktop's sync setup).
+// Separate from the views, which stay backend-agnostic. `<AuthGate>` is the
+// SHARED gate (login / token sync / loading) every host uses identically; the
+// lower-level `<LoginForm>` / `useSession` are exposed for bespoke flows.
+export { createAuthClient } from "./auth/client";
+export { default as AuthGate } from "./auth/AuthGate";
+export { default as LoginForm } from "./auth/LoginForm";
+export { useSession } from "./auth/useSession";
+export type { Session, SupabaseClient } from "./auth/client";

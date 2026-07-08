@@ -1,7 +1,7 @@
 # Manual verification runbook
 
 The automated suites cover everything that can run headless (280 tests across
-savi-core, savi-server, the player, and the extension fork). Three things can
+savi-core, savi-daemon, the player, and the extension fork). Three things can
 only be proven on real hardware with real accounts. This is the step-by-step
 for each. See [immersion-loop-design.md](immersion-loop-design.md) for the why.
 
@@ -19,10 +19,10 @@ plain-HTTP dev daemon is fine (localhost is a secure context).
 
 ```sh
 cd ~/Projects/savi-listen-loop
-cargo run -p savi-server --bin savi-dev
+cargo run -p savi-daemon --bin savi-dev
 ```
 
-It prints the library path, the URL (`http://localhost:4670`), and a **token**
+It prints the library path, the URL (`http://localhost:4030`), and a **token**
 (persisted at `~/savi-library/.token`). Leave it running; copy the token.
 
 **B. Build + load the extension**
@@ -39,7 +39,7 @@ select `~/Projects/asbplayer-savi/extension/.output/chrome-mv3`.
 **C. Point the extension at the daemon**
 
 Extension popup (or its options page) → **Misc** → **Savi capture**:
-- Daemon URL: `http://127.0.0.1:4670`
+- Daemon URL: `http://127.0.0.1:4030`
 - Token: paste from step A
 - Enable auto-capture: on
 
@@ -91,21 +91,21 @@ Add-ons; if missing, add code `2055492159`, restart). AnkiConnect listens on
 ```sh
 # See your decks
 curl -s -H "Authorization: Bearer $TOKEN" \
-  http://localhost:4670/api/anki/decks | python3 -m json.tool
+  http://localhost:4030/v2/anki/decks | python3 -m json.tool
 
 # Import one deck. word_field = the note field holding the target word
 # (e.g. "Word", "Expression", "Front"). Mature cards (interval >= 21d) seed
 # Known; younger/suspended seed the word box. Re-running is safe + idempotent.
 curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"lang":"ja","deck":"YOUR DECK NAME","wordField":"Word"}' \
-  http://localhost:4670/api/anki/import | python3 -m json.tool
+  http://localhost:4030/v2/anki/import | python3 -m json.tool
 ```
 
 **Pass criteria**
 
 - The response `report` shows `imported` > 0 and the skip counts
   (`skipped_empty`, `skipped_sentence`) look sane for your deck.
-- `GET /api/words/ja/report` (or the player's 箱 view, section 3) now shows your
+- `GET /v2/words/ja/report` (or the player's 箱 view, section 3) now shows your
   known words excluded and seen-not-known words in the word box.
 - Field cleaning worked: furigana like `漢字[かんじ]` imported as `漢字`, not the
   bracket form. Sentence-shaped notes were skipped, not imported as one "word".
@@ -135,7 +135,7 @@ brew install mkcert   # once, if needed
 ```
 
 It installs a local CA, issues a cert for `<your-mac>.local`, and prints the
-**cert path, key path, the player origin** (`https://<mac>.local:4670`), and the
+**cert path, key path, the player origin** (`https://<mac>.local:4030`), and the
 **root CA path** (`rootCA.pem`) to put on the phone.
 
 **C. First Tauri run creates the config, then point it at TLS + the player**
@@ -158,7 +158,7 @@ paths from step B (absolute paths):
 
 Note the **token** already in that file. Re-run `pnpm tauri dev`. The app now
 serves the player over HTTPS on the LAN. (Ingest a couple of episodes first via
-section 1, or `POST /api/ingest` with a subtitle + audio file, so there's
+section 1, or `POST /v2/ingest` with a subtitle + audio file, so there's
 something to download.)
 
 **D. Trust the CA on the iPhone**
@@ -171,7 +171,7 @@ something to download.)
 
 **E. Install + test the PWA** (Mac and phone on the same Wi-Fi)
 
-1. iPhone Safari → `https://<mac>.local:4670` → should load with a valid lock.
+1. iPhone Safari → `https://<mac>.local:4030` → should load with a valid lock.
 2. Gear → set the **token** (from daemon.json). Allow Local Network if prompted.
 3. Share → **Add to Home Screen**. Open the installed app.
 4. Tap **↓** on an episode → wait for ✓ (downloaded).
@@ -195,3 +195,100 @@ something to download.)
 `nexttrack`) and lock-screen flag ride the same iOS API; if standalone-PWA
 MediaSession is flaky on your iOS version, the in-app tap + watch-later flag is
 the guaranteed baseline. Verify on-device which works.
+
+---
+
+## 4. Google Drive audio sync (end-to-end)
+
+Proves the audio-sync loop that can't run headless: real Google OAuth, real
+Drive upload + local delete, and cross-device streaming playback. See the
+`docs/{cloud-api,daemon-api}/` `drive/*` + sync pages for the contracts.
+
+**Prerequisites once (setup)**
+
+*In the Google Cloud console:*
+
+1. **OAuth consent screen** (APIs & Services → OAuth consent screen): user type
+   **External**, then **Publish → "In production"** (unverified is fine —
+   `drive.file` is non-sensitive, so Google shows an "unverified app" warning
+   but no verification is required). Add the scope
+   `https://www.googleapis.com/auth/drive.file`.
+2. **OAuth client** (APIs & Services → Credentials → Create credentials → OAuth
+   client ID): type **Web application**. Under *Authorized redirect URIs* add
+   **both**:
+   - `https://savi.tianxiaocao.com/v2/drive/oauth/callback` (deployed)
+   - `http://localhost:8080/v2/drive/oauth/callback` (local `--db` runs)
+
+   Copy the generated **Client ID** and **Client secret**.
+
+*Then give the cloud its four env vars.* When they're unset the `/v2/drive/*`
+routes answer `501` and nothing else changes; a **half-set** config is a hard
+boot error (so a typo can't silently disable sync). Generate the sealing key
+once: `openssl rand -base64 32`.
+
+- **Local (`--db`)** — copy `crates/savi-cloud/.env.example` to
+  `crates/savi-cloud/.env` (gitignored) and uncomment/fill the four Drive lines
+  at the bottom (`GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`,
+  `GOOGLE_OAUTH_REDIRECT_URL`, `DRIVE_TOKEN_KEY`). `pnpm dev:local:desktop --db`
+  sources this file automatically.
+- **Deployed** — set the same four as Cloud Run env vars; see
+  `crates/savi-cloud/README.md` → Deploy step 2b (`gcloud run services update
+  … --update-env-vars/--update-secrets`; the secret + key belong in Secret
+  Manager).
+
+**A. Connect + confirm (desktop)**
+
+1. `pnpm dev:local:desktop --db` (cloud against real Postgres so settings +
+   tokens persist). Sign in.
+2. Settings → **Sync audio to Google Drive** → toggle on. Confirm the consent
+   opens in the **system browser** (NOT the embedded webview — Google rejects
+   webviews). Approve.
+3. Back in Settings, the drawer shows **"Connect this Google account?
+   `<email>`"** — verify it's *your* account, then **Yes, connect**. (This is
+   the account-linking-CSRF guard: an unconfirmed link mints nothing.)
+4. Set a nested **vault folder** (e.g. `Learning/Japanese/Savi`), Save.
+
+**B. Capture → sync → local delete**
+
+1. Capture (or ingest) an episode. Confirm it does **not** upload within ~10 min
+   of the last take (the quiescence window).
+2. After quiescence, watch the vault appear in drive.google.com at the nested
+   path, containing `<Ep>.m4a`, `<Ep>.sidecar.json`, `<Ep>.<srt|vtt|ass>`
+   (and `.recap.m4a` if built). Visually confirm the folder/name scheme.
+3. Confirm the local files vanish: `ls "~/Library/Application Support/…/library"`
+   no longer lists the episode; the episode still shows in the list with a
+   **☁︎ cloud badge**.
+
+**C. Cross-device streaming (web / phone)**
+
+1. `pnpm dev:remote:web` (or the phone against the deployed site). Sign in with
+   the same account; turn on audio sync (already connected → no re-consent).
+2. The synced episode lists (cloud badge) and **plays with scrubbing**. In
+   devtools confirm the media requests hit **`/drive-audio/<fileId>`** and that
+   **no token appears in any URL**, and responses are **206**.
+3. Play a few lines; back on desktop, `GET /v2/words/ja/report` reflects the
+   listening (the cloud `POST /v2/events/heard` tokenized the lines).
+4. Desktop playback of the synced (local-deleted) episode also works (blob
+   path, no service worker in the Tauri webview).
+
+**D. Recapture + revoke + crash-safety**
+
+1. Re-watch the synced episode → the Drive file is **updated in place** (same
+   fileId, new md5), not duplicated.
+2. Revoke access at myaccount.google.com → the UI flips to **"Reconnect Google
+   Drive"** (mint returns 410). Reconnect works.
+3. Kill the app between a verified upload and the local delete → relaunch
+   converges (md5s match → uploads skipped → delete re-issued) with **no
+   duplicate** Drive files.
+
+**Pass criteria**
+
+- Consent is in the system browser; a foreign/unconfirmed link never uploads.
+- After sync, Drive holds the only copy (local files gone), and the library
+  streams from Drive on a second device with 206 range responses and no token
+  in any URL.
+- Listening on web/phone still moves words in the report.
+
+**Known follow-up (not blocking):** line-flagging is disabled for
+Drive-sourced episodes (a daemon-bound flag would block the ordered offline
+queue on a daemon-less host) — revisit with a cloud flag route.
