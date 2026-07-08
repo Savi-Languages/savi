@@ -199,6 +199,12 @@ gcloud run deploy savi-cloud \
 #     --update-env-vars "GOOGLE_OAUTH_CLIENT_ID=$GOOGLE_OAUTH_CLIENT_ID,GOOGLE_OAUTH_REDIRECT_URL=https://savi.tianxiaocao.com/v2/drive/oauth/callback" \
 #     --update-secrets "GOOGLE_OAUTH_CLIENT_SECRET=google-oauth-secret:latest,DRIVE_TOKEN_KEY=drive-token-key:latest"
 
+# 2c. (OPTIONAL) AI proxy keys (SV-16) — the cloud is the SOLE holder of AI keys.
+#     Any subset; a provider is used only when its key is present, else /v2/ai
+#     answers 501. These are SECRETS — Secret Manager, never plain env vars:
+#   gcloud run services update savi-cloud --region "$RUN_REGION" \
+#     --update-secrets "OPENROUTER_API_KEY=openrouter-key:latest,GROQ_API_KEY=groq-key:latest,GEMINI_API_KEY=gemini-key:latest,DEEPL_API_KEYS=deepl-keys:latest"
+
 # 3. Verify (the URL is printed by deploy):
 export URL=$(gcloud run services describe savi-cloud --region "$RUN_REGION" --format='value(status.url)')
 curl "$URL/v2/health"                                              # -> ok

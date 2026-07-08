@@ -6,6 +6,7 @@
 //! daemon runs, so reports never diverge. Auth is Supabase-issued JWT
 //! verification only (the cloud owns no sessions).
 
+pub mod ai;
 pub mod auth;
 pub mod crypto;
 pub mod drive;
@@ -34,6 +35,10 @@ pub struct AppState {
     /// The Google Drive token broker; `None` when the OAuth env isn't set,
     /// in which case every /v2/drive route answers 501.
     pub drive: Option<Arc<drive::DriveState>>,
+    /// The AI proxy (LLM chat + translation); `None` when no provider key is
+    /// configured, in which case every /v2/ai route answers 501. This is the
+    /// sole place API keys live (SV-16).
+    pub ai: Option<Arc<ai::AiState>>,
 }
 
 pub fn build_router(state: Arc<AppState>) -> Router {
@@ -57,6 +62,12 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // append-only event model. Roams UI prefs (e.g. audioSync) across devices.
         .route("/v2/settings", get(routes::get_settings))
         .route("/v2/settings/{key}", put(routes::put_setting))
+        // AI proxy (SV-16): the cloud holds every LLM/DeepL key and runs the
+        // multi-provider fallback chain, so no key lives in any client. `chat`
+        // is the daemon's segmentation/enrichment transport; `translate` is the
+        // DeepL-first path for glossing/single-word translation.
+        .route("/v2/ai/chat", post(ai::chat))
+        .route("/v2/ai/translate", post(ai::translate))
         // Google Drive token broker (audio sync). The callback is the second
         // UNauthenticated route: it is Google redirecting the user's browser,
         // authenticated by its single-use `state` row instead of a JWT.

@@ -83,9 +83,17 @@ struct DaemonSettings {
     db_path: PathBuf,
     default_lang: String,
     anki_url: String,
+    /// The cloud AI proxy base URL (SV-16); the daemon relays the owner's JWT
+    /// here for LLM completions. Defaulted so pre-existing daemon.json files load.
+    #[serde(default = "default_cloud_url")]
+    cloud_url: String,
     tls_cert: Option<PathBuf>,
     tls_key: Option<PathBuf>,
     static_dir: Option<PathBuf>,
+}
+
+fn default_cloud_url() -> String {
+    "https://savi.tianxiaocao.com".into()
 }
 
 impl DaemonSettings {
@@ -106,6 +114,7 @@ impl DaemonSettings {
             db_path: data_dir.join("savi.db"),
             default_lang: "ja".into(),
             anki_url: "http://127.0.0.1:8765".into(),
+            cloud_url: default_cloud_url(),
             tls_cert: None,
             tls_key: None,
             static_dir: None,
@@ -191,12 +200,19 @@ pub fn run() {
             };
             app.manage(info);
 
+            // SAVI_CLOUD_URL overrides the stored setting (e.g. dev:local:desktop
+            // pointing the AI proxy at a local cloud); otherwise use the setting.
+            let cloud_url = std::env::var("SAVI_CLOUD_URL")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| settings.cloud_url.clone());
             let server_config = savi_daemon::ServerConfig {
                 library_dir: settings.library_dir.clone(),
                 db_path: settings.db_path.clone(),
                 token: settings.token.clone(),
                 default_lang: settings.default_lang.clone(),
                 anki_url: settings.anki_url.clone(),
+                cloud_url,
             };
             let state = savi_daemon::AppState::new(server_config)
                 .map_err(|e| format!("daemon state: {e}"))?;

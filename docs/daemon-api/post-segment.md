@@ -31,7 +31,7 @@ JSON body (`SegmentBody`):
 | `401 Unauthorized` | Missing/wrong token. |
 | `500 Internal Server Error` | Segment task join failure. |
 
-`ai` is a boolean: `true` when the LLM segmented the line, `false` on fallback (no provider configured / offline / a hallucinated split that didn't reconcile). The shape of `tokens` depends on `ai`:
+`ai` is a boolean: `true` when the LLM segmented the line, `false` on fallback (caller not signed in / cloud unavailable / a hallucinated split that didn't reconcile). The shape of `tokens` depends on `ai`:
 
 - `ai: false` — array of `AnnotatedToken` `{ text, reading?, lemma? }` (identical to `/v2/tokenize`).
 - `ai: true` — array of `SegmentChunk` (`crates/savi-daemon/src/enrichment.rs`): the `AnnotatedToken` triple plus optional context fields.
@@ -50,7 +50,7 @@ JSON body (`SegmentBody`):
 
 ## Behaviour
 
-Runs entirely off the request thread (`spawn_blocking`). When `episodeId` is given, the daemon reads the episode's stored full transcript (`.episodes/<captureId>/subtitles.<fmt>`) and computes/reuses the cached episode gist (`.enrichment` cache). `enrichment::segment_line` then tries each configured LLM provider (interactive path reorders to fast providers Groq/Cerebras first), validates that the returned surfaces reconcile exactly with the line (offset invariant), and caches the result on disk under `<library>/.segment`. Any failure — no provider, parse error, or non-reconciling split — falls back to `merge_compounds(annotate_line(...))` with `ai:false`. No events written. Provider keys are read from local config files / env vars (personal-mode LLM deviation; never bundled).
+Runs entirely off the request thread (`spawn_blocking`). When `episodeId` is given, the daemon reads the episode's stored full transcript (`.episodes/<captureId>/subtitles.<fmt>`) and computes/reuses the cached episode gist (`.enrichment` cache). `enrichment::segment_line` then asks the **cloud AI proxy** ([`POST /v2/ai/chat`](../cloud-api/post-ai-chat.md), `fast` profile), validates that the returned surfaces reconcile exactly with the line (offset invariant), and caches the result on disk under `<library>/.segment`. Any failure — caller not signed in, cloud error, parse error, or a non-reconciling split — falls back to `merge_compounds(annotate_line(...))` with `ai:false`. No events written. **The daemon holds no AI key (SV-16):** it relays the caller's Supabase JWT (the same one it verified on this request) to the cloud, which holds the keys and runs the provider chain; a LAN-token-only caller has no JWT to relay, so AI is unavailable and the line falls back.
 
 ## Related
 

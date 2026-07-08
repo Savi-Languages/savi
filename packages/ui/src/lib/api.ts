@@ -26,6 +26,7 @@ import type {
   Sidecar,
   SynthesisReport,
   TakesResponse,
+  TranslateResponse,
   WordsReport,
 } from "./types";
 
@@ -321,6 +322,20 @@ export class ApiClient {
 
   wordsReport(lang: string): Promise<WordsReport> {
     return this.getJson<WordsReport>(`/v2/words/${encodeURIComponent(lang)}/report`);
+  }
+
+  // ── AI proxy (cloud, SV-16) ──────────────────────────────────────────────
+
+  /** Translate `text` into `targetLang` (e.g. "en") via the cloud AI proxy —
+   *  DeepL first, LLM fallback. `sourceLang` is optional (auto-detected). The
+   *  cloud holds every key; clients hold none. This is the seam glossing /
+   *  single-word translation (SV-12/13) consumes. */
+  translate(text: string, targetLang: string, sourceLang?: string): Promise<TranslateResponse> {
+    return this.postJson<TranslateResponse>("/v2/ai/translate", {
+      text,
+      targetLang,
+      ...(sourceLang ? { sourceLang } : {}),
+    });
   }
 
   // ── Settings (cloud, LWW) ────────────────────────────────────────────────

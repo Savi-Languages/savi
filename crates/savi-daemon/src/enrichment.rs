@@ -1,33 +1,22 @@
 //! Optional AI card enrichment (Lesson 2), modelled on Ondoku's `generateCard`.
 //!
-//! A *pure enhancement layer* over the offline dictionary card. When at least
-//! one LLM provider is configured, the daemon asks it for the word's pitch,
-//! core meaning, examples, similar/opposite words, a cultural note, and the
-//! in-context reading — then caches the result on disk by `(term, sentence)`
-//! so the same card never costs two calls. With no provider, or on failure,
-//! the card falls back to the dictionary data. Nothing here is ever a hard
-//! dependency.
+//! A *pure enhancement layer* over the offline dictionary card. The daemon
+//! builds the prompt (card back, episode gist, in-context segmentation, word
+//! explanation) and asks the **cloud AI proxy** (`POST /v2/ai/chat`) for the
+//! completion, then caches the result on disk so the same card never costs two
+//! calls. When the caller isn't signed in (no JWT to relay) or the cloud can't
+//! answer, the card falls back to the dictionary data. Nothing here is ever a
+//! hard dependency.
 //!
-//! ## Providers (tried in order until one succeeds)
+//! ## Where the keys live (SV-16)
 //!
-//! 1. **OpenRouter** — primary; tries a LIST of models in order (default: a
-//!    cheap paid Qwen — the free Qwen variants were deprecated). Override the
-//!    list via `.openrouter-model` (newline/comma-separated).
-//! 2. **Gemini** — Google's free tier (`gemini-2.5-flash`), reached only once
-//!    every OpenRouter model is exhausted (daily cap) or errored.
-//! 3. **Groq** — free, fastest; OpenAI-compatible.
-//! 4. **Cerebras** — free, high daily token budget; OpenAI-compatible.
-//! 5. **OpenAI** — paid, the canonical OpenAI API (`gpt-4o-mini` default).
-//! 6. **Anthropic** — kept for later (`claude-haiku-4-5-...`).
-//!
-//! Each provider is enabled by a key in `<library>/.<provider>-key` (or the
-//! `<PROVIDER>_API_KEY` env var); its model is overridable via
-//! `<library>/.<provider>-model` (or `SAVI_<PROVIDER>_MODEL`). All but
-//! Anthropic speak the OpenAI `chat/completions` wire format.
-//!
-//! Architecture note: savi's CLAUDE.md keeps LLM calls in a future
-//! `services/api` process. This is a deliberate, opt-in, local deviation; the
-//! provider chain + cache + parse here would move there unchanged.
+//! The multi-provider fallback chain (OpenRouter → Gemini → Groq → Cerebras →
+//! OpenAI → Anthropic) and every API key moved to `savi-cloud` — this module no
+//! longer reads any local key. The daemon relays the caller's Supabase JWT (the
+//! same one it already verified on the inbound request) to the cloud, which
+//! holds the keys and runs the chain. `profile` picks the cloud's ordering:
+//! `"fast"` (Groq/Cerebras first) for the interactive segment/explain calls,
+//! `"quality"` (Qwen first) for card enrichment + the episode gist.
 
 use std::path::Path;
 use std::time::Duration;
@@ -47,182 +36,75 @@ const SEGMENT_MAX_TOKENS: u32 = 1200;
 // A focused 3-5 sentence in-context explanation of one word — enough headroom for
 // Japanese + English prose (plus a fast provider's optional reasoning).
 const EXPLAIN_MAX_TOKENS: u32 = 800;
-const TIMEOUT: Duration = Duration::from_secs(45);
-// OpenRouter's default Qwen frequently stalls; give it a shorter leash so a slow
-// call fails fast to the (free, reliable) Gemini fallback instead of burning the
-// full timeout before falling through.
-const OPENROUTER_TIMEOUT: Duration = Duration::from_secs(25);
+// The cloud fans out to several providers (each with its own per-call timeout)
+// behind one request, so give the whole chain generous headroom before we give
+// up and fall back to the dictionary/rule-based path.
+const CLOUD_TIMEOUT: Duration = Duration::from_secs(90);
 
 // A whole episode's transcript can run long (~1200 lines). For the episode-gist
 // call we sample it down to this many characters, spread evenly across the
 // episode, so the summary covers the whole arc yet fits any provider's context.
 const MAX_TRANSCRIPT_CHARS: usize = 16_000;
 
-// Qwen is the Japanese specialist. OpenRouter's free Qwen variants were
-// deprecated (they now error with "use the paid version"), so the default is
-// the paid Qwen — pennies (~$0.0003/card) — and the chain still falls through
-// to the free Gemini key once credit runs out. Override the list via
-// `.openrouter-model` (newline/comma-separated, in priority order).
-const DEFAULT_OPENROUTER_MODELS: &[&str] = &["qwen/qwen-2.5-72b-instruct"];
-const DEFAULT_GEMINI_MODEL: &str = "gemini-2.5-flash";
-const DEFAULT_GROQ_MODEL: &str = "llama-3.3-70b-versatile";
-const DEFAULT_CEREBRAS_MODEL: &str = "llama-3.3-70b";
-const DEFAULT_OPENAI_MODEL: &str = "gpt-4o-mini";
-const DEFAULT_ANTHROPIC_MODEL: &str = "claude-haiku-4-5-20251001";
-
-/// A configured LLM endpoint.
-struct Provider {
-    name: &'static str,
-    /// `true` = Anthropic `/v1/messages` wire format; `false` = OpenAI
-    /// `chat/completions`.
-    anthropic: bool,
-    url: &'static str,
-    key: String,
-    model: String,
-    /// Per-call HTTP timeout — shorter for OpenRouter so a stalled call falls
-    /// through to the next provider quickly.
-    timeout: Duration,
+/// Where to reach the cloud AI proxy, plus the caller's bearer to relay. The
+/// daemon holds no key (SV-16) — it forwards the Supabase JWT it already
+/// verified on the inbound request; the cloud holds the keys and runs the chain.
+pub struct Cloud<'a> {
+    /// Cloud base URL, e.g. `https://savi.tianxiaocao.com` (no trailing `/v2`).
+    pub base_url: &'a str,
+    /// The caller's Supabase access token. Empty for a LAN-token-only caller —
+    /// then AI is unavailable and every entry point returns `None`.
+    pub jwt: &'a str,
 }
 
-/// The configured providers, in fallback order. Each is included only when its
-/// key is present (env var wins over the library file).
-fn providers(library_dir: &Path) -> Vec<Provider> {
-    let mut out = Vec::new();
+/// Wrap a single prompt string as one user-role message for `/v2/ai/chat`.
+fn user_message(prompt: &str) -> Vec<serde_json::Value> {
+    vec![serde_json::json!({ "role": "user", "content": prompt })]
+}
 
-    // OpenRouter contributes ONE chain entry per configured model — by default
-    // the free Qwen first, then a cheap paid Qwen that draws from credit — all
-    // sharing one key and tried before falling through to the next provider.
-    if let Some(key) = read_secret(library_dir, "OPENROUTER_API_KEY", ".openrouter-key") {
-        for model in openrouter_models(library_dir) {
-            out.push(Provider {
-                name: "openrouter",
-                anthropic: false,
-                url: "https://openrouter.ai/api/v1/chat/completions",
-                key: key.clone(),
-                model,
-                timeout: OPENROUTER_TIMEOUT,
-            });
-        }
+/// Ask the cloud AI proxy for a completion, relaying the caller's JWT. Returns
+/// the reply text, or `None` on any failure (no JWT, no cloud, network, non-2xx,
+/// or a reply without non-empty `text`) — the caller then falls back. The cloud
+/// runs the multi-provider chain internally; `profile` is `"fast"`/`"quality"`.
+fn call_cloud(
+    cloud: &Cloud,
+    messages: Vec<serde_json::Value>,
+    max_tokens: u32,
+    profile: &str,
+) -> Option<String> {
+    if cloud.jwt.is_empty() || cloud.base_url.is_empty() {
+        return None; // LAN-token caller (not signed in) or no cloud → AI off
     }
-
-    let add = |out: &mut Vec<Provider>,
-               name: &'static str,
-               anthropic: bool,
-               url: &'static str,
-               key_env: &str,
-               key_file: &str,
-               model_env: &str,
-               model_file: &str,
-               default_model: &str| {
-        if let Some(key) = read_secret(library_dir, key_env, key_file) {
-            let model = read_secret(library_dir, model_env, model_file)
-                .unwrap_or_else(|| default_model.to_string());
-            out.push(Provider { name, anthropic, url, key, model, timeout: TIMEOUT });
+    let url = format!("{}/v2/ai/chat", cloud.base_url.trim_end_matches('/'));
+    let body = serde_json::json!({ "messages": messages, "maxTokens": max_tokens, "profile": profile });
+    let resp: serde_json::Value = match ureq::post(&url)
+        .timeout(CLOUD_TIMEOUT)
+        .set("authorization", &format!("Bearer {}", cloud.jwt))
+        .set("content-type", "application/json")
+        .send_json(body)
+    {
+        Ok(r) => match r.into_json() {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("savi ai: unparseable cloud response: {e}");
+                return None;
+            }
+        },
+        Err(e) => {
+            eprintln!("savi ai: cloud /v2/ai/chat failed: {e}");
+            return None;
         }
     };
-
-    add(
-        &mut out,
-        "gemini",
-        false,
-        "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-        "GEMINI_API_KEY",
-        ".gemini-key",
-        "SAVI_GEMINI_MODEL",
-        ".gemini-model",
-        DEFAULT_GEMINI_MODEL,
-    );
-    add(
-        &mut out,
-        "groq",
-        false,
-        "https://api.groq.com/openai/v1/chat/completions",
-        "GROQ_API_KEY",
-        ".groq-key",
-        "SAVI_GROQ_MODEL",
-        ".groq-model",
-        DEFAULT_GROQ_MODEL,
-    );
-    add(
-        &mut out,
-        "cerebras",
-        false,
-        "https://api.cerebras.ai/v1/chat/completions",
-        "CEREBRAS_API_KEY",
-        ".cerebras-key",
-        "SAVI_CEREBRAS_MODEL",
-        ".cerebras-model",
-        DEFAULT_CEREBRAS_MODEL,
-    );
-    add(
-        &mut out,
-        "openai",
-        false,
-        "https://api.openai.com/v1/chat/completions",
-        "OPENAI_API_KEY",
-        ".openai-key",
-        "SAVI_OPENAI_MODEL",
-        ".openai-model",
-        DEFAULT_OPENAI_MODEL,
-    );
-    add(
-        &mut out,
-        "anthropic",
-        true,
-        "https://api.anthropic.com/v1/messages",
-        "SAVI_ANTHROPIC_API_KEY",
-        ".anthropic-key",
-        "SAVI_ANTHROPIC_MODEL",
-        ".anthropic-model",
-        DEFAULT_ANTHROPIC_MODEL,
-    );
-    out
+    resp["text"].as_str().map(str::to_string).filter(|s| !s.trim().is_empty())
 }
 
-/// The ordered list of OpenRouter models to try (free → paid by default).
-/// `.openrouter-model` / `SAVI_OPENROUTER_MODEL` may override it with a
-/// newline- or comma-separated list, in priority order.
-fn openrouter_models(library_dir: &Path) -> Vec<String> {
-    match read_secret(library_dir, "SAVI_OPENROUTER_MODEL", ".openrouter-model") {
-        Some(s) => {
-            let list: Vec<String> =
-                s.split(['\n', ',']).map(|m| m.trim().to_string()).filter(|m| !m.is_empty()).collect();
-            if list.is_empty() {
-                default_openrouter_models()
-            } else {
-                list
-            }
-        }
-        None => default_openrouter_models(),
-    }
-}
-
-fn default_openrouter_models() -> Vec<String> {
-    DEFAULT_OPENROUTER_MODELS.iter().map(|s| s.to_string()).collect()
-}
-
-/// Read a secret/config value from an env var (wins) or a `<library>/<file>`,
-/// trimmed; `None` when neither is set.
-fn read_secret(library_dir: &Path, env_var: &str, file_name: &str) -> Option<String> {
-    if let Ok(v) = std::env::var(env_var) {
-        let v = v.trim().to_string();
-        if !v.is_empty() {
-            return Some(v);
-        }
-    }
-    std::fs::read_to_string(library_dir.join(file_name))
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-}
-
-/// Enrich a card, cached on disk under `cache_dir`. Tries each configured
-/// provider in order until one returns usable content. Returns `None` when no
-/// provider is configured or all fail — the caller then builds a
-/// dictionary-only card. A cache hit skips the network entirely.
+/// Enrich a card, cached on disk under `cache_dir`. Asks the cloud AI proxy for
+/// the card content (quality profile). Returns `None` when the caller isn't
+/// signed in, the cloud fails, or the reply doesn't parse — the caller then
+/// builds a dictionary-only card. A cache hit skips the network entirely.
 #[allow(clippy::too_many_arguments)]
 pub fn enrich(
-    library_dir: &Path,
+    cloud: &Cloud,
     cache_dir: &Path,
     term: &str,
     reading: Option<&str>,
@@ -240,34 +122,29 @@ pub fn enrich(
     if let Some(cached) = read_cache(cache_dir, &key) {
         return Some(cached);
     }
-    let providers = providers(library_dir);
-    if providers.is_empty() {
-        return None;
-    }
     let prompt =
         build_prompt(term, reading, sentence, glosses, kanji_context, prev_lines, next_lines, episode_gist);
-    for p in &providers {
-        let Some(text) = call_provider(p, &prompt, MAX_TOKENS) else {
-            continue; // network/rate-limit/HTTP error — fall through to the next
-        };
-        if let Some(enriched) = parse_enrichment(&text) {
-            eprintln!("savi enrich: card content from {} ({})", p.name, p.model);
+    let text = call_cloud(cloud, user_message(&prompt), MAX_TOKENS, "quality")?;
+    match parse_enrichment(&text) {
+        Some(enriched) => {
             write_cache(cache_dir, &key, &enriched);
-            return Some(enriched);
+            Some(enriched)
         }
-        // Got a reply but couldn't parse it — log a snippet and try the next.
-        let snippet: String = text.chars().take(160).collect();
-        eprintln!("savi enrich: {} returned unparseable content: {snippet}", p.name);
+        None => {
+            // Got a reply but couldn't parse it — log a snippet and fall back.
+            let snippet: String = text.chars().take(160).collect();
+            eprintln!("savi enrich: unparseable card content: {snippet}");
+            None
+        }
     }
-    None
 }
 
 /// Summarize a whole-episode transcript into a short gist (setting, characters,
-/// overall situation), cached on disk by transcript content. One provider call,
+/// overall situation), cached on disk by transcript content. One cloud call,
 /// reused by every card in the episode, so the scene-level lens can reason about
-/// the episode arc — not just the ±N surrounding lines. `None` with no provider,
-/// an all-fail, or a transcript too short to be worth summarizing.
-pub fn episode_gist(library_dir: &Path, cache_dir: &Path, lines: &[String]) -> Option<String> {
+/// the episode arc — not just the ±N surrounding lines. `None` when the caller
+/// isn't signed in, the cloud fails, or the transcript is too short to summarize.
+pub fn episode_gist(cloud: &Cloud, cache_dir: &Path, lines: &[String]) -> Option<String> {
     if lines.len() < 10 {
         return None;
     }
@@ -275,22 +152,13 @@ pub fn episode_gist(library_dir: &Path, cache_dir: &Path, lines: &[String]) -> O
     if let Some(cached) = read_gist_cache(cache_dir, &key) {
         return Some(cached);
     }
-    let providers = providers(library_dir);
-    if providers.is_empty() {
+    let prompt = build_gist_prompt(&condense_transcript(lines));
+    let gist = call_cloud(cloud, user_message(&prompt), MAX_TOKENS, "quality")?.trim().to_string();
+    if gist.is_empty() {
         return None;
     }
-    let prompt = build_gist_prompt(&condense_transcript(lines));
-    for p in &providers {
-        if let Some(text) = call_provider(p, &prompt, MAX_TOKENS) {
-            let gist = text.trim().to_string();
-            if !gist.is_empty() {
-                eprintln!("savi enrich: episode gist from {} ({})", p.name, p.model);
-                write_gist_cache(cache_dir, &key, &gist);
-                return Some(gist);
-            }
-        }
-    }
-    None
+    write_gist_cache(cache_dir, &key, &gist);
+    Some(gist)
 }
 
 fn build_gist_prompt(transcript: &str) -> String {
@@ -382,13 +250,13 @@ struct RawSegmentation {
 }
 
 /// Context-aware segmentation of ONE line. Returns validated chunks, or `None`
-/// when no provider is configured, every provider fails / parses badly, OR the
+/// when the caller isn't signed in, the cloud fails / parses badly, OR the
 /// returned surfaces don't reconcile with the line (the offset invariant). The
 /// caller falls back to rule-based tokens on `None`. Cached on disk by
 /// (line, neighbors, gist) so a line is paid for once.
 #[allow(clippy::too_many_arguments)]
 pub fn segment_line(
-    library_dir: &Path,
+    cloud: &Cloud,
     cache_dir: &Path,
     lang: &str,
     line: &str,
@@ -404,51 +272,39 @@ pub fn segment_line(
     if let Some(cached) = read_segment_cache(cache_dir, &key) {
         return Some(cached);
     }
-    let mut providers = providers(library_dir);
-    if providers.is_empty() {
-        return None;
-    }
-    // Segmentation is interactive — it fires on a word tap — so prefer the fast
-    // providers (Groq/Cerebras answer sub-second) ahead of the slower
-    // qwen-via-OpenRouter (which can stall ~25s) and the rate-limited free Gemini.
-    // `sort_by_key` is stable, so each group keeps its configured priority.
-    // Enrichment is deliberately left qwen-first (the Japanese specialist) for card
-    // quality — only this interactive path reorders.
-    providers.sort_by_key(|p| match p.name {
-        "groq" | "cerebras" => 0,
-        _ => 1,
-    });
+    // Segmentation is interactive (fires on a word tap) → the "fast" profile
+    // tells the cloud to prefer Groq/Cerebras (sub-second) over qwen/OpenRouter.
     let prompt = build_segment_prompt(line, prev_lines, next_lines, episode_gist);
-    for p in &providers {
-        let Some(text) = call_provider(p, &prompt, SEGMENT_MAX_TOKENS) else {
-            continue;
-        };
-        let Some(raw) = parse_segmentation(&text) else {
+    let text = call_cloud(cloud, user_message(&prompt), SEGMENT_MAX_TOKENS, "fast")?;
+    let raw = match parse_segmentation(&text) {
+        Some(raw) => raw,
+        None => {
             let snippet: String = text.chars().take(160).collect();
-            eprintln!("savi segment: {} returned unparseable content: {snippet}", p.name);
-            continue;
-        };
-        // Validate the surfaces reproduce the line (offset invariant). A
-        // hallucinated boundary is rejected here → fall through to the next model.
-        let raw_chunks: Vec<RawChunk> = raw
-            .iter()
-            .map(|c| RawChunk {
-                surface: c.surface.clone(),
-                reading: None, // resolved after reconciliation (gaps may be spliced)
-                lemma: c.lemma.clone().filter(|s| !s.is_empty()),
-            })
-            .collect();
-        let Some(reconciled) = reconcile_surfaces(line, raw_chunks) else {
+            eprintln!("savi segment: unparseable content: {snippet}");
+            return None;
+        }
+    };
+    // Validate the surfaces reproduce the line (offset invariant). A hallucinated
+    // boundary is rejected here → fall back to rule-based tokens.
+    let raw_chunks: Vec<RawChunk> = raw
+        .iter()
+        .map(|c| RawChunk {
+            surface: c.surface.clone(),
+            reading: None, // resolved after reconciliation (gaps may be spliced)
+            lemma: c.lemma.clone().filter(|s| !s.is_empty()),
+        })
+        .collect();
+    let reconciled = match reconcile_surfaces(line, raw_chunks) {
+        Some(r) => r,
+        None => {
             let snippet: String = line.chars().take(60).collect();
-            eprintln!("savi segment: {} chunks didn't reconcile with the line: {snippet}", p.name);
-            continue;
-        };
-        let chunks = finalize_chunks(reconciled, &raw, analyzer);
-        eprintln!("savi segment: line segmented by {} ({})", p.name, p.model);
-        write_segment_cache(cache_dir, &key, &chunks);
-        return Some(chunks);
-    }
-    None
+            eprintln!("savi segment: chunks didn't reconcile with the line: {snippet}");
+            return None;
+        }
+    };
+    let chunks = finalize_chunks(reconciled, &raw, analyzer);
+    write_segment_cache(cache_dir, &key, &chunks);
+    Some(chunks)
 }
 
 /// Map the reconciled tokens (which may include spliced whitespace gaps) back to
@@ -576,11 +432,12 @@ fn write_segment_cache(dir: &Path, key: &str, chunks: &[SegmentChunk]) {
 
 /// A professor-style explanation of ONE word as used in a specific sentence — what
 /// it means HERE, its nuance/tone, its grammatical role, and why the speaker uses
-/// it. Cached on disk by (term, sentence, scene). Fast-first provider order (this
-/// is interactive — fires on a word tap). `None` with no provider or an all-fail.
+/// it. Cached on disk by (term, sentence, scene). The "fast" profile is used
+/// (this is interactive — fires on a word tap). `None` when the caller isn't
+/// signed in or the cloud fails.
 #[allow(clippy::too_many_arguments)]
 pub fn explain_word(
-    library_dir: &Path,
+    cloud: &Cloud,
     cache_dir: &Path,
     term: &str,
     reading: Option<&str>,
@@ -596,27 +453,15 @@ pub fn explain_word(
     if let Some(cached) = read_explain_cache(cache_dir, &key) {
         return Some(cached);
     }
-    let mut providers = providers(library_dir);
-    if providers.is_empty() {
+    // Interactive (fires on a tap) → "fast" profile (Groq/Cerebras first).
+    let prompt = build_explain_prompt(term, reading, sentence, prev_lines, next_lines, episode_gist);
+    let explanation =
+        call_cloud(cloud, user_message(&prompt), EXPLAIN_MAX_TOKENS, "fast")?.trim().to_string();
+    if explanation.is_empty() {
         return None;
     }
-    // Interactive (fires on a tap) → prefer the fast providers, same as segmentation.
-    providers.sort_by_key(|p| match p.name {
-        "groq" | "cerebras" => 0,
-        _ => 1,
-    });
-    let prompt = build_explain_prompt(term, reading, sentence, prev_lines, next_lines, episode_gist);
-    for p in &providers {
-        if let Some(text) = call_provider(p, &prompt, EXPLAIN_MAX_TOKENS) {
-            let explanation = text.trim().to_string();
-            if !explanation.is_empty() {
-                eprintln!("savi explain: '{term}' explained by {} ({})", p.name, p.model);
-                write_explain_cache(cache_dir, &key, &explanation);
-                return Some(explanation);
-            }
-        }
-    }
-    None
+    write_explain_cache(cache_dir, &key, &explanation);
+    Some(explanation)
 }
 
 /// A teaching prompt: explain one word in the context of its sentence, the way a
@@ -694,105 +539,6 @@ fn write_explain_cache(dir: &Path, key: &str, text: &str) {
         return;
     }
     let _ = std::fs::write(dir.join(format!("{key}.txt")), text);
-}
-
-fn call_provider(p: &Provider, prompt: &str, max_tokens: u32) -> Option<String> {
-    // One retry on a transient HTTP error (429 / 5xx) — usually a momentary blip
-    // that the next attempt clears. Timeouts are NOT retried: the (shorter, for
-    // OpenRouter) timeout already bounds the wait, and a retry would just double
-    // it before falling through to the next provider.
-    for attempt in 0..2 {
-        let result = if p.anthropic {
-            call_anthropic(p.url, &p.key, &p.model, prompt, p.timeout, max_tokens)
-        } else {
-            call_openai(p.url, &p.key, &p.model, prompt, p.timeout, max_tokens)
-        };
-        match result {
-            Ok(text) => return Some(text),
-            Err(e) => {
-                // Logged so a silent fall-through (a deprecated model id, a
-                // rate-limit, or a timeout) is diagnosable from the daemon log.
-                eprintln!("savi enrich: {} ({}) failed: {e}", p.name, p.model);
-                if attempt == 0 && is_transient(&e) {
-                    continue;
-                }
-                return None;
-            }
-        }
-    }
-    None
-}
-
-/// Whether a provider error is a momentary blip worth one retry — an HTTP 429
-/// (rate limit) or 5xx (server error). Timeouts and 4xx (bad model id, bad
-/// request) are not: a retry won't help.
-fn is_transient(err: &str) -> bool {
-    err.contains("status code 429") || err.contains("status code 5")
-}
-
-/// OpenAI `chat/completions` wire format (OpenRouter, Gemini-compat, Groq,
-/// Cerebras).
-fn call_openai(
-    url: &str,
-    key: &str,
-    model: &str,
-    prompt: &str,
-    timeout: Duration,
-    max_tokens: u32,
-) -> Result<String, String> {
-    let body = serde_json::json!({
-        "model": model,
-        "max_tokens": max_tokens,
-        "messages": [{ "role": "user", "content": prompt }],
-    });
-    let resp: serde_json::Value = ureq::post(url)
-        .timeout(timeout)
-        .set("authorization", &format!("Bearer {key}"))
-        .set("content-type", "application/json")
-        .send_json(body)
-        .map_err(|e| e.to_string())?
-        .into_json()
-        .map_err(|e| e.to_string())?;
-    extract(&resp, resp["choices"][0]["message"]["content"].as_str())
-}
-
-/// Anthropic `/v1/messages` wire format.
-fn call_anthropic(
-    url: &str,
-    key: &str,
-    model: &str,
-    prompt: &str,
-    timeout: Duration,
-    max_tokens: u32,
-) -> Result<String, String> {
-    let body = serde_json::json!({
-        "model": model,
-        "max_tokens": max_tokens,
-        "messages": [{ "role": "user", "content": prompt }],
-    });
-    let resp: serde_json::Value = ureq::post(url)
-        .timeout(timeout)
-        .set("x-api-key", key)
-        .set("anthropic-version", "2023-06-01")
-        .set("content-type", "application/json")
-        .send_json(body)
-        .map_err(|e| e.to_string())?
-        .into_json()
-        .map_err(|e| e.to_string())?;
-    extract(&resp, resp["content"][0]["text"].as_str())
-}
-
-/// Pull the message text out, or surface a short response snippet as the error
-/// (the provider often returns an error object instead of a message — e.g. a
-/// deprecated-model notice — and that snippet is what we want in the log).
-fn extract(resp: &serde_json::Value, text: Option<&str>) -> Result<String, String> {
-    match text {
-        Some(t) => Ok(t.to_string()),
-        None => {
-            let snippet: String = resp.to_string().chars().take(200).collect();
-            Err(format!("no message text in response: {snippet}"))
-        }
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -999,60 +745,19 @@ fn write_cache(dir: &Path, key: &str, enriched: &CardEnrichment) {
 mod tests {
     use super::*;
 
-    #[test]
-    fn providers_read_key_files_in_fallback_order() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join(".gemini-key"), "gk").unwrap();
-        std::fs::write(dir.path().join(".openrouter-key"), "ok").unwrap();
-        std::fs::write(dir.path().join(".openrouter-model"), "qwen/qwen3-32b").unwrap();
-
-        let names: Vec<_> = providers(dir.path()).into_iter().map(|p| p.name).collect();
-        let or = names.iter().position(|&n| n == "openrouter");
-        let gm = names.iter().position(|&n| n == "gemini");
-        assert!(or.is_some() && gm.is_some(), "both configured providers present: {names:?}");
-        assert!(or < gm, "openrouter is tried before gemini");
-
-        // The model override file is honored.
-        let p = providers(dir.path()).into_iter().find(|p| p.name == "openrouter").unwrap();
-        assert_eq!(p.model, "qwen/qwen3-32b");
-    }
+    // The provider fallback chain + keys moved to savi-cloud (SV-16); its
+    // ordering/retry/quota-fallthrough is tested there (crates/savi-cloud/src/ai.rs).
+    // Here we only guard the daemon's side: no relayed JWT → no cloud call.
 
     #[test]
-    fn no_keys_means_no_providers() {
-        let dir = tempfile::tempdir().unwrap();
-        // (Env vars could add providers in CI; the empty-dir case is what the
-        // mine handler relies on to fall back to a dictionary-only card.)
-        let _ = providers(dir.path());
-    }
-
-    #[test]
-    fn openrouter_default_is_a_non_free_qwen() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join(".openrouter-key"), "ok").unwrap();
-        let models: Vec<_> = providers(dir.path())
-            .into_iter()
-            .filter(|p| p.name == "openrouter")
-            .map(|p| p.model)
-            .collect();
-        assert!(!models.is_empty(), "at least one openrouter model: {models:?}");
-        assert!(models[0].contains("qwen"), "default is a qwen model: {models:?}");
-        assert!(
-            models.iter().all(|m| !m.ends_with(":free")),
-            "no deprecated :free variant in the default: {models:?}"
-        );
-    }
-
-    #[test]
-    fn openrouter_model_file_overrides_with_an_ordered_list() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join(".openrouter-key"), "ok").unwrap();
-        std::fs::write(dir.path().join(".openrouter-model"), "a/b:free\nc/d, e/f\n").unwrap();
-        let models: Vec<_> = providers(dir.path())
-            .into_iter()
-            .filter(|p| p.name == "openrouter")
-            .map(|p| p.model)
-            .collect();
-        assert_eq!(models, vec!["a/b:free".to_string(), "c/d".to_string(), "e/f".to_string()]);
+    fn call_cloud_returns_none_without_a_jwt() {
+        // A LAN-token caller (no signed-in identity) has no JWT to relay, so AI
+        // is unavailable and the caller falls back — no network is attempted.
+        let cloud = Cloud { base_url: "https://savi.example", jwt: "" };
+        assert!(call_cloud(&cloud, user_message("hi"), 100, "fast").is_none());
+        // And with no cloud configured, likewise None.
+        let cloud = Cloud { base_url: "", jwt: "some-jwt" };
+        assert!(call_cloud(&cloud, user_message("hi"), 100, "fast").is_none());
     }
 
     #[test]
