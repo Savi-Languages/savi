@@ -17,10 +17,13 @@ Path params: None. Query params: None. JSON body:
 | `text` | string | Required, non-empty. A word or short phrase. |
 | `targetLang` | string | Required. e.g. `en`, `es`, `ja` — mapped to DeepL codes (`en` → `EN-US`). |
 | `sourceLang` | string? | Optional; auto-detected when omitted. |
+| `context` | string? | Optional. Additional context that **influences** the translation but is **not itself translated or returned** — e.g. the full subtitle line (± neighbours) when glossing a single word (SV-12/SV-13). Passed to DeepL's [`context` parameter](https://developers.deepl.com/docs/api-reference/translate) (not billed) and woven into the LLM-fallback prompt. Absent → context-free. |
 
 ```json
-{ "text": "sobremesa", "targetLang": "en", "sourceLang": "es" }
+{ "text": "banco", "targetLang": "en", "sourceLang": "es", "context": "Me senté en el banco del río." }
 ```
+
+> DeepL exposes no word-level alignment, so "translate the whole sentence and extract one word" is not possible; `context` is the supported mechanism for a context-aware single-word gloss.
 
 ## Response
 

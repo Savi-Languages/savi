@@ -57,6 +57,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // Level-2 engine; web AND desktop read words from here. More endpoints
         // (synthesis, word detail, stats) follow the same shape.
         .route("/v2/words/{lang}/report", get(routes::get_words_report))
+        .route("/v2/words/{lang}/buckets", get(routes::get_words_buckets))
         .route("/v2/words/mark-known", post(routes::post_mark_known))
         // Mutable per-user settings (LWW) — the one deliberate exception to the
         // append-only event model. Roams UI prefs (e.g. audioSync) across devices.

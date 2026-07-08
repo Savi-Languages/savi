@@ -113,6 +113,13 @@ pub struct TranslateRequest {
     target_lang: String,
     #[serde(default)]
     source_lang: Option<String>,
+    /// Additional context that influences the translation but is not itself
+    /// translated — e.g. the full subtitle line (± neighbours) when glossing a
+    /// single word (SV-12/SV-13). Passed to DeepL's `context` parameter (which
+    /// is not billed) and woven into the LLM-fallback prompt. Absent → the
+    /// context-free behaviour.
+    #[serde(default)]
+    context: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -187,7 +194,8 @@ pub trait LlmTransport: Send + Sync {
     fn chat(&self, provider: &ChatProvider, messages: &[ChatMessage], max_tokens: u32)
         -> Result<String, LlmError>;
 
-    /// One DeepL translate call to `url` with `key`.
+    /// One DeepL translate call to `url` with `key`. `context`, when present,
+    /// influences the translation but is not itself translated.
     fn translate(
         &self,
         key: &str,
@@ -195,6 +203,7 @@ pub trait LlmTransport: Send + Sync {
         text: &str,
         target_lang: &str,
         source_lang: Option<&str>,
+        context: Option<&str>,
         timeout: Duration,
     ) -> Result<DeeplResult, LlmError>;
 }
@@ -223,11 +232,17 @@ impl LlmTransport for UreqLlm {
         text: &str,
         target_lang: &str,
         source_lang: Option<&str>,
+        context: Option<&str>,
         timeout: Duration,
     ) -> Result<DeeplResult, LlmError> {
         let mut body = serde_json::json!({ "text": [text], "target_lang": target_lang });
         if let Some(src) = source_lang {
             body["source_lang"] = serde_json::json!(src);
+        }
+        // DeepL's `context` influences the translation but is not itself
+        // translated or billed — https://developers.deepl.com/docs/api-reference/translate.
+        if let Some(ctx) = context.filter(|c| !c.trim().is_empty()) {
+            body["context"] = serde_json::json!(ctx);
         }
         let req = ureq::post(url)
             .timeout(timeout)
@@ -489,7 +504,15 @@ fn run_translate(ai: &AiState, req: &TranslateRequest) -> Option<TranslateRespon
     for key in &ai.deepl_keys {
         let url = deepl_url(key);
         let out = with_retry(|| {
-            ai.transport.translate(key, url, &req.text, &target, source.as_deref(), DEEPL_TIMEOUT)
+            ai.transport.translate(
+                key,
+                url,
+                &req.text,
+                &target,
+                source.as_deref(),
+                req.context.as_deref(),
+                DEEPL_TIMEOUT,
+            )
         });
         if let Some(r) = out {
             return Some(TranslateResponse {
@@ -500,7 +523,8 @@ fn run_translate(ai: &AiState, req: &TranslateRequest) -> Option<TranslateRespon
         }
     }
     // LLM fallback — translation is short + interactive, so prefer fast providers.
-    let messages = translate_messages(&req.text, &req.target_lang, req.source_lang.as_deref());
+    let messages =
+        translate_messages(&req.text, &req.target_lang, req.source_lang.as_deref(), req.context.as_deref());
     let chat = run_chat(ai.transport.as_ref(), &ai.ordered(Profile::Fast), &messages, TRANSLATE_MAX_TOKENS)?;
     Some(TranslateResponse {
         text: chat.text,
@@ -509,8 +533,23 @@ fn run_translate(ai: &AiState, req: &TranslateRequest) -> Option<TranslateRespon
     })
 }
 
-fn translate_messages(text: &str, target_lang: &str, source_lang: Option<&str>) -> Vec<ChatMessage> {
+fn translate_messages(
+    text: &str,
+    target_lang: &str,
+    source_lang: Option<&str>,
+    context: Option<&str>,
+) -> Vec<ChatMessage> {
     let from = source_lang.map(|s| format!(" from {s}")).unwrap_or_default();
+    // When present, the context disambiguates the sense (e.g. a word inside its
+    // sentence) but must NOT itself be translated — mirror DeepL's `context`.
+    let user = match context.map(str::trim).filter(|c| !c.is_empty()) {
+        Some(ctx) => format!(
+            "Translate the following{from} into {target_lang}. Use the context only to choose the \
+             correct sense — translate ONLY the target text, not the context.\n\n\
+             Context: {ctx}\n\nTarget text: {text}"
+        ),
+        None => format!("Translate the following{from} into {target_lang}:\n\n{text}"),
+    };
     vec![
         ChatMessage {
             role: "system".into(),
@@ -518,10 +557,7 @@ fn translate_messages(text: &str, target_lang: &str, source_lang: Option<&str>) 
                       naturally. Output ONLY the translation — no quotes, notes, or explanation."
                 .into(),
         },
-        ChatMessage {
-            role: "user".into(),
-            content: format!("Translate the following{from} into {target_lang}:\n\n{text}"),
-        },
+        ChatMessage { role: "user".into(), content: user },
     ]
 }
 
@@ -616,6 +652,9 @@ pub struct FakeLlm {
     deepl: std::collections::HashMap<String, Result<(String, Option<String>), u16>>,
     chat_log: std::sync::Mutex<Vec<String>>,
     deepl_log: std::sync::Mutex<Vec<String>>,
+    /// The `context` argument of each `translate` call, in order (proves the
+    /// request's context reaches DeepL).
+    deepl_contexts: std::sync::Mutex<Vec<Option<String>>>,
 }
 
 impl FakeLlm {
@@ -645,6 +684,11 @@ impl FakeLlm {
     pub fn deepl_calls(&self) -> Vec<String> {
         self.deepl_log.lock().unwrap().clone()
     }
+
+    /// The `context` passed to each `translate` call, in order.
+    pub fn deepl_contexts(&self) -> Vec<Option<String>> {
+        self.deepl_contexts.lock().unwrap().clone()
+    }
 }
 
 impl LlmTransport for FakeLlm {
@@ -664,9 +708,11 @@ impl LlmTransport for FakeLlm {
         _text: &str,
         _target: &str,
         _source: Option<&str>,
+        context: Option<&str>,
         _timeout: Duration,
     ) -> Result<DeeplResult, LlmError> {
         self.deepl_log.lock().unwrap().push(key.to_string());
+        self.deepl_contexts.lock().unwrap().push(context.map(str::to_string));
         match self.deepl.get(key) {
             Some(Ok((t, d))) => Ok(DeeplResult { text: t.clone(), detected_source_lang: d.clone() }),
             Some(Err(s)) => Err(LlmError::Status(*s, "fake".into())),
@@ -746,11 +792,43 @@ mod tests {
             vec!["k1".into(), "k2".into()],
             Arc::new(FakeLlm::new().with_deepl("k1", Ok(("hola", Some("EN"))))),
         );
-        let req = TranslateRequest { text: "hi".into(), target_lang: "es".into(), source_lang: None };
+        let req = TranslateRequest {
+            text: "hi".into(),
+            target_lang: "es".into(),
+            source_lang: None,
+            context: None,
+        };
         let out = run_translate(&ai, &req).unwrap();
         assert_eq!(out.text, "hola");
         assert_eq!(out.provider, "deepl");
         assert_eq!(out.detected_source_lang.as_deref(), Some("EN"));
+    }
+
+    #[test]
+    fn translate_forwards_context_to_deepl() {
+        let fake = Arc::new(FakeLlm::new().with_deepl("k1", Ok(("banco", None))));
+        let ai = AiState::from_parts(vec![], vec!["k1".into()], fake.clone());
+        let req = TranslateRequest {
+            text: "bank".into(),
+            target_lang: "es".into(),
+            source_lang: None,
+            context: Some("I sat on the bank of the river.".into()),
+        };
+        let out = run_translate(&ai, &req).unwrap();
+        assert_eq!(out.text, "banco");
+        // The whole-sentence context reached the DeepL transport verbatim.
+        assert_eq!(fake.deepl_contexts(), vec![Some("I sat on the bank of the river.".to_string())]);
+    }
+
+    #[test]
+    fn translate_messages_weaves_in_context_without_translating_it() {
+        let with = translate_messages("banco", "en", Some("es"), Some("el banco del río"));
+        let user = &with.last().unwrap().content;
+        assert!(user.contains("el banco del río"), "context present in the prompt: {user}");
+        assert!(user.contains("ONLY the target text"), "instructs not to translate the context");
+        // No context → the original one-line form (no "Context:" scaffold).
+        let without = translate_messages("banco", "en", Some("es"), None);
+        assert!(!without.last().unwrap().content.contains("Context:"));
     }
 
     #[test]
@@ -762,7 +840,12 @@ mod tests {
             .with_chat("openrouter", Err(500))
             .with_chat("groq", Ok("hola (llm)"));
         let ai = AiState::from_parts(chain(), vec!["k1".into(), "k2".into()], Arc::new(fake));
-        let req = TranslateRequest { text: "hi".into(), target_lang: "es".into(), source_lang: None };
+        let req = TranslateRequest {
+            text: "hi".into(),
+            target_lang: "es".into(),
+            source_lang: None,
+            context: None,
+        };
         let out = run_translate(&ai, &req).unwrap();
         assert_eq!(out.text, "hola (llm)");
         assert_eq!(out.provider, "llm:groq");
@@ -779,7 +862,12 @@ mod tests {
                 .with_deepl("k2", Ok(("hola", None))),
         );
         let ai = AiState::from_parts(vec![], vec!["k1".into(), "k2".into()], fake.clone());
-        let req = TranslateRequest { text: "hi".into(), target_lang: "ES".into(), source_lang: None };
+        let req = TranslateRequest {
+            text: "hi".into(),
+            target_lang: "ES".into(),
+            source_lang: None,
+            context: None,
+        };
         let out = run_translate(&ai, &req).unwrap();
         assert_eq!(out.text, "hola");
         assert_eq!(out.provider, "deepl");

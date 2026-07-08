@@ -140,6 +140,13 @@ export interface WordsReport {
   wordBox: LemmaSummary[];
 }
 
+/** Known-INCLUSIVE per-lemma bucket map (GET /v2/words/{lang}/buckets).
+ *  Untracked lemmas are absent. Glossing (SV-13) reads this to skip Known
+ *  words; `WordsReport` cannot, since it omits Known. */
+export interface WordsBuckets {
+  buckets: Record<string, Bucket>;
+}
+
 // ── Recap reel (POST /v2/episodes/{id}/recap) ───────────────────────────
 
 export interface RecapOptions {
