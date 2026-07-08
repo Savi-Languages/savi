@@ -22,13 +22,19 @@
       "Bash(git branch --show-current *)",
       "Bash(git diff:*)",
       "Bash(git pr view:*)",
+      "Bash(pnpm version:set:*)",
+      "Bash(pnpm version:check:*)",
       "Bash(cargo test:*)",
       "Bash(cargo check:*)",
       "Bash(cargo build:*)",
-      "Bash(pnpm tauri dev)",
+      "Bash(pnpm * test:*)",
+      "Bash(pnpm test:*)",
+      "Bash(pnpm exec vitest run:*)",
       "Bash(pnpm tauri dev:*)",
       "Bash(pnpm * typecheck:*)",
-      "Bash(pnpm * build:*)"
+      "Bash(pnpm typecheck:*)",
+      "Bash(pnpm * build:*)",
+      "Bash(pnpm build:*)"
     ],
     "deny": [
       "Bash(git push: *)",
