@@ -59,8 +59,10 @@ const DEEPL_TIMEOUT: Duration = Duration::from_secs(20);
 /// cap we clamp any request to (a card runs ~3000; nothing legit needs more).
 const DEFAULT_CHAT_MAX_TOKENS: u32 = 2048;
 const MAX_TOKENS_CAP: u32 = 4096;
-/// Translations are short — a tight budget keeps the LLM fallback cheap.
-const TRANSLATE_MAX_TOKENS: u32 = 1024;
+/// A gloss is a word or short phrase — a tight budget keeps the LLM fallback
+/// cheap AND stops a chatty model from rambling a paragraph of senses instead of
+/// answering with the translation (SV-12/13).
+const TRANSLATE_MAX_TOKENS: u32 = 64;
 
 const DEEPL_FREE_URL: &str = "https://api-free.deepl.com/v2/translate";
 const DEEPL_PRO_URL: &str = "https://api.deepl.com/v2/translate";
@@ -553,8 +555,11 @@ fn translate_messages(
     vec![
         ChatMessage {
             role: "system".into(),
-            content: "You are a professional translator. Translate the user's text accurately and \
-                      naturally. Output ONLY the translation — no quotes, notes, or explanation."
+            content: "You are a professional translator producing a SHORT gloss label. Reply with \
+                      ONLY the translation of the target text — the single word or short phrase \
+                      itself, nothing else. No explanation, no alternatives, no notes, no quotes. \
+                      If several senses exist, pick the one that best fits the context and give \
+                      just that. Never write a sentence about the word."
                 .into(),
         },
         ChatMessage { role: "user".into(), content: user },
