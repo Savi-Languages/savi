@@ -521,6 +521,82 @@ async fn heard_404s_unknown_line() {
 }
 
 #[tokio::test]
+async fn watched_writes_exposures_from_raw_text() {
+    let env = test_env();
+
+    let (status, body) = send(
+        &env,
+        post_json(
+            "/v2/events/watched",
+            serde_json::json!({
+                "lang": "xx",
+                "text": "mokuhi noise_wa keigo",
+                "source": "watch:netflix:81234567:84210",
+                "occurredAtMs": 1_753_189_200_000_i64,
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["tokens"], 2); // noise_wa filtered by the analyzer
+
+    let store = env.state.store.lock().unwrap();
+    let encounters = store.encounters("xx").unwrap();
+    assert_eq!(encounters.len(), 2);
+    for e in &encounters {
+        assert_eq!(e.source.as_deref(), Some("watch:netflix:81234567:84210"));
+        assert_eq!(e.occurred_at_ms, 1_753_189_200_000);
+    }
+    let surfaces: std::collections::HashSet<&str> =
+        encounters.iter().map(|e| e.surface.as_str()).collect();
+    assert!(surfaces.contains("mokuhi") && surfaces.contains("keigo"));
+}
+
+#[tokio::test]
+async fn watched_defaults_source_and_occurred_at() {
+    let env = test_env();
+
+    let (status, body) =
+        send(&env, post_json("/v2/events/watched", serde_json::json!({ "lang": "xx", "text": "hola" })))
+            .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["tokens"], 1);
+
+    let store = env.state.store.lock().unwrap();
+    let encounters = store.encounters("xx").unwrap();
+    assert_eq!(encounters[0].source, None);
+    assert!(encounters[0].occurred_at_ms > 0);
+}
+
+#[tokio::test]
+async fn watched_rejects_bad_lang_blank_text_and_missing_auth() {
+    let env = test_env();
+
+    // Unknown analyzer → 400 (same contract as every analyzer-backed route).
+    let (status, _) =
+        send(&env, post_json("/v2/events/watched", serde_json::json!({ "lang": "zz", "text": "hola" })))
+            .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Blank text → 400, nothing stored.
+    let (status, _) =
+        send(&env, post_json("/v2/events/watched", serde_json::json!({ "lang": "xx", "text": "   " })))
+            .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(env.state.store.lock().unwrap().encounters("xx").unwrap().is_empty());
+
+    // No credential → 401 like every other route.
+    let unauthed = Request::builder()
+        .method("POST")
+        .uri("/v2/events/watched")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(serde_json::json!({ "lang": "xx", "text": "hola" }).to_string()))
+        .unwrap();
+    let (status, _) = send(&env, unauthed).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
 async fn flag_skips_known_lemmas_and_reports_the_rest() {
     let env = test_env();
     write_sidecar(&env, "ep1", Some("xx"), &[(0, "shitteru shiranai", 0, 2000)]);

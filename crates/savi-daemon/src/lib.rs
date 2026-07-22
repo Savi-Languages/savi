@@ -265,6 +265,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/episodes/{id}/recap", post(post_recap))
         .route("/v2/episodes/{id}/recap/audio", get(get_recap_audio))
         .route("/v2/events/heard", post(post_heard))
+        .route("/v2/events/watched", post(post_watched))
         .route("/v2/events/flag", post(post_flag))
         .route("/v2/words/mark-known", post(post_mark_known))
         .route("/v2/outbox", get(get_outbox))
@@ -854,6 +855,45 @@ async fn post_heard(
         n += 1;
     }
     Ok(Json(serde_json::json!({ "lemmas": n })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WatchedBody {
+    lang: String,
+    text: String,
+    source: Option<String>,
+    occurred_at_ms: Option<i64>,
+}
+
+/// Watch-time exposure (Level 1): the extension posts each subtitle line as it
+/// is displayed. Unlike `heard`, no stored episode exists yet during live
+/// watching, so the line arrives as raw text + language and is tokenized at
+/// receipt. Same storage contract as `heard`: raw SURFACE tokens, noise
+/// filtered, lemmatization deferred to Level 2.
+async fn post_watched(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<WatchedBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if body.text.trim().is_empty() {
+        return Err(ApiError::bad_request("text must not be blank"));
+    }
+    let lang = normalize_lang(&body.lang);
+    let analyzer = state.analyzer(&lang)?;
+
+    let store = state.store.lock().unwrap();
+    let mut n = 0u64;
+    for token in analyzer.reportable_lemmas(&body.text) {
+        let mut e = TokenEncounter::new(&lang, &token.surface, body.source.clone());
+        e.reading = token.reading;
+        e.pos = Some(token.pos);
+        if let Some(at) = body.occurred_at_ms {
+            e.occurred_at_ms = at;
+        }
+        store.insert_encounter(&e)?;
+        n += 1;
+    }
+    Ok(Json(serde_json::json!({ "tokens": n })))
 }
 
 #[derive(Deserialize)]
