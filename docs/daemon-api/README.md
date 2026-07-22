@@ -34,6 +34,7 @@ Which id each endpoint expects (request) or returns (response):
 | Endpoint | id in request | id in response |
 | --- | --- | --- |
 | `POST /v2/capture/start` | **platform id** (`episodeId`) | **captureId** |
+| `POST /v2/capture/playback-state` | **captureId** (`captureId`) | — |
 | `POST /v2/capture/chunk` | **captureId** (`captureId`) | — |
 | `POST /v2/capture/subtitles` | **captureId** (`captureId`) | — |
 | `POST /v2/capture/finish` | **captureId** (`captureId`) | **library id** (in a field named `episodeId`) |
@@ -76,8 +77,9 @@ The trap: **`capture/start` takes the platform id `episodeId` but `capture/finis
 | POST | `/v2/segment` | AI context-aware segmentation of one line (superset of tokenize). | [post-segment.md](post-segment.md) |
 | POST | `/v2/explain` | AI professor-style explanation of one word in context. | [post-explain.md](post-explain.md) |
 | POST | `/v2/ingest` | Manual M1 ingest: condense a subtitle+audio pair into an episode. | [post-ingest.md](post-ingest.md) |
-| POST | `/v2/capture/start` | Start (or resume) an extension capture session. | [post-capture-start.md](post-capture-start.md) |
-| POST | `/v2/capture/chunk` | Append a captured audio chunk (32 MiB body limit). | [post-capture-chunk.md](post-capture-chunk.md) |
+| POST | `/v2/capture/start` | Start (or resume) an extension capture session (+ arm daemon audio, SV-18). | [post-capture-start.md](post-capture-start.md) |
+| POST | `/v2/capture/playback-state` | Segment cuts slicing the daemon's own tap recording (SV-18). | [post-capture-playback-state.md](post-capture-playback-state.md) |
+| POST | `/v2/capture/chunk` | LEGACY: append an extension-recorded audio chunk (32 MiB body limit). | [post-capture-chunk.md](post-capture-chunk.md) |
 | POST | `/v2/capture/subtitles` | Attach the subtitle track to a capture session. | [post-capture-subtitles.md](post-capture-subtitles.md) |
 | POST | `/v2/capture/finish` | Finish a capture: stitch + condense into a deliverable episode. | [post-capture-finish.md](post-capture-finish.md) |
 | POST | `/v2/episode/transcript` | Store a full subtitle track without a capture (for episode gist). | [post-episode-transcript.md](post-episode-transcript.md) |

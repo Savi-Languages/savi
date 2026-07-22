@@ -477,7 +477,9 @@ mod tests {
     }
 
     fn wait_for<F: Fn() -> bool>(what: &str, cond: F) {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        // Generous: under a cold-build test run the engine thread can be
+        // starved for whole seconds.
+        let deadline = Instant::now() + Duration::from_secs(15);
         while !cond() {
             assert!(Instant::now() < deadline, "timed out waiting for {what}");
             std::thread::sleep(Duration::from_millis(10));

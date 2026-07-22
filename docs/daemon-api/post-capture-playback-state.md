@@ -1,0 +1,59 @@
+# `POST /v2/capture/playback-state`
+
+> Segment cuts (media time + rate) from the extension, slicing the daemon's own tap recording — the SV-18 replacement for the webm chunk stream.
+
+> New here? See the [concepts primer](../README.md).
+
+- **Surface:** daemon (savi-daemon, localhost)
+- **Auth:** daemon bearer token (`Authorization: Bearer <token>` or `?token=`)
+- **Handler:** `crates/savi-daemon/src/lib.rs::post_capture_playback_state`
+
+## Request
+
+JSON body (`PlaybackStateBody`):
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `captureId` | string | Yes | From [`capture/start`](./post-capture-start.md). |
+| `seq` | number | Yes | Strictly-increasing per-capture batch counter (the extension persists it across service-worker restarts). Guards HTTP reordering/retries: a batch with `seq <= last applied` is dropped WHOLE. |
+| `ops` | array | Yes | The extension's `SaviSegmentOp` wire shape, verbatim: `{"op": "segment-start", "segment": {"segmentId", "mediaTimeMs", "rate"}}` \| `{"op": "segment-end"}`. |
+
+```json
+{
+  "captureId": "netflix_81932329",
+  "seq": 7,
+  "ops": [
+    { "op": "segment-start", "segment": { "segmentId": "s3", "mediaTimeMs": 812400, "rate": 1.25 } },
+    { "op": "segment-end" }
+  ]
+}
+```
+
+## Response
+
+| Status | Meaning |
+| --- | --- |
+| `200 OK` | Body below — including accepted-but-stale and audio-off no-ops. |
+| `401 Unauthorized` | Missing/wrong token. |
+| `404 Not Found` | Unknown capture session. |
+| `500 Internal Server Error` | Manifest write failure. |
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `ok` | bool | False only when the batch was dropped as stale. |
+| `staleSeq` | bool | True when dropped for `seq <= last`. |
+| `audio` | string | `recording` (tap live) \| `idle` (engine thread stopped — watchdog) \| `off` (audio was never armed for this session: disabled/legacy/unavailable). |
+
+## Behaviour
+
+Each `segment-start` registers a `<segmentId>.wav` segment in the session manifest (`CaptureManager::begin_local_segment` — the daemon-owned analog of `chunk`'s first-chunk branch; idempotent on `segmentId`) and tells the capture-audio engine to route tap samples into that file; `segment-end` closes it. A `segment-start` implicitly closes any open segment, so a lost `segment-end` self-heals. Samples arriving with no open segment are dropped immediately — pause/seek gaps never enter the audio, and memory stays bounded across multi-hour sessions.
+
+The engine's 10-minute inactivity watchdog stops the tap when nothing is open (user paused and walked away); this route **re-arms** it (seq state preserved) when ops resume. Sessions whose audio was never armed (`audio: false` / legacy / unavailable at start) accept ops as a no-op (`audio: "off"`) so the extension's send loop needs no special-casing.
+
+The tap hears the browser's (possibly rate-shifted) output in wall-clock time exactly as the old tab-capture MediaRecorder did, so the downstream first-listen-wins stitch and `atempo(1/rate)` tempo correction are unchanged. Wav and legacy webm segments coexist in one session.
+
+## Related
+
+- [`POST /v2/capture/start`](./post-capture-start.md) — arms the recording (`audio: true`)
+- [`POST /v2/capture/chunk`](./post-capture-chunk.md) — the legacy extension-recorded path this replaces
+- [`POST /v2/capture/finish`](./post-capture-finish.md) — stitch and store
