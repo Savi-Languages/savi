@@ -4,6 +4,8 @@ use savi_core::event::now_ms;
 pub mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::CoreAudioTapSource;
+#[cfg(target_os = "macos")]
+pub use macos::ProcessTapSource;
 
 /// A chunk of captured system audio, attributed to a source app when the
 /// platform supports per-app capture.
@@ -29,6 +31,83 @@ pub trait CaptureSource: Send {
     fn stop(&mut self);
     /// Returns `None` when no chunk is currently available.
     fn poll_chunk(&mut self) -> Option<AudioChunk>;
+}
+
+// ── Browser process matching (SV-18 desktop audio capture) ───────────────
+
+/// Bundle-id prefixes of browsers whose audio the per-process tap records.
+/// Prefix matching (not equality) is load-bearing: Chromium renders audio in
+/// a utility subprocess (`com.google.Chrome.helper`), WebKit in
+/// `com.apple.WebKit.GPU` — the audio-emitting process is rarely the browser
+/// bundle itself.
+pub const BROWSER_BUNDLE_PREFIXES: &[&str] = &[
+    "com.google.chrome",
+    "org.chromium.chromium",
+    "com.microsoft.edgemac",
+    "com.brave.browser",
+    "com.vivaldi.vivaldi",
+    "org.mozilla.firefox",
+    "com.apple.safari",
+    "com.apple.webkit",
+];
+
+/// Narrow the allowlist by the extension's `browser` hint (capture/start).
+/// Unknown or absent hints keep the full list — tapping a second browser's
+/// audio beats tapping nothing when the hint is wrong.
+pub fn browser_prefixes(hint: Option<&str>) -> &'static [&'static str] {
+    match hint.map(str::to_ascii_lowercase).as_deref() {
+        Some("chrome") => &["com.google.chrome"],
+        Some("chromium") => &["org.chromium.chromium"],
+        Some("edge") => &["com.microsoft.edgemac"],
+        Some("brave") => &["com.brave.browser"],
+        Some("vivaldi") => &["com.vivaldi.vivaldi"],
+        Some("firefox") => &["org.mozilla.firefox"],
+        Some("safari") => &["com.apple.safari", "com.apple.webkit"],
+        _ => BROWSER_BUNDLE_PREFIXES,
+    }
+}
+
+/// Case-insensitive bundle-id prefix match against an allowlist.
+pub fn matches_browser_bundle(bundle_id: &str, prefixes: &[&str]) -> bool {
+    let lower = bundle_id.to_ascii_lowercase();
+    prefixes.iter().any(|prefix| lower.starts_with(prefix))
+}
+
+/// The capture engine's browser-audio source: a per-process Core Audio tap on
+/// macOS, `Unavailable` on other platforms (WASAPI/PipeWire still to come).
+pub fn browser_tap_source(hint: Option<&str>) -> Box<dyn CaptureSource> {
+    #[cfg(target_os = "macos")]
+    {
+        Box::new(macos::ProcessTapSource::browsers(hint))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = hint;
+        Box::new(UnavailableSource)
+    }
+}
+
+/// Stands in on platforms without a system-audio adapter.
+#[cfg(not(target_os = "macos"))]
+pub struct UnavailableSource;
+
+#[cfg(not(target_os = "macos"))]
+impl CaptureSource for UnavailableSource {
+    fn name(&self) -> &'static str {
+        "unavailable"
+    }
+
+    fn start(&mut self) -> Result<(), CaptureError> {
+        Err(CaptureError::Unavailable(
+            "system-audio capture is not implemented on this OS".into(),
+        ))
+    }
+
+    fn stop(&mut self) {}
+
+    fn poll_chunk(&mut self) -> Option<AudioChunk> {
+        None
+    }
 }
 
 /// Emits a fixed number of silent chunks. Stands in for a real adapter in
@@ -187,5 +266,33 @@ mod tests {
             Duration::from_millis(50),
         );
         assert!(err.is_err(), "empty capture should be an error");
+    }
+
+    #[test]
+    fn browser_bundle_matching_covers_helper_subprocesses() {
+        let all = BROWSER_BUNDLE_PREFIXES;
+        assert!(matches_browser_bundle("com.google.Chrome", all));
+        assert!(matches_browser_bundle("com.google.Chrome.helper", all));
+        assert!(matches_browser_bundle("com.apple.WebKit.GPU", all));
+        assert!(matches_browser_bundle("ORG.MOZILLA.FIREFOX", all));
+        assert!(!matches_browser_bundle("com.spotify.client", all));
+        assert!(!matches_browser_bundle("", all));
+    }
+
+    #[test]
+    fn browser_hint_narrows_the_family_and_unknown_hints_keep_everything() {
+        assert_eq!(browser_prefixes(Some("chrome")), &["com.google.chrome"]);
+        assert_eq!(browser_prefixes(Some("Chrome")), &["com.google.chrome"]);
+        assert_eq!(
+            browser_prefixes(Some("safari")),
+            &["com.apple.safari", "com.apple.webkit"]
+        );
+        assert_eq!(browser_prefixes(Some("netscape")), BROWSER_BUNDLE_PREFIXES);
+        assert_eq!(browser_prefixes(None), BROWSER_BUNDLE_PREFIXES);
+
+        // A Chrome hint must not match Spotify but must match the helper.
+        let chrome = browser_prefixes(Some("chrome"));
+        assert!(matches_browser_bundle("com.google.Chrome.helper", chrome));
+        assert!(!matches_browser_bundle("com.brave.Browser", chrome));
     }
 }
