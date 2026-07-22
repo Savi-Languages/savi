@@ -492,6 +492,13 @@ impl CaptureManager {
         Ok(())
     }
 
+    /// The manager's `.capture` root (fixed at first `global()` call —
+    /// per-process, NOT per-config). Lets tests and diagnostics locate
+    /// session working dirs without re-deriving the OnceLock's root.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     /// Take the session out of the registry for finishing (or inspection).
     pub fn take(&self, capture_id: &str) -> Result<CaptureSession, CaptureError> {
         self.sessions

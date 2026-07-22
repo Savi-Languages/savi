@@ -93,6 +93,10 @@ fn default_cloud_url() -> String {
     "https://savi.tianxiaocao.com".into()
 }
 
+/// Builds the capture-audio source for a browser hint. Injected so route
+/// tests can substitute scripted sources for the real Core Audio tap.
+pub type TapFactory = Box<dyn Fn(Option<&str>) -> Box<dyn tap::CaptureSource> + Send + Sync>;
+
 pub struct AppState {
     pub store: Mutex<EventStore>,
     /// Per-language analyzers (Level-2 lemmatization), built lazily on first
@@ -103,6 +107,10 @@ pub struct AppState {
     /// webview via `POST /v2/auth/trust`. Empty until provisioned — the LAN
     /// token is then the only accepted credential.
     pub trust: auth_jwt::TrustState,
+    /// SV-18 daemon-side audio recording: slices the browser tap into
+    /// media-time wav segments during capture sessions.
+    pub audio_engine: capture_audio::AudioEngine,
+    pub tap_factory: TapFactory,
 }
 
 impl AppState {
@@ -123,6 +131,8 @@ impl AppState {
             analyzers: AnalyzerRegistry::new(),
             config,
             trust: auth_jwt::TrustState::default(),
+            audio_engine: capture_audio::AudioEngine::new(),
+            tap_factory: Box::new(tap::browser_tap_source),
         }))
     }
 
@@ -283,6 +293,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             post(post_capture_chunk).layer(axum::extract::DefaultBodyLimit::max(32 * 1024 * 1024)),
         )
         .route("/v2/capture/subtitles", post(post_capture_subtitles))
+        .route("/v2/capture/playback-state", post(post_capture_playback_state))
         .route("/v2/capture/finish", post(post_capture_finish))
         .route("/v2/episode/transcript", post(post_episode_transcript))
         .route("/v2/episodes/{id}/takes", get(get_takes))
@@ -1497,6 +1508,30 @@ struct CaptureStartBody {
     show: Option<String>,
     title: Option<String>,
     lang: Option<String>,
+    /// SV-18: whether the daemon should record audio for this session via its
+    /// own browser tap. `None` = a pre-SV-18 extension that records tab audio
+    /// itself and POSTs chunks — the tap must NOT also start (double audio).
+    audio: Option<bool>,
+    /// Browser family hint (`chrome`, `firefox`, …) narrowing the tap's
+    /// process match; unknown/absent taps every known browser.
+    browser: Option<String>,
+}
+
+/// The `audio` object in capture-start (and `audio` string in playback-state)
+/// responses, so the extension can surface "recording (no audio)" states.
+fn audio_status_json(state: &str, reason: Option<String>, source_app: Option<String>) -> serde_json::Value {
+    serde_json::json!({ "state": state, "reason": reason, "sourceApp": source_app })
+}
+
+/// The engine's close callback: record final wav sizes into the session
+/// manifest. Best-effort — the session may already have finished.
+fn segment_close_reporter(library_dir: &std::path::Path, capture_id: String) -> capture_audio::SegmentClosed {
+    let manager = capture::CaptureManager::global(library_dir);
+    Arc::new(move |segment_id: &str, bytes: u64| {
+        if let Err(e) = manager.finish_local_segment(&capture_id, segment_id, bytes) {
+            eprintln!("savi: segment size record failed for {capture_id}/{segment_id}: {e}");
+        }
+    })
 }
 
 /// Start (or resume) a capture. The `episodeId` is the platform-stable id the
@@ -1517,7 +1552,25 @@ async fn post_capture_start(
     }
     let manager = capture::CaptureManager::global(&state.config.library_dir);
     let capture_id = manager.start(body.episode_id, body.show, body.title, body.lang)?;
-    Ok(Json(serde_json::json!({ "captureId": capture_id })))
+
+    // SV-18: arm the daemon's own audio recording when the extension asked
+    // for it. The TCC system-audio prompt fires here, at session start.
+    let audio = match body.audio {
+        None => audio_status_json("legacy", None, None),
+        Some(false) => audio_status_json("disabled", None, None),
+        Some(true) => {
+            let source = (state.tap_factory)(body.browser.as_deref());
+            let reporter = segment_close_reporter(&state.config.library_dir, capture_id.clone());
+            match state.audio_engine.start(&capture_id, body.browser.clone(), source, reporter) {
+                Ok(()) => {
+                    let (_, source_app) = state.audio_engine.status(&capture_id);
+                    audio_status_json("recording", None, source_app)
+                }
+                Err(e) => audio_status_json("unavailable", Some(e.to_string()), None),
+            }
+        }
+    };
+    Ok(Json(serde_json::json!({ "captureId": capture_id, "audio": audio })))
 }
 
 #[derive(Deserialize)]
@@ -1547,6 +1600,76 @@ async fn post_capture_chunk(
     let written =
         manager.append_chunk(&q.capture_id, &q.segment_id, q.media_time_ms, q.rate, &body)?;
     Ok(Json(serde_json::json!({ "bytes": written })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PlaybackStateBody {
+    capture_id: String,
+    /// Per-capture strictly-increasing batch counter; stale batches are
+    /// dropped whole (HTTP reordering / background retries).
+    seq: u64,
+    ops: Vec<capture_audio::WireSegmentOp>,
+}
+
+/// SV-18: playback-state ops from the extension (segment-start/segment-end
+/// with media time + rate) — the daemon-recording replacement for the webm
+/// chunk stream. Registers segments with the `CaptureManager` (manifest) and
+/// forwards the cuts to the audio engine, re-arming a watchdog-stopped tap
+/// on the way.
+async fn post_capture_playback_state(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<PlaybackStateBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let manager = capture::CaptureManager::global(&state.config.library_dir);
+    if !manager.is_active(&body.capture_id) {
+        return Err(ApiError::not_found("unknown capture session"));
+    }
+
+    // Watchdog re-arm: a long pause stopped the tap; playback resuming means
+    // audio matters again. Seq state survives the re-arm.
+    if let Some(hint) = state.audio_engine.dormant_hint(&body.capture_id) {
+        let source = (state.tap_factory)(hint.as_deref());
+        let reporter = segment_close_reporter(&state.config.library_dir, body.capture_id.clone());
+        if let Err(e) = state.audio_engine.start(&body.capture_id, hint, source, reporter) {
+            eprintln!("savi: audio re-arm failed for {}: {e}", body.capture_id);
+        }
+    }
+
+    // Audio was never armed for this session (disabled / legacy / tap
+    // unavailable): accept the ops as a no-op — no phantom segments in the
+    // manifest — so the extension's send loop needs no special-casing.
+    if !state.audio_engine.status(&body.capture_id).0 {
+        return Ok(Json(serde_json::json!({ "ok": true, "staleSeq": false, "audio": "off" })));
+    }
+
+    // Register segment files up front (idempotent on segmentId), so even ops
+    // the engine drops as stale never invent unregistered paths.
+    let mut engine_ops = Vec::with_capacity(body.ops.len());
+    for op in &body.ops {
+        match op {
+            capture_audio::WireSegmentOp::Start { segment } => {
+                let path = manager.begin_local_segment(
+                    &body.capture_id,
+                    &segment.segment_id,
+                    segment.media_time_ms,
+                    segment.rate,
+                )?;
+                engine_ops.push(capture_audio::EngineOp::Begin {
+                    segment_id: segment.segment_id.clone(),
+                    path,
+                });
+            }
+            capture_audio::WireSegmentOp::End => engine_ops.push(capture_audio::EngineOp::End),
+        }
+    }
+
+    let outcome = state.audio_engine.apply_ops(&body.capture_id, body.seq, engine_ops);
+    Ok(Json(serde_json::json!({
+        "ok": outcome.applied,
+        "staleSeq": !outcome.applied,
+        "audio": if outcome.recording { "recording" } else { "idle" },
+    })))
 }
 
 #[derive(Deserialize)]
@@ -1629,19 +1752,59 @@ async fn post_capture_finish(
     Json(body): Json<CaptureFinishBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let manager = capture::CaptureManager::global(&state.config.library_dir);
+    // Close any open wav segment (reporting its size) before the stitcher
+    // measures the files.
+    state.audio_engine.stop(&body.capture_id);
     let session = manager.take(&body.capture_id)?;
+
+    // SV-18: audio-less sessions (toggle off, tap unavailable, or nothing
+    // captured) finish as TRANSCRIPT-ONLY: the subtitle track is stored where
+    // the episode-gist reads it, encounters/synthesis still work, and no
+    // silent fake episode is created. Keep what the fallback needs — the
+    // session itself is consumed by finish_session.
+    let transcript = session.subtitles.clone();
+    let episode_id = session.episode_id.clone();
+    let session_dir = session.dir.clone();
+
     let library = state.config.library_dir.clone();
-    let output = tokio::task::spawn_blocking(move || capture::finish_session(session, &library))
+    let result = tokio::task::spawn_blocking(move || capture::finish_session(session, &library))
         .await
-        .map_err(|e| ApiError::internal(format!("capture task: {e}")))??;
-    Ok(Json(serde_json::json!({
-        // Relative library id `<show>/<episode>` — what the library API now
-        // addresses this episode by (not the flat file stem).
-        "episodeId": output.library_id,
-        "segmentsStitched": output.segments_stitched,
-        "totalLines": output.condense.total_lines,
-        "keptDurationMs": output.condense.kept_duration_ms,
-    })))
+        .map_err(|e| ApiError::internal(format!("capture task: {e}")))?;
+    match result {
+        Ok(output) => Ok(Json(serde_json::json!({
+            // Relative library id `<show>/<episode>` — what the library API now
+            // addresses this episode by (not the flat file stem).
+            "episodeId": output.library_id,
+            "segmentsStitched": output.segments_stitched,
+            "totalLines": output.condense.total_lines,
+            "keptDurationMs": output.condense.kept_duration_ms,
+        }))),
+        Err(capture::CaptureError::NoSegments) => {
+            let (content, format) = transcript.ok_or_else(|| {
+                ApiError::bad_request("capture has no subtitles and no audio segments")
+            })?;
+            let ext = match format.as_str() {
+                "vtt" => "vtt",
+                _ => "srt",
+            };
+            let total_lines = crate::condense::parse_subtitles(&content).map(|l| l.len()).unwrap_or(0);
+            let dir = state.config.library_dir.join(".episodes").join(capture::safe(&episode_id));
+            tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+                std::fs::create_dir_all(&dir)?;
+                std::fs::write(dir.join(format!("subtitles.{ext}")), content.as_bytes())?;
+                let _ = std::fs::remove_dir_all(&session_dir);
+                Ok(())
+            })
+            .await
+            .map_err(|e| ApiError::internal(format!("transcript task: {e}")))?
+            .map_err(|e| ApiError::internal(format!("write transcript: {e}")))?;
+            Ok(Json(serde_json::json!({
+                "transcriptOnly": true,
+                "totalLines": total_lines,
+            })))
+        }
+        Err(e) => Err(e.into()),
+    }
 }
 
 // ── Takes (multi-capture accumulator dashboard) ──────────────────────────

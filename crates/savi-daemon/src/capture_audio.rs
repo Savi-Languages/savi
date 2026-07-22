@@ -166,6 +166,9 @@ struct Shared {
 
 struct Active {
     capture_id: String,
+    /// The browser hint the recording was started with, kept so a watchdog
+    /// re-arm can rebuild the same source.
+    hint: Option<String>,
     cmd_tx: Sender<Cmd>,
     shared: Arc<Shared>,
     last_seq: u64,
@@ -184,19 +187,23 @@ impl AudioEngine {
 
     /// Start recording for `capture_id` with the given source. Idempotent for
     /// the same capture while its tap is live; `Unavailable` when a different
-    /// capture is recording (one tap per system).
+    /// capture is recording (one tap per system). Restarting the same capture
+    /// after a watchdog stop preserves its seq counter, so replayed op
+    /// batches stay dropped across the re-arm.
     pub fn start(
         &self,
         capture_id: &str,
+        hint: Option<String>,
         source: Box<dyn CaptureSource>,
         on_segment_closed: SegmentClosed,
     ) -> Result<(), CaptureError> {
-        self.start_with_watchdog(capture_id, source, on_segment_closed, WATCHDOG)
+        self.start_with_watchdog(capture_id, hint, source, on_segment_closed, WATCHDOG)
     }
 
     fn start_with_watchdog(
         &self,
         capture_id: &str,
+        hint: Option<String>,
         mut source: Box<dyn CaptureSource>,
         on_segment_closed: SegmentClosed,
         watchdog: Duration,
@@ -212,6 +219,10 @@ impl AudioEngine {
                 ));
             }
         }
+        let preserved_seq = match inner.as_ref() {
+            Some(active) if active.capture_id == capture_id => active.last_seq,
+            _ => 0,
+        };
 
         source.start()?;
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
@@ -227,11 +238,23 @@ impl AudioEngine {
 
         *inner = Some(Active {
             capture_id: capture_id.to_string(),
+            hint,
             cmd_tx,
             shared,
-            last_seq: 0,
+            last_seq: preserved_seq,
         });
         Ok(())
+    }
+
+    /// `Some(hint)` when a recording for `capture_id` exists but its tap has
+    /// stopped (watchdog) — the caller re-arms via [`Self::start`] with a
+    /// fresh source built from the returned hint.
+    pub fn dormant_hint(&self, capture_id: &str) -> Option<Option<String>> {
+        let inner = self.inner.lock().unwrap();
+        inner
+            .as_ref()
+            .filter(|a| a.capture_id == capture_id && !a.shared.alive.load(Ordering::Relaxed))
+            .map(|a| a.hint.clone())
     }
 
     /// Apply a playback-state batch. `seq` must be strictly increasing per
@@ -495,7 +518,7 @@ mod tests {
             Arc::new(move |id, bytes| closed_in.lock().unwrap().push((id.to_string(), bytes)));
 
         engine
-            .start("cap1", Box::new(EndlessSource { running: false }), on_closed)
+            .start("cap1", None, Box::new(EndlessSource { running: false }), on_closed)
             .unwrap();
 
         let s1 = dir.path().join("s1.wav");
@@ -555,7 +578,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let engine = AudioEngine::new();
         engine
-            .start("cap1", Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
+            .start("cap1", None, Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
             .unwrap();
 
         assert!(engine.apply_ops("cap1", 5, [EngineOp::End]).applied);
@@ -580,19 +603,19 @@ mod tests {
     fn one_recording_at_a_time_and_idempotent_restart() {
         let engine = AudioEngine::new();
         engine
-            .start("cap1", Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
+            .start("cap1", None, Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
             .unwrap();
         // Same capture → idempotent.
         engine
-            .start("cap1", Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
+            .start("cap1", None, Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
             .unwrap();
         // A different capture is rejected while cap1 is live.
-        let err = engine.start("cap2", Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}));
+        let err = engine.start("cap2", None, Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}));
         assert!(err.is_err());
         engine.stop("cap1");
         // After stop, another capture can record.
         engine
-            .start("cap2", Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
+            .start("cap2", None, Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
             .unwrap();
         engine.stop("cap2");
     }
@@ -600,10 +623,10 @@ mod tests {
     #[test]
     fn failed_source_start_propagates_and_leaves_engine_free() {
         let engine = AudioEngine::new();
-        assert!(engine.start("cap1", Box::new(DeadSource), Arc::new(|_, _| {})).is_err());
+        assert!(engine.start("cap1", None, Box::new(DeadSource), Arc::new(|_, _| {})).is_err());
         // The failure did not claim the engine slot.
         engine
-            .start("cap1", Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
+            .start("cap1", None, Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
             .unwrap();
         engine.stop("cap1");
     }
@@ -614,6 +637,7 @@ mod tests {
         engine
             .start_with_watchdog(
                 "cap1",
+                None,
                 Box::new(EndlessSource { running: false }),
                 Arc::new(|_, _| {}),
                 Duration::from_millis(50),
@@ -622,7 +646,7 @@ mod tests {
         wait_for("watchdog to fire", || !engine.status("cap1").0);
         // A fresh start re-arms the same capture.
         engine
-            .start("cap1", Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
+            .start("cap1", None, Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
             .unwrap();
         assert!(engine.status("cap1").0);
         engine.stop("cap1");
