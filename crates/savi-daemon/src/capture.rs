@@ -427,6 +427,58 @@ impl CaptureManager {
         Ok(bytes.len() as u64)
     }
 
+    /// Register a daemon-recorded segment (SV-18): the counterpart of
+    /// `append_chunk`'s first-chunk branch for segments whose audio the
+    /// daemon's own tap writes (wav, via the capture-audio engine) instead of
+    /// arriving as extension-recorded webm chunks. Returns the segment's file
+    /// path; idempotent on `segment_id`. Wav and webm segments coexist in one
+    /// session — the manifest stores bare filenames and the stitcher measures
+    /// files with ffmpeg, format-agnostically.
+    pub fn begin_local_segment(
+        &self,
+        capture_id: &str,
+        segment_id: &str,
+        media_time_ms: i64,
+        rate: f32,
+    ) -> Result<PathBuf, CaptureError> {
+        let mut sessions = self.sessions.lock().unwrap();
+        let session = sessions.get_mut(capture_id).ok_or(CaptureError::UnknownSession)?;
+        if let Some(meta) = session.segments.iter().find(|s| s.segment_id == segment_id) {
+            return Ok(meta.path.clone());
+        }
+        let path = session.dir.join(format!("{segment_id}.wav"));
+        session.segments.push(SegmentMeta {
+            segment_id: segment_id.to_string(),
+            media_time_ms,
+            rate,
+            path: path.clone(),
+            bytes: 0,
+        });
+        write_manifest(session)?;
+        Ok(path)
+    }
+
+    /// Record the final size of a daemon-recorded segment once its wav file
+    /// closes. Unknown capture/segment ids are NOT errors — the session may
+    /// have finished (and been taken) before the engine's close raced in.
+    pub fn finish_local_segment(
+        &self,
+        capture_id: &str,
+        segment_id: &str,
+        bytes: u64,
+    ) -> Result<(), CaptureError> {
+        let mut sessions = self.sessions.lock().unwrap();
+        let Some(session) = sessions.get_mut(capture_id) else {
+            return Ok(());
+        };
+        let Some(meta) = session.segments.iter_mut().find(|s| s.segment_id == segment_id) else {
+            return Ok(());
+        };
+        meta.bytes = bytes;
+        write_manifest(session)?;
+        Ok(())
+    }
+
     pub fn set_subtitles(
         &self,
         capture_id: &str,

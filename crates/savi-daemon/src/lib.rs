@@ -24,6 +24,7 @@ pub mod anki;
 pub mod anki_client;
 pub mod auth_jwt;
 pub mod capture;
+pub mod capture_audio;
 pub mod card;
 pub mod condense;
 pub mod dict;
