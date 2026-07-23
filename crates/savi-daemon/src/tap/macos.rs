@@ -51,6 +51,7 @@ mod ffi {
     pub const kAudioObjectPropertyScopeGlobal: u32 = fourcc(b"glob");
     pub const kAudioObjectPropertyElementMain: u32 = 0;
     pub const kAudioHardwarePropertyDefaultOutputDevice: u32 = fourcc(b"dOut");
+    pub const kAudioDevicePropertyNominalSampleRate: u32 = fourcc(b"nsrt");
     pub const kAudioDevicePropertyDeviceUID: u32 = fourcc(b"uid ");
     pub const kAudioTapPropertyUID: u32 = fourcc(b"tuid");
     pub const kAudioTapPropertyFormat: u32 = fourcc(b"tfmt");
@@ -696,6 +697,28 @@ fn build_running(desc: *mut c_void) -> Result<Running, CaptureError> {
         )));
     }
     let aggregate = AggregateGuard { id: agg_id };
+
+    // THE authoritative sample rate is the AGGREGATE's (it is clocked by the
+    // default output device), NOT the tap format's. The IOProc delivers
+    // buffers at the aggregate's rate; stamping chunks with the tap's nominal
+    // rate produced chipmunk audio whenever the two disagreed (tap said
+    // 48 kHz, MacBook speakers clock 44.1 kHz → +8.8% speed and pitch).
+    let sample_rate_hz = match get_property::<f64>(
+        aggregate.id,
+        ffi::kAudioDevicePropertyNominalSampleRate,
+        0.0,
+    ) {
+        Ok(rate) if rate > 0.0 => {
+            let rate = rate.round() as u32;
+            if rate != sample_rate_hz {
+                eprintln!(
+                    "savi: tap format says {sample_rate_hz} Hz but the aggregate clocks {rate} Hz — using {rate}"
+                );
+            }
+            rate
+        }
+        _ => sample_rate_hz, // query failed — the tap format is the best guess left
+    };
 
     let (tx, rx) = std::sync::mpsc::sync_channel(CHANNEL_CAPACITY);
     let ctx = Box::new(IoCtx {
