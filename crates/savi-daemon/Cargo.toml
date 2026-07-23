@@ -32,6 +32,13 @@ tower = { version = "0.5.3", features = ["util"] }
 tower-http = { version = "0.6.11", features = ["fs"] }
 ureq = { version = "2", features = ["json"] }
 uuid = { version = "1.23.3", features = ["v4"] }
+# Ambient transcription (whisper.cpp in-process). Optional: the `whisper`
+# feature keeps the C++ toolchain out of the fast `cargo test` loop — the
+# desktop shell enables it for shipping builds.
+whisper-rs = { version = "0.14", optional = true }
+
+[features]
+whisper = ["dep:whisper-rs"]
 
 # macOS system-audio tap (Level-1), absorbed from savi-core (module `tap`).
 [target.'cfg(target_os = "macos")'.dependencies]

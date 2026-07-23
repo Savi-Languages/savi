@@ -36,6 +36,7 @@ pub mod stats;
 pub mod store;
 pub mod synthesis;
 pub mod tap;
+pub mod transcribe;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
