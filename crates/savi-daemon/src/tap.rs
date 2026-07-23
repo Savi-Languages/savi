@@ -1,5 +1,7 @@
 use savi_core::event::now_ms;
 
+pub mod hub;
+
 #[cfg(target_os = "macos")]
 pub mod macos;
 #[cfg(target_os = "macos")]

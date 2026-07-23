@@ -828,6 +828,78 @@ impl CaptureSource for CoreAudioTapSource {
     }
 }
 
+// ── TapHub integration (single-process taps + enumeration) ────────────────
+
+/// All audio-client processes with a bundle id, as hub handles.
+pub(crate) fn enumerate_audio_processes() -> Vec<super::hub::ProcessHandle> {
+    list_process_objects()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|id| {
+            process_bundle_id(id).map(|bundle_id| super::hub::ProcessHandle { id, bundle_id })
+        })
+        .collect()
+}
+
+/// Hub spawner: an (unstarted) tap over exactly one process object.
+pub(crate) fn spawn_single_process_tap(
+    handle: &super::hub::ProcessHandle,
+) -> Result<Box<dyn CaptureSource>, CaptureError> {
+    Ok(Box::new(SingleProcessTap {
+        process_id: handle.id,
+        bundle_id: handle.bundle_id.clone(),
+        running: None,
+        pending: Vec::new(),
+    }))
+}
+
+/// A tap over ONE process object — the hub's split-by-process unit. Same
+/// Core Audio plumbing as the mixdown sources ([`build_running`]); the only
+/// difference is the one-element process list and per-chunk attribution.
+pub(crate) struct SingleProcessTap {
+    process_id: ffi::AudioObjectID,
+    bundle_id: String,
+    running: Option<Running>,
+    pending: Vec<f32>,
+}
+
+impl CaptureSource for SingleProcessTap {
+    fn name(&self) -> &'static str {
+        "coreaudio-single-process-tap"
+    }
+
+    fn start(&mut self) -> Result<(), CaptureError> {
+        if self.running.is_some() {
+            return Ok(());
+        }
+        self.pending.clear();
+        self.running = Some(build_running(new_process_tap_description(&[self.process_id])?)?);
+        Ok(())
+    }
+
+    fn stop(&mut self) {
+        self.running = None;
+        self.pending.clear();
+    }
+
+    fn poll_chunk(&mut self) -> Option<AudioChunk> {
+        let running = self.running.as_ref()?;
+        while let Ok(buf) = running.rx.try_recv() {
+            self.pending.extend_from_slice(&buf);
+        }
+        let min_samples = (running.sample_rate_hz as usize / 10).max(1);
+        if self.pending.len() < min_samples {
+            return None;
+        }
+        Some(AudioChunk {
+            samples: std::mem::take(&mut self.pending),
+            sample_rate_hz: running.sample_rate_hz,
+            source_app: Some(self.bundle_id.clone()),
+            captured_at_ms: now_ms(),
+        })
+    }
+}
+
 /// Rescan cadence for the matched-process set. Chromium's audio-service
 /// helper is born on first audio and gets a NEW process object on respawn,
 /// so the set must be re-checked while recording.
