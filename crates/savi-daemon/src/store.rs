@@ -117,6 +117,16 @@ impl EventStore {
                 PRAGMA user_version = 3;",
             )?;
         }
+        if version < 4 {
+            // Gloss labeling (SV-12/13 watching UX): whether an inline gloss
+            // was displayed for the token at encounter time. Aided vs bare
+            // exposure is a Level-2 signal; historical rows default to bare.
+            conn.execute_batch(
+                "ALTER TABLE token_encounters
+                    ADD COLUMN glossed INTEGER NOT NULL DEFAULT 0;
+                PRAGMA user_version = 4;",
+            )?;
+        }
         Ok(())
     }
 
@@ -197,8 +207,8 @@ impl EventStore {
     pub fn insert_encounter(&self, e: &TokenEncounter) -> rusqlite::Result<()> {
         self.conn.execute(
             "INSERT OR IGNORE INTO token_encounters
-                 (id, lang, surface, reading, pos, source, occurred_at_ms, created_at_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                 (id, lang, surface, reading, pos, source, glossed, occurred_at_ms, created_at_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 e.id,
                 e.lang,
@@ -206,6 +216,7 @@ impl EventStore {
                 e.reading,
                 e.pos,
                 e.source,
+                e.glossed,
                 e.occurred_at_ms,
                 e.created_at_ms
             ],
@@ -239,7 +250,7 @@ impl EventStore {
     /// Outbox read: encounters not yet pushed to the cloud, oldest first.
     pub fn pending_encounters(&self, limit: u32) -> rusqlite::Result<Vec<TokenEncounter>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, lang, surface, reading, pos, source, occurred_at_ms, created_at_ms
+            "SELECT id, lang, surface, reading, pos, source, glossed, occurred_at_ms, created_at_ms
              FROM token_encounters
              WHERE sync_status = 'pending'
              ORDER BY created_at_ms ASC
@@ -382,6 +393,8 @@ impl EventStore {
 
 /// Column order: `id, lang, surface, reading, pos, source, occurred_at_ms,
 /// created_at_ms`. Every encounter SELECT must project these in order.
+/// Column order: `id, lang, surface, reading, pos, source, glossed,
+/// occurred_at_ms, created_at_ms`. Every encounter SELECT must match.
 fn row_to_encounter(row: &rusqlite::Row) -> rusqlite::Result<TokenEncounter> {
     Ok(TokenEncounter {
         id: row.get(0)?,
@@ -390,8 +403,9 @@ fn row_to_encounter(row: &rusqlite::Row) -> rusqlite::Result<TokenEncounter> {
         reading: row.get(3)?,
         pos: row.get(4)?,
         source: row.get(5)?,
-        occurred_at_ms: row.get(6)?,
-        created_at_ms: row.get(7)?,
+        glossed: row.get(6)?,
+        occurred_at_ms: row.get(7)?,
+        created_at_ms: row.get(8)?,
     })
 }
 
@@ -427,7 +441,7 @@ impl savi_core::vocab::EventLog for EventStore {
 
     fn encounters(&self, lang: &str) -> rusqlite::Result<Vec<TokenEncounter>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, lang, surface, reading, pos, source, occurred_at_ms, created_at_ms
+            "SELECT id, lang, surface, reading, pos, source, glossed, occurred_at_ms, created_at_ms
              FROM token_encounters
              WHERE lang = ?1
              ORDER BY occurred_at_ms ASC",
@@ -736,6 +750,24 @@ mod tests {
         let encs = savi_core::vocab::EventLog::encounters(&store, "ja").unwrap();
         assert_eq!(encs.len(), 1);
         assert_eq!(encs[0].surface, "黙秘");
+    }
+
+    #[test]
+    fn glossed_round_trips_through_store_and_outbox() {
+        let store = EventStore::open_in_memory().unwrap();
+        let mut aided = enc_at("es", "gato", 1000);
+        aided.glossed = true;
+        store.insert_encounter(&aided).unwrap();
+        store.insert_encounter(&enc_at("es", "perro", 2000)).unwrap();
+
+        let encs = savi_core::vocab::EventLog::encounters(&store, "es").unwrap();
+        assert_eq!(
+            encs.iter().map(|e| (e.surface.as_str(), e.glossed)).collect::<Vec<_>>(),
+            vec![("gato", true), ("perro", false)]
+        );
+        // The outbox read (what syncs to the cloud) carries the flag too.
+        let pending = store.pending_encounters(10).unwrap();
+        assert_eq!(pending.iter().filter(|e| e.glossed).count(), 1);
     }
 
     #[test]

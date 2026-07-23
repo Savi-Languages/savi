@@ -39,6 +39,13 @@ pub struct TokenEncounter {
     /// Provenance, e.g. "ambient:Spotify" or "episode:<id>:line:<n>". The
     /// heard-vs-read modality is a property of the source, not a separate kind.
     pub source: Option<String>,
+    /// Whether an inline gloss (translation label) was displayed for this
+    /// token at encounter time (SV-12/13 watching UX). Aided exposure is a
+    /// different learning signal than bare exposure — Level 2 may weigh it
+    /// differently. Always false for heard/ambient encounters. `default` so
+    /// pre-gloss events (and old daemons) deserialize as un-glossed.
+    #[serde(default)]
+    pub glossed: bool,
     /// When the token was encountered (playback/heard time).
     pub occurred_at_ms: i64,
     pub created_at_ms: i64,
@@ -54,6 +61,7 @@ impl TokenEncounter {
             reading: None,
             pos: None,
             source,
+            glossed: false,
             occurred_at_ms: now,
             created_at_ms: now,
         }
@@ -179,6 +187,29 @@ impl LearningAction {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encounter_glossed_defaults_false_and_pre_gloss_json_deserializes() {
+        let e = TokenEncounter::new("es", "gato", None);
+        assert!(!e.glossed);
+
+        // Wire compat: events serialized before the field existed (old
+        // daemons, historical rows) must deserialize as un-glossed.
+        let old_json = r#"{
+            "id": "u1", "lang": "es", "surface": "gato",
+            "reading": null, "pos": null, "source": null,
+            "occurredAtMs": 1, "createdAtMs": 1
+        }"#;
+        let parsed: TokenEncounter = serde_json::from_str(old_json).unwrap();
+        assert!(!parsed.glossed);
+
+        // And the new field round-trips.
+        let mut glossed = TokenEncounter::new("es", "gato", None);
+        glossed.glossed = true;
+        let round: TokenEncounter =
+            serde_json::from_str(&serde_json::to_string(&glossed).unwrap()).unwrap();
+        assert!(round.glossed);
+    }
 
     #[test]
     fn action_kind_strings_round_trip() {

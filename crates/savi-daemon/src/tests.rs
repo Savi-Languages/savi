@@ -576,6 +576,38 @@ async fn watched_writes_exposures_from_raw_text() {
 }
 
 #[tokio::test]
+async fn watched_marks_glossed_words_case_insensitively() {
+    let env = test_env();
+
+    let (status, body) = send(
+        &env,
+        post_json(
+            "/v2/events/watched",
+            serde_json::json!({
+                "lang": "xx",
+                "text": "Mokuhi keigo hanasu",
+                "glossedWords": ["mokuhi", "HANASU"],
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["tokens"], 3);
+    assert_eq!(body["glossed"], 2);
+
+    let store = env.state.store.lock().unwrap();
+    let by_surface: std::collections::HashMap<String, bool> = store
+        .encounters("xx")
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.surface, e.glossed))
+        .collect();
+    assert_eq!(by_surface.get("Mokuhi"), Some(&true), "case-insensitive match");
+    assert_eq!(by_surface.get("keigo"), Some(&false));
+    assert_eq!(by_surface.get("hanasu"), Some(&true));
+}
+
+#[tokio::test]
 async fn watched_defaults_source_and_occurred_at() {
     let env = test_env();
 

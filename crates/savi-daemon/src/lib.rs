@@ -933,6 +933,11 @@ struct WatchedBody {
     text: String,
     source: Option<String>,
     occurred_at_ms: Option<i64>,
+    /// Lowercased word forms that carried an inline gloss label when the line
+    /// displayed (SV-12/13). Tokens matching (case-insensitively) are stored
+    /// `glossed` — aided exposure, for Level-2 weighing later.
+    #[serde(default)]
+    glossed_words: Vec<String>,
 }
 
 /// Watch-time exposure (Level 1): the extension posts each subtitle line as it
@@ -949,20 +954,25 @@ async fn post_watched(
     }
     let lang = normalize_lang(&body.lang);
     let analyzer = state.analyzer(&lang)?;
+    let glossed_words: std::collections::HashSet<String> =
+        body.glossed_words.iter().map(|w| w.to_lowercase()).collect();
 
     let store = state.store.lock().unwrap();
     let mut n = 0u64;
+    let mut glossed_n = 0u64;
     for token in analyzer.reportable_lemmas(&body.text) {
         let mut e = TokenEncounter::new(&lang, &token.surface, body.source.clone());
         e.reading = token.reading;
         e.pos = Some(token.pos);
+        e.glossed = glossed_words.contains(&token.surface.to_lowercase());
         if let Some(at) = body.occurred_at_ms {
             e.occurred_at_ms = at;
         }
+        glossed_n += e.glossed as u64;
         store.insert_encounter(&e)?;
         n += 1;
     }
-    Ok(Json(serde_json::json!({ "tokens": n })))
+    Ok(Json(serde_json::json!({ "tokens": n, "glossed": glossed_n })))
 }
 
 #[derive(Deserialize)]

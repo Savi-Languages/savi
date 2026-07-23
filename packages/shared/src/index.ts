@@ -73,6 +73,10 @@ export interface TokenEncounter {
   reading: string | null;
   pos: string | null;
   source: string | null;
+  /** An inline gloss (translation label) was displayed for this token at
+   *  encounter time (SV-12/13 watching UX). Aided vs bare exposure. Absent
+   *  in pre-gloss events (serde default false on the Rust side). */
+  glossed?: boolean;
   occurredAtMs: number;
   createdAtMs: number;
 }

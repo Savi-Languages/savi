@@ -18,9 +18,10 @@ JSON body:
 | `text` | string | yes | The subtitle line's raw text as displayed. Must not be blank. |
 | `source` | string | no | Provenance, `watch:<episodeId>:<lineStartMs>` by convention (distinct from `heard`'s `episode:<id>:line:<n>`). |
 | `occurredAtMs` | number | no | Client wall-clock at display time. Defaults to the daemon's clock at receipt. |
+| `glossedWords` | string[] | no | Lowercased words of the line that were DISPLAYED with an inline gloss label (SV-12/13). Tokens matching case-insensitively store `glossed: true` (aided exposure). Empty/absent = all bare. |
 
 ```json
-{ "lang": "es", "text": "No quería hablar de eso", "source": "watch:netflix:81234567:84210", "occurredAtMs": 1753189200000 }
+{ "lang": "es", "text": "No quería hablar de eso", "source": "watch:netflix:81234567:84210", "occurredAtMs": 1753189200000, "glossedWords": ["quería", "hablar"] }
 ```
 
 ## Response
@@ -32,12 +33,13 @@ JSON body:
 | `500 Internal Server Error` | Store error. |
 
 ```json
-{ "tokens": 3 }
+{ "tokens": 3, "glossed": 2 }
 ```
 
 | Field | Type | Notes |
 | --- | --- | --- |
 | `tokens` | number | Count of `TokenEncounter`s inserted (one per reportable token in the line). |
+| `glossed` | number | How many of them stored as aided (`glossed`) exposure. |
 
 ## Behaviour
 
