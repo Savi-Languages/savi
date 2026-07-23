@@ -1,7 +1,7 @@
 # lemmatization-es.txt — attribution
 
-Spanish form→lemma table (`lemma<TAB>form`, UTF-8 BOM, CRLF), vendored
-byte-exact from:
+Spanish form→lemma table (`lemma<TAB>form`, UTF-8 BOM; upstream ships CRLF —
+git normalizes to LF, and the parser accepts both), content-verbatim from:
 
 - **Lemmatization Lists** by Michal Boleslav Měchura,
   https://github.com/michmech/lemmatization-lists
