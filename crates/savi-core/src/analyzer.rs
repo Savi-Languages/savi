@@ -110,10 +110,14 @@ fn build_analyzer(lang: &str) -> Option<Arc<dyn Analyzer>> {
         // Spanish is a first dogfood language (Leon). No feature gate: the
         // analyzer is a few KB of stopwords, not a 50 MB dictionary.
         "es" => Some(Arc::new(es::EsAnalyzer) as Arc<dyn Analyzer>),
+        // English exists for ambient exposure: system audio whose detected
+        // language is English still counts as (English) word exposure.
+        "en" => Some(Arc::new(en::EnAnalyzer) as Arc<dyn Analyzer>),
         _ => None,
     }
 }
 
+pub use en::EnAnalyzer;
 pub use es::EsAnalyzer;
 
 mod es {
@@ -159,6 +163,62 @@ mod es {
         fn analyze(&self, text: &str) -> Vec<AnalyzedToken> {
             // Words are runs of alphabetic chars (covers á é í ó ú ü ñ).
             // Digits/punctuation split and are never emitted as tokens.
+            text.split(|c: char| !c.is_alphabetic())
+                .filter(|w| !w.is_empty())
+                .map(|surface| {
+                    let lemma = surface.to_lowercase();
+                    let noise = lemma.chars().count() < 2 || stopwords().contains(lemma.as_str());
+                    AnalyzedToken {
+                        surface: surface.to_string(),
+                        pos: if noise { "function" } else { "content" }.to_string(),
+                        pos_sub: String::new(),
+                        reading: None,
+                        lemma,
+                    }
+                })
+                .collect()
+        }
+    }
+}
+
+mod en {
+    use super::{AnalyzedToken, Analyzer};
+    use std::collections::HashSet;
+    use std::sync::OnceLock;
+
+    /// English analyzer, the same deliberately-simple shape as [`super::es`]:
+    /// alphabetic-run tokenization, lowercase surface as the lemma, and a
+    /// function-word stoplist as the noise policy. Exists so ambient audio
+    /// detected as English stores English exposure.
+    pub struct EnAnalyzer;
+
+    /// Function words: articles, pronouns, prepositions, conjunctions,
+    /// auxiliaries, and grammar adverbs. Lowercase.
+    const STOPWORDS: &[&str] = &[
+        "a", "about", "after", "all", "also", "am", "an", "and", "any", "are", "as", "at",
+        "be", "because", "been", "before", "being", "but", "by", "can", "could", "did",
+        "do", "does", "doing", "down", "for", "from", "had", "has", "have", "having",
+        "he", "her", "here", "hers", "him", "his", "how", "i", "if", "in", "into", "is",
+        "it", "its", "just", "me", "mine", "more", "most", "my", "no", "not", "now",
+        "of", "off", "on", "only", "or", "other", "our", "ours", "out", "over", "own",
+        "she", "should", "so", "some", "such", "than", "that", "the", "their", "theirs",
+        "them", "then", "there", "these", "they", "this", "those", "through", "to",
+        "too", "under", "until", "up", "very", "was", "we", "were", "what", "when",
+        "where", "which", "while", "who", "whom", "why", "will", "with", "would",
+        "you", "your", "yours",
+    ];
+
+    fn stopwords() -> &'static HashSet<&'static str> {
+        static SET: OnceLock<HashSet<&'static str>> = OnceLock::new();
+        SET.get_or_init(|| STOPWORDS.iter().copied().collect())
+    }
+
+    impl Analyzer for EnAnalyzer {
+        fn lang(&self) -> &'static str {
+            "en"
+        }
+
+        fn analyze(&self, text: &str) -> Vec<AnalyzedToken> {
             text.split(|c: char| !c.is_alphabetic())
                 .filter(|w| !w.is_empty())
                 .map(|surface| {
@@ -321,6 +381,21 @@ mod tests {
         // Content words survive; yo/no/con/ella/de/eso are stopwords, numbers
         // never tokenize, and single letters are noise.
         assert_eq!(lemmas, vec!["quería", "hablar", "sabes"]);
+    }
+
+    #[test]
+    fn en_analyzer_reports_content_words_and_filters_function_words() {
+        let tokens = EnAnalyzer.reportable_lemmas("The quick fox is running through the garden");
+        let surfaces: Vec<&str> = tokens.iter().map(|t| t.surface.as_str()).collect();
+        assert_eq!(surfaces, vec!["quick", "fox", "running", "garden"]);
+        assert!(tokens.iter().all(|t| t.pos == "content"));
+        assert_eq!(tokens[2].lemma, "running"); // lowercase surface as lemma
+    }
+
+    #[test]
+    fn en_registry_builds_lazily() {
+        let reg = AnalyzerRegistry::new();
+        assert_eq!(reg.get("en").map(|a| a.lang()), Some("en"));
     }
 }
 
