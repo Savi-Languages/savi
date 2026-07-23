@@ -193,7 +193,7 @@ fn valid_id(id: &str) -> bool {
 /// `es-419` → `es`. Streaming subtitle tracks report per-variant codes (CC,
 /// region), but analyzers and word events are keyed by the base language, so
 /// everything must collapse to it or buckets split and the analyzer is missed.
-fn normalize_lang(lang: &str) -> String {
+pub(crate) fn normalize_lang(lang: &str) -> String {
     lang.split(['-', '_']).next().unwrap_or(lang).trim().to_lowercase()
 }
 

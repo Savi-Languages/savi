@@ -148,6 +148,133 @@ impl SpeechGate {
     }
 }
 
+// ── The engine ────────────────────────────────────────────────────────────
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use crate::tap::hub::AmbientEvent;
+use crate::transcribe::Transcriber;
+use savi_core::encounter::TokenEncounter;
+
+/// Windows waiting for transcription. Bounded; when full the OLDEST window
+/// drops — fresher audio beats stale backlog when whisper can't keep up.
+const QUEUE_CAP: usize = 3;
+
+pub struct AmbientHandle {
+    stop: Arc<AtomicBool>,
+}
+
+impl AmbientHandle {
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Drop for AmbientHandle {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Start the ambient pipeline over a hub event stream: gate thread (VAD per
+/// process) + one serial transcription worker. Returns a handle that stops
+/// both threads (also on drop).
+pub fn start_ambient_engine(
+    state: Arc<crate::AppState>,
+    transcriber: Arc<dyn Transcriber>,
+    events: Receiver<AmbientEvent>,
+) -> AmbientHandle {
+    let stop = Arc::new(AtomicBool::new(false));
+    let queue: Arc<Mutex<VecDeque<(String, SpeechWindow)>>> = Arc::default();
+
+    // Gate thread: chunks → per-process SpeechGates → window queue.
+    {
+        let stop = stop.clone();
+        let queue = queue.clone();
+        let _ = std::thread::Builder::new().name("savi-ambient-gate".into()).spawn(move || {
+            let mut gates: HashMap<String, SpeechGate> = HashMap::new();
+            loop {
+                if stop.load(Ordering::Relaxed) {
+                    return;
+                }
+                match events.recv_timeout(Duration::from_millis(100)) {
+                    Ok(AmbientEvent::Chunk(tagged)) => {
+                        let rate = tagged.chunk.sample_rate_hz;
+                        let gate = gates
+                            .entry(tagged.bundle_id.clone())
+                            .or_insert_with(|| SpeechGate::new(rate));
+                        if let Some(window) =
+                            gate.push(&tagged.chunk.samples, tagged.chunk.captured_at_ms)
+                        {
+                            let mut q = queue.lock().unwrap();
+                            if q.len() >= QUEUE_CAP {
+                                q.pop_front(); // drop the OLDEST — freshest wins
+                                eprintln!("savi: ambient transcription backlog — dropped a window");
+                            }
+                            q.push_back((tagged.bundle_id, window));
+                        }
+                    }
+                    // A capture focus began/ended: partial windows must never
+                    // carry audio across a session — clean slate either way.
+                    Ok(AmbientEvent::Paused) | Ok(AmbientEvent::Resumed) => gates.clear(),
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => return,
+                }
+            }
+        });
+    }
+
+    // Worker thread: window → whisper → analyzer → TokenEncounters. Raw audio
+    // and transcript text both die here; only token rows persist.
+    {
+        let stop = stop.clone();
+        let _ = std::thread::Builder::new().name("savi-ambient-transcribe".into()).spawn(
+            move || loop {
+                if stop.load(Ordering::Relaxed) {
+                    return;
+                }
+                let next = queue.lock().unwrap().pop_front();
+                let Some((bundle_id, window)) = next else {
+                    std::thread::sleep(Duration::from_millis(100));
+                    continue;
+                };
+                let samples = resample_to_16k(&window.samples, window.sample_rate_hz);
+                let transcription = match transcriber.transcribe(&samples) {
+                    Ok(t) => t,
+                    Err(e) => {
+                        eprintln!("savi: ambient transcription failed: {e}");
+                        continue;
+                    }
+                };
+                if transcription.text.trim().is_empty() {
+                    continue;
+                }
+                let lang = crate::normalize_lang(&transcription.lang);
+                let Some(analyzer) = state.analyzers.get(&lang) else {
+                    continue; // no analyzer for the detected language — drop
+                };
+                let source = Some(format!("ambient:{bundle_id}"));
+                let store = state.store.lock().unwrap();
+                for token in analyzer.reportable_lemmas(&transcription.text) {
+                    let mut e = TokenEncounter::new(&lang, &token.surface, source.clone());
+                    e.reading = token.reading;
+                    e.pos = Some(token.pos);
+                    e.occurred_at_ms = window.started_at_ms;
+                    if let Err(err) = store.insert_encounter(&e) {
+                        eprintln!("savi: ambient encounter insert failed: {err}");
+                    }
+                }
+            },
+        );
+    }
+
+    AmbientHandle { stop }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,5 +335,116 @@ mod tests {
         gate.push(&tone(3.0, 16_000), 0);
         gate.reset();
         assert!(gate.flush().is_none());
+    }
+
+    // ── Engine tests (fake stream + fake transcriber, real store) ────────
+
+    use crate::tap::hub::TaggedChunk;
+    use crate::tap::AudioChunk;
+    use crate::transcribe::FakeTranscriber;
+    use savi_core::vocab::EventLog; // the `encounters` read seam
+    use std::sync::mpsc::SyncSender;
+
+    fn test_state(dir: &std::path::Path) -> Arc<crate::AppState> {
+        let config = crate::ServerConfig {
+            db_path: dir.join("savi.db"),
+            library_dir: dir.to_path_buf(),
+            token: "test-token".into(),
+            default_lang: "es".into(),
+            anki_url: "http://127.0.0.1:1".into(),
+            cloud_url: String::new(),
+        };
+        let store = crate::store::EventStore::open(&config.db_path).unwrap();
+        Arc::new(crate::AppState {
+            store: Mutex::new(store),
+            analyzers: savi_core::analyzer::AnalyzerRegistry::new(),
+            config,
+            trust: crate::auth_jwt::TrustState::default(),
+            audio_engine: crate::capture_audio::AudioEngine::new(),
+            tap_factory: Box::new(|_| Box::new(crate::tap::FakeCaptureSource::new(0))),
+        })
+    }
+
+    fn chunk_event(bundle: &str, samples: Vec<f32>, at_ms: i64) -> AmbientEvent {
+        AmbientEvent::Chunk(TaggedChunk {
+            bundle_id: bundle.into(),
+            chunk: AudioChunk {
+                samples,
+                sample_rate_hz: 16_000,
+                source_app: Some(bundle.into()),
+                captured_at_ms: at_ms,
+            },
+        })
+    }
+
+    fn engine_fixture(
+        script: Vec<(&str, &str)>,
+    ) -> (Arc<crate::AppState>, Arc<FakeTranscriber>, SyncSender<AmbientEvent>, AmbientHandle, tempfile::TempDir)
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let transcriber = Arc::new(FakeTranscriber::new(script));
+        let (tx, rx) = std::sync::mpsc::sync_channel(64);
+        let handle = start_ambient_engine(state.clone(), transcriber.clone(), rx);
+        (state, transcriber, tx, handle, dir)
+    }
+
+    fn wait_until<F: FnMut() -> bool>(what: &str, mut cond: F) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !cond() {
+            assert!(std::time::Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn ambient_engine_writes_exposure_from_transcribed_speech() {
+        let (state, _t, tx, handle, _dir) = engine_fixture(vec![("es", "hola gato bonito")]);
+
+        tx.send(chunk_event("com.spotify.client", tone(3.0, 16_000), 5_000)).unwrap();
+        tx.send(chunk_event("com.spotify.client", silence(1.5, 16_000), 8_000)).unwrap();
+
+        wait_until("es encounters", || {
+            state.store.lock().unwrap().encounters("es").unwrap().len() == 3
+        });
+        let encounters = state.store.lock().unwrap().encounters("es").unwrap();
+        let surfaces: Vec<&str> = encounters.iter().map(|e| e.surface.as_str()).collect();
+        assert_eq!(surfaces, vec!["hola", "gato", "bonito"]);
+        for e in &encounters {
+            assert_eq!(e.source.as_deref(), Some("ambient:com.spotify.client"));
+            assert_eq!(e.occurred_at_ms, 5_000, "stamped at window start");
+        }
+        handle.stop();
+    }
+
+    #[test]
+    fn ambient_engine_drops_languages_without_an_analyzer() {
+        let (state, transcriber, tx, handle, _dir) = engine_fixture(vec![("zz", "mystery words")]);
+
+        tx.send(chunk_event("com.spotify.client", tone(3.0, 16_000), 0)).unwrap();
+        tx.send(chunk_event("com.spotify.client", silence(1.5, 16_000), 3_000)).unwrap();
+
+        wait_until("transcriber consulted", || transcriber.calls() >= 1);
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(state.store.lock().unwrap().encounters("zz").unwrap().is_empty());
+        handle.stop();
+    }
+
+    #[test]
+    fn pause_discards_partial_windows() {
+        let (state, transcriber, tx, handle, _dir) = engine_fixture(vec![("es", "no debería salir")]);
+
+        // Speech WITHOUT a closing gap, then a capture focus begins.
+        tx.send(chunk_event("com.spotify.client", tone(3.0, 16_000), 0)).unwrap();
+        tx.send(AmbientEvent::Paused).unwrap();
+        // Post-resume silence: with the partial window discarded there is
+        // nothing for this to close.
+        tx.send(AmbientEvent::Resumed).unwrap();
+        tx.send(chunk_event("com.spotify.client", silence(1.5, 16_000), 5_000)).unwrap();
+
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(transcriber.calls(), 0, "partial window must not transcribe");
+        assert!(state.store.lock().unwrap().encounters("es").unwrap().is_empty());
+        handle.stop();
     }
 }
