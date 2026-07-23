@@ -39,16 +39,52 @@ pub struct TokenEncounter {
     /// Provenance, e.g. "ambient:Spotify" or "episode:<id>:line:<n>". The
     /// heard-vs-read modality is a property of the source, not a separate kind.
     pub source: Option<String>,
-    /// Whether an inline gloss (translation label) was displayed for this
-    /// token at encounter time (SV-12/13 watching UX). Aided exposure is a
-    /// different learning signal than bare exposure — Level 2 may weigh it
-    /// differently. Always false for heard/ambient encounters. `default` so
-    /// pre-gloss events (and old daemons) deserialize as un-glossed.
+    /// How the token was encountered w.r.t. translation aid (SV-12/13
+    /// watching UX): active retrieval vs assisted. `default` so pre-gloss
+    /// events (and old daemons) deserialize as [`EncounterContext::Bare`].
     #[serde(default)]
-    pub glossed: bool,
+    pub encounter_context: EncounterContext,
     /// When the token was encountered (playback/heard time).
     pub occurred_at_ms: i64,
     pub created_at_ms: i64,
+}
+
+/// The aid situation at encounter time — the active-retrieval vs low-effort
+/// spectrum a Level-2 weighting can lean on. Canonical strings are snake_case
+/// across JSON, SQLite, Postgres, and the TS mirror (like [`ActionKind`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EncounterContext {
+    /// No translation aid was on screen — the user processed the token
+    /// unaided (a retrieval opportunity). Always the case for heard/ambient
+    /// encounters and all pre-gloss history.
+    #[default]
+    Bare,
+    /// An inline gloss label was displayed unprompted — low-effort passive
+    /// exposure (the translation was handed over).
+    Glossed,
+    /// The user revealed the gloss on demand (hover) — an attempted retrieval
+    /// followed by a lookup; active engagement, failed or unsure recall.
+    HoverGlossed,
+}
+
+impl EncounterContext {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            EncounterContext::Bare => "bare",
+            EncounterContext::Glossed => "glossed",
+            EncounterContext::HoverGlossed => "hover_glossed",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "bare" => EncounterContext::Bare,
+            "glossed" => EncounterContext::Glossed,
+            "hover_glossed" => EncounterContext::HoverGlossed,
+            _ => return None,
+        })
+    }
 }
 
 impl TokenEncounter {
@@ -61,7 +97,7 @@ impl TokenEncounter {
             reading: None,
             pos: None,
             source,
-            glossed: false,
+            encounter_context: EncounterContext::Bare,
             occurred_at_ms: now,
             created_at_ms: now,
         }
@@ -189,26 +225,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn encounter_glossed_defaults_false_and_pre_gloss_json_deserializes() {
+    fn encounter_context_defaults_bare_and_pre_gloss_json_deserializes() {
         let e = TokenEncounter::new("es", "gato", None);
-        assert!(!e.glossed);
+        assert_eq!(e.encounter_context, EncounterContext::Bare);
 
         // Wire compat: events serialized before the field existed (old
-        // daemons, historical rows) must deserialize as un-glossed.
+        // daemons, historical rows) must deserialize as bare. Unknown extra
+        // keys (e.g. the short-lived `glossed` boolean) are ignored.
         let old_json = r#"{
             "id": "u1", "lang": "es", "surface": "gato",
-            "reading": null, "pos": null, "source": null,
+            "reading": null, "pos": null, "source": null, "glossed": true,
             "occurredAtMs": 1, "createdAtMs": 1
         }"#;
         let parsed: TokenEncounter = serde_json::from_str(old_json).unwrap();
-        assert!(!parsed.glossed);
+        assert_eq!(parsed.encounter_context, EncounterContext::Bare);
 
-        // And the new field round-trips.
-        let mut glossed = TokenEncounter::new("es", "gato", None);
-        glossed.glossed = true;
-        let round: TokenEncounter =
-            serde_json::from_str(&serde_json::to_string(&glossed).unwrap()).unwrap();
-        assert!(round.glossed);
+        // The wire spelling is camelCase key + snake_case value.
+        let mut aided = TokenEncounter::new("es", "gato", None);
+        aided.encounter_context = EncounterContext::HoverGlossed;
+        let json = serde_json::to_string(&aided).unwrap();
+        assert!(json.contains(r#""encounterContext":"hover_glossed""#), "json: {json}");
+        let round: TokenEncounter = serde_json::from_str(&json).unwrap();
+        assert_eq!(round.encounter_context, EncounterContext::HoverGlossed);
+    }
+
+    #[test]
+    fn encounter_context_strings_round_trip() {
+        for ctx in [EncounterContext::Bare, EncounterContext::Glossed, EncounterContext::HoverGlossed] {
+            assert_eq!(EncounterContext::parse(ctx.as_str()), Some(ctx));
+        }
+        assert_eq!(EncounterContext::parse("nope"), None);
     }
 
     #[test]

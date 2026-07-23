@@ -513,7 +513,10 @@ mod pg {
             reading: row.get("reading"),
             pos: row.get("pos"),
             source: row.get("source"),
-            glossed: row.get("glossed"),
+            encounter_context: savi_core::encounter::EncounterContext::parse(
+                row.get::<String, _>("encounter_context").as_str(),
+            )
+            .unwrap_or_default(),
             occurred_at_ms: row.get("occurred_at_ms"),
             created_at_ms: row.get("created_at_ms"),
         }
@@ -543,7 +546,7 @@ mod pg {
             for e in &batch.encounters {
                 let res = sqlx::query(
                     "INSERT INTO token_encounters
-                       (id, user_id, lang, surface, reading, pos, source, glossed, occurred_at_ms, created_at_ms)
+                       (id, user_id, lang, surface, reading, pos, source, encounter_context, occurred_at_ms, created_at_ms)
                      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
                      ON CONFLICT (id) DO NOTHING",
                 )
@@ -554,7 +557,7 @@ mod pg {
                 .bind(&e.reading)
                 .bind(&e.pos)
                 .bind(&e.source)
-                .bind(e.glossed)
+                .bind(e.encounter_context.as_str())
                 .bind(e.occurred_at_ms)
                 .bind(e.created_at_ms)
                 .execute(&mut *tx)
@@ -595,7 +598,7 @@ mod pg {
         async fn streams(&self, user_id: &str, lang: &str) -> anyhow::Result<Streams> {
             self.deallocate_all().await?;
             let enc_rows = sqlx::query(
-                "SELECT id, lang, surface, reading, pos, source, glossed, occurred_at_ms, created_at_ms
+                "SELECT id, lang, surface, reading, pos, source, encounter_context, occurred_at_ms, created_at_ms
                  FROM token_encounters WHERE user_id = $1 AND lang = $2 ORDER BY occurred_at_ms ASC",
             )
             .bind(user_id)

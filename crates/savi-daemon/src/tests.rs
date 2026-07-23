@@ -576,7 +576,9 @@ async fn watched_writes_exposures_from_raw_text() {
 }
 
 #[tokio::test]
-async fn watched_marks_glossed_words_case_insensitively() {
+async fn watched_assigns_encounter_context_with_inline_gloss_winning() {
+    use savi_core::encounter::EncounterContext;
+
     let env = test_env();
 
     let (status, body) = send(
@@ -585,26 +587,31 @@ async fn watched_marks_glossed_words_case_insensitively() {
             "/v2/events/watched",
             serde_json::json!({
                 "lang": "xx",
-                "text": "Mokuhi keigo hanasu",
+                "text": "Mokuhi keigo hanasu wakaru",
                 "glossedWords": ["mokuhi", "HANASU"],
+                // hanasu in both lists → the inline label wins (passive);
+                // wakaru only hovered → active lookup.
+                "hoverGlossedWords": ["hanasu", "wakaru"],
             }),
         ),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["tokens"], 3);
+    assert_eq!(body["tokens"], 4);
     assert_eq!(body["glossed"], 2);
+    assert_eq!(body["hoverGlossed"], 1);
 
     let store = env.state.store.lock().unwrap();
-    let by_surface: std::collections::HashMap<String, bool> = store
+    let by_surface: std::collections::HashMap<String, EncounterContext> = store
         .encounters("xx")
         .unwrap()
         .into_iter()
-        .map(|e| (e.surface, e.glossed))
+        .map(|e| (e.surface, e.encounter_context))
         .collect();
-    assert_eq!(by_surface.get("Mokuhi"), Some(&true), "case-insensitive match");
-    assert_eq!(by_surface.get("keigo"), Some(&false));
-    assert_eq!(by_surface.get("hanasu"), Some(&true));
+    assert_eq!(by_surface.get("Mokuhi"), Some(&EncounterContext::Glossed), "case-insensitive");
+    assert_eq!(by_surface.get("keigo"), Some(&EncounterContext::Bare));
+    assert_eq!(by_surface.get("hanasu"), Some(&EncounterContext::Glossed), "inline wins over hover");
+    assert_eq!(by_surface.get("wakaru"), Some(&EncounterContext::HoverGlossed));
 }
 
 #[tokio::test]

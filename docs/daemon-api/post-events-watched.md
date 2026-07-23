@@ -18,10 +18,11 @@ JSON body:
 | `text` | string | yes | The subtitle line's raw text as displayed. Must not be blank. |
 | `source` | string | no | Provenance, `watch:<episodeId>:<lineStartMs>` by convention (distinct from `heard`'s `episode:<id>:line:<n>`). |
 | `occurredAtMs` | number | no | Client wall-clock at display time. Defaults to the daemon's clock at receipt. |
-| `glossedWords` | string[] | no | Lowercased words of the line that were DISPLAYED with an inline gloss label (SV-12/13). Tokens matching case-insensitively store `glossed: true` (aided exposure). Empty/absent = all bare. |
+| `glossedWords` | string[] | no | Lowercased words of the line DISPLAYED with an inline gloss label (SV-12/13). Matching tokens (case-insensitive) store `encounterContext: "glossed"` — low-effort passive exposure. |
+| `hoverGlossedWords` | string[] | no | Lowercased words whose gloss the user REVEALED on demand (hover) while the line showed. Matching tokens store `"hover_glossed"` — an attempted retrieval + lookup. The inline label wins when a word is in both lists. Everything else is `"bare"` (unaided — a retrieval opportunity). |
 
 ```json
-{ "lang": "es", "text": "No quería hablar de eso", "source": "watch:netflix:81234567:84210", "occurredAtMs": 1753189200000, "glossedWords": ["quería", "hablar"] }
+{ "lang": "es", "text": "No quería hablar de eso", "source": "watch:netflix:81234567:84210", "occurredAtMs": 1753189200000, "glossedWords": ["quería"], "hoverGlossedWords": ["hablar"] }
 ```
 
 ## Response
@@ -33,13 +34,16 @@ JSON body:
 | `500 Internal Server Error` | Store error. |
 
 ```json
-{ "tokens": 3, "glossed": 2 }
+{ "tokens": 4, "glossed": 1, "hoverGlossed": 1 }
 ```
 
 | Field | Type | Notes |
 | --- | --- | --- |
 | `tokens` | number | Count of `TokenEncounter`s inserted (one per reportable token in the line). |
-| `glossed` | number | How many of them stored as aided (`glossed`) exposure. |
+| `glossed` | number | How many stored with `encounterContext: "glossed"`. |
+| `hoverGlossed` | number | How many stored with `"hover_glossed"`. |
+
+Note on timing: the extension finalizes a line's event when the NEXT line starts showing (not at line start), so late-settling inline labels and hover reveals during the end-of-line hover-hold are all captured — neither the passive nor the active bucket is inflated.
 
 ## Behaviour
 

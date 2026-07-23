@@ -933,11 +933,15 @@ struct WatchedBody {
     text: String,
     source: Option<String>,
     occurred_at_ms: Option<i64>,
-    /// Lowercased word forms that carried an inline gloss label when the line
-    /// displayed (SV-12/13). Tokens matching (case-insensitively) are stored
-    /// `glossed` — aided exposure, for Level-2 weighing later.
+    /// Lowercased word forms that carried an inline gloss label while the
+    /// line displayed (SV-12/13) — stored as `glossed` (passive aided).
     #[serde(default)]
     glossed_words: Vec<String>,
+    /// Lowercased word forms whose gloss the user revealed on demand (hover)
+    /// — stored as `hover_glossed` (active lookup). An inline label wins when
+    /// a word appears in both lists (it was already on screen).
+    #[serde(default)]
+    hover_glossed_words: Vec<String>,
 }
 
 /// Watch-time exposure (Level 1): the extension posts each subtitle line as it
@@ -952,27 +956,42 @@ async fn post_watched(
     if body.text.trim().is_empty() {
         return Err(ApiError::bad_request("text must not be blank"));
     }
+    use savi_core::encounter::EncounterContext;
+
     let lang = normalize_lang(&body.lang);
     let analyzer = state.analyzer(&lang)?;
     let glossed_words: std::collections::HashSet<String> =
         body.glossed_words.iter().map(|w| w.to_lowercase()).collect();
+    let hover_words: std::collections::HashSet<String> =
+        body.hover_glossed_words.iter().map(|w| w.to_lowercase()).collect();
 
     let store = state.store.lock().unwrap();
     let mut n = 0u64;
     let mut glossed_n = 0u64;
+    let mut hover_n = 0u64;
     for token in analyzer.reportable_lemmas(&body.text) {
         let mut e = TokenEncounter::new(&lang, &token.surface, body.source.clone());
         e.reading = token.reading;
         e.pos = Some(token.pos);
-        e.glossed = glossed_words.contains(&token.surface.to_lowercase());
+        let key = token.surface.to_lowercase();
+        // Inline label wins: if it was on screen, the exposure was passive
+        // regardless of a (redundant) hover.
+        e.encounter_context = if glossed_words.contains(&key) {
+            glossed_n += 1;
+            EncounterContext::Glossed
+        } else if hover_words.contains(&key) {
+            hover_n += 1;
+            EncounterContext::HoverGlossed
+        } else {
+            EncounterContext::Bare
+        };
         if let Some(at) = body.occurred_at_ms {
             e.occurred_at_ms = at;
         }
-        glossed_n += e.glossed as u64;
         store.insert_encounter(&e)?;
         n += 1;
     }
-    Ok(Json(serde_json::json!({ "tokens": n, "glossed": glossed_n })))
+    Ok(Json(serde_json::json!({ "tokens": n, "glossed": glossed_n, "hoverGlossed": hover_n })))
 }
 
 #[derive(Deserialize)]
