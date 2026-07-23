@@ -26,6 +26,8 @@ import type {
   Sidecar,
   SynthesisReport,
   TakesResponse,
+  TranslateResponse,
+  WordsBuckets,
   WordsReport,
 } from "./types";
 
@@ -321,6 +323,33 @@ export class ApiClient {
 
   wordsReport(lang: string): Promise<WordsReport> {
     return this.getJson<WordsReport>(`/v2/words/${encodeURIComponent(lang)}/report`);
+  }
+
+  /** Known-inclusive per-lemma bucket map — gloss a word iff its lemma is not
+   *  `known` here (SV-13). `wordsReport` omits Known, so it can't answer this. */
+  wordsBuckets(lang: string): Promise<WordsBuckets> {
+    return this.getJson<WordsBuckets>(`/v2/words/${encodeURIComponent(lang)}/buckets`);
+  }
+
+  // ── AI proxy (cloud, SV-16) ──────────────────────────────────────────────
+
+  /** Translate `text` into `targetLang` (e.g. "en") via the cloud AI proxy —
+   *  DeepL first, LLM fallback. `sourceLang` is optional (auto-detected).
+   *  `context` (e.g. the full sentence) influences the translation but is not
+   *  itself translated — it powers a context-aware single-word gloss (SV-12/13).
+   *  The cloud holds every key; clients hold none. */
+  translate(
+    text: string,
+    targetLang: string,
+    sourceLang?: string,
+    context?: string,
+  ): Promise<TranslateResponse> {
+    return this.postJson<TranslateResponse>("/v2/ai/translate", {
+      text,
+      targetLang,
+      ...(sourceLang ? { sourceLang } : {}),
+      ...(context ? { context } : {}),
+    });
   }
 
   // ── Settings (cloud, LWW) ────────────────────────────────────────────────

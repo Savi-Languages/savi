@@ -140,6 +140,13 @@ export interface WordsReport {
   wordBox: LemmaSummary[];
 }
 
+/** Known-INCLUSIVE per-lemma bucket map (GET /v2/words/{lang}/buckets).
+ *  Untracked lemmas are absent. Glossing (SV-13) reads this to skip Known
+ *  words; `WordsReport` cannot, since it omits Known. */
+export interface WordsBuckets {
+  buckets: Record<string, Bucket>;
+}
+
 // ── Recap reel (POST /v2/episodes/{id}/recap) ───────────────────────────
 
 export interface RecapOptions {
@@ -199,6 +206,17 @@ export interface DictResponse {
   lang: string;
   term: string;
   entries: DictEntry[];
+}
+
+// ── AI translation (POST /v2/ai/translate) — cloud AI proxy (SV-16) ──────
+
+export interface TranslateResponse {
+  /** The translated text. */
+  text: string;
+  /** Which provider served it: "deepl" or "llm:<provider>". */
+  provider: string;
+  /** DeepL's detected source language (uppercase ISO), when it served the call. */
+  detectedSourceLang?: string;
 }
 
 // ── Synthesis (GET /v2/episodes/{id}/synthesis) ─────────────────────────

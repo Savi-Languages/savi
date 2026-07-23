@@ -1,14 +1,15 @@
 //! HTTP handlers. Sync endpoints store/serve raw events; read endpoints fetch
 //! a user's streams and project them through savi-core's Level-2 functions.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::extract::{Path, State};
 use axum::Json;
 use savi_core::encounter::{LearningAction, TokenEncounter};
 use savi_core::sync::{EventBatch, PushResponse};
-use savi_core::vocab::{report_over, BucketReport};
-use serde::Deserialize;
+use savi_core::vocab::{buckets_over, report_over, Bucket, BucketReport};
+use serde::{Deserialize, Serialize};
 
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
@@ -58,6 +59,33 @@ pub async fn get_words_report(
         None => report_over(&lang, &encs, &acts, |_| None),
     };
     Ok(Json(report))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BucketsResponse {
+    /// lemma → bucket (`new` | `word_box` | `known`). Untracked lemmas are absent.
+    buckets: HashMap<String, Bucket>,
+}
+
+/// `GET /v2/words/{lang}/buckets` — the Known-INCLUSIVE per-lemma bucket map,
+/// the same `buckets_over` projection the daemon runs locally. Unlike
+/// [`get_words_report`] (New/WordBox only), this exposes `known` too, so a
+/// client can decide "gloss this word iff it is not yet Known" (SV-13).
+/// Untracked lemmas are simply absent (→ treat as not-known → gloss).
+pub async fn get_words_buckets(
+    State(state): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Path(lang): Path<String>,
+) -> ApiResult<Json<BucketsResponse>> {
+    let (encs, acts) = state.store.streams(&user, &lang).await?;
+    let buckets = match state.analyzers.get(&lang) {
+        Some(analyzer) => buckets_over(&lang, &encs, &acts, |e| {
+            analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
+        }),
+        None => buckets_over(&lang, &encs, &acts, |_| None),
+    };
+    Ok(Json(BucketsResponse { buckets }))
 }
 
 #[derive(Deserialize)]

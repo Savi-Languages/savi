@@ -54,6 +54,7 @@ fn make_state(library_dir: PathBuf) -> Arc<AppState> {
         token: TOKEN.into(),
         default_lang: "xx".into(),
         anki_url: "http://127.0.0.1:1".into(), // nothing listens — upstream errors only
+        cloud_url: String::new(), // no cloud in unit tests → AI features are off
     };
     let store = EventStore::open(&config.db_path).unwrap();
     let analyzers = AnalyzerRegistry::new();
@@ -710,6 +711,81 @@ async fn segment_falls_back_to_rule_based_and_keeps_the_line_intact() {
     let (status, _) =
         send(&env, post_json("/v2/segment", serde_json::json!({ "lang": "zz", "text": "x" }))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+/// SV-16 relay: a signed-in caller's request makes the daemon forward the SAME
+/// Supabase JWT to the cloud AI proxy (`POST /v2/ai/chat`) and return its
+/// completion — the daemon holds no LLM key. The mock cloud is a bare
+/// synchronous HTTP responder on its own OS thread (independent of the test
+/// runtime), since `call_cloud` uses blocking `ureq`.
+#[tokio::test]
+async fn explain_relays_the_owner_jwt_to_the_cloud() {
+    use crate::auth_jwt::test_keys;
+    use std::io::{Read, Write};
+
+    // Mock cloud: accept one request, record its Authorization header, answer a
+    // canned /v2/ai/chat completion.
+    let seen_auth: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let seen = seen_auth.clone();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let cloud_url = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buf = [0u8; 8192];
+        let n = stream.read(&mut buf).unwrap_or(0);
+        let req = String::from_utf8_lossy(&buf[..n]);
+        let auth = req.lines().find_map(|l| {
+            let l = l.trim();
+            l.strip_prefix("authorization: ").or_else(|| l.strip_prefix("Authorization: ")).map(str::to_string)
+        });
+        *seen.lock().unwrap() = auth;
+        let body = r#"{"text":"It marks the topic here.","provider":"groq","model":"llama"}"#;
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        let _ = stream.write_all(resp.as_bytes());
+    });
+
+    // Daemon state pointed at the mock cloud, with account trust provisioned so
+    // the owner's JWT is accepted (and thus relayable).
+    let library = tempfile::tempdir().unwrap();
+    let config = ServerConfig {
+        db_path: library.path().join("savi.db"),
+        library_dir: library.path().to_path_buf(),
+        token: TOKEN.into(),
+        default_lang: "xx".into(),
+        anki_url: "http://127.0.0.1:1".into(),
+        cloud_url,
+    };
+    let store = EventStore::open(&config.db_path).unwrap();
+    let analyzers = AnalyzerRegistry::new();
+    analyzers.preload("xx", Arc::new(FakeAnalyzer));
+    let state = Arc::new(AppState {
+        store: Mutex::new(store),
+        analyzers,
+        config,
+        trust: auth_jwt::TrustState::default(),
+    });
+    state.trust.install(&test_keys::jwks(), "owner-1").unwrap();
+    let env = TestEnv { state, _library: Some(library) };
+
+    // /v2/explain with the owner's JWT → daemon relays it, returns the completion.
+    let jwt = test_keys::token("owner-1");
+    let req = Request::builder()
+        .method("POST")
+        .uri("/v2/explain")
+        .header(header::AUTHORIZATION, format!("Bearer {jwt}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(serde_json::json!({ "term": "は", "text": "猫は寝る" }).to_string()))
+        .unwrap();
+    let (status, body) = send(&env, req).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["explanation"], "It marks the topic here.");
+
+    // The daemon forwarded the EXACT owner JWT — it holds no key of its own.
+    assert_eq!(seen_auth.lock().unwrap().as_deref(), Some(format!("Bearer {jwt}").as_str()));
 }
 
 // ── Ingest (real ffmpeg) ─────────────────────────────────────────────────

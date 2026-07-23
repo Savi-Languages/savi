@@ -21,6 +21,7 @@ fn app() -> axum::Router {
         analyzers: AnalyzerRegistry::new(),
         auth: Auth::Dev,
         drive: None,
+        ai: None,
     });
     build_router(state)
 }
@@ -110,6 +111,36 @@ async fn mark_known_writes_to_the_cloud_and_excludes_from_report() {
     let new: Vec<&str> =
         report["new"].as_array().unwrap().iter().filter_map(|s| s["lemma"].as_str()).collect();
     assert!(!new.contains(&"黙秘"), "marked-known must be excluded from the report: {report}");
+}
+
+#[tokio::test]
+async fn buckets_include_known_which_the_report_excludes() {
+    let app = app();
+    // 黙秘 heard once then marked known (→ known); 容疑者 flagged (→ word_box).
+    let batch = serde_json::json!({
+        "encounters": [{"id":"e1","lang":"ja","surface":"黙秘","reading":null,"pos":null,"source":null,"occurredAtMs":1000,"createdAtMs":1000}],
+        "actions": [{"id":"a1","kind":"flagged","lang":"ja","lemma":"容疑者","pos":null,"source":null,"intervalDays":null,"occurredAtMs":1500,"createdAtMs":1500}]
+    });
+    send(&app, post("/v2/events", batch)).await;
+    send(&app, post("/v2/words/mark-known", serde_json::json!({"lang":"ja","lemma":"黙秘"}))).await;
+
+    // buckets is Known-inclusive: 黙秘 → known, 容疑者 → word_box.
+    let (status, body) = send(&app, get("/v2/words/ja/buckets")).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["buckets"]["黙秘"], "known", "known lemma appears in buckets: {body}");
+    assert_eq!(body["buckets"]["容疑者"], "word_box", "word_box lemma present: {body}");
+
+    // The same known lemma is absent from /report (New/WordBox only) — the gap
+    // that made a Known-inclusive endpoint necessary for SV-13.
+    let (_, report) = send(&app, get("/v2/words/ja/report")).await;
+    let report_lemmas: Vec<&str> = report["new"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(report["wordBox"].as_array().unwrap().iter())
+        .filter_map(|s| s["lemma"].as_str())
+        .collect();
+    assert!(!report_lemmas.contains(&"黙秘"), "known excluded from report: {report}");
 }
 
 // (Pull endpoint removed — sync is push-only; clients read words from the
