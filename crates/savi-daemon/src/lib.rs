@@ -19,6 +19,7 @@
 //! credential is not optional.
 
 // Level-1 + serving + dictionary modules, absorbed from savi-core in the strip.
+pub mod ambient;
 pub mod annotate;
 pub mod anki;
 pub mod anki_client;
