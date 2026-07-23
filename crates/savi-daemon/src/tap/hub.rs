@@ -351,7 +351,7 @@ pub struct FocusHandle {
 }
 
 impl FocusHandle {
-    fn try_chunk(&self) -> Option<AudioChunk> {
+    pub fn try_chunk(&self) -> Option<AudioChunk> {
         self.rx.try_recv().ok()
     }
 }
@@ -443,6 +443,7 @@ mod tests {
     struct Fixture {
         hub: Arc<TapHub>,
         spotify_stopped: Arc<AtomicBool>,
+        #[allow(dead_code)] // symmetry with spotify_stopped; not asserted today
         chrome_stopped: Arc<AtomicBool>,
     }
 

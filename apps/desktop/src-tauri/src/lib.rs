@@ -90,6 +90,11 @@ struct DaemonSettings {
     tls_cert: Option<PathBuf>,
     tls_key: Option<PathBuf>,
     static_dir: Option<PathBuf>,
+    /// GGML whisper model for ambient exposure. Unset (the default) falls back
+    /// to `<app-data>/models/ggml-small.bin` when that file exists; missing
+    /// either way just disables the ambient pipeline.
+    #[serde(default)]
+    whisper_model: Option<PathBuf>,
 }
 
 fn default_cloud_url() -> String {
@@ -118,6 +123,7 @@ impl DaemonSettings {
             tls_cert: None,
             tls_key: None,
             static_dir: None,
+            whisper_model: None,
         };
         std::fs::write(&path, serde_json::to_string_pretty(&settings)?)?;
         Ok(settings)
@@ -206,6 +212,17 @@ pub fn run() {
                 .ok()
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or_else(|| settings.cloud_url.clone());
+            // Ambient exposure model: the explicit setting wins; otherwise
+            // probe the conventional drop location so `curl`-ing a model there
+            // is all it takes to turn the pipeline on.
+            let whisper_model = settings.whisper_model.clone().or_else(|| {
+                let candidate = app
+                    .path()
+                    .app_data_dir()
+                    .ok()
+                    .map(|d| d.join("models").join("ggml-small.bin"))?;
+                candidate.exists().then_some(candidate)
+            });
             let server_config = savi_daemon::ServerConfig {
                 library_dir: settings.library_dir.clone(),
                 db_path: settings.db_path.clone(),
@@ -213,6 +230,7 @@ pub fn run() {
                 default_lang: settings.default_lang.clone(),
                 anki_url: settings.anki_url.clone(),
                 cloud_url,
+                whisper_model,
             };
             let state = savi_daemon::AppState::new(server_config)
                 .map_err(|e| format!("daemon state: {e}"))?;

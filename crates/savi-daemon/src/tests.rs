@@ -54,6 +54,14 @@ fn make_state(library_dir: PathBuf) -> Arc<AppState> {
     )
 }
 
+/// An inert hub for tests: enumerates nothing, spawns nothing.
+fn inert_hub() -> Arc<crate::tap::hub::TapHub> {
+    crate::tap::hub::TapHub::new(
+        Box::new(|_| Err(crate::tap::CaptureError::Unavailable("test hub".into()))),
+        Box::new(Vec::new),
+    )
+}
+
 fn make_state_with_factory(library_dir: PathBuf, tap_factory: TapFactory) -> Arc<AppState> {
     let config = ServerConfig {
         db_path: library_dir.join("savi.db"),
@@ -62,6 +70,7 @@ fn make_state_with_factory(library_dir: PathBuf, tap_factory: TapFactory) -> Arc
         default_lang: "xx".into(),
         anki_url: "http://127.0.0.1:1".into(), // nothing listens — upstream errors only
         cloud_url: String::new(), // no cloud in unit tests → AI features are off
+        whisper_model: None,      // ambient pipeline off in unit tests
     };
     let store = EventStore::open(&config.db_path).unwrap();
     let analyzers = AnalyzerRegistry::new();
@@ -73,6 +82,7 @@ fn make_state_with_factory(library_dir: PathBuf, tap_factory: TapFactory) -> Arc
         trust: auth_jwt::TrustState::default(),
         audio_engine: crate::capture_audio::AudioEngine::new(),
         tap_factory,
+        tap_hub: inert_hub(),
     })
 }
 
@@ -847,6 +857,7 @@ async fn explain_relays_the_owner_jwt_to_the_cloud() {
         default_lang: "xx".into(),
         anki_url: "http://127.0.0.1:1".into(),
         cloud_url,
+        whisper_model: None,
     };
     let store = EventStore::open(&config.db_path).unwrap();
     let analyzers = AnalyzerRegistry::new();
@@ -858,6 +869,7 @@ async fn explain_relays_the_owner_jwt_to_the_cloud() {
         trust: auth_jwt::TrustState::default(),
         audio_engine: crate::capture_audio::AudioEngine::new(),
         tap_factory: Box::new(|_| Box::new(crate::tap::FakeCaptureSource::new(3))),
+        tap_hub: inert_hub(),
     });
     state.trust.install(&test_keys::jwks(), "owner-1").unwrap();
     let env = TestEnv { state, _library: Some(library) };
@@ -1281,6 +1293,88 @@ async fn capture_session_through_routes_produces_an_episode() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn capture_start_focuses_the_hub_and_finish_unfocuses() {
+    use crate::tap::hub::{HubCaptureSource, ProcessHandle, TapHub};
+    use crate::tap::{AudioChunk, CaptureSource};
+
+    // A hub whose "system" has one Chrome process backed by a chunk source.
+    struct FakeTap;
+    impl CaptureSource for FakeTap {
+        fn name(&self) -> &'static str {
+            "fake"
+        }
+        fn start(&mut self) -> Result<(), crate::tap::CaptureError> {
+            Ok(())
+        }
+        fn stop(&mut self) {}
+        fn poll_chunk(&mut self) -> Option<AudioChunk> {
+            None
+        }
+    }
+    let hub = TapHub::new(
+        Box::new(|_| Ok(Box::new(FakeTap))),
+        Box::new(|| {
+            vec![ProcessHandle {
+                id: 7,
+                bundle_id: "com.google.Chrome.helper".into(),
+            }]
+        }),
+    );
+
+    let factory_hub = hub.clone();
+    let env = capture_test_env_with_factory(Box::new(move |hint| {
+        Box::new(HubCaptureSource::new(
+            factory_hub.clone(),
+            crate::tap::browser_prefixes(hint),
+        ))
+    }));
+
+    let (status, body) = send(
+        &env,
+        post_json(
+            "/v2/capture/start",
+            serde_json::json!({ "episodeId": "cap-hub-focus", "audio": true }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["audio"]["state"], "recording", "body: {body}");
+    assert!(hub.is_focused(), "capture start must focus the hub synchronously");
+    let capture_id = body["captureId"].as_str().unwrap().to_string();
+
+    let (status, _) = send(
+        &env,
+        post_json(
+            "/v2/capture/subtitles",
+            serde_json::json!({
+                "captureId": capture_id,
+                "content": "1\n00:00:00,500 --> 00:00:02,000\nhola mundo\n",
+                "format": "srt"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // No audio arrived (fake tap yields nothing) → transcript-only finish.
+    let (status, body) = send(
+        &env,
+        post_json("/v2/capture/finish", serde_json::json!({ "captureId": capture_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["transcriptOnly"], true);
+
+    // The engine's stop drops the focus handle on its own thread; give it a beat.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while hub.is_focused() {
+        assert!(std::time::Instant::now() < deadline, "hub must unfocus after finish");
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    hub.shutdown();
 }
 
 #[tokio::test]

@@ -6,8 +6,6 @@ pub mod hub;
 pub mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::CoreAudioTapSource;
-#[cfg(target_os = "macos")]
-pub use macos::ProcessTapSource;
 
 /// A chunk of captured system audio, attributed to a source app when the
 /// platform supports per-app capture.
@@ -73,43 +71,6 @@ pub fn browser_prefixes(hint: Option<&str>) -> &'static [&'static str] {
 pub fn matches_browser_bundle(bundle_id: &str, prefixes: &[&str]) -> bool {
     let lower = bundle_id.to_ascii_lowercase();
     prefixes.iter().any(|prefix| lower.starts_with(prefix))
-}
-
-/// The capture engine's browser-audio source: a per-process Core Audio tap on
-/// macOS, `Unavailable` on other platforms (WASAPI/PipeWire still to come).
-pub fn browser_tap_source(hint: Option<&str>) -> Box<dyn CaptureSource> {
-    #[cfg(target_os = "macos")]
-    {
-        Box::new(macos::ProcessTapSource::browsers(hint))
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = hint;
-        Box::new(UnavailableSource)
-    }
-}
-
-/// Stands in on platforms without a system-audio adapter.
-#[cfg(not(target_os = "macos"))]
-pub struct UnavailableSource;
-
-#[cfg(not(target_os = "macos"))]
-impl CaptureSource for UnavailableSource {
-    fn name(&self) -> &'static str {
-        "unavailable"
-    }
-
-    fn start(&mut self) -> Result<(), CaptureError> {
-        Err(CaptureError::Unavailable(
-            "system-audio capture is not implemented on this OS".into(),
-        ))
-    }
-
-    fn stop(&mut self) {}
-
-    fn poll_chunk(&mut self) -> Option<AudioChunk> {
-        None
-    }
 }
 
 /// Emits a fixed number of silent chunks. Stands in for a real adapter in

@@ -81,6 +81,11 @@ pub struct ServerConfig {
     /// Defaults to the production domain; a dev build points it at a local cloud.
     #[serde(default = "default_cloud_url")]
     pub cloud_url: String,
+    /// GGML whisper model for ambient transcription. None (or a missing file,
+    /// or a build without the `whisper` feature) cleanly disables the ambient
+    /// pipeline — capture recording is unaffected.
+    #[serde(default)]
+    pub whisper_model: Option<PathBuf>,
 }
 
 fn default_lang() -> String {
@@ -113,6 +118,9 @@ pub struct AppState {
     /// media-time wav segments during capture sessions.
     pub audio_engine: capture_audio::AudioEngine,
     pub tap_factory: TapFactory,
+    /// The single owner of system-audio taps: ambient per-process capture
+    /// normally, browser-focused during capture sessions.
+    pub tap_hub: Arc<tap::hub::TapHub>,
 }
 
 impl AppState {
@@ -128,13 +136,24 @@ impl AppState {
         // lazily on the first capture request) makes startup the recovery
         // point, so a resumed episode is ready before the extension reconnects.
         capture::CaptureManager::global(&config.library_dir);
+        let tap_hub = tap::hub::TapHub::system();
+        let factory_hub = tap_hub.clone();
         Ok(Arc::new(Self {
             store: Mutex::new(store),
             analyzers: AnalyzerRegistry::new(),
             config,
             trust: auth_jwt::TrustState::default(),
             audio_engine: capture_audio::AudioEngine::new(),
-            tap_factory: Box::new(tap::browser_tap_source),
+            // Capture sessions focus the hub on the browser family; the
+            // focus/unfocus lifecycle rides the engine's start/stop of this
+            // source, so the tap is live inside the capture/start request.
+            tap_factory: Box::new(move |hint| {
+                Box::new(tap::hub::HubCaptureSource::new(
+                    factory_hub.clone(),
+                    tap::browser_prefixes(hint),
+                ))
+            }),
+            tap_hub,
         }))
     }
 
@@ -341,6 +360,7 @@ pub async fn serve(
     tls: Option<(PathBuf, PathBuf)>,
     static_dir: Option<PathBuf>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    start_ambient_if_configured(&state);
     let app = build_app(state, static_dir);
     match tls {
         Some((cert, key)) => {
@@ -352,6 +372,41 @@ pub async fn serve(
         }
     }
     Ok(())
+}
+
+/// Boot the ambient exposure pipeline when everything it needs exists: the
+/// `whisper` feature, a readable model file, and a platform with taps. Any
+/// missing piece disables it with one log line — capture recording is
+/// unaffected either way. The always-on hub also means the system-audio TCC
+/// prompt fires here, at daemon start, rather than at first capture.
+fn start_ambient_if_configured(state: &Arc<AppState>) {
+    if !cfg!(target_os = "macos") {
+        return; // no tap on this OS — the hub is inert
+    }
+    let Some(model) = state.config.whisper_model.clone().filter(|m| m.exists()) else {
+        eprintln!("savi: ambient exposure off (no whisper model configured/found)");
+        return;
+    };
+
+    #[cfg(feature = "whisper")]
+    {
+        let transcriber = match transcribe::WhisperTranscriber::new(&model) {
+            Ok(t) => Arc::new(t) as Arc<dyn transcribe::Transcriber>,
+            Err(e) => {
+                eprintln!("savi: ambient exposure off ({e})");
+                return;
+            }
+        };
+        let events = state.tap_hub.start_ambient();
+        // Leaked deliberately: the pipeline lives for the daemon's lifetime.
+        std::mem::forget(ambient::start_ambient_engine(state.clone(), transcriber, events));
+        eprintln!("savi: ambient exposure ON (model {})", model.display());
+    }
+    #[cfg(not(feature = "whisper"))]
+    {
+        let _ = model;
+        eprintln!("savi: ambient exposure off (built without the `whisper` feature)");
+    }
 }
 
 #[derive(Deserialize)]

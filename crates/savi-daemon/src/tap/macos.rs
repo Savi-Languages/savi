@@ -400,20 +400,6 @@ fn process_bundle_id(object: ffi::AudioObjectID) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-/// Process objects whose bundle id prefix-matches `prefixes`, sorted by
-/// object id so snapshots compare with `==` across rescans.
-fn discover_matching_processes(
-    prefixes: &[&str],
-) -> Result<(Vec<ffi::AudioObjectID>, Vec<String>), CaptureError> {
-    let mut matched: Vec<(ffi::AudioObjectID, String)> = list_process_objects()?
-        .into_iter()
-        .filter_map(|id| process_bundle_id(id).map(|bundle| (id, bundle)))
-        .filter(|(_, bundle)| super::matches_browser_bundle(bundle, prefixes))
-        .collect();
-    matched.sort_by_key(|(id, _)| *id);
-    Ok(matched.into_iter().unzip())
-}
-
 /// Builds `[[CATapDescription alloc] initMonoMixdownOfProcesses:@[...]]` — a
 /// private mono mixdown of ONLY the given process objects (SV-18: the browser
 /// family), so other apps' audio never enters the capture path. Caller must
@@ -900,135 +886,6 @@ impl CaptureSource for SingleProcessTap {
     }
 }
 
-/// Rescan cadence for the matched-process set. Chromium's audio-service
-/// helper is born on first audio and gets a NEW process object on respawn,
-/// so the set must be re-checked while recording.
-const RESCAN_INTERVAL: std::time::Duration = std::time::Duration::from_secs(3);
-
-/// Browser-only audio capture (SV-18): a per-process Core Audio tap over the
-/// process objects whose bundle id matches a browser family. Unlike the
-/// global mixdown, other apps' audio never enters the capture path — which is
-/// also the privacy-correct behaviour for recorded episodes.
-///
-/// `start()` arms the source even when no browser process exists yet (the
-/// audio helper appears on first sound); `poll_chunk` re-enumerates every
-/// [`RESCAN_INTERVAL`] and (re)builds the tap when the matched set changes.
-pub struct ProcessTapSource {
-    prefixes: &'static [&'static str],
-    armed: bool,
-    running: Option<Running>,
-    tapped: Vec<ffi::AudioObjectID>,
-    tapped_bundles: Vec<String>,
-    pending: Vec<f32>,
-    last_scan: std::time::Instant,
-}
-
-impl ProcessTapSource {
-    /// Tap the browser family selected by the extension's `browser` hint
-    /// (all known browsers when absent/unknown).
-    pub fn browsers(hint: Option<&str>) -> Self {
-        Self {
-            prefixes: super::browser_prefixes(hint),
-            armed: false,
-            running: None,
-            tapped: Vec::new(),
-            tapped_bundles: Vec::new(),
-            pending: Vec::new(),
-            last_scan: std::time::Instant::now(),
-        }
-    }
-
-    /// The bundle ids currently under the tap, for `AudioChunk::source_app`.
-    fn source_app(&self) -> Option<String> {
-        if self.tapped_bundles.is_empty() {
-            None
-        } else {
-            Some(self.tapped_bundles.join(","))
-        }
-    }
-
-    /// Re-enumerate and (re)build the tap when the matched set changed — or
-    /// when a previous build failed and left us without a running tap.
-    fn attach_current(&mut self) -> Result<(), CaptureError> {
-        let (ids, bundles) = discover_matching_processes(self.prefixes)?;
-        let unchanged = ids == self.tapped && self.running.is_some() == !ids.is_empty();
-        if unchanged {
-            return Ok(());
-        }
-        // Tear down first: two live taps on the same processes would double
-        // the audio, and the old aggregate holds the old process set.
-        self.running = None;
-        self.tapped = ids;
-        self.tapped_bundles = bundles;
-        if self.tapped.is_empty() {
-            return Ok(()); // browser gone (or not yet an audio client) — stay armed
-        }
-        self.running = Some(build_running(new_process_tap_description(&self.tapped)?)?);
-        Ok(())
-    }
-}
-
-impl CaptureSource for ProcessTapSource {
-    fn name(&self) -> &'static str {
-        "coreaudio-process-tap"
-    }
-
-    fn start(&mut self) -> Result<(), CaptureError> {
-        if self.armed {
-            return Ok(());
-        }
-        // Fail fast where taps can't exist at all (macOS < 14.4); everything
-        // else (no browser yet) defers to the rescan loop.
-        ffi::tap_fns().ok_or_else(|| {
-            unavailable("Core Audio process taps need macOS 14.4+ (symbols not found)")
-        })?;
-        self.pending.clear();
-        self.armed = true;
-        self.last_scan = std::time::Instant::now();
-        // A browser already registered with the HAL attaches immediately — and
-        // surfaces permission denial right at capture start, where the caller
-        // can report it. An empty match is NOT an error (see rescan loop).
-        self.attach_current()
-    }
-
-    fn stop(&mut self) {
-        self.armed = false;
-        self.running = None;
-        self.tapped.clear();
-        self.tapped_bundles.clear();
-        self.pending.clear();
-    }
-
-    fn poll_chunk(&mut self) -> Option<AudioChunk> {
-        if !self.armed {
-            return None;
-        }
-        if self.last_scan.elapsed() >= RESCAN_INTERVAL {
-            self.last_scan = std::time::Instant::now();
-            // Transient rebuild failures keep the source armed; the next scan
-            // retries. Samples during the gap are lost, matching the accepted
-            // <100 ms rebuild window.
-            if let Err(e) = self.attach_current() {
-                eprintln!("savi: browser tap rescan failed: {e}");
-            }
-        }
-        let running = self.running.as_ref()?;
-        while let Ok(buf) = running.rx.try_recv() {
-            self.pending.extend_from_slice(&buf);
-        }
-        let min_samples = (running.sample_rate_hz as usize / 10).max(1);
-        if self.pending.len() < min_samples {
-            return None;
-        }
-        Some(AudioChunk {
-            samples: std::mem::take(&mut self.pending),
-            sample_rate_hz: running.sample_rate_hz,
-            source_app: self.source_app(),
-            captured_at_ms: now_ms(),
-        })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1037,39 +894,41 @@ mod tests {
     fn source_is_send() {
         fn assert_send<T: Send>() {}
         assert_send::<CoreAudioTapSource>();
-        assert_send::<ProcessTapSource>();
+        assert_send::<SingleProcessTap>();
     }
 
     #[test]
-    fn process_source_lifecycle_without_start_yields_nothing() {
-        let mut src = ProcessTapSource::browsers(Some("chrome"));
-        assert_eq!(src.name(), "coreaudio-process-tap");
+    fn single_process_tap_lifecycle_without_start_yields_nothing() {
+        let handle = super::super::hub::ProcessHandle {
+            id: 999_999,
+            bundle_id: "com.example.app".into(),
+        };
+        let mut src = spawn_single_process_tap(&handle).unwrap();
+        assert_eq!(src.name(), "coreaudio-single-process-tap");
         assert!(src.poll_chunk().is_none());
         src.stop(); // idempotent before start
         assert!(src.poll_chunk().is_none());
-        assert_eq!(src.source_app(), None);
     }
 
     /// Live end-to-end check: needs the system-audio permission AND a browser
     /// (e.g. Chrome) playing audio. Run manually:
-    /// `cargo test -p savi-daemon live_process_tap -- --ignored --nocapture`
+    /// `cargo test -p savi-daemon live_hub -- --ignored --nocapture`
     #[test]
     #[ignore = "needs system-audio permission + a browser playing audio; run manually"]
-    fn live_process_tap_captures_browser_chunks() {
-        let mut src = ProcessTapSource::browsers(None);
-        src.start().expect("start browser process tap");
+    fn live_hub_focus_captures_browser_chunks() {
+        let hub = super::super::hub::TapHub::system();
+        let focus = hub.focus(crate::tap::browser_prefixes(None)).expect("focus");
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         let mut total_samples = 0usize;
-        let mut source_app = None;
         while std::time::Instant::now() < deadline {
-            if let Some(chunk) = src.poll_chunk() {
+            if let Some(chunk) = focus.try_chunk() {
                 total_samples += chunk.samples.len();
-                source_app = chunk.source_app.or(source_app);
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        src.stop();
-        println!("captured {total_samples} samples from {source_app:?}");
+        drop(focus);
+        hub.shutdown();
+        println!("captured {total_samples} samples");
         assert!(total_samples > 0, "no browser audio captured — is a browser playing?");
     }
 

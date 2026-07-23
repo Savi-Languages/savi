@@ -353,6 +353,7 @@ mod tests {
             default_lang: "es".into(),
             anki_url: "http://127.0.0.1:1".into(),
             cloud_url: String::new(),
+            whisper_model: None,
         };
         let store = crate::store::EventStore::open(&config.db_path).unwrap();
         Arc::new(crate::AppState {
@@ -362,6 +363,10 @@ mod tests {
             trust: crate::auth_jwt::TrustState::default(),
             audio_engine: crate::capture_audio::AudioEngine::new(),
             tap_factory: Box::new(|_| Box::new(crate::tap::FakeCaptureSource::new(0))),
+            tap_hub: crate::tap::hub::TapHub::new(
+                Box::new(|_| Err(crate::tap::CaptureError::Unavailable("test hub".into()))),
+                Box::new(Vec::new),
+            ),
         })
     }
 
