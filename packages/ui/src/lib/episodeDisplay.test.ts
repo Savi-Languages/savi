@@ -1,14 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { cleanTitle, displayTitle, showOf } from "./episodeDisplay";
+import { cleanTitle, displayTitle, showGroups, showOf } from "./episodeDisplay";
 
 describe("showOf", () => {
-  it("reads the id's folder component", () => {
-    expect(showOf({ id: "Go Live Your Way/S01E15 whatever" })).toBe("Go Live Your Way");
+  it("prefers the daemon's verbatim show over the sanitized folder", () => {
+    expect(showOf({ id: "Go Live Your Way/S01E15 whatever", show: "Go! Live Your Way" })).toBe(
+      "Go! Live Your Way"
+    );
   });
 
-  it("is null for flat ids and the Unknown Show placeholder", () => {
+  it("falls back to the id's folder component (Drive/legacy episodes)", () => {
+    expect(showOf({ id: "Go Live Your Way/S01E15 whatever" })).toBe("Go Live Your Way");
+    expect(showOf({ id: "x/y", show: null })).toBe("x");
+  });
+
+  it("is null for flat ids and the Unknown Show placeholder (either field)", () => {
     expect(showOf({ id: "ep1" })).toBeNull();
     expect(showOf({ id: "Unknown Show/Something" })).toBeNull();
+    expect(showOf({ id: "ep1", show: "Unknown Show" })).toBeNull();
   });
 });
 
@@ -44,6 +52,16 @@ describe("displayTitle", () => {
     ).toBe("Go Live Your Way S01E15");
   });
 
+  it("uses the verbatim show when the daemon supplies it", () => {
+    expect(
+      displayTitle({
+        id: "Go Live Your Way/S01E15 Episode 15",
+        title: "S01E15 Episode 15",
+        show: "Go! Live Your Way",
+      })
+    ).toBe("Go! Live Your Way S01E15");
+  });
+
   it("joins show and a marker-less title with an em dash", () => {
     expect(
       displayTitle({ id: "The Unbroken Voice/Sangre por sangre", title: "Sangre por sangre" })
@@ -58,5 +76,45 @@ describe("displayTitle", () => {
     expect(
       displayTitle({ id: "Unknown Show/Go.Live.Your.Way.S01E01", title: "Go.Live.Your.Way.S01E01.WEBRip" })
     ).toBe("Go.Live.Your.Way.S01E01.WEBRip");
+  });
+});
+
+describe("showGroups", () => {
+  it("keys by the stable showId so a renamed show stays one group", () => {
+    // Same show captured under English and Spanish profile languages.
+    const eps = [
+      { id: "Go Live Your Way/S01E01", show: "Go! Live Your Way", showId: "netflix:80209013" },
+      { id: "Go Vive a Tu Manera/S01E02", show: "Go! Vive a Tu Manera", showId: "netflix:80209013" },
+    ];
+    const groups = showGroups(eps);
+    expect(groups.keyFor(eps[0])).toBe("netflix:80209013");
+    expect(groups.keyFor(eps[1])).toBe("netflix:80209013");
+    expect(groups.options).toHaveLength(1);
+  });
+
+  it("aliases folder-keyed episodes (pre-showId, Drive) into the showId group", () => {
+    const withId = { id: "Go Live Your Way/S01E02", show: "Go! Live Your Way", showId: "netflix:80209013" };
+    const legacy = { id: "Go Live Your Way/S01E01" }; // captured before showId existed
+    const groups = showGroups([withId, legacy]);
+    expect(groups.keyFor(legacy)).toBe("netflix:80209013");
+    expect(groups.options).toHaveLength(1);
+    expect(groups.options[0][1]).toBe("Go! Live Your Way"); // verbatim label wins
+  });
+
+  it("falls back to folder keys for sites without a show id", () => {
+    const eps = [
+      { id: "Some Show/Ep1" },
+      { id: "Some Show/Ep2" },
+      { id: "Other Show/Ep1" },
+    ];
+    const groups = showGroups(eps);
+    expect(groups.keyFor(eps[0])).toBe("Some Show");
+    expect(groups.options.map(([, label]) => label)).toEqual(["Other Show", "Some Show"]);
+  });
+
+  it("excludes flat/unknown-show episodes from grouping", () => {
+    const groups = showGroups([{ id: "ep1" }, { id: "Unknown Show/x" }]);
+    expect(groups.keyFor({ id: "ep1" })).toBeNull();
+    expect(groups.options).toHaveLength(0);
   });
 });

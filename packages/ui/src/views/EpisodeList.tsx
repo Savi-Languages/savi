@@ -3,7 +3,7 @@ import { useAppLang } from "../lib/appLang";
 import { useAudioSync } from "../lib/audioSyncSettings";
 import { loadDriveLibrary, mergeLibrary, type DriveEpisode, type LibraryEpisode } from "../lib/driveLibrary";
 import { useLibraryRevision } from "../lib/libraryRevision";
-import { displayTitle, showOf } from "../lib/episodeDisplay";
+import { displayTitle, showGroups } from "../lib/episodeDisplay";
 import { formatDuration } from "../lib/format";
 import { describeError } from "../lib/api";
 import { daemonApi as api, drive, episodeCache } from "../lib/instances";
@@ -60,13 +60,18 @@ export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSe
   const merged = mergeLibrary(episodes ?? [], driveEps);
   const langEpisodes = merged.filter((ep) => ep.lang == null || ep.lang === lang);
 
-  // Show filter: the library groups by the id's show folder. "" = all shows.
-  // A stale selection (show gone after a language switch/delete) shows all
-  // rather than an inexplicably empty list.
+  // Show filter: keyed by the STABLE platform show id where known (display
+  // names drift with the streaming profile's UI language), with sanitized-
+  // folder fallback + aliasing so pre-showId and Drive episodes of the same
+  // show land in the same group. "" = all shows; a stale selection (show gone
+  // after a language switch/delete) shows all rather than an inexplicably
+  // empty list.
   const [showFilter, setShowFilter] = useState("");
-  const shows = [...new Set(langEpisodes.map((ep) => showOf(ep)).filter((s): s is string => s !== null))].sort();
-  const filterActive = showFilter !== "" && shows.includes(showFilter);
-  const visibleEpisodes = filterActive ? langEpisodes.filter((ep) => showOf(ep) === showFilter) : langEpisodes;
+  const groups = showGroups(langEpisodes);
+  const filterActive = showFilter !== "" && groups.options.some(([key]) => key === showFilter);
+  const visibleEpisodes = filterActive
+    ? langEpisodes.filter((ep) => groups.keyFor(ep) === showFilter)
+    : langEpisodes;
 
   // Load the Drive library when audio sync is on. Best-effort: a mint failure
   // (not connected on this device, revoked) just leaves the Drive list empty.
@@ -283,7 +288,7 @@ export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSe
               </button>
             </p>
           )}
-          {shows.length > 1 && (
+          {groups.options.length > 1 && (
             <select
               className="show-filter"
               aria-label="Filter by show"
@@ -291,9 +296,9 @@ export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSe
               onChange={(e) => setShowFilter(e.target.value)}
             >
               <option value="">All shows ({langEpisodes.length})</option>
-              {shows.map((show) => (
-                <option key={show} value={show}>
-                  {show}
+              {groups.options.map(([key, label]) => (
+                <option key={key} value={key}>
+                  {label}
                 </option>
               ))}
             </select>

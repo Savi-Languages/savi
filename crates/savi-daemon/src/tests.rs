@@ -1254,6 +1254,7 @@ async fn capture_session_through_routes_produces_an_episode() {
             serde_json::json!({
                 "episodeId": "netflix:cap-route-ep",
                 "show": "Demo Show",
+                "showId": "netflix:99001122",
                 "title": "Captured",
                 "lang": "xx"
             }),
@@ -1315,15 +1316,16 @@ async fn capture_session_through_routes_produces_an_episode() {
     assert_eq!(body["episodeId"], "Demo Show/Captured");
 
     // The captured episode is a first-class library citizen under its show
-    // folder (not a flat root file).
+    // folder (not a flat root file), carrying the VERBATIM show name.
     let (_, listing) = send(&env, get("/v2/episodes")).await;
-    let ids: Vec<&str> = listing["episodes"]
+    let captured = listing["episodes"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|e| e["id"].as_str().unwrap())
-        .collect();
-    assert!(ids.contains(&"Demo Show/Captured"), "episodes: {ids:?}");
+        .find(|e| e["id"] == "Demo Show/Captured")
+        .unwrap_or_else(|| panic!("episode missing from listing: {listing}"));
+    assert_eq!(captured["show"], "Demo Show");
+    assert_eq!(captured["showId"], "netflix:99001122", "stable grouping id survives the pipeline");
 
     // Finishing twice is a clean 404, not a panic.
     let (status, _) = send(
@@ -1967,6 +1969,7 @@ fn seed_synced_episode(env: &TestEnv, episode_id: &str, capture_id: &str, show: 
         episode_id,
         capture_id,
         Some(show.into()),
+        None,
         Some(ep.into()),
         Some("ja".into()),
         "srt",
@@ -2211,6 +2214,7 @@ async fn delete_episode_conflicts_with_an_active_capture() {
         "netflix:conflict-ep",
         &capture_id,
         Some("NineShow".into()),
+        None,
         Some("Conflict".into()),
         None,
         "srt",

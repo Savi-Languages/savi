@@ -111,6 +111,11 @@ struct EpisodeRecord {
     episode_id: String,
     capture_id: String,
     show: Option<String>,
+    /// The show's STABLE platform id ("netflix:80209013"). Display names are
+    /// localized and drift with the profile language; this doesn't — clients
+    /// group the library by it, name-falling-back where absent.
+    #[serde(default)]
+    show_id: Option<String>,
     title: Option<String>,
     lang: Option<String>,
     subtitles_format: String,
@@ -159,6 +164,7 @@ impl EpisodeStore {
         episode_id: &str,
         capture_id: &str,
         show: Option<String>,
+        show_id: Option<String>,
         title: Option<String>,
         lang: Option<String>,
         subtitles_format: &str,
@@ -166,6 +172,9 @@ impl EpisodeStore {
         if let Some(mut store) = Self::open(library_dir, capture_id)? {
             if show.is_some() {
                 store.record.show = show;
+            }
+            if show_id.is_some() {
+                store.record.show_id = show_id;
             }
             if title.is_some() {
                 store.record.title = title;
@@ -183,6 +192,7 @@ impl EpisodeStore {
             episode_id: episode_id.to_string(),
             capture_id: capture_id.to_string(),
             show,
+            show_id,
             title,
             lang,
             subtitles_format: subtitles_format.to_string(),
@@ -421,6 +431,12 @@ pub struct StoreMeta {
     /// recyclable `library_id`. Lets the client dedup local vs Drive episodes
     /// even when a freed library path has been reclaimed by a new episode.
     pub capture_id: String,
+    /// The show name VERBATIM as the extension captured it ("Go! Live Your
+    /// Way") — unlike the library path's sanitized folder. For display.
+    pub show: Option<String>,
+    /// The show's STABLE platform id ("netflix:80209013") — the library's
+    /// grouping key where present (display names drift with UI language).
+    pub show_id: Option<String>,
 }
 
 /// `library_id -> {take_count, capture_id}`, by scanning every store once.
@@ -434,7 +450,12 @@ pub fn store_index(library_dir: &Path) -> HashMap<String, StoreMeta> {
                 if let Ok(record) = serde_json::from_str::<EpisodeRecord>(&raw) {
                     map.insert(
                         record.library_id,
-                        StoreMeta { take_count: record.take_order.len(), capture_id: record.capture_id },
+                        StoreMeta {
+                            take_count: record.take_order.len(),
+                            capture_id: record.capture_id,
+                            show: record.show,
+                            show_id: record.show_id,
+                        },
                     );
                 }
             }
@@ -625,6 +646,7 @@ mod tests {
             "netflix:81",
             "netflix_81",
             Some("My Show".into()),
+            None,
             Some("Ep 1".into()),
             Some("ja".into()),
             "srt",
@@ -656,7 +678,7 @@ mod tests {
         let src = dummy_audio(lib, "src.m4a");
 
         let mut a = EpisodeStore::open_or_create(
-            lib, "ep", "ep", Some("Show".into()), Some("First Name".into()), None, "srt",
+            lib, "ep", "ep", Some("Show".into()), None, Some("First Name".into()), None, "srt",
         )
         .unwrap();
         a.add_take(&src, vec![(0, 1000)], 1).unwrap();
@@ -665,7 +687,7 @@ mod tests {
         // Re-capture with a DIFFERENT scraped title → same store, same path,
         // existing take preserved, metadata refreshed.
         let b = EpisodeStore::open_or_create(
-            lib, "ep", "ep", Some("Show".into()), Some("Drifted Name".into()), Some("ja".into()), "srt",
+            lib, "ep", "ep", Some("Show".into()), None, Some("Drifted Name".into()), Some("ja".into()), "srt",
         )
         .unwrap();
         assert_eq!(b.library_id(), library_id, "library_id stays put across re-captures");
@@ -679,10 +701,10 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let lib = tmp.path();
         let a =
-            EpisodeStore::open_or_create(lib, "a", "a", Some("Show".into()), Some("Ep".into()), None, "srt")
+            EpisodeStore::open_or_create(lib, "a", "a", Some("Show".into()), None, Some("Ep".into()), None, "srt")
                 .unwrap();
         let b =
-            EpisodeStore::open_or_create(lib, "b", "b", Some("Show".into()), Some("Ep".into()), None, "srt")
+            EpisodeStore::open_or_create(lib, "b", "b", Some("Show".into()), None, Some("Ep".into()), None, "srt")
                 .unwrap();
         assert_eq!(a.library_id(), "Show/Ep");
         assert_eq!(b.library_id(), "Show/Ep (2)", "collision suffixed");
@@ -702,7 +724,7 @@ mod tests {
         let src = dummy_audio(lib, "src.m4a");
 
         let mut store = EpisodeStore::open_or_create(
-            lib, "ep", "ep", Some("S".into()), Some("E".into()), None, "srt",
+            lib, "ep", "ep", Some("S".into()), None, Some("E".into()), None, "srt",
         )
         .unwrap();
         store.add_take(&src, vec![(0, 1000)], 1).unwrap();
@@ -785,7 +807,7 @@ mod tests {
         };
 
         let mut store = EpisodeStore::open_or_create(
-            &lib, "ep", "ep", Some("Show".into()), Some("Ep".into()), Some("es".into()), "srt",
+            &lib, "ep", "ep", Some("Show".into()), None, Some("Ep".into()), Some("es".into()), "srt",
         )
         .unwrap();
         // Two lines, one in each take's window.

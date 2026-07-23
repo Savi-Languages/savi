@@ -122,16 +122,74 @@ pub use es::EsAnalyzer;
 
 mod es {
     use super::{AnalyzedToken, Analyzer};
-    use std::collections::HashSet;
+    use std::collections::{HashMap, HashSet};
     use std::sync::OnceLock;
 
-    /// Spanish analyzer, deliberately simple for the first dogfood pass:
-    /// Unicode-letter tokenization, lowercase surface as the lemma (real
-    /// lemmatization — hablé → hablar — is a later analyzer upgrade; events
-    /// store surfaces, so Level-2 reports improve retroactively when it
-    /// lands), and a function-word stoplist as the noise policy, expressed
-    /// through the universal `content`/`function` tagset.
+    /// Spanish analyzer with DICTIONARY-BACKED lemmatization: Unicode-letter
+    /// tokenization, then form→lemma lookup in the vendored lemmatization
+    /// list (≈500k forms; `entiendo`/`entendés` → `entender`, `niña` →
+    /// `niño`), with a Rioplatense-voseo fallback rule and the lowercase
+    /// surface as the last resort. Events store surfaces and lemmas are
+    /// recomputed at Level 2, so this upgrade (2026-07) improved every
+    /// historical report retroactively — the same holds for the next one.
+    /// Noise policy: function-word stoplist applied to BOTH the surface and
+    /// its lemma (so `fuiste` → `ser` filters like `ser` itself does).
+    ///
+    /// Data: `data/lemmatization-es.txt` (Open Database License — see
+    /// `data/LEMMATIZATION-ES-ATTRIBUTION.md`), `lemma<TAB>form` per line,
+    /// UTF-8 BOM + CRLF, vendored byte-exact. Loaded lazily on first use
+    /// (~40 MB resident once loaded; zero-copy slices into the static text).
     pub struct EsAnalyzer;
+
+    struct LemmaTable {
+        /// form (lowercase) → lemma. First entry wins on ambiguous forms
+        /// (the dataset maps e.g. `vino` → `venir`; wine loses).
+        by_form: HashMap<&'static str, &'static str>,
+        /// Every lemma in the dataset — validates the voseo fallback so it
+        /// can never invent a non-word ("andrés" must not become "andrer").
+        lemmas: HashSet<&'static str>,
+    }
+
+    fn lemma_table() -> &'static LemmaTable {
+        static TABLE: OnceLock<LemmaTable> = OnceLock::new();
+        TABLE.get_or_init(|| {
+            let raw = include_str!("../data/lemmatization-es.txt");
+            let mut by_form = HashMap::with_capacity(510_000);
+            let mut lemmas = HashSet::with_capacity(90_000);
+            for line in raw.lines() {
+                let line = line.trim_start_matches('\u{feff}').trim_end_matches('\r');
+                let Some((lemma, form)) = line.split_once('\t') else { continue };
+                if lemma.is_empty() || form.is_empty() {
+                    continue;
+                }
+                by_form.entry(form).or_insert(lemma);
+                lemmas.insert(lemma);
+            }
+            LemmaTable { by_form, lemmas }
+        })
+    }
+
+    /// The lemma for a lowercased surface: dictionary first; then the
+    /// Rioplatense voseo present tense, which the dataset lacks (hablás →
+    /// hablar, entendés → entender — stem + ar/er/ir, accepted only when
+    /// that infinitive is a known lemma); else the surface itself.
+    fn lemmatize(lower: &str) -> String {
+        let table = lemma_table();
+        if let Some(lemma) = table.by_form.get(lower) {
+            return (*lemma).to_string();
+        }
+        for (suffix, infinitive_ending) in [("ás", "ar"), ("és", "er"), ("ís", "ir")] {
+            if let Some(stem) = lower.strip_suffix(suffix) {
+                if stem.chars().count() >= 2 {
+                    let candidate = format!("{stem}{infinitive_ending}");
+                    if table.lemmas.contains(candidate.as_str()) {
+                        return candidate;
+                    }
+                }
+            }
+        }
+        lower.to_string()
+    }
 
     /// Function words: articles, pronouns, prepositions, conjunctions, the
     /// ser/estar/haber cores, and grammar adverbs. Lowercase.
@@ -166,8 +224,13 @@ mod es {
             text.split(|c: char| !c.is_alphabetic())
                 .filter(|w| !w.is_empty())
                 .map(|surface| {
-                    let lemma = surface.to_lowercase();
-                    let noise = lemma.chars().count() < 2 || stopwords().contains(lemma.as_str());
+                    let lower = surface.to_lowercase();
+                    let lemma = lemmatize(&lower);
+                    // Noise on surface OR lemma: conjugated forms of function
+                    // words (`fuiste` → `ser`) filter like their lemma does.
+                    let noise = lower.chars().count() < 2
+                        || stopwords().contains(lower.as_str())
+                        || stopwords().contains(lemma.as_str());
                     AnalyzedToken {
                         surface: surface.to_string(),
                         pos: if noise { "function" } else { "content" }.to_string(),
@@ -363,12 +426,32 @@ mod tests {
     }
 
     #[test]
-    fn spanish_tokenizes_accents_and_lowercases_lemmas() {
+    fn spanish_lemmatizes_through_the_dictionary() {
         let tokens = EsAnalyzer.analyze("¡La niña COMIÓ manzanas rápidamente!");
         let lemmas: Vec<&str> = tokens.iter().map(|t| t.lemma.as_str()).collect();
-        assert_eq!(lemmas, vec!["la", "niña", "comió", "manzanas", "rápidamente"]);
+        // Dictionary lemmas: comió→comer, manzanas→manzana, niña→niño (the
+        // dataset folds gender); rápidamente is absent → surface fallback.
+        assert_eq!(lemmas, vec!["el", "niño", "comer", "manzana", "rápidamente"]);
         // Surfaces keep their original casing; punctuation never tokenizes.
         assert_eq!(tokens[2].surface, "COMIÓ");
+    }
+
+    #[test]
+    fn spanish_merges_conjugations_onto_one_lemma() {
+        // The word-box complaint that motivated this: entendés (voseo, via
+        // the fallback rule — the dataset lacks voseo) and entiendo (dict)
+        // must land on the SAME lemma.
+        let a = &EsAnalyzer.reportable_lemmas("entendés")[0];
+        let b = &EsAnalyzer.reportable_lemmas("entiendo")[0];
+        assert_eq!(a.lemma, "entender");
+        assert_eq!(b.lemma, "entender");
+
+        // More voseo: hablás→hablar, vivís→vivir.
+        assert_eq!(EsAnalyzer.reportable_lemmas("hablás")[0].lemma, "hablar");
+        assert_eq!(EsAnalyzer.reportable_lemmas("vivís")[0].lemma, "vivir");
+        // The voseo rule never invents non-words: a dictionary-missing name
+        // ending in -és stays itself.
+        assert_eq!(EsAnalyzer.analyze("zzandrés")[0].lemma, "zzandrés");
     }
 
     #[test]
@@ -378,9 +461,20 @@ mod tests {
             .into_iter()
             .map(|t| t.lemma)
             .collect();
-        // Content words survive; yo/no/con/ella/de/eso are stopwords, numbers
-        // never tokenize, and single letters are noise.
-        assert_eq!(lemmas, vec!["quería", "hablar", "sabes"]);
+        // Content words survive AS LEMMAS (quería→querer, sabes→saber);
+        // yo/no/con/ella/de/eso are stopwords, numbers never tokenize, and
+        // single letters are noise.
+        assert_eq!(lemmas, vec!["querer", "hablar", "saber"]);
+    }
+
+    #[test]
+    fn spanish_filters_conjugated_function_words_via_their_lemma() {
+        // "estuvieron"/"seré" are not in the stoplist but lemmatize to
+        // "estar"/"ser", which are — the lemma-level check keeps auxiliary
+        // conjugations out of reports while real verbs survive as lemmas.
+        let tokens = EsAnalyzer.reportable_lemmas("estuvieron seré corriendo");
+        let lemmas: Vec<&str> = tokens.iter().map(|t| t.lemma.as_str()).collect();
+        assert_eq!(lemmas, vec!["correr"]);
     }
 
     #[test]

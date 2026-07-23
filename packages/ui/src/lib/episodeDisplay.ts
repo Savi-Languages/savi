@@ -7,14 +7,81 @@
 /** The capture-side placeholder folder for shows we couldn't identify. */
 const UNKNOWN_SHOW = "unknown show";
 
-/** The episode's show (the id's folder component), or null for flat/legacy
- *  ids and the "Unknown Show" placeholder. */
-export function showOf(ep: { id: string }): string | null {
+/** The episode's show: the VERBATIM captured name when the daemon knows it
+ *  ("Go! Live Your Way"), else the id's (sanitized) folder component. Null
+ *  for flat/legacy ids and the "Unknown Show" placeholder. */
+export function showOf(ep: { id: string; show?: string | null }): string | null {
+  const verbatim = ep.show?.trim();
+  if (verbatim !== undefined && verbatim.length > 0 && verbatim.toLowerCase() !== UNKNOWN_SHOW) {
+    return verbatim;
+  }
   const slash = ep.id.indexOf("/");
   if (slash <= 0) return null;
   const show = ep.id.slice(0, slash).trim();
   if (show.length === 0 || show.toLowerCase() === UNKNOWN_SHOW) return null;
   return show;
+}
+
+/** The id's (sanitized) show folder — identical for an episode and its Drive
+ *  copy. The NAME-level grouping fallback. */
+export function showKeyOf(ep: { id: string }): string | null {
+  const slash = ep.id.indexOf("/");
+  if (slash <= 0) return null;
+  const key = ep.id.slice(0, slash).trim();
+  if (key.length === 0 || key.toLowerCase() === UNKNOWN_SHOW) return null;
+  return key;
+}
+
+export interface ShowGroups {
+  /** Group key for an episode, or null when it belongs to no show. */
+  keyFor(ep: ShowGroupEpisode): string | null;
+  /** Distinct groups, label-sorted: [key, display label]. */
+  options: Array<[string, string]>;
+}
+
+type ShowGroupEpisode = { id: string; show?: string | null; showId?: string | null };
+
+/**
+ * Show grouping for the library filter. Keys prefer the STABLE platform
+ * `showId` (display names drift when e.g. the Netflix profile language
+ * changes); episodes without one (older captures, Drive copies, sites with
+ * no id) key by their sanitized show folder — and when any episode ties a
+ * folder to a `showId`, that folder ALIASES to the id, so pre-showId
+ * episodes of the same show land in the same group. Labels use the verbatim
+ * captured name where known.
+ */
+export function showGroups(episodes: ShowGroupEpisode[]): ShowGroups {
+  // Folder → showId aliases, from episodes that carry both.
+  const aliases = new Map<string, string>();
+  for (const ep of episodes) {
+    const folder = showKeyOf(ep);
+    const showId = ep.showId?.trim();
+    if (folder !== null && showId) aliases.set(folder, showId);
+  }
+
+  const keyFor = (ep: ShowGroupEpisode): string | null => {
+    const showId = ep.showId?.trim();
+    if (showId) return showId;
+    const folder = showKeyOf(ep);
+    if (folder === null) return null;
+    return aliases.get(folder) ?? folder;
+  };
+
+  const labels = new Map<string, string>();
+  for (const ep of episodes) {
+    const key = keyFor(ep);
+    if (key === null) continue;
+    const label = showOf(ep);
+    // Verbatim names beat sanitized folder labels; any label beats none.
+    if (!labels.has(key) || (label !== null && label !== showKeyOf(ep))) {
+      labels.set(key, label ?? showKeyOf(ep) ?? key);
+    }
+  }
+
+  const options: Array<[string, string]> = [...labels.entries()].sort((a, b) =>
+    a[1].localeCompare(b[1])
+  );
+  return { keyFor, options };
 }
 
 // Trailing subtitle-container extension (incl. Netflix's .nfimsc IMSC files).
@@ -41,7 +108,7 @@ export function cleanTitle(title: string): string {
 
 /** The human display name: "<Show> S01E15" when both the show and a
  *  season/episode marker are known; otherwise the best available parts. */
-export function displayTitle(ep: { id: string; title: string }): string {
+export function displayTitle(ep: { id: string; title: string; show?: string | null }): string {
   const show = showOf(ep);
   const cleaned = cleanTitle(ep.title);
   const marker = cleaned.match(SEASON_EPISODE);

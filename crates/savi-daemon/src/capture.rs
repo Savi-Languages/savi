@@ -116,6 +116,8 @@ pub struct CaptureSession {
     pub capture_id: String,
     pub episode_id: String,
     pub show: Option<String>,
+    /// Stable platform show id ("netflix:80209013") for library grouping.
+    pub show_id: Option<String>,
     pub title: Option<String>,
     pub lang: Option<String>,
     pub dir: PathBuf,
@@ -181,6 +183,8 @@ struct Manifest {
     episode_id: String,
     capture_id: String,
     show: Option<String>,
+    #[serde(default)]
+    show_id: Option<String>,
     title: Option<String>,
     lang: Option<String>,
     subtitles: Option<ManifestSubtitles>,
@@ -196,6 +200,7 @@ impl Manifest {
             episode_id: session.episode_id.clone(),
             capture_id: session.capture_id.clone(),
             show: session.show.clone(),
+            show_id: session.show_id.clone(),
             title: session.title.clone(),
             lang: session.lang.clone(),
             subtitles: session
@@ -243,6 +248,7 @@ impl Manifest {
             capture_id: self.capture_id,
             episode_id: self.episode_id,
             show: self.show,
+            show_id: self.show_id,
             title: self.title,
             lang: self.lang,
             dir,
@@ -339,6 +345,7 @@ impl CaptureManager {
         &self,
         episode_id: String,
         show: Option<String>,
+        show_id: Option<String>,
         title: Option<String>,
         lang: Option<String>,
     ) -> Result<String, CaptureError> {
@@ -377,6 +384,7 @@ impl CaptureManager {
             capture_id: capture_id.clone(),
             episode_id,
             show,
+            show_id,
             title,
             lang,
             dir,
@@ -870,6 +878,7 @@ pub fn finish_session(
         &session.episode_id,
         &session.capture_id,
         session.show.clone(),
+        session.show_id.clone(),
         session.title.clone(),
         session.lang.clone(),
         &format,
@@ -1023,7 +1032,7 @@ mod tests {
             sessions: Mutex::new(HashMap::new()),
             root: tmp.path().join(".capture"),
         };
-        let id = mgr.start("ep1".into(), None, Some("T".into()), Some("ja".into())).unwrap();
+        let id = mgr.start("ep1".into(), None, None, Some("T".into()), Some("ja".into())).unwrap();
 
         mgr.append_chunk(&id, "seg0", 0, 1.0, b"abc").unwrap();
         mgr.append_chunk(&id, "seg0", 999, 9.0, b"def").unwrap(); // appended: meta ignored
@@ -1046,7 +1055,7 @@ mod tests {
             sessions: Mutex::new(HashMap::new()),
             root: tmp.path().join(".capture"),
         };
-        let id = mgr.start("ep1".into(), None, None, None).unwrap();
+        let id = mgr.start("ep1".into(), None, None, None, None).unwrap();
         mgr.append_chunk(&id, "s", 0, 1.0, b"x").unwrap();
         let session = mgr.take(&id).unwrap();
         assert!(matches!(
@@ -1062,7 +1071,7 @@ mod tests {
             sessions: Mutex::new(HashMap::new()),
             root: tmp.path().join(".capture"),
         };
-        let id = mgr.start("netflix:ep".into(), None, Some("T".into()), None).unwrap();
+        let id = mgr.start("netflix:ep".into(), None, None, Some("T".into()), None).unwrap();
         let dir = tmp.path().join(".capture").join(&id);
         assert!(dir.exists());
 
@@ -1073,7 +1082,7 @@ mod tests {
         assert!(!dir.exists());
 
         // Resuming must recreate the dir so the following writes succeed.
-        mgr.start("netflix:ep".into(), None, Some("T".into()), None).unwrap();
+        mgr.start("netflix:ep".into(), None, None, Some("T".into()), None).unwrap();
         assert!(dir.exists(), "resume must recreate the deleted working dir");
         mgr.set_subtitles(&id, "1\n00:00:01,000 --> 00:00:02,000\nx\n".into(), "srt".into())
             .expect("manifest write into the recreated dir must succeed");
@@ -1104,7 +1113,7 @@ mod tests {
         // Two 3s tone "segments": seg A at media 0ms, seg B at media 6000ms
         // (a 3s gap, as if the user paused). Subtitles span both segments.
         let id = mgr
-            .start("cap-ep".into(), Some("My Show".into()), Some("Captured".into()), Some("ja".into()))
+            .start("cap-ep".into(), Some("My Show".into()), None, Some("Captured".into()), Some("ja".into()))
             .unwrap();
         for (name, freq, at) in [("a", 440, 0i64), ("b", 660, 6000i64)] {
             let wav = tmp.path().join(format!("{name}.wav"));
@@ -1163,7 +1172,7 @@ mod tests {
         // A 3s tone "segment" recorded from media 0, with a cue at 500-2000ms
         // sitting inside it — exactly the mid-recording mine case.
         let id = mgr
-            .start("cap-live".into(), Some("Show".into()), Some("Ep".into()), Some("ja".into()))
+            .start("cap-live".into(), Some("Show".into()), None, Some("Ep".into()), Some("ja".into()))
             .unwrap();
         let wav = tmp.path().join("a.wav");
         let ok = std::process::Command::new("ffmpeg")
@@ -1215,7 +1224,7 @@ mod tests {
         // silence: only the covered-range filter can drop it (EOF clamping
         // can't — it's well within the 63s stitched audio).
         let id = mgr
-            .start("partial".into(), Some("Show".into()), Some("Partial".into()), Some("es".into()))
+            .start("partial".into(), Some("Show".into()), None, Some("Partial".into()), Some("es".into()))
             .unwrap();
         for (name, freq, at) in [("a", 440, 0i64), ("b", 660, 60_000i64)] {
             let wav = tmp.path().join(format!("{name}.wav"));
@@ -1401,6 +1410,7 @@ mod tests {
                 .start(
                     "netflix:80057281".into(),
                     Some("Stranger Things".into()),
+                    Some("netflix:80057281-show".into()),
                     Some("Chapter One".into()),
                     Some("ja".into()),
                 )
@@ -1441,11 +1451,11 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let mgr = manager_at(tmp.path());
 
-        let id1 = mgr.start("netflix:42".into(), Some("Show".into()), Some("Ep".into()), None).unwrap();
+        let id1 = mgr.start("netflix:42".into(), Some("Show".into()), None, Some("Ep".into()), None).unwrap();
         mgr.append_chunk(&id1, "seg0", 0, 1.0, b"first").unwrap();
 
         // Same episode again → same captureId, NOT a fresh session.
-        let id2 = mgr.start("netflix:42".into(), Some("Show".into()), Some("Ep".into()), None).unwrap();
+        let id2 = mgr.start("netflix:42".into(), Some("Show".into()), None, Some("Ep".into()), None).unwrap();
         assert_eq!(id1, id2);
         mgr.append_chunk(&id2, "seg1", 10_000, 1.0, b"second").unwrap();
 
@@ -1463,7 +1473,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir_today = {
             let mgr = manager_at(tmp.path());
-            let id = mgr.start("netflix:7".into(), Some("S".into()), Some("E".into()), None).unwrap();
+            let id = mgr.start("netflix:7".into(), Some("S".into()), None, Some("E".into()), None).unwrap();
             mgr.append_chunk(&id, "seg0", 0, 1.0, b"today").unwrap();
             // The manifest is now on disk; the manager (and its in-memory map)
             // goes out of scope at the end of this block, like a daemon exit.
@@ -1472,7 +1482,7 @@ mod tests {
 
         let mgr_tomorrow = manager_at(tmp.path());
         let id = mgr_tomorrow
-            .start("netflix:7".into(), Some("S".into()), Some("E".into()), None)
+            .start("netflix:7".into(), Some("S".into()), None, Some("E".into()), None)
             .unwrap();
         mgr_tomorrow.append_chunk(&id, "seg1", 20_000, 1.0, b"tomorrow").unwrap();
 

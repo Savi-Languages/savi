@@ -505,6 +505,14 @@ pub struct EpisodeSummary {
     /// it instead of on the path (a reclaimed path must not hide a distinct
     /// synced episode).
     pub capture_id: Option<String>,
+    /// The show name VERBATIM as captured ("Go! Live Your Way") — the id's
+    /// folder component is its sanitized shadow. `null` for legacy/ingested
+    /// episodes; clients fall back to the id folder for display.
+    pub show: Option<String>,
+    /// The show's STABLE platform id ("netflix:80209013"). Display names
+    /// drift with the profile's UI language; clients group the library by
+    /// this, falling back to the (sanitized) show folder where absent.
+    pub show_id: Option<String>,
 }
 
 async fn list_episodes(
@@ -555,6 +563,8 @@ fn push_episode(
     let meta = stores.get(&id);
     let take_count = meta.map(|m| m.take_count).unwrap_or(1).max(1);
     let capture_id = meta.map(|m| m.capture_id.clone());
+    let show = meta.and_then(|m| m.show.clone());
+    let show_id = meta.and_then(|m| m.show_id.clone());
     episodes.push(EpisodeSummary {
         title: sidecar.title.clone(),
         lang: sidecar.lang.clone(),
@@ -562,6 +572,8 @@ fn push_episode(
         duration_ms: sidecar.lines.last().map(|l| l.end_ms).unwrap_or(0),
         take_count,
         capture_id,
+        show,
+        show_id,
         id,
     });
 }
@@ -1592,6 +1604,10 @@ impl From<capture::CaptureError> for ApiError {
 struct CaptureStartBody {
     episode_id: String,
     show: Option<String>,
+    /// The show's STABLE platform id ("netflix:80209013") when the site has
+    /// one. Display names are localized and drift with the profile language;
+    /// the library groups by this, name-falling-back where absent.
+    show_id: Option<String>,
     title: Option<String>,
     lang: Option<String>,
     /// SV-18: whether the daemon should record audio for this session via its
@@ -1637,7 +1653,7 @@ async fn post_capture_start(
         return Err(ApiError::bad_request("episodeId is required"));
     }
     let manager = capture::CaptureManager::global(&state.config.library_dir);
-    let capture_id = manager.start(body.episode_id, body.show, body.title, body.lang)?;
+    let capture_id = manager.start(body.episode_id, body.show, body.show_id, body.title, body.lang)?;
 
     // SV-18: arm the daemon's own audio recording when the extension asked
     // for it. The TCC system-audio prompt fires here, at session start.

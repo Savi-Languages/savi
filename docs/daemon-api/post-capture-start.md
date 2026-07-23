@@ -18,6 +18,7 @@ JSON body (`CaptureStartBody`):
 | --- | --- | --- | --- |
 | `episodeId` | string | Yes | Platform-stable id the extension derives (e.g. `netflix:81932329`). NOT a library id — it may contain `:` and other characters `valid_id` rejects; only the trivially-empty case is rejected. |
 | `show` | string \| null | No | Scraped page metadata; sets the output `<show>/<episode>` path at finish. |
+| `showId` | string \| null | No | The show's STABLE platform id ("netflix:80209013"), when the site exposes one. Persisted through the episode store to `GET /v2/episodes` for library grouping (display names drift with the profile's UI language). |
 | `title` | string \| null | No | Scraped episode title. |
 | `lang` | string \| null | No | Episode language. |
 | `audio` | bool \| null | No | SV-18: `true` = the daemon records audio itself via its per-process browser tap; `false` = subtitles-only session. **Absent = legacy chunk mode** — a pre-SV-18 extension records tab audio and POSTs chunks, so the tap must NOT also start (double audio). |
