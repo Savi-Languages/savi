@@ -20,7 +20,7 @@
 | `surface` | TEXT | no | The word exactly as captured — its **surface** form (e.g. `話した`), not the dictionary **lemma**. Reducing surface → lemma is a Level-2 step done at read time, never stored here. |
 | `reading` | TEXT | yes | Optional analyzer hint captured at Level 1 (e.g. a JP reading). Never authoritative. |
 | `pos` | TEXT | yes | Optional POS hint from the capture-time tokenizer (noise filtering). |
-| `source` | TEXT | yes | Provenance, e.g. `ambient:Spotify` or `episode:<id>:line:<n>`. Heard-vs-read modality is a property of the source, not a separate kind. |
+| `source` | TEXT | yes | Provenance: `ambient:<bundleId>` (always-on system-audio transcription, e.g. `ambient:com.spotify.client`), `watch:<episodeId>:<lineStartMs>` (displayed subtitle lines), or `episode:<id>:line:<n>` (re-listen playback). Heard-vs-read modality is a property of the source, not a separate kind. |
 | `occurred_at_ms` | INTEGER (SQLite) / BIGINT (PG) | no | When the token was encountered (playback/heard time). |
 | `created_at_ms` | INTEGER (SQLite) / BIGINT (PG) | no | When the row was authored on the client. |
 | `sync_status` | TEXT | no | **Local-only.** Where this row sits in the *outbox* — the local queue of rows still waiting to be pushed to the cloud. `DEFAULT 'pending'`; flipped to `'synced'` once the cloud acknowledges it. |
