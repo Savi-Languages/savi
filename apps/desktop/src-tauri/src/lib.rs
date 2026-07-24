@@ -175,8 +175,37 @@ fn get_server_info(state: tauri::State<ServerInfo>) -> ServerInfo {
     state.inner().clone()
 }
 
+/// Loopback destinations appended to any user-set `NO_PROXY` list.
+const NO_PROXY_LOOPBACK: &str = "localhost,127.0.0.1,::1";
+
+fn merged_no_proxy(existing: &str) -> String {
+    if existing.trim().is_empty() {
+        NO_PROXY_LOOPBACK.to_string()
+    } else {
+        format!("{existing},{NO_PROXY_LOOPBACK}")
+    }
+}
+
+/// Exempt loopback from any proxy for this process's outbound HTTP.
+///
+/// The webview's fetches run through the Tauri HTTP plugin (reqwest), whose
+/// macOS system-proxy detection (hyper-util) reads the VPN client's HTTP(S)
+/// proxy from SystemConfiguration but NOT its ExceptionsList — so with a VPN
+/// up, requests to the EMBEDDED DAEMON at localhost get sent to the proxy,
+/// which refuses loopback ("couldn't reach the server (localhost:4030)").
+/// `NO_PROXY` IS honored, and only env-config carries a bypass list, so set
+/// it before any client exists. Loopback never legitimately needs a proxy;
+/// non-local traffic (cloud, Drive) still uses the system proxy as intended.
+fn exempt_loopback_from_proxy() {
+    let existing = std::env::var("NO_PROXY")
+        .or_else(|_| std::env::var("no_proxy"))
+        .unwrap_or_default();
+    std::env::set_var("NO_PROXY", merged_no_proxy(&existing));
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    exempt_loopback_from_proxy();
     tauri::Builder::default()
         // Rust-side fetch so the webview's cloud + daemon calls bypass CORS.
         .plugin(tauri_plugin_http::init())
@@ -277,4 +306,23 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod no_proxy_tests {
+    use super::merged_no_proxy;
+
+    #[test]
+    fn empty_becomes_loopback_list() {
+        assert_eq!(merged_no_proxy(""), "localhost,127.0.0.1,::1");
+        assert_eq!(merged_no_proxy("   "), "localhost,127.0.0.1,::1");
+    }
+
+    #[test]
+    fn user_list_is_kept_and_loopback_appended() {
+        assert_eq!(
+            merged_no_proxy("internal.corp,10.0.0.0/8"),
+            "internal.corp,10.0.0.0/8,localhost,127.0.0.1,::1"
+        );
+    }
 }
