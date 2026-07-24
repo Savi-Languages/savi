@@ -37,6 +37,10 @@ These two families are only the **overlapping** routes. The cloud is a small sub
 
 Every endpoint except `/v2/health`, `/v2/info`, and `/v2/drive/oauth/callback` requires a Supabase-issued JWT forwarded as `Authorization: Bearer <jwt>`. (The OAuth callback is Google redirecting the user's *browser* — it is authenticated by its single-use `state` nonce instead; see [get-drive-oauth-callback.md](./get-drive-oauth-callback.md).) The cloud owns no sessions: it only **verifies** the token (HS256, via the Supabase project's JWT secret) and reads the `sub` claim as the user id (`crates/savi-cloud/src/auth.rs`, the `AuthUser` extractor). A missing or invalid token yields `401 Unauthorized` with a `{ "error": "<message>" }` body. (A `Dev` auth mode trusting `dev:<user-id>` tokens exists for tests/local dev only — never enabled in production.)
 
+## Caching
+
+Every response carries `Cache-Control: no-store` (stamped by an outermost router layer, `crates/savi-cloud/src/lib.rs::stamp_no_store`). The Firebase `/v2` proxy fronts this API with a CDN; API responses are per-user and must never be cached — an unstamped transient error once got edge-cached and outlived its fix.
+
 ## Related
 
 - `../database/` — table docs for `token_encounters` and `learning_actions` (schema: `crates/savi-cloud/migrations/0001_init.sql`)
