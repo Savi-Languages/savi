@@ -79,7 +79,24 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/drive/status", get(drive::get_status))
         .route("/v2/drive", delete(drive::delete_drive))
         .layer(cors_layer())
+        // Outermost: EVERY response — success, error, CORS preflight — leaves
+        // with `Cache-Control: no-store` (see `stamp_no_store`).
+        .layer(axum::middleware::map_response(|r: axum::response::Response| async {
+            stamp_no_store(r)
+        }))
         .with_state(state)
+}
+
+/// Stamp `Cache-Control: no-store` on a response. The Firebase `/v2` proxy
+/// fronts this API with a CDN that may cache responses lacking cache headers
+/// (keyed per encoding/origin variant) — during one bad deploy window it
+/// cached transient 404s and kept serving them to browsers after the fix.
+/// API responses are per-user and never cacheable; say so on every response.
+fn stamp_no_store(mut response: axum::response::Response) -> axum::response::Response {
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
 }
 
 /// Firebase Hosting origins this project owns — the live site and its ephemeral
@@ -123,6 +140,17 @@ fn cors_layer() -> CorsLayer {
         }))
         .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE])
         .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
+}
+
+#[cfg(test)]
+mod no_store_tests {
+    use super::*;
+
+    #[test]
+    fn every_response_is_stamped_no_store() {
+        let response = stamp_no_store(axum::response::Response::new(axum::body::Body::empty()));
+        assert_eq!(response.headers().get(header::CACHE_CONTROL).unwrap(), "no-store");
+    }
 }
 
 #[cfg(test)]
