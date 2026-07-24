@@ -24,6 +24,15 @@ substitutions:
 
 # The release build embeds the IPADIC dictionary + compiles sqlx/axum, so give
 # it a bigger machine and a generous timeout.
+#
+# logging: CLOUD_LOGGING_ONLY — the CI deploy service account cannot read the
+# default GCS logs bucket, so `gcloud builds submit` used to EXIT NONZERO at
+# the log-streaming step even though the build succeeded server-side; the
+# workflow's `gcloud run deploy` (same shell block) then never ran, leaving
+# production on the old revision. With Cloud-Logging-only logs, submit polls
+# to completion and exits by build STATUS. Logs stay in the console's build
+# page (Cloud Logging), which is where we read them anyway.
 options:
   machineType: 'E2_HIGHCPU_8'
+  logging: CLOUD_LOGGING_ONLY
 timeout: 2400s
