@@ -32,18 +32,19 @@ Body is `{ "episodes": [EpisodeSummary, ...] }`, sorted ascending by `id`. Each 
 | `captureId` | string \| null | Durable capture identity (`null` for legacy/ingested episodes). Unlike `id` — a recyclable library path, freed when an episode syncs+deletes — this is stable per real-world episode. Clients dedup local vs Drive-synced episodes on it, so a reclaimed path can't hide a distinct synced episode. |
 | `show` | string \| null | The show name VERBATIM as captured ("Go! Live Your Way") — the `id`'s folder component is its sanitized shadow. Kept at the **latest-read** name: each capture finish refreshes it on every sibling episode of the same `showId` (display names drift with the streaming profile's UI language). `null` for legacy/ingested episodes; clients fall back to the id folder for display. |
 | `showId` | string \| null | The show's STABLE platform id ("netflix:80209013"). Clients group the library by this, falling back to the sanitized show folder where absent. For an episode whose take store is gone (post-sync), both fields fall back to what `rebuild_deliverable` stamped into the sidecar. |
+| `createdAtMs` | number \| null | When the deliverable was last written — the **sidecar's mtime** (`null` if unreadable). Added by SV-22 so the library can sort newest-first; before it, `EpisodeSummary` carried no timestamp at all. Deliberately NOT the newest take's `created_at_ms`: takes live in separate per-take files, so reading them would cost an extra file read per take on every listing, and the rebuild time tracks capture recency closely enough to sort by. Clients should sort a missing value LAST, so it can't masquerade as brand new. |
 
 ```json
 {
   "episodes": [
-    { "id": "Show/Ep1", "title": "Episode 1", "lang": "ja", "lineCount": 312, "durationMs": 1380000, "takeCount": 2, "captureId": "netflix_81234" }
+    { "id": "Show/Ep1", "title": "Episode 1", "lang": "ja", "lineCount": 312, "durationMs": 1380000, "takeCount": 2, "captureId": "netflix_81234", "createdAtMs": 1753189200000 }
   ]
 }
 ```
 
 ## Behaviour
 
-Scans the library directory once. Skips dot-dirs (`.capture` in-flight working dirs, `.episodes` take stores) — they hold no deliverable sidecars. Picks up two layouts: flat `<library>/<id>.sidecar.json` (legacy) and per-show `<library>/<show>/<ep>.sidecar.json` (exactly one folder deep). `takeCount` + `captureId` per id are read once via `episode_store::store_index`. Ids that fail `valid_id` or whose sidecar is missing/corrupt are silently skipped so one bad file can't break the whole listing. Read-only — no event-store access, no side effects.
+Scans the library directory once. Skips dot-dirs (`.capture` in-flight working dirs, `.episodes` take stores) — they hold no deliverable sidecars. Picks up two layouts: flat `<library>/<id>.sidecar.json` (legacy) and per-show `<library>/<show>/<ep>.sidecar.json` (exactly one folder deep). `takeCount` + `captureId` per id are read once via `episode_store::store_index`; `createdAtMs` is one `metadata()` call on the sidecar already being loaded. Ids that fail `valid_id` or whose sidecar is missing/corrupt are silently skipped so one bad file can't break the whole listing. Read-only — no event-store access, no side effects.
 
 ## Related
 
