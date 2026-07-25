@@ -71,6 +71,7 @@ The trap: **`capture/start` takes the platform id `episodeId` but `capture/finis
 | GET | `/v2/episodes/{id}/recap/audio` | Stream the recap reel `.recap.m4a` (Range-aware). | [get-episodes-id-recap-audio.md](get-episodes-id-recap-audio.md) |
 | POST | `/v2/events/heard` | Record playback exposure as Level-1 `TokenEncounter`s. | [post-events-heard.md](post-events-heard.md) |
 | POST | `/v2/events/watched` | Record watch-time exposure (raw line text, no stored episode). | [post-events-watched.md](post-events-watched.md) |
+| POST | `/v2/events/session` | Record a block of actively-engaged learning time. | [post-events-session.md](post-events-session.md) |
 | POST | `/v2/events/flag` | Flag a line → `flagged` actions for non-Known lemmas. | [post-events-flag.md](post-events-flag.md) |
 | POST | `/v2/words/mark-known` | Write a `marked_known` action for a lemma. | [post-words-mark-known.md](post-words-mark-known.md) |
 | GET | `/v2/outbox` | Drain pending events for the client to push to the cloud. | [get-outbox.md](get-outbox.md) |

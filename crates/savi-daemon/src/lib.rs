@@ -298,6 +298,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/episodes/{id}/recap/audio", get(get_recap_audio))
         .route("/v2/events/heard", post(post_heard))
         .route("/v2/events/watched", post(post_watched))
+        .route("/v2/events/session", post(post_events_session))
         .route("/v2/events/flag", post(post_flag))
         .route("/v2/words/mark-known", post(post_mark_known))
         .route("/v2/outbox", get(get_outbox))
@@ -1124,6 +1125,73 @@ async fn post_watched(
         n += 1;
     }
     Ok(Json(serde_json::json!({ "tokens": n, "glossed": glossed_n, "hoverGlossed": hover_n })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SessionBody {
+    /// Client-generated UUID. REQUIRED — unlike the other write routes, which
+    /// mint ids server-side. A session carries minutes of credit, so a retry
+    /// after a dropped response must land on the same row rather than
+    /// double-crediting; the client owns the identity that makes that work.
+    id: String,
+    kind: String,
+    lang: String,
+    source: Option<String>,
+    engaged_ms: i64,
+    started_at_ms: i64,
+    ended_at_ms: i64,
+    /// Device UTC offset in minutes east of UTC at capture time.
+    #[serde(default)]
+    tz_offset_min: i32,
+}
+
+/// Engaged learning time (SV-21): the extension posts one finished block of
+/// actively-engaged time. The clock lives client-side — only the page can see
+/// playback state, visibility, focus, and interaction — so this route just
+/// validates and stores.
+async fn post_events_session(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<SessionBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if body.id.trim().is_empty() {
+        return Err(ApiError::bad_request("id must not be blank"));
+    }
+    let Some(kind) = savi_core::engagement::ActivityKind::parse(&body.kind) else {
+        return Err(ApiError::bad_request("unknown activity kind"));
+    };
+
+    let mut session = savi_core::engagement::EngagementSession {
+        id: body.id,
+        kind,
+        lang: normalize_lang(&body.lang),
+        source: body.source.clone(),
+        engaged_ms: body.engaged_ms,
+        started_at_ms: body.started_at_ms,
+        ended_at_ms: body.ended_at_ms,
+        tz_offset_min: body.tz_offset_min,
+        created_at_ms: savi_core::event::now_ms(),
+    };
+
+    // Clamp, don't reject (see EngagementSession::sanitize): this row is
+    // already in the client's hands and a 4xx would just have it retried
+    // forever. A row with nothing creditable left is accepted and dropped.
+    if !session.sanitize(savi_core::event::now_ms()) {
+        return Ok(Json(serde_json::json!({ "ok": true, "stored": false, "engagedMs": 0 })));
+    }
+
+    // Capture heartbeat, same as `watched`. This matters most in exactly the
+    // case watched-lines can't cover: a long pause spent studying one line
+    // emits no new lines at all, so without this the orphan sweep could
+    // auto-finish a capture the user is actively working through.
+    if let Some(episode_id) = body.source.as_deref().and_then(|s| s.strip_prefix("watch:")) {
+        capture::CaptureManager::global(&state.config.library_dir).touch(&capture::safe(episode_id));
+    }
+
+    let engaged_ms = session.engaged_ms;
+    let store = state.store.lock().unwrap();
+    store.insert_session(&session)?;
+    Ok(Json(serde_json::json!({ "ok": true, "stored": true, "engagedMs": engaged_ms })))
 }
 
 #[derive(Deserialize)]
