@@ -1,0 +1,119 @@
+// Navigation (SV-22).
+//
+// Before this, App.tsx held a `useState<Route>` and prop-drilled `onOpen*` /
+// `onBack` callbacks through five views. That worked while the app was one
+// list plus its drill-downs; it stops working the moment Stats wants to say
+// "you watched 40 minutes of Go! Live Your Way" and link to that show.
+//
+// Deliberately NOT react-router: it buys URL sync we have no use for (there
+// are no deep links, and a Tauri webview's history is its own question), and
+// costs a dependency plus a provider. A `useSyncExternalStore` singleton is
+// ~40 lines and matches the pattern already used by appLang, audioSyncSettings,
+// driveSyncStatus, and libraryRevision.
+
+import { useSyncExternalStore } from "react";
+import type { LibraryEpisode } from "./driveLibrary";
+
+/** The four sidebar destinations. */
+export type PageId = "relisten" | "review" | "stats" | "settings";
+
+/** Which drill-down of an episode is open. These render OUTSIDE the shell —
+ *  they are full-bleed and own their own back affordance. */
+export type EpisodeView = "player" | "synthesis" | "takes";
+
+export type Route =
+  /** The shows grid — the Re-listen landing. */
+  | { page: "relisten" }
+  /** One show's episodes, newest first. */
+  | { page: "relisten"; showKey: string }
+  /** An episode drill-down. */
+  | { page: "relisten"; episode: LibraryEpisode; view: EpisodeView; showKey?: string }
+  | { page: "review" }
+  | { page: "stats"; tab?: StatsTab }
+  | { page: "settings" };
+
+export type StatsTab = "time" | "words";
+
+export const PAGES: readonly PageId[] = ["relisten", "review", "stats", "settings"];
+
+export const PAGE_LABELS: Record<PageId, string> = {
+  relisten: "Re-listen",
+  review: "Review",
+  stats: "Stats",
+  settings: "Settings",
+};
+
+/** Is this route one of the full-bleed episode drill-downs? Those bypass the
+ *  shell chrome entirely, which is what keeps the pre-SV-22 views untouched. */
+export function isEpisodeView(route: Route): route is Extract<Route, { episode: LibraryEpisode }> {
+  return route.page === "relisten" && "episode" in route;
+}
+
+/**
+ * Where "back" goes from here, or `null` when this is already a root.
+ *
+ * Pure and unit-tested — the back affordance is easy to get subtly wrong
+ * (synthesis must return to the player, not to the list, because the player
+ * is still mounted underneath it and playing).
+ */
+export function backTarget(route: Route): Route | null {
+  if (route.page !== "relisten") return null;
+
+  if (isEpisodeView(route)) {
+    // Synthesis sits ON TOP of a still-playing player; leaving it must not
+    // tear the audio down.
+    if (route.view === "synthesis") {
+      return { page: "relisten", episode: route.episode, view: "player", showKey: route.showKey };
+    }
+    return route.showKey !== undefined
+      ? { page: "relisten", showKey: route.showKey }
+      : { page: "relisten" };
+  }
+
+  if ("showKey" in route) return { page: "relisten" };
+  return null;
+}
+
+// ── The store ────────────────────────────────────────────────────────────
+
+let current: Route = { page: "relisten" };
+const listeners = new Set<() => void>();
+
+function emit(): void {
+  for (const l of listeners) l();
+}
+
+export function navigate(route: Route): void {
+  current = route;
+  emit();
+}
+
+/** Go back, or no-op at a root. */
+export function goBack(): void {
+  const target = backTarget(current);
+  if (target) navigate(target);
+}
+
+export function getRoute(): Route {
+  return current;
+}
+
+/** Reset to the landing route — called on sign-out so the next user doesn't
+ *  land inside the previous one's episode. */
+export function resetRoute(): void {
+  current = { page: "relisten" };
+  emit();
+}
+
+/** Register for route changes. Exported because `useSyncExternalStore` needs
+ *  it and because it makes the store testable without a DOM. */
+export function subscribeRoute(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function useRoute(): Route {
+  return useSyncExternalStore(subscribeRoute, getRoute, getRoute);
+}

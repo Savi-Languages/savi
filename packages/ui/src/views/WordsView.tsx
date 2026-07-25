@@ -5,10 +5,13 @@ import type { LemmaSummary, WordsReport } from "../lib/types";
 import { orderLemmas } from "../lib/wordsReport";
 
 interface Props {
-  onBack(): void;
+  onBack?(): void;
+  /** Rendered inside the Stats page rather than as its own screen: the page
+   *  already supplies a heading and the shell supplies the chrome. */
+  embedded?: boolean;
 }
 
-export default function WordsView({ onBack }: Props) {
+export default function WordsView({ onBack, embedded }: Props) {
   // App-wide language mode (set in Settings) — filters this report like
   // everything else.
   const lang = useAppLang();
@@ -46,19 +49,23 @@ export default function WordsView({ onBack }: Props) {
 
   return (
     <div className="screen">
-      <header className="topbar">
-        <button className="icon-btn" aria-label="Back to episodes" onClick={onBack}>
-          ‹
-        </button>
-        <h1 className="topbar-title">Words</h1>
-        <button
-          className="icon-btn"
-          aria-label="Refresh"
-          onClick={() => setReloadNonce((n) => n + 1)}
-        >
-          ↻
-        </button>
-      </header>
+      {!embedded && (
+        <header className="topbar">
+          {onBack && (
+            <button className="icon-btn" aria-label="Back to episodes" onClick={onBack}>
+              ‹
+            </button>
+          )}
+          <h1 className="topbar-title">Words</h1>
+          <button
+            className="icon-btn"
+            aria-label="Refresh"
+            onClick={() => setReloadNonce((n) => n + 1)}
+          >
+            ↻
+          </button>
+        </header>
+      )}
 
       {error !== null && (
         <div className="center-state">

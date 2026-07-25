@@ -1,33 +1,28 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { resetAudioSync } from "./lib/audioSyncSettings";
-import type { LibraryEpisode } from "./lib/driveLibrary";
 import { drainSoon, drive } from "./lib/instances";
+import { goBack, isEpisodeView, navigate, resetRoute, useRoute } from "./lib/navigation";
+import AppShell from "./views/AppShell";
 import EpisodeList from "./views/EpisodeList";
 import PlayerView from "./views/PlayerView";
-import SettingsDrawer from "./views/SettingsDrawer";
+import RelistenPage from "./views/RelistenPage";
+import ReviewPage from "./views/ReviewPage";
+import SettingsPage from "./views/SettingsPage";
+import StatsPage from "./views/StatsPage";
 import SynthesisView from "./views/SynthesisView";
 import TakesView from "./views/TakesView";
-import WordsView from "./views/WordsView";
-
-type Route =
-  | { view: "list" }
-  | { view: "words" }
-  | { view: "player"; episode: LibraryEpisode }
-  | { view: "synthesis"; episode: LibraryEpisode }
-  | { view: "takes"; episode: LibraryEpisode };
 
 interface Props {
-  /** Optional sign-out action, surfaced in the settings drawer (hosts pass it;
+  /** Optional sign-out action, surfaced on the settings page (hosts pass it;
    *  the standalone dev entry omits it). */
   onSignOut?(): void;
   /** Open a URL in the system browser (Drive OAuth consent). Desktop passes the
-   *  Tauri opener; web omits it and the drawer falls back to window.open. */
+   *  Tauri opener; web omits it and the page falls back to window.open. */
   openExternal?(url: string): void;
 }
 
 export default function App({ onSignOut, openExternal }: Props = {}) {
-  const [route, setRoute] = useState<Route>({ view: "list" });
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const route = useRoute();
 
   // Drain anything queued from a previous offline session, and again
   // whenever connectivity returns.
@@ -40,57 +35,65 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
 
   // The roaming audio-sync setting is loaded by <AuthGate> right after it sets
   // the auth token (loading here would race the token — see AuthGate). On
-  // unmount (sign-out) drop the in-memory Drive token and reset the cached
-  // setting; the cloud row survives, so signing back in restores it.
+  // unmount (sign-out) drop the in-memory Drive token, reset the cached
+  // setting, and return to the landing route so the next user doesn't open
+  // inside the previous one's episode. The cloud row survives, so signing back
+  // in restores the setting.
   useEffect(() => {
     return () => {
       drive.clearToken();
       resetAudioSync();
+      resetRoute();
     };
   }, []);
 
+  // Episode drill-downs are full-bleed: they own the viewport, their own back
+  // affordance, and (for the player) a media session. Rendering them outside
+  // the shell is what lets these pre-SV-22 views stay untouched.
+  if (isEpisodeView(route)) {
+    const { episode, view, showKey } = route;
+    return (
+      <div className="app">
+        {/* The player stays mounted underneath the synthesis overlay so audio
+            keeps playing while the report is open. */}
+        {(view === "player" || view === "synthesis") && (
+          <PlayerView
+            key={episode.id}
+            episode={episode}
+            onBack={goBack}
+            onSynthesis={() => navigate({ page: "relisten", episode, view: "synthesis", showKey })}
+            onTakes={() => navigate({ page: "relisten", episode, view: "takes", showKey })}
+          />
+        )}
+        {view === "synthesis" && <SynthesisView episode={episode} onBack={goBack} />}
+        {view === "takes" && <TakesView episode={episode} onBack={goBack} />}
+      </div>
+    );
+  }
+
   return (
-    <div className="app">
-      {route.view === "list" && (
-        <EpisodeList
-          onOpen={(episode) => setRoute({ view: "player", episode })}
-          onOpenTakes={(episode) => setRoute({ view: "takes", episode })}
-          onOpenWords={() => setRoute({ view: "words" })}
-          onOpenSettings={() => setSettingsOpen(true)}
-        />
+    <AppShell route={route}>
+      {route.page === "relisten" &&
+        ("showKey" in route ? (
+          <EpisodeList
+            showKey={route.showKey}
+            onBack={goBack}
+            onOpen={(episode) =>
+              navigate({ page: "relisten", episode, view: "player", showKey: route.showKey })
+            }
+            onOpenTakes={(episode) =>
+              navigate({ page: "relisten", episode, view: "takes", showKey: route.showKey })
+            }
+          />
+        ) : (
+          <RelistenPage onOpenShow={(showKey) => navigate({ page: "relisten", showKey })} />
+        ))}
+
+      {route.page === "review" && <ReviewPage />}
+      {route.page === "stats" && <StatsPage tab={route.tab ?? "time"} />}
+      {route.page === "settings" && (
+        <SettingsPage onSignOut={onSignOut} openExternal={openExternal} />
       )}
-
-      {route.view === "words" && <WordsView onBack={() => setRoute({ view: "list" })} />}
-
-      {/* The player stays mounted underneath the synthesis overlay so audio
-          keeps playing while the report is open. */}
-      {(route.view === "player" || route.view === "synthesis") && (
-        <PlayerView
-          key={route.episode.id}
-          episode={route.episode}
-          onBack={() => setRoute({ view: "list" })}
-          onSynthesis={() => setRoute({ view: "synthesis", episode: route.episode })}
-          onTakes={() => setRoute({ view: "takes", episode: route.episode })}
-        />
-      )}
-
-      {route.view === "synthesis" && (
-        <SynthesisView
-          episode={route.episode}
-          onBack={() => setRoute({ view: "player", episode: route.episode })}
-        />
-      )}
-
-      {route.view === "takes" && (
-        <TakesView episode={route.episode} onBack={() => setRoute({ view: "list" })} />
-      )}
-
-      <SettingsDrawer
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        onSignOut={onSignOut}
-        openExternal={openExternal}
-      />
-    </div>
+    </AppShell>
   );
 }

@@ -4,6 +4,7 @@ import { useAudioSync } from "../lib/audioSyncSettings";
 import { loadDriveLibrary, mergeLibrary, type DriveEpisode, type LibraryEpisode } from "../lib/driveLibrary";
 import { useLibraryRevision } from "../lib/libraryRevision";
 import { displayTitle, showGroups } from "../lib/episodeDisplay";
+import PageHeader from "./PageHeader";
 import { formatDuration } from "../lib/format";
 import { describeError } from "../lib/api";
 import { daemonApi as api, drive, episodeCache } from "../lib/instances";
@@ -12,13 +13,15 @@ import type { EpisodeSummary } from "../lib/types";
 interface Props {
   onOpen(episode: LibraryEpisode): void;
   onOpenTakes(episode: LibraryEpisode): void;
-  onOpenWords(): void;
-  onOpenSettings(): void;
+  /** Restrict to one show (a `showGroups` key). Empty string = every episode,
+   *  which is how the Re-listen page's "browse all" entry point works. */
+  showKey?: string;
+  onBack?(): void;
 }
 
 type DownloadState = "downloading" | "downloaded";
 
-export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSettings }: Props) {
+export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Props) {
   const [episodes, setEpisodes] = useState<EpisodeSummary[] | null>(null);
   const [driveEps, setDriveEps] = useState<DriveEpisode[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -66,8 +69,14 @@ export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSe
   // show land in the same group. "" = all shows; a stale selection (show gone
   // after a language switch/delete) shows all rather than an inexplicably
   // empty list.
-  const [showFilter, setShowFilter] = useState("");
+  // Seeded from the route when the user drilled into a show; the in-page
+  // <select> below still works for the "browse all" entry point.
+  const [showFilter, setShowFilter] = useState(showKey ?? "");
   const groups = showGroups(langEpisodes);
+  const headerTitle =
+    (showKey !== undefined && showKey !== ""
+      ? groups.options.find(([key]) => key === showKey)?.[1]
+      : undefined) ?? "Episodes";
   const filterActive = showFilter !== "" && groups.options.some(([key]) => key === showFilter);
   const visibleEpisodes = filterActive
     ? langEpisodes.filter((ep) => groups.keyFor(ep) === showFilter)
@@ -239,15 +248,11 @@ export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSe
 
   return (
     <div className="screen">
-      <header className="topbar">
-        <h1 className="topbar-title">savi</h1>
-        <button className="icon-btn words-btn" aria-label="Word box" onClick={onOpenWords}>
-          📦
-        </button>
-        <button className="icon-btn" aria-label="Settings" onClick={onOpenSettings}>
-          ⚙︎
-        </button>
-      </header>
+      {/* The shell owns the app chrome now (SV-22); this header is just the
+          drill-down's own title + back. */}
+      <div className="p-4 pb-2">
+        <PageHeader title={headerTitle} onBack={onBack} />
+      </div>
 
       {error !== null && (
         <div className="center-state">

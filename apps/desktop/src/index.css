@@ -1,4 +1,7 @@
 /* Tailwind entry for the desktop host. See apps/web/src/index.css — the
- * import-order and @source notes apply identically. */
+ * cascade-layer ordering is the load-bearing part and applies identically. */
+@layer theme, base, legacy, components, utilities;
+
 @import "tailwindcss";
 @import "@savi/ui/theme.css";
+@import "@savi/ui/styles.css" layer(legacy);
