@@ -1,5 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { api } from "@savi/ui";
+// ORDER MATTERS — see apps/desktop/src/main.tsx.
+import "./index.css";
 import "@savi/ui/styles.css";
 import App from "./App";
 

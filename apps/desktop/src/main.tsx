@@ -3,9 +3,12 @@ import ReactDOM from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import { api, daemonApi, drive } from "@savi/ui";
+// ORDER MATTERS. Tailwind's preflight resets button/h1/ul, and styles.css has
+// its own deliberate button reset — whichever sheet lands last wins. The
+// pre-SV-22 views expect theirs to, so the Tailwind entry goes FIRST.
+import "./index.css";
 import "@savi/ui/styles.css";
 import App from "./App";
-import "./index.css";
 
 // Both clients route through the Tauri HTTP plugin (Rust-side fetch) so the
 // webview's cloud AND daemon calls bypass CORS. `api` → the CLOUD (words;

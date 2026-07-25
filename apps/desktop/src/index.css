@@ -1,1 +1,4 @@
+/* Tailwind entry for the desktop host. See apps/web/src/index.css — the
+ * import-order and @source notes apply identically. */
 @import "tailwindcss";
+@import "@savi/ui/theme.css";

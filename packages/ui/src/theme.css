@@ -1,0 +1,61 @@
+/* Savi's design tokens, as a Tailwind v4 @theme (SV-22).
+ *
+ * ONE source of truth. `styles.css` still defines the same values on `:root`
+ * because the pre-SV-22 views reference `var(--bg)` directly; @theme also emits
+ * CSS custom properties, so both spellings resolve to the same colour and the
+ * old and new views cannot drift apart while they coexist.
+ *
+ * Consumed as source like the rest of packages/ui — each host imports this
+ * after `tailwindcss` in its own entry CSS.
+ *
+ * Tailwind v4: no config file, no PostCSS. Vite plugin + @import only. */
+
+/* Every Tailwind class used inside packages/ui lives OUTSIDE each app's Vite
+ * root, so v4's automatic content detection never sees it and would silently
+ * drop the lot. Declared here so neither host has to remember. Path is
+ * relative to this file. */
+@source "./";
+
+/* `static` emits EVERY variable, not just the ones a utility class happens to
+ * reference. Without it Tailwind tree-shakes unused theme vars, and the
+ * activity-kind palette below would read back as "" from JS — which is exactly
+ * how the charts need to consume it (Recharts takes colours as props, not
+ * classes). ~20 extra custom properties is a rounding error in the bundle. */
+@theme static {
+  /* Surfaces, back to front. */
+  --color-bg: #0f1115;
+  --color-surface: #171b22;
+  --color-surface-2: #20262f;
+  --color-border: #2a313c;
+
+  --color-text: #e8eaed;
+  --color-muted: #98a0ab;
+
+  /* Interactive accent. `ink` is the readable foreground ON the accent; `dim`
+   * is the low-emphasis fill (selected rows, subtle chips). */
+  --color-accent: #4cc2ff;
+  --color-accent-ink: #06222e;
+  --color-accent-dim: #173243;
+
+  /* Amber: flagged lines and graduation candidates. */
+  --color-flag: #ffb454;
+  --color-flag-ink: #2e1d05;
+
+  /* Status. styles.css referenced these with fallbacks but never defined
+   * them, so they silently resolved to the fallback everywhere; defining them
+   * here makes them real and tunable. */
+  --color-danger: #d9534f;
+  --color-success: #2e9e5b;
+  --color-warning: #c9821a;
+
+  /* The activity-kind palette (SV-21), ordered as the PROCESSING-DEPTH ladder
+   * — deepest first — so a stacked chart reads top-to-bottom as deep-to-shallow
+   * and the legend order carries meaning rather than being arbitrary. */
+  --color-kind-flashcard: #a78bfa;
+  --color-kind-watch: #4cc2ff;
+  --color-kind-relisten: #34d399;
+  --color-kind-listen: #fbbf24;
+  --color-kind-ambient: #6b7280;
+
+  --radius-card: 14px;
+}

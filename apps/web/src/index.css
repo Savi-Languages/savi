@@ -1,0 +1,11 @@
+/* Tailwind entry for the web host.
+ *
+ * MUST be imported BEFORE @savi/ui/styles.css (see main.tsx): Tailwind's
+ * preflight resets button/h1/ul, and styles.css has its own deliberate button
+ * reset. Whichever lands last wins, and the legacy views expect theirs to.
+ *
+ * theme.css carries the design tokens AND the @source directive that tells
+ * Tailwind to scan packages/ui — without it every utility class in the shared
+ * UI is silently dropped from the build. */
+@import "tailwindcss";
+@import "@savi/ui/theme.css";
