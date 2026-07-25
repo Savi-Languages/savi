@@ -58,6 +58,8 @@ The capture-audio engine is stopped first (closing and size-reporting any open w
 
 **Transcript-only fallback (SV-18).** When the session has subtitles but zero measurable audio segments (audio recording toggled off, tap unavailable, or nothing arrived), the finish stores the subtitle track at `<library>/.episodes/<safe(episodeId)>/subtitles.<fmt>` — exactly where [`POST /v2/episode/transcript`](./post-episode-transcript.md) writes — so the episode gist and watch-time encounters still work, cleans up the working dir, and returns `{ transcriptOnly, totalLines }` instead of failing with `NoSegments`.
 
+**Orphan auto-finish.** The extension finishes captures on explicit stop, tab close, next-episode navigation, and video teardown — but a browser **quit/crash/sleep** sends nothing. The daemon therefore runs the exact same finish for any session with no activity (ops, chunks, subtitle batches, or watched-line events — the steady heartbeat during real watching) for **90 minutes**, checked every 5 minutes (`lib.rs::sweep_orphan_captures`). A session that can't finish (empty) is still released so it can never block audio sync; its working dir stays on disk for a future resume. A stale extension's next ops get [`sessionGone`](./post-capture-playback-state.md) and restart the capture — the takes merge, so the auto-finish costs nothing.
+
 ## Related
 
 - [`POST /v2/capture/start`](./post-capture-start.md) / [`playback-state`](./post-capture-playback-state.md) / [`chunk`](./post-capture-chunk.md) / [`subtitles`](./post-capture-subtitles.md) — the rest of the capture pipeline

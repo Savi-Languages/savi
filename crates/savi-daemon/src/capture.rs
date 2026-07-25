@@ -277,6 +277,11 @@ fn write_manifest(session: &CaptureSession) -> Result<(), CaptureError> {
 /// restarts a capture if the daemon restarted mid-episode.
 pub struct CaptureManager {
     sessions: Mutex<HashMap<String, CaptureSession>>,
+    /// Last time anything touched each session (ops, chunks, subtitles,
+    /// watched lines). In-memory only — the orphan sweeper reaps sessions
+    /// whose extension went away without finishing (browser quit/crash), so
+    /// an episode can't stay "capturing" (and unsyncable) forever.
+    activity: Mutex<HashMap<String, std::time::Instant>>,
     root: PathBuf,
 }
 
@@ -291,6 +296,7 @@ impl CaptureManager {
         MANAGER.get_or_init(|| {
             let manager = CaptureManager {
                 sessions: Mutex::new(HashMap::new()),
+                activity: Mutex::new(HashMap::new()),
                 root: root.join(".capture"),
             };
             if let Err(e) = manager.reload() {
@@ -298,6 +304,48 @@ impl CaptureManager {
             }
             manager
         })
+    }
+
+    /// Record activity for a session (no-op for unknown ids). Routes call this
+    /// on every op/chunk/subtitle batch — and on watched-line events, which
+    /// flow steadily during real watching even for audio-less captures — so
+    /// the orphan sweeper only ever reaps sessions nobody is feeding.
+    pub fn touch(&self, capture_id: &str) {
+        if self.sessions.lock().unwrap().contains_key(capture_id) {
+            self.stamp(capture_id);
+        }
+    }
+
+    /// Stamp the activity clock without consulting the sessions map (safe to
+    /// call while holding the sessions lock).
+    fn stamp(&self, capture_id: &str) {
+        self.activity.lock().unwrap().insert(capture_id.to_string(), std::time::Instant::now());
+    }
+
+    /// Test hook: age one session's activity stamp so a sweep with a REAL
+    /// threshold reaps exactly it — the manager is process-global, so tests
+    /// must never sweep with a zero threshold (they'd reap each other's
+    /// live sessions).
+    #[cfg(test)]
+    pub(crate) fn backdate_activity(&self, capture_id: &str, by: std::time::Duration) {
+        let then = std::time::Instant::now().checked_sub(by).unwrap_or_else(std::time::Instant::now);
+        self.activity.lock().unwrap().insert(capture_id.to_string(), then);
+    }
+
+    /// Session ids idle for at least `idle_for` — candidates for the orphan
+    /// sweep. A session with no recorded activity (shouldn't happen — start
+    /// and reload both stamp) counts as idle.
+    pub fn idle_ids(&self, idle_for: std::time::Duration) -> Vec<String> {
+        let activity = self.activity.lock().unwrap();
+        self.sessions
+            .lock()
+            .unwrap()
+            .keys()
+            .filter(|id| {
+                activity.get(*id).map(|at| at.elapsed() >= idle_for).unwrap_or(true)
+            })
+            .cloned()
+            .collect()
     }
 
     /// Scan `<root>/.capture/*/manifest.json` and load each into the
@@ -326,6 +374,9 @@ impl CaptureManager {
             match serde_json::from_str::<Manifest>(&raw) {
                 Ok(manifest) => {
                     let session = manifest.into_session(dir);
+                    // Fresh activity stamp: a recovered session gets a full
+                    // idle window before the orphan sweeper may reap it.
+                    self.stamp(&session.capture_id);
                     sessions.insert(session.capture_id.clone(), session);
                 }
                 Err(e) => eprintln!("savi: ignoring corrupt manifest {}: {e}", manifest_path.display()),
@@ -350,6 +401,7 @@ impl CaptureManager {
         lang: Option<String>,
     ) -> Result<String, CaptureError> {
         let capture_id = safe(&episode_id);
+        self.stamp(&capture_id);
         let dir = self.root.join(&capture_id);
 
         // Guarantee the working dir exists up front, on EVERY path. A resumed
@@ -432,6 +484,7 @@ impl CaptureManager {
         let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
         file.write_all(bytes)?;
         write_manifest(session)?;
+        self.stamp(capture_id);
         Ok(bytes.len() as u64)
     }
 
@@ -451,6 +504,7 @@ impl CaptureManager {
     ) -> Result<PathBuf, CaptureError> {
         let mut sessions = self.sessions.lock().unwrap();
         let session = sessions.get_mut(capture_id).ok_or(CaptureError::UnknownSession)?;
+        self.stamp(capture_id);
         if let Some(meta) = session.segments.iter().find(|s| s.segment_id == segment_id) {
             return Ok(meta.path.clone());
         }
@@ -484,6 +538,7 @@ impl CaptureManager {
         };
         meta.bytes = bytes;
         write_manifest(session)?;
+        self.stamp(capture_id);
         Ok(())
     }
 
@@ -497,6 +552,7 @@ impl CaptureManager {
         let session = sessions.get_mut(capture_id).ok_or(CaptureError::UnknownSession)?;
         session.subtitles = Some((content, format));
         write_manifest(session)?;
+        self.stamp(capture_id);
         Ok(())
     }
 
@@ -509,6 +565,7 @@ impl CaptureManager {
 
     /// Take the session out of the registry for finishing (or inspection).
     pub fn take(&self, capture_id: &str) -> Result<CaptureSession, CaptureError> {
+        self.activity.lock().unwrap().remove(capture_id);
         self.sessions
             .lock()
             .unwrap()
@@ -1036,6 +1093,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let mgr = CaptureManager {
             sessions: Mutex::new(HashMap::new()),
+            activity: Mutex::new(HashMap::new()),
             root: tmp.path().join(".capture"),
         };
         let id = mgr.start("ep1".into(), None, None, Some("T".into()), Some("ja".into())).unwrap();
@@ -1059,6 +1117,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let mgr = CaptureManager {
             sessions: Mutex::new(HashMap::new()),
+            activity: Mutex::new(HashMap::new()),
             root: tmp.path().join(".capture"),
         };
         let id = mgr.start("ep1".into(), None, None, None, None).unwrap();
@@ -1075,6 +1134,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let mgr = CaptureManager {
             sessions: Mutex::new(HashMap::new()),
+            activity: Mutex::new(HashMap::new()),
             root: tmp.path().join(".capture"),
         };
         let id = mgr.start("netflix:ep".into(), None, None, Some("T".into()), None).unwrap();
@@ -1113,6 +1173,7 @@ mod tests {
         std::fs::create_dir_all(&library).unwrap();
         let mgr = CaptureManager {
             sessions: Mutex::new(HashMap::new()),
+            activity: Mutex::new(HashMap::new()),
             root: tmp.path().join(".capture"),
         };
 
@@ -1173,6 +1234,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let mgr = CaptureManager {
             sessions: Mutex::new(HashMap::new()),
+            activity: Mutex::new(HashMap::new()),
             root: tmp.path().join(".capture"),
         };
         // A 3s tone "segment" recorded from media 0, with a cue at 500-2000ms
@@ -1220,6 +1282,7 @@ mod tests {
         std::fs::create_dir_all(&library).unwrap();
         let mgr = CaptureManager {
             sessions: Mutex::new(HashMap::new()),
+            activity: Mutex::new(HashMap::new()),
             root: tmp.path().join(".capture"),
         };
 
@@ -1404,7 +1467,7 @@ mod tests {
     // ── Manifest persistence + reload + resume ──────────────────────────────
 
     fn manager_at(root: &Path) -> CaptureManager {
-        CaptureManager { sessions: Mutex::new(HashMap::new()), root: root.join(".capture") }
+        CaptureManager { sessions: Mutex::new(HashMap::new()), activity: Mutex::new(HashMap::new()), root: root.join(".capture") }
     }
 
     #[test]

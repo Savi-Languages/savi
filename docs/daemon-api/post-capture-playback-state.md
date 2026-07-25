@@ -33,15 +33,15 @@ JSON body (`PlaybackStateBody`):
 
 | Status | Meaning |
 | --- | --- |
-| `200 OK` | Body below — including accepted-but-stale and audio-off no-ops. |
+| `200 OK` | Body below — including accepted-but-stale, audio-off no-ops, and unknown sessions (`sessionGone`). |
 | `401 Unauthorized` | Missing/wrong token. |
-| `404 Not Found` | Unknown capture session. |
 | `500 Internal Server Error` | Manifest write failure. |
 
 | Field | Type | Notes |
 | --- | --- | --- |
-| `ok` | bool | False only when the batch was dropped as stale. |
+| `ok` | bool | False when the batch was dropped as stale — or the session is gone. |
 | `staleSeq` | bool | True when dropped for `seq <= last`. |
+| `sessionGone` | bool | The daemon no longer knows this session (orphan-sweep auto-finish after ~90 min idle, or a daemon restart). Not an error: the extension clears its bookkeeping and restarts the capture — the new take merges with whatever was already finished. |
 | `audio` | string | `recording` (tap live) \| `idle` (engine thread stopped — watchdog) \| `off` (audio was never armed for this session: disabled/legacy/unavailable). |
 
 ## Behaviour

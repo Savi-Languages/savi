@@ -368,6 +368,20 @@ pub async fn serve(
     static_dir: Option<PathBuf>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     start_ambient_if_configured(&state);
+    // Orphan sweep: a browser quit/crash mid-capture never sends finish; the
+    // session would otherwise stay "capturing" (and its episode unsyncable)
+    // until the daemon restarts. See ORPHAN_IDLE.
+    {
+        let state = state.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(ORPHAN_SWEEP_EVERY);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tick.tick().await;
+                sweep_orphan_captures(&state, ORPHAN_IDLE).await;
+            }
+        });
+    }
     let app = build_app(state, static_dir);
     match tls {
         Some((cert, key)) => {
@@ -1064,6 +1078,17 @@ async fn post_watched(
         return Err(ApiError::bad_request("text must not be blank"));
     }
     use savi_core::encounter::EncounterContext;
+
+    // Capture heartbeat: watched lines flow steadily during real watching —
+    // for audio-less captures they're the ONLY steady signal — so an open
+    // session for this episode is alive, not an orphan. Source shape:
+    // `watch:<episodeId>:<lineStartMs>`.
+    if let Some(rest) = body.source.as_deref().and_then(|s| s.strip_prefix("watch:")) {
+        if let Some(episode_id) = rest.rsplit_once(':').map(|(id, _)| id) {
+            capture::CaptureManager::global(&state.config.library_dir)
+                .touch(&capture::safe(episode_id));
+        }
+    }
 
     let lang = normalize_lang(&body.lang);
     let analyzer = state.analyzer(&lang)?;
@@ -1820,8 +1845,13 @@ async fn post_capture_playback_state(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let manager = capture::CaptureManager::global(&state.config.library_dir);
     if !manager.is_active(&body.capture_id) {
-        return Err(ApiError::not_found("unknown capture session"));
+        // Not an error: the session was finished behind the extension's back
+        // (orphan sweep after a long idle, daemon restart). Saying so lets
+        // the extension drop its stale bookkeeping and restart the capture —
+        // the new take merges with what was already finished.
+        return Ok(Json(serde_json::json!({ "ok": false, "sessionGone": true })));
     }
+    manager.touch(&body.capture_id);
 
     // Watchdog re-arm: a long pause stopped the tap; playback resuming means
     // audio matters again. Seq state survives the re-arm.
@@ -1948,11 +1978,20 @@ async fn post_capture_finish(
     State(state): State<Arc<AppState>>,
     Json(body): Json<CaptureFinishBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    finish_capture_session(&state, &body.capture_id).await.map(Json)
+}
+
+/// Finish one capture session — the shared body of `POST /v2/capture/finish`
+/// and the orphan sweeper.
+async fn finish_capture_session(
+    state: &Arc<AppState>,
+    capture_id: &str,
+) -> Result<serde_json::Value, ApiError> {
     let manager = capture::CaptureManager::global(&state.config.library_dir);
     // Close any open wav segment (reporting its size) before the stitcher
     // measures the files.
-    state.audio_engine.stop(&body.capture_id);
-    let session = manager.take(&body.capture_id)?;
+    state.audio_engine.stop(capture_id);
+    let session = manager.take(capture_id)?;
 
     // SV-18: audio-less sessions (toggle off, tap unavailable, or nothing
     // captured) finish as TRANSCRIPT-ONLY: the subtitle track is stored where
@@ -1968,14 +2007,14 @@ async fn post_capture_finish(
         .await
         .map_err(|e| ApiError::internal(format!("capture task: {e}")))?;
     match result {
-        Ok(output) => Ok(Json(serde_json::json!({
+        Ok(output) => Ok(serde_json::json!({
             // Relative library id `<show>/<episode>` — what the library API now
             // addresses this episode by (not the flat file stem).
             "episodeId": output.library_id,
             "segmentsStitched": output.segments_stitched,
             "totalLines": output.condense.total_lines,
             "keptDurationMs": output.condense.kept_duration_ms,
-        }))),
+        })),
         Err(capture::CaptureError::NoSegments) => {
             let (content, format) = transcript.ok_or_else(|| {
                 ApiError::bad_request("capture has no subtitles and no audio segments")
@@ -1995,12 +2034,39 @@ async fn post_capture_finish(
             .await
             .map_err(|e| ApiError::internal(format!("transcript task: {e}")))?
             .map_err(|e| ApiError::internal(format!("write transcript: {e}")))?;
-            Ok(Json(serde_json::json!({
+            Ok(serde_json::json!({
                 "transcriptOnly": true,
                 "totalLines": total_lines,
-            })))
+            }))
         }
         Err(e) => Err(e.into()),
+    }
+}
+
+/// How long a capture session may sit with no activity (no ops, chunks,
+/// subtitles, or watched lines) before the sweeper finishes it. Real watching
+/// produces a heartbeat every few seconds; this only ever fires when the
+/// browser went away without finishing (quit/crash/sleep). Generous, so a
+/// long dinner-break pause never trips it — and even if it did, the
+/// extension's sessionGone handling restarts the capture and the takes merge.
+const ORPHAN_IDLE: std::time::Duration = std::time::Duration::from_secs(90 * 60);
+const ORPHAN_SWEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
+/// Finish every capture session idle for at least `idle_for`. Best-effort:
+/// a session that can't finish (e.g. empty — no subtitles, no segments) is
+/// still removed from the registry, so a dead session can never block audio
+/// sync forever; its working dir stays on disk for a future resume.
+async fn sweep_orphan_captures(state: &Arc<AppState>, idle_for: std::time::Duration) {
+    let manager = capture::CaptureManager::global(&state.config.library_dir);
+    for capture_id in manager.idle_ids(idle_for) {
+        match finish_capture_session(state, &capture_id).await {
+            Ok(result) => {
+                eprintln!("savi: auto-finished idle capture '{capture_id}': {result}");
+            }
+            Err(e) => {
+                eprintln!("savi: idle capture '{capture_id}' could not finish ({e:?}) — session released");
+            }
+        }
     }
 }
 

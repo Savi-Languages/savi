@@ -51,6 +51,8 @@ Note on timing: the extension finalizes a line's event when the NEXT line starts
 
 Complete exposure data is stored deliberately — even tokens whose lemmas are already `Known` — matching `heard`'s contract; the Known shield is applied by read-side projections. Re-showing a line (seek back, replay) is legitimately another exposure and is stored again under a fresh UUID. Events are append-only and immutable.
 
+Side effect: a `watch:<episodeId>:…` source also stamps the matching open capture session's activity clock — the steady heartbeat that keeps the [orphan auto-finish](./post-capture-finish.md) away from sessions someone is actually watching (crucial for audio-less captures, which send no other steady signal).
+
 Callers are expected to post fire-and-forget: a failed or dropped call loses only that line's exposure (the daemon is the outbox; there is no client-side retry queue by design — capture never blocks playback).
 
 ## Related
