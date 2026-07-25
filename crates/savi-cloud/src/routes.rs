@@ -4,9 +4,13 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::Json;
 use savi_core::encounter::{LearningAction, TokenEncounter};
+use savi_core::engagement::{
+    bucket_over, top_sources_over, totals_over, EngagementBucket, EngagementByKind, SourceTotal,
+    DEFAULT_BUCKET_MS,
+};
 use savi_core::sync::{EventBatch, PushResponse};
 use savi_core::vocab::{buckets_over, report_over, Bucket, BucketReport};
 use serde::{Deserialize, Serialize};
@@ -59,6 +63,74 @@ pub async fn get_words_report(
         None => report_over(&lang, &encs, &acts, |_| None),
     };
     Ok(Json(report))
+}
+
+/// Longest window the stats read will serve. The only unbounded-work surface
+/// here, so it gets an explicit ceiling rather than a promise of good clients.
+const MAX_STATS_WINDOW_MS: i64 = 730 * 86_400_000;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngagementQuery {
+    /// Optional language filter; omitted = every language.
+    lang: Option<String>,
+    /// Window start, epoch ms (UTC), inclusive.
+    from_ms: i64,
+    /// Window end, epoch ms (UTC), exclusive.
+    to_ms: i64,
+    /// Bucket width in ms. Defaults to 15 minutes; see the response docs for
+    /// why that specific grain.
+    bucket_ms: Option<i64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngagementReport {
+    /// Sparse `(bucketStart, kind)` totals — empty buckets are absent.
+    buckets: Vec<EngagementBucket>,
+    bucket_ms: i64,
+    /// Totals across the window, by kind.
+    totals: EngagementByKind,
+    /// Heaviest provenances in the window (what the time went to).
+    top_sources: Vec<SourceTotal>,
+}
+
+/// `GET /v2/stats/engagement` — engaged learning time, in **UTC buckets**.
+///
+/// This endpoint deliberately performs no calendar arithmetic and returns no
+/// date strings. It takes a half-open window of UTC instants and answers with
+/// fixed-width UTC buckets; the CLIENT cuts local days out of those with a real
+/// IANA timezone. That is the only layer that can get DST, half-hour zones, and
+/// historical rule changes right — and doing it here would mean shipping a
+/// tzdata copy inside the binary that silently goes stale between deploys.
+///
+/// The default 15-minute grain is what makes that division lossless: every UTC
+/// offset in real-world use is a whole multiple of 15 minutes (+05:30 India,
+/// +05:45 Nepal, +12:45 Chatham), so any local midnight falls exactly on a
+/// bucket boundary.
+pub async fn get_stats_engagement(
+    State(state): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Query(q): Query<EngagementQuery>,
+) -> ApiResult<Json<EngagementReport>> {
+    if q.to_ms <= q.from_ms {
+        return Err(ApiError::bad_request("toMs must be greater than fromMs"));
+    }
+    if q.to_ms - q.from_ms > MAX_STATS_WINDOW_MS {
+        return Err(ApiError::bad_request("window too large (max 730 days)"));
+    }
+    let bucket_ms = q.bucket_ms.unwrap_or(DEFAULT_BUCKET_MS);
+    if bucket_ms <= 0 {
+        return Err(ApiError::bad_request("bucketMs must be positive"));
+    }
+
+    let sessions = state.store.sessions(&user, q.lang.as_deref(), q.from_ms, q.to_ms).await?;
+    Ok(Json(EngagementReport {
+        buckets: bucket_over(&sessions, bucket_ms),
+        bucket_ms,
+        totals: totals_over(&sessions),
+        top_sources: top_sources_over(&sessions),
+    }))
 }
 
 #[derive(Serialize)]

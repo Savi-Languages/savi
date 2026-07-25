@@ -4,6 +4,8 @@ import type { LibraryEpisode } from "../lib/driveLibrary";
 import { formatDuration } from "../lib/format";
 import { describeError } from "../lib/api";
 import { daemonApi as api, drainSoon, positions, queue } from "../lib/instances";
+import { useAppLang } from "../lib/appLang";
+import { useEngagementClock } from "../lib/useEngagementClock";
 import { PlaybackTracker } from "../lib/playbackTracker";
 import { resumePositionMs } from "../lib/playbackPosition";
 import { wordClass } from "../lib/annotation";
@@ -69,6 +71,19 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   } | null>(null);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const appLang = useAppLang();
+  // Backgrounding audio is still relistening — unlike video, nothing is
+  // lost by not looking at it — so foreground and background agree.
+  const engagement = useEngagementClock({
+    kind: "relisten",
+    backgroundKind: "relisten",
+    lang: episode.lang ?? appLang,
+    source: `relisten:${episode.id}`,
+    playing: () => {
+      const a = audioRef.current;
+      return a !== null && !a.paused && !a.ended && a.readyState >= 2;
+    },
+  });
   const trackerRef = useRef<PlaybackTracker | null>(null);
   const linesRef = useRef<SidecarLine[]>([]);
   const lineElsRef = useRef(new Map<number, HTMLElement>());
@@ -172,6 +187,11 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   const sample = useCallback(() => {
     const audio = audioRef.current;
     if (!audio) return;
+    // Engaged time (SV-21). Sampled here as well as on the clock's own
+    // interval: backgrounded audio is the whole point of `relisten`, and iOS
+    // Safari can freeze a hidden tab's timers while the media pipeline keeps
+    // firing. Extra ticks are free — credit comes from the delta, not the count.
+    engagement.sample();
     const tMs = audio.currentTime * 1000;
     trackerRef.current?.tick(tMs);
     setActiveIndex((prev) => {

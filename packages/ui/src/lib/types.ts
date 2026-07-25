@@ -321,3 +321,33 @@ export interface SyncManifest {
   subtitlesFormat: string | null;
   files: SyncFileEntry[];
 }
+
+// ── Engaged learning time (SV-21) ────────────────────────────────────────
+
+/** One session as pushed to the cloud in an `EventBatch`. Mirrors savi-core's
+ *  `EngagementSession`; `ActivityKind` lives in `engagementClock.ts` so the
+ *  clock file stays a standalone twin of the extension's copy. */
+export interface EngagementSessionPayload {
+  id: string;
+  kind: import("./engagementClock").ActivityKind;
+  lang: string;
+  source?: string;
+  engagedMs: number;
+  startedAtMs: number;
+  endedAtMs: number;
+  tzOffsetMin: number;
+  createdAtMs: number;
+}
+
+/** The `POST /v2/events` batch. Only `sessions` is used from the UI — the
+ *  other two streams reach the cloud via the daemon outbox. */
+export interface EventBatchPayload {
+  encounters?: unknown[];
+  actions?: unknown[];
+  sessions?: EngagementSessionPayload[];
+}
+
+export interface PushResponse {
+  stored: number;
+  maxSeq: number;
+}

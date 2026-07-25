@@ -59,6 +59,9 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/words/{lang}/report", get(routes::get_words_report))
         .route("/v2/words/{lang}/buckets", get(routes::get_words_buckets))
         .route("/v2/words/mark-known", post(routes::post_mark_known))
+        // Engaged learning time (SV-21). UTC buckets only — day cutoffs are
+        // the client's job, where the real timezone lives.
+        .route("/v2/stats/engagement", get(routes::get_stats_engagement))
         // Mutable per-user settings (LWW) — the one deliberate exception to the
         // append-only event model. Roams UI prefs (e.g. audioSync) across devices.
         .route("/v2/settings", get(routes::get_settings))

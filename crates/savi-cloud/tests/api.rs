@@ -213,3 +213,200 @@ async fn info_reports_version_and_build_stamp_without_auth() {
     assert!(!json["gitSha"].as_str().unwrap().is_empty());
     assert!(!json["builtAt"].as_str().unwrap().is_empty());
 }
+
+// ── Engaged learning time (SV-21) ───────────────────────────────────────────
+
+const T0: i64 = 1_753_189_200_000; // a 15-minute bucket boundary in UTC
+
+fn session(id: &str, kind: &str, started_at_ms: i64, engaged_ms: i64) -> serde_json::Value {
+    serde_json::json!({
+        "id": id,
+        "kind": kind,
+        "lang": "es",
+        "source": "watch:netflix:80209013",
+        "engagedMs": engaged_ms,
+        "startedAtMs": started_at_ms,
+        "endedAtMs": started_at_ms + engaged_ms,
+        "tzOffsetMin": -180,
+        "createdAtMs": started_at_ms + engaged_ms,
+    })
+}
+
+#[tokio::test]
+async fn ingest_then_read_engagement_buckets() {
+    let app = app();
+
+    let (status, body) = send(
+        &app,
+        post(
+            "/v2/events",
+            serde_json::json!({
+                "sessions": [
+                    session("s1", "watch", T0, 120_000),
+                    session("s2", "watch", T0 + 60_000, 60_000),
+                    session("s3", "listen", T0 + 120_000, 90_000),
+                    // Next 15-minute bucket.
+                    session("s4", "watch", T0 + 15 * 60_000, 30_000),
+                ]
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["stored"], 4);
+
+    let (status, report) = send(
+        &app,
+        get(&format!("/v2/stats/engagement?fromMs={}&toMs={}", T0 - 1, T0 + 3_600_000)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    assert_eq!(report["bucketMs"], 900_000);
+    // Sparse and grouped by (bucket, kind): the two `watch` sessions in the
+    // first bucket merge; `listen` stays its own row even though it is the
+    // same episode, because kind is the depth axis.
+    let buckets = report["buckets"].as_array().unwrap();
+    assert_eq!(buckets.len(), 3);
+    assert_eq!(buckets[0]["bucketStartMs"], T0);
+    assert_eq!(buckets[0]["kind"], "watch");
+    assert_eq!(buckets[0]["engagedMs"], 180_000);
+    assert_eq!(buckets[1]["kind"], "listen");
+    assert_eq!(buckets[1]["engagedMs"], 90_000);
+    assert_eq!(buckets[2]["bucketStartMs"], T0 + 15 * 60_000);
+
+    assert_eq!(report["totals"]["watchMs"], 210_000);
+    assert_eq!(report["totals"]["listenMs"], 90_000);
+    assert_eq!(report["totals"]["flashcardMs"], 0);
+
+    // The same episode under two depths — one source, two entries.
+    let top = report["topSources"].as_array().unwrap();
+    assert_eq!(top.len(), 2);
+    assert_eq!(top[0]["source"], "watch:netflix:80209013");
+    assert_eq!(top[0]["kind"], "watch");
+}
+
+#[tokio::test]
+async fn engagement_never_returns_a_date_string() {
+    // The load-bearing contract: this endpoint does no calendar arithmetic, so
+    // the client can cut local days with a real IANA timezone. A "YYYY-MM-DD"
+    // appearing here would mean the server had picked a timezone for the user.
+    let app = app();
+    send(&app, post("/v2/events", serde_json::json!({ "sessions": [session("s1", "watch", T0, 60_000)] })))
+        .await;
+
+    let (_, report) = send(
+        &app,
+        get(&format!("/v2/stats/engagement?fromMs={}&toMs={}", T0 - 1, T0 + 3_600_000)),
+    )
+    .await;
+
+    let raw = report.to_string();
+    assert!(
+        !regex_lite_date(&raw),
+        "the stats response must carry only UTC instants, got: {raw}"
+    );
+}
+
+/// Crude "does this look like a YYYY-MM-DD?" scan — no regex dependency needed.
+fn regex_lite_date(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.windows(10).any(|w| {
+        w[..4].iter().all(u8::is_ascii_digit)
+            && w[4] == b'-'
+            && w[5..7].iter().all(u8::is_ascii_digit)
+            && w[7] == b'-'
+            && w[8..10].iter().all(u8::is_ascii_digit)
+    })
+}
+
+#[tokio::test]
+async fn engagement_is_language_scoped_and_window_scoped() {
+    let app = app();
+    let mut ja = session("s-ja", "relisten", T0, 60_000);
+    ja["lang"] = serde_json::json!("ja");
+    send(
+        &app,
+        post(
+            "/v2/events",
+            serde_json::json!({ "sessions": [session("s-es", "watch", T0, 60_000), ja] }),
+        ),
+    )
+    .await;
+
+    let (_, all) =
+        send(&app, get(&format!("/v2/stats/engagement?fromMs={}&toMs={}", T0 - 1, T0 + 60_000))).await;
+    assert_eq!(all["buckets"].as_array().unwrap().len(), 2);
+
+    let (_, es) = send(
+        &app,
+        get(&format!("/v2/stats/engagement?lang=es&fromMs={}&toMs={}", T0 - 1, T0 + 60_000)),
+    )
+    .await;
+    assert_eq!(es["buckets"].as_array().unwrap().len(), 1);
+    assert_eq!(es["totals"]["watchMs"], 60_000);
+
+    // A window that starts after the session excludes it.
+    let (_, later) = send(
+        &app,
+        get(&format!("/v2/stats/engagement?fromMs={}&toMs={}", T0 + 1, T0 + 60_000)),
+    )
+    .await;
+    assert!(later["buckets"].as_array().unwrap().is_empty());
+    assert_eq!(later["totals"]["watchMs"], 0);
+}
+
+#[tokio::test]
+async fn engagement_rejects_an_inverted_or_oversized_window() {
+    let app = app();
+
+    let (status, _) =
+        send(&app, get(&format!("/v2/stats/engagement?fromMs={}&toMs={}", T0, T0))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let three_years = 3 * 365 * 86_400_000i64;
+    let (status, _) = send(
+        &app,
+        get(&format!("/v2/stats/engagement?fromMs=0&toMs={three_years}")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "the one unbounded-work surface needs a ceiling");
+}
+
+#[tokio::test]
+async fn engagement_requires_auth_and_is_per_user() {
+    let app = app();
+    let unauthed = Request::builder()
+        .uri(&format!("/v2/stats/engagement?fromMs=0&toMs={}", T0 + 1))
+        .body(Body::empty())
+        .unwrap();
+    let (status, _) = send(&app, unauthed).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    send(&app, post("/v2/events", serde_json::json!({ "sessions": [session("s1", "watch", T0, 60_000)] })))
+        .await;
+
+    let other = Request::builder()
+        .uri(&format!("/v2/stats/engagement?fromMs={}&toMs={}", T0 - 1, T0 + 60_000))
+        .header(header::AUTHORIZATION, "Bearer dev:khalifa")
+        .body(Body::empty())
+        .unwrap();
+    let (status, report) = send(&app, other).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(report["buckets"].as_array().unwrap().is_empty(), "another user sees nothing");
+}
+
+#[tokio::test]
+async fn replaying_a_session_batch_credits_it_once() {
+    let app = app();
+    let batch = serde_json::json!({ "sessions": [session("s1", "watch", T0, 120_000)] });
+
+    let (_, first) = send(&app, post("/v2/events", batch.clone())).await;
+    assert_eq!(first["stored"], 1);
+    let (_, again) = send(&app, post("/v2/events", batch)).await;
+    assert_eq!(again["stored"], 0, "a retried push must not double-credit minutes of learning");
+
+    let (_, report) =
+        send(&app, get(&format!("/v2/stats/engagement?fromMs={}&toMs={}", T0 - 1, T0 + 60_000))).await;
+    assert_eq!(report["totals"]["watchMs"], 120_000);
+}

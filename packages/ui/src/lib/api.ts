@@ -29,7 +29,10 @@ import type {
   TranslateResponse,
   WordsBuckets,
   WordsReport,
+  EventBatchPayload,
+  PushResponse,
 } from "./types";
+import type { EngagementReport } from "./localDays";
 
 // Default storage keys (the cloud client's). Every ApiClient instance MUST get
 // its own `storagePrefix` — two instances sharing keys silently clobber each
@@ -306,6 +309,31 @@ export class ApiClient {
 
   postFlag(payload: FlagPayload): Promise<FlagResponse> {
     return this.postJson<FlagResponse>("/v2/events/flag", payload);
+  }
+
+  /** Idempotent batch ingest — the whole sync protocol. The UI only ever
+   *  pushes `sessions`; encounters and actions reach the cloud through the
+   *  daemon's outbox, drained by the desktop shell. */
+  postEvents(batch: EventBatchPayload): Promise<PushResponse> {
+    return this.postJson<PushResponse>("/v2/events", batch);
+  }
+
+  /** Engaged time in UTC buckets. Deliberately takes UTC instants and returns
+   *  no date strings — the caller cuts local days with `foldToLocalDays`,
+   *  which is the only layer that knows the viewer's real IANA timezone. */
+  engagementStats(params: {
+    lang?: string;
+    fromMs: number;
+    toMs: number;
+    bucketMs?: number;
+  }): Promise<EngagementReport> {
+    const q = new URLSearchParams({
+      fromMs: String(params.fromMs),
+      toMs: String(params.toMs),
+    });
+    if (params.lang) q.set("lang", params.lang);
+    if (params.bucketMs !== undefined) q.set("bucketMs", String(params.bucketMs));
+    return this.getJson<EngagementReport>(`/v2/stats/engagement?${q.toString()}`);
   }
 
   markKnown(payload: MarkKnownPayload): Promise<MarkKnownResponse> {

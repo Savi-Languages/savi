@@ -19,6 +19,9 @@ import type {
   HeardTextResponse,
   MarkKnownPayload,
   MarkKnownResponse,
+  EngagementSessionPayload,
+  EventBatchPayload,
+  PushResponse,
 } from "./types";
 
 // ── Event shapes ─────────────────────────────────────────────────────────
@@ -29,6 +32,9 @@ export interface QueuePayloadMap {
   heardText: HeardTextPayload;
   flag: FlagPayload;
   markKnown: MarkKnownPayload;
+  /** Engaged learning time (SV-21). Cloud-bound: unlike heard/flag there is
+   *  no daemon on web, and the relisten player runs on both hosts. */
+  session: EngagementSessionPayload;
 }
 
 export type QueuedEventKind = keyof QueuePayloadMap;
@@ -43,6 +49,7 @@ export interface EventPoster {
   postHeardText(payload: HeardTextPayload): Promise<HeardTextResponse>;
   postFlag(payload: FlagPayload): Promise<FlagResponse>;
   markKnown(payload: MarkKnownPayload): Promise<MarkKnownResponse>;
+  postEvents(batch: EventBatchPayload): Promise<PushResponse>;
 }
 
 // ── Stores ───────────────────────────────────────────────────────────────
@@ -219,7 +226,8 @@ export class OfflineQueue {
 
 // Route by destination: heard/flag are LOCAL re-listen playback events (the
 // daemon records them into its outbox); heardText is the Drive-sourced
-// equivalent tokenized in the CLOUD; markKnown is a words action (the cloud).
+// equivalent tokenized in the CLOUD; markKnown is a words action (the cloud);
+// session is engaged time, cloud-bound because web has no daemon at all.
 async function postEvent(
   cloudApi: EventPoster,
   daemonApi: EventPoster,
@@ -237,6 +245,9 @@ async function postEvent(
       return;
     case "markKnown":
       await cloudApi.markKnown(event.payload);
+      return;
+    case "session":
+      await cloudApi.postEvents({ sessions: [event.payload] });
       return;
   }
 }
