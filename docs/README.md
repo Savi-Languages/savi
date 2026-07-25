@@ -62,10 +62,12 @@ punctuation, proper nouns, numerals, and other function words are dropped as
 noise. Exposure counts and reports are over **reportable tokens only** — when a
 doc says "tokens seen" or a comprehension denominator, it means these.
 
-### The two event streams (the source of truth)
+### The three event streams (the source of truth)
 
-Both are append-only, and every row carries a **client-generated UUID** so
-re-sending the same event is a harmless no-op (idempotent):
+All three are append-only, and every row carries a **client-generated UUID** so
+re-sending the same event is a harmless no-op (idempotent). They answer three
+different questions — *what did you meet*, *what did you decide*, *how long were
+you engaged*:
 
 - **`TokenEncounter`** — one Level-1 raw **surface**-token encounter: *this
   surface was heard/read at this time, from this source*. High-volume; on the
@@ -74,6 +76,47 @@ re-sending the same event is a harmless no-op (idempotent):
 - **`LearningAction`** — a deliberate or imported, already-**lemma**-resolved
   event: the user **flagged** a word, **mined** it, **marked it known**, or an
   **Anki** card was imported (`anki_seed`).
+- **`EngagementSession`** — one contiguous block of actively-engaged time
+  (SV-21). Neither stream above can express this: an encounter is an instant,
+  and attentive listening that turns up no new vocabulary emits nothing at all.
+
+All three ride the same `EventBatch` on `POST /v2/events`, and every array on it
+is optional — the streams version independently.
+
+#### Engaged time
+
+- **Engagement session** — a block of engaged time at a single **activity
+  kind**, carrying accrued `engagedMs` (*not* the wall span: a block the user
+  half-ignored is worth less than the clock on the wall). Emitted in chunks of
+  at most **5 minutes**, because ingest is idempotent on the UUID and a
+  re-send carrying a larger total would be silently dropped — so sessions are
+  never revised, only summed. Not to be confused with a **capture session**
+  below, which is about recording audio.
+- **Activity kind** — encodes **processing depth**, shallowest last:
+  `flashcard` (deliberate retrieval) → `watch` (subtitled video, tab visible
+  and focused — including a paused video the user is actively working on) →
+  `relisten` (the condensed-episode player) → `listen` (video playing while the
+  tab is hidden or unfocused, so only the audio is reaching them) → `ambient`
+  (picked up by the OS tap). The session's `source` string carries the
+  orthogonal *method* axis (`watch:<episodeId>`, `relisten:<episodeId>`, …), so
+  the same episode can appear as both `watch` and `listen` time.
+- **Engaged vs elapsed.** Time accrues while media is playing, or while it is
+  paused and the user has interacted within the last minute (hovering a word
+  for a gloss is studying). A paused, unfocused window accrues nothing.
+
+#### Time is UTC, always
+
+Every instant in the system is **epoch milliseconds** — absolute and zone-free.
+No date string and no `timestamptz` is ever stored or returned. Level 2 folds
+engaged time into fixed **15-minute UTC buckets**; the **client** cuts local
+days out of those using a real IANA timezone, which is the only layer that can
+get DST and half-hour zones right. 15 minutes works because every UTC offset in
+use is a whole multiple of it, so any local midnight lands on a bucket edge.
+
+Each session also stores the device's `tzOffsetMin` at capture time, so a client
+can render "the local day where I was then" and relocating never retroactively
+re-buckets past days. Note that `exposureDays` on the words report predates this
+and still counts **UTC** days.
 
 ### Word state: buckets
 

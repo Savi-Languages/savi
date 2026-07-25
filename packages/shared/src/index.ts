@@ -101,6 +101,82 @@ export interface LearningAction {
   createdAtMs: number;
 }
 
+// ── Engaged time (SV-21; engagement.rs) ─────────────────────────────────
+// The third source stream. Neither stream above can express duration: an
+// encounter is an instant, and attentive listening that turns up no new
+// vocabulary emits nothing at all.
+
+/** What the user was doing — and so how deeply they were processing the
+ *  language. Ordered shallowest-last (the depth ladder). */
+export type ActivityKind =
+  /** Deliberate retrieval practice — an SRS card session. */
+  | "flashcard"
+  /** Subtitled video, tab visible AND focused. Also a PAUSED video the user is
+   *  actively working on (hovering a word for a gloss) — that is studying. */
+  | "watch"
+  /** The Savi condensed-episode player. */
+  | "relisten"
+  /** Video playing while the tab is hidden/unfocused — only the audio reaches
+   *  them, so the depth is not comparable to "watch". */
+  | "listen"
+  /** Incidental exposure via the OS audio tap. */
+  | "ambient";
+
+/** One contiguous block of actively-engaged time.
+ *
+ *  Emitted in chunks of at most 5 minutes: ingest is idempotent on the UUID, so
+ *  a re-send carrying a larger total would be silently dropped — sessions are
+ *  never revised, only summed. */
+export interface EngagementSession {
+  id: string;
+  kind: ActivityKind;
+  lang: string;
+  /** The orthogonal *method* axis, where `kind` is the *depth* axis:
+   *  "watch:<episodeId>" | "relisten:<episodeId>" | "flashcard:<sessionId>" |
+   *  "ambient:<bundleId>". */
+  source: string | null;
+  /** ACCRUED engaged time, not the wall span. */
+  engagedMs: number;
+  /** Epoch ms (UTC) of the first accrual — the attribution anchor. */
+  startedAtMs: number;
+  /** Epoch ms (UTC) of the last accrual. */
+  endedAtMs: number;
+  /** The device's UTC offset in MINUTES EAST of UTC at capture time
+   *  (`-new Date().getTimezoneOffset()`; -180 in Buenos Aires). Lets a client
+   *  attribute a session to the local day it actually happened on, so moving
+   *  timezones never re-buckets history. Absent on older clients (default 0). */
+  tzOffsetMin?: number;
+  createdAtMs: number;
+}
+
+// ── Level-2 engagement projections ──────────────────────────────────────
+// The server does UTC only: no date strings, no calendar arithmetic. Clients
+// cut local days out of these buckets with a real IANA timezone.
+
+/** Engaged ms for one (bucket, kind) pair. Sparse — empty buckets are absent. */
+export interface EngagementBucket {
+  /** Epoch ms (UTC) of the bucket start; a multiple of the bucket width. */
+  bucketStartMs: number;
+  kind: ActivityKind;
+  engagedMs: number;
+}
+
+/** Totals per kind. Explicit fields, not a map, so adding a sixth ActivityKind
+ *  is a compile error here rather than a silently-missing zero in a chart. */
+export interface EngagementByKind {
+  flashcardMs: number;
+  watchMs: number;
+  relistenMs: number;
+  listenMs: number;
+  ambientMs: number;
+}
+
+export interface SourceTotal {
+  source: string;
+  kind: ActivityKind;
+  engagedMs: number;
+}
+
 // ── Sync wire types (sync.rs) ───────────────────────────────────────────
 // Push-only: a client POSTs a batch (idempotent on the client UUID). There is
 // no pull and no cursor — clients read derived state (Level-2) from the cloud.
@@ -110,6 +186,9 @@ export interface LearningAction {
 export interface EventBatch {
   encounters: TokenEncounter[];
   actions: LearningAction[];
+  /** Engaged-time blocks. Optional on the wire: every array defaults, so the
+   *  three streams version independently. */
+  sessions?: EngagementSession[];
 }
 
 export interface PushResponse {
