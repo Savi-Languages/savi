@@ -137,7 +137,7 @@ pub async fn post_heard(
         }
     }
     let lemmas = encounters.len();
-    state.store.ingest(&user, EventBatch { encounters, actions: vec![] }).await?;
+    state.store.ingest(&user, EventBatch { encounters, ..Default::default() }).await?;
     Ok(Json(serde_json::json!({ "lemmas": lemmas })))
 }
 
@@ -200,7 +200,7 @@ pub async fn post_mark_known(
     let action = LearningAction::marked_known(&body.lang, &body.lemma);
     state
         .store
-        .ingest(&user, EventBatch { encounters: vec![], actions: vec![action] })
+        .ingest(&user, EventBatch { actions: vec![action], ..Default::default() })
         .await?;
     Ok(Json(serde_json::json!({ "ok": true })))
 }

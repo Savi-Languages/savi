@@ -1203,6 +1203,8 @@ struct OutboxAck {
     encounter_ids: Vec<String>,
     #[serde(default)]
     action_ids: Vec<String>,
+    #[serde(default)]
+    session_ids: Vec<String>,
 }
 
 /// Outbox drain (push-only sync). The client (the desktop shell) reads pending
@@ -1218,7 +1220,8 @@ async fn get_outbox(
     let store = state.store.lock().unwrap();
     let encounters = store.pending_encounters(limit)?;
     let actions = store.pending_actions(limit)?;
-    Ok(Json(savi_core::sync::EventBatch { encounters, actions }))
+    let sessions = store.pending_sessions(limit)?;
+    Ok(Json(savi_core::sync::EventBatch { encounters, actions, sessions }))
 }
 
 /// Mark outbox rows the cloud has accepted as synced. Idempotent.
@@ -1229,6 +1232,7 @@ async fn post_outbox_ack(
     let store = state.store.lock().unwrap();
     store.mark_encounters_synced(&body.encounter_ids)?;
     store.mark_actions_synced(&body.action_ids)?;
+    store.mark_sessions_synced(&body.session_ids)?;
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 

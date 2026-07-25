@@ -25,9 +25,14 @@
   ],
   "actions": [
     { "id": "…", "kind": "flagged", "lang": "ja", "lemma": "容疑者", "pos": null, "source": null, "intervalDays": null, "occurredAtMs": 2, "createdAtMs": 2 }
+  ],
+  "sessions": [
+    { "id": "…", "kind": "watch", "lang": "es", "source": "watch:netflix:80209013", "engagedMs": 300000, "startedAtMs": 3, "endedAtMs": 300003, "tzOffsetMin": -180, "createdAtMs": 300003 }
   ]
 }
 ```
+
+> **Clients must count every array.** A batch may legitimately carry *only* `sessions` — a stretch of attentive watching produces engaged time even when it turns up no new vocabulary. A drain loop that sizes the batch as `encounters + actions` reads such a batch as empty and never pushes it, so engaged time silently never syncs.
 
 | Status | When |
 | --- | --- |
@@ -37,7 +42,7 @@
 
 ## Behaviour
 
-Reads `EventStore::pending_encounters(limit)` + `pending_actions(limit)` — rows still `sync_status = 'pending'`. The **client** (the desktop shell) pushes this batch to the cloud's [`POST /v2/events`](../cloud-api/post-events.md) under the user's Supabase token, then calls [`POST /v2/outbox/ack`](post-outbox-ack.md) with the ids the cloud accepted. Push is idempotent on the client UUID, so a crash between push and ack is safe (re-push dedupes server-side). The daemon holds no cloud credential.
+Reads `EventStore::pending_encounters(limit)` + `pending_actions(limit)` + `pending_sessions(limit)` — rows still `sync_status = 'pending'`. The **client** (the desktop shell) pushes this batch to the cloud's [`POST /v2/events`](../cloud-api/post-events.md) under the user's Supabase token, then calls [`POST /v2/outbox/ack`](post-outbox-ack.md) with the ids the cloud accepted. Push is idempotent on the client UUID, so a crash between push and ack is safe (re-push dedupes server-side). The daemon holds no cloud credential.
 
 ## Related
 

@@ -44,7 +44,72 @@ describe("drainCycle", () => {
     expect(JSON.parse(calls[2].init!.body as string)).toEqual({
       encounterIds: ["e1", "e2"],
       actionIds: ["a1"],
+      sessionIds: [],
     });
+  });
+
+  it("drains a SESSIONS-ONLY batch (engaged time must not be stranded)", async () => {
+    // The trap this guards: `moved` used to count only encounters + actions,
+    // so an outbox holding nothing but engagement sessions looked empty, the
+    // push was skipped, and engaged time silently never synced.
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    const batch = { encounters: [], actions: [], sessions: [{ id: "s1" }, { id: "s2" }] };
+    const fetchFn = vi.fn(async (url: unknown, init?: RequestInit) => {
+      const u = String(url);
+      calls.push({ url: u, init });
+      if (u.includes("/v2/outbox?")) return res(batch);
+      if (u.endsWith("/v2/events")) return res({ stored: 2, maxSeq: 2 });
+      if (u.endsWith("/v2/outbox/ack")) return res({ ok: true });
+      throw new Error(`unexpected ${u}`);
+    }) as unknown as typeof fetch;
+
+    const moved = await drainCycle(deps({ fetchFn }));
+
+    expect(moved).toBe(2);
+    expect(calls.map((c) => c.url)).toEqual([
+      "http://localhost:4670/v2/outbox?limit=500",
+      "https://cloud.example/v2/events",
+      "http://localhost:4670/v2/outbox/ack",
+    ]);
+    expect(JSON.parse(calls[1].init!.body as string)).toEqual(batch);
+  });
+
+  it("acks session ids — otherwise the drain loop spins forever", async () => {
+    // Counting sessions in `moved` WITHOUT acking them is worse than not
+    // counting them at all: startPushLoop drains `for(;;)` until a cycle moves
+    // zero, so perpetually-pending rows would pin a core.
+    const acks: unknown[] = [];
+    const batch = {
+      encounters: [{ id: "e1" }],
+      actions: [],
+      sessions: [{ id: "s1" }, { id: "s2" }],
+    };
+    const fetchFn = vi.fn(async (url: unknown, init?: RequestInit) => {
+      const u = String(url);
+      if (u.includes("/v2/outbox?")) return res(batch);
+      if (u.endsWith("/v2/events")) return res({ stored: 3, maxSeq: 3 });
+      if (u.endsWith("/v2/outbox/ack")) {
+        acks.push(JSON.parse(init!.body as string));
+        return res({ ok: true });
+      }
+      throw new Error(`unexpected ${u}`);
+    }) as unknown as typeof fetch;
+
+    expect(await drainCycle(deps({ fetchFn }))).toBe(3);
+    expect(acks).toEqual([{ encounterIds: ["e1"], actionIds: [], sessionIds: ["s1", "s2"] }]);
+  });
+
+  it("tolerates an outbox response with no sessions key (older daemon)", async () => {
+    // A daemon predating SV-21 omits the array entirely; reading `.length` off
+    // undefined would throw and wedge the whole drain, including words.
+    const batch = { encounters: [{ id: "e1" }], actions: [] };
+    const fetchFn = vi.fn(async (url: unknown) => {
+      const u = String(url);
+      if (u.includes("/v2/outbox?")) return res(batch);
+      return res({ ok: true });
+    }) as unknown as typeof fetch;
+
+    expect(await drainCycle(deps({ fetchFn }))).toBe(1);
   });
 
   it("no-ops on an empty outbox (no push, no ack)", async () => {

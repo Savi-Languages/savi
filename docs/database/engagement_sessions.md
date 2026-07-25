@@ -1,0 +1,57 @@
+# Table: `engagement_sessions`
+
+> New here? See the [concepts primer](../README.md).
+
+> How long the user was actually **engaged**, and how deeply. Each row is one contiguous block of actively-engaged time at a single **activity kind** (`flashcard` / `watch` / `relisten` / `listen` / `ambient`). The other two streams cannot express this: a [`token_encounters`](./token_encounters.md) row is an *instant*, and a stretch of attentive listening that turns up no new vocabulary writes no rows at all. Added by SV-21.
+
+- **Lives in:** both — local SQLite (daemon) and cloud Postgres (savi-cloud)
+- **Defined in:** `crates/savi-daemon/src/store.rs` (SQLite, user_version 6) and `crates/savi-cloud/migrations/0005_engagement_sessions.sql` (Postgres)
+- **Status:** active
+- **Append-only / mutable:** append-only, immutable. Client-generated UUID `id`; sessions are never revised, only summed — see Semantics.
+
+## Columns
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `id` | TEXT | no | PRIMARY KEY. Client-generated UUIDv4 — the idempotency key. |
+| `user_id` | TEXT | no | **Cloud-only.** Owner of the event; not present locally, not part of the wire payload. |
+| `seq` | BIGINT | no | **Cloud-only.** `DEFAULT nextval('events_seq')` — the same sequence the other two event tables use, so global ingest order spans all three. |
+| `kind` | TEXT | no | The **processing depth** axis: `flashcard` (deliberate retrieval) → `watch` (subtitled video, tab visible *and* focused) → `relisten` (condensed-episode player) → `listen` (video playing while the tab is hidden/unfocused — audio only) → `ambient` (OS tap). Mirrors savi-core's `ActivityKind` (snake_case canon). |
+| `lang` | TEXT | no | BCP-47-ish code, e.g. `ja`, `es`. |
+| `source` | TEXT | yes | The orthogonal **method** axis: `watch:<episodeId>`, `relisten:<episodeId>`, `flashcard:<sessionId>`, `ambient:<bundleId>`. The same episode legitimately appears under two kinds — watched for a while, then heard from a background tab. |
+| `engaged_ms` | INTEGER (SQLite) / BIGINT (PG) | no | **Accrued** engaged milliseconds — *not* the wall span. A block the user half-ignored is worth less than the clock on the wall. Invariant `engaged_ms <= ended_at_ms - started_at_ms` is enforced at both write points. |
+| `started_at_ms` | INTEGER / BIGINT | no | Epoch ms (**UTC**) of the first accrual. The attribution anchor — plays the `occurred_at_ms` role the other streams use. |
+| `ended_at_ms` | INTEGER / BIGINT | no | Epoch ms (**UTC**) of the last accrual. |
+| `tz_offset_min` | INTEGER | no (default `0`) | The device's UTC offset in **minutes east of UTC** at capture time (`-180` in Buenos Aires). See Semantics — this is the one column that cannot be reconstructed later. |
+| `created_at_ms` | INTEGER / BIGINT | no | When the row was authored on the client. |
+| `sync_status` | TEXT | no | **Local-only.** Outbox state; `DEFAULT 'pending'`, flipped to `'synced'` on cloud ack. |
+| `sync_attempts` | INTEGER | no | **Local-only.** `DEFAULT 0`. |
+| `synced_at_ms` | INTEGER | yes | **Local-only.** NULL until synced. |
+
+## Indexes
+
+- **Local SQLite**
+  - `idx_engagement_sessions_lang (lang, started_at_ms)` — serves the local windowed read (`sessions_between`).
+  - `idx_engagement_sessions_outbox (sync_status, created_at_ms)` — serves the outbox drain (`pending` rows oldest-first).
+- **Cloud Postgres**
+  - `idx_eng_user_seq (user_id, seq)` — global ingest order.
+  - `idx_eng_user_started (user_id, started_at_ms)` — serves the stats window read.
+  - `idx_eng_user_lang_started (user_id, lang, started_at_ms)` — the same read scoped to one language (what the Stats page always asks for).
+
+## Semantics
+
+- **Time is UTC, always.** Every instant is epoch milliseconds — deliberately `BIGINT`, never `timestamptz`. The server performs **no calendar arithmetic and returns no date strings**: Level 2 folds these rows into fixed 15-minute UTC buckets, and the *client* cuts local days out of those with a real IANA timezone. That is the only layer that can get DST and half-hour zones right; doing it server-side would mean bundling a tzdata copy that goes stale. 15 minutes works as the grain because every UTC offset in use is a whole multiple of it (+05:30, +05:45, +12:45), so any local midnight lands exactly on a bucket edge.
+- **Why `tz_offset_min` is stored.** It cannot be backfilled onto append-only history. With it, a client can render *"the local day where I was at the time"*; without it, only *"the local day where I am now"* is expressible — and then moving timezones retroactively re-buckets every past day, silently breaking or inventing a streak.
+- **Sessions are chunked, never revised.** Ingest is idempotent on the UUID (`INSERT OR IGNORE` / `ON CONFLICT DO NOTHING`), so a re-send carrying a *larger* `engaged_ms` would be silently dropped and the smallest partial would win. Growing a row in place would also violate hard constraint #3. So the client emits a fresh UUID at most every **5 minutes** and Level 2 sums them. A hard crash therefore loses at most 5 minutes of credit, and the same bound caps the error when a session straddles local midnight.
+- **Day attribution.** A session's whole `engaged_ms` is credited to the day containing its `started_at_ms`. The 5-minute cap bounds the midnight-straddle error; proportional splitting isn't worth the complexity.
+- **Clamped, never rejected.** `EngagementSession::sanitize` runs at both write points (daemon route and cloud ingest). Rows carry minutes of credit each, so a buggy client could distort every stat — but *refusing* a row would wedge the daemon outbox, which retries until acked. So values are clamped (cap at 5 min and at the wall span, with 5 s of grace for drift between the monotonic accrual clock and the wall stamps; `tz_offset_min` to ±14 h; a `started_at_ms` more than 24 h in the future pulled back to now) and a row left with no positive credit is dropped but still counted as stored so the client acks it.
+- **A backward clock step keeps its credit.** If `ended_at_ms < started_at_ms` the wall stamps are incoherent, but `engaged_ms` accrues from a *monotonic* clock and survives exactly that — so the duration is kept and the span rebuilt as `started_at_ms + engaged_ms`.
+- **Local ↔ cloud differences:** the cloud row adds `user_id` and `seq`; the local row adds the outbox columns. The wire payload (`EngagementSession`) carries neither set.
+
+## Related
+
+- Cloud ingest: [`POST /v2/events`](../cloud-api/post-events.md)
+- Daemon write: [`POST /v2/events/session`](../daemon-api/post-events-session.md)
+- Cloud Level-2 read: [`GET /v2/stats/engagement`](../cloud-api/get-stats-engagement.md)
+- Outbox drain: [`GET /v2/outbox`](../daemon-api/get-outbox.md), [`POST /v2/outbox/ack`](../daemon-api/post-outbox-ack.md)
+- Companion streams: [`token_encounters`](./token_encounters.md), [`learning_actions`](./learning_actions.md); ingest order: [`events_seq`](./events_seq.md)
