@@ -25,6 +25,11 @@ export interface EpisodeSummary {
    * with the profile's UI language; the library groups by this, falling back
    * to the (sanitized) show folder where absent. */
   showId?: string | null;
+  /** When the episode's deliverable was last written (daemon: sidecar mtime;
+   *  Drive: the file's createdTime). Absent on older daemons and on cached
+   *  summaries — sorts LAST rather than first, so a missing timestamp can't
+   *  masquerade as brand new. */
+  createdAtMs?: number | null;
 }
 
 export interface EpisodesResponse {

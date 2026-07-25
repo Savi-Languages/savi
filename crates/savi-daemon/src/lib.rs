@@ -535,6 +535,15 @@ pub struct EpisodeSummary {
     /// drift with the profile's UI language; clients group the library by
     /// this, falling back to the (sanitized) show folder where absent.
     pub show_id: Option<String>,
+    /// When this episode's deliverable was last written, from the sidecar's
+    /// mtime (`null` if unreadable). The library had NO timestamp at all
+    /// before SV-22, so "newest first" was impossible.
+    ///
+    /// Deliberately the sidecar mtime rather than the newest take's
+    /// `created_at_ms`: takes live in separate per-take files, so reading them
+    /// would turn one listing into an extra file read per take. The rebuild
+    /// time tracks capture recency closely enough to sort by.
+    pub created_at_ms: Option<i64>,
 }
 
 async fn list_episodes(
@@ -591,6 +600,11 @@ fn push_episode(
     // with its show after a display-name change.
     let show = meta.and_then(|m| m.show.clone()).or_else(|| sidecar.show.clone());
     let show_id = meta.and_then(|m| m.show_id.clone()).or_else(|| sidecar.show_id.clone());
+    let created_at_ms = std::fs::metadata(state.sidecar_path(&id))
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as i64);
     episodes.push(EpisodeSummary {
         title: sidecar.title.clone(),
         lang: sidecar.lang.clone(),
@@ -600,6 +614,7 @@ fn push_episode(
         capture_id,
         show,
         show_id,
+        created_at_ms,
         id,
     });
 }

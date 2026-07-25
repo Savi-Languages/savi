@@ -24,6 +24,12 @@ export interface DriveEpisode {
    *  loop backfills them. */
   show: string | null;
   showId: string | null;
+  /** Drive's `createdTime` for the audio file, as epoch ms — the upload
+   *  moment, which is the closest thing a synced episode has to a capture
+   *  date. `null` when Drive omitted it. Lets the shows grid sort synced
+   *  episodes alongside local ones (SV-22). Optional, matching
+   *  EpisodeSummary: pre-SV-22 cached rows simply don't carry it. */
+  createdAtMs?: number | null;
   audioFileId: string;
   sidecarFileId: string;
   subtitlesFileId: string | null;
@@ -73,6 +79,7 @@ export function assembleDriveEpisodes(files: DriveFile[]): DriveEpisode[] {
       durationMs: props.saviDurationMs ? Number(props.saviDurationMs) : 0,
       show: props.saviShow ?? null,
       showId: props.saviShowId ?? null,
+      createdAtMs: audio.createdTime ? Date.parse(audio.createdTime) || null : null,
       audioFileId: audio.id,
       sidecarFileId: sidecar.id,
       subtitlesFileId: kinds.get("subtitles")?.id ?? null,
@@ -107,6 +114,7 @@ export function driveLibraryEpisode(ep: DriveEpisode): LibraryEpisode {
     takeCount: 1,
     show: ep.show,
     showId: ep.showId,
+    createdAtMs: ep.createdAtMs,
     source: "drive",
     drive: ep,
   };
