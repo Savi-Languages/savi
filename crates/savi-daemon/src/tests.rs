@@ -1732,6 +1732,7 @@ async fn capture_take(
     env: &TestEnv,
     episode_id: &str,
     show: &str,
+    show_id: Option<&str>,
     title: &str,
     seg_media_ms: i64,
     tone_secs: u32,
@@ -1741,7 +1742,10 @@ async fn capture_take(
         env,
         post_json(
             "/v2/capture/start",
-            serde_json::json!({ "episodeId": episode_id, "show": show, "title": title, "lang": "xx" }),
+            serde_json::json!({
+                "episodeId": episode_id, "show": show, "showId": show_id,
+                "title": title, "lang": "xx"
+            }),
         ),
     )
     .await;
@@ -1807,7 +1811,7 @@ async fn takes_accumulate_across_captures_and_dashboard_edits_rebuild() {
     let id = "Takes%20Show%2FMulti";
 
     // First watch: media 0..2s, one line ("uno") inside it.
-    let b1 = capture_take(&env, "netflix:takes-ep", "Takes Show", "Multi", 0, 2, "1\n00:00:00,500 --> 00:00:01,500\nuno\n").await;
+    let b1 = capture_take(&env, "netflix:takes-ep", "Takes Show", None, "Multi", 0, 2, "1\n00:00:00,500 --> 00:00:01,500\nuno\n").await;
     assert_eq!(b1["episodeId"], "Takes Show/Multi");
 
     let find_ep = |listing: &serde_json::Value| -> serde_json::Value {
@@ -1825,7 +1829,7 @@ async fn takes_accumulate_across_captures_and_dashboard_edits_rebuild() {
     // Second watch of the SAME episode: media 1..3s (overlaps 1..2s) + a new
     // line ("dos") at 2.6..3.0s that only the second take's audio covers.
     let subs2 = "1\n00:00:00,500 --> 00:00:01,500\nuno\n\n2\n00:00:02,600 --> 00:00:03,000\ndos\n";
-    let b2 = capture_take(&env, "netflix:takes-ep", "Takes Show", "Multi", 1000, 2, subs2).await;
+    let b2 = capture_take(&env, "netflix:takes-ep", "Takes Show", None, "Multi", 1000, 2, subs2).await;
     assert_eq!(b2["episodeId"], "Takes Show/Multi", "same episode → same deliverable");
     assert_eq!(b2["totalLines"], 2, "union 0..3s keeps both lines");
 
@@ -2227,4 +2231,138 @@ async fn delete_episode_conflicts_with_an_active_capture() {
     let (status, body) = send(&env, delete_req("/v2/episodes/NineShow%2FConflict")).await;
     assert_eq!(status, StatusCode::CONFLICT, "must refuse mid-capture: {body}");
     assert!(env.state.sidecar_path(&id).exists(), "nothing may be deleted on 409");
+}
+
+// ── Take import (cloud → local merge) ────────────────────────────────────
+
+/// The cross-session merge: day 1's half was synced to the cloud and locally
+/// deleted; day 2 captured only the other half. Importing the synced
+/// deliverable reconstructs it as a take and the rebuild covers BOTH halves.
+#[tokio::test]
+async fn take_import_merges_a_synced_first_half_and_is_idempotent() {
+    if !ffmpeg_available() {
+        eprintln!("skipping take_import test: ffmpeg not on PATH");
+        return;
+    }
+    let env = capture_test_env();
+    let id = "Import%20Show%2FEp";
+
+    // Day 2's LOCAL capture: only the SECOND half (media 3..5s → line "dos").
+    let subs = "1\n00:00:00,500 --> 00:00:01,500\nuno\n\n2\n00:00:03,600 --> 00:00:04,000\ndos\n";
+    let b = capture_take(&env, "netflix:import-ep", "Import Show", None, "Ep", 3000, 2, subs).await;
+    assert_eq!(b["episodeId"], "Import Show/Ep");
+    let (_, ep) = send(&env, get(&format!("/v2/episodes/{id}"))).await;
+    assert_eq!(ep["lines"].as_array().unwrap().len(), 1, "local-only build keeps just 'dos'");
+
+    // The "remote" (day 1) deliverable: 2s of condensed audio whose sidecar
+    // span map says it came from source 0..2s — the window holding "uno".
+    let work = tempfile::tempdir().unwrap();
+    let remote = work.path().join("remote.m4a");
+    let ok = std::process::Command::new("ffmpeg")
+        .args(["-f", "lavfi", "-i", "sine=frequency=550:duration=2", "-c:a", "aac", "-y"])
+        .arg(&remote)
+        .output()
+        .unwrap();
+    assert!(ok.status.success());
+    use base64::Engine as _;
+    let audio_b64 = base64::engine::general_purpose::STANDARD.encode(std::fs::read(&remote).unwrap());
+    let sidecar_json = serde_json::json!({
+        "title": "Ep", "source": null, "lang": "xx",
+        "spans": [{ "sourceStartMs": 0, "sourceEndMs": 2000, "condensedStartMs": 0 }],
+        "lines": []
+    })
+    .to_string();
+
+    let import = serde_json::json!({
+        "sidecarJson": sidecar_json,
+        "audioBase64": audio_b64,
+        "sourceMd5": "remote-md5-1",
+        "createdAtMs": 5,
+    });
+    let (status, body) =
+        send(&env, post_json(&format!("/v2/episodes/{id}/takes/import"), import.clone())).await;
+    assert_eq!(status, StatusCode::OK, "import body: {body}");
+    assert_eq!(body["ok"], true);
+    assert_eq!(body["alreadyImported"], false);
+    assert_eq!(body["coveredMs"], 2000);
+
+    // The rebuilt deliverable covers BOTH halves now.
+    let (_, ep) = send(&env, get(&format!("/v2/episodes/{id}"))).await;
+    assert_eq!(ep["lines"].as_array().unwrap().len(), 2, "merged build has 'uno' AND 'dos'");
+    let (_, takes) = send(&env, get(&format!("/v2/episodes/{id}/takes"))).await;
+    assert_eq!(takes["takes"].as_array().unwrap().len(), 2, "the import is a real take");
+
+    // Same remote file again → recognized, not duplicated.
+    let (status, body) = send(&env, post_json(&format!("/v2/episodes/{id}/takes/import"), import)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["alreadyImported"], true);
+    let (_, takes) = send(&env, get(&format!("/v2/episodes/{id}/takes"))).await;
+    assert_eq!(takes["takes"].as_array().unwrap().len(), 2, "no duplicate take");
+}
+
+#[tokio::test]
+async fn take_import_404s_without_a_local_store() {
+    let env = capture_test_env();
+    let (status, _) = send(
+        &env,
+        post_json(
+            "/v2/episodes/No%20Show%2FNothing/takes/import",
+            serde_json::json!({
+                "sidecarJson": "{}", "audioBase64": "", "sourceMd5": "x"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// The show identity must survive the take store's deletion (audio sync
+/// uploads then deletes local takes): `rebuild_deliverable` stamps
+/// show/showId into the sidecar, and the listing falls back to it — so a
+/// renamed show never splits into two groups just because the older
+/// episodes' stores are gone.
+#[tokio::test]
+async fn listing_keeps_show_identity_after_the_take_store_is_gone() {
+    if !ffmpeg_available() {
+        eprintln!("skipping show-identity test: ffmpeg not on PATH");
+        return;
+    }
+    let env = capture_test_env();
+    let subs = "1\n00:00:00,500 --> 00:00:01,500\nhola\n";
+    let b = capture_take(
+        &env, "netflix:sid-ep", "Stamp Show", Some("netflix:80209013"), "Ep", 0, 2, subs,
+    )
+    .await;
+    assert_eq!(b["episodeId"], "Stamp Show/Ep");
+
+    let find = |listing: &serde_json::Value| -> serde_json::Value {
+        listing["episodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["id"] == "Stamp Show/Ep")
+            .unwrap()
+            .clone()
+    };
+    let (_, listing) = send(&env, get("/v2/episodes")).await;
+    let ep = find(&listing);
+    assert_eq!(ep["show"], "Stamp Show");
+    assert_eq!(ep["showId"], "netflix:80209013");
+
+    // Simulate the post-sync state: the take store is gone, only the
+    // deliverable (audio + sidecar) remains.
+    let store =
+        episode_store::EpisodeStore::find_by_library_id(&env.state.config.library_dir, "Stamp Show/Ep")
+            .unwrap()
+            .unwrap();
+    std::fs::remove_dir_all(
+        env.state.config.library_dir.join(".episodes").join(store.capture_id()),
+    )
+    .unwrap();
+
+    let (_, listing) = send(&env, get("/v2/episodes")).await;
+    let ep = find(&listing);
+    assert_eq!(ep["show"], "Stamp Show", "sidecar fallback keeps the verbatim show");
+    assert_eq!(ep["showId"], "netflix:80209013", "sidecar fallback keeps the stable id");
+    assert_eq!(ep["takeCount"], 1, "store-less episode lists as a single take");
 }

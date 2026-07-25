@@ -885,6 +885,12 @@ pub fn finish_session(
     )?;
     store.write_subtitles(&content, &format)?;
     store.add_take(&take_audio, covered, now_ms())?;
+    // This capture read the show's CURRENT display name — propagate it to the
+    // show's other episodes so the library doesn't mix naming eras after a
+    // profile-language switch.
+    if let (Some(show_id), Some(show)) = (session.show_id.as_deref(), session.show.as_deref()) {
+        EpisodeStore::refresh_show_name(library_dir, show_id, show);
+    }
     let output = rebuild_deliverable(&store, library_dir)?;
 
     // Distinct segments that contributed at least one clip to THIS take (a

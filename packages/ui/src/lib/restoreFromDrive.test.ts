@@ -22,6 +22,8 @@ const episode = (over: Partial<DriveEpisode> = {}): DriveEpisode => ({
   title: "Ep 1",
   lineCount: 5,
   durationMs: 1000,
+  show: null,
+  showId: null,
   audioFileId: "audio-1",
   sidecarFileId: "sidecar-1",
   subtitlesFileId: null,

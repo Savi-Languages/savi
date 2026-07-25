@@ -93,6 +93,8 @@ describe("mergeLibrary", () => {
     title: `Drive ${episodeId}`,
     lineCount: 5,
     durationMs: 500,
+    show: null,
+    showId: null,
     audioFileId: "a",
     sidecarFileId: "s",
     subtitlesFileId: null,

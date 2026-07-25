@@ -318,6 +318,13 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/capture/finish", post(post_capture_finish))
         .route("/v2/episode/transcript", post(post_episode_transcript))
         .route("/v2/episodes/{id}/takes", get(get_takes))
+        // Merge a synced (cloud) deliverable back in as a take, so a partial
+        // re-capture EXPANDS what the cloud already holds instead of replacing
+        // it. Audio rides as base64 in a JSON body, like /restore.
+        .route(
+            "/v2/episodes/{id}/takes/import",
+            post(post_take_import).layer(axum::extract::DefaultBodyLimit::max(96 * 1024 * 1024)),
+        )
         .route("/v2/episodes/{id}/takes/select", post(post_select_takes))
         .route("/v2/episodes/{id}/takes/{takeId}", delete(delete_take))
         .route("/v2/episodes/{id}/takes/{takeId}/audio", get(get_take_audio))
@@ -563,8 +570,12 @@ fn push_episode(
     let meta = stores.get(&id);
     let take_count = meta.map(|m| m.take_count).unwrap_or(1).max(1);
     let capture_id = meta.map(|m| m.capture_id.clone());
-    let show = meta.and_then(|m| m.show.clone());
-    let show_id = meta.and_then(|m| m.show_id.clone());
+    // Show identity: the store is authoritative; a store-less episode (e.g.
+    // restored from cloud sync after its takes were deleted) falls back to
+    // what `rebuild_deliverable` stamped into its sidecar, so it still groups
+    // with its show after a display-name change.
+    let show = meta.and_then(|m| m.show.clone()).or_else(|| sidecar.show.clone());
+    let show_id = meta.and_then(|m| m.show_id.clone()).or_else(|| sidecar.show_id.clone());
     episodes.push(EpisodeSummary {
         title: sidecar.title.clone(),
         lang: sidecar.lang.clone(),
@@ -894,6 +905,90 @@ async fn post_restore(
     .map_err(|e| ApiError::internal(format!("restore write: {e}")))?;
 
     Ok(Json(serde_json::json!({ "ok": true, "episodeId": id })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TakeImportBody {
+    /// The synced sidecar's exact JSON (carries the span map).
+    sidecar_json: String,
+    /// The synced condensed `.m4a`, base64 (standard).
+    audio_base64: String,
+    /// The remote audio file's MD5 — the idempotency key for re-imports.
+    source_md5: String,
+    /// Wall-clock time of the remote copy (take ordering display); now if absent.
+    created_at_ms: Option<i64>,
+}
+
+/// `POST /v2/episodes/{id}/takes/import` — merge a synced (cloud) deliverable
+/// back into the local take store.
+///
+/// The audio-sync client calls this when the cloud's audio differs from the
+/// local build — i.e. a previous watch session was uploaded and its local
+/// artifacts deleted, and a NEW capture of the same episode now exists. The
+/// condensed audio is reconstructed into a media-time-true take via the
+/// sidecar's span map ([`episode_store::reconstruct_media_true`]), appended at
+/// LOWEST priority (local audio wins overlaps; the import fills the gaps), and
+/// the deliverable is rebuilt — so coverage only ever EXPANDS across sessions
+/// and devices, and watching half an episode per day converges on the full
+/// episode. Idempotent on `sourceMd5`; 409 while a capture session is open.
+async fn post_take_import(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    Json(body): Json<TakeImportBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if !valid_id(&id) {
+        return Err(ApiError::bad_request("invalid episode id"));
+    }
+    let library = state.config.library_dir.clone();
+    let Some(store) = episode_store::EpisodeStore::find_by_library_id(&library, &id)? else {
+        return Err(ApiError::not_found(format!("no take store for episode '{id}'")));
+    };
+    if capture::CaptureManager::global(&library).is_active(store.capture_id()) {
+        return Err(ApiError::conflict(format!("capture in progress for '{id}'")));
+    }
+    if store.has_import(&body.source_md5)? {
+        return Ok(Json(serde_json::json!({ "ok": true, "alreadyImported": true })));
+    }
+    let sidecar = serde_json::from_str::<Sidecar>(&body.sidecar_json)
+        .map_err(|e| ApiError::bad_request(format!("invalid sidecar: {e}")))?;
+    use base64::Engine as _;
+    let audio = base64::engine::general_purpose::STANDARD
+        .decode(body.audio_base64.as_bytes())
+        .map_err(|_| ApiError::bad_request("audio is not valid base64"))?;
+    let created_at_ms = body.created_at_ms.unwrap_or_else(episode_store::now_ms);
+    let source_md5 = body.source_md5.clone();
+
+    let mut store = store;
+    let (take_id, covered) = tokio::task::spawn_blocking(
+        move || -> Result<(String, Vec<(i64, i64)>), capture::CaptureError> {
+            let scratch = library.join(format!(".import-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&scratch)?;
+            let result = (|| {
+                let condensed = scratch.join("condensed.m4a");
+                std::fs::write(&condensed, &audio)?;
+                let take = scratch.join("take.m4a");
+                let covered = episode_store::reconstruct_media_true(&sidecar, &condensed, &take)?;
+                let take_id =
+                    store.add_imported_take(&take, covered.clone(), created_at_ms, &source_md5)?;
+                episode_store::rebuild_deliverable(&store, &library)?;
+                Ok((take_id, covered))
+            })();
+            let _ = std::fs::remove_dir_all(&scratch);
+            result
+        },
+    )
+    .await
+    .map_err(|e| ApiError::internal(format!("import task: {e}")))?
+    .map_err(ApiError::from)?;
+
+    let covered_ms: i64 = covered.iter().map(|(a, b)| b - a).sum();
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "alreadyImported": false,
+        "takeId": take_id,
+        "coveredMs": covered_ms,
+    })))
 }
 
 // ── Events ───────────────────────────────────────────────────────────────

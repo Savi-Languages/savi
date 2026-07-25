@@ -250,9 +250,9 @@ once: `openssl rand -base64 32`.
 
 **B. Capture → sync → local delete**
 
-1. Capture (or ingest) an episode. Confirm it does **not** upload within ~10 min
-   of the last take (the quiescence window).
-2. After quiescence, watch the vault appear in drive.google.com at the nested
+1. Capture (or ingest) an episode. It uploads on the next sync cycle (≤ ~1 min
+   after the capture finishes — there is no quiescence window anymore).
+2. Watch the vault appear in drive.google.com at the nested
    path, containing `<Ep>.m4a`, `<Ep>.sidecar.json`, `<Ep>.<srt|vtt|ass>`
    (and `.recap.m4a` if built). Visually confirm the folder/name scheme.
 3. Confirm the local files vanish: `ls "~/Library/Application Support/…/library"`
@@ -273,8 +273,12 @@ once: `openssl rand -base64 32`.
 
 **D. Recapture + revoke + crash-safety**
 
-1. Re-watch the synced episode → the Drive file is **updated in place** (same
-   fileId, new md5), not duplicated.
+1. Re-watch the synced episode → the sync loop first **merges the cloud copy
+   back in** (an imported take appears in the takes dashboard), then the Drive
+   file is **updated in place** (same fileId, new md5), not duplicated.
+   Split-session check: watch the FIRST half only, let it sync + local-delete,
+   then watch the SECOND half → after the next cycle the episode lists every
+   line and the Drive audio plays through both halves.
 2. Revoke access at myaccount.google.com → the UI flips to **"Reconnect Google
    Drive"** (mint returns 410). Reconnect works.
 3. Kill the app between a verified upload and the local delete → relaunch

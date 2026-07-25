@@ -18,6 +18,12 @@ export interface DriveEpisode {
   title: string;
   lineCount: number;
   durationMs: number;
+  /** Show identity from the audio file's appProperties — lets Drive rows
+   *  group (and be labeled) with their show even after a display-language
+   *  rename split the folder names. Null on pre-stamp uploads until the sync
+   *  loop backfills them. */
+  show: string | null;
+  showId: string | null;
   audioFileId: string;
   sidecarFileId: string;
   subtitlesFileId: string | null;
@@ -65,6 +71,8 @@ export function assembleDriveEpisodes(files: DriveFile[]): DriveEpisode[] {
       title: props.saviTitle ?? props.saviEpisodeId ?? captureId,
       lineCount: props.saviLineCount ? Number(props.saviLineCount) : 0,
       durationMs: props.saviDurationMs ? Number(props.saviDurationMs) : 0,
+      show: props.saviShow ?? null,
+      showId: props.saviShowId ?? null,
       audioFileId: audio.id,
       sidecarFileId: sidecar.id,
       subtitlesFileId: kinds.get("subtitles")?.id ?? null,
@@ -97,6 +105,8 @@ export function driveLibraryEpisode(ep: DriveEpisode): LibraryEpisode {
     lineCount: ep.lineCount,
     durationMs: ep.durationMs,
     takeCount: 1,
+    show: ep.show,
+    showId: ep.showId,
     source: "drive",
     drive: ep,
   };

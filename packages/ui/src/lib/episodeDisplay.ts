@@ -35,6 +35,10 @@ export function showKeyOf(ep: { id: string }): string | null {
 export interface ShowGroups {
   /** Group key for an episode, or null when it belongs to no show. */
   keyFor(ep: ShowGroupEpisode): string | null;
+  /** The group's display label for this episode — the freshest verbatim show
+   *  name any member carries — or null when it belongs to no group. Rows use
+   *  it so pre-rename and Drive-only episodes display the latest-read name. */
+  labelFor(ep: ShowGroupEpisode): string | null;
   /** Distinct groups, label-sorted: [key, display label]. */
   options: Array<[string, string]>;
 }
@@ -67,21 +71,33 @@ export function showGroups(episodes: ShowGroupEpisode[]): ShowGroups {
     return aliases.get(folder) ?? folder;
   };
 
+  // Best label per group, by precedence: a verbatim name from a showId-bearing
+  // episode (a capture that read the show's CURRENT display name — the daemon
+  // keeps these in sync at the latest-read name) beats a plain verbatim name,
+  // which beats a sanitized folder label.
   const labels = new Map<string, string>();
+  const ranks = new Map<string, number>();
   for (const ep of episodes) {
     const key = keyFor(ep);
     if (key === null) continue;
     const label = showOf(ep);
-    // Verbatim names beat sanitized folder labels; any label beats none.
-    if (!labels.has(key) || (label !== null && label !== showKeyOf(ep))) {
+    const verbatim = label !== null && label !== showKeyOf(ep);
+    const rank = verbatim ? (ep.showId?.trim() ? 2 : 1) : 0;
+    if (!labels.has(key) || rank > (ranks.get(key) ?? 0)) {
       labels.set(key, label ?? showKeyOf(ep) ?? key);
+      ranks.set(key, rank);
     }
   }
+
+  const labelFor = (ep: ShowGroupEpisode): string | null => {
+    const key = keyFor(ep);
+    return key === null ? null : (labels.get(key) ?? null);
+  };
 
   const options: Array<[string, string]> = [...labels.entries()].sort((a, b) =>
     a[1].localeCompare(b[1])
   );
-  return { keyFor, options };
+  return { keyFor, labelFor, options };
 }
 
 // Trailing subtitle-container extension (incl. Netflix's .nfimsc IMSC files).
@@ -107,9 +123,14 @@ export function cleanTitle(title: string): string {
 }
 
 /** The human display name: "<Show> S01E15" when both the show and a
- *  season/episode marker are known; otherwise the best available parts. */
-export function displayTitle(ep: { id: string; title: string; show?: string | null }): string {
-  const show = showOf(ep);
+ *  season/episode marker are known; otherwise the best available parts.
+ *  `showOverride` (e.g. the group's freshest label from [`showGroups`])
+ *  replaces the episode's own show so a renamed show reads uniformly. */
+export function displayTitle(
+  ep: { id: string; title: string; show?: string | null },
+  showOverride?: string | null,
+): string {
+  const show = showOverride?.trim() || showOf(ep);
   const cleaned = cleanTitle(ep.title);
   const marker = cleaned.match(SEASON_EPISODE);
 

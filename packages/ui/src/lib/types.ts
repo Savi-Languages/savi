@@ -86,6 +86,10 @@ export interface Sidecar {
   title: string;
   source: string;
   lang: string;
+  /** Show identity stamped by the daemon's rebuild — travels with the
+   *  deliverable through upload → restore. Absent on older sidecars. */
+  show?: string | null;
+  showId?: string | null;
   spans: SidecarSpan[];
   lines: SidecarLine[];
 }

@@ -118,3 +118,47 @@ describe("showGroups", () => {
     expect(groups.options).toHaveLength(0);
   });
 });
+
+describe("labelFor (latest-read show name)", () => {
+  // A show renamed by a profile-language switch: showId-bearing captures all
+  // carry the fresh name (the daemon refreshes them at finish); stale names
+  // survive only on pre-showId and Drive-only episodes.
+  const fresh = { id: "Go Vive a tu Manera/S01E15", show: "Go! Vive a tu Manera", showId: "netflix:80209013" };
+  // An older capture: its library folder keeps the pre-rename name (paths are
+  // assigned once and never move) but its verbatim show was refreshed by the
+  // daemon at the renaming capture's finish. It also bridges the old folder
+  // into the showId group for store-less episodes.
+  const bridge = { id: "Go Live Your Way/S01E02", show: "Go! Vive a tu Manera", showId: "netflix:80209013" };
+  const stale = { id: "Go Live Your Way/S01E14", show: "Go! Live Your Way" }; // pre-showId capture
+  const driveOnly = { id: "Go Live Your Way/S01E01" }; // folder name only
+
+  it("gives every group member the fresh showId-bearing label, regardless of order", () => {
+    for (const eps of [
+      [stale, driveOnly, bridge, fresh],
+      [fresh, bridge, driveOnly, stale],
+    ]) {
+      const groups = showGroups(eps);
+      expect(groups.labelFor(fresh)).toBe("Go! Vive a tu Manera");
+      expect(groups.labelFor(stale)).toBe("Go! Vive a tu Manera");
+      expect(groups.labelFor(driveOnly)).toBe("Go! Vive a tu Manera");
+      expect(groups.options).toHaveLength(1);
+    }
+  });
+
+  it("renders renamed rows uniformly via the displayTitle override", () => {
+    const groups = showGroups([fresh, bridge, driveOnly]);
+    const title = displayTitle(
+      { ...driveOnly, title: "S01E01 Episode 1 - es - Spanish (Latin America) [CC].nfimsc" },
+      groups.labelFor(driveOnly),
+    );
+    expect(title).toBe("Go! Vive a tu Manera S01E01");
+  });
+
+  it("is null for ungrouped episodes and override falls back to the episode's own show", () => {
+    const groups = showGroups([fresh]);
+    expect(groups.labelFor({ id: "flat-episode" })).toBeNull();
+    expect(displayTitle({ id: "X/S01E02", title: "S01E02", show: "X Files" }, null)).toBe(
+      "X Files S01E02",
+    );
+  });
+});

@@ -80,6 +80,14 @@ pub struct Sidecar {
     pub title: Option<String>,
     pub source: Option<String>,
     pub lang: Option<String>,
+    /// The show's verbatim display name + STABLE platform id, stamped by
+    /// `rebuild_deliverable` from the episode store. They travel WITH the
+    /// deliverable (upload → restore), so an episode whose take store is gone
+    /// still groups with its show instead of splitting off on a name change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_id: Option<String>,
     pub spans: Vec<SidecarSpan>,
     pub lines: Vec<SidecarLine>,
 }
@@ -436,6 +444,9 @@ pub fn build_sidecar(
         title: meta.title,
         source: meta.source,
         lang: meta.lang,
+        // Stamped by `rebuild_deliverable` — condense only knows the files.
+        show: None,
+        show_id: None,
         spans: sidecar_spans,
         lines: sidecar_lines,
     })

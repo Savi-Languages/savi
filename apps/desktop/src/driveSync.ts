@@ -17,6 +17,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import {
   api,
+  bytesToBase64,
   drive as driveSingleton,
   getAudioSync,
   setDriveSyncStatus,
@@ -27,10 +28,6 @@ import type { AudioSyncSettings } from "@savi/ui";
 import type { DriveClient, DriveFile, SaviAppProperties } from "@savi/ui";
 
 const POLL_MS = 60_000;
-/** Don't sync an episode whose newest take is younger than this — it's
- *  probably still being watched (and would be deleted out from under a
- *  re-capture). */
-const QUIESCENCE_MS = 10 * 60_000;
 /** Upload order — audio LAST so half-synced episodes stay invisible. */
 const UPLOAD_ORDER: SyncFileKind[] = ["subtitles", "recap", "sidecar", "audio"];
 
@@ -40,14 +37,16 @@ interface EpisodeSummary {
   lang: string | null;
   lineCount: number;
   durationMs: number;
+  show?: string | null;
+  showId?: string | null;
 }
 
 export interface DriveSyncResult {
   uploaded: number;
   deleted: number;
   failed: number;
-  /** Episodes skipped because they're mid-capture or within the quiescence
-   *  window (recently recorded) — they'll sync on a later cycle. */
+  /** Episodes skipped because a capture session is open right now — they'll
+   *  sync on a later cycle. */
   waiting: number;
   /** A Google rate limit was hit — the caller should back off. */
   rateLimited: boolean;
@@ -59,10 +58,17 @@ export interface DriveSyncResult {
 export interface DriveSyncDeps {
   /** Local daemon base URL + bearer (from `get_server_info` / trust). */
   getDaemon: () => Promise<{ url: string; token: string }>;
-  /** The user's Drive client (upload/list/trash). */
+  /** The user's Drive client (upload/list/download/trash). */
   drive: Pick<
     DriveClient,
-    "listSaviFiles" | "ensureFolderPath" | "resumableCreate" | "resumableUpdate" | "trashFile" | "folderExists"
+    | "listSaviFiles"
+    | "ensureFolderPath"
+    | "resumableCreate"
+    | "resumableUpdate"
+    | "updateMetadata"
+    | "getMedia"
+    | "trashFile"
+    | "folderExists"
   >;
   /** The roaming audioSync setting. */
   settings: () => AudioSyncSettings;
@@ -70,7 +76,7 @@ export interface DriveSyncDeps {
   cloudToken: () => string | null;
   /** Transport for daemon byte fetches (Tauri fetch in production). */
   fetchFn: typeof fetch;
-  /** Injectable clock (quiescence window). */
+  /** Injectable clock (rate-limit backoff scheduling). */
   now: () => number;
 }
 
@@ -203,13 +209,11 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
       continue;
     }
 
-    // Skip rules: mid-capture, too recent (still watching), or incomplete.
-    // The first two are "waiting" — they'll sync on a later cycle.
+    // Skip rules: mid-capture (waiting — it'll sync on a later cycle) or
+    // incomplete. No time-based quiescence: a re-captured episode MERGES the
+    // cloud copy back in below before uploading, so syncing early never
+    // costs coverage.
     if (manifest.capturing) {
-      result.waiting += 1;
-      continue;
-    }
-    if (manifest.lastTakeAtMs != null && deps.now() - manifest.lastTakeAtMs < QUIESCENCE_MS) {
       result.waiting += 1;
       continue;
     }
@@ -223,6 +227,60 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
     const folderKey = folderPath;
 
     try {
+      // ── Merge-back: the cloud holds audio this local build doesn't ────────
+      // A differing cloud audio means an earlier session was uploaded and its
+      // local takes deleted (or another device synced) while a NEW capture of
+      // the same episode exists here. Import the cloud copy as a take FIRST
+      // (idempotent on its md5), so the upload below EXPANDS coverage instead
+      // of replacing it — watching half an episode per day converges on the
+      // whole thing. On any merge failure, never upload past it: that would
+      // clobber cloud audio this device doesn't have.
+      const localAudio = manifest.files.find((f) => f.kind === "audio");
+      const cloudAudio = index.get(indexKey(captureId, "audio"));
+      const cloudSidecar = index.get(indexKey(captureId, "sidecar"));
+      if (
+        manifest.captureId &&
+        localAudio &&
+        cloudAudio?.md5Checksum &&
+        cloudAudio.md5Checksum !== localAudio.md5 &&
+        cloudSidecar
+      ) {
+        const audioRes = await deps.drive.getMedia(cloudAudio.id);
+        if (!audioRes.ok) throw new Error(`cloud audio download failed (Drive ${audioRes.status})`);
+        const audioBase64 = bytesToBase64(new Uint8Array(await audioRes.arrayBuffer()));
+        const sidecarRes = await deps.drive.getMedia(cloudSidecar.id);
+        if (!sidecarRes.ok) throw new Error(`cloud sidecar download failed (Drive ${sidecarRes.status})`);
+        const sidecarJson = await sidecarRes.text();
+
+        const imp = await deps.fetchFn(
+          `${daemonBase}/v2/episodes/${encodeURIComponent(manifest.episodeId)}/takes/import`,
+          {
+            method: "POST",
+            headers: { ...daemonAuth, "content-type": "application/json" },
+            body: JSON.stringify({
+              sidecarJson,
+              audioBase64,
+              sourceMd5: cloudAudio.md5Checksum,
+              createdAtMs: cloudAudio.createdTime ? Date.parse(cloudAudio.createdTime) : undefined,
+            }),
+          },
+        );
+        if (!imp.ok) {
+          result.failed += 1;
+          continue;
+        }
+        // The merge rebuilt local files — re-read the manifest for fresh md5s.
+        const again = await deps.fetchFn(
+          `${daemonBase}/v2/episodes/${encodeURIComponent(manifest.episodeId)}/sync-manifest`,
+          { headers: daemonAuth },
+        );
+        if (!again.ok) {
+          result.failed += 1;
+          continue;
+        }
+        manifest = (await again.json()) as SyncManifest;
+      }
+
       if (!folderCache.has(folderKey)) {
         folderCache.set(folderKey, deps.drive.ensureFolderPath(folderPath, cfg.vaultFolderId!));
       }
@@ -233,7 +291,20 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
         const entry = manifest.files.find((f) => f.kind === kind);
         if (!entry) continue;
         const existing = index.get(indexKey(captureId, kind));
-        if (existing && existing.md5Checksum === entry.md5) continue; // already synced
+        if (existing && existing.md5Checksum === entry.md5) {
+          // Content already synced. Backfill/refresh the show identity in
+          // appProperties (added after older uploads; drifts on a show
+          // rename) so Drive-sourced rows group and label correctly.
+          const desired = appProps(kind, captureId, manifest, episode, lang);
+          const have = existing.appProperties;
+          if (
+            (desired.saviShowId && have?.saviShowId !== desired.saviShowId) ||
+            (desired.saviShow && have?.saviShow !== desired.saviShow)
+          ) {
+            await deps.drive.updateMetadata(existing.id, { appProperties: desired });
+          }
+          continue;
+        }
 
         const bytes = await fetchBytes(deps, daemonBase, daemonAuth, manifest.episodeId, kind);
         const props = appProps(kind, captureId, manifest, episode, lang);
@@ -325,6 +396,10 @@ function appProps(
   if (kind === "audio") {
     props.saviDurationMs = String(episode.durationMs);
     props.saviLineCount = String(episode.lineCount);
+    // Show identity (audio is the file the library listing reads): keeps
+    // Drive rows grouped with their show across display-language renames.
+    if (episode.show) props.saviShow = truncate(episode.show, 100);
+    if (episode.showId) props.saviShowId = truncate(episode.showId, 120);
   }
   return props;
 }

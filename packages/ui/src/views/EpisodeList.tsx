@@ -306,7 +306,7 @@ export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSe
           {visibleEpisodes.map((ep) => (
             <div key={`${ep.source}:${ep.id}`} className="episode-card">
               <button className="episode-open" onClick={() => onOpen(ep)}>
-                <span className="episode-title">{displayTitle(ep)}</span>
+                <span className="episode-title">{displayTitle(ep, groups.labelFor(ep))}</span>
                 <span className="episode-meta">
                   <span className="lang-chip">{ep.lang ?? "?"}</span>
                   <span>{ep.lineCount} lines</span>
