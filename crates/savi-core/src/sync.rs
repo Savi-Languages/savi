@@ -4,6 +4,7 @@
 //! derived state (Level-2) from the cloud, which is the sole source of truth.
 
 use crate::encounter::{LearningAction, TokenEncounter};
+use crate::review::ReviewEvent;
 
 /// A batch of source events pushed to the cloud. Heterogeneous on purpose: a
 /// single round-trip carries both new exposures and deliberate actions.
@@ -15,15 +16,19 @@ pub struct EventBatch {
     pub encounters: Vec<TokenEncounter>,
     #[serde(default)]
     pub actions: Vec<LearningAction>,
+    /// SV-20 reviewer ratings — the third stream. `default` so pre-SV-20
+    /// clients' batches (no `reviews` key) still deserialize.
+    #[serde(default)]
+    pub reviews: Vec<ReviewEvent>,
 }
 
 impl EventBatch {
     pub fn len(&self) -> usize {
-        self.encounters.len() + self.actions.len()
+        self.encounters.len() + self.actions.len() + self.reviews.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.encounters.is_empty() && self.actions.is_empty()
+        self.encounters.is_empty() && self.actions.is_empty() && self.reviews.is_empty()
     }
 }
 
@@ -55,9 +60,25 @@ mod tests {
         let b = EventBatch {
             encounters: vec![TokenEncounter::new("ja", "黙秘", Some("ambient:Spotify".into()))],
             actions: vec![LearningAction::marked_known("ja", "容疑者")],
+            reviews: vec![ReviewEvent::new(
+                "es",
+                "llevar",
+                "to carry",
+                crate::review::Direction::Comprehension,
+                3,
+            )],
         };
         let json = serde_json::to_string(&b).unwrap();
         let back: EventBatch = serde_json::from_str(&json).unwrap();
         assert_eq!(back, b);
+        assert_eq!(b.len(), 3);
+    }
+
+    #[test]
+    fn pre_sv20_batch_without_reviews_key_deserializes() {
+        let json = r#"{"encounters": [], "actions": []}"#;
+        let b: EventBatch = serde_json::from_str(json).unwrap();
+        assert!(b.reviews.is_empty());
+        assert!(b.is_empty());
     }
 }

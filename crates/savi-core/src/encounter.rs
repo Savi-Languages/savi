@@ -44,6 +44,13 @@ pub struct TokenEncounter {
     /// events (and old daemons) deserialize as [`EncounterContext::Bare`].
     #[serde(default)]
     pub encounter_context: EncounterContext,
+    /// The translation label that was on screen for this token, when the
+    /// context is glossed/hover-glossed (SV-20). This is what links a
+    /// target-language word to the known-language sense the user actually
+    /// saw — the review scheduler keys sense pairs off it. `None` for bare
+    /// encounters and all pre-SV-20 history.
+    #[serde(default)]
+    pub gloss: Option<String>,
     /// When the token was encountered (playback/heard time).
     pub occurred_at_ms: i64,
     pub created_at_ms: i64,
@@ -66,6 +73,12 @@ pub enum EncounterContext {
     /// The user revealed the gloss on demand (hover) — an attempted retrieval
     /// followed by a lookup; active engagement, failed or unsure recall.
     HoverGlossed,
+    /// The token was the prompt of a comprehension-mode flashcard (target →
+    /// known language) in the SV-20 reviewer. Deeper than hover-gloss.
+    ReviewComprehension,
+    /// The token was the answer of a production-mode flashcard (known →
+    /// target language) in the SV-20 reviewer. The deepest encounter kind.
+    ReviewProduction,
 }
 
 impl EncounterContext {
@@ -74,6 +87,8 @@ impl EncounterContext {
             EncounterContext::Bare => "bare",
             EncounterContext::Glossed => "glossed",
             EncounterContext::HoverGlossed => "hover_glossed",
+            EncounterContext::ReviewComprehension => "review_comprehension",
+            EncounterContext::ReviewProduction => "review_production",
         }
     }
 
@@ -82,6 +97,8 @@ impl EncounterContext {
             "bare" => EncounterContext::Bare,
             "glossed" => EncounterContext::Glossed,
             "hover_glossed" => EncounterContext::HoverGlossed,
+            "review_comprehension" => EncounterContext::ReviewComprehension,
+            "review_production" => EncounterContext::ReviewProduction,
             _ => return None,
         })
     }
@@ -98,6 +115,7 @@ impl TokenEncounter {
             pos: None,
             source,
             encounter_context: EncounterContext::Bare,
+            gloss: None,
             occurred_at_ms: now,
             created_at_ms: now,
         }
@@ -251,10 +269,36 @@ mod tests {
 
     #[test]
     fn encounter_context_strings_round_trip() {
-        for ctx in [EncounterContext::Bare, EncounterContext::Glossed, EncounterContext::HoverGlossed] {
+        for ctx in [
+            EncounterContext::Bare,
+            EncounterContext::Glossed,
+            EncounterContext::HoverGlossed,
+            EncounterContext::ReviewComprehension,
+            EncounterContext::ReviewProduction,
+        ] {
             assert_eq!(EncounterContext::parse(ctx.as_str()), Some(ctx));
         }
         assert_eq!(EncounterContext::parse("nope"), None);
+    }
+
+    #[test]
+    fn gloss_field_defaults_none_and_round_trips() {
+        // Pre-SV-20 wire payloads have no `gloss` key → None.
+        let old_json = r#"{
+            "id": "u1", "lang": "es", "surface": "gato",
+            "reading": null, "pos": null, "source": null,
+            "occurredAtMs": 1, "createdAtMs": 1
+        }"#;
+        let parsed: TokenEncounter = serde_json::from_str(old_json).unwrap();
+        assert_eq!(parsed.gloss, None);
+
+        let mut e = TokenEncounter::new("es", "llevar", None);
+        e.encounter_context = EncounterContext::Glossed;
+        e.gloss = Some("to carry".into());
+        let json = serde_json::to_string(&e).unwrap();
+        assert!(json.contains(r#""gloss":"to carry""#), "json: {json}");
+        let round: TokenEncounter = serde_json::from_str(&json).unwrap();
+        assert_eq!(round.gloss.as_deref(), Some("to carry"));
     }
 
     #[test]

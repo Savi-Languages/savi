@@ -14,11 +14,12 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 use savi_core::encounter::{LearningAction, TokenEncounter};
+use savi_core::review::ReviewEvent;
 use savi_core::sync::{EventBatch, PushResponse};
 use serde::Serialize;
 
 /// Raw streams for one user + language, for Level-2 projection.
-pub type Streams = (Vec<TokenEncounter>, Vec<LearningAction>);
+pub type Streams = (Vec<TokenEncounter>, Vec<LearningAction>, Vec<ReviewEvent>);
 
 /// One setting as seen by the HTTP layer (the reassembled object + LWW meta).
 /// The wire shape is unchanged; the STORAGE is decomposed into typed scalar rows
@@ -250,6 +251,7 @@ struct Inner {
     seq: i64,
     encounters: Vec<(String, i64, TokenEncounter)>,
     actions: Vec<(String, i64, LearningAction)>,
+    reviews: Vec<(String, i64, ReviewEvent)>,
     seen: HashSet<String>,
     /// (user_id, leaf_key) → leaf. Settings are stored decomposed into typed
     /// scalar leaves (SV-16), same as the Postgres table; reads reassemble them.
@@ -287,6 +289,14 @@ impl Store for InMemoryStore {
                 stored += 1;
             }
         }
+        for r in batch.reviews {
+            if inner.seen.insert(r.id.clone()) {
+                inner.seq += 1;
+                let seq = inner.seq;
+                inner.reviews.push((user_id.to_string(), seq, r));
+                stored += 1;
+            }
+        }
         Ok(PushResponse { stored, max_seq: inner.seq })
     }
 
@@ -304,7 +314,13 @@ impl Store for InMemoryStore {
             .filter(|(u, _, a)| u == user_id && a.lang == lang)
             .map(|(_, _, a)| a.clone())
             .collect();
-        Ok((encs, acts))
+        let revs = inner
+            .reviews
+            .iter()
+            .filter(|(u, _, r)| u == user_id && r.lang == lang)
+            .map(|(_, _, r)| r.clone())
+            .collect();
+        Ok((encs, acts, revs))
     }
 
     async fn settings(&self, user_id: &str) -> anyhow::Result<BTreeMap<String, SettingRow>> {
@@ -488,6 +504,9 @@ mod pg {
             sqlx::raw_sql(include_str!("../migrations/0004_encounters_glossed.sql"))
                 .execute(&self.pool)
                 .await?;
+            sqlx::raw_sql(include_str!("../migrations/0005_review.sql"))
+                .execute(&self.pool)
+                .await?;
             Ok(())
         }
 
@@ -517,6 +536,26 @@ mod pg {
                 row.get::<String, _>("encounter_context").as_str(),
             )
             .unwrap_or_default(),
+            gloss: row.get("gloss"),
+            occurred_at_ms: row.get("occurred_at_ms"),
+            created_at_ms: row.get("created_at_ms"),
+        }
+    }
+
+    fn row_to_review(row: &PgRow) -> ReviewEvent {
+        ReviewEvent {
+            id: row.get("id"),
+            lang: row.get("lang"),
+            lemma: row.get("lemma"),
+            sense_key: row.get("sense_key"),
+            gloss: row.get("gloss"),
+            // Unknown direction strings (a future kind read by an old build)
+            // degrade to comprehension rather than failing the read.
+            direction: savi_core::review::Direction::parse(
+                row.get::<String, _>("direction").as_str(),
+            )
+            .unwrap_or(savi_core::review::Direction::Comprehension),
+            rating: row.get::<i16, _>("rating").clamp(1, 4) as u8,
             occurred_at_ms: row.get("occurred_at_ms"),
             created_at_ms: row.get("created_at_ms"),
         }
@@ -546,8 +585,8 @@ mod pg {
             for e in &batch.encounters {
                 let res = sqlx::query(
                     "INSERT INTO token_encounters
-                       (id, user_id, lang, surface, reading, pos, source, encounter_context, occurred_at_ms, created_at_ms)
-                     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+                       (id, user_id, lang, surface, reading, pos, source, encounter_context, gloss, occurred_at_ms, created_at_ms)
+                     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
                      ON CONFLICT (id) DO NOTHING",
                 )
                 .bind(&e.id)
@@ -558,6 +597,7 @@ mod pg {
                 .bind(&e.pos)
                 .bind(&e.source)
                 .bind(e.encounter_context.as_str())
+                .bind(&e.gloss)
                 .bind(e.occurred_at_ms)
                 .bind(e.created_at_ms)
                 .execute(&mut *tx)
@@ -585,6 +625,27 @@ mod pg {
                 .await?;
                 stored += res.rows_affected() as usize;
             }
+            for r in &batch.reviews {
+                let res = sqlx::query(
+                    "INSERT INTO review_events
+                       (id, user_id, lang, lemma, sense_key, gloss, direction, rating, occurred_at_ms, created_at_ms)
+                     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+                     ON CONFLICT (id) DO NOTHING",
+                )
+                .bind(&r.id)
+                .bind(user_id)
+                .bind(&r.lang)
+                .bind(&r.lemma)
+                .bind(&r.sense_key)
+                .bind(&r.gloss)
+                .bind(r.direction.as_str())
+                .bind(r.rating as i16)
+                .bind(r.occurred_at_ms)
+                .bind(r.created_at_ms)
+                .execute(&mut *tx)
+                .await?;
+                stored += res.rows_affected() as usize;
+            }
             let max_seq: i64 = sqlx::query_scalar(
                 "SELECT COALESCE(last_value, 0) FROM events_seq",
             )
@@ -598,7 +659,7 @@ mod pg {
         async fn streams(&self, user_id: &str, lang: &str) -> anyhow::Result<Streams> {
             self.deallocate_all().await?;
             let enc_rows = sqlx::query(
-                "SELECT id, lang, surface, reading, pos, source, encounter_context, occurred_at_ms, created_at_ms
+                "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss, occurred_at_ms, created_at_ms
                  FROM token_encounters WHERE user_id = $1 AND lang = $2 ORDER BY occurred_at_ms ASC",
             )
             .bind(user_id)
@@ -613,9 +674,18 @@ mod pg {
             .bind(lang)
             .fetch_all(&self.pool)
             .await?;
+            let rev_rows = sqlx::query(
+                "SELECT id, lang, lemma, sense_key, gloss, direction, rating, occurred_at_ms, created_at_ms
+                 FROM review_events WHERE user_id = $1 AND lang = $2 ORDER BY occurred_at_ms ASC",
+            )
+            .bind(user_id)
+            .bind(lang)
+            .fetch_all(&self.pool)
+            .await?;
             Ok((
                 enc_rows.iter().map(row_to_encounter).collect(),
                 act_rows.iter().map(row_to_action).collect(),
+                rev_rows.iter().map(row_to_review).collect(),
             ))
         }
 
@@ -845,7 +915,7 @@ mod tests {
     async fn ingest_is_idempotent_and_assigns_monotonic_seq() {
         let store = InMemoryStore::default();
         let e = TokenEncounter::new("ja", "黙秘", None);
-        let batch = EventBatch { encounters: vec![e.clone()], actions: vec![] };
+        let batch = EventBatch { encounters: vec![e.clone()], ..Default::default() };
 
         let r1 = store.ingest("u1", batch.clone()).await.unwrap();
         assert_eq!(r1.stored, 1);
@@ -859,17 +929,48 @@ mod tests {
     async fn streams_are_per_user() {
         let store = InMemoryStore::default();
         store
-            .ingest("u1", EventBatch { encounters: vec![TokenEncounter::new("ja", "黙秘", None)], actions: vec![] })
+            .ingest(
+                "u1",
+                EventBatch {
+                    encounters: vec![TokenEncounter::new("ja", "黙秘", None)],
+                    ..Default::default()
+                },
+            )
             .await
             .unwrap();
         store
-            .ingest("u2", EventBatch { encounters: vec![TokenEncounter::new("ja", "容疑者", None)], actions: vec![] })
+            .ingest(
+                "u2",
+                EventBatch {
+                    encounters: vec![TokenEncounter::new("ja", "容疑者", None)],
+                    ..Default::default()
+                },
+            )
             .await
             .unwrap();
 
-        let (encs, _acts) = store.streams("u1", "ja").await.unwrap();
+        let (encs, _acts, _revs) = store.streams("u1", "ja").await.unwrap();
         assert_eq!(encs.len(), 1, "u1 must not see u2's events");
         assert_eq!(encs[0].surface, "黙秘");
+    }
+
+    #[tokio::test]
+    async fn review_stream_ingests_dedups_and_serves_per_user() {
+        use savi_core::review::{Direction, ReviewEvent};
+        let store = InMemoryStore::default();
+        let r = ReviewEvent::new("es", "llevar", "to carry", Direction::Comprehension, 3);
+        let batch = EventBatch { reviews: vec![r.clone()], ..Default::default() };
+
+        let p1 = store.ingest("u1", batch.clone()).await.unwrap();
+        assert_eq!(p1.stored, 1);
+        let p2 = store.ingest("u1", batch).await.unwrap();
+        assert_eq!(p2.stored, 0, "review ingest is idempotent on the client UUID");
+
+        let (_encs, _acts, revs) = store.streams("u1", "es").await.unwrap();
+        assert_eq!(revs.len(), 1);
+        assert_eq!(revs[0].sense_key, "carry");
+        let (_e2, _a2, revs2) = store.streams("u2", "es").await.unwrap();
+        assert!(revs2.is_empty(), "u2 must not see u1's reviews");
     }
 
     // ── Settings decomposition (SV-16) ───────────────────────────────────────

@@ -1,0 +1,87 @@
+# The Savi review algorithm (SV-20): modified FSRS
+
+> Implementation: `crates/savi-core/src/review.rs`. Serving: `crates/savi-cloud/src/routes.rs` (`/v2/review/*`, `/v2/words/{lang}/proficiency`). Confirmed with the founder 2026-07-25/26.
+
+Savi's reviewer schedules flashcards with **FSRS-4.5** (Jarrett Ye 2022, Anki's current default scheduler), modified to fit savi's defining property: the event log is dominated by **irregular passive encounters** (watching with/without glosses), not scheduled reviews. Everything below is a **pure recomputable fold** over the append-only event streams — no schedule state is ever stored (hard constraint #3; `docs/database/README.md`).
+
+## Why FSRS (over SM-2 and HLR)
+
+- **SM-2** (Woźniak 1987): interval × ease-factor per grade. No memory model — irregular timing and passive exposure have no principled hook. Rejected.
+- **HLR** (Duolingo 2016, Settles & Meeder): recall p = 2^(−Δt/h) with the half-life regressed from features. Encounter depth would fit beautifully *as a feature*, but the method's value is fitting weights on big data — at two users we'd hand-pick them anyway. Rejected.
+- **FSRS**: per-card **Difficulty D** ∈ [1,10], **Stability S** (days for recall probability to decay to 90%), **Retrievability R(t)** derived from S and elapsed time. Best-benchmarked of the three; ships pre-trained weights that work with zero per-user data; R is evaluated at *actual* elapsed time, so unscheduled events are native. Its R/S/D decomposition also directly supplies the two numbers the rest of SV-20 needs: per-word **proficiency** (→ glossing) and the **urgency** math.
+
+### FSRS-4.5 base (as implemented)
+
+- Weights `FSRS_WEIGHTS: [f64; 17]` — the open-spaced-repetition pre-trained defaults (`review.rs`).
+- Forgetting curve `R(t) = (1 + (19/81)·t/S)^(−0.5)`, so R(S) = 0.9.
+- First graded review: `S₀ = w[grade−1]`, `D₀ = w4 − (grade−3)·w5` (clamped [1,10]).
+- Later success: `S′ = S · SInc`, `SInc = 1 + e^{w8}·(11−D)·S^{−w9}·(e^{w10·(1−R)}−1)·hard·easy` (hard = w15 for grade 2, easy = w16 for grade 4). Note `SInc → 1` as `R → 1`: **the spacing effect is built in** — re-encountering a just-seen word gains ~nothing, so binge exposure self-attenuates.
+- Lapse (grade 1): `S′ = w11·D^{−w12}·((S+1)^{w13}−1)·e^{w14·(1−R)}`, capped at S.
+- Difficulty: `D′ = w7·D₀(4) + (1−w7)·(D − w6·(grade−3))` (mean-reverting).
+- Grades: 1 = Again, 2 = Hard, 3 = Good, 4 = Easy (reviewer hotkeys 1–4).
+
+## The card model: (lemma, sense, direction)
+
+A **card** is a `(lemma, sense_key, direction)` pair, each with its own full FSRS state:
+
+- **sense_key** = the normalized shown gloss label (`normalize_sense_key`: lowercase, trim, strip one leading "to/a/an/the"), so "llevar → carry" and "llevar → wear" schedule independently — the user's differing per-sense familiarity is preserved, never averaged away. Words with only bare history hold a placeholder sense (`""`); its state **seeds** the first real sense (word-form familiarity transfers) and it triggers fallback gloss generation at session time.
+- **direction** ∈ comprehension (target→known) | production (known→target), scheduled independently (standard two-direction-card practice) so strong recognition doesn't suppress production practice.
+- Presentation caps senses at **3** per word (top-3 by encounter count) — the issue's double/triple side-by-side card row; each sense is rated separately.
+
+## Modification 1 — depth-weighted implicit reviews
+
+Passive encounters apply a **fractional Good-review** stability update:
+
+```
+S′ = S · (1 + w · (SInc(S, D, R) − 1))
+```
+
+with one config vector of depth weights (`DepthWeights`, `review.rs` — hand-set from the retrieval-practice literature: retrieval ≫ restudy ≫ mere exposure):
+
+| Event | w | Anchor reset | Difficulty |
+| --- | --- | --- | --- |
+| bare encounter | 0.05 | **partial** — anchor moves toward now by fraction R (the probability the meaning was actually retrieved) | unchanged |
+| inline-gloss encounter | 0.10 | full | unchanged |
+| hover-gloss encounter | 0.20 | full | +25% of the "Again" step (weak evidence of failed retrieval) |
+| comprehension review → production pair | 0.50 | full | unchanged |
+| production review → comprehension pair | 1.00 | full | unchanged |
+
+Explicit ratings apply the full FSRS update. Sense attribution: labeled encounters reinforce **their** pair; bare encounters reinforce all pairs of the lemma. Receptive encounters reinforce both directions (documented simplification).
+
+## Modification 2 — reviews are encounters
+
+Every rating also lands in `token_encounters` with `encounter_context` `review_comprehension` / `review_production` (deepest contexts), so exposure counting and future projections see reviewer activity. The FSRS fold **ignores** those encounters — the paired `ReviewEvent` carries the update — preventing double-counting.
+
+## Modification 3 — urgency-based session selection
+
+With a capped session, "due" matters less than "what loses the most if skipped":
+
+```
+benefit(t)  = R(t)·S_success(S,D,R(t)) + (1−R(t))·S_lapse(S,D,R(t))   // expected post-review stability
+urgency     = benefit(now) − benefit(T_alt)
+T_alt       = now + backlog / (throughput · 2)
+```
+
+- `T_alt` is the **expected** wait under random selection without replacement (uniform position in a backlog of B → E[wait] = B/(2·throughput); founder-verified). It deliberately breaks the circularity of "urgency depends on selection depends on urgency" — one shared T_alt keeps the *ranking* consistent, which is all selection needs.
+- `backlog` = candidate words whose weakest sense has R < 0.9; `throughput` = trailing 14-day reviews/day, cold-start **20**.
+- Word urgency = max over its senses. Selection takes the top-N; candidates within ±5% of the cutoff urgency are seed-shuffled (per user+day) so near-ties rotate instead of starving.
+- This reproduces the issue's motivating example: hover-glossed-yesterday (low S, R falling fast, huge stability gain available now) outranks seen-two-weeks-ago-reinforced-4× (high S, nearly flat benefit curve). Verified by `issue_example_fresh_hover_beats_old_reinforced` in `review.rs`.
+
+## Exclusions
+
+Grammar words never enter (the analyzer's `is_reportable` drops function words; JA also drops `固有名詞` proper nouns). Spanish proper nouns are excluded at assembly by a case heuristic: >80% of a lemma's encounter surfaces uppercase-initial ⇒ skip (`is_probable_proper_noun`).
+
+## The proficiency by-product (→ glossing)
+
+Per-lemma **proficiency** = exposure-weighted mean retrievability of the comprehension pairs (weights = per-pair encounter counts + 1). Served by `GET /v2/words/{lang}/proficiency`; the extension glosses a word when proficiency < the roaming setting `review.glossThreshold` (**default 0.8** — deliberately under FSRS's 0.9 retention convention: under-glossing is cheap because hover is one gesture away *and* yields a better learning signal, while over-glossing silently destroys retrieval practice). Absent lemma ⇒ 0 ⇒ gloss. Buckets remain the fallback signal when the endpoint is unavailable.
+
+## Determinism
+
+`Deck::fold` + `assemble_session` are pure: callers pass `now_ms` and the shuffle seed. The cloud seeds with `user-hash ⊕ epoch-day`, so a session is stable within a day and rotates across days.
+
+## Future work
+
+1. **Train the depth weights from our own data.** Every explicit rating is a ground-truth observation of predicted-R vs actual recall. Fit the ~5 depth weights (and the bare-anchor rule) by minimizing log-loss of predicted R against observed review outcomes — well-posed at personal-tool scale, unlike refitting the full 17-weight FSRS vector. (Linear: backlog issue.)
+2. **Exact urgency EV.** `benefit(E[T_alt])` ≠ `E[benefit(T_alt)]` (Jensen's inequality — benefit is nonlinear in T). The exact version integrates benefit over the uniform wait distribution (0, B/throughput]; the point estimate at B/(2·throughput) is the accepted v1 simplification. (Linear: backlog issue.)
+3. **Context-aware per-pair glossing.** If the exposure-weighted proficiency aggregate misbehaves (e.g. a dominant sense masks a weak one that the current context actually uses), switch the glossing decision to: translate every candidate word at gloss time, match the context's translation to its sense pair, and gloss on **that pair's** proficiency. (Linear: backlog issue.)
+4. **Context-aware fallback gloss generation.** Session-time generated glosses are context-free (the cloud stores no line text for watch encounters — transcript snippets are sensitivity-tiered). A future enhancement could source context from the daemon's episode sidecars on desktop.

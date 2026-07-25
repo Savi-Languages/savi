@@ -7,5 +7,6 @@
 pub mod analyzer;
 pub mod encounter;
 pub mod event;
+pub mod review;
 pub mod sync;
 pub mod vocab;

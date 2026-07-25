@@ -21,7 +21,8 @@
 | `reading` | TEXT | yes | Optional analyzer hint captured at Level 1 (e.g. a JP reading). Never authoritative. |
 | `pos` | TEXT | yes | Optional POS hint from the capture-time tokenizer (noise filtering). |
 | `source` | TEXT | yes | Provenance: `ambient:<bundleId>` (always-on system-audio transcription, e.g. `ambient:com.spotify.client`), `watch:<episodeId>:<lineStartMs>` (displayed subtitle lines), or `episode:<id>:line:<n>` (re-listen playback). Heard-vs-read modality is a property of the source, not a separate kind. |
-| `encounter_context` | TEXT (both) | no (default `'bare'`) | The aid situation at encounter time (SV-12/13): `bare` = unaided (a retrieval opportunity), `glossed` = inline label shown unprompted (low-effort passive), `hover_glossed` = revealed on demand (an attempted retrieval + lookup). Only `watch:` encounters can be non-bare; heard/ambient rows and pre-gloss history are `bare`. Values mirror savi-core's `EncounterContext` (snake_case canon). SQLite migrations: `user_version` 4–5; PG: `0004_encounters_glossed.sql`. |
+| `encounter_context` | TEXT (both) | no (default `'bare'`) | The aid situation at encounter time (SV-12/13, extended SV-20): `bare` = unaided (a retrieval opportunity), `glossed` = inline label shown unprompted (low-effort passive), `hover_glossed` = revealed on demand (an attempted retrieval + lookup), `review_comprehension` / `review_production` = the token was a reviewer flashcard interaction (deepest; cloud-authored by the UI, never daemon-captured). Heard/ambient rows and pre-gloss history are `bare`. Values mirror savi-core's `EncounterContext` (snake_case canon). SQLite migrations: `user_version` 4–5; PG: `0004_encounters_glossed.sql`. |
+| `gloss` | TEXT | yes | SV-20: the translation label that was on screen for this token (glossed/hover/review contexts) — links the word to the known-language sense the user actually saw; the review scheduler keys sense pairs off it. NULL for bare encounters and all pre-SV-20 history. SQLite migration: `user_version` 6; PG: `0005_review.sql`. |
 | `occurred_at_ms` | INTEGER (SQLite) / BIGINT (PG) | no | When the token was encountered (playback/heard time). |
 | `created_at_ms` | INTEGER (SQLite) / BIGINT (PG) | no | When the row was authored on the client. |
 | `sync_status` | TEXT | no | **Local-only.** Where this row sits in the *outbox* — the local queue of rows still waiting to be pushed to the cloud. `DEFAULT 'pending'`; flipped to `'synced'` once the cloud acknowledges it. |
@@ -51,4 +52,5 @@
 - Cloud pull: [`GET /v2/events`](../cloud-api/get-events.md)
 - Cloud Level-2 read: [`GET /v2/words/{lang}/report`](../cloud-api/get-words-lang-report.md)
 - Daemon Level-2 read: [`GET /v2/words/{lang}/report`](../daemon-api/get-words-lang-report.md)
-- Companion stream: [`learning_actions`](./learning_actions.md); ingest order: [`events_seq`](./events_seq.md)
+- Companion streams: [`learning_actions`](./learning_actions.md), [`review_events`](./review_events.md); ingest order: [`events_seq`](./events_seq.md)
+- Reviewer replay over this stream: [docs/review-algorithm.md](../review-algorithm.md)

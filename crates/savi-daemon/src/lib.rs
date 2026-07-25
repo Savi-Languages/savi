@@ -1047,6 +1047,30 @@ async fn post_heard(
     Ok(Json(serde_json::json!({ "lemmas": n })))
 }
 
+/// One glossed-word entry. Pre-SV-20 extensions send bare word strings;
+/// SV-20+ sends `{word, gloss}` so the shown label is persisted on the
+/// encounter (the reviewer keys sense pairs off it). Untagged: both shapes
+/// deserialize from the same field.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum GlossedEntry {
+    Word(String),
+    Labeled { word: String, gloss: String },
+}
+
+impl GlossedEntry {
+    /// (lowercased word key, shown label if any)
+    fn pair(&self) -> (String, Option<String>) {
+        match self {
+            GlossedEntry::Word(w) => (w.to_lowercase(), None),
+            GlossedEntry::Labeled { word, gloss } => {
+                let label = gloss.trim();
+                (word.to_lowercase(), (!label.is_empty()).then(|| label.to_string()))
+            }
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct WatchedBody {
@@ -1054,15 +1078,16 @@ struct WatchedBody {
     text: String,
     source: Option<String>,
     occurred_at_ms: Option<i64>,
-    /// Lowercased word forms that carried an inline gloss label while the
-    /// line displayed (SV-12/13) — stored as `glossed` (passive aided).
+    /// Word forms that carried an inline gloss label while the line displayed
+    /// (SV-12/13) — stored as `glossed` (passive aided), with the label text
+    /// when the extension sends it (SV-20).
     #[serde(default)]
-    glossed_words: Vec<String>,
-    /// Lowercased word forms whose gloss the user revealed on demand (hover)
-    /// — stored as `hover_glossed` (active lookup). An inline label wins when
-    /// a word appears in both lists (it was already on screen).
+    glossed_words: Vec<GlossedEntry>,
+    /// Word forms whose gloss the user revealed on demand (hover) — stored as
+    /// `hover_glossed` (active lookup). An inline label wins when a word
+    /// appears in both lists (it was already on screen).
     #[serde(default)]
-    hover_glossed_words: Vec<String>,
+    hover_glossed_words: Vec<GlossedEntry>,
 }
 
 /// Watch-time exposure (Level 1): the extension posts each subtitle line as it
@@ -1092,10 +1117,10 @@ async fn post_watched(
 
     let lang = normalize_lang(&body.lang);
     let analyzer = state.analyzer(&lang)?;
-    let glossed_words: std::collections::HashSet<String> =
-        body.glossed_words.iter().map(|w| w.to_lowercase()).collect();
-    let hover_words: std::collections::HashSet<String> =
-        body.hover_glossed_words.iter().map(|w| w.to_lowercase()).collect();
+    let glossed_words: std::collections::HashMap<String, Option<String>> =
+        body.glossed_words.iter().map(GlossedEntry::pair).collect();
+    let hover_words: std::collections::HashMap<String, Option<String>> =
+        body.hover_glossed_words.iter().map(GlossedEntry::pair).collect();
 
     let store = state.store.lock().unwrap();
     let mut n = 0u64;
@@ -1108,11 +1133,13 @@ async fn post_watched(
         let key = token.surface.to_lowercase();
         // Inline label wins: if it was on screen, the exposure was passive
         // regardless of a (redundant) hover.
-        e.encounter_context = if glossed_words.contains(&key) {
+        e.encounter_context = if let Some(label) = glossed_words.get(&key) {
             glossed_n += 1;
+            e.gloss = label.clone();
             EncounterContext::Glossed
-        } else if hover_words.contains(&key) {
+        } else if let Some(label) = hover_words.get(&key) {
             hover_n += 1;
+            e.gloss = label.clone();
             EncounterContext::HoverGlossed
         } else {
             EncounterContext::Bare
@@ -1218,7 +1245,9 @@ async fn get_outbox(
     let store = state.store.lock().unwrap();
     let encounters = store.pending_encounters(limit)?;
     let actions = store.pending_actions(limit)?;
-    Ok(Json(savi_core::sync::EventBatch { encounters, actions }))
+    // The daemon's outbox has no review stream — reviews originate in the UI
+    // and go straight to the cloud (see docs/review-algorithm.md).
+    Ok(Json(savi_core::sync::EventBatch { encounters, actions, ..Default::default() }))
 }
 
 /// Mark outbox rows the cloud has accepted as synced. Idempotent.

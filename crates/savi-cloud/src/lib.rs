@@ -59,6 +59,13 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/words/{lang}/report", get(routes::get_words_report))
         .route("/v2/words/{lang}/buckets", get(routes::get_words_buckets))
         .route("/v2/words/mark-known", post(routes::post_mark_known))
+        // SV-20 reviewer: urgency-ranked sessions, the SV-22 overview
+        // histogram, and the per-lemma proficiency map that drives the
+        // extension's glossing decision. Ratings flow through POST /v2/events
+        // (the `reviews` stream) — no dedicated write route.
+        .route("/v2/review/{lang}/session", get(routes::get_review_session))
+        .route("/v2/review/{lang}/overview", get(routes::get_review_overview))
+        .route("/v2/words/{lang}/proficiency", get(routes::get_words_proficiency))
         // Mutable per-user settings (LWW) — the one deliberate exception to the
         // append-only event model. Roams UI prefs (e.g. audioSync) across devices.
         .route("/v2/settings", get(routes::get_settings))

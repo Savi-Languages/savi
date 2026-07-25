@@ -6,8 +6,10 @@ practice. This folder is the reference for its APIs and data; this page gives
 you the project layout and the vocabulary the other docs use.
 
 (Product thesis and the bigger design decisions live in [`../CLAUDE.md`](../CLAUDE.md)
-and [`immersion-loop-design.md`](immersion-loop-design.md). This page is the
-orientation; the per-endpoint and per-table pages are the detail.)
+and [`immersion-loop-design.md`](immersion-loop-design.md); the reviewer's
+scheduling model is specified in [`review-algorithm.md`](review-algorithm.md).
+This page is the orientation; the per-endpoint and per-table pages are the
+detail.)
 
 ## Project structure
 

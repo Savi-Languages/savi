@@ -140,6 +140,17 @@ impl EventStore {
                 PRAGMA user_version = 5;",
             )?;
         }
+        if version < 6 {
+            // SV-20: persist the translation label that was on screen for
+            // glossed/hover-glossed tokens. Links a target-language word to
+            // the known-language sense the user actually saw — the review
+            // scheduler keys sense pairs off it. NULL for bare encounters
+            // and all prior history.
+            conn.execute_batch(
+                "ALTER TABLE token_encounters ADD COLUMN gloss TEXT;
+                PRAGMA user_version = 6;",
+            )?;
+        }
         Ok(())
     }
 
@@ -220,8 +231,8 @@ impl EventStore {
     pub fn insert_encounter(&self, e: &TokenEncounter) -> rusqlite::Result<()> {
         self.conn.execute(
             "INSERT OR IGNORE INTO token_encounters
-                 (id, lang, surface, reading, pos, source, encounter_context, occurred_at_ms, created_at_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                 (id, lang, surface, reading, pos, source, encounter_context, gloss, occurred_at_ms, created_at_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 e.id,
                 e.lang,
@@ -230,6 +241,7 @@ impl EventStore {
                 e.pos,
                 e.source,
                 e.encounter_context.as_str(),
+                e.gloss,
                 e.occurred_at_ms,
                 e.created_at_ms
             ],
@@ -263,7 +275,7 @@ impl EventStore {
     /// Outbox read: encounters not yet pushed to the cloud, oldest first.
     pub fn pending_encounters(&self, limit: u32) -> rusqlite::Result<Vec<TokenEncounter>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, lang, surface, reading, pos, source, encounter_context, occurred_at_ms, created_at_ms
+            "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss, occurred_at_ms, created_at_ms
              FROM token_encounters
              WHERE sync_status = 'pending'
              ORDER BY created_at_ms ASC
@@ -404,10 +416,8 @@ impl EventStore {
     }
 }
 
-/// Column order: `id, lang, surface, reading, pos, source, occurred_at_ms,
-/// created_at_ms`. Every encounter SELECT must project these in order.
 /// Column order: `id, lang, surface, reading, pos, source, encounter_context,
-/// occurred_at_ms, created_at_ms`. Every encounter SELECT must match.
+/// gloss, occurred_at_ms, created_at_ms`. Every encounter SELECT must match.
 fn row_to_encounter(row: &rusqlite::Row) -> rusqlite::Result<TokenEncounter> {
     let context_str: String = row.get(6)?;
     Ok(TokenEncounter {
@@ -421,8 +431,9 @@ fn row_to_encounter(row: &rusqlite::Row) -> rusqlite::Result<TokenEncounter> {
         // rather than failing the whole projection read.
         encounter_context: savi_core::encounter::EncounterContext::parse(&context_str)
             .unwrap_or_default(),
-        occurred_at_ms: row.get(7)?,
-        created_at_ms: row.get(8)?,
+        gloss: row.get(7)?,
+        occurred_at_ms: row.get(8)?,
+        created_at_ms: row.get(9)?,
     })
 }
 
@@ -458,7 +469,7 @@ impl savi_core::vocab::EventLog for EventStore {
 
     fn encounters(&self, lang: &str) -> rusqlite::Result<Vec<TokenEncounter>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, lang, surface, reading, pos, source, encounter_context, occurred_at_ms, created_at_ms
+            "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss, occurred_at_ms, created_at_ms
              FROM token_encounters
              WHERE lang = ?1
              ORDER BY occurred_at_ms ASC",
