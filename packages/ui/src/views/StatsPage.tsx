@@ -1,3 +1,4 @@
+import EngagementStats from "./EngagementStats";
 import PageHeader from "./PageHeader";
 import WordsView from "./WordsView";
 import { navigate, type StatsTab } from "../lib/navigation";
@@ -31,16 +32,8 @@ export default function StatsPage({ tab }: Props) {
         ))}
       </nav>
 
-      {tab === "time" && <EngagementPlaceholder />}
+      {tab === "time" && <EngagementStats />}
       {tab === "words" && <WordsView embedded />}
-    </div>
-  );
-}
-
-function EngagementPlaceholder() {
-  return (
-    <div className="rounded-card border border-dashed border-border bg-surface p-8 text-center text-[15px] text-muted">
-      Learning-time charts land next.
     </div>
   );
 }
