@@ -356,3 +356,12 @@ export interface PushResponse {
   stored: number;
   maxSeq: number;
 }
+
+/** `GET /v2/posters`. A CDN URL, never image bytes — the browser fetches
+ *  straight from TMDB and Savi stays out of the media path. */
+export interface PosterResponse {
+  posterUrl: string | null;
+  backdropUrl: string | null;
+  title: string | null;
+  year: number | null;
+}

@@ -30,6 +30,7 @@ import type {
   WordsBuckets,
   WordsReport,
   EventBatchPayload,
+  PosterResponse,
   PushResponse,
 } from "./types";
 import type { EngagementReport } from "./localDays";
@@ -316,6 +317,14 @@ export class ApiClient {
    *  daemon's outbox, drained by the desktop shell. */
   postEvents(batch: EventBatchPayload): Promise<PushResponse> {
     return this.postJson<PushResponse>("/v2/events", batch);
+  }
+
+  /** Cached show artwork. Answers 501 when the deployment has no TMDB token,
+   *  which callers should treat as "no artwork" rather than an error — the
+   *  generated tile is a complete fallback. */
+  showPoster(showKey: string, title: string): Promise<PosterResponse> {
+    const q = new URLSearchParams({ showKey, title });
+    return this.getJson<PosterResponse>(`/v2/posters?${q.toString()}`);
   }
 
   /** Engaged time in UTC buckets. Deliberately takes UTC instants and returns

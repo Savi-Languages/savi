@@ -23,6 +23,12 @@ impl ApiError {
     pub fn bad_request(message: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_REQUEST, message)
     }
+    /// A route whose backing credential/provider isn't configured on this
+    /// deployment. Distinct from 500: nothing is broken, the feature is simply
+    /// off, and clients are expected to degrade rather than retry.
+    pub fn not_implemented(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::NOT_IMPLEMENTED, message)
+    }
 }
 
 impl IntoResponse for ApiError {

@@ -17,6 +17,8 @@ use savi_core::encounter::{LearningAction, TokenEncounter};
 use savi_core::engagement::EngagementSession;
 use savi_core::event::now_ms;
 use savi_core::sync::{EventBatch, PushResponse};
+
+use crate::posters::PosterRow;
 use serde::Serialize;
 
 /// Raw streams for one user + language, for Level-2 projection.
@@ -258,6 +260,13 @@ pub trait Store: Send + Sync {
     /// already used). Expiry (OAUTH_STATE_TTL_MS) is the caller's check so the
     /// row is consumed either way.
     async fn oauth_state_take(&self, state: &str) -> anyhow::Result<Option<OauthStateRow>>;
+
+    /// A cached artwork lookup. GLOBAL, not per-user — a show's poster is a
+    /// fact about the show.
+    async fn poster_get(&self, show_key: &str) -> anyhow::Result<Option<PosterRow>>;
+
+    /// Upsert a lookup (a match or a recorded miss).
+    async fn poster_put(&self, row: PosterRow) -> anyhow::Result<()>;
 }
 
 // ── In-memory store ─────────────────────────────────────────────────────────
@@ -274,6 +283,7 @@ struct Inner {
     settings: HashMap<(String, String), Leaf>,
     drive_tokens: HashMap<String, DriveTokenRow>,
     oauth_states: HashMap<String, OauthStateRow>,
+    posters: HashMap<String, PosterRow>,
 }
 
 /// In-memory event log — the FakeCloud semantics, production-shaped: monotonic
@@ -493,6 +503,15 @@ impl Store for InMemoryStore {
     async fn oauth_state_take(&self, state: &str) -> anyhow::Result<Option<OauthStateRow>> {
         Ok(self.inner.lock().unwrap().oauth_states.remove(state))
     }
+
+    async fn poster_get(&self, show_key: &str) -> anyhow::Result<Option<PosterRow>> {
+        Ok(self.inner.lock().unwrap().posters.get(show_key).cloned())
+    }
+
+    async fn poster_put(&self, row: PosterRow) -> anyhow::Result<()> {
+        self.inner.lock().unwrap().posters.insert(row.show_key.clone(), row);
+        Ok(())
+    }
 }
 
 // ── Postgres store (deployment) ─────────────────────────────────────────────
@@ -513,6 +532,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0003_settings_kv.sql", include_str!("../migrations/0003_settings_kv.sql")),
     ("0004_encounters_glossed.sql", include_str!("../migrations/0004_encounters_glossed.sql")),
     ("0005_engagement_sessions.sql", include_str!("../migrations/0005_engagement_sessions.sql")),
+    ("0006_show_posters.sql", include_str!("../migrations/0006_show_posters.sql")),
 ];
 
 #[cfg(feature = "postgres")]
@@ -951,6 +971,57 @@ mod pg {
                 pkce_verifier: row.get("pkce_verifier"),
                 created_at_ms: row.get("created_at_ms"),
             }))
+        }
+
+        async fn poster_get(&self, show_key: &str) -> anyhow::Result<Option<PosterRow>> {
+            self.deallocate_all().await?;
+            let row = sqlx::query(
+                "SELECT show_key, title, year, poster_path, backdrop_path, tmdb_id, tmdb_kind,
+                        miss, fetched_at_ms
+                 FROM show_posters WHERE show_key = $1",
+            )
+            .bind(show_key)
+            .fetch_optional(&self.pool)
+            .await?;
+            Ok(row.map(|r| PosterRow {
+                show_key: r.get("show_key"),
+                title: r.get("title"),
+                year: r.get("year"),
+                poster_path: r.get("poster_path"),
+                backdrop_path: r.get("backdrop_path"),
+                tmdb_id: r.get("tmdb_id"),
+                tmdb_kind: r.get("tmdb_kind"),
+                miss: r.get("miss"),
+                fetched_at_ms: r.get("fetched_at_ms"),
+            }))
+        }
+
+        async fn poster_put(&self, row: PosterRow) -> anyhow::Result<()> {
+            self.deallocate_all().await?;
+            // Upsert: a refresh after the TTL replaces the row in place rather
+            // than accumulating one per lookup.
+            sqlx::query(
+                "INSERT INTO show_posters
+                   (show_key, title, year, poster_path, backdrop_path, tmdb_id, tmdb_kind, miss, fetched_at_ms)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+                 ON CONFLICT (show_key) DO UPDATE SET
+                   title = EXCLUDED.title, year = EXCLUDED.year,
+                   poster_path = EXCLUDED.poster_path, backdrop_path = EXCLUDED.backdrop_path,
+                   tmdb_id = EXCLUDED.tmdb_id, tmdb_kind = EXCLUDED.tmdb_kind,
+                   miss = EXCLUDED.miss, fetched_at_ms = EXCLUDED.fetched_at_ms",
+            )
+            .bind(&row.show_key)
+            .bind(&row.title)
+            .bind(row.year)
+            .bind(&row.poster_path)
+            .bind(&row.backdrop_path)
+            .bind(row.tmdb_id)
+            .bind(&row.tmdb_kind)
+            .bind(row.miss)
+            .bind(row.fetched_at_ms)
+            .execute(&self.pool)
+            .await?;
+            Ok(())
         }
     }
 

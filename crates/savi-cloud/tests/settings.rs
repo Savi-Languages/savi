@@ -22,6 +22,7 @@ fn app() -> axum::Router {
         auth: Auth::Dev,
         drive: None,
         ai: None,
+        posters: None,
     });
     build_router(state)
 }

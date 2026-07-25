@@ -1,4 +1,5 @@
 import { generatedTile, youtubeThumbnail } from "../lib/showTile";
+import { usePoster } from "../lib/usePoster";
 import { useShowLibrary, type ShowEntry } from "../lib/showLibrary";
 import PageHeader from "./PageHeader";
 
@@ -77,25 +78,39 @@ function ShowTile({ show, onOpen }: { show: ShowEntry; onOpen(): void }) {
   // letterboxed over a blurred copy of itself rather than cropped — cropping a
   // thumbnail to portrait usually cuts the subject out of it.
   const thumb = youtubeThumbnail(show.cover.captureId);
+  // Only ask the cloud when nothing cheaper already answered. A 501 (no TMDB
+  // token on this deployment) resolves to null like any other failure, so the
+  // generated tile below is always a complete fallback.
+  const poster = usePoster(show.key, show.label, thumb === null);
+  const art = poster ?? thumb;
 
   return (
     <button type="button" onClick={onOpen} className="group flex w-full flex-col gap-2 text-left">
       <div
         className="relative aspect-[2/3] w-full overflow-hidden rounded-card border border-border transition-[border-color,transform] group-hover:-translate-y-0.5 group-hover:border-accent"
-        style={thumb ? undefined : { background: tile.background }}
+        style={art ? undefined : { background: tile.background }}
       >
-        {thumb ? (
+        {art ? (
           <>
+            {/* A TMDB poster is already 2:3 and fills the frame; a YouTube
+                thumbnail is 16:9, so it is letterboxed over a blurred copy of
+                itself — cropping one to portrait usually cuts the subject out. */}
+            {poster === null && (
+              <img
+                src={art}
+                alt=""
+                aria-hidden
+                className="absolute inset-0 h-full w-full scale-110 object-cover blur-xl saturate-150"
+              />
+            )}
             <img
-              src={thumb}
+              src={art}
               alt=""
-              aria-hidden
-              className="absolute inset-0 h-full w-full scale-110 object-cover blur-xl saturate-150"
-            />
-            <img
-              src={thumb}
-              alt=""
-              className="absolute inset-0 m-auto max-h-full w-full object-contain"
+              className={
+                poster === null
+                  ? "absolute inset-0 m-auto max-h-full w-full object-contain"
+                  : "absolute inset-0 h-full w-full object-cover"
+              }
               loading="lazy"
             />
           </>

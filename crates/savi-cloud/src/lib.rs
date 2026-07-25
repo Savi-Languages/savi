@@ -12,6 +12,7 @@ pub mod crypto;
 pub mod drive;
 pub mod error;
 pub mod google;
+pub mod posters;
 pub mod routes;
 pub mod store;
 
@@ -39,6 +40,9 @@ pub struct AppState {
     /// configured, in which case every /v2/ai route answers 501. This is the
     /// sole place API keys live (SV-16).
     pub ai: Option<Arc<ai::AiState>>,
+    /// Show-artwork lookup; `None` when TMDB_READ_TOKEN isn't set, in which
+    /// case /v2/posters answers 501 and clients use generated tiles.
+    pub posters: Option<Arc<posters::PosterState>>,
 }
 
 pub fn build_router(state: Arc<AppState>) -> Router {
@@ -62,6 +66,9 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // Engaged learning time (SV-21). UTC buckets only — day cutoffs are
         // the client's job, where the real timezone lives.
         .route("/v2/stats/engagement", get(routes::get_stats_engagement))
+        // Show artwork for the Re-listen grid (SV-22). Cached globally —
+        // a poster is a fact about the show, not about a user.
+        .route("/v2/posters", get(routes::get_posters))
         // Mutable per-user settings (LWW) — the one deliberate exception to the
         // append-only event model. Roams UI prefs (e.g. audioSync) across devices.
         .route("/v2/settings", get(routes::get_settings))

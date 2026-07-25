@@ -24,6 +24,7 @@ fn app(ai: Option<Arc<AiState>>) -> axum::Router {
         auth: Auth::Dev,
         drive: None,
         ai,
+        posters: None,
     });
     build_router(state)
 }
