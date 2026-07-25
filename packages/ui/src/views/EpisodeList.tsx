@@ -295,7 +295,9 @@ export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSe
               value={filterActive ? showFilter : ""}
               onChange={(e) => setShowFilter(e.target.value)}
             >
-              <option value="">All shows ({langEpisodes.length})</option>
+              <option value="">
+                All shows — {langEpisodes.length} {langEpisodes.length === 1 ? "episode" : "episodes"}
+              </option>
               {groups.options.map(([key, label]) => (
                 <option key={key} value={key}>
                   {label}
