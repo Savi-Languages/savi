@@ -708,15 +708,7 @@ fn build_running(desc: *mut c_void) -> Result<Running, CaptureError> {
         ffi::kAudioDevicePropertyNominalSampleRate,
         0.0,
     ) {
-        Ok(rate) if rate > 0.0 => {
-            let rate = rate.round() as u32;
-            if rate != sample_rate_hz {
-                eprintln!(
-                    "savi: tap format says {sample_rate_hz} Hz but the aggregate clocks {rate} Hz — using {rate}"
-                );
-            }
-            rate
-        }
+        Ok(rate) if rate > 0.0 => rate.round() as u32,
         _ => sample_rate_hz, // query failed — the tap format is the best guess left
     };
 
