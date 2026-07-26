@@ -1206,8 +1206,23 @@ async fn word_list_is_per_user_and_requires_auth() {
     assert_eq!(body["total"], 0, "another user's vocabulary is not visible: {body}");
 }
 
+/// The gain row for one window, as `(known, wordBox, new)`.
+fn gain_for(summary: &serde_json::Value, window_days: i64) -> (u64, u64, u64) {
+    let row = summary["gains"]
+        .as_array()
+        .expect("gains array")
+        .iter()
+        .find(|g| g["windowDays"] == window_days)
+        .unwrap_or_else(|| panic!("no {window_days}d window in {summary}"));
+    (
+        row["known"].as_u64().unwrap(),
+        row["wordBox"].as_u64().unwrap(),
+        row["new"].as_u64().unwrap(),
+    )
+}
+
 #[tokio::test]
-async fn distribution_summary_counts_the_whole_vocabulary_and_the_gain_rate() {
+async fn distribution_summary_counts_the_whole_vocabulary() {
     // The Words tab's headline row, the counterpart of Learning Time's
     // Total/Streak strip. It counts over the WHOLE vocabulary, not just the
     // banded part — a word too rare for the frequency list is still a word you
@@ -1217,8 +1232,6 @@ async fn distribution_summary_counts_the_whole_vocabulary_and_the_gain_rate() {
     const DAY: i64 = 86_400_000;
     let now = savi_core::event::now_ms();
 
-    // Two words met long ago (outside the 30-day window), one met yesterday.
-    // "banco" gets a second exposure so it lands in word_box, not new.
     let batch = serde_json::json!({
         "encounters": [
             {"id":"o1","lang":"es","surface":"banco","reading":null,"pos":null,"source":null,
@@ -1228,7 +1241,7 @@ async fn distribution_summary_counts_the_whole_vocabulary_and_the_gain_rate() {
             {"id":"o3","lang":"es","surface":"perro","reading":null,"pos":null,"source":null,
              "occurredAtMs": now - 150 * DAY, "createdAtMs": now - 150 * DAY},
             {"id":"n1","lang":"es","surface":"nube","reading":null,"pos":null,"source":null,
-             "occurredAtMs": now - 1 * DAY, "createdAtMs": now - 1 * DAY}
+             "occurredAtMs": now - 2 * DAY, "createdAtMs": now - 2 * DAY}
         ]
     });
     let (status, body) = send(&app, post("/v2/events", batch)).await;
@@ -1236,42 +1249,78 @@ async fn distribution_summary_counts_the_whole_vocabulary_and_the_gain_rate() {
 
     let (_, dist) = send(&app, get("/v2/words/es/distribution")).await;
     let s = &dist["summary"];
-    assert_eq!(s["windowDays"], 7);
     assert_eq!(s["tracked"], 3, "three distinct lemmas: {s}");
     assert_eq!(s["wordBox"], 1, "banco has two exposures");
     assert_eq!(s["new"], 2, "perro and nube have one each");
     assert_eq!(s["known"], 0, "passive exposure this sparse is not maturity");
-    assert_eq!(s["metInWindow"], 1, "only nube was first met inside the window");
 
     // The counts must agree with the word list, or the summary is lying about
     // the rows directly beneath it.
     let (_, list) = send(&app, get("/v2/words/es/list?limit=200")).await;
     assert_eq!(list["total"], s["tracked"]);
+}
 
-    // Now mark a word known INSIDE the window.
-    for (i, at) in [now - 3 * DAY].into_iter().enumerate() {
-        send(
-            &app,
-            post(
-                "/v2/events",
-                serde_json::json!({
-                    "actions": [{
-                        "id": format!("mk{i}"), "kind": "marked_known", "lang": "es",
-                        "lemma": "perro", "pos": null, "source": null,
-                        "intervalDays": null,
-                        "occurredAtMs": at, "createdAtMs": at
-                    }]
-                }),
-            ),
-        )
-        .await;
-    }
+#[tokio::test]
+async fn gains_report_bucket_ENTRIES_across_every_window() {
+    // The gains row (founder request): "new known / learning / seen once in
+    // the selected period", with 1d/7d/30d/90d all served in one response so
+    // the selector needs no refetch.
+    let app = app();
+    const DAY: i64 = 86_400_000;
+    let now = savi_core::event::now_ms();
+
+    // "perro": met twice long ago → word_box, and unchanged since. Movement
+    // in NO window, which is the property a membership-based count gets wrong.
+    // "nube": first met 3 days ago → entered `new` inside 7d but not 1d.
+    let batch = serde_json::json!({
+        "encounters": [
+            {"id":"p1","lang":"es","surface":"perro","reading":null,"pos":null,"source":null,
+             "occurredAtMs": now - 200 * DAY, "createdAtMs": now - 200 * DAY},
+            {"id":"p2","lang":"es","surface":"perro","reading":null,"pos":null,"source":null,
+             "occurredAtMs": now - 199 * DAY, "createdAtMs": now - 199 * DAY},
+            {"id":"n1","lang":"es","surface":"nube","reading":null,"pos":null,"source":null,
+             "occurredAtMs": now - 3 * DAY, "createdAtMs": now - 3 * DAY}
+        ]
+    });
+    let (status, body) = send(&app, post("/v2/events", batch)).await;
+    assert_eq!(status, StatusCode::OK, "seed failed: {body}");
+
+    let (_, dist) = send(&app, get("/v2/words/es/distribution")).await;
+    let s = &dist["summary"];
+    assert_eq!(
+        s["gains"].as_array().unwrap().len(),
+        4,
+        "every window ships in one response: {s}"
+    );
+
+    assert_eq!(gain_for(s, 1), (0, 0, 0), "nothing moved today");
+    assert_eq!(gain_for(s, 7), (0, 0, 1), "nube entered `new` three days ago");
+    assert_eq!(gain_for(s, 30), (0, 0, 1));
+    // perro settled into word_box 200 days ago, so even the widest window here
+    // sees no movement for it — membership would have counted it every time.
+    assert_eq!(gain_for(s, 90), (0, 0, 1), "perro has not MOVED in 90 days");
+
+    // Now meet nube a second time: it LEAVES `new` and ENTERS word_box. It
+    // must count once, as learning — not twice, and not as `new` any more.
+    let (status, _) = send(
+        &app,
+        post(
+            "/v2/events",
+            serde_json::json!({
+                "encounters": [{
+                    "id":"n2","lang":"es","surface":"nube","reading":null,"pos":null,
+                    "source":null,"occurredAtMs": now - 3600_000, "createdAtMs": now - 3600_000
+                }]
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
 
     let (_, after) = send(&app, get("/v2/words/es/distribution")).await;
     let s = &after["summary"];
-    assert_eq!(s["known"], 1, "perro is known now: {s}");
-    assert_eq!(s["knownInWindow"], 1, "…and it was NOT known a week ago");
-    assert_eq!(s["metInWindow"], 1, "learning an old word is not meeting a new one");
+    assert_eq!(gain_for(s, 1), (0, 1, 0), "moved to learning within the day");
+    assert_eq!(gain_for(s, 7), (0, 1, 0), "counted once, as its CURRENT bucket");
 }
 
 #[tokio::test]
@@ -1302,6 +1351,7 @@ async fn a_long_ago_graduation_is_not_counted_as_this_weeks_progress() {
     let (_, dist) = send(&app, get("/v2/words/es/distribution")).await;
     let s = &dist["summary"];
     assert_eq!(s["known"], 1, "still known, of course");
-    assert_eq!(s["knownInWindow"], 0, "but learned 300 days ago, not this week: {s}");
-    assert_eq!(s["metInWindow"], 0);
+    for days in [1, 7, 30, 90] {
+        assert_eq!(gain_for(s, days), (0, 0, 0), "learned 300 days ago, not in {days}d: {s}");
+    }
 }

@@ -344,17 +344,28 @@ pub struct BandCoverage {
     untracked: u32,
 }
 
-/// How many days back the "gained" figures look.
+/// Windows the gains row offers, shortest first.
 ///
-/// A week, not a month (founder's call): the point of these two numbers is
-/// competence feedback, and feedback that arrives weekly is felt, where a
-/// 30-day figure moves too slowly to connect to anything you did. The
-/// trade-off is accepted — a quiet week shows a bare count with no gain badge
-/// rather than borrowing credit from three weeks ago.
+/// All four are computed in ONE response rather than re-fetching per
+/// selection: each costs a replay of the log prefix, and doing them together
+/// makes the selector instant and the code one path instead of a query
+/// parameter plus a cache.
+const GAIN_WINDOWS_DAYS: [i64; 4] = [1, 7, 30, 90];
+
+/// Words that ENTERED each bucket during a window.
 ///
-/// The window travels in the response as `windowDays`, so the labels follow
-/// this constant and changing it needs no client edit.
-const GAIN_WINDOW_DAYS: i64 = 7;
+/// Entry, not membership: a word that was `new` at the window start and is
+/// `word_box` now counts as learning gained, and does not also count as seen
+/// gained. So the three numbers describe movement, and a word contributes to
+/// at most one of them per window.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowGain {
+    window_days: i64,
+    known: u32,
+    word_box: u32,
+    new: u32,
+}
 
 /// Headline counts for the Words tab — the same role the Total/Streak row
 /// plays on the Learning Time tab.
@@ -370,13 +381,8 @@ pub struct WordsSummary {
     new: u32,
     /// Every lemma with any evidence — the three above summed.
     tracked: u32,
-    /// Lemmas first met inside the window. The intake rate.
-    met_in_window: u32,
-    /// Lemmas known NOW that were not known at the window start — computed as
-    /// a set difference rather than a count delta, so a word that decayed out
-    /// and another that matured in cannot cancel to "no progress".
-    known_in_window: u32,
-    window_days: i64,
+    /// Bucket entries per window, in `GAIN_WINDOWS_DAYS` order.
+    gains: Vec<WindowGain>,
 }
 
 #[derive(Serialize)]
@@ -465,71 +471,83 @@ pub async fn get_words_distribution(
         }
     }
 
-    // ── Headline summary + the last-30-days rates ────────────────────────
+    // ── Headline summary + the per-window gains row ──────────────────────
     let now = now_ms();
-    let window_start = now - GAIN_WINDOW_DAYS * 86_400_000;
+    let lemmatize = |e: &TokenEncounter| {
+        analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
+    };
 
-    // "Newly known" replays the SAME projection over the prefix of the log
-    // that existed a week ago and diffs the sets. A count delta would let a
-    // word that lapsed out cancel a word that matured in, reporting "no
-    // progress" to someone who made some. Costs a second pass; this endpoint
-    // is a page load, not a hot path.
-    //
-    // Both halves must be the FULL bucket rule, not just the scheduler's:
-    // comparing today's (explicit evidence ∪ mature) against a week ago's
-    // (mature only) would count every long-ago `marked_known` word as newly
-    // known, every week, forever.
-    let known_before: std::collections::HashSet<String> = {
+    /// The bucket map as it stood at `at_ms`: the SAME projection, replayed
+    /// over the prefix of the log that existed then.
+    ///
+    /// Both sides of every comparison must run the FULL rule (explicit
+    /// evidence ∪ mature), not just the scheduler's half. Comparing today's
+    /// full rule against a mature-only past counted every long-ago
+    /// `marked_known` word as newly known, every window, forever.
+    fn buckets_at(
+        lang: &str,
+        at_ms: i64,
+        encs: &[TokenEncounter],
+        acts: &[LearningAction],
+        reviews: &[savi_core::review::ReviewEvent],
+        lemmatize: impl Fn(&TokenEncounter) -> Option<String> + Copy,
+    ) -> HashMap<String, Bucket> {
         let encs_before: Vec<TokenEncounter> =
-            encs.iter().filter(|e| e.occurred_at_ms < window_start).cloned().collect();
-        let acts_before: Vec<_> =
-            acts.iter().filter(|a| a.occurred_at_ms < window_start).cloned().collect();
+            encs.iter().filter(|e| e.occurred_at_ms < at_ms).cloned().collect();
+        let acts_before: Vec<LearningAction> =
+            acts.iter().filter(|a| a.occurred_at_ms < at_ms).cloned().collect();
         let revs_before: Vec<_> =
-            reviews.iter().filter(|r| r.occurred_at_ms < window_start).cloned().collect();
-        let lemmatize = |e: &TokenEncounter| {
-            analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
-        };
-        let mut buckets_before = buckets_over(&lang, &encs_before, &acts_before, lemmatize);
-        let deck_before = review::Deck::fold(
-            &lang,
+            reviews.iter().filter(|r| r.occurred_at_ms < at_ms).cloned().collect();
+        let mut out = buckets_over(lang, &encs_before, &acts_before, lemmatize);
+        let deck = review::Deck::fold(
+            lang,
             &encs_before,
             &revs_before,
             review::DepthWeights::default(),
             lemmatize,
         );
-        let mature_before = review::known_lemmas(&deck_before, review::Direction::Comprehension);
-        for (lemma, bucket) in buckets_before.iter_mut() {
-            if *bucket != Bucket::Known && mature_before.contains(lemma) {
+        let mature = review::known_lemmas(&deck, review::Direction::Comprehension);
+        for (lemma, bucket) in out.iter_mut() {
+            if *bucket != Bucket::Known && mature.contains(lemma) {
                 *bucket = Bucket::Known;
             }
         }
-        buckets_before
-            .into_iter()
-            .filter(|(_, b)| *b == Bucket::Known)
-            .map(|(lemma, _)| lemma)
-            .collect()
-    };
+        out
+    }
 
-    let inventory = savi_core::vocab::inventory_over(&lang, &encs, &acts, |e| {
-        analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
-    });
-    let met_in_window = inventory
+    // One replay per window. Each is a set DIFFERENCE, not a count delta: a
+    // count delta lets a word that lapsed out cancel one that matured in, and
+    // reports "no progress" to someone who made some.
+    let gains = GAIN_WINDOWS_DAYS
         .iter()
-        .filter(|e| e.first_seen_ms.is_some_and(|at| at >= window_start))
-        .count() as u32;
+        .map(|&days| {
+            let before = buckets_at(
+                &lang,
+                now - days * 86_400_000,
+                &encs,
+                &acts,
+                &reviews,
+                lemmatize,
+            );
+            let mut gain = WindowGain { window_days: days, known: 0, word_box: 0, new: 0 };
+            for (lemma, bucket) in buckets.iter() {
+                // Entry, not membership: unchanged since the window start
+                // means no movement to report, whatever the bucket.
+                if before.get(lemma) == Some(bucket) {
+                    continue;
+                }
+                match bucket {
+                    Bucket::Known => gain.known += 1,
+                    Bucket::WordBox => gain.word_box += 1,
+                    Bucket::New => gain.new += 1,
+                }
+            }
+            gain
+        })
+        .collect();
 
-    let mut summary = WordsSummary {
-        known: 0,
-        word_box: 0,
-        new: 0,
-        tracked: buckets.len() as u32,
-        met_in_window,
-        known_in_window: buckets
-            .iter()
-            .filter(|(lemma, b)| **b == Bucket::Known && !known_before.contains(*lemma))
-            .count() as u32,
-        window_days: GAIN_WINDOW_DAYS,
-    };
+    let mut summary =
+        WordsSummary { known: 0, word_box: 0, new: 0, tracked: buckets.len() as u32, gains };
     for bucket in buckets.values() {
         match bucket {
             Bucket::Known => summary.known += 1,

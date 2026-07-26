@@ -15,14 +15,17 @@ import {
   currentStreak,
   currentTimeZone,
   foldToLocalDays,
+  foldToLocalHours,
   KIND_ORDER,
   localDayOf,
   startOfLocalDay,
   type EngagementReport,
   type LocalDay,
+  type LocalHour,
 } from "../lib/localDays";
 
 const RANGES = [
+  { days: 1, label: "Today" },
   { days: 7, label: "7 days" },
   { days: 30, label: "30 days" },
   { days: 90, label: "90 days" },
@@ -56,11 +59,14 @@ export default function EngagementStats() {
   // The window is derived from the viewer's own local midnights, then sent as
   // UTC instants — "the last 30 days" is a calendar idea, and the calendar
   // lives on this side.
-  const { fromMs, toMs } = useMemo(() => {
+  const { fromMs, toMs, todayStart } = useMemo(() => {
     const now = Date.now();
-    const todayStart = startOfLocalDay(now, timeZone);
-    const from = startOfLocalDay(todayStart - (rangeDays - 1) * 24 * 3_600_000, timeZone);
-    return { fromMs: from, toMs: todayStart + 24 * 3_600_000 };
+    const start = startOfLocalDay(now, timeZone);
+    const from = startOfLocalDay(start - (rangeDays - 1) * 24 * 3_600_000, timeZone);
+    // Tomorrow's local midnight, found by stepping past any DST shift and
+    // re-snapping — a fixed +24h lands an hour early or late twice a year.
+    const end = startOfLocalDay(start + 26 * 3_600_000, timeZone);
+    return { fromMs: from, toMs: end, todayStart: start };
   }, [rangeDays, timeZone]);
 
   useEffect(() => {
@@ -90,6 +96,13 @@ export default function EngagementStats() {
         : [],
     [report, timeZone, fromMs, toMs],
   );
+  // Today's own hours. Computed unconditionally — this sits above the early
+  // returns below because a hook behind a branch is a hook that sometimes
+  // doesn't run.
+  const hours = useMemo<LocalHour[]>(
+    () => (report ? foldToLocalHours(report.buckets, todayStart, toMs) : []),
+    [report, todayStart, toMs],
+  );
 
   if (loading && !report) {
     return <Panel>Loading…</Panel>;
@@ -102,6 +115,12 @@ export default function EngagementStats() {
   const today = localDayOf(Date.now(), timeZone);
   const streak = currentStreak(days, today);
   const activeDays = days.filter((d) => d.totalMs > 0).length;
+  const isToday = rangeDays === 1;
+  const activeHours = hours.filter((h) => h.totalMs > 0).length;
+  const peakHour = hours.reduce<LocalHour | null>(
+    (best, h) => (h.totalMs > 0 && (best === null || h.totalMs > best.totalMs) ? h : best),
+    null,
+  );
 
   return (
     <div className="flex flex-col gap-5">
@@ -126,25 +145,46 @@ export default function EngagementStats() {
         </div>
       </div>
 
+      {/* Today collapses the two multi-day figures — a one-day average is the
+          total restated, and "1 / 1 days active" says nothing. Hours active is
+          the analogous shape at this resolution. */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Stat label="Total" value={formatDuration(windowTotal)} />
-        <Stat
-          label="Daily average"
-          value={formatDuration(days.length > 0 ? windowTotal / days.length : 0)}
-        />
-        <Stat label="Days active" value={`${activeDays} / ${days.length}`} />
+        <Stat label={isToday ? "Today" : "Total"} value={formatDuration(windowTotal)} />
+        {isToday ? (
+          <Stat
+            label="Hours active"
+            value={activeHours === 0 ? "—" : `${activeHours} / 24`}
+          />
+        ) : (
+          <Stat
+            label="Daily average"
+            value={formatDuration(days.length > 0 ? windowTotal / days.length : 0)}
+          />
+        )}
+        {isToday ? (
+          <Stat
+            label="Busiest hour"
+            value={peakHour === null ? "—" : `${String(peakHour.hour).padStart(2, "0")}:00`}
+          />
+        ) : (
+          <Stat label="Days active" value={`${activeDays} / ${days.length}`} />
+        )}
         <Stat label="Streak" value={streak === 0 ? "—" : `${streak} day${streak === 1 ? "" : "s"}`} />
       </div>
 
       {windowTotal === 0 ? (
         <Panel>
-          No learning time recorded in this window yet. Watching with the extension, or
-          re-listening to an episode, starts filling this in.
+          {isToday
+            ? "Nothing recorded today yet. Watching with the extension, or re-listening to an episode, starts filling this in."
+            : "No learning time recorded in this window yet. Watching with the extension, or re-listening to an episode, starts filling this in."}
         </Panel>
       ) : (
         <>
-          <Card title="Engaged time per day">
-            <DailyChart days={days} />
+          {/* One bar answers nothing, so Today is charted by HOUR — which also
+              answers the question someone actually has about today: when did I
+              do it, and is there still room left in the evening. */}
+          <Card title={isToday ? "Engaged time by hour" : "Engaged time per day"}>
+            {isToday ? <HourlyChart hours={hours} /> : <DailyChart days={days} />}
           </Card>
           <Card title="How that time was spent" hint="ordered deepest to shallowest">
             <DepthMix days={days} />
@@ -198,6 +238,99 @@ function Stat({ label, value }: { label: string; value: string }) {
 }
 
 /** Stacked daily totals. Bars stack in depth order, deepest at the bottom. */
+/** Today, by local hour. Stacked in the same depth order as the daily chart,
+ *  so the two read identically apart from their axis.
+ *
+ *  All 24 hours are drawn even when empty: the gaps ARE the information at
+ *  this resolution — "I did nothing after 15:00" is the thing worth seeing,
+ *  and a chart that omits empty hours hides exactly that. */
+function HourlyChart({ hours }: { hours: LocalHour[] }) {
+  const colors = kindColors();
+  const data = hours.map((h) => ({
+    hour: h.hour,
+    label: String(h.hour).padStart(2, "0"),
+    ...Object.fromEntries(KIND_ORDER.map((k) => [k, h.byKind[KIND_FIELD[k]] / 60_000])),
+    totalMs: h.totalMs,
+  }));
+
+  return (
+    <div className="h-56 w-full">
+      <ResponsiveContainer width="100%" height="100%">
+        <BarChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
+          <XAxis
+            dataKey="label"
+            tick={{ fill: "var(--color-muted)", fontSize: 11 }}
+            axisLine={{ stroke: "var(--color-border)" }}
+            tickLine={false}
+            interval={2}
+            height={40}
+            label={{
+              value: "hour of your day",
+              position: "insideBottom",
+              offset: 0,
+              fill: "var(--color-muted)",
+              fontSize: 11,
+            }}
+          />
+          <YAxis
+            tick={{ fill: "var(--color-muted)", fontSize: 11 }}
+            axisLine={false}
+            tickLine={false}
+            width={58}
+            label={{
+              value: "engaged time",
+              angle: -90,
+              position: "insideLeft",
+              fill: "var(--color-muted)",
+              fontSize: 11,
+              style: { textAnchor: "middle" },
+            }}
+            tickFormatter={(m: number) =>
+              m >= 60 ? `${Number((m / 60).toFixed(1))}h` : `${Math.round(m)}m`
+            }
+          />
+          <Tooltip
+            cursor={{ fill: "var(--color-surface-2)" }}
+            content={({ active, payload, label }) => {
+              if (!active || !payload?.length) return null;
+              const row = payload[0].payload as { totalMs: number };
+              if (row.totalMs === 0) return null;
+              return (
+                <div className="rounded-[10px] border border-border bg-surface-2 p-2 text-xs shadow-lg">
+                  <div className="mb-1 font-medium text-text">{label}:00</div>
+                  {[...payload]
+                    .reverse()
+                    .filter((p) => (p.value as number) > 0)
+                    .map((p) => (
+                      <div key={p.dataKey as string} className="flex items-center gap-2">
+                        <span
+                          className="inline-block h-2 w-2 rounded-full"
+                          style={{ background: p.color }}
+                        />
+                        <span className="text-muted">
+                          {KIND_META[p.dataKey as ActivityKind]?.label ?? String(p.dataKey)}
+                        </span>
+                        <span className="ml-auto tabular-nums text-text">
+                          {formatDuration((p.value as number) * 60_000)}
+                        </span>
+                      </div>
+                    ))}
+                  <div className="mt-1 border-t border-border pt-1 text-right tabular-nums text-text">
+                    {formatDuration(row.totalMs)}
+                  </div>
+                </div>
+              );
+            }}
+          />
+          {KIND_ORDER.map((kind) => (
+            <Bar key={kind} dataKey={kind} stackId="h" fill={colors[kind]} />
+          ))}
+        </BarChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
 function DailyChart({ days }: { days: LocalDay[] }) {
   const colors = kindColors();
   const data = days.map((d) => ({

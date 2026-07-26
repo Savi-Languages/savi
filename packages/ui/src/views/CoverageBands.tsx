@@ -124,65 +124,113 @@ export default function CoverageBands() {
 }
 
 /** The headline row, mirroring the Learning Time tab's Total/Streak strip so
- *  the two tabs answer their first question the same way.
+ *  the two tabs answer their first question the same way — followed by the
+ *  movement row, which answers the second one ("am I getting anywhere?").
  *
- *  Both rates are per WINDOW, not per day: "+12 in 30 days" is a number
- *  someone can check against their own memory of the month, where "0.4/day"
- *  is arithmetic nobody asked for. */
+ *  Totals and gains are deliberately separate rows rather than one row with
+ *  badges: they answer different questions, and only one of them has a period
+ *  to choose. */
 function Summary({ summary }: { summary: WordsSummary }) {
-  const { known, wordBox, new: seenOnce, metInWindow, knownInWindow, windowDays } = summary;
+  const { known, wordBox, new: seenOnce, gains } = summary;
+  // Default to the shortest window that shows any movement at all. Landing on
+  // a row of zeroes reads as "you did nothing" when it usually means "not
+  // today" — and the founder's reason for wanting 1d was to see today's
+  // progress, which is only motivating when there is some.
+  const firstNonEmpty =
+    gains.find((g) => g.known + g.wordBox + g.new > 0) ?? gains[gains.length - 1];
+  const [windowDays, setWindowDays] = useState<number>(firstNonEmpty?.windowDays ?? 7);
+  const gain = gains.find((g) => g.windowDays === windowDays) ?? null;
+
   return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-      <Stat
-        label="Known"
-        value={known}
-        delta={knownInWindow}
-        title={`Words whose every sense holds for 21+ days — Anki's mature-card line. ${knownInWindow} of them crossed it in the last ${windowDays} days.`}
-      />
-      <Stat
-        label="Learning"
-        value={wordBox}
-        title="Met more than once, or flagged/mined, but not yet holding for 21 days. Most of an active vocabulary lives here."
-      />
-      <Stat
-        label="Seen once"
-        value={seenOnce}
-        title="A single exposure and no deliberate evidence — first encounters that haven't repeated yet."
-      />
-      <Stat
-        label={`New in ${windowDays}d`}
-        value={metInWindow}
-        title={`Words you met for the first time in the last ${windowDays} days — your intake rate, separate from how many you've learned.`}
-      />
+    <div className="flex flex-col gap-3">
+      <div className="grid grid-cols-3 gap-3">
+        <Stat
+          label="Known"
+          value={known}
+          title="Words whose every sense holds for 21+ days — Anki's mature-card line."
+        />
+        <Stat
+          label="Learning"
+          value={wordBox}
+          title="Met more than once, or flagged/mined, but not yet holding for 21 days. Most of an active vocabulary lives here."
+        />
+        <Stat
+          label="Seen once"
+          value={seenOnce}
+          title="A single exposure and no deliberate evidence — first encounters that haven't repeated yet."
+        />
+      </div>
+
+      <section className="rounded-card border border-border bg-surface p-4">
+        <header className="flex flex-wrap items-center gap-2">
+          <h2 className="text-sm font-medium text-muted">Words gained</h2>
+          <span
+            className="cursor-help text-xs text-muted/70 decoration-dotted underline-offset-2 hover:underline"
+            title="Words that MOVED INTO each state during the period, not words sitting in it. A word that was seen-once last week and is learning today counts as learning gained — once, under its new state, not twice."
+          >
+            what moved, not what's there
+          </span>
+          <div className="ml-auto flex gap-1" role="group" aria-label="Gain period">
+            {gains.map((g) => (
+              <button
+                key={g.windowDays}
+                type="button"
+                onClick={() => setWindowDays(g.windowDays)}
+                aria-pressed={windowDays === g.windowDays}
+                className={
+                  "min-h-9 rounded-[10px] border px-3 text-sm transition-colors " +
+                  (windowDays === g.windowDays
+                    ? "border-accent bg-accent-dim text-accent"
+                    : "border-border text-muted hover:bg-surface-2 hover:text-text")
+                }
+              >
+                {g.windowDays === 1 ? "Today" : `${g.windowDays}d`}
+              </button>
+            ))}
+          </div>
+        </header>
+
+        {gain === null || gain.known + gain.wordBox + gain.new === 0 ? (
+          <p className="mt-3 text-sm text-muted">
+            {windowDays === 1
+              ? "Nothing new yet today — watch something and it'll show up here."
+              : `No new words in the last ${windowDays} days.`}
+          </p>
+        ) : (
+          <div className="mt-3 grid grid-cols-3 gap-3">
+            <Gain label="known" value={gain.known} color="var(--color-word-known)" />
+            <Gain label="learning" value={gain.wordBox} color="var(--color-word-learning)" />
+            <Gain label="seen once" value={gain.new} color="var(--color-word-seen)" />
+          </div>
+        )}
+      </section>
     </div>
   );
 }
 
-function Stat({
-  label,
-  value,
-  delta,
-  title,
-}: {
-  label: string;
-  value: number;
-  delta?: number;
-  title: string;
-}) {
+/** A gain figure. Zero renders as a muted dash, not "+0" — a decorated zero
+ *  claims an event that didn't happen. */
+function Gain({ label, value, color }: { label: string; value: number; color: string }) {
   return (
-    <div
-      className="cursor-help rounded-card border border-border bg-surface p-3"
-      title={title}
-    >
+    <div className="flex items-baseline gap-2">
+      <span
+        className="inline-block h-2.5 w-2.5 shrink-0 rounded-full border border-border"
+        style={{ background: color }}
+        aria-hidden
+      />
+      <span className="text-lg font-semibold tabular-nums" style={value > 0 ? { color } : undefined}>
+        {value > 0 ? `+${value}` : "—"}
+      </span>
+      <span className="truncate text-xs text-muted">{label}</span>
+    </div>
+  );
+}
+
+function Stat({ label, value, title }: { label: string; value: number; title: string }) {
+  return (
+    <div className="cursor-help rounded-card border border-border bg-surface p-3" title={title}>
       <div className="text-xs text-muted">{label}</div>
-      <div className="mt-1 flex items-baseline gap-1.5">
-        <span className="text-xl font-semibold tabular-nums">{value.toLocaleString()}</span>
-        {/* A zero delta is shown as nothing rather than "+0": on a quiet month
-            the honest signal is absence, not a decorated zero. */}
-        {delta !== undefined && delta > 0 && (
-          <span className="text-xs tabular-nums text-word-known">+{delta}</span>
-        )}
-      </div>
+      <div className="mt-1 text-xl font-semibold tabular-nums">{value.toLocaleString()}</div>
     </div>
   );
 }

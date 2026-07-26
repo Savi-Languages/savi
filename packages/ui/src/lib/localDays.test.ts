@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import {
   currentStreak,
   foldToLocalDays,
+  foldToLocalHours,
   localDayOf,
   localDaysBetween,
   startOfLocalDay,
@@ -240,5 +241,69 @@ describe("totalOf", () => {
     expect(
       totalOf({ flashcardMs: 1, watchMs: 2, relistenMs: 4, listenMs: 8, ambientMs: 16 }),
     ).toBe(31);
+  });
+});
+
+describe("foldToLocalHours", () => {
+  const HOUR = 3_600_000;
+  const BA = "America/Argentina/Buenos_Aires"; // −03:00, no DST
+
+  it("places buckets in the local hour they happened, not the UTC one", () => {
+    // The whole point: Buenos Aires is UTC−3, so 00:30 UTC is 21:30 the
+    // previous local day, and 15:00 UTC is local noon.
+    const dayStart = startOfLocalDay(Date.parse("2026-07-20T18:00:00Z"), BA);
+    const hours = foldToLocalHours(
+      [
+        { bucketStartMs: dayStart + 12 * HOUR, kind: "watch", engagedMs: 900_000 },
+        { bucketStartMs: dayStart + 12 * HOUR + 900_000, kind: "watch", engagedMs: 900_000 },
+        { bucketStartMs: dayStart + 21 * HOUR, kind: "flashcard", engagedMs: 600_000 },
+      ],
+      dayStart,
+      dayStart + 24 * HOUR,
+    );
+
+    expect(hours).toHaveLength(24);
+    expect(hours[12].totalMs).toBe(1_800_000);
+    expect(hours[12].byKind.watchMs).toBe(1_800_000);
+    expect(hours[21].byKind.flashcardMs).toBe(600_000);
+    expect(hours.reduce((n, h) => n + h.totalMs, 0)).toBe(2_400_000);
+  });
+
+  it("drops buckets outside the day rather than folding them in", () => {
+    const dayStart = startOfLocalDay(Date.parse("2026-07-20T18:00:00Z"), BA);
+    const hours = foldToLocalHours(
+      [
+        { bucketStartMs: dayStart - HOUR, kind: "watch", engagedMs: 900_000 },
+        { bucketStartMs: dayStart + 25 * HOUR, kind: "watch", engagedMs: 900_000 },
+      ],
+      dayStart,
+      dayStart + 24 * HOUR,
+    );
+    expect(hours.reduce((n, h) => n + h.totalMs, 0)).toBe(0);
+  });
+
+  it("always returns 24 slots, so an empty day still draws an axis", () => {
+    const start = startOfLocalDay(Date.now(), BA);
+    const hours = foldToLocalHours([], start, start + 24 * HOUR);
+    expect(hours).toHaveLength(24);
+    expect(hours.every((h) => h.totalMs === 0)).toBe(true);
+  });
+
+  it("keeps the 25th hour of a fall-back day instead of dropping it", () => {
+    // 2026-11-01 in New York is 25 hours long. Its final local hour sits 24
+    // hours after the day began, which a fixed 24-slot fold would discard,
+    // losing an hour of someone's day. Membership is decided by the day's real
+    // end, so it is admitted and merged into the last bar.
+    const dayStart = startOfLocalDay(Date.parse("2026-11-01T16:00:00Z"), "America/New_York");
+    const dayEnd = startOfLocalDay(dayStart + 26 * HOUR, "America/New_York");
+    expect(dayEnd - dayStart).toBe(25 * HOUR);
+
+    const hours = foldToLocalHours(
+      [{ bucketStartMs: dayStart + 24 * HOUR, kind: "listen", engagedMs: 600_000 }],
+      dayStart,
+      dayEnd,
+    );
+    expect(hours).toHaveLength(24);
+    expect(hours[23].totalMs).toBe(600_000);
   });
 });

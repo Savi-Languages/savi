@@ -533,6 +533,18 @@ export interface WordListResponse {
   generatedAt: number;
 }
 
+/** Words that ENTERED each bucket during one window.
+ *
+ *  Entry, not membership: a word that was `new` at the window start and is
+ *  `wordBox` now counts as learning gained and not as seen gained, so a word
+ *  contributes to at most one figure per window. */
+export interface WindowGain {
+  windowDays: number;
+  known: number;
+  wordBox: number;
+  new: number;
+}
+
 /** Headline counts for the Words tab — the counterpart of Learning Time's
  *  Total/Streak strip. Counted over the WHOLE vocabulary, banded or not. */
 export interface WordsSummary {
@@ -541,12 +553,9 @@ export interface WordsSummary {
   new: number;
   /** Every lemma with any evidence — the three above summed. */
   tracked: number;
-  /** Lemmas first met inside the window — the intake rate. */
-  metInWindow: number;
-  /** Lemmas known now that were NOT known at the window start. A set
-   *  difference, not a count delta, so a lapse can't cancel a graduation. */
-  knownInWindow: number;
-  windowDays: number;
+  /** Every window in one response, shortest first, so the selector below the
+   *  headline never has to refetch. */
+  gains: WindowGain[];
 }
 
 export interface DistributionResponse {

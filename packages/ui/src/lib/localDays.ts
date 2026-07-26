@@ -182,6 +182,62 @@ export interface FoldOptions {
  * it; supply `offsetsByBucket` from the session rows. Buckets with no recorded
  * offset fall back to the viewer's zone.
  */
+/** One local hour of a single day. `hour` is 0–23 in the viewer's zone. */
+export interface LocalHour {
+  hour: number;
+  byKind: EngagementByKind;
+  totalMs: number;
+}
+
+/**
+ * Fold UTC buckets into the local hours of ONE day.
+ *
+ * The "Today" range needs this: a per-day chart of a single day is one bar,
+ * which answers nothing. Hours answer the question someone actually has about
+ * today — when did I do it, and is there still a gap I could fill.
+ *
+ * The 15-minute server grain divides evenly into hours in every real timezone
+ * (offsets are whole multiples of 15 minutes), so no bucket ever straddles an
+ * hour boundary and the fold is lossless — the same property that makes the
+ * local-day cut exact.
+ *
+ * Takes the day's start and end INSTANTS rather than a timezone:
+ * `startOfLocalDay` has already done the zone arithmetic, and re-deriving it
+ * here would be a second chance to get it wrong. It also makes DST fall out —
+ * the caller's boundaries are correct by construction, so a 23- or 25-hour day
+ * admits exactly its own buckets.
+ */
+export function foldToLocalHours(
+  buckets: EngagementBucket[],
+  dayStartMs: number,
+  dayEndMs: number,
+): LocalHour[] {
+  const hours: LocalHour[] = Array.from({ length: 24 }, (_, hour) => ({
+    hour,
+    byKind: { ...ZERO_BY_KIND },
+    totalMs: 0,
+  }));
+
+  for (const b of buckets) {
+    if (b.engagedMs <= 0) continue;
+    // Elapsed local time since the day began, derived from the day's own start
+    // instant rather than from the bucket's UTC hour — a DST shift inside the
+    // day moves the boundaries, and this follows them.
+    if (b.bucketStartMs < dayStartMs || b.bucketStartMs >= dayEndMs) continue;
+    const offsetMs = b.bucketStartMs - dayStartMs;
+    // Membership is decided by the day's real END instant above, so DST is
+    // already handled: a 25-hour day admits its 25th hour, a 23-hour day has
+    // none to admit. The clamp only decides which of 24 SLOTS that last hour
+    // draws in — merging it into the final bar beats dropping an hour of
+    // someone's day off the chart.
+    const slot = hours[Math.min(Math.floor(offsetMs / 3_600_000), 23)];
+    slot.byKind[FIELD[b.kind]] += b.engagedMs;
+    slot.totalMs += b.engagedMs;
+  }
+
+  return hours;
+}
+
 export function foldToLocalDays(
   buckets: EngagementBucket[],
   options: FoldOptions & { offsetsByBucket?: Map<number, number> } = {},

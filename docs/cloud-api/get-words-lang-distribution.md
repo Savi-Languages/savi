@@ -30,7 +30,12 @@ No query params.
 {
   "summary": {
     "known": 574, "wordBox": 486, "new": 342, "tracked": 1402,
-    "metInWindow": 34, "knownInWindow": 9, "windowDays": 7
+    "gains": [
+      { "windowDays": 1,  "known": 0,  "wordBox": 2,   "new": 9 },
+      { "windowDays": 7,  "known": 3,  "wordBox": 24,  "new": 61 },
+      { "windowDays": 30, "known": 37, "wordBox": 96,  "new": 214 },
+      { "windowDays": 90, "known": 88, "wordBox": 210, "new": 505 }
+    ]
   },
   "bands": [
     { "band": 1, "label": "1–1000", "startRank": 0, "endRank": 1000, "total": 872, "known": 640, "wordBox": 120, "new": 40, "untracked": 72 }
@@ -46,9 +51,14 @@ No query params.
 | Field | Notes |
 | --- | --- |
 | `summary` | Headline counts for the Words tab, over the user's **whole** vocabulary — banded or not. A word too rare for the frequency list is still a word you know, and a summary that excluded it would contradict the word list beneath it. This is why `summary.known` is legitimately larger than the sum of `bands[].known`. |
-| `summary.metInWindow` | Lemmas whose FIRST evidence falls inside the last `windowDays` — the intake rate, independent of how many were learned. |
-| `summary.knownInWindow` | Lemmas known now that were **not** known at the window start. Computed by replaying the same projection over the prefix of the log that existed then and diffing the SETS — a count delta would let a word that lapsed out cancel one that matured in, reporting "no progress" to someone who made some. Both sides run the FULL bucket rule (explicit evidence ∪ mature); comparing today's full rule against a mature-only past would count every long-ago `marked_known` word as newly known, every week, forever. Costs a second pass; this endpoint is a page load, not a hot path. |
-| `summary.windowDays` | Currently **7**. A week rather than a month because these two figures exist for competence feedback, and feedback that arrives weekly is felt where a monthly figure moves too slowly to connect to anything the user did. Clients should render the label from this field rather than hardcoding it. |
+| `summary.gains[]` | Words that **entered** each bucket during the window — movement, not membership. A word that was `new` at the window start and is `wordBox` now counts once, as `wordBox`; a word that has not changed bucket counts nowhere, however long it has been tracked. |
+| `summary.gains[].windowDays` | `1`, `7`, `30`, `90` — **all four in every response**, so the client's period selector never refetches. Clients should render labels from this field rather than hardcoding the set. |
+
+Each window is computed by replaying the same projection over the prefix of the log that existed at its start, then diffing the bucket maps. Notes on that:
+
+- **Set difference, not count delta.** A delta would let a word that lapsed out cancel one that matured in and report "no progress" to someone who made some.
+- **Both sides run the FULL bucket rule** (explicit evidence ∪ mature). Comparing today's full rule against a mature-only past counted every long-ago `marked_known` word as newly known, every window, forever.
+- **Cost is one log replay per window** (four), on top of the current-state pass. This endpoint is a page load, not a hot path; serving all four together is what buys an instant selector.
 | `bands[].band` | 1-based. Band 1 is the commonest 1000 words of the source corpus. |
 | `bands[].label` | The **rank** range (`"1–1000"`), which is what a band means. |
 | `bands[].startRank` / `endRank` | The bin's half-open rank interval, `[startRank, endRank)`. Sent explicitly so a client can draw a histogram with ticks on the bin **edges** without re-deriving the band size — which would silently mislabel every axis the day that constant changes. `0`/`0` on `offList`, which has no place on the rank axis. |
