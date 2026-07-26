@@ -23,6 +23,7 @@ import {
   flip,
   GRADES,
   isDone,
+  undo,
   keyAction,
   MAX_SESSION_SIZE,
   MIN_SESSION_SIZE,
@@ -31,7 +32,7 @@ import {
   summarize,
   type SessionState,
 } from "../lib/reviewSession";
-import type { ReviewDirection, ReviewOverviewResponse } from "../lib/types";
+import type { ReviewDirection, ReviewRatePayload } from "../lib/types";
 
 interface Props {
   /** Optional: the shell has no global back button, and Review is a top-level
@@ -90,7 +91,6 @@ export default function ReviewView({ onBack, embedded }: Props) {
   const [phase, setPhase] = useState<Phase>({ name: "setup" });
   const [mode, setMode] = useState<ReviewDirection>("comprehension");
   const [size, setSize] = useState(DEFAULT_SESSION_SIZE);
-  const [overview, setOverview] = useState<ReviewOverviewResponse | null>(null);
   // Last-choice default: the roaming setting arrives async; only adopt it if
   // the user hasn't already touched the slider this visit.
   const sizeTouched = useRef(false);
@@ -116,22 +116,6 @@ export default function ReviewView({ onBack, embedded }: Props) {
     };
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-    setOverview(null);
-    api
-      .getReviewOverview(lang, mode)
-      .then((o) => {
-        if (!cancelled) setOverview(o);
-      })
-      .catch(() => {
-        // The setup screen works without the backlog glance.
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [lang, mode]);
-
   const start = useCallback(() => {
     setPhase({ name: "loading" });
     // Persist the last choice (roaming, LWW) — fire and forget.
@@ -150,17 +134,56 @@ export default function ReviewView({ onBack, embedded }: Props) {
       });
   }, [lang, size, mode]);
 
+  // The rating you just gave, held back until you move on.
+  //
+  // Ratings are append-only and immutable once written (hard constraint #3),
+  // so the only honest undo is one where the wrong rating was never appended.
+  // Holding exactly one back costs nothing — the flush happens on the very
+  // next rating, on finishing, and on teardown — and buys a real correction
+  // without a retraction event or a replay that skips records.
+  const pendingRef = useRef<ReviewRatePayload | null>(null);
+
+  const flushPending = useCallback(() => {
+    const payload = pendingRef.current;
+    if (!payload) return;
+    pendingRef.current = null;
+    void queue.enqueue("review", payload).then(drainSoon);
+  }, []);
+
+  // A closed tab must not eat the last rating of the session.
+  useEffect(() => {
+    const onHide = () => flushPending();
+    window.addEventListener("pagehide", onHide);
+    return () => {
+      window.removeEventListener("pagehide", onHide);
+      flushPending();
+    };
+  }, [flushPending]);
+
   const applyRate = useCallback(
     (session: SessionState, rating: number) => {
       const { state, rated } = rate(session, rating);
       if (rated) {
-        const payload = buildRatePayload(rated, lang, Date.now(), newId(), newId());
-        void queue.enqueue("review", payload).then(drainSoon);
+        // Write the PREVIOUS one now that it can no longer be undone, and
+        // take its place in the holding slot.
+        flushPending();
+        pendingRef.current = buildRatePayload(rated, lang, Date.now(), newId(), newId());
+        // Finishing the session makes the last rating final too.
+        if (isDone(state)) flushPending();
       }
       setPhase({ name: "review", session: state });
     },
-    [lang],
+    [lang, flushPending],
   );
+
+  const applyUndo = useCallback((session: SessionState) => {
+    const { state, undone } = undo(session);
+    if (!undone) return;
+    // Only the held-back rating is undoable. Anything older has already been
+    // written, and rewriting history is exactly what the event log forbids.
+    pendingRef.current = null;
+    setPhase({ name: "review", session: state });
+  }, []);
 
   // Hotkeys: Space/Enter flip, 1-4 rate (Space = Good when flipped).
   useEffect(() => {
@@ -173,13 +196,15 @@ export default function ReviewView({ onBack, embedded }: Props) {
       e.preventDefault();
       if (action.type === "flip") {
         setPhase({ name: "review", session: flip(session) });
+      } else if (action.type === "undo") {
+        applyUndo(session);
       } else {
         applyRate(session, action.rating);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [phase, applyRate]);
+  }, [phase, applyRate, applyUndo]);
 
   return (
     <div className={embedded ? "flex flex-col" : "screen"}>
@@ -241,14 +266,6 @@ export default function ReviewView({ onBack, embedded }: Props) {
             />
           </label>
 
-          {overview !== null && (
-            <p className="review-backlog">
-              {overview.backlogSize === 0
-                ? "Nothing urgently due — a session still refreshes what you know."
-                : `${overview.backlogSize} words could use review right now.`}
-            </p>
-          )}
-
           <button className="primary-btn" onClick={start}>
             Start
           </button>
@@ -289,6 +306,7 @@ export default function ReviewView({ onBack, embedded }: Props) {
           lang={lang}
           onFlip={() => setPhase({ name: "review", session: flip(phase.session) })}
           onRate={(rating) => applyRate(phase.session, rating)}
+          onUndo={() => applyUndo(phase.session)}
         />
       )}
 
@@ -308,11 +326,13 @@ function CardStage({
   lang,
   onFlip,
   onRate,
+  onUndo,
 }: {
   session: SessionState;
   lang: string;
   onFlip(): void;
   onRate(rating: number): void;
+  onUndo(): void;
 }) {
   const card = currentCard(session);
   // The TARGET-language side: visible immediately in comprehension, only after
@@ -338,6 +358,20 @@ function CardStage({
     <main className="review-stage">
       <div className="review-progress">
         {session.index + 1} / {session.cards.length}
+        {/* A hotkey alone would be undiscoverable, and mis-rating is common
+            enough that the founder asked for this by name. Hidden rather than
+            disabled at zero ratings: there is nothing to go back TO on the
+            first card, and a permanently-greyed control is just noise. */}
+        {session.ratings.length > 0 && (
+          <button
+            type="button"
+            className="review-undo"
+            onClick={onUndo}
+            title="Go back and rate that one again (←)"
+          >
+            ← previous card
+          </button>
+        )}
       </div>
 
       <div className="review-card" onClick={session.flipped ? undefined : onFlip}>
@@ -461,7 +495,7 @@ function Summary({
         </button>
         {onBack && (
           <button className="linklike" onClick={onBack}>
-            Back to episodes
+            Done
           </button>
         )}
       </div>

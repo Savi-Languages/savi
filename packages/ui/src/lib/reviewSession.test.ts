@@ -11,6 +11,7 @@ import {
   rate,
   startSession,
   summarize,
+  undo,
 } from "./reviewSession";
 
 const sense = (senseKey: string, gloss: string) => ({
@@ -155,5 +156,113 @@ describe("clampSessionSize", () => {
     expect(clampSessionSize(0)).toBe(5);
     expect(clampSessionSize(23.4)).toBe(23);
     expect(clampSessionSize(1000)).toBe(100);
+  });
+});
+
+describe("undo", () => {
+  it("is the exact inverse of rate, on a single-sense card", () => {
+    let s = startSession([single, { ...single, lemma: "sol" }]);
+    s = flip(s);
+    s = rate(s, 3).state;
+    expect(s.index).toBe(1);
+    expect(s.ratings).toHaveLength(1);
+
+    const { state, undone } = undo(s);
+    expect(undone?.lemma).toBe("nube");
+    expect(state.index).toBe(0);
+    expect(state.senseIndex).toBe(0);
+    expect(state.ratings).toHaveLength(0);
+    // Re-rating from here reproduces the original transition exactly.
+    expect(rate(state, 1).state.index).toBe(1);
+  });
+
+  it("comes back FLIPPED, so a seen answer is not re-hidden", () => {
+    // Re-hiding would invite grading a recall the user has already been
+    // given, and the scheduler would believe it.
+    let s = flip(startSession([single]));
+    s = rate(s, 3).state;
+    expect(undo(s).state.flipped).toBe(true);
+  });
+
+  it("steps back one SENSE inside a multi-sense card", () => {
+    let s = flip(startSession([multi]));
+    s = rate(s, 3).state; // rated "carry"
+    expect(s.senseIndex).toBe(1);
+
+    const { state, undone } = undo(s);
+    expect(undone?.senseKey).toBe("carry");
+    expect(state.index).toBe(0);
+    expect(state.senseIndex).toBe(0);
+  });
+
+  it("steps back across a card boundary into the previous card's LAST sense", () => {
+    let s = flip(startSession([multi, single]));
+    s = rate(s, 3).state; // carry
+    s = rate(s, 3).state; // wear → advances to card 2
+    expect(s.index).toBe(1);
+
+    const { state } = undo(s);
+    expect(state.index).toBe(0);
+    // The second sense of llevar, not the first.
+    expect(state.senseIndex).toBe(1);
+  });
+
+  it("is a no-op with nothing rated yet", () => {
+    const s = startSession([single]);
+    const { state, undone } = undo(s);
+    expect(undone).toBeNull();
+    expect(state).toBe(s);
+  });
+
+  it("unwinds a finished session back into it", () => {
+    let s = flip(startSession([single]));
+    s = rate(s, 3).state;
+    expect(isDone(s)).toBe(true);
+
+    const { state } = undo(s);
+    expect(isDone(state)).toBe(false);
+    expect(currentCard(state)?.lemma).toBe("nube");
+  });
+
+  it("round-trips a whole session without drifting", () => {
+    // The property that matters: rate everything, undo everything, and the
+    // cursor must land exactly where it started.
+    const cards = [multi, single, multi];
+    let s = startSession(cards);
+    const total = cards.reduce((n, c) => n + c.senses.length, 0);
+    for (let i = 0; i < total; i++) {
+      if (!s.flipped) s = flip(s);
+      s = rate(s, 3).state;
+    }
+    expect(s.ratings).toHaveLength(total);
+
+    for (let i = 0; i < total; i++) s = undo(s).state;
+    expect(s.ratings).toHaveLength(0);
+    expect(s.index).toBe(0);
+    expect(s.senseIndex).toBe(0);
+  });
+});
+
+describe("keyAction previous-card", () => {
+  it("binds the left arrow, but only with something to go back to", () => {
+    const fresh = flip(startSession([single]));
+    expect(keyAction(fresh, "ArrowLeft")).toBeNull();
+
+    const rated = rate(fresh, 3).state;
+    expect(keyAction(rated, "ArrowLeft")).toEqual({ type: "undo" });
+  });
+
+  it("works on an UNFLIPPED card — that is when you notice the mis-tap", () => {
+    let s = flip(startSession([single, { ...single, lemma: "sol" }]));
+    s = rate(s, 3).state;
+    expect(s.flipped).toBe(false);
+    expect(keyAction(s, "ArrowLeft")).toEqual({ type: "undo" });
+  });
+
+  it("still reaches undo on a finished session", () => {
+    let s = flip(startSession([single]));
+    s = rate(s, 3).state;
+    expect(isDone(s)).toBe(true);
+    expect(keyAction(s, "ArrowLeft")).toEqual({ type: "undo" });
   });
 });

@@ -1405,10 +1405,35 @@ button {
 }
 
 .review-progress {
+  /* The counter stays optically centred; undo sits to its right without
+     shifting it, so the number doesn't jump when the button appears after
+     the first rating. */
+  position: relative;
   text-align: center;
   color: var(--muted);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
+}
+
+.review-undo {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  white-space: nowrap;
+  background: none;
+  border: none;
+  padding: 4px 8px;
+  min-height: 32px;
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+  border-radius: 8px;
+}
+
+.review-undo:hover {
+  color: var(--text);
+  background: var(--surface-2);
 }
 
 .review-card {

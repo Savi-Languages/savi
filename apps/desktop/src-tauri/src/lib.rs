@@ -90,11 +90,90 @@ struct DaemonSettings {
     tls_cert: Option<PathBuf>,
     tls_key: Option<PathBuf>,
     static_dir: Option<PathBuf>,
-    /// GGML whisper model for ambient exposure. Unset (the default) falls back
-    /// to `<app-data>/models/ggml-small.bin` when that file exists; missing
-    /// either way just disables the ambient pipeline.
+    /// GGML whisper model for ambient exposure. Unset (the default) resolves
+    /// to `<app-data>/models/ggml-small.bin`, which `auto_download_model`
+    /// fetches on first run if it isn't there.
     #[serde(default)]
     whisper_model: Option<PathBuf>,
+    /// Fetch the speech model in the background when it's missing. On by
+    /// default: ambient capture is a headline feature and a silent "off"
+    /// because a file wasn't there is a bad first run. Set false to keep the
+    /// ~466 MB off a metered connection and install it by hand.
+    #[serde(default = "default_true")]
+    auto_download_model: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Where the model comes from, and the floor a plausible one clears.
+///
+/// `small` is the size/quality knee for this job: `base` mishears enough
+/// Spanish to poison vocabulary data, `medium` triples the download and the
+/// per-window latency for a transcript nobody reads directly.
+const WHISPER_MODEL_URL: &str =
+    "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin";
+const WHISPER_MODEL_MIN_BYTES: u64 = 100 * 1024 * 1024;
+
+/// Download the speech model in the background.
+///
+/// Deliberately the SHELL's job, not the daemon's. The daemon is built to make
+/// no outbound requests at all (it doesn't even fetch JWKS — the webview
+/// provisions those), and a 466 MB HTTP client is not the thing to put in it.
+/// The shell already owns the app-data directory and already resolves this
+/// path before handing it over, so the responsibility is where it was anyway.
+fn spawn_model_download(dest: PathBuf) {
+    std::thread::spawn(move || match download_model(&dest) {
+        Ok(bytes) => eprintln!("savi: whisper model ready ({bytes} bytes) — ambient capture will start shortly"),
+        Err(e) => eprintln!(
+            "savi: whisper model download failed ({e}); ambient stays off. Drop a GGML model at {} to enable it.",
+            dest.display()
+        ),
+    });
+}
+
+fn download_model(dest: &std::path::Path) -> Result<u64, Box<dyn std::error::Error>> {
+    if dest.exists() {
+        return Ok(0);
+    }
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    // Write beside the target, then rename. The daemon polls for the FINAL
+    // name, so an interrupted download is never visible under it — without
+    // this, a half-written file would look like a valid model forever and
+    // ambient would fail on every start with a confusing whisper error.
+    let part = dest.with_extension("part");
+    eprintln!("savi: downloading whisper model (~466 MB, one time) → {}", dest.display());
+
+    let response = ureq::get(WHISPER_MODEL_URL).call()?;
+    let expected: Option<u64> =
+        response.header("content-length").and_then(|v| v.parse::<u64>().ok());
+
+    let mut reader = response.into_reader();
+    let mut file = std::fs::File::create(&part)?;
+    let written = std::io::copy(&mut reader, &mut file)?;
+    file.sync_all()?;
+    drop(file);
+
+    let fail = |msg: String| -> Box<dyn std::error::Error> {
+        let _ = std::fs::remove_file(&part);
+        msg.into()
+    };
+    if let Some(expected) = expected {
+        if written != expected {
+            return Err(fail(format!("truncated at {written} of {expected} bytes")));
+        }
+    }
+    // An HTML error page or a redirect stub would sail through the length
+    // check by agreeing with its own (tiny) content-length.
+    if written < WHISPER_MODEL_MIN_BYTES {
+        return Err(fail(format!("implausibly small ({written} bytes) — not a model")));
+    }
+
+    std::fs::rename(&part, dest)?;
+    Ok(written)
 }
 
 fn default_cloud_url() -> String {
@@ -124,6 +203,7 @@ impl DaemonSettings {
             tls_key: None,
             static_dir: None,
             whisper_model: None,
+            auto_download_model: true,
         };
         std::fs::write(&path, serde_json::to_string_pretty(&settings)?)?;
         Ok(settings)
@@ -241,17 +321,18 @@ pub fn run() {
                 .ok()
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or_else(|| settings.cloud_url.clone());
-            // Ambient exposure model: the explicit setting wins; otherwise
-            // probe the conventional drop location so `curl`-ing a model there
-            // is all it takes to turn the pipeline on.
+            // Ambient exposure model: the explicit setting wins, else the
+            // conventional drop location. Note this is now the EXPECTED path
+            // whether or not the file is there yet — the daemon waits for it,
+            // and the download below may still be running.
             let whisper_model = settings.whisper_model.clone().or_else(|| {
-                let candidate = app
-                    .path()
-                    .app_data_dir()
-                    .ok()
-                    .map(|d| d.join("models").join("ggml-small.bin"))?;
-                candidate.exists().then_some(candidate)
+                app.path().app_data_dir().ok().map(|d| d.join("models").join("ggml-small.bin"))
             });
+            if let Some(model) = whisper_model.clone() {
+                if !model.exists() && settings.auto_download_model {
+                    spawn_model_download(model);
+                }
+            }
             let server_config = savi_daemon::ServerConfig {
                 library_dir: settings.library_dir.clone(),
                 db_path: settings.db_path.clone(),

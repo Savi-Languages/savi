@@ -81,10 +81,57 @@ export function rate(
   return { state: { ...next, ratings: [...state.ratings, rated] }, rated };
 }
 
+/** Where the cursor sits after `n` ratings.
+ *
+ *  Derived rather than remembered: ratings are appended one per sense in
+ *  order, so their count determines the position exactly. That makes `undo`
+ *  the true inverse of `rate` without either of them keeping a history stack
+ *  that could drift out of step with the other. */
+function positionAt(
+  cards: ReviewCard[],
+  n: number,
+): { index: number; senseIndex: number } {
+  let index = 0;
+  let remaining = n;
+  while (index < cards.length && remaining >= cards[index].senses.length) {
+    remaining -= cards[index].senses.length;
+    index += 1;
+  }
+  return { index, senseIndex: remaining };
+}
+
+/**
+ * Step back to the last thing rated so it can be re-rated.
+ *
+ * Returns the popped record so the caller can cancel its pending write. This
+ * is why the reviewer holds each rating back by one: hard constraint #3 makes
+ * events immutable, so the only honest undo is one where nothing wrong was
+ * ever appended. A retraction event would be the alternative, and it would
+ * mean a schema change plus a replay that skips records — far more machinery
+ * than "wait a beat before writing".
+ *
+ * The card comes back FLIPPED. You were looking at the answer when you rated
+ * it, and re-hiding it would invite grading a recall you have already been
+ * given — which is worse than useless, because the scheduler would believe it.
+ */
+export function undo(state: SessionState): { state: SessionState; undone: RatingRecord | null } {
+  if (state.ratings.length === 0) return { state, undone: null };
+  const undone = state.ratings[state.ratings.length - 1];
+  const ratings = state.ratings.slice(0, -1);
+  const { index, senseIndex } = positionAt(state.cards, ratings.length);
+  return { state: { ...state, ratings, index, senseIndex, flipped: true }, undone };
+}
+
 /** Map a keydown to a session action. Space/Enter flip; 1–4 rate (flipped). */
-export type KeyAction = { type: "flip" } | { type: "rate"; rating: number };
+export type KeyAction = { type: "flip" } | { type: "rate"; rating: number } | { type: "undo" };
 
 export function keyAction(state: SessionState, key: string): KeyAction | null {
+  // Left arrow steps back, matching the direction the card stack moves. Works
+  // on an unflipped card too — that is exactly when you notice the mis-tap you
+  // just made, having already been advanced past it.
+  if (key === "ArrowLeft") {
+    return state.ratings.length > 0 ? { type: "undo" } : null;
+  }
   if (isDone(state)) return null;
   if (!state.flipped) {
     return key === " " || key === "Enter" ? { type: "flip" } : null;

@@ -396,23 +396,60 @@ pub async fn serve(
     Ok(())
 }
 
+#[derive(Deserialize)]
+struct TokenQuery {
+    token: Option<String>,
+}
+
+/// How often to re-check for a model that isn't there yet. The shell may be
+/// downloading it right now; a stat call every 15s costs nothing and the task
+/// ends the moment it lands.
+const MODEL_POLL_EVERY: std::time::Duration = std::time::Duration::from_secs(15);
+
 /// Boot the ambient exposure pipeline when everything it needs exists: the
 /// `whisper` feature, a readable model file, and a platform with taps. Any
 /// missing piece disables it with one log line — capture recording is
 /// unaffected either way. The always-on hub also means the system-audio TCC
 /// prompt fires here, at daemon start, rather than at first capture.
+///
+/// A CONFIGURED-but-absent model is not a failure: the desktop shell fetches
+/// it in the background on first run, so this waits rather than deciding
+/// "off" forever at boot. The shell renames the finished file into place
+/// atomically, so seeing the path at all means the download completed.
 fn start_ambient_if_configured(state: &Arc<AppState>) {
     if !cfg!(target_os = "macos") {
         return; // no tap on this OS — the hub is inert
     }
-    let Some(model) = state.config.whisper_model.clone().filter(|m| m.exists()) else {
-        eprintln!("savi: ambient exposure off (no whisper model configured/found)");
+    let Some(model) = state.config.whisper_model.clone() else {
+        eprintln!("savi: ambient exposure off (no whisper model configured)");
         return;
     };
 
+    if model.exists() {
+        start_ambient_with_model(state, &model);
+        return;
+    }
+
+    eprintln!("savi: ambient exposure waiting for a model at {}", model.display());
+    let state = state.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(MODEL_POLL_EVERY);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            if model.exists() {
+                start_ambient_with_model(&state, &model);
+                return;
+            }
+        }
+    });
+}
+
+/// Start the pipeline against a model that is present on disk.
+fn start_ambient_with_model(state: &Arc<AppState>, model: &std::path::Path) {
     #[cfg(feature = "whisper")]
     {
-        let transcriber = match transcribe::WhisperTranscriber::new(&model) {
+        let transcriber = match transcribe::WhisperTranscriber::new(model) {
             Ok(t) => Arc::new(t) as Arc<dyn transcribe::Transcriber>,
             Err(e) => {
                 eprintln!("savi: ambient exposure off ({e})");
@@ -426,14 +463,9 @@ fn start_ambient_if_configured(state: &Arc<AppState>) {
     }
     #[cfg(not(feature = "whisper"))]
     {
-        let _ = model;
-        eprintln!("savi: ambient exposure off (built without the `whisper` feature)");
+        let _ = (state, model);
+        eprintln!("savi: ambient exposure off (built without the whisper feature)");
     }
-}
-
-#[derive(Deserialize)]
-struct TokenQuery {
-    token: Option<String>,
 }
 
 /// Auth middleware — two accepted credentials, tried in order:
