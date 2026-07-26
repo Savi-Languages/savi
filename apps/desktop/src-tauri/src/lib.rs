@@ -341,6 +341,10 @@ pub fn run() {
                 anki_url: settings.anki_url.clone(),
                 cloud_url,
                 whisper_model,
+                // Not exposed in daemon.json yet: the default (every analyzed
+                // language except English) is right for both builders, and a
+                // wrong value here silently drops the language you study.
+                ambient_langs: savi_daemon::default_ambient_langs_public(),
             };
             let state = savi_daemon::AppState::new(server_config)
                 .map_err(|e| format!("daemon state: {e}"))?;

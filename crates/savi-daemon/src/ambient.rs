@@ -402,6 +402,12 @@ pub fn start_ambient_engine(
                         std::thread::sleep(Duration::from_millis(100));
                         continue;
                     };
+                // Before spending a whisper call on it: is this window ours
+                // to record at all? Skipping here rather than after
+                // transcription also saves the CPU.
+                if state.ambient_should_skip(&bundle_id) {
+                    continue;
+                }
                 let samples = resample_to_16k(&window.samples, window.sample_rate_hz);
                 let transcription = match transcriber.transcribe(&samples) {
                     Ok(t) => t,
@@ -414,6 +420,15 @@ pub fn start_ambient_engine(
                     continue;
                 }
                 let lang = crate::normalize_lang(&transcription.lang);
+                // Only languages the user is actually studying. An analyzer
+                // exists for English too, so without this every English
+                // podcast, meeting and video near the machine was transcribed
+                // into word rows nobody will ever look at — the language
+                // selector hides them, but they are still stored, and still
+                // transcribed from the user's surroundings.
+                if !state.config.ambient_langs.iter().any(|l| l == &lang) {
+                    continue;
+                }
                 let Some(analyzer) = state.analyzers.get(&lang) else {
                     continue; // no analyzer for the detected language — drop
                 };
@@ -454,6 +469,67 @@ pub fn start_ambient_engine(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ── Ambient exclusions ────────────────────────────────────────────────
+
+    #[test]
+    fn ambient_never_records_savi_itself() {
+        // The reviewer speaks the target word aloud. Without this the tap
+        // hears it and files an encounter for the very word being reviewed —
+        // the app grading itself as passive exposure — plus an `ambient`
+        // session overlapping the `flashcard` one.
+        let tmp = tempfile::tempdir().unwrap();
+        let state = test_state(tmp.path());
+        assert!(state.ambient_should_skip("dev.leoncao.savi"));
+        assert!(state.ambient_should_skip("dev.leoncao.savi.helper"));
+        // Case-insensitively, since bundle ids arrive as the OS reports them.
+        assert!(state.ambient_should_skip("DEV.LEONCAO.SAVI"));
+    }
+
+    #[test]
+    fn ambient_yields_to_the_browser_only_while_it_is_watching() {
+        // Watching WITHOUT recording is the common case (saviCaptureEnabled
+        // defaults false), and there the extension already captures the show
+        // from subtitles — exactly, with real timings. Transcribing the same
+        // audio would double-count both the words and the minutes.
+        let tmp = tempfile::tempdir().unwrap();
+        let state = test_state(tmp.path());
+        // Idle: a browser playing something savi isn't tracking is fair game.
+        assert!(!state.ambient_should_skip("com.google.Chrome.helper"));
+
+        state.note_browser_activity();
+        assert!(state.ambient_should_skip("com.google.Chrome.helper"));
+        assert!(state.ambient_should_skip("com.apple.WebKit.GPU"));
+
+        // …but only the browser. Music and drill apps keep being recorded
+        // through the same period — the suppression is targeted, not global.
+        assert!(!state.ambient_should_skip("com.spotify.client"));
+        assert!(!state.ambient_should_skip("com.rosettastone.Learn"));
+    }
+
+    #[test]
+    fn the_browser_reprieve_expires() {
+        // Watched lines are the heartbeat; when they stop, ambient takes the
+        // browser back rather than being suppressed forever.
+        let tmp = tempfile::tempdir().unwrap();
+        let state = test_state(tmp.path());
+        state
+            .browser_busy_until_ms
+            .store(savi_core::event::now_ms() - 1, std::sync::atomic::Ordering::Relaxed);
+        assert!(!state.ambient_should_skip("com.google.Chrome"));
+    }
+
+    #[test]
+    fn default_ambient_langs_exclude_english_but_keep_both_dogfood_languages() {
+        // English has an analyzer, so without an explicit list every English
+        // podcast near the machine became stored word rows. Dropping the
+        // language somebody IS studying would be the worse failure, so the
+        // default keeps both es and ja.
+        let langs = crate::default_ambient_langs();
+        assert!(langs.contains(&"es".to_string()));
+        assert!(langs.contains(&"ja".to_string()));
+        assert!(!langs.contains(&"en".to_string()));
+    }
 
     // ── AmbientSessionizer ────────────────────────────────────────────────
 
@@ -629,6 +705,7 @@ mod tests {
             anki_url: "http://127.0.0.1:1".into(),
             cloud_url: String::new(),
             whisper_model: None,
+            ambient_langs: vec!["es".into(), "ja".into()],
         };
         let store = crate::store::EventStore::open(&config.db_path).unwrap();
         Arc::new(crate::AppState {
@@ -642,6 +719,7 @@ mod tests {
                 Box::new(|_| Err(crate::tap::CaptureError::Unavailable("test hub".into()))),
                 Box::new(Vec::new),
             ),
+            browser_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
         })
     }
 

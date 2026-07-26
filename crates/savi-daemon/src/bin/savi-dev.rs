@@ -50,6 +50,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         // Ambient exposure in the dev daemon: point SAVI_WHISPER_MODEL at a
         // GGML file (and build with --features whisper) to enable.
         whisper_model: std::env::var("SAVI_WHISPER_MODEL").ok().map(Into::into),
+        ambient_langs: vec!["es".into(), "ja".into()],
     };
     let state = AppState::new(config)?;
 

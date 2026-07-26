@@ -71,6 +71,7 @@ fn make_state_with_factory(library_dir: PathBuf, tap_factory: TapFactory) -> Arc
         anki_url: "http://127.0.0.1:1".into(), // nothing listens — upstream errors only
         cloud_url: String::new(), // no cloud in unit tests → AI features are off
         whisper_model: None,      // ambient pipeline off in unit tests
+        ambient_langs: vec!["es".into(), "ja".into()],
     };
     let store = EventStore::open(&config.db_path).unwrap();
     let analyzers = AnalyzerRegistry::new();
@@ -83,6 +84,7 @@ fn make_state_with_factory(library_dir: PathBuf, tap_factory: TapFactory) -> Arc
         audio_engine: crate::capture_audio::AudioEngine::new(),
         tap_factory,
         tap_hub: inert_hub(),
+        browser_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
     })
 }
 
@@ -1065,6 +1067,7 @@ async fn explain_relays_the_owner_jwt_to_the_cloud() {
         anki_url: "http://127.0.0.1:1".into(),
         cloud_url,
         whisper_model: None,
+        ambient_langs: vec!["es".into(), "ja".into()],
     };
     let store = EventStore::open(&config.db_path).unwrap();
     let analyzers = AnalyzerRegistry::new();
@@ -1077,6 +1080,7 @@ async fn explain_relays_the_owner_jwt_to_the_cloud() {
         audio_engine: crate::capture_audio::AudioEngine::new(),
         tap_factory: Box::new(|_| Box::new(crate::tap::FakeCaptureSource::new(3))),
         tap_hub: inert_hub(),
+        browser_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
     });
     state.trust.install(&test_keys::jwks(), "owner-1").unwrap();
     let env = TestEnv { state, _library: Some(library) };

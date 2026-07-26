@@ -86,6 +86,32 @@ pub struct ServerConfig {
     /// pipeline — capture recording is unaffected.
     #[serde(default)]
     pub whisper_model: Option<PathBuf>,
+    /// Languages ambient capture is allowed to record, lowercase.
+    ///
+    /// Defaults to every language savi can analyze EXCEPT English. An analyzer
+    /// exists for English so that English system audio counts as English word
+    /// exposure — defensible in principle, but in practice it means every
+    /// meeting, podcast and video near the machine gets transcribed into rows
+    /// the language selector then hides. Neither builder is studying English,
+    /// so the default excludes it.
+    ///
+    /// Deliberately NOT `[default_lang]`: that field is the fallback for
+    /// untagged sidecars and can easily be stale (an install set up for
+    /// Japanese while its owner studies Spanish), and silently dropping the
+    /// language somebody IS learning would be far worse than keeping one they
+    /// are not. Narrow it explicitly — `"ambient_langs": ["es"]` — to record
+    /// only your own.
+    #[serde(default = "default_ambient_langs")]
+    pub ambient_langs: Vec<String>,
+}
+
+pub(crate) fn default_ambient_langs() -> Vec<String> {
+    vec!["es".into(), "ja".into()]
+}
+
+/// The same default, for embedders building a `ServerConfig` by hand.
+pub fn default_ambient_langs_public() -> Vec<String> {
+    default_ambient_langs()
 }
 
 fn default_lang() -> String {
@@ -121,7 +147,62 @@ pub struct AppState {
     /// The single owner of system-audio taps: ambient per-process capture
     /// normally, browser-focused during capture sessions.
     pub tap_hub: Arc<tap::hub::TapHub>,
+    /// Epoch ms until which a browser is presumed to be actively watching, so
+    /// ambient capture must not also record it.
+    ///
+    /// Watched lines arrive steadily from the extension for as long as
+    /// somebody is watching, which makes them a heartbeat without needing a
+    /// new endpoint or a new message. See `note_browser_activity`.
+    pub browser_busy_until_ms: std::sync::atomic::AtomicI64,
 }
+
+/// How long one watched line vouches for the browser. Subtitle lines can be
+/// many seconds apart (a quiet scene, a pause to look a word up), so this is
+/// generous — over-suppressing ambient for a browser costs some Spotify-tab
+/// listening time, while under-suppressing double-counts a whole show.
+pub const BROWSER_BUSY_GRACE_MS: i64 = 90_000;
+
+impl AppState {
+    /// Mark the browser as actively watching. Called from the routes the
+    /// extension hits while a show is playing.
+    pub fn note_browser_activity(&self) {
+        self.browser_busy_until_ms.store(
+            savi_core::event::now_ms() + BROWSER_BUSY_GRACE_MS,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+
+    /// Whether ambient should ignore this bundle right now.
+    ///
+    /// Two exclusions, both closing a double-count the founder asked about:
+    ///
+    /// - **Savi itself, always.** The reviewer speaks the target word aloud;
+    ///   the tap would hear it and record an encounter for the very word being
+    ///   reviewed, plus an `ambient` session overlapping the `flashcard` one.
+    ///   The app must not hear itself and call it exposure.
+    /// - **A browser, while the extension is reporting watched lines.** That
+    ///   path already records the show from subtitles — exactly, with real
+    ///   timings — so transcribing the same audio produces a worse duplicate
+    ///   of both the words and the time. Capture *recording* was already safe
+    ///   (the hub switches to Focused mode), but watching WITHOUT recording is
+    ///   the common case, since `saviCaptureEnabled` defaults false.
+    pub fn ambient_should_skip(&self, bundle_id: &str) -> bool {
+        let lower = bundle_id.to_ascii_lowercase();
+        if lower.starts_with(SELF_BUNDLE_PREFIX) {
+            return true;
+        }
+        if tap::matches_browser_bundle(bundle_id, tap::BROWSER_BUNDLE_PREFIXES) {
+            let until = self.browser_busy_until_ms.load(std::sync::atomic::Ordering::Relaxed);
+            return savi_core::event::now_ms() < until;
+        }
+        false
+    }
+}
+
+/// Savi's own bundle id, lowercased. Matches the Tauri identifier in
+/// `apps/desktop/src-tauri/tauri.conf.json`; a prefix so helper processes
+/// (`dev.leoncao.savi.helper`) are covered too.
+const SELF_BUNDLE_PREFIX: &str = "dev.leoncao.savi";
 
 impl AppState {
     /// Production state: opens the store. Language analyzers and the embedded
@@ -154,6 +235,7 @@ impl AppState {
                 ))
             }),
             tap_hub,
+            browser_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
         }))
     }
 
@@ -1161,6 +1243,10 @@ async fn post_watched(
             capture::CaptureManager::global(&state.config.library_dir)
                 .touch(&capture::safe(episode_id));
         }
+        // …and the same steady signal tells ambient capture to leave the
+        // browser alone: this line is already being recorded, from subtitles,
+        // far better than ASR could.
+        state.note_browser_activity();
     }
 
     let lang = normalize_lang(&body.lang);
