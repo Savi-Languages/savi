@@ -55,6 +55,79 @@ impl Transcriber for FakeTranscriber {
     }
 }
 
+/// Strip whisper's non-speech annotations from a transcript.
+///
+/// Whisper narrates what it could not transcribe — `[INAUDIBLE]`,
+/// `[BLANK_AUDIO]`, `[MUSIC]`, `(applause)`, `(risas)`, `♪ … ♪` — and those are
+/// commentary about the audio, not words anyone said. Left in, they reach
+/// `reportable_lemmas`, which splits on non-alphabetic characters and happily
+/// yields `inaudible` as a Spanish lemma. It then enters the word list, the
+/// coverage chart and the reviewer as a word the user "met", and being
+/// append-only, it cannot be taken back out.
+///
+/// Ambient capture makes this near-certain rather than theoretical: every
+/// window of music or silence that clears the VAD transcribes to exactly one
+/// of these.
+///
+/// Bracketed and parenthesised spans go entirely — whisper uses them only for
+/// annotation, never for speech. Unclosed brackets are dropped to end of
+/// string, since a truncated annotation is still an annotation.
+pub fn strip_annotations(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut depth = 0usize;
+    for ch in text.chars() {
+        match ch {
+            '[' | '(' => depth += 1,
+            ']' | ')' => depth = depth.saturating_sub(1),
+            // Music markers come as a bare pair around (or instead of) lyrics.
+            '\u{266a}' | '\u{266b}' | '\u{266c}' | '\u{2669}' => {}
+            _ if depth == 0 => out.push(ch),
+            _ => {}
+        }
+    }
+    // Collapse the whitespace the removals left behind.
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(test)]
+mod annotation_tests {
+    use super::strip_annotations;
+
+    #[test]
+    fn removes_whispers_own_commentary() {
+        // The founder's logs: ambient windows of music and silence transcribe
+        // to exactly this, and `[INAUDIBLE]` was becoming the lemma
+        // `inaudible` in their vocabulary.
+        assert_eq!(strip_annotations("[INAUDIBLE]"), "");
+        assert_eq!(strip_annotations("[BLANK_AUDIO]"), "");
+        assert_eq!(strip_annotations("[Music]"), "");
+        assert_eq!(strip_annotations("(applause)"), "");
+        assert_eq!(strip_annotations("[Música]"), "");
+        assert_eq!(strip_annotations("\u{266a} la la la \u{266a}"), "la la la");
+    }
+
+    #[test]
+    fn keeps_the_speech_around_an_annotation() {
+        assert_eq!(strip_annotations("Hola [INAUDIBLE] qué tal"), "Hola qué tal");
+        assert_eq!(strip_annotations("(risas) No sé qué más querés"), "No sé qué más querés");
+    }
+
+    #[test]
+    fn drops_an_unclosed_annotation_rather_than_leaking_it() {
+        // A truncated window can end mid-annotation; the tail is still not
+        // speech.
+        assert_eq!(strip_annotations("Bueno [INAUDIBLE"), "Bueno");
+    }
+
+    #[test]
+    fn leaves_ordinary_text_alone() {
+        assert_eq!(strip_annotations("No sé qué más querés"), "No sé qué más querés");
+        // Whitespace normalizes, which is harmless and keeps the tokenizer's
+        // input tidy.
+        assert_eq!(strip_annotations("  dos   palabras  "), "dos palabras");
+    }
+}
+
 #[cfg(feature = "whisper")]
 pub use real::WhisperTranscriber;
 
@@ -71,6 +144,12 @@ mod real {
 
     impl WhisperTranscriber {
         pub fn new(model: &Path) -> Result<Self, TranscribeError> {
+            // whisper.cpp and GGML log per-token decode traces to stderr from
+            // inside the C library, which `FullParams::set_print_*` does not
+            // govern. Routing them into whisper-rs's hooks silences them: we
+            // build without its `log_backend`/`tracing_backend` features, so
+            // the hooks have nowhere to forward to. Idempotent by contract.
+            whisper_rs::install_logging_hooks();
             let path = model
                 .to_str()
                 .ok_or_else(|| TranscribeError::Unavailable("non-utf8 model path".into()))?;
@@ -112,7 +191,10 @@ mod real {
                     text.push(' ');
                 }
             }
-            Ok(Transcription { lang, text: text.trim().to_string() })
+            // Strip before anyone downstream sees it: the ambient pipeline
+            // tokenizes this text straight into encounters, and those are
+            // append-only.
+            Ok(Transcription { lang, text: super::strip_annotations(&text) })
         }
     }
 
