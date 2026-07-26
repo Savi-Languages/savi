@@ -81,7 +81,22 @@ pub fn supersenses_for(lang: &str) -> Option<&'static Supersenses> {
 
 /// Prettify `noun.food` → `Food`, `verb.motion` → `Motion`. The POS prefix is
 /// WordNet's filing system, not something a learner needs to see.
+///
+/// Three of the 45 names are catch-alls whose bare form says nothing to a
+/// reader — `adj.all` would render as "All" — so they get real labels.
 pub fn pretty(domain: &str) -> String {
+    match domain {
+        "adj.all" => return "Descriptive".to_string(),
+        "adj.pert" => return "Relational".to_string(),
+        "adj.ppl" => return "Participial".to_string(),
+        "adv.all" => return "Manner".to_string(),
+        // WordNet's unique beginners — the abstract roots of the noun
+        // hierarchy ("entity", "thing").
+        "noun.Tops" => return "General".to_string(),
+        // One of the largest domains, and bare "Act" reads as the verb.
+        "noun.act" => return "Actions".to_string(),
+        _ => {}
+    }
     let bare = domain.split_once('.').map(|(_, rest)| rest).unwrap_or(domain);
     let mut chars = bare.chars();
     match chars.next() {
@@ -133,9 +148,40 @@ mod tests {
     fn pretty_strips_the_pos_prefix() {
         assert_eq!(pretty("noun.food"), "Food");
         assert_eq!(pretty("verb.motion"), "Motion");
-        assert_eq!(pretty("noun.Tops"), "Tops");
         assert_eq!(pretty("weird"), "Weird");
         assert_eq!(pretty(""), "");
+    }
+
+    #[test]
+    fn the_catch_all_files_get_labels_a_reader_can_use() {
+        // Stripping the prefix mechanically turns these into "All", "Pert" and
+        // "Tops", which tell a learner nothing about their vocabulary.
+        assert_eq!(pretty("adj.all"), "Descriptive");
+        assert_eq!(pretty("adv.all"), "Manner");
+        assert_eq!(pretty("noun.Tops"), "General");
+        assert_eq!(pretty("adj.pert"), "Relational");
+        assert_eq!(pretty("noun.act"), "Actions");
+    }
+
+    #[test]
+    fn every_shipped_domain_has_a_readable_label() {
+        // No domain may render as a bare WordNet filename.
+        let s = supersenses_for("es").unwrap();
+        let mut seen = std::collections::BTreeSet::new();
+        for sense in s.by_lemma.values() {
+            seen.insert(*sense);
+        }
+        for sense in seen {
+            let label = pretty(sense);
+            assert!(!label.is_empty(), "{sense} has no label");
+            assert!(!label.contains('.'), "{sense} kept its prefix");
+            // The real invariant isn't length — "Act" and "Body" are short
+            // and perfectly clear. It's that none of WordNet's internal
+            // catch-all names leaks through as a user-facing label.
+            for meaningless in ["All", "Pert", "Ppl", "Tops"] {
+                assert_ne!(label, meaningless, "{sense} renders as a bare WordNet filename");
+            }
+        }
     }
 
     #[test]
