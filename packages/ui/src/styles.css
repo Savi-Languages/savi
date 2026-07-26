@@ -1597,3 +1597,22 @@ button {
   align-items: center;
   margin-top: 8px;
 }
+
+/* Flashcard audio replay (SV-22): sits inline with the target-language word,
+   sized to stay a comfortable tap target without crowding the card. */
+.review-replay {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  margin-left: 0.5em;
+  padding: 6px;
+  min-height: 34px;
+  min-width: 34px;
+  border-radius: 999px;
+  color: var(--muted);
+  background: var(--surface-2);
+}
+.review-replay:hover {
+  color: var(--accent);
+}

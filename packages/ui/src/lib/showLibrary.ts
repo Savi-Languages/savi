@@ -14,7 +14,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAppLang } from "./appLang";
 import { useAudioSync } from "./audioSyncSettings";
 import { showGroups } from "./episodeDisplay";
-import { loadDriveLibrary, mergeLibrary, type LibraryEpisode } from "./driveLibrary";
+import {
+  loadDriveLibrary,
+  mergeLibrary,
+  type DriveEpisode,
+  type LibraryEpisode,
+} from "./driveLibrary";
 import { daemonApi, drive } from "./instances";
 import { useLibraryRevision } from "./libraryRevision";
 import type { EpisodeSummary } from "./types";
@@ -58,7 +63,12 @@ export function useShowLibrary(): ShowLibrary {
   const unwired = !daemonApi.hasBaseUrl;
 
   const [local, setLocal] = useState<EpisodeSummary[] | null>(null);
-  const [driveEps, setDriveEps] = useState<LibraryEpisode[] | never[]>([]);
+  // `null` = the Drive half hasn't answered yet. Tracked separately from its
+  // contents because a Drive-synced library legitimately has NO local
+  // episodes: the daemon half resolves to [] almost instantly, and treating
+  // that as "loaded" painted "Nothing captured yet" for a second before Drive
+  // arrived — the flash the founder reported.
+  const [driveEps, setDriveEps] = useState<DriveEpisode[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const alive = useRef(true);
   useEffect(() => {
@@ -116,13 +126,14 @@ export function useShowLibrary(): ShowLibrary {
   // just leaves the synced half empty.
   useEffect(() => {
     if (!audioSync.enabled) {
-      setDriveEps([]);
+      setDriveEps([]); // nothing to wait for
       return;
     }
     let on = true;
+    setDriveEps(null);
     loadDriveLibrary(drive)
       .then((eps) => {
-        if (on) setDriveEps(eps as never[]);
+        if (on) setDriveEps(eps);
       })
       .catch(() => {
         if (on) setDriveEps([]);
@@ -133,7 +144,7 @@ export function useShowLibrary(): ShowLibrary {
   }, [audioSync.enabled]);
 
   return useMemo(() => {
-    const merged = mergeLibrary(local ?? [], (driveEps as never[]) ?? []);
+    const merged = mergeLibrary(local ?? [], driveEps ?? []);
     // Episodes with no language yet are shown under every language — they're
     // tagged on first open, and hiding them would make them unreachable.
     const inLang = merged.filter((ep) => ep.lang == null || ep.lang === lang);
@@ -166,6 +177,13 @@ export function useShowLibrary(): ShowLibrary {
     });
     shows.sort((a, b) => byNewest(a, b) || a.label.localeCompare(b.label));
 
-    return { shows, ungrouped, loading: local === null, unwired, error };
+    // Both halves must answer before an empty library is believable.
+    return {
+      shows,
+      ungrouped,
+      loading: local === null || driveEps === null,
+      unwired,
+      error,
+    };
   }, [local, driveEps, lang, unwired, error]);
 }

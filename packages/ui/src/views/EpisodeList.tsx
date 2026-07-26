@@ -28,7 +28,10 @@ type DownloadState = "downloading" | "downloaded";
 
 export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Props) {
   const [episodes, setEpisodes] = useState<EpisodeSummary[] | null>(null);
-  const [driveEps, setDriveEps] = useState<DriveEpisode[]>([]);
+  // `null` until the Drive half answers — see showLibrary.ts: a Drive-synced
+  // library has no local episodes, so gating the empty state on the daemon
+  // fetch alone flashed "No episodes" before Drive arrived.
+  const [driveEps, setDriveEps] = useState<DriveEpisode[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
   const [downloads, setDownloads] = useState<ReadonlyMap<string, DownloadState>>(new Map());
@@ -65,7 +68,8 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
   const lang = useAppLang();
   // Merge local (daemon) + Drive episodes; local wins on a display-id
   // collision (a re-captured episode hides its still-present Drive copy).
-  const merged = mergeLibrary(episodes ?? [], driveEps);
+  const merged = mergeLibrary(episodes ?? [], driveEps ?? []);
+  const settled = episodes !== null && driveEps !== null;
   const langEpisodes = merged.filter((ep) => ep.lang == null || ep.lang === lang);
 
   // Scope comes from the route: a show key (the shows grid is the navigation
@@ -97,10 +101,11 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
   // (not connected on this device, revoked) just leaves the Drive list empty.
   useEffect(() => {
     if (!audioSync.enabled) {
-      setDriveEps([]);
+      setDriveEps([]); // nothing to wait for
       return;
     }
     let alive = true;
+    setDriveEps(null);
     loadDriveLibrary(drive)
       .then((eps) => {
         if (alive) setDriveEps(eps);
@@ -288,11 +293,11 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
         </div>
       )}
 
-      {error === null && episodes === null && visibleEpisodes.length === 0 && (
+      {error === null && !settled && visibleEpisodes.length === 0 && (
         <div className="center-state">Loading…</div>
       )}
 
-      {error === null && episodes !== null && visibleEpisodes.length === 0 && (
+      {error === null && settled && visibleEpisodes.length === 0 && (
         <div className="center-state">
           {unwired && !audioSync.enabled
             ? "Re-listen isn't available on this device yet — episodes live on the desktop's local daemon, or turn on Google Drive audio sync in settings to play your synced library here."

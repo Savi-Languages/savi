@@ -13,6 +13,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppLang } from "../lib/appLang";
 import { api, drainSoon, queue } from "../lib/instances";
 import { useEngagementClock } from "../lib/useEngagementClock";
+import { primeVoices, speak, speechAvailable, stopSpeaking } from "../lib/speech";
 import PageHeader from "./PageHeader";
 import {
   buildRatePayload,
@@ -72,6 +73,13 @@ export default function ReviewView({ onBack, embedded }: Props) {
   // tab is nobody reviewing — interaction recency IS the definition of
   // reviewing, which is exactly the clock's paused-but-active rule.
   const sessionIdRef = useRef<string>(newId());
+  // Voices load asynchronously; priming at mount keeps the FIRST card of a
+  // session from being the one that goes silent. Stop on the way out so audio
+  // doesn't trail the user to another page.
+  useEffect(() => {
+    primeVoices();
+    return stopSpeaking;
+  }, []);
   useEngagementClock({
     kind: "flashcard",
     backgroundKind: null,
@@ -278,6 +286,7 @@ export default function ReviewView({ onBack, embedded }: Props) {
       {phase.name === "review" && !isDone(phase.session) && (
         <CardStage
           session={phase.session}
+          lang={lang}
           onFlip={() => setPhase({ name: "review", session: flip(phase.session) })}
           onRate={(rating) => applyRate(phase.session, rating)}
         />
@@ -296,16 +305,32 @@ export default function ReviewView({ onBack, embedded }: Props) {
 
 function CardStage({
   session,
+  lang,
   onFlip,
   onRate,
 }: {
   session: SessionState;
+  lang: string;
   onFlip(): void;
   onRate(rating: number): void;
 }) {
   const card = currentCard(session);
+  // The TARGET-language side: visible immediately in comprehension, only after
+  // the flip in production (speaking it early would give the answer away).
+  const targetVisible = card !== null && (card.direction === "comprehension" || session.flipped);
+  // Keyed by card + side so per-sense rating re-renders don't re-speak, but a
+  // genuine flip or advance does.
+  const spokenKey = card === null ? "" : `${session.index}:${targetVisible ? "target" : "front"}`;
+  const spokenRef = useRef<string>("");
+  useEffect(() => {
+    if (card === null || !targetVisible || spokenRef.current === spokenKey) return;
+    spokenRef.current = spokenKey;
+    speak(card.lemma, lang);
+  }, [card, targetVisible, spokenKey, lang]);
+
   if (!card) return null;
   const comprehension = card.direction === "comprehension";
+  const replay = <ReplayButton text={card.lemma} lang={lang} />;
 
   // Front: comprehension shows the word; production shows the meaning(s).
   // Back adds the other side as the sense-card row, rated one by one.
@@ -317,7 +342,10 @@ function CardStage({
 
       <div className="review-card" onClick={session.flipped ? undefined : onFlip}>
         {comprehension ? (
-          <div className="review-front-word">{card.lemma}</div>
+          <div className="review-front-word">
+            {card.lemma}
+            {replay}
+          </div>
         ) : (
           <div className="review-front-glosses">
             {card.senses.map((s) => (
@@ -354,7 +382,10 @@ function CardStage({
               ))}
             </div>
           ) : (
-            <div className="review-answer-word">{card.lemma}</div>
+            <div className="review-answer-word">
+              {card.lemma}
+              {replay}
+            </div>
           )
         ) : (
           <div className="review-flip-hint">tap or press Space to reveal</div>
@@ -435,5 +466,42 @@ function Summary({
         )}
       </div>
     </main>
+  );
+}
+
+/** Replay the card's target-language audio.
+ *
+ *  `stopPropagation` matters: the whole card is a click target for flipping,
+ *  and hearing a word again must not also reveal the answer. Renders nothing
+ *  where Web Speech is unavailable rather than offering a dead control. */
+function ReplayButton({ text, lang }: { text: string; lang: string }) {
+  if (!speechAvailable()) return null;
+  return (
+    <button
+      type="button"
+      className="review-replay"
+      aria-label={`Play ${text} again`}
+      title="Play again"
+      onClick={(e) => {
+        e.stopPropagation();
+        speak(text, lang);
+      }}
+    >
+      <svg
+        width="18"
+        height="18"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden
+      >
+        <path d="M11 5 6 9H3v6h3l5 4z" />
+        <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+        <path d="M18.5 5.5a9 9 0 0 1 0 13" />
+      </svg>
+    </button>
   );
 }
