@@ -44,6 +44,137 @@ pub fn resample_to_16k(samples: &[f32], rate_hz: u32) -> Vec<f32> {
     out
 }
 
+// ── Ambient engaged time (SV-21 M7, prompted by Rosetta Stone) ────────────
+//
+// The tap already hears apps like Rosetta Stone; encounters record the WORDS
+// but nothing recorded the TIME. This folds the same speech windows into
+// `EngagementSession { kind: Ambient }` rows: a run of windows from one app in
+// one detected language, closed by a minute of silence — so `engaged_ms` is
+// summed SPEECH, not the wall span, which is the honest number for audio that
+// may mostly be the user thinking between prompts.
+
+/// Silence longer than this ends an ambient run — the same idle threshold the
+/// engagement clock uses for a paused video.
+pub const AMBIENT_RUN_GAP_MS: i64 = 60_000;
+
+/// One speech window's identity + timing, as the sessionizer sees it.
+struct AmbientRun {
+    bundle_id: String,
+    lang: String,
+    started_at_ms: i64,
+    last_end_ms: i64,
+    engaged_ms: i64,
+}
+
+/// Folds per-app speech windows into engagement sessions. Pure — the engine
+/// drives it, tests drive it directly.
+pub struct AmbientSessionizer {
+    open: Option<AmbientRun>,
+    /// Host UTC offset at construction, stamped onto every emitted session.
+    tz_offset_min: i32,
+}
+
+impl AmbientSessionizer {
+    pub fn new(tz_offset_min: i32) -> Self {
+        Self { open: None, tz_offset_min }
+    }
+
+    /// Record one transcribed speech window. Returns any session this window
+    /// CLOSED (by app change, language change, a long gap, or the 5-minute
+    /// chunk cap — sessions are immutable once stored, so long runs must
+    /// arrive as several rows, exactly like the UI clock's chunking).
+    pub fn push(
+        &mut self,
+        bundle_id: &str,
+        lang: &str,
+        window_start_ms: i64,
+        window_end_ms: i64,
+    ) -> Option<savi_core::engagement::EngagementSession> {
+        use savi_core::engagement::MAX_SESSION_MS;
+        let duration = (window_end_ms - window_start_ms).max(0);
+
+        let mut emitted = None;
+        let continues = self.open.as_ref().is_some_and(|run| {
+            run.bundle_id == bundle_id
+                && run.lang == lang
+                && window_start_ms - run.last_end_ms <= AMBIENT_RUN_GAP_MS
+                // Close BEFORE the cap is crossed: the server clamps at
+                // MAX_SESSION_MS, so an overshooting row would silently lose
+                // the overshoot on ingest.
+                && run.engaged_ms + duration <= MAX_SESSION_MS
+        });
+        if !continues {
+            emitted = self.flush();
+        }
+
+        match &mut self.open {
+            Some(run) => {
+                run.engaged_ms += duration;
+                run.last_end_ms = window_end_ms.max(run.last_end_ms);
+            }
+            None => {
+                self.open = Some(AmbientRun {
+                    bundle_id: bundle_id.to_string(),
+                    lang: lang.to_string(),
+                    started_at_ms: window_start_ms,
+                    last_end_ms: window_end_ms,
+                    engaged_ms: duration,
+                });
+            }
+        }
+        emitted
+    }
+
+    /// Emit the open run if the world has gone quiet — called from the
+    /// engine's idle path so sessions land promptly instead of at shutdown.
+    pub fn flush_if_idle(&mut self, now_ms: i64) -> Option<savi_core::engagement::EngagementSession> {
+        match &self.open {
+            Some(run) if now_ms - run.last_end_ms > AMBIENT_RUN_GAP_MS => self.flush(),
+            _ => None,
+        }
+    }
+
+    /// Emit whatever is open (shutdown).
+    pub fn flush(&mut self) -> Option<savi_core::engagement::EngagementSession> {
+        let run = self.open.take()?;
+        if run.engaged_ms <= 0 {
+            return None;
+        }
+        Some(savi_core::engagement::EngagementSession {
+            id: uuid::Uuid::new_v4().to_string(),
+            kind: savi_core::engagement::ActivityKind::Ambient,
+            lang: run.lang,
+            source: Some(format!("ambient:{}", run.bundle_id)),
+            engaged_ms: run.engaged_ms,
+            started_at_ms: run.started_at_ms,
+            ended_at_ms: run.last_end_ms,
+            tz_offset_min: self.tz_offset_min,
+            created_at_ms: run.last_end_ms,
+        })
+    }
+}
+
+/// The host's UTC offset in minutes east, for stamping ambient sessions —
+/// they have no webview to ask, unlike every other session producer.
+#[cfg(unix)]
+pub fn host_tz_offset_min() -> i32 {
+    // SAFETY: localtime_r with valid pointers; tm_gmtoff is seconds east of
+    // UTC on the BSD/GNU tm struct (macOS and Linux both).
+    unsafe {
+        let now = libc::time(std::ptr::null_mut());
+        let mut tm: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&now, &mut tm).is_null() {
+            return 0;
+        }
+        (tm.tm_gmtoff / 60) as i32
+    }
+}
+
+#[cfg(not(unix))]
+pub fn host_tz_offset_min() -> i32 {
+    0 // Windows daemon has no tap yet; UTC attribution is the honest fallback.
+}
+
 // ── Speech gate (energy VAD) ──────────────────────────────────────────────
 
 pub struct SpeechWindow {
@@ -233,15 +364,34 @@ pub fn start_ambient_engine(
     {
         let stop = stop.clone();
         let _ = std::thread::Builder::new().name("savi-ambient-transcribe".into()).spawn(
-            move || loop {
-                if stop.load(Ordering::Relaxed) {
-                    return;
-                }
-                let next = queue.lock().unwrap().pop_front();
-                let Some((bundle_id, window)) = next else {
-                    std::thread::sleep(Duration::from_millis(100));
-                    continue;
+            move || {
+                let mut sessions = AmbientSessionizer::new(host_tz_offset_min());
+                let store_session = |state: &crate::AppState,
+                                     s: savi_core::engagement::EngagementSession| {
+                    let mut s = s;
+                    if s.sanitize(savi_core::event::now_ms()) {
+                        if let Err(err) = state.store.lock().unwrap().insert_session(&s) {
+                            eprintln!("savi: ambient session insert failed: {err}");
+                        }
+                    }
                 };
+                loop {
+                    if stop.load(Ordering::Relaxed) {
+                        // Shutdown: the open run is real listening — keep it.
+                        if let Some(s) = sessions.flush() {
+                            store_session(&state, s);
+                        }
+                        return;
+                    }
+                    let next = queue.lock().unwrap().pop_front();
+                    let Some((bundle_id, window)) = next else {
+                        // Quiet: land any finished run now rather than at exit.
+                        if let Some(s) = sessions.flush_if_idle(savi_core::event::now_ms()) {
+                            store_session(&state, s);
+                        }
+                        std::thread::sleep(Duration::from_millis(100));
+                        continue;
+                    };
                 let samples = resample_to_16k(&window.samples, window.sample_rate_hz);
                 let transcription = match transcriber.transcribe(&samples) {
                     Ok(t) => t,
@@ -257,15 +407,31 @@ pub fn start_ambient_engine(
                 let Some(analyzer) = state.analyzers.get(&lang) else {
                     continue; // no analyzer for the detected language — drop
                 };
-                let source = Some(format!("ambient:{bundle_id}"));
-                let store = state.store.lock().unwrap();
-                for token in analyzer.reportable_lemmas(&transcription.text) {
-                    let mut e = TokenEncounter::new(&lang, &token.surface, source.clone());
-                    e.reading = token.reading;
-                    e.pos = Some(token.pos);
-                    e.occurred_at_ms = window.started_at_ms;
-                    if let Err(err) = store.insert_encounter(&e) {
-                        eprintln!("savi: ambient encounter insert failed: {err}");
+                    let source = Some(format!("ambient:{bundle_id}"));
+                    // Engaged time rides the same policy gate as the words: a
+                    // window only counts once its speech proved to be in a
+                    // language we analyze, so Spotify vocals in English don't
+                    // become "learning time" any more than they become
+                    // encounters. Duration = the speech itself.
+                    let window_ms =
+                        (window.samples.len() as i64 * 1000) / window.sample_rate_hz.max(1) as i64;
+                    if let Some(s) = sessions.push(
+                        &bundle_id,
+                        &lang,
+                        window.started_at_ms,
+                        window.started_at_ms + window_ms,
+                    ) {
+                        store_session(&state, s);
+                    }
+                    let store = state.store.lock().unwrap();
+                    for token in analyzer.reportable_lemmas(&transcription.text) {
+                        let mut e = TokenEncounter::new(&lang, &token.surface, source.clone());
+                        e.reading = token.reading;
+                        e.pos = Some(token.pos);
+                        e.occurred_at_ms = window.started_at_ms;
+                        if let Err(err) = store.insert_encounter(&e) {
+                            eprintln!("savi: ambient encounter insert failed: {err}");
+                        }
                     }
                 }
             },
@@ -278,6 +444,98 @@ pub fn start_ambient_engine(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ── AmbientSessionizer ────────────────────────────────────────────────
+
+    #[test]
+    fn windows_within_the_gap_accumulate_speech_not_wall_span() {
+        let mut s = AmbientSessionizer::new(-180);
+        // Two 20s prompts with 30s of thinking between them — Rosetta's shape.
+        assert!(s.push("com.rosettastone", "es", 0, 20_000).is_none());
+        assert!(s.push("com.rosettastone", "es", 50_000, 70_000).is_none());
+        let out = s.flush().expect("an open run flushes");
+
+        assert_eq!(out.engaged_ms, 40_000, "speech only, not the 70s wall span");
+        assert_eq!(out.started_at_ms, 0);
+        assert_eq!(out.ended_at_ms, 70_000);
+        assert_eq!(out.source.as_deref(), Some("ambient:com.rosettastone"));
+        assert_eq!(out.kind, savi_core::engagement::ActivityKind::Ambient);
+        assert_eq!(out.lang, "es");
+        assert_eq!(out.tz_offset_min, -180);
+    }
+
+    #[test]
+    fn a_long_silence_closes_the_run() {
+        let mut s = AmbientSessionizer::new(0);
+        assert!(s.push("app", "es", 0, 10_000).is_none());
+        // 61s past the last END → new run; the old one is emitted.
+        let closed = s.push("app", "es", 10_000 + AMBIENT_RUN_GAP_MS + 1_000, 200_000).unwrap();
+        assert_eq!(closed.engaged_ms, 10_000);
+        let second = s.flush().unwrap();
+        assert_eq!(second.started_at_ms, 10_000 + AMBIENT_RUN_GAP_MS + 1_000);
+    }
+
+    #[test]
+    fn an_app_or_language_change_closes_the_run() {
+        let mut s = AmbientSessionizer::new(0);
+        s.push("rosetta", "es", 0, 10_000);
+        let closed = s.push("spotify", "es", 11_000, 20_000).unwrap();
+        assert_eq!(closed.source.as_deref(), Some("ambient:rosetta"));
+
+        let closed = s.push("spotify", "ja", 21_000, 30_000).unwrap();
+        assert_eq!(closed.lang, "es", "language flip is a different kind of listening");
+        assert_eq!(s.flush().unwrap().lang, "ja");
+    }
+
+    #[test]
+    fn runs_chunk_below_the_server_clamp() {
+        use savi_core::engagement::MAX_SESSION_MS;
+        // The server clamps engaged_ms at 5 minutes, so the sessionizer must
+        // close BEFORE crossing it or the overshoot is silently lost on
+        // ingest. 25s windows back-to-back, a Rosetta drill session.
+        let mut s = AmbientSessionizer::new(0);
+        let mut emitted = Vec::new();
+        for i in 0..30 {
+            let start = i * 26_000;
+            if let Some(done) = s.push("rosetta", "es", start, start + 25_000) {
+                emitted.push(done);
+            }
+        }
+        emitted.extend(s.flush());
+
+        assert!(emitted.len() >= 2, "a 12.5-minute drill cannot be one row");
+        let total: i64 = emitted.iter().map(|e| e.engaged_ms).sum();
+        assert_eq!(total, 30 * 25_000, "chunking must not lose a millisecond");
+        for e in &emitted {
+            assert!(e.engaged_ms <= MAX_SESSION_MS, "a chunk above the clamp loses time");
+            assert!(e.engaged_ms <= e.ended_at_ms - e.started_at_ms);
+        }
+    }
+
+    #[test]
+    fn idle_flush_lands_a_finished_run_without_waiting_for_shutdown() {
+        let mut s = AmbientSessionizer::new(0);
+        s.push("rosetta", "es", 0, 10_000);
+        assert!(s.flush_if_idle(10_000 + AMBIENT_RUN_GAP_MS).is_none(), "not idle yet");
+        let out = s.flush_if_idle(10_000 + AMBIENT_RUN_GAP_MS + 1).unwrap();
+        assert_eq!(out.engaged_ms, 10_000);
+        assert!(s.flush().is_none(), "nothing left open");
+    }
+
+    #[test]
+    fn empty_and_degenerate_runs_emit_nothing() {
+        let mut s = AmbientSessionizer::new(0);
+        assert!(s.flush().is_none());
+        s.push("app", "es", 5_000, 5_000); // zero-length window
+        assert!(s.flush().is_none(), "zero engaged ms is not a session");
+    }
+
+    #[test]
+    fn host_tz_offset_is_a_real_utc_offset() {
+        let off = host_tz_offset_min();
+        assert!((-14 * 60..=14 * 60).contains(&off), "got {off}");
+        assert_eq!(off % 15, 0, "every real zone is a quarter-hour multiple");
+    }
 
     fn tone(secs: f32, rate: u32) -> Vec<f32> {
         (0..(secs * rate as f32) as usize).map(|i| (i as f32 * 0.05).sin() * 0.5).collect()
@@ -420,6 +678,39 @@ mod tests {
             assert_eq!(e.occurred_at_ms, 5_000, "stamped at window start");
         }
         handle.stop();
+    }
+
+    #[test]
+    fn ambient_engine_writes_an_engagement_session_on_stop() {
+        // The full loop for Rosetta-style listening: speech window → detected
+        // language passes the analyzer gate → time lands in the outbox as an
+        // `ambient` session, flushed by the worker when the engine stops.
+        let (state, _t, tx, handle, _dir) = engine_fixture(vec![("es", "hola gato bonito")]);
+
+        tx.send(chunk_event("com.rosettastone.app", tone(3.0, 16_000), 5_000)).unwrap();
+        tx.send(chunk_event("com.rosettastone.app", silence(1.5, 16_000), 8_000)).unwrap();
+        wait_until("es encounters", || {
+            !state.store.lock().unwrap().encounters("es").unwrap().is_empty()
+        });
+
+        handle.stop();
+        wait_until("ambient session", || {
+            !state.store.lock().unwrap().pending_sessions(10).unwrap().is_empty()
+        });
+
+        let sessions = state.store.lock().unwrap().pending_sessions(10).unwrap();
+        assert_eq!(sessions.len(), 1);
+        let s = &sessions[0];
+        assert_eq!(s.kind, savi_core::engagement::ActivityKind::Ambient);
+        assert_eq!(s.lang, "es");
+        assert_eq!(s.source.as_deref(), Some("ambient:com.rosettastone.app"));
+        assert_eq!(s.started_at_ms, 5_000, "stamped at the window start");
+        assert!(s.engaged_ms > 0, "the speech itself is the credit");
+        assert!(
+            s.engaged_ms <= 3_500,
+            "credit is the ~3s of speech, never the wall clock: {}",
+            s.engaged_ms
+        );
     }
 
     #[test]
