@@ -18,11 +18,11 @@ JSON body:
 | `text` | string | yes | The subtitle line's raw text as displayed. Must not be blank. |
 | `source` | string | no | Provenance, `watch:<episodeId>:<lineStartMs>` by convention (distinct from `heard`'s `episode:<id>:line:<n>`). |
 | `occurredAtMs` | number | no | Client wall-clock at display time. Defaults to the daemon's clock at receipt. |
-| `glossedWords` | string[] | no | Lowercased words of the line DISPLAYED with an inline gloss label (SV-12/13). Matching tokens (case-insensitive) store `encounterContext: "glossed"` — low-effort passive exposure. |
-| `hoverGlossedWords` | string[] | no | Lowercased words whose gloss the user REVEALED on demand (hover) while the line showed. Matching tokens store `"hover_glossed"` — an attempted retrieval + lookup. The inline label wins when a word is in both lists. Everything else is `"bare"` (unaided — a retrieval opportunity). |
+| `glossedWords` | (string \| {word, gloss})[] | no | Words of the line DISPLAYED with an inline gloss label (SV-12/13). Matching tokens (case-insensitive) store `encounterContext: "glossed"` — low-effort passive exposure. SV-20 extensions send `{word, gloss}` entries so the shown LABEL TEXT is persisted on the encounter (`gloss` column — the reviewer keys sense pairs off it); bare-string entries (pre-SV-20) still work and store no label. |
+| `hoverGlossedWords` | (string \| {word, gloss})[] | no | Words whose gloss the user REVEALED on demand (hover) while the line showed. Matching tokens store `"hover_glossed"` — an attempted retrieval + lookup. Same two entry shapes as `glossedWords`. The inline label wins when a word is in both lists. Everything else is `"bare"` (unaided — a retrieval opportunity). |
 
 ```json
-{ "lang": "es", "text": "No quería hablar de eso", "source": "watch:netflix:81234567:84210", "occurredAtMs": 1753189200000, "glossedWords": ["quería"], "hoverGlossedWords": ["hablar"] }
+{ "lang": "es", "text": "No quería hablar de eso", "source": "watch:netflix:81234567:84210", "occurredAtMs": 1753189200000, "glossedWords": [{ "word": "quería", "gloss": "wanted" }], "hoverGlossedWords": [{ "word": "hablar", "gloss": "to talk" }] }
 ```
 
 ## Response
@@ -59,5 +59,6 @@ Callers are expected to post fire-and-forget: a failed or dropped call loses onl
 
 - [`POST /v2/events/heard`](post-events-heard.md) — the re-listen (stored-episode) exposure write.
 - [`GET /v2/words/{lang}/report`](../cloud-api/get-words-lang-report.md) — global bucket view these feed.
-- [`../database/`](../database/) — `token_encounters` storage.
+- [docs/review-algorithm.md](../review-algorithm.md) — how gloss labels + contexts feed the SV-20 reviewer.
+- [`../database/`](../database/) — `token_encounters` storage (incl. the `gloss` column).
 - [`README.md`](README.md) — daemon endpoint index.

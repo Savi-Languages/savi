@@ -5,13 +5,15 @@
 
 use crate::encounter::{LearningAction, TokenEncounter};
 use crate::engagement::EngagementSession;
+use crate::review::ReviewEvent;
 
 /// A batch of source events pushed to the cloud. Heterogeneous on purpose: a
-/// single round-trip carries new exposures, deliberate actions, and engaged
-/// time. Idempotent — re-pushing the same client UUIDs is a no-op server-side.
+/// single round-trip carries new exposures, deliberate actions, engaged time,
+/// and review ratings. Idempotent — re-pushing the same client UUIDs is a
+/// no-op server-side.
 ///
 /// Every field is `#[serde(default)]` and there is no `deny_unknown_fields`, so
-/// the three streams evolve independently: a new client talking to an old cloud
+/// the four streams evolve independently: a new client talking to an old cloud
 /// has its extra array dropped silently rather than 400-ing the whole batch,
 /// and an old client talking to a new cloud yields an empty one.
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -24,6 +26,9 @@ pub struct EventBatch {
     /// Engaged-time blocks (SV-21). See [`crate::engagement`].
     #[serde(default)]
     pub sessions: Vec<EngagementSession>,
+    /// Reviewer ratings (SV-20). See [`crate::review`].
+    #[serde(default)]
+    pub reviews: Vec<ReviewEvent>,
 }
 
 impl EventBatch {
@@ -33,11 +38,14 @@ impl EventBatch {
     /// is empty" and stops draining, so a stream missing from this sum would
     /// never sync.
     pub fn len(&self) -> usize {
-        self.encounters.len() + self.actions.len() + self.sessions.len()
+        self.encounters.len() + self.actions.len() + self.sessions.len() + self.reviews.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.encounters.is_empty() && self.actions.is_empty() && self.sessions.is_empty()
+        self.encounters.is_empty()
+            && self.actions.is_empty()
+            && self.sessions.is_empty()
+            && self.reviews.is_empty()
     }
 }
 
@@ -55,6 +63,7 @@ mod tests {
     use super::*;
 
     use crate::engagement::{ActivityKind, EngagementSession};
+    use crate::review::{Direction, ReviewEvent};
 
     #[test]
     fn batch_len_and_empty() {
@@ -90,20 +99,23 @@ mod tests {
                 90_000,
                 Some("relisten:Show/S01E01".into()),
             )],
+            reviews: vec![ReviewEvent::new("es", "llevar", "to carry", Direction::Comprehension, 3)],
         };
         let json = serde_json::to_string(&b).unwrap();
         let back: EventBatch = serde_json::from_str(&json).unwrap();
         assert_eq!(back, b);
-        assert_eq!(back.len(), 3);
+        assert_eq!(back.len(), 4);
     }
 
     #[test]
-    fn a_batch_from_an_older_client_omits_sessions_entirely() {
-        // Wire compat both ways: no `sessions` key must mean "none", not a
-        // parse failure that would wedge that client's whole outbox.
+    fn a_batch_from_an_older_client_omits_the_newer_streams_entirely() {
+        // Wire compat both ways: a missing key must mean "none", not a parse
+        // failure that would wedge that client's whole outbox. Both SV-20 and
+        // SV-21 added a stream, so a pre-both client sends neither.
         let json = r#"{"encounters":[],"actions":[]}"#;
         let parsed: EventBatch = serde_json::from_str(json).unwrap();
         assert!(parsed.sessions.is_empty());
+        assert!(parsed.reviews.is_empty());
         assert!(parsed.is_empty());
     }
 }

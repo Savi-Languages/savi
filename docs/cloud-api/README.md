@@ -10,14 +10,17 @@ Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API
 | --- | --- | --- | --- |
 | `GET` | `/v2/health` | Liveness probe (no auth). | [get-health.md](./get-health.md) |
 | `GET` | `/v2/info` | Build info: global semver + git SHA + built-at (no auth). | [get-info.md](./get-info.md) |
-| `POST` | `/v2/events` | Idempotent batch ingest of encounters + actions (push-only). | [post-events.md](./post-events.md) |
+| `POST` | `/v2/events` | Idempotent batch ingest of encounters + actions + reviews (push-only). | [post-events.md](./post-events.md) |
 | `POST` | `/v2/events/heard` | Tokenize a line's text + record exposure (Drive-sourced playback). | [post-events-heard.md](./post-events-heard.md) |
 | `GET` | `/v2/words/{lang}/report` | New / WordBox vocabulary report, computed via savi-core. | [get-words-lang-report.md](./get-words-lang-report.md) |
 | `GET` | `/v2/words/{lang}/buckets` | Known-inclusive per-lemma bucket map (glossing / SV-13). | [get-words-lang-buckets.md](./get-words-lang-buckets.md) |
 | `GET` | `/v2/words/{lang}/distribution` | Lexical coverage by frequency band (Nation). | [get-words-lang-distribution.md](./get-words-lang-distribution.md) |
 | `GET` | `/v2/stats/engagement` | Engaged learning time in UTC buckets, by activity kind. | [get-stats-engagement.md](./get-stats-engagement.md) |
 | `GET` | `/v2/posters` | Cached show artwork (TMDB) for the Re-listen grid. | [get-posters.md](./get-posters.md) |
+| `GET` | `/v2/words/{lang}/proficiency` | Per-lemma proficiency `[0,1]` — the SV-20 glossing-decision signal. | [get-words-lang-proficiency.md](./get-words-lang-proficiency.md) |
 | `POST` | `/v2/words/mark-known` | Record a one-tap "I know this" as a `marked_known` action. | [post-words-mark-known.md](./post-words-mark-known.md) |
+| `GET` | `/v2/review/{lang}/session` | Assemble an urgency-ranked review session (SV-20 reviewer). | [get-review-lang-session.md](./get-review-lang-session.md) |
+| `GET` | `/v2/review/{lang}/overview` | Review backlog + urgency histogram (SV-22 Review page). | [get-review-lang-overview.md](./get-review-lang-overview.md) |
 | `GET` | `/v2/settings` | All mutable per-user settings (LWW), e.g. `audioSync`. | [get-settings.md](./get-settings.md) |
 | `PUT` | `/v2/settings/{key}` | Last-write-wins upsert of one setting; returns the winning row. | [put-settings-key.md](./put-settings-key.md) |
 | `POST` | `/v2/ai/chat` | Proxy an LLM completion through the multi-provider chain (cloud holds the keys). | [post-ai-chat.md](./post-ai-chat.md) |

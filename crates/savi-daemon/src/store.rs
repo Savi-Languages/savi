@@ -10,6 +10,42 @@ use savi_core::vocab::{
     MATURE_INTERVAL_DAYS,
 };
 
+/// Shared by migrations 6 and 7 — see the note in `migrate` about the
+/// SV-20/SV-21 `user_version` collision. `IF NOT EXISTS` throughout, so
+/// applying it twice is a no-op.
+const ENGAGEMENT_SESSIONS_DDL: &str = "CREATE TABLE IF NOT EXISTS engagement_sessions (
+    id             TEXT PRIMARY KEY,
+    kind           TEXT NOT NULL,
+    lang           TEXT NOT NULL,
+    source         TEXT,
+    engaged_ms     INTEGER NOT NULL,
+    started_at_ms  INTEGER NOT NULL,
+    ended_at_ms    INTEGER NOT NULL,
+    tz_offset_min  INTEGER NOT NULL DEFAULT 0,
+    created_at_ms  INTEGER NOT NULL,
+    sync_status    TEXT NOT NULL DEFAULT 'pending',
+    sync_attempts  INTEGER NOT NULL DEFAULT 0,
+    synced_at_ms   INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_engagement_sessions_lang
+    ON engagement_sessions (lang, started_at_ms);
+CREATE INDEX IF NOT EXISTS idx_engagement_sessions_outbox
+    ON engagement_sessions (sync_status, created_at_ms);";
+
+/// Does `table` already have `column`? SQLite has no `ADD COLUMN IF NOT
+/// EXISTS`, and a duplicate add is a hard error.
+fn column_exists(conn: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(1)?;
+        if name == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Local SQLite event store. Doubles as the sync outbox: every event starts
 /// `pending` and is marked `synced` once the cloud acknowledges it.
 pub struct EventStore {
@@ -148,27 +184,32 @@ impl EventStore {
             // nothing at all. All instants are epoch ms (UTC); `tz_offset_min`
             // is the device's offset AT CAPTURE TIME so a later move to another
             // timezone can't retroactively re-bucket past days.
-            conn.execute_batch(
-                "CREATE TABLE IF NOT EXISTS engagement_sessions (
-                    id             TEXT PRIMARY KEY,
-                    kind           TEXT NOT NULL,
-                    lang           TEXT NOT NULL,
-                    source         TEXT,
-                    engaged_ms     INTEGER NOT NULL,
-                    started_at_ms  INTEGER NOT NULL,
-                    ended_at_ms    INTEGER NOT NULL,
-                    tz_offset_min  INTEGER NOT NULL DEFAULT 0,
-                    created_at_ms  INTEGER NOT NULL,
-                    sync_status    TEXT NOT NULL DEFAULT 'pending',
-                    sync_attempts  INTEGER NOT NULL DEFAULT 0,
-                    synced_at_ms   INTEGER
-                );
-                CREATE INDEX IF NOT EXISTS idx_engagement_sessions_lang
-                    ON engagement_sessions (lang, started_at_ms);
-                CREATE INDEX IF NOT EXISTS idx_engagement_sessions_outbox
-                    ON engagement_sessions (sync_status, created_at_ms);
-                PRAGMA user_version = 6;",
-            )?;
+            conn.execute_batch(ENGAGEMENT_SESSIONS_DDL)?;
+            conn.execute_batch("PRAGMA user_version = 6;")?;
+        }
+        if version < 7 {
+            // SV-20: persist the translation label that was on screen for
+            // glossed/hover-glossed tokens. Links a target-language word to the
+            // known-language sense the user actually saw — the review scheduler
+            // keys sense pairs off it. NULL for bare encounters and all prior
+            // history.
+            //
+            // SV-20 originally shipped this AS user_version 6, which SV-21's
+            // engagement_sessions also claimed — the two branches were
+            // developed in parallel and never saw each other. The collision is
+            // resolved in favour of SV-21's numbering (its branch was pushed
+            // first and may already have been run), so this step moved to 7.
+            //
+            // Which means a machine that ran the SV-20 build sits at 6 with the
+            // gloss column and NO engagement_sessions table. Both steps are
+            // therefore re-asserted defensively rather than assumed: the table
+            // creation is `IF NOT EXISTS`, and the column is added only when
+            // absent (`ALTER TABLE ADD COLUMN` errors on a duplicate).
+            conn.execute_batch(ENGAGEMENT_SESSIONS_DDL)?;
+            if !column_exists(conn, "token_encounters", "gloss")? {
+                conn.execute_batch("ALTER TABLE token_encounters ADD COLUMN gloss TEXT;")?;
+            }
+            conn.execute_batch("PRAGMA user_version = 7;")?;
         }
         Ok(())
     }
@@ -250,8 +291,8 @@ impl EventStore {
     pub fn insert_encounter(&self, e: &TokenEncounter) -> rusqlite::Result<()> {
         self.conn.execute(
             "INSERT OR IGNORE INTO token_encounters
-                 (id, lang, surface, reading, pos, source, encounter_context, occurred_at_ms, created_at_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                 (id, lang, surface, reading, pos, source, encounter_context, gloss, occurred_at_ms, created_at_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 e.id,
                 e.lang,
@@ -260,6 +301,7 @@ impl EventStore {
                 e.pos,
                 e.source,
                 e.encounter_context.as_str(),
+                e.gloss,
                 e.occurred_at_ms,
                 e.created_at_ms
             ],
@@ -318,7 +360,7 @@ impl EventStore {
     /// Outbox read: encounters not yet pushed to the cloud, oldest first.
     pub fn pending_encounters(&self, limit: u32) -> rusqlite::Result<Vec<TokenEncounter>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, lang, surface, reading, pos, source, encounter_context, occurred_at_ms, created_at_ms
+            "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss, occurred_at_ms, created_at_ms
              FROM token_encounters
              WHERE sync_status = 'pending'
              ORDER BY created_at_ms ASC
@@ -504,10 +546,8 @@ impl EventStore {
     }
 }
 
-/// Column order: `id, lang, surface, reading, pos, source, occurred_at_ms,
-/// created_at_ms`. Every encounter SELECT must project these in order.
 /// Column order: `id, lang, surface, reading, pos, source, encounter_context,
-/// occurred_at_ms, created_at_ms`. Every encounter SELECT must match.
+/// gloss, occurred_at_ms, created_at_ms`. Every encounter SELECT must match.
 fn row_to_encounter(row: &rusqlite::Row) -> rusqlite::Result<TokenEncounter> {
     let context_str: String = row.get(6)?;
     Ok(TokenEncounter {
@@ -521,8 +561,9 @@ fn row_to_encounter(row: &rusqlite::Row) -> rusqlite::Result<TokenEncounter> {
         // rather than failing the whole projection read.
         encounter_context: savi_core::encounter::EncounterContext::parse(&context_str)
             .unwrap_or_default(),
-        occurred_at_ms: row.get(7)?,
-        created_at_ms: row.get(8)?,
+        gloss: row.get(7)?,
+        occurred_at_ms: row.get(8)?,
+        created_at_ms: row.get(9)?,
     })
 }
 
@@ -578,7 +619,7 @@ impl savi_core::vocab::EventLog for EventStore {
 
     fn encounters(&self, lang: &str) -> rusqlite::Result<Vec<TokenEncounter>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, lang, surface, reading, pos, source, encounter_context, occurred_at_ms, created_at_ms
+            "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss, occurred_at_ms, created_at_ms
              FROM token_encounters
              WHERE lang = ?1
              ORDER BY occurred_at_ms ASC",
@@ -1037,7 +1078,7 @@ mod tests {
     }
 
     #[test]
-    fn a_v5_database_upgrades_to_v6_without_losing_rows() {
+    fn a_v5_database_upgrades_to_the_head_without_losing_rows() {
         // Real installs upgrade in place; a migration that dropped existing
         // encounters would destroy capture history that only exists locally
         // until it drains.
@@ -1046,17 +1087,54 @@ mod tests {
         {
             let store = EventStore::open(&path).unwrap();
             store.insert_encounter(&TokenEncounter::new("es", "gato", None)).unwrap();
-            // Rewind to v5 so the next open replays the v6 step.
-            store.conn.execute_batch("DROP TABLE engagement_sessions; PRAGMA user_version = 5;").unwrap();
+            // Rewind to v5 so the next open replays 6 and 7.
+            store
+                .conn
+                .execute_batch(
+                    "DROP TABLE engagement_sessions;
+                     ALTER TABLE token_encounters DROP COLUMN gloss;
+                     PRAGMA user_version = 5;",
+                )
+                .unwrap();
         }
 
         let upgraded = EventStore::open(&path).unwrap();
         let version: i64 = upgraded.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(version, 6);
+        assert_eq!(version, 7);
         assert_eq!(upgraded.pending_encounters(100).unwrap().len(), 1, "history survived");
 
-        // And the new table is usable.
         upgraded.insert_session(&a_session("s1", ActivityKind::Flashcard, 1_000)).unwrap();
         assert_eq!(upgraded.pending_sessions(100).unwrap().len(), 1);
+        assert!(column_exists(&upgraded.conn, "token_encounters", "gloss").unwrap());
+    }
+
+    #[test]
+    fn a_database_left_at_sv20s_version_6_still_gets_engagement_sessions() {
+        // SV-20 and SV-21 both shipped a `user_version = 6` on unmerged
+        // branches — SV-20's added the gloss column, SV-21's created
+        // engagement_sessions. A dev machine that ran the SV-20 build sits at 6
+        // WITH gloss and WITHOUT the table, so a naive `version < 7` step that
+        // only added the column would strand it permanently.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.db");
+        {
+            let store = EventStore::open(&path).unwrap();
+            store.insert_encounter(&TokenEncounter::new("es", "gato", None)).unwrap();
+            // Reconstruct exactly what SV-20's build left behind.
+            store
+                .conn
+                .execute_batch("DROP TABLE engagement_sessions; PRAGMA user_version = 6;")
+                .unwrap();
+        }
+
+        let upgraded = EventStore::open(&path).unwrap();
+        let version: i64 = upgraded.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(version, 7);
+        // The table is there despite step 6 having been "already applied"…
+        upgraded.insert_session(&a_session("s1", ActivityKind::Watch, 1_000)).unwrap();
+        assert_eq!(upgraded.pending_sessions(100).unwrap().len(), 1);
+        // …and re-adding the existing gloss column didn't error.
+        assert!(column_exists(&upgraded.conn, "token_encounters", "gloss").unwrap());
+        assert_eq!(upgraded.pending_encounters(100).unwrap().len(), 1);
     }
 }

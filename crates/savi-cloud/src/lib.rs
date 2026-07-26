@@ -67,6 +67,13 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // which is a hot path on every gloss decision.
         .route("/v2/words/{lang}/distribution", get(routes::get_words_distribution))
         .route("/v2/words/mark-known", post(routes::post_mark_known))
+        // SV-20 reviewer: urgency-ranked sessions, the SV-22 overview
+        // histogram, and the per-lemma proficiency map that drives the
+        // extension's glossing decision. Ratings flow through POST /v2/events
+        // (the `reviews` stream) — no dedicated write route.
+        .route("/v2/review/{lang}/session", get(routes::get_review_session))
+        .route("/v2/review/{lang}/overview", get(routes::get_review_overview))
+        .route("/v2/words/{lang}/proficiency", get(routes::get_words_proficiency))
         // Engaged learning time (SV-21). UTC buckets only — day cutoffs are
         // the client's job, where the real timezone lives.
         .route("/v2/stats/engagement", get(routes::get_stats_engagement))

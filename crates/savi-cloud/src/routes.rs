@@ -12,6 +12,7 @@ use savi_core::engagement::{
     DEFAULT_BUCKET_MS,
 };
 use savi_core::event::now_ms;
+use savi_core::review;
 use savi_core::sync::{EventBatch, PushResponse};
 use savi_core::vocab::{buckets_over, report_over, Bucket, BucketReport};
 use serde::{Deserialize, Serialize};
@@ -57,7 +58,7 @@ pub async fn get_words_report(
     AuthUser(user): AuthUser,
     Path(lang): Path<String>,
 ) -> ApiResult<Json<BucketReport>> {
-    let (encs, acts) = state.store.streams(&user, &lang).await?;
+    let (encs, acts, _revs) = state.store.streams(&user, &lang).await?;
     let report = match state.analyzers.get(&lang) {
         Some(analyzer) => report_over(&lang, &encs, &acts, |e| {
             analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
@@ -262,7 +263,7 @@ pub async fn get_words_buckets(
     AuthUser(user): AuthUser,
     Path(lang): Path<String>,
 ) -> ApiResult<Json<BucketsResponse>> {
-    let (encs, acts) = state.store.streams(&user, &lang).await?;
+    let (encs, acts, _revs) = state.store.streams(&user, &lang).await?;
     let buckets = match state.analyzers.get(&lang) {
         Some(analyzer) => buckets_over(&lang, &encs, &acts, |e| {
             analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
@@ -324,7 +325,7 @@ pub async fn get_words_distribution(
         return Err(ApiError::not_implemented("no frequency list for this language"));
     };
 
-    let (encs, acts) = state.store.streams(&user, &lang).await?;
+    let (encs, acts, _reviews) = state.store.streams(&user, &lang).await?;
     // The SAME projection the words report uses, so the two screens can never
     // disagree about which bucket a lemma is in.
     let buckets = buckets_over(&lang, &encs, &acts, |e| {
@@ -505,4 +506,232 @@ pub async fn post_mark_known(
         .ingest(&user, EventBatch { actions: vec![action], ..Default::default() })
         .await?;
     Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+// ── SV-20: the Anki-style word reviewer ─────────────────────────────────────
+
+/// The replay + filter shared by the three review endpoints: fold this user's
+/// streams into the modified-FSRS deck (docs/review-algorithm.md) and build
+/// the lemma-exclusion predicate (ES proper-noun heuristic; grammar words are
+/// already dropped by the analyzer's reportable-lemma filter).
+async fn review_deck(
+    state: &Arc<AppState>,
+    user: &str,
+    lang: &str,
+) -> Result<review::Deck, ApiError> {
+    let (encs, _acts, revs) = state.store.streams(user, lang).await?;
+    let deck = match state.analyzers.get(lang) {
+        Some(analyzer) => review::Deck::fold(
+            lang,
+            &encs,
+            &revs,
+            review::DepthWeights::default(),
+            |e: &TokenEncounter| {
+                analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
+            },
+        ),
+        None => review::Deck::fold(lang, &encs, &revs, review::DepthWeights::default(), |_| None),
+    };
+    Ok(deck)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewSessionQuery {
+    /// Session card count (the slider). Clamped to [1, 100]; default 20.
+    #[serde(default)]
+    size: Option<usize>,
+    /// "comprehension" (default) or "production".
+    #[serde(default)]
+    mode: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewSessionResponse {
+    cards: Vec<SessionCardDto>,
+    backlog_size: usize,
+    throughput_per_day: f64,
+    generated_at: i64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionCardDto {
+    lemma: String,
+    direction: review::Direction,
+    urgency: f64,
+    senses: Vec<SessionSenseDto>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionSenseDto {
+    sense_key: String,
+    gloss: String,
+    /// True when the label was AI-generated at session time because no stored
+    /// label existed (bare-only history). Rating the card persists it.
+    generated: bool,
+    urgency: f64,
+    retrievability: f64,
+}
+
+/// Trailing window for the review-throughput estimate (days).
+const THROUGHPUT_WINDOW_DAYS: i64 = 14;
+/// Cold-start reviews/day before any history exists.
+const DEFAULT_THROUGHPUT: f64 = 20.0;
+
+/// `GET /v2/review/{lang}/session?size=N&mode=comprehension|production` —
+/// assemble an urgency-ranked review session (SV-20). Senses with no stored
+/// label get a context-free AI-generated gloss (`generated: true`); once the
+/// user rates the card, the review event persists that label (self-healing).
+pub async fn get_review_session(
+    State(state): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Path(lang): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<ReviewSessionQuery>,
+) -> ApiResult<Json<ReviewSessionResponse>> {
+    let size = q.size.unwrap_or(20).clamp(1, 100);
+    let mode = match q.mode.as_deref() {
+        None | Some("comprehension") => review::Direction::Comprehension,
+        Some("production") => review::Direction::Production,
+        Some(other) => return Err(ApiError::bad_request(format!("unknown mode: {other}"))),
+    };
+    let deck = review_deck(&state, &user, &lang).await?;
+    let now = savi_core::event::now_ms();
+    let throughput = deck.throughput_per_day(now, THROUGHPUT_WINDOW_DAYS, DEFAULT_THROUGHPUT);
+    // Session identity doubles as the vicinity-shuffle seed: same day + same
+    // backlog → same session (deterministic), new day → fresh rotation.
+    let seed = (now.div_euclid(86_400_000) as u64) ^ fxhash(&user);
+    let cards = {
+        let deck_ref = &deck;
+        review::assemble_session(deck_ref, mode, size, now, throughput, seed, |lemma| {
+            review::is_probable_proper_noun(deck_ref, lemma)
+        })
+    };
+    let (backlog_size, _) = review::urgency_histogram(&deck, mode, now, throughput, 1, |lemma| {
+        review::is_probable_proper_noun(&deck, lemma)
+    });
+
+    // Fallback gloss generation for senseless (bare-only) words.
+    let mut dtos = Vec::with_capacity(cards.len());
+    for card in cards {
+        let mut senses = Vec::with_capacity(card.senses.len());
+        for s in card.senses {
+            let (gloss, generated) = if s.gloss.trim().is_empty() {
+                match generate_gloss(&state, &lang, &card.lemma).await {
+                    Some(g) => (g, true),
+                    None => continue, // no provider configured — skip the sense
+                }
+            } else {
+                (s.gloss, false)
+            };
+            senses.push(SessionSenseDto {
+                sense_key: s.sense_key,
+                gloss,
+                generated,
+                urgency: s.urgency,
+                retrievability: s.retrievability,
+            });
+        }
+        if senses.is_empty() {
+            continue; // a word whose only sense had no label and no generator
+        }
+        dtos.push(SessionCardDto {
+            lemma: card.lemma,
+            direction: card.direction,
+            urgency: card.urgency,
+            senses,
+        });
+    }
+
+    Ok(Json(ReviewSessionResponse {
+        cards: dtos,
+        backlog_size,
+        throughput_per_day: throughput,
+        generated_at: now,
+    }))
+}
+
+async fn generate_gloss(state: &Arc<AppState>, lang: &str, lemma: &str) -> Option<String> {
+    let ai = state.ai.clone()?;
+    let lang = lang.to_string();
+    let lemma = lemma.to_string();
+    tokio::task::spawn_blocking(move || crate::ai::gloss_word(&ai, &lang, &lemma))
+        .await
+        .ok()
+        .flatten()
+}
+
+/// Cheap deterministic string hash for the per-user seed component.
+fn fxhash(s: &str) -> u64 {
+    s.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x1000_0000_01b3))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewOverviewResponse {
+    backlog_size: usize,
+    histogram: Vec<review::UrgencyBin>,
+    throughput_per_day: f64,
+    generated_at: i64,
+}
+
+/// Histogram bin count for the SV-22 urgency-distribution graph.
+const OVERVIEW_BINS: usize = 20;
+
+/// `GET /v2/review/{lang}/overview?mode=…` — backlog size + raw urgency
+/// histogram bins. Consumed by SV-22's Review page (which smooths the curve
+/// client-side).
+pub async fn get_review_overview(
+    State(state): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Path(lang): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<ReviewSessionQuery>,
+) -> ApiResult<Json<ReviewOverviewResponse>> {
+    let mode = match q.mode.as_deref() {
+        None | Some("comprehension") => review::Direction::Comprehension,
+        Some("production") => review::Direction::Production,
+        Some(other) => return Err(ApiError::bad_request(format!("unknown mode: {other}"))),
+    };
+    let deck = review_deck(&state, &user, &lang).await?;
+    let now = savi_core::event::now_ms();
+    let throughput = deck.throughput_per_day(now, THROUGHPUT_WINDOW_DAYS, DEFAULT_THROUGHPUT);
+    let (backlog_size, histogram) =
+        review::urgency_histogram(&deck, mode, now, throughput, OVERVIEW_BINS, |lemma| {
+            review::is_probable_proper_noun(&deck, lemma)
+        });
+    Ok(Json(ReviewOverviewResponse {
+        backlog_size,
+        histogram,
+        throughput_per_day: throughput,
+        generated_at: now,
+    }))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProficiencyResponse {
+    /// lemma → proficiency in [0, 1] (exposure-weighted mean retrievability
+    /// of the comprehension pairs). Untracked lemmas are absent — treat as 0
+    /// (gloss). The glossing rule: gloss when below the user's threshold
+    /// (roaming setting `review.glossThreshold`, default 0.8).
+    proficiency: HashMap<String, f64>,
+    generated_at: i64,
+}
+
+/// `GET /v2/words/{lang}/proficiency` — the SV-20 by-product that drives (and
+/// dominates) the extension's glossing decision, superseding the binary
+/// buckets signal.
+pub async fn get_words_proficiency(
+    State(state): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Path(lang): Path<String>,
+) -> ApiResult<Json<ProficiencyResponse>> {
+    let deck = review_deck(&state, &user, &lang).await?;
+    let now = savi_core::event::now_ms();
+    Ok(Json(ProficiencyResponse {
+        proficiency: review::proficiency_map(&deck, now),
+        generated_at: now,
+    }))
 }

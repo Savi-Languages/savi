@@ -16,6 +16,10 @@ function defaultOpenExternal(url: string): void {
   if (typeof window !== "undefined") window.open(url, "_blank", "noopener");
 }
 
+/** Default gloss-decision threshold (SV-20): gloss a word when its reviewer
+ *  proficiency is below this. Mirrors the extension/cloud default. */
+const DEFAULT_GLOSS_THRESHOLD = 0.8;
+
 // Settings as a first-class page rather than a bottom sheet (SV-22). The old
 // manual "Server URL / Access token" fields stay gone — the desktop
 // auto-configures its daemon at boot, web has no daemon yet, and a hand-edited
@@ -24,6 +28,7 @@ function defaultOpenExternal(url: string): void {
 export default function SettingsPage({ onSignOut, openExternal }: Props) {
   const [queued, setQueued] = useState(0);
   const [status, setStatus] = useState<string | null>(null);
+  const [glossThreshold, setGlossThreshold] = useState(DEFAULT_GLOSS_THRESHOLD);
   // App-wide language mode — filters words, episodes, everything.
   const lang = useAppLang();
   // A stored value may predate the fixed list (or be hand-edited) — keep it
@@ -32,7 +37,22 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
 
   useEffect(() => {
     void queue.count().then(setQueued);
+    // Roaming SV-20 gloss threshold (LWW KV) — best-effort read.
+    api
+      .getSettings()
+      .then((res) => {
+        const value = res.settings?.["review"]?.value as { glossThreshold?: unknown } | undefined;
+        const raw = value?.glossThreshold;
+        if (typeof raw === "number" && raw > 0 && raw < 1) setGlossThreshold(raw);
+      })
+      .catch(() => {});
   }, []);
+
+  const saveGlossThreshold = (value: number) => {
+    const clamped = Math.min(0.95, Math.max(0.5, value));
+    setGlossThreshold(clamped);
+    void api.putSetting("review.glossThreshold", clamped, Date.now()).catch(() => {});
+  };
 
   const syncNow = async () => {
     setStatus("Syncing…");
@@ -69,6 +89,27 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
             </option>
           ))}
         </select>
+      </section>
+
+      <section className="flex flex-col gap-2 rounded-card border border-border bg-surface p-4">
+        <label htmlFor="savi-gloss-threshold" className="text-sm font-medium">
+          Gloss words below {Math.round(glossThreshold * 100)}% recall
+        </label>
+        <input
+          id="savi-gloss-threshold"
+          type="range"
+          min={0.5}
+          max={0.95}
+          step={0.05}
+          value={glossThreshold}
+          onChange={(e) => saveGlossThreshold(Number(e.target.value))}
+          aria-label="Gloss threshold"
+          className="w-full max-w-sm accent-[var(--color-accent)]"
+        />
+        <p className="text-sm text-muted">
+          Subtitles show a translation label for words the reviewer estimates you'd recall
+          less confidently than this. Lower = fewer labels, more retrieval practice.
+        </p>
       </section>
 
       <section className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-border bg-surface p-4">

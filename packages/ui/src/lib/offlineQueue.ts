@@ -22,6 +22,8 @@ import type {
   EngagementSessionPayload,
   EventBatchPayload,
   PushResponse,
+  ReviewRatePayload,
+  ReviewRateResponse,
 } from "./types";
 
 // ── Event shapes ─────────────────────────────────────────────────────────
@@ -35,6 +37,9 @@ export interface QueuePayloadMap {
   /** Engaged learning time (SV-21). Cloud-bound: unlike heard/flag there is
    *  no daemon on web, and the relisten player runs on both hosts. */
   session: EngagementSessionPayload;
+  /** SV-20 reviewer rating (cloud; carries its own client UUIDs, so drain
+   *  retries are idempotent server-side). */
+  review: ReviewRatePayload;
 }
 
 export type QueuedEventKind = keyof QueuePayloadMap;
@@ -50,6 +55,7 @@ export interface EventPoster {
   postFlag(payload: FlagPayload): Promise<FlagResponse>;
   markKnown(payload: MarkKnownPayload): Promise<MarkKnownResponse>;
   postEvents(batch: EventBatchPayload): Promise<PushResponse>;
+  postReviewRate(payload: ReviewRatePayload): Promise<ReviewRateResponse>;
 }
 
 // ── Stores ───────────────────────────────────────────────────────────────
@@ -248,6 +254,9 @@ async function postEvent(
       return;
     case "session":
       await cloudApi.postEvents({ sessions: [event.payload] });
+      return;
+    case "review":
+      await cloudApi.postReviewRate(event.payload);
       return;
   }
 }

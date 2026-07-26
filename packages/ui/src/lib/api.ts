@@ -19,6 +19,11 @@ import type {
   MarkKnownResponse,
   RecapOptions,
   RecapResponse,
+  ReviewDirection,
+  ReviewOverviewResponse,
+  ReviewRatePayload,
+  ReviewRateResponse,
+  ReviewSessionResponse,
   SelectTakesPayload,
   SelectTakesResponse,
   SettingRow,
@@ -28,6 +33,7 @@ import type {
   TakesResponse,
   TranslateResponse,
   WordsBuckets,
+  WordsProficiency,
   WordsReport,
   DistributionResponse,
   EventBatchPayload,
@@ -373,6 +379,44 @@ export class ApiClient {
    *  `known` here (SV-13). `wordsReport` omits Known, so it can't answer this. */
   wordsBuckets(lang: string): Promise<WordsBuckets> {
     return this.getJson<WordsBuckets>(`/v2/words/${encodeURIComponent(lang)}/buckets`);
+  }
+
+  // ── Reviewer (SV-20, cloud) ─────────────────────────────────────────────
+
+  /** Assemble an urgency-ranked review session. Scheduling is recomputed from
+   *  the event streams on every call — nothing is stored server-side. */
+  getReviewSession(
+    lang: string,
+    size: number,
+    mode: ReviewDirection,
+  ): Promise<ReviewSessionResponse> {
+    return this.getJson<ReviewSessionResponse>(
+      `/v2/review/${encodeURIComponent(lang)}/session?size=${size}&mode=${mode}`,
+    );
+  }
+
+  /** Backlog size + urgency histogram (the SV-22 Review-page glance). */
+  getReviewOverview(lang: string, mode?: ReviewDirection): Promise<ReviewOverviewResponse> {
+    const query = mode ? `?mode=${mode}` : "";
+    return this.getJson<ReviewOverviewResponse>(
+      `/v2/review/${encodeURIComponent(lang)}/overview${query}`,
+    );
+  }
+
+  /** Per-lemma proficiency [0,1] — the glossing-decision signal. */
+  wordsProficiency(lang: string): Promise<WordsProficiency> {
+    return this.getJson<WordsProficiency>(
+      `/v2/words/${encodeURIComponent(lang)}/proficiency`,
+    );
+  }
+
+  /** Post one reviewer rating: the ReviewEvent + its paired review-context
+   *  encounter, in one idempotent /v2/events batch (client UUIDs). */
+  postReviewRate(payload: ReviewRatePayload): Promise<ReviewRateResponse> {
+    return this.postJson<ReviewRateResponse>("/v2/events", {
+      encounters: [payload.encounter],
+      reviews: [payload.review],
+    });
   }
 
   // ── AI proxy (cloud, SV-16) ──────────────────────────────────────────────

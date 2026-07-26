@@ -739,6 +739,50 @@ async fn watched_assigns_encounter_context_with_inline_gloss_winning() {
 }
 
 #[tokio::test]
+async fn watched_stores_gloss_labels_from_the_sv20_entry_shape() {
+    use savi_core::encounter::EncounterContext;
+
+    let env = test_env();
+
+    // SV-20 extensions send {word, gloss} entries; the two shapes can mix
+    // (an old hover list alongside a new glossed list).
+    let (status, body) = send(
+        &env,
+        post_json(
+            "/v2/events/watched",
+            serde_json::json!({
+                "lang": "xx",
+                "text": "llevar nube keigo",
+                "glossedWords": [{ "word": "llevar", "gloss": "to carry" }],
+                "hoverGlossedWords": [{ "word": "nube", "gloss": "  cloud " }, "keigo"],
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["glossed"], 1);
+    assert_eq!(body["hoverGlossed"], 2);
+
+    let store = env.state.store.lock().unwrap();
+    let by_surface: std::collections::HashMap<String, (EncounterContext, Option<String>)> = store
+        .encounters("xx")
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.surface, (e.encounter_context, e.gloss)))
+        .collect();
+    assert_eq!(
+        by_surface.get("llevar"),
+        Some(&(EncounterContext::Glossed, Some("to carry".to_string())))
+    );
+    // Labels are trimmed; bare-string entries store context without a label.
+    assert_eq!(
+        by_surface.get("nube"),
+        Some(&(EncounterContext::HoverGlossed, Some("cloud".to_string())))
+    );
+    assert_eq!(by_surface.get("keigo"), Some(&(EncounterContext::HoverGlossed, None)));
+}
+
+#[tokio::test]
 async fn watched_defaults_source_and_occurred_at() {
     let env = test_env();
 
