@@ -1330,6 +1330,20 @@ button {
 
 /* ── Reviewer (SV-20) ─────────────────────────────────────────────────── */
 
+.field-hint {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.field input[type="range"] {
+  width: 100%;
+  height: 28px;
+  accent-color: var(--accent);
+  margin: 0;
+}
+
 .review-setup {
   flex: 1;
   display: flex;
