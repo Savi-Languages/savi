@@ -318,6 +318,52 @@ pub fn report_over(
     report
 }
 
+/// One lemma's complete Level-2 standing — the row of a word list.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LemmaEntry {
+    pub lemma: String,
+    pub bucket: Bucket,
+    pub exposures: u64,
+    /// Distinct UTC days with an exposure — same-day repeats count once.
+    pub exposure_days: u64,
+    pub last_seen_ms: i64,
+}
+
+/// Every tracked lemma with its bucket AND its exposure history.
+///
+/// The union of what [`report_over`] and [`buckets_over`] each give half of:
+/// the report carries exposure counts but drops Known by design, while the
+/// bucket map keeps Known but carries nothing else. A browsable word list
+/// needs both at once, and re-deriving one from the other at the call site
+/// would fold the bucket rules a third time — the thing `aggregate` exists to
+/// prevent.
+pub fn inventory_over(
+    lang: &str,
+    encounters: &[TokenEncounter],
+    actions: &[LearningAction],
+    lemmatize: impl Fn(&TokenEncounter) -> Option<String>,
+) -> Vec<LemmaEntry> {
+    let mut out: Vec<LemmaEntry> = aggregate(lang, encounters, actions, lemmatize)
+        .into_iter()
+        .filter_map(|(lemma, agg)| {
+            let bucket = classify(agg.latest_known_at, agg.latest_box_at, agg.exposures)?;
+            Some(LemmaEntry {
+                lemma,
+                bucket,
+                exposures: agg.exposures,
+                exposure_days: agg.exposure_days.len() as u64,
+                last_seen_ms: agg.last_seen_ms,
+            })
+        })
+        .collect();
+    // Deterministic despite the unordered HashMap aggregation — the caller
+    // re-sorts, but a stable base order keeps paging from shuffling rows that
+    // tie on the requested key.
+    out.sort_by(|a, b| b.last_seen_ms.cmp(&a.last_seen_ms).then_with(|| a.lemma.cmp(&b.lemma)));
+    out
+}
+
 /// Per-lemma bucket for every tracked lemma in a language — Known INCLUDED,
 /// untracked lemmas simply absent. Episode synthesis needs the prior bucket of
 /// each episode lemma (Known ones too, to count comprehension), which the
@@ -497,6 +543,57 @@ mod report_over_tests {
         assert_eq!(r.word_box.len(), 1);
         assert_eq!(r.word_box[0].exposures, 0);
         assert_eq!(r.word_box[0].last_seen_ms, 4000);
+    }
+
+    #[test]
+    fn inventory_keeps_known_words_the_report_drops() {
+        // The exact gap `inventory_over` exists to close: `report_over` gives
+        // exposure history but hides Known; `buckets_over` keeps Known but
+        // carries no history. A word list needs both at once.
+        let encs = vec![
+            enc("ja", "黙秘", 1000),
+            enc("ja", "黙秘", 1000 + DAY),
+            enc("ja", "取締役", 2000),
+        ];
+        let known = {
+            let mut a = LearningAction::marked_known("ja", "取締役");
+            a.occurred_at_ms = 3000;
+            a
+        };
+
+        let report = report_over("ja", &encs, &[known.clone()], identity);
+        assert!(
+            !report.new.iter().chain(&report.word_box).any(|s| s.lemma == "取締役"),
+            "report_over hides Known by design"
+        );
+
+        let inv = inventory_over("ja", &encs, &[known], identity);
+        let by_lemma: std::collections::HashMap<_, _> =
+            inv.iter().map(|e| (e.lemma.as_str(), e)).collect();
+
+        let toriShimariyaku = by_lemma["取締役"];
+        assert_eq!(toriShimariyaku.bucket, Bucket::Known, "Known is present here");
+        assert_eq!(toriShimariyaku.exposures, 1, "…with its exposure history intact");
+
+        let mokuhi = by_lemma["黙秘"];
+        assert_eq!(mokuhi.bucket, Bucket::WordBox);
+        assert_eq!(mokuhi.exposures, 2);
+        assert_eq!(mokuhi.exposure_days, 2, "two distinct UTC days");
+        assert_eq!(mokuhi.last_seen_ms, 1000 + DAY);
+
+        // Untracked lemmas are absent, exactly as in `buckets_over`.
+        assert!(!by_lemma.contains_key("存在しない"));
+    }
+
+    #[test]
+    fn inventory_order_is_deterministic_across_runs() {
+        // Paging depends on it: the same request must not shuffle rows that
+        // tie on the sort key, and `aggregate` returns an unordered HashMap.
+        let encs: Vec<_> = (0..40).map(|i| enc("ja", &format!("語{i}"), 5_000)).collect();
+        let a = inventory_over("ja", &encs, &[], identity);
+        let b = inventory_over("ja", &encs, &[], identity);
+        assert_eq!(a, b);
+        assert_eq!(a.len(), 40);
     }
 
     #[test]

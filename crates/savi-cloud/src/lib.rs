@@ -75,6 +75,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/review/{lang}/session", get(routes::get_review_session))
         .route("/v2/review/{lang}/overview", get(routes::get_review_overview))
         .route("/v2/words/{lang}/proficiency", get(routes::get_words_proficiency))
+        .route("/v2/words/{lang}/list", get(routes::get_words_list))
         // Engaged learning time (SV-21). UTC buckets only — day cutoffs are
         // the client's job, where the real timezone lives.
         .route("/v2/stats/engagement", get(routes::get_stats_engagement))

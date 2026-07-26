@@ -29,7 +29,8 @@ export type Route =
   /** An episode drill-down. */
   | { page: "relisten"; episode: LibraryEpisode; view: EpisodeView; showKey?: string }
   | { page: "review" }
-  | { page: "stats"; tab?: StatsTab }
+  /** `browse` opens the word list, a drill-down of the Words tab's charts. */
+  | { page: "stats"; tab?: StatsTab; browse?: boolean }
   | { page: "settings" };
 
 export type StatsTab = "time" | "words";
@@ -57,6 +58,11 @@ export function isEpisodeView(route: Route): route is Extract<Route, { episode: 
  * is still mounted underneath it and playing).
  */
 export function backTarget(route: Route): Route | null {
+  // The word list is a drill-down of the Words charts, so it owes a way back
+  // to them — the only non-Re-listen route that does.
+  if (route.page === "stats") {
+    return route.browse ? { page: "stats", tab: "words" } : null;
+  }
   if (route.page !== "relisten") return null;
 
   if (isEpisodeView(route)) {

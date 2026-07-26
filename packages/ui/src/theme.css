@@ -57,5 +57,14 @@
   --color-kind-listen: #fbbf24;
   --color-kind-ambient: #6b7280;
 
+  /* The knowledge ladder, for stacked coverage charts. `--color-accent-dim` is
+   * a *background* tint (#173243) and reads as the same dark slab as
+   * `--color-surface-2` when the two are adjacent segments of one bar, so
+   * "seen once" gets its own mid-tone rather than reusing it. */
+  --color-word-known: #2e9e5b;
+  --color-word-learning: #4cc2ff;
+  --color-word-seen: #2f6f92;
+  --color-word-unmet: #2b323d;
+
   --radius-card: 14px;
 }

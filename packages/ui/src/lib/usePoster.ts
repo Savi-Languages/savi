@@ -10,29 +10,32 @@ import { api } from "./instances";
 /** Remembered lookups, so re-entering the grid doesn't re-ask the cloud for
  *  artwork it already resolved this session. Module-level: the grid mounts and
  *  unmounts constantly as the user navigates. */
-const memo = new Map<string, string | null>();
+const memo = new Map<string, Art | null>();
 
 /** Show keys whose lookup is already in flight, so a grid of N tiles mounting
  *  at once issues one request per show rather than N. */
-const inFlight = new Map<string, Promise<string | null>>();
+const inFlight = new Map<string, Promise<Art | null>>();
+
+/** Both shapes TMDB gives us. Tiles are 16:9, so the backdrop is the primary
+ *  and the poster is the fallback — the reverse of what the API name suggests. */
+export interface Art {
+  posterUrl: string | null;
+  backdropUrl: string | null;
+}
 
 /**
- * The poster URL for a show, or `null` while unknown or unavailable.
+ * A show's artwork, or `null` while unknown or unavailable.
  *
  * `enabled: false` skips the request entirely — used for shows that already
  * have artwork from a cheaper source (a YouTube thumbnail needs no lookup).
  */
-export function usePoster(
-  showKey: string,
-  title: string,
-  enabled = true,
-): string | null {
-  const [url, setUrl] = useState<string | null>(() => memo.get(showKey) ?? null);
+export function usePoster(showKey: string, title: string, enabled = true): Art | null {
+  const [art, setArt] = useState<Art | null>(() => memo.get(showKey) ?? null);
 
   useEffect(() => {
     if (!enabled || !showKey || !title) return;
     if (memo.has(showKey)) {
-      setUrl(memo.get(showKey) ?? null);
+      setArt(memo.get(showKey) ?? null);
       return;
     }
 
@@ -41,7 +44,11 @@ export function usePoster(
     if (!pending) {
       pending = api
         .showPoster(showKey, title)
-        .then((r) => r.posterUrl ?? null)
+        .then((r): Art | null =>
+          r.posterUrl || r.backdropUrl
+            ? { posterUrl: r.posterUrl ?? null, backdropUrl: r.backdropUrl ?? null }
+            : null,
+        )
         // 501 (no token configured), 401, offline — all mean the same thing to
         // a caller that has a tile to fall back on.
         .catch(() => null)
@@ -53,7 +60,7 @@ export function usePoster(
       inFlight.set(showKey, pending);
     }
     void pending.then((resolved) => {
-      if (alive) setUrl(resolved);
+      if (alive) setArt(resolved);
     });
 
     return () => {
@@ -61,7 +68,7 @@ export function usePoster(
     };
   }, [showKey, title, enabled]);
 
-  return url;
+  return art;
 }
 
 /** Test seam — the memo is module-level and would leak between cases. */

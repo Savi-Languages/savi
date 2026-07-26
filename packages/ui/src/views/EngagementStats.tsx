@@ -218,12 +218,28 @@ function DailyChart({ days }: { days: LocalDay[] }) {
             tickLine={false}
             interval="preserveStartEnd"
             minTickGap={16}
+            height={40}
+            label={{
+              value: "day (your local time)",
+              position: "insideBottom",
+              offset: 0,
+              fill: "var(--color-muted)",
+              fontSize: 11,
+            }}
           />
           <YAxis
             tick={{ fill: "var(--color-muted)", fontSize: 11 }}
             axisLine={false}
             tickLine={false}
-            width={46}
+            width={58}
+            label={{
+              value: "engaged time",
+              angle: -90,
+              position: "insideLeft",
+              fill: "var(--color-muted)",
+              fontSize: 11,
+              style: { textAnchor: "middle" },
+            }}
             // Round-to-hours hid the difference between 1h00 and 1h50, and a
             // narrow axis clipped the label; one decimal fits and reads right.
             tickFormatter={(m: number) =>

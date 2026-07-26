@@ -964,3 +964,216 @@ async fn deliberate_apps_reclassify_ambient_time_as_practice() {
         after["topSources"].as_array().unwrap().iter().map(|s| s["source"].as_str().unwrap()).collect();
     assert!(sources.contains(&"ambient:com.rosettastone.Learn"), "provenance is untouched");
 }
+
+#[tokio::test]
+async fn a_cached_miss_is_retried_when_the_title_improves() {
+    // Show names arrive late: a capture can store a sanitized folder before
+    // the extension reads the real display name. A miss cached against the bad
+    // title kept the show blank for a week; a better title is new information.
+    let fake = Arc::new(
+        FakePosters::new().with_miss("GO Vive a tu manera").with_match("GO! Vive a tu manera", a_match()),
+    );
+    let app = poster_app(fake.clone());
+
+    let (_, first) =
+        send(&app, get("/v2/posters?showKey=netflix:80209013&title=GO%20Vive%20a%20tu%20manera")).await;
+    assert!(first["posterUrl"].is_null(), "the bad title finds nothing");
+
+    // Same show key, better title → immediate re-lookup, not a 7-day wait.
+    let (_, second) = send(
+        &app,
+        get("/v2/posters?showKey=netflix:80209013&title=GO%21%20Vive%20a%20tu%20manera"),
+    )
+    .await;
+    assert_eq!(second["posterUrl"], "https://image.tmdb.org/t/p/w500/abc.jpg");
+    assert_eq!(fake.queries().len(), 2, "the improved title was actually searched");
+
+    // And the now-successful row is cached: no third lookup.
+    send(&app, get("/v2/posters?showKey=netflix:80209013&title=GO%21%20Vive%20a%20tu%20manera")).await;
+    assert_eq!(fake.queries().len(), 2);
+}
+
+#[tokio::test]
+async fn a_cached_miss_is_not_retried_for_the_same_title() {
+    // The negative cache still has to work, or every grid render re-queries.
+    let fake = Arc::new(FakePosters::new().with_miss("Home Video"));
+    let app = poster_app(fake.clone());
+    let uri = "/v2/posters?showKey=name:home%20video&title=Home%20Video";
+    send(&app, get(uri)).await;
+    send(&app, get(uri)).await;
+    send(&app, get(uri)).await;
+    assert_eq!(fake.queries().len(), 1);
+}
+
+/// Seed a vocabulary with a known shape: 12 lemmas, one exposure each except
+/// `黙秘` (three, on three days) and `容疑者` (explicitly marked known).
+async fn seed_word_list(app: &axum::Router) {
+    let mut encounters = Vec::new();
+    let mut push = |id: &str, surface: &str, at: i64| {
+        encounters.push(serde_json::json!({
+            "id": id, "lang": "ja", "surface": surface, "reading": null, "pos": null,
+            "source": null, "occurredAtMs": at, "createdAtMs": at
+        }));
+    };
+    const DAY: i64 = 86_400_000;
+    for (i, w) in ["容疑者", "弁護士", "判決", "証拠", "起訴", "供述", "拘留", "審理"]
+        .iter()
+        .enumerate()
+    {
+        push(&format!("w{i}"), w, 1_000 + i as i64 * 1_000);
+    }
+    push("m1", "黙秘", DAY);
+    push("m2", "黙秘", 2 * DAY);
+    push("m3", "黙秘", 3 * DAY);
+
+    let batch = serde_json::json!({
+        "encounters": encounters,
+        "actions": [{
+            "id":"k1","kind":"marked_known","lang":"ja","lemma":"容疑者","pos":null,
+            "source":null,"intervalDays":null,"occurredAtMs": 4 * DAY,"createdAtMs": 4 * DAY
+        }]
+    });
+    let (status, body) = send(app, post("/v2/events", batch)).await;
+    assert_eq!(status, StatusCode::OK, "seed failed: {body}");
+}
+
+fn lemmas(v: &serde_json::Value) -> Vec<String> {
+    v["words"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["lemma"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn word_list_pages_without_losing_or_repeating_a_row() {
+    // The property staged loading depends on: page 2 must continue page 1
+    // exactly. Without a total order on the sort key, rows that tie can swap
+    // between requests and the reader sees one twice and another never.
+    let app = app();
+    seed_word_list(&app).await;
+
+    let (status, first) = send(&app, get("/v2/words/ja/list?limit=4&offset=0")).await;
+    assert_eq!(status, StatusCode::OK, "body: {first}");
+    let total = first["total"].as_u64().unwrap();
+    assert!(total >= 9, "seeded vocabulary should be present, got {total}");
+    assert_eq!(first["words"].as_array().unwrap().len(), 4, "limit is honoured");
+
+    let mut seen = lemmas(&first);
+    let mut offset = 4;
+    while (seen.len() as u64) < total {
+        let (_, page) =
+            send(&app, get(&format!("/v2/words/ja/list?limit=4&offset={offset}"))).await;
+        seen.extend(lemmas(&page));
+        offset += 4;
+        assert!(offset < 100, "paging must terminate");
+    }
+    assert_eq!(seen.len() as u64, total, "every row appears exactly once");
+    let unique: std::collections::HashSet<_> = seen.iter().collect();
+    assert_eq!(unique.len(), seen.len(), "no row is repeated across pages");
+
+    // Re-requesting page 1 returns the identical page — the whole point.
+    let (_, again) = send(&app, get("/v2/words/ja/list?limit=4&offset=0")).await;
+    assert_eq!(lemmas(&again), lemmas(&first));
+}
+
+#[tokio::test]
+async fn word_list_rows_carry_the_columns_the_ui_shows() {
+    let app = app();
+    seed_word_list(&app).await;
+
+    let (_, body) = send(&app, get("/v2/words/ja/list?q=黙秘")).await;
+    assert_eq!(body["total"], 1, "search narrows to one lemma: {body}");
+    let row = &body["words"][0];
+    assert_eq!(row["lemma"], "黙秘");
+    assert_eq!(row["bucket"], "word_box");
+    assert_eq!(row["exposures"], 3);
+    assert_eq!(row["exposureDays"], 3, "three distinct UTC days");
+    assert!(row["lastSeenMs"].as_i64().unwrap() > 0);
+    assert!(row["proficiency"].as_f64().unwrap() >= 0.0);
+    // Encounters seed memory state, so this word IS reviewable and both
+    // scheduler columns are populated rather than null.
+    assert!(row["urgency"].as_f64().is_some(), "row: {row}");
+    assert!(row["dueAtMs"].as_i64().is_some(), "row: {row}");
+}
+
+#[tokio::test]
+async fn word_list_filters_by_bucket_including_known() {
+    // Known is the bucket `/report` refuses to return, and the reason the list
+    // reads `inventory_over` rather than the report.
+    let app = app();
+    seed_word_list(&app).await;
+
+    let (_, known) = send(&app, get("/v2/words/ja/list?bucket=known&limit=50")).await;
+    let names = lemmas(&known);
+    assert!(names.contains(&"容疑者".to_string()), "marked-known word is listed: {names:?}");
+    for w in known["words"].as_array().unwrap() {
+        assert_eq!(w["bucket"], "known");
+    }
+
+    let (_, new) = send(&app, get("/v2/words/ja/list?bucket=new&limit=50")).await;
+    for w in new["words"].as_array().unwrap() {
+        assert_eq!(w["bucket"], "new");
+    }
+    assert!(!lemmas(&new).contains(&"黙秘".to_string()), "three exposures is not New");
+
+    let (status, _) = send(&app, get("/v2/words/ja/list?bucket=nonsense")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = send(&app, get("/v2/words/ja/list?sort=nonsense")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn word_list_sorts_are_real_orderings() {
+    let app = app();
+    seed_word_list(&app).await;
+
+    let (_, alpha) = send(&app, get("/v2/words/ja/list?sort=alpha&limit=50")).await;
+    let names = lemmas(&alpha);
+    let mut sorted = names.clone();
+    sorted.sort();
+    assert_eq!(names, sorted, "alpha is lexicographic");
+
+    let (_, recent) = send(&app, get("/v2/words/ja/list?sort=recent&limit=50")).await;
+    let times: Vec<i64> =
+        recent["words"].as_array().unwrap().iter().map(|w| w["lastSeenMs"].as_i64().unwrap()).collect();
+    assert!(times.windows(2).all(|p| p[0] >= p[1]), "recent is newest-first: {times:?}");
+
+    let (_, exposures) = send(&app, get("/v2/words/ja/list?sort=exposures&limit=50")).await;
+    assert_eq!(lemmas(&exposures)[0], "黙秘", "the most-met word leads");
+
+    // Unreviewable words must sort LAST under `urgent`, not first — a null
+    // urgency is "no card", not "maximally urgent".
+    let (_, urgent) = send(&app, get("/v2/words/ja/list?sort=urgent&limit=50")).await;
+    let rows = urgent["words"].as_array().unwrap();
+    let first_null = rows.iter().position(|w| w["urgency"].is_null());
+    if let Some(i) = first_null {
+        assert!(
+            rows[i..].iter().all(|w| w["urgency"].is_null()),
+            "nulls must form the tail, not be interleaved"
+        );
+    }
+}
+
+#[tokio::test]
+async fn word_list_is_per_user_and_requires_auth() {
+    let app = app();
+    seed_word_list(&app).await;
+
+    let res = app
+        .clone()
+        .oneshot(Request::builder().uri("/v2/words/ja/list").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+
+    let other = Request::builder()
+        .uri("/v2/words/ja/list")
+        .header(header::AUTHORIZATION, "Bearer dev:khalifa")
+        .body(Body::empty())
+        .unwrap();
+    let (status, body) = send(&app, other).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["total"], 0, "another user's vocabulary is not visible: {body}");
+}

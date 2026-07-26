@@ -457,6 +457,11 @@ export interface BandCoverage {
   band: number;
   /** The RANK range, e.g. "1–1000". */
   label: string;
+  /** The bin's half-open rank interval, `[startRank, endRank)` — the histogram
+   *  x-axis is drawn from these, so the ticks land on bin edges. `0`/`0` for
+   *  the off-list row, which has no place on the rank axis. */
+  startRank: number;
+  endRank: number;
   /** Distinct reportable lemmas the band contains — the denominator. Well
    *  below 1000, because function words are filtered out of the bands. */
   total: number;
@@ -476,6 +481,46 @@ export interface DomainCoverage {
   known: number;
   wordBox: number;
   new: number;
+}
+
+/** Sort keys the word list accepts. `urgent` leads by default; `proficiency`
+ *  is weakest-first, because the list is a study tool. */
+export type WordListSort = "urgent" | "proficiency" | "recent" | "alpha" | "exposures";
+
+export interface WordListQuery {
+  /** Case- and accent-insensitive substring match on the lemma. */
+  q?: string;
+  bucket?: Bucket;
+  sort?: WordListSort;
+  /** Clamped server-side to [1, 200]; default 20. */
+  limit?: number;
+  offset?: number;
+}
+
+export interface WordListRow {
+  lemma: string;
+  bucket: Bucket;
+  exposures: number;
+  /** Distinct UTC days with an exposure. */
+  exposureDays: number;
+  lastSeenMs: number;
+  /** Exposure-weighted mean retrievability, [0, 1]. `0` with no memory state. */
+  proficiency: number;
+  /** `null` for a word the scheduler has no card for — "not reviewable" and
+   *  "not urgent" are different facts, so this is nullable, not 0. */
+  urgency: number | null;
+  /** When the weakest sense decays past the 0.9 line; already past for a word
+   *  in the backlog. `null` alongside a null `urgency`. */
+  dueAtMs: number | null;
+}
+
+export interface WordListResponse {
+  words: WordListRow[];
+  /** Matching rows BEFORE paging — drives "of N" and "is there another page". */
+  total: number;
+  offset: number;
+  limit: number;
+  generatedAt: number;
 }
 
 export interface DistributionResponse {

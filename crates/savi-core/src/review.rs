@@ -741,6 +741,79 @@ pub fn known_lemmas(
     out
 }
 
+/// The instant a state's retrievability decays to [`DESIRED_RETENTION`] — the
+/// moment the card joins the backlog, and the "due" a word list shows.
+///
+/// Inverts the forgetting curve: R(t) = (1 + FACTOR·t/S)^DECAY = 0.9 solves to
+/// t = S·(0.9^(1/DECAY) − 1)/FACTOR days. With FSRS-4.5's constants that
+/// simplifies to exactly `t = S` — stability IS the 90%-retention interval —
+/// but it is written out rather than hardcoded so retuning DECAY/FACTOR can't
+/// silently leave this behind.
+pub fn due_at_ms(state: &PairState) -> i64 {
+    let t_days =
+        state.stability.max(0.1) * (DESIRED_RETENTION.powf(1.0 / DECAY) - 1.0) / FACTOR;
+    state.anchor_ms + (t_days * DAY_MS as f64) as i64
+}
+
+/// One word's review standing, independent of session selection.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WordStanding {
+    pub urgency: f64,
+    /// Weakest presentable sense's retrievability — the same "any sense has
+    /// decayed" rule the backlog counts by.
+    pub retrievability: f64,
+    /// When that weakest sense hits [`DESIRED_RETENTION`]; already past for a
+    /// word in the backlog.
+    pub due_at_ms: i64,
+}
+
+/// Every reviewable word's urgency and due instant, unranked and unshuffled.
+///
+/// What a word list needs and [`assemble_session`] deliberately won't give:
+/// that returns only the chosen top-N, with near-ties shuffled so they rotate
+/// between sessions. This runs the SAME urgency math over every candidate — by
+/// calling `assemble_session` with an unbounded size, the door
+/// [`urgency_histogram`] already uses — so a list and a session can never
+/// disagree about which word is more urgent.
+pub fn word_standings(
+    deck: &Deck,
+    direction: Direction,
+    now_ms: i64,
+    throughput_per_day: f64,
+    exclude_lemma: impl Fn(&str) -> bool,
+) -> HashMap<String, WordStanding> {
+    let all =
+        assemble_session(deck, direction, usize::MAX, now_ms, throughput_per_day, 0, exclude_lemma);
+    let mut out: HashMap<String, WordStanding> = all
+        .into_iter()
+        .map(|card| {
+            let retr =
+                card.senses.iter().map(|s| s.retrievability).fold(f64::INFINITY, f64::min);
+            (card.lemma, WordStanding { urgency: card.urgency, retrievability: retr, due_at_ms: 0 })
+        })
+        .collect();
+
+    // Second pass for the due instants: `SessionSense` carries retrievability
+    // but not the stability the inversion needs. Only lemmas already in `out`
+    // are touched, so the exclusion filter above still governs membership.
+    for ((lemma, dir), cards) in deck.cards.iter() {
+        if *dir != direction {
+            continue;
+        }
+        let Some(standing) = out.get_mut(lemma) else { continue };
+        let earliest = cards
+            .presentable_senses(SENSE_CAP)
+            .iter()
+            .map(|(_, state)| due_at_ms(state))
+            .min();
+        if let Some(due) = earliest {
+            standing.due_at_ms = due;
+        }
+    }
+    out
+}
+
 /// Urgency histogram over words of one direction — the SV-22 Review-page
 /// distribution graph's raw bins.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -1076,6 +1149,87 @@ mod tests {
         }
         let session2 = assemble_session(&deck, Direction::Comprehension, 5, now, 20.0, 42, |_| false);
         assert_eq!(session, session2, "same seed ⇒ deterministic");
+    }
+
+    #[test]
+    fn due_at_ms_is_the_ninety_percent_retention_instant() {
+        let mut state = PairState::seeded_at(1_000 * DAY_MS);
+        state.stability = 7.0;
+        let due = due_at_ms(&state);
+        // Round-trip through the forward curve: at `due`, retrievability must
+        // be the desired-retention line the backlog is defined by.
+        assert!(
+            (retrievability(&state, due) - DESIRED_RETENTION).abs() < 1e-6,
+            "R(due) = {} should be {DESIRED_RETENTION}",
+            retrievability(&state, due)
+        );
+        // …and it must be in the future of the anchor, scaling with stability.
+        assert!(due > state.anchor_ms);
+        let mut stronger = state;
+        stronger.stability = 30.0;
+        assert!(due_at_ms(&stronger) > due, "a more stable card is due later");
+    }
+
+    #[test]
+    fn word_standings_cover_every_candidate_and_agree_with_the_session() {
+        let mut encounters = Vec::new();
+        for i in 0..10 {
+            encounters.push(enc(
+                &format!("palabra{i}"),
+                EncounterContext::Glossed,
+                Some(&format!("word{i}")),
+                (i as i64 + 1) * DAY_MS,
+            ));
+        }
+        let deck = Deck::fold("es", &encounters, &[], W, identity);
+        let now = 40 * DAY_MS;
+
+        let standings = word_standings(&deck, Direction::Comprehension, now, 20.0, |_| false);
+        // Unbounded, unlike a session: every candidate is present.
+        assert_eq!(standings.len(), 10);
+
+        // The list and the reviewer must not disagree about urgency — this is
+        // the whole reason `word_standings` reuses `assemble_session` rather
+        // than recomputing the model.
+        let session = assemble_session(&deck, Direction::Comprehension, 5, now, 20.0, 42, |_| false);
+        for card in &session {
+            let s = standings.get(&card.lemma).expect("session card must be in the standings");
+            assert!((s.urgency - card.urgency).abs() < 1e-12, "urgency must match exactly");
+        }
+
+        // The top of the standings by urgency is the top the session drew from.
+        let mut ranked: Vec<_> = standings.iter().collect();
+        ranked.sort_by(|a, b| {
+            b.1.urgency.partial_cmp(&a.1.urgency).unwrap().then_with(|| a.0.cmp(b.0))
+        });
+        let top: std::collections::HashSet<&String> =
+            ranked.iter().take(5).map(|(l, _)| *l).collect();
+        let picked: std::collections::HashSet<&String> = session.iter().map(|c| &c.lemma).collect();
+        // The vicinity band can rotate the boundary card, so require the
+        // session to be drawn from the top of the ranking, not equal to it.
+        assert!(
+            picked.intersection(&top).count() >= 4,
+            "session {picked:?} should come from the most urgent {top:?}"
+        );
+
+        // Every standing carries a real due instant.
+        for (lemma, s) in &standings {
+            assert!(s.due_at_ms > 0, "{lemma} has no due instant");
+            assert!(s.retrievability > 0.0 && s.retrievability <= 1.0);
+        }
+    }
+
+    #[test]
+    fn word_standings_respect_the_exclusion_hook() {
+        let encounters = vec![
+            enc("nube", EncounterContext::Glossed, Some("cloud"), DAY_MS),
+            enc("lluvia", EncounterContext::Glossed, Some("rain"), DAY_MS),
+        ];
+        let deck = Deck::fold("es", &encounters, &[], W, identity);
+        let standings =
+            word_standings(&deck, Direction::Comprehension, 10 * DAY_MS, 20.0, |l| l == "nube");
+        assert!(!standings.contains_key("nube"));
+        assert!(standings.contains_key("lluvia"));
     }
 
     #[test]

@@ -221,7 +221,15 @@ pub async fn get_posters(
 
     let now = now_ms();
     if let Some(row) = state.store.poster_get(&q.show_key).await? {
-        if row.is_fresh(now) {
+        // A cached MISS is only trustworthy for the title it was searched
+        // with. Show names arrive late and improve — the capture may have
+        // stored a sanitized folder before the extension read the real display
+        // name — so a DIFFERENT title is new information and gets a fresh
+        // lookup rather than waiting out the 7-day miss TTL. Without this, a
+        // show that missed once stayed blank for a week even after its name
+        // was fixed.
+        let same_title = row.title.as_deref().map(str::trim).unwrap_or("") == q.title.trim();
+        if row.is_fresh(now) && (!row.miss || same_title) {
             return Ok(Json(to_response(&row)));
         }
     }
@@ -318,6 +326,13 @@ pub struct BandCoverage {
     band: u32,
     /// e.g. "1–1000" — the RANK range, which is what the band means.
     label: String,
+    /// The bin's half-open rank interval, `[start_rank, end_rank)`. Sent
+    /// explicitly so the client can draw a real histogram — ticks on the bin
+    /// EDGES — without re-deriving `BAND_SIZE`, which would silently mislabel
+    /// every axis the day that constant changes. `0`/`0` on the off-list row,
+    /// which has no position on the rank axis.
+    start_rank: u32,
+    end_rank: u32,
     /// Distinct reportable lemmas the band actually contains. The denominator:
     /// far below 1000, because function words are filtered out.
     total: u32,
@@ -421,6 +436,8 @@ pub async fn get_words_distribution(
     let mut off = BandCoverage {
         band: 0,
         label: "off-list".into(),
+        start_rank: 0,
+        end_rank: 0,
         total: 0,
         known: 0,
         word_box: 0,
@@ -451,9 +468,13 @@ pub async fn get_words_distribution(
         .map(|i| {
             let total = bands.band_sizes()[i];
             let seen = known[i] + word_box[i] + fresh[i];
+            let start = (i * crate::frequency::BAND_SIZE) as u32;
+            let end = ((i + 1) * crate::frequency::BAND_SIZE) as u32;
             BandCoverage {
                 band: (i + 1) as u32,
-                label: format!("{}–{}", i * crate::frequency::BAND_SIZE + 1, (i + 1) * crate::frequency::BAND_SIZE),
+                label: format!("{}–{}", start + 1, end),
+                start_rank: start,
+                end_rank: end,
                 total,
                 known: known[i],
                 word_box: word_box[i],
@@ -829,6 +850,190 @@ pub async fn get_review_overview(
         throughput_is_default: measured.is_none(),
         generated_at: now,
     }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WordListQuery {
+    /// Case- and accent-insensitive substring match on the lemma.
+    #[serde(default)]
+    q: Option<String>,
+    /// Restrict to one bucket (`new` | `word_box` | `known`); absent = all.
+    #[serde(default)]
+    bucket: Option<String>,
+    /// `urgent` (default) | `proficiency` | `recent` | `alpha` | `exposures`.
+    #[serde(default)]
+    sort: Option<String>,
+    #[serde(default)]
+    limit: Option<usize>,
+    #[serde(default)]
+    offset: Option<usize>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WordListRow {
+    lemma: String,
+    bucket: Bucket,
+    exposures: u64,
+    exposure_days: u64,
+    last_seen_ms: i64,
+    /// Exposure-weighted mean retrievability across the lemma's comprehension
+    /// senses, in [0, 1]. `0.0` for a lemma with no memory state at all.
+    proficiency: f64,
+    /// `null` for a word the scheduler has no card for (no presentable sense),
+    /// which is why the column is nullable rather than 0 — "not reviewable"
+    /// and "not urgent" are different facts.
+    urgency: Option<f64>,
+    /// When the weakest sense decays past the 0.9 retention line. Already past
+    /// for a word in the backlog. `null` alongside a null `urgency`.
+    due_at_ms: Option<i64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WordListResponse {
+    words: Vec<WordListRow>,
+    /// Rows matching the filters BEFORE paging — the list's "of N" and the
+    /// signal that another page exists.
+    total: usize,
+    offset: usize,
+    limit: usize,
+    generated_at: i64,
+}
+
+/// Lowercase and strip combining accents so "voy" finds "vóy" and "ir" finds
+/// "Ir". Deliberately not a full Unicode fold: the search box is a filter over
+/// a list the user is already looking at, not a dictionary lookup.
+fn search_key(s: &str) -> String {
+    s.to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'á' | 'à' | 'â' | 'ä' | 'ã' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'í' | 'ì' | 'î' | 'ï' => 'i',
+            'ó' | 'ò' | 'ô' | 'ö' | 'õ' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' => 'u',
+            'ñ' => 'n',
+            'ç' => 'c',
+            other => other,
+        })
+        .collect()
+}
+
+/// `GET /v2/words/{lang}/list` — the browsable word list (SV-22): one row per
+/// tracked lemma with its bucket, exposure history, proficiency and review
+/// standing, filtered/sorted/paged server-side.
+///
+/// Paging is server-side because the alternative is shipping the user's entire
+/// vocabulary on every visit. Sorting must be too, then: a client that holds
+/// twenty of five thousand rows cannot order them.
+///
+/// Urgency comes from savi-core's `word_standings`, which routes through the
+/// same `assemble_session` the reviewer uses — so the list and the flashcard
+/// queue can never disagree about which word is more urgent.
+pub async fn get_words_list(
+    State(state): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Path(lang): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<WordListQuery>,
+) -> ApiResult<Json<WordListResponse>> {
+    let limit = q.limit.unwrap_or(20).clamp(1, 200);
+    let offset = q.offset.unwrap_or(0);
+    let bucket_filter = match q.bucket.as_deref() {
+        None | Some("") | Some("all") => None,
+        Some("new") => Some(Bucket::New),
+        Some("word_box") => Some(Bucket::WordBox),
+        Some("known") => Some(Bucket::Known),
+        Some(other) => return Err(ApiError::bad_request(format!("unknown bucket: {other}"))),
+    };
+    let sort = q.sort.as_deref().unwrap_or("urgent");
+    if !matches!(sort, "urgent" | "proficiency" | "recent" | "alpha" | "exposures") {
+        return Err(ApiError::bad_request(format!("unknown sort: {sort}")));
+    }
+
+    let (encs, acts, reviews) = state.store.streams(&user, &lang).await?;
+    let analyzer = state.analyzers.get(&lang);
+    let lemmatize = |e: &TokenEncounter| match &analyzer {
+        Some(a) => a.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma),
+        None => None,
+    };
+
+    let mut rows_src = savi_core::vocab::inventory_over(&lang, &encs, &acts, lemmatize);
+
+    let now = now_ms();
+    let deck =
+        review::Deck::fold(&lang, &encs, &reviews, review::DepthWeights::default(), lemmatize);
+    let throughput = deck.throughput_per_day(now, THROUGHPUT_WINDOW_DAYS, DEFAULT_THROUGHPUT);
+    let standings =
+        review::word_standings(&deck, review::Direction::Comprehension, now, throughput, |lemma| {
+            review::is_probable_proper_noun(&deck, lemma)
+        });
+    let proficiency = review::proficiency_map(&deck, now);
+    // The same read-time promotion the coverage chart applies, for the same
+    // reason: buckets classify on explicit evidence only, so without it a word
+    // the scheduler considers finished still reads as "learning" here.
+    let known = review::known_lemmas(&deck, review::Direction::Comprehension, now);
+
+    if let Some(want) = bucket_filter {
+        rows_src.retain(|e| {
+            let bucket = if e.bucket != Bucket::Known && known.contains(&e.lemma) {
+                Bucket::Known
+            } else {
+                e.bucket
+            };
+            bucket == want
+        });
+    }
+    if let Some(needle) = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let needle = search_key(needle);
+        rows_src.retain(|e| search_key(&e.lemma).contains(&needle));
+    }
+
+    let mut rows: Vec<WordListRow> = rows_src
+        .into_iter()
+        .map(|e| {
+            let standing = standings.get(&e.lemma);
+            WordListRow {
+                bucket: if e.bucket != Bucket::Known && known.contains(&e.lemma) {
+                    Bucket::Known
+                } else {
+                    e.bucket
+                },
+                proficiency: proficiency.get(&e.lemma).copied().unwrap_or(0.0),
+                urgency: standing.map(|s| s.urgency),
+                due_at_ms: standing.map(|s| s.due_at_ms),
+                lemma: e.lemma,
+                exposures: e.exposures,
+                exposure_days: e.exposure_days,
+                last_seen_ms: e.last_seen_ms,
+            }
+        })
+        .collect();
+
+    // Every comparison falls back to the lemma, so paging is stable: without a
+    // total order, two rows that tie on the key can swap between page requests
+    // and the user sees a row twice or never.
+    let cmp_f = |a: f64, b: f64| b.partial_cmp(&a).unwrap_or(std::cmp::Ordering::Equal);
+    rows.sort_by(|a, b| {
+        let primary = match sort {
+            // Unreviewable words sort last rather than first: `None` must not
+            // masquerade as maximally urgent.
+            "urgent" => cmp_f(
+                a.urgency.unwrap_or(f64::NEG_INFINITY),
+                b.urgency.unwrap_or(f64::NEG_INFINITY),
+            ),
+            "proficiency" => cmp_f(b.proficiency, a.proficiency), // weakest first
+            "recent" => b.last_seen_ms.cmp(&a.last_seen_ms),
+            "exposures" => b.exposures.cmp(&a.exposures),
+            _ => std::cmp::Ordering::Equal, // "alpha" — the tie-break IS the sort
+        };
+        primary.then_with(|| a.lemma.cmp(&b.lemma))
+    });
+
+    let total = rows.len();
+    let words = rows.into_iter().skip(offset).take(limit).collect();
+    Ok(Json(WordListResponse { words, total, offset, limit, generated_at: now }))
 }
 
 #[derive(Serialize)]

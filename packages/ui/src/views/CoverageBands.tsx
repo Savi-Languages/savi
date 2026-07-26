@@ -108,19 +108,27 @@ function Note({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** Coverage as a stacked histogram: one bar per frequency band, segments
- *  ordered strongest evidence (known) to weakest (never met).
+/** Coverage as a stacked histogram: bins over word rank, segments ordered
+ *  strongest evidence (known) to weakest (never met).
  *
- *  It was already a stack of proportional bars; a real histogram just makes
- *  the x-axis honest — bands are ordered buckets over word rank, so the eye
- *  can read the slope of "how far out does my vocabulary reach" instead of
- *  comparing separate rows. Bars are absolute counts (not normalized), which
- *  is why later bands look emptier: they genuinely are. */
+ *  A true histogram, not a bar chart of categories: rank is one continuous
+ *  quantity, the bins tile it without gaps, and the axis is therefore ticked
+ *  at the bin EDGES (0, 1000, 2000, …) rather than labelled per bar. That is
+ *  what lets the eye read the slope — how far out the vocabulary reaches —
+ *  instead of comparing four unrelated columns. Bars are absolute counts, not
+ *  normalized, which is why later bins look emptier: they genuinely are.
+ *
+ *  Recharts has no histogram type, so it is built from a numeric x-axis: each
+ *  bar sits on its bin's CENTRE, the domain spans the full rank range, and
+ *  `barCategoryGap={0}` makes each bar exactly one bin wide. Edges then fall
+ *  where the ticks are. */
 function BandHistogram({ bands }: { bands: BandCoverage[] }) {
   const data = useMemo(
     () =>
       bands.map((b) => ({
         label: b.label,
+        // The bin centre — a bar's anchor on a continuous axis.
+        center: (b.startRank + b.endRank) / 2,
         known: b.known,
         learning: b.wordBox,
         seen: b.new,
@@ -130,40 +138,74 @@ function BandHistogram({ bands }: { bands: BandCoverage[] }) {
     [bands],
   );
 
+  // Edge ticks, thinned so they never collide on a narrow viewport: every
+  // bin boundary at four bins, every other one at eight, and so on. The first
+  // and last edge are always kept — they're the axis's actual extent.
+  const { domain, ticks } = useMemo(() => {
+    if (bands.length === 0) return { domain: [0, 1] as [number, number], ticks: [0, 1] };
+    const lo = bands[0].startRank;
+    const hi = bands[bands.length - 1].endRank;
+    const stride = Math.ceil(bands.length / 6);
+    const edges: number[] = [];
+    for (let i = 0; i < bands.length; i += stride) edges.push(bands[i].startRank);
+    if (edges[edges.length - 1] !== hi) edges.push(hi);
+    return { domain: [lo, hi] as [number, number], ticks: edges };
+  }, [bands]);
+
   const SEGMENTS: Array<[keyof (typeof data)[number], string, string]> = [
-    ["known", "var(--color-success)", "known"],
-    ["learning", "var(--color-accent)", "learning"],
-    ["seen", "var(--color-accent-dim)", "seen once"],
-    ["untracked", "var(--color-surface-2)", "not met yet"],
+    ["known", "var(--color-word-known)", "known"],
+    ["learning", "var(--color-word-learning)", "learning"],
+    ["seen", "var(--color-word-seen)", "seen once"],
+    ["untracked", "var(--color-word-unmet)", "not met yet"],
   ];
 
   return (
     <div className="h-56 w-full">
       <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={data} margin={{ top: 4, right: 4, bottom: 0, left: 0 }}>
+        <BarChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: 0 }} barCategoryGap={0}>
           <XAxis
-            dataKey="label"
+            dataKey="center"
+            type="number"
+            domain={domain}
+            ticks={ticks}
+            tickFormatter={(v: number) => (v >= 1000 ? `${v / 1000}k` : String(v))}
             tick={{ fill: "var(--color-muted)", fontSize: 11 }}
             axisLine={{ stroke: "var(--color-border)" }}
-            tickLine={false}
-            interval="preserveStartEnd"
-            minTickGap={8}
+            tickLine={{ stroke: "var(--color-border)" }}
+            height={40}
+            label={{
+              value: "word rank — commonest first",
+              position: "insideBottom",
+              offset: 0,
+              fill: "var(--color-muted)",
+              fontSize: 11,
+            }}
           />
           <YAxis
             tick={{ fill: "var(--color-muted)", fontSize: 11 }}
             axisLine={false}
             tickLine={false}
-            width={40}
+            width={54}
+            label={{
+              value: "words",
+              angle: -90,
+              position: "insideLeft",
+              fill: "var(--color-muted)",
+              fontSize: 11,
+              style: { textAnchor: "middle" },
+            }}
           />
           <Tooltip
             cursor={{ fill: "var(--color-surface-2)" }}
-            content={({ active, payload, label }) => {
+            content={({ active, payload }) => {
               if (!active || !payload?.length) return null;
-              const row = payload[0].payload as { total: number; known: number };
+              // The x-axis is numeric now, so Recharts' `label` is the bin
+              // centre; the readable range lives on the row.
+              const row = payload[0].payload as { total: number; known: number; label: string };
               return (
                 <div className="rounded-[10px] border border-border bg-surface-2 p-2 text-xs shadow-lg">
                   <div className="mb-1 font-medium text-text">
-                    {label}
+                    {row.label}
                     <span className="ml-2 font-normal text-muted">
                       {Math.round((row.known / Math.max(row.total, 1)) * 100)}% known
                     </span>
@@ -188,7 +230,14 @@ function BandHistogram({ bands }: { bands: BandCoverage[] }) {
             }}
           />
           {SEGMENTS.map(([key, color]) => (
-            <Bar key={key} dataKey={key as string} stackId="b" fill={color} />
+            <Bar
+              key={key}
+              dataKey={key as string}
+              stackId="b"
+              fill={color}
+              stroke="var(--color-bg)"
+              strokeWidth={1}
+            />
           ))}
         </BarChart>
       </ResponsiveContainer>

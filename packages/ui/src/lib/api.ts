@@ -39,6 +39,8 @@ import type {
   EventBatchPayload,
   PosterResponse,
   PushResponse,
+  WordListQuery,
+  WordListResponse,
 } from "./types";
 import type { EngagementReport } from "./localDays";
 
@@ -330,6 +332,21 @@ export class ApiClient {
    *  frequency list — render that as "not available here", not an error. */
   wordsDistribution(lang: string): Promise<DistributionResponse> {
     return this.getJson<DistributionResponse>(`/v2/words/${encodeURIComponent(lang)}/distribution`);
+  }
+
+  /** One page of the browsable word list. Search/sort/filter and paging are
+   *  all server-side — the alternative is shipping the whole vocabulary on
+   *  every visit, and a client holding 20 of 5,000 rows can't order them. */
+  wordsList(lang: string, opts: WordListQuery = {}): Promise<WordListResponse> {
+    const q = new URLSearchParams();
+    if (opts.q) q.set("q", opts.q);
+    if (opts.bucket) q.set("bucket", opts.bucket);
+    if (opts.sort) q.set("sort", opts.sort);
+    q.set("limit", String(opts.limit ?? 20));
+    q.set("offset", String(opts.offset ?? 0));
+    return this.getJson<WordListResponse>(
+      `/v2/words/${encodeURIComponent(lang)}/list?${q.toString()}`,
+    );
   }
 
   /** Cached show artwork. Answers 501 when the deployment has no TMDB token,

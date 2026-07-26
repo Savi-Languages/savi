@@ -29,9 +29,9 @@ No query params.
 ```json
 {
   "bands": [
-    { "band": 1, "label": "1–1000", "total": 872, "known": 640, "wordBox": 120, "new": 40, "untracked": 72 }
+    { "band": 1, "label": "1–1000", "startRank": 0, "endRank": 1000, "total": 872, "known": 640, "wordBox": 120, "new": 40, "untracked": 72 }
   ],
-  "offList": { "band": 0, "label": "off-list", "total": 31, "known": 4, "wordBox": 9, "new": 18, "untracked": 0 },
+  "offList": { "band": 0, "label": "off-list", "startRank": 0, "endRank": 0, "total": 31, "known": 4, "wordBox": 9, "new": 18, "untracked": 0 },
   "supersenses": [
     { "domain": "noun.person", "label": "Person", "known": 210, "wordBox": 44, "new": 12 },
     { "domain": "verb.motion", "label": "Motion", "known": 96, "wordBox": 31, "new": 8 }
@@ -43,6 +43,7 @@ No query params.
 | --- | --- |
 | `bands[].band` | 1-based. Band 1 is the commonest 1000 words of the source corpus. |
 | `bands[].label` | The **rank** range (`"1–1000"`), which is what a band means. |
+| `bands[].startRank` / `endRank` | The bin's half-open rank interval, `[startRank, endRank)`. Sent explicitly so a client can draw a histogram with ticks on the bin **edges** without re-deriving the band size — which would silently mislabel every axis the day that constant changes. `0`/`0` on `offList`, which has no place on the rank axis. |
 | `bands[].total` | Distinct **reportable** lemmas the band contains — the denominator. See below: this is well under 1000 and that is correct. |
 | `bands[].known` / `wordBox` / `new` | The user's lemmas in that band, by [bucket](../README.md). |
 | `bands[].untracked` | Banded lemmas with no evidence yet — the room left to grow, and the reason a denominator is shown at all. |

@@ -90,7 +90,7 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
         ))}
 
       {route.page === "review" && <ReviewPage />}
-      {route.page === "stats" && <StatsPage tab={route.tab ?? "time"} />}
+      {route.page === "stats" && <StatsPage tab={route.tab ?? "time"} browse={route.browse} />}
       {route.page === "settings" && (
         <SettingsPage onSignOut={onSignOut} openExternal={openExternal} />
       )}

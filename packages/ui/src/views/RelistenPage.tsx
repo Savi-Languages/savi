@@ -40,7 +40,9 @@ export default function RelistenPage({ onOpenShow }: Props) {
         </Empty>
       ) : (
         <>
-          <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+          {/* Wider cards, fewer per row: 16:9 artwork needs the width, and a
+              show is a bigger decision than a thumbnail grid implies. */}
+          <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {shows.map((show) => (
               <li key={show.key}>
                 <ShowTile show={show} onOpen={() => onOpenShow(show.key)} />
@@ -81,21 +83,24 @@ function ShowTile({ show, onOpen }: { show: ShowEntry; onOpen(): void }) {
   // Only ask the cloud when nothing cheaper already answered. A 501 (no TMDB
   // token on this deployment) resolves to null like any other failure, so the
   // generated tile below is always a complete fallback.
-  const poster = usePoster(show.key, show.label, thumb === null);
-  const art = poster ?? thumb;
+  const fetched = usePoster(show.key, show.label, thumb === null);
+  // Tiles are 16:9, so the BACKDROP is the primary artwork and the portrait
+  // poster is the fallback — a poster cropped to landscape usually loses the
+  // title treatment, which is the part that makes a show recognisable.
+  const art = fetched?.backdropUrl ?? fetched?.posterUrl ?? thumb;
+  // A portrait poster in a landscape frame still needs letterboxing; a
+  // backdrop and a YouTube thumbnail both fill it natively.
+  const letterbox = art !== null && art === fetched?.posterUrl && !fetched?.backdropUrl;
 
   return (
     <button type="button" onClick={onOpen} className="group flex w-full flex-col gap-2 text-left">
       <div
-        className="relative aspect-[2/3] w-full overflow-hidden rounded-card border border-border transition-[border-color,transform] group-hover:-translate-y-0.5 group-hover:border-accent"
+        className="relative aspect-video w-full overflow-hidden rounded-card border border-border transition-[border-color,transform] group-hover:-translate-y-0.5 group-hover:border-accent"
         style={art ? undefined : { background: tile.background }}
       >
         {art ? (
           <>
-            {/* A TMDB poster is already 2:3 and fills the frame; a YouTube
-                thumbnail is 16:9, so it is letterboxed over a blurred copy of
-                itself — cropping one to portrait usually cuts the subject out. */}
-            {poster === null && (
+            {letterbox && (
               <img
                 src={art}
                 alt=""
@@ -107,25 +112,32 @@ function ShowTile({ show, onOpen }: { show: ShowEntry; onOpen(): void }) {
               src={art}
               alt=""
               className={
-                poster === null
-                  ? "absolute inset-0 m-auto max-h-full w-full object-contain"
+                letterbox
+                  ? "absolute inset-0 m-auto h-full max-w-full object-contain"
                   : "absolute inset-0 h-full w-full object-cover"
               }
               loading="lazy"
             />
+            {/* Artwork rarely carries the show name legibly at tile size, so
+                the label sits over a gradient rather than below the card. The
+                scrim is near-opaque at the base and reaches high: thumbnails
+                are frequently bright right where the text lands. `pr-10`
+                reserves the count badge's corner. */}
+            <span className="absolute inset-x-0 bottom-0 line-clamp-2 bg-gradient-to-t from-black/90 via-black/60 to-transparent px-2.5 pb-2 pr-10 pt-8 text-sm font-medium text-white [text-shadow:0_1px_3px_rgb(0_0_0/0.9)]">
+              {show.label}
+            </span>
           </>
         ) : (
-          <span className="absolute inset-0 flex items-center justify-center text-4xl font-semibold text-text/80">
-            {tile.initials}
+          <span className="absolute inset-0 flex items-center justify-center px-3 text-center text-xl font-semibold text-text/80">
+            {show.label}
           </span>
         )}
         <span className="absolute bottom-1.5 right-1.5 rounded-full bg-bg/75 px-2 py-0.5 text-xs tabular-nums text-muted backdrop-blur-sm">
           {show.episodeCount}
         </span>
       </div>
-      <span className="line-clamp-2 text-sm leading-snug text-text group-hover:text-accent">
-        {show.label}
-      </span>
+      {/* The name lives on the artwork now; only the generated tile needs no
+          second copy, so nothing repeats. */}
     </button>
   );
 }
