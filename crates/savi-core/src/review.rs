@@ -1385,6 +1385,90 @@ mod tests {
         );
     }
 
+    /// Exposures of one kind at a fixed spacing until the word matures, or
+    /// `None` if it never does within `cap`.
+    fn exposures_to_maturity(
+        ctx: EncounterContext,
+        gloss: Option<&str>,
+        spacing_days: i64,
+        cap: i64,
+    ) -> Option<i64> {
+        let mut encounters = Vec::new();
+        for i in 0..cap {
+            encounters.push(enc("palabra", ctx, gloss, (i + 1) * spacing_days * DAY_MS));
+            let deck = Deck::fold("es", &encounters, &[], W, identity);
+            if known_lemmas(&deck, Direction::Comprehension).contains("palabra") {
+                return Some(i + 1);
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn passive_exposure_reaches_maturity_slowly() {
+        // Founder's challenge to an earlier version of the UI copy, which
+        // claimed passive exposure could never reach "known": in reality you
+        // do eventually learn a word you keep hearing, and `apply_implicit`
+        // models that — it multiplies stability by `1 + weight·(sinc − 1)`, so
+        // fractional credit still compounds. The claim was wrong and the copy
+        // was fixed; this pins the actual behaviour so it can't drift back.
+        let weekly = exposures_to_maturity(EncounterContext::Glossed, Some("g"), 7, 400)
+            .expect("glossed exposure must eventually mature a word");
+        assert!(
+            (10..=25).contains(&weekly),
+            "≈14 weekly glossed encounters should mature a word, got {weekly}"
+        );
+
+        // Bare exposure works too, just needing more of them — the depth
+        // hierarchy survives.
+        let bare = exposures_to_maturity(EncounterContext::Bare, None, 7, 400)
+            .expect("even bare exposure must eventually mature a word");
+        assert!(bare > weekly, "bare ({bare}) must be slower than glossed ({weekly})");
+    }
+
+    #[test]
+    fn spacing_beats_volume_for_passive_exposure() {
+        // The spacing effect, which is the single most-replicated finding the
+        // product is built on. FSRS gets it for free: stability gains are
+        // largest when retrievability is LOW at review time, so the same
+        // encounters spread out are worth far more than the same encounters
+        // crammed together. If this ever inverts, the scheduler has a bug.
+        let daily = exposures_to_maturity(EncounterContext::Glossed, Some("g"), 1, 400)
+            .expect("daily exposure matures eventually");
+        let weekly = exposures_to_maturity(EncounterContext::Glossed, Some("g"), 7, 400)
+            .expect("weekly exposure matures eventually");
+        assert!(
+            weekly * 3 < daily,
+            "spaced exposure must be dramatically cheaper: {weekly} weekly vs {daily} daily"
+        );
+    }
+
+    #[test]
+    fn repeated_hover_lookups_make_a_word_harder() {
+        // Why hover-glossed can be SLOWER to mature than plain glossed despite
+        // carrying twice the weight: each hover is evidence of failed recall
+        // and applies a fraction of the Again difficulty step, and stability
+        // gains shrink as difficulty rises. Needing to look a word up over and
+        // over is exactly what "this item is hard for me" means.
+        let mut encounters = Vec::new();
+        for i in 0..20i64 {
+            encounters.push(enc("palabra", EncounterContext::HoverGlossed, Some("g"), (i + 1) * DAY_MS));
+        }
+        let deck = Deck::fold("es", &encounters, &[], W, identity);
+        let cards = &deck.cards[&("palabra".to_string(), Direction::Comprehension)];
+        let hovered = cards.senses.values().next().expect("a sense").difficulty;
+
+        let mut plain = Vec::new();
+        for i in 0..20i64 {
+            plain.push(enc("palabra", EncounterContext::Glossed, Some("g"), (i + 1) * DAY_MS));
+        }
+        let deck = Deck::fold("es", &plain, &[], W, identity);
+        let cards = &deck.cards[&("palabra".to_string(), Direction::Comprehension)];
+        let shown = cards.senses.values().next().expect("a sense").difficulty;
+
+        assert!(hovered > shown, "hovering ({hovered:.2}) must raise difficulty above passive ({shown:.2})");
+    }
+
     #[test]
     fn known_lemmas_is_ankis_maturity_line() {
         // Known must mean the same thing however a word got there: an imported
@@ -1539,3 +1623,4 @@ mod tests {
         }
     }
 }
+

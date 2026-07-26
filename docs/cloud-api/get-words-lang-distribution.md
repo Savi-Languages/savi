@@ -76,6 +76,14 @@ No query params.
   known. It answers the backlog's question ("would you recall this now"), not
   this chart's ("have you learned this"). The backlog still uses it; they are
   different questions.
+- **Passive exposure does reach Known**, just slowly. `apply_implicit`
+  multiplies stability by `1 + weight·(sinc − 1)`, so fractional credit still
+  compounds: measured at ~14 glossed encounters spread weekly, ~28 at 3-day
+  spacing, ~77 daily (`passive_exposure_reaches_maturity_slowly`). Spacing
+  dominates volume, which is FSRS getting the spacing effect right rather than
+  anything Savi added. Bare exposure works too and takes more. What must NOT
+  happen is a handful of glances reaching the line — that is the invariant the
+  chart depends on.
 - **`known` is not lost to the passage of time.** Maturity, once earned, stays
   — stability rises through reinforcement and falls only on a lapse, which
   requires evidence. Nothing is mutated either way: this is a read-time

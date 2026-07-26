@@ -310,7 +310,7 @@ function Legend() {
     [
       "var(--color-word-known)",
       "known",
-      "Every sense holds for at least 21 days — Anki's mature-card line. Reached either by marking a word known, importing a mature Anki card, or reviewing it successfully over spaced sessions. Passive exposure alone doesn't get there.",
+      "Every sense holds for at least 21 days — Anki's mature-card line. Reached by marking a word known, importing a mature Anki card, reviewing it successfully, or simply meeting it enough times: passive encounters build stability too, just more slowly. Spacing matters more than volume — about 14 glossed encounters spread over weeks will do it, where the same 14 on consecutive days will not.",
     ],
     [
       "var(--color-word-learning)",

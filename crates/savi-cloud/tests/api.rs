@@ -1120,8 +1120,9 @@ async fn word_list_rows_carry_the_columns_the_ui_shows() {
     assert!(stability > 0.0, "stability is a positive number of days: {stability}");
     assert!((1.0..=10.0).contains(&difficulty), "difficulty is 1-10: {difficulty}");
     assert!((0.0..=1.0).contains(&retrievability), "retrievability is a probability");
-    // Passive exposure alone must not reach Anki's maturity line, or "known"
-    // would mean nothing — the same invariant the coverage chart relies on.
+    // Three exposures is not three weeks of stability. Passive encounters DO
+    // build toward maturity (see `passive_exposure_reaches_maturity_slowly`),
+    // but a handful of them must not, or "known" would mean nothing.
     assert!(stability < 21.0, "three glances is not three weeks of stability");
 }
 
