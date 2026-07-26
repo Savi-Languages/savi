@@ -6,6 +6,7 @@
 // them out is what lets the five pre-SV-22 views carry on unchanged.
 
 import type { ReactNode } from "react";
+import ErrorBoundary from "./ErrorBoundary";
 import { navigate, PAGE_LABELS, PAGES, type PageId, type Route } from "../lib/navigation";
 
 interface Props {
@@ -111,7 +112,11 @@ export default function AppShell({ route, badges, children }: Props) {
         {PAGES.map((p) => item(p, "side"))}
       </nav>
 
-      <main className="min-h-0 flex-1 overflow-y-auto">{children}</main>
+      <main className="min-h-0 flex-1 overflow-y-auto">
+        {/* Keyed on the route so navigating away from a broken page clears the
+            error rather than stranding the user on it. */}
+        <ErrorBoundary resetKey={route.page}>{children}</ErrorBoundary>
+      </main>
 
       {/* Bottom bar — narrow viewports. The safe-area inset matters on iOS,
           where the home indicator would otherwise sit on top of the labels. */}

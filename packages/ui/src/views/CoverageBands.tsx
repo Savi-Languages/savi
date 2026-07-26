@@ -76,7 +76,7 @@ export default function CoverageBands() {
 
   return (
     <section className="flex flex-col gap-4">
-      <Summary summary={data.summary} />
+      {data.summary && <Summary summary={data.summary} />}
 
       <header className="flex flex-wrap items-baseline gap-x-2">
         <h2 className="text-sm font-medium text-muted">Coverage by frequency band</h2>
@@ -131,7 +131,13 @@ export default function CoverageBands() {
  *  badges: they answer different questions, and only one of them has a period
  *  to choose. */
 function Summary({ summary }: { summary: WordsSummary }) {
-  const { known, wordBox, new: seenOnce, gains } = summary;
+  const { known, wordBox, new: seenOnce } = summary;
+  // Defensive despite the type saying otherwise: `WordsSummary` describes the
+  // CONTRACT, not what a running server actually sent. `dev-local.sh` reuses a
+  // cloud already serving on :8080, so an app can outlive the process it talks
+  // to by several releases — and a `gains.find` on a payload that predates the
+  // field is an exception during render, which unmounts the entire app.
+  const gains = summary.gains ?? [];
   // Default to the shortest window that shows any movement at all. Landing on
   // a row of zeroes reads as "you did nothing" when it usually means "not
   // today" — and the founder's reason for wanting 1d was to see today's
@@ -161,6 +167,7 @@ function Summary({ summary }: { summary: WordsSummary }) {
         />
       </div>
 
+      {gains.length > 0 && (
       <section className="rounded-card border border-border bg-surface p-4">
         <header className="flex flex-wrap items-center gap-2">
           <h2 className="text-sm font-medium text-muted">Words gained</h2>
@@ -204,6 +211,7 @@ function Summary({ summary }: { summary: WordsSummary }) {
           </div>
         )}
       </section>
+      )}
     </div>
   );
 }
