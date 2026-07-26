@@ -6,7 +6,8 @@
 // into a coverage statement, which is why the bands report their real size
 // rather than a nominal 1000.
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { describeError } from "../lib/api";
 import { api } from "../lib/instances";
 import { useAppLang } from "../lib/appLang";
@@ -84,11 +85,7 @@ export default function CoverageBands() {
 
       <Legend />
 
-      <ul className="flex flex-col gap-2">
-        {visible.map((band) => (
-          <BandRow key={band.band} band={band} />
-        ))}
-      </ul>
+      <BandHistogram bands={visible} />
 
       {data.supersenses.length > 0 && <Domains domains={data.supersenses} />}
 
@@ -111,34 +108,91 @@ function Note({ children }: { children: React.ReactNode }) {
   );
 }
 
-function BandRow({ band }: { band: BandCoverage }) {
-  const total = Math.max(band.total, 1);
-  const pct = (n: number) => `${(n / total) * 100}%`;
+/** Coverage as a stacked histogram: one bar per frequency band, segments
+ *  ordered strongest evidence (known) to weakest (never met).
+ *
+ *  It was already a stack of proportional bars; a real histogram just makes
+ *  the x-axis honest — bands are ordered buckets over word rank, so the eye
+ *  can read the slope of "how far out does my vocabulary reach" instead of
+ *  comparing separate rows. Bars are absolute counts (not normalized), which
+ *  is why later bands look emptier: they genuinely are. */
+function BandHistogram({ bands }: { bands: BandCoverage[] }) {
+  const data = useMemo(
+    () =>
+      bands.map((b) => ({
+        label: b.label,
+        known: b.known,
+        learning: b.wordBox,
+        seen: b.new,
+        untracked: b.untracked,
+        total: b.total,
+      })),
+    [bands],
+  );
+
+  const SEGMENTS: Array<[keyof (typeof data)[number], string, string]> = [
+    ["known", "var(--color-success)", "known"],
+    ["learning", "var(--color-accent)", "learning"],
+    ["seen", "var(--color-accent-dim)", "seen once"],
+    ["untracked", "var(--color-surface-2)", "not met yet"],
+  ];
 
   return (
-    <li className="flex flex-col gap-1">
-      <div className="flex items-baseline gap-2 text-sm">
-        <span className="w-20 shrink-0 tabular-nums text-muted">{band.label}</span>
-        <span className="tabular-nums text-text">
-          {band.known}
-          <span className="text-muted"> / {band.total}</span>
-        </span>
-        <span className="ml-auto shrink-0 tabular-nums text-xs text-muted">
-          {Math.round((band.known / total) * 100)}% known
-        </span>
-      </div>
-      <div
-        className="flex h-2.5 w-full overflow-hidden rounded-full bg-surface-2"
-        role="img"
-        aria-label={`${band.label}: ${band.known} known, ${band.wordBox} learning, ${band.new} seen once, ${band.untracked} not yet met, of ${band.total}`}
-      >
-        {/* Known → learning → seen-once → untouched: left to right is
-            strongest evidence to weakest, so the bar reads as progress. */}
-        <div style={{ width: pct(band.known) }} className="bg-success" />
-        <div style={{ width: pct(band.wordBox) }} className="bg-accent" />
-        <div style={{ width: pct(band.new) }} className="bg-accent-dim" />
-      </div>
-    </li>
+    <div className="h-56 w-full">
+      <ResponsiveContainer width="100%" height="100%">
+        <BarChart data={data} margin={{ top: 4, right: 4, bottom: 0, left: 0 }}>
+          <XAxis
+            dataKey="label"
+            tick={{ fill: "var(--color-muted)", fontSize: 11 }}
+            axisLine={{ stroke: "var(--color-border)" }}
+            tickLine={false}
+            interval="preserveStartEnd"
+            minTickGap={8}
+          />
+          <YAxis
+            tick={{ fill: "var(--color-muted)", fontSize: 11 }}
+            axisLine={false}
+            tickLine={false}
+            width={40}
+          />
+          <Tooltip
+            cursor={{ fill: "var(--color-surface-2)" }}
+            content={({ active, payload, label }) => {
+              if (!active || !payload?.length) return null;
+              const row = payload[0].payload as { total: number; known: number };
+              return (
+                <div className="rounded-[10px] border border-border bg-surface-2 p-2 text-xs shadow-lg">
+                  <div className="mb-1 font-medium text-text">
+                    {label}
+                    <span className="ml-2 font-normal text-muted">
+                      {Math.round((row.known / Math.max(row.total, 1)) * 100)}% known
+                    </span>
+                  </div>
+                  {[...payload].reverse().map((p) => (
+                    <div key={p.dataKey as string} className="flex items-center gap-2">
+                      <span
+                        className="inline-block h-2 w-2 rounded-full"
+                        style={{ background: p.color }}
+                      />
+                      <span className="text-muted">
+                        {SEGMENTS.find(([k]) => k === p.dataKey)?.[2] ?? String(p.dataKey)}
+                      </span>
+                      <span className="ml-auto tabular-nums text-text">{p.value as number}</span>
+                    </div>
+                  ))}
+                  <div className="mt-1 border-t border-border pt-1 text-right tabular-nums text-text">
+                    {row.total} words
+                  </div>
+                </div>
+              );
+            }}
+          />
+          {SEGMENTS.map(([key, color]) => (
+            <Bar key={key} dataKey={key as string} stackId="b" fill={color} />
+          ))}
+        </BarChart>
+      </ResponsiveContainer>
+    </div>
   );
 }
 
