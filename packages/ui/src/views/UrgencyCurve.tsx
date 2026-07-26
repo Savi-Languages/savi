@@ -106,7 +106,9 @@ export default function UrgencyCurve({ lang, mode }: Props) {
 
       <div className="h-28 w-full">
         <ResponsiveContainer width="100%" height="100%">
-          <AreaChart data={points} margin={{ top: 4, right: 4, bottom: 0, left: 0 }}>
+          {/* Room at both edges for the 0 and 1 tick labels, which are
+              centred on the axis ends and would otherwise be clipped. */}
+          <AreaChart data={points} margin={{ top: 4, right: 30, bottom: 0, left: 30 }}>
             <defs>
               <linearGradient id="urgency-fill" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor="var(--color-flag)" stopOpacity={0.55} />
