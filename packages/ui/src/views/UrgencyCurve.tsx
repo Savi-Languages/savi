@@ -20,6 +20,26 @@ interface Props {
   mode: ReviewDirection;
 }
 
+/** Same bones as the loaded chart — header row, 8rem plot, label row — so
+ *  arrival swaps content without a reflow. Animated because a static grey box
+ *  reads as a broken image; a pulse reads as "coming". */
+function CurveSkeleton() {
+  return (
+    <section className="flex animate-pulse flex-col gap-2" aria-busy="true">
+      <div className="flex flex-wrap items-baseline gap-x-2">
+        <h2 className="text-sm font-medium text-muted">Waiting for review</h2>
+        <span className="h-4 w-8 rounded bg-surface-2" />
+        <span className="ml-auto h-3 w-40 rounded bg-surface-2" />
+      </div>
+      <div className="h-32 w-full rounded-[10px] bg-gradient-to-t from-surface-2/70 to-surface-2/20" />
+      <div className="flex justify-between text-xs text-muted">
+        <span>can wait</span>
+        <span>urgent</span>
+      </div>
+    </section>
+  );
+}
+
 /** Gaussian kernel smoothing over evenly-spaced bins.
  *
  *  Raw 20-bin counts are spiky enough that the eye reads the noise instead of
@@ -97,6 +117,14 @@ export default function UrgencyCurve({ lang, mode }: Props) {
     }));
   }, [data]);
 
+  // The overview replays the user's whole event log, which on a real deck
+  // takes seconds. Rendering nothing until it lands meant the section didn't
+  // exist yet — someone who moved on quickly never learned there was a chart
+  // here at all. The skeleton occupies the FINAL layout exactly, so the real
+  // chart replaces it without moving anything.
+  if (!failed && !data) return <CurveSkeleton />;
+  // A failure stays silent: the backlog shape is context, not the feature, and
+  // an error box here would be louder than the thing it is apologising for.
   if (failed || !data) return null;
 
   const total = data.histogram.reduce((n, b) => n + b.count, 0);
