@@ -191,20 +191,39 @@ mod es {
         lower.to_string()
     }
 
-    /// Function words: articles, pronouns, prepositions, conjunctions, the
-    /// ser/estar/haber cores, and grammar adverbs. Lowercase.
+    /// Structural function words: articles, pronouns, prepositions,
+    /// conjunctions, and the ser/estar/haber cores. Lowercase.
+    ///
+    /// **Deliberately NOT a frequency list.** This filter runs at INGEST — a
+    /// dropped token never becomes a `TokenEncounter` at all — so unlike
+    /// lemmatization, which is re-derived at read time, anything excluded here
+    /// is excluded from history permanently and unrecoverably. The bar for
+    /// membership is therefore "glossing this would be noise for every learner
+    /// forever", not "this word is common".
+    ///
+    /// Words REMOVED after the founder found `más` unglossable, untrackable
+    /// and absent from the word list: `más`, `bien`, `muy`, `también`,
+    /// `tampoco`, `algo`, `así`, `aunque`, `según`. Those are lexical items on
+    /// any A1 wordlist, not grammatical glue — a beginner has to learn them,
+    /// and they self-resolve once learned because the gloss threshold reads
+    /// the scheduler's proficiency. A hardcoded list pre-empting that decision
+    /// was the bug.
+    ///
+    /// Kept in sync with the extension's `SPANISH_STOPWORDS` mirror
+    /// (asbplayer `extension/src/savi/gloss.ts`), which must never gloss a
+    /// word this list makes unreviewable.
     const STOPWORDS: &[&str] = &[
-        "a", "al", "algo", "ante", "aquel", "aquella", "aquello", "aqui", "aquí", "así",
-        "aunque", "bajo", "bien", "como", "cómo", "con", "contra", "cual", "cuál", "cuando",
+        "a", "al", "ante", "aquel", "aquella", "aquello", "aqui", "aquí",
+        "bajo", "como", "cómo", "con", "contra", "cual", "cuál", "cuando",
         "cuándo", "de", "del", "desde", "donde", "dónde", "e", "el", "él", "ella", "ellas",
         "ellos", "en", "entre", "era", "eran", "eres", "es", "esa", "ese", "eso", "esta",
         "está", "estaba", "estamos", "están", "estar", "estas", "este", "esto", "estos",
         "estoy", "fue", "fueron", "ha", "haber", "había", "han", "has", "hasta", "hay",
-        "he", "la", "las", "le", "les", "lo", "los", "más", "me", "mi", "mis", "muy",
+        "he", "la", "las", "le", "les", "lo", "los", "me", "mi", "mis",
         "ni", "no", "nos", "nosotros", "nuestra", "nuestro", "o", "os", "para", "pero",
-        "por", "porque", "pues", "que", "qué", "quien", "quién", "se", "según", "ser",
-        "si", "sí", "sido", "sin", "sobre", "somos", "son", "soy", "su", "sus", "también",
-        "tampoco", "te", "tras", "tu", "tú", "tus", "u", "un", "una", "unas", "unos",
+        "por", "porque", "pues", "que", "qué", "quien", "quién", "se", "ser",
+        "si", "sí", "sido", "sin", "sobre", "somos", "son", "soy", "su", "sus",
+        "te", "tras", "tu", "tú", "tus", "u", "un", "una", "unas", "unos",
         "usted", "ustedes", "vosotros", "y", "ya", "yo",
     ];
 
@@ -475,6 +494,36 @@ mod tests {
         let tokens = EsAnalyzer.reportable_lemmas("estuvieron seré corriendo");
         let lemmas: Vec<&str> = tokens.iter().map(|t| t.lemma.as_str()).collect();
         assert_eq!(lemmas, vec!["correr"]);
+    }
+
+    #[test]
+    fn common_lexical_adverbs_are_reportable_not_grammar() {
+        // The founder's report: "más" in "no sé qué más querés" was never
+        // glossed, never translated, and absent from the word list — because
+        // it sat in STOPWORDS, and that filter runs at INGEST, so no encounter
+        // was ever written. These nine are lexical items on any A1 wordlist,
+        // not grammatical glue; a beginner has to learn them.
+        for word in ["más", "bien", "muy", "también", "tampoco", "algo", "así", "aunque", "según"] {
+            let lemmas = EsAnalyzer.reportable_lemmas(word);
+            assert!(!lemmas.is_empty(), "{word} must be trackable and glossable");
+        }
+
+        // The founder's own line, end to end.
+        let lemmas: Vec<String> = EsAnalyzer
+            .reportable_lemmas("no sé qué más querés")
+            .into_iter()
+            .map(|t| t.lemma)
+            .collect();
+        assert!(lemmas.contains(&"más".to_string()), "got {lemmas:?}");
+
+        // …while the structural glue around it stays filtered. That is the
+        // distinction the list is now drawing.
+        for word in ["el", "la", "de", "que", "y", "se", "lo", "por", "para"] {
+            assert!(
+                EsAnalyzer.reportable_lemmas(word).is_empty(),
+                "{word} is structural and must stay filtered"
+            );
+        }
     }
 
     #[test]
