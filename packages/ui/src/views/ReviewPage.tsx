@@ -35,7 +35,7 @@ export default function ReviewPage() {
               🗂
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block text-[15px] font-medium text-text">Word review</span>
+              <span className="block text-[15px] font-medium text-text">Flashcards</span>
               <span className="block text-sm text-muted">
                 Anki-style flashcards over the words you've met, scheduled by urgency.
               </span>

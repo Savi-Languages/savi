@@ -53,6 +53,22 @@ No query params.
 
 - **`total` is far below 1000, on purpose.** The analyzer drops function words, so `de`/`que`/`no` — the actual top of any Spanish frequency list — never enter a band. Every coverage denominator in Savi is over [reportable tokens](../README.md), so this one matches; reporting "640 of 1000" would be a lie about what was measured.
 - **Buckets come from the same `buckets_over` projection the words report uses**, so the two screens cannot disagree about which bucket a lemma is in.
+- **What counts as `known`.** Three paths, any one of which suffices:
+  1. an explicit `marked_known` action;
+  2. a mature Anki import (interval ≥ 21 days);
+  3. **reviewer state** — every presentable sense at or above `review::DESIRED_RETENTION` (0.9).
+
+  The third was added after a founder report that finishing a flashcard
+  session left `known` at `0`: buckets classify on *explicit* evidence only, so
+  ratings could never move this chart. It is deliberately the **complement of
+  the review backlog** (`known_lemmas`, sharing `assemble_session`'s
+  weakest-sense rule) rather than a threshold on `/proficiency`, whose
+  exposure-weighted *mean* can sit above 0.9 while one sense is overdue —
+  which would let this chart call a word known while the reviewer queues it.
+- **`known` can go down.** Retrievability decays, so an unreinforced word drops
+  back out. Recent exposure alone carries high retrievability, so a word met
+  minutes ago reads as known and then decays — intended (it tracks the real
+  state), not a glitch. Nothing is mutated: this is a read-time projection.
 - **The frequency list is lemmatized at runtime**, by the same analyzer that lemmatizes the user's encounters — not pre-reduced into a committed lemma file. That makes the two sides comparable by construction: a pre-built map would be keyed by whatever the lemmatizer said the day it was generated, and every later dictionary improvement would widen a silent mismatch. The reduction runs once per process (`OnceLock`).
 - **A lemma keeps its best (lowest) band** when several of its inflections appear at different ranks — a common verb must not look rare because one inflection is.
 - **Context-free lemmatization is imprecise, harmlessly.** Banding a bare word list has no sentence to disambiguate with, so Spanish `casa` reduces to the verb `casar` rather than the noun. Both sides of the comparison run the identical reduction, so the coverage arithmetic is unaffected.

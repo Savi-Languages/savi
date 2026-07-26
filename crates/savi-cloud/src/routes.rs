@@ -337,12 +337,44 @@ pub async fn get_words_distribution(
         return Err(ApiError::not_implemented("no frequency list for this language"));
     };
 
-    let (encs, acts, _reviews) = state.store.streams(&user, &lang).await?;
+    let (encs, acts, reviews) = state.store.streams(&user, &lang).await?;
     // The SAME projection the words report uses, so the two screens can never
     // disagree about which bucket a lemma is in.
-    let buckets = buckets_over(&lang, &encs, &acts, |e| {
+    let mut buckets = buckets_over(&lang, &encs, &acts, |e| {
         analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
     });
+
+    // Reviews promote too. The founder's report — "I finished a session and
+    // known is still 0" — exposed that buckets classify on EXPLICIT evidence
+    // only (marked_known, mature Anki), so no amount of rating could ever move
+    // this chart.
+    //
+    // "Known" here means exactly "the scheduler has nothing left to ask about
+    // it": every presentable sense at or above DESIRED_RETENTION, which is the
+    // complement of the review backlog. Sharing that predicate (rather than
+    // thresholding `proficiency_map`, whose exposure-weighted MEAN can sit
+    // above the bar while one sense is overdue) is what stops the coverage
+    // chart and the backlog telling the user opposite stories.
+    //
+    // Retrievability decays, so a word can drop back out of known — intended,
+    // and it means recent exposure alone can read as known briefly. The event
+    // log is untouched; this is a read-time projection like every other
+    // Level-2 number.
+    let deck = review::Deck::fold(
+        &lang,
+        &encs,
+        &reviews,
+        review::DepthWeights::default(),
+        |e: &TokenEncounter| {
+            analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
+        },
+    );
+    let known = review::known_lemmas(&deck, review::Direction::Comprehension, now_ms());
+    for (lemma, bucket) in buckets.iter_mut() {
+        if *bucket != Bucket::Known && known.contains(lemma) {
+            *bucket = Bucket::Known;
+        }
+    }
 
     let n = bands.band_count();
     let mut known = vec![0u32; n];

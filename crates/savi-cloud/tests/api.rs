@@ -790,3 +790,115 @@ async fn distribution_requires_auth() {
     let (status, _) = send(&app(), unauthed).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn flashcards_move_the_coverage_chart_and_exposure_decays_out_of_known() {
+    // The founder's report: a finished session left "known" at 0. Buckets
+    // classify on EXPLICIT evidence only (marked_known / mature Anki), so no
+    // amount of rating could ever move the chart. Reviews now overlay at read
+    // time: proficiency >= DESIRED_RETENTION reads as known — the same bar
+    // that clears a word from the review backlog, so the chart and the backlog
+    // can never tell opposite stories.
+    //
+    // Founder's explicit call on the sharp edge here: a RECENT bare encounter
+    // also carries high retrievability (SV-20 folds exposures in as
+    // depth-weighted implicit reviews) and will briefly read known, then decay
+    // back out. That is wanted — "it tracks the real state" — so this test
+    // pins both halves of that behaviour rather than suppressing it.
+    let app = app();
+
+    // Key the review event on whatever lemma the analyzer produces for the
+    // surface, so both sides of the join agree.
+    let analyzer = AnalyzerRegistry::new().get("es").expect("es analyzer");
+    let lemma = analyzer
+        .reportable_lemmas("gato")
+        .into_iter()
+        .next()
+        .expect("gato is reportable")
+        .lemma;
+
+    let known_total = |body: &serde_json::Value| -> u64 {
+        body["bands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| b["known"].as_u64().unwrap())
+            .sum::<u64>()
+            + body["offList"]["known"].as_u64().unwrap()
+    };
+
+    let now = savi_core::event::now_ms();
+    let long_ago = now - 60 * 86_400_000; // two months
+
+    // 1. An old, unreinforced exposure has decayed well below the bar.
+    send(
+        &app,
+        post(
+            "/v2/events",
+            serde_json::json!({
+                "encounters": [{
+                    "id": "e-old", "lang": "es", "surface": "gato", "reading": null,
+                    "pos": null, "source": null,
+                    "occurredAtMs": long_ago, "createdAtMs": long_ago
+                }]
+            }),
+        ),
+    )
+    .await;
+    let (_, stale) = send(&app, get("/v2/words/es/distribution")).await;
+    assert_eq!(known_total(&stale), 0, "a two-month-old glance is not knowledge");
+
+    // 2. Rating it Easy just now clears the bar — the chart moves, which is
+    //    exactly what the founder saw fail.
+    send(
+        &app,
+        post(
+            "/v2/events",
+            serde_json::json!({
+                "reviews": [{
+                    "id": "r1", "lang": "es", "lemma": lemma, "senseKey": "cat",
+                    "gloss": "cat", "direction": "comprehension", "rating": 4,
+                    "occurredAtMs": now - 120_000, "createdAtMs": now - 120_000
+                }]
+            }),
+        ),
+    )
+    .await;
+    let (_, rated) = send(&app, get("/v2/words/es/distribution")).await;
+    assert_eq!(known_total(&rated), 1, "a just-reviewed word counts as known");
+}
+
+#[tokio::test]
+async fn a_just_seen_word_reads_known_and_this_is_intended() {
+    // Documents the accepted semantics rather than guarding against it: a word
+    // encountered moments ago has ~full retrievability, so it reads known
+    // until it decays. Founder-approved ("that tracks the real state"). If
+    // this ever needs to change, the fix is to require an explicit
+    // ReviewEvent before the overlay applies — not to weaken the bar.
+    let app = app();
+    let now = savi_core::event::now_ms();
+    send(
+        &app,
+        post(
+            "/v2/events",
+            serde_json::json!({
+                "encounters": [{
+                    "id": "e-fresh", "lang": "es", "surface": "gato", "reading": null,
+                    "pos": null, "source": null,
+                    "occurredAtMs": now - 60_000, "createdAtMs": now - 60_000
+                }]
+            }),
+        ),
+    )
+    .await;
+
+    let (_, body) = send(&app, get("/v2/words/es/distribution")).await;
+    let known: u64 = body["bands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["known"].as_u64().unwrap())
+        .sum::<u64>()
+        + body["offList"]["known"].as_u64().unwrap();
+    assert_eq!(known, 1);
+}

@@ -204,33 +204,53 @@ describe("compareEpisodesLatestFirst", () => {
     createdAtMs,
   });
 
-  it("puts the most recently captured episode first", () => {
-    const list = [ep("s/a", "S01E01", 100), ep("s/b", "S01E03", 300), ep("s/c", "S01E02", 200)];
-    list.sort(compareEpisodesLatestFirst);
-    expect(list.map((e) => e.title)).toEqual(["S01E03", "S01E02", "S01E01"]);
-  });
-
-  it("a re-watched early episode rises to the top", () => {
-    // The point of capture-recency ordering: re-listening gravitates to what
-    // you just watched, not to the show's chronology.
-    const list = [ep("s/e10", "S01E10", 500), ep("s/e01", "S01E01", 900)];
-    list.sort(compareEpisodesLatestFirst);
-    expect(list[0].title).toBe("S01E01");
-  });
-
-  it("undated episodes sort AFTER dated ones, by episode number descending", () => {
+  it("orders by episode number, newest first, regardless of file dates", () => {
+    // The regression that prompted this: sidecar mtimes move on rebuilds and
+    // Drive restores, which wedged S02E10 between S02E07 and S02E08.
     const list = [
-      ep("s/e2", "S01E02", null),
-      ep("s/e9", "S01E09", 100),
-      ep("s/e5", "S01E05", undefined),
-      ep("s/e7", "S02E01", null),
+      ep("s/e07", "GO! Vive a tu manera S02E07", 500),
+      ep("s/e10", "GO! Vive a tu manera S02E10", 450), // older FILE, later episode
+      ep("s/e08", "GO! Vive a tu manera S02E08", 900),
     ];
     list.sort(compareEpisodesLatestFirst);
-    expect(list.map((e) => e.title)).toEqual(["S01E09", "S02E01", "S01E05", "S01E02"]);
+    expect(list.map((e) => e.title)).toEqual([
+      "GO! Vive a tu manera S02E10",
+      "GO! Vive a tu manera S02E08",
+      "GO! Vive a tu manera S02E07",
+    ]);
   });
 
-  it("is deterministic for markerless legacy ids", () => {
-    const list = [ep("s/alpha", "Alpha", null), ep("s/beta", "Beta", null)];
+  it("later seasons come first", () => {
+    const list = [ep("s/a", "S01E10", 1), ep("s/b", "S02E01", 2), ep("s/c", "S01E09", 3)];
+    list.sort(compareEpisodesLatestFirst);
+    expect(list.map((e) => e.title)).toEqual(["S02E01", "S01E10", "S01E09"]);
+  });
+
+  it("parses the marker out of cruft-laden titles", () => {
+    const list = [
+      ep("s/e2", "S01E02 Episode 2 - es - Spanish (Latin America) [CC].nfimsc", 1),
+      ep("s/e11", "S01E11 - es - Spanish [CC].nfimsc", 2),
+    ];
+    list.sort(compareEpisodesLatestFirst);
+    expect(list[0].title).toContain("S01E11");
+  });
+
+  it("markerless episodes sort after numbered ones, newest capture first", () => {
+    const list = [
+      ep("s/x", "Especial de Navidad", 100),
+      ep("s/e1", "S01E01", null),
+      ep("s/y", "Detrás de cámaras", 900),
+    ];
+    list.sort(compareEpisodesLatestFirst);
+    expect(list.map((e) => e.title)).toEqual([
+      "S01E01",
+      "Detrás de cámaras",
+      "Especial de Navidad",
+    ]);
+  });
+
+  it("undated markerless episodes sort last, deterministically", () => {
+    const list = [ep("s/alpha", "Alpha", null), ep("s/beta", "Beta", 100)];
     list.sort(compareEpisodesLatestFirst);
     expect(list.map((e) => e.id)).toEqual(["s/beta", "s/alpha"]);
   });

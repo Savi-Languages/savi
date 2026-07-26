@@ -708,6 +708,39 @@ pub fn proficiency_map(deck: &Deck, now_ms: i64) -> HashMap<String, f64> {
     out
 }
 
+/// Lemmas of `direction` that are NOT due for review — every presentable
+/// sense at or above [`DESIRED_RETENTION`].
+///
+/// This is the *complement of the backlog*, deliberately sharing
+/// `assemble_session`'s weakest-sense rule rather than reusing
+/// [`proficiency_map`]. The two differ, and the difference bites: proficiency
+/// is an exposure-weighted MEAN over senses, so a word with one fresh sense
+/// and one stale sense can average above the bar while still being due — which
+/// would let the coverage chart call a word "known" that the reviewer is
+/// simultaneously queuing. A mean is the right shape for the glossing decision
+/// (how well do you know this word, roughly?); "known" has to mean "the
+/// scheduler has nothing left to ask you about it".
+pub fn known_lemmas(
+    deck: &Deck,
+    direction: Direction,
+    now_ms: i64,
+) -> std::collections::HashSet<String> {
+    let mut out = std::collections::HashSet::new();
+    for ((lemma, dir), cards) in deck.cards.iter() {
+        if *dir != direction {
+            continue;
+        }
+        let senses = cards.presentable_senses(SENSE_CAP);
+        if senses.is_empty() {
+            continue;
+        }
+        if senses.iter().all(|(_, s)| retrievability(s, now_ms) >= DESIRED_RETENTION) {
+            out.insert(lemma.clone());
+        }
+    }
+    out
+}
+
 /// Urgency histogram over words of one direction — the SV-22 Review-page
 /// distribution graph's raw bins.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -1083,6 +1116,43 @@ mod tests {
     }
 
     // ---- proficiency, throughput, histogram ------------------------------
+
+    #[test]
+    fn known_lemmas_uses_the_weakest_sense_not_the_mean() {
+        // The bug the founder's "known is still 0" report surfaced: a word
+        // whose senses average above the bar can still have one sense the
+        // scheduler wants to ask about. "Known" must mean "nothing left due",
+        // or the coverage chart and the review backlog contradict each other.
+        let now = 100 * DAY_MS;
+        let mut deck = Deck::default();
+        let key = (String::from("llevar"), Direction::Comprehension);
+        let cards = deck.cards.entry(key).or_default();
+        // One sense rock solid, one long overdue.
+        cards.senses.insert("carry".into(), PairState { stability: 400.0, difficulty: 5.0, anchor_ms: now - DAY_MS, reviews: 3 });
+        cards.senses.insert("wear".into(), PairState { stability: 0.4, difficulty: 8.0, anchor_ms: now - 30 * DAY_MS, reviews: 1 });
+        cards.labels.insert("carry".into(), "to carry".into());
+        cards.labels.insert("wear".into(), "to wear".into());
+
+        let mean = proficiency_map(&deck, now)["llevar"];
+        assert!(mean > 0.4, "the strong sense drags the mean up: {mean}");
+        assert!(
+            !known_lemmas(&deck, Direction::Comprehension, now).contains("llevar"),
+            "a word with an overdue sense is not known"
+        );
+    }
+
+    #[test]
+    fn known_lemmas_accepts_a_word_whose_every_sense_is_fresh() {
+        let now = 100 * DAY_MS;
+        let mut deck = Deck::default();
+        let cards = deck
+            .cards
+            .entry((String::from("gato"), Direction::Comprehension))
+            .or_default();
+        cards.senses.insert("cat".into(), PairState { stability: 200.0, difficulty: 5.0, anchor_ms: now - DAY_MS, reviews: 2 });
+        cards.labels.insert("cat".into(), "cat".into());
+        assert!(known_lemmas(&deck, Direction::Comprehension, now).contains("gato"));
+    }
 
     #[test]
     fn proficiency_is_exposure_weighted_and_bounded() {

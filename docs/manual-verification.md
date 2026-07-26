@@ -327,7 +327,7 @@ don't exist. Check `GET /v2/info` against the expected git SHA if unsure.
 | **Review** | Backlog: "N words could use review right now", and the curve's shape. |
 | **Review** | The pace line. On a first run it reads **"pace unknown until you've reviewed"** — correct, not a bug (see below). |
 | **Stats → Learning time** | Today's total, and whether **Review** appears in the depth mix. |
-| **Review → Word review → Start** | Flip two or three cards and note the small **expected-recall %** on each revealed sense (the scheduler's estimate *before* that review). The word list that used to show per-word proficiency was retired; this is where the number lives now. |
+| **Review → Flashcards → Start** | Flip two or three cards and note the small **expected-recall %** on each revealed sense (the scheduler's estimate *before* that review). The word list that used to show per-word proficiency was retired; this is where the number lives now. |
 
 **Is the backlog sane?** It counts tracked candidate words below 90% estimated
 recall, so with months of sparse encounters it should be a **large fraction of
@@ -338,7 +338,7 @@ bigger. Insane: `0`, or more words than you have ever tracked.
 
 ### 2. Run a session
 
-Sidebar → **Review** → *Comprehension* → **Start** (default 20).
+Sidebar → **Review** → **Flashcards** → *Comprehension* → **Start** (default 20).
 
 **Check the cards themselves:**
 
@@ -360,7 +360,7 @@ separately, so its backlog will differ from comprehension — that is correct.
 | **The schedule actually moved** | Rate a session all *Good*, then Start again | Those words **do not reappear** — retrievability jumped to ~1 and urgency collapsed. Words rated *Again* should come back soon. |
 | Proficiency updated | Next session's card backs | A word rated *Good/Easy* shows a **higher** expected-recall % when it next appears; one rated *Again* comes back soon with a **lower** %. |
 | Review time was counted | Stats → Learning time | Total grew by roughly the session length and **Review** appears in the depth mix. (The SV-21 clock — a signal SV-20 had no way to show.) |
-| Ambient time (Rosetta Stone etc.) | Stats → Learning time | With ambient capture running, use Rosetta Stone (or any target-language audio app) for a few minutes → **Ambient** appears in the depth mix, credited for the *speech* heard, not the wall clock. Requires the OS tap (macOS Screen/Audio Recording permission) and an analyzable detected language. |
+| Ambient time (Rosetta Stone etc.) | Stats → Learning time | With ambient capture running, use Rosetta Stone (or any target-language audio app) for a few minutes → **Ambient** appears in the depth mix, credited for the prompts *and* the thinking pauses between them (silence over a minute ends the run). Requires the OS tap (macOS Screen/Audio Recording permission) and an analyzable detected language. |
 | Glossing follows proficiency | Settings slider, then watch something | Raise the threshold → more labels; lower → fewer. A word at 95% should stop being glossed. |
 
 ### First-run caveats — expected, not bugs

@@ -177,7 +177,7 @@ export default function ReviewView({ onBack, embedded }: Props) {
     <div className={embedded ? "flex flex-col" : "screen"}>
       {embedded ? (
         <div className="p-4 pb-0 md:p-6 md:pb-0">
-          <PageHeader title="Word review" subtitle="Spaced retrieval practice" onBack={onBack} />
+          <PageHeader title="Flashcards" subtitle="Spaced retrieval practice" onBack={onBack} />
         </div>
       ) : (
         <header className="topbar">

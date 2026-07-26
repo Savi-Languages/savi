@@ -88,8 +88,8 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
         ? langEpisodes.filter((ep) => groups.keyFor(ep) === null)
         : langEpisodes
   )
-    // "Latest episodes first" (the spec, verbatim): capture recency, so what
-    // you watched last night is at the top.
+    // "Latest episodes first" (the spec): newest episode number first — see
+    // compareEpisodesLatestFirst for why file dates can't be trusted to lead.
     .slice()
     .sort(compareEpisodesLatestFirst);
 

@@ -161,22 +161,19 @@ export function episodeLabel(ep: { id: string; title: string; show?: string | nu
   return cleaned;
 }
 
-/** "Latest episodes first" (the SV-22 spec, verbatim): capture recency wins —
- *  re-listening gravitates to what you just watched, and a re-watched E01
- *  belongs at the top, not in position one-from-the-bottom. Episodes without a
- *  timestamp (older daemons, cached summaries) fall back to their SxxEyy
- *  marker, newest episode number first, and sort AFTER dated ones — a missing
- *  date must not read as "brand new". */
+/** "Latest episodes first" (the SV-22 spec): **newest episode number first**.
+ *
+ *  The first cut of this sorted by capture time (sidecar mtime) — which
+ *  scrambled real libraries, because mtime moves on every rebuild, take
+ *  merge, and Drive restore, none of which are "when you watched it". The
+ *  founder hit exactly that: S02E10 wedged between S02E07 and S02E08. Episode
+ *  numbers are the one ordering that survives file churn, so they lead;
+ *  capture time is only the fallback for markerless episodes (dated before
+ *  undated — a missing date must not read as "brand new"). */
 export function compareEpisodesLatestFirst(
   a: { id: string; title: string; createdAtMs?: number | null },
   b: { id: string; title: string; createdAtMs?: number | null },
 ): number {
-  const aAt = a.createdAtMs ?? null;
-  const bAt = b.createdAtMs ?? null;
-  if (aAt !== null && bAt !== null && aAt !== bAt) return bAt - aAt;
-  if (aAt !== null && bAt === null) return -1;
-  if (aAt === null && bAt !== null) return 1;
-
   const am = cleanTitle(a.title).match(SEASON_EPISODE);
   const bm = cleanTitle(b.title).match(SEASON_EPISODE);
   if (am !== null && bm !== null) {
@@ -184,11 +181,17 @@ export function compareEpisodesLatestFirst(
     if (bySeason !== 0) return bySeason;
     const byEpisode = Number(bm[2]) - Number(am[2]);
     if (byEpisode !== 0) return byEpisode;
-  } else if (am !== null) {
-    return -1;
-  } else if (bm !== null) {
-    return 1;
+    return 0;
   }
-  // Stable, deterministic tail for markerless legacy ids.
+  // Numbered episodes above the markerless stragglers.
+  if (am !== null) return -1;
+  if (bm !== null) return 1;
+
+  const aAt = a.createdAtMs ?? null;
+  const bAt = b.createdAtMs ?? null;
+  if (aAt !== null && bAt !== null && aAt !== bAt) return bAt - aAt;
+  if (aAt !== null && bAt === null) return -1;
+  if (aAt === null && bAt !== null) return 1;
+  // Stable, deterministic tail for markerless, undated legacy ids.
   return b.id.localeCompare(a.id);
 }

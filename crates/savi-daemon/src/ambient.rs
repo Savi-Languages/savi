@@ -49,9 +49,14 @@ pub fn resample_to_16k(samples: &[f32], rate_hz: u32) -> Vec<f32> {
 // The tap already hears apps like Rosetta Stone; encounters record the WORDS
 // but nothing recorded the TIME. This folds the same speech windows into
 // `EngagementSession { kind: Ambient }` rows: a run of windows from one app in
-// one detected language, closed by a minute of silence — so `engaged_ms` is
-// summed SPEECH, not the wall span, which is the honest number for audio that
-// may mostly be the user thinking between prompts.
+// one detected language, closed by a minute of silence.
+//
+// `engaged_ms` covers the speech AND the silences between prompts, up to the
+// run gap — the founder's call, and the same rule the flashcard clock applies
+// to a paused card: Rosetta's shape is a short prompt followed by the user
+// thinking and answering, and that thinking IS the engagement. What is NOT
+// credited is silence longer than a minute, which ends the run exactly as
+// idleness stops the UI clock.
 
 /// Silence longer than this ends an ambient run — the same idle threshold the
 /// engagement clock uses for a paused video.
@@ -95,13 +100,16 @@ impl AmbientSessionizer {
 
         let mut emitted = None;
         let continues = self.open.as_ref().is_some_and(|run| {
+            // The thinking gap since the last prompt is part of the credit, so
+            // it participates in the cap check too.
+            let gap = (window_start_ms - run.last_end_ms).clamp(0, AMBIENT_RUN_GAP_MS + 1);
             run.bundle_id == bundle_id
                 && run.lang == lang
                 && window_start_ms - run.last_end_ms <= AMBIENT_RUN_GAP_MS
                 // Close BEFORE the cap is crossed: the server clamps at
                 // MAX_SESSION_MS, so an overshooting row would silently lose
                 // the overshoot on ingest.
-                && run.engaged_ms + duration <= MAX_SESSION_MS
+                && run.engaged_ms + gap + duration <= MAX_SESSION_MS
         });
         if !continues {
             emitted = self.flush();
@@ -109,7 +117,9 @@ impl AmbientSessionizer {
 
         match &mut self.open {
             Some(run) => {
-                run.engaged_ms += duration;
+                // Prompt + the thinking pause that preceded it (the run-gap
+                // check above already bounded the pause at a minute).
+                run.engaged_ms += duration + (window_start_ms - run.last_end_ms).max(0);
                 run.last_end_ms = window_end_ms.max(run.last_end_ms);
             }
             None => {
@@ -448,14 +458,16 @@ mod tests {
     // ── AmbientSessionizer ────────────────────────────────────────────────
 
     #[test]
-    fn windows_within_the_gap_accumulate_speech_not_wall_span() {
+    fn thinking_gaps_between_prompts_count_like_a_paused_flashcard() {
         let mut s = AmbientSessionizer::new(-180);
         // Two 20s prompts with 30s of thinking between them — Rosetta's shape.
+        // The founder's rule: that thinking IS the engagement, same as the
+        // flashcard clock counting a paused-but-active card.
         assert!(s.push("com.rosettastone", "es", 0, 20_000).is_none());
         assert!(s.push("com.rosettastone", "es", 50_000, 70_000).is_none());
         let out = s.flush().expect("an open run flushes");
 
-        assert_eq!(out.engaged_ms, 40_000, "speech only, not the 70s wall span");
+        assert_eq!(out.engaged_ms, 70_000, "prompts plus the thinking between them");
         assert_eq!(out.started_at_ms, 0);
         assert_eq!(out.ended_at_ms, 70_000);
         assert_eq!(out.source.as_deref(), Some("ambient:com.rosettastone"));
@@ -492,7 +504,7 @@ mod tests {
         use savi_core::engagement::MAX_SESSION_MS;
         // The server clamps engaged_ms at 5 minutes, so the sessionizer must
         // close BEFORE crossing it or the overshoot is silently lost on
-        // ingest. 25s windows back-to-back, a Rosetta drill session.
+        // ingest. 25s prompts + 1s pauses back-to-back, a Rosetta drill.
         let mut s = AmbientSessionizer::new(0);
         let mut emitted = Vec::new();
         for i in 0..30 {
@@ -503,9 +515,14 @@ mod tests {
         }
         emitted.extend(s.flush());
 
-        assert!(emitted.len() >= 2, "a 12.5-minute drill cannot be one row");
+        assert!(emitted.len() >= 2, "a 13-minute drill cannot be one row");
         let total: i64 = emitted.iter().map(|e| e.engaged_ms).sum();
-        assert_eq!(total, 30 * 25_000, "chunking must not lose a millisecond");
+        // Every prompt is credited; the 1s pauses count except across a chunk
+        // boundary, where the closed row can't absorb the next pause.
+        assert!(
+            total >= 30 * 25_000 && total <= 30 * 26_000,
+            "chunking must not lose prompt time: {total}"
+        );
         for e in &emitted {
             assert!(e.engaged_ms <= MAX_SESSION_MS, "a chunk above the clamp loses time");
             assert!(e.engaged_ms <= e.ended_at_ms - e.started_at_ms);
