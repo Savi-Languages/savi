@@ -29,6 +29,7 @@ import type {
   TranslateResponse,
   WordsBuckets,
   WordsReport,
+  DistributionResponse,
   EventBatchPayload,
   PosterResponse,
   PushResponse,
@@ -317,6 +318,12 @@ export class ApiClient {
    *  daemon's outbox, drained by the desktop shell. */
   postEvents(batch: EventBatchPayload): Promise<PushResponse> {
     return this.postJson<PushResponse>("/v2/events", batch);
+  }
+
+  /** Lexical coverage by frequency band. 501 for a language with no shipped
+   *  frequency list — render that as "not available here", not an error. */
+  wordsDistribution(lang: string): Promise<DistributionResponse> {
+    return this.getJson<DistributionResponse>(`/v2/words/${encodeURIComponent(lang)}/distribution`);
   }
 
   /** Cached show artwork. Answers 501 when the deployment has no TMDB token,

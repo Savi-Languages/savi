@@ -1,0 +1,61 @@
+# `GET /v2/words/{lang}/distribution`
+
+> New here? See the [concepts primer](../README.md).
+
+> Nation-style **lexical coverage**: how much of the commonest vocabulary the user has met, by frequency band (SV-22).
+
+- **Surface:** cloud (savi-cloud)
+- **Auth:** Supabase JWT as `Authorization: Bearer <jwt>`
+- **Handler:** `crates/savi-cloud/src/routes.rs::get_words_distribution`
+
+Deliberately **not** folded into [`/v2/words/{lang}/report`](./get-words-lang-report.md): that route is a hot path hit on every gloss decision, and merging this would force the frequency table into each of those calls for data no glosser needs.
+
+## Request
+
+| Path | Type | Notes |
+| --- | --- | --- |
+| `lang` | string | Normalized to its base subtag. |
+
+No query params.
+
+## Response
+
+| Status | Meaning |
+| --- | --- |
+| `200 OK` | Body below. |
+| `401 Unauthorized` | Missing/invalid JWT. |
+| `501 Not Implemented` | No analyzer, or no frequency list shipped for this language. Render as "not available for this language" — it is a fact about the deployment, not a failure. |
+
+```json
+{
+  "bands": [
+    { "band": 1, "label": "1–1000", "total": 872, "known": 640, "wordBox": 120, "new": 40, "untracked": 72 }
+  ],
+  "offList": { "band": 0, "label": "off-list", "total": 31, "known": 4, "wordBox": 9, "new": 18, "untracked": 0 },
+  "supersenses": []
+}
+```
+
+| Field | Notes |
+| --- | --- |
+| `bands[].band` | 1-based. Band 1 is the commonest 1000 words of the source corpus. |
+| `bands[].label` | The **rank** range (`"1–1000"`), which is what a band means. |
+| `bands[].total` | Distinct **reportable** lemmas the band contains — the denominator. See below: this is well under 1000 and that is correct. |
+| `bands[].known` / `wordBox` / `new` | The user's lemmas in that band, by [bucket](../README.md). |
+| `bands[].untracked` | Banded lemmas with no evidence yet — the room left to grow, and the reason a denominator is shown at all. |
+| `offList` | Lemmas the user has met that are rarer than the shipped list reaches (proper nouns, jargon, typos). Not a band: it has no meaningful denominator. |
+| `supersenses` | Present but empty until semantic domains land, so adding them is additive on the wire. |
+
+## Behaviour
+
+- **`total` is far below 1000, on purpose.** The analyzer drops function words, so `de`/`que`/`no` — the actual top of any Spanish frequency list — never enter a band. Every coverage denominator in Savi is over [reportable tokens](../README.md), so this one matches; reporting "640 of 1000" would be a lie about what was measured.
+- **Buckets come from the same `buckets_over` projection the words report uses**, so the two screens cannot disagree about which bucket a lemma is in.
+- **The frequency list is lemmatized at runtime**, by the same analyzer that lemmatizes the user's encounters — not pre-reduced into a committed lemma file. That makes the two sides comparable by construction: a pre-built map would be keyed by whatever the lemmatizer said the day it was generated, and every later dictionary improvement would widen a silent mismatch. The reduction runs once per process (`OnceLock`).
+- **A lemma keeps its best (lowest) band** when several of its inflections appear at different ranks — a common verb must not look rare because one inflection is.
+- **Context-free lemmatization is imprecise, harmlessly.** Banding a bare word list has no sentence to disambiguate with, so Spanish `casa` reduces to the verb `casar` rather than the noun. Both sides of the comparison run the identical reduction, so the coverage arithmetic is unaffected.
+- **Spanish only for now.** Japanese surface-form frequency is noisy; the useful analogue there is JLPT level, which is a different data source and a separate design question.
+
+## Related
+
+- [`GET /v2/words/{lang}/report`](./get-words-lang-report.md) — the New/WordBox report
+- `crates/savi-cloud/data/FREQUENCY-ES-ATTRIBUTION.md` — source corpus and licence

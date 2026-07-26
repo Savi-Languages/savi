@@ -365,3 +365,27 @@ export interface PosterResponse {
   title: string | null;
   year: number | null;
 }
+
+// ── Lexical coverage by frequency band (SV-22) ───────────────────────────
+
+export interface BandCoverage {
+  /** 1-based; band 1 is the commonest 1000 words of the source corpus. */
+  band: number;
+  /** The RANK range, e.g. "1–1000". */
+  label: string;
+  /** Distinct reportable lemmas the band contains — the denominator. Well
+   *  below 1000, because function words are filtered out of the bands. */
+  total: number;
+  known: number;
+  wordBox: number;
+  new: number;
+  /** Banded lemmas with no evidence yet — the room left to grow. */
+  untracked: number;
+}
+
+export interface DistributionResponse {
+  bands: BandCoverage[];
+  /** Met, but rarer than the shipped list reaches. No denominator. */
+  offList: BandCoverage;
+  supersenses: unknown[];
+}

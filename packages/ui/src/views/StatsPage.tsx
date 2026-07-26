@@ -1,3 +1,4 @@
+import CoverageBands from "./CoverageBands";
 import EngagementStats from "./EngagementStats";
 import PageHeader from "./PageHeader";
 import WordsView from "./WordsView";
@@ -33,7 +34,12 @@ export default function StatsPage({ tab }: Props) {
       </nav>
 
       {tab === "time" && <EngagementStats />}
-      {tab === "words" && <WordsView embedded />}
+      {tab === "words" && (
+        <div className="flex flex-col gap-6">
+          <CoverageBands />
+          <WordsView embedded />
+        </div>
+      )}
     </div>
   );
 }

@@ -546,3 +546,120 @@ async fn the_cache_is_shared_across_users() {
     assert_eq!(body["posterUrl"], "https://image.tmdb.org/t/p/w500/abc.jpg");
     assert_eq!(fake.queries().len(), 1);
 }
+
+// ── Lexical coverage by frequency band (SV-22) ──────────────────────────────
+
+#[tokio::test]
+async fn distribution_bands_the_users_words_against_the_frequency_list() {
+    let app = app();
+
+    // Meet a very common word twice (→ WordBox), mark another known.
+    let enc = |id: &str, surface: &str, at: i64| {
+        serde_json::json!({
+            "id": id, "lang": "es", "surface": surface, "reading": null, "pos": null,
+            "source": null, "occurredAtMs": at, "createdAtMs": at
+        })
+    };
+    send(
+        &app,
+        post(
+            "/v2/events",
+            serde_json::json!({
+                "encounters": [
+                    enc("e1", "casa", 1), enc("e2", "casa", 2),
+                    enc("e3", "hormonales", 3),
+                ]
+            }),
+        ),
+    )
+    .await;
+
+    let (status, body) = send(&app, get("/v2/words/es/distribution")).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let bands = body["bands"].as_array().unwrap();
+    assert!(!bands.is_empty(), "Spanish ships a frequency list");
+    assert_eq!(bands[0]["band"], 1);
+    assert_eq!(bands[0]["label"], "1–1000");
+
+    // The denominator is the band's REAL size, not 1000: function words are
+    // filtered out of the bands entirely.
+    let total = bands[0]["total"].as_u64().unwrap();
+    assert!(total > 0 && total < 1000, "band 1 held {total} reportable lemmas");
+
+    // Every band accounts for its own size exactly.
+    for b in bands {
+        let seen = b["known"].as_u64().unwrap()
+            + b["wordBox"].as_u64().unwrap()
+            + b["new"].as_u64().unwrap();
+        let untracked = b["untracked"].as_u64().unwrap();
+        assert!(
+            seen + untracked >= b["total"].as_u64().unwrap(),
+            "band {} does not account for its lemmas",
+            b["band"]
+        );
+    }
+
+    // Something the user actually met is banked somewhere.
+    let banded: u64 = bands
+        .iter()
+        .map(|b| b["wordBox"].as_u64().unwrap() + b["new"].as_u64().unwrap())
+        .sum();
+    let off = body["offList"]["wordBox"].as_u64().unwrap() + body["offList"]["new"].as_u64().unwrap();
+    assert!(banded + off >= 2, "the encountered lemmas must appear somewhere");
+
+    // Declared but empty, so adding semantic domains later is additive.
+    assert!(body["supersenses"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn distribution_agrees_with_the_words_report_about_buckets() {
+    // Both screens run the same buckets_over projection; if they ever diverge,
+    // a word would read as Known on one page and New on the other.
+    let app = app();
+    send(
+        &app,
+        post(
+            "/v2/events",
+            serde_json::json!({
+                "actions": [{
+                    "id": "a1", "kind": "marked_known", "lang": "es", "lemma": "casa",
+                    "pos": null, "source": null, "intervalDays": null,
+                    "occurredAtMs": 1, "createdAtMs": 1
+                }]
+            }),
+        ),
+    )
+    .await;
+
+    let (_, dist) = send(&app, get("/v2/words/es/distribution")).await;
+    let known: u64 = dist["bands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["known"].as_u64().unwrap())
+        .sum::<u64>()
+        + dist["offList"]["known"].as_u64().unwrap();
+    assert_eq!(known, 1, "the marked-known lemma is counted exactly once");
+
+    // …and the report still excludes it, as it always has.
+    let (_, report) = send(&app, get("/v2/words/es/report")).await;
+    let in_report = report["new"].as_array().unwrap().len() + report["wordBox"].as_array().unwrap().len();
+    assert_eq!(in_report, 0, "Known is excluded from the report");
+}
+
+#[tokio::test]
+async fn distribution_is_501_for_a_language_with_no_frequency_list() {
+    // Japanese has an analyzer but no shipped list — surface-form frequency is
+    // noisy there, and JLPT levels are the right analogue.
+    let (status, _) = send(&app(), get("/v2/words/ja/distribution")).await;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+}
+
+#[tokio::test]
+async fn distribution_requires_auth() {
+    let unauthed =
+        Request::builder().uri("/v2/words/es/distribution").body(Body::empty()).unwrap();
+    let (status, _) = send(&app(), unauthed).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}

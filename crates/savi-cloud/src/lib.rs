@@ -11,6 +11,7 @@ pub mod auth;
 pub mod crypto;
 pub mod drive;
 pub mod error;
+pub mod frequency;
 pub mod google;
 pub mod posters;
 pub mod routes;
@@ -62,6 +63,9 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // (synthesis, word detail, stats) follow the same shape.
         .route("/v2/words/{lang}/report", get(routes::get_words_report))
         .route("/v2/words/{lang}/buckets", get(routes::get_words_buckets))
+        // Lexical coverage by frequency band (SV-22). Separate from /report,
+        // which is a hot path on every gloss decision.
+        .route("/v2/words/{lang}/distribution", get(routes::get_words_distribution))
         .route("/v2/words/mark-known", post(routes::post_mark_known))
         // Engaged learning time (SV-21). UTC buckets only — day cutoffs are
         // the client's job, where the real timezone lives.

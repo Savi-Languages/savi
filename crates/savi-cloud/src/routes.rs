@@ -272,6 +272,124 @@ pub async fn get_words_buckets(
     Ok(Json(BucketsResponse { buckets }))
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BandCoverage {
+    /// 1-based; band 1 is the commonest 1000 words of the source corpus.
+    band: u32,
+    /// e.g. "1–1000" — the RANK range, which is what the band means.
+    label: String,
+    /// Distinct reportable lemmas the band actually contains. The denominator:
+    /// far below 1000, because function words are filtered out.
+    total: u32,
+    known: u32,
+    word_box: u32,
+    new: u32,
+    /// Banded lemmas with no evidence at all — the room left to grow, and the
+    /// whole point of showing a denominator.
+    untracked: u32,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DistributionResponse {
+    bands: Vec<BandCoverage>,
+    /// Lemmas the user has met that are rarer than the shipped list reaches
+    /// (or are proper nouns / typos). Not a band — they have no denominator.
+    off_list: BandCoverage,
+    /// Present but empty until semantic domains land; declared now so adding
+    /// them is additive on the wire.
+    supersenses: Vec<serde_json::Value>,
+}
+
+/// `GET /v2/words/{lang}/distribution` — Nation-style lexical coverage.
+///
+/// Deliberately NOT folded into `/v2/words/{lang}/report`: that is a hot path
+/// hit on every gloss decision, and this would force the frequency table into
+/// each of those calls for data no glosser needs.
+///
+/// Answers `501` for a language with no shipped frequency list (currently
+/// anything but Spanish), which the UI renders as "not available for this
+/// language" rather than an error.
+pub async fn get_words_distribution(
+    State(state): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Path(lang): Path<String>,
+) -> ApiResult<Json<DistributionResponse>> {
+    let lang = base_lang(&lang);
+    let Some(analyzer) = state.analyzers.get(&lang) else {
+        return Err(ApiError::not_implemented("no analyzer for this language"));
+    };
+    let Some(bands) = crate::frequency::bands_for(&lang, analyzer.as_ref()) else {
+        return Err(ApiError::not_implemented("no frequency list for this language"));
+    };
+
+    let (encs, acts) = state.store.streams(&user, &lang).await?;
+    // The SAME projection the words report uses, so the two screens can never
+    // disagree about which bucket a lemma is in.
+    let buckets = buckets_over(&lang, &encs, &acts, |e| {
+        analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
+    });
+
+    let n = bands.band_count();
+    let mut known = vec![0u32; n];
+    let mut word_box = vec![0u32; n];
+    let mut fresh = vec![0u32; n];
+    let mut off = BandCoverage {
+        band: 0,
+        label: "off-list".into(),
+        total: 0,
+        known: 0,
+        word_box: 0,
+        new: 0,
+        untracked: 0,
+    };
+
+    for (lemma, bucket) in &buckets {
+        let slot = match bands.band_of(lemma) {
+            Some(band) => Some((band - 1) as usize),
+            None => None,
+        };
+        let (k, w, f) = match slot {
+            Some(i) => (&mut known[i], &mut word_box[i], &mut fresh[i]),
+            None => (&mut off.known, &mut off.word_box, &mut off.new),
+        };
+        match bucket {
+            Bucket::Known => *k += 1,
+            Bucket::WordBox => *w += 1,
+            Bucket::New => *f += 1,
+        }
+        if slot.is_none() {
+            off.total += 1;
+        }
+    }
+
+    let bands_out = (0..n)
+        .map(|i| {
+            let total = bands.band_sizes()[i];
+            let seen = known[i] + word_box[i] + fresh[i];
+            BandCoverage {
+                band: (i + 1) as u32,
+                label: format!("{}–{}", i * crate::frequency::BAND_SIZE + 1, (i + 1) * crate::frequency::BAND_SIZE),
+                total,
+                known: known[i],
+                word_box: word_box[i],
+                new: fresh[i],
+                // Saturating: a lemma can be banded from an inflection the
+                // user met but that the band list reached by another route,
+                // so `seen` can momentarily exceed `total`.
+                untracked: total.saturating_sub(seen),
+            }
+        })
+        .collect();
+
+    Ok(Json(DistributionResponse {
+        bands: bands_out,
+        off_list: off,
+        supersenses: Vec::new(),
+    }))
+}
+
 #[derive(Deserialize)]
 pub struct MarkKnownBody {
     lang: String,
