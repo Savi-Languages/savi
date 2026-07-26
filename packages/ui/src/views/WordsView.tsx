@@ -19,6 +19,11 @@ export default function WordsView({ onBack, embedded }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set<string>());
+  // Per-lemma reviewer proficiency (SV-20). The issue called this out as a
+  // by-product that should "even dominate" the glossing decision — so it's the
+  // one number explaining why a word does or doesn't get a label on screen,
+  // and it belongs next to the word rather than only inside the algorithm.
+  const [proficiency, setProficiency] = useState<Record<string, number>>({});
 
   useEffect(() => {
     let cancelled = false;
@@ -32,6 +37,16 @@ export default function WordsView({ onBack, embedded }: Props) {
       })
       .catch((e: unknown) => {
         if (!cancelled) setError(e instanceof Error ? e.message : String(e));
+      });
+    // Best-effort: an older cloud (or a language with no review data yet)
+    // leaves every word unscored, which renders as no badge at all.
+    api
+      .wordsProficiency(lang)
+      .then((r) => {
+        if (!cancelled) setProficiency(r.proficiency);
+      })
+      .catch(() => {
+        if (!cancelled) setProficiency({});
       });
     return () => {
       cancelled = true;
@@ -88,12 +103,14 @@ export default function WordsView({ onBack, embedded }: Props) {
             hint="seen before, not known yet"
             entries={visible(report.wordBox)}
             onKnown={markKnown}
+            proficiency={proficiency}
           />
           <LemmaSection
             title="New words"
             hint="first encounter"
             entries={visible(report.new)}
             onKnown={markKnown}
+            proficiency={proficiency}
           />
 
           {visible(report.wordBox).length === 0 && visible(report.new).length === 0 && (
@@ -113,11 +130,13 @@ function LemmaSection({
   hint,
   entries,
   onKnown,
+  proficiency,
 }: {
   title: string;
   hint: string;
   entries: LemmaSummary[];
   onKnown(entry: LemmaSummary): void;
+  proficiency: Record<string, number>;
 }) {
   if (entries.length === 0) return null;
   return (
@@ -140,6 +159,7 @@ function LemmaSection({
             <div className="syn-meta">
               <span>×{entry.exposures}</span>
               {!entry.graduationCandidate && <span>{entry.exposureDays}d</span>}
+              <ProficiencyDot value={proficiency[entry.lemma]} />
             </div>
             {entry.graduationCandidate ? (
               <button
@@ -162,5 +182,31 @@ function LemmaSection({
         ))}
       </ul>
     </section>
+  );
+}
+
+/** Reviewer proficiency as a small filled ring: how likely you are to recall
+ *  this word right now, per the FSRS replay.
+ *
+ *  Absent for a word never reviewed — genuinely different from 0%, and it
+ *  shouldn't render as an empty ring, which would read as "you failed this". */
+function ProficiencyDot({ value }: { value: number | undefined }) {
+  if (value === undefined) return null;
+  const pct = Math.round(value * 100);
+  // The same ladder the gloss threshold uses: green solid, amber slipping.
+  const color =
+    pct >= 80 ? "var(--color-success)" : pct >= 50 ? "var(--color-flag)" : "var(--color-danger)";
+  return (
+    <span
+      className="inline-flex items-center gap-1 tabular-nums"
+      title={`Reviewer estimate: ${pct}% recall right now`}
+    >
+      <span
+        className="inline-block h-2.5 w-2.5 rounded-full"
+        style={{ background: `conic-gradient(${color} ${pct}%, var(--color-surface-2) ${pct}%)` }}
+        aria-hidden
+      />
+      {pct}%
+    </span>
   );
 }

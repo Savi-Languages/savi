@@ -296,3 +296,75 @@ once: `openssl rand -base64 32`.
 **Known follow-up (not blocking):** line-flagging is disabled for
 Drive-sourced episodes (a daemon-bound flag would block the ordered offline
 queue on a daemon-less host) — revisit with a cloud flag route.
+
+---
+
+## Reviewer end-to-end (SV-20 + SV-21 + SV-22)
+
+**Why this exists.** SV-20's own checklist was written against its
+pre-renovation UI — it says "→ 🃏 → run a session", but the topbar button it
+means no longer exists (Review is a sidebar destination now), and it verified
+results by curling `/v2/review/es/overview`. Everything it wanted to check is
+now visible in the app, so this is the same check with no terminal.
+
+**Setup.** `pnpm dev:local:desktop`, signed in, learning language **es**, with
+some real Spanish capture history. A `--db` run against the real Supabase
+gives more realistic numbers; the in-memory cloud works but starts empty.
+
+### 1. Baseline — write down four numbers
+
+| Where | What to note |
+|---|---|
+| **Review** | The backlog count next to "Waiting for review", and the shape of the curve (where the mass sits). |
+| **Review** | "~N days to clear at your current pace" — this is `throughputPerDay` made legible. |
+| **Stats → Learning time** | Total for today, and whether any **Review** (purple) appears in the depth mix. |
+| **Stats → Words** | The proficiency % on two or three specific word-box words. Note the words. |
+
+### 2. Run a comprehension session
+
+Sidebar → **Review** → leave mode on *Comprehension* → **Start**.
+
+- Cards flip on Space/Enter; rate with 1–4. Multi-sense words show one focus
+  ring per sense and want a rating each.
+- A word whose label was AI-generated (no gloss was ever shown for it on
+  screen) carries an **AI** badge. Seeing a few is expected on a corpus
+  captured before gloss labels were persisted; seeing *only* AI badges means
+  labels aren't reaching the daemon — check `saviGlossing` in the extension.
+- Finish the session; the summary shows the rating spread.
+
+### 3. Verify, all in the UI
+
+| Check | Where | Expected |
+|---|---|---|
+| **Ratings left the device** | Settings | "0 events queued offline". A non-zero count that never drains means the cloud push is failing. |
+| **Ratings reached the cloud** | Review (back to setup) | Backlog is **lower**, and the curve's mass has shifted **left** — the words you just rated are no longer urgent. |
+| **The schedule actually moved** | Review → Start again | The words you just rated should **not** reappear. If they do, ratings aren't being replayed. |
+| **Proficiency updated** | Stats → Words | The words you noted in step 1 now show a **higher** %. Rating one *Again* should push its % down instead — worth doing once deliberately. |
+| **Review time was counted** | Stats → Learning time | Today's total has grown by roughly the session's length, and **Review** now appears in the depth mix. This is the SV-21 clock; it's the one signal SV-20 had no way to show. |
+| **Glossing follows proficiency** | Settings → gloss slider, then watch something | Raise the threshold → more words get labels; lower it → fewer. A word at 95% proficiency should stop being glossed. |
+
+### 4. Production mode
+
+Repeat step 2 with *Production* (meaning on the front, word on the back). It
+is scheduled separately from comprehension, so a word you know receptively can
+still be due productively — the backlog will differ between the two modes, and
+that is correct rather than a bug.
+
+**Pass criteria**
+
+- Backlog falls and the curve shifts left after a session; rated words don't
+  immediately reappear.
+- Proficiency moves in the direction of the ratings given.
+- Review time shows up in Stats.
+- Nothing stays stuck in the offline queue.
+
+**Known gaps (not blocking, from SV-20's report)**
+
+- Production mode groups per *target* lemma, so one English prompt doesn't yet
+  gather `llevar` + `cargar` on a single card.
+- Fallback gloss generation is context-free — the cloud stores no line text for
+  watch encounters (transcript-sensitivity tier).
+- Anki-seeded Known words still don't reach the cloud (pre-existing SV-18 gap),
+  so a word you know only via Anki can still appear as a review candidate.
+- Deploying to the real cloud requires the new migrations to be applied first,
+  or the extension's proficiency call falls back to buckets.
