@@ -718,8 +718,25 @@ async fn distribution_bands_the_users_words_against_the_frequency_list() {
     let off = body["offList"]["wordBox"].as_u64().unwrap() + body["offList"]["new"].as_u64().unwrap();
     assert!(banded + off >= 2, "the encountered lemmas must appear somewhere");
 
-    // Declared but empty, so adding semantic domains later is additive.
-    assert!(body["supersenses"].as_array().unwrap().is_empty());
+    // Semantic domains describe the SAME vocabulary as the bands above.
+    let senses = body["supersenses"].as_array().unwrap();
+    assert!(!senses.is_empty(), "Spanish ships a supersense map");
+    for d in senses {
+        let domain = d["domain"].as_str().unwrap();
+        assert!(domain.contains('.'), "{domain} should be a WordNet lexicographer file");
+        // The label is what the UI shows — no POS prefix, capitalised.
+        let label = d["label"].as_str().unwrap();
+        assert!(!label.contains('.'), "{label} still carries its POS prefix");
+        assert!(label.chars().next().unwrap().is_uppercase());
+    }
+    // Commonest first.
+    let totals: Vec<u64> = senses
+        .iter()
+        .map(|d| {
+            d["known"].as_u64().unwrap() + d["wordBox"].as_u64().unwrap() + d["new"].as_u64().unwrap()
+        })
+        .collect();
+    assert!(totals.windows(2).all(|w| w[0] >= w[1]), "domains must be ordered by size");
 }
 
 #[tokio::test]

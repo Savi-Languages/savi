@@ -10,7 +10,7 @@ import { useEffect, useState } from "react";
 import { describeError } from "../lib/api";
 import { api } from "../lib/instances";
 import { useAppLang } from "../lib/appLang";
-import type { BandCoverage, DistributionResponse } from "../lib/types";
+import type { BandCoverage, DistributionResponse, DomainCoverage } from "../lib/types";
 
 export default function CoverageBands() {
   const lang = useAppLang();
@@ -88,6 +88,8 @@ export default function CoverageBands() {
         ))}
       </ul>
 
+      {data.supersenses.length > 0 && <Domains domains={data.supersenses} />}
+
       {data.offList.known + data.offList.wordBox + data.offList.new > 0 && (
         <p className="text-xs text-muted">
           Plus {data.offList.known + data.offList.wordBox + data.offList.new} word
@@ -135,5 +137,46 @@ function BandRow({ band }: { band: BandCoverage }) {
         <div style={{ width: pct(band.new) }} className="bg-accent-dim" />
       </div>
     </li>
+  );
+}
+
+/** What KIND of vocabulary the user has, from WordNet's lexicographer files.
+ *
+ *  Capped at twelve: the tail is a long list of one- and two-word domains that
+ *  says nothing, and the point of this chart is the shape of someone's
+ *  interests, not an inventory. */
+function Domains({ domains }: { domains: DomainCoverage[] }) {
+  const shown = domains.slice(0, 12);
+  const max = Math.max(...shown.map((d) => d.known + d.wordBox + d.new), 1);
+
+  return (
+    <section className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-baseline gap-x-2">
+        <h2 className="text-sm font-medium text-muted">Where your words come from</h2>
+        <span className="text-xs text-muted/70">semantic domains, commonest first</span>
+      </div>
+      <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        {shown.map((d) => {
+          const total = d.known + d.wordBox + d.new;
+          return (
+            <li key={d.domain} className="flex flex-col gap-1">
+              <div className="flex items-baseline gap-2 text-sm">
+                <span className="truncate text-text">{d.label}</span>
+                <span className="ml-auto shrink-0 tabular-nums text-xs text-muted">{total}</span>
+              </div>
+              <div
+                className="flex h-2 w-full overflow-hidden rounded-full bg-surface-2"
+                role="img"
+                aria-label={`${d.label}: ${d.known} known, ${d.wordBox} learning, ${d.new} seen once`}
+              >
+                <div style={{ width: `${(d.known / max) * 100}%` }} className="bg-success" />
+                <div style={{ width: `${(d.wordBox / max) * 100}%` }} className="bg-accent" />
+                <div style={{ width: `${(d.new / max) * 100}%` }} className="bg-accent-dim" />
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }

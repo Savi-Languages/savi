@@ -16,6 +16,7 @@ pub mod google;
 pub mod posters;
 pub mod routes;
 pub mod store;
+pub mod supersense;
 
 use std::sync::Arc;
 

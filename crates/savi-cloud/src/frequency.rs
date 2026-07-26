@@ -36,6 +36,11 @@ pub const BAND_SIZE: usize = 1000;
 /// Upstream rank order, one surface form per line. See the attribution file.
 const ES_FREQUENCY: &str = include_str!("../data/frequency-es.txt");
 
+/// The same list, exposed for the supersense coverage gate — that test needs
+/// real vocabulary to measure against, and this is the realest we have.
+#[cfg(test)]
+pub(crate) const ES_FREQUENCY_FOR_TEST: &str = ES_FREQUENCY;
+
 /// lemma → band (1-based). Built once per language, on first use.
 pub struct FrequencyBands {
     by_lemma: HashMap<String, u32>,

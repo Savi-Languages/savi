@@ -462,9 +462,21 @@ export interface BandCoverage {
   untracked: number;
 }
 
+/** One WordNet semantic domain the user has vocabulary in. */
+export interface DomainCoverage {
+  /** WordNet's lexicographer file, e.g. "noun.food". */
+  domain: string;
+  /** Display form, POS prefix stripped: "Food". */
+  label: string;
+  known: number;
+  wordBox: number;
+  new: number;
+}
+
 export interface DistributionResponse {
   bands: BandCoverage[];
   /** Met, but rarer than the shipped list reaches. No denominator. */
   offList: BandCoverage;
-  supersenses: unknown[];
+  /** Commonest first. Empty for a language with no shipped domain map. */
+  supersenses: DomainCoverage[];
 }

@@ -32,7 +32,10 @@ No query params.
     { "band": 1, "label": "1–1000", "total": 872, "known": 640, "wordBox": 120, "new": 40, "untracked": 72 }
   ],
   "offList": { "band": 0, "label": "off-list", "total": 31, "known": 4, "wordBox": 9, "new": 18, "untracked": 0 },
-  "supersenses": []
+  "supersenses": [
+    { "domain": "noun.person", "label": "Person", "known": 210, "wordBox": 44, "new": 12 },
+    { "domain": "verb.motion", "label": "Motion", "known": 96, "wordBox": 31, "new": 8 }
+  ]
 }
 ```
 
@@ -44,7 +47,7 @@ No query params.
 | `bands[].known` / `wordBox` / `new` | The user's lemmas in that band, by [bucket](../README.md). |
 | `bands[].untracked` | Banded lemmas with no evidence yet — the room left to grow, and the reason a denominator is shown at all. |
 | `offList` | Lemmas the user has met that are rarer than the shipped list reaches (proper nouns, jargon, typos). Not a band: it has no meaningful denominator. |
-| `supersenses` | Present but empty until semantic domains land, so adding them is additive on the wire. |
+| `supersenses` | Semantic domains — WordNet **supersenses** — commonest first. `domain` is WordNet's lexicographer file (`noun.food`); `label` is the display form with the POS prefix stripped (`Food`). Empty for a language with no shipped map. |
 
 ## Behaviour
 
@@ -53,9 +56,13 @@ No query params.
 - **The frequency list is lemmatized at runtime**, by the same analyzer that lemmatizes the user's encounters — not pre-reduced into a committed lemma file. That makes the two sides comparable by construction: a pre-built map would be keyed by whatever the lemmatizer said the day it was generated, and every later dictionary improvement would widen a silent mismatch. The reduction runs once per process (`OnceLock`).
 - **A lemma keeps its best (lowest) band** when several of its inflections appear at different ranks — a common verb must not look rare because one inflection is.
 - **Context-free lemmatization is imprecise, harmlessly.** Banding a bare word list has no sentence to disambiguate with, so Spanish `casa` reduces to the verb `casar` rather than the noun. Both sides of the comparison run the identical reduction, so the coverage arithmetic is unaffected.
-- **Spanish only for now.** Japanese surface-form frequency is noisy; the useful analogue there is JLPT level, which is a different data source and a separate design question.
+- **Domains are computed over the same bucket map as the bands**, so the two charts on the page describe one vocabulary rather than two.
+- **One domain per lemma.** A polysemous lemma belongs to several synsets and therefore several domains; the build keeps the most frequent. An approximation — *banco* is both furniture and finance — but a distribution only reads if the parts sum to the whole.
+- **The domain map is a committed build artifact**, unlike the frequency list. A word's domain is recoverable only from a 16 MB join of Spanish WordNet against English WordNet's lexicographer assignments, so the join runs offline (`scripts/build-supersenses.mjs`). The cost is the risk the frequency bands avoid: OMW's lemma spelling and our analyzer's output can disagree. Measured coverage of the commonest 3,000 content words is **88%**, and a test fails the build below 70%.
+- **Spanish only for now.** Japanese surface-form frequency is noisy; the useful analogue there is JLPT level, which is a different data source and a separate design question. Japanese WordNet exists and is a separate import.
 
 ## Related
 
 - [`GET /v2/words/{lang}/report`](./get-words-lang-report.md) — the New/WordBox report
-- `crates/savi-cloud/data/FREQUENCY-ES-ATTRIBUTION.md` — source corpus and licence
+- `crates/savi-cloud/data/FREQUENCY-ES-ATTRIBUTION.md` — frequency corpus and licence
+- `crates/savi-cloud/data/SUPERSENSE-ES-ATTRIBUTION.md` — WordNet sources, licences, and how the join is built

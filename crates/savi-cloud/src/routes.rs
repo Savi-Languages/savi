@@ -298,9 +298,21 @@ pub struct DistributionResponse {
     /// Lemmas the user has met that are rarer than the shipped list reaches
     /// (or are proper nouns / typos). Not a band — they have no denominator.
     off_list: BandCoverage,
-    /// Present but empty until semantic domains land; declared now so adding
-    /// them is additive on the wire.
-    supersenses: Vec<serde_json::Value>,
+    /// Semantic domains (WordNet supersenses), commonest first. Empty for a
+    /// language with no shipped map.
+    supersenses: Vec<DomainCoverage>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DomainCoverage {
+    /// WordNet's lexicographer file, e.g. `noun.food`.
+    domain: String,
+    /// Display form with the POS prefix stripped, e.g. `Food`.
+    label: String,
+    known: u32,
+    word_box: u32,
+    new: u32,
 }
 
 /// `GET /v2/words/{lang}/distribution` — Nation-style lexical coverage.
@@ -384,10 +396,41 @@ pub async fn get_words_distribution(
         })
         .collect();
 
+    // Semantic domains over the SAME bucket map, so the two charts on the page
+    // describe one vocabulary rather than two.
+    let mut domains: std::collections::BTreeMap<&'static str, (u32, u32, u32)> = Default::default();
+    if let Some(senses) = crate::supersense::supersenses_for(&lang) {
+        for (lemma, bucket) in &buckets {
+            let Some(domain) = senses.domain_of(lemma) else { continue };
+            let slot = domains.entry(domain).or_default();
+            match bucket {
+                Bucket::Known => slot.0 += 1,
+                Bucket::WordBox => slot.1 += 1,
+                Bucket::New => slot.2 += 1,
+            }
+        }
+    }
+    let mut supersenses: Vec<DomainCoverage> = domains
+        .into_iter()
+        .map(|(domain, (known, word_box, new))| DomainCoverage {
+            label: crate::supersense::pretty(domain),
+            domain: domain.to_string(),
+            known,
+            word_box,
+            new,
+        })
+        .collect();
+    // Commonest first; ties on the domain name so the order is reproducible.
+    supersenses.sort_by(|a, b| {
+        (b.known + b.word_box + b.new)
+            .cmp(&(a.known + a.word_box + a.new))
+            .then_with(|| a.domain.cmp(&b.domain))
+    });
+
     Ok(Json(DistributionResponse {
         bands: bands_out,
         off_list: off,
-        supersenses: Vec::new(),
+        supersenses,
     }))
 }
 
