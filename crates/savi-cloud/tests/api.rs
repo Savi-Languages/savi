@@ -1236,7 +1236,7 @@ async fn distribution_summary_counts_the_whole_vocabulary_and_the_gain_rate() {
 
     let (_, dist) = send(&app, get("/v2/words/es/distribution")).await;
     let s = &dist["summary"];
-    assert_eq!(s["windowDays"], 30);
+    assert_eq!(s["windowDays"], 7);
     assert_eq!(s["tracked"], 3, "three distinct lemmas: {s}");
     assert_eq!(s["wordBox"], 1, "banco has two exposures");
     assert_eq!(s["new"], 2, "perro and nube have one each");
@@ -1248,17 +1248,17 @@ async fn distribution_summary_counts_the_whole_vocabulary_and_the_gain_rate() {
     let (_, list) = send(&app, get("/v2/words/es/list?limit=200")).await;
     assert_eq!(list["total"], s["tracked"]);
 
-    // Now mature a word with spaced successful reviews INSIDE the window.
-    for (i, at) in [now - 25 * DAY, now - 15 * DAY, now - 3 * DAY].into_iter().enumerate() {
+    // Now mark a word known INSIDE the window.
+    for (i, at) in [now - 3 * DAY].into_iter().enumerate() {
         send(
             &app,
             post(
                 "/v2/events",
                 serde_json::json!({
-                    "reviews": [{
-                        "id": format!("rv{i}"), "lang": "es", "lemma": "perro",
-                        "senseKey": "dog", "gloss": "dog",
-                        "direction": "comprehension", "rating": 4,
+                    "actions": [{
+                        "id": format!("mk{i}"), "kind": "marked_known", "lang": "es",
+                        "lemma": "perro", "pos": null, "source": null,
+                        "intervalDays": null,
                         "occurredAtMs": at, "createdAtMs": at
                     }]
                 }),
@@ -1269,7 +1269,39 @@ async fn distribution_summary_counts_the_whole_vocabulary_and_the_gain_rate() {
 
     let (_, after) = send(&app, get("/v2/words/es/distribution")).await;
     let s = &after["summary"];
-    assert_eq!(s["known"], 1, "spaced reviews matured perro: {s}");
-    assert_eq!(s["knownInWindow"], 1, "…and it was NOT known 30 days ago");
-    assert_eq!(s["metInWindow"], 1, "reviewing an old word is not meeting a new one");
+    assert_eq!(s["known"], 1, "perro is known now: {s}");
+    assert_eq!(s["knownInWindow"], 1, "…and it was NOT known a week ago");
+    assert_eq!(s["metInWindow"], 1, "learning an old word is not meeting a new one");
+}
+
+#[tokio::test]
+async fn a_long_ago_graduation_is_not_counted_as_this_weeks_progress() {
+    // The gain figure compares two runs of the FULL bucket rule. An earlier
+    // version compared today's (explicit evidence ∪ mature) against the
+    // window start's (mature only), so a word marked known years ago counted
+    // as newly known every single week — a progress number that congratulated
+    // the user for standing still.
+    let app = app();
+    const DAY: i64 = 86_400_000;
+    let now = savi_core::event::now_ms();
+
+    let batch = serde_json::json!({
+        "encounters": [{
+            "id":"e1","lang":"es","surface":"perro","reading":null,"pos":null,"source":null,
+            "occurredAtMs": now - 400 * DAY, "createdAtMs": now - 400 * DAY
+        }],
+        "actions": [{
+            "id":"mk-old","kind":"marked_known","lang":"es","lemma":"perro","pos":null,
+            "source":null,"intervalDays":null,
+            "occurredAtMs": now - 300 * DAY, "createdAtMs": now - 300 * DAY
+        }]
+    });
+    let (status, body) = send(&app, post("/v2/events", batch)).await;
+    assert_eq!(status, StatusCode::OK, "seed failed: {body}");
+
+    let (_, dist) = send(&app, get("/v2/words/es/distribution")).await;
+    let s = &dist["summary"];
+    assert_eq!(s["known"], 1, "still known, of course");
+    assert_eq!(s["knownInWindow"], 0, "but learned 300 days ago, not this week: {s}");
+    assert_eq!(s["metInWindow"], 0);
 }

@@ -344,10 +344,17 @@ pub struct BandCoverage {
     untracked: u32,
 }
 
-/// How many days back the "gained" figures look. A month is long enough to
-/// survive a quiet week without reading as zero progress, and short enough
-/// that the number still reflects what the user is doing now.
-const GAIN_WINDOW_DAYS: i64 = 30;
+/// How many days back the "gained" figures look.
+///
+/// A week, not a month (founder's call): the point of these two numbers is
+/// competence feedback, and feedback that arrives weekly is felt, where a
+/// 30-day figure moves too slowly to connect to anything you did. The
+/// trade-off is accepted — a quiet week shows a bare count with no gain badge
+/// rather than borrowing credit from three weeks ago.
+///
+/// The window travels in the response as `windowDays`, so the labels follow
+/// this constant and changing it needs no client edit.
+const GAIN_WINDOW_DAYS: i64 = 7;
 
 /// Headline counts for the Words tab — the same role the Total/Streak row
 /// plays on the Learning Time tab.
@@ -463,25 +470,44 @@ pub async fn get_words_distribution(
     let window_start = now - GAIN_WINDOW_DAYS * 86_400_000;
 
     // "Newly known" replays the SAME projection over the prefix of the log
-    // that existed 30 days ago and diffs the sets. A count delta would let a
+    // that existed a week ago and diffs the sets. A count delta would let a
     // word that lapsed out cancel a word that matured in, reporting "no
-    // progress" to someone who made some. Costs a second fold of the deck;
-    // this endpoint is a page load, not a hot path.
-    let known_before = {
+    // progress" to someone who made some. Costs a second pass; this endpoint
+    // is a page load, not a hot path.
+    //
+    // Both halves must be the FULL bucket rule, not just the scheduler's:
+    // comparing today's (explicit evidence ∪ mature) against a week ago's
+    // (mature only) would count every long-ago `marked_known` word as newly
+    // known, every week, forever.
+    let known_before: std::collections::HashSet<String> = {
         let encs_before: Vec<TokenEncounter> =
             encs.iter().filter(|e| e.occurred_at_ms < window_start).cloned().collect();
+        let acts_before: Vec<_> =
+            acts.iter().filter(|a| a.occurred_at_ms < window_start).cloned().collect();
         let revs_before: Vec<_> =
             reviews.iter().filter(|r| r.occurred_at_ms < window_start).cloned().collect();
+        let lemmatize = |e: &TokenEncounter| {
+            analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
+        };
+        let mut buckets_before = buckets_over(&lang, &encs_before, &acts_before, lemmatize);
         let deck_before = review::Deck::fold(
             &lang,
             &encs_before,
             &revs_before,
             review::DepthWeights::default(),
-            |e: &TokenEncounter| {
-                analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
-            },
+            lemmatize,
         );
-        review::known_lemmas(&deck_before, review::Direction::Comprehension)
+        let mature_before = review::known_lemmas(&deck_before, review::Direction::Comprehension);
+        for (lemma, bucket) in buckets_before.iter_mut() {
+            if *bucket != Bucket::Known && mature_before.contains(lemma) {
+                *bucket = Bucket::Known;
+            }
+        }
+        buckets_before
+            .into_iter()
+            .filter(|(_, b)| *b == Bucket::Known)
+            .map(|(lemma, _)| lemma)
+            .collect()
     };
 
     let inventory = savi_core::vocab::inventory_over(&lang, &encs, &acts, |e| {
