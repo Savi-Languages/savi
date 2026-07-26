@@ -533,7 +533,24 @@ export interface WordListResponse {
   generatedAt: number;
 }
 
+/** Headline counts for the Words tab — the counterpart of Learning Time's
+ *  Total/Streak strip. Counted over the WHOLE vocabulary, banded or not. */
+export interface WordsSummary {
+  known: number;
+  wordBox: number;
+  new: number;
+  /** Every lemma with any evidence — the three above summed. */
+  tracked: number;
+  /** Lemmas first met inside the window — the intake rate. */
+  metInWindow: number;
+  /** Lemmas known now that were NOT known at the window start. A set
+   *  difference, not a count delta, so a lapse can't cancel a graduation. */
+  knownInWindow: number;
+  windowDays: number;
+}
+
 export interface DistributionResponse {
+  summary: WordsSummary;
   bands: BandCoverage[];
   /** Met, but rarer than the shipped list reaches. No denominator. */
   offList: BandCoverage;

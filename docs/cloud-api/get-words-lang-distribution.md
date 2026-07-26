@@ -28,6 +28,10 @@ No query params.
 
 ```json
 {
+  "summary": {
+    "known": 574, "wordBox": 486, "new": 342, "tracked": 1402,
+    "metInWindow": 128, "knownInWindow": 37, "windowDays": 30
+  },
   "bands": [
     { "band": 1, "label": "1–1000", "startRank": 0, "endRank": 1000, "total": 872, "known": 640, "wordBox": 120, "new": 40, "untracked": 72 }
   ],
@@ -41,6 +45,9 @@ No query params.
 
 | Field | Notes |
 | --- | --- |
+| `summary` | Headline counts for the Words tab, over the user's **whole** vocabulary — banded or not. A word too rare for the frequency list is still a word you know, and a summary that excluded it would contradict the word list beneath it. This is why `summary.known` is legitimately larger than the sum of `bands[].known`. |
+| `summary.metInWindow` | Lemmas whose FIRST evidence falls inside the last `windowDays` — the intake rate, independent of how many were learned. |
+| `summary.knownInWindow` | Lemmas known now that were **not** known at the window start. Computed by replaying the same projection over the prefix of the log that existed then and diffing the SETS — a count delta would let a word that lapsed out cancel one that matured in, reporting "no progress" to someone who made some. Costs a second deck fold; this endpoint is a page load, not a hot path. |
 | `bands[].band` | 1-based. Band 1 is the commonest 1000 words of the source corpus. |
 | `bands[].label` | The **rank** range (`"1–1000"`), which is what a band means. |
 | `bands[].startRank` / `endRank` | The bin's half-open rank interval, `[startRank, endRank)`. Sent explicitly so a client can draw a histogram with ticks on the bin **edges** without re-deriving the band size — which would silently mislabel every axis the day that constant changes. `0`/`0` on `offList`, which has no place on the rank axis. |

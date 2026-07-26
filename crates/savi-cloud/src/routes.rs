@@ -344,9 +344,39 @@ pub struct BandCoverage {
     untracked: u32,
 }
 
+/// How many days back the "gained" figures look. A month is long enough to
+/// survive a quiet week without reading as zero progress, and short enough
+/// that the number still reflects what the user is doing now.
+const GAIN_WINDOW_DAYS: i64 = 30;
+
+/// Headline counts for the Words tab — the same role the Total/Streak row
+/// plays on the Learning Time tab.
+///
+/// Counted over the user's WHOLE vocabulary, not just the banded part: a word
+/// too rare for the frequency list is still a word you know, and a summary
+/// that silently excluded it would disagree with the word list underneath it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WordsSummary {
+    known: u32,
+    word_box: u32,
+    new: u32,
+    /// Every lemma with any evidence — the three above summed.
+    tracked: u32,
+    /// Lemmas first met inside the window. The intake rate.
+    met_in_window: u32,
+    /// Lemmas known NOW that were not known at the window start — computed as
+    /// a set difference rather than a count delta, so a word that decayed out
+    /// and another that matured in cannot cancel to "no progress".
+    known_in_window: u32,
+    window_days: i64,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DistributionResponse {
+    /// Headline counts + the last-30-days rates.
+    summary: WordsSummary,
     bands: Vec<BandCoverage>,
     /// Lemmas the user has met that are rarer than the shipped list reaches
     /// (or are proper nouns / typos). Not a band — they have no denominator.
@@ -425,6 +455,60 @@ pub async fn get_words_distribution(
     for (lemma, bucket) in buckets.iter_mut() {
         if *bucket != Bucket::Known && known.contains(lemma) {
             *bucket = Bucket::Known;
+        }
+    }
+
+    // ── Headline summary + the last-30-days rates ────────────────────────
+    let now = now_ms();
+    let window_start = now - GAIN_WINDOW_DAYS * 86_400_000;
+
+    // "Newly known" replays the SAME projection over the prefix of the log
+    // that existed 30 days ago and diffs the sets. A count delta would let a
+    // word that lapsed out cancel a word that matured in, reporting "no
+    // progress" to someone who made some. Costs a second fold of the deck;
+    // this endpoint is a page load, not a hot path.
+    let known_before = {
+        let encs_before: Vec<TokenEncounter> =
+            encs.iter().filter(|e| e.occurred_at_ms < window_start).cloned().collect();
+        let revs_before: Vec<_> =
+            reviews.iter().filter(|r| r.occurred_at_ms < window_start).cloned().collect();
+        let deck_before = review::Deck::fold(
+            &lang,
+            &encs_before,
+            &revs_before,
+            review::DepthWeights::default(),
+            |e: &TokenEncounter| {
+                analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
+            },
+        );
+        review::known_lemmas(&deck_before, review::Direction::Comprehension)
+    };
+
+    let inventory = savi_core::vocab::inventory_over(&lang, &encs, &acts, |e| {
+        analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
+    });
+    let met_in_window = inventory
+        .iter()
+        .filter(|e| e.first_seen_ms.is_some_and(|at| at >= window_start))
+        .count() as u32;
+
+    let mut summary = WordsSummary {
+        known: 0,
+        word_box: 0,
+        new: 0,
+        tracked: buckets.len() as u32,
+        met_in_window,
+        known_in_window: buckets
+            .iter()
+            .filter(|(lemma, b)| **b == Bucket::Known && !known_before.contains(*lemma))
+            .count() as u32,
+        window_days: GAIN_WINDOW_DAYS,
+    };
+    for bucket in buckets.values() {
+        match bucket {
+            Bucket::Known => summary.known += 1,
+            Bucket::WordBox => summary.word_box += 1,
+            Bucket::New => summary.new += 1,
         }
     }
 
@@ -518,6 +602,7 @@ pub async fn get_words_distribution(
     });
 
     Ok(Json(DistributionResponse {
+        summary,
         bands: bands_out,
         off_list: off,
         supersenses,

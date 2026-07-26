@@ -11,7 +11,12 @@ import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recha
 import { describeError } from "../lib/api";
 import { api } from "../lib/instances";
 import { useAppLang } from "../lib/appLang";
-import type { BandCoverage, DistributionResponse, DomainCoverage } from "../lib/types";
+import type {
+  BandCoverage,
+  DistributionResponse,
+  DomainCoverage,
+  WordsSummary,
+} from "../lib/types";
 
 export default function CoverageBands() {
   const lang = useAppLang();
@@ -71,6 +76,8 @@ export default function CoverageBands() {
 
   return (
     <section className="flex flex-col gap-4">
+      <Summary summary={data.summary} />
+
       <header className="flex flex-wrap items-baseline gap-x-2">
         <h2 className="text-sm font-medium text-muted">Coverage by frequency band</h2>
         <span
@@ -84,9 +91,17 @@ export default function CoverageBands() {
         >
           how much of the commonest vocabulary you've met
         </span>
+        {/* Scoped explicitly: this counts only the lemmas in the bands shown,
+            so it is legitimately smaller than the Known figure in the summary
+            above, which counts the whole vocabulary including off-list words.
+            Without the qualifier the two read as a contradiction. */}
         {totals.total > 0 && (
-          <span className="ml-auto text-sm tabular-nums text-text">
-            {totals.known} / {totals.total} known
+          <span
+            className="ml-auto cursor-help text-sm text-muted decoration-dotted underline-offset-2 hover:underline"
+            title="Counts only words inside the frequency bands charted below. The Known figure above also includes words too rare for the list — proper nouns, jargon, and anything past the top few thousand."
+          >
+            <span className="tabular-nums text-text">{totals.known}</span> of{" "}
+            <span className="tabular-nums text-text">{totals.total}</span> known in these bands
           </span>
         )}
       </header>
@@ -105,6 +120,70 @@ export default function CoverageBands() {
         </p>
       )}
     </section>
+  );
+}
+
+/** The headline row, mirroring the Learning Time tab's Total/Streak strip so
+ *  the two tabs answer their first question the same way.
+ *
+ *  Both rates are per WINDOW, not per day: "+12 in 30 days" is a number
+ *  someone can check against their own memory of the month, where "0.4/day"
+ *  is arithmetic nobody asked for. */
+function Summary({ summary }: { summary: WordsSummary }) {
+  const { known, wordBox, new: seenOnce, metInWindow, knownInWindow, windowDays } = summary;
+  return (
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <Stat
+        label="Known"
+        value={known}
+        delta={knownInWindow}
+        title={`Words whose every sense holds for 21+ days — Anki's mature-card line. ${knownInWindow} of them crossed it in the last ${windowDays} days.`}
+      />
+      <Stat
+        label="Learning"
+        value={wordBox}
+        title="Met more than once, or flagged/mined, but not yet holding for 21 days. Most of an active vocabulary lives here."
+      />
+      <Stat
+        label="Seen once"
+        value={seenOnce}
+        title="A single exposure and no deliberate evidence — first encounters that haven't repeated yet."
+      />
+      <Stat
+        label={`New in ${windowDays}d`}
+        value={metInWindow}
+        title={`Words you met for the first time in the last ${windowDays} days — your intake rate, separate from how many you've learned.`}
+      />
+    </div>
+  );
+}
+
+function Stat({
+  label,
+  value,
+  delta,
+  title,
+}: {
+  label: string;
+  value: number;
+  delta?: number;
+  title: string;
+}) {
+  return (
+    <div
+      className="cursor-help rounded-card border border-border bg-surface p-3"
+      title={title}
+    >
+      <div className="text-xs text-muted">{label}</div>
+      <div className="mt-1 flex items-baseline gap-1.5">
+        <span className="text-xl font-semibold tabular-nums">{value.toLocaleString()}</span>
+        {/* A zero delta is shown as nothing rather than "+0": on a quiet month
+            the honest signal is absence, not a decorated zero. */}
+        {delta !== undefined && delta > 0 && (
+          <span className="text-xs tabular-nums text-word-known">+{delta}</span>
+        )}
+      </div>
+    </div>
   );
 }
 

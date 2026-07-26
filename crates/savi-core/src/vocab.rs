@@ -232,6 +232,11 @@ const DAY_MS: i64 = 86_400_000;
 struct LemmaAgg {
     exposures: u64,
     exposure_days: BTreeSet<i64>,
+    /// Earliest instant this lemma appears anywhere in the log — the moment it
+    /// entered the vocabulary, which is what a "words gained" rate counts.
+    /// `None` until the first event, so a lemma known only from an import with
+    /// no timestamp doesn't claim to have been met at the epoch.
+    first_seen_ms: Option<i64>,
     last_seen_ms: i64,
     latest_known_at: Option<i64>,
     latest_box_at: Option<i64>,
@@ -257,11 +262,13 @@ fn aggregate(
         agg.exposures += 1;
         agg.exposure_days.insert(e.occurred_at_ms.div_euclid(DAY_MS));
         agg.last_seen_ms = agg.last_seen_ms.max(e.occurred_at_ms);
+        agg.first_seen_ms = Some(agg.first_seen_ms.unwrap_or(i64::MAX).min(e.occurred_at_ms));
     }
 
     for a in actions.iter().filter(|a| a.lang == lang) {
         let agg = aggs.entry(a.lemma.clone()).or_default();
         agg.last_seen_ms = agg.last_seen_ms.max(a.occurred_at_ms);
+        agg.first_seen_ms = Some(agg.first_seen_ms.unwrap_or(i64::MAX).min(a.occurred_at_ms));
         if a.is_known_evidence() {
             let cur = agg.latest_known_at.unwrap_or(i64::MIN);
             agg.latest_known_at = Some(cur.max(a.occurred_at_ms));
@@ -328,6 +335,9 @@ pub struct LemmaEntry {
     /// Distinct UTC days with an exposure — same-day repeats count once.
     pub exposure_days: u64,
     pub last_seen_ms: i64,
+    /// When this lemma first appeared in the log — the instant it entered the
+    /// vocabulary. `None` only if it has no timestamped evidence at all.
+    pub first_seen_ms: Option<i64>,
 }
 
 /// Every tracked lemma with its bucket AND its exposure history.
@@ -354,6 +364,7 @@ pub fn inventory_over(
                 exposures: agg.exposures,
                 exposure_days: agg.exposure_days.len() as u64,
                 last_seen_ms: agg.last_seen_ms,
+                first_seen_ms: agg.first_seen_ms,
             })
         })
         .collect();

@@ -1205,3 +1205,71 @@ async fn word_list_is_per_user_and_requires_auth() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["total"], 0, "another user's vocabulary is not visible: {body}");
 }
+
+#[tokio::test]
+async fn distribution_summary_counts_the_whole_vocabulary_and_the_gain_rate() {
+    // The Words tab's headline row, the counterpart of Learning Time's
+    // Total/Streak strip. It counts over the WHOLE vocabulary, not just the
+    // banded part — a word too rare for the frequency list is still a word you
+    // know, and a summary that quietly excluded it would contradict the word
+    // list underneath it.
+    let app = app();
+    const DAY: i64 = 86_400_000;
+    let now = savi_core::event::now_ms();
+
+    // Two words met long ago (outside the 30-day window), one met yesterday.
+    // "banco" gets a second exposure so it lands in word_box, not new.
+    let batch = serde_json::json!({
+        "encounters": [
+            {"id":"o1","lang":"es","surface":"banco","reading":null,"pos":null,"source":null,
+             "occurredAtMs": now - 200 * DAY, "createdAtMs": now - 200 * DAY},
+            {"id":"o2","lang":"es","surface":"banco","reading":null,"pos":null,"source":null,
+             "occurredAtMs": now - 199 * DAY, "createdAtMs": now - 199 * DAY},
+            {"id":"o3","lang":"es","surface":"perro","reading":null,"pos":null,"source":null,
+             "occurredAtMs": now - 150 * DAY, "createdAtMs": now - 150 * DAY},
+            {"id":"n1","lang":"es","surface":"nube","reading":null,"pos":null,"source":null,
+             "occurredAtMs": now - 1 * DAY, "createdAtMs": now - 1 * DAY}
+        ]
+    });
+    let (status, body) = send(&app, post("/v2/events", batch)).await;
+    assert_eq!(status, StatusCode::OK, "seed failed: {body}");
+
+    let (_, dist) = send(&app, get("/v2/words/es/distribution")).await;
+    let s = &dist["summary"];
+    assert_eq!(s["windowDays"], 30);
+    assert_eq!(s["tracked"], 3, "three distinct lemmas: {s}");
+    assert_eq!(s["wordBox"], 1, "banco has two exposures");
+    assert_eq!(s["new"], 2, "perro and nube have one each");
+    assert_eq!(s["known"], 0, "passive exposure this sparse is not maturity");
+    assert_eq!(s["metInWindow"], 1, "only nube was first met inside the window");
+
+    // The counts must agree with the word list, or the summary is lying about
+    // the rows directly beneath it.
+    let (_, list) = send(&app, get("/v2/words/es/list?limit=200")).await;
+    assert_eq!(list["total"], s["tracked"]);
+
+    // Now mature a word with spaced successful reviews INSIDE the window.
+    for (i, at) in [now - 25 * DAY, now - 15 * DAY, now - 3 * DAY].into_iter().enumerate() {
+        send(
+            &app,
+            post(
+                "/v2/events",
+                serde_json::json!({
+                    "reviews": [{
+                        "id": format!("rv{i}"), "lang": "es", "lemma": "perro",
+                        "senseKey": "dog", "gloss": "dog",
+                        "direction": "comprehension", "rating": 4,
+                        "occurredAtMs": at, "createdAtMs": at
+                    }]
+                }),
+            ),
+        )
+        .await;
+    }
+
+    let (_, after) = send(&app, get("/v2/words/es/distribution")).await;
+    let s = &after["summary"];
+    assert_eq!(s["known"], 1, "spaced reviews matured perro: {s}");
+    assert_eq!(s["knownInWindow"], 1, "…and it was NOT known 30 days ago");
+    assert_eq!(s["metInWindow"], 1, "reviewing an old word is not meeting a new one");
+}
