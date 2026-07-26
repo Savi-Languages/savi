@@ -1,6 +1,6 @@
 // SV-20 reviewer session logic — pure functions so the flow (flip, per-sense
 // focus progression, hotkeys, payload building) is unit-testable in node
-// (repo habit: views stay thin, logic lives here — like wordsReport.ts).
+// (repo habit: views stay thin, logic lives here — like playbackTracker.ts).
 
 import type { ReviewCard, ReviewDirection, ReviewRatePayload } from "./types";
 

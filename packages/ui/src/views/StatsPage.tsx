@@ -1,7 +1,6 @@
 import CoverageBands from "./CoverageBands";
 import EngagementStats from "./EngagementStats";
 import PageHeader from "./PageHeader";
-import WordsView from "./WordsView";
 import { navigate, type StatsTab } from "../lib/navigation";
 
 interface Props {
@@ -9,7 +8,11 @@ interface Props {
 }
 
 // Stats (SV-22): learning time (SV-21's data) and word distributions.
-// The charts land in M12/M13; the words tab reuses the existing view.
+//
+// The Words tab is charts only — the old lemma list (the pre-renovation "word
+// box" page) was retired at the founder's request once the reviewer took over
+// knowledge assessment. Marking a word known by hand survives where it has
+// context: the per-episode synthesis report.
 export default function StatsPage({ tab }: Props) {
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-6 p-4 md:p-6">
@@ -34,12 +37,7 @@ export default function StatsPage({ tab }: Props) {
       </nav>
 
       {tab === "time" && <EngagementStats />}
-      {tab === "words" && (
-        <div className="flex flex-col gap-6">
-          <CoverageBands />
-          <WordsView embedded />
-        </div>
-      )}
+      {tab === "words" && <CoverageBands />}
     </div>
   );
 }

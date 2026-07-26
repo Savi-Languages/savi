@@ -6,7 +6,6 @@
 
 export { default as App } from "./App";
 // Individual views are also exported so a host can compose a subset.
-export { default as WordsView } from "./views/WordsView";
 // `api` = cloud (words); `daemonApi` = local daemon (re-listen). The desktop
 // host configures daemonApi from its embedded daemon. `drive` = the user's own
 // Google Drive (audio sync); the desktop host swaps in its Tauri fetch.

@@ -3,7 +3,12 @@ import { useAppLang } from "../lib/appLang";
 import { useAudioSync } from "../lib/audioSyncSettings";
 import { loadDriveLibrary, mergeLibrary, type DriveEpisode, type LibraryEpisode } from "../lib/driveLibrary";
 import { useLibraryRevision } from "../lib/libraryRevision";
-import { displayTitle, showGroups } from "../lib/episodeDisplay";
+import {
+  compareEpisodesLatestFirst,
+  displayTitle,
+  episodeLabel,
+  showGroups,
+} from "../lib/episodeDisplay";
 import PageHeader from "./PageHeader";
 import { formatDuration } from "../lib/format";
 import { describeError } from "../lib/api";
@@ -63,24 +68,30 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
   const merged = mergeLibrary(episodes ?? [], driveEps);
   const langEpisodes = merged.filter((ep) => ep.lang == null || ep.lang === lang);
 
-  // Show filter: keyed by the STABLE platform show id where known (display
-  // names drift with the streaming profile's UI language), with sanitized-
-  // folder fallback + aliasing so pre-showId and Drive episodes of the same
-  // show land in the same group. "" = all shows; a stale selection (show gone
-  // after a language switch/delete) shows all rather than an inexplicably
-  // empty list.
-  // Seeded from the route when the user drilled into a show; the in-page
-  // <select> below still works for the "browse all" entry point.
-  const [showFilter, setShowFilter] = useState(showKey ?? "");
+  // Scope comes from the route: a show key (the shows grid is the navigation
+  // now — the old in-page dropdown duplicated it and is gone), "" for the
+  // loose episodes that belong to no show, or undefined for everything.
+  // Grouping keys on the STABLE platform show id where known (display names
+  // drift with the streaming profile's UI language), with sanitized-folder
+  // fallback + aliasing so pre-showId and Drive copies land together.
   const groups = showGroups(langEpisodes);
-  const headerTitle =
-    (showKey !== undefined && showKey !== ""
-      ? groups.options.find(([key]) => key === showKey)?.[1]
-      : undefined) ?? "Episodes";
-  const filterActive = showFilter !== "" && groups.options.some(([key]) => key === showFilter);
-  const visibleEpisodes = filterActive
-    ? langEpisodes.filter((ep) => groups.keyFor(ep) === showFilter)
-    : langEpisodes;
+  const inShow = showKey !== undefined && showKey !== "";
+  const headerTitle = inShow
+    ? (groups.options.find(([key]) => key === showKey)?.[1] ?? "Episodes")
+    : showKey === ""
+      ? "Loose episodes"
+      : "Episodes";
+  const visibleEpisodes = (
+    inShow
+      ? langEpisodes.filter((ep) => groups.keyFor(ep) === showKey)
+      : showKey === ""
+        ? langEpisodes.filter((ep) => groups.keyFor(ep) === null)
+        : langEpisodes
+  )
+    // "Latest episodes first" (the spec, verbatim): capture recency, so what
+    // you watched last night is at the top.
+    .slice()
+    .sort(compareEpisodesLatestFirst);
 
   // Load the Drive library when audio sync is on. Best-effort: a mint failure
   // (not connected on this device, revoked) just leaves the Drive list empty.
@@ -251,7 +262,15 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
       {/* The shell owns the app chrome now (SV-22); this header is just the
           drill-down's own title + back. */}
       <div className="p-4 pb-2">
-        <PageHeader title={headerTitle} onBack={onBack} />
+        <PageHeader
+          title={headerTitle}
+          subtitle={
+            visibleEpisodes.length > 0
+              ? `${visibleEpisodes.length} episode${visibleEpisodes.length === 1 ? "" : "s"}`
+              : undefined
+          }
+          onBack={onBack}
+        />
       </div>
 
       {error !== null && (
@@ -293,27 +312,12 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
               </button>
             </p>
           )}
-          {groups.options.length > 1 && (
-            <select
-              className="show-filter"
-              aria-label="Filter by show"
-              value={filterActive ? showFilter : ""}
-              onChange={(e) => setShowFilter(e.target.value)}
-            >
-              <option value="">
-                All shows — {langEpisodes.length} {langEpisodes.length === 1 ? "episode" : "episodes"}
-              </option>
-              {groups.options.map(([key, label]) => (
-                <option key={key} value={key}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          )}
           {visibleEpisodes.map((ep) => (
             <div key={`${ep.source}:${ep.id}`} className="episode-card">
               <button className="episode-open" onClick={() => onOpen(ep)}>
-                <span className="episode-title">{displayTitle(ep, groups.labelFor(ep))}</span>
+                <span className="episode-title">
+                  {inShow ? episodeLabel(ep) : displayTitle(ep, groups.labelFor(ep))}
+                </span>
                 <span className="episode-meta">
                   <span className="lang-chip">{ep.lang ?? "?"}</span>
                   <span>{ep.lineCount} lines</span>

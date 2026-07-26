@@ -142,3 +142,53 @@ export function displayTitle(
   }
   return cleaned;
 }
+
+/** The episode's own name, without its show (SV-22): inside a show's list the
+ *  show is already the page title, so "GO! Vive a tu manera S01E11" repeated
+ *  on every row is pure noise. "S01E11" when the marker parses; otherwise the
+ *  cleaned title minus a leading show prefix; never empty. */
+export function episodeLabel(ep: { id: string; title: string; show?: string | null }): string {
+  const cleaned = cleanTitle(ep.title);
+  const marker = cleaned.match(SEASON_EPISODE);
+  if (marker !== null) {
+    return `S${marker[1]}E${marker[2]}`;
+  }
+  const show = showOf(ep);
+  if (show !== null && cleaned.toLowerCase().startsWith(show.toLowerCase())) {
+    const rest = cleaned.slice(show.length).replace(/^[\s—–:-]+/, "").trim();
+    if (rest.length > 0) return rest;
+  }
+  return cleaned;
+}
+
+/** "Latest episodes first" (the SV-22 spec, verbatim): capture recency wins —
+ *  re-listening gravitates to what you just watched, and a re-watched E01
+ *  belongs at the top, not in position one-from-the-bottom. Episodes without a
+ *  timestamp (older daemons, cached summaries) fall back to their SxxEyy
+ *  marker, newest episode number first, and sort AFTER dated ones — a missing
+ *  date must not read as "brand new". */
+export function compareEpisodesLatestFirst(
+  a: { id: string; title: string; createdAtMs?: number | null },
+  b: { id: string; title: string; createdAtMs?: number | null },
+): number {
+  const aAt = a.createdAtMs ?? null;
+  const bAt = b.createdAtMs ?? null;
+  if (aAt !== null && bAt !== null && aAt !== bAt) return bAt - aAt;
+  if (aAt !== null && bAt === null) return -1;
+  if (aAt === null && bAt !== null) return 1;
+
+  const am = cleanTitle(a.title).match(SEASON_EPISODE);
+  const bm = cleanTitle(b.title).match(SEASON_EPISODE);
+  if (am !== null && bm !== null) {
+    const bySeason = Number(bm[1]) - Number(am[1]);
+    if (bySeason !== 0) return bySeason;
+    const byEpisode = Number(bm[2]) - Number(am[2]);
+    if (byEpisode !== 0) return byEpisode;
+  } else if (am !== null) {
+    return -1;
+  } else if (bm !== null) {
+    return 1;
+  }
+  // Stable, deterministic tail for markerless legacy ids.
+  return b.id.localeCompare(a.id);
+}

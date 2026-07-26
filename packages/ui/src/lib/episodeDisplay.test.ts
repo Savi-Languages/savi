@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { cleanTitle, displayTitle, showGroups, showOf } from "./episodeDisplay";
+import {
+  cleanTitle,
+  compareEpisodesLatestFirst,
+  displayTitle,
+  episodeLabel,
+  showGroups,
+  showOf,
+} from "./episodeDisplay";
 
 describe("showOf", () => {
   it("prefers the daemon's verbatim show over the sanitized folder", () => {
@@ -160,5 +167,71 @@ describe("labelFor (latest-read show name)", () => {
     expect(displayTitle({ id: "X/S01E02", title: "S01E02", show: "X Files" }, null)).toBe(
       "X Files S01E02",
     );
+  });
+});
+
+describe("episodeLabel", () => {
+  it("reduces to the season/episode marker inside a show", () => {
+    expect(
+      episodeLabel({ id: "GO Vive a tu manera/S01E11", title: "GO! Vive a tu manera S01E11" }),
+    ).toBe("S01E11");
+  });
+
+  it("strips cruft before finding the marker", () => {
+    expect(
+      episodeLabel({
+        id: "Show/S01E15",
+        title: "S01E15 Episode 15 - es - Spanish (Latin America) [CC].nfimsc",
+      }),
+    ).toBe("S01E15");
+  });
+
+  it("drops a leading show prefix when there is no marker", () => {
+    expect(
+      episodeLabel({ id: "Dark/Secrets", title: "Dark — Secrets", show: "Dark" }),
+    ).toBe("Secrets");
+  });
+
+  it("never returns empty — a title that IS the show name stays put", () => {
+    expect(episodeLabel({ id: "Dark/Dark", title: "Dark", show: "Dark" })).toBe("Dark");
+  });
+});
+
+describe("compareEpisodesLatestFirst", () => {
+  const ep = (id: string, title: string, createdAtMs?: number | null) => ({
+    id,
+    title,
+    createdAtMs,
+  });
+
+  it("puts the most recently captured episode first", () => {
+    const list = [ep("s/a", "S01E01", 100), ep("s/b", "S01E03", 300), ep("s/c", "S01E02", 200)];
+    list.sort(compareEpisodesLatestFirst);
+    expect(list.map((e) => e.title)).toEqual(["S01E03", "S01E02", "S01E01"]);
+  });
+
+  it("a re-watched early episode rises to the top", () => {
+    // The point of capture-recency ordering: re-listening gravitates to what
+    // you just watched, not to the show's chronology.
+    const list = [ep("s/e10", "S01E10", 500), ep("s/e01", "S01E01", 900)];
+    list.sort(compareEpisodesLatestFirst);
+    expect(list[0].title).toBe("S01E01");
+  });
+
+  it("undated episodes sort AFTER dated ones, by episode number descending", () => {
+    const list = [
+      ep("s/e2", "S01E02", null),
+      ep("s/e9", "S01E09", 100),
+      ep("s/e5", "S01E05", undefined),
+      ep("s/e7", "S02E01", null),
+    ];
+    list.sort(compareEpisodesLatestFirst);
+    expect(list.map((e) => e.title)).toEqual(["S01E09", "S02E01", "S01E05", "S01E02"]);
+  });
+
+  it("is deterministic for markerless legacy ids", () => {
+    const list = [ep("s/alpha", "Alpha", null), ep("s/beta", "Beta", null)];
+    list.sort(compareEpisodesLatestFirst);
+    expect(list.map((e) => e.id)).toEqual(["s/beta", "s/alpha"]);
   });
 });

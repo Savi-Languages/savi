@@ -82,6 +82,8 @@ export default function CoverageBands() {
         )}
       </header>
 
+      <Legend />
+
       <ul className="flex flex-col gap-2">
         {visible.map((band) => (
           <BandRow key={band.band} band={band} />
@@ -122,7 +124,7 @@ function BandRow({ band }: { band: BandCoverage }) {
           <span className="text-muted"> / {band.total}</span>
         </span>
         <span className="ml-auto shrink-0 tabular-nums text-xs text-muted">
-          {Math.round((band.known / total) * 100)}%
+          {Math.round((band.known / total) * 100)}% known
         </span>
       </div>
       <div
@@ -178,5 +180,31 @@ function Domains({ domains }: { domains: DomainCoverage[] }) {
         })}
       </ul>
     </section>
+  );
+}
+
+/** One swatch row explaining every bar on this tab — the bands above and the
+ *  domains below share the same four colours, so one legend covers both and
+ *  the rows themselves stay free of repeated text. */
+function Legend() {
+  const items: Array<[string, string]> = [
+    ["var(--color-success)", "known"],
+    ["var(--color-accent)", "learning"],
+    ["var(--color-accent-dim)", "seen once"],
+    ["var(--color-surface-2)", "not met yet"],
+  ];
+  return (
+    <ul className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
+      {items.map(([color, label]) => (
+        <li key={label} className="flex items-center gap-1.5">
+          <span
+            className="inline-block h-2.5 w-2.5 rounded-full border border-border"
+            style={{ background: color }}
+            aria-hidden
+          />
+          {label}
+        </li>
+      ))}
+    </ul>
   );
 }

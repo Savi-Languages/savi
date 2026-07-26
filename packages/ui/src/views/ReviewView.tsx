@@ -14,7 +14,6 @@ import { useAppLang } from "../lib/appLang";
 import { api, drainSoon, queue } from "../lib/instances";
 import { useEngagementClock } from "../lib/useEngagementClock";
 import PageHeader from "./PageHeader";
-import UrgencyCurve from "./UrgencyCurve";
 import {
   buildRatePayload,
   clampSessionSize,
@@ -178,7 +177,7 @@ export default function ReviewView({ onBack, embedded }: Props) {
     <div className={embedded ? "flex flex-col" : "screen"}>
       {embedded ? (
         <div className="p-4 pb-0 md:p-6 md:pb-0">
-          <PageHeader title="Review" subtitle="Spaced retrieval practice" />
+          <PageHeader title="Word review" subtitle="Spaced retrieval practice" onBack={onBack} />
         </div>
       ) : (
         <header className="topbar">
@@ -189,12 +188,6 @@ export default function ReviewView({ onBack, embedded }: Props) {
           )}
           <h1 className="topbar-title">Review</h1>
         </header>
-      )}
-
-      {phase.name === "setup" && embedded && (
-        <div className="px-4 pt-4 md:px-6">
-          <UrgencyCurve lang={lang} mode={mode} />
-        </div>
       )}
 
       {phase.name === "setup" && (
@@ -347,6 +340,16 @@ function CardStage({
                 >
                   <span className="review-gloss-text">{s.gloss}</span>
                   {s.generated && <span className="review-ai-badge">AI</span>}
+                  {/* The scheduler's recall estimate BEFORE this review —
+                      shown only after the flip, so it can't short-circuit the
+                      retrieval attempt. This is where per-word proficiency
+                      surfaces now that the word list is gone. */}
+                  <span
+                    className="ml-auto shrink-0 text-xs tabular-nums text-muted"
+                    title="Estimated chance you'd recall this before reviewing"
+                  >
+                    {Math.round(s.retrievability * 100)}%
+                  </span>
                 </div>
               ))}
             </div>
