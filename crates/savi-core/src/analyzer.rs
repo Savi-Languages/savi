@@ -478,6 +478,41 @@ mod tests {
     }
 
     #[test]
+    fn glossable_words_are_always_reviewable_words() {
+        // The founder's worry, concretely: "voy" is glossed on screen but — if
+        // the analyzer dropped it — could never enter review, so it would stay
+        // glossed forever with no way to learn it. The two filters must nest:
+        // anything the extension glosses has to survive `reportable_lemmas`.
+        //
+        // The extension's stoplist is SURFACE-form (ported from STOPWORDS),
+        // while this side ALSO drops conjugations whose LEMMA is a function
+        // word. That asymmetry is exactly where a word can fall through, so
+        // pin the founder's example and its neighbours.
+        let lemmas = |text: &str| -> Vec<String> {
+            EsAnalyzer.reportable_lemmas(text).into_iter().map(|t| t.lemma).collect()
+        };
+
+        // "voy" → "ir": a real content verb, kept. It can be glossed AND
+        // reviewed, so the loop closes.
+        assert_eq!(lemmas("voy"), vec!["ir"], "voy must stay reviewable");
+
+        // "fuimos" maps to BOTH `ir` and `ser`; the `ir` reading wins, so it
+        // stays reportable — and the extension must keep glossing it.
+        assert_eq!(lemmas("fuimos"), vec!["ir"]);
+
+        // Auxiliaries the extension's surface list also misses, but whose
+        // every lemma IS a stopword — dropped here, so glossing them would
+        // create permanently-labelled dead ends. The fork's
+        // SPANISH_AUXILIARY_FORMS list is generated from exactly this set.
+        for aux in ["estuvieron", "seré"] {
+            assert!(
+                lemmas(aux).is_empty(),
+                "{aux} is an auxiliary conjugation and must not be reportable"
+            );
+        }
+    }
+
+    #[test]
     fn en_analyzer_reports_content_words_and_filters_function_words() {
         let tokens = EnAnalyzer.reportable_lemmas("The quick fox is running through the garden");
         let surfaces: Vec<&str> = tokens.iter().map(|t| t.surface.as_str()).collect();
