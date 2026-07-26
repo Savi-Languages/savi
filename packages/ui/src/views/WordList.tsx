@@ -245,10 +245,57 @@ function WordRow({ word }: { word: WordListRow }) {
           <span>last seen {relativeDay(word.lastSeenMs)}</span>
           <span className={overdue ? "text-flag" : undefined}>{dueLabel(word)}</span>
         </div>
+        {/* The scheduler's own state, now that Known is defined in terms of it
+            — "holds 34d" is the number the 21-day line is compared against, so
+            hiding it would leave the bucket unexplainable. Each figure names
+            its own quantity and carries the plain-English gloss on hover. */}
+        {word.stability !== null && (
+          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted">
+            <Figure
+              label="holds"
+              value={formatDays(word.stability)}
+              title={`Stability: this memory decays to a 50/50 recall in roughly ${formatDays(
+                word.stability,
+              )}. Savi counts a word as known at 21d — Anki's mature line.`}
+            />
+            {word.difficulty !== null && (
+              <Figure
+                label="difficulty"
+                value={`${word.difficulty.toFixed(1)}/10`}
+                title="How much work each review buys for this word. Intrinsic to the item and your history with it — unlike recall, it doesn't decay while you're away."
+              />
+            )}
+            {word.urgency !== null && (
+              <Figure
+                label="urgency"
+                value={word.urgency.toFixed(2)}
+                title="How much more this word gains from being reviewed NOW rather than whenever it would come up on its own. Unitless — only the ordering is meaningful, and it's the order the flashcard queue uses."
+              />
+            )}
+          </div>
+        )}
       </div>
-      <ProficiencyMeter value={word.proficiency} />
+      <ProficiencyMeter value={word.retrievability ?? word.proficiency} />
     </li>
   );
+}
+
+/** One labelled figure — the label is the point; a bare number in a row of
+ *  numbers is noise. */
+function Figure({ label, value, title }: { label: string; value: string; title: string }) {
+  return (
+    <span title={title} className="cursor-help decoration-dotted underline-offset-2 hover:underline">
+      {label} <span className="tabular-nums text-text/80">{value}</span>
+    </span>
+  );
+}
+
+/** Stability reads as a duration, not a float: "holds 34d" beats "34.2". */
+function formatDays(days: number): string {
+  if (days < 1) return `${Math.round(days * 24)}h`;
+  if (days < 60) return `${Math.round(days)}d`;
+  if (days < 730) return `${Math.round(days / 30)}mo`;
+  return `${Math.round(days / 365)}y`;
 }
 
 /** Proficiency as a bar plus its number. The bar alone is unreadable at these
@@ -265,7 +312,10 @@ function ProficiencyMeter({ value }: { value: number }) {
       {/* "recall 61%" rather than a naked bar: the bar alone says nothing about
           what is being measured, and this one is a specific claim — the
           scheduler's probability that you'd retrieve the word right now. */}
-      <span className="text-xs text-muted">
+      <span
+        className="cursor-help text-xs text-muted decoration-dotted underline-offset-2 hover:underline"
+        title={`Retrievability: a ${pct}% chance you'd recall this word right now. Falls as time passes and jumps back up when you meet or review it.`}
+      >
         recall <span className="tabular-nums text-text/80">{pct}%</span>
       </span>
       <div

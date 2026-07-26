@@ -1112,6 +1112,17 @@ async fn word_list_rows_carry_the_columns_the_ui_shows() {
     // scheduler columns are populated rather than null.
     assert!(row["urgency"].as_f64().is_some(), "row: {row}");
     assert!(row["dueAtMs"].as_i64().is_some(), "row: {row}");
+
+    // The FSRS trio, all from the governing sense so they describe one card.
+    let stability = row["stability"].as_f64().expect("stability");
+    let difficulty = row["difficulty"].as_f64().expect("difficulty");
+    let retrievability = row["retrievability"].as_f64().expect("retrievability");
+    assert!(stability > 0.0, "stability is a positive number of days: {stability}");
+    assert!((1.0..=10.0).contains(&difficulty), "difficulty is 1-10: {difficulty}");
+    assert!((0.0..=1.0).contains(&retrievability), "retrievability is a probability");
+    // Passive exposure alone must not reach Anki's maturity line, or "known"
+    // would mean nothing — the same invariant the coverage chart relies on.
+    assert!(stability < 21.0, "three glances is not three weeks of stability");
 }
 
 #[tokio::test]

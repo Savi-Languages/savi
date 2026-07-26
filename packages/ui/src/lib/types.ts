@@ -506,6 +506,16 @@ export interface WordListRow {
   lastSeenMs: number;
   /** Exposure-weighted mean retrievability, [0, 1]. `0` with no memory state. */
   proficiency: number;
+  /** FSRS stability in days — how long the memory holds, and what the 21-day
+   *  Known line is compared against. From the GOVERNING sense (the lowest
+   *  stability one), as are `difficulty` and `retrievability`, so the three
+   *  describe one card. `null` for a word with no card. */
+  stability: number | null;
+  /** FSRS difficulty, 1 (easy) – 10 (hard). Does not decay with time. */
+  difficulty: number | null;
+  /** Recall probability for the governing sense right now — the floor, where
+   *  `proficiency` is a mean across senses. */
+  retrievability: number | null;
   /** `null` for a word the scheduler has no card for — "not reviewable" and
    *  "not urgent" are different facts, so this is nullable, not 0. */
   urgency: number | null;

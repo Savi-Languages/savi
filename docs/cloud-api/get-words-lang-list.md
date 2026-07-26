@@ -40,6 +40,9 @@ Example: `GET /v2/words/es/list?q=voy&sort=urgent&limit=20&offset=0`
       "exposureDays": 9,
       "lastSeenMs": 1753490000000,
       "proficiency": 0.42,
+      "stability": 8.4,
+      "difficulty": 6.1,
+      "retrievability": 0.38,
       "urgency": 0.87,
       "dueAtMs": 1753500000000
     }
@@ -57,6 +60,8 @@ Example: `GET /v2/words/es/list?q=voy&sort=urgent&limit=20&offset=0`
 | `words[].exposures` / `exposureDays` | Exposure count, and distinct **UTC** days with an exposure — same-day repeats count once. |
 | `words[].lastSeenMs` | Max `occurredAtMs` across the lemma's encounters and actions. |
 | `words[].proficiency` | Exposure-weighted mean retrievability across the lemma's comprehension senses, in `[0, 1]`. `0.0` when there is no memory state at all. The same number [`/proficiency`](./get-words-lang-proficiency.md) serves. |
+| `words[].stability` / `difficulty` / `retrievability` | The FSRS trio, all from the **governing sense** — the lowest-stability one, which is also the sense that decides Known. Reporting each from a different sense would describe a card that does not exist. `stability` is in days (what the 21-day Known line compares against), `difficulty` is 1–10 and does not decay, `retrievability` is the recall probability right now. `null` alongside a null `urgency`. |
+| `words[].proficiency` vs `retrievability` | Both are recall probabilities, but `proficiency` is an exposure-weighted **mean** over all senses (what the glossing decision consumes) and `retrievability` is the **floor**. They diverge exactly when a word has one strong and one weak sense. |
 | `words[].urgency` | The scheduler's urgency, or **`null`** for a word with no presentable sense. Nullable rather than `0` on purpose: *"not reviewable"* and *"not urgent"* are different facts, and the list must not imply a card exists where none does. |
 | `words[].dueAtMs` | When the weakest sense decays past the `0.9` retention line — already in the past for a word in the backlog. `null` alongside a null `urgency`. |
 | `total` | Rows matching the filters **before** paging. Drives "of N" and tells a staged loader whether another page exists. |

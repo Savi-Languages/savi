@@ -880,6 +880,17 @@ pub struct WordListRow {
     /// Exposure-weighted mean retrievability across the lemma's comprehension
     /// senses, in [0, 1]. `0.0` for a lemma with no memory state at all.
     proficiency: f64,
+    /// FSRS stability in days — how long the memory holds, and the quantity
+    /// the 21-day Known line is compared against. From the GOVERNING sense
+    /// (lowest stability), as are `difficulty` and `retrievability`, so the
+    /// three describe one card rather than three different ones.
+    stability: Option<f64>,
+    /// FSRS difficulty, 1 (easy) – 10 (hard). Intrinsic to the item; unlike
+    /// retrievability it does not decay with time.
+    difficulty: Option<f64>,
+    /// Probability of recalling the governing sense right now. Differs from
+    /// `proficiency`, which is a mean over ALL senses — this one is the floor.
+    retrievability: Option<f64>,
     /// `null` for a word the scheduler has no card for (no presentable sense),
     /// which is why the column is nullable rather than 0 — "not reviewable"
     /// and "not urgent" are different facts.
@@ -1001,6 +1012,9 @@ pub async fn get_words_list(
                 },
                 proficiency: proficiency.get(&e.lemma).copied().unwrap_or(0.0),
                 urgency: standing.map(|s| s.urgency),
+                stability: standing.map(|s| s.stability),
+                difficulty: standing.map(|s| s.difficulty),
+                retrievability: standing.map(|s| s.retrievability),
                 due_at_ms: standing.map(|s| s.due_at_ms),
                 lemma: e.lemma,
                 exposures: e.exposures,

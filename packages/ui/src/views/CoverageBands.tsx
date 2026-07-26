@@ -73,7 +73,15 @@ export default function CoverageBands() {
     <section className="flex flex-col gap-4">
       <header className="flex flex-wrap items-baseline gap-x-2">
         <h2 className="text-sm font-medium text-muted">Coverage by frequency band</h2>
-        <span className="text-xs text-muted/70">
+        <span
+          className="cursor-help text-xs text-muted/70 decoration-dotted underline-offset-2 hover:underline"
+          title={
+            "Each bin covers 1000 ranks of a Spanish subtitle frequency list, but holds fewer than 1000 bars' worth of words — two reasons. " +
+            "Inflections collapse: es/son/era/fue/ser are five of the commonest words and one lemma, counted once at its best rank. " +
+            "And function words (de, que, no, la…) are dropped everywhere in Savi, so they never enter a bin. " +
+            "What's left is the distinct content words you could actually learn, which is the only honest denominator for a coverage claim."
+          }
+        >
           how much of the commonest vocabulary you've met
         </span>
         {totals.total > 0 && (
@@ -187,7 +195,7 @@ function BandHistogram({ bands }: { bands: BandCoverage[] }) {
             tickLine={false}
             width={54}
             label={{
-              value: "words",
+              value: "content words in this bin",
               angle: -90,
               position: "insideLeft",
               fill: "var(--color-muted)",
@@ -222,8 +230,11 @@ function BandHistogram({ bands }: { bands: BandCoverage[] }) {
                       <span className="ml-auto tabular-nums text-text">{p.value as number}</span>
                     </div>
                   ))}
-                  <div className="mt-1 border-t border-border pt-1 text-right tabular-nums text-text">
-                    {row.total} words
+                  <div className="mt-1 border-t border-border pt-1 text-right text-text">
+                    <span className="tabular-nums">{row.total}</span> distinct content words
+                    <div className="text-[10px] font-normal text-muted">
+                      of 1000 ranks — inflections collapse, function words dropped
+                    </div>
                   </div>
                 </div>
               );
@@ -288,18 +299,43 @@ function Domains({ domains }: { domains: DomainCoverage[] }) {
 
 /** One swatch row explaining every bar on this tab — the bands above and the
  *  domains below share the same four colours, so one legend covers both and
- *  the rows themselves stay free of repeated text. */
+ *  the rows themselves stay free of repeated text.
+ *
+ *  Each label carries its definition on hover. "Known" in particular is not
+ *  self-evident: it means Anki's maturity line, not "you've seen it a lot",
+ *  and a reader who assumes the latter will mistrust the chart the first time
+ *  a familiar word sits outside it. */
 function Legend() {
-  const items: Array<[string, string]> = [
-    ["var(--color-success)", "known"],
-    ["var(--color-accent)", "learning"],
-    ["var(--color-accent-dim)", "seen once"],
-    ["var(--color-surface-2)", "not met yet"],
+  const items: Array<[string, string, string]> = [
+    [
+      "var(--color-word-known)",
+      "known",
+      "Every sense holds for at least 21 days — Anki's mature-card line. Reached either by marking a word known, importing a mature Anki card, or reviewing it successfully over spaced sessions. Passive exposure alone doesn't get there.",
+    ],
+    [
+      "var(--color-word-learning)",
+      "learning",
+      "Met more than once, or explicitly flagged/mined, but not yet holding for 21 days. This is where most of an active vocabulary lives.",
+    ],
+    [
+      "var(--color-word-seen)",
+      "seen once",
+      "Exactly one exposure and no deliberate evidence — a first encounter that hasn't repeated yet.",
+    ],
+    [
+      "var(--color-word-unmet)",
+      "not met yet",
+      "In the frequency list for this band, but absent from everything you've watched, reviewed or imported. The room left to grow.",
+    ],
   ];
   return (
     <ul className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
-      {items.map(([color, label]) => (
-        <li key={label} className="flex items-center gap-1.5">
+      {items.map(([color, label, definition]) => (
+        <li
+          key={label}
+          className="flex cursor-help items-center gap-1.5 decoration-dotted underline-offset-2 hover:underline"
+          title={definition}
+        >
           <span
             className="inline-block h-2.5 w-2.5 rounded-full border border-border"
             style={{ background: color }}

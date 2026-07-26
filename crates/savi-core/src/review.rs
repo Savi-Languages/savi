@@ -775,15 +775,28 @@ pub fn due_at_ms(state: &PairState) -> i64 {
 }
 
 /// One word's review standing, independent of session selection.
+///
+/// The three FSRS quantities all describe the **governing sense** — the one
+/// with the lowest stability, which is the sense that decides whether the word
+/// counts as known ([`known_lemmas`]) and the one holding it back. Reporting
+/// each from a different sense (weakest stability, weakest retrievability,
+/// hardest difficulty) would produce a row describing no card that exists.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WordStanding {
     pub urgency: f64,
-    /// Weakest presentable sense's retrievability — the same "any sense has
-    /// decayed" rule the backlog counts by.
+    /// Governing sense's stability in days — how long the memory holds. This
+    /// is the quantity [`MATURE_STABILITY_DAYS`] is compared against.
+    pub stability: f64,
+    /// Governing sense's difficulty, 1 (easy) – 10 (hard). Intrinsic to the
+    /// item and your history with it; it does not decay.
+    pub difficulty: f64,
+    /// Governing sense's retrievability — probability of recall right now.
     pub retrievability: f64,
-    /// When that weakest sense hits [`DESIRED_RETENTION`]; already past for a
-    /// word in the backlog.
+    /// EARLIEST instant any sense hits [`DESIRED_RETENTION`] — "when does this
+    /// word next need attention", so it takes the min across senses rather
+    /// than following the governing sense. Already past for a word in the
+    /// backlog.
     pub due_at_ms: i64,
 }
 
@@ -807,26 +820,47 @@ pub fn word_standings(
     let mut out: HashMap<String, WordStanding> = all
         .into_iter()
         .map(|card| {
-            let retr =
-                card.senses.iter().map(|s| s.retrievability).fold(f64::INFINITY, f64::min);
-            (card.lemma, WordStanding { urgency: card.urgency, retrievability: retr, due_at_ms: 0 })
+            // Urgency is the only field `SessionCard` carries that the deck
+            // cannot cheaply re-derive; the FSRS trio comes from the pass
+            // below, which has the `PairState`s themselves.
+            (
+                card.lemma,
+                WordStanding {
+                    urgency: card.urgency,
+                    stability: 0.0,
+                    difficulty: 0.0,
+                    retrievability: 0.0,
+                    due_at_ms: 0,
+                },
+            )
         })
         .collect();
 
-    // Second pass for the due instants: `SessionSense` carries retrievability
-    // but not the stability the inversion needs. Only lemmas already in `out`
-    // are touched, so the exclusion filter above still governs membership.
+    // Second pass over the deck: `SessionSense` exposes retrievability but not
+    // the stability and difficulty behind it. Only lemmas already in `out` are
+    // touched, so the exclusion filter above still governs membership.
     for ((lemma, dir), cards) in deck.cards.iter() {
         if *dir != direction {
             continue;
         }
         let Some(standing) = out.get_mut(lemma) else { continue };
-        let earliest = cards
-            .presentable_senses(SENSE_CAP)
+        let senses = cards.presentable_senses(SENSE_CAP);
+        // The governing sense: lowest stability. It decides `known_lemmas`, so
+        // reporting the trio from it keeps the list's numbers and the list's
+        // bucket telling one story.
+        let Some((_, weakest)) = senses
             .iter()
-            .map(|(_, state)| due_at_ms(state))
-            .min();
-        if let Some(due) = earliest {
+            .min_by(|a, b| a.1.stability.partial_cmp(&b.1.stability).unwrap_or(std::cmp::Ordering::Equal))
+        else {
+            continue;
+        };
+        standing.stability = weakest.stability;
+        standing.difficulty = weakest.difficulty;
+        standing.retrievability = retrievability(weakest, now_ms);
+        // Due is the EARLIEST across senses — "when does this word next need
+        // attention" — which need not be the governing sense's, since senses
+        // decay from different anchors.
+        if let Some(due) = senses.iter().map(|(_, state)| due_at_ms(state)).min() {
             standing.due_at_ms = due;
         }
     }
@@ -1236,6 +1270,44 @@ mod tests {
             assert!(s.due_at_ms > 0, "{lemma} has no due instant");
             assert!(s.retrievability > 0.0 && s.retrievability <= 1.0);
         }
+    }
+
+    #[test]
+    fn word_standings_report_one_card_not_three() {
+        // The trio must describe the SAME sense — the governing (lowest
+        // stability) one, which is also what `known_lemmas` judges. Mixing
+        // "weakest stability, weakest retrievability, hardest difficulty"
+        // would print a row describing no card that exists.
+        let now = 100 * DAY_MS;
+        let mut deck = Deck::default();
+        let cards = deck
+            .cards
+            .entry((String::from("llevar"), Direction::Comprehension))
+            .or_default();
+        // The weak sense is ALSO the easier one, so a row that mixed sources
+        // would report difficulty 9 next to stability 2.
+        cards.senses.insert("carry".into(), PairState { stability: 300.0, difficulty: 9.0, anchor_ms: now - DAY_MS, reviews: 4 });
+        cards.senses.insert("wear".into(), PairState { stability: 2.0, difficulty: 3.0, anchor_ms: now - DAY_MS, reviews: 1 });
+        cards.labels.insert("carry".into(), "to carry".into());
+        cards.labels.insert("wear".into(), "to wear".into());
+        cards.exposure.insert("carry".into(), 5);
+        cards.exposure.insert("wear".into(), 5);
+
+        let wear = cards.senses["wear"];
+        let earliest = cards.senses.values().map(due_at_ms).min().unwrap();
+
+        let standings = word_standings(&deck, Direction::Comprehension, now, 20.0, |_| false);
+        let s = &standings["llevar"];
+        assert_eq!(s.stability, 2.0, "governing sense is the least stable one");
+        assert_eq!(s.difficulty, 3.0, "…and its difficulty comes from the same card");
+        assert!(
+            (s.retrievability - retrievability(&wear, now)).abs() < 1e-12,
+            "…as does its retrievability"
+        );
+
+        // Due is deliberately the EARLIEST across senses, not the governing
+        // sense's — it answers "when does this word next need attention".
+        assert_eq!(s.due_at_ms, earliest);
     }
 
     #[test]
