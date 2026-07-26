@@ -31,6 +31,13 @@ export interface UseEngagementClockOptions {
   /** Whether media is advancing. Omit for surfaces with no media (a reviewer),
    *  which then count purely on interaction recency. */
   playing?: () => boolean;
+  /** Whether the media has ever played, and whether it has finished. Omit for
+   *  a surface with no media: presence alone is the activity there. Supplying
+   *  them stops paused-but-present time counting before the first play or
+   *  after the end — sitting on a loaded-but-unstarted episode is not
+   *  listening to it. */
+  everPlayed?: () => boolean;
+  ended?: () => boolean;
   /** Master switch — a paused/idle surface still needs the clock mounted so it
    *  can flush, so this gates accrual rather than the hook itself. */
   enabled?: boolean;
@@ -90,6 +97,8 @@ export function useEngagementClock(options: UseEngagementClockOptions): { sample
         visible: document.visibilityState === "visible",
         focused: document.hasFocus(),
         lastInteractionAt,
+        everPlayed: o.everPlayed?.(),
+        ended: o.ended?.(),
       });
     };
     sampleRef.current = sample;

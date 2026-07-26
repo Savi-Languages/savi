@@ -83,6 +83,10 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       const a = audioRef.current;
       return a !== null && !a.paused && !a.ended && a.readyState >= 2;
     },
+    // Sitting on a loaded-but-unstarted episode, or on one that has finished,
+    // is not relistening — even with the tab focused and the mouse moving.
+    everPlayed: () => (audioRef.current?.played.length ?? 0) > 0,
+    ended: () => audioRef.current?.ended ?? false,
   });
   const trackerRef = useRef<PlaybackTracker | null>(null);
   const linesRef = useRef<SidecarLine[]>([]);
