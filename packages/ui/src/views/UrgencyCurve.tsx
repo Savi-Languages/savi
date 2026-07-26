@@ -23,9 +23,19 @@ interface Props {
 /** Gaussian kernel smoothing over evenly-spaced bins.
  *
  *  Raw 20-bin counts are spiky enough that the eye reads the noise instead of
- *  the shape. Sigma is in bins; ~1.2 keeps a genuine cluster visible while
- *  flattening single-bin jitter. */
-function smooth(counts: number[], sigma = 1.2): number[] {
+ *  the shape. Sigma is in bins.
+ *
+ *  **0.5, not 1.2.** At 1.2 the kernel spans ±4 bins and the centre carries
+ *  only about a third of the weight, so a genuine cliff — the founder's real
+ *  data drops 240 → 19 in the last bin — was drawn as a flat line. That is not
+ *  smoothing noise, it is deleting the single most informative feature of the
+ *  chart. At 0.5 the centre keeps ~66% and neighbours ~25% each: single-bin
+ *  jitter still softens, but a real edge stays an edge.
+ *
+ *  The curve's `type="monotone"` interpolation does the rest of the visual
+ *  smoothing without touching the values, which is the honest division of
+ *  labour — shape from the renderer, numbers from the server. */
+export function smooth(counts: number[], sigma = 0.5): number[] {
   const radius = Math.ceil(sigma * 3);
   const weights: number[] = [];
   for (let d = -radius; d <= radius; d++) {
@@ -70,8 +80,18 @@ export default function UrgencyCurve({ lang, mode }: Props) {
   const points = useMemo(() => {
     if (!data) return [];
     const smoothed = smooth(data.histogram.map((b) => b.count));
+    const last = Math.max(data.histogram.length - 1, 1);
     return data.histogram.map((bin, i) => ({
-      x: (bin.urgencyMin + bin.urgencyMax) / 2,
+      // Bin POSITION, normalized — not the raw urgency value.
+      //
+      // Urgency is a model-internal quantity with no unit and no fixed range
+      // (`expected_post_review_stability(now) − …(t_alt)`, which for a real
+      // deck lands somewhere around 0.6 but could be anything). Plotting it
+      // against a hardcoded [0, 1] domain left the curve filling only ~62% of
+      // the chart and stranded the axis labels in the empty part. The bins are
+      // equal-width by construction, so their index IS the x axis, and the
+      // ends then mean exactly what the labels say.
+      x: i / last,
       density: smoothed[i],
       count: bin.count,
     }));
@@ -113,27 +133,22 @@ export default function UrgencyCurve({ lang, mode }: Props) {
         )}
       </div>
 
-      <div className="h-36 w-full">
+      <div className="h-32 w-full">
         <ResponsiveContainer width="100%" height="100%">
-          {/* Room at both edges for the 0 and 1 tick labels, which are
-              centred on the axis ends and would otherwise be clipped. */}
-          <AreaChart data={points} margin={{ top: 4, right: 30, bottom: 0, left: 6 }}>
+          {/* Zero margins: the axis labels live in their own row below, so the
+              curve is free to run edge to edge. Recharts centres a tick label
+              on its tick, so keeping them inside meant either clipping the
+              end labels or reserving margin the curve then couldn't use. */}
+          <AreaChart data={points} margin={{ top: 4, right: 0, bottom: 0, left: 0 }}>
             <defs>
               <linearGradient id="urgency-fill" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor="var(--color-flag)" stopOpacity={0.55} />
                 <stop offset="100%" stopColor="var(--color-flag)" stopOpacity={0.05} />
               </linearGradient>
             </defs>
-            <XAxis
-              dataKey="x"
-              type="number"
-              domain={[0, 1]}
-              ticks={[0, 0.5, 1]}
-              tick={{ fill: "var(--color-muted)", fontSize: 11 }}
-              tickFormatter={(v: number) => (v === 0 ? "can wait" : v === 1 ? "urgent" : "")}
-              axisLine={{ stroke: "var(--color-border)" }}
-              tickLine={false}
-            />
+            {/* The domain now matches the data exactly, so the curve spans the
+                full width and its ends are the axis's ends. */}
+            <XAxis dataKey="x" type="number" domain={[0, 1]} hide />
             <YAxis hide />
             <Tooltip
               cursor={{ stroke: "var(--color-border)" }}
@@ -158,6 +173,10 @@ export default function UrgencyCurve({ lang, mode }: Props) {
             />
           </AreaChart>
         </ResponsiveContainer>
+      </div>
+      <div className="flex justify-between text-xs text-muted" aria-hidden>
+        <span>can wait</span>
+        <span>urgent</span>
       </div>
     </section>
   );
