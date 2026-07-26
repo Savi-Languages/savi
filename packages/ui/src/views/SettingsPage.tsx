@@ -29,6 +29,7 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
   const [queued, setQueued] = useState(0);
   const [status, setStatus] = useState<string | null>(null);
   const [glossThreshold, setGlossThreshold] = useState(DEFAULT_GLOSS_THRESHOLD);
+  const [deliberateApps, setDeliberateApps] = useState("");
   // App-wide language mode — filters words, episodes, everything.
   const lang = useAppLang();
   // A stored value may predate the fixed list (or be hand-edited) — keep it
@@ -44,6 +45,12 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
         const value = res.settings?.["review"]?.value as { glossThreshold?: unknown } | undefined;
         const raw = value?.glossThreshold;
         if (typeof raw === "number" && raw > 0 && raw < 1) setGlossThreshold(raw);
+        const engagement = res.settings?.["engagement"]?.value as
+          | { deliberateApps?: unknown }
+          | undefined;
+        if (typeof engagement?.deliberateApps === "string") {
+          setDeliberateApps(engagement.deliberateApps);
+        }
       })
       .catch(() => {});
   }, []);
@@ -109,6 +116,32 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
         <p className="text-sm text-muted">
           Subtitles show a translation label for words the reviewer estimates you'd recall
           less confidently than this. Lower = fewer labels, more retrieval practice.
+        </p>
+      </section>
+
+      <section className="flex flex-col gap-2 rounded-card border border-border bg-surface p-4">
+        <label htmlFor="savi-deliberate-apps" className="text-sm font-medium">
+          Apps that count as deliberate practice
+        </label>
+        <input
+          id="savi-deliberate-apps"
+          type="text"
+          value={deliberateApps}
+          placeholder="com.rosettastone"
+          onChange={(e) => setDeliberateApps(e.target.value)}
+          // Written on blur, not per keystroke: this is a last-write-wins
+          // roaming setting, and a PUT per character would race itself.
+          onBlur={() =>
+            void api
+              .putSetting("engagement.deliberateApps", deliberateApps.trim(), Date.now())
+              .catch(() => {})
+          }
+          className="min-h-11 w-full rounded-[10px] border border-border bg-surface-2 px-3 text-text"
+        />
+        <p className="text-sm text-muted">
+          Comma-separated app ids. Audio Savi hears from these counts as focused practice
+          rather than background listening — the system tap can't tell a drill from a
+          playlist, so you name the difference. Applies to past sessions too.
         </p>
       </section>
 

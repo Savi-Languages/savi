@@ -361,6 +361,7 @@ separately, so its backlog will differ from comprehension — that is correct.
 | Proficiency updated | Next session's card backs | A word rated *Good/Easy* shows a **higher** expected-recall % when it next appears; one rated *Again* comes back soon with a **lower** %. |
 | Review time was counted | Stats → Learning time | Total grew by roughly the session length and **Review** appears in the depth mix. (The SV-21 clock — a signal SV-20 had no way to show.) |
 | Ambient time (Rosetta Stone etc.) | Stats → Learning time | With ambient capture running, use Rosetta Stone (or any target-language audio app) for a few minutes → **Ambient** appears in the depth mix, credited for the prompts *and* the thinking pauses between them (silence over a minute ends the run). Requires the OS tap (macOS Screen/Audio Recording permission) and an analyzable detected language. |
+| Rosetta reads as practice | Settings → deliberate apps, then Stats | Put `com.rosettastone` (confirm the real bundle id) in "Apps that count as deliberate practice" → that time moves from **Ambient** to **Review** in the depth mix, including sessions already recorded. |
 | Glossing follows proficiency | Settings slider, then watch something | Raise the threshold → more labels; lower → fewer. A word at 95% should stop being glossed. |
 
 ### First-run caveats — expected, not bugs

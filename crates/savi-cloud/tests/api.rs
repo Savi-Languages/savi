@@ -902,3 +902,65 @@ async fn a_just_seen_word_reads_known_and_this_is_intended() {
         + body["offList"]["known"].as_u64().unwrap();
     assert_eq!(known, 1);
 }
+
+#[tokio::test]
+async fn deliberate_apps_reclassify_ambient_time_as_practice() {
+    // Founder request: time in Rosetta Stone should read as deliberate
+    // practice, not background noise. The tap can't tell those apart, so the
+    // user names the app and the projection re-reads history.
+    let app = app();
+    let t0 = 1_753_189_200_000i64;
+    let session = |id: &str, source: &str| {
+        serde_json::json!({
+            "id": id, "kind": "ambient", "lang": "es", "source": source,
+            "engagedMs": 300_000, "startedAtMs": t0, "endedAtMs": t0 + 300_000,
+            "tzOffsetMin": 0, "createdAtMs": t0 + 300_000
+        })
+    };
+    send(
+        &app,
+        post(
+            "/v2/events",
+            serde_json::json!({
+                "sessions": [
+                    session("s1", "ambient:com.rosettastone.Learn"),
+                    session("s2", "ambient:com.spotify.client"),
+                ]
+            }),
+        ),
+    )
+    .await;
+
+    let window = format!("/v2/stats/engagement?fromMs={}&toMs={}", t0 - 1, t0 + 3_600_000);
+
+    // Without the setting both are ambient.
+    let (_, before) = send(&app, get(&window)).await;
+    assert_eq!(before["totals"]["ambientMs"], 600_000);
+    assert_eq!(before["totals"]["flashcardMs"], 0);
+
+    // Naming the app re-reads the SAME stored events.
+    let (status, _) = send(
+        &app,
+        Request::builder()
+            .method("PUT")
+            .uri("/v2/settings/engagement.deliberateApps")
+            .header(header::AUTHORIZATION, "Bearer dev:leon")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::json!({ "value": "com.rosettastone", "updatedAtMs": t0 }).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (_, after) = send(&app, get(&window)).await;
+    assert_eq!(after["totals"]["flashcardMs"], 300_000, "Rosetta reads as practice");
+    assert_eq!(after["totals"]["ambientMs"], 300_000, "Spotify stays ambient");
+
+    // The bundle-id match is a case-insensitive prefix, so naming the vendor
+    // covers its apps without listing each one.
+    let sources: Vec<&str> =
+        after["topSources"].as_array().unwrap().iter().map(|s| s["source"].as_str().unwrap()).collect();
+    assert!(sources.contains(&"ambient:com.rosettastone.Learn"), "provenance is untouched");
+}

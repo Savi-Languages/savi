@@ -77,6 +77,14 @@ Note in the example that **one episode appears twice**, as `watch` and as `liste
 - **The 730-day ceiling** is the one unbounded-work surface here, so it is enforced rather than assumed of well-behaved clients.
 - **Unrelated but worth knowing:** `exposureDays` on the words report predates this and still counts **UTC** days, so the two surfaces can disagree about a late-evening session west of UTC.
 
+## Per-app reclassification
+
+Sessions with `kind: "ambient"` whose `source` (`ambient:<bundleId>`) matches the user's `engagement.deliberateApps` setting are reported as **`flashcard`** instead — deliberate practice rather than background listening.
+
+The OS tap hears an app; it cannot tell a drill from a playlist, so the user names the deliberate ones. The setting is a **comma-separated string** (the settings store decomposes values into typed scalar leaves and rejects arrays), matched case-insensitively as a **bundle-id prefix**, so `com.rosettastone` covers every app that vendor ships.
+
+This is a read-time projection: stored events are never rewritten, so editing the list re-reads existing history rather than migrating it. `topSources` keeps the original `ambient:` provenance, which is how you can still see *which* app the time came from.
+
 ## Related
 
 - [`engagement_sessions`](../database/engagement_sessions.md) — the table

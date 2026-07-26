@@ -7,7 +7,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useAppLang } from "../lib/appLang";
 import { describeError } from "../lib/api";
-import { api } from "../lib/instances";
+import { api, daemonApi } from "../lib/instances";
+import { buildSourceNames, EMPTY_SOURCE_NAMES, sourceLabel, type SourceNames } from "../lib/sourceLabel";
 import { formatDuration, KIND_FIELD, KIND_META, kindColors } from "../lib/kindPalette";
 import type { ActivityKind } from "../lib/engagementClock";
 import {
@@ -35,6 +36,22 @@ export default function EngagementStats() {
   const [loading, setLoading] = useState(true);
 
   const timeZone = useMemo(() => currentTimeZone(), []);
+  // Names for the "where the time went" rows. One shot, best-effort: web has
+  // no daemon, and sourceLabel degrades to a platform-and-id label there.
+  const [names, setNames] = useState<SourceNames>(EMPTY_SOURCE_NAMES);
+  useEffect(() => {
+    if (!daemonApi.hasBaseUrl) return;
+    let alive = true;
+    daemonApi
+      .getEpisodes()
+      .then((r) => {
+        if (alive) setNames(buildSourceNames(r.episodes));
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   // The window is derived from the viewer's own local midnights, then sent as
   // UTC instants — "the last 30 days" is a calendar idea, and the calendar
@@ -134,7 +151,7 @@ export default function EngagementStats() {
           </Card>
           {report && report.topSources.length > 0 && (
             <Card title="Where the time went">
-              <TopSources report={report} />
+              <TopSources report={report} names={names} />
             </Card>
           )}
         </>
@@ -302,7 +319,7 @@ function DepthMix({ days }: { days: LocalDay[] }) {
 
 /** Top provenances. The same episode can appear twice, at two depths — that's
  *  the point of splitting `watch` from `listen`, so it isn't merged away. */
-function TopSources({ report }: { report: EngagementReport }) {
+function TopSources({ report, names }: { report: EngagementReport; names: SourceNames }) {
   const colors = kindColors();
   const rows = report.topSources.slice(0, 8);
   const max = Math.max(...rows.map((r) => r.engagedMs), 1);
@@ -312,7 +329,7 @@ function TopSources({ report }: { report: EngagementReport }) {
       {rows.map((row) => (
         <li key={`${row.source}:${row.kind}`} className="flex flex-col gap-1">
           <div className="flex items-baseline gap-2 text-sm">
-            <span className="truncate text-text">{prettySource(row.source)}</span>
+            <span className="truncate text-text">{sourceLabel(row.source, names)}</span>
             <span className="shrink-0 text-xs text-muted">{KIND_META[row.kind].label}</span>
             <span className="ml-auto shrink-0 tabular-nums text-muted">
               {formatDuration(row.engagedMs)}
@@ -330,9 +347,4 @@ function TopSources({ report }: { report: EngagementReport }) {
   );
 }
 
-/** `watch:netflix:80209013` → `netflix:80209013`; `relisten:Show/S01E01` →
- *  `Show/S01E01`. The kind is shown separately, so repeating it is noise. */
-function prettySource(source: string): string {
-  const cut = source.indexOf(":");
-  return cut === -1 ? source : source.slice(cut + 1);
-}
+

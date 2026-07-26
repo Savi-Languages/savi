@@ -8,8 +8,8 @@ use axum::extract::{Path, Query, State};
 use axum::Json;
 use savi_core::encounter::{LearningAction, TokenEncounter};
 use savi_core::engagement::{
-    bucket_over, top_sources_over, totals_over, EngagementBucket, EngagementByKind, SourceTotal,
-    DEFAULT_BUCKET_MS,
+    bucket_over, top_sources_over, totals_over, ActivityKind, EngagementBucket, EngagementByKind,
+    SourceTotal, DEFAULT_BUCKET_MS,
 };
 use savi_core::event::now_ms;
 use savi_core::review;
@@ -66,6 +66,21 @@ pub async fn get_words_report(
         None => report_over(&lang, &encs, &acts, |_| None),
     };
     Ok(Json(report))
+}
+
+/// The user's deliberate-practice app list, lowercased.
+///
+/// Stored as a COMMA-SEPARATED STRING, not an array: the SV-16 settings
+/// decomposition flattens values into typed scalar leaves and rejects arrays
+/// outright (`flatten` returns an error for them).
+async fn deliberate_apps(state: &Arc<AppState>, user: &str) -> Vec<String> {
+    let Ok(settings) = state.store.settings(user).await else { return Vec::new() };
+    let Some(row) = settings.get("engagement") else { return Vec::new() };
+    let raw = row.value.get("deliberateApps").and_then(|v| v.as_str()).unwrap_or("");
+    raw.split(',')
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect()
 }
 
 /// Longest window the stats read will serve. The only unbounded-work surface
@@ -127,7 +142,30 @@ pub async fn get_stats_engagement(
         return Err(ApiError::bad_request("bucketMs must be positive"));
     }
 
-    let sessions = state.store.sessions(&user, q.lang.as_deref(), q.from_ms, q.to_ms).await?;
+    let mut sessions = state.store.sessions(&user, q.lang.as_deref(), q.from_ms, q.to_ms).await?;
+
+    // Per-app reclassification (founder request). The OS tap cannot tell an
+    // app that drills you from one playing background music — both are just
+    // audio — so the user names the deliberate ones and this re-projects them
+    // at READ time. The stored events are untouched: changing the list
+    // reinterprets history rather than rewriting it, which is the whole reason
+    // Level 2 is recomputed rather than stored.
+    let deliberate = deliberate_apps(&state, &user).await;
+    if !deliberate.is_empty() {
+        for s in sessions.iter_mut() {
+            if s.kind != ActivityKind::Ambient {
+                continue;
+            }
+            let Some(bundle) = s.source.as_deref().and_then(|x| x.strip_prefix("ambient:")) else {
+                continue;
+            };
+            let bundle = bundle.to_ascii_lowercase();
+            if deliberate.iter().any(|app| bundle.starts_with(app.as_str())) {
+                s.kind = ActivityKind::Flashcard;
+            }
+        }
+    }
+
     Ok(Json(EngagementReport {
         buckets: bucket_over(&sessions, bucket_ms),
         bucket_ms,
