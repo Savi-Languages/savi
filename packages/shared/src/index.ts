@@ -73,9 +73,17 @@ export interface TokenEncounter {
   reading: string | null;
   pos: string | null;
   source: string | null;
+  /** How the token was encountered w.r.t. translation aid (SV-12/13):
+   *  "bare" = unaided (a retrieval opportunity), "glossed" = inline label
+   *  shown unprompted (passive), "hover_glossed" = revealed on demand
+   *  (active lookup). Absent in pre-gloss events (Rust default: bare). */
+  encounterContext?: EncounterContext;
   occurredAtMs: number;
   createdAtMs: number;
 }
+
+/** Mirror of savi-core's EncounterContext (snake_case canonical strings). */
+export type EncounterContext = "bare" | "glossed" | "hover_glossed";
 
 export type ActionKind = "mined" | "flagged" | "anki_seed" | "marked_known";
 

@@ -1,0 +1,144 @@
+// Display names for library episodes. Stored titles come from streaming-site
+// subtitle-track names and can carry cruft ("S01E15 Episode 15 - es - Spanish
+// (Latin America) [CC].nfimsc"); the show lives in the library id's folder
+// component ("Go Live Your Way/S01E15 …"). These helpers are pure display
+// derivations — stored metadata is never rewritten.
+
+/** The capture-side placeholder folder for shows we couldn't identify. */
+const UNKNOWN_SHOW = "unknown show";
+
+/** The episode's show: the VERBATIM captured name when the daemon knows it
+ *  ("Go! Live Your Way"), else the id's (sanitized) folder component. Null
+ *  for flat/legacy ids and the "Unknown Show" placeholder. */
+export function showOf(ep: { id: string; show?: string | null }): string | null {
+  const verbatim = ep.show?.trim();
+  if (verbatim !== undefined && verbatim.length > 0 && verbatim.toLowerCase() !== UNKNOWN_SHOW) {
+    return verbatim;
+  }
+  const slash = ep.id.indexOf("/");
+  if (slash <= 0) return null;
+  const show = ep.id.slice(0, slash).trim();
+  if (show.length === 0 || show.toLowerCase() === UNKNOWN_SHOW) return null;
+  return show;
+}
+
+/** The id's (sanitized) show folder — identical for an episode and its Drive
+ *  copy. The NAME-level grouping fallback. */
+export function showKeyOf(ep: { id: string }): string | null {
+  const slash = ep.id.indexOf("/");
+  if (slash <= 0) return null;
+  const key = ep.id.slice(0, slash).trim();
+  if (key.length === 0 || key.toLowerCase() === UNKNOWN_SHOW) return null;
+  return key;
+}
+
+export interface ShowGroups {
+  /** Group key for an episode, or null when it belongs to no show. */
+  keyFor(ep: ShowGroupEpisode): string | null;
+  /** The group's display label for this episode — the freshest verbatim show
+   *  name any member carries — or null when it belongs to no group. Rows use
+   *  it so pre-rename and Drive-only episodes display the latest-read name. */
+  labelFor(ep: ShowGroupEpisode): string | null;
+  /** Distinct groups, label-sorted: [key, display label]. */
+  options: Array<[string, string]>;
+}
+
+type ShowGroupEpisode = { id: string; show?: string | null; showId?: string | null };
+
+/**
+ * Show grouping for the library filter. Keys prefer the STABLE platform
+ * `showId` (display names drift when e.g. the Netflix profile language
+ * changes); episodes without one (older captures, Drive copies, sites with
+ * no id) key by their sanitized show folder — and when any episode ties a
+ * folder to a `showId`, that folder ALIASES to the id, so pre-showId
+ * episodes of the same show land in the same group. Labels use the verbatim
+ * captured name where known.
+ */
+export function showGroups(episodes: ShowGroupEpisode[]): ShowGroups {
+  // Folder → showId aliases, from episodes that carry both.
+  const aliases = new Map<string, string>();
+  for (const ep of episodes) {
+    const folder = showKeyOf(ep);
+    const showId = ep.showId?.trim();
+    if (folder !== null && showId) aliases.set(folder, showId);
+  }
+
+  const keyFor = (ep: ShowGroupEpisode): string | null => {
+    const showId = ep.showId?.trim();
+    if (showId) return showId;
+    const folder = showKeyOf(ep);
+    if (folder === null) return null;
+    return aliases.get(folder) ?? folder;
+  };
+
+  // Best label per group, by precedence: a verbatim name from a showId-bearing
+  // episode (a capture that read the show's CURRENT display name — the daemon
+  // keeps these in sync at the latest-read name) beats a plain verbatim name,
+  // which beats a sanitized folder label.
+  const labels = new Map<string, string>();
+  const ranks = new Map<string, number>();
+  for (const ep of episodes) {
+    const key = keyFor(ep);
+    if (key === null) continue;
+    const label = showOf(ep);
+    const verbatim = label !== null && label !== showKeyOf(ep);
+    const rank = verbatim ? (ep.showId?.trim() ? 2 : 1) : 0;
+    if (!labels.has(key) || rank > (ranks.get(key) ?? 0)) {
+      labels.set(key, label ?? showKeyOf(ep) ?? key);
+      ranks.set(key, rank);
+    }
+  }
+
+  const labelFor = (ep: ShowGroupEpisode): string | null => {
+    const key = keyFor(ep);
+    return key === null ? null : (labels.get(key) ?? null);
+  };
+
+  const options: Array<[string, string]> = [...labels.entries()].sort((a, b) =>
+    a[1].localeCompare(b[1])
+  );
+  return { keyFor, labelFor, options };
+}
+
+// Trailing subtitle-container extension (incl. Netflix's .nfimsc IMSC files).
+const EXTENSION_TAIL = /\.(?:srt|vtt|ass|ssa|sub|ttml|dfxp|nfimsc)$/i;
+// Netflix-style track-label tail: " - es - Spanish (Latin America) [CC]".
+// Anchored on the " - xx - " language-code segment so a real title's dashes
+// are never eaten.
+const TRACK_LABEL_TAIL = /\s+-\s+[A-Za-z]{2,3}(?:-[A-Za-z]{2,4})?\s+-\s+[^-]*$/;
+// A bare parenthesized language label, optionally followed by [CC].
+const LANGUAGE_TAIL = /\s*\([A-Za-z][A-Za-z ]*\)\s*(?:\[CC\])?$/;
+// The canonical season/episode marker.
+const SEASON_EPISODE = /\bS(\d{1,3})E(\d{1,4})\b/i;
+
+/** The title minus subtitle-file cruft; the raw title when stripping would
+ *  leave nothing. */
+export function cleanTitle(title: string): string {
+  const cleaned = title
+    .replace(EXTENSION_TAIL, "")
+    .replace(TRACK_LABEL_TAIL, "")
+    .replace(LANGUAGE_TAIL, "")
+    .trim();
+  return cleaned.length > 0 ? cleaned : title.trim();
+}
+
+/** The human display name: "<Show> S01E15" when both the show and a
+ *  season/episode marker are known; otherwise the best available parts.
+ *  `showOverride` (e.g. the group's freshest label from [`showGroups`])
+ *  replaces the episode's own show so a renamed show reads uniformly. */
+export function displayTitle(
+  ep: { id: string; title: string; show?: string | null },
+  showOverride?: string | null,
+): string {
+  const show = showOverride?.trim() || showOf(ep);
+  const cleaned = cleanTitle(ep.title);
+  const marker = cleaned.match(SEASON_EPISODE);
+
+  if (show !== null && marker !== null) {
+    return `${show} S${marker[1]}E${marker[2]}`;
+  }
+  if (show !== null && !cleaned.toLowerCase().startsWith(show.toLowerCase())) {
+    return `${show} — ${cleaned}`;
+  }
+  return cleaned;
+}

@@ -20,7 +20,8 @@
 | `surface` | TEXT | no | The word exactly as captured — its **surface** form (e.g. `話した`), not the dictionary **lemma**. Reducing surface → lemma is a Level-2 step done at read time, never stored here. |
 | `reading` | TEXT | yes | Optional analyzer hint captured at Level 1 (e.g. a JP reading). Never authoritative. |
 | `pos` | TEXT | yes | Optional POS hint from the capture-time tokenizer (noise filtering). |
-| `source` | TEXT | yes | Provenance, e.g. `ambient:Spotify` or `episode:<id>:line:<n>`. Heard-vs-read modality is a property of the source, not a separate kind. |
+| `source` | TEXT | yes | Provenance: `ambient:<bundleId>` (always-on system-audio transcription, e.g. `ambient:com.spotify.client`), `watch:<episodeId>:<lineStartMs>` (displayed subtitle lines), or `episode:<id>:line:<n>` (re-listen playback). Heard-vs-read modality is a property of the source, not a separate kind. |
+| `encounter_context` | TEXT (both) | no (default `'bare'`) | The aid situation at encounter time (SV-12/13): `bare` = unaided (a retrieval opportunity), `glossed` = inline label shown unprompted (low-effort passive), `hover_glossed` = revealed on demand (an attempted retrieval + lookup). Only `watch:` encounters can be non-bare; heard/ambient rows and pre-gloss history are `bare`. Values mirror savi-core's `EncounterContext` (snake_case canon). SQLite migrations: `user_version` 4–5; PG: `0004_encounters_glossed.sql`. |
 | `occurred_at_ms` | INTEGER (SQLite) / BIGINT (PG) | no | When the token was encountered (playback/heard time). |
 | `created_at_ms` | INTEGER (SQLite) / BIGINT (PG) | no | When the row was authored on the client. |
 | `sync_status` | TEXT | no | **Local-only.** Where this row sits in the *outbox* — the local queue of rows still waiting to be pushed to the cloud. `DEFAULT 'pending'`; flipped to `'synced'` once the cloud acknowledges it. |

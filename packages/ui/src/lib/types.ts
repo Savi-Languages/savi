@@ -17,6 +17,14 @@ export interface EpisodeSummary {
    * recyclable `id` path, this is stable per real-world episode — used to dedup
    * local vs Drive episodes so a reclaimed path can't hide a distinct one. */
   captureId?: string | null;
+  /** The show name VERBATIM as captured ("Go! Live Your Way") — the id's
+   * folder component is its sanitized shadow. Null/absent for legacy,
+   * ingested, and Drive episodes; display falls back to the id folder. */
+  show?: string | null;
+  /** The show's STABLE platform id ("netflix:80209013"). Display names drift
+   * with the profile's UI language; the library groups by this, falling back
+   * to the (sanitized) show folder where absent. */
+  showId?: string | null;
 }
 
 export interface EpisodesResponse {
@@ -78,6 +86,10 @@ export interface Sidecar {
   title: string;
   source: string;
   lang: string;
+  /** Show identity stamped by the daemon's rebuild — travels with the
+   *  deliverable through upload → restore. Absent on older sidecars. */
+  show?: string | null;
+  showId?: string | null;
   spans: SidecarSpan[];
   lines: SidecarLine[];
 }

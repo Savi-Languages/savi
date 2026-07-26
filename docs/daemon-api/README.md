@@ -14,6 +14,10 @@ It binds **loopback only** (`127.0.0.1`; see [Auth & posture](#auth--posture)).
 - The static player shell (SPA) is served same-origin and is deliberately UNauthenticated — it is just app code; the API and media stay behind the credential.
 - **Posture.** The daemon binds **`127.0.0.1` only** — its clients are the desktop webview and the browser extension on the same machine. (Pre-restructure it bound the LAN so a phone could stream re-listen audio directly; phone audio arrives via the cloud instead.) Loopback is NOT a trust boundary — any local process, and via CSRF any website the user visits, can reach these routes — hence the mandatory credential. Header-based identity (extension id / Origin allowlists) is NOT auth — any local process can forge headers — which is why the extension signs in with the account instead. If the daemon's port is taken, the desktop shell walks `preferred..preferred+5` and binds the first free port; clients follow via `get_server_info` (webview) or an authed `/v2/health` probe over the same range (the extension probes with the account JWT). Ambient raw audio never leaves the device; the served `.m4a`s are the user-initiated re-listen library (the scoped exemption — see `CLAUDE.md` hard constraints).
 
+## Ambient exposure (no HTTP surface)
+
+Beyond the routes below, the daemon normally runs an **always-on ambient pipeline** (SV-18): a per-process system-audio tap (`tap::hub::TapHub`, macOS 14.4+) feeds a VAD gate, speech windows are transcribed **on device** (whisper.cpp behind the `whisper` cargo feature; model path via `whisper_model` in the daemon config, default probe `<app-data>/models/ggml-small.bin`), and the detected-language transcript is tokenized into `TokenEncounter`s with `source: "ambient:<bundleId>"` — a Spanish song on Spotify becomes `es` exposure, an English podcast `en` exposure. Raw audio exists only in memory and transcript text is dropped after tokenization; nothing ambient is ever stored or synced except the token rows. While a capture session records ([`POST /v2/capture/start`](post-capture-start.md) with `audio: true`), the hub **focuses on the browser family exclusively** (attached synchronously in the start request — no delay) and ambient transcription pauses, resuming at finish. Missing feature/model/tap simply disables the pipeline with a log line.
+
 ## Two-level event model
 
 - `POST /v2/events/heard` writes raw surface **`TokenEncounter`s** (Level 1; lemmatization deferred to Level 2).
@@ -34,6 +38,7 @@ Which id each endpoint expects (request) or returns (response):
 | Endpoint | id in request | id in response |
 | --- | --- | --- |
 | `POST /v2/capture/start` | **platform id** (`episodeId`) | **captureId** |
+| `POST /v2/capture/playback-state` | **captureId** (`captureId`) | — |
 | `POST /v2/capture/chunk` | **captureId** (`captureId`) | — |
 | `POST /v2/capture/subtitles` | **captureId** (`captureId`) | — |
 | `POST /v2/capture/finish` | **captureId** (`captureId`) | **library id** (in a field named `episodeId`) |
@@ -65,6 +70,7 @@ The trap: **`capture/start` takes the platform id `episodeId` but `capture/finis
 | POST | `/v2/episodes/{id}/recap` | Build/rebuild the recap reel `<id>.recap.m4a`. | [post-episodes-id-recap.md](post-episodes-id-recap.md) |
 | GET | `/v2/episodes/{id}/recap/audio` | Stream the recap reel `.recap.m4a` (Range-aware). | [get-episodes-id-recap-audio.md](get-episodes-id-recap-audio.md) |
 | POST | `/v2/events/heard` | Record playback exposure as Level-1 `TokenEncounter`s. | [post-events-heard.md](post-events-heard.md) |
+| POST | `/v2/events/watched` | Record watch-time exposure (raw line text, no stored episode). | [post-events-watched.md](post-events-watched.md) |
 | POST | `/v2/events/flag` | Flag a line → `flagged` actions for non-Known lemmas. | [post-events-flag.md](post-events-flag.md) |
 | POST | `/v2/words/mark-known` | Write a `marked_known` action for a lemma. | [post-words-mark-known.md](post-words-mark-known.md) |
 | GET | `/v2/outbox` | Drain pending events for the client to push to the cloud. | [get-outbox.md](get-outbox.md) |
@@ -75,12 +81,14 @@ The trap: **`capture/start` takes the platform id `episodeId` but `capture/finis
 | POST | `/v2/segment` | AI context-aware segmentation of one line (superset of tokenize). | [post-segment.md](post-segment.md) |
 | POST | `/v2/explain` | AI professor-style explanation of one word in context. | [post-explain.md](post-explain.md) |
 | POST | `/v2/ingest` | Manual M1 ingest: condense a subtitle+audio pair into an episode. | [post-ingest.md](post-ingest.md) |
-| POST | `/v2/capture/start` | Start (or resume) an extension capture session. | [post-capture-start.md](post-capture-start.md) |
-| POST | `/v2/capture/chunk` | Append a captured audio chunk (32 MiB body limit). | [post-capture-chunk.md](post-capture-chunk.md) |
+| POST | `/v2/capture/start` | Start (or resume) an extension capture session (+ arm daemon audio, SV-18). | [post-capture-start.md](post-capture-start.md) |
+| POST | `/v2/capture/playback-state` | Segment cuts slicing the daemon's own tap recording (SV-18). | [post-capture-playback-state.md](post-capture-playback-state.md) |
+| POST | `/v2/capture/chunk` | LEGACY: append an extension-recorded audio chunk (32 MiB body limit). | [post-capture-chunk.md](post-capture-chunk.md) |
 | POST | `/v2/capture/subtitles` | Attach the subtitle track to a capture session. | [post-capture-subtitles.md](post-capture-subtitles.md) |
 | POST | `/v2/capture/finish` | Finish a capture: stitch + condense into a deliverable episode. | [post-capture-finish.md](post-capture-finish.md) |
 | POST | `/v2/episode/transcript` | Store a full subtitle track without a capture (for episode gist). | [post-episode-transcript.md](post-episode-transcript.md) |
 | GET | `/v2/episodes/{id}/takes` | List an episode's takes with coverage + enabled state. | [get-episodes-id-takes.md](get-episodes-id-takes.md) |
+| POST | `/v2/episodes/{id}/takes/import` | Merge a synced (cloud) deliverable back in as a take — coverage only ever expands. | [post-episodes-id-takes-import.md](post-episodes-id-takes-import.md) |
 | POST | `/v2/episodes/{id}/takes/select` | Reorder/enable takes, then rebuild the deliverable. | [post-episodes-id-takes-select.md](post-episodes-id-takes-select.md) |
 | DELETE | `/v2/episodes/{id}/takes/{takeId}` | Delete a take, then rebuild the deliverable. | [delete-episodes-id-takes-takeid.md](delete-episodes-id-takes-takeid.md) |
 | GET | `/v2/episodes/{id}/takes/{takeId}/audio` | Stream one take's media-time-true audio (Range-aware). | [get-episodes-id-takes-takeid-audio.md](get-episodes-id-takes-takeid-audio.md) |

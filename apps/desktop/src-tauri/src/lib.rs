@@ -90,6 +90,11 @@ struct DaemonSettings {
     tls_cert: Option<PathBuf>,
     tls_key: Option<PathBuf>,
     static_dir: Option<PathBuf>,
+    /// GGML whisper model for ambient exposure. Unset (the default) falls back
+    /// to `<app-data>/models/ggml-small.bin` when that file exists; missing
+    /// either way just disables the ambient pipeline.
+    #[serde(default)]
+    whisper_model: Option<PathBuf>,
 }
 
 fn default_cloud_url() -> String {
@@ -118,6 +123,7 @@ impl DaemonSettings {
             tls_cert: None,
             tls_key: None,
             static_dir: None,
+            whisper_model: None,
         };
         std::fs::write(&path, serde_json::to_string_pretty(&settings)?)?;
         Ok(settings)
@@ -169,8 +175,37 @@ fn get_server_info(state: tauri::State<ServerInfo>) -> ServerInfo {
     state.inner().clone()
 }
 
+/// Loopback destinations appended to any user-set `NO_PROXY` list.
+const NO_PROXY_LOOPBACK: &str = "localhost,127.0.0.1,::1";
+
+fn merged_no_proxy(existing: &str) -> String {
+    if existing.trim().is_empty() {
+        NO_PROXY_LOOPBACK.to_string()
+    } else {
+        format!("{existing},{NO_PROXY_LOOPBACK}")
+    }
+}
+
+/// Exempt loopback from any proxy for this process's outbound HTTP.
+///
+/// The webview's fetches run through the Tauri HTTP plugin (reqwest), whose
+/// macOS system-proxy detection (hyper-util) reads the VPN client's HTTP(S)
+/// proxy from SystemConfiguration but NOT its ExceptionsList — so with a VPN
+/// up, requests to the EMBEDDED DAEMON at localhost get sent to the proxy,
+/// which refuses loopback ("couldn't reach the server (localhost:4030)").
+/// `NO_PROXY` IS honored, and only env-config carries a bypass list, so set
+/// it before any client exists. Loopback never legitimately needs a proxy;
+/// non-local traffic (cloud, Drive) still uses the system proxy as intended.
+fn exempt_loopback_from_proxy() {
+    let existing = std::env::var("NO_PROXY")
+        .or_else(|_| std::env::var("no_proxy"))
+        .unwrap_or_default();
+    std::env::set_var("NO_PROXY", merged_no_proxy(&existing));
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    exempt_loopback_from_proxy();
     tauri::Builder::default()
         // Rust-side fetch so the webview's cloud + daemon calls bypass CORS.
         .plugin(tauri_plugin_http::init())
@@ -206,6 +241,17 @@ pub fn run() {
                 .ok()
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or_else(|| settings.cloud_url.clone());
+            // Ambient exposure model: the explicit setting wins; otherwise
+            // probe the conventional drop location so `curl`-ing a model there
+            // is all it takes to turn the pipeline on.
+            let whisper_model = settings.whisper_model.clone().or_else(|| {
+                let candidate = app
+                    .path()
+                    .app_data_dir()
+                    .ok()
+                    .map(|d| d.join("models").join("ggml-small.bin"))?;
+                candidate.exists().then_some(candidate)
+            });
             let server_config = savi_daemon::ServerConfig {
                 library_dir: settings.library_dir.clone(),
                 db_path: settings.db_path.clone(),
@@ -213,6 +259,7 @@ pub fn run() {
                 default_lang: settings.default_lang.clone(),
                 anki_url: settings.anki_url.clone(),
                 cloud_url,
+                whisper_model,
             };
             let state = savi_daemon::AppState::new(server_config)
                 .map_err(|e| format!("daemon state: {e}"))?;
@@ -259,4 +306,23 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod no_proxy_tests {
+    use super::merged_no_proxy;
+
+    #[test]
+    fn empty_becomes_loopback_list() {
+        assert_eq!(merged_no_proxy(""), "localhost,127.0.0.1,::1");
+        assert_eq!(merged_no_proxy("   "), "localhost,127.0.0.1,::1");
+    }
+
+    #[test]
+    fn user_list_is_kept_and_loopback_appended() {
+        assert_eq!(
+            merged_no_proxy("internal.corp,10.0.0.0/8"),
+            "internal.corp,10.0.0.0/8,localhost,127.0.0.1,::1"
+        );
+    }
 }

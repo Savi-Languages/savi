@@ -18,14 +18,17 @@ JSON body (`CaptureStartBody`):
 | --- | --- | --- | --- |
 | `episodeId` | string | Yes | Platform-stable id the extension derives (e.g. `netflix:81932329`). NOT a library id — it may contain `:` and other characters `valid_id` rejects; only the trivially-empty case is rejected. |
 | `show` | string \| null | No | Scraped page metadata; sets the output `<show>/<episode>` path at finish. |
+| `showId` | string \| null | No | The show's STABLE platform id ("netflix:80209013"), when the site exposes one. Persisted through the episode store to `GET /v2/episodes` for library grouping (display names drift with the profile's UI language). |
 | `title` | string \| null | No | Scraped episode title. |
 | `lang` | string \| null | No | Episode language. |
+| `audio` | bool \| null | No | SV-18: `true` = the daemon records audio itself via its per-process browser tap; `false` = subtitles-only session. **Absent = legacy chunk mode** — a pre-SV-18 extension records tab audio and POSTs chunks, so the tap must NOT also start (double audio). |
+| `browser` | string \| null | No | Browser-family hint (`chrome`, `firefox`, `edge`, `brave`, `vivaldi`, `chromium`, `safari`) narrowing the tap's process match. Unknown/absent = tap every known browser family. |
 
 ## Response
 
 | Status | Meaning |
 | --- | --- |
-| `200 OK` | Body `{ captureId }`. |
+| `200 OK` | Body `{ captureId, audio }`. |
 | `400 Bad Request` | `episodeId` empty/whitespace. Body: `{ "error": "episodeId is required" }`. |
 | `401 Unauthorized` | Missing/wrong token. |
 | `500 Internal Server Error` | Working-dir / manifest write failure. |
@@ -33,18 +36,24 @@ JSON body (`CaptureStartBody`):
 | Field | Type | Notes |
 | --- | --- | --- |
 | `captureId` | string | Deterministic `safe(episodeId)` (path-unsafe chars collapse to `_`). The same `episodeId` always yields the same `captureId`, which is what makes resume work. |
+| `audio.state` | string | `recording` (tap armed) \| `disabled` (`audio: false`) \| `unavailable` (macOS < 14.4, permission denied, another capture holds the tap — see `reason`) \| `legacy` (`audio` absent). |
+| `audio.reason` | string \| null | Human-readable cause when `unavailable`. |
+| `audio.sourceApp` | string \| null | Bundle id(s) the tap matched, when already known. |
 
 ```json
-{ "captureId": "netflix_81932329" }
+{ "captureId": "netflix_81932329", "audio": { "state": "recording", "reason": null, "sourceApp": null } }
 ```
 
 ## Behaviour
 
-Delegates to `CaptureManager::global(...).start(...)` (`crates/savi-daemon/src/capture.rs`). The working dir `<library>/.capture/<captureId>/` is created on every path. If a session for that id is already in memory, or a `manifest.json` exists on disk from a previous daemon process, the session is RESUMED (its existing segments/subtitles kept) rather than recreated — so re-starting the same episode appends. A fresh session writes its initial `manifest.json`. Subsequent `chunk`/`subtitles`/`finish` calls reference the returned `captureId`. No event rows written.
+Delegates to `CaptureManager::global(...).start(...)` (`crates/savi-daemon/src/capture.rs`). The working dir `<library>/.capture/<captureId>/` is created on every path. If a session for that id is already in memory, or a `manifest.json` exists on disk from a previous daemon process, the session is RESUMED (its existing segments/subtitles kept) rather than recreated — so re-starting the same episode appends. A fresh session writes its initial `manifest.json`. Subsequent `playback-state`/`subtitles`/`finish` calls reference the returned `captureId`. No event rows written.
+
+**SV-18 audio arming.** With `audio: true` the daemon starts its capture-audio engine (`crates/savi-daemon/src/capture_audio.rs`) over the per-process browser tap (`tap::ProcessTapSource`): only browser-family process audio enters the capture, and the macOS system-audio TCC prompt fires here, at session start. One recording at a time — a second session's `audio: true` reports `unavailable` while the first holds the tap. The engine writes nothing until [`playback-state`](./post-capture-playback-state.md) opens a segment.
 
 ## Related
 
-- [`POST /v2/capture/chunk`](./post-capture-chunk.md) — stream audio segment bytes
+- [`POST /v2/capture/playback-state`](./post-capture-playback-state.md) — segment cuts for daemon-side recording
+- [`POST /v2/capture/chunk`](./post-capture-chunk.md) — legacy extension-recorded segment bytes
 - [`POST /v2/capture/subtitles`](./post-capture-subtitles.md) — attach the subtitle track
 - [`POST /v2/capture/finish`](./post-capture-finish.md) — stitch, append a take, rebuild the deliverable
 - [`POST /v2/episode/transcript`](./post-episode-transcript.md) — store a full track without recording

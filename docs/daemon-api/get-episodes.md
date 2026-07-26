@@ -30,6 +30,8 @@ Body is `{ "episodes": [EpisodeSummary, ...] }`, sorted ascending by `id`. Each 
 | `durationMs` | number | End-ms of the last line (0 if no lines). |
 | `takeCount` | number | Captures folded into this episode; `1` for legacy/ingested episodes with no take store, `>1` means the takes dashboard has choices. |
 | `captureId` | string \| null | Durable capture identity (`null` for legacy/ingested episodes). Unlike `id` — a recyclable library path, freed when an episode syncs+deletes — this is stable per real-world episode. Clients dedup local vs Drive-synced episodes on it, so a reclaimed path can't hide a distinct synced episode. |
+| `show` | string \| null | The show name VERBATIM as captured ("Go! Live Your Way") — the `id`'s folder component is its sanitized shadow. Kept at the **latest-read** name: each capture finish refreshes it on every sibling episode of the same `showId` (display names drift with the streaming profile's UI language). `null` for legacy/ingested episodes; clients fall back to the id folder for display. |
+| `showId` | string \| null | The show's STABLE platform id ("netflix:80209013"). Clients group the library by this, falling back to the sanitized show folder where absent. For an episode whose take store is gone (post-sync), both fields fall back to what `rebuild_deliverable` stamped into the sidecar. |
 
 ```json
 {

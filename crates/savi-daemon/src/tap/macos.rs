@@ -25,6 +25,7 @@ use core_foundation::array::CFArray;
 use core_foundation::base::{CFType, TCFType};
 use core_foundation::boolean::CFBoolean;
 use core_foundation::dictionary::CFDictionary;
+use core_foundation::number::CFNumber;
 use core_foundation::string::{CFString, CFStringRef};
 
 use super::{AudioChunk, CaptureError, CaptureSource};
@@ -50,9 +51,13 @@ mod ffi {
     pub const kAudioObjectPropertyScopeGlobal: u32 = fourcc(b"glob");
     pub const kAudioObjectPropertyElementMain: u32 = 0;
     pub const kAudioHardwarePropertyDefaultOutputDevice: u32 = fourcc(b"dOut");
+    pub const kAudioDevicePropertyNominalSampleRate: u32 = fourcc(b"nsrt");
     pub const kAudioDevicePropertyDeviceUID: u32 = fourcc(b"uid ");
     pub const kAudioTapPropertyUID: u32 = fourcc(b"tuid");
     pub const kAudioTapPropertyFormat: u32 = fourcc(b"tfmt");
+    // Process objects (macOS 14.0+): every audio-client process the HAL knows.
+    pub const kAudioHardwarePropertyProcessObjectList: u32 = fourcc(b"prs#");
+    pub const kAudioProcessPropertyBundleID: u32 = fourcc(b"pbid");
 
     pub const kAudioFormatLinearPCM: u32 = fourcc(b"lpcm");
     pub const kAudioFormatFlagIsFloat: u32 = 1;
@@ -112,6 +117,13 @@ mod ffi {
 
     #[link(name = "CoreAudio", kind = "framework")]
     extern "C" {
+        pub fn AudioObjectGetPropertyDataSize(
+            inObjectID: AudioObjectID,
+            inAddress: *const AudioObjectPropertyAddress,
+            inQualifierDataSize: u32,
+            inQualifierData: *const c_void,
+            outDataSize: *mut u32,
+        ) -> OSStatus;
         pub fn AudioObjectGetPropertyData(
             inObjectID: AudioObjectID,
             inAddress: *const AudioObjectPropertyAddress,
@@ -332,6 +344,110 @@ fn new_global_tap_description() -> Result<*mut c_void, CaptureError> {
     }
 }
 
+/// All process objects the HAL knows (macOS 14.0+). Variable-length, so
+/// sized with `AudioObjectGetPropertyDataSize` first.
+fn list_process_objects() -> Result<Vec<ffi::AudioObjectID>, CaptureError> {
+    let address = ffi::AudioObjectPropertyAddress {
+        mSelector: ffi::kAudioHardwarePropertyProcessObjectList,
+        mScope: ffi::kAudioObjectPropertyScopeGlobal,
+        mElement: ffi::kAudioObjectPropertyElementMain,
+    };
+    let mut size = 0u32;
+    let status = unsafe {
+        ffi::AudioObjectGetPropertyDataSize(
+            ffi::kAudioObjectSystemObject,
+            &address,
+            0,
+            std::ptr::null(),
+            &mut size,
+        )
+    };
+    if status != 0 {
+        return Err(unavailable(format!(
+            "AudioObjectGetPropertyDataSize(process list) failed: {}",
+            status_desc(status)
+        )));
+    }
+    let mut ids = vec![ffi::kAudioObjectUnknown; (size as usize) / std::mem::size_of::<ffi::AudioObjectID>()];
+    if ids.is_empty() {
+        return Ok(ids);
+    }
+    let status = unsafe {
+        ffi::AudioObjectGetPropertyData(
+            ffi::kAudioObjectSystemObject,
+            &address,
+            0,
+            std::ptr::null(),
+            &mut size,
+            ids.as_mut_ptr() as *mut c_void,
+        )
+    };
+    if status != 0 {
+        return Err(unavailable(format!(
+            "AudioObjectGetPropertyData(process list) failed: {}",
+            status_desc(status)
+        )));
+    }
+    ids.truncate((size as usize) / std::mem::size_of::<ffi::AudioObjectID>());
+    Ok(ids)
+}
+
+/// The process object's bundle id, when it has one (unbundled binaries and
+/// vanished processes yield `None`).
+fn process_bundle_id(object: ffi::AudioObjectID) -> Option<String> {
+    get_string_property(object, ffi::kAudioProcessPropertyBundleID)
+        .ok()
+        .map(|s| s.to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// Builds `[[CATapDescription alloc] initMonoMixdownOfProcesses:@[...]]` — a
+/// private mono mixdown of ONLY the given process objects (SV-18: the browser
+/// family), so other apps' audio never enters the capture path. Caller must
+/// `release` the returned object.
+fn new_process_tap_description(
+    processes: &[ffi::AudioObjectID],
+) -> Result<*mut c_void, CaptureError> {
+    unsafe {
+        let class = ffi::objc_getClass(c"CATapDescription".as_ptr());
+        if class.is_null() {
+            return Err(unavailable(
+                "CATapDescription unavailable (Core Audio process taps need macOS 14.4+)",
+            ));
+        }
+        let alloc = ffi::send0(class, ffi::sel(c"alloc"));
+        if alloc.is_null() {
+            return Err(unavailable("CATapDescription alloc returned nil"));
+        }
+        // Toll-free bridged NSArray<NSNumber*> of process object ids.
+        let numbers: Vec<CFNumber> = processes.iter().map(|id| CFNumber::from(*id as i64)).collect();
+        let included = CFArray::from_CFTypes(
+            &numbers.iter().map(|n| n.as_CFType()).collect::<Vec<_>>(),
+        );
+        let desc = ffi::send1(
+            alloc,
+            ffi::sel(c"initMonoMixdownOfProcesses:"),
+            included.as_concrete_TypeRef() as *mut c_void,
+        );
+        if desc.is_null() {
+            return Err(unavailable("CATapDescription init returned nil"));
+        }
+        let name = CFString::new("Savi browser audio tap");
+        ffi::send1_void(
+            desc,
+            ffi::sel(c"setName:"),
+            name.as_concrete_TypeRef() as *mut c_void,
+        );
+        for setter in [ffi::sel(c"setPrivate:"), ffi::sel(c"setIsPrivate:")] {
+            if ffi::responds_to(desc, setter) {
+                ffi::send_bool_void(desc, setter, true);
+                break;
+            }
+        }
+        Ok(desc)
+    }
+}
+
 /// Aggregate-device description. String keys mirror the AudioHardware.h
 /// constants (kAudioAggregateDevice…Key / kAudioSubTapUIDKey etc.), which
 /// are plain CFStrings we'd otherwise have to look up at runtime.
@@ -512,6 +628,136 @@ struct Running {
     sample_rate_hz: u32,
 }
 
+/// Everything from a built `CATapDescription` to a running IO proc: create
+/// the tap, validate its format, wrap it in a private aggregate device
+/// clocked by the default output, and start the IO callback. Consumes
+/// (releases) `desc` in all paths. Shared by the global and per-process
+/// sources — only the description differs.
+fn build_running(desc: *mut c_void) -> Result<Running, CaptureError> {
+    let (create_tap, destroy_tap) = ffi::tap_fns().ok_or_else(|| {
+        unsafe { ffi::send0_void(desc, ffi::sel(c"release")) };
+        unavailable("Core Audio process taps need macOS 14.4+ (symbols not found)")
+    })?;
+
+    let mut tap_id = ffi::kAudioObjectUnknown;
+    let status = unsafe { create_tap(desc, &mut tap_id) };
+    unsafe { ffi::send0_void(desc, ffi::sel(c"release")) };
+    if status != 0 || tap_id == ffi::kAudioObjectUnknown {
+        return Err(unavailable(format!(
+            "AudioHardwareCreateProcessTap failed: {} (system-audio recording permission denied?)",
+            status_desc(status)
+        )));
+    }
+    let tap = TapGuard {
+        id: tap_id,
+        destroy: destroy_tap,
+    };
+
+    let format: ffi::AudioStreamBasicDescription = get_property(
+        tap.id,
+        ffi::kAudioTapPropertyFormat,
+        ffi::AudioStreamBasicDescription::default(),
+    )?;
+    if format.mFormatID != ffi::kAudioFormatLinearPCM
+        || format.mFormatFlags & ffi::kAudioFormatFlagIsFloat == 0
+        || format.mBitsPerChannel != 32
+    {
+        return Err(unavailable(format!(
+            "unexpected tap format: id={} flags={:#x} bits={}",
+            status_desc(format.mFormatID as i32),
+            format.mFormatFlags,
+            format.mBitsPerChannel
+        )));
+    }
+    let sample_rate_hz = format.mSampleRate.round() as u32;
+    if sample_rate_hz == 0 {
+        return Err(unavailable("tap reported a zero sample rate"));
+    }
+    let tap_uid = get_string_property(tap.id, ffi::kAudioTapPropertyUID)?;
+
+    let output_device: ffi::AudioObjectID = get_property(
+        ffi::kAudioObjectSystemObject,
+        ffi::kAudioHardwarePropertyDefaultOutputDevice,
+        ffi::kAudioObjectUnknown,
+    )?;
+    if output_device == ffi::kAudioObjectUnknown {
+        return Err(unavailable("no default output device"));
+    }
+    let output_uid = get_string_property(output_device, ffi::kAudioDevicePropertyDeviceUID)?;
+
+    let agg_desc = aggregate_description(&tap_uid, &output_uid);
+    let mut agg_id = ffi::kAudioObjectUnknown;
+    let status = unsafe {
+        ffi::AudioHardwareCreateAggregateDevice(agg_desc.as_concrete_TypeRef(), &mut agg_id)
+    };
+    if status != 0 || agg_id == ffi::kAudioObjectUnknown {
+        return Err(unavailable(format!(
+            "AudioHardwareCreateAggregateDevice failed: {}",
+            status_desc(status)
+        )));
+    }
+    let aggregate = AggregateGuard { id: agg_id };
+
+    // THE authoritative sample rate is the AGGREGATE's (it is clocked by the
+    // default output device), NOT the tap format's. The IOProc delivers
+    // buffers at the aggregate's rate; stamping chunks with the tap's nominal
+    // rate produced chipmunk audio whenever the two disagreed (tap said
+    // 48 kHz, MacBook speakers clock 44.1 kHz → +8.8% speed and pitch).
+    let sample_rate_hz = match get_property::<f64>(
+        aggregate.id,
+        ffi::kAudioDevicePropertyNominalSampleRate,
+        0.0,
+    ) {
+        Ok(rate) if rate > 0.0 => rate.round() as u32,
+        _ => sample_rate_hz, // query failed — the tap format is the best guess left
+    };
+
+    let (tx, rx) = std::sync::mpsc::sync_channel(CHANNEL_CAPACITY);
+    let ctx = Box::new(IoCtx {
+        tx,
+        dropped: AtomicU64::new(0),
+    });
+
+    let mut proc_id: ffi::AudioDeviceIOProcID = None;
+    let status = unsafe {
+        ffi::AudioDeviceCreateIOProcID(
+            aggregate.id,
+            io_proc,
+            &*ctx as *const IoCtx as *mut c_void,
+            &mut proc_id,
+        )
+    };
+    if status != 0 || proc_id.is_none() {
+        return Err(unavailable(format!(
+            "AudioDeviceCreateIOProcID failed: {}",
+            status_desc(status)
+        )));
+    }
+    let mut io = IoProcGuard {
+        device: aggregate.id,
+        proc_id,
+        started: false,
+    };
+
+    let status = unsafe { ffi::AudioDeviceStart(aggregate.id, proc_id) };
+    if status != 0 {
+        return Err(unavailable(format!(
+            "AudioDeviceStart failed: {}",
+            status_desc(status)
+        )));
+    }
+    io.started = true;
+
+    Ok(Running {
+        _io: io,
+        _aggregate: aggregate,
+        _tap: tap,
+        ctx,
+        rx,
+        sample_rate_hz,
+    })
+}
+
 /// System-audio capture through a Core Audio process tap. macOS 14.4+;
 /// `start()` reports `Unavailable` (never panics, never blocks on network)
 /// on older systems, missing permission, or no output device.
@@ -552,116 +798,8 @@ impl CaptureSource for CoreAudioTapSource {
         if self.running.is_some() {
             return Ok(());
         }
-
-        let (create_tap, destroy_tap) = ffi::tap_fns().ok_or_else(|| {
-            unavailable("Core Audio process taps need macOS 14.4+ (symbols not found)")
-        })?;
-
-        let desc = new_global_tap_description()?;
-        let mut tap_id = ffi::kAudioObjectUnknown;
-        let status = unsafe { create_tap(desc, &mut tap_id) };
-        unsafe { ffi::send0_void(desc, ffi::sel(c"release")) };
-        if status != 0 || tap_id == ffi::kAudioObjectUnknown {
-            return Err(unavailable(format!(
-                "AudioHardwareCreateProcessTap failed: {} (system-audio recording permission denied?)",
-                status_desc(status)
-            )));
-        }
-        let tap = TapGuard {
-            id: tap_id,
-            destroy: destroy_tap,
-        };
-
-        let format: ffi::AudioStreamBasicDescription = get_property(
-            tap.id,
-            ffi::kAudioTapPropertyFormat,
-            ffi::AudioStreamBasicDescription::default(),
-        )?;
-        if format.mFormatID != ffi::kAudioFormatLinearPCM
-            || format.mFormatFlags & ffi::kAudioFormatFlagIsFloat == 0
-            || format.mBitsPerChannel != 32
-        {
-            return Err(unavailable(format!(
-                "unexpected tap format: id={} flags={:#x} bits={}",
-                status_desc(format.mFormatID as i32),
-                format.mFormatFlags,
-                format.mBitsPerChannel
-            )));
-        }
-        let sample_rate_hz = format.mSampleRate.round() as u32;
-        if sample_rate_hz == 0 {
-            return Err(unavailable("tap reported a zero sample rate"));
-        }
-        let tap_uid = get_string_property(tap.id, ffi::kAudioTapPropertyUID)?;
-
-        let output_device: ffi::AudioObjectID = get_property(
-            ffi::kAudioObjectSystemObject,
-            ffi::kAudioHardwarePropertyDefaultOutputDevice,
-            ffi::kAudioObjectUnknown,
-        )?;
-        if output_device == ffi::kAudioObjectUnknown {
-            return Err(unavailable("no default output device"));
-        }
-        let output_uid = get_string_property(output_device, ffi::kAudioDevicePropertyDeviceUID)?;
-
-        let agg_desc = aggregate_description(&tap_uid, &output_uid);
-        let mut agg_id = ffi::kAudioObjectUnknown;
-        let status = unsafe {
-            ffi::AudioHardwareCreateAggregateDevice(agg_desc.as_concrete_TypeRef(), &mut agg_id)
-        };
-        if status != 0 || agg_id == ffi::kAudioObjectUnknown {
-            return Err(unavailable(format!(
-                "AudioHardwareCreateAggregateDevice failed: {}",
-                status_desc(status)
-            )));
-        }
-        let aggregate = AggregateGuard { id: agg_id };
-
-        let (tx, rx) = std::sync::mpsc::sync_channel(CHANNEL_CAPACITY);
-        let ctx = Box::new(IoCtx {
-            tx,
-            dropped: AtomicU64::new(0),
-        });
-
-        let mut proc_id: ffi::AudioDeviceIOProcID = None;
-        let status = unsafe {
-            ffi::AudioDeviceCreateIOProcID(
-                aggregate.id,
-                io_proc,
-                &*ctx as *const IoCtx as *mut c_void,
-                &mut proc_id,
-            )
-        };
-        if status != 0 || proc_id.is_none() {
-            return Err(unavailable(format!(
-                "AudioDeviceCreateIOProcID failed: {}",
-                status_desc(status)
-            )));
-        }
-        let mut io = IoProcGuard {
-            device: aggregate.id,
-            proc_id,
-            started: false,
-        };
-
-        let status = unsafe { ffi::AudioDeviceStart(aggregate.id, proc_id) };
-        if status != 0 {
-            return Err(unavailable(format!(
-                "AudioDeviceStart failed: {}",
-                status_desc(status)
-            )));
-        }
-        io.started = true;
-
         self.pending.clear();
-        self.running = Some(Running {
-            _io: io,
-            _aggregate: aggregate,
-            _tap: tap,
-            ctx,
-            rx,
-            sample_rate_hz,
-        });
+        self.running = Some(build_running(new_global_tap_description()?)?);
         Ok(())
     }
 
@@ -691,6 +829,78 @@ impl CaptureSource for CoreAudioTapSource {
     }
 }
 
+// ── TapHub integration (single-process taps + enumeration) ────────────────
+
+/// All audio-client processes with a bundle id, as hub handles.
+pub(crate) fn enumerate_audio_processes() -> Vec<super::hub::ProcessHandle> {
+    list_process_objects()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|id| {
+            process_bundle_id(id).map(|bundle_id| super::hub::ProcessHandle { id, bundle_id })
+        })
+        .collect()
+}
+
+/// Hub spawner: an (unstarted) tap over exactly one process object.
+pub(crate) fn spawn_single_process_tap(
+    handle: &super::hub::ProcessHandle,
+) -> Result<Box<dyn CaptureSource>, CaptureError> {
+    Ok(Box::new(SingleProcessTap {
+        process_id: handle.id,
+        bundle_id: handle.bundle_id.clone(),
+        running: None,
+        pending: Vec::new(),
+    }))
+}
+
+/// A tap over ONE process object — the hub's split-by-process unit. Same
+/// Core Audio plumbing as the mixdown sources ([`build_running`]); the only
+/// difference is the one-element process list and per-chunk attribution.
+pub(crate) struct SingleProcessTap {
+    process_id: ffi::AudioObjectID,
+    bundle_id: String,
+    running: Option<Running>,
+    pending: Vec<f32>,
+}
+
+impl CaptureSource for SingleProcessTap {
+    fn name(&self) -> &'static str {
+        "coreaudio-single-process-tap"
+    }
+
+    fn start(&mut self) -> Result<(), CaptureError> {
+        if self.running.is_some() {
+            return Ok(());
+        }
+        self.pending.clear();
+        self.running = Some(build_running(new_process_tap_description(&[self.process_id])?)?);
+        Ok(())
+    }
+
+    fn stop(&mut self) {
+        self.running = None;
+        self.pending.clear();
+    }
+
+    fn poll_chunk(&mut self) -> Option<AudioChunk> {
+        let running = self.running.as_ref()?;
+        while let Ok(buf) = running.rx.try_recv() {
+            self.pending.extend_from_slice(&buf);
+        }
+        let min_samples = (running.sample_rate_hz as usize / 10).max(1);
+        if self.pending.len() < min_samples {
+            return None;
+        }
+        Some(AudioChunk {
+            samples: std::mem::take(&mut self.pending),
+            sample_rate_hz: running.sample_rate_hz,
+            source_app: Some(self.bundle_id.clone()),
+            captured_at_ms: now_ms(),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -699,6 +909,42 @@ mod tests {
     fn source_is_send() {
         fn assert_send<T: Send>() {}
         assert_send::<CoreAudioTapSource>();
+        assert_send::<SingleProcessTap>();
+    }
+
+    #[test]
+    fn single_process_tap_lifecycle_without_start_yields_nothing() {
+        let handle = super::super::hub::ProcessHandle {
+            id: 999_999,
+            bundle_id: "com.example.app".into(),
+        };
+        let mut src = spawn_single_process_tap(&handle).unwrap();
+        assert_eq!(src.name(), "coreaudio-single-process-tap");
+        assert!(src.poll_chunk().is_none());
+        src.stop(); // idempotent before start
+        assert!(src.poll_chunk().is_none());
+    }
+
+    /// Live end-to-end check: needs the system-audio permission AND a browser
+    /// (e.g. Chrome) playing audio. Run manually:
+    /// `cargo test -p savi-daemon live_hub -- --ignored --nocapture`
+    #[test]
+    #[ignore = "needs system-audio permission + a browser playing audio; run manually"]
+    fn live_hub_focus_captures_browser_chunks() {
+        let hub = super::super::hub::TapHub::system();
+        let focus = hub.focus(crate::tap::browser_prefixes(None)).expect("focus");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut total_samples = 0usize;
+        while std::time::Instant::now() < deadline {
+            if let Some(chunk) = focus.try_chunk() {
+                total_samples += chunk.samples.len();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        drop(focus);
+        hub.shutdown();
+        println!("captured {total_samples} samples");
+        assert!(total_samples > 0, "no browser audio captured — is a browser playing?");
     }
 
     #[test]

@@ -2,6 +2,8 @@
 
 > Append one MediaRecorder audio chunk to a capture session's media-time-keyed segment.
 
+> **Legacy (extension ≤ 0.6.x tab capture).** SV-18 moved audio recording into the daemon's own tap; current extensions send [`playback-state`](./post-capture-playback-state.md) segment cuts instead of chunks. This route stays for old-extension compatibility — a session started WITHOUT the `audio` field never arms the daemon tap, so chunked and tap audio can't double.
+
 > New here? See the [concepts primer](../README.md).
 
 - **Surface:** daemon (savi-daemon, localhost)

@@ -87,6 +87,43 @@ pub fn plan_take_stitch(layers: &[TakeLayer]) -> Vec<StitchStep> {
     steps
 }
 
+/// Rebuild media-time-true audio from a synced deliverable: the condensed
+/// `.m4a` + its sidecar's span map (each span records where a kept stretch
+/// lives in SOURCE time and where it landed in CONDENSED time). This is the
+/// inverse of `condense` as far as dialogue goes — unsubtitled gaps were
+/// dropped at condense time and stay dropped, which loses nothing here: the
+/// result only ever feeds [`rebuild_deliverable`], which re-condenses anyway.
+/// Writes `out` (encoded by extension, `.m4a` for AAC) and returns the
+/// merged source-time ranges the reconstruction covers. Blocking (ffmpeg).
+pub fn reconstruct_media_true(
+    sidecar: &Sidecar,
+    condensed_audio: &Path,
+    out: &Path,
+) -> Result<Vec<(i64, i64)>, CaptureError> {
+    let mut steps = Vec::new();
+    let mut covered = Vec::new();
+    for span in &sidecar.spans {
+        let len = span.source_end_ms - span.source_start_ms;
+        if len <= 0 {
+            continue;
+        }
+        steps.push(StitchStep {
+            input: condensed_audio.to_path_buf(),
+            delay_ms: span.source_start_ms,
+            trim_start_ms: span.condensed_start_ms,
+            trim_end_ms: span.condensed_start_ms + len,
+            atempo: None,
+        });
+        covered.push((span.source_start_ms, span.source_end_ms));
+    }
+    if steps.is_empty() {
+        return Err(CaptureError::NoSegments);
+    }
+    steps.sort_by_key(|s| s.delay_ms);
+    stitch_to_wav(&steps, out)?;
+    Ok(merge_ranges(covered))
+}
+
 // ── On-disk records ──────────────────────────────────────────────────────
 
 /// One persisted take's metadata (`takes/<id>/take.json`).
@@ -101,6 +138,11 @@ pub struct TakeRecord {
     /// Furthest media-time this take reaches (max covered end) — for display.
     pub duration_ms: i64,
     pub enabled: bool,
+    /// Set on takes reconstructed from a synced (cloud) deliverable: the MD5
+    /// of the remote audio it was rebuilt from — the idempotency key that
+    /// stops a re-sync from importing the same file twice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_md5: Option<String>,
 }
 
 /// Episode-level metadata + the ordered take list (`episode.json`). The order
@@ -111,6 +153,11 @@ struct EpisodeRecord {
     episode_id: String,
     capture_id: String,
     show: Option<String>,
+    /// The show's STABLE platform id ("netflix:80209013"). Display names are
+    /// localized and drift with the profile language; this doesn't — clients
+    /// group the library by it, name-falling-back where absent.
+    #[serde(default)]
+    show_id: Option<String>,
     title: Option<String>,
     lang: Option<String>,
     subtitles_format: String,
@@ -159,6 +206,7 @@ impl EpisodeStore {
         episode_id: &str,
         capture_id: &str,
         show: Option<String>,
+        show_id: Option<String>,
         title: Option<String>,
         lang: Option<String>,
         subtitles_format: &str,
@@ -166,6 +214,9 @@ impl EpisodeStore {
         if let Some(mut store) = Self::open(library_dir, capture_id)? {
             if show.is_some() {
                 store.record.show = show;
+            }
+            if show_id.is_some() {
+                store.record.show_id = show_id;
             }
             if title.is_some() {
                 store.record.title = title;
@@ -183,6 +234,7 @@ impl EpisodeStore {
             episode_id: episode_id.to_string(),
             capture_id: capture_id.to_string(),
             show,
+            show_id,
             title,
             lang,
             subtitles_format: subtitles_format.to_string(),
@@ -193,6 +245,34 @@ impl EpisodeStore {
         let store = EpisodeStore { dir: episodes_root(library_dir).join(capture_id), record };
         store.persist()?;
         Ok(store)
+    }
+
+    /// Propagate the latest-read show name to every sibling store of the same
+    /// show. Display names are localized and drift with the streaming
+    /// profile's UI language ("Go! Live Your Way" → "Go! Vive a tu Manera");
+    /// the newest capture's verbatim name wins everywhere so one library never
+    /// mixes naming eras. Keyed strictly on the STABLE `show_id` — name-only
+    /// episodes can't be updated safely (two shows can share a display name).
+    /// Returns how many records were rewritten.
+    pub fn refresh_show_name(library_dir: &Path, show_id: &str, show: &str) -> usize {
+        let entries = match std::fs::read_dir(episodes_root(library_dir)) {
+            Ok(e) => e,
+            Err(_) => return 0,
+        };
+        let mut updated = 0;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(raw) = std::fs::read_to_string(path.join(RECORD_FILE)) else { continue };
+            let Ok(mut record) = serde_json::from_str::<EpisodeRecord>(&raw) else { continue };
+            if record.show_id.as_deref() != Some(show_id) || record.show.as_deref() == Some(show) {
+                continue;
+            }
+            record.show = Some(show.to_string());
+            if (EpisodeStore { dir: path, record }).persist().is_ok() {
+                updated += 1;
+            }
+        }
+        updated
     }
 
     /// Find the store whose deliverable path is `library_id` (`<show>/<ep>`),
@@ -248,6 +328,12 @@ impl EpisodeStore {
     pub fn lang(&self) -> Option<&str> {
         self.record.lang.as_deref()
     }
+    pub fn show(&self) -> Option<&str> {
+        self.record.show.as_deref()
+    }
+    pub fn show_id(&self) -> Option<&str> {
+        self.record.show_id.as_deref()
+    }
     /// Wall-clock time of the NEWEST take (max over `created_at_ms`), or
     /// `None` when the store has no takes yet. The audio-sync quiescence
     /// signal: an episode captured minutes ago is probably still being
@@ -301,6 +387,36 @@ impl EpisodeStore {
         covered: Vec<(i64, i64)>,
         created_at_ms: i64,
     ) -> Result<String, CaptureError> {
+        self.add_take_inner(audio_src, covered, created_at_ms, None)
+    }
+
+    /// [`Self::add_take`] for a take reconstructed from a synced (cloud)
+    /// deliverable, stamped with the remote audio's MD5 so a re-sync never
+    /// imports the same file twice (see [`Self::has_import`]). Appended like
+    /// any take — lowest priority, so locally-captured audio (one encode
+    /// generation fresher) wins overlaps and the import only fills gaps.
+    pub fn add_imported_take(
+        &mut self,
+        audio_src: &Path,
+        covered: Vec<(i64, i64)>,
+        created_at_ms: i64,
+        source_md5: &str,
+    ) -> Result<String, CaptureError> {
+        self.add_take_inner(audio_src, covered, created_at_ms, Some(source_md5.to_string()))
+    }
+
+    /// True when a take was already imported from remote audio with this MD5.
+    pub fn has_import(&self, source_md5: &str) -> Result<bool, CaptureError> {
+        Ok(self.takes()?.iter().any(|t| t.source_md5.as_deref() == Some(source_md5)))
+    }
+
+    fn add_take_inner(
+        &mut self,
+        audio_src: &Path,
+        covered: Vec<(i64, i64)>,
+        created_at_ms: i64,
+        source_md5: Option<String>,
+    ) -> Result<String, CaptureError> {
         let covered = merge_ranges(covered);
         let duration_ms = covered.iter().map(|&(_, e)| e).max().unwrap_or(0);
         let take_id = format!("take-{:04}", self.record.next_take_seq);
@@ -314,6 +430,7 @@ impl EpisodeStore {
             covered_ranges: covered,
             duration_ms,
             enabled: true,
+            source_md5,
         };
         std::fs::write(take_dir.join("take.json"), serde_json::to_string_pretty(&record)?)?;
 
@@ -421,6 +538,12 @@ pub struct StoreMeta {
     /// recyclable `library_id`. Lets the client dedup local vs Drive episodes
     /// even when a freed library path has been reclaimed by a new episode.
     pub capture_id: String,
+    /// The show name VERBATIM as the extension captured it ("Go! Live Your
+    /// Way") — unlike the library path's sanitized folder. For display.
+    pub show: Option<String>,
+    /// The show's STABLE platform id ("netflix:80209013") — the library's
+    /// grouping key where present (display names drift with UI language).
+    pub show_id: Option<String>,
 }
 
 /// `library_id -> {take_count, capture_id}`, by scanning every store once.
@@ -434,7 +557,12 @@ pub fn store_index(library_dir: &Path) -> HashMap<String, StoreMeta> {
                 if let Ok(record) = serde_json::from_str::<EpisodeRecord>(&raw) {
                     map.insert(
                         record.library_id,
-                        StoreMeta { take_count: record.take_order.len(), capture_id: record.capture_id },
+                        StoreMeta {
+                            take_count: record.take_order.len(),
+                            capture_id: record.capture_id,
+                            show: record.show,
+                            show_id: record.show_id,
+                        },
                     );
                 }
             }
@@ -479,14 +607,22 @@ pub fn rebuild_deliverable(
     let _ = std::fs::remove_file(&master);
     let output = output?;
 
-    // Patch sidecar title/lang from the store metadata (condense only knows
-    // the file stem).
+    // Patch sidecar title/lang + show identity from the store metadata
+    // (condense only knows the file stem). show/showId travel with the
+    // deliverable through upload → restore, so an episode whose take store is
+    // gone still groups with its show after a display-name change.
     let sidecar_path = show_dir.join(format!("{episode}.sidecar.json"));
     if let Ok(raw) = std::fs::read_to_string(&sidecar_path) {
         if let Ok(mut sidecar) = serde_json::from_str::<Sidecar>(&raw) {
             sidecar.title = Some(store.title().map(str::to_string).unwrap_or_else(|| episode.clone()));
             if store.lang().is_some() {
                 sidecar.lang = store.lang().map(str::to_string);
+            }
+            if store.show().is_some() {
+                sidecar.show = store.show().map(str::to_string);
+            }
+            if store.show_id().is_some() {
+                sidecar.show_id = store.show_id().map(str::to_string);
             }
             if let Ok(pretty) = serde_json::to_string_pretty(&sidecar) {
                 let _ = std::fs::write(&sidecar_path, pretty);
@@ -625,6 +761,7 @@ mod tests {
             "netflix:81",
             "netflix_81",
             Some("My Show".into()),
+            None,
             Some("Ep 1".into()),
             Some("ja".into()),
             "srt",
@@ -656,7 +793,7 @@ mod tests {
         let src = dummy_audio(lib, "src.m4a");
 
         let mut a = EpisodeStore::open_or_create(
-            lib, "ep", "ep", Some("Show".into()), Some("First Name".into()), None, "srt",
+            lib, "ep", "ep", Some("Show".into()), None, Some("First Name".into()), None, "srt",
         )
         .unwrap();
         a.add_take(&src, vec![(0, 1000)], 1).unwrap();
@@ -665,7 +802,7 @@ mod tests {
         // Re-capture with a DIFFERENT scraped title → same store, same path,
         // existing take preserved, metadata refreshed.
         let b = EpisodeStore::open_or_create(
-            lib, "ep", "ep", Some("Show".into()), Some("Drifted Name".into()), Some("ja".into()), "srt",
+            lib, "ep", "ep", Some("Show".into()), None, Some("Drifted Name".into()), Some("ja".into()), "srt",
         )
         .unwrap();
         assert_eq!(b.library_id(), library_id, "library_id stays put across re-captures");
@@ -675,14 +812,50 @@ mod tests {
     }
 
     #[test]
+    fn refresh_show_name_updates_same_show_only_and_is_idempotent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lib = tmp.path();
+        let mk = |cid: &str, show: &str, show_id: Option<&str>| {
+            EpisodeStore::open_or_create(
+                lib,
+                cid,
+                cid,
+                Some(show.into()),
+                show_id.map(str::to_string),
+                Some(format!("Ep {cid}")),
+                None,
+                "srt",
+            )
+            .unwrap();
+        };
+        mk("e1", "Go! Live Your Way", Some("netflix:80"));
+        mk("e2", "Go! Live Your Way", Some("netflix:80"));
+        mk("other", "Other Show", Some("netflix:99"));
+        mk("noid", "Go! Live Your Way", None);
+
+        let updated = EpisodeStore::refresh_show_name(lib, "netflix:80", "Go! Vive a tu Manera");
+        assert_eq!(updated, 2, "both same-show siblings rewritten");
+
+        let show_of =
+            |cid: &str| EpisodeStore::open(lib, cid).unwrap().unwrap().record.show.unwrap();
+        assert_eq!(show_of("e1"), "Go! Vive a tu Manera");
+        assert_eq!(show_of("e2"), "Go! Vive a tu Manera");
+        assert_eq!(show_of("other"), "Other Show", "different show untouched");
+        assert_eq!(show_of("noid"), "Go! Live Your Way", "no stable id → never renamed");
+
+        // Same name again → nothing left to rewrite.
+        assert_eq!(EpisodeStore::refresh_show_name(lib, "netflix:80", "Go! Vive a tu Manera"), 0);
+    }
+
+    #[test]
     fn distinct_episodes_that_sanitize_alike_get_unique_paths() {
         let tmp = tempfile::tempdir().unwrap();
         let lib = tmp.path();
         let a =
-            EpisodeStore::open_or_create(lib, "a", "a", Some("Show".into()), Some("Ep".into()), None, "srt")
+            EpisodeStore::open_or_create(lib, "a", "a", Some("Show".into()), None, Some("Ep".into()), None, "srt")
                 .unwrap();
         let b =
-            EpisodeStore::open_or_create(lib, "b", "b", Some("Show".into()), Some("Ep".into()), None, "srt")
+            EpisodeStore::open_or_create(lib, "b", "b", Some("Show".into()), None, Some("Ep".into()), None, "srt")
                 .unwrap();
         assert_eq!(a.library_id(), "Show/Ep");
         assert_eq!(b.library_id(), "Show/Ep (2)", "collision suffixed");
@@ -702,7 +875,7 @@ mod tests {
         let src = dummy_audio(lib, "src.m4a");
 
         let mut store = EpisodeStore::open_or_create(
-            lib, "ep", "ep", Some("S".into()), Some("E".into()), None, "srt",
+            lib, "ep", "ep", Some("S".into()), None, Some("E".into()), None, "srt",
         )
         .unwrap();
         store.add_take(&src, vec![(0, 1000)], 1).unwrap();
@@ -756,6 +929,64 @@ mod tests {
     }
 
     #[test]
+    fn reconstruct_media_true_places_condensed_spans_back_at_source_time() {
+        if !ffmpeg_available() {
+            eprintln!("skipping reconstruct_media_true: ffmpeg not on PATH");
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        // A 4 s condensed file standing in for a synced deliverable; its
+        // sidecar says the first 2 s came from source 10–12 s and the second
+        // 2 s from source 30–32 s.
+        let condensed = tone(tmp.path(), "condensed.m4a", 440, 4);
+        let sidecar = Sidecar {
+            title: None,
+            source: None,
+            lang: None,
+            show: None,
+            show_id: None,
+            spans: vec![
+                condense::SidecarSpan {
+                    source_start_ms: 10_000,
+                    source_end_ms: 12_000,
+                    condensed_start_ms: 0,
+                },
+                condense::SidecarSpan {
+                    source_start_ms: 30_000,
+                    source_end_ms: 32_000,
+                    condensed_start_ms: 2_000,
+                },
+            ],
+            lines: vec![],
+        };
+
+        let out = tmp.path().join("reconstructed.m4a");
+        let covered = reconstruct_media_true(&sidecar, &condensed, &out).unwrap();
+        assert_eq!(covered, vec![(10_000, 12_000), (30_000, 32_000)]);
+
+        // Media-true: the file must reach out to ~32 s (the furthest source
+        // range), not the 4 s of condensed audio it was cut from.
+        let ms = crate::capture::measure_audio_ms(&out).unwrap();
+        assert!((31_500..=32_800).contains(&ms), "expected ~32s of media-true audio, got {ms}ms");
+    }
+
+    #[test]
+    fn reconstruct_media_true_rejects_an_empty_span_map() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sidecar = Sidecar {
+            title: None,
+            source: None,
+            lang: None,
+            show: None,
+            show_id: None,
+            spans: vec![],
+            lines: vec![],
+        };
+        let out = tmp.path().join("out.m4a");
+        assert!(reconstruct_media_true(&sidecar, &out, &out).is_err());
+    }
+
+    #[test]
     fn rebuild_merges_two_takes_and_reorder_changes_the_winner() {
         if !ffmpeg_available() {
             eprintln!("skipping rebuild_merges_two_takes: ffmpeg not on PATH");
@@ -785,7 +1016,7 @@ mod tests {
         };
 
         let mut store = EpisodeStore::open_or_create(
-            &lib, "ep", "ep", Some("Show".into()), Some("Ep".into()), Some("es".into()), "srt",
+            &lib, "ep", "ep", Some("Show".into()), None, Some("Ep".into()), Some("es".into()), "srt",
         )
         .unwrap();
         // Two lines, one in each take's window.

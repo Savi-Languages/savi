@@ -3,6 +3,7 @@ import { useAppLang } from "../lib/appLang";
 import { useAudioSync } from "../lib/audioSyncSettings";
 import { loadDriveLibrary, mergeLibrary, type DriveEpisode, type LibraryEpisode } from "../lib/driveLibrary";
 import { useLibraryRevision } from "../lib/libraryRevision";
+import { displayTitle, showGroups } from "../lib/episodeDisplay";
 import { formatDuration } from "../lib/format";
 import { describeError } from "../lib/api";
 import { daemonApi as api, drive, episodeCache } from "../lib/instances";
@@ -57,7 +58,20 @@ export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSe
   // Merge local (daemon) + Drive episodes; local wins on a display-id
   // collision (a re-captured episode hides its still-present Drive copy).
   const merged = mergeLibrary(episodes ?? [], driveEps);
-  const visibleEpisodes = merged.filter((ep) => ep.lang == null || ep.lang === lang);
+  const langEpisodes = merged.filter((ep) => ep.lang == null || ep.lang === lang);
+
+  // Show filter: keyed by the STABLE platform show id where known (display
+  // names drift with the streaming profile's UI language), with sanitized-
+  // folder fallback + aliasing so pre-showId and Drive episodes of the same
+  // show land in the same group. "" = all shows; a stale selection (show gone
+  // after a language switch/delete) shows all rather than an inexplicably
+  // empty list.
+  const [showFilter, setShowFilter] = useState("");
+  const groups = showGroups(langEpisodes);
+  const filterActive = showFilter !== "" && groups.options.some(([key]) => key === showFilter);
+  const visibleEpisodes = filterActive
+    ? langEpisodes.filter((ep) => groups.keyFor(ep) === showFilter)
+    : langEpisodes;
 
   // Load the Drive library when audio sync is on. Best-effort: a mint failure
   // (not connected on this device, revoked) just leaves the Drive list empty.
@@ -150,6 +164,37 @@ export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSe
     load();
   }, [load, libraryRevision]);
 
+  // SILENT refresh: a capture finished in the browser must appear here without
+  // navigating away and back. Unlike load(), never resets state (no "Loading…"
+  // flash) and failures keep the last good list. Focus/visibility catches the
+  // switch back from the browser instantly; the interval covers same-screen
+  // waiting.
+  const refresh = useCallback(() => {
+    if (unwired) return;
+    api
+      .getEpisodes()
+      .then((r) => {
+        if (!aliveRef.current) return;
+        setEpisodes(r.episodes);
+        setOffline(false);
+      })
+      .catch(() => {});
+  }, [unwired]);
+
+  useEffect(() => {
+    const onWake = () => {
+      if (!document.hidden) refresh();
+    };
+    window.addEventListener("focus", onWake);
+    document.addEventListener("visibilitychange", onWake);
+    const timer = window.setInterval(refresh, 20_000);
+    return () => {
+      window.removeEventListener("focus", onWake);
+      document.removeEventListener("visibilitychange", onWake);
+      window.clearInterval(timer);
+    };
+  }, [refresh]);
+
   const download = (ep: EpisodeSummary) => {
     setDownload(ep.id, "downloading");
     episodeCache
@@ -162,7 +207,7 @@ export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSe
   };
 
   const remove = (ep: EpisodeSummary) => {
-    if (!window.confirm(`Remove the offline download of “${ep.title}”?`)) return;
+    if (!window.confirm(`Remove the offline download of “${displayTitle(ep)}”?`)) return;
     void episodeCache
       .removeDownload(ep.id)
       .then(() => setDownload(ep.id, null))
@@ -243,10 +288,27 @@ export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSe
               </button>
             </p>
           )}
+          {groups.options.length > 1 && (
+            <select
+              className="show-filter"
+              aria-label="Filter by show"
+              value={filterActive ? showFilter : ""}
+              onChange={(e) => setShowFilter(e.target.value)}
+            >
+              <option value="">
+                All shows — {langEpisodes.length} {langEpisodes.length === 1 ? "episode" : "episodes"}
+              </option>
+              {groups.options.map(([key, label]) => (
+                <option key={key} value={key}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          )}
           {visibleEpisodes.map((ep) => (
             <div key={`${ep.source}:${ep.id}`} className="episode-card">
               <button className="episode-open" onClick={() => onOpen(ep)}>
-                <span className="episode-title">{ep.title}</span>
+                <span className="episode-title">{displayTitle(ep, groups.labelFor(ep))}</span>
                 <span className="episode-meta">
                   <span className="lang-chip">{ep.lang ?? "?"}</span>
                   <span>{ep.lineCount} lines</span>
