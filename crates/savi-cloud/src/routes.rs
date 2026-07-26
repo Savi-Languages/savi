@@ -717,6 +717,13 @@ pub struct ReviewOverviewResponse {
     backlog_size: usize,
     histogram: Vec<review::UrgencyBin>,
     throughput_per_day: f64,
+    /// True when `throughputPerDay` is the cold-start CONSTANT rather than a
+    /// measurement — i.e. there is no review history in the window.
+    ///
+    /// Without this the two are indistinguishable on the wire, and a client
+    /// showing "N days to clear at your current pace" would state a
+    /// fabrication with full confidence to someone who has never reviewed.
+    throughput_is_default: bool,
     generated_at: i64,
 }
 
@@ -739,7 +746,8 @@ pub async fn get_review_overview(
     };
     let deck = review_deck(&state, &user, &lang).await?;
     let now = savi_core::event::now_ms();
-    let throughput = deck.throughput_per_day(now, THROUGHPUT_WINDOW_DAYS, DEFAULT_THROUGHPUT);
+    let measured = deck.measured_throughput_per_day(now, THROUGHPUT_WINDOW_DAYS);
+    let throughput = measured.unwrap_or(DEFAULT_THROUGHPUT);
     let (backlog_size, histogram) =
         review::urgency_histogram(&deck, mode, now, throughput, OVERVIEW_BINS, |lemma| {
             review::is_probable_proper_noun(&deck, lemma)
@@ -748,6 +756,7 @@ pub async fn get_review_overview(
         backlog_size,
         histogram,
         throughput_per_day: throughput,
+        throughput_is_default: measured.is_none(),
         generated_at: now,
     }))
 }

@@ -301,54 +301,85 @@ queue on a daemon-less host) — revisit with a cloud flag route.
 
 ## Reviewer end-to-end (SV-20 + SV-21 + SV-22)
 
-**Why this exists.** SV-20's own checklist was written against its
-pre-renovation UI — it says "→ 🃏 → run a session", but the topbar button it
-means no longer exists (Review is a sidebar destination now), and it verified
-results by curling `/v2/review/es/overview`. Everything it wanted to check is
-now visible in the app, so this is the same check with no terminal.
+**Why this differs from SV-20's own checklist.** That checklist was written
+against the pre-renovation UI and its own branch. Three of its instructions no
+longer apply: the worktree is **`savi-sv22`**, not `savi-sv20`; the review
+migration is **`0007_review.sql`**, renumbered on merge because SV-21 had
+already taken `0005`; and there is no **🃏** topbar button — Review is a
+sidebar destination. Its *criteria* are all preserved below.
 
-**Setup.** `pnpm dev:local:desktop`, signed in, learning language **es**, with
-some real Spanish capture history. A `--db` run against the real Supabase
-gives more realistic numbers; the in-memory cloud works but starts empty.
+### Setup — pick one
 
-### 1. Baseline — write down four numbers
+- `cd savi-sv22 && pnpm dev:local:desktop --db` — a local cloud against the
+  **real** Supabase Postgres. ⚠️ On boot this applies the migrations to the
+  live database. They are additive and `IF NOT EXISTS`, but it is still a
+  live schema change: `0005_engagement_sessions`, `0006_show_posters`,
+  `0007_review`.
+- Or deploy the cloud first and use `pnpm dev:remote:desktop`.
 
-| Where | What to note |
+Either way the cloud must be running `0007_review.sql` or the review endpoints
+don't exist. Check `GET /v2/info` against the expected git SHA if unsure.
+
+### 1. Baseline — note four numbers
+
+| Where | What |
 |---|---|
-| **Review** | The backlog count next to "Waiting for review", and the shape of the curve (where the mass sits). |
-| **Review** | "~N days to clear at your current pace" — this is `throughputPerDay` made legible. |
-| **Stats → Learning time** | Total for today, and whether any **Review** (purple) appears in the depth mix. |
-| **Stats → Words** | The proficiency % on two or three specific word-box words. Note the words. |
+| **Review** | Backlog: "N words could use review right now", and the curve's shape. |
+| **Review** | The pace line. On a first run it reads **"pace unknown until you've reviewed"** — correct, not a bug (see below). |
+| **Stats → Learning time** | Today's total, and whether **Review** appears in the depth mix. |
+| **Stats → Words** | The proficiency % on two or three named word-box words. |
 
-### 2. Run a comprehension session
+**Is the backlog sane?** It counts tracked candidate words below 90% estimated
+recall, so with months of sparse encounters it should be a **large fraction of
+your word box** and **never larger than your total tracked words**. Compare
+against Stats → Words. Insane: `0`, or more words than you have ever tracked.
 
-Sidebar → **Review** → leave mode on *Comprehension* → **Start**.
+### 2. Run a session
 
-- Cards flip on Space/Enter; rate with 1–4. Multi-sense words show one focus
+Sidebar → **Review** → *Comprehension* → **Start** (default 20).
+
+**Check the cards themselves:**
+
+- Real content words only — no `Elena`/`Madrid` (the proper-noun heuristic) and
+  no stopwords.
+- Glosses are plausible for the word.
+- Cards flip on Space/Enter, rate with 1–4. Multi-sense words show one focus
   ring per sense and want a rating each.
-- A word whose label was AI-generated (no gloss was ever shown for it on
-  screen) carries an **AI** badge. Seeing a few is expected on a corpus
-  captured before gloss labels were persisted; seeing *only* AI badges means
-  labels aren't reaching the daemon — check `saviGlossing` in the extension.
-- Finish the session; the summary shows the rating spread.
 
-### 3. Verify, all in the UI
+Then repeat with **Production** (meaning on the front). It is scheduled
+separately, so its backlog will differ from comprehension — that is correct.
+
+### 3. Verify, entirely in the UI
 
 | Check | Where | Expected |
 |---|---|---|
-| **Ratings left the device** | Settings | "0 events queued offline". A non-zero count that never drains means the cloud push is failing. |
-| **Ratings reached the cloud** | Review (back to setup) | Backlog is **lower**, and the curve's mass has shifted **left** — the words you just rated are no longer urgent. |
-| **The schedule actually moved** | Review → Start again | The words you just rated should **not** reappear. If they do, ratings aren't being replayed. |
-| **Proficiency updated** | Stats → Words | The words you noted in step 1 now show a **higher** %. Rating one *Again* should push its % down instead — worth doing once deliberately. |
-| **Review time was counted** | Stats → Learning time | Today's total has grown by roughly the session's length, and **Review** now appears in the depth mix. This is the SV-21 clock; it's the one signal SV-20 had no way to show. |
-| **Glossing follows proficiency** | Settings → gloss slider, then watch something | Raise the threshold → more words get labels; lower it → fewer. A word at 95% proficiency should stop being glossed. |
+| Ratings left the device | Settings | "0 events queued offline". A count that never drains means the cloud push is failing. |
+| Ratings reached the cloud | Review | Backlog **lower**, curve mass shifted **left**. |
+| **The schedule actually moved** | Rate a session all *Good*, then Start again | Those words **do not reappear** — retrievability jumped to ~1 and urgency collapsed. Words rated *Again* should come back soon. |
+| Proficiency updated | Stats → Words | The words you noted now read **higher**; a deliberate *Again* pushes one **down**. |
+| Review time was counted | Stats → Learning time | Total grew by roughly the session length and **Review** appears in the depth mix. (The SV-21 clock — a signal SV-20 had no way to show.) |
+| Glossing follows proficiency | Settings slider, then watch something | Raise the threshold → more labels; lower → fewer. A word at 95% should stop being glossed. |
 
-### 4. Production mode
+### First-run caveats — expected, not bugs
 
-Repeat step 2 with *Production* (meaning on the front, word on the back). It
-is scheduled separately from comprehension, so a word you know receptively can
-still be due productively — the backlog will differ between the two modes, and
-that is correct rather than a bug.
+- **Almost every card carries an "AI" badge.** All history predates gloss
+  persistence, so labels are generated on demand. Each rating persists its
+  label, so the deck self-heals as you review.
+- **The first session build is slow** — up to one translate call per selected
+  word (~20).
+- **The pace line reads "pace unknown until you've reviewed."** The server's
+  urgency maths needs *a* throughput and falls back to a constant 20/day, but
+  the response now flags that as a default (`throughputIsDefault`) so the UI
+  won't present a constant as your measured pace. It switches to "~N days to
+  clear at your current pace" once you have review history.
+
+### If sessions come back EMPTY on real data
+
+Check the **cloud's AI configuration** (`crates/savi-cloud/.env`) before
+suspecting the scheduler. Words with no stored gloss label need a generated
+one, and when no AI provider is configured they are silently dropped — so a
+label-less deck plus an unconfigured cloud yields an empty session with
+nothing obviously wrong.
 
 **Pass criteria**
 
@@ -365,6 +396,4 @@ that is correct rather than a bug.
 - Fallback gloss generation is context-free — the cloud stores no line text for
   watch encounters (transcript-sensitivity tier).
 - Anki-seeded Known words still don't reach the cloud (pre-existing SV-18 gap),
-  so a word you know only via Anki can still appear as a review candidate.
-- Deploying to the real cloud requires the new migrations to be applied first,
-  or the extension's proficiency call falls back to buckets.
+  so a word known only via Anki can still appear as a review candidate.

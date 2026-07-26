@@ -200,6 +200,11 @@ export interface ReviewOverviewResponse {
   backlogSize: number;
   histogram: { urgencyMin: number; urgencyMax: number; count: number }[];
   throughputPerDay: number;
+  /** True when `throughputPerDay` is the cold-start constant rather than a
+   *  measurement. Never present it as the user's own pace when this is set —
+   *  before any reviewing, they don't have one. Absent on an older cloud,
+   *  which callers should treat as "unknown", i.e. don't claim a pace. */
+  throughputIsDefault?: boolean;
   generatedAt: number;
 }
 

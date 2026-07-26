@@ -46,3 +46,18 @@ Example: `GET /v2/review/es/overview`
 
 - [`GET /v2/review/{lang}/session`](./get-review-lang-session.md) — the session this overview summarizes
 - [docs/review-algorithm.md](../review-algorithm.md) — urgency derivation
+
+## `throughputIsDefault` (added on the SV-22 merge)
+
+`throughputPerDay` falls back to a cold-start constant (20/day) when there is
+no review history in the trailing window — the urgency maths needs *a* number.
+That made the wire ambiguous: a client could not tell "this user reviews 20 a
+day" from "we had to guess".
+
+`throughputIsDefault: true` marks the guess. A client must not present the
+value as the user's own pace when it is set — the Review page renders "pace
+unknown until you've reviewed" instead of a confident "~6 days to clear at
+your current pace" computed from a constant.
+
+Absent on a pre-merge cloud; treat a missing field as "unknown" and stay
+silent rather than assuming it was measured.

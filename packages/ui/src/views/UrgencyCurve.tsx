@@ -88,19 +88,28 @@ export default function UrgencyCurve({ lang, mode }: Props) {
     );
   }
 
-  // Roughly "how many days before the backlog is cleared at the current pace".
+  // "Days to clear at your current pace" is only honest once there IS a pace.
+  // Before any review history the server hands back a cold-start constant, and
+  // presenting that as a measurement would state a fabrication confidently to
+  // exactly the user least able to spot it. An older cloud omits the flag, so
+  // an undefined value is treated as "unknown" and stays silent too.
+  const hasMeasuredPace = data.throughputIsDefault === false;
   const daysToClear =
-    data.throughputPerDay > 0 ? Math.ceil(data.backlogSize / data.throughputPerDay) : null;
+    hasMeasuredPace && data.throughputPerDay > 0
+      ? Math.ceil(data.backlogSize / data.throughputPerDay)
+      : null;
 
   return (
     <section className="flex flex-col gap-2">
       <div className="flex flex-wrap items-baseline gap-x-2">
         <h2 className="text-sm font-medium text-muted">Waiting for review</h2>
         <span className="text-sm tabular-nums text-text">{data.backlogSize}</span>
-        {daysToClear !== null && (
+        {daysToClear !== null ? (
           <span className="ml-auto text-xs text-muted">
             ~{daysToClear} day{daysToClear === 1 ? "" : "s"} to clear at your current pace
           </span>
+        ) : (
+          <span className="ml-auto text-xs text-muted">pace unknown until you've reviewed</span>
         )}
       </div>
 

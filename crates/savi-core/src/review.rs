@@ -413,7 +413,15 @@ impl Deck {
 
     /// Trailing-average reviews/day over the last `window_days` days with the
     /// cold-start default when no history exists.
-    pub fn throughput_per_day(&self, now_ms: i64, window_days: i64, default: f64) -> f64 {
+    /// Measured throughput, or `None` when there is no review history in the
+    /// window to measure.
+    ///
+    /// Separate from [`Self::throughput_per_day`] because the two callers want
+    /// different things: the urgency maths needs *a* number and is happy with
+    /// a default, but the UI must not present that default as the user's own
+    /// pace — "~6 days to clear at your current pace" is a fabrication before
+    /// anyone has reviewed anything.
+    pub fn measured_throughput_per_day(&self, now_ms: i64, window_days: i64) -> Option<f64> {
         let today = now_ms.div_euclid(DAY_MS);
         let recent: Vec<i64> = self
             .review_days
@@ -422,13 +430,17 @@ impl Deck {
             .filter(|d| today - d < window_days && today - d >= 0)
             .collect();
         if recent.is_empty() {
-            return default;
+            return None;
         }
-        // Average over the days spanned since the earliest recent review
-        // (not just active days), so sparse reviewing reads as low throughput.
         let earliest = recent.iter().min().copied().unwrap_or(today);
         let span = ((today - earliest) + 1).max(1) as f64;
-        recent.len() as f64 / span
+        Some(recent.len() as f64 / span)
+    }
+
+    pub fn throughput_per_day(&self, now_ms: i64, window_days: i64, default: f64) -> f64 {
+        // Averaged over the days SPANNED since the earliest recent review, not
+        // just the active ones, so sparse reviewing reads as low throughput.
+        self.measured_throughput_per_day(now_ms, window_days).unwrap_or(default)
     }
 }
 
@@ -1098,6 +1110,14 @@ mod tests {
         let p2 = proficiency_map(&deck2, now)["llevar"];
         assert!(r_carry > r_wear);
         assert!(p2 > (r_carry + r_wear) / 2.0, "weighting leans toward the dominant sense");
+    }
+
+    #[test]
+    fn measured_throughput_is_none_before_any_history() {
+        // The UI needs to tell "you review 20/day" from "we had to guess 20".
+        let deck = Deck::default();
+        assert_eq!(deck.measured_throughput_per_day(100 * DAY_MS, 14), None);
+        assert_eq!(deck.throughput_per_day(100 * DAY_MS, 14, 20.0), 20.0);
     }
 
     #[test]
