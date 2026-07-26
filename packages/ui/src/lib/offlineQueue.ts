@@ -19,6 +19,8 @@ import type {
   HeardTextResponse,
   MarkKnownPayload,
   MarkKnownResponse,
+  ReviewRatePayload,
+  ReviewRateResponse,
 } from "./types";
 
 // ── Event shapes ─────────────────────────────────────────────────────────
@@ -29,6 +31,9 @@ export interface QueuePayloadMap {
   heardText: HeardTextPayload;
   flag: FlagPayload;
   markKnown: MarkKnownPayload;
+  /** SV-20 reviewer rating (cloud; carries its own client UUIDs, so drain
+   *  retries are idempotent server-side). */
+  review: ReviewRatePayload;
 }
 
 export type QueuedEventKind = keyof QueuePayloadMap;
@@ -43,6 +48,7 @@ export interface EventPoster {
   postHeardText(payload: HeardTextPayload): Promise<HeardTextResponse>;
   postFlag(payload: FlagPayload): Promise<FlagResponse>;
   markKnown(payload: MarkKnownPayload): Promise<MarkKnownResponse>;
+  postReviewRate(payload: ReviewRatePayload): Promise<ReviewRateResponse>;
 }
 
 // ── Stores ───────────────────────────────────────────────────────────────
@@ -237,6 +243,9 @@ async function postEvent(
       return;
     case "markKnown":
       await cloudApi.markKnown(event.payload);
+      return;
+    case "review":
+      await cloudApi.postReviewRate(event.payload);
       return;
   }
 }

@@ -4,6 +4,7 @@ import type { LibraryEpisode } from "./lib/driveLibrary";
 import { drainSoon, drive } from "./lib/instances";
 import EpisodeList from "./views/EpisodeList";
 import PlayerView from "./views/PlayerView";
+import ReviewView from "./views/ReviewView";
 import SettingsDrawer from "./views/SettingsDrawer";
 import SynthesisView from "./views/SynthesisView";
 import TakesView from "./views/TakesView";
@@ -12,6 +13,7 @@ import WordsView from "./views/WordsView";
 type Route =
   | { view: "list" }
   | { view: "words" }
+  | { view: "review" }
   | { view: "player"; episode: LibraryEpisode }
   | { view: "synthesis"; episode: LibraryEpisode }
   | { view: "takes"; episode: LibraryEpisode };
@@ -56,11 +58,14 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
           onOpen={(episode) => setRoute({ view: "player", episode })}
           onOpenTakes={(episode) => setRoute({ view: "takes", episode })}
           onOpenWords={() => setRoute({ view: "words" })}
+          onOpenReview={() => setRoute({ view: "review" })}
           onOpenSettings={() => setSettingsOpen(true)}
         />
       )}
 
       {route.view === "words" && <WordsView onBack={() => setRoute({ view: "list" })} />}
+
+      {route.view === "review" && <ReviewView onBack={() => setRoute({ view: "list" })} />}
 
       {/* The player stays mounted underneath the synthesis overlay so audio
           keeps playing while the report is open. */}

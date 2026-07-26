@@ -159,6 +159,85 @@ export interface WordsBuckets {
   buckets: Record<string, Bucket>;
 }
 
+// ── Reviewer (SV-20, cloud /v2/review/*) ────────────────────────────────
+
+export type ReviewDirection = "comprehension" | "production";
+
+/** One sense card inside a word's (possibly multi-)card row. */
+export interface ReviewSense {
+  senseKey: string;
+  /** The label to show — stored gloss history, or AI-generated when none. */
+  gloss: string;
+  /** True when AI-generated at session time (no stored label yet). */
+  generated: boolean;
+  urgency: number;
+  retrievability: number;
+}
+
+export interface ReviewCard {
+  lemma: string;
+  direction: ReviewDirection;
+  urgency: number;
+  /** 1–3 senses; multi-sense words render side-by-side, rated per sense. */
+  senses: ReviewSense[];
+}
+
+/** GET /v2/review/{lang}/session */
+export interface ReviewSessionResponse {
+  cards: ReviewCard[];
+  backlogSize: number;
+  throughputPerDay: number;
+  generatedAt: number;
+}
+
+/** GET /v2/review/{lang}/overview (SV-22 Review page). */
+export interface ReviewOverviewResponse {
+  backlogSize: number;
+  histogram: { urgencyMin: number; urgencyMax: number; count: number }[];
+  throughputPerDay: number;
+  generatedAt: number;
+}
+
+/** GET /v2/words/{lang}/proficiency — absent lemma ⇒ 0 ⇒ gloss it. */
+export interface WordsProficiency {
+  proficiency: Record<string, number>;
+  generatedAt: number;
+}
+
+/** One rating posted from the reviewer: the ReviewEvent plus its paired
+ *  review-context TokenEncounter, ingested together via POST /v2/events.
+ *  IDs are client-generated at enqueue time so drain retries stay idempotent. */
+export interface ReviewRatePayload {
+  review: {
+    id: string;
+    lang: string;
+    lemma: string;
+    senseKey: string;
+    gloss: string;
+    direction: ReviewDirection;
+    rating: number;
+    occurredAtMs: number;
+    createdAtMs: number;
+  };
+  encounter: {
+    id: string;
+    lang: string;
+    surface: string;
+    reading: null;
+    pos: null;
+    source: string;
+    encounterContext: "review_comprehension" | "review_production";
+    gloss: string;
+    occurredAtMs: number;
+    createdAtMs: number;
+  };
+}
+
+export interface ReviewRateResponse {
+  stored: number;
+  maxSeq: number;
+}
+
 // ── Recap reel (POST /v2/episodes/{id}/recap) ───────────────────────────
 
 export interface RecapOptions {

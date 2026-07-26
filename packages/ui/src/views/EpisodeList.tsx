@@ -13,12 +13,13 @@ interface Props {
   onOpen(episode: LibraryEpisode): void;
   onOpenTakes(episode: LibraryEpisode): void;
   onOpenWords(): void;
+  onOpenReview(): void;
   onOpenSettings(): void;
 }
 
 type DownloadState = "downloading" | "downloaded";
 
-export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSettings }: Props) {
+export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenReview, onOpenSettings }: Props) {
   const [episodes, setEpisodes] = useState<EpisodeSummary[] | null>(null);
   const [driveEps, setDriveEps] = useState<DriveEpisode[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -241,6 +242,9 @@ export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSe
     <div className="screen">
       <header className="topbar">
         <h1 className="topbar-title">savi</h1>
+        <button className="icon-btn review-btn" aria-label="Review words" onClick={onOpenReview}>
+          🃏
+        </button>
         <button className="icon-btn words-btn" aria-label="Word box" onClick={onOpenWords}>
           📦
         </button>

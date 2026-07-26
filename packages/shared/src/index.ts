@@ -76,14 +76,25 @@ export interface TokenEncounter {
   /** How the token was encountered w.r.t. translation aid (SV-12/13):
    *  "bare" = unaided (a retrieval opportunity), "glossed" = inline label
    *  shown unprompted (passive), "hover_glossed" = revealed on demand
-   *  (active lookup). Absent in pre-gloss events (Rust default: bare). */
+   *  (active lookup), "review_comprehension" / "review_production" = an
+   *  SV-20 reviewer flashcard interaction (deepest). Absent in pre-gloss
+   *  events (Rust default: bare). */
   encounterContext?: EncounterContext;
+  /** SV-20: the translation label that was on screen for this token
+   *  (glossed/hover/review contexts). Absent/null for bare encounters and
+   *  pre-SV-20 history. */
+  gloss?: string | null;
   occurredAtMs: number;
   createdAtMs: number;
 }
 
 /** Mirror of savi-core's EncounterContext (snake_case canonical strings). */
-export type EncounterContext = "bare" | "glossed" | "hover_glossed";
+export type EncounterContext =
+  | "bare"
+  | "glossed"
+  | "hover_glossed"
+  | "review_comprehension"
+  | "review_production";
 
 export type ActionKind = "mined" | "flagged" | "anki_seed" | "marked_known";
 
@@ -107,9 +118,34 @@ export interface LearningAction {
 // The desktop drains the daemon's outbox (`GET /v2/outbox` → `EventBatch`) and
 // pushes it to the cloud itself.
 
+// ── Reviewer events (review.rs, SV-20) ──────────────────────────────────
+
+/** Card direction: comprehension = target→known, production = known→target. */
+export type ReviewDirection = "comprehension" | "production";
+
+/** An explicit reviewer rating — the third append-only event stream. */
+export interface ReviewEvent {
+  id: string;
+  lang: string;
+  /** Dictionary form reviewed (analyzer lemma). */
+  lemma: string;
+  /** Normalized sense key of the shown label (lowercase, trimmed, one
+   *  leading "to/a/an/the" stripped — mirror of normalize_sense_key). */
+  senseKey: string;
+  /** The known-language label exactly as shown on the card. */
+  gloss: string;
+  direction: ReviewDirection;
+  /** FSRS grade: 1=Again, 2=Hard, 3=Good, 4=Easy. */
+  rating: number;
+  occurredAtMs: number;
+  createdAtMs: number;
+}
+
 export interface EventBatch {
   encounters: TokenEncounter[];
   actions: LearningAction[];
+  /** SV-20 reviewer ratings; optional so pre-SV-20 payloads stay valid. */
+  reviews?: ReviewEvent[];
 }
 
 export interface PushResponse {
