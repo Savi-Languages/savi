@@ -792,19 +792,14 @@ async fn distribution_requires_auth() {
 }
 
 #[tokio::test]
-async fn flashcards_move_the_coverage_chart_and_exposure_decays_out_of_known() {
+async fn flashcards_move_the_coverage_chart() {
     // The founder's report: a finished session left "known" at 0. Buckets
     // classify on EXPLICIT evidence only (marked_known / mature Anki), so no
     // amount of rating could ever move the chart. Reviews now overlay at read
-    // time: proficiency >= DESIRED_RETENTION reads as known — the same bar
-    // that clears a word from the review backlog, so the chart and the backlog
-    // can never tell opposite stories.
-    //
-    // Founder's explicit call on the sharp edge here: a RECENT bare encounter
-    // also carries high retrievability (SV-20 folds exposures in as
-    // depth-weighted implicit reviews) and will briefly read known, then decay
-    // back out. That is wanted — "it tracks the real state" — so this test
-    // pins both halves of that behaviour rather than suppressing it.
+    // time, using ANKI'S MATURITY LINE — every sense at stability >= 21 days,
+    // which under FSRS-4.5 at 0.9 retention is exactly Anki's `interval >= 21d`
+    // and the same threshold an imported Anki card must clear. Both roads into
+    // Known therefore mean the same thing.
     let app = app();
 
     // Key the review event on whatever lemma the analyzer produces for the
@@ -828,9 +823,9 @@ async fn flashcards_move_the_coverage_chart_and_exposure_decays_out_of_known() {
     };
 
     let now = savi_core::event::now_ms();
-    let long_ago = now - 60 * 86_400_000; // two months
+    const DAY: i64 = 86_400_000;
 
-    // 1. An old, unreinforced exposure has decayed well below the bar.
+    // 1. A passive exposure is not knowledge, however it is timed.
     send(
         &app,
         post(
@@ -839,17 +834,17 @@ async fn flashcards_move_the_coverage_chart_and_exposure_decays_out_of_known() {
                 "encounters": [{
                     "id": "e-old", "lang": "es", "surface": "gato", "reading": null,
                     "pos": null, "source": null,
-                    "occurredAtMs": long_ago, "createdAtMs": long_ago
+                    "occurredAtMs": now - 60 * DAY, "createdAtMs": now - 60 * DAY
                 }]
             }),
         ),
     )
     .await;
     let (_, stale) = send(&app, get("/v2/words/es/distribution")).await;
-    assert_eq!(known_total(&stale), 0, "a two-month-old glance is not knowledge");
+    assert_eq!(known_total(&stale), 0, "a glance is not knowledge");
 
-    // 2. Rating it Easy just now clears the bar — the chart moves, which is
-    //    exactly what the founder saw fail.
+    // 2. ONE rating is not enough either — Easy seeds ~13 days of stability,
+    //    short of the 21-day line. This is the honest part of the new rule.
     send(
         &app,
         post(
@@ -858,23 +853,44 @@ async fn flashcards_move_the_coverage_chart_and_exposure_decays_out_of_known() {
                 "reviews": [{
                     "id": "r1", "lang": "es", "lemma": lemma, "senseKey": "cat",
                     "gloss": "cat", "direction": "comprehension", "rating": 4,
-                    "occurredAtMs": now - 120_000, "createdAtMs": now - 120_000
+                    "occurredAtMs": now - 40 * DAY, "createdAtMs": now - 40 * DAY
                 }]
             }),
         ),
     )
     .await;
-    let (_, rated) = send(&app, get("/v2/words/es/distribution")).await;
-    assert_eq!(known_total(&rated), 1, "a just-reviewed word counts as known");
+    let (_, once) = send(&app, get("/v2/words/es/distribution")).await;
+    assert_eq!(known_total(&once), 0, "one Easy is ~13d of stability, not 21");
+
+    // 3. Successful reviews SPACED OUT grow stability past the line, and the
+    //    chart moves — the thing the founder saw fail.
+    for (i, at) in [now - 20 * DAY, now - 5 * DAY].into_iter().enumerate() {
+        send(
+            &app,
+            post(
+                "/v2/events",
+                serde_json::json!({
+                    "reviews": [{
+                        "id": format!("r{}", i + 2), "lang": "es", "lemma": lemma,
+                        "senseKey": "cat", "gloss": "cat",
+                        "direction": "comprehension", "rating": 4,
+                        "occurredAtMs": at, "createdAtMs": at
+                    }]
+                }),
+            ),
+        )
+        .await;
+    }
+    let (_, matured) = send(&app, get("/v2/words/es/distribution")).await;
+    assert_eq!(known_total(&matured), 1, "spaced successful reviews mature the word");
 }
 
 #[tokio::test]
-async fn a_just_seen_word_reads_known_and_this_is_intended() {
-    // Documents the accepted semantics rather than guarding against it: a word
-    // encountered moments ago has ~full retrievability, so it reads known
-    // until it decays. Founder-approved ("that tracks the real state"). If
-    // this ever needs to change, the fix is to require an explicit
-    // ReviewEvent before the overlay applies — not to weaken the bar.
+async fn a_just_seen_word_is_not_known() {
+    // The trap the maturity rule exists to avoid. A word encountered moments
+    // ago has ~full retrievability, so the first implementation of this
+    // overlay called it "known" and then un-called it a day later. Knowing a
+    // word is a durable property; being able to recall it right now is not.
     let app = app();
     let now = savi_core::event::now_ms();
     send(
@@ -900,7 +916,7 @@ async fn a_just_seen_word_reads_known_and_this_is_intended() {
         .map(|b| b["known"].as_u64().unwrap())
         .sum::<u64>()
         + body["offList"]["known"].as_u64().unwrap();
-    assert_eq!(known, 1);
+    assert_eq!(known, 0, "one exposure a minute ago is not three weeks of stability");
 }
 
 #[tokio::test]

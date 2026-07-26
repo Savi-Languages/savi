@@ -536,6 +536,14 @@ pub const SENSE_CAP: usize = 3;
 /// convention).
 pub const DESIRED_RETENTION: f64 = 0.9;
 
+/// Stability (days) at which a card counts as **mature** — Anki's own line,
+/// and the same number savi already applies to imported Anki cards
+/// (`vocab::MATURE_INTERVAL_DAYS`). Anki's rule is `interval >= 21 days`, and
+/// under FSRS-4.5 at [`DESIRED_RETENTION`] the interval equals the stability,
+/// so the two predicates coincide. Re-stated here rather than imported so the
+/// scheduler doesn't depend on the bucket module.
+pub const MATURE_STABILITY_DAYS: f64 = crate::vocab::MATURE_INTERVAL_DAYS as f64;
+
 /// Expected post-review stability if the card is reviewed at `at_ms`:
 /// success-weighted between the Good-success update and the Again lapse.
 /// This is the "benefit" term of the urgency model.
@@ -708,23 +716,34 @@ pub fn proficiency_map(deck: &Deck, now_ms: i64) -> HashMap<String, f64> {
     out
 }
 
-/// Lemmas of `direction` that are NOT due for review — every presentable
-/// sense at or above [`DESIRED_RETENTION`].
+/// Lemmas of `direction` that are **mature** — every presentable sense with a
+/// stability of at least [`MATURE_STABILITY_DAYS`].
 ///
-/// This is the *complement of the backlog*, deliberately sharing
-/// `assemble_session`'s weakest-sense rule rather than reusing
-/// [`proficiency_map`]. The two differ, and the difference bites: proficiency
-/// is an exposure-weighted MEAN over senses, so a word with one fresh sense
-/// and one stale sense can average above the bar while still being due — which
-/// would let the coverage chart call a word "known" that the reviewer is
-/// simultaneously queuing. A mean is the right shape for the glossing decision
-/// (how well do you know this word, roughly?); "known" has to mean "the
-/// scheduler has nothing left to ask you about it".
-pub fn known_lemmas(
-    deck: &Deck,
-    direction: Direction,
-    now_ms: i64,
-) -> std::collections::HashSet<String> {
+/// This is Anki's maturity line, not a savi invention. Anki calls a card mature
+/// at `interval >= 21 days`; under FSRS-4.5 at 0.9 desired retention the
+/// interval IS the stability (that is what stability means — see
+/// [`due_at_ms`]), so "stability ≥ 21d" and Anki's rule are the same predicate.
+/// It also makes savi's two roads into Known agree: an imported Anki card
+/// counts as known at `MATURE_INTERVAL_DAYS`, and now so does a word earned
+/// here.
+///
+/// **Why not retrievability ≥ 0.9** (the first implementation): that is a
+/// *momentary* property — true immediately after any review or even a single
+/// passive exposure, then false again a day later. It answers "would you recall
+/// this right now", which is the backlog's question, not "have you learned
+/// this". Using it made a word met once five minutes ago read as Known.
+/// Stability answers the durable question: this memory holds for three weeks.
+/// It rises only through real reinforcement and never decays with mere time.
+///
+/// The backlog deliberately keeps the retrievability rule — *due* and *known*
+/// are different questions, and a word with 2-day stability reviewed an hour
+/// ago is neither due nor known.
+///
+/// Weakest-sense, not a mean: [`proficiency_map`] is exposure-weighted, so a
+/// word with one strong and one weak sense averages above any bar while half
+/// of it is unlearned. A mean is right for the glossing decision (how well do
+/// you know this word, roughly?); Known has to be a floor.
+pub fn known_lemmas(deck: &Deck, direction: Direction) -> std::collections::HashSet<String> {
     let mut out = std::collections::HashSet::new();
     for ((lemma, dir), cards) in deck.cards.iter() {
         if *dir != direction {
@@ -734,7 +753,7 @@ pub fn known_lemmas(
         if senses.is_empty() {
             continue;
         }
-        if senses.iter().all(|(_, s)| retrievability(s, now_ms) >= DESIRED_RETENTION) {
+        if senses.iter().all(|(_, s)| s.stability >= MATURE_STABILITY_DAYS) {
             out.insert(lemma.clone());
         }
     }
@@ -1273,15 +1292,14 @@ mod tests {
 
     #[test]
     fn known_lemmas_uses_the_weakest_sense_not_the_mean() {
-        // The bug the founder's "known is still 0" report surfaced: a word
-        // whose senses average above the bar can still have one sense the
-        // scheduler wants to ask about. "Known" must mean "nothing left due",
-        // or the coverage chart and the review backlog contradict each other.
-        let now = 100 * DAY_MS;
+        // A word whose senses AVERAGE above any bar can still have one sense
+        // that is nowhere near learned. Known has to be a floor, or the
+        // coverage chart claims vocabulary the user does not have.
         let mut deck = Deck::default();
         let key = (String::from("llevar"), Direction::Comprehension);
         let cards = deck.cards.entry(key).or_default();
-        // One sense rock solid, one long overdue.
+        let now = 100 * DAY_MS;
+        // One sense rock solid, one barely started.
         cards.senses.insert("carry".into(), PairState { stability: 400.0, difficulty: 5.0, anchor_ms: now - DAY_MS, reviews: 3 });
         cards.senses.insert("wear".into(), PairState { stability: 0.4, difficulty: 8.0, anchor_ms: now - 30 * DAY_MS, reviews: 1 });
         cards.labels.insert("carry".into(), "to carry".into());
@@ -1290,22 +1308,79 @@ mod tests {
         let mean = proficiency_map(&deck, now)["llevar"];
         assert!(mean > 0.4, "the strong sense drags the mean up: {mean}");
         assert!(
-            !known_lemmas(&deck, Direction::Comprehension, now).contains("llevar"),
-            "a word with an overdue sense is not known"
+            !known_lemmas(&deck, Direction::Comprehension).contains("llevar"),
+            "a word with an unlearned sense is not known"
         );
     }
 
     #[test]
-    fn known_lemmas_accepts_a_word_whose_every_sense_is_fresh() {
+    fn known_lemmas_is_ankis_maturity_line() {
+        // Known must mean the same thing however a word got there: an imported
+        // Anki card counts as known at MATURE_INTERVAL_DAYS (21), so a word
+        // earned here must too. Under FSRS-4.5 at 0.9 retention the interval
+        // IS the stability, which is what makes the two comparable at all.
+        assert_eq!(MATURE_STABILITY_DAYS, crate::vocab::MATURE_INTERVAL_DAYS as f64);
+
+        let mut deck = Deck::default();
+        let mut put = |lemma: &str, stability: f64| {
+            let cards = deck.cards.entry((lemma.to_string(), Direction::Comprehension)).or_default();
+            cards.senses.insert(
+                "gloss".into(),
+                PairState { stability, difficulty: 5.0, anchor_ms: 0, reviews: 2 },
+            );
+            cards.labels.insert("gloss".into(), "gloss".into());
+        };
+        put("justo_bajo", MATURE_STABILITY_DAYS - 0.01);
+        put("justo", MATURE_STABILITY_DAYS);
+        put("maduro", 90.0);
+
+        let known = known_lemmas(&deck, Direction::Comprehension);
+        assert!(!known.contains("justo_bajo"), "below the line is not known");
+        assert!(known.contains("justo"), "the line itself counts, as in Anki");
+        assert!(known.contains("maduro"));
+    }
+
+    #[test]
+    fn a_word_met_once_is_not_known_however_recently() {
+        // The reason this is stability and not retrievability. A single
+        // passive exposure leaves retrievability at ~1.0 for a while, so the
+        // old predicate called a word met five minutes ago "known" and then
+        // un-called it the next day. Stability is the durable question.
         let now = 100 * DAY_MS;
+        let encounters = vec![enc("efimero", EncounterContext::Glossed, Some("ephemeral"), now)];
+        let deck = Deck::fold("es", &encounters, &[], W, identity);
+
+        let cards = &deck.cards[&("efimero".to_string(), Direction::Comprehension)];
+        let state = cards.presentable_senses(SENSE_CAP)[0].1;
+        assert!(
+            retrievability(state, now) > DESIRED_RETENTION,
+            "a just-met word IS momentarily retrievable — that was the trap"
+        );
+        assert!(
+            !known_lemmas(&deck, Direction::Comprehension).contains("efimero"),
+            "…but one exposure is not three weeks of stability"
+        );
+    }
+
+    #[test]
+    fn known_lemmas_does_not_decay_with_the_passage_of_time_alone() {
+        // Complement of the above: maturity, once earned, is not lost merely
+        // by not showing up. (Lapses still reduce stability — that is the
+        // path back out, and it requires evidence.)
         let mut deck = Deck::default();
         let cards = deck
             .cards
             .entry((String::from("gato"), Direction::Comprehension))
             .or_default();
-        cards.senses.insert("cat".into(), PairState { stability: 200.0, difficulty: 5.0, anchor_ms: now - DAY_MS, reviews: 2 });
+        cards.senses.insert(
+            "cat".into(),
+            PairState { stability: 200.0, difficulty: 5.0, anchor_ms: 0, reviews: 2 },
+        );
         cards.labels.insert("cat".into(), "cat".into());
-        assert!(known_lemmas(&deck, Direction::Comprehension, now).contains("gato"));
+
+        // The predicate takes no `now` at all — which is the point, and is why
+        // this property is structural rather than a range check.
+        assert!(known_lemmas(&deck, Direction::Comprehension).contains("gato"));
     }
 
     #[test]

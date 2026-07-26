@@ -57,19 +57,30 @@ No query params.
 - **What counts as `known`.** Three paths, any one of which suffices:
   1. an explicit `marked_known` action;
   2. a mature Anki import (interval ≥ 21 days);
-  3. **reviewer state** — every presentable sense at or above `review::DESIRED_RETENTION` (0.9).
+  3. **reviewer state** — every presentable sense at a stability of at least
+     `review::MATURE_STABILITY_DAYS` (21).
 
   The third was added after a founder report that finishing a flashcard
   session left `known` at `0`: buckets classify on *explicit* evidence only, so
-  ratings could never move this chart. It is deliberately the **complement of
-  the review backlog** (`known_lemmas`, sharing `assemble_session`'s
-  weakest-sense rule) rather than a threshold on `/proficiency`, whose
-  exposure-weighted *mean* can sit above 0.9 while one sense is overdue —
-  which would let this chart call a word known while the reviewer queues it.
-- **`known` can go down.** Retrievability decays, so an unreinforced word drops
-  back out. Recent exposure alone carries high retrievability, so a word met
-  minutes ago reads as known and then decays — intended (it tracks the real
-  state), not a glitch. Nothing is mutated: this is a read-time projection.
+  ratings could never move this chart.
+
+  Rules 2 and 3 are **the same predicate**. Anki calls a card mature at
+  `interval >= 21 days`; under FSRS-4.5 at 0.9 desired retention the interval
+  *is* the stability (that is what stability means), so a word earned here and
+  an Anki card imported here have to clear the identical bar. They previously
+  did not.
+- **Not retrievability.** The first implementation used "every sense at or
+  above 0.9 retrievability" — the complement of the review backlog. That is a
+  *momentary* property: true immediately after any review or even one passive
+  exposure, false again a day later, so a word met five minutes ago read as
+  known. It answers the backlog's question ("would you recall this now"), not
+  this chart's ("have you learned this"). The backlog still uses it; they are
+  different questions.
+- **`known` is not lost to the passage of time.** Maturity, once earned, stays
+  — stability rises through reinforcement and falls only on a lapse, which
+  requires evidence. Nothing is mutated either way: this is a read-time
+  projection, so retuning the threshold reinterprets history rather than
+  rewriting it.
 - **The frequency list is lemmatized at runtime**, by the same analyzer that lemmatizes the user's encounters — not pre-reduced into a committed lemma file. That makes the two sides comparable by construction: a pre-built map would be keyed by whatever the lemmatizer said the day it was generated, and every later dictionary improvement would widen a silent mismatch. The reduction runs once per process (`OnceLock`).
 - **A lemma keeps its best (lowest) band** when several of its inflections appear at different ranks — a common verb must not look rare because one inflection is.
 - **Context-free lemmatization is imprecise, harmlessly.** Banding a bare word list has no sentence to disambiguate with, so Spanish `casa` reduces to the verb `casar` rather than the noun. Both sides of the comparison run the identical reduction, so the coverage arithmetic is unaffected.

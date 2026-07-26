@@ -402,17 +402,16 @@ pub async fn get_words_distribution(
     // only (marked_known, mature Anki), so no amount of rating could ever move
     // this chart.
     //
-    // "Known" here means exactly "the scheduler has nothing left to ask about
-    // it": every presentable sense at or above DESIRED_RETENTION, which is the
-    // complement of the review backlog. Sharing that predicate (rather than
-    // thresholding `proficiency_map`, whose exposure-weighted MEAN can sit
-    // above the bar while one sense is overdue) is what stops the coverage
-    // chart and the backlog telling the user opposite stories.
+    // "Known" here is Anki's maturity line: every presentable sense at a
+    // stability of at least 21 days (`MATURE_STABILITY_DAYS`), which under
+    // FSRS-4.5 at 0.9 retention is exactly Anki's `interval >= 21d`. That also
+    // makes savi's two roads into Known agree — an imported Anki card counts
+    // as known at the same threshold a word earned here does.
     //
-    // Retrievability decays, so a word can drop back out of known — intended,
-    // and it means recent exposure alone can read as known briefly. The event
-    // log is untouched; this is a read-time projection like every other
-    // Level-2 number.
+    // Not retrievability: that is momentary (true right after any exposure,
+    // false a day later) and answers the backlog's question, not this chart's.
+    // The event log is untouched; this is a read-time projection like every
+    // other Level-2 number.
     let deck = review::Deck::fold(
         &lang,
         &encs,
@@ -422,7 +421,7 @@ pub async fn get_words_distribution(
             analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
         },
     );
-    let known = review::known_lemmas(&deck, review::Direction::Comprehension, now_ms());
+    let known = review::known_lemmas(&deck, review::Direction::Comprehension);
     for (lemma, bucket) in buckets.iter_mut() {
         if *bucket != Bucket::Known && known.contains(lemma) {
             *bucket = Bucket::Known;
@@ -973,7 +972,7 @@ pub async fn get_words_list(
     // The same read-time promotion the coverage chart applies, for the same
     // reason: buckets classify on explicit evidence only, so without it a word
     // the scheduler considers finished still reads as "learning" here.
-    let known = review::known_lemmas(&deck, review::Direction::Comprehension, now);
+    let known = review::known_lemmas(&deck, review::Direction::Comprehension);
 
     if let Some(want) = bucket_filter {
         rows_src.retain(|e| {

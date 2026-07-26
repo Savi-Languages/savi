@@ -224,6 +224,7 @@ const BUCKET_STYLE: Record<Bucket, [string, string]> = {
 
 function WordRow({ word }: { word: WordListRow }) {
   const [label, tone] = BUCKET_STYLE[word.bucket];
+  const overdue = word.dueAtMs !== null && word.dueAtMs <= Date.now();
   return (
     <li className="flex items-center gap-3 bg-surface px-3 py-2.5">
       <div className="min-w-0 flex-1">
@@ -231,12 +232,18 @@ function WordRow({ word }: { word: WordListRow }) {
           <span className="truncate text-[15px] text-text">{word.lemma}</span>
           <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[11px] ${tone}`}>{label}</span>
         </div>
-        <div className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-muted">
-          <span className="tabular-nums">
-            {word.exposures} time{word.exposures === 1 ? "" : "s"}
+        {/* Every figure carries its own noun. The first cut read
+            "41 times · 2d ago · due now" — three bare quantities the reader
+            has to guess the meaning of, and "2d ago due now" in particular
+            looks like one self-contradicting phrase. */}
+        <div className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted">
+          <span>
+            met <span className="tabular-nums text-text/80">{word.exposures}×</span> over{" "}
+            <span className="tabular-nums text-text/80">{word.exposureDays}</span> day
+            {word.exposureDays === 1 ? "" : "s"}
           </span>
-          <span className="tabular-nums">{relativeDay(word.lastSeenMs)}</span>
-          <span>{dueLabel(word)}</span>
+          <span>last seen {relativeDay(word.lastSeenMs)}</span>
+          <span className={overdue ? "text-flag" : undefined}>{dueLabel(word)}</span>
         </div>
       </div>
       <ProficiencyMeter value={word.proficiency} />
@@ -252,17 +259,22 @@ function ProficiencyMeter({ value }: { value: number }) {
   const pct = Math.round(Math.max(0, Math.min(1, value)) * 100);
   return (
     <div
-      className="flex w-28 shrink-0 items-center gap-2"
+      className="flex w-24 shrink-0 flex-col items-end gap-1"
       title={`${pct}% chance you'd recall this right now`}
     >
+      {/* "recall 61%" rather than a naked bar: the bar alone says nothing about
+          what is being measured, and this one is a specific claim — the
+          scheduler's probability that you'd retrieve the word right now. */}
+      <span className="text-xs text-muted">
+        recall <span className="tabular-nums text-text/80">{pct}%</span>
+      </span>
       <div
-        className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-2"
+        className="h-1.5 w-full overflow-hidden rounded-full bg-surface-2"
         role="img"
         aria-label={`Recall estimate ${pct} percent`}
       >
         <div className="h-full rounded-full bg-word-known" style={{ width: `${pct}%` }} />
       </div>
-      <span className="w-8 shrink-0 text-right text-xs tabular-nums text-muted">{pct}%</span>
     </div>
   );
 }
