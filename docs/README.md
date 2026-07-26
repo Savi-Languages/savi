@@ -7,9 +7,10 @@ you the project layout and the vocabulary the other docs use.
 
 (Product thesis and the bigger design decisions live in [`../CLAUDE.md`](../CLAUDE.md)
 and [`immersion-loop-design.md`](immersion-loop-design.md); the reviewer's
-scheduling model is specified in [`review-algorithm.md`](review-algorithm.md).
-This page is the orientation; the per-endpoint and per-table pages are the
-detail.)
+scheduling model is specified in [`review-algorithm.md`](review-algorithm.md);
+the vendored linguistic datasets and the attribution they oblige us to show
+before shipping are in [`third-party-data.md`](third-party-data.md). This page
+is the orientation; the per-endpoint and per-table pages are the detail.)
 
 ## Project structure
 
