@@ -1458,6 +1458,25 @@ button {
   overflow-wrap: anywhere;
 }
 
+/* The sentence the word was last met in. Deliberately quiet: it is context for
+   the headword, not a second thing to read. Sized so a long subtitle line
+   still fits without pushing the rating buttons off a phone screen. */
+.review-context-line {
+  margin: 14px auto 0;
+  max-width: 34em;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* The form actually heard — `mía` where the headword is `mío`. The whole point
+   of showing the line, so it carries the emphasis. */
+.review-context-surface {
+  color: var(--text);
+  font-weight: 700;
+}
+
 .review-front-glosses {
   display: flex;
   flex-wrap: wrap;

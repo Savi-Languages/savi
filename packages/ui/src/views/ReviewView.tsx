@@ -9,7 +9,7 @@
 // rating rides the offline queue to the cloud as a ReviewEvent + paired
 // review-context encounter (client UUIDs → idempotent retries).
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAppLang } from "../lib/appLang";
 import { api, drainSoon, queue } from "../lib/instances";
 import { useEngagementClock } from "../lib/useEngagementClock";
@@ -34,7 +34,9 @@ import {
   summarize,
   type SessionState,
 } from "../lib/reviewSession";
-import type { ReviewDirection, ReviewRatePayload } from "../lib/types";
+import type { ReviewCard, ReviewDirection, ReviewRatePayload } from "../lib/types";
+import { useShowLibrary } from "../lib/showLibrary";
+import { resolveEncounterLine, SidecarCache, splitAroundSurface } from "../lib/encounterLine";
 
 interface Props {
   /** Optional: the shell has no global back button, and Review is a top-level
@@ -361,6 +363,9 @@ function CardStage({
   if (!card) return null;
   const comprehension = card.direction === "comprehension";
   const replay = <ReplayButton text={card.lemma} lang={lang} />;
+  // Production hides it until the flip: the line CONTAINS the word, so showing
+  // it on a "what's the Spanish for X?" front hands over the answer.
+  const context = comprehension || session.flipped ? <EncounterLine card={card} /> : null;
 
   // Front: comprehension shows the word; production shows the meaning(s).
   // Back adds the other side as the sense-card row, rated one by one.
@@ -389,10 +394,13 @@ function CardStage({
 
       <div className="review-card" onClick={session.flipped ? undefined : onFlip}>
         {comprehension ? (
-          <div className="review-front-word">
-            {card.lemma}
-            {replay}
-          </div>
+          <>
+            <div className="review-front-word">
+              {card.lemma}
+              {replay}
+            </div>
+            {context}
+          </>
         ) : (
           <div className="review-front-glosses">
             {card.senses.map((s) => (
@@ -441,10 +449,13 @@ function CardStage({
               ))}
             </div>
           ) : (
-            <div className="review-answer-word">
-              {card.lemma}
-              {replay}
-            </div>
+            <>
+              <div className="review-answer-word">
+                {card.lemma}
+                {replay}
+              </div>
+              {context}
+            </>
           )
         ) : (
           <div className="review-flip-hint">tap or press Space to reveal</div>
@@ -533,6 +544,60 @@ function Summary({
  *  `stopPropagation` matters: the whole card is a click target for flipping,
  *  and hearing a word again must not also reveal the answer. Renders nothing
  *  where Web Speech is unavailable rather than offering a dead control. */
+/**
+ * The sentence this word was last met in, with the form the learner actually
+ * heard emphasised.
+ *
+ * A card is keyed by LEMMA, and `mío` may be a word the learner has never seen
+ * written — they heard `mía`, inside a sentence, in an episode. Showing that
+ * restores the episodic context the memory is anchored to, and (because the
+ * server rotates which form it sends between sessions) teaches that the forms
+ * are one word rather than teaching one surface.
+ *
+ * Renders nothing at all when the line cannot be resolved — an ambient
+ * encounter has no line, a deleted episode has no sidecar, and on web an
+ * episode has one only if the user synced it to Drive. A silent absence is
+ * correct here: the card works perfectly without it, and an error or a
+ * "couldn't load" placeholder on a flashcard is pure noise.
+ */
+function EncounterLine({ card }: { card: ReviewCard }) {
+  const { episodes } = useShowLibrary();
+  const [line, setLine] = useState<string | null>(null);
+  const source = card.context?.source;
+  const surface = card.context?.surface ?? "";
+
+  // One cache per library identity, so a session of 20 cards spanning a few
+  // episodes fetches each sidecar once rather than once per card.
+  const cache = useMemo(() => new SidecarCache(episodes), [episodes]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLine(null);
+    resolveEncounterLine(source, cache).then((text) => {
+      if (!cancelled) setLine(text);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [source, cache]);
+
+  if (!line) return null;
+  const split = splitAroundSurface(line, surface);
+  return (
+    <p className="review-context-line">
+      {split ? (
+        <>
+          {split[0]}
+          <strong className="review-context-surface">{split[1]}</strong>
+          {split[2]}
+        </>
+      ) : (
+        line
+      )}
+    </p>
+  );
+}
+
 function ReplayButton({ text, lang }: { text: string; lang: string }) {
   if (!speechAvailable()) return null;
   return (

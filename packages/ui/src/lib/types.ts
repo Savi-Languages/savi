@@ -179,12 +179,26 @@ export interface ReviewSense {
   retrievability: number;
 }
 
+/** Where the learner last met a word, in the form this session chose to prompt
+ *  with. The server rotates the form between sessions (`mía` today, `míos`
+ *  tomorrow) so the card teaches the LEMMA rather than one of its surfaces. */
+export interface ReviewCardContext {
+  /** The form as captured — `llevaba`, where the lemma is `llevar`. */
+  surface: string;
+  /** Provenance verbatim. `episode:<episodeId>:line:<n>` addresses a subtitle
+   *  line and can be resolved to text; `ambient:<app>` cannot. */
+  source?: string;
+  atMs: number;
+}
+
 export interface ReviewCard {
   lemma: string;
   direction: ReviewDirection;
   urgency: number;
   /** 1–3 senses; multi-sense words render side-by-side, rated per sense. */
   senses: ReviewSense[];
+  /** Absent for a word with no encounter behind it (marked known by import). */
+  context?: ReviewCardContext;
 }
 
 /** GET /v2/review/{lang}/session */

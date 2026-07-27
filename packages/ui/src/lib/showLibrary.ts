@@ -40,6 +40,10 @@ export interface ShowLibrary {
   shows: ShowEntry[];
   /** Episodes with no show at all (flat/legacy ids). */
   ungrouped: LibraryEpisode[];
+  /** Every episode in the current language, flat — grouped or not. The
+   *  reviewer needs this to resolve `episode:<id>:line:<n>` provenance back to
+   *  a subtitle line, which is a lookup by id and cares nothing for shows. */
+  episodes: LibraryEpisode[];
   loading: boolean;
   /** True on hosts with no daemon configured (web) — a different empty state
    *  from "the daemon is down". */
@@ -181,6 +185,7 @@ export function useShowLibrary(): ShowLibrary {
     return {
       shows,
       ungrouped,
+      episodes: inLang,
       loading: local === null || driveEps === null,
       unwired,
       error,
