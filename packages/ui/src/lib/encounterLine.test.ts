@@ -66,8 +66,8 @@ describe("resolveEncounterLine", () => {
       ]),
     );
     const cache = new SidecarCache([episode("Show/Ep")]);
-    expect(await resolveEncounterLine("episode:Show/Ep:line:12", cache)).toBe("Es de mi hermana.");
-    expect(await resolveEncounterLine("episode:Show/Ep:line:5", cache)).toBe("No es mía.");
+    expect((await resolveEncounterLine("episode:Show/Ep:line:12", cache))?.text).toBe("Es de mi hermana.");
+    expect((await resolveEncounterLine("episode:Show/Ep:line:5", cache))?.text).toBe("No es mía.");
     expect(await resolveEncounterLine("episode:Show/Ep:line:99", cache)).toBeNull();
   });
 
@@ -83,7 +83,12 @@ describe("resolveEncounterLine", () => {
     // keyed by capture id and keeps `sourceStartMs` through the condense.
     const ep = { ...episode("Show/Ep"), captureId: "netflix_80220493" } as LibraryEpisode;
     const cache = new SidecarCache([ep]);
-    expect(await resolveEncounterLine("watch:netflix:80220493:412000", cache)).toBe("No es mía.");
+    const clip = await resolveEncounterLine("watch:netflix:80220493:412000", cache);
+    expect(clip?.text).toBe("No es mía.");
+    // The timings and episode come back too, so the caller can play the REAL
+    // audio for the line instead of synthesising it.
+    expect(clip?.startMs).toBe(0);
+    expect(clip?.episode.id).toBe("Show/Ep");
     // A line cut by the condense simply has no text to show.
     expect(await resolveEncounterLine("watch:netflix:80220493:999", cache)).toBeNull();
   });

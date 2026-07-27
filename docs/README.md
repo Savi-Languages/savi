@@ -290,3 +290,32 @@ samples = 23 ms, amplitude zero) and everything after it shifts by that much.
 The script verifies precisely that shape and rejects anything else. Line
 timings are therefore up to 23 ms early against migrated audio, which is
 inaudible for clip playback but worth knowing before chasing a "drift" bug.
+
+### Clip playback (0.31.0)
+
+Review cards play the **real audio** for their example line — the actual voice,
+at natural speed — by fetching only the fragments that cover it.
+
+`clipPlayback.ts` makes three range requests per episode (head → init segment +
+timescale + total size; tail → the `mfra` index; then one per clip), and caches
+head+tail per episode, so the second clip from an episode costs a single ~64 KB
+request. `mp4Index.ts` holds the pure parsing and is tested against real bytes
+from a daemon-produced episode rather than synthetic fixtures.
+
+**MSE is why one code path serves both hosts.** With Media Source Extensions,
+JS issues every request, so it can carry a daemon token or a Drive bearer — the
+thing an `<audio>` element cannot do, and the reason the desktop previously had
+to download whole files. A service worker (web-only) or a Tauri custom protocol
+handler (desktop-only) would each have solved half the problem.
+
+Verified in the real WKWebView, not a proxy:
+`MediaSource.isTypeSupported('audio/mp4; codecs="mp4a.40.2"')` is **true** on
+`tauri://localhost`. Note that origin reports `isSecureContext: false`, which is
+the concrete reason a service worker can never register there — and means any
+other secure-context-gated API is unavailable in the desktop webview too.
+
+TTS remains the fallback, never silence: ambient encounters have no episode, a
+deleted one has no audio, an un-migrated Drive file has no index, and a runtime
+without MSE cannot play fragments. The encounter is recorded either way — which
+codepath made the sound is a delivery detail, and `source` records it
+(`review:clip` vs `review:tts`) so the two can be weighed differently later.

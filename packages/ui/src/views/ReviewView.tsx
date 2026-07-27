@@ -14,6 +14,8 @@ import { useAppLang } from "../lib/appLang";
 import { api, drainSoon, queue } from "../lib/instances";
 import { useEngagementClock } from "../lib/useEngagementClock";
 import { primeVoices, speak, speechAvailable, stopSpeaking } from "../lib/speech";
+import { EpisodeAudioCache, fetchClip, isSupported, playClip } from "../lib/clipPlayback";
+import { episodeRangeFetcher } from "../lib/audioSource";
 import PageHeader from "./PageHeader";
 import {
   buildRatePayload,
@@ -41,7 +43,12 @@ import type {
   ReviewRatePayload,
 } from "../lib/types";
 import { useShowLibrary } from "../lib/showLibrary";
-import { resolveEncounterLine, SidecarCache, splitAroundSurface } from "../lib/encounterLine";
+import {
+  resolveEncounterLine,
+  SidecarCache,
+  splitAroundSurface,
+  type ResolvedLine,
+} from "../lib/encounterLine";
 
 interface Props {
   /** Optional: the shell has no global back button, and Review is a top-level
@@ -155,8 +162,11 @@ export default function ReviewView({ onBack, embedded }: Props) {
   // Keyed by the source string: two cards from the same line share an entry,
   // and the key is exactly what a card carries.
   const { episodes } = useShowLibrary();
-  const [lines, setLines] = useState<ReadonlyMap<string, string>>(new Map());
+  const [lines, setLines] = useState<ReadonlyMap<string, ResolvedLine>>(new Map());
   const sidecars = useMemo(() => new SidecarCache(episodes), [episodes]);
+  // One index probe per episode per session; see clipPlayback.ts.
+  const clipCache = useMemo(() => new EpisodeAudioCache(), []);
+  const clipSupported = useMemo(() => isSupported(), []);
   const cards = phase.name === "review" ? phase.session.cards : null;
   useEffect(() => {
     if (!cards) return;
@@ -168,7 +178,7 @@ export default function ReviewView({ onBack, embedded }: Props) {
       sources.map(async (source) => [source, await resolveEncounterLine(source, sidecars)] as const),
     ).then((pairs) => {
       if (cancelled) return;
-      setLines(new Map(pairs.filter((p): p is [string, string] => p[1] !== null)));
+      setLines(new Map(pairs.filter((p): p is [string, ResolvedLine] => p[1] !== null)));
     });
     return () => {
       cancelled = true;
@@ -177,7 +187,7 @@ export default function ReviewView({ onBack, embedded }: Props) {
 
   /** The example line for a card, once resolved. */
   const lineFor = useCallback(
-    (card: ReviewCard | null): string | null =>
+    (card: ReviewCard | null): ResolvedLine | null =>
       (card?.context?.source && lines.get(card.context.source)) || null,
     [lines],
   );
@@ -196,12 +206,17 @@ export default function ReviewView({ onBack, embedded }: Props) {
   // events are immutable, so recording which one it was is the only way to
   // keep the option of weighting them differently later.
   const recordPlay = useCallback(
-    (text: string, context: EncounterContext, focusSurface?: string) => {
+    (
+      text: string,
+      context: EncounterContext,
+      focusSurface?: string,
+      delivery: "tts" | "clip" = "tts",
+    ) => {
       void queue
         .enqueue("heardText", {
           lang,
           text,
-          source: "review:tts",
+          source: `review:${delivery}`,
           occurredAtMs: Date.now(),
           encounterContext: context,
           ...(focusSurface ? { focusSurface, focusContext: "review_audio" as const } : {}),
@@ -220,13 +235,41 @@ export default function ReviewView({ onBack, embedded }: Props) {
   );
 
   /** Playing a LINE exposes every word in it — but only the card's own word
-   *  was being attended to, so the rest are recorded as incidental. */
+   *  was being attended to, so the rest are recorded as incidental.
+   *
+   *  Prefers the REAL audio: the actual voice, at natural speed, in the
+   *  delivery the memory was formed from — which is the whole premise of the
+   *  re-listen pillar, and something synthesised speech only approximates.
+   *  Since 0.29.0 that costs ~67 KB rather than the whole episode.
+   *
+   *  Falls back to TTS rather than silence. An ambient encounter has no
+   *  episode, a deleted one has no audio, an un-migrated Drive file has no
+   *  index, and a runtime without MSE cannot play fragments at all — in every
+   *  one of those the learner should still hear the sentence. */
   const playLine = useCallback(
-    (text: string, focusSurface?: string) => {
-      speak(text, lang);
-      recordPlay(text, "line_incidental", focusSurface);
+    (line: ResolvedLine, focusSurface?: string) => {
+      // Record the encounter FIRST and unconditionally: which codepath made
+      // the sound is a delivery detail, and the exposure happened either way.
+      recordPlay(line.text, "line_incidental", focusSurface, clipSupported ? "clip" : "tts");
+      if (!clipSupported) {
+        speak(line.text, lang);
+        return;
+      }
+      void (async () => {
+        try {
+          const fetchRange = episodeRangeFetcher(line.episode);
+          const meta = await clipCache.get(line.episode.id, fetchRange);
+          if (!meta) throw new Error("not fragmented");
+          const clip = await fetchClip(meta, fetchRange, line.startMs, line.endMs);
+          if (!clip) throw new Error("clip not placeable");
+          stopSpeaking();
+          await playClip(clip, line.startMs, line.endMs);
+        } catch {
+          speak(line.text, lang);
+        }
+      })();
     },
-    [lang, recordPlay],
+    [lang, recordPlay, clipCache, clipSupported],
   );
 
   // The rating you just gave, held back until you move on.
@@ -445,10 +488,10 @@ function CardStage({
 }: {
   session: SessionState;
   /** The current card's example line, pre-resolved by the session. */
-  line: string | null;
+  line: ResolvedLine | null;
   /** Speak + record. Playing is an encounter, so it must not be done locally. */
   onPlayWord(text: string): void;
-  onPlayLine(text: string, focusSurface?: string): void;
+  onPlayLine(line: ResolvedLine, focusSurface?: string): void;
   onFlip(): void;
   onRate(rating: number): void;
   onUndo(): void;
@@ -475,7 +518,7 @@ function CardStage({
   const context =
     line && (comprehension || session.flipped) ? (
       <EncounterLine
-        line={line}
+        line={line.text}
         surface={card.context?.surface ?? ""}
         onPlay={() => onPlayLine(line, card.context?.surface)}
       />

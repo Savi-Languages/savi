@@ -90,7 +90,7 @@ export class SidecarCache {
 
   /** Resolve a ref to its episode: by library id, or by capture id for a
    *  `watch:` ref, which only knows the platform id. */
-  private episodeFor(ref: EncounterRef): LibraryEpisode | undefined {
+  episodeFor(ref: EncounterRef): LibraryEpisode | undefined {
     if (ref.kind === "library") return this.episodes.find((e) => e.id === ref.episodeId);
     const captureId = captureIdOf(ref.platformId);
     return this.episodes.find((e) => e.captureId === captureId);
@@ -109,6 +109,16 @@ export class SidecarCache {
   }
 }
 
+/** A resolved line: its text, plus everything needed to play the REAL audio
+ *  for it rather than synthesising speech — the condensed-timeline bounds and
+ *  the episode to range-fetch from. */
+export interface ResolvedLine {
+  text: string;
+  startMs: number;
+  endMs: number;
+  episode: LibraryEpisode;
+}
+
 /**
  * The line a card was met in, or `null` when it cannot be resolved.
  *
@@ -121,9 +131,10 @@ export class SidecarCache {
 export async function resolveEncounterLine(
   source: string | undefined | null,
   cache: SidecarCache,
-): Promise<string | null> {
+): Promise<ResolvedLine | null> {
   const ref = parseLineRef(source);
   if (!ref) return null;
+  const episode = cache.episodeFor(ref);
   const sidecar = await cache.get(ref);
   const line = sidecar?.lines?.find((l) =>
     // Match on `index`, NOT array position. A condensed episode's sidecar
@@ -133,7 +144,8 @@ export async function resolveEncounterLine(
     ref.kind === "library" ? l.index === ref.lineIndex : l.sourceStartMs === ref.lineStartMs,
   );
   const text = line?.text;
-  return typeof text === "string" && text.trim() ? text : null;
+  if (!line || !episode || typeof text !== "string" || !text.trim()) return null;
+  return { text, startMs: line.startMs, endMs: line.endMs, episode };
 }
 
 /**
