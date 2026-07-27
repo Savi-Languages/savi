@@ -32,9 +32,10 @@ function CurveSkeleton() {
         <span className="ml-auto h-3 w-40 rounded bg-surface-2" />
       </div>
       <div className="h-32 w-full rounded-[10px] bg-gradient-to-t from-surface-2/70 to-surface-2/20" />
-      <div className="flex justify-between text-xs text-muted">
+      <div className="grid grid-cols-[auto_1fr_auto] items-baseline gap-2 text-xs text-muted">
         <span>remembered</span>
-        <span>forgotten</span>
+        <span className="hidden text-center text-muted/70 sm:block">how faded your words are</span>
+        <span className="text-right">forgotten</span>
       </div>
     </section>
   );
@@ -133,35 +134,11 @@ export default function UrgencyCurve({ lang, mode }: Props) {
     );
   }
 
-  // "Days to clear at your current pace" is only honest once there IS a pace.
-  // Before any review history the server hands back a cold-start constant, and
-  // presenting that as a measurement would state a fabrication confidently to
-  // exactly the user least able to spot it. An older cloud omits the flag, so
-  // an undefined value is treated as "unknown" and stays silent too.
-  const hasMeasuredPace = data.throughputIsDefault === false;
-  const daysToClear =
-    hasMeasuredPace && data.throughputPerDay > 0
-      ? Math.ceil(data.backlogSize / data.throughputPerDay)
-      : null;
-
   return (
     <section className="flex flex-col gap-2">
       <div className="flex flex-wrap items-baseline gap-x-2">
         <h2 className="text-sm font-medium text-muted">Waiting for review</h2>
         <span className="text-sm tabular-nums text-text">{data.backlogSize}</span>
-        <span
-          className="cursor-help text-xs text-muted/70 decoration-dotted underline-offset-2 hover:underline"
-          title="Every word you're tracking, placed by how faded it is right now — left is freshly recalled, right is gone. The count beside the heading is just the part past the review line. Reviewing a word sends it to the far left, so the whole shape drifts leftwards as you work through it."
-        >
-          how faded your words are
-        </span>
-        {daysToClear !== null ? (
-          <span className="ml-auto text-xs text-muted">
-            ~{daysToClear} day{daysToClear === 1 ? "" : "s"} to clear at your current pace
-          </span>
-        ) : (
-          <span className="ml-auto text-xs text-muted">pace unknown until you've reviewed</span>
-        )}
       </div>
 
       <div className="h-32 w-full">
@@ -189,7 +166,10 @@ export default function UrgencyCurve({ lang, mode }: Props) {
                 return (
                   <div className="rounded-[10px] border border-border bg-surface-2 px-2 py-1 text-xs">
                     <span className="tabular-nums text-text">{p.count}</span>
-                    <span className="text-muted"> word{p.count === 1 ? "" : "s"} at this urgency</span>
+                    <span className="text-muted">
+                      {" "}
+                      word{p.count === 1 ? "" : "s"} this faded
+                    </span>
                   </div>
                 );
               }}
@@ -205,13 +185,25 @@ export default function UrgencyCurve({ lang, mode }: Props) {
           </AreaChart>
         </ResponsiveContainer>
       </div>
-      {/* Named for what the axis MEASURES, not for what to do about it. The
-          x quantity is recall deficit, so "can wait / urgent" described a
-          scheduler decision the curve no longer plots — and the whole point of
-          the fixed axis is watching words travel leftwards as you review. */}
-      <div className="flex justify-between text-xs text-muted" aria-hidden>
+      {/* The axis row carries its own caption, since it describes the SCALE
+          rather than the section — "Waiting for review" counts the backlog,
+          this measures every tracked word.
+
+          Three items on one line, so it has to survive a narrow viewport: a
+          3-column grid keeps the caption optically centred regardless of the
+          end labels' widths (flex + justify-between would shift it whenever
+          they changed), and the caption is the piece that yields — below `sm`
+          it drops out entirely, because "remembered"/"forgotten" are what make
+          the chart readable and the caption merely explains it. */}
+      <div className="grid grid-cols-[auto_1fr_auto] items-baseline gap-2 text-xs text-muted">
         <span>remembered</span>
-        <span>forgotten</span>
+        <span
+          className="hidden cursor-help truncate text-center text-muted/70 decoration-dotted underline-offset-2 hover:underline sm:block"
+          title="Every word you're tracking, placed by how faded it is right now. Reviewing a word sends it to the far left, so the whole shape drifts leftwards as you work through it. The count beside the heading is only the part past the review line."
+        >
+          how faded your words are
+        </span>
+        <span className="text-right">forgotten</span>
       </div>
     </section>
   );
