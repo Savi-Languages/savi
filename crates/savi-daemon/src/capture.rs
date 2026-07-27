@@ -581,6 +581,28 @@ impl CaptureManager {
     }
 }
 
+/// Delete a finished session's working directory — but ONLY if no live
+/// session has reclaimed that capture id in the meantime.
+///
+/// Finishing runs on a blocking task and spends seconds inside ffmpeg. An
+/// episode that is still playing gets restarted by the extension inside that
+/// window: `start` recreates `.capture/<id>` and hands it to a fresh session
+/// with a live recorder attached. Deleting unconditionally at the end of the
+/// finish then pulls the directory out from under that recorder — and nothing
+/// recreates it, because the extension believes capture is running. Every
+/// later segment fails with ENOENT ("wav create failed … No such file or
+/// directory"), once per audio chunk, until the tab closes.
+///
+/// That failure is quiet in the worst way: the finished episode still lands in
+/// the library, so it reads as log noise rather than what it is — the restart
+/// recording nothing at all.
+pub fn reclaim_working_dir(manager: &CaptureManager, capture_id: &str, dir: &Path) {
+    if manager.is_active(capture_id) {
+        return;
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// A recorded segment paired with its measured wall-clock audio length.
 /// MediaRecorder webm files frequently omit a header duration, so the
 /// daemon measures it by decoding (`measure_audio_ms`) rather than probing.
@@ -957,7 +979,9 @@ pub fn finish_session(
         .map(|s| &s.input)
         .collect::<std::collections::HashSet<_>>()
         .len();
-    let _ = std::fs::remove_dir_all(&session.dir);
+    // NOTE: the working directory is deliberately NOT deleted here. Only the
+    // caller knows whether a restarted capture has since reclaimed it — see
+    // `reclaim_working_dir`.
     Ok(FinishOutput {
         condense: output,
         segments_stitched,
@@ -1152,6 +1176,40 @@ mod tests {
         assert!(dir.exists(), "resume must recreate the deleted working dir");
         mgr.set_subtitles(&id, "1\n00:00:01,000 --> 00:00:02,000\nx\n".into(), "srt".into())
             .expect("manifest write into the recreated dir must succeed");
+    }
+
+    #[test]
+    fn finishing_does_not_delete_a_directory_a_restarted_capture_reclaimed() {
+        // The founder's log: "wav create failed … No such file or directory",
+        // repeating, while the episode itself finished fine. Finishing spends
+        // seconds in ffmpeg; the still-playing tab restarts the capture inside
+        // that window, and the finish then deleted the NEW session's directory
+        // out from under a live recorder.
+        let tmp = tempfile::tempdir().unwrap();
+        let mgr = CaptureManager {
+            sessions: Mutex::new(HashMap::new()),
+            activity: Mutex::new(HashMap::new()),
+            root: tmp.path().join(".capture"),
+        };
+        let id = mgr.start("netflix:80220493".into(), None, None, None, None).unwrap();
+        let dir = mgr.root().join(&id);
+
+        // Finish takes the session; the directory is now unowned.
+        let session = mgr.take(&id).unwrap();
+        assert!(dir.exists());
+
+        // Playback continued, so the extension restarted the capture — same
+        // deterministic capture id, freshly recreated directory.
+        mgr.start("netflix:80220493".into(), None, None, None, None).unwrap();
+
+        // The slow finish finally completes and tries to clean up.
+        reclaim_working_dir(&mgr, &id, &session.dir);
+        assert!(dir.exists(), "a reclaimed working dir must survive the older finish");
+
+        // Once the restarted session is itself finished, cleanup proceeds.
+        let session = mgr.take(&id).unwrap();
+        reclaim_working_dir(&mgr, &id, &session.dir);
+        assert!(!dir.exists(), "an unowned working dir must still be reclaimed");
     }
 
     fn ffmpeg_available() -> bool {

@@ -385,6 +385,10 @@ fn run_loop(
         // Bounded drain: a source with a deep backlog (or a test source that
         // is always ready) must not starve the command loop above.
         let mut got_audio = false;
+        // Set when the segment's directory has gone away underneath us. There
+        // is nothing to retry — every later chunk would fail identically — so
+        // the segment is abandoned rather than re-attempted per chunk.
+        let mut vanished = false;
         for _ in 0..64 {
             let Some(chunk) = source.poll_chunk() else {
                 break;
@@ -402,6 +406,7 @@ fn run_loop(
                     Ok(writer) => seg.writer.insert(writer),
                     Err(e) => {
                         eprintln!("savi: wav create failed for {}: {e}", seg.path.display());
+                        vanished |= e.kind() == std::io::ErrorKind::NotFound;
                         continue;
                     }
                 },
@@ -409,6 +414,12 @@ fn run_loop(
             if let Err(e) = writer.append(&chunk.samples) {
                 eprintln!("savi: wav append failed for {}: {e}", seg.segment_id);
             }
+        }
+        // Drop the segment without invoking the close callback: there is no
+        // file, so there is no size to record and the manifest must not learn
+        // about a segment that never existed.
+        if vanished {
+            open = None;
         }
         if open.is_some() && got_audio {
             last_activity = Instant::now();

@@ -2248,14 +2248,17 @@ async fn finish_capture_session(
         .await
         .map_err(|e| ApiError::internal(format!("capture task: {e}")))?;
     match result {
-        Ok(output) => Ok(serde_json::json!({
-            // Relative library id `<show>/<episode>` — what the library API now
-            // addresses this episode by (not the flat file stem).
-            "episodeId": output.library_id,
-            "segmentsStitched": output.segments_stitched,
-            "totalLines": output.condense.total_lines,
-            "keptDurationMs": output.condense.kept_duration_ms,
-        })),
+        Ok(output) => {
+            capture::reclaim_working_dir(&manager, capture_id, &session_dir);
+            Ok(serde_json::json!({
+                // Relative library id `<show>/<episode>` — what the library API
+                // now addresses this episode by (not the flat file stem).
+                "episodeId": output.library_id,
+                "segmentsStitched": output.segments_stitched,
+                "totalLines": output.condense.total_lines,
+                "keptDurationMs": output.condense.kept_duration_ms,
+            }))
+        }
         Err(capture::CaptureError::NoSegments) => {
             let (content, format) = transcript.ok_or_else(|| {
                 ApiError::bad_request("capture has no subtitles and no audio segments")
@@ -2269,12 +2272,14 @@ async fn finish_capture_session(
             tokio::task::spawn_blocking(move || -> std::io::Result<()> {
                 std::fs::create_dir_all(&dir)?;
                 std::fs::write(dir.join(format!("subtitles.{ext}")), content.as_bytes())?;
-                let _ = std::fs::remove_dir_all(&session_dir);
                 Ok(())
             })
             .await
             .map_err(|e| ApiError::internal(format!("transcript task: {e}")))?
             .map_err(|e| ApiError::internal(format!("write transcript: {e}")))?;
+            // Same guard as the audio path: a transcript-only finish must not
+            // delete a directory a restarted capture is already recording into.
+            capture::reclaim_working_dir(&manager, capture_id, &session_dir);
             Ok(serde_json::json!({
                 "transcriptOnly": true,
                 "totalLines": total_lines,
