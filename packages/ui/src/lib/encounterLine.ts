@@ -16,29 +16,63 @@ import { resolveSidecar } from "./audioSource";
 import type { LibraryEpisode } from "./driveLibrary";
 import type { Sidecar } from "./types";
 
-/** A parsed `episode:<episodeId>:line:<n>` provenance string. */
-export interface LineRef {
-  episodeId: string;
-  lineIndex: number;
-}
+/**
+ * A parsed encounter provenance. TWO shapes reach here, written by different
+ * capture paths, and they address a line in genuinely different ways:
+ *
+ * - `episode:<libraryId>:line:<n>` — the re-listen player and the daemon's
+ *   own line routes. Keyed by LIBRARY id and original line index.
+ * - `watch:<platformId>:<lineStartMs>` — the extension, live while watching.
+ *   At that moment there is no library episode yet (the capture has not been
+ *   condensed), so it can only name the PLATFORM id and the line's media time.
+ *
+ * The second is the overwhelming majority of a watcher's history, so handling
+ * only the first — as the initial cut did — leaves the line blank on nearly
+ * every card.
+ */
+export type EncounterRef =
+  | { kind: "library"; episodeId: string; lineIndex: number }
+  | { kind: "watch"; platformId: string; lineStartMs: number };
 
 /**
- * Parse an encounter `source` into an episode + line, or `null` when it does
- * not address one.
- *
- * The episode id itself contains colons and slashes (`Mi Show/S01E03`, or a
- * platform id like `netflix:80220493`), so this anchors on the `:line:` suffix
- * and treats everything between the `episode:` prefix and it as the id —
- * splitting on `:` would truncate half the library.
+ * Mirror of the daemon's `capture::safe` — how a platform episode id becomes
+ * the capture id a library episode carries. `netflix:80220493` →
+ * `netflix_80220493`. Kept in sync by
+ * `capture_ids_match_the_daemons_safe_transform`.
  */
-export function parseLineRef(source: string | undefined | null): LineRef | null {
-  if (!source || !source.startsWith("episode:")) return null;
-  const marker = source.lastIndexOf(":line:");
-  if (marker < 0) return null;
-  const episodeId = source.slice("episode:".length, marker);
-  const lineIndex = Number(source.slice(marker + ":line:".length));
-  if (!episodeId || !Number.isInteger(lineIndex) || lineIndex < 0) return null;
-  return { episodeId, lineIndex };
+export function captureIdOf(platformId: string): string {
+  return platformId.replace(/[^A-Za-z0-9.\-_]+/g, "_");
+}
+
+/** Parse an encounter `source`, or `null` when it addresses no line. */
+export function parseLineRef(source: string | undefined | null): EncounterRef | null {
+  if (!source) return null;
+
+  if (source.startsWith("episode:")) {
+    // The library id contains colons and slashes (`Mi Show/S01E03`), so anchor
+    // on the `:line:` suffix rather than splitting on `:`, which would
+    // truncate half the library.
+    const marker = source.lastIndexOf(":line:");
+    if (marker < 0) return null;
+    const episodeId = source.slice("episode:".length, marker);
+    const lineIndex = Number(source.slice(marker + ":line:".length));
+    if (!episodeId || !Number.isInteger(lineIndex) || lineIndex < 0) return null;
+    return { kind: "library", episodeId, lineIndex };
+  }
+
+  if (source.startsWith("watch:")) {
+    // `watch:netflix:80220493:412000` — the platform id itself contains a
+    // colon, so the LAST segment is the time and everything before it is the
+    // id.
+    const marker = source.lastIndexOf(":");
+    if (marker <= "watch:".length - 1) return null;
+    const platformId = source.slice("watch:".length, marker);
+    const lineStartMs = Number(source.slice(marker + 1));
+    if (!platformId || !Number.isFinite(lineStartMs) || lineStartMs < 0) return null;
+    return { kind: "watch", platformId, lineStartMs };
+  }
+
+  return null; // `ambient:Spotify` and anything else addresses no line
 }
 
 /**
@@ -54,31 +88,51 @@ export class SidecarCache {
 
   constructor(private readonly episodes: readonly LibraryEpisode[]) {}
 
-  get(episodeId: string): Promise<Sidecar | null> {
-    const hit = this.pending.get(episodeId);
+  /** Resolve a ref to its episode: by library id, or by capture id for a
+   *  `watch:` ref, which only knows the platform id. */
+  private episodeFor(ref: EncounterRef): LibraryEpisode | undefined {
+    if (ref.kind === "library") return this.episodes.find((e) => e.id === ref.episodeId);
+    const captureId = captureIdOf(ref.platformId);
+    return this.episodes.find((e) => e.captureId === captureId);
+  }
+
+  get(ref: EncounterRef): Promise<Sidecar | null> {
+    const episode = this.episodeFor(ref);
+    const key = episode?.id ?? `?${JSON.stringify(ref)}`;
+    const hit = this.pending.get(key);
     if (hit) return hit;
-    const episode = this.episodes.find((e) => e.id === episodeId);
     const task: Promise<Sidecar | null> = episode
       ? resolveSidecar(episode).catch(() => null)
       : Promise.resolve(null);
-    this.pending.set(episodeId, task);
+    this.pending.set(key, task);
     return task;
   }
 }
 
-/** The line a card was met in, or `null` when it cannot be resolved. */
+/**
+ * The line a card was met in, or `null` when it cannot be resolved.
+ *
+ * A `watch:` ref names a media time rather than a line index, so it matches on
+ * `sourceStartMs` — the line's position in the ORIGINAL video, which the
+ * sidecar preserves precisely so post-condense timings can be traced back.
+ * Exact equality is right: both numbers originate from the same subtitle
+ * track, so a near-miss means a different line, not a rounding error.
+ */
 export async function resolveEncounterLine(
   source: string | undefined | null,
   cache: SidecarCache,
 ): Promise<string | null> {
   const ref = parseLineRef(source);
   if (!ref) return null;
-  const sidecar = await cache.get(ref.episodeId);
-  // Match on `index`, NOT array position. A condensed episode's sidecar holds
-  // only the lines that survived the cut, each carrying its ORIGINAL index —
-  // which is also what the encounter recorded. Using the position would return
-  // a different sentence on every condensed episode, plausibly and silently.
-  const text = sidecar?.lines?.find((l) => l.index === ref.lineIndex)?.text;
+  const sidecar = await cache.get(ref);
+  const line = sidecar?.lines?.find((l) =>
+    // Match on `index`, NOT array position. A condensed episode's sidecar
+    // holds only the lines that survived the cut, each carrying its ORIGINAL
+    // index — which is what the encounter recorded. Using the position would
+    // return a different sentence on every condensed episode, silently.
+    ref.kind === "library" ? l.index === ref.lineIndex : l.sourceStartMs === ref.lineStartMs,
+  );
+  const text = line?.text;
   return typeof text === "string" && text.trim() ? text : null;
 }
 

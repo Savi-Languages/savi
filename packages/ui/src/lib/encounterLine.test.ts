@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { parseLineRef, resolveEncounterLine, SidecarCache, splitAroundSurface } from "./encounterLine";
+import { captureIdOf, parseLineRef, resolveEncounterLine, SidecarCache, splitAroundSurface } from "./encounterLine";
 import type { LibraryEpisode } from "./driveLibrary";
 import type { Sidecar } from "./types";
 
@@ -11,27 +11,47 @@ import { resolveSidecar } from "./audioSource";
 const episode = (id: string): LibraryEpisode =>
   ({ id, title: id, lang: "es", lineCount: 3, durationMs: 1000, takeCount: 1, source: "daemon" }) as LibraryEpisode;
 
-const sidecar = (lines: Array<{ index: number; text: string }>): Sidecar =>
-  ({ title: "t", source: "s", lang: "es", spans: [], lines: lines.map((l) => ({ ...l, startMs: 0, endMs: 1, sourceStartMs: 0 })) }) as Sidecar;
+const sidecar = (lines: Array<{ index: number; text: string; sourceStartMs?: number }>): Sidecar =>
+  ({ title: "t", source: "s", lang: "es", spans: [], lines: lines.map((l) => ({ startMs: 0, endMs: 1, sourceStartMs: 0, ...l })) }) as Sidecar;
 
 describe("parseLineRef", () => {
   it("keeps episode ids that contain colons and slashes", () => {
     // Both real shapes: a library path id, and a platform id. Splitting on ":"
     // would truncate either one.
     expect(parseLineRef("episode:Mi Show/S01E03:line:412")).toEqual({
+      kind: "library",
       episodeId: "Mi Show/S01E03",
       lineIndex: 412,
     });
     expect(parseLineRef("episode:netflix:80220493:line:7")).toEqual({
+      kind: "library",
       episodeId: "netflix:80220493",
       lineIndex: 7,
     });
   });
 
+  it("parses the `watch:` shape the extension writes", () => {
+    // The majority of a watcher's history. Handling only `episode:` left the
+    // line blank on nearly every card — the founder's bug report.
+    expect(parseLineRef("watch:netflix:80220493:412000")).toEqual({
+      kind: "watch",
+      platformId: "netflix:80220493",
+      lineStartMs: 412000,
+    });
+  });
+
   it("returns null for sources that address no line", () => {
-    for (const s of ["ambient:Spotify", "episode:Show/Ep", "", undefined, null, "episode:x:line:abc", "episode::line:1"]) {
+    for (const s of ["ambient:Spotify", "episode:Show/Ep", "", undefined, null, "episode:x:line:abc", "episode::line:1", "watch:", "watch:netflix:abc"]) {
       expect(parseLineRef(s)).toBeNull();
     }
+  });
+
+  it("derives capture ids exactly as the daemon does", () => {
+    // Mirrors `capture::safe`. If these drift, `watch:` refs silently stop
+    // matching their library episode and every line goes blank again.
+    expect(captureIdOf("netflix:80220493")).toBe("netflix_80220493");
+    expect(captureIdOf("youtube_abc-123.v2")).toBe("youtube_abc-123.v2");
+    expect(captureIdOf("a b::c")).toBe("a_b_c");
   });
 });
 
@@ -49,6 +69,23 @@ describe("resolveEncounterLine", () => {
     expect(await resolveEncounterLine("episode:Show/Ep:line:12", cache)).toBe("Es de mi hermana.");
     expect(await resolveEncounterLine("episode:Show/Ep:line:5", cache)).toBe("No es mía.");
     expect(await resolveEncounterLine("episode:Show/Ep:line:99", cache)).toBeNull();
+  });
+
+  it("resolves a `watch:` ref by capture id and original media time", async () => {
+    vi.mocked(resolveSidecar).mockReset();
+    vi.mocked(resolveSidecar).mockResolvedValue(
+      sidecar([
+        { index: 0, text: "Primera línea.", sourceStartMs: 1000 },
+        { index: 9, text: "No es mía.", sourceStartMs: 412000 },
+      ]),
+    );
+    // Watching names the PLATFORM id and a media time; the library episode is
+    // keyed by capture id and keeps `sourceStartMs` through the condense.
+    const ep = { ...episode("Show/Ep"), captureId: "netflix_80220493" } as LibraryEpisode;
+    const cache = new SidecarCache([ep]);
+    expect(await resolveEncounterLine("watch:netflix:80220493:412000", cache)).toBe("No es mía.");
+    // A line cut by the condense simply has no text to show.
+    expect(await resolveEncounterLine("watch:netflix:80220493:999", cache)).toBeNull();
   });
 
   it("fetches each episode's sidecar once, including failures", async () => {

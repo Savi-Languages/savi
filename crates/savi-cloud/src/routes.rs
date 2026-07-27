@@ -954,15 +954,22 @@ pub async fn get_review_session(
         if senses.is_empty() {
             continue; // a word whose only sense had no label and no generator
         }
-        // Rotate which FORM prompts this card. Keyed on the session seed
-        // (which already turns over daily) mixed with the lemma, so: one form
-        // per card per session — stable if the session is re-fetched, and a
-        // different one tomorrow. Cards rotate independently, so a session
-        // does not show every word in its 1st form and then every word in its
-        // 2nd. Reviewing `mío` as `mía`, then `míos`, then `mías` is what
-        // teaches that they are one word.
+        // Rotate which FORM prompts this card: one per card per session,
+        // stable if the session is re-fetched, different tomorrow, and rotating
+        // independently per card so a session is not every-word-in-its-1st-form.
+        //
+        // The index MUST come from an avalanching mix, not from `seed ^ hash`
+        // as the first cut had it. `seed` embeds the day number, which
+        // increments by one, so `(day ^ h) % n` is not random across days — it
+        // is a low-bit pattern. With 8 variants that is literally
+        // `low3(day) ^ low3(h)`, so a card reviewed on an 8-day interval —
+        // an utterly ordinary FSRS interval — lands on the SAME form every
+        // single time, forever. The learner would see one surface and conclude
+        // the rotation does not work. `mix64` decorrelates the day, so
+        // consecutive and regularly-spaced days pick independently and every
+        // form gets an equal share of early reviews.
         let context = deck.encountered_as.get(&card.lemma).and_then(|variants| {
-            let pick = (seed ^ fxhash(&card.lemma)) as usize % variants.len().max(1);
+            let pick = mix64(seed ^ fxhash(&card.lemma)) as usize % variants.len().max(1);
             variants.get(pick)
         }).map(|e| CardContextDto {
             surface: e.surface.clone(),
@@ -994,6 +1001,20 @@ async fn generate_gloss(state: &Arc<AppState>, lang: &str, lemma: &str) -> Optio
         .await
         .ok()
         .flatten()
+}
+
+/// SplitMix64 finalizer — an avalanching integer mix.
+///
+/// Needed wherever a *sequential* input (a day number) has to behave like a
+/// random one. XOR and modulo preserve low-bit structure, so `(day ^ k) % n`
+/// is periodic in `day`; a card reviewed on a regular interval then keeps
+/// drawing the same value. One pass of this decorrelates neighbouring and
+/// evenly-spaced inputs, which is exactly the property the form rotation
+/// depends on.
+fn mix64(mut x: u64) -> u64 {
+    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^ (x >> 31)
 }
 
 /// Cheap deterministic string hash for the per-user seed component.
@@ -1274,4 +1295,64 @@ pub async fn get_words_proficiency(
         proficiency: review::proficiency_map(&deck, now),
         generated_at: now,
     }))
+}
+
+#[cfg(test)]
+mod rotation_tests {
+    use super::*;
+
+    /// The form a card prompts with must actually vary across the days a card
+    /// is REVIEWED on — which are spaced, not consecutive.
+    ///
+    /// The first implementation used `(seed ^ hash) % n` directly. `seed`
+    /// embeds the day number, so with 8 variants the index was
+    /// `low3(day) ^ low3(hash)` — and a card on an 8-day interval (an entirely
+    /// ordinary FSRS interval) drew the SAME form at every single review,
+    /// forever. This test fails loudly on that.
+    #[test]
+    fn form_rotation_does_not_alias_with_regular_review_intervals() {
+        let lemma_hash = fxhash("mío");
+        for variants in [2usize, 3, 4, 5, 8] {
+            for interval in [1i64, 2, 3, 4, 6, 7, 8, 12, 16, 21, 32, 64] {
+                let picks: std::collections::HashSet<usize> = (0..24)
+                    .map(|r| {
+                        let day = 20_000 + r * interval;
+                        let seed = (day as u64) ^ fxhash("user-abc");
+                        mix64(seed ^ lemma_hash) as usize % variants
+                    })
+                    .collect();
+                assert!(
+                    picks.len() > 1,
+                    "{variants} variants reviewed every {interval}d always drew form {:?}",
+                    picks
+                );
+            }
+        }
+    }
+
+    /// Over many cards the forms must be drawn about equally — no form should
+    /// be systematically favoured with the earlier (and thus more frequent)
+    /// reviews.
+    #[test]
+    fn form_rotation_is_evenly_distributed() {
+        let variants = 4usize;
+        let mut counts = vec![0usize; variants];
+        for lemma in 0..4000 {
+            let seed = 20_000u64 ^ fxhash("user-abc");
+            counts[mix64(seed ^ fxhash(&format!("lemma{lemma}"))) as usize % variants] += 1;
+        }
+        let expected = 4000 / variants;
+        for (i, &c) in counts.iter().enumerate() {
+            let drift = (c as i64 - expected as i64).abs();
+            assert!(drift < expected as i64 / 5, "form {i} drew {c}, expected ~{expected}");
+        }
+    }
+
+    /// Re-fetching the same session must not reshuffle the prompt.
+    #[test]
+    fn form_rotation_is_stable_within_a_session() {
+        let seed = 20_000u64 ^ fxhash("user-abc");
+        let once = mix64(seed ^ fxhash("mío")) as usize % 8;
+        assert_eq!(once, mix64(seed ^ fxhash("mío")) as usize % 8);
+    }
 }
