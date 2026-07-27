@@ -4,6 +4,8 @@
 
 > The audio-sync **ack**: the client verified every uploaded file's `md5Checksum` in the user's Drive against the [sync-manifest](./get-episodes-id-sync-manifest.md), so ALL local artifacts go — deliverable `.m4a`, sidecar, recap, and the whole `.episodes/<captureId>/` take store (plus the show folder if that emptied it). **After this, the user's Drive holds the only copy.** Destructive by contract — callers must verify first. A later re-capture of the same episode is safe: the sync loop [merges the cloud copy back in as a take](./post-episodes-id-takes-import.md) before uploading, so coverage only ever expands.
 
+> **Also the user-facing delete.** SV-22 wires this to a per-episode control in the episode list — a dim icon that arms on first click and commits on a second, disarming after four seconds. Same contract either way: it is the LOCAL copy that goes, so a Drive-synced episode keeps appearing from the cloud, and a `409` (capture still open) surfaces to the user rather than being swallowed.
+
 - **Surface:** daemon (savi-daemon)
 - **Auth:** LAN token or owner JWT (standard daemon auth)
 - **Handler:** `crates/savi-daemon/src/lib.rs::delete_episode` → `episode_store::delete_episode_artifacts`

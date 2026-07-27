@@ -358,3 +358,31 @@ describe("relearning", () => {
     }
   });
 });
+
+describe("keyAction replay", () => {
+  it("binds P in every state a card is on screen", () => {
+    // Hearing a word again is never a decision, so it never competes with
+    // one — before the flip, after it, and mid-way through a multi-sense card.
+    const fresh = startSession([single]);
+    expect(keyAction(fresh, "p")).toEqual({ type: "replay" });
+    expect(keyAction(fresh, "P")).toEqual({ type: "replay" });
+
+    const flipped = flip(fresh);
+    expect(keyAction(flipped, "p")).toEqual({ type: "replay" });
+
+    const midCard = rate(flip(startSession([multi])), 3).state;
+    expect(keyAction(midCard, "p")).toEqual({ type: "replay" });
+  });
+
+  it("goes quiet once the session is over", () => {
+    const done = rate(flip(startSession([single])), 3).state;
+    expect(isDone(done)).toBe(true);
+    expect(keyAction(done, "p")).toBeNull();
+  });
+
+  it("does not shadow the grade keys or the flip", () => {
+    const flipped = flip(startSession([single]));
+    expect(keyAction(flipped, "3")).toEqual({ type: "rate", rating: 3 });
+    expect(keyAction(startSession([single]), " ")).toEqual({ type: "flip" });
+  });
+});

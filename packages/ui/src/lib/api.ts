@@ -340,6 +340,19 @@ export class ApiClient {
     );
   }
 
+  /** Delete every LOCAL artifact of an episode — deliverable, sidecar, recap
+   *  and the whole take store.
+   *
+   *  Irreversible, and not a cloud delete: a Drive-synced copy survives and
+   *  the episode keeps appearing from there. Answers 409 while a capture is
+   *  open for it, which callers should show rather than swallow — retrying
+   *  after the capture finishes is the fix. */
+  deleteEpisode(id: string): Promise<{ ok: boolean; deleted: string[] }> {
+    return this.deleteJson<{ ok: boolean; deleted: string[] }>(
+      `/v2/episodes/${encodeURIComponent(id)}`,
+    );
+  }
+
   /** One page of the browsable word list. Search/sort/filter and paging are
    *  all server-side — the alternative is shipping the whole vocabulary on
    *  every visit, and a client holding 20 of 5,000 rows can't order them. */

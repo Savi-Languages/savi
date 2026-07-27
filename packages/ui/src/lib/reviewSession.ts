@@ -237,9 +237,20 @@ export function undo(state: SessionState): { state: SessionState; undone: Rating
 }
 
 /** Map a keydown to a session action. Space/Enter flip; 1–4 rate (flipped). */
-export type KeyAction = { type: "flip" } | { type: "rate"; rating: number } | { type: "undo" };
+export type KeyAction =
+  | { type: "flip" }
+  | { type: "rate"; rating: number }
+  | { type: "undo" }
+  | { type: "replay" };
 
 export function keyAction(state: SessionState, key: string): KeyAction | null {
+  // Replay the target-language audio. Bound before the done-check and before
+  // the flip/grade branches so it works in every state a card is on screen —
+  // hearing a word again is never a decision, so it never competes with one.
+  if (key === "p" || key === "P") {
+    return isDone(state) ? null : { type: "replay" };
+  }
+
   // Left arrow steps back, matching the direction the card stack moves. Works
   // on an unflipped card too — that is exactly when you notice the mis-tap you
   // just made, having already been advanced past it.

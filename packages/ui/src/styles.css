@@ -1520,6 +1520,43 @@ button {
   cursor: help;
 }
 
+/* Deleting an episode is irreversible, so the control is quiet until armed:
+   a dim icon that only becomes a labelled, coloured button on the first
+   click. Sized to the same 32px rhythm as the takes/download buttons beside
+   it so the row doesn't reflow when it changes shape. */
+.episode-delete {
+  flex: none;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  opacity: 0.45;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.episode-delete:hover {
+  opacity: 1;
+  background: var(--surface-2);
+}
+
+.episode-delete.confirm {
+  opacity: 1;
+  color: var(--danger);
+  border-color: var(--danger);
+  font-size: 12px;
+}
+
+.episode-delete.error {
+  opacity: 1;
+  color: var(--danger);
+  border-color: var(--danger);
+  font-weight: 700;
+}
+
 .review-actions {
   display: flex;
   flex-direction: column;

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppLang } from "../lib/appLang";
 import { useAudioSync } from "../lib/audioSyncSettings";
 import { loadDriveLibrary, mergeLibrary, type DriveEpisode, type LibraryEpisode } from "../lib/driveLibrary";
-import { useLibraryRevision } from "../lib/libraryRevision";
+import { bumpLibrary, useLibraryRevision } from "../lib/libraryRevision";
 import {
   compareEpisodesLatestFirst,
   displayTitle,
@@ -349,10 +349,104 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
                 </button>
               )}
               {ep.source === "daemon" && episodeCache.available && downloadButton(ep)}
+              {ep.source === "daemon" && (
+                <DeleteEpisodeButton
+                  episode={ep}
+                  onDeleted={() => {
+                    // Drop it locally AND bump the revision, so the shows grid
+                    // (a separate loader) re-counts instead of showing a stale
+                    // episode count for the show.
+                    setEpisodes((prev) => prev?.filter((e) => e.id !== ep.id) ?? prev);
+                    bumpLibrary();
+                  }}
+                />
+              )}
             </div>
           ))}
         </main>
       )}
     </div>
+  );
+}
+
+/** Delete an episode's local files.
+ *
+ *  Deliberately understated — an icon that only commits on a second, explicit
+ *  click. Destructive and irreversible (deliverable, sidecar, recap and the
+ *  whole take store), so it must not sit one stray tap away from a list people
+ *  scroll; but it also must exist, because a mis-captured or duplicated
+ *  episode is otherwise stuck in the library forever.
+ *
+ *  Inline confirm rather than a modal: a modal for a per-row action steals
+ *  focus and hides the row you are deleting, and the second click is already
+ *  the deliberate act.
+ */
+function DeleteEpisodeButton({
+  episode,
+  onDeleted,
+}: {
+  episode: LibraryEpisode;
+  onDeleted(): void;
+}) {
+  const [armed, setArmed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Disarm on a beat of inactivity, so a half-pressed delete never lingers
+  // waiting for an accidental second click.
+  useEffect(() => {
+    if (!armed) return;
+    const t = window.setTimeout(() => setArmed(false), 4000);
+    return () => window.clearTimeout(t);
+  }, [armed]);
+
+  if (error !== null) {
+    return (
+      <button
+        className="episode-delete error"
+        title={error}
+        onClick={() => setError(null)}
+        aria-label={`Delete failed: ${error}`}
+      >
+        !
+      </button>
+    );
+  }
+
+  if (!armed) {
+    return (
+      <button
+        className="episode-delete"
+        aria-label={`Delete ${episode.title} from this computer`}
+        title="Delete from this computer"
+        onClick={() => setArmed(true)}
+      >
+        🗑
+      </button>
+    );
+  }
+
+  return (
+    <button
+      className="episode-delete confirm"
+      disabled={busy}
+      aria-label={`Confirm deleting ${episode.title}`}
+      title="This removes the audio, transcript and every take. Click again to confirm."
+      onClick={() => {
+        setBusy(true);
+        api
+          .deleteEpisode(episode.id)
+          .then(onDeleted)
+          .catch((e: unknown) => {
+            setBusy(false);
+            setArmed(false);
+            // 409 = a capture is still running for this episode; the daemon's
+            // message says so, and retrying after it finishes is the fix.
+            setError(describeError(e));
+          });
+      }}
+    >
+      {busy ? "…" : "delete?"}
+    </button>
   );
 }

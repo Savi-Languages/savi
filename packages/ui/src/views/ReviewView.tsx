@@ -200,6 +200,14 @@ export default function ReviewView({ onBack, embedded }: Props) {
         setPhase({ name: "review", session: flip(session) });
       } else if (action.type === "undo") {
         applyUndo(session);
+      } else if (action.type === "replay") {
+        // Only speak what is actually on screen: in production mode the
+        // target word is hidden until the flip, and saying it aloud would
+        // hand over the answer the card is asking for.
+        const card = currentCard(session);
+        if (card && (card.direction === "comprehension" || session.flipped)) {
+          speak(card.lemma, lang);
+        }
       } else {
         applyRate(session, action.rating);
       }
