@@ -406,14 +406,26 @@ function CardStage({
                   }
                 >
                   <span className="review-gloss-text">{s.gloss}</span>
-                  {s.generated && <span className="review-ai-badge">AI</span>}
+                  {/* "AI" described where the text came from; what matters to
+                      the reader is that it is NOT the sense they heard. This
+                      gloss was written from the lemma alone, with no line of
+                      context, so for a polysemous word it can be the wrong
+                      meaning entirely. */}
+                  {s.generated && (
+                    <span
+                      className="review-generic-badge"
+                      title="Generic definition — this word has no gloss from your own subtitles yet, so it may not be the sense you heard."
+                    >
+                      generic
+                    </span>
+                  )}
                   {/* The scheduler's recall estimate BEFORE this review —
                       shown only after the flip, so it can't short-circuit the
-                      retrieval attempt. This is where per-word proficiency
-                      surfaces now that the word list is gone. */}
+                      retrieval attempt. Dotted underline because a bare number
+                      with a silent tooltip reads as unexplained. */}
                   <span
-                    className="ml-auto shrink-0 text-xs tabular-nums text-muted"
-                    title="Estimated chance you'd recall this before reviewing"
+                    className="ml-auto shrink-0 cursor-help text-xs tabular-nums text-muted decoration-dotted underline-offset-2 hover:underline"
+                    title="Your chance of recalling this, before this review."
                   >
                     {Math.round(s.retrievability * 100)}%
                   </span>

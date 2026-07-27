@@ -1505,14 +1505,19 @@ button {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent);
 }
 
-.review-ai-badge {
+/* Marks a gloss written from the lemma alone, with no line of context —
+   renamed from `.review-ai-badge`, whose label described provenance rather
+   than the caveat the reader needs. Lower-case and quiet: it is a footnote on
+   the definition, not a feature to advertise. */
+.review-generic-badge {
   font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  color: var(--bg);
-  background: var(--muted);
+  letter-spacing: 0.02em;
+  color: var(--muted);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
   border-radius: 5px;
-  padding: 1px 5px;
+  padding: 0 5px;
+  cursor: help;
 }
 
 .review-actions {
