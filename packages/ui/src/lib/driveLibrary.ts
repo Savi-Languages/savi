@@ -144,3 +144,56 @@ export function mergeLibrary(local: EpisodeSummary[], drive: DriveEpisode[]): Li
   merged.sort((a, b) => a.id.localeCompare(b.id));
   return merged;
 }
+
+/** The Drive copy of a local episode, if one has been synced.
+ *
+ *  `mergeLibrary` keeps the daemon row and hides the Drive twin, so a
+ *  daemon-sourced `LibraryEpisode` never carries its own `.drive` — the twin
+ *  has to be found again to delete it. Matched on `captureId`, the durable
+ *  identity, NOT the display path: the path is recyclable and a rename would
+ *  otherwise orphan the cloud files (or, worse, match the wrong episode).
+ */
+export function driveCopyOf(
+  episode: LibraryEpisode,
+  driveEpisodes: readonly DriveEpisode[],
+): DriveEpisode | undefined {
+  if (episode.drive) return episode.drive;
+  const captureId = episode.captureId;
+  if (!captureId) return undefined;
+  return driveEpisodes.find((d) => d.captureId === captureId);
+}
+
+/** Every Drive file that makes up one synced episode. */
+export function driveFileIdsOf(ep: DriveEpisode): string[] {
+  return [ep.audioFileId, ep.sidecarFileId, ep.subtitlesFileId, ep.recapFileId].filter(
+    (id): id is string => typeof id === "string" && id.length > 0,
+  );
+}
+
+/**
+ * Move an episode's Drive files to the TRASH (not a permanent delete).
+ *
+ * Trash because this is a user-facing destructive action on their own Drive:
+ * a permanent delete would make a mis-click unrecoverable, while trash is
+ * undoable from Drive's own UI for 30 days and still makes the episode vanish
+ * from Savi immediately (the listing filters trashed files).
+ *
+ * Best-effort per file: a partially-uploaded episode may be missing its recap
+ * or subtitles, and one already-gone file must not strand the other three.
+ * Returns the ids that failed so the caller can be honest about it.
+ */
+export async function trashDriveEpisode(
+  drive: { trashFile(fileId: string): Promise<void> },
+  ep: DriveEpisode,
+): Promise<{ trashed: number; failed: string[] }> {
+  const ids = driveFileIdsOf(ep);
+  const failed: string[] = [];
+  for (const id of ids) {
+    try {
+      await drive.trashFile(id);
+    } catch {
+      failed.push(id);
+    }
+  }
+  return { trashed: ids.length - failed.length, failed };
+}

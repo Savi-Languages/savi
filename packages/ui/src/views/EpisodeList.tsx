@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppLang } from "../lib/appLang";
 import { useAudioSync } from "../lib/audioSyncSettings";
-import { loadDriveLibrary, mergeLibrary, type DriveEpisode, type LibraryEpisode } from "../lib/driveLibrary";
+import {
+  driveCopyOf,
+  loadDriveLibrary,
+  mergeLibrary,
+  trashDriveEpisode,
+  type DriveEpisode,
+  type LibraryEpisode,
+} from "../lib/driveLibrary";
 import { bumpLibrary, useLibraryRevision } from "../lib/libraryRevision";
 import {
   compareEpisodesLatestFirst,
@@ -349,18 +356,20 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
                 </button>
               )}
               {ep.source === "daemon" && episodeCache.available && downloadButton(ep)}
-              {ep.source === "daemon" && (
-                <DeleteEpisodeButton
+              <DeleteEpisodeButton
                   episode={ep}
+                  driveCopy={driveCopyOf(ep, driveEps ?? [])}
                   onDeleted={() => {
                     // Drop it locally AND bump the revision, so the shows grid
                     // (a separate loader) re-counts instead of showing a stale
                     // episode count for the show.
                     setEpisodes((prev) => prev?.filter((e) => e.id !== ep.id) ?? prev);
+                    setDriveEps((prev) =>
+                      prev ? prev.filter((d) => d.captureId !== ep.captureId) : prev,
+                    );
                     bumpLibrary();
                   }}
                 />
-              )}
             </div>
           ))}
         </main>
@@ -383,9 +392,13 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
  */
 function DeleteEpisodeButton({
   episode,
+  driveCopy,
   onDeleted,
 }: {
   episode: LibraryEpisode;
+  /** The synced twin, if this episode has one — deleted alongside the local
+   *  copy, since leaving it would make the row reappear from the cloud. */
+  driveCopy?: DriveEpisode;
   onDeleted(): void;
 }) {
   const [armed, setArmed] = useState(false);
@@ -417,8 +430,12 @@ function DeleteEpisodeButton({
     return (
       <button
         className="episode-delete"
-        aria-label={`Delete ${episode.title} from this computer`}
-        title="Delete from this computer"
+        aria-label={
+          driveCopy
+            ? `Delete ${episode.title} from this computer and Google Drive`
+            : `Delete ${episode.title} from this computer`
+        }
+        title={driveCopy ? "Delete here and from Google Drive" : "Delete from this computer"}
         onClick={() => setArmed(true)}
       >
         🗑
@@ -431,19 +448,41 @@ function DeleteEpisodeButton({
       className="episode-delete confirm"
       disabled={busy}
       aria-label={`Confirm deleting ${episode.title}`}
-      title="This removes the audio, transcript and every take. Click again to confirm."
+      title={
+        driveCopy
+          ? "Removes the audio, transcript and every take — here AND from your Google Drive (to its trash). Click again to confirm."
+          : "Removes the audio, transcript and every take. Click again to confirm."
+      }
       onClick={() => {
         setBusy(true);
-        api
-          .deleteEpisode(episode.id)
-          .then(onDeleted)
-          .catch((e: unknown) => {
+        void (async () => {
+          try {
+            // Local first. If the Drive half then fails, the episode is still
+            // listed (from the cloud) and can be retried — whereas trashing
+            // the cloud copy first and failing locally would let the sync loop
+            // re-upload it, and the delete would silently undo itself.
+            if (episode.source === "daemon") {
+              await api.deleteEpisode(episode.id);
+            }
+            if (driveCopy) {
+              const { failed } = await trashDriveEpisode(drive, driveCopy);
+              if (failed.length > 0) {
+                throw new Error(
+                  `local copy deleted, but ${failed.length} Drive file${
+                    failed.length === 1 ? "" : "s"
+                  } could not be trashed`,
+                );
+              }
+            }
+            onDeleted();
+          } catch (e: unknown) {
             setBusy(false);
             setArmed(false);
             // 409 = a capture is still running for this episode; the daemon's
             // message says so, and retrying after it finishes is the fix.
             setError(describeError(e));
-          });
+          }
+        })();
       }}
     >
       {busy ? "…" : "delete?"}
