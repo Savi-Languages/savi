@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   assembleDriveEpisodes,
   driveCopyOf,
+  driveLibraryEpisode,
   driveFileIdsOf,
   mergeLibrary,
   trashDriveEpisode,
@@ -242,5 +243,21 @@ describe("trashDriveEpisode", () => {
     );
     expect(res.trashed).toBe(3);
     expect(res.failed).toEqual(["s1"]);
+  });
+});
+
+describe("driveLibraryEpisode", () => {
+  it("carries the capture id onto the library row", () => {
+    // It didn't, and the delete button's list update keyed on it — so
+    // `d.captureId !== undefined` matched every file and removed none. The row
+    // survived until the view was remounted.
+    const row = driveLibraryEpisode(driveEp({ captureId: "netflix_7" }));
+    expect(row.captureId).toBe("netflix_7");
+    expect(row.source).toBe("drive");
+  });
+
+  it("keeps a drive row filterable by capture id", () => {
+    const rows = [driveEp({ captureId: "a" }), driveEp({ captureId: "b" })].map(driveLibraryEpisode);
+    expect(rows.filter((r) => r.captureId !== "a").map((r) => r.captureId)).toEqual(["b"]);
   });
 });

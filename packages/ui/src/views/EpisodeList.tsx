@@ -359,14 +359,20 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
               <DeleteEpisodeButton
                   episode={ep}
                   driveCopy={driveCopyOf(ep, driveEps ?? [])}
-                  onDeleted={() => {
+                  onDeleted={(removedCaptureId) => {
                     // Drop it locally AND bump the revision, so the shows grid
                     // (a separate loader) re-counts instead of showing a stale
                     // episode count for the show.
+                    // Drop BOTH halves optimistically. The Drive list is not
+                    // refetched by `load()` (it reloads only when audio-sync
+                    // toggles), so without this the row survives until the
+                    // view is remounted — which is what the founder saw.
                     setEpisodes((prev) => prev?.filter((e) => e.id !== ep.id) ?? prev);
-                    setDriveEps((prev) =>
-                      prev ? prev.filter((d) => d.captureId !== ep.captureId) : prev,
-                    );
+                    if (removedCaptureId !== undefined) {
+                      setDriveEps((prev) =>
+                        prev ? prev.filter((d) => d.captureId !== removedCaptureId) : prev,
+                      );
+                    }
                     bumpLibrary();
                   }}
                 />
@@ -399,7 +405,10 @@ function DeleteEpisodeButton({
   /** The synced twin, if this episode has one — deleted alongside the local
    *  copy, since leaving it would make the row reappear from the cloud. */
   driveCopy?: DriveEpisode;
-  onDeleted(): void;
+  /** Passes back the capture id actually removed, so the caller can drop the
+   *  Drive row too — a Drive-sourced `LibraryEpisode` and its `DriveEpisode`
+   *  are two different objects, and only the latter is in `driveEps`. */
+  onDeleted(removedCaptureId?: string): void;
 }) {
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -474,7 +483,7 @@ function DeleteEpisodeButton({
                 );
               }
             }
-            onDeleted();
+            onDeleted(driveCopy?.captureId ?? episode.captureId ?? undefined);
           } catch (e: unknown) {
             setBusy(false);
             setArmed(false);

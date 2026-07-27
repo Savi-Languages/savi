@@ -106,6 +106,11 @@ export interface LibraryEpisode extends EpisodeSummary {
  *  episode has no local take dashboard. */
 export function driveLibraryEpisode(ep: DriveEpisode): LibraryEpisode {
   return {
+    // Carried through deliberately: without it a Drive-sourced row has an
+    // UNDEFINED capture id, and every caller that keys on durable identity
+    // silently no-ops. (That is exactly how the delete button failed to drop
+    // the row from the list — `d.captureId !== undefined` matches everything.)
+    captureId: ep.captureId,
     id: ep.episodeId,
     title: ep.title,
     lang: ep.lang,
