@@ -72,11 +72,11 @@ async fn ingest_then_report_projects_in_the_cloud() {
     // 黙秘 heard twice (→ word box); 容疑者 flagged (→ word box).
     let batch = serde_json::json!({
         "encounters": [
-            {"id":"e1","lang":"ja","surface":"黙秘","reading":null,"pos":null,"source":null,"occurredAtMs":1000,"createdAtMs":1000},
-            {"id":"e2","lang":"ja","surface":"黙秘","reading":null,"pos":null,"source":null,"occurredAtMs":2000,"createdAtMs":2000}
+            {"id":"e1","lang":"ja","surface":"黙秘","reading":null,"pos":null,"source":null,"occurredAtMs": T0 + 1000,"createdAtMs": T0 + 1000},
+            {"id":"e2","lang":"ja","surface":"黙秘","reading":null,"pos":null,"source":null,"occurredAtMs": T0 + 2000,"createdAtMs": T0 + 2000}
         ],
         "actions": [
-            {"id":"a1","kind":"flagged","lang":"ja","lemma":"容疑者","pos":null,"source":null,"intervalDays":null,"occurredAtMs":1500,"createdAtMs":1500}
+            {"id":"a1","kind":"flagged","lang":"ja","lemma":"容疑者","pos":null,"source":null,"intervalDays":null,"occurredAtMs": T0 + 1500,"createdAtMs": T0 + 1500}
         ]
     });
     let (status, body) = send(&app, post("/v2/events", batch)).await;
@@ -100,7 +100,7 @@ async fn mark_known_writes_to_the_cloud_and_excludes_from_report() {
     let app = app();
     // Hear 黙秘 once (would be "new"), then mark it known via the web write path.
     let batch = serde_json::json!({
-        "encounters": [{"id":"e1","lang":"ja","surface":"黙秘","reading":null,"pos":null,"source":null,"occurredAtMs":1000,"createdAtMs":1000}],
+        "encounters": [{"id":"e1","lang":"ja","surface":"黙秘","reading":null,"pos":null,"source":null,"occurredAtMs": T0 + 1000,"createdAtMs": T0 + 1000}],
         "actions": []
     });
     send(&app, post("/v2/events", batch)).await;
@@ -119,8 +119,8 @@ async fn buckets_include_known_which_the_report_excludes() {
     let app = app();
     // 黙秘 heard once then marked known (→ known); 容疑者 flagged (→ word_box).
     let batch = serde_json::json!({
-        "encounters": [{"id":"e1","lang":"ja","surface":"黙秘","reading":null,"pos":null,"source":null,"occurredAtMs":1000,"createdAtMs":1000}],
-        "actions": [{"id":"a1","kind":"flagged","lang":"ja","lemma":"容疑者","pos":null,"source":null,"intervalDays":null,"occurredAtMs":1500,"createdAtMs":1500}]
+        "encounters": [{"id":"e1","lang":"ja","surface":"黙秘","reading":null,"pos":null,"source":null,"occurredAtMs": T0 + 1000,"createdAtMs": T0 + 1000}],
+        "actions": [{"id":"a1","kind":"flagged","lang":"ja","lemma":"容疑者","pos":null,"source":null,"intervalDays":null,"occurredAtMs": T0 + 1500,"createdAtMs": T0 + 1500}]
     });
     send(&app, post("/v2/events", batch)).await;
     send(&app, post("/v2/words/mark-known", serde_json::json!({"lang":"ja","lemma":"黙秘"}))).await;
@@ -160,7 +160,7 @@ async fn heard_text_tokenizes_in_the_cloud_and_feeds_the_report() {
                 "lang": "ja",
                 "text": "黙秘 黙秘",
                 "source": "episode:Show/Ep1:line:3",
-                "occurredAtMs": 1000
+                "occurredAtMs": T0 + 1000
             }),
         ),
     )
@@ -209,9 +209,9 @@ fn seed_review_batch() -> serde_json::Value {
     serde_json::json!({
         "encounters": [
             {"id":"g1","lang":"es","surface":"nube","reading":null,"pos":null,"source":null,
-             "encounterContext":"glossed","gloss":"cloud","occurredAtMs":1000,"createdAtMs":1000},
+             "encounterContext":"glossed","gloss":"cloud","occurredAtMs": T0 + 1000,"createdAtMs": T0 + 1000},
             {"id":"g2","lang":"es","surface":"llevar","reading":null,"pos":null,"source":null,
-             "encounterContext":"glossed","gloss":"to carry","occurredAtMs":2000,"createdAtMs":2000}
+             "encounterContext":"glossed","gloss":"to carry","occurredAtMs": T0 + 2000,"createdAtMs": T0 + 2000}
         ]
     })
 }
@@ -752,7 +752,7 @@ async fn distribution_agrees_with_the_words_report_about_buckets() {
                 "actions": [{
                     "id": "a1", "kind": "marked_known", "lang": "es", "lemma": "casa",
                     "pos": null, "source": null, "intervalDays": null,
-                    "occurredAtMs": 1, "createdAtMs": 1
+                    "occurredAtMs": T0 + 1, "createdAtMs": T0 + 1
                 }]
             }),
         ),
@@ -1025,10 +1025,12 @@ async fn a_cached_miss_is_not_retried_for_the_same_title() {
 /// `黙秘` (three, on three days) and `容疑者` (explicitly marked known).
 async fn seed_word_list(app: &axum::Router) {
     let mut encounters = Vec::new();
+    // Offsets are rebased onto T0 here so callers can keep writing them as
+    // plain "day 1, day 2" values.
     let mut push = |id: &str, surface: &str, at: i64| {
         encounters.push(serde_json::json!({
             "id": id, "lang": "ja", "surface": surface, "reading": null, "pos": null,
-            "source": null, "occurredAtMs": at, "createdAtMs": at
+            "source": null, "occurredAtMs": T0 + at, "createdAtMs": T0 + at
         }));
     };
     const DAY: i64 = 86_400_000;
@@ -1046,7 +1048,7 @@ async fn seed_word_list(app: &axum::Router) {
         "encounters": encounters,
         "actions": [{
             "id":"k1","kind":"marked_known","lang":"ja","lemma":"容疑者","pos":null,
-            "source":null,"intervalDays":null,"occurredAtMs": 4 * DAY,"createdAtMs": 4 * DAY
+            "source":null,"intervalDays":null,"occurredAtMs": T0 + 4 * DAY,"createdAtMs": T0 + 4 * DAY
         }]
     });
     let (status, body) = send(app, post("/v2/events", batch)).await;

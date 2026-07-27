@@ -17,6 +17,30 @@ use crate::event::now_ms;
 /// One epoch day in milliseconds.
 const DAY_MS: i64 = 86_400_000;
 
+/// Earliest instant an event may claim and still be believed: 2020-01-01.
+///
+/// Not paranoia — a real bug produced 81 of these. The re-listen player sent a
+/// line's MEDIA time (`1711` ms = 1.7 s into the episode) where wall-clock was
+/// expected, so encounters landed in 1970. FSRS then saw ~20,000 days between
+/// that encounter and the next real one, drove retrievability to zero, and
+/// applied an enormous stability increase — permanently marking words the user
+/// had met a handful of times as Known.
+///
+/// The write side is fixed, but events are append-only: the bad rows cannot be
+/// edited or deleted. Filtering them HERE, in the Level-2 projection, repairs
+/// the derived state without touching the log — which is exactly the division
+/// of responsibility that makes recomputed-not-stored worth having.
+pub const EARLIEST_PLAUSIBLE_MS: i64 = 1_577_836_800_000;
+
+/// Is this instant believable as something that happened to a user?
+///
+/// Rejects the epoch-adjacent values a media-time-as-timestamp bug produces.
+/// Deliberately not an upper bound: a device with a fast clock produces
+/// slightly-future events, and `sanitize` already handles those.
+pub fn plausible_instant(at_ms: i64) -> bool {
+    at_ms >= EARLIEST_PLAUSIBLE_MS
+}
+
 /// FSRS-4.5 pre-trained default weights (open-spaced-repetition defaults,
 /// fitted on large public Anki review datasets). w0..w3 are the initial
 /// stabilities per first grade; the rest parameterize the D/S update loop.
@@ -397,10 +421,18 @@ impl Deck {
             ) {
                 continue;
             }
+            // A corrupt instant is worse than a missing one: it does not just
+            // fail to help, it actively destroys the pair's memory state.
+            if !plausible_instant(e.occurred_at_ms) {
+                continue;
+            }
             let Some(lemma) = lemmatize(e) else { continue };
             timeline.push((e.occurred_at_ms, Ev::Enc(e, lemma)));
         }
         for r in reviews.iter().filter(|r| r.lang == lang) {
+            if !plausible_instant(r.occurred_at_ms) {
+                continue;
+            }
             timeline.push((r.occurred_at_ms, Ev::Rev(r)));
         }
         // Stable sort: same-instant events keep stream order (encounters
@@ -1025,17 +1057,24 @@ mod tests {
     use super::*;
     use crate::encounter::TokenEncounter;
 
+    /// Tests write times as small offsets ("day 5"), but `Deck::fold` now
+    /// discards instants before 2020 as corrupt — so the helpers rebase onto a
+    /// plausible epoch. Relative arithmetic is unchanged; only the origin
+    /// moves. `EPOCH` is exported for the handful of tests that compute an
+    /// expected `now` themselves.
+    const EPOCH: i64 = EARLIEST_PLAUSIBLE_MS;
+
     fn enc(surface: &str, ctx: EncounterContext, gloss: Option<&str>, at: i64) -> TokenEncounter {
         let mut e = TokenEncounter::new("es", surface, None);
         e.encounter_context = ctx;
         e.gloss = gloss.map(|g| g.to_string());
-        e.occurred_at_ms = at;
+        e.occurred_at_ms = EPOCH + at;
         e
     }
 
     fn rev(lemma: &str, gloss: &str, dir: Direction, rating: u8, at: i64) -> ReviewEvent {
         let mut r = ReviewEvent::new("es", lemma, gloss, dir, rating);
-        r.occurred_at_ms = at;
+        r.occurred_at_ms = EPOCH + at;
         r
     }
 
@@ -1130,6 +1169,54 @@ mod tests {
         let mut frac = base;
         frac.apply_implicit(0.10, true, 0.0, at, false);
         assert!(frac.stability > 5.0 && frac.stability < full.stability);
+    }
+
+    #[test]
+    fn a_media_time_masquerading_as_a_timestamp_cannot_mark_a_word_known() {
+        // The real incident, reproduced from the founder's data. The re-listen
+        // player sent a line's MEDIA time (1711 ms = 1.7 s into the episode)
+        // where wall-clock was expected, so 81 encounters landed in 1970. FSRS
+        // then saw ~20,000 days to the next real encounter, drove R to zero,
+        // and applied a colossal stability increase — `usar`, met a handful of
+        // times, came out "holds 13 months" and permanently Known.
+        let real = EPOCH + 400 * DAY_MS;
+        let mut poison = TokenEncounter::new("es", "usar", None);
+        poison.encounter_context = EncounterContext::Bare;
+        poison.occurred_at_ms = 1711; // 1.7 s after the epoch
+
+        let mut normal: Vec<TokenEncounter> = (0..7)
+            .map(|i| enc("usar", EncounterContext::Bare, None, 400 * DAY_MS + i * DAY_MS / 4))
+            .collect();
+        let clean = Deck::fold("es", &normal, &[], w(), identity);
+        normal.insert(0, poison);
+        let poisoned = Deck::fold("es", &normal, &[], w(), identity);
+
+        let stability = |d: &Deck| {
+            d.cards[&("usar".to_string(), Direction::Comprehension)]
+                .senses.values().next().expect("a sense").stability
+        };
+        // Identical: the corrupt row is discarded, not merely diluted.
+        assert!(
+            (stability(&poisoned) - stability(&clean)).abs() < 1e-9,
+            "poisoned {} should equal clean {}",
+            stability(&poisoned),
+            stability(&clean),
+        );
+        // And seven passive encounters do not make a word Known.
+        let _ = real;
+        assert!(
+            !known_lemmas(&poisoned, Direction::Comprehension).contains("usar"),
+            "seven glances is not 21 days of stability",
+        );
+    }
+
+    #[test]
+    fn plausible_instant_rejects_the_epoch_and_accepts_the_present() {
+        assert!(!plausible_instant(0));
+        assert!(!plausible_instant(1711)); // the founder's actual value
+        assert!(!plausible_instant(34_791));
+        assert!(plausible_instant(EARLIEST_PLAUSIBLE_MS));
+        assert!(plausible_instant(1_785_050_000_000)); // mid-2026
     }
 
     #[test]
@@ -1407,7 +1494,7 @@ mod tests {
             ));
         }
         let deck = Deck::fold("es", &encounters, &[], w(), identity);
-        let now = 40 * DAY_MS;
+        let now = EPOCH + 40 * DAY_MS;
 
         let standings = word_standings(&deck, Direction::Comprehension, now, 20.0, |_| false);
         // Unbounded, unlike a session: every candidate is present.
@@ -1809,7 +1896,7 @@ mod tests {
             enc("llevar", EncounterContext::Glossed, Some("to wear"), 2 * DAY_MS),
         ];
         let deck = Deck::fold("es", &encounters, &[], w(), identity);
-        let prof = proficiency_map(&deck, 3 * DAY_MS);
+        let prof = proficiency_map(&deck, EPOCH + 3 * DAY_MS);
         let p = prof["llevar"];
         assert!(p > 0.0 && p <= 1.0);
 
@@ -1820,7 +1907,7 @@ mod tests {
             rev("llevar", "to carry", Direction::Comprehension, 3, 10 * DAY_MS),
         ];
         let deck2 = Deck::fold("es", &encounters, &reviews, w(), identity);
-        let now = 12 * DAY_MS;
+        let now = EPOCH + 12 * DAY_MS;
         let cards = &deck2.cards[&("llevar".to_string(), Direction::Comprehension)];
         let r_carry = retrievability(&cards.senses["carry"], now);
         let r_wear = retrievability(&cards.senses["wear"], now);
@@ -1840,7 +1927,7 @@ mod tests {
     #[test]
     fn throughput_defaults_then_tracks_history() {
         let deck = Deck::fold("es", &[], &[], w(), identity);
-        assert_eq!(deck.throughput_per_day(100 * DAY_MS, 14, 20.0), 20.0);
+        assert_eq!(deck.throughput_per_day(EPOCH + 100 * DAY_MS, 14, 20.0), 20.0);
 
         // Ten DISTINCT words over six spanned days.
         let reviews: Vec<ReviewEvent> = (0..10)
@@ -1849,7 +1936,7 @@ mod tests {
             })
             .collect();
         let deck2 = Deck::fold("es", &[], &reviews, w(), identity);
-        let tp = deck2.throughput_per_day(100 * DAY_MS, 14, 20.0);
+        let tp = deck2.throughput_per_day(EPOCH + 100 * DAY_MS, 14, 20.0);
         assert!((tp - 10.0 / 6.0).abs() < 1e-9, "10 words over 6 spanned days, got {tp}");
     }
 
@@ -1860,6 +1947,7 @@ mod tests {
         // would make failing MORE improve your apparent pace — which then
         // shortens `t_alt` and reshuffles urgency. Throughput means distinct
         // words cleared per day.
+        // NOTE: `rev()` rebases onto EPOCH itself — this offset must stay raw.
         let day = 95 * DAY_MS;
         let once = vec![rev("ir", "to go", Direction::Comprehension, 3, day)];
         let relearned = vec![
@@ -1869,10 +1957,10 @@ mod tests {
         ];
 
         let a = Deck::fold("es", &[], &once, w(), identity)
-            .measured_throughput_per_day(95 * DAY_MS, 14)
+            .measured_throughput_per_day(EPOCH + 95 * DAY_MS, 14)
             .expect("history exists");
         let b = Deck::fold("es", &[], &relearned, w(), identity)
-            .measured_throughput_per_day(95 * DAY_MS, 14)
+            .measured_throughput_per_day(EPOCH + 95 * DAY_MS, 14)
             .expect("history exists");
         assert_eq!(a, b, "three grades of one word is still one word cleared");
     }
@@ -1924,7 +2012,8 @@ mod tests {
             ));
         }
         let deck = Deck::fold("es", &encounters, &[], w(), identity);
-        let (backlog, bins) = urgency_histogram(&deck, Direction::Comprehension, 40 * DAY_MS, 20.0, 4, |_| false);
+        let (backlog, bins) =
+            urgency_histogram(&deck, Direction::Comprehension, EPOCH + 40 * DAY_MS, 20.0, 4, |_| false);
         assert_eq!(bins.len(), 4);
         assert_eq!(bins.iter().map(|b| b.count).sum::<u64>(), 8);
         assert!(backlog > 0);

@@ -1278,7 +1278,13 @@ async fn post_watched(
         } else {
             EncounterContext::Bare
         };
-        if let Some(at) = body.occurred_at_ms {
+        // Only if it is believable. A client that sends a MEDIA time here
+        // (1711 ms = 1.7 s into an episode) poisons the word's memory state
+        // permanently: the log is append-only, so a bad instant cannot be
+        // edited out later. Falling back to the daemon's own clock loses a
+        // little precision and keeps the row usable.
+        if let Some(at) = body.occurred_at_ms.filter(|at| savi_core::review::plausible_instant(*at))
+        {
             e.occurred_at_ms = at;
         }
         store.insert_encounter(&e)?;

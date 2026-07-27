@@ -148,7 +148,14 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
                   lang: episode.lang ?? "und",
                   text: line.text,
                   source: `episode:${episode.id}:line:${line.index}`,
-                  occurredAtMs: Math.round(atMs),
+                  // WALL CLOCK, not `atMs`. `atMs` is the playback position —
+                  // correct for `mediaTimeMs` above, catastrophic here: an
+                  // encounter stamped 1.7 s after the epoch makes the next real
+                  // one look 56 years later, which drives retrievability to 0,
+                  // the FSRS stability increase to enormous, and marks the word
+                  // permanently Known. That is what put `usar` and `pañuelo` in
+                  // the known list having been met a handful of times.
+                  occurredAtMs: Date.now(),
                 });
           void enqueued.then(drainSoon);
         });
