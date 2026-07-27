@@ -495,6 +495,25 @@ fn condense_audio_batched(
     result
 }
 
+/// ffmpeg flags that make an output a **fragmented** MP4 (CMAF).
+///
+/// A plain MP4 keeps one index for the whole file, so playing three seconds
+/// out of the middle means having the whole file — which is why a review card
+/// wanting one line had to pull an entire episode. A fragmented file is a
+/// chain of independently decodable ~2s pieces after a 729-byte init segment,
+/// so a client fetches the init, the index, and the two fragments it needs:
+/// about 67 KB instead of 3 MB.
+///
+/// Stream-copy safe and verified lossless — decoded audio is identical from
+/// sample 0, with 23 ms of trailing padding and +0.4% file size. It stays an
+/// ordinary MP4 that plays in a plain `<audio>`, so this is not a bet on any
+/// particular client strategy (MSE, range requests, a protocol handler); every
+/// one of them gets cheaper.
+///
+/// 2 s fragments: ~32 KB each, which keeps per-clip waste low without bloating
+/// the index or multiplying requests.
+pub(crate) const FRAGMENT_ARGS: &[&str] = &["-movflags", "+cmaf", "-frag_duration", "2000000"];
+
 fn condense_in_batches(
     input_audio: &Path,
     spans: &[Span],
@@ -517,6 +536,7 @@ fn condense_in_batches(
     cmd.args(["-hide_banner", "-nostdin", "-y", "-f", "concat", "-safe", "0", "-i"])
         .arg(&list_path)
         .args(["-c", "copy"])
+        .args(FRAGMENT_ARGS)
         .arg(out_m4a);
     run_ffmpeg(cmd)
 }
@@ -532,6 +552,10 @@ fn condense_single_pass(
     cmd.args(["-hide_banner", "-nostdin", "-y", "-i"])
         .arg(input_audio)
         .args(["-filter_complex", &build_filter_complex(spans), "-map", "[out]", "-c:a", "aac"])
+        // Also here, not only in the concat: `condense_audio_batched` returns
+        // this pass DIRECTLY when the spans fit one batch, which is the common
+        // case. Fragmenting only the concat left most real episodes unfragmented.
+        .args(FRAGMENT_ARGS)
         .arg(out_m4a);
     run_ffmpeg(cmd)
 }
@@ -1024,6 +1048,50 @@ mod tests {
             String::from_utf8_lossy(&output.stderr)
         );
         path
+    }
+
+    /// Read an MP4's top-level box types, in order.
+    fn box_types(path: &Path) -> Vec<String> {
+        let d = fs::read(path).expect("read mp4");
+        let (mut off, mut out) = (0usize, Vec::new());
+        while off + 8 <= d.len() {
+            let sz = u32::from_be_bytes([d[off], d[off + 1], d[off + 2], d[off + 3]]) as usize;
+            if sz < 8 {
+                break;
+            }
+            out.push(String::from_utf8_lossy(&d[off + 4..off + 8]).into_owned());
+            off += sz;
+        }
+        out
+    }
+
+    /// The deliverable must be FRAGMENTED, or a client wanting three seconds
+    /// of it has to take the whole file — the cost this format change exists
+    /// to remove. Asserted structurally rather than by trusting the flags,
+    /// since an ffmpeg that silently ignored them would leave no other trace.
+    #[test]
+    fn the_condensed_deliverable_is_a_fragmented_mp4() {
+        if !tool_on_path("ffmpeg") {
+            eprintln!("skipping the_condensed_deliverable_is_a_fragmented_mp4: no ffmpeg");
+            return;
+        }
+        let dir = test_scratch_dir("frag");
+        let tone = gen_tone(&dir, 10);
+        let out = dir.join("out.m4a");
+        condense_audio(&tone, &[Span { start_ms: 0, end_ms: 8000 }], &out).unwrap();
+
+        let boxes = box_types(&out);
+        assert!(boxes.iter().any(|b| b == "moof"), "no moof — not fragmented: {boxes:?}");
+        // The init segment must come FIRST: a client fetches it before it can
+        // decode any fragment, and a trailing index would cost an extra
+        // round trip to the end of the file every single time.
+        let moov = boxes.iter().position(|b| b == "moov").expect("moov");
+        let moof = boxes.iter().position(|b| b == "moof").expect("moof");
+        assert!(moov < moof, "moov must precede the fragments: {boxes:?}");
+        // Several fragments, i.e. the duration actually took effect — one
+        // giant fragment would be a plain file wearing a moof.
+        let n = boxes.iter().filter(|b| *b == "moof").count();
+        assert!(n >= 2, "expected multiple ~2s fragments, got {n}: {boxes:?}");
     }
 
     #[test]

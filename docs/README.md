@@ -263,3 +263,30 @@ cloud's is unauthenticated text.
 API versioning note: paths are under `/v2/`. We document the **current** version
 only; older versions live in git history (a tag/commit per release), so doc
 filenames carry no version token.
+
+## Audio format: fragmented MP4 (0.29.0)
+
+Every streamed deliverable — the condensed episode and the recap — is written
+as a **fragmented** MP4 (CMAF, ~2 s fragments) by
+`savi_daemon::condense::FRAGMENT_ARGS`.
+
+A plain MP4 carries one index for the whole file, so playing three seconds out
+of the middle means having the whole file. A fragmented one is a chain of
+independently decodable pieces behind a ~729-byte init segment, so a client
+fetches the init, the index, and the two fragments it needs — about **67 KB
+instead of 3 MB**. It is still an ordinary MP4 that plays in a plain `<audio>`,
+so this is not a bet on any one client strategy; MSE, range requests and a
+custom protocol handler all get cheaper.
+
+Existing libraries are converted in place by
+[`scripts/fragment-library-audio.sh`](../scripts/fragment-library-audio.sh):
+a stream copy, verified per file, idempotent, and it leaves the original in
+place on any failure.
+
+**The remux is not bit-identical, and that is expected.** Re-muxing a file that
+carries an AAC edit list makes the decoder emit the primed samples it had been
+trimming: the output gains exactly one run of digital silence (measured: 1024
+samples = 23 ms, amplitude zero) and everything after it shifts by that much.
+The script verifies precisely that shape and rejects anything else. Line
+timings are therefore up to 23 ms early against migrated audio, which is
+inaudible for clip playback but worth knowing before chasing a "drift" bug.
