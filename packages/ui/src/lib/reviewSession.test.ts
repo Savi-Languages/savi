@@ -9,6 +9,9 @@ import {
   isDone,
   keyAction,
   rate,
+  currentSenses,
+  RELEARN_GAP,
+  remaining,
   startSession,
   summarize,
   undo,
@@ -58,19 +61,19 @@ describe("session flow", () => {
   it("advances focus through a multi-sense card, then to the next card", () => {
     let s = startSession([multi, single]);
     s = flip(s);
-    expect(s.senseIndex).toBe(0);
+    expect(s.slot).toBe(0);
 
     const first = rate(s, 2);
     expect(first.rated?.senseKey).toBe("carry");
-    expect(first.state.senseIndex).toBe(1); // focus moved, same card
-    expect(first.state.index).toBe(0);
+    expect(first.state.slot).toBe(1); // focus moved, same card
+    expect(first.state.pos).toBe(0);
     expect(first.state.flipped).toBe(true);
 
     const second = rate(first.state, 4);
     expect(second.rated?.senseKey).toBe("wear");
-    expect(second.state.index).toBe(1); // card done → next card
+    expect(second.state.pos).toBe(1); // card done → next card
     expect(second.state.flipped).toBe(false);
-    expect(second.state.senseIndex).toBe(0);
+    expect(second.state.slot).toBe(0);
     expect(isDone(second.state)).toBe(false);
   });
 
@@ -78,7 +81,9 @@ describe("session flow", () => {
     let s = flip(startSession([single]));
     expect(rate(s, 0).rated).toBeNull();
     expect(rate(s, 5).rated).toBeNull();
-    s = rate(s, 1).state;
+    // Grade 3, not 1 — an Again re-queues the card, so the session would not
+    // be over. That is the relearning behaviour, tested in its own block.
+    s = rate(s, 3).state;
     expect(isDone(s)).toBe(true);
     expect(rate(s, 3).rated).toBeNull();
     expect(flip(s)).toBe(s);
@@ -164,16 +169,16 @@ describe("undo", () => {
     let s = startSession([single, { ...single, lemma: "sol" }]);
     s = flip(s);
     s = rate(s, 3).state;
-    expect(s.index).toBe(1);
+    expect(s.pos).toBe(1);
     expect(s.ratings).toHaveLength(1);
 
     const { state, undone } = undo(s);
     expect(undone?.lemma).toBe("nube");
-    expect(state.index).toBe(0);
-    expect(state.senseIndex).toBe(0);
+    expect(state.pos).toBe(0);
+    expect(state.slot).toBe(0);
     expect(state.ratings).toHaveLength(0);
     // Re-rating from here reproduces the original transition exactly.
-    expect(rate(state, 1).state.index).toBe(1);
+    expect(rate(state, 1).state.pos).toBe(1);
   });
 
   it("comes back FLIPPED, so a seen answer is not re-hidden", () => {
@@ -187,24 +192,24 @@ describe("undo", () => {
   it("steps back one SENSE inside a multi-sense card", () => {
     let s = flip(startSession([multi]));
     s = rate(s, 3).state; // rated "carry"
-    expect(s.senseIndex).toBe(1);
+    expect(s.slot).toBe(1);
 
     const { state, undone } = undo(s);
     expect(undone?.senseKey).toBe("carry");
-    expect(state.index).toBe(0);
-    expect(state.senseIndex).toBe(0);
+    expect(state.pos).toBe(0);
+    expect(state.slot).toBe(0);
   });
 
   it("steps back across a card boundary into the previous card's LAST sense", () => {
     let s = flip(startSession([multi, single]));
     s = rate(s, 3).state; // carry
     s = rate(s, 3).state; // wear → advances to card 2
-    expect(s.index).toBe(1);
+    expect(s.pos).toBe(1);
 
     const { state } = undo(s);
-    expect(state.index).toBe(0);
+    expect(state.pos).toBe(0);
     // The second sense of llevar, not the first.
-    expect(state.senseIndex).toBe(1);
+    expect(state.slot).toBe(1);
   });
 
   it("is a no-op with nothing rated yet", () => {
@@ -238,8 +243,8 @@ describe("undo", () => {
 
     for (let i = 0; i < total; i++) s = undo(s).state;
     expect(s.ratings).toHaveLength(0);
-    expect(s.index).toBe(0);
-    expect(s.senseIndex).toBe(0);
+    expect(s.pos).toBe(0);
+    expect(s.slot).toBe(0);
   });
 });
 
@@ -264,5 +269,92 @@ describe("keyAction previous-card", () => {
     s = rate(s, 3).state;
     expect(isDone(s)).toBe(true);
     expect(keyAction(s, "ArrowLeft")).toEqual({ type: "undo" });
+  });
+});
+
+describe("relearning", () => {
+  it("brings an Again'd card back later in the same session", () => {
+    // The point of the whole feature: you must not finish a sitting having
+    // failed a word and never once recalled it.
+    const deck = Array.from({ length: 12 }, (_, i) => ({ ...single, lemma: `w${i}` }));
+    let s = flip(startSession(deck));
+    expect(remaining(s)).toBe(12);
+
+    s = rate(s, 1).state; // w0 → Again
+    // 11 left plus the repeat.
+    expect(remaining(s)).toBe(12);
+    expect(s.queue.length).toBe(13);
+
+    // It returns after RELEARN_GAP other presentations, not immediately —
+    // an instant re-ask is echo, not retrieval.
+    const repeatAt = s.queue.findIndex((p, i) => i > 0 && p.cardIndex === 0);
+    expect(repeatAt).toBe(1 + RELEARN_GAP);
+  });
+
+  it("keeps a card in the session until it is passed", () => {
+    let s = flip(startSession([single]));
+    s = rate(s, 1).state;
+    expect(isDone(s)).toBe(false);
+
+    // The repeat lands at the end when there is nothing to sit behind.
+    s = flip(s);
+    expect(currentCard(s)?.lemma).toBe("nube");
+    s = rate(s, 1).state;
+    expect(isDone(s)).toBe(false);
+
+    s = flip(s);
+    s = rate(s, 3).state;
+    expect(isDone(s)).toBe(true);
+    // Every attempt is recorded, not just the last.
+    expect(s.ratings).toHaveLength(3);
+  });
+
+  it("re-asks only the sense that failed", () => {
+    // Re-grading senses you got right would be busywork AND would re-rate
+    // them, feeding the scheduler attempts the user never made.
+    let s = flip(startSession([multi]));
+    s = rate(s, 1).state; // "carry" → Again
+    s = rate(s, 3).state; // "wear"  → Good, card done
+    expect(isDone(s)).toBe(false);
+
+    expect(currentSenses(s)).toEqual([0]);
+    s = flip(s);
+    expect(s.ratings).toHaveLength(2);
+    const { rated } = rate(s, 3);
+    expect(rated?.senseKey).toBe("carry");
+  });
+
+  it("brings a word back ONCE when two of its senses fail", () => {
+    let s = flip(startSession([multi]));
+    s = rate(s, 1).state; // carry → Again
+    s = rate(s, 1).state; // wear  → Again
+    const repeats = s.queue.filter((p, i) => i > 0 && p.cardIndex === 0);
+    expect(repeats).toHaveLength(1);
+    expect(repeats[0].senses).toEqual([0, 1]);
+  });
+
+  it("undo removes the repeat the rating created", () => {
+    // "As if it never happened" has to include the queue once a rating can
+    // change the running order.
+    const deck = Array.from({ length: 12 }, (_, i) => ({ ...single, lemma: `w${i}` }));
+    let s = flip(startSession(deck));
+    const before = s.queue.length;
+
+    s = rate(s, 1).state;
+    expect(s.queue.length).toBe(before + 1);
+
+    const { state } = undo(s);
+    // The repeat is gone too.
+    expect(state.queue.length).toBe(before);
+    expect(state.pos).toBe(0);
+    expect(state.ratings).toHaveLength(0);
+  });
+
+  it("a passing grade queues nothing", () => {
+    let s = flip(startSession([single]));
+    const n = s.queue.length;
+    for (const grade of [2, 3, 4]) {
+      expect(rate(flip(startSession([single])), grade).state.queue.length).toBe(n);
+    }
   });
 });

@@ -22,6 +22,8 @@ import {
   DEFAULT_SESSION_SIZE,
   flip,
   GRADES,
+  currentSenses,
+  focusedSenseIndex,
   isDone,
   undo,
   keyAction,
@@ -340,7 +342,7 @@ function CardStage({
   const targetVisible = card !== null && (card.direction === "comprehension" || session.flipped);
   // Keyed by card + side so per-sense rating re-renders don't re-speak, but a
   // genuine flip or advance does.
-  const spokenKey = card === null ? "" : `${session.index}:${targetVisible ? "target" : "front"}`;
+  const spokenKey = card === null ? "" : `${session.pos}:${targetVisible ? "target" : "front"}`;
   const spokenRef = useRef<string>("");
   useEffect(() => {
     if (card === null || !targetVisible || spokenRef.current === spokenKey) return;
@@ -357,7 +359,10 @@ function CardStage({
   return (
     <main className="review-stage">
       <div className="review-progress">
-        {session.index + 1} / {session.cards.length}
+        {/* Presentations, not unique words: a lapsed sense comes back, so the
+            denominator grows mid-session. Showing the original card count
+            would tick past its own total. */}
+        {session.pos + 1} / {session.queue.length}
         {/* A hotkey alone would be undiscoverable, and mis-rating is common
             enough that the founder asked for this by name. Hidden rather than
             disabled at zero ratings: there is nothing to go back TO on the
@@ -397,7 +402,7 @@ function CardStage({
                 <div
                   key={s.senseKey}
                   className={
-                    i === session.senseIndex ? "review-sense focused" : "review-sense"
+                    i === focusedSenseIndex(session) ? "review-sense focused" : "review-sense"
                   }
                 >
                   <span className="review-gloss-text">{s.gloss}</span>
@@ -428,16 +433,16 @@ function CardStage({
 
       {session.flipped ? (
         <div className="review-actions">
-          {card.senses.length > 1 && comprehension && (
+          {currentSenses(session).length > 1 && comprehension && (
             <p className="review-focus-hint">
-              rate “{card.senses[session.senseIndex]?.gloss}” (
-              {session.senseIndex + 1}/{card.senses.length})
+              rate “{card.senses[focusedSenseIndex(session)]?.gloss}” (
+              {session.slot + 1}/{currentSenses(session).length})
             </p>
           )}
-          {!comprehension && card.senses.length > 1 && (
+          {!comprehension && currentSenses(session).length > 1 && (
             <p className="review-focus-hint">
-              rate “{card.senses[session.senseIndex]?.gloss}” → {card.lemma} (
-              {session.senseIndex + 1}/{card.senses.length})
+              rate “{card.senses[focusedSenseIndex(session)]?.gloss}” → {card.lemma} (
+              {session.slot + 1}/{currentSenses(session).length})
             </p>
           )}
           <div className="review-grades">

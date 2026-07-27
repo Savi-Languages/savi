@@ -67,6 +67,47 @@ T_alt       = now + backlog / (throughput · 2)
 - Word urgency = max over its senses. Selection takes the top-N; candidates within ±5% of the cutoff urgency are seed-shuffled (per user+day) so near-ties rotate instead of starving.
 - This reproduces the issue's motivating example: hover-glossed-yesterday (low S, R falling fast, huge stability gain available now) outranks seen-two-weeks-ago-reinforced-4× (high S, nearly flat benefit curve). Verified by `issue_example_fresh_hover_beats_old_reinforced` in `review.rs`.
 
+## Modification 4 — relearning within the session
+
+Rating a sense **Again** re-queues it to reappear later in the same session,
+behind `RELEARN_GAP` (5) other presentations, and it stays in the session until
+it earns a passing grade. This is Anki's relearning-steps behaviour, with card
+COUNT standing in for Anki's 10-minute delay — a session is short enough that
+counting cards is the honest analogue of waiting.
+
+**Why.** A failed retrieval plus feedback is not retrieval practice. The
+finding this product's first stage rests on (Roediger & Karpicke) is that
+re-*testing* after a failure is what produces durable retention, and that
+dropping an item the moment it has been seen costs long-term recall. Ending a
+sitting on a word you never once produced leaves exactly the gap you sat down
+to close.
+
+**Only the failed sense comes back.** Re-asking the senses you got right would
+be busywork, and worse, would re-grade them — feeding the scheduler attempts
+the user never made. Two failed senses of one word bring the word back **once**,
+asking about both.
+
+**The repeat is recorded.** It is a real graded retrieval attempt, and hard
+constraint #3 makes the log the honest record of what happened. It is also
+nearly free to the scheduler: FSRS-4.5's `stability_increase` carries an
+`exp(w10·(1 − r)) − 1` factor, and minutes after a review `r ≈ 0.9996`, so that
+factor is ≈ 0 and `SInc ≈ 1`. Measured: three extra same-session grades move
+stability by about **0.35%** (`a_same_session_repeat_barely_moves_stability`).
+Not exactly zero — `r` is not exactly 1, and the difficulty update feeds back —
+but far too small for a relearning loop to inflate memory strength. FSRS-4.5
+declines to credit same-day repeats by construction; no special case is needed.
+(FSRS-5 models short-term steps explicitly via `w17`/`w18`; if we upgrade, this
+is the paragraph to revisit.)
+
+**Throughput counts distinct words per day, not grades.** Otherwise relearning
+would inflate the measured pace — rewarding the user with a "faster" pace for
+failing more — which shortens `t_alt` and quietly reshuffles urgency ranking.
+`Deck::review_day_words` is a set of `(day, lemma)` for this reason.
+
+**The session's denominator grows.** Progress reads `pos + 1 / queue.length`,
+and the queue lengthens as things lapse; showing the original card count would
+tick past its own total.
+
 ## Exclusions
 
 Grammar words never enter (the analyzer's `is_reportable` drops function words; JA also drops `固有名詞` proper nouns). Spanish proper nouns are excluded at assembly by a case heuristic: >80% of a lemma's encounter surfaces uppercase-initial ⇒ skip (`is_probable_proper_noun`).

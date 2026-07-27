@@ -24,36 +24,142 @@ export interface RatingRecord {
   rating: number;
 }
 
-/** The in-flight session. `index === cards.length` ⇒ finished. */
+/** How many other presentations a lapsed sense waits behind before it comes
+ *  back. Anki uses a time delay (10 minutes); a session is short enough that
+ *  card COUNT is the honest analogue — long enough that you have to retrieve
+ *  it rather than echo it, short enough to still be this sitting. */
+export const RELEARN_GAP = 5;
+
+/** One thing to show: a card, plus which of its senses to rate this time.
+ *
+ *  A relearning repeat carries only the sense that was failed — re-asking the
+ *  senses you got right would be busywork, and would also re-grade them. */
+export interface Presentation {
+  cardIndex: number;
+  senses: number[];
+}
+
+/** The in-flight session.
+ *
+ *  The QUEUE, not the card array, is the running order: pressing Again
+ *  appends a repeat, so the two diverge the moment anything lapses.
+ *  `pos === queue.length` ⇒ finished. */
 export interface SessionState {
   cards: ReviewCard[];
-  index: number;
+  queue: Presentation[];
+  pos: number;
+  /** Which entry of the current presentation's `senses` is focused. */
+  slot: number;
   flipped: boolean;
-  /** Focused sense of the current card (meaningful once flipped). */
-  senseIndex: number;
+  ratings: RatingRecord[];
+  /** Undo stack — one snapshot per rating.
+   *
+   *  This used to be DERIVED: ratings were one-per-sense in order, so their
+   *  count fixed the position. Relearning ends that — a lapsed sense is rated
+   *  twice and the queue grows as you go, so position is no longer a function
+   *  of how many ratings exist. An explicit stack is now the honest way to
+   *  invert `rate`, and it is exact where a re-derivation would have to
+   *  reconstruct the re-queue decisions to guess. */
+  past: Snapshot[];
+}
+
+interface Snapshot {
+  queue: Presentation[];
+  pos: number;
+  slot: number;
   ratings: RatingRecord[];
 }
 
 export function startSession(cards: ReviewCard[]): SessionState {
-  return { cards, index: 0, flipped: false, senseIndex: 0, ratings: [] };
+  return {
+    cards,
+    queue: cards.map((card, cardIndex) => ({
+      cardIndex,
+      senses: card.senses.map((_, i) => i),
+    })),
+    pos: 0,
+    slot: 0,
+    flipped: false,
+    ratings: [],
+    past: [],
+  };
+}
+
+function presentation(state: SessionState): Presentation | null {
+  return state.pos < state.queue.length ? state.queue[state.pos] : null;
 }
 
 export function currentCard(state: SessionState): ReviewCard | null {
-  return state.index < state.cards.length ? state.cards[state.index] : null;
+  const p = presentation(state);
+  return p ? (state.cards[p.cardIndex] ?? null) : null;
+}
+
+/** The sense indices this presentation asks about, in order. */
+export function currentSenses(state: SessionState): number[] {
+  return presentation(state)?.senses ?? [];
+}
+
+/** Index into `card.senses` of the focused sense — NOT the slot, which
+ *  indexes the presentation's own (possibly partial) list. */
+export function focusedSenseIndex(state: SessionState): number {
+  const p = presentation(state);
+  return p?.senses[state.slot] ?? 0;
 }
 
 export function isDone(state: SessionState): boolean {
-  return state.index >= state.cards.length;
+  return state.pos >= state.queue.length;
+}
+
+/** How many presentations remain, including the current one. Relearning makes
+ *  this grow mid-session, which is the honest count to show. */
+export function remaining(state: SessionState): number {
+  return Math.max(state.queue.length - state.pos, 0);
 }
 
 export function flip(state: SessionState): SessionState {
   if (state.flipped || isDone(state)) return state;
-  return { ...state, flipped: true, senseIndex: 0 };
+  return { ...state, flipped: true, slot: 0 };
+}
+
+/** Queue a lapsed sense to come back later this session.
+ *
+ *  Merges into an existing pending repeat for the same card rather than
+ *  stacking two presentations of it — failing two senses of one word should
+ *  bring the word back once, asking about both. */
+function requeue(queue: Presentation[], pos: number, cardIndex: number, sense: number): Presentation[] {
+  const target = Math.min(pos + 1 + RELEARN_GAP, queue.length);
+  const existing = queue.findIndex(
+    (p, i) => i > pos && p.cardIndex === cardIndex && !p.senses.includes(sense),
+  );
+  if (existing !== -1) {
+    const merged = queue.slice();
+    merged[existing] = {
+      ...merged[existing],
+      senses: [...merged[existing].senses, sense].sort((a, b) => a - b),
+    };
+    return merged;
+  }
+  if (queue.some((p, i) => i > pos && p.cardIndex === cardIndex && p.senses.includes(sense))) {
+    return queue; // already coming back for exactly this sense
+  }
+  const next = queue.slice();
+  next.splice(target, 0, { cardIndex, senses: [sense] });
+  return next;
 }
 
 /**
- * Rate the focused sense. Only valid once flipped; focus advances to the next
- * sense, and after the card's last sense the next card comes up unflipped.
+ * Rate the focused sense. Only valid once flipped; focus advances through the
+ * presentation's senses, and after the last one the next presentation comes up
+ * unflipped.
+ *
+ * Rating 1 (Again) re-queues that sense for later in this session: a failed
+ * retrieval plus feedback is not retrieval practice, and ending a sitting on a
+ * word you never successfully produced leaves the gap you sat down to close.
+ * The repeat is still recorded — it is a real graded attempt — and costs
+ * almost nothing in the scheduler, because FSRS-4.5 gives a same-session
+ * re-grade a stability increase of ~1x (see
+ * `a_same_session_repeat_barely_moves_stability`).
+ *
  * Returns the new state plus the record the caller should enqueue.
  */
 export function rate(
@@ -61,11 +167,13 @@ export function rate(
   rating: number,
 ): { state: SessionState; rated: RatingRecord | null } {
   const card = currentCard(state);
-  if (!card || !state.flipped || rating < 1 || rating > 4) {
+  const p = presentation(state);
+  if (!card || !p || !state.flipped || rating < 1 || rating > 4) {
     return { state, rated: null };
   }
-  const sense = card.senses[state.senseIndex];
-  if (!sense) return { state, rated: null };
+  const senseIndex = p.senses[state.slot];
+  const sense = card.senses[senseIndex];
+  if (sense === undefined) return { state, rated: null };
 
   const rated: RatingRecord = {
     lemma: card.lemma,
@@ -74,30 +182,25 @@ export function rate(
     gloss: sense.gloss,
     rating,
   };
-  const lastSense = state.senseIndex >= card.senses.length - 1;
-  const next: SessionState = lastSense
-    ? { ...state, index: state.index + 1, flipped: false, senseIndex: 0 }
-    : { ...state, senseIndex: state.senseIndex + 1 };
-  return { state: { ...next, ratings: [...state.ratings, rated] }, rated };
-}
 
-/** Where the cursor sits after `n` ratings.
- *
- *  Derived rather than remembered: ratings are appended one per sense in
- *  order, so their count determines the position exactly. That makes `undo`
- *  the true inverse of `rate` without either of them keeping a history stack
- *  that could drift out of step with the other. */
-function positionAt(
-  cards: ReviewCard[],
-  n: number,
-): { index: number; senseIndex: number } {
-  let index = 0;
-  let remaining = n;
-  while (index < cards.length && remaining >= cards[index].senses.length) {
-    remaining -= cards[index].senses.length;
-    index += 1;
-  }
-  return { index, senseIndex: remaining };
+  const snapshot: Snapshot = {
+    queue: state.queue,
+    pos: state.pos,
+    slot: state.slot,
+    ratings: state.ratings,
+  };
+  const queue =
+    rating === 1 ? requeue(state.queue, state.pos, p.cardIndex, senseIndex) : state.queue;
+
+  const lastSlot = state.slot >= p.senses.length - 1;
+  const next: SessionState = lastSlot
+    ? { ...state, queue, pos: state.pos + 1, slot: 0, flipped: false }
+    : { ...state, queue, slot: state.slot + 1 };
+
+  return {
+    state: { ...next, ratings: [...state.ratings, rated], past: [...state.past, snapshot] },
+    rated,
+  };
 }
 
 /**
@@ -106,20 +209,31 @@ function positionAt(
  * Returns the popped record so the caller can cancel its pending write. This
  * is why the reviewer holds each rating back by one: hard constraint #3 makes
  * events immutable, so the only honest undo is one where nothing wrong was
- * ever appended. A retraction event would be the alternative, and it would
- * mean a schema change plus a replay that skips records — far more machinery
- * than "wait a beat before writing".
+ * ever appended.
+ *
+ * Restoring the whole snapshot — queue included — also undoes any relearning
+ * repeat that the rating created, which is what "as if it never happened"
+ * has to mean once a rating can change the running order.
  *
  * The card comes back FLIPPED. You were looking at the answer when you rated
  * it, and re-hiding it would invite grading a recall you have already been
  * given — which is worse than useless, because the scheduler would believe it.
  */
 export function undo(state: SessionState): { state: SessionState; undone: RatingRecord | null } {
-  if (state.ratings.length === 0) return { state, undone: null };
-  const undone = state.ratings[state.ratings.length - 1];
-  const ratings = state.ratings.slice(0, -1);
-  const { index, senseIndex } = positionAt(state.cards, ratings.length);
-  return { state: { ...state, ratings, index, senseIndex, flipped: true }, undone };
+  const snapshot = state.past[state.past.length - 1];
+  if (!snapshot || state.ratings.length === 0) return { state, undone: null };
+  return {
+    state: {
+      ...state,
+      queue: snapshot.queue,
+      pos: snapshot.pos,
+      slot: snapshot.slot,
+      ratings: snapshot.ratings,
+      past: state.past.slice(0, -1),
+      flipped: true,
+    },
+    undone: state.ratings[state.ratings.length - 1],
+  };
 }
 
 /** Map a keydown to a session action. Space/Enter flip; 1–4 rate (flipped). */

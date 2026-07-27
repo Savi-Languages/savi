@@ -316,7 +316,16 @@ pub struct Deck {
     /// ES proper-noun heuristic input (JA is filtered by the analyzer).
     pub surface_case: HashMap<String, (u64, u64)>,
     /// All review events' occurred_at days (for throughput estimation).
-    review_days: Vec<i64>,
+    /// `(UTC day, lemma)` for every graded review, deduplicated.
+    ///
+    /// A SET, not a count of events: Anki-style relearning re-shows a lapsed
+    /// word later in the same session, so one word can be graded two or three
+    /// times in a sitting. Counting those as separate reviews would inflate
+    /// the measured pace, shorten `t_alt`, and quietly reshuffle urgency —
+    /// rewarding the user with a "faster" pace for failing more. Throughput
+    /// means *distinct words cleared per day*, which is what the estimate is
+    /// actually about.
+    review_day_words: std::collections::HashSet<(i64, String)>,
 }
 
 impl Deck {
@@ -389,7 +398,9 @@ impl Deck {
                     }
                 }
                 Ev::Rev(r) => {
-                    deck.review_days.push(r.occurred_at_ms.div_euclid(DAY_MS));
+                    deck
+                        .review_day_words
+                        .insert((r.occurred_at_ms.div_euclid(DAY_MS), r.lemma.clone()));
                     let cards = deck
                         .cards
                         .entry((r.lemma.clone(), r.direction))
@@ -424,9 +435,9 @@ impl Deck {
     pub fn measured_throughput_per_day(&self, now_ms: i64, window_days: i64) -> Option<f64> {
         let today = now_ms.div_euclid(DAY_MS);
         let recent: Vec<i64> = self
-            .review_days
+            .review_day_words
             .iter()
-            .copied()
+            .map(|(day, _)| *day)
             .filter(|d| today - d < window_days && today - d >= 0)
             .collect();
         if recent.is_empty() {
@@ -1691,12 +1702,74 @@ mod tests {
         let deck = Deck::fold("es", &[], &[], W, identity);
         assert_eq!(deck.throughput_per_day(100 * DAY_MS, 14, 20.0), 20.0);
 
+        // Ten DISTINCT words over six spanned days.
         let reviews: Vec<ReviewEvent> = (0..10)
-            .map(|i| rev("x", "y", Direction::Comprehension, 3, (95 + i / 2) * DAY_MS))
+            .map(|i| {
+                rev(&format!("w{i}"), "y", Direction::Comprehension, 3, (95 + i / 2) * DAY_MS)
+            })
             .collect();
         let deck2 = Deck::fold("es", &[], &reviews, W, identity);
         let tp = deck2.throughput_per_day(100 * DAY_MS, 14, 20.0);
-        assert!((tp - 10.0 / 6.0).abs() < 1e-9, "10 reviews over 6 spanned days, got {tp}");
+        assert!((tp - 10.0 / 6.0).abs() < 1e-9, "10 words over 6 spanned days, got {tp}");
+    }
+
+    #[test]
+    fn relearning_a_lapsed_word_does_not_inflate_throughput() {
+        // Anki-style relearning re-shows a word you pressed Again on, so one
+        // word can be graded several times in a sitting. Counting each grade
+        // would make failing MORE improve your apparent pace — which then
+        // shortens `t_alt` and reshuffles urgency. Throughput means distinct
+        // words cleared per day.
+        let day = 95 * DAY_MS;
+        let once = vec![rev("ir", "to go", Direction::Comprehension, 3, day)];
+        let relearned = vec![
+            rev("ir", "to go", Direction::Comprehension, 1, day),
+            rev("ir", "to go", Direction::Comprehension, 1, day + 60_000),
+            rev("ir", "to go", Direction::Comprehension, 3, day + 300_000),
+        ];
+
+        let a = Deck::fold("es", &[], &once, W, identity)
+            .measured_throughput_per_day(95 * DAY_MS, 14)
+            .expect("history exists");
+        let b = Deck::fold("es", &[], &relearned, W, identity)
+            .measured_throughput_per_day(95 * DAY_MS, 14)
+            .expect("history exists");
+        assert_eq!(a, b, "three grades of one word is still one word cleared");
+    }
+
+    #[test]
+    fn a_same_session_repeat_barely_moves_stability() {
+        // Why storing the repeat is safe. FSRS-4.5's stability_increase carries
+        // an `exp(w10·(1−r)) − 1` factor, and minutes after a review r ≈ 0.9996,
+        // so that factor is ~0 and SInc ≈ 1. NOT exactly 1 — r is not exactly 1
+        // and the difficulty update feeds back in — so three extra grades move
+        // stability by about a third of a percent. Small enough that a
+        // relearning loop cannot inflate memory strength, but worth pinning as
+        // a bound rather than claiming a zero the maths does not deliver.
+        let day = 95 * DAY_MS;
+        let base = vec![rev("ir", "to go", Direction::Comprehension, 3, day)];
+        let mut repeated = base.clone();
+        for i in 1..=3 {
+            repeated.push(rev("ir", "to go", Direction::Comprehension, 3, day + i * 120_000));
+        }
+
+        let stability_of = |reviews: &[ReviewEvent]| {
+            let deck = Deck::fold("es", &[], reviews, W, identity);
+            deck.cards[&("ir".to_string(), Direction::Comprehension)]
+                .senses
+                .values()
+                .next()
+                .expect("a sense")
+                .stability
+        };
+        let one = stability_of(&base);
+        let many = stability_of(&repeated);
+        let drift = (many - one).abs() / one;
+        assert!(
+            drift < 0.01,
+            "three extra same-session grades moved stability {one} → {many} ({:.2}%)",
+            drift * 100.0
+        );
     }
 
     #[test]
