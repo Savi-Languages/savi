@@ -28,7 +28,7 @@ A **card** is a `(lemma, sense_key, direction)` pair, each with its own full FSR
 - **direction** ∈ comprehension (target→known) | production (known→target), scheduled independently (standard two-direction-card practice) so strong recognition doesn't suppress production practice.
 - Presentation caps senses at **3** per word (top-3 by encounter count) — the issue's double/triple side-by-side card row; each sense is rated separately.
 
-## Modification 1 — depth-weighted implicit reviews
+## Modification 1 — confidence-weighted implicit reviews
 
 Passive encounters apply a **fractional Good-review** stability update:
 
@@ -36,17 +36,61 @@ Passive encounters apply a **fractional Good-review** stability update:
 S′ = S · (1 + w · (SInc(S, D, R) − 1))
 ```
 
-with one config vector of depth weights (`DepthWeights`, `review.rs` — hand-set from the retrieval-practice literature: retrieval ≫ restudy ≫ mere exposure):
+with one config vector of weights (`DepthWeights`, `review.rs`):
 
 | Event | w | Anchor reset | Difficulty |
 | --- | --- | --- | --- |
-| bare encounter | 0.05 | **partial** — anchor moves toward now by fraction R (the probability the meaning was actually retrieved) | unchanged |
+| bare encounter | **0.20 · R** | **partial** — anchor moves toward now by fraction R | unchanged |
 | inline-gloss encounter | 0.10 | full | unchanged |
 | hover-gloss encounter | 0.20 | full | +25% of the "Again" step (weak evidence of failed retrieval) |
 | comprehension review → production pair | 0.50 | full | unchanged |
 | production review → comprehension pair | 1.00 | full | unchanged |
 
 Explicit ratings apply the full FSRS update. Sense attribution: labeled encounters reinforce **their** pair; bare encounters reinforce all pairs of the lemma. Receptive encounters reinforce both directions (documented simplification).
+
+### Why bare is scaled by R, and why it can exceed glossed
+
+This section was previously titled "depth-weighted" and gave bare a flat `0.05`
+— below glossed. That was **backwards on its own terms**, as the founder
+pointed out: a bare word demands the retrieval that a glossed one hands you.
+Retrieval beating restudy is the finding this product's first stage rests on,
+so ranking unaided exposure *below* being told contradicted the model's own
+justification.
+
+What the flat `0.05` actually encoded was not depth but **confidence that
+anything happened at all**: a gloss on screen is proof the meaning was
+presented, whereas a bare word may have been read, skimmed, or misparsed. Two
+different axes, conflated under one name.
+
+Scaling separates them. `R` is the model's own estimate that the retrieval
+succeeded, so `w = 0.20 · R` pays retrieval-grade credit exactly in proportion
+to how likely the retrieval was. This also stops the model contradicting
+itself: the **anchor** already moved by exactly this fraction, so stability now
+follows the rule the clock always did.
+
+The consequences are worth stating, because they are not intuitive:
+
+- **Bare beats glossed when you probably knew the word** — 2.0× at R ≈ 1,
+  1.8× at R = 0.9, 1.3× at R = 0.65.
+- **Glossed beats bare once you probably didn't** — the crossover sits near
+  R ≈ 0.45, below which being shown the meaning is real restudy while an
+  unobserved retrieval most likely never occurred.
+- **The credit curve is humped, not monotonic.** `SInc` shrinks toward 1 as
+  R → 1, so a word you certainly knew has little left to strengthen; and the
+  `· R` factor vanishes as R → 0. Peak credit lands around R ≈ 0.44 — the word
+  that was genuinely effortful to recall but probably still recalled.
+- **Spaced unaided repetition now matures a word faster than aided**: ~8 weekly
+  bare encounters against ~14 glossed (`passive_exposure_reaches_maturity_slowly`).
+
+Glossing is also endogenous, which sharpens the case: labels only appear below
+the user's proficiency threshold, so a bare word is usually one the scheduler
+already believes is known — and reading it at native speed without reaching for
+help is the most authentic evidence the system ever observes.
+
+**Open question for the research report.** `0.20` as the ceiling is hand-set,
+like every other weight here, and the crossover point falls out of it rather
+than being chosen. Fitting these against real review outcomes remains future
+work (see below).
 
 ## Modification 2 — reviews are encounters
 
@@ -122,7 +166,7 @@ Per-lemma **proficiency** = exposure-weighted mean retrievability of the compreh
 
 ## Future work
 
-1. **Train the depth weights from our own data.** Every explicit rating is a ground-truth observation of predicted-R vs actual recall. Fit the ~5 depth weights (and the bare-anchor rule) by minimizing log-loss of predicted R against observed review outcomes — well-posed at personal-tool scale, unlike refitting the full 17-weight FSRS vector. (Linear: backlog issue.)
+1. **Train the implicit weights from our own data.** Every explicit rating is a ground-truth observation of predicted-R vs actual recall. Fit the ~5 implicit weights (including the bare ceiling, whose crossover against glossed currently falls out of a hand-set number rather than being chosen) by minimizing log-loss of predicted R against observed review outcomes — well-posed at personal-tool scale, unlike refitting the full 17-weight FSRS vector. (Linear: backlog issue.)
 2. **Exact urgency EV.** `benefit(E[T_alt])` ≠ `E[benefit(T_alt)]` (Jensen's inequality — benefit is nonlinear in T). The exact version integrates benefit over the uniform wait distribution (0, B/throughput]; the point estimate at B/(2·throughput) is the accepted v1 simplification. (Linear: backlog issue.)
 3. **Context-aware per-pair glossing.** If the exposure-weighted proficiency aggregate misbehaves (e.g. a dominant sense masks a weak one that the current context actually uses), switch the glossing decision to: translate every candidate word at gloss time, match the context's translation to its sense pair, and gloss on **that pair's** proficiency. (Linear: backlog issue.)
 4. **Context-aware fallback gloss generation.** Session-time generated glosses are context-free (the cloud stores no line text for watch encounters — transcript snippets are sensitivity-tiered). A future enhancement could source context from the daemon's episode sidecars on desktop.

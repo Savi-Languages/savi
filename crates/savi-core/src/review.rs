@@ -3,7 +3,8 @@
 //! A pure, recomputable Level-2 projection: replaying (encounters + review
 //! events) yields per-card memory state — **nothing scheduled is ever
 //! stored** (hard constraint #3). Cards are (lemma, sense_key, direction)
-//! pairs; passive encounters apply *depth-weighted fractional* FSRS updates,
+//! pairs; passive encounters apply *confidence-weighted fractional* FSRS
+//! updates (bare exposure scaled by retrievability — see docs/review-algorithm.md),
 //! explicit reviewer ratings apply the full FSRS-4.5 update.
 //!
 //! Everything here is deterministic: callers pass `now_ms` and an RNG seed.
@@ -36,7 +37,27 @@ const FACTOR: f64 = 19.0 / 81.0;
 /// outcomes is future work (docs/review-algorithm.md → Future work).
 #[derive(Debug, Clone, Copy)]
 pub struct DepthWeights {
-    /// Word shown with no aid — mere exposure, retrieval unobserved.
+    /// Word shown with no aid — an unaided RETRIEVAL, scaled by how likely it
+    /// is that one actually happened.
+    ///
+    /// This is a ceiling, not a flat rate: the credit applied is `bare · r`,
+    /// where `r` is the word's retrievability at that instant. Founder's
+    /// observation, and it was right — a bare word demands more processing
+    /// than a glossed one, since nobody handed you the meaning. Reading it and
+    /// carrying on IS retrieval practice, and glossing only fires below the
+    /// proficiency threshold, so a bare word is usually one the scheduler
+    /// already believes you know. Weighting that below restudy had it exactly
+    /// backwards.
+    ///
+    /// What the old flat `0.05` really encoded was CONFIDENCE that anything
+    /// happened at all — you may equally have skimmed past the word. Scaling
+    /// by `r` keeps that caution where it belongs (a word you don't know,
+    /// shown bare, earns almost nothing) while paying out where the retrieval
+    /// was probably real.
+    ///
+    /// It also stops the model contradicting itself: the anchor already moved
+    /// by exactly this fraction (see `apply_implicit`), so stability now
+    /// follows the same rule the clock always did.
     pub bare: f64,
     /// Inline gloss label displayed unprompted — passive restudy.
     pub glossed: f64,
@@ -56,7 +77,9 @@ pub struct DepthWeights {
 impl Default for DepthWeights {
     fn default() -> Self {
         Self {
-            bare: 0.05,
+            // Ceiling for a certain retrieval — the value at r = 1. Above
+            // `glossed`, because succeeding unaided beats being told.
+            bare: 0.20,
             glossed: 0.10,
             hover_glossed: 0.20,
             cross_from_comprehension: 0.5,
@@ -273,13 +296,31 @@ impl PairState {
     /// Depth-weighted implicit reinforcement: fractional Good-review
     /// stability growth; anchor reset full or partial; difficulty untouched
     /// unless `difficulty_step` > 0 (hover).
-    fn apply_implicit(&mut self, weight: f64, full_anchor_reset: bool, difficulty_step: f64, at_ms: i64) {
+    fn apply_implicit(
+        &mut self,
+        weight: f64,
+        full_anchor_reset: bool,
+        difficulty_step: f64,
+        at_ms: i64,
+        scale_by_retrievability: bool,
+    ) {
         if at_ms <= self.anchor_ms {
             return; // out-of-order or duplicate-instant event: no decay elapsed
         }
         let r = retrievability(self, at_ms);
+        // A bare exposure is a retrieval we did not observe. `r` is the
+        // model's own estimate that it succeeded, so it is the honest
+        // multiplier — the same one the anchor uses below.
+        //
+        // Note the resulting curve is deliberately humped rather than
+        // monotonic: `stability_increase` shrinks toward 1 as r → 1, so a word
+        // you certainly knew gains little (there was nothing to strengthen),
+        // and a word you certainly didn't gains little (you probably never
+        // retrieved it). The credit peaks in between, where the retrieval was
+        // both effortful and probably successful.
+        let effective = if scale_by_retrievability { weight * r } else { weight };
         let sinc = stability_increase(self.stability, self.difficulty, r, 3);
-        self.stability *= 1.0 + weight * (sinc - 1.0);
+        self.stability *= 1.0 + effective * (sinc - 1.0);
         if difficulty_step > 0.0 {
             // Fraction of the "Again" D-step: Again shifts D by +2·w6.
             self.difficulty =
@@ -376,16 +417,20 @@ impl Deck {
                     }
                     *total += 1;
 
-                    let (weight, full_reset, d_step, sense) = match e.encounter_context {
-                        EncounterContext::Bare => (weights.bare, false, 0.0, None),
+                    // The trailing flag is "scale this by retrievability" —
+                    // true only for bare, the one context where we are
+                    // guessing whether a retrieval happened at all.
+                    let (weight, full_reset, d_step, sense, scale_by_r) = match e.encounter_context {
+                        EncounterContext::Bare => (weights.bare, false, 0.0, None, true),
                         EncounterContext::Glossed => {
-                            (weights.glossed, true, 0.0, e.gloss.as_deref())
+                            (weights.glossed, true, 0.0, e.gloss.as_deref(), false)
                         }
                         EncounterContext::HoverGlossed => (
                             weights.hover_glossed,
                             true,
                             weights.hover_difficulty_step,
                             e.gloss.as_deref(),
+                            false,
                         ),
                         _ => unreachable!("review contexts filtered above"),
                     };
@@ -394,7 +439,7 @@ impl Deck {
                     // unaffected).
                     for dir in [Direction::Comprehension, Direction::Production] {
                         let cards = deck.cards.entry((lemma.clone(), dir)).or_default();
-                        cards.touch(sense, e.gloss.as_deref(), weight, full_reset, d_step, at);
+                        cards.touch(sense, e.gloss.as_deref(), weight, full_reset, d_step, at, scale_by_r);
                     }
                 }
                 Ev::Rev(r) => {
@@ -415,7 +460,9 @@ impl Deck {
                         .cards
                         .entry((r.lemma.clone(), r.direction.sibling()))
                         .or_default();
-                    sibling.touch(Some(&r.gloss), Some(&r.gloss), w, true, 0.0, at);
+                    // Cross-direction reinforcement from an EXPLICIT rating:
+                    // the retrieval is observed, so no probability discount.
+                    sibling.touch(Some(&r.gloss), Some(&r.gloss), w, true, 0.0, at, false);
                 }
             }
         }
@@ -459,6 +506,7 @@ impl LemmaCards {
     /// Route an implicit event to its sense pair(s); seed states on first
     /// contact, seeding new real senses from the UNKNOWN_SENSE placeholder so
     /// pre-gloss word-form familiarity transfers.
+    #[allow(clippy::too_many_arguments)]
     fn touch(
         &mut self,
         sense: Option<&str>,
@@ -467,6 +515,7 @@ impl LemmaCards {
         full_reset: bool,
         d_step: f64,
         at_ms: i64,
+        scale_by_retrievability: bool,
     ) {
         match sense {
             Some(raw) => {
@@ -477,7 +526,7 @@ impl LemmaCards {
                 *self.exposure.entry(key.clone()).or_default() += 1;
                 let seed = self.seed_for(&key, at_ms);
                 let state = self.senses.entry(key).or_insert(seed);
-                state.apply_implicit(weight, full_reset, d_step, at_ms);
+                state.apply_implicit(weight, full_reset, d_step, at_ms, scale_by_retrievability);
             }
             None => {
                 // Bare: no sense info — reinforce every known pair, or the
@@ -490,7 +539,7 @@ impl LemmaCards {
                 }
                 for (key, state) in self.senses.iter_mut() {
                     *self.exposure.entry(key.clone()).or_default() += 1;
-                    state.apply_implicit(weight, full_reset, d_step, at_ms);
+                    state.apply_implicit(weight, full_reset, d_step, at_ms, scale_by_retrievability);
                 }
             }
         }
@@ -994,14 +1043,16 @@ mod tests {
         Some(e.surface.to_lowercase())
     }
 
-    const W: DepthWeights = DepthWeights {
-        bare: 0.05,
-        glossed: 0.10,
-        hover_glossed: 0.20,
-        cross_from_comprehension: 0.5,
-        cross_from_production: 1.0,
-        hover_difficulty_step: 0.25,
-    };
+    /// The SHIPPED weights, not a copy of them.
+    ///
+    /// This was a hand-written duplicate of `DepthWeights::default()`, and it
+    /// drifted the moment the defaults changed — every test kept asserting
+    /// against `bare: 0.05` while the product shipped `0.20`, so the change
+    /// under test was invisible to the suite. Deriving it removes the failure
+    /// mode rather than re-syncing it.
+    fn w() -> DepthWeights {
+        DepthWeights::default()
+    }
 
     // ---- FSRS base math -------------------------------------------------
 
@@ -1055,7 +1106,7 @@ mod tests {
         assert!(sinc_late > sinc_fresh + 0.5, "late review must gain much more");
     }
 
-    // ---- implicit (depth-weighted) updates ------------------------------
+    // ---- implicit (confidence-weighted) updates -------------------------
 
     #[test]
     fn implicit_weight_interpolates_between_noop_and_full_good() {
@@ -1063,22 +1114,104 @@ mod tests {
         let at = 10 * DAY_MS;
 
         let mut zero = base;
-        zero.apply_implicit(0.0, true, 0.0, at);
+        zero.apply_implicit(0.0, true, 0.0, at, false);
         assert!((zero.stability - 5.0).abs() < 1e-9);
 
         // w = 1.0 equals a full Good stability gain AT THE CURRENT
         // DIFFICULTY (implicit events never move D; a graded review updates
         // D first, so it differs slightly by construction).
         let mut full = base;
-        full.apply_implicit(1.0, true, 0.0, at);
+        full.apply_implicit(1.0, true, 0.0, at, false);
         let r = retrievability(&base, at);
         let expected = base.stability * stability_increase(base.stability, base.difficulty, r, 3);
         assert!((full.stability - expected).abs() < 1e-9);
         assert_eq!(full.difficulty, base.difficulty);
 
         let mut frac = base;
-        frac.apply_implicit(0.10, true, 0.0, at);
+        frac.apply_implicit(0.10, true, 0.0, at, false);
         assert!(frac.stability > 5.0 && frac.stability < full.stability);
+    }
+
+    #[test]
+    fn an_unaided_read_of_a_known_word_beats_being_told() {
+        // The founder's argument, made concrete: a bare word demands the
+        // retrieval that a glossed one hands you, so where the retrieval
+        // probably SUCCEEDED it must be worth more. Under the old flat 0.05 it
+        // was worth half as much, which had retrieval-vs-restudy backwards.
+        let base = PairState { stability: 5.0, difficulty: 5.0, anchor_ms: 0, reviews: 1 };
+        let at = DAY_MS / 2; // r ≈ 0.99 — you almost certainly knew it
+        assert!(retrievability(&base, at) > 0.95);
+
+        let mut bare = base;
+        bare.apply_implicit(w().bare, false, 0.0, at, true);
+        let mut glossed = base;
+        glossed.apply_implicit(w().glossed, true, 0.0, at, false);
+
+        assert!(
+            bare.stability - 5.0 > (glossed.stability - 5.0) * 1.5,
+            "bare {} should clearly beat glossed {} at high r",
+            bare.stability,
+            glossed.stability,
+        );
+    }
+
+    #[test]
+    fn being_told_beats_a_read_you_probably_failed() {
+        // The other side of the same rule, and why this is a SCALE rather than
+        // a swap: if the word was likely gone, seeing the meaning is real
+        // restudy while an unobserved retrieval probably never happened.
+        let base = PairState { stability: 5.0, difficulty: 5.0, anchor_ms: 0, reviews: 1 };
+        let at = 200 * DAY_MS; // r ≈ 0.31
+        assert!(retrievability(&base, at) < 0.4);
+
+        let mut bare = base;
+        bare.apply_implicit(w().bare, false, 0.0, at, true);
+        let mut glossed = base;
+        glossed.apply_implicit(w().glossed, true, 0.0, at, false);
+
+        assert!(
+            bare.stability < glossed.stability,
+            "at low r, glossed {} should beat bare {}",
+            glossed.stability,
+            bare.stability,
+        );
+    }
+
+    #[test]
+    fn bare_credit_is_proportional_to_retrievability() {
+        // The mechanism itself, isolated from the forgetting curve: same state,
+        // same instant, the scaled call earns exactly `r` times the unscaled.
+        let base = PairState { stability: 5.0, difficulty: 5.0, anchor_ms: 0, reviews: 1 };
+        let at = 10 * DAY_MS;
+        let r = retrievability(&base, at);
+
+        let mut scaled = base;
+        scaled.apply_implicit(w().bare, false, 0.0, at, true);
+        let mut flat = base;
+        flat.apply_implicit(w().bare, false, 0.0, at, false);
+
+        let ratio = (scaled.stability - 5.0) / (flat.stability - 5.0);
+        assert!((ratio - r).abs() < 1e-9, "expected ×{r}, got ×{ratio}");
+    }
+
+    #[test]
+    fn bare_credit_peaks_in_the_middle_and_fades_at_both_ends() {
+        // Deliberately humped, and worth pinning because it is the property
+        // that makes a flat weight wrong in BOTH directions: a word you
+        // certainly knew has little left to strengthen, and one you certainly
+        // did not was probably never retrieved.
+        let gain = |elapsed_days: f64| {
+            let base = PairState { stability: 5.0, difficulty: 5.0, anchor_ms: 0, reviews: 1 };
+            let mut s = base;
+            s.apply_implicit(w().bare, false, 0.0, (elapsed_days * DAY_MS as f64) as i64, true);
+            s.stability - 5.0
+        };
+        let certain = gain(0.05); // r ≈ 1.00
+        let middle = gain(90.0); // r ≈ 0.44
+        let gone = gain(5000.0); // r ≈ 0.07
+
+        assert!(middle > certain, "middle {middle} should beat near-certain {certain}");
+        assert!(middle > gone, "middle {middle} should beat long-gone {gone}");
     }
 
     #[test]
@@ -1088,12 +1221,12 @@ mod tests {
         let r = retrievability(&base, at);
 
         let mut bare = base;
-        bare.apply_implicit(W.bare, false, 0.0, at);
+        bare.apply_implicit(w().bare, false, 0.0, at, false);
         let expected_anchor = (at as f64 * r) as i64;
         assert!((bare.anchor_ms - expected_anchor).abs() < 2, "partial reset ∝ R");
 
         let mut glossed = base;
-        glossed.apply_implicit(W.glossed, true, 0.0, at);
+        glossed.apply_implicit(w().glossed, true, 0.0, at, false);
         assert_eq!(glossed.anchor_ms, at, "aided contexts reset fully");
     }
 
@@ -1101,11 +1234,11 @@ mod tests {
     fn hover_bumps_difficulty_others_do_not() {
         let base = PairState { stability: 5.0, difficulty: 5.0, anchor_ms: 0, reviews: 1 };
         let mut hover = base;
-        hover.apply_implicit(W.hover_glossed, true, W.hover_difficulty_step, DAY_MS);
+        hover.apply_implicit(w().hover_glossed, true, w().hover_difficulty_step, DAY_MS, false);
         assert!((hover.difficulty - (5.0 + 0.25 * 2.0 * FSRS_WEIGHTS[6])).abs() < 1e-9);
 
         let mut glossed = base;
-        glossed.apply_implicit(W.glossed, true, 0.0, DAY_MS);
+        glossed.apply_implicit(w().glossed, true, 0.0, DAY_MS, false);
         assert_eq!(glossed.difficulty, 5.0);
     }
 
@@ -1130,7 +1263,7 @@ mod tests {
             enc("llevar", EncounterContext::Glossed, Some("to wear"), 2 * DAY_MS),
             enc("llevar", EncounterContext::Bare, None, 3 * DAY_MS),
         ];
-        let deck = Deck::fold("es", &encounters, &[], W, identity);
+        let deck = Deck::fold("es", &encounters, &[], w(), identity);
         let cards = &deck.cards[&("llevar".to_string(), Direction::Comprehension)];
         assert!(cards.senses.contains_key("carry"));
         assert!(cards.senses.contains_key("wear"));
@@ -1147,7 +1280,7 @@ mod tests {
             enc("nube", EncounterContext::Bare, None, DAY_MS),
             enc("nube", EncounterContext::Bare, None, 2 * DAY_MS),
         ];
-        let deck = Deck::fold("es", &encounters, &[], W, identity);
+        let deck = Deck::fold("es", &encounters, &[], w(), identity);
         let cards = &deck.cards[&("nube".to_string(), Direction::Comprehension)];
         let senses = cards.presentable_senses(SENSE_CAP);
         assert_eq!(senses.len(), 1);
@@ -1157,7 +1290,7 @@ mod tests {
         // placeholder (stability carried over, not reset to scratch).
         let mut with_gloss = encounters.clone();
         with_gloss.push(enc("nube", EncounterContext::Glossed, Some("cloud"), 3 * DAY_MS));
-        let deck2 = Deck::fold("es", &with_gloss, &[], W, identity);
+        let deck2 = Deck::fold("es", &with_gloss, &[], w(), identity);
         let cards2 = &deck2.cards[&("nube".to_string(), Direction::Comprehension)];
         let senses2 = cards2.presentable_senses(SENSE_CAP);
         assert_eq!(senses2.len(), 1);
@@ -1169,7 +1302,7 @@ mod tests {
     #[test]
     fn review_events_apply_full_updates_and_cross_direction() {
         let reviews = vec![rev("llevar", "to carry", Direction::Production, 3, DAY_MS)];
-        let deck = Deck::fold("es", &[], &reviews, W, identity);
+        let deck = Deck::fold("es", &[], &reviews, w(), identity);
 
         let prod = &deck.cards[&("llevar".to_string(), Direction::Production)];
         let prod_state = prod.senses["carry"];
@@ -1186,7 +1319,7 @@ mod tests {
     fn review_context_encounters_are_ignored_by_the_fold() {
         let encounters =
             vec![enc("llevar", EncounterContext::ReviewComprehension, Some("to carry"), DAY_MS)];
-        let deck = Deck::fold("es", &encounters, &[], W, identity);
+        let deck = Deck::fold("es", &encounters, &[], w(), identity);
         assert!(deck.cards.is_empty(), "review encounters are exposure-only");
     }
 
@@ -1230,7 +1363,7 @@ mod tests {
                 (i as i64 + 1) * DAY_MS,
             ));
         }
-        let deck = Deck::fold("es", &encounters, &[], W, identity);
+        let deck = Deck::fold("es", &encounters, &[], w(), identity);
         let now = 40 * DAY_MS;
         let session = assemble_session(&deck, Direction::Comprehension, 5, now, 20.0, 42, |_| false);
         assert_eq!(session.len(), 5);
@@ -1273,7 +1406,7 @@ mod tests {
                 (i as i64 + 1) * DAY_MS,
             ));
         }
-        let deck = Deck::fold("es", &encounters, &[], W, identity);
+        let deck = Deck::fold("es", &encounters, &[], w(), identity);
         let now = 40 * DAY_MS;
 
         let standings = word_standings(&deck, Direction::Comprehension, now, 20.0, |_| false);
@@ -1355,7 +1488,7 @@ mod tests {
             enc("nube", EncounterContext::Glossed, Some("cloud"), DAY_MS),
             enc("lluvia", EncounterContext::Glossed, Some("rain"), DAY_MS),
         ];
-        let deck = Deck::fold("es", &encounters, &[], W, identity);
+        let deck = Deck::fold("es", &encounters, &[], w(), identity);
         let standings =
             word_standings(&deck, Direction::Comprehension, 10 * DAY_MS, 20.0, |l| l == "nube");
         assert!(!standings.contains_key("nube"));
@@ -1369,7 +1502,7 @@ mod tests {
             enc("Elena", EncounterContext::Bare, None, 2 * DAY_MS),
             enc("nube", EncounterContext::Glossed, Some("cloud"), DAY_MS),
         ];
-        let deck = Deck::fold("es", &encounters, &[], W, identity);
+        let deck = Deck::fold("es", &encounters, &[], w(), identity);
         assert!(is_probable_proper_noun(&deck, "elena"));
         assert!(!is_probable_proper_noun(&deck, "nube"));
         let session = assemble_session(&deck, Direction::Comprehension, 10, 10 * DAY_MS, 20.0, 1, |l| {
@@ -1392,7 +1525,7 @@ mod tests {
                 ));
             }
         }
-        let deck = Deck::fold("es", &encounters, &[], W, identity);
+        let deck = Deck::fold("es", &encounters, &[], w(), identity);
         let cards = &deck.cards[&("banco".to_string(), Direction::Comprehension)];
         let senses = cards.presentable_senses(SENSE_CAP);
         assert_eq!(senses.len(), 3);
@@ -1518,7 +1651,7 @@ mod tests {
         let mut encounters = Vec::new();
         for i in 0..cap {
             encounters.push(enc("palabra", ctx, gloss, (i + 1) * spacing_days * DAY_MS));
-            let deck = Deck::fold("es", &encounters, &[], W, identity);
+            let deck = Deck::fold("es", &encounters, &[], w(), identity);
             if known_lemmas(&deck, Direction::Comprehension).contains("palabra") {
                 return Some(i + 1);
             }
@@ -1541,11 +1674,18 @@ mod tests {
             "≈14 weekly glossed encounters should mature a word, got {weekly}"
         );
 
-        // Bare exposure works too, just needing more of them — the depth
-        // hierarchy survives.
+        // Bare exposure is now FASTER than glossed — ~8 weekly encounters
+        // against ~14. That reversal is the point of scaling bare by
+        // retrievability: once a word is holding at all, meeting it unaided
+        // and carrying on is a successful retrieval, and retrieval beats being
+        // shown the answer. Under the old flat 0.05 this was backwards, and
+        // this assertion used to encode the backwards version.
         let bare = exposures_to_maturity(EncounterContext::Bare, None, 7, 400)
-            .expect("even bare exposure must eventually mature a word");
-        assert!(bare > weekly, "bare ({bare}) must be slower than glossed ({weekly})");
+            .expect("bare exposure must mature a word");
+        assert!(
+            bare < weekly,
+            "unaided repetition ({bare}) should now beat aided ({weekly})"
+        );
     }
 
     #[test]
@@ -1576,7 +1716,7 @@ mod tests {
         for i in 0..20i64 {
             encounters.push(enc("palabra", EncounterContext::HoverGlossed, Some("g"), (i + 1) * DAY_MS));
         }
-        let deck = Deck::fold("es", &encounters, &[], W, identity);
+        let deck = Deck::fold("es", &encounters, &[], w(), identity);
         let cards = &deck.cards[&("palabra".to_string(), Direction::Comprehension)];
         let hovered = cards.senses.values().next().expect("a sense").difficulty;
 
@@ -1584,7 +1724,7 @@ mod tests {
         for i in 0..20i64 {
             plain.push(enc("palabra", EncounterContext::Glossed, Some("g"), (i + 1) * DAY_MS));
         }
-        let deck = Deck::fold("es", &plain, &[], W, identity);
+        let deck = Deck::fold("es", &plain, &[], w(), identity);
         let cards = &deck.cards[&("palabra".to_string(), Direction::Comprehension)];
         let shown = cards.senses.values().next().expect("a sense").difficulty;
 
@@ -1626,7 +1766,7 @@ mod tests {
         // un-called it the next day. Stability is the durable question.
         let now = 100 * DAY_MS;
         let encounters = vec![enc("efimero", EncounterContext::Glossed, Some("ephemeral"), now)];
-        let deck = Deck::fold("es", &encounters, &[], W, identity);
+        let deck = Deck::fold("es", &encounters, &[], w(), identity);
 
         let cards = &deck.cards[&("efimero".to_string(), Direction::Comprehension)];
         let state = cards.presentable_senses(SENSE_CAP)[0].1;
@@ -1668,7 +1808,7 @@ mod tests {
             enc("llevar", EncounterContext::Glossed, Some("to carry"), 2 * DAY_MS),
             enc("llevar", EncounterContext::Glossed, Some("to wear"), 2 * DAY_MS),
         ];
-        let deck = Deck::fold("es", &encounters, &[], W, identity);
+        let deck = Deck::fold("es", &encounters, &[], w(), identity);
         let prof = proficiency_map(&deck, 3 * DAY_MS);
         let p = prof["llevar"];
         assert!(p > 0.0 && p <= 1.0);
@@ -1679,7 +1819,7 @@ mod tests {
             rev("llevar", "to carry", Direction::Comprehension, 3, 3 * DAY_MS),
             rev("llevar", "to carry", Direction::Comprehension, 3, 10 * DAY_MS),
         ];
-        let deck2 = Deck::fold("es", &encounters, &reviews, W, identity);
+        let deck2 = Deck::fold("es", &encounters, &reviews, w(), identity);
         let now = 12 * DAY_MS;
         let cards = &deck2.cards[&("llevar".to_string(), Direction::Comprehension)];
         let r_carry = retrievability(&cards.senses["carry"], now);
@@ -1699,7 +1839,7 @@ mod tests {
 
     #[test]
     fn throughput_defaults_then_tracks_history() {
-        let deck = Deck::fold("es", &[], &[], W, identity);
+        let deck = Deck::fold("es", &[], &[], w(), identity);
         assert_eq!(deck.throughput_per_day(100 * DAY_MS, 14, 20.0), 20.0);
 
         // Ten DISTINCT words over six spanned days.
@@ -1708,7 +1848,7 @@ mod tests {
                 rev(&format!("w{i}"), "y", Direction::Comprehension, 3, (95 + i / 2) * DAY_MS)
             })
             .collect();
-        let deck2 = Deck::fold("es", &[], &reviews, W, identity);
+        let deck2 = Deck::fold("es", &[], &reviews, w(), identity);
         let tp = deck2.throughput_per_day(100 * DAY_MS, 14, 20.0);
         assert!((tp - 10.0 / 6.0).abs() < 1e-9, "10 words over 6 spanned days, got {tp}");
     }
@@ -1728,10 +1868,10 @@ mod tests {
             rev("ir", "to go", Direction::Comprehension, 3, day + 300_000),
         ];
 
-        let a = Deck::fold("es", &[], &once, W, identity)
+        let a = Deck::fold("es", &[], &once, w(), identity)
             .measured_throughput_per_day(95 * DAY_MS, 14)
             .expect("history exists");
-        let b = Deck::fold("es", &[], &relearned, W, identity)
+        let b = Deck::fold("es", &[], &relearned, w(), identity)
             .measured_throughput_per_day(95 * DAY_MS, 14)
             .expect("history exists");
         assert_eq!(a, b, "three grades of one word is still one word cleared");
@@ -1754,7 +1894,7 @@ mod tests {
         }
 
         let stability_of = |reviews: &[ReviewEvent]| {
-            let deck = Deck::fold("es", &[], reviews, W, identity);
+            let deck = Deck::fold("es", &[], reviews, w(), identity);
             deck.cards[&("ir".to_string(), Direction::Comprehension)]
                 .senses
                 .values()
@@ -1783,7 +1923,7 @@ mod tests {
                 (i as i64 + 1) * DAY_MS,
             ));
         }
-        let deck = Deck::fold("es", &encounters, &[], W, identity);
+        let deck = Deck::fold("es", &encounters, &[], w(), identity);
         let (backlog, bins) = urgency_histogram(&deck, Direction::Comprehension, 40 * DAY_MS, 20.0, 4, |_| false);
         assert_eq!(bins.len(), 4);
         assert_eq!(bins.iter().map(|b| b.count).sum::<u64>(), 8);
@@ -1807,4 +1947,5 @@ mod tests {
         }
     }
 }
+
 
