@@ -128,5 +128,5 @@ Each window is computed by replaying the same projection over the prefix of the 
 ## Related
 
 - [`GET /v2/words/{lang}/report`](./get-words-lang-report.md) — the New/WordBox report
-- `crates/savi-cloud/data/FREQUENCY-ES-ATTRIBUTION.md` — frequency corpus and licence
+- `crates/savi-core/data/FREQUENCY-ES-ATTRIBUTION.md` — frequency corpus and licence
 - `crates/savi-cloud/data/SUPERSENSE-ES-ATTRIBUTION.md` — WordNet sources, licences, and how the join is built

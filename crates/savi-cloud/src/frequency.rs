@@ -33,8 +33,14 @@ use savi_core::analyzer::Analyzer;
 /// Words per band. Band 1 = ranks 1–1000, band 2 = 1001–2000, and so on.
 pub const BAND_SIZE: usize = 1000;
 
-/// Upstream rank order, one surface form per line. See the attribution file.
-const ES_FREQUENCY: &str = include_str!("../data/frequency-es.txt");
+/// Upstream rank order, one surface form per line.
+///
+/// Vendored in **savi-core** since 0.25.0, not here: the Spanish lemmatizer
+/// needs the same ranks to resolve forms the dictionary maps to more than one
+/// lemma. Two copies could drift, and a lemmatizer disagreeing with the band
+/// denominator is the exact mismatch the runtime-lemmatization design (above)
+/// exists to prevent. See `savi_core::frequency` and its attribution file.
+const ES_FREQUENCY: &str = savi_core::frequency::ES_FREQUENCY;
 
 /// The same list, exposed for the supersense coverage gate — that test needs
 /// real vocabulary to measure against, and this is the realest we have.

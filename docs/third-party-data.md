@@ -23,7 +23,7 @@ authoritative record of provenance and of what was changed. This page is the
 | Data | Used by | Licence | What that requires |
 | --- | --- | --- | --- |
 | [`crates/savi-core/data/lemmatization-es.txt`](../crates/savi-core/data/LEMMATIZATION-ES-ATTRIBUTION.md) | Spanish analyzer (form → lemma) | **ODbL v1.0** | Attribution; share-alike **only if the database itself is modified and redistributed**. We consume it verbatim, so share-alike is not triggered today. |
-| [`crates/savi-cloud/data/frequency-es.txt`](../crates/savi-cloud/data/FREQUENCY-ES-ATTRIBUTION.md) | Coverage-by-frequency-band chart | **CC BY-SA 4.0** | Attribution **and** share-alike. Our file is an adaptation (top 20k lines, count column dropped), so it carries CC BY-SA 4.0 itself and must be offered under the same terms if redistributed. |
+| [`crates/savi-core/data/frequency-es.txt`](../crates/savi-core/data/FREQUENCY-ES-ATTRIBUTION.md) | Coverage-by-frequency-band chart; **Spanish lemma disambiguation** (0.25.0) | **CC BY-SA 4.0** | Attribution **and** share-alike. Our file is an adaptation (top 20k lines, count column dropped), so it carries CC BY-SA 4.0 itself and must be offered under the same terms if redistributed. |
 | [`crates/savi-cloud/data/supersense-es.tsv`](../crates/savi-cloud/data/SUPERSENSE-ES-ATTRIBUTION.md) | "Where your words come from" domains | **CC BY 3.0** (MCR Spanish WordNet, via OMW) + **WordNet 3.0 licence** (Princeton) | Attribution for both. The MCR half states CC BY 3.0 in its own header. The Princeton half is BSD-style and requires its copyright notice be retained. |
 
 ## Draft notice text
@@ -71,6 +71,17 @@ Savi includes the following third-party data:
   the lemma table — say, to fix `bienes` → `bien` — the modified database must
   be published under ODbL. Prefer overriding in code (an exceptions map in the
   analyzer) to editing the vendored file, which keeps the obligation dormant.
+- **The ODbL and CC BY-SA files are now read TOGETHER, and that is deliberately
+  still not a derived database.** Since 0.25.0 the Spanish analyzer resolves
+  ambiguous forms by consulting the frequency ranks
+  (`analyzer::es::disambiguate`), so one lookup touches both datasets. No
+  combined file is produced: the join happens in memory, at load, and nothing
+  is written out or shipped. Had we instead precomputed the decisions into a
+  committed table, that artifact would be an adaptation of *both* sources and
+  would carry ODbL share-alike **and** CC BY-SA simultaneously. Resolving at
+  runtime is what avoids that — the same reasoning as the bullet above, and the
+  reason the disambiguator must not be "optimized" into a build step without a
+  licence review.
 - **Adding a language adds obligations.** Japanese will need its own analyzer
   data and, if the coverage chart follows, its own frequency source. Add a row
   here in the same commit that vendors the file.

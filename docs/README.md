@@ -56,7 +56,18 @@ report (the episode-vs-buckets diff).
 
 Level 1 stores **surfaces**; turning a surface into a lemma (**lemmatization**)
 is a **Level-2** step — so it stays recomputable and is never baked into the
-stored events.
+stored events. That is not a technicality: when 0.25.0 fixed Spanish lemma
+disambiguation, every user's word list was re-derived correctly on the next
+read, with no migration and no rewritten history.
+
+**One surface can have several candidate lemmas.** The vendored Spanish
+dictionary maps 5,877 forms to more than one (`mía` → both `mío` and `miar`,
+to meow) and offers no ordering. `analyzer::es::disambiguate` picks: a citation
+form is its own lemma, digits and function words lose to real trackable words,
+and otherwise the most frequent *inflectional family* wins. Genuine syncretism
+— `fue` is honestly both `ser` and `ir` — is not resolved, and cannot be
+without the sentence; the guarantee is only that the chosen lemma is one of the
+readings of what the learner actually heard.
 
 ### Reportable token
 

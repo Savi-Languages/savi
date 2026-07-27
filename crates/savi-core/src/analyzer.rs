@@ -139,15 +139,144 @@ mod es {
     /// `data/LEMMATIZATION-ES-ATTRIBUTION.md`), `lemma<TAB>form` per line,
     /// UTF-8 BOM + CRLF, vendored byte-exact. Loaded lazily on first use
     /// (~40 MB resident once loaded; zero-copy slices into the static text).
+    ///
+    /// The dictionary maps 5,877 forms to MORE THAN ONE lemma and offers no
+    /// ordering. `crate::frequency` breaks those ties (see `disambiguate`) —
+    /// the two files are read together, but stay separately licensed and
+    /// separately attributed, and neither is modified or redistributed as a
+    /// derived database.
     pub struct EsAnalyzer;
 
     struct LemmaTable {
-        /// form (lowercase) → lemma. First entry wins on ambiguous forms
-        /// (the dataset maps e.g. `vino` → `venir`; wine loses).
+        /// form (lowercase) → lemma. Ambiguous forms — 5,877 of them — are
+        /// resolved by frequency at load time; see `disambiguate`.
         by_form: HashMap<&'static str, &'static str>,
         /// Every lemma in the dataset — validates the voseo fallback so it
         /// can never invent a non-word ("andrés" must not become "andrer").
         lemmas: HashSet<&'static str>,
+    }
+
+    /// Rank of the most common member of a lemma's inflectional family,
+    /// **ignoring `excluding`**.
+    ///
+    /// Estimating how common a lemma is by looking up the lemma STRING is
+    /// wrong: the vendored list ranks surface forms, and a Spanish infinitive
+    /// is written far less often than its own conjugations, so `pasar` scores
+    /// worse than `pasa` and the raisin wins. Scoring the family instead
+    /// measures the lemma.
+    ///
+    /// `excluding` is the ambiguous form being resolved. It belongs to EVERY
+    /// candidate's family by definition, so leaving it in ties every candidate
+    /// at its rank and the comparison decides nothing. Removing it asks the
+    /// question that actually discriminates: *setting this one form aside, how
+    /// much of the language does each candidate account for?* A junk verb like
+    /// `cuartar`, whose entire attested family is the ordinals it shares with
+    /// `cuarto`, scores nothing once the shared form is gone.
+    fn family_rank(
+        family: &HashMap<&'static str, Vec<&'static str>>,
+        lemma: &str,
+        excluding: &str,
+    ) -> u32 {
+        // The citation form is scored by its OWN rank. Excluding it here would
+        // be incoherent: for `mano`, the form under test *is* the lemma, so
+        // dropping it discards the only evidence the candidate has and hands
+        // the word to `manar`.
+        if lemma == excluding {
+            return crate::frequency::es_rank(lemma).unwrap_or(u32::MAX);
+        }
+        let mut best = crate::frequency::es_rank(lemma);
+        for form in family.get(lemma).map(Vec::as_slice).unwrap_or_default() {
+            if *form == excluding {
+                continue;
+            }
+            let rank = crate::frequency::es_rank(form);
+            best = match (best, rank) {
+                (Some(b), Some(r)) => Some(b.min(r)),
+                (b, r) => b.or(r),
+            };
+        }
+        best.unwrap_or(u32::MAX)
+    }
+
+    /// Pick one lemma for a form the dataset maps to several.
+    ///
+    /// The dataset offers no ordering, and the loader used to keep whichever
+    /// line came first. Because the file is sorted by lemma, "first" meant
+    /// "alphabetically earliest" — which is not a rule at all, and landed
+    /// systematically on rare verbs: `mía` became `miar` (to meow) rather than
+    /// `mío`, `amiga` became `amigar`, `era` became `erar`. Those lemmas then
+    /// entered the learner's word list as words they had never met, and FSRS
+    /// happily scheduled reviews for them.
+    ///
+    /// Three rules, in order:
+    ///
+    /// 1. **A form that is itself a citation form is its own lemma**, scored by
+    ///    its own rank. `idea` is a noun before it is "he devises"; `mano` is a
+    ///    hand, not a conjugation of `manar`.
+    /// 2. **Never lemmatize a word to a digit.** The dataset maps ordinals to
+    ///    numerals (`primera` → `1`, `segundo` → `2`), which is defensible for
+    ///    a parser and useless for a learner reading a word list.
+    /// 3. **Prefer a lemma the learner can actually track.** When one reading
+    ///    is a function word and another is not, the function word erases the
+    ///    encounter — `fuimos` resolving to `ser` rather than `ir` means the
+    ///    extension glosses it and nothing reviewable ever exists, the
+    ///    dead-end `glossable_words_are_always_reviewable_words` guards. Same
+    ///    spirit as rule 2: a candidate that cannot be learned loses to one
+    ///    that can. It also happens to fix `sé`, where raw frequency prefers
+    ///    `ser` over the correct `saber`.
+    /// 4. **Otherwise the most frequent family wins** (`family_rank`), then
+    ///    the better-attested lemma, then a deterministic tiebreak.
+    ///
+    /// What it does NOT do is resolve genuine syncretism. `fue` really is both
+    /// `ser` and `ir`; `di` is both `dar` and `decir`. One lemma per form is a
+    /// modelling choice, and no lexical rule recovers the reading — that needs
+    /// the sentence. The goal here is narrower and achievable: never show the
+    /// learner a word that was not one of the plausible readings of what they
+    /// actually heard. Ambiguity that resolves to `ver` instead of `venir` is
+    /// a coverage loss; `miar` was a correctness bug.
+    fn disambiguate(
+        form: &'static str,
+        candidates: &[&'static str],
+        lemmas: &HashSet<&'static str>,
+        family: &HashMap<&'static str, Vec<&'static str>>,
+    ) -> &'static str {
+        let mut pool: Vec<&'static str> = candidates.to_vec();
+        // Rule 1 — the citation form joins the race.
+        if lemmas.contains(form) && !pool.contains(&form) {
+            pool.push(form);
+        }
+        // Rule 2 — digits lose to any real word.
+        if pool.iter().any(|c| !is_numeric(c)) {
+            pool.retain(|c| !is_numeric(c));
+        }
+        // Rule 3 — a trackable lemma beats a function word.
+        let stop = stopwords();
+        if pool.iter().any(|c| !stop.contains(c)) {
+            pool.retain(|c| !stop.contains(c));
+        }
+        // Rule 4 — most frequent family, then the better-attested lemma.
+        //
+        // The second key matters more than it looks: two candidates routinely
+        // tie on family rank because they SHARE the form that earned it —
+        // `miar` conjugates to `mío`, so it inherits the possessive's rank and
+        // ties with `mío` itself. Asking which candidate is attested in its own
+        // right breaks that tie towards the real word. Character count and
+        // alphabetical order come last, purely for determinism (byte length
+        // would be wrong here — `mío` is 3 characters and 4 bytes).
+        pool.into_iter()
+            .min_by_key(|c| {
+                (
+                    family_rank(family, c, form),
+                    crate::frequency::es_rank(c).unwrap_or(u32::MAX),
+                    c.chars().count(),
+                    *c,
+                )
+            })
+            .unwrap_or(candidates[0])
+    }
+
+    fn is_numeric(s: &str) -> bool {
+        !s.is_empty() && s.chars().all(|c| c.is_ascii_digit())
     }
 
     fn lemma_table() -> &'static LemmaTable {
@@ -156,15 +285,57 @@ mod es {
             let raw = include_str!("../data/lemmatization-es.txt");
             let mut by_form = HashMap::with_capacity(510_000);
             let mut lemmas = HashSet::with_capacity(90_000);
+            // form → every lemma claiming it. Only populated for forms that
+            // actually collide (~1.2%), so this stays small.
+            let mut ambiguous: HashMap<&'static str, Vec<&'static str>> = HashMap::new();
+            // lemma → its forms. Needed to score a family; built only for the
+            // lemmas that compete for an ambiguous form, in a second pass.
+            let mut family: HashMap<&'static str, Vec<&'static str>> = HashMap::new();
+
             for line in raw.lines() {
                 let line = line.trim_start_matches('\u{feff}').trim_end_matches('\r');
                 let Some((lemma, form)) = line.split_once('\t') else { continue };
                 if lemma.is_empty() || form.is_empty() {
                     continue;
                 }
-                by_form.entry(form).or_insert(lemma);
                 lemmas.insert(lemma);
+                match by_form.entry(form) {
+                    std::collections::hash_map::Entry::Vacant(slot) => {
+                        slot.insert(lemma);
+                    }
+                    std::collections::hash_map::Entry::Occupied(slot) => {
+                        let first = *slot.get();
+                        if first == lemma {
+                            continue;
+                        }
+                        let seen = ambiguous.entry(form).or_insert_with(|| vec![first]);
+                        if !seen.contains(&lemma) {
+                            seen.push(lemma);
+                        }
+                    }
+                }
             }
+
+            // Second pass: collect the inflectional families of the competing
+            // lemmas only. Scoring needs every form of a candidate, which the
+            // first pass discarded (it keys by form, not by lemma).
+            let contenders: HashSet<&'static str> =
+                ambiguous.values().flat_map(|v| v.iter().copied()).collect();
+            if !contenders.is_empty() {
+                for line in raw.lines() {
+                    let line = line.trim_start_matches('\u{feff}').trim_end_matches('\r');
+                    let Some((lemma, form)) = line.split_once('\t') else { continue };
+                    if contenders.contains(lemma) {
+                        family.entry(lemma).or_default().push(form);
+                    }
+                }
+            }
+
+            for (form, candidates) in &ambiguous {
+                let winner = disambiguate(form, candidates, &lemmas, &family);
+                by_form.insert(form, winner);
+            }
+
             LemmaTable { by_form, lemmas }
         })
     }
@@ -450,7 +621,11 @@ mod tests {
         let lemmas: Vec<&str> = tokens.iter().map(|t| t.lemma.as_str()).collect();
         // Dictionary lemmas: comió→comer, manzanas→manzana, niña→niño (the
         // dataset folds gender); rápidamente is absent → surface fallback.
-        assert_eq!(lemmas, vec!["el", "niño", "comer", "manzana", "rápidamente"]);
+        // `la` is one of the ambiguous forms (the dataset offers `el` and
+        // `lo`, and `la` is itself a lemma); since 0.25.0 the citation form
+        // wins. Every candidate is a stopword, so this never reaches a word
+        // list either way — the assertion just pins the resolution.
+        assert_eq!(lemmas, vec!["la", "niño", "comer", "manzana", "rápidamente"]);
         // Surfaces keep their original casing; punctuation never tokenizes.
         assert_eq!(tokens[2].surface, "COMIÓ");
     }
@@ -471,6 +646,115 @@ mod tests {
         // The voseo rule never invents non-words: a dictionary-missing name
         // ending in -és stays itself.
         assert_eq!(EsAnalyzer.analyze("zzandrés")[0].lemma, "zzandrés");
+    }
+
+    /// The founder's bug report, verbatim: the "known" word list held `miar`
+    /// (to meow) and `amigar`, words they had never met. Both were real forms
+    /// they HAD met — `mía`, `amiga` — sent to the wrong lemma because the
+    /// dictionary offers several and the loader kept whichever line came
+    /// first. The file is sorted by lemma, so "first" meant "alphabetically
+    /// earliest", which lands on the rare verb almost every time.
+    #[test]
+    fn ambiguous_forms_resolve_to_the_word_the_learner_actually_met() {
+        let lemma = |w: &str| EsAnalyzer.analyze(w)[0].lemma.clone();
+
+        // The four reported words.
+        assert_eq!(lemma("mía"), "mío"); // was `miar`, to meow
+        assert_eq!(lemma("amiga"), "amigo"); // was `amigar`
+        assert_eq!(lemma("amigas"), "amigo");
+
+        // Same class, caught while investigating: a rare denominal verb
+        // beating the common word it is derived from.
+        assert_eq!(lemma("hermana"), "hermano"); // was `hermanar`
+        assert_eq!(lemma("esposa"), "esposo"); // was `esposar`
+        assert_eq!(lemma("linda"), "lindo"); // was `lindar`
+        assert_eq!(lemma("haciendo"), "hacer"); // was `hacendar`
+        assert_eq!(lemma("podemos"), "poder"); // was `podar`, to prune
+        assert_eq!(lemma("siento"), "sentir"); // was `sentar`, to seat
+        assert_eq!(lemma("sale"), "salir"); // was `salar`, to salt
+    }
+
+    #[test]
+    fn a_word_is_never_lemmatized_to_a_digit() {
+        // The dictionary maps ordinals onto numerals, which is fine for a
+        // parser and useless in a learner's word list — `primera` showed up
+        // there as "1".
+        assert_eq!(EsAnalyzer.analyze("primera")[0].lemma, "primero");
+        assert_eq!(EsAnalyzer.analyze("segundo")[0].lemma, "segundo");
+        assert_eq!(EsAnalyzer.analyze("cuarto")[0].lemma, "cuarto");
+    }
+
+    #[test]
+    fn a_citation_form_is_its_own_lemma() {
+        // `idea` is a noun before it is "he/she devises", and `mano` is a hand
+        // rather than a conjugation of `manar`. Both previously resolved to
+        // the verb because the verb sorts earlier.
+        assert_eq!(EsAnalyzer.analyze("idea")[0].lemma, "idea");
+        assert_eq!(EsAnalyzer.analyze("mano")[0].lemma, "mano");
+    }
+
+    #[test]
+    fn a_lemma_is_scored_by_its_family_not_by_its_own_spelling() {
+        // The vendored list ranks SURFACE forms, so an infinitive is written
+        // far less often than its own conjugations. Scoring a candidate by its
+        // own rank therefore measures the wrong thing; `family_rank` measures
+        // the lemma. `basta` is the clean demonstration — no citation form
+        // competes, and the common verb `bastar` beats the rare adjective
+        // `basto` only because the family carries it.
+        assert_eq!(EsAnalyzer.analyze("basta")[0].lemma, "bastar");
+        assert_eq!(EsAnalyzer.analyze("media")[0].lemma, "medio");
+        assert_eq!(EsAnalyzer.analyze("sale")[0].lemma, "salir");
+    }
+
+    #[test]
+    fn a_conjugation_that_is_also_a_noun_keeps_the_form_the_learner_heard() {
+        // `pasa` is both "he/she passes" and "raisin"; `queda` both "remains"
+        // and "curfew". The dictionary offers the verb, and the form is itself
+        // a citation form, so rule 1 keeps it as its own lemma.
+        //
+        // This is a DELIBERATE non-fix, documented so it is not mistaken for
+        // an oversight. Distinguishing the readings needs the sentence, which
+        // a form→lemma table plus a surface frequency list cannot supply. The
+        // cost is a coverage loss — `pasa` no longer merges with `pasó` — and
+        // the benefit is that the alternative failure mode is impossible: the
+        // learner is never shown a word they did not meet. Chasing the merge
+        // instead cost `mano` and `cuarto`, which resolved to `manar` and
+        // `cuartar`, and that is the trade this rule refuses.
+        for word in ["pasa", "queda", "falta", "suelo"] {
+            assert_eq!(EsAnalyzer.analyze(word)[0].lemma, word);
+        }
+    }
+
+    #[test]
+    fn disambiguation_is_deterministic_and_total() {
+        // Whatever the rule decides, it must decide the SAME thing every load
+        // (HashMap iteration order is randomized per process, and the
+        // resolution pass walks a HashMap) and must never leave a form
+        // unmapped or map it to something absent from the dictionary.
+        let probes = [
+            "mía", "amiga", "pasa", "idea", "primera", "vino", "fue", "di", "ven", "media",
+        ];
+        for word in probes {
+            let first = EsAnalyzer.analyze(word)[0].lemma.clone();
+            for _ in 0..3 {
+                assert_eq!(EsAnalyzer.analyze(word)[0].lemma, first, "{word} resolved unstably");
+            }
+            assert!(!first.is_empty(), "{word} lost its lemma");
+        }
+    }
+
+    #[test]
+    fn genuine_syncretism_still_picks_a_real_word() {
+        // `fue` is honestly both `ser` and `ir`; `di` is both `dar` and
+        // `decir`. No lexical rule recovers the reading without the sentence,
+        // and this test does not pretend otherwise — it only pins that the
+        // answer is one of the plausible readings rather than a third word.
+        // That is the whole correctness claim: never show a learner a word
+        // that was not a reading of what they heard.
+        for (form, readings) in [("fue", ["ser", "ir"]), ("di", ["dar", "decir"]), ("ven", ["venir", "ver"])] {
+            let got = EsAnalyzer.analyze(form)[0].lemma.clone();
+            assert!(readings.contains(&got.as_str()), "{form} → {got}, not one of {readings:?}");
+        }
     }
 
     #[test]
