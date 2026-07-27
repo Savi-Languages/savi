@@ -37,6 +37,12 @@ Example: `GET /v2/review/es/session?size=20&mode=comprehension`
       "senses": [
         { "senseKey": "carry", "gloss": "to carry", "generated": false, "urgency": 1.83, "retrievability": 0.41 },
         { "senseKey": "wear",  "gloss": "to wear",  "generated": false, "urgency": 0.92, "retrievability": 0.66 }
+      ],
+      "context": {
+        "surface": "llevaba",
+        "source": "episode:Mi Show/S01E03:line:412",
+        "atMs": 1785052807631
+      }
       ]
     }
   ],
@@ -48,6 +54,11 @@ Example: `GET /v2/review/es/session?size=20&mode=comprehension`
 
 - `senses` is capped at **3** (the issue's "double- or triple-card"), top-3 by encounter count. Multi-sense words render as a side-by-side card row; each sense is rated separately.
 - `generated: true` marks a label produced at session time by the AI translate chain because the word had **no stored gloss history** (bare-only encounters). Rating the card persists the label via the review event — the generation is self-healing. When the deployment has no AI configured, such senses (and senseless cards) are silently dropped from the session.
+- `context` (**optional**) is where the learner last met this word *in the form the session chose to prompt with*. Absent when the card has no encounter behind it (a word marked known via `LearningAction` never had one).
+  - `surface` is the form as captured — `llevaba`, where the lemma is `llevar`. It is what the learner actually heard, and often a form the lemma never shows.
+  - **The form ROTATES between sessions.** The deck keeps up to 8 distinct surfaces per lemma (most recent per surface), and the session picks one by mixing the session seed with the lemma. So a card prompts `mía` today and `míos` tomorrow, cards rotate independently of each other, and re-fetching the same session is stable. A card that always prompts the same surface teaches that surface; rotating is what teaches that they are one word — the claim lemma-keyed scheduling is making.
+  - `source` is the encounter's provenance verbatim. `episode:<episodeId>:line:<n>` addresses a subtitle line; `ambient:<app>` does not. The server does not interpret it.
+  - **The line TEXT is deliberately not served here.** It lives in the episode sidecar, which the client already resolves for playback — the daemon on desktop, Drive on web (`resolveSidecar`). Storing transcript snippets server-side is a sensitivity tier of its own (hard constraint #2) and would only ever cover encounters recorded after the change; a pointer costs nothing and works across the whole history. A client that cannot resolve the source simply shows the card without a line.
 - `urgency` = retention benefit lost by deferring the review to the expected alternate time (`backlog/(throughput·2)` days out). Word urgency = max over its senses. See the algorithm doc for the derivation.
 - Grammar words never appear (the analyzer's reportable-lemma filter drops them at replay); Spanish proper nouns are excluded by the capitalization heuristic (`>80%` uppercase-initial surfaces); Japanese proper nouns by the analyzer (`固有名詞`).
 

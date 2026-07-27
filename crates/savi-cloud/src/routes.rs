@@ -854,6 +854,31 @@ pub struct SessionCardDto {
     direction: review::Direction,
     urgency: f64,
     senses: Vec<SessionSenseDto>,
+    /// Where the learner last met this word — the FORM they heard and the
+    /// line it came from. Absent for a word with no encounter behind it
+    /// (imported/known-marked words reach a card through `LearningAction`).
+    ///
+    /// The line text itself is deliberately NOT here. It lives in the episode
+    /// sidecar, which the client already resolves for playback — from the
+    /// daemon on desktop, from Drive on web. Serving it from the cloud would
+    /// mean storing transcript snippets server-side, which is a sensitivity
+    /// tier of its own (hard constraint #2) and would only ever cover
+    /// encounters recorded after the change. A pointer costs nothing and works
+    /// on the whole history.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context: Option<CardContextDto>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CardContextDto {
+    /// The surface as captured: `mía` where the lemma is `mío`.
+    surface: String,
+    /// Opaque provenance string; `episode:<id>:line:<n>` is the resolvable
+    /// shape. The client decides what it can resolve.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source: Option<String>,
+    at_ms: i64,
 }
 
 #[derive(Serialize)]
@@ -929,11 +954,27 @@ pub async fn get_review_session(
         if senses.is_empty() {
             continue; // a word whose only sense had no label and no generator
         }
+        // Rotate which FORM prompts this card. Keyed on the session seed
+        // (which already turns over daily) mixed with the lemma, so: one form
+        // per card per session — stable if the session is re-fetched, and a
+        // different one tomorrow. Cards rotate independently, so a session
+        // does not show every word in its 1st form and then every word in its
+        // 2nd. Reviewing `mío` as `mía`, then `míos`, then `mías` is what
+        // teaches that they are one word.
+        let context = deck.encountered_as.get(&card.lemma).and_then(|variants| {
+            let pick = (seed ^ fxhash(&card.lemma)) as usize % variants.len().max(1);
+            variants.get(pick)
+        }).map(|e| CardContextDto {
+            surface: e.surface.clone(),
+            source: e.source.clone(),
+            at_ms: e.at_ms,
+        });
         dtos.push(SessionCardDto {
             lemma: card.lemma,
             direction: card.direction,
             urgency: card.urgency,
             senses,
+            context,
         });
     }
 

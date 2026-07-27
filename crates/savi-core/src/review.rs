@@ -372,6 +372,24 @@ pub struct LemmaCards {
     pub labels: HashMap<String, String>,
 }
 
+/// How many distinct surface forms a card keeps for prompt rotation.
+pub const MAX_FORM_VARIANTS: usize = 8;
+
+/// One encounter behind a card — what to PROMPT with, as opposed to the lemma
+/// the card is keyed and scheduled by.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct EncounterRef {
+    /// The surface as captured: `mía`, not `mío`.
+    pub surface: String,
+    /// Provenance, verbatim from the encounter (`episode:<id>:line:<n>`,
+    /// `ambient:Spotify`, …). Kept as the opaque string it is — deciding which
+    /// sources address a retrievable line is the caller's business, not the
+    /// scheduler's.
+    pub source: Option<String>,
+    /// When, so a caller can say "heard 3 days ago".
+    pub at_ms: i64,
+}
+
 /// The replayed deck for one (lang, direction-agnostic) event history.
 #[derive(Debug, Clone, Default)]
 pub struct Deck {
@@ -380,6 +398,21 @@ pub struct Deck {
     /// lemma → (uppercase-initial encounter surfaces, total surfaces) — the
     /// ES proper-noun heuristic input (JA is filtered by the analyzer).
     pub surface_case: HashMap<String, (u64, u64)>,
+    /// lemma → the distinct FORMS the learner met it as, most recent first.
+    ///
+    /// Cards are keyed by lemma, which is the right unit to SCHEDULE and the
+    /// wrong one to show: `mío` is correct and `mía` is what was heard. This
+    /// carries the encounters back out of the fold so a card can be prompted
+    /// with a form — and, when the source addresses a subtitle line, with the
+    /// sentence it was heard in.
+    ///
+    /// Several rather than one, so successive reviews of the same card can
+    /// show DIFFERENT forms (`mía`, then `míos`, then `mías`). A card that
+    /// always prompts with the same surface teaches that surface; rotating
+    /// them is what teaches that they are one word — which is the entire
+    /// claim lemma-keyed scheduling makes. One entry per distinct surface,
+    /// each holding that surface's most recent encounter.
+    pub encountered_as: HashMap<String, Vec<EncounterRef>>,
     /// All review events' occurred_at days (for throughput estimation).
     /// `(UTC day, lemma)` for every graded review, deduplicated.
     ///
@@ -448,6 +481,26 @@ impl Deck {
                         *upper += 1;
                     }
                     *total += 1;
+
+                    // Most-recent-first, one slot per distinct surface. The
+                    // timeline is sorted, so removing any older entry for this
+                    // surface and pushing to the front keeps both invariants
+                    // without comparing timestamps.
+                    let variants = deck.encountered_as.entry(lemma.clone()).or_default();
+                    variants.retain(|v| v.surface != e.surface);
+                    variants.insert(
+                        0,
+                        EncounterRef {
+                            surface: e.surface.clone(),
+                            source: e.source.clone(),
+                            at_ms: at,
+                        },
+                    );
+                    // A long history can meet a word in dozens of forms; a
+                    // review only ever shows one. Keeping the freshest few
+                    // bounds the deck, and the rotation has plenty to work
+                    // with — the tail is forms not seen in months anyway.
+                    variants.truncate(MAX_FORM_VARIANTS);
 
                     // The trailing flag is "scale this by retrievability" —
                     // true only for bare, the one context where we are
@@ -1938,6 +1991,68 @@ mod tests {
         let deck2 = Deck::fold("es", &[], &reviews, w(), identity);
         let tp = deck2.throughput_per_day(EPOCH + 100 * DAY_MS, 14, 20.0);
         assert!((tp - 10.0 / 6.0).abs() < 1e-9, "10 words over 6 spanned days, got {tp}");
+    }
+
+    #[test]
+    fn the_deck_remembers_the_form_and_line_a_word_was_last_met_in() {
+        // A card is keyed and scheduled by lemma, which is the wrong thing to
+        // show: the learner heard `mía`, and `mío` is a word they may never
+        // have seen written. The fold carries the encounter back out so the
+        // prompt can be the form, in the sentence it arrived in.
+        let mut first = enc("mío", EncounterContext::Bare, None, DAY_MS);
+        first.surface = "mías".into();
+        first.source = Some("episode:Show/Ep1:line:12".into());
+        let mut latest = enc("mío", EncounterContext::Bare, None, 5 * DAY_MS);
+        latest.surface = "mía".into();
+        latest.source = Some("episode:Show/Ep2:line:412".into());
+
+        // A real lemmatizer, since the whole point is that the form the
+        // learner met differs from the lemma the card is keyed by.
+        let posesivo = |_: &TokenEncounter| Some("mío".to_string());
+        let deck = Deck::fold("es", &[first.clone(), latest.clone()], &[], w(), posesivo);
+        let seen = &deck.encountered_as["mío"];
+        // BOTH forms are kept, so successive reviews can rotate between them —
+        // a card that always prompts `mía` teaches `mía`, not `mío`.
+        assert_eq!(seen.len(), 2, "distinct forms must all be available to prompt with");
+        assert_eq!(seen[0].surface, "mía", "most recent first");
+        assert_eq!(seen[0].source.as_deref(), Some("episode:Show/Ep2:line:412"));
+        assert_eq!(seen[0].at_ms, EPOCH + 5 * DAY_MS);
+        assert_eq!(seen[1].surface, "mías");
+
+        // Meeting a form again refreshes THAT form's line rather than adding a
+        // duplicate — otherwise a word heard 500 times in one episode would
+        // rotate through 8 copies of the same surface.
+        let mut again = enc("mío", EncounterContext::Bare, None, 9 * DAY_MS);
+        again.surface = "mías".into();
+        again.source = Some("episode:Show/Ep3:line:7".into());
+        let deck = Deck::fold("es", &[first, latest, again], &[], w(), posesivo);
+        let seen = &deck.encountered_as["mío"];
+        assert_eq!(seen.len(), 2, "a repeat surface must not create a second slot");
+        assert_eq!(seen[0].surface, "mías");
+        assert_eq!(seen[0].source.as_deref(), Some("episode:Show/Ep3:line:7"));
+
+        // Bounded: a word met in many forms keeps the freshest few.
+        let many: Vec<_> = (0..20)
+            .map(|i| {
+                let mut e = enc("x", EncounterContext::Bare, None, (i + 1) * DAY_MS);
+                e.surface = format!("form{i}");
+                e
+            })
+            .collect();
+        let deck = Deck::fold("es", &many, &[], w(), |_| Some("x".to_string()));
+        assert_eq!(deck.encountered_as["x"].len(), MAX_FORM_VARIANTS);
+        assert_eq!(deck.encountered_as["x"][0].surface, "form19", "freshest kept");
+
+        // A source that addresses no line is still carried verbatim — whether
+        // it resolves is the client's problem, not the scheduler's.
+        let mut ambient = enc("perro", EncounterContext::Bare, None, DAY_MS);
+        ambient.source = Some("ambient:Spotify".into());
+        let deck = Deck::fold("es", &[ambient], &[], w(), identity);
+        assert_eq!(deck.encountered_as["perro"][0].source.as_deref(), Some("ambient:Spotify"));
+
+        // A word that reached the deck without any encounter has no form to
+        // show, and must not fabricate one.
+        assert!(Deck::fold("es", &[], &[], w(), identity).encountered_as.is_empty());
     }
 
     #[test]
