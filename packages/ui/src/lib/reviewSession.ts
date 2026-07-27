@@ -241,7 +241,8 @@ export type KeyAction =
   | { type: "flip" }
   | { type: "rate"; rating: number }
   | { type: "undo" }
-  | { type: "replay" };
+  | { type: "replay" }
+  | { type: "replay-line" };
 
 export function keyAction(state: SessionState, key: string): KeyAction | null {
   // Replay the target-language audio. Bound before the done-check and before
@@ -249,6 +250,14 @@ export function keyAction(state: SessionState, key: string): KeyAction | null {
   // hearing a word again is never a decision, so it never competes with one.
   if (key === "p" || key === "P") {
     return isDone(state) ? null : { type: "replay" };
+  }
+
+  // `o` speaks the whole example line — the word in the sentence it was heard
+  // in. Next to `p` on the keyboard because they are the same gesture at two
+  // scales. Whether a line exists (and whether showing it would give away a
+  // production answer) is the view's call; this only reports the intent.
+  if (key === "o" || key === "O") {
+    return isDone(state) ? null : { type: "replay-line" };
   }
 
   // Left arrow steps back, matching the direction the card stack moves. Works

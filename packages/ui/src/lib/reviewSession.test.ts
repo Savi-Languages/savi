@@ -378,6 +378,19 @@ describe("keyAction replay", () => {
     const done = rate(flip(startSession([single])), 3).state;
     expect(isDone(done)).toBe(true);
     expect(keyAction(done, "p")).toBeNull();
+    expect(keyAction(done, "o")).toBeNull();
+  });
+
+  it("binds O to the example line, in the same states as P", () => {
+    // `o` sits next to `p`: the same gesture at two scales — the word, and the
+    // sentence it was heard in.
+    const fresh = startSession([single]);
+    expect(keyAction(fresh, "o")).toEqual({ type: "replay-line" });
+    expect(keyAction(fresh, "O")).toEqual({ type: "replay-line" });
+    expect(keyAction(flip(fresh), "o")).toEqual({ type: "replay-line" });
+    // Distinct actions: the view speaks a word for one and a sentence for the
+    // other, and in production mode it withholds both until the flip.
+    expect(keyAction(fresh, "p")).not.toEqual(keyAction(fresh, "o"));
   });
 
   it("does not shadow the grade keys or the flip", () => {

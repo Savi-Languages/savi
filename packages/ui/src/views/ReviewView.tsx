@@ -138,6 +138,45 @@ export default function ReviewView({ onBack, embedded }: Props) {
       });
   }, [lang, size, mode]);
 
+  // ── Example lines, resolved ONCE for the whole session ────────────────
+  //
+  // Originally each card resolved its own line on mount. That put
+  // `useShowLibrary` inside the card component, so every card kicked off a
+  // fresh library load — daemon + Drive + a 20s refresh loop — and the line
+  // arrived about a second after the word. Resolving the session up front
+  // makes it present the moment a card appears, which for a flashcard is the
+  // difference between context and interruption.
+  //
+  // Keyed by the source string: two cards from the same line share an entry,
+  // and the key is exactly what a card carries.
+  const { episodes } = useShowLibrary();
+  const [lines, setLines] = useState<ReadonlyMap<string, string>>(new Map());
+  const sidecars = useMemo(() => new SidecarCache(episodes), [episodes]);
+  const cards = phase.name === "review" ? phase.session.cards : null;
+  useEffect(() => {
+    if (!cards) return;
+    let cancelled = false;
+    const sources = [
+      ...new Set(cards.map((c) => c.context?.source).filter((s): s is string => !!s)),
+    ];
+    void Promise.all(
+      sources.map(async (source) => [source, await resolveEncounterLine(source, sidecars)] as const),
+    ).then((pairs) => {
+      if (cancelled) return;
+      setLines(new Map(pairs.filter((p): p is [string, string] => p[1] !== null)));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [cards, sidecars]);
+
+  /** The example line for a card, once resolved. */
+  const lineFor = useCallback(
+    (card: ReviewCard | null): string | null =>
+      (card?.context?.source && lines.get(card.context.source)) || null,
+    [lines],
+  );
+
   // The rating you just gave, held back until you move on.
   //
   // Ratings are append-only and immutable once written (hard constraint #3),
@@ -210,13 +249,21 @@ export default function ReviewView({ onBack, embedded }: Props) {
         if (card && (card.direction === "comprehension" || session.flipped)) {
           speak(card.lemma, lang);
         }
+      } else if (action.type === "replay-line") {
+        // Same visibility rule as the word: in production the line contains
+        // the answer, so it stays silent until the flip.
+        const card = currentCard(session);
+        const line = lineFor(card);
+        if (line && card && (card.direction === "comprehension" || session.flipped)) {
+          speak(line, lang);
+        }
       } else {
         applyRate(session, action.rating);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [phase, applyRate, applyUndo]);
+  }, [phase, applyRate, applyUndo, lang, lineFor]);
 
   return (
     <div className={embedded ? "flex flex-col" : "screen"}>
@@ -316,6 +363,7 @@ export default function ReviewView({ onBack, embedded }: Props) {
         <CardStage
           session={phase.session}
           lang={lang}
+          line={lineFor(currentCard(phase.session))}
           onFlip={() => setPhase({ name: "review", session: flip(phase.session) })}
           onRate={(rating) => applyRate(phase.session, rating)}
           onUndo={() => applyUndo(phase.session)}
@@ -336,12 +384,15 @@ export default function ReviewView({ onBack, embedded }: Props) {
 function CardStage({
   session,
   lang,
+  line,
   onFlip,
   onRate,
   onUndo,
 }: {
   session: SessionState;
   lang: string;
+  /** The current card's example line, pre-resolved by the session. */
+  line: string | null;
   onFlip(): void;
   onRate(rating: number): void;
   onUndo(): void;
@@ -365,7 +416,10 @@ function CardStage({
   const replay = <ReplayButton text={card.lemma} lang={lang} />;
   // Production hides it until the flip: the line CONTAINS the word, so showing
   // it on a "what's the Spanish for X?" front hands over the answer.
-  const context = comprehension || session.flipped ? <EncounterLine card={card} /> : null;
+  const context =
+    line && (comprehension || session.flipped) ? (
+      <EncounterLine line={line} surface={card.context?.surface ?? ""} lang={lang} />
+    ) : null;
 
   // Front: comprehension shows the word; production shows the meaning(s).
   // Back adds the other side as the sense-card row, rated one by one.
@@ -560,28 +614,24 @@ function Summary({
  * correct here: the card works perfectly without it, and an error or a
  * "couldn't load" placeholder on a flashcard is pure noise.
  */
-function EncounterLine({ card }: { card: ReviewCard }) {
-  const { episodes } = useShowLibrary();
-  const [line, setLine] = useState<string | null>(null);
-  const source = card.context?.source;
-  const surface = card.context?.surface ?? "";
-
-  // One cache per library identity, so a session of 20 cards spanning a few
-  // episodes fetches each sidecar once rather than once per card.
-  const cache = useMemo(() => new SidecarCache(episodes), [episodes]);
-
-  useEffect(() => {
-    let cancelled = false;
-    setLine(null);
-    resolveEncounterLine(source, cache).then((text) => {
-      if (!cancelled) setLine(text);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [source, cache]);
-
-  if (!line) return null;
+/**
+ * The sentence this word was last met in, with the form the learner actually
+ * heard emphasised.
+ *
+ * A card is keyed by LEMMA, and `mío` may be a word the learner has never seen
+ * written — they heard `mía`, inside a sentence, in an episode. Showing that
+ * restores the episodic context the memory is anchored to, and (because the
+ * server rotates which form it sends between sessions) teaches that the forms
+ * are one word rather than teaching one surface.
+ *
+ * Purely presentational: the caller resolves the line for the whole session up
+ * front, so a card never waits on a fetch. It renders only when there IS a
+ * line — an ambient encounter has none, a deleted episode has no sidecar, and
+ * on web an episode has one only if synced. That absence is silent by design:
+ * the card is complete without it, so an error or a "couldn't load" placeholder
+ * would be pure noise on a flashcard.
+ */
+function EncounterLine({ line, surface, lang }: { line: string; surface: string; lang: string }) {
   const split = splitAroundSurface(line, surface);
   return (
     <p className="review-context-line">
@@ -593,19 +643,30 @@ function EncounterLine({ card }: { card: ReviewCard }) {
         </>
       ) : (
         line
-      )}
+      )}{" "}
+      <ReplayButton text={line} lang={lang} label="Play this line (o)" />
     </p>
   );
 }
 
-function ReplayButton({ text, lang }: { text: string; lang: string }) {
+function ReplayButton({
+  text,
+  lang,
+  label,
+}: {
+  text: string;
+  lang: string;
+  /** Overrides the tooltip; the line's button names its own hotkey, since `o`
+   *  is otherwise undiscoverable next to the word's `p`. */
+  label?: string;
+}) {
   if (!speechAvailable()) return null;
   return (
     <button
       type="button"
       className="review-replay"
-      aria-label={`Play ${text} again`}
-      title="Play again"
+      aria-label={label ?? `Play ${text} again`}
+      title={label ?? "Play again"}
       onClick={(e) => {
         e.stopPropagation();
         speak(text, lang);

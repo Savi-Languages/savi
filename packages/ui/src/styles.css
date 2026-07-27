@@ -1470,6 +1470,14 @@ button {
   overflow-wrap: anywhere;
 }
 
+/* The line's own play button sits inline, at the end of the sentence, so it
+   reads as part of the line rather than as another control competing with the
+   word's. */
+.review-context-line .review-replay {
+  vertical-align: -3px;
+  opacity: 0.75;
+}
+
 /* The form actually heard — `mía` where the headword is `mío`. The whole point
    of showing the line, so it carries the emphasis. */
 .review-context-surface {
