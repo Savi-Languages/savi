@@ -24,6 +24,15 @@ import {
   type LocalHour,
 } from "../lib/localDays";
 
+/** Days of history to fetch regardless of the selected range.
+ *
+ *  The streak is computed by walking backwards through the loaded days, so it
+ *  can only ever be as long as the window it is given — defaulting the view to
+ *  "Today" would otherwise cap the Streak card at 1 and quietly under-report
+ *  it. One request serves both: the fetch covers this much, the charts show
+ *  the selected slice. */
+const STREAK_WINDOW_DAYS = 30;
+
 const RANGES = [
   { days: 1, label: "Today" },
   { days: 7, label: "7 days" },
@@ -33,7 +42,10 @@ const RANGES = [
 
 export default function EngagementStats() {
   const lang = useAppLang();
-  const [rangeDays, setRangeDays] = useState<number>(30);
+  // Today by default: the first question on opening Stats is "how am I doing
+  // right now", and a 30-day view answers a slower one. The narrower window is
+  // also the cheaper fetch.
+  const [rangeDays, setRangeDays] = useState<number>(1);
   const [report, setReport] = useState<EngagementReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -68,6 +80,34 @@ export default function EngagementStats() {
     const end = startOfLocalDay(start + 26 * 3_600_000, timeZone);
     return { fromMs: from, toMs: end, todayStart: start };
   }, [rangeDays, timeZone]);
+
+  // The streak reads its OWN window, not the selected one.
+  //
+  // It is computed by walking backwards through loaded days, so it can only be
+  // as long as the window it is given — with the view defaulting to "Today",
+  // sharing the display request would cap the Streak card at 1. Widening the
+  // display request instead would have been worse: `totals` and `topSources`
+  // are computed server-side over whatever window is asked for, so "Where the
+  // time went" would have reported 30 days under a heading that says today.
+  //
+  // Keyed on the DAY, not the range, so switching 7d/30d/90d never refetches
+  // it — this runs once per day per language.
+  const [streakDays, setStreakDays] = useState<LocalDay[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    const from = startOfLocalDay(todayStart - (STREAK_WINDOW_DAYS - 1) * 24 * 3_600_000, timeZone);
+    api
+      .engagementStats({ lang: lang || undefined, fromMs: from, toMs })
+      .then((r) => {
+        if (cancelled) return;
+        setStreakDays(foldToLocalDays(r.buckets, { timeZone, fillFrom: from, fillTo: toMs }));
+      })
+      // A missing streak is a blank card, not an error state.
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [lang, todayStart, toMs, timeZone]);
 
   useEffect(() => {
     let cancelled = false;
@@ -113,7 +153,8 @@ export default function EngagementStats() {
 
   const windowTotal = days.reduce((n, d) => n + d.totalMs, 0);
   const today = localDayOf(Date.now(), timeZone);
-  const streak = currentStreak(days, today);
+  // From its own window — see the effect above.
+  const streak = currentStreak(streakDays.length > 0 ? streakDays : days, today);
   const activeDays = days.filter((d) => d.totalMs > 0).length;
   const isToday = rangeDays === 1;
   const activeHours = hours.filter((h) => h.totalMs > 0).length;
