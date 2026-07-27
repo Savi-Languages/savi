@@ -87,6 +87,14 @@ pub struct DepthWeights {
     pub glossed: f64,
     /// User revealed the gloss on demand — attention + failed/unsure recall.
     pub hover_glossed: f64,
+    /// A word merely CO-OCCURRING in an example line the user played.
+    ///
+    /// The shallowest signal there is: attention was on the card's word, and
+    /// this one arrived alongside it, heard once, unglossed, possibly unnoticed.
+    /// Scaled by retrievability like `bare` — for the same reason, doubled. We
+    /// are guessing both whether a retrieval happened AND whether the word was
+    /// attended to at all.
+    pub line_incidental: f64,
     /// A comprehension review acting as implicit reinforcement of the
     /// production direction of the same pair.
     pub cross_from_comprehension: f64,
@@ -106,6 +114,11 @@ impl Default for DepthWeights {
             bare: 0.20,
             glossed: 0.10,
             hover_glossed: 0.20,
+            // Below every attended context. A review session can play a lot of
+            // lines, and each carries ~8 words the learner never looked at;
+            // this must not let flashcard sessions quietly manufacture
+            // vocabulary knowledge.
+            line_incidental: 0.04,
             cross_from_comprehension: 0.5,
             cross_from_production: 1.0,
             hover_difficulty_step: 0.25,
@@ -507,6 +520,13 @@ impl Deck {
                     // guessing whether a retrieval happened at all.
                     let (weight, full_reset, d_step, sense, scale_by_r) = match e.encounter_context {
                         EncounterContext::Bare => (weights.bare, false, 0.0, None, true),
+                        // Heard, not shown. Same shape as bare — unaided, and
+                        // scaled by retrievability because we are inferring
+                        // whether a retrieval happened.
+                        EncounterContext::ReviewAudio => (weights.bare, false, 0.0, None, true),
+                        EncounterContext::LineIncidental => {
+                            (weights.line_incidental, false, 0.0, None, true)
+                        }
                         EncounterContext::Glossed => {
                             (weights.glossed, true, 0.0, e.gloss.as_deref(), false)
                         }

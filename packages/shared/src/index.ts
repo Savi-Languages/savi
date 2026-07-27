@@ -77,8 +77,10 @@ export interface TokenEncounter {
    *  "bare" = unaided (a retrieval opportunity), "glossed" = inline label
    *  shown unprompted (passive), "hover_glossed" = revealed on demand
    *  (active lookup), "review_comprehension" / "review_production" = an
-   *  SV-20 reviewer flashcard interaction (deepest). Absent in pre-gloss
-   *  events (Rust default: bare). */
+   *  SV-20 reviewer flashcard interaction (deepest), "review_audio" = the
+   *  card's word PLAYED aloud (heard rather than shown), "line_incidental" =
+   *  a word that merely co-occurred in a played example line. Absent in
+   *  pre-gloss events (Rust default: bare). */
   encounterContext?: EncounterContext;
   /** SV-20: the translation label that was on screen for this token
    *  (glossed/hover/review contexts). Absent/null for bare encounters and
@@ -94,7 +96,9 @@ export type EncounterContext =
   | "glossed"
   | "hover_glossed"
   | "review_comprehension"
-  | "review_production";
+  | "review_production"
+  | "review_audio"
+  | "line_incidental";
 
 export type ActionKind = "mined" | "flagged" | "anki_seed" | "marked_known";
 

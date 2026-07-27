@@ -79,6 +79,24 @@ pub enum EncounterContext {
     /// The token was the answer of a production-mode flashcard (known →
     /// target language) in the SV-20 reviewer. The deepest encounter kind.
     ReviewProduction,
+    /// The card's own word was PLAYED as audio during a review — the automatic
+    /// read-out, or a replay the user asked for.
+    ///
+    /// Distinct from the two review contexts above, which record that the word
+    /// was *shown*. This records that it was *heard*, and for a listening-first
+    /// product those are different events with different value. One per play,
+    /// deliberately not deduplicated: massed repetition is discounted at Level
+    /// 2 (retrievability is ~1 straight after the first play, so the stability
+    /// gain collapses), and collapsing it at Level 1 would destroy information
+    /// the log can never recover.
+    ReviewAudio,
+    /// The token merely CO-OCCURRED in an example line the user played — it is
+    /// not what the card is about.
+    ///
+    /// Real exposure, and the only record these words get from a review, but
+    /// shallower than everything above by construction: attention was on the
+    /// card's word, and these arrived alongside it. Weighted accordingly.
+    LineIncidental,
 }
 
 impl EncounterContext {
@@ -89,6 +107,8 @@ impl EncounterContext {
             EncounterContext::HoverGlossed => "hover_glossed",
             EncounterContext::ReviewComprehension => "review_comprehension",
             EncounterContext::ReviewProduction => "review_production",
+            EncounterContext::ReviewAudio => "review_audio",
+            EncounterContext::LineIncidental => "line_incidental",
         }
     }
 
@@ -97,6 +117,8 @@ impl EncounterContext {
             "bare" => EncounterContext::Bare,
             "glossed" => EncounterContext::Glossed,
             "hover_glossed" => EncounterContext::HoverGlossed,
+            "review_audio" => EncounterContext::ReviewAudio,
+            "line_incidental" => EncounterContext::LineIncidental,
             "review_comprehension" => EncounterContext::ReviewComprehension,
             "review_production" => EncounterContext::ReviewProduction,
             _ => return None,

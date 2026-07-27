@@ -699,6 +699,19 @@ pub struct HeardTextBody {
     text: String,
     source: Option<String>,
     occurred_at_ms: Option<i64>,
+    /// Context applied to EVERY token in `text`. Absent = `bare`, which is
+    /// what playback exposure has always meant and what old clients send.
+    ///
+    /// The reviewer uses `line_incidental` here: playing an example line is
+    /// real exposure for the words in it, but shallow — attention was on the
+    /// card's word, not on them.
+    encounter_context: Option<savi_core::encounter::EncounterContext>,
+    /// One token to treat differently, matched case-insensitively against the
+    /// analyzer's surface. The reviewer names the card's own word, so the line
+    /// it appeared in does not record it as incidental — it was the point.
+    focus_surface: Option<String>,
+    /// Context for `focus_surface`. Ignored without it.
+    focus_context: Option<savi_core::encounter::EncounterContext>,
 }
 
 /// Base language subtag ("ja-CC" → "ja"), matching the daemon's normalize.
@@ -719,12 +732,18 @@ pub async fn post_heard(
     Json(body): Json<HeardTextBody>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let lang = base_lang(&body.lang);
+    let default_ctx = body.encounter_context.unwrap_or_default();
+    let focus = body.focus_surface.as_deref().map(str::to_lowercase);
     let mut encounters = Vec::new();
     if let Some(analyzer) = state.analyzers.get(&lang) {
         for token in analyzer.reportable_lemmas(&body.text) {
             let mut e = TokenEncounter::new(&lang, &token.surface, body.source.clone());
             e.reading = token.reading;
             e.pos = Some(token.pos);
+            e.encounter_context = match (&focus, body.focus_context) {
+                (Some(f), Some(ctx)) if *f == token.surface.to_lowercase() => ctx,
+                _ => default_ctx,
+            };
             if let Some(ms) = body.occurred_at_ms {
                 e.occurred_at_ms = ms;
             }
@@ -1354,5 +1373,51 @@ mod rotation_tests {
         let seed = 20_000u64 ^ fxhash("user-abc");
         let once = mix64(seed ^ fxhash("mío")) as usize % 8;
         assert_eq!(once, mix64(seed ^ fxhash("mío")) as usize % 8);
+    }
+}
+
+#[cfg(test)]
+mod heard_context_tests {
+    use super::*;
+    use savi_core::encounter::EncounterContext;
+
+    fn body(json: serde_json::Value) -> HeardTextBody {
+        serde_json::from_value(json).expect("HeardTextBody")
+    }
+
+    /// Playback exposure has always meant `bare`, and old clients send no
+    /// context at all. The field must default to that rather than to whatever
+    /// the enum's first variant happens to be after a future reorder.
+    #[test]
+    fn an_absent_context_still_means_bare() {
+        let b = body(serde_json::json!({ "lang": "es", "text": "no es mía" }));
+        assert_eq!(b.encounter_context, None);
+        assert_eq!(b.encounter_context.unwrap_or_default(), EncounterContext::Bare);
+        assert_eq!(b.focus_surface, None);
+    }
+
+    #[test]
+    fn the_reviewer_shape_round_trips() {
+        let b = body(serde_json::json!({
+            "lang": "es",
+            "text": "No es mía.",
+            "source": "review:tts",
+            "encounterContext": "line_incidental",
+            "focusSurface": "mía",
+            "focusContext": "review_audio",
+        }));
+        assert_eq!(b.encounter_context, Some(EncounterContext::LineIncidental));
+        assert_eq!(b.focus_context, Some(EncounterContext::ReviewAudio));
+        assert_eq!(b.focus_surface.as_deref(), Some("mía"));
+    }
+
+    /// The wire strings are the contract across four stores and the TS mirror.
+    #[test]
+    fn the_new_contexts_use_their_canonical_strings() {
+        assert_eq!(EncounterContext::ReviewAudio.as_str(), "review_audio");
+        assert_eq!(EncounterContext::LineIncidental.as_str(), "line_incidental");
+        for c in [EncounterContext::ReviewAudio, EncounterContext::LineIncidental] {
+            assert_eq!(EncounterContext::parse(c.as_str()), Some(c), "{c:?} must round-trip");
+        }
     }
 }

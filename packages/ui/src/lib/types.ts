@@ -101,6 +101,18 @@ export interface Sidecar {
 
 // ── Events ───────────────────────────────────────────────────────────────
 
+/** Mirror of savi-core's EncounterContext (snake_case canonical strings).
+ *  Duplicated from @savi/shared rather than imported — this file is
+ *  deliberately dependency-free (see the header). */
+export type EncounterContext =
+  | "bare"
+  | "glossed"
+  | "hover_glossed"
+  | "review_comprehension"
+  | "review_production"
+  | "review_audio"
+  | "line_incidental";
+
 export interface HeardPayload {
   episodeId: string;
   lineId: number;
@@ -367,6 +379,13 @@ export interface HeardTextPayload {
   text: string;
   source?: string;
   occurredAtMs?: number;
+  /** Context for every token in `text`. Omitted = `bare` (plain playback). */
+  encounterContext?: EncounterContext;
+  /** One token to treat differently — the reviewer names the card's own word
+   *  so the line does not record it as merely incidental. */
+  focusSurface?: string;
+  /** Context for `focusSurface`. Ignored without it. */
+  focusContext?: EncounterContext;
 }
 
 export interface HeardTextResponse {

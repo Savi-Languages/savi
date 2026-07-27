@@ -34,7 +34,12 @@ import {
   summarize,
   type SessionState,
 } from "../lib/reviewSession";
-import type { ReviewCard, ReviewDirection, ReviewRatePayload } from "../lib/types";
+import type {
+  EncounterContext,
+  ReviewCard,
+  ReviewDirection,
+  ReviewRatePayload,
+} from "../lib/types";
 import { useShowLibrary } from "../lib/showLibrary";
 import { resolveEncounterLine, SidecarCache, splitAroundSurface } from "../lib/encounterLine";
 
@@ -177,6 +182,53 @@ export default function ReviewView({ onBack, embedded }: Props) {
     [lines],
   );
 
+  // ── Playing a word or a line IS an encounter ──────────────────────────
+  //
+  // Hearing counts. The review encounter written on rating records that the
+  // word was SHOWN; these record that it was HEARD, which for a listening-first
+  // product is a different event. One per play, never deduplicated: massed
+  // repetition is discounted by the scheduler (retrievability is ~1 straight
+  // after the first play, so the stability gain nearly vanishes), and folding
+  // it away here would destroy information the append-only log can never get
+  // back.
+  //
+  // `source` distinguishes synthesised speech from real episode audio. The
+  // events are immutable, so recording which one it was is the only way to
+  // keep the option of weighting them differently later.
+  const recordPlay = useCallback(
+    (text: string, context: EncounterContext, focusSurface?: string) => {
+      void queue
+        .enqueue("heardText", {
+          lang,
+          text,
+          source: "review:tts",
+          occurredAtMs: Date.now(),
+          encounterContext: context,
+          ...(focusSurface ? { focusSurface, focusContext: "review_audio" as const } : {}),
+        })
+        .then(drainSoon);
+    },
+    [lang],
+  );
+
+  const playWord = useCallback(
+    (text: string) => {
+      speak(text, lang);
+      recordPlay(text, "review_audio");
+    },
+    [lang, recordPlay],
+  );
+
+  /** Playing a LINE exposes every word in it — but only the card's own word
+   *  was being attended to, so the rest are recorded as incidental. */
+  const playLine = useCallback(
+    (text: string, focusSurface?: string) => {
+      speak(text, lang);
+      recordPlay(text, "line_incidental", focusSurface);
+    },
+    [lang, recordPlay],
+  );
+
   // The rating you just gave, held back until you move on.
   //
   // Ratings are append-only and immutable once written (hard constraint #3),
@@ -247,7 +299,7 @@ export default function ReviewView({ onBack, embedded }: Props) {
         // hand over the answer the card is asking for.
         const card = currentCard(session);
         if (card && (card.direction === "comprehension" || session.flipped)) {
-          speak(card.lemma, lang);
+          playWord(card.lemma);
         }
       } else if (action.type === "replay-line") {
         // Same visibility rule as the word: in production the line contains
@@ -255,7 +307,7 @@ export default function ReviewView({ onBack, embedded }: Props) {
         const card = currentCard(session);
         const line = lineFor(card);
         if (line && card && (card.direction === "comprehension" || session.flipped)) {
-          speak(line, lang);
+          playLine(line, card.context?.surface);
         }
       } else {
         applyRate(session, action.rating);
@@ -263,7 +315,7 @@ export default function ReviewView({ onBack, embedded }: Props) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [phase, applyRate, applyUndo, lang, lineFor]);
+  }, [phase, applyRate, applyUndo, lineFor, playWord, playLine]);
 
   return (
     <div className={embedded ? "flex flex-col" : "screen"}>
@@ -362,8 +414,9 @@ export default function ReviewView({ onBack, embedded }: Props) {
       {phase.name === "review" && !isDone(phase.session) && (
         <CardStage
           session={phase.session}
-          lang={lang}
           line={lineFor(currentCard(phase.session))}
+          onPlayWord={playWord}
+          onPlayLine={playLine}
           onFlip={() => setPhase({ name: "review", session: flip(phase.session) })}
           onRate={(rating) => applyRate(phase.session, rating)}
           onUndo={() => applyUndo(phase.session)}
@@ -383,16 +436,19 @@ export default function ReviewView({ onBack, embedded }: Props) {
 
 function CardStage({
   session,
-  lang,
   line,
+  onPlayWord,
+  onPlayLine,
   onFlip,
   onRate,
   onUndo,
 }: {
   session: SessionState;
-  lang: string;
   /** The current card's example line, pre-resolved by the session. */
   line: string | null;
+  /** Speak + record. Playing is an encounter, so it must not be done locally. */
+  onPlayWord(text: string): void;
+  onPlayLine(text: string, focusSurface?: string): void;
   onFlip(): void;
   onRate(rating: number): void;
   onUndo(): void;
@@ -408,17 +464,21 @@ function CardStage({
   useEffect(() => {
     if (card === null || !targetVisible || spokenRef.current === spokenKey) return;
     spokenRef.current = spokenKey;
-    speak(card.lemma, lang);
-  }, [card, targetVisible, spokenKey, lang]);
+    onPlayWord(card.lemma);
+  }, [card, targetVisible, spokenKey, onPlayWord]);
 
   if (!card) return null;
   const comprehension = card.direction === "comprehension";
-  const replay = <ReplayButton text={card.lemma} lang={lang} />;
+  const replay = <ReplayButton onPlay={() => onPlayWord(card.lemma)} label={`Play ${card.lemma} again`} />;
   // Production hides it until the flip: the line CONTAINS the word, so showing
   // it on a "what's the Spanish for X?" front hands over the answer.
   const context =
     line && (comprehension || session.flipped) ? (
-      <EncounterLine line={line} surface={card.context?.surface ?? ""} lang={lang} />
+      <EncounterLine
+        line={line}
+        surface={card.context?.surface ?? ""}
+        onPlay={() => onPlayLine(line, card.context?.surface)}
+      />
     ) : null;
 
   // Front: comprehension shows the word; production shows the meaning(s).
@@ -631,7 +691,15 @@ function Summary({
  * the card is complete without it, so an error or a "couldn't load" placeholder
  * would be pure noise on a flashcard.
  */
-function EncounterLine({ line, surface, lang }: { line: string; surface: string; lang: string }) {
+function EncounterLine({
+  line,
+  surface,
+  onPlay,
+}: {
+  line: string;
+  surface: string;
+  onPlay(): void;
+}) {
   const split = splitAroundSurface(line, surface);
   return (
     <p className="review-context-line">
@@ -644,32 +712,32 @@ function EncounterLine({ line, surface, lang }: { line: string; surface: string;
       ) : (
         line
       )}{" "}
-      <ReplayButton text={line} lang={lang} label="Play this line (o)" />
+      <ReplayButton onPlay={onPlay} label="Play this line (o)" />
     </p>
   );
 }
 
 function ReplayButton({
-  text,
-  lang,
+  onPlay,
   label,
 }: {
-  text: string;
-  lang: string;
-  /** Overrides the tooltip; the line's button names its own hotkey, since `o`
-   *  is otherwise undiscoverable next to the word's `p`. */
-  label?: string;
+  /** Speaking is the caller's job — every play is also an ENCOUNTER, and this
+   *  button must not be able to make a sound without recording one. */
+  onPlay(): void;
+  /** Tooltip; the line's button names its own hotkey, since `o` is otherwise
+   *  undiscoverable next to the word's `p`. */
+  label: string;
 }) {
   if (!speechAvailable()) return null;
   return (
     <button
       type="button"
       className="review-replay"
-      aria-label={label ?? `Play ${text} again`}
-      title={label ?? "Play again"}
+      aria-label={label}
+      title={label}
       onClick={(e) => {
         e.stopPropagation();
-        speak(text, lang);
+        onPlay();
       }}
     >
       <svg

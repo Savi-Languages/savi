@@ -58,25 +58,42 @@ describe("seeks", () => {
     expect(heard).toEqual([]);
   });
 
-  it("a backward seek never re-fires an already-heard line, but replay credit accumulates for unheard ones", () => {
+  it("re-fires a line that is genuinely replayed", () => {
+    // Hearing a line twice IS hearing its words twice. Level 1 records that;
+    // the scheduler discounts the repetition (see review.rs). Deduplicating
+    // here would throw the second listen away permanently.
     tickAll([0, 500, 1000]); // L0 fully heard -> fires
     tracker.tick(1200); // 200ms of L1
-    tracker.tick(100); // backward seek into L0 (L1 only 20% played: no fire)
+    tracker.tick(100); // backward seek into L0 (seek delta uncredited)
     expect(heard.map((h) => h.lineIndex)).toEqual([0]);
 
-    tickAll([600, 1100]); // replay L0 -> transition to L1 again: Set blocks a re-fire
-    expect(heard.map((h) => h.lineIndex)).toEqual([0]);
+    tickAll([600, 1100]); // replay L0 in full -> fires AGAIN on leaving it
+    expect(heard.map((h) => h.lineIndex)).toEqual([0, 0]);
 
-    tickAll([1600, 2100]); // L1 accumulates 200 + 500 + 400 = 1100ms >= 500ms -> fires once
-    expect(heard.map((h) => h.lineIndex)).toEqual([0, 1]);
+    tickAll([1600, 2100]); // L1 reaches its own threshold
+    expect(heard.map((h) => h.lineIndex)).toEqual([0, 0, 1]);
   });
 
-  it("seeking away from a line that already played >=50% still fires it once", () => {
-    tickAll([1000, 1500, 2000]); // playback starts inside L1
+  it("spends the credit on firing, so a scrub back does not re-fire for free", () => {
+    // The failure this guards: L1 has already banked 100% of its duration, so
+    // without consuming that credit, dipping into it for 1ms would emit again.
+    tickAll([1000, 1500, 2000]); // L1 played in full -> fires
     expect(heard.map((h) => h.lineIndex)).toEqual([1]);
-    tracker.tick(0); // seek back; L1 already in the heard set
-    tickAll([500, 1000, 1500, 2000]);
-    expect(heard.map((h) => h.lineIndex)).toEqual([1, 0]);
+
+    tracker.tick(1400); // seek back into L1 (backward delta, uncredited)
+    tracker.tick(1450); // 50ms of real playback — nowhere near the 500ms bar
+    tracker.tick(5000); // leave via a big forward seek (delta > 2000, uncredited)
+    expect(heard.map((h) => h.lineIndex)).toEqual([1]);
+  });
+
+  it("skipping across a line never fires it", () => {
+    // Seek deltas are never credited, so scrubbing through the episode
+    // accumulates nothing — which is why dropping the dedup is safe.
+    tracker.tick(0);
+    tracker.tick(3000); // skip across L0 and L1 (delta > 2000 -> uncredited)
+    tracker.tick(3001); // 1ms inside L2
+    tracker.tick(9000); // skip out again
+    expect(heard.map((h) => h.lineIndex)).toEqual([]);
   });
 });
 

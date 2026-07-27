@@ -6,8 +6,18 @@
 // - "Actually played" is measured by accumulating tick-to-tick overlap with
 //   the line's interval; deltas that are negative (backward seek) or larger
 //   than maxTickDeltaMs (forward seek / stalled tab) are not counted.
-// - A line fires at most once per session (Set), so backward seeks and
-//   replays never re-emit.
+// - A line fires EVERY time it is played through, not once per session. If you
+//   heard the line twice, you heard its words twice, and Level 1 records what
+//   happened rather than a tidied summary of it — massed repetition is
+//   discounted in the scheduler (retrievability is ~1 right after the first
+//   listen, so the stability gain collapses), which is the layer that can
+//   actually weigh it. Deduplicating here would destroy the information
+//   permanently instead.
+// - Firing CONSUMES the accumulated credit, so each emission needs a fresh
+//   minPlayedFraction. Without that, a line already played in full would
+//   re-fire on any momentary scrub back into it, on leftover credit.
+// - Scrub-spam is already impossible: seek deltas are never credited, so
+//   skipping across a line accumulates nothing and fires nothing.
 // - flush() evaluates the in-progress line — call it on 'ended' / unmount so
 //   the last line of an episode is not lost.
 
@@ -34,7 +44,6 @@ export class PlaybackTracker {
   private lastTickMs: number | null = null;
   private currentIndex = -1;
   private playedMs = new Map<number, number>();
-  private heardSet = new Set<number>();
 
   constructor(
     private readonly lines: SidecarLine[],
@@ -84,16 +93,18 @@ export class PlaybackTracker {
     this.lastTickMs = null;
     this.currentIndex = -1;
     this.playedMs.clear();
-    this.heardSet.clear();
   }
 
   private maybeFire(index: number, atMs: number): void {
-    if (index < 0 || this.heardSet.has(index)) return;
+    if (index < 0) return;
     const line = this.lines[index];
     const duration = Math.max(0, line.endMs - line.startMs);
     const played = this.playedMs.get(index) ?? 0;
     if (played >= duration * this.minPlayedFraction) {
-      this.heardSet.add(index);
+      // Spend the credit: the next emission has to be earned by playing the
+      // line again, not by re-entering it with the last pass's total still
+      // banked.
+      this.playedMs.set(index, 0);
       this.onHeard(index, atMs);
     }
   }
