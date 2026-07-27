@@ -330,8 +330,14 @@ export class ApiClient {
 
   /** Lexical coverage by frequency band. 501 for a language with no shipped
    *  frequency list — render that as "not available here", not an error. */
-  wordsDistribution(lang: string): Promise<DistributionResponse> {
-    return this.getJson<DistributionResponse>(`/v2/words/${encodeURIComponent(lang)}/distribution`);
+  wordsDistribution(lang: string, gainsFromMs: number[] = []): Promise<DistributionResponse> {
+    // The cutoffs are LOCAL midnights, computed by the caller. The server does
+    // no calendar arithmetic — same contract as `/v2/stats/engagement` — so
+    // "today" has to be measured on the side that knows the timezone.
+    const q = gainsFromMs.length > 0 ? `?gainsFrom=${gainsFromMs.join(",")}` : "";
+    return this.getJson<DistributionResponse>(
+      `/v2/words/${encodeURIComponent(lang)}/distribution${q}`,
+    );
   }
 
   /** One page of the browsable word list. Search/sort/filter and paging are

@@ -344,13 +344,14 @@ pub struct BandCoverage {
     untracked: u32,
 }
 
-/// Windows the gains row offers, shortest first.
-///
-/// All four are computed in ONE response rather than re-fetching per
-/// selection: each costs a replay of the log prefix, and doing them together
-/// makes the selector instant and the code one path instead of a query
-/// parameter plus a cache.
+/// Fallback windows when the client sends no cutoffs: rolling 24-hour
+/// multiples. Correct only as a default for a caller that has no timezone —
+/// `curl`, an older client — and NOT what "today" means to a person.
 const GAIN_WINDOWS_DAYS: [i64; 4] = [1, 7, 30, 90];
+
+/// Most cutoffs one request may ask for. Each costs a replay of the log
+/// prefix, so this is the bound on that work.
+const MAX_GAIN_WINDOWS: usize = 6;
 
 /// Words that ENTERED each bucket during a window.
 ///
@@ -361,10 +362,28 @@ const GAIN_WINDOWS_DAYS: [i64; 4] = [1, 7, 30, 90];
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WindowGain {
-    window_days: i64,
+    /// The instant this window opens — echoed back verbatim so the client can
+    /// match a row to the cutoff it asked for. It is the CLIENT that knows
+    /// what "today" means, so it is the client that names the window.
+    from_ms: i64,
     known: u32,
     word_box: u32,
     new: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DistributionQuery {
+    /// Comma-separated epoch-ms instants to measure gains from.
+    ///
+    /// The client computes these from its own local midnights, because a
+    /// local day is a calendar fact and this server deliberately performs no
+    /// calendar arithmetic — the same contract `GET /v2/stats/engagement`
+    /// documents. Rolling 24-hour multiples were the original implementation
+    /// and were wrong for exactly the reason that rule exists: at 23:00 a
+    /// "Today" window that starts `now - 24h` is mostly yesterday.
+    #[serde(default)]
+    gains_from: Option<String>,
 }
 
 /// Headline counts for the Words tab — the same role the Total/Streak row
@@ -424,6 +443,7 @@ pub async fn get_words_distribution(
     State(state): State<Arc<AppState>>,
     AuthUser(user): AuthUser,
     Path(lang): Path<String>,
+    Query(q): Query<DistributionQuery>,
 ) -> ApiResult<Json<DistributionResponse>> {
     let lang = base_lang(&lang);
     let Some(analyzer) = state.analyzers.get(&lang) else {
@@ -518,18 +538,28 @@ pub async fn get_words_distribution(
     // One replay per window. Each is a set DIFFERENCE, not a count delta: a
     // count delta lets a word that lapsed out cancel one that matured in, and
     // reports "no progress" to someone who made some.
-    let gains = GAIN_WINDOWS_DAYS
-        .iter()
-        .map(|&days| {
-            let before = buckets_at(
-                &lang,
-                now - days * 86_400_000,
-                &encs,
-                &acts,
-                &reviews,
-                lemmatize,
-            );
-            let mut gain = WindowGain { window_days: days, known: 0, word_box: 0, new: 0 };
+    let cutoffs: Vec<i64> = match q.gains_from.as_deref() {
+        Some(raw) if !raw.trim().is_empty() => {
+            let mut parsed: Vec<i64> = Vec::new();
+            for part in raw.split(',') {
+                let Ok(at) = part.trim().parse::<i64>() else {
+                    return Err(ApiError::bad_request(format!("bad gainsFrom instant: {part}")));
+                };
+                // A future cutoff would report every word as "gained".
+                parsed.push(at.min(now));
+            }
+            parsed.truncate(MAX_GAIN_WINDOWS);
+            parsed
+        }
+        // No timezone to work from: rolling multiples, the honest default.
+        _ => GAIN_WINDOWS_DAYS.iter().map(|&d| now - d * 86_400_000).collect(),
+    };
+
+    let gains = cutoffs
+        .into_iter()
+        .map(|from_ms| {
+            let before = buckets_at(&lang, from_ms, &encs, &acts, &reviews, lemmatize);
+            let mut gain = WindowGain { from_ms, known: 0, word_box: 0, new: 0 };
             for (lemma, bucket) in buckets.iter() {
                 // Entry, not membership: unchanged since the window start
                 // means no movement to report, whatever the bucket.

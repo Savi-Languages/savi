@@ -7,6 +7,7 @@
 // rather than a nominal 1000.
 
 import { useEffect, useMemo, useState } from "react";
+import { currentTimeZone, startOfLocalDay } from "../lib/localDays";
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { describeError } from "../lib/api";
 import { api } from "../lib/instances";
@@ -18,8 +19,33 @@ import type {
   WordsSummary,
 } from "../lib/types";
 
+/** Gain periods, newest-first. `days: 1` means "since local midnight", not
+ *  "the last 24 hours" — see `windows` below. */
+const GAIN_PERIODS = [1, 7, 30, 90] as const;
+
 export default function CoverageBands() {
   const lang = useAppLang();
+  const timeZone = useMemo(() => currentTimeZone(), []);
+
+  // The cutoffs, as LOCAL midnights.
+  //
+  // These used to be `now - days * 24h` on the server, which made the chip
+  // labelled "Today" cover the last 24 rolling hours — so at 23:00 it was
+  // mostly yesterday, which is exactly what the founder saw. A local day is a
+  // calendar fact, and the calendar lives on this side: the server takes UTC
+  // instants and does no date arithmetic, the same contract
+  // `/v2/stats/engagement` follows.
+  //
+  // `days` counts calendar days INCLUSIVE of today, matching the Learning Time
+  // range selector: "7d" is today plus the six before it, not 168 hours.
+  const windows = useMemo(() => {
+    const todayStart = startOfLocalDay(Date.now(), timeZone);
+    return GAIN_PERIODS.map((days) => ({
+      days,
+      label: days === 1 ? "Today" : `${days}d`,
+      fromMs: startOfLocalDay(todayStart - (days - 1) * 24 * 3_600_000, timeZone),
+    }));
+  }, [timeZone]);
   const [data, setData] = useState<DistributionResponse | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "unavailable" | "error">("loading");
   const [error, setError] = useState<string | null>(null);
@@ -28,7 +54,10 @@ export default function CoverageBands() {
     let alive = true;
     setState("loading");
     api
-      .wordsDistribution(lang)
+      .wordsDistribution(
+        lang,
+        windows.map((w) => w.fromMs),
+      )
       .then((r) => {
         if (!alive) return;
         setData(r);
@@ -49,7 +78,7 @@ export default function CoverageBands() {
     return () => {
       alive = false;
     };
-  }, [lang]);
+  }, [lang, windows]);
 
   if (state === "loading") return <Note>Loading…</Note>;
   if (state === "unavailable") {
@@ -76,7 +105,7 @@ export default function CoverageBands() {
 
   return (
     <section className="flex flex-col gap-4">
-      {data.summary && <Summary summary={data.summary} />}
+      {data.summary && <Summary summary={data.summary} windows={windows} />}
 
       <header className="flex flex-wrap items-baseline gap-x-2">
         <h2 className="text-sm font-medium text-muted">Coverage by frequency band</h2>
@@ -130,7 +159,13 @@ export default function CoverageBands() {
  *  Totals and gains are deliberately separate rows rather than one row with
  *  badges: they answer different questions, and only one of them has a period
  *  to choose. */
-function Summary({ summary }: { summary: WordsSummary }) {
+interface GainWindow {
+  days: number;
+  label: string;
+  fromMs: number;
+}
+
+function Summary({ summary, windows }: { summary: WordsSummary; windows: GainWindow[] }) {
   const { known, wordBox, new: seenOnce } = summary;
   // Defensive despite the type saying otherwise: `WordsSummary` describes the
   // CONTRACT, not what a running server actually sent. `dev-local.sh` reuses a
@@ -138,14 +173,21 @@ function Summary({ summary }: { summary: WordsSummary }) {
   // to by several releases — and a `gains.find` on a payload that predates the
   // field is an exception during render, which unmounts the entire app.
   const gains = summary.gains ?? [];
+  // The server echoes each cutoff back; this side owns what it MEANS.
+  const gainFor = (w: GainWindow) => gains.find((g) => g.fromMs === w.fromMs) ?? null;
   // Default to the shortest window that shows any movement at all. Landing on
   // a row of zeroes reads as "you did nothing" when it usually means "not
   // today" — and the founder's reason for wanting 1d was to see today's
   // progress, which is only motivating when there is some.
-  const firstNonEmpty =
-    gains.find((g) => g.known + g.wordBox + g.new > 0) ?? gains[gains.length - 1];
-  const [windowDays, setWindowDays] = useState<number>(firstNonEmpty?.windowDays ?? 7);
-  const gain = gains.find((g) => g.windowDays === windowDays) ?? null;
+  const firstNonEmpty = windows.find((w) => {
+    const g = gainFor(w);
+    return g !== null && g.known + g.wordBox + g.new > 0;
+  });
+  const [windowDays, setWindowDays] = useState<number>(
+    firstNonEmpty?.days ?? windows[windows.length - 1]?.days ?? 7,
+  );
+  const active = windows.find((w) => w.days === windowDays) ?? null;
+  const gain = active === null ? null : gainFor(active);
 
   return (
     <div className="flex flex-col gap-3">
@@ -178,20 +220,20 @@ function Summary({ summary }: { summary: WordsSummary }) {
             what moved, not what's there
           </span>
           <div className="ml-auto flex gap-1" role="group" aria-label="Gain period">
-            {gains.map((g) => (
+            {windows.map((w) => (
               <button
-                key={g.windowDays}
+                key={w.days}
                 type="button"
-                onClick={() => setWindowDays(g.windowDays)}
-                aria-pressed={windowDays === g.windowDays}
+                onClick={() => setWindowDays(w.days)}
+                aria-pressed={windowDays === w.days}
                 className={
                   "min-h-9 rounded-[10px] border px-3 text-sm transition-colors " +
-                  (windowDays === g.windowDays
+                  (windowDays === w.days
                     ? "border-accent bg-accent-dim text-accent"
                     : "border-border text-muted hover:bg-surface-2 hover:text-text")
                 }
               >
-                {g.windowDays === 1 ? "Today" : `${g.windowDays}d`}
+                {w.label}
               </button>
             ))}
           </div>

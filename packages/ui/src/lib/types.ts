@@ -539,7 +539,10 @@ export interface WordListResponse {
  *  `wordBox` now counts as learning gained and not as seen gained, so a word
  *  contributes to at most one figure per window. */
 export interface WindowGain {
-  windowDays: number;
+  /** The instant this window opens, echoed back from the request — the client
+   *  computed it from a local midnight, so the client is what maps it to a
+   *  label. */
+  fromMs: number;
   known: number;
   wordBox: number;
   new: number;

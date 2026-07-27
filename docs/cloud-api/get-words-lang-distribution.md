@@ -31,10 +31,10 @@ No query params.
   "summary": {
     "known": 574, "wordBox": 486, "new": 342, "tracked": 1402,
     "gains": [
-      { "windowDays": 1,  "known": 0,  "wordBox": 2,   "new": 9 },
-      { "windowDays": 7,  "known": 3,  "wordBox": 24,  "new": 61 },
-      { "windowDays": 30, "known": 37, "wordBox": 96,  "new": 214 },
-      { "windowDays": 90, "known": 88, "wordBox": 210, "new": 505 }
+      { "fromMs": 1753488000000, "known": 0,  "wordBox": 2,   "new": 9 },
+      { "fromMs": 1752969600000, "known": 3,  "wordBox": 24,  "new": 61 },
+      { "fromMs": 1750982400000, "known": 37, "wordBox": 96,  "new": 214 },
+      { "fromMs": 1745798400000, "known": 88, "wordBox": 210, "new": 505 }
     ]
   },
   "bands": [
@@ -52,7 +52,17 @@ No query params.
 | --- | --- |
 | `summary` | Headline counts for the Words tab, over the user's **whole** vocabulary — banded or not. A word too rare for the frequency list is still a word you know, and a summary that excluded it would contradict the word list beneath it. This is why `summary.known` is legitimately larger than the sum of `bands[].known`. |
 | `summary.gains[]` | Words that **entered** each bucket during the window — movement, not membership. A word that was `new` at the window start and is `wordBox` now counts once, as `wordBox`; a word that has not changed bucket counts nowhere, however long it has been tracked. |
-| `summary.gains[].windowDays` | `1`, `7`, `30`, `90` — **all four in every response**, so the client's period selector never refetches. Clients should render labels from this field rather than hardcoding the set. |
+| `summary.gains[].fromMs` | The cutoff this row measures from, **echoed back verbatim** from the request. The client sent it, so the client is what maps it to a label ("Today", "7d"). |
+
+### Request: `gainsFrom`
+
+Optional, comma-separated epoch-ms instants (max 6). Every listed cutoff gets one row, in request order.
+
+**The client computes these from its own local midnights**, because a local day is a calendar fact and this endpoint performs no calendar arithmetic — the same contract [`/v2/stats/engagement`](./get-stats-engagement.md) documents, and for the same reason: only the client knows the viewer's IANA zone, DST rules and offset.
+
+The original implementation used rolling `now - days × 24h` windows on the server, and it was wrong in exactly the way that rule exists to prevent: at 23:00 a "Today" window starting `now − 24h` is mostly *yesterday*, which is what a user sees and reports as a bug. `gains_measure_from_the_cutoffs_the_client_asks_for` pins it with a word met 20 hours ago and a local midnight 6 hours ago — inside the rolling window, outside today.
+
+A cutoff in the future is clamped to now (it would otherwise report every word as gained). Omitting the parameter falls back to rolling 24-hour multiples of 1/7/30/90 days, which is the honest default for a caller with no timezone — `curl`, or a client older than this field.
 
 Each window is computed by replaying the same projection over the prefix of the log that existed at its start, then diffing the bucket maps. Notes on that:
 

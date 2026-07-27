@@ -1206,14 +1206,14 @@ async fn word_list_is_per_user_and_requires_auth() {
     assert_eq!(body["total"], 0, "another user's vocabulary is not visible: {body}");
 }
 
-/// The gain row for one window, as `(known, wordBox, new)`.
-fn gain_for(summary: &serde_json::Value, window_days: i64) -> (u64, u64, u64) {
+/// The gain row for one cutoff, as `(known, wordBox, new)`.
+fn gain_at(summary: &serde_json::Value, from_ms: i64) -> (u64, u64, u64) {
     let row = summary["gains"]
         .as_array()
         .expect("gains array")
         .iter()
-        .find(|g| g["windowDays"] == window_days)
-        .unwrap_or_else(|| panic!("no {window_days}d window in {summary}"));
+        .find(|g| g["fromMs"] == from_ms)
+        .unwrap_or_else(|| panic!("no window from {from_ms} in {summary}"));
     (
         row["known"].as_u64().unwrap(),
         row["wordBox"].as_u64().unwrap(),
@@ -1285,7 +1285,11 @@ async fn gains_report_bucket_ENTRIES_across_every_window() {
     let (status, body) = send(&app, post("/v2/events", batch)).await;
     assert_eq!(status, StatusCode::OK, "seed failed: {body}");
 
-    let (_, dist) = send(&app, get("/v2/words/es/distribution")).await;
+    // Explicit cutoffs, as a real client sends: local midnights it computed.
+    let cutoffs = [now - DAY, now - 7 * DAY, now - 30 * DAY, now - 90 * DAY];
+    let joined = cutoffs.iter().map(|c| c.to_string()).collect::<Vec<_>>().join(",");
+    let (_, dist) =
+        send(&app, get(&format!("/v2/words/es/distribution?gainsFrom={joined}"))).await;
     let s = &dist["summary"];
     assert_eq!(
         s["gains"].as_array().unwrap().len(),
@@ -1293,12 +1297,13 @@ async fn gains_report_bucket_ENTRIES_across_every_window() {
         "every window ships in one response: {s}"
     );
 
-    assert_eq!(gain_for(s, 1), (0, 0, 0), "nothing moved today");
-    assert_eq!(gain_for(s, 7), (0, 0, 1), "nube entered `new` three days ago");
-    assert_eq!(gain_for(s, 30), (0, 0, 1));
+    let at = |days: i64| gain_at(s, now - days * DAY);
+    assert_eq!(at(1), (0, 0, 0), "nothing moved today");
+    assert_eq!(at(7), (0, 0, 1), "nube entered `new` three days ago");
+    assert_eq!(at(30), (0, 0, 1));
     // perro settled into word_box 200 days ago, so even the widest window here
     // sees no movement for it — membership would have counted it every time.
-    assert_eq!(gain_for(s, 90), (0, 0, 1), "perro has not MOVED in 90 days");
+    assert_eq!(at(90), (0, 0, 1), "perro has not MOVED in 90 days");
 
     // Now meet nube a second time: it LEAVES `new` and ENTERS word_box. It
     // must count once, as learning — not twice, and not as `new` any more.
@@ -1317,10 +1322,12 @@ async fn gains_report_bucket_ENTRIES_across_every_window() {
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    let (_, after) = send(&app, get("/v2/words/es/distribution")).await;
+    let (_, after) =
+        send(&app, get(&format!("/v2/words/es/distribution?gainsFrom={joined}"))).await;
     let s = &after["summary"];
-    assert_eq!(gain_for(s, 1), (0, 1, 0), "moved to learning within the day");
-    assert_eq!(gain_for(s, 7), (0, 1, 0), "counted once, as its CURRENT bucket");
+    let at = |days: i64| gain_at(s, now - days * DAY);
+    assert_eq!(at(1), (0, 1, 0), "moved to learning within the day");
+    assert_eq!(at(7), (0, 1, 0), "counted once, as its CURRENT bucket");
 }
 
 #[tokio::test]
@@ -1348,10 +1355,80 @@ async fn a_long_ago_graduation_is_not_counted_as_this_weeks_progress() {
     let (status, body) = send(&app, post("/v2/events", batch)).await;
     assert_eq!(status, StatusCode::OK, "seed failed: {body}");
 
-    let (_, dist) = send(&app, get("/v2/words/es/distribution")).await;
+    let joined = [1i64, 7, 30, 90]
+        .iter()
+        .map(|d| (now - d * DAY).to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    let (_, dist) =
+        send(&app, get(&format!("/v2/words/es/distribution?gainsFrom={joined}"))).await;
     let s = &dist["summary"];
     assert_eq!(s["known"], 1, "still known, of course");
     for days in [1, 7, 30, 90] {
-        assert_eq!(gain_for(s, days), (0, 0, 0), "learned 300 days ago, not in {days}d: {s}");
+        assert_eq!(
+            gain_at(s, now - days * DAY),
+            (0, 0, 0),
+            "learned 300 days ago, not in {days}d: {s}"
+        );
     }
+}
+
+#[tokio::test]
+async fn gains_measure_from_the_cutoffs_the_client_asks_for() {
+    // The founder saw "yesterday's data" under a chip labelled Today. The
+    // windows were `now - days*24h` — ROLLING hours — so at 23:00 the "today"
+    // window reached back into yesterday evening. A local day is a calendar
+    // fact and this server does no calendar arithmetic, so the client now
+    // computes its own local midnights and sends them.
+    let app = app();
+    const DAY: i64 = 86_400_000;
+    let now = savi_core::event::now_ms();
+
+    // A word met 20 hours ago: inside a rolling 24h window, OUTSIDE a local
+    // day that began 6 hours ago. That difference is the whole bug.
+    let midnight = now - 6 * 3_600_000;
+    let batch = serde_json::json!({
+        "encounters": [{
+            "id":"y1","lang":"es","surface":"nube","reading":null,"pos":null,"source":null,
+            "occurredAtMs": now - 20 * 3_600_000, "createdAtMs": now - 20 * 3_600_000
+        }]
+    });
+    let (status, body) = send(&app, post("/v2/events", batch)).await;
+    assert_eq!(status, StatusCode::OK, "seed failed: {body}");
+
+    let (_, dist) =
+        send(&app, get(&format!("/v2/words/es/distribution?gainsFrom={midnight}"))).await;
+    let s = &dist["summary"];
+    assert_eq!(s["gains"].as_array().unwrap().len(), 1, "one cutoff asked, one returned");
+    assert_eq!(gain_at(s, midnight), (0, 0, 0), "yesterday evening is not today");
+
+    // The rolling window would have counted it — proving the two differ, so
+    // the test isn't vacuous.
+    let (_, rolling) =
+        send(&app, get(&format!("/v2/words/es/distribution?gainsFrom={}", now - DAY))).await;
+    assert_eq!(gain_at(&rolling["summary"], now - DAY), (0, 0, 1));
+}
+
+#[tokio::test]
+async fn gains_accept_several_cutoffs_and_echo_each_one_back() {
+    let app = app();
+    const DAY: i64 = 86_400_000;
+    let now = savi_core::event::now_ms();
+    let cutoffs = [now - DAY, now - 7 * DAY, now - 30 * DAY, now - 90 * DAY];
+    let joined =
+        cutoffs.iter().map(|c| c.to_string()).collect::<Vec<_>>().join(",");
+
+    let (status, dist) =
+        send(&app, get(&format!("/v2/words/es/distribution?gainsFrom={joined}"))).await;
+    assert_eq!(status, StatusCode::OK);
+    let rows = dist["summary"]["gains"].as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    // Echoed verbatim and in order: the client matches rows to its own labels
+    // by this field, so a reordered or rounded value would mislabel the UI.
+    for (row, expected) in rows.iter().zip(cutoffs) {
+        assert_eq!(row["fromMs"], expected);
+    }
+
+    let (status, _) = send(&app, get("/v2/words/es/distribution?gainsFrom=notanumber")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 }
