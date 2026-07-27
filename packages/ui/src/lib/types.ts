@@ -198,7 +198,12 @@ export interface ReviewSessionResponse {
 /** GET /v2/review/{lang}/overview (SV-22 Review page). */
 export interface ReviewOverviewResponse {
   backlogSize: number;
-  histogram: { urgencyMin: number; urgencyMax: number; count: number }[];
+  /** Fixed bins over a `[0, 1]` **recall-deficit** axis (`1 - retrievability`
+   *  of the weakest sense): 0 = just reviewed, 1 = fully forgotten. Always
+   *  every bin, including empty ones, so the curve descends to zero instead of
+   *  stopping short — and the axis never rescales, so reviewing visibly moves
+   *  the mass left. */
+  histogram: { binMin: number; binMax: number; count: number }[];
   throughputPerDay: number;
   /** True when `throughputPerDay` is the cold-start constant rather than a
    *  measurement. Never present it as the user's own pace when this is set —

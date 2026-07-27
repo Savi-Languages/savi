@@ -102,15 +102,12 @@ export default function UrgencyCurve({ lang, mode }: Props) {
     const smoothed = smooth(data.histogram.map((b) => b.count));
     const last = Math.max(data.histogram.length - 1, 1);
     return data.histogram.map((bin, i) => ({
-      // Bin POSITION, normalized — not the raw urgency value.
+      // Bin position on the server's FIXED [0, 1] recall-deficit axis.
       //
-      // Urgency is a model-internal quantity with no unit and no fixed range
-      // (`expected_post_review_stability(now) − …(t_alt)`, which for a real
-      // deck lands somewhere around 0.6 but could be anything). Plotting it
-      // against a hardcoded [0, 1] domain left the curve filling only ~62% of
-      // the chart and stranded the axis labels in the empty part. The bins are
-      // equal-width by construction, so their index IS the x axis, and the
-      // ends then mean exactly what the labels say.
+      // The bins no longer follow the data, so this axis is absolute: the same
+      // x always means the same thing, and reviewing visibly slides the mass
+      // left instead of the axis rescaling to hide the change. Bin index is
+      // exact here because the server emits every bin, empty ones included.
       x: i / last,
       density: smoothed[i],
       count: bin.count,

@@ -872,8 +872,11 @@ pub fn word_standings(
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UrgencyBin {
-    pub urgency_min: f64,
-    pub urgency_max: f64,
+    /// Bin edges on a FIXED [0, 1] axis of **recall deficit**
+    /// (`1 - retrievability` of the word's weakest sense): 0 = just reviewed,
+    /// 1 = fully forgotten. Not raw urgency — see `urgency_histogram`.
+    pub bin_min: f64,
+    pub bin_max: f64,
     pub count: u64,
 }
 
@@ -885,7 +888,6 @@ pub fn urgency_histogram(
     bins: usize,
     exclude_lemma: impl Fn(&str) -> bool,
 ) -> (usize, Vec<UrgencyBin>) {
-    // Reuse session assembly's urgency math over ALL candidates.
     let all = assemble_session(
         deck,
         direction,
@@ -899,23 +901,49 @@ pub fn urgency_histogram(
         .iter()
         .filter(|c| c.senses.iter().any(|s| s.retrievability < DESIRED_RETENTION))
         .count();
-    if all.is_empty() || bins == 0 {
+    if bins == 0 {
         return (backlog, Vec::new());
     }
-    let min = all.iter().map(|c| c.urgency).fold(f64::INFINITY, f64::min);
-    let max = all.iter().map(|c| c.urgency).fold(f64::NEG_INFINITY, f64::max);
-    let width = ((max - min) / bins as f64).max(1e-9);
+
+    // Bins are FIXED over [0, 1] and always all emitted, including empty ones.
+    //
+    // They used to span the observed `[min, max]` of raw urgency, which made
+    // the axis rescale on every load: the curve always filled the width, so
+    // reviewing could never be seen to move it. A person reviewing words wants
+    // to watch the mass slide left, and a self-normalizing axis can't show
+    // that — it is the one thing it structurally cannot show.
+    //
+    // The x quantity is therefore RECALL DEFICIT, `1 - retrievability` of the
+    // weakest sense, not raw urgency. Urgency is a difference of expected
+    // stabilities measured in DAYS: unbounded above, and scaling with how
+    // mature a card is, so a single overdue mature word would squash every
+    // other word into the first bin of any fixed scale. Deficit is bounded by
+    // construction, needs no arbitrary ceiling, and moves the right way — a
+    // reviewed word jumps to retrievability ~1, i.e. deficit ~0, i.e. hard
+    // left.
+    //
+    // It also agrees with the backlog rule directly above: a word is in the
+    // backlog exactly when some sense sits below DESIRED_RETENTION, which is
+    // deficit > 0.1 — the right nine tenths of the axis.
     let mut counts = vec![0u64; bins];
     for c in &all {
-        let idx = (((c.urgency - min) / width) as usize).min(bins - 1);
+        let weakest = c.senses.iter().map(|s| s.retrievability).fold(f64::INFINITY, f64::min);
+        if !weakest.is_finite() {
+            continue;
+        }
+        let deficit = (1.0 - weakest).clamp(0.0, 1.0);
+        // `min` keeps deficit == 1.0 inside the last bin rather than off the end.
+        let idx = ((deficit * bins as f64) as usize).min(bins - 1);
         counts[idx] += 1;
     }
+
+    let width = 1.0 / bins as f64;
     let out = counts
         .into_iter()
         .enumerate()
         .map(|(i, count)| UrgencyBin {
-            urgency_min: min + i as f64 * width,
-            urgency_max: min + (i + 1) as f64 * width,
+            bin_min: i as f64 * width,
+            bin_max: (i + 1) as f64 * width,
             count,
         })
         .collect();
@@ -1361,6 +1389,89 @@ mod tests {
     }
 
     // ---- proficiency, throughput, histogram ------------------------------
+
+    #[test]
+    fn histogram_bins_are_fixed_so_progress_is_visible() {
+        // The founder's requirement: reviewing should visibly slide the curve
+        // LEFT. That is impossible on a self-normalizing axis — the old bins
+        // spanned the observed min..max of urgency, so the shape always
+        // refilled the width no matter what the user did.
+        let mut deck = Deck::default();
+        let now = 100 * DAY_MS;
+        let mut put = |lemma: &str, stability: f64, anchor_ms: i64| {
+            let cards =
+                deck.cards.entry((lemma.to_string(), Direction::Comprehension)).or_default();
+            cards.senses.insert(
+                "g".into(),
+                PairState { stability, difficulty: 5.0, anchor_ms, reviews: 1 },
+            );
+            cards.labels.insert("g".into(), "gloss".into());
+        };
+        // Three badly-decayed words: long past due, so deficit is near 1.
+        put("a", 1.0, now - 60 * DAY_MS);
+        put("b", 1.0, now - 60 * DAY_MS);
+        put("c", 1.0, now - 60 * DAY_MS);
+
+        let (backlog, bins) =
+            urgency_histogram(&deck, Direction::Comprehension, now, 20.0, 10, |_| false);
+        assert_eq!(backlog, 3);
+        assert_eq!(bins.len(), 10, "every bin is emitted, including empty ones");
+        // Fixed edges, independent of the data.
+        assert!((bins[0].bin_min - 0.0).abs() < 1e-9);
+        assert!((bins[9].bin_max - 1.0).abs() < 1e-9);
+        // All the mass sits on the RIGHT half — these words are mostly gone.
+        let right: u64 = bins[5..].iter().map(|b| b.count).sum();
+        assert_eq!(right, 3, "forgotten words belong on the right: {bins:?}");
+        assert_eq!(bins[0].count, 0);
+
+        // Now review them: retrievability jumps to ~1, deficit to ~0.
+        for lemma in ["a", "b", "c"] {
+            let cards = deck.cards.get_mut(&(lemma.to_string(), Direction::Comprehension)).unwrap();
+            let state = cards.senses.get_mut("g").unwrap();
+            state.anchor_ms = now;
+            state.stability = 30.0;
+        }
+        let (_, after) =
+            urgency_histogram(&deck, Direction::Comprehension, now, 20.0, 10, |_| false);
+        assert_eq!(after.len(), 10);
+        assert_eq!(after[0].count, 3, "reviewing moved the mass to the left: {after:?}");
+        assert_eq!(after[5..].iter().map(|b| b.count).sum::<u64>(), 0);
+        // …and the axis did NOT rescale to follow it, which is the whole point.
+        assert!((after[0].bin_min - 0.0).abs() < 1e-9);
+        assert!((after[9].bin_max - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn histogram_emits_empty_bins_rather_than_stopping_short() {
+        // "Don't just make the curve disappear; lower it to 0 instead."
+        // One word, well remembered: bin 0 has it, bins 1..9 are present with
+        // count 0 so the curve descends to the axis rather than ending.
+        let mut deck = Deck::default();
+        let now = 100 * DAY_MS;
+        let cards =
+            deck.cards.entry(("fresco".to_string(), Direction::Comprehension)).or_default();
+        cards.senses.insert(
+            "g".into(),
+            PairState { stability: 100.0, difficulty: 5.0, anchor_ms: now, reviews: 2 },
+        );
+        cards.labels.insert("g".into(), "fresh".into());
+
+        let (_, bins) =
+            urgency_histogram(&deck, Direction::Comprehension, now, 20.0, 10, |_| false);
+        assert_eq!(bins.len(), 10);
+        assert_eq!(bins[0].count, 1);
+        assert!(bins[1..].iter().all(|b| b.count == 0));
+    }
+
+    #[test]
+    fn an_empty_deck_still_yields_a_full_axis() {
+        let deck = Deck::default();
+        let (backlog, bins) =
+            urgency_histogram(&deck, Direction::Comprehension, 0, 20.0, 10, |_| false);
+        assert_eq!(backlog, 0);
+        assert_eq!(bins.len(), 10, "the axis exists even with nothing on it");
+        assert!(bins.iter().all(|b| b.count == 0));
+    }
 
     #[test]
     fn known_lemmas_uses_the_weakest_sense_not_the_mean() {

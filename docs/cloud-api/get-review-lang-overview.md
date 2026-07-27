@@ -30,8 +30,8 @@ Example: `GET /v2/review/es/overview`
 {
   "backlogSize": 37,
   "histogram": [
-    { "urgencyMin": 0.0, "urgencyMax": 0.4, "count": 12 },
-    { "urgencyMin": 0.4, "urgencyMax": 0.8, "count": 18 }
+    { "binMin": 0.00, "binMax": 0.05, "count": 12 },
+    { "binMin": 0.05, "binMax": 0.10, "count": 18 }
   ],
   "throughputPerDay": 18.5,
   "generatedAt": 1753500000000
@@ -39,7 +39,13 @@ Example: `GET /v2/review/es/overview`
 ```
 
 - `backlogSize` counts candidate **words** (not senses) whose weakest sense sits below the 0.9 desired-retention line.
-- `histogram` is **20 equal-width bins** over the full candidate urgency range (every tracked candidate word lands in exactly one bin — not just the backlog). Bins are raw; smooth client-side (SV-22 plans a KDE-style curve).
+- `histogram` is **20 equal-width bins over a FIXED `[0, 1]` axis**, and every bin is returned including empty ones. Every tracked candidate word lands in exactly one bin — not just the backlog. Bins are raw counts; smooth client-side.
+- **The x quantity is recall deficit** (`1 - retrievability` of the word's weakest sense): `0` = just reviewed, `1` = fully forgotten. **Not raw urgency**, which the bins used to span from the observed min to max.
+
+  Two reasons. First, a self-normalizing axis cannot show progress: the curve always filled the width, so reviewing never appeared to move anything — the one thing this chart exists to show. Second, urgency is a difference of expected stabilities measured in **days**, unbounded above and scaling with card maturity, so on any fixed scale a single overdue mature word would squash every other word into the first bin.
+
+  Deficit is bounded by construction, needs no arbitrary ceiling, and moves the right way: a reviewed word jumps to retrievability ~1, deficit ~0, hard left. It also agrees with `backlogSize` directly — a word is in the backlog exactly when some sense sits below the 0.9 line, i.e. deficit > 0.1.
+- **Empty bins are emitted, not omitted**, so a client draws the curve down to zero rather than ending it mid-axis.
 - `throughputPerDay` is the trailing 14-day review rate (cold-start default 20/day) — the same figure the urgency model uses for the alternate-review-time estimate.
 
 ## Related
