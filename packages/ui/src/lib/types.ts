@@ -411,6 +411,15 @@ export interface AudioSyncSettings {
   vaultPath: string;
   /** Drive folder id of the vault leaf, once created (stable across renames). */
   vaultFolderId: string | null;
+  /** When the one-off fragmented-MP4 migration finished for this connection
+   *  (0.30.0), or absent/null if it has not run.
+   *
+   *  Carried on the Drive connection rather than in a separate key because
+   *  that is exactly its scope: connecting a DIFFERENT Drive brings a
+   *  different set of files, which have not been migrated. Resetting the
+   *  connection therefore resets this, which is the correct behaviour and is
+   *  free. */
+  fragmentMigratedAtMs?: number | null;
 }
 
 // ── Google Drive token broker (GET /v2/drive/status) ────────────────────

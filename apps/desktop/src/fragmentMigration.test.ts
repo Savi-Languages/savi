@@ -1,0 +1,142 @@
+import { describe, expect, it, vi } from "vitest";
+import { fragmentDriveAudio, isFragmentedMp4, type FragmentMigrationDeps } from "./fragmentMigration";
+import type { DriveFile } from "@savi/ui";
+
+/** Minimal but STRUCTURALLY VALID MP4 headers — box sizes must match the bytes
+ *  present, or the walker steps past everything and reports nonsense. */
+function mp4(...boxes: string[]): Uint8Array {
+  const out: number[] = [];
+  for (const t of boxes) {
+    out.push(0, 0, 0, 8, ...[...t].map((c) => c.charCodeAt(0)));
+  }
+  return new Uint8Array(out);
+}
+const PLAIN = mp4("ftyp", "free", "mdat", "moov");
+const FRAG = mp4("ftyp", "moov", "moof", "mdat");
+
+function file(id: string, saviType: string): DriveFile {
+  return { id, name: id, appProperties: { saviType, saviCaptureId: `cap-${id}` } } as DriveFile;
+}
+
+function deps(over: Partial<FragmentMigrationDeps> = {}): FragmentMigrationDeps & {
+  updates: Array<{ id: string; bytes: Uint8Array; metadata: unknown }>;
+  marked: number[];
+} {
+  const updates: Array<{ id: string; bytes: Uint8Array; metadata: unknown }> = [];
+  const marked: number[] = [];
+  return {
+    updates,
+    marked,
+    getDaemon: async () => ({ url: "http://127.0.0.1:4030", token: "t" }),
+    drive: {
+      getMedia: vi.fn(async () => new Response(PLAIN)),
+      resumableUpdate: vi.fn(async (id: string, bytes: Uint8Array, _m: string, metadata: unknown) => {
+        updates.push({ id, bytes, metadata });
+        return {} as never;
+      }),
+    } as never,
+    files: async () => [file("a1", "audio")],
+    fetchFn: vi.fn(async () => new Response(FRAG)) as never,
+    markDone: async (at: number) => void marked.push(at),
+    now: () => 1_700_000_000_000,
+    ...over,
+  } as never;
+}
+
+describe("isFragmentedMp4", () => {
+  it("reads structure rather than guessing", () => {
+    expect(isFragmentedMp4(FRAG)).toBe(true);
+    expect(isFragmentedMp4(PLAIN)).toBe(false);
+    expect(isFragmentedMp4(new Uint8Array())).toBe(false);
+    // A zero-length box must TERMINATE the walk rather than spin forever on
+    // bytes fetched from Drive. Same fixture as the daemon's Rust test: a
+    // malformed box first, a `moof` after it that must never be reached.
+    const bad = new Uint8Array([
+      0, 0, 0, 0, 97, 98, 99, 100, // size 0, "abcd"
+      0, 0, 0, 8, 109, 111, 111, 102, // "moof"
+    ]);
+    expect(isFragmentedMp4(bad)).toBe(false);
+  });
+
+  it("agrees with the daemon on a real header layout", () => {
+    // ftyp(12 bytes, declared 12) then moof — the shape ffmpeg's +cmaf emits.
+    const real = new Uint8Array([
+      0, 0, 0, 12, 102, 116, 121, 112, 77, 52, 65, 32, // ftyp "M4A "
+      0, 0, 0, 8, 109, 111, 111, 118, // moov
+      0, 0, 0, 8, 109, 111, 111, 102, // moof
+    ]);
+    expect(isFragmentedMp4(real)).toBe(true);
+  });
+});
+
+describe("fragmentDriveAudio", () => {
+  it("converts audio in place, preserving appProperties", async () => {
+    const d = deps();
+    const r = await fragmentDriveAudio(d);
+    expect(r).toMatchObject({ converted: 1, alreadyFragmented: 0, failed: 0, completed: true });
+    // Same file id — losing it, or its appProperties, would orphan the episode
+    // from the library far more damagingly than the old format ever cost.
+    expect(d.updates[0].id).toBe("a1");
+    expect(d.updates[0].metadata).toEqual({
+      appProperties: { saviType: "audio", saviCaptureId: "cap-a1" },
+    });
+    expect(isFragmentedMp4(d.updates[0].bytes)).toBe(true);
+    expect(d.marked).toEqual([1_700_000_000_000]);
+  });
+
+  it("skips files already fragmented and still completes", async () => {
+    const d = deps({
+      drive: { getMedia: async () => new Response(FRAG), resumableUpdate: vi.fn() } as never,
+    });
+    const r = await fragmentDriveAudio(d);
+    expect(r).toMatchObject({ converted: 0, alreadyFragmented: 1, failed: 0, completed: true });
+    expect(d.updates).toEqual([]);
+  });
+
+  it("only touches streamed kinds", async () => {
+    // Sidecars and subtitles are JSON/text; sending them to ffmpeg would fail
+    // and, worse, uploading the result would corrupt the episode.
+    const d = deps({
+      files: async () => [file("s1", "sidecar"), file("t1", "subtitles")],
+    });
+    const r = await fragmentDriveAudio(d);
+    expect(r).toMatchObject({ converted: 0, alreadyFragmented: 0, failed: 0 });
+    expect(d.updates).toEqual([]);
+  });
+
+  it("never marks done when a file failed", async () => {
+    // The stamp is what stops the migration re-running. Setting it after a
+    // partial pass would make the failure permanent and invisible.
+    const d = deps({ fetchFn: (async () => new Response("nope", { status: 500 })) as never });
+    const r = await fragmentDriveAudio(d);
+    expect(r).toMatchObject({ converted: 0, failed: 1, completed: false });
+    expect(d.marked).toEqual([]);
+    expect(d.updates).toEqual([]);
+  });
+
+  it("refuses to upload audio the daemon did not actually fragment", async () => {
+    // Otherwise a silently-inert ffmpeg produces a clean run that stamps
+    // itself done, and the migration can never be retried.
+    const d = deps({ fetchFn: (async () => new Response(PLAIN)) as never });
+    const r = await fragmentDriveAudio(d);
+    expect(r).toMatchObject({ converted: 0, failed: 1, completed: false });
+    expect(d.updates).toEqual([]);
+  });
+
+  it("keeps going after one bad file, so one dud cannot block the rest", async () => {
+    let n = 0;
+    const d = deps({
+      files: async () => [file("a1", "audio"), file("a2", "audio")],
+      drive: {
+        getMedia: async () => (n++ === 0 ? new Response("x", { status: 404 }) : new Response(PLAIN)),
+        resumableUpdate: vi.fn(async (id: string) => {
+          d.updates.push({ id, bytes: FRAG, metadata: null });
+          return {} as never;
+        }),
+      } as never,
+    });
+    const r = await fragmentDriveAudio(d);
+    expect(r).toMatchObject({ converted: 1, failed: 1, completed: false });
+    expect(d.updates.map((u) => u.id)).toEqual(["a2"]);
+  });
+});

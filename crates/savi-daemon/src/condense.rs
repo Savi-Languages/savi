@@ -514,6 +514,51 @@ fn condense_audio_batched(
 /// the index or multiplying requests.
 pub(crate) const FRAGMENT_ARGS: &[&str] = &["-movflags", "+cmaf", "-frag_duration", "2000000"];
 
+/// Does this MP4 already carry fragments (`moof`)?
+///
+/// Structural, rather than trusting a filename or a marker: a half-finished
+/// migration must not be able to convince a later run that a plain file is
+/// already done, or vice versa.
+pub fn is_fragmented_mp4(bytes: &[u8]) -> bool {
+    let mut off = 0usize;
+    while off + 8 <= bytes.len() {
+        let sz = u32::from_be_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]])
+            as usize;
+        if &bytes[off + 4..off + 8] == b"moof" {
+            return true;
+        }
+        if sz < 8 {
+            return false;
+        }
+        off += sz;
+    }
+    false
+}
+
+/// Remux audio bytes into a fragmented MP4, stream-copied.
+///
+/// ffmpeg cannot remux MP4 through a pipe — the muxer seeks — so this goes via
+/// temp files rather than stdin/stdout.
+pub fn fragment_audio_bytes(input: &[u8]) -> Result<Vec<u8>, CondenseError> {
+    let dir = std::env::temp_dir().join(format!("savi-frag-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&dir).map_err(|e| io_err(&dir, e))?;
+    let result = (|| {
+        let src = dir.join("in.m4a");
+        let dst = dir.join("out.m4a");
+        fs::write(&src, input).map_err(|e| io_err(&src, e))?;
+        let mut cmd = Command::new("ffmpeg");
+        cmd.args(["-hide_banner", "-nostdin", "-y", "-i"])
+            .arg(&src)
+            .args(["-c", "copy"])
+            .args(FRAGMENT_ARGS)
+            .arg(&dst);
+        run_ffmpeg(cmd)?;
+        fs::read(&dst).map_err(|e| io_err(&dst, e))
+    })();
+    let _ = fs::remove_dir_all(&dir);
+    result
+}
+
 fn condense_in_batches(
     input_audio: &Path,
     spans: &[Span],
@@ -1092,6 +1137,46 @@ mod tests {
         // giant fragment would be a plain file wearing a moof.
         let n = boxes.iter().filter(|b| *b == "moof").count();
         assert!(n >= 2, "expected multiple ~2s fragments, got {n}: {boxes:?}");
+    }
+
+    #[test]
+    fn is_fragmented_mp4_reads_structure_not_guesses() {
+        // Real layouts, shortened: a plain file (index last) and a fragmented
+        // one. Garbage and truncation must answer "no" rather than loop or
+        // panic — this runs on bytes fetched from Drive.
+        // Sizes must match the bytes present: 0x0c = the 12-byte ftyp below.
+        let plain = b"\x00\x00\x00\x0cftypM4A \x00\x00\x00\x08free\x00\x00\x00\x08mdat";
+        assert!(!is_fragmented_mp4(plain));
+        let frag = b"\x00\x00\x00\x0cftypM4A \x00\x00\x00\x08moov\x00\x00\x00\x08moof";
+        assert!(is_fragmented_mp4(frag));
+        assert!(!is_fragmented_mp4(b""));
+        assert!(!is_fragmented_mp4(b"not an mp4 at all"));
+        // A zero-length box would otherwise spin forever.
+        assert!(!is_fragmented_mp4(b"\x00\x00\x00\x00abcd\x00\x00\x00\x08moof"));
+    }
+
+    #[test]
+    fn fragment_audio_bytes_converts_and_is_idempotent() {
+        if !tool_on_path("ffmpeg") {
+            eprintln!("skipping fragment_audio_bytes_converts_and_is_idempotent: no ffmpeg");
+            return;
+        }
+        let dir = test_scratch_dir("fragbytes");
+        let tone = gen_tone(&dir, 6);
+        let plain = fs::read(&tone).unwrap();
+        assert!(!is_fragmented_mp4(&plain), "fixture should start unfragmented");
+
+        let out = fragment_audio_bytes(&plain).expect("fragment");
+        assert!(is_fragmented_mp4(&out), "output must carry fragments");
+        // A stream copy, so it stays about the same size — a re-encode or a
+        // truncation would show up here as a large swing.
+        let ratio = out.len() as f64 / plain.len() as f64;
+        assert!((0.9..1.2).contains(&ratio), "size ratio {ratio} suggests a re-encode");
+
+        // Re-running is a no-op the caller can rely on: the migration retries
+        // per episode and must not re-pay ffmpeg or stack fragments.
+        let again = fragment_audio_bytes(&out).expect("re-fragment");
+        assert!(is_fragmented_mp4(&again));
     }
 
     #[test]

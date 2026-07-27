@@ -378,6 +378,11 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/episodes/{id}/annotated", get(get_annotated))
         .route("/v2/episodes/{id}/recap", post(post_recap))
         .route("/v2/episodes/{id}/recap/audio", get(get_recap_audio))
+        .route(
+            "/v2/audio/fragment",
+            post(post_audio_fragment)
+                .layer(axum::extract::DefaultBodyLimit::max(96 * 1024 * 1024)),
+        )
         .route("/v2/events/heard", post(post_heard))
         .route("/v2/events/watched", post(post_watched))
         .route("/v2/events/session", post(post_events_session))
@@ -2063,6 +2068,34 @@ async fn post_capture_chunk(
     let written =
         manager.append_chunk(&q.capture_id, &q.segment_id, q.media_time_ms, q.rate, &body)?;
     Ok(Json(serde_json::json!({ "bytes": written })))
+}
+
+/// `POST /v2/audio/fragment` — remux audio bytes into a **fragmented** MP4.
+///
+/// Bytes in, bytes out. Deliberately stateless and episode-agnostic, because
+/// the caller is migrating audio that lives in the user's Google Drive and has
+/// no local presence at all — and because the daemon must not learn to talk to
+/// Drive (it holds no cloud credential and does no outbound I/O). The client
+/// downloads, hands the bytes here, and uploads the result back. The
+/// credential stays where it belongs and the daemon just runs ffmpeg.
+///
+/// A stream copy: no re-encode, no quality loss. Already-fragmented input is
+/// returned untouched, so a re-run costs one structural check.
+async fn post_audio_fragment(
+    body: axum::body::Bytes,
+) -> Result<axum::response::Response, ApiError> {
+    use axum::response::IntoResponse;
+    if body.is_empty() {
+        return Err(ApiError::bad_request("empty body"));
+    }
+    if condense::is_fragmented_mp4(&body) {
+        return Ok(([(axum::http::header::CONTENT_TYPE, "audio/mp4")], body).into_response());
+    }
+    let out = tokio::task::spawn_blocking(move || condense::fragment_audio_bytes(&body))
+        .await
+        .map_err(|e| ApiError::internal(format!("fragment task: {e}")))?
+        .map_err(|e| ApiError::internal(format!("fragment: {e}")))?;
+    Ok(([(axum::http::header::CONTENT_TYPE, "audio/mp4")], out).into_response())
 }
 
 #[derive(Deserialize)]
