@@ -33,8 +33,8 @@ function CurveSkeleton() {
       </div>
       <div className="h-32 w-full rounded-[10px] bg-gradient-to-t from-surface-2/70 to-surface-2/20" />
       <div className="flex justify-between text-xs text-muted">
-        <span>can wait</span>
-        <span>urgent</span>
+        <span>remembered</span>
+        <span>forgotten</span>
       </div>
     </section>
   );
@@ -149,6 +149,12 @@ export default function UrgencyCurve({ lang, mode }: Props) {
       <div className="flex flex-wrap items-baseline gap-x-2">
         <h2 className="text-sm font-medium text-muted">Waiting for review</h2>
         <span className="text-sm tabular-nums text-text">{data.backlogSize}</span>
+        <span
+          className="cursor-help text-xs text-muted/70 decoration-dotted underline-offset-2 hover:underline"
+          title="Every word you're tracking, placed by how faded it is right now — left is freshly recalled, right is gone. The count beside the heading is just the part past the review line. Reviewing a word sends it to the far left, so the whole shape drifts leftwards as you work through it."
+        >
+          how faded your words are
+        </span>
         {daysToClear !== null ? (
           <span className="ml-auto text-xs text-muted">
             ~{daysToClear} day{daysToClear === 1 ? "" : "s"} to clear at your current pace
@@ -199,9 +205,13 @@ export default function UrgencyCurve({ lang, mode }: Props) {
           </AreaChart>
         </ResponsiveContainer>
       </div>
+      {/* Named for what the axis MEASURES, not for what to do about it. The
+          x quantity is recall deficit, so "can wait / urgent" described a
+          scheduler decision the curve no longer plots — and the whole point of
+          the fixed axis is watching words travel leftwards as you review. */}
       <div className="flex justify-between text-xs text-muted" aria-hidden>
-        <span>can wait</span>
-        <span>urgent</span>
+        <span>remembered</span>
+        <span>forgotten</span>
       </div>
     </section>
   );
