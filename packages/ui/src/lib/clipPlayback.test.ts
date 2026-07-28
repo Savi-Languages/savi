@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   EpisodeAudioCache,
   fetchClip,
+  playClip,
   readEpisodeAudioMeta,
   type RangeFetcher,
 } from "./clipPlayback";
@@ -132,5 +133,76 @@ describe("EpisodeAudioCache", () => {
     const results = await Promise.all([cache.get("ep2", bad as never), cache.get("ep2", bad as never)]);
     expect(results).toEqual([null, null]);
     expect(bad).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("playClip rebases the clip to time zero", () => {
+  /** A SourceBuffer/MediaSource pair thin enough to observe what playClip does
+   *  to the timeline. jsdom has no MSE, so the contract is asserted here. */
+  function fakeMse() {
+    const appended: Uint8Array[] = [];
+    const sb = {
+      timestampOffset: 0,
+      appendBuffer(chunk: Uint8Array) {
+        appended.push(chunk);
+        queueMicrotask(() => sb.dispatch("updateend"));
+      },
+      listeners: {} as Record<string, Array<() => void>>,
+      addEventListener(n: string, f: () => void) {
+        (sb.listeners[n] ??= []).push(f);
+      },
+      dispatch(n: string) {
+        for (const f of sb.listeners[n] ?? []) f();
+        sb.listeners[n] = [];
+      },
+    };
+    const media = {
+      readyState: "open",
+      addSourceBuffer: () => sb,
+      endOfStream: vi.fn(),
+      addEventListener(_n: string, f: () => void) {
+        queueMicrotask(f); // sourceopen
+      },
+    };
+    return { sb, media, appended };
+  }
+
+  it("shifts the fetched fragment to 0 and seeks relative to it", async () => {
+    // The founder's bug: a fragment from 91 s into an episode carries ~91 s
+    // timestamps, so the buffer held 2 s of audio behind a 91-second void.
+    // WebKit tried to play the hole and the result stuttered into
+    // unintelligibility. Rebasing makes the buffer contiguous from sample 0.
+    const { sb, media, appended } = fakeMse();
+    const g = globalThis as unknown as Record<string, unknown>;
+    const prevMs = g.MediaSource;
+    const prevUrl = g.URL;
+    g.MediaSource = function () {
+      return media;
+    };
+    g.URL = { createObjectURL: () => "blob:x", revokeObjectURL: () => {} };
+
+    const audio = {
+      currentTime: 0,
+      src: "",
+      play: vi.fn(async () => {}),
+      pause: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    } as unknown as HTMLAudioElement;
+
+    await playClip(
+      { init: new Uint8Array([1]), fragments: new Uint8Array([2]), fragmentStartMs: 90_883 },
+      90_920,
+      92_260,
+      audio,
+    );
+
+    // The whole fix: the appended media is moved back to the origin...
+    expect(sb.timestampOffset).toBeCloseTo(-90.883, 3);
+    // ...so the seek is a fraction of a second in, not 91 seconds in.
+    expect(audio.currentTime).toBeCloseTo(0.037, 3);
+    expect(appended).toHaveLength(2); // init, then the fragments
+    g.MediaSource = prevMs;
+    g.URL = prevUrl;
   });
 });

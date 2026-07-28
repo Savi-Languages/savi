@@ -173,14 +173,30 @@ export async function playClip(
 
   await onceEvent(media, "sourceopen");
   const sb = media.addSourceBuffer(CLIP_MIME);
+
+  // SHIFT THE CLIP TO TIME ZERO.
+  //
+  // A fragment from 91 seconds into an episode carries presentation timestamps
+  // of ~91 s. Appended as-is, the buffer holds two seconds of audio preceded by
+  // a 91-second void, and WebKit — far stricter about leading gaps than
+  // Chromium — tries to play the hole: the result stutters and breaks up badly
+  // enough to be unintelligible, which is exactly what the founder heard.
+  //
+  // `timestampOffset` rebases the appended media so the fetched fragment starts
+  // at 0 and the buffer is contiguous from the first sample. Every time below
+  // is therefore relative to the fragment, not the episode.
+  sb.timestampOffset = -clip.fragmentStartMs / 1000;
+
   await appendChunk(sb, clip.init);
   await appendChunk(sb, clip.fragments);
   if (media.readyState === "open") media.endOfStream();
 
-  audio.currentTime = startMs / 1000;
+  // Relative to the rebased timeline. The fetched fragment begins at or before
+  // the line, so this is >= 0 and usually a fraction of a second.
+  audio.currentTime = Math.max(0, (startMs - clip.fragmentStartMs) / 1000);
   // Stop at the end of the LINE, not the end of the fetched fragments — the
   // range deliberately overshoots on both sides.
-  const endSec = endMs / 1000;
+  const endSec = (endMs - clip.fragmentStartMs) / 1000;
   const onTime = () => {
     if (audio.currentTime >= endSec) {
       audio.removeEventListener("timeupdate", onTime);

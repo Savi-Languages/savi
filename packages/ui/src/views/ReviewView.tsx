@@ -178,12 +178,27 @@ export default function ReviewView({ onBack, embedded }: Props) {
       sources.map(async (source) => [source, await resolveEncounterLine(source, sidecars)] as const),
     ).then((pairs) => {
       if (cancelled) return;
-      setLines(new Map(pairs.filter((p): p is [string, ResolvedLine] => p[1] !== null)));
+      const resolved = pairs.filter((p): p is [string, ResolvedLine] => p[1] !== null);
+      setLines(new Map(resolved));
+
+      // Warm the per-episode index while the user is reading the first card.
+      // Two of the three round trips a clip needs (init segment + fragment
+      // index) are per-EPISODE, so paying them on the first `o` press is what
+      // made the first play feel slow. They are ~68 KB per episode and a
+      // session spans only a handful.
+      if (clipSupported) {
+        const seen = new Set<string>();
+        for (const [, line] of resolved) {
+          if (seen.has(line.episode.id)) continue;
+          seen.add(line.episode.id);
+          void clipCache.get(line.episode.id, episodeRangeFetcher(line.episode));
+        }
+      }
     });
     return () => {
       cancelled = true;
     };
-  }, [cards, sidecars]);
+  }, [cards, sidecars, clipCache, clipSupported]);
 
   /** The example line for a card, once resolved. */
   const lineFor = useCallback(
