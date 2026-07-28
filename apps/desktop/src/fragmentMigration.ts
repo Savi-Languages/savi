@@ -20,7 +20,13 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
-import { api, drive as driveSingleton, getAudioSync, updateAudioSync } from "@savi/ui";
+import {
+  api,
+  drive as driveSingleton,
+  getAudioSync,
+  setDriveSyncStatus,
+  updateAudioSync,
+} from "@savi/ui";
 import type { DriveClient, DriveFile, SaviAppProperties } from "@savi/ui";
 
 /** Does this MP4 already carry fragments (`moof`)? Structural, matching the
@@ -152,17 +158,32 @@ export function startFragmentMigration(deps?: FragmentMigrationDeps): () => void
         const settings = getAudioSync();
         // `null`/absent = never run. A different Drive means different files,
         // so a reconnect legitimately re-runs.
-        if (!settings.enabled || settings.fragmentMigratedAtMs) return;
+        if (!settings.enabled) return;
+        if (settings.fragmentMigratedAtMs) {
+          // Already done on a previous launch — say so, rather than leaving
+          // the user with no way to tell it ever happened.
+          setDriveSyncStatus({ fragmentMigration: "done" });
+          return;
+        }
         if (!api.token) return;
+
+        setDriveSyncStatus({ fragmentMigration: "running" });
         const d = deps ?? tauriMigrationDeps();
         const result = await fragmentDriveAudio(d);
-        if (result.converted > 0 || result.failed > 0) {
-          console.info(
-            `savi: fragmented ${result.converted} Drive audio file(s), ${result.failed} failed`,
-          );
-        }
+        setDriveSyncStatus({
+          // "done" only on a clean pass — the same rule the stamp follows, so
+          // the UI can never claim completion the flag does not back.
+          fragmentMigration: result.completed ? "done" : "idle",
+          fragmentConverted: result.converted,
+          fragmentFailed: result.failed,
+        });
+        console.info(
+          `savi: audio migration — ${result.converted} converted, ` +
+            `${result.alreadyFragmented} already fragmented, ${result.failed} failed`,
+        );
       } catch {
         // Never block startup on this; the next launch retries.
+        setDriveSyncStatus({ fragmentMigration: "idle" });
       }
     })();
   }, STARTUP_DELAY_MS);

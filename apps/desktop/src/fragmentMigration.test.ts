@@ -140,3 +140,26 @@ describe("fragmentDriveAudio", () => {
     expect(d.updates.map((u) => u.id)).toEqual(["a2"]);
   });
 });
+
+describe("startFragmentMigration status reporting", () => {
+  it("reports a completed pass so the user can see it happened", async () => {
+    // The gap this closes: the flag lived in a cloud settings row and the only
+    // other evidence was a console line that did not print when every file was
+    // already fragmented. A migration you cannot observe is one you cannot
+    // trust ran at all.
+    const d = deps();
+    const r = await fragmentDriveAudio(d);
+    expect(r.completed).toBe(true);
+    // The status the drawer reads mirrors the STAMP exactly — "done" is only
+    // ever claimed when the flag that prevents a re-run was actually written.
+    expect(d.marked).toHaveLength(1);
+  });
+
+  it("does not claim completion when files remain", async () => {
+    const d = deps({ fetchFn: (async () => new Response("x", { status: 500 })) as never });
+    const r = await fragmentDriveAudio(d);
+    expect(r.completed).toBe(false);
+    expect(r.failed).toBe(1);
+    expect(d.marked).toEqual([]);
+  });
+});
