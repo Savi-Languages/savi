@@ -1,0 +1,110 @@
+# The show-selector simulation (SV-30)
+
+> Given a show season's subtitles and your current word state, predict what
+> watching it would do to your vocabulary — before you commit to the show.
+> This page specifies the algorithm implemented in
+> `crates/savi-core/src/simulate.rs` (`simulate_show`) and the helpers it adds
+> to `review.rs`. The serving endpoint is
+> [`POST /v2/shows/simulate`](cloud-api/post-shows-simulate.md); the scheduling
+> model it builds on is [`review-algorithm.md`](review-algorithm.md).
+
+## Inputs
+
+- **The deck** — the user's current FSRS state, folded from their real event
+  history exactly as every review route folds it (`Deck::fold`). Nothing about
+  the simulation is stored back into events; results tables are derived and
+  deletable.
+- **The corpus** — one `EpisodeCorpus` per episode, in season order:
+  - `lemmaCounts`: analyzer-reportable lemma → occurrence count (from the
+    subtitle cues, same `reportable_lemmas` seam every ingest route uses);
+  - `tokenCount`: RAW whitespace tokens, function words included;
+  - `speakingMs`: overlap-merged cue time (`subtitle::speaking_time_ms` — no
+    padding, no gap-joining, silences excluded);
+  - `runtimeMinutes`: TMDB episode runtime.
+- **Params** — `reviewsPerDay` (words/day; the prefill comes from the user's
+  measured review throughput), `viewMinutesPerDay` (show RUNTIME watched per
+  day), `nowMs` (day-0 instant; core takes it as input and never reads a
+  clock), `seed`.
+
+## The day loop
+
+Episodes are attributed to days by cumulative runtime at `viewMinutesPerDay`
+per day — an episode belongs to the day its cumulative runtime *finishes*, so
+`simDays = ceil(totalRuntime / viewMinutesPerDay)` and an episode longer than
+the daily budget lands days later.
+
+Two decks run through the same loop:
+
+- **combined** — reviews + watching;
+- **counterfactual** — the same reviews only, never any watch encounter.
+
+Each simulated day `d` (instant `t_d = nowMs + d·DAY_MS`):
+
+1. **Review session** (both runs, identical sizes and seeds). The session size
+   comes from a carry accumulator over `reviewsPerDay` (12.5/day alternates
+   12/13). Selection is `assemble_session` over the FULL deck — the exact
+   urgency ranking, backlog-based `t_alt`, and seeded vicinity shuffle the
+   real reviewer uses, with the same proper-noun exclusion seam. The day seed
+   is `mix64(seed ^ d)` (sequential raw seeds alias in the xorshift shuffle).
+   For each selected word, each presentable sense (≤ `SENSE_CAP`) receives the
+   **expected-value review** `apply_expected_review`:
+   - first graded review (`reviews == 0`): the r-weighted blend of the Good
+     and Again *initial* states — mirroring `apply_review`, which REPLACES
+     encounter-seeded state on first grade;
+   - otherwise: `S ← r·S_success + (1−r)·S_lapse`
+     (`expected_post_review_stability`, pre-update difficulty) and
+     `D ← r·next_difficulty(D, Good) + (1−r)·next_difficulty(D, Again)`;
+   - anchor reset and `reviews += 1` as in a real review, plus the fold's
+     cross-direction production touch (weight `cross_from_comprehension`).
+2. **Watching** (combined run only). For each episode watched on `d`:
+   - **known-% accumulates FIRST**: `num += count · recall_probability(lemma,
+     t_d)`, `den += count` over the episode's lemma counts — recall at the
+     moment of watching, before the episode's own exposure credit;
+   - then every occurrence applies `apply_watch_exposure` — the fold's exact
+     Bare-context path (both directions, `bare = 0.20` weight scaled by
+     retrievability, partial anchor move). Repeats at the same instant
+     self-damp through the partial anchor + the FSRS spacing effect, so
+     within-episode repetition is handled with no extra rule.
+
+## Outputs
+
+- **`knownRatio`** — `num / den`: token-weighted expected recall over the
+  season, over *reportable* tokens only (function words carry no tracked
+  state; the raw-token WPM below deliberately uses a different count).
+- **`gained`** — the show's attributable vocabulary gain:
+
+  ```text
+  gained = (known(combined) − known(start)) − (known(cf) − known(start))
+  ```
+
+  intersected with the corpus lemma set and the proper-noun exclusion.
+  `known` is `known_lemmas`: every presentable comprehension sense at
+  stability ≥ 21 days (`MATURE_STABILITY_DAYS` — Anki's maturity line and the
+  bar the rest of savi already calls Known). Subtracting the counterfactual
+  removes words your reviews would have matured anyway, so two shows can be
+  compared on what *they* contribute. Each gain carries its governing-sense
+  end stability; the cloud tags gains with frequency band and supersense
+  (Spanish only) for the distribution panel.
+- **`wordsPerMinute`** — raw tokens ÷ merged speaking minutes. Speaking time,
+  not runtime: silences don't dilute the number, so a dense show reads fast
+  even when it is half quiet.
+- The cloud computes **gain per hour** as `gained / (Σ runtimeMinutes / 60)` —
+  RUNTIME hours (re-watches vary per person; runtime doesn't).
+
+## Determinism
+
+Same deck + corpus + params ⇒ byte-identical outcome: `nowMs` and `seed` are
+inputs, corpus iteration follows input order, the only randomness is the
+seeded vicinity shuffle, and the gain list is sorted before returning. This is
+what makes "Re-do simulation" meaningful — a changed result reflects changed
+word data or algorithms, never noise.
+
+## Cost
+
+Per day: one `assemble_session` per run (O(|deck| log |deck|)) plus the day's
+occurrence counts. Two runs over `simDays ≈ ceil(runtime/budget)` days ≈ a few
+million float ops for a 20k-lemma deck and a full season — well under a second
+in Rust. This is why the issue's dis-preferred static estimation (project from
+current Recall/Stability without a day loop) was NOT taken: the full
+simulation is affordable, and it is the only way review scheduling, retention
+decline, and watching interact honestly.

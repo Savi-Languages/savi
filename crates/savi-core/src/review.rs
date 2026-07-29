@@ -15,7 +15,7 @@ use crate::encounter::{EncounterContext, TokenEncounter};
 use crate::event::now_ms;
 
 /// One epoch day in milliseconds.
-const DAY_MS: i64 = 86_400_000;
+pub(crate) const DAY_MS: i64 = 86_400_000;
 
 /// Earliest instant an event may claim and still be believed: 2020-01-01.
 ///
@@ -610,9 +610,10 @@ impl Deck {
 impl LemmaCards {
     /// Route an implicit event to its sense pair(s); seed states on first
     /// contact, seeding new real senses from the UNKNOWN_SENSE placeholder so
-    /// pre-gloss word-form familiarity transfers.
+    /// pre-gloss word-form familiarity transfers. Crate-visible for the SV-30
+    /// simulation, which replays the fold's cross-direction review touch.
     #[allow(clippy::too_many_arguments)]
-    fn touch(
+    pub(crate) fn touch(
         &mut self,
         sense: Option<&str>,
         label: Option<&str>,
@@ -726,6 +727,65 @@ pub fn expected_post_review_stability(state: &PairState, at_ms: i64) -> f64 {
 pub fn urgency(state: &PairState, now_ms: i64, t_alt_ms: i64) -> f64 {
     expected_post_review_stability(state, now_ms)
         - expected_post_review_stability(state, t_alt_ms.max(now_ms))
+}
+
+/// Deterministic expected-value review update — the simulation's stand-in for
+/// [`PairState::apply_review`] when the grade is not observed (SV-30 show
+/// simulation). Mirrors `apply_review`'s two branches, weighted by the
+/// retrieval probability `r` at `at_ms`:
+///
+/// - first graded review (`reviews == 0`): the real update *replaces* the
+///   encounter-seeded state with the grade's initial state, so the expectation
+///   blends the Good and Again initial states rather than running the
+///   seasoned-card formulas;
+/// - otherwise: stability becomes [`expected_post_review_stability`] (the same
+///   r-weighted success/lapse blend the urgency model already uses, computed
+///   from the pre-update difficulty), and difficulty the r-weighted blend of
+///   the Good and Again difficulty updates.
+///
+/// Anchor and review-count bookkeeping match a real review.
+pub fn apply_expected_review(state: &mut PairState, at_ms: i64) {
+    let r = retrievability(state, at_ms);
+    if state.reviews == 0 {
+        state.stability = r * initial_stability(3) + (1.0 - r) * initial_stability(1);
+        state.difficulty = r * initial_difficulty(3) + (1.0 - r) * initial_difficulty(1);
+    } else {
+        state.stability = expected_post_review_stability(state, at_ms);
+        state.difficulty = r * next_difficulty(state.difficulty, 3)
+            + (1.0 - r) * next_difficulty(state.difficulty, 1);
+    }
+    state.anchor_ms = at_ms;
+    state.reviews += 1;
+}
+
+/// One simulated watch occurrence of `lemma` at `at_ms` — the exact
+/// Bare-context path of [`Deck::fold`]: both directions, `bare` weight scaled
+/// by retrievability, partial anchor move, seeding the [`UNKNOWN_SENSE`]
+/// placeholder on first contact. Surface/form bookkeeping (`encountered_as`,
+/// `surface_case`) is skipped — the simulation never prompts with a form.
+pub fn apply_watch_exposure(deck: &mut Deck, lemma: &str, at_ms: i64, weights: &DepthWeights) {
+    for dir in [Direction::Comprehension, Direction::Production] {
+        let cards = deck.cards.entry((lemma.to_string(), dir)).or_default();
+        cards.touch(None, None, weights.bare, false, 0.0, at_ms, true);
+    }
+}
+
+/// One lemma's slice of [`proficiency_map`]: exposure-weighted mean
+/// retrievability of its comprehension senses, 0.0 for a lemma the deck has
+/// never met. The simulation's known-% accumulator calls this per corpus
+/// token, so it avoids materializing the full map every simulated day.
+pub fn recall_probability(deck: &Deck, lemma: &str, now_ms: i64) -> f64 {
+    let Some(cards) = deck.cards.get(&(lemma.to_string(), Direction::Comprehension)) else {
+        return 0.0;
+    };
+    let mut num = 0.0f64;
+    let mut den = 0.0f64;
+    for (key, state) in cards.senses.iter() {
+        let w = (cards.exposure.get(key).copied().unwrap_or(0) + 1) as f64;
+        num += w * retrievability(state, now_ms);
+        den += w;
+    }
+    if den > 0.0 { num / den } else { 0.0 }
 }
 
 /// One selected session card.
@@ -2152,6 +2212,101 @@ mod tests {
         assert_eq!(bins.len(), 4);
         assert_eq!(bins.iter().map(|b| b.count).sum::<u64>(), 8);
         assert!(backlog > 0);
+    }
+
+    // ---- simulation helpers (SV-30) ---------------------------------------
+
+    #[test]
+    fn expected_review_first_grade_blends_the_initial_states() {
+        // Encounter-seeded card (reviews == 0): a real first review REPLACES
+        // the seeded guess with the grade's initial state, so the expected
+        // version must blend the Good and Again initial states by r — not run
+        // the seasoned-card update.
+        let at = EPOCH + 10 * DAY_MS;
+        let mut s = PairState::seeded_at(EPOCH);
+        let r = retrievability(&s, at);
+        apply_expected_review(&mut s, at);
+        let want_s = r * initial_stability(3) + (1.0 - r) * initial_stability(1);
+        let want_d = r * initial_difficulty(3) + (1.0 - r) * initial_difficulty(1);
+        assert!((s.stability - want_s).abs() < 1e-9, "got {}", s.stability);
+        assert!((s.difficulty - want_d).abs() < 1e-9, "got {}", s.difficulty);
+        assert_eq!(s.anchor_ms, at);
+        assert_eq!(s.reviews, 1);
+    }
+
+    #[test]
+    fn expected_review_sits_between_again_and_good_outcomes() {
+        let at = EPOCH + 30 * DAY_MS;
+        let base = PairState { stability: 10.0, difficulty: 5.0, anchor_ms: EPOCH, reviews: 2 };
+        let mut expected = base;
+        apply_expected_review(&mut expected, at);
+        let mut good = base;
+        good.apply_review(3, at);
+        let mut again = base;
+        again.apply_review(1, at);
+        assert!(expected.stability > again.stability, "{} vs {}", expected.stability, again.stability);
+        assert!(expected.stability < good.stability, "{} vs {}", expected.stability, good.stability);
+        // Again pushes difficulty up, Good reverts it slightly down; the
+        // expectation lands strictly between.
+        assert!(expected.difficulty > good.difficulty);
+        assert!(expected.difficulty < again.difficulty);
+        assert_eq!(expected.anchor_ms, at);
+        assert_eq!(expected.reviews, 3);
+    }
+
+    #[test]
+    fn watch_exposure_seeds_unknown_lemmas_in_both_directions() {
+        let mut deck = Deck::default();
+        apply_watch_exposure(&mut deck, "nube", EPOCH, &w());
+        for dir in [Direction::Comprehension, Direction::Production] {
+            let cards = deck.cards.get(&("nube".to_string(), dir)).expect("card seeded");
+            assert!(cards.senses.contains_key(UNKNOWN_SENSE));
+            assert_eq!(cards.exposure.get(UNKNOWN_SENSE), Some(&1));
+        }
+    }
+
+    #[test]
+    fn watch_exposure_matches_the_folds_bare_path() {
+        // A deck built by fold from one bare encounter and one produced by
+        // apply_watch_exposure must agree exactly — same seeding, same update
+        // rule — or the simulation drifts from what real watching would do.
+        let encounters = vec![enc("nube", EncounterContext::Bare, None, DAY_MS)];
+        let folded = Deck::fold("es", &encounters, &[], w(), identity);
+        let mut manual = Deck::default();
+        apply_watch_exposure(&mut manual, "nube", EPOCH + DAY_MS, &w());
+        for dir in [Direction::Comprehension, Direction::Production] {
+            let f = folded.cards[&("nube".to_string(), dir)].senses[UNKNOWN_SENSE];
+            let m = manual.cards[&("nube".to_string(), dir)].senses[UNKNOWN_SENSE];
+            assert_eq!(f, m, "direction {dir:?}");
+        }
+    }
+
+    #[test]
+    fn watch_exposure_same_instant_repeats_do_not_stack() {
+        let mut deck = Deck::default();
+        let at = EPOCH + DAY_MS;
+        apply_watch_exposure(&mut deck, "nube", at, &w());
+        let s0 = deck.cards[&("nube".to_string(), Direction::Comprehension)].senses[UNKNOWN_SENSE];
+        apply_watch_exposure(&mut deck, "nube", at, &w());
+        let s1 = deck.cards[&("nube".to_string(), Direction::Comprehension)].senses[UNKNOWN_SENSE];
+        assert_eq!(s0, s1, "same-instant bare repeat must be a no-op on state");
+    }
+
+    #[test]
+    fn recall_probability_matches_proficiency_map() {
+        let encounters = vec![
+            enc("nube", EncounterContext::Glossed, Some("cloud"), DAY_MS),
+            enc("nube", EncounterContext::Bare, None, 2 * DAY_MS),
+            enc("sol", EncounterContext::Bare, None, DAY_MS),
+        ];
+        let deck = Deck::fold("es", &encounters, &[], w(), identity);
+        let now = EPOCH + 5 * DAY_MS;
+        let map = proficiency_map(&deck, now);
+        for lemma in ["nube", "sol"] {
+            let got = recall_probability(&deck, lemma, now);
+            assert!((got - map[lemma]).abs() < 1e-12, "{lemma}: {got} vs {}", map[lemma]);
+        }
+        assert_eq!(recall_probability(&deck, "nunca_vista", now), 0.0);
     }
 
     // ---- wire format ------------------------------------------------------
