@@ -106,3 +106,19 @@ truncate the wav — without that, the safety net would shred a capture into
 previous one, which is how a lost `segment-end` self-heals.
 
 This bounds the cost of any single dropped op to about 5 seconds.
+
+## Liveness: an abandoned segment is closed (0.33.0)
+
+The keepalive gives the daemon something it never had — a way to tell a client
+that is still watching from one that has gone. If an open segment hears nothing
+for **60 s**, the recorder closes it.
+
+Without this the tap records into the abandoned segment until the session is
+finished, and `media_start + audio_ms * rate` claims all of it as covered
+audio. That is how an episode reached 48% digital silence.
+
+**Armed adaptively.** The timeout applies only after a client has repeated its
+open segment at least once, proving it speaks the keepalive protocol. An older
+extension paired with a newer daemon therefore keeps its previous behaviour
+rather than having every capture chopped a minute in — version skew here would
+be worse than the bug.

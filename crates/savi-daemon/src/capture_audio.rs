@@ -16,6 +16,15 @@
 //! sessions, and pause/seek gaps never enter the audio. An inactivity
 //! watchdog stops the tap after [`WATCHDOG`] without an open segment or a
 //! command; the routes re-arm it on the next op.
+//!
+//! Two protections against a client that stops talking, which is the failure
+//! that silently ruined real captures:
+//!
+//! - a `Begin` repeating the segment already open is a NO-OP, so the client
+//!   can re-assert it every few seconds without truncating the wav;
+//! - an open segment whose client has said nothing for [`SEGMENT_LIVENESS`] is
+//!   CLOSED rather than recorded into indefinitely — armed only once a client
+//!   has proven it sends keepalives, so older extensions are unaffected.
 
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -131,6 +140,22 @@ impl WavWriter {
 /// playback-state op re-arms the engine through the routes.
 const WATCHDOG: Duration = Duration::from_secs(600);
 
+/// How long an OPEN segment may go without a word from the client before the
+/// recorder assumes the client is gone and closes it.
+///
+/// The client re-asserts its open segment every 5 s (0.33.0), so silence for a
+/// full minute means it has stopped talking: the tab closed, the extension was
+/// reloaded, the page navigated away. Without this the tap records into that
+/// abandoned segment until the session is finished — and because a take's
+/// coverage is `media_start + audio_ms * rate`, every one of those minutes is
+/// then claimed as covered audio.
+///
+/// Armed ADAPTIVELY: see `keepalive_protocol` in the run loop. A client that
+/// has never sent a keepalive is never subject to this, so an older extension
+/// paired with a newer daemon keeps its old behaviour instead of having every
+/// capture chopped a minute in.
+const SEGMENT_LIVENESS: Duration = Duration::from_secs(60);
+
 const IDLE_POLL: Duration = Duration::from_millis(20);
 
 /// Called on the engine thread whenever a segment's wav file closes:
@@ -197,16 +222,29 @@ impl AudioEngine {
         source: Box<dyn CaptureSource>,
         on_segment_closed: SegmentClosed,
     ) -> Result<(), CaptureError> {
-        self.start_with_watchdog(capture_id, hint, source, on_segment_closed, WATCHDOG)
+        self.start_with_timeouts(capture_id, hint, source, on_segment_closed, WATCHDOG, SEGMENT_LIVENESS)
     }
 
+    #[cfg(test)]
     fn start_with_watchdog(
+        &self,
+        capture_id: &str,
+        hint: Option<String>,
+        source: Box<dyn CaptureSource>,
+        on_segment_closed: SegmentClosed,
+        watchdog: Duration,
+    ) -> Result<(), CaptureError> {
+        self.start_with_timeouts(capture_id, hint, source, on_segment_closed, watchdog, SEGMENT_LIVENESS)
+    }
+
+    fn start_with_timeouts(
         &self,
         capture_id: &str,
         hint: Option<String>,
         mut source: Box<dyn CaptureSource>,
         on_segment_closed: SegmentClosed,
         watchdog: Duration,
+        liveness: Duration,
     ) -> Result<(), CaptureError> {
         let mut inner = self.inner.lock().unwrap();
         if let Some(active) = inner.as_ref() {
@@ -233,7 +271,9 @@ impl AudioEngine {
         let thread_shared = shared.clone();
         std::thread::Builder::new()
             .name("savi-capture-audio".into())
-            .spawn(move || run_loop(source, cmd_rx, thread_shared, on_segment_closed, watchdog))
+            .spawn(move || {
+                run_loop(source, cmd_rx, thread_shared, on_segment_closed, watchdog, liveness)
+            })
             .map_err(|e| CaptureError::Unavailable(format!("audio thread spawn failed: {e}")))?;
 
         *inner = Some(Active {
@@ -350,9 +390,18 @@ fn run_loop(
     shared: Arc<Shared>,
     on_closed: SegmentClosed,
     watchdog: Duration,
+    liveness: Duration,
 ) {
     let mut open: Option<OpenSegment> = None;
     let mut last_activity = Instant::now();
+    // Last time the CLIENT said anything about segments. Distinct from
+    // `last_activity`, which audio chunks also refresh — the tap keeps
+    // delivering samples long after the client has gone, so it cannot answer
+    // "is anyone still driving this?".
+    let mut last_client_op = Instant::now();
+    // Set once a client repeats its open segment, proving it speaks the
+    // keepalive protocol. Only then can silence be read as absence.
+    let mut keepalive_protocol = false;
 
     loop {
         loop {
@@ -367,6 +416,8 @@ fn run_loop(
                     // seconds — turning a safety net into shredded audio.
                     if open.as_ref().is_some_and(|s| s.segment_id == segment_id) {
                         last_activity = Instant::now();
+                        last_client_op = Instant::now();
+                        keepalive_protocol = true;
                         continue;
                     }
                     // A genuinely new start implicitly closes the previous
@@ -378,10 +429,12 @@ fn run_loop(
                         writer: None,
                     });
                     last_activity = Instant::now();
+                    last_client_op = Instant::now();
                 }
                 Ok(Cmd::End) => {
                     close_segment(&mut open, &on_closed);
                     last_activity = Instant::now();
+                    last_client_op = Instant::now();
                 }
                 Ok(Cmd::Stop) | Err(TryRecvError::Disconnected) => {
                     close_segment(&mut open, &on_closed);
@@ -433,6 +486,23 @@ fn run_loop(
             open = None;
         }
         if open.is_some() && got_audio {
+            last_activity = Instant::now();
+        }
+
+        // LIVENESS: an open segment whose client has stopped talking is
+        // abandoned. Close it rather than recording into it until the session
+        // finishes — that audio is silence (the tab is gone) and would be
+        // claimed as covered, which is how one episode ended up 48% silent.
+        //
+        // Only once the client has proven it sends keepalives; an older
+        // extension that never does must keep its old behaviour rather than
+        // have every capture chopped a minute in.
+        if keepalive_protocol && open.is_some() && last_client_op.elapsed() >= liveness {
+            eprintln!(
+                "savi: no segment ops for {}s — closing the abandoned segment",
+                liveness.as_secs()
+            );
+            close_segment(&mut open, &on_closed);
             last_activity = Instant::now();
         }
 
@@ -716,6 +786,91 @@ mod tests {
         // one — that is how a lost segment-end self-heals.
         assert!(begin(5, "s1").applied);
         wait_for("s0 to close", || closed.lock().unwrap().iter().any(|id| id == "s0"));
+        engine.stop("cap1");
+    }
+
+    /// An abandoned segment is closed instead of recorded into forever.
+    ///
+    /// Once the client has shown it sends keepalives, silence means it is
+    /// gone — the tab closed, the extension reloaded, the page navigated away.
+    /// The tap keeps delivering samples regardless, and every one of those
+    /// minutes would be claimed as covered audio by
+    /// `media_start + audio_ms * rate`.
+    #[test]
+    fn an_abandoned_segment_is_closed_once_the_client_goes_quiet() {
+        let dir = tempfile::tempdir().unwrap();
+        let closed: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = {
+            let closed = closed.clone();
+            Arc::new(move |id: &str, _b: u64| closed.lock().unwrap().push(id.to_string()))
+        };
+        let engine = AudioEngine::new();
+        engine
+            .start_with_timeouts(
+                "cap1",
+                None,
+                Box::new(EndlessSource { running: false }),
+                sink,
+                Duration::from_secs(600),
+                Duration::from_millis(80),
+            )
+            .unwrap();
+
+        let begin = |seq: u64, id: &str| {
+            engine.apply_ops(
+                "cap1",
+                seq,
+                [EngineOp::Begin { segment_id: id.into(), path: dir.path().join(format!("{id}.wav")) }],
+            )
+        };
+        assert!(begin(1, "s0").applied);
+        // A keepalive: this is what proves the client speaks the protocol.
+        assert!(begin(2, "s0").applied);
+
+        wait_for("the abandoned segment to close", || {
+            closed.lock().unwrap().iter().any(|id| id == "s0")
+        });
+        engine.stop("cap1");
+    }
+
+    /// A client that never sends keepalives keeps its OLD behaviour.
+    ///
+    /// Version skew is real: an older extension paired with a newer daemon
+    /// would otherwise have every capture chopped a minute in, which is far
+    /// worse than the problem being solved.
+    #[test]
+    fn a_client_that_never_keepalives_is_not_timed_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let closed: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = {
+            let closed = closed.clone();
+            Arc::new(move |id: &str, _b: u64| closed.lock().unwrap().push(id.to_string()))
+        };
+        let engine = AudioEngine::new();
+        engine
+            .start_with_timeouts(
+                "cap1",
+                None,
+                Box::new(EndlessSource { running: false }),
+                sink,
+                Duration::from_secs(600),
+                Duration::from_millis(50),
+            )
+            .unwrap();
+        // One start, never repeated — the pre-0.33.0 client shape.
+        assert!(engine
+            .apply_ops(
+                "cap1",
+                1,
+                [EngineOp::Begin { segment_id: "s0".into(), path: dir.path().join("s0.wav") }],
+            )
+            .applied);
+
+        std::thread::sleep(Duration::from_millis(250)); // well past the liveness window
+        assert!(
+            closed.lock().unwrap().is_empty(),
+            "a client that never keepalives must not be timed out"
+        );
         engine.stop("cap1");
     }
 
