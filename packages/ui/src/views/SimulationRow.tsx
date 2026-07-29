@@ -1,0 +1,287 @@
+// One watchlist row (SV-30): the summary line, and — expanded — the full
+// simulation detail with the gained-lemma distribution. No modals, per house
+// rule: expansion is inline, delete is the two-click armed idiom.
+
+import { useEffect, useState } from "react";
+import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { describeError } from "../lib/api";
+import { api } from "../lib/instances";
+import { formatRuntime, type WpmThreshold } from "../lib/showSim";
+import { generatedTile } from "../lib/showTile";
+import type { ShowSimulationDetail, ShowSimulationSummary } from "../lib/types";
+
+interface Props {
+  sim: ShowSimulationSummary;
+  wpm: WpmThreshold;
+  onDeleted(id: string): void;
+  /** Re-open the setup flow prefilled for this show+season. */
+  onRerun(sim: ShowSimulationSummary): void;
+}
+
+const KNOWN_RED_BELOW = 0.7;
+
+export function knownPctClass(knownRatio: number): string {
+  return knownRatio < KNOWN_RED_BELOW ? "text-danger" : "text-text";
+}
+
+function wpmClass(wordsPerMinute: number, wpm: WpmThreshold): string {
+  return wordsPerMinute > wpm.thresholdWpm ? "text-danger" : "text-text";
+}
+
+export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
+  const [open, setOpen] = useState(false);
+  const [detail, setDetail] = useState<ShowSimulationDetail | null>(null);
+  const [detailError, setDetailError] = useState<string | null>(null);
+
+  // The distribution loads on first expand — the list read stays light.
+  useEffect(() => {
+    if (!open || detail !== null) return;
+    let alive = true;
+    api
+      .getSimulation(sim.id)
+      .then((d) => alive && setDetail(d))
+      .catch((e) => alive && setDetailError(describeError(e)));
+    return () => {
+      alive = false;
+    };
+  }, [open, detail, sim.id]);
+
+  const tile = generatedTile(`tmdb:${sim.tmdbId}`, sim.title);
+  const tooFast = sim.wordsPerMinute > wpm.thresholdWpm;
+  const knownPct = Math.round(sim.knownRatio * 100);
+
+  return (
+    <li className="rounded-card border border-border bg-surface">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="flex w-full items-center gap-4 p-3 text-left transition-colors hover:bg-surface-2 md:p-4"
+      >
+        {/* Poster: the persisted CDN URL, else the deterministic tile. */}
+        {sim.posterUrl !== null ? (
+          <img
+            src={sim.posterUrl}
+            alt=""
+            className="h-20 w-14 shrink-0 rounded-md object-cover"
+            loading="lazy"
+          />
+        ) : (
+          <span
+            aria-hidden
+            style={{ background: tile.background }}
+            className="flex h-20 w-14 shrink-0 items-center justify-center rounded-md text-lg font-semibold text-white/80"
+          >
+            {tile.initials}
+          </span>
+        )}
+
+        <span className="min-w-0 flex-1">
+          <span className="flex flex-wrap items-baseline gap-x-2">
+            <span className="truncate text-[15px] font-medium text-text">{sim.title}</span>
+            <span className="text-sm text-muted">S{sim.seasonNumber}</span>
+            {sim.rating !== null && (
+              <span className="text-sm text-muted">★ {sim.rating.toFixed(1)}</span>
+            )}
+          </span>
+          <span className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-sm">
+            <span className={knownPctClass(sim.knownRatio)}>{knownPct}% known</span>
+            <span className={wpmClass(sim.wordsPerMinute, wpm)}>
+              {Math.round(sim.wordsPerMinute)} wpm
+            </span>
+            {/* The glossing choice rides the ROW: it changes what the known-%
+                means — glossed shows are ~fully comprehensible and the number
+                measures cognitive load; unglossed shows stand or fall on it. */}
+            <span className="rounded-full bg-surface-2 px-2 py-0.5 text-xs text-muted">
+              {sim.watchGlossed ? "glossed" : "unglossed"}
+            </span>
+            {tooFast && (
+              <span className="text-xs text-danger" role="note">
+                ⚠ fast speech
+              </span>
+            )}
+          </span>
+          <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted">
+            <span>{formatRuntime(sim.totalRuntimeMinutes)}</span>
+            <span aria-hidden>·</span>
+            <span>{sim.episodeCount} episodes</span>
+            {sim.genres.slice(0, 3).map((genre) => (
+              <span key={genre} className="rounded-full border border-border px-1.5 py-px">
+                {genre}
+              </span>
+            ))}
+          </span>
+        </span>
+
+        {/* The headline metric, prominent. */}
+        <span className="shrink-0 text-right">
+          <span className="block text-2xl font-semibold tabular-nums text-accent">
+            {sim.gainPerHour.toFixed(1)}
+          </span>
+          <span className="block text-xs text-muted">words/h gained</span>
+        </span>
+        <span className="text-xl text-muted" aria-hidden>
+          {open ? "▾" : "›"}
+        </span>
+      </button>
+
+      {open && (
+        <div className="flex flex-col gap-4 border-t border-border p-4">
+          {detailError !== null && (
+            <p className="text-sm text-danger">Couldn't load details — {detailError}</p>
+          )}
+          {detail === null && detailError === null && (
+            <p className="text-sm text-muted">Loading details…</p>
+          )}
+          {detail !== null && <Expanded detail={detail} wpm={wpm} />}
+
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => onRerun(sim)}
+              className="rounded-[10px] border border-border px-3 py-1.5 text-sm text-text transition-colors hover:border-accent hover:text-accent"
+            >
+              Re-run with current data
+            </button>
+            <DeleteSimulationButton id={sim.id} onDeleted={onDeleted} />
+          </div>
+        </div>
+      )}
+    </li>
+  );
+}
+
+function Expanded({ detail, wpm }: { detail: ShowSimulationDetail; wpm: WpmThreshold }) {
+  const ran = new Date(detail.createdAtMs);
+  return (
+    <>
+      <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-sm sm:grid-cols-3">
+        <div>
+          <dt className="text-muted">Expected gain</dt>
+          <dd className="text-text">
+            {detail.gainedCount} words over the season ({detail.gainPerHour.toFixed(1)}/h runtime)
+          </dd>
+        </div>
+        <div>
+          <dt className="text-muted">Natural comprehension</dt>
+          <dd className={knownPctClass(detail.knownRatio)}>
+            {Math.round(detail.knownRatio * 100)}% of word tokens
+          </dd>
+        </div>
+        <div>
+          <dt className="text-muted">Speaking speed</dt>
+          <dd className={wpmClass2(detail.wordsPerMinute, wpm)}>
+            {Math.round(detail.wordsPerMinute)} wpm
+            <span className="block text-xs text-muted">
+              red above {Math.round(wpm.thresholdWpm)} wpm —{" "}
+              {wpm.isDefault ? "default threshold" : "120% of your watched average"}
+            </span>
+          </dd>
+        </div>
+        <div>
+          <dt className="text-muted">Simulated plan</dt>
+          <dd className="text-text">
+            {Math.round(detail.viewMinutesPerDay)} min/day, {Math.round(detail.reviewsPerDay)}{" "}
+            reviews/day, {detail.watchGlossed ? "glossed" : "unglossed"} — {detail.simDays} days
+          </dd>
+        </div>
+        <div>
+          <dt className="text-muted">Simulated on</dt>
+          <dd className="text-text">{ran.toLocaleDateString()}</dd>
+        </div>
+      </dl>
+
+      {detail.distributionAvailable ? (
+        <GainDistribution detail={detail} />
+      ) : (
+        <p className="text-sm text-muted">
+          Word-frequency distribution isn't available for this language yet.
+        </p>
+      )}
+    </>
+  );
+}
+
+function wpmClass2(wordsPerMinute: number, wpm: WpmThreshold): string {
+  return wordsPerMinute > wpm.thresholdWpm ? "text-danger" : "text-text";
+}
+
+function GainDistribution({ detail }: { detail: ShowSimulationDetail }) {
+  if (detail.gainBands.length === 0 && detail.gainOffList === 0) {
+    return <p className="text-sm text-muted">No predicted word gains to break down.</p>;
+  }
+  const data = [
+    ...detail.gainBands.map((b) => ({ label: b.label, count: b.count })),
+    ...(detail.gainOffList > 0 ? [{ label: "off-list", count: detail.gainOffList }] : []),
+  ];
+  return (
+    <div className="flex flex-col gap-2">
+      <h3 className="text-sm font-medium text-text">Gained words by frequency band</h3>
+      <div className="h-40">
+        <ResponsiveContainer width="100%" height="100%">
+          <BarChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: -18 }}>
+            <XAxis dataKey="label" tick={{ fontSize: 11 }} tickLine={false} />
+            <YAxis allowDecimals={false} tick={{ fontSize: 11 }} tickLine={false} />
+            <Tooltip cursor={{ fillOpacity: 0.08 }} />
+            <Bar dataKey="count" fill="var(--color-accent)" radius={[4, 4, 0, 0]} />
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+      {detail.gainSupersenses.length > 0 && (
+        <p className="flex flex-wrap gap-1.5 text-xs text-muted">
+          {detail.gainSupersenses.slice(0, 8).map((s) => (
+            <span key={s.domain} className="rounded-full border border-border px-2 py-0.5">
+              {s.label} × {s.count}
+            </span>
+          ))}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Two-click armed delete, mirroring the episode list's idiom: first click
+ *  arms, a beat of inactivity disarms, the second click deletes. */
+function DeleteSimulationButton({ id, onDeleted }: { id: string; onDeleted(id: string): void }) {
+  const [armed, setArmed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!armed) return;
+    const t = window.setTimeout(() => setArmed(false), 4000);
+    return () => window.clearTimeout(t);
+  }, [armed]);
+
+  if (error !== null) {
+    return <span className="text-sm text-danger">{error}</span>;
+  }
+  return (
+    <button
+      type="button"
+      disabled={busy}
+      onClick={() => {
+        if (!armed) {
+          setArmed(true);
+          return;
+        }
+        setBusy(true);
+        api
+          .deleteSimulation(id)
+          .then(() => onDeleted(id))
+          .catch((e) => {
+            setBusy(false);
+            setError(`Couldn't delete — ${describeError(e)}`);
+          });
+      }}
+      className={
+        "rounded-[10px] border px-3 py-1.5 text-sm transition-colors " +
+        (armed
+          ? "border-danger bg-danger/10 text-danger"
+          : "border-border text-muted hover:border-danger hover:text-danger")
+      }
+    >
+      {busy ? "Deleting…" : armed ? "Really delete?" : "Delete"}
+    </button>
+  );
+}

@@ -502,6 +502,167 @@ export interface PosterResponse {
   backdropUrl: string | null;
   title: string | null;
   year: number | null;
+  /** TMDB's id for the match — the join key between a library show and the
+   *  show-selector's simulations (the dynamic speech-speed threshold). */
+  tmdbId: number | null;
+}
+
+// ── Show selector (SV-30) ────────────────────────────────────────────────
+
+/** One hit of `GET /v2/shows/search`. */
+export interface ShowSearchResult {
+  tmdbId: number;
+  title: string;
+  year: number | null;
+  posterUrl: string | null;
+}
+
+export interface ShowSearchResponse {
+  results: ShowSearchResult[];
+}
+
+/** `GET /v2/shows/{tmdbId}/season/{n}`. */
+export interface ShowSeasonResponse {
+  show: {
+    tmdbId: number;
+    title: string;
+    year: number | null;
+    posterUrl: string | null;
+    /** TMDB vote_average; null = unrated. */
+    rating: number | null;
+    genres: string[];
+    seasonCount: number;
+  };
+  season: {
+    seasonNumber: number;
+    episodes: ShowSeasonEpisode[];
+  };
+}
+
+export interface ShowSeasonEpisode {
+  episodeNumber: number;
+  name: string | null;
+  /** TMDB frequently omits runtimes — the setup screen substitutes an
+   *  editable default. */
+  runtimeMinutes: number | null;
+}
+
+export interface LemmaCountPayload {
+  lemma: string;
+  count: number;
+}
+
+/** One processed episode from `POST /v2/shows/episode-subtitles` or
+ *  `/parse-subtitles` — held client-side between the staged fetches and the
+ *  final simulate call. */
+export interface EpisodeSubtitlesPayload {
+  episodeNumber: number;
+  lemmaCounts: LemmaCountPayload[];
+  /** RAW whitespace tokens (WPM numerator) — deliberately a different count
+   *  from the reportable lemmaCounts. */
+  tokenCount: number;
+  /** Overlap-merged cue time, silences excluded (WPM denominator). */
+  speakingMs: number;
+  cueCount: number;
+  subtitleFileName: string | null;
+}
+
+export interface SimulateEpisodeIn {
+  episodeNumber: number;
+  /** The FINAL runtime — TMDB's value or the user's edit of a missing one. */
+  runtimeMinutes: number;
+  tokenCount: number;
+  speakingMs: number;
+  lemmaCounts: LemmaCountPayload[];
+}
+
+export interface SimulateShowRequest {
+  lang: string;
+  tmdbId: number;
+  seasonNumber: number;
+  title: string;
+  posterUrl?: string | null;
+  rating?: number | null;
+  genres: string[];
+  reviewsPerDay: number;
+  viewMinutesPerDay: number;
+  /** Watch with inline glossing on (default posture). Changes the learning
+   *  dynamics AND how knownRatio reads — the watchlist labels it per row. */
+  watchGlossed: boolean;
+  episodes: SimulateEpisodeIn[];
+}
+
+/** One watchlist row (`GET /v2/shows/simulations`). */
+export interface ShowSimulationSummary {
+  id: string;
+  lang: string;
+  tmdbId: number;
+  seasonNumber: number;
+  title: string;
+  posterUrl: string | null;
+  rating: number | null;
+  genres: string[];
+  episodeCount: number;
+  totalRuntimeMinutes: number;
+  /** [0, 1] token-weighted expected un-glossed recall (red < 0.7). */
+  knownRatio: number;
+  /** Show-attributable gained lemmas per RUNTIME hour — the headline. */
+  gainPerHour: number;
+  gainedCount: number;
+  /** Raw tokens per minute of merged speaking time. */
+  wordsPerMinute: number;
+  speakingMs: number;
+  tokenCount: number;
+  reviewsPerDay: number;
+  viewMinutesPerDay: number;
+  watchGlossed: boolean;
+  simDays: number;
+  createdAtMs: number;
+}
+
+export interface SimulationsResponse {
+  simulations: ShowSimulationSummary[];
+}
+
+export interface GainBand {
+  /** 1-based 1000-lemma band. */
+  band: number;
+  /** "1–1000" style. */
+  label: string;
+  count: number;
+}
+
+export interface GainSupersense {
+  /** WordNet lexicographer file, e.g. "noun.food". */
+  domain: string;
+  label: string;
+  count: number;
+}
+
+/** Full detail (`GET /v2/shows/simulations/{id}` / the simulate response). */
+export interface ShowSimulationDetail extends ShowSimulationSummary {
+  /** False for languages without frequency data (Japanese) — hide the
+   *  distribution panel, core metrics still stand. */
+  distributionAvailable: boolean;
+  gainBands: GainBand[];
+  gainOffList: number;
+  gainSupersenses: GainSupersense[];
+}
+
+/** One of the user's own third-party API keys (`/v2/api-keys`). The raw key
+ *  comes back to its owner — the extension's subtitle fallback consumes it. */
+export interface UserApiKey {
+  id: string;
+  provider: string;
+  key: string;
+  label: string | null;
+  /** 0 = usable; else parked until this UTC instant (quota reset). */
+  exhaustedUntilMs: number;
+  createdAtMs: number;
+}
+
+export interface UserApiKeysResponse {
+  keys: UserApiKey[];
 }
 
 // ── Lexical coverage by frequency band (SV-22) ───────────────────────────
