@@ -607,6 +607,368 @@ pub async fn post_parse_subtitles(
     process_lines(&state, &body.lang, body.episode_number, &lines, body.file_name).map(Json)
 }
 
+// ── Handlers: simulate + watchlist CRUD ──────────────────────────────────
+
+/// A season's simulate payload can be MBs of lemma counts; axum's 2 MiB
+/// default would clip long seasons.
+pub const SIMULATE_BODY_LIMIT: usize = 8 * 1024 * 1024;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SimulateShowBody {
+    lang: String,
+    tmdb_id: i64,
+    season_number: i32,
+    title: String,
+    #[serde(default)]
+    poster_url: Option<String>,
+    #[serde(default)]
+    rating: Option<f64>,
+    #[serde(default)]
+    genres: Vec<String>,
+    reviews_per_day: f64,
+    view_minutes_per_day: f64,
+    /// Watch with inline glossing on — the extension's default posture, so
+    /// omitted means true. Users turn it off to simulate harder, unaided
+    /// watching; the choice rides the watchlist row because it changes how
+    /// `knownRatio` reads.
+    #[serde(default = "default_true")]
+    watch_glossed: bool,
+    episodes: Vec<SimEpisodeIn>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SimEpisodeIn {
+    episode_number: i32,
+    /// The FINAL runtime (TMDB value or the user's edit of a missing one).
+    runtime_minutes: f64,
+    token_count: u64,
+    speaking_ms: i64,
+    lemma_counts: Vec<LemmaCount>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SimulationSummary {
+    id: String,
+    lang: String,
+    tmdb_id: i64,
+    season_number: i32,
+    title: String,
+    poster_url: Option<String>,
+    rating: Option<f64>,
+    genres: Vec<String>,
+    episode_count: i32,
+    total_runtime_minutes: f64,
+    known_ratio: f64,
+    gain_per_hour: f64,
+    gained_count: i32,
+    words_per_minute: f64,
+    speaking_ms: i64,
+    token_count: i64,
+    reviews_per_day: f64,
+    view_minutes_per_day: f64,
+    watch_glossed: bool,
+    sim_days: i32,
+    created_at_ms: i64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SimulationDetail {
+    #[serde(flatten)]
+    summary: SimulationSummary,
+    /// False for languages without frequency/supersense data (Japanese) —
+    /// the client hides the distribution panel, core metrics still stand.
+    distribution_available: bool,
+    gain_bands: Vec<GainBandDto>,
+    /// Gains with no frequency-band assignment (off-list words). Only
+    /// meaningful when `distribution_available`.
+    gain_off_list: i64,
+    gain_supersenses: Vec<GainSupersenseDto>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GainBandDto {
+    /// 1-based 1000-lemma band.
+    band: i32,
+    /// "1–1000" style display label.
+    label: String,
+    count: i64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GainSupersenseDto {
+    /// WordNet lexicographer domain, e.g. `noun.food`.
+    domain: String,
+    label: String,
+    count: i64,
+}
+
+fn summary_dto(row: crate::store::ShowSimulationRow, genres: Vec<String>) -> SimulationSummary {
+    SimulationSummary {
+        id: row.id,
+        lang: row.lang,
+        tmdb_id: row.tmdb_id,
+        season_number: row.season_number,
+        title: row.title,
+        poster_url: row.poster_url,
+        rating: row.rating,
+        genres,
+        episode_count: row.episode_count,
+        total_runtime_minutes: row.total_runtime_minutes,
+        known_ratio: row.known_ratio,
+        gain_per_hour: row.gain_per_hour,
+        gained_count: row.gained_count,
+        words_per_minute: row.words_per_minute,
+        speaking_ms: row.speaking_ms,
+        token_count: row.token_count,
+        reviews_per_day: row.reviews_per_day,
+        view_minutes_per_day: row.view_minutes_per_day,
+        watch_glossed: row.watch_glossed,
+        sim_days: row.sim_days,
+        created_at_ms: row.created_at_ms,
+    }
+}
+
+fn detail_dto(
+    row: crate::store::ShowSimulationRow,
+    genres: Vec<String>,
+    gains: &[crate::store::SimGainRow],
+    distribution_available: bool,
+) -> SimulationDetail {
+    use std::collections::BTreeMap;
+    let mut bands: BTreeMap<i32, i64> = BTreeMap::new();
+    let mut off_list = 0i64;
+    let mut domains: HashMap<String, i64> = HashMap::new();
+    for gain in gains {
+        match gain.band {
+            Some(band) => *bands.entry(band).or_default() += 1,
+            None => off_list += 1,
+        }
+        if let Some(domain) = &gain.supersense {
+            *domains.entry(domain.clone()).or_default() += 1;
+        }
+    }
+    let gain_bands = if distribution_available {
+        bands
+            .into_iter()
+            .map(|(band, count)| GainBandDto {
+                band,
+                label: format!("{}–{}", (band as i64 - 1) * 1000 + 1, band as i64 * 1000),
+                count,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mut gain_supersenses: Vec<GainSupersenseDto> = domains
+        .into_iter()
+        .map(|(domain, count)| GainSupersenseDto {
+            label: crate::supersense::pretty(&domain),
+            domain,
+            count,
+        })
+        .collect();
+    gain_supersenses.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.domain.cmp(&b.domain)));
+    SimulationDetail {
+        summary: summary_dto(row, genres),
+        distribution_available,
+        gain_bands,
+        gain_off_list: if distribution_available { off_list } else { 0 },
+        gain_supersenses,
+    }
+}
+
+/// The user's `review.glossThreshold` setting — the same number real
+/// watching glosses against (default 0.8, mirroring the extension).
+async fn gloss_threshold(state: &AppState, user: &str) -> f64 {
+    match state.store.settings(user).await {
+        Ok(settings) => settings
+            .get("review")
+            .and_then(|row| row.value.get("glossThreshold"))
+            .and_then(|v| v.as_f64())
+            .filter(|t| (0.0..=1.0).contains(t))
+            .unwrap_or(0.8),
+        Err(_) => 0.8,
+    }
+}
+
+/// `POST /v2/shows/simulate` — the staged pipeline's final compute call: run
+/// the combined + counterfactual FSRS simulation over the posted per-episode
+/// payloads against the user's current deck, persist the result (REPLACE on
+/// user+lang+show+season), answer the full detail. See docs/show-simulation.md.
+pub async fn post_simulate(
+    State(state): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Json(body): Json<SimulateShowBody>,
+) -> ApiResult<Json<SimulationDetail>> {
+    if body.episodes.is_empty() {
+        return Err(ApiError::bad_request("episodes must not be empty"));
+    }
+    if body.view_minutes_per_day <= 0.0 {
+        return Err(ApiError::bad_request("viewMinutesPerDay must be positive"));
+    }
+    if body.episodes.iter().any(|e| e.runtime_minutes <= 0.0) {
+        return Err(ApiError::bad_request("every episode needs a positive runtimeMinutes"));
+    }
+    let title = body.title.trim().to_string();
+    if title.is_empty() {
+        return Err(ApiError::bad_request("title is required"));
+    }
+    let Some(analyzer) = state.analyzers.get(&body.lang) else {
+        return Err(ApiError::not_implemented(format!("no analyzer for language {:?}", body.lang)));
+    };
+
+    let deck = crate::routes::review_deck(&state, &user, &body.lang).await?;
+    let episodes: Vec<savi_core::simulate::EpisodeCorpus> = body
+        .episodes
+        .iter()
+        .map(|e| savi_core::simulate::EpisodeCorpus {
+            episode_number: e.episode_number.max(0) as u32,
+            runtime_minutes: e.runtime_minutes,
+            token_count: e.token_count,
+            speaking_ms: e.speaking_ms.max(0),
+            lemma_counts: e.lemma_counts.iter().map(|c| (c.lemma.clone(), c.count)).collect(),
+        })
+        .collect();
+    let params = savi_core::simulate::SimParams {
+        reviews_per_day: body.reviews_per_day.clamp(0.0, 500.0),
+        view_minutes_per_day: body.view_minutes_per_day,
+        watch_glossed: body.watch_glossed,
+        gloss_threshold: gloss_threshold(&state, &user).await,
+        now_ms: now_ms(),
+        seed: sim_seed(&user, body.tmdb_id, body.season_number),
+    };
+
+    // CPU-bound double run off the async runtime.
+    let outcome = tokio::task::spawn_blocking(move || {
+        savi_core::simulate::simulate_show(&deck, &episodes, &params, |lemma| {
+            savi_core::review::is_probable_proper_noun(&deck, lemma)
+        })
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("simulate task: {e}")))?;
+
+    let bands = crate::frequency::bands_for(&body.lang, analyzer.as_ref());
+    let supersenses = crate::supersense::supersenses_for(&body.lang);
+    let gains: Vec<crate::store::SimGainRow> = outcome
+        .gained
+        .iter()
+        .map(|g| crate::store::SimGainRow {
+            lemma: g.lemma.clone(),
+            end_stability_days: g.end_stability_days,
+            band: bands.and_then(|b| b.band_of(&g.lemma)).map(|b| b as i32),
+            supersense: supersenses.and_then(|s| s.domain_of(&g.lemma)).map(str::to_string),
+        })
+        .collect();
+
+    let gain_per_hour = if outcome.total_runtime_minutes > 0.0 {
+        outcome.gained.len() as f64 / (outcome.total_runtime_minutes / 60.0)
+    } else {
+        0.0
+    };
+    let row = crate::store::ShowSimulationRow {
+        id: uuid::Uuid::new_v4().to_string(),
+        lang: body.lang.clone(),
+        tmdb_id: body.tmdb_id,
+        season_number: body.season_number,
+        title,
+        poster_url: body.poster_url.clone(),
+        rating: body.rating,
+        episode_count: body.episodes.len() as i32,
+        total_runtime_minutes: outcome.total_runtime_minutes,
+        known_ratio: outcome.known_ratio,
+        gain_per_hour,
+        gained_count: outcome.gained.len() as i32,
+        words_per_minute: outcome.words_per_minute,
+        speaking_ms: outcome.speaking_ms,
+        token_count: outcome.token_count as i64,
+        reviews_per_day: body.reviews_per_day.clamp(0.0, 500.0),
+        view_minutes_per_day: body.view_minutes_per_day,
+        watch_glossed: body.watch_glossed,
+        sim_days: outcome.sim_days as i32,
+        created_at_ms: now_ms(),
+    };
+    let genres: Vec<String> = body
+        .genres
+        .iter()
+        .map(|g| g.trim().to_string())
+        .filter(|g| !g.is_empty())
+        .take(10)
+        .collect();
+    state.store.simulation_put(&user, row.clone(), &genres, &gains).await?;
+    Ok(Json(detail_dto(row, genres, &gains, bands.is_some())))
+}
+
+/// Deterministic per-user-per-show seed, so a same-day re-run over unchanged
+/// word data reproduces its result exactly (std's SipHash keys are fixed for
+/// `DefaultHasher::new`, so this is stable across processes and builds of
+/// the same std).
+fn sim_seed(user: &str, tmdb_id: i64, season_number: i32) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (user, tmdb_id, season_number).hash(&mut hasher);
+    hasher.finish()
+}
+
+#[derive(Deserialize)]
+pub struct SimulationsQuery {
+    lang: String,
+}
+
+/// `GET /v2/shows/simulations?lang=` — the watchlist: summaries, newest
+/// first. Distribution arrays are detail-only (fetched on row expand).
+pub async fn get_simulations(
+    State(state): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Query(q): Query<SimulationsQuery>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let rows = state.store.simulations(&user, &q.lang).await?;
+    let simulations: Vec<SimulationSummary> =
+        rows.into_iter().map(|(row, genres)| summary_dto(row, genres)).collect();
+    Ok(Json(serde_json::json!({ "simulations": simulations })))
+}
+
+/// `GET /v2/shows/simulations/{id}` — full detail incl. the gained-lemma
+/// distribution. 404 for an absent or foreign row.
+pub async fn get_simulation(
+    State(state): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Path(id): Path<String>,
+) -> ApiResult<Json<SimulationDetail>> {
+    let Some((row, genres, gains)) = state.store.simulation_get(&user, &id).await? else {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "no such simulation"));
+    };
+    let distribution_available = state
+        .analyzers
+        .get(&row.lang)
+        .and_then(|analyzer| crate::frequency::bands_for(&row.lang, analyzer.as_ref()))
+        .is_some();
+    Ok(Json(detail_dto(row, genres, &gains, distribution_available)))
+}
+
+/// `DELETE /v2/shows/simulations/{id}` — remove one watchlist row (children
+/// cascade). 404 for an absent or foreign row.
+pub async fn delete_simulation(
+    State(state): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Path(id): Path<String>,
+) -> ApiResult<Json<serde_json::Value>> {
+    if state.store.simulation_delete(&user, &id).await? {
+        Ok(Json(serde_json::json!({ "ok": true })))
+    } else {
+        Err(ApiError::new(StatusCode::NOT_FOUND, "no such simulation"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

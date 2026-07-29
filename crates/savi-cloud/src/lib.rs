@@ -113,6 +113,16 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             post(shows::post_parse_subtitles)
                 .layer(axum::extract::DefaultBodyLimit::max(shows::PARSE_BODY_LIMIT)),
         )
+        .route(
+            "/v2/shows/simulate",
+            post(shows::post_simulate)
+                .layer(axum::extract::DefaultBodyLimit::max(shows::SIMULATE_BODY_LIMIT)),
+        )
+        .route("/v2/shows/simulations", get(shows::get_simulations))
+        .route(
+            "/v2/shows/simulations/{id}",
+            get(shows::get_simulation).delete(shows::delete_simulation),
+        )
         // AI proxy (SV-16): the cloud holds every LLM/DeepL key and runs the
         // multi-provider fallback chain, so no key lives in any client. `chat`
         // is the daemon's segmentation/enrichment transport; `translate` is the

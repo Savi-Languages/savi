@@ -48,6 +48,11 @@ CREATE TABLE IF NOT EXISTS show_simulations (
   token_count           BIGINT NOT NULL,
   reviews_per_day       DOUBLE PRECISION NOT NULL,
   view_minutes_per_day  DOUBLE PRECISION NOT NULL,
+  -- Whether the simulated watching had inline glossing on. Shown directly on
+  -- the watchlist because it changes how known_ratio reads: glossed shows are
+  -- ~fully comprehensible (the ratio measures cognitive load), unglossed
+  -- shows stand or fall on it.
+  watch_glossed         BOOLEAN NOT NULL DEFAULT TRUE,
   sim_days              INT NOT NULL,
   created_at_ms         BIGINT NOT NULL,
   UNIQUE (user_id, lang, tmdb_id, season_number)

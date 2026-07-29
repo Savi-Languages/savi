@@ -1,0 +1,256 @@
+//! `POST /v2/shows/simulate` + simulations CRUD (SV-30), over the in-memory
+//! store. Deck state is seeded through the real event-ingest route, so these
+//! are end-to-end: events → fold → simulation → persisted watchlist row.
+
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use axum::body::Body;
+use axum::http::{header, Request, StatusCode};
+use http_body_util::BodyExt;
+use serde_json::json;
+use tower::ServiceExt;
+
+use savi_core::analyzer::AnalyzerRegistry;
+
+use savi_cloud::auth::Auth;
+use savi_cloud::opensubs::{FakeOpenSubtitles, SubtitleProvider};
+use savi_cloud::store::InMemoryStore;
+use savi_cloud::{build_router, AppState};
+
+const DAY_MS: i64 = 86_400_000;
+
+fn app() -> axum::Router {
+    let subs: Arc<dyn SubtitleProvider> = Arc::new(FakeOpenSubtitles::new());
+    let state = Arc::new(AppState {
+        store: Arc::new(InMemoryStore::default()),
+        analyzers: AnalyzerRegistry::new(),
+        auth: Auth::Dev,
+        drive: None,
+        ai: None,
+        posters: None,
+        shows: None,
+        subs,
+    });
+    build_router(state)
+}
+
+async fn send(app: &axum::Router, req: Request<Body>) -> (StatusCode, serde_json::Value) {
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    let body = if bytes.is_empty() {
+        serde_json::Value::Null
+    } else {
+        serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null)
+    };
+    (status, body)
+}
+
+fn req(method: &str, uri: &str, user: &str, body: Option<serde_json::Value>) -> Request<Body> {
+    let builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::AUTHORIZATION, format!("Bearer dev:{user}"));
+    match body {
+        Some(v) => builder
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(v.to_string()))
+            .unwrap(),
+        None => builder.body(Body::empty()).unwrap(),
+    }
+}
+
+fn wall_now_ms() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as i64
+}
+
+/// One graded review of "casa" (Easy, 20 days ago): initial stability ≈13.8d
+/// — mature enough that a single watch exposure at r≈0.86 crosses the 21-day
+/// line, but reviews-free decay alone never does. The same arithmetic the
+/// savi-core simulate tests verify, driven here through the real ingest.
+async fn seed_casa(app: &axum::Router, user: &str) {
+    let at = wall_now_ms() - 20 * DAY_MS;
+    let batch = json!({
+        "encounters": [],
+        "actions": [],
+        "reviews": [{
+            "id": format!("r-{user}"), "lang": "es", "lemma": "casa",
+            "senseKey": "house", "gloss": "house", "direction": "comprehension",
+            "rating": 4, "occurredAtMs": at, "createdAtMs": at
+        }]
+    });
+    let (status, body) = send(app, req("POST", "/v2/events", user, Some(batch))).await;
+    assert_eq!(status, StatusCode::OK, "seed: {body}");
+}
+
+fn simulate_body(reviews_per_day: f64) -> serde_json::Value {
+    json!({
+        "lang": "es", "tmdbId": 70523, "seasonNumber": 1,
+        "title": "Dark", "posterUrl": "https://image.tmdb.org/t/p/w500/dark.jpg",
+        "rating": 8.4, "genres": ["Drama", "Sci-Fi & Fantasy"],
+        "reviewsPerDay": reviews_per_day, "viewMinutesPerDay": 60.0,
+        "watchGlossed": false,
+        "episodes": [{
+            "episodeNumber": 1, "runtimeMinutes": 45.0,
+            "tokenCount": 300, "speakingMs": 120000,
+            "lemmaCounts": [{ "lemma": "casa", "count": 1 }]
+        }]
+    })
+}
+
+#[tokio::test]
+async fn simulate_requires_auth() {
+    let res = app()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v2/shows/simulate")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(simulate_body(0.0).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn simulate_validates_its_input() {
+    let app = app();
+    let mut no_episodes = simulate_body(0.0);
+    no_episodes["episodes"] = json!([]);
+    let mut zero_view = simulate_body(0.0);
+    zero_view["viewMinutesPerDay"] = json!(0.0);
+    let mut zero_runtime = simulate_body(0.0);
+    zero_runtime["episodes"][0]["runtimeMinutes"] = json!(0.0);
+    let mut blank_title = simulate_body(0.0);
+    blank_title["title"] = json!("  ");
+    for body in [no_episodes, zero_view, zero_runtime, blank_title] {
+        let (status, res) = send(&app, req("POST", "/v2/shows/simulate", "leon", Some(body.clone()))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "accepted {body} → {res}");
+    }
+
+    let mut bad_lang = simulate_body(0.0);
+    bad_lang["lang"] = json!("xx");
+    let (status, _) = send(&app, req("POST", "/v2/shows/simulate", "leon", Some(bad_lang))).await;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+}
+
+#[tokio::test]
+async fn simulate_persists_and_serves_the_watchlist() {
+    let app = app();
+    seed_casa(&app, "leon").await;
+
+    let (status, detail) =
+        send(&app, req("POST", "/v2/shows/simulate", "leon", Some(simulate_body(0.0)))).await;
+    assert_eq!(status, StatusCode::OK, "body: {detail}");
+    let id = detail["id"].as_str().expect("id").to_string();
+    assert_eq!(detail["title"], "Dark");
+    assert_eq!(detail["gainedCount"], 1, "casa crosses 21d only with the show: {detail}");
+    let known = detail["knownRatio"].as_f64().unwrap();
+    assert!(known > 0.5 && known < 1.0, "knownRatio ≈ r(20d) ≈ 0.86, got {known}");
+    assert_eq!(detail["wordsPerMinute"], 150.0, "300 tokens / 2min speech");
+    assert_eq!(detail["totalRuntimeMinutes"], 45.0);
+    assert_eq!(detail["simDays"], 1);
+    assert_eq!(detail["distributionAvailable"], true, "Spanish has frequency bands");
+    assert_eq!(detail["watchGlossed"], false, "the parameter is echoed back");
+    let banded: i64 = detail["gainBands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["count"].as_i64().unwrap())
+        .sum();
+    assert_eq!(banded + detail["gainOffList"].as_i64().unwrap(), 1, "every gain lands somewhere");
+
+    // The watchlist read: one summary row, genres included, no distribution.
+    let (status, list) = send(&app, req("GET", "/v2/shows/simulations?lang=es", "leon", None)).await;
+    assert_eq!(status, StatusCode::OK, "body: {list}");
+    let sims = list["simulations"].as_array().unwrap();
+    assert_eq!(sims.len(), 1);
+    assert_eq!(sims[0]["id"].as_str().unwrap(), id);
+    assert_eq!(sims[0]["genres"], json!(["Drama", "Sci-Fi & Fantasy"]));
+    assert_eq!(
+        sims[0]["watchGlossed"], false,
+        "the list row must carry the glossing choice — it changes how knownRatio reads"
+    );
+    assert!(sims[0].get("gainBands").is_none(), "summaries carry no distribution: {list}");
+
+    // The detail read matches what simulate returned.
+    let (status, fetched) =
+        send(&app, req("GET", &format!("/v2/shows/simulations/{id}"), "leon", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(fetched["gainedCount"], 1);
+    assert_eq!(fetched["distributionAvailable"], true);
+
+    // User isolation.
+    let (status, _) =
+        send(&app, req("GET", &format!("/v2/shows/simulations/{id}"), "khalifa", None)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn simulate_rerun_replaces_the_previous_row() {
+    let app = app();
+    seed_casa(&app, "leon").await;
+
+    let (_, first) =
+        send(&app, req("POST", "/v2/shows/simulate", "leon", Some(simulate_body(0.0)))).await;
+    let first_id = first["id"].as_str().unwrap().to_string();
+    let (status, second) =
+        send(&app, req("POST", "/v2/shows/simulate", "leon", Some(simulate_body(20.0)))).await;
+    assert_eq!(status, StatusCode::OK, "body: {second}");
+    let second_id = second["id"].as_str().unwrap().to_string();
+    assert_ne!(first_id, second_id, "a re-run mints a new id");
+
+    let (_, list) = send(&app, req("GET", "/v2/shows/simulations?lang=es", "leon", None)).await;
+    assert_eq!(list["simulations"].as_array().unwrap().len(), 1, "replaced, not accumulated");
+    let (status, _) =
+        send(&app, req("GET", &format!("/v2/shows/simulations/{first_id}"), "leon", None)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "the replaced row is gone");
+}
+
+#[tokio::test]
+async fn simulate_japanese_serves_core_metrics_without_distribution() {
+    let app = app();
+    let body = json!({
+        "lang": "ja", "tmdbId": 12345, "seasonNumber": 2,
+        "title": "深夜食堂", "posterUrl": null, "rating": null, "genres": [],
+        "reviewsPerDay": 0.0, "viewMinutesPerDay": 30.0,
+        "episodes": [{
+            "episodeNumber": 1, "runtimeMinutes": 24.0,
+            "tokenCount": 900, "speakingMs": 300000,
+            "lemmaCounts": [{ "lemma": "行く", "count": 3 }, { "lemma": "食べる", "count": 5 }]
+        }]
+    });
+    let (status, detail) = send(&app, req("POST", "/v2/shows/simulate", "leon", Some(body))).await;
+    assert_eq!(status, StatusCode::OK, "body: {detail}");
+    assert_eq!(detail["distributionAvailable"], false, "no JA frequency bands: {detail}");
+    assert_eq!(detail["gainBands"], json!([]));
+    assert_eq!(detail["gainedCount"], 0, "an empty deck gains nothing in one episode");
+    assert_eq!(detail["wordsPerMinute"], 180.0, "900 tokens / 5min speech");
+    assert_eq!(detail["watchGlossed"], true, "glossed watching is the default when omitted");
+}
+
+#[tokio::test]
+async fn delete_simulation_removes_the_row() {
+    let app = app();
+    seed_casa(&app, "leon").await;
+    let (_, detail) =
+        send(&app, req("POST", "/v2/shows/simulate", "leon", Some(simulate_body(0.0)))).await;
+    let id = detail["id"].as_str().unwrap().to_string();
+
+    // A foreign user cannot delete it.
+    let (status, _) =
+        send(&app, req("DELETE", &format!("/v2/shows/simulations/{id}"), "khalifa", None)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, ok) =
+        send(&app, req("DELETE", &format!("/v2/shows/simulations/{id}"), "leon", None)).await;
+    assert_eq!(status, StatusCode::OK, "body: {ok}");
+    let (_, list) = send(&app, req("GET", "/v2/shows/simulations?lang=es", "leon", None)).await;
+    assert!(list["simulations"].as_array().unwrap().is_empty());
+    let (status, _) =
+        send(&app, req("DELETE", &format!("/v2/shows/simulations/{id}"), "leon", None)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "second delete is a 404");
+}

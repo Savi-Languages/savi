@@ -31,6 +31,7 @@
 | `token_count` | BIGINT | no | Season total raw tokens. |
 | `reviews_per_day` | DOUBLE PRECISION | no | Parameter the user ran with. |
 | `view_minutes_per_day` | DOUBLE PRECISION | no | Parameter the user ran with. |
+| `watch_glossed` | BOOLEAN | no (default `TRUE`) | Whether the simulated watching had inline glossing on. Served on the LIST row, not just detail — it changes how `known_ratio` reads (glossed ≈ fully comprehensible, the ratio measures cognitive load; unglossed stands or falls on it). |
 | `sim_days` | INT | no | Simulated days (≈ runtime ÷ view rate). |
 | `created_at_ms` | BIGINT | no | When this simulation ran — shown in the detail view. |
 

@@ -31,6 +31,10 @@ Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API
 | `GET` | `/v2/shows/{tmdbId}/season/{n}` | Show detail (genres, rating) + one season's episodes/runtimes. | [get-shows-season.md](./get-shows-season.md) |
 | `POST` | `/v2/shows/episode-subtitles` | Fetch + process one episode's OpenSubtitles subtitles (key rotation; nothing persisted). | [post-shows-episode-subtitles.md](./post-shows-episode-subtitles.md) |
 | `POST` | `/v2/shows/parse-subtitles` | Process an uploaded SRT/VTT into the same per-episode payload. | [post-shows-parse-subtitles.md](./post-shows-parse-subtitles.md) |
+| `POST` | `/v2/shows/simulate` | Run the FSRS show simulation (combined + counterfactual); persist + answer detail. | [post-shows-simulate.md](./post-shows-simulate.md) |
+| `GET` | `/v2/shows/simulations` | The watchlist: simulation summaries for one language, newest first. | [get-shows-simulations.md](./get-shows-simulations.md) |
+| `GET` | `/v2/shows/simulations/{id}` | One simulation's full detail incl. gained-lemma distribution. | [get-shows-simulations-id.md](./get-shows-simulations-id.md) |
+| `DELETE` | `/v2/shows/simulations/{id}` | Remove one watchlist row (children cascade). | [delete-shows-simulations-id.md](./delete-shows-simulations-id.md) |
 | `POST` | `/v2/ai/chat` | Proxy an LLM completion through the multi-provider chain (cloud holds the keys). | [post-ai-chat.md](./post-ai-chat.md) |
 | `POST` | `/v2/ai/translate` | Translate text — DeepL first, LLM fallback (cloud holds the keys). | [post-ai-translate.md](./post-ai-translate.md) |
 | `POST` | `/v2/drive/oauth/start` | Begin connecting the user's Google Drive; returns the consent URL. | [post-drive-oauth-start.md](./post-drive-oauth-start.md) |

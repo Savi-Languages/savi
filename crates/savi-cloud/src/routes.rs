@@ -830,7 +830,7 @@ pub async fn post_mark_known(
 /// streams into the modified-FSRS deck (docs/review-algorithm.md) and build
 /// the lemma-exclusion predicate (ES proper-noun heuristic; grammar words are
 /// already dropped by the analyzer's reportable-lemma filter).
-async fn review_deck(
+pub(crate) async fn review_deck(
     state: &Arc<AppState>,
     user: &str,
     lang: &str,

@@ -23,8 +23,8 @@
   - `runtimeMinutes`: TMDB episode runtime.
 - **Params** — `reviewsPerDay` (words/day; the prefill comes from the user's
   measured review throughput), `viewMinutesPerDay` (show RUNTIME watched per
-  day), `nowMs` (day-0 instant; core takes it as input and never reads a
-  clock), `seed`.
+  day), `watchGlossed` + `glossThreshold` (see *Glossing* below), `nowMs`
+  (day-0 instant; core takes it as input and never reads a clock), `seed`.
 
 ## The day loop
 
@@ -60,17 +60,32 @@ Each simulated day `d` (instant `t_d = nowMs + d·DAY_MS`):
    - **known-% accumulates FIRST**: `num += count · recall_probability(lemma,
      t_d)`, `den += count` over the episode's lemma counts — recall at the
      moment of watching, before the episode's own exposure credit;
-   - then every occurrence applies `apply_watch_exposure` — the fold's exact
-     Bare-context path (both directions, `bare = 0.20` weight scaled by
-     retrievability, partial anchor move). Repeats at the same instant
-     self-damp through the partial anchor + the FSRS spacing effect, so
-     within-episode repetition is handled with no extra rule.
+   - then every occurrence applies an exposure. **Glossing** (`watchGlossed`,
+     default on — the extension's posture): decided PER OCCURRENCE exactly as
+     real watching decides it — recall below the user's
+     `review.glossThreshold` (default 0.8) at that instant → a **Glossed**
+     exposure (`apply_glossed_exposure`: `glossed = 0.10` weight, full anchor
+     reset, no retrievability discount — the meaning was handed over, restudy
+     is certain); at/above the threshold, or with glossing off → a **Bare**
+     one (`apply_watch_exposure`: `bare = 0.20` scaled by retrievability,
+     partial anchor move). A word glossed early in an episode can cross the
+     threshold and arrive bare later. Repeats at the same instant self-damp
+     through the anchor rules + the FSRS spacing effect, so within-episode
+     repetition needs no extra rule.
 
 ## Outputs
 
-- **`knownRatio`** — `num / den`: token-weighted expected recall over the
-  season, over *reportable* tokens only (function words carry no tracked
-  state; the raw-token WPM below deliberately uses a different count).
+- **`knownRatio`** — `num / den`: token-weighted expected UN-glossed recall
+  over the season, over *reportable* tokens only (function words carry no
+  tracked state; the raw-token WPM below deliberately uses a different
+  count). The metric's definition is the same whichever way `watchGlossed` is
+  set — it always measures natural comprehension — but its READING differs,
+  which is why the watchlist labels the choice on the row: a glossed show is
+  ~fully comprehensible and the ratio measures cognitive load (enough
+  naturally-recalled words that the mind isn't overloaded); an unglossed show
+  stands or falls on it. The glossing switch does change the number
+  *indirectly*, through the learning dynamics: glossed restudy resets
+  anchors, so later episodes read higher.
 - **`gained`** — the show's attributable vocabulary gain:
 
   ```text

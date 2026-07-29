@@ -22,8 +22,8 @@
 use std::collections::HashSet;
 
 use crate::review::{
-    apply_expected_review, apply_watch_exposure, assemble_session, known_lemmas,
-    recall_probability, Deck, DepthWeights, Direction, DAY_MS, SENSE_CAP,
+    apply_expected_review, apply_glossed_exposure, apply_watch_exposure, assemble_session,
+    known_lemmas, recall_probability, Deck, DepthWeights, Direction, DAY_MS, SENSE_CAP,
 };
 
 /// One episode's processed subtitle corpus, in season order.
@@ -47,6 +47,18 @@ pub struct SimParams {
     pub reviews_per_day: f64,
     /// Show RUNTIME minutes watched per day.
     pub view_minutes_per_day: f64,
+    /// Watch with inline glossing on (the extension's default posture).
+    /// Glossing is decided PER OCCURRENCE, the way real watching decides it:
+    /// recall below [`Self::gloss_threshold`] at that instant → a Glossed
+    /// exposure (restudy: `glossed` weight, full anchor reset); otherwise a
+    /// Bare one. Off = every exposure is bare (harder watching, weaker
+    /// reinforcement of unknown words). The known-ratio METRIC is unaffected
+    /// by this switch's meaning — it always measures un-glossed natural
+    /// recall — but the learning dynamics it feeds differ.
+    pub watch_glossed: bool,
+    /// The user's `review.glossThreshold` setting (default 0.8) — the same
+    /// number the extension glosses against.
+    pub gloss_threshold: f64,
     /// The simulation's day-0 instant (the caller's clock — core stays
     /// wall-clock-free).
     pub now_ms: i64,
@@ -229,7 +241,16 @@ pub fn simulate_show(
             }
             for (lemma, count) in &episode.lemma_counts {
                 for _ in 0..*count {
-                    apply_watch_exposure(&mut combined, lemma, t_d, &weights);
+                    // Gloss per occurrence at current recall, as real watching
+                    // does — a word glossed early in the episode can cross the
+                    // threshold and arrive bare later.
+                    if params.watch_glossed
+                        && recall_probability(&combined, lemma, t_d) < params.gloss_threshold
+                    {
+                        apply_glossed_exposure(&mut combined, lemma, t_d, &weights);
+                    } else {
+                        apply_watch_exposure(&mut combined, lemma, t_d, &weights);
+                    }
                 }
             }
         }
@@ -333,7 +354,14 @@ mod tests {
     }
 
     fn params(reviews_per_day: f64, view_minutes_per_day: f64) -> SimParams {
-        SimParams { reviews_per_day, view_minutes_per_day, now_ms: EPOCH, seed: 42 }
+        SimParams {
+            reviews_per_day,
+            view_minutes_per_day,
+            watch_glossed: false,
+            gloss_threshold: 0.8,
+            now_ms: EPOCH,
+            seed: 42,
+        }
     }
 
     #[test]
@@ -443,5 +471,40 @@ mod tests {
         assert_eq!(out.known_ratio, 0.0);
         assert!(out.gained.is_empty());
         assert_eq!(out.words_per_minute, 0.0);
+    }
+
+    #[test]
+    fn glossed_watching_restudies_weak_words_and_lifts_later_recall() {
+        // "raro" at S = 2d, last seen 20 days ago → r ≈ 0.55, well below the
+        // 0.8 gloss threshold, so with glossing on its exposure is GLOSSED
+        // (full anchor reset) rather than bare (partial move). By episode 2
+        // the next day, the glossed run recalls it near-perfectly while the
+        // bare run's anchor still sits days back — so the season-wide
+        // known-ratio must come out strictly higher with glossing on.
+        let deck = deck_with(&[("raro", 2.0, EPOCH - 20 * DAY_MS)]);
+        let eps = vec![ep(1, 30.0, &[("raro", 1)]), ep(2, 30.0, &[("raro", 1)])];
+        let mut glossed_params = params(0.0, 30.0);
+        glossed_params.watch_glossed = true;
+        let glossed = simulate_show(&deck, &eps, &glossed_params, |_| false);
+        let bare = simulate_show(&deck, &eps, &params(0.0, 30.0), |_| false);
+        assert!(
+            glossed.known_ratio > bare.known_ratio,
+            "glossed {} vs bare {}",
+            glossed.known_ratio,
+            bare.known_ratio
+        );
+    }
+
+    #[test]
+    fn well_known_words_are_never_glossed() {
+        // r(20d at S=20) = 0.9 ≥ the 0.8 threshold: glossing never fires, so
+        // a glossed-mode run is bit-identical to a bare run.
+        let deck = deck_with(&[("casi", 20.0, EPOCH - 20 * DAY_MS)]);
+        let eps = vec![ep(1, 60.0, &[("casi", 1)])];
+        let mut glossed_params = params(0.0, 60.0);
+        glossed_params.watch_glossed = true;
+        let glossed = simulate_show(&deck, &eps, &glossed_params, |_| false);
+        let bare = simulate_show(&deck, &eps, &params(0.0, 60.0), |_| false);
+        assert_eq!(glossed, bare);
     }
 }

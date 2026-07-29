@@ -770,6 +770,19 @@ pub fn apply_watch_exposure(deck: &mut Deck, lemma: &str, at_ms: i64, weights: &
     }
 }
 
+/// One simulated GLOSSED watch occurrence — the fold's Glossed-context
+/// dynamics (`glossed` weight, full anchor reset, no retrievability
+/// discount: the meaning was handed over, restudy is certain). The one
+/// deviation from the fold: a real glossed encounter addresses the sense its
+/// label named, but the simulation has no gloss text, so the touch goes
+/// through the sense-less path (every existing sense, or the placeholder).
+pub fn apply_glossed_exposure(deck: &mut Deck, lemma: &str, at_ms: i64, weights: &DepthWeights) {
+    for dir in [Direction::Comprehension, Direction::Production] {
+        let cards = deck.cards.entry((lemma.to_string(), dir)).or_default();
+        cards.touch(None, None, weights.glossed, true, 0.0, at_ms, false);
+    }
+}
+
 /// One lemma's slice of [`proficiency_map`]: exposure-weighted mean
 /// retrievability of its comprehension senses, 0.0 for a lemma the deck has
 /// never met. The simulation's known-% accumulator calls this per corpus

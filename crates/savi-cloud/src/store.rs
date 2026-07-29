@@ -228,6 +228,9 @@ pub struct ShowSimulationRow {
     pub token_count: i64,
     pub reviews_per_day: f64,
     pub view_minutes_per_day: f64,
+    /// Whether the simulated watching had inline glossing on — displayed on
+    /// the watchlist row because it changes how `known_ratio` reads.
+    pub watch_glossed: bool,
     pub sim_days: i32,
     pub created_at_ms: i64,
 }
@@ -1383,8 +1386,8 @@ mod pg {
                    (id, user_id, lang, tmdb_id, season_number, title, poster_url, rating,
                     episode_count, total_runtime_minutes, known_ratio, gain_per_hour,
                     gained_count, words_per_minute, speaking_ms, token_count,
-                    reviews_per_day, view_minutes_per_day, sim_days, created_at_ms)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)",
+                    reviews_per_day, view_minutes_per_day, watch_glossed, sim_days, created_at_ms)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)",
             )
             .bind(&row.id)
             .bind(user_id)
@@ -1404,6 +1407,7 @@ mod pg {
             .bind(row.token_count)
             .bind(row.reviews_per_day)
             .bind(row.view_minutes_per_day)
+            .bind(row.watch_glossed)
             .bind(row.sim_days)
             .bind(row.created_at_ms)
             .execute(&mut *tx)
@@ -1535,7 +1539,7 @@ mod pg {
     const SIM_COLUMNS: &str = "id, lang, tmdb_id, season_number, title, poster_url, rating, \
          episode_count, total_runtime_minutes, known_ratio, gain_per_hour, gained_count, \
          words_per_minute, speaking_ms, token_count, reviews_per_day, view_minutes_per_day, \
-         sim_days, created_at_ms";
+         watch_glossed, sim_days, created_at_ms";
 
     fn row_to_simulation(row: &PgRow) -> ShowSimulationRow {
         ShowSimulationRow {
@@ -1556,6 +1560,7 @@ mod pg {
             token_count: row.get("token_count"),
             reviews_per_day: row.get("reviews_per_day"),
             view_minutes_per_day: row.get("view_minutes_per_day"),
+            watch_glossed: row.get("watch_glossed"),
             sim_days: row.get("sim_days"),
             created_at_ms: row.get("created_at_ms"),
         }
@@ -1648,6 +1653,7 @@ mod tests {
             token_count: 42_310,
             reviews_per_day: 20.0,
             view_minutes_per_day: 60.0,
+            watch_glossed: true,
             sim_days: 9,
             created_at_ms,
         }
