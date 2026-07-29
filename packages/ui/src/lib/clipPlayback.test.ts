@@ -217,6 +217,51 @@ describe("playClip rebases the clip to time zero", () => {
     g.URL = prevUrl;
   });
 
+  it("never stops before it starts", async () => {
+    // The seek can be clamped to the buffer end (a short fetch, or arithmetic
+    // that is off). With `endSec` computed purely from the line, `timeupdate`
+    // then fires once and pauses instantly — no sound, no error, and a
+    // RESOLVED promise, so the caller cannot fall back. The founder heard
+    // exactly this: silence, and not even TTS after the timeout.
+    const { sb, media } = fakeMse();
+    sb.buffered = { length: 1, end: () => 0.5 }; // shorter than the line
+    const g = globalThis as unknown as Record<string, unknown>;
+    const prevMs = g.MediaSource;
+    const prevUrl = g.URL;
+    g.MediaSource = function () {
+      return media;
+    };
+    g.URL = { createObjectURL: () => "blob:x", revokeObjectURL: () => {} };
+
+    let stopAt = 0;
+    const audio = {
+      currentTime: 0,
+      src: "",
+      play: vi.fn(async () => {}),
+      pause: vi.fn(),
+      addEventListener: vi.fn((n: string, f: () => void) => {
+        if (n === "timeupdate") {
+          // Fire at the seek position: it must NOT already be past the end.
+          (audio as unknown as { currentTime: number }).currentTime = stopAt;
+          f();
+        }
+      }),
+      removeEventListener: vi.fn(),
+    } as unknown as HTMLAudioElement;
+
+    // A line reaching 3 s, but only 0.5 s buffered — the clamped case.
+    await playClip(
+      { init: new Uint8Array([1]), fragments: new Uint8Array([2]), fragmentStartMs: 0 },
+      400,
+      3_000,
+      audio,
+    );
+    stopAt = audio.currentTime;
+    expect(audio.pause).not.toHaveBeenCalled();
+    g.MediaSource = prevMs;
+    g.URL = prevUrl;
+  });
+
   it("rejects rather than hangs when every frame is dropped", async () => {
     // An empty buffer must be an ERROR. Resolving here is what produced the
     // worst symptom of all: a dead key, no sound, and nothing for the caller

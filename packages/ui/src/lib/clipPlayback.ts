@@ -207,15 +207,26 @@ export async function playClip(
     throw new Error("clip decoded to an empty buffer");
   }
 
-  // Relative to the rebased timeline. The fetched fragment begins at or before
-  // the line, so this is >= 0 and usually a fraction of a second.
-  // Relative to the clip, which now begins at 0. Clamped into the buffer: the
-  // fragment starts at or before the line, so this is a fraction of a second.
+  // Times relative to the clip, which `sequence` mode placed at 0. The fetched
+  // fragment starts at or before the line, so the offset is normally a
+  // fraction of a second.
   const bufferedEnd = sb.buffered.end(sb.buffered.length - 1);
-  audio.currentTime = Math.min(Math.max(0, (startMs - clip.fragmentStartMs) / 1000), bufferedEnd);
-  // Stop at the end of the LINE, not the end of the fetched fragments — the
-  // range deliberately overshoots on both sides.
-  const endSec = (endMs - clip.fragmentStartMs) / 1000;
+  const from = Math.min(Math.max(0, (startMs - clip.fragmentStartMs) / 1000), bufferedEnd);
+  audio.currentTime = from;
+
+  // Stop at the end of the LINE, not of the fetched fragments — the range
+  // overshoots on both sides deliberately.
+  //
+  // But NEVER let the stop point land at or before the start. If the seek got
+  // clamped, or the arithmetic is off, `timeupdate` fires once and pauses
+  // immediately: no sound, no error, and a promise that resolved successfully
+  // so the caller has nothing to fall back from. The floor makes the
+  // pathological case a short clip instead of a silent one.
+  const MIN_PLAY_SEC = 0.2;
+  const endSec = Math.min(
+    Math.max((endMs - clip.fragmentStartMs) / 1000, from + MIN_PLAY_SEC),
+    bufferedEnd,
+  );
   const onTime = () => {
     if (audio.currentTime >= endSec) {
       audio.removeEventListener("timeupdate", onTime);

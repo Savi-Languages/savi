@@ -277,9 +277,17 @@ export default function ReviewView({ onBack, embedded }: Props) {
           if (!meta) throw new Error("not fragmented");
           stopSpeaking();
           await playLineClip(meta, fetchRange, line.startMs, line.endMs);
-        } catch {
-          // Every clip failure is audible as speech. Silence would leave the
-          // key looking broken with nothing to diagnose from.
+        } catch (e) {
+          // Every clip failure is audible as speech AND visible in the console.
+          // Swallowing it left a dead key with nothing to diagnose from, which
+          // cost several rounds of guessing at symptoms.
+          console.warn("savi: clip playback failed, speaking instead", {
+            episode: line.episode.id,
+            source: line.episode.source,
+            startMs: line.startMs,
+            endMs: line.endMs,
+            error: e,
+          });
           speak(line.text, lang);
         }
       })();

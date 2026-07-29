@@ -93,12 +93,36 @@ export function episodeRangeFetcher(episode: LibraryEpisode): RangeFetcher {
 
     const contentRange = res.headers.get("Content-Range");
     const total = contentRange ? Number(contentRange.split("/")[1]) : NaN;
-    const bytes = new Uint8Array(await res.arrayBuffer());
-    if (Number.isFinite(total) && total > 0) return { bytes, totalSize: total };
+    let bytes = new Uint8Array(await res.arrayBuffer());
 
-    // No Content-Range means the server ignored the request and sent the whole
-    // file. Treat that as the total rather than trusting a header that isn't
-    // there — the fetch was expensive but the bytes are still correct.
+    // A server that IGNORES Range answers 200 with the entire file. Trusting
+    // that would hand the caller the whole episode where it asked for two
+    // seconds — and since the clip is appended in `sequence` mode, which lays
+    // media down at zero regardless of its internal timestamps, playback would
+    // start at the beginning of the episode. That is not a subtle failure: it
+    // plays the intro music instead of the line, confidently and with no
+    // error anywhere.
+    //
+    // We have the bytes, so slice the window ourselves. Slow, but correct —
+    // and correctness is the part that cannot be recovered later.
+    const askedFor = end - start + 1;
+    if (res.status !== 206 && bytes.byteLength > askedFor) {
+      console.warn(
+        `savi: ${episode.id} audio ignored Range (asked ${askedFor}B, got ${bytes.byteLength}B) — slicing locally`,
+      );
+      const whole = bytes;
+      bytes = whole.subarray(start, Math.min(end + 1, whole.byteLength));
+      return { bytes, totalSize: whole.byteLength };
+    }
+
+    if (Number.isFinite(total) && total > 0) {
+      // A 206 whose payload is not the window we asked for is worse than an
+      // error: every offset computed from it is wrong by an unknown amount.
+      if (bytes.byteLength > askedFor) {
+        throw new Error(`range mismatch: asked ${askedFor}B, got ${bytes.byteLength}B`);
+      }
+      return { bytes, totalSize: total };
+    }
     if (res.status !== 206) return { bytes, totalSize: bytes.byteLength };
     throw new Error("range response without Content-Range");
   };
