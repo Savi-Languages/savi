@@ -358,6 +358,85 @@ fn padded_window(line: &SubtitleLine, total_duration_ms: Option<i64>) -> Option<
 
 // ── Covered-range filtering (partial captures) ───────────────────────────
 
+/// Below this level counts as silence. Deliberately near digital zero: the
+/// failure this guards against records EXACT zeros (a muted tab, a tap that
+/// lost its process), and a lenient threshold would start discarding quietly
+/// delivered real dialogue.
+const SILENCE_DB: i32 = -60;
+/// Ignore silences shorter than this. Pauses inside natural speech are common
+/// and must not fragment a line's coverage; only dead air matters here.
+const SILENCE_MIN_S: f64 = 1.5;
+
+/// Media-time ranges of `audio_path` that are effectively silent.
+///
+/// `None` when ffmpeg could not be asked — the caller then keeps whatever
+/// coverage it had, because losing audio is worse than keeping silence.
+pub fn silent_ranges(audio_path: &Path) -> Option<Vec<(i64, i64)>> {
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args(["-hide_banner", "-nostdin", "-i"])
+        .arg(audio_path)
+        .args([
+            "-af",
+            &format!("silencedetect=noise={SILENCE_DB}dB:d={SILENCE_MIN_S}"),
+            "-f",
+            "null",
+            "-",
+        ]);
+    let out = cmd.output().ok()?;
+    Some(parse_silencedetect(&String::from_utf8_lossy(&out.stderr)))
+}
+
+/// Pull `(start_ms, end_ms)` pairs out of ffmpeg's `silencedetect` output.
+///
+/// A trailing `silence_start` with no matching `silence_end` means the file
+/// ends in silence; it is closed by the caller's clamp rather than dropped,
+/// since a silent tail is exactly the partial-capture case.
+pub fn parse_silencedetect(stderr: &str) -> Vec<(i64, i64)> {
+    let mut out: Vec<(i64, i64)> = Vec::new();
+    let mut open: Option<i64> = None;
+    for line in stderr.lines() {
+        if let Some(rest) = line.split("silence_start:").nth(1) {
+            if let Ok(sec) = rest.split_whitespace().next().unwrap_or("").parse::<f64>() {
+                open = Some((sec * 1000.0).round() as i64);
+            }
+        } else if let Some(rest) = line.split("silence_end:").nth(1) {
+            if let Ok(sec) = rest.split_whitespace().next().unwrap_or("").parse::<f64>() {
+                if let Some(start) = open.take() {
+                    out.push((start, (sec * 1000.0).round() as i64));
+                }
+            }
+        }
+    }
+    if let Some(start) = open {
+        out.push((start, i64::MAX));
+    }
+    out
+}
+
+/// `ranges` minus `holes` — both half-open, both assumed sorted-mergeable.
+pub fn subtract_ranges(ranges: &[(i64, i64)], holes: &[(i64, i64)]) -> Vec<(i64, i64)> {
+    let mut out = Vec::new();
+    for &(start, end) in ranges {
+        let mut cursor = start;
+        for &(hole_start, hole_end) in holes {
+            if hole_end <= cursor || hole_start >= end {
+                continue;
+            }
+            if hole_start > cursor {
+                out.push((cursor, hole_start.min(end)));
+            }
+            cursor = cursor.max(hole_end);
+            if cursor >= end {
+                break;
+            }
+        }
+        if cursor < end {
+            out.push((cursor, end));
+        }
+    }
+    out.into_iter().filter(|(a, b)| b > a).collect()
+}
+
 /// Keep only the subtitle lines whose dialogue actually has captured audio.
 ///
 /// A partial capture (the user watched part of an episode) covers only some
@@ -719,7 +798,30 @@ pub fn condense(
     // covers no dialogue filters to zero lines and falls through to the
     // existing empty-spans (`NoSpans`) error below.
     if let Some(ranges) = covered_ranges {
-        lines = lines_in_ranges(&lines, ranges, PAD_MS);
+        // COVERAGE MUST MEAN AUDIBLE, NOT MERELY RECORDED.
+        //
+        // A take's covered ranges are derived from segment media times —
+        // `media_start + audio_ms * rate` — which measures how much was
+        // RECORDED, not whether any sound was in it. A tap that captured a
+        // muted tab, or that kept running after losing the browser process,
+        // records silence and still claims full coverage. Those lines then
+        // survive `lines_in_ranges`, and the deliverable promises audio it
+        // does not have: the founder's S02E13 listed 469 lines of which 229
+        // had nothing but digital silence behind them, and half the episode
+        // decoded to zeros. Re-listening sounded broken because it WAS half
+        // silence, and review clips drawn from those regions played nothing
+        // identifiable.
+        //
+        // Subtracting measured silence makes coverage mean what every caller
+        // already assumes it means. Kept deliberately conservative (-60 dB,
+        // 1.5 s) so only dead air qualifies — quiet dialogue must survive.
+        let audible = match silent_ranges(audio_path) {
+            // Unmeasurable (no ffmpeg): keep the claimed coverage. Losing real
+            // audio is worse than keeping some silence.
+            None => ranges.to_vec(),
+            Some(silences) => subtract_ranges(ranges, &silences),
+        };
+        lines = lines_in_ranges(&lines, &audible, PAD_MS);
     }
 
     let source_duration_ms = probe_duration_ms(audio_path);
@@ -1177,6 +1279,91 @@ mod tests {
         // per episode and must not re-pay ffmpeg or stack fragments.
         let again = fragment_audio_bytes(&out).expect("re-fragment");
         assert!(is_fragmented_mp4(&again));
+    }
+
+    #[test]
+    fn parse_silencedetect_reads_ffmpegs_pairs() {
+        let out = "\
+[silencedetect @ 0x1] silence_start: 4.5
+[silencedetect @ 0x1] silence_end: 9.25 | silence_duration: 4.75
+[silencedetect @ 0x1] silence_start: 20
+[silencedetect @ 0x1] silence_end: 22.5 | silence_duration: 2.5
+";
+        assert_eq!(parse_silencedetect(out), vec![(4500, 9250), (20_000, 22_500)]);
+        assert!(parse_silencedetect("nothing here").is_empty());
+
+        // A file that ENDS in silence emits a start with no end. Dropping it
+        // would leave the silent tail claimed as covered, which is exactly the
+        // partial-capture case this exists for.
+        let open = "[silencedetect @ 0x1] silence_start: 30.5\n";
+        assert_eq!(parse_silencedetect(open), vec![(30_500, i64::MAX)]);
+    }
+
+    #[test]
+    fn subtract_ranges_cuts_holes_out_of_coverage() {
+        // Hole in the middle splits the range.
+        assert_eq!(subtract_ranges(&[(0, 100)], &[(40, 60)]), vec![(0, 40), (60, 100)]);
+        // Holes at the edges trim it.
+        assert_eq!(subtract_ranges(&[(0, 100)], &[(0, 30)]), vec![(30, 100)]);
+        assert_eq!(subtract_ranges(&[(0, 100)], &[(80, i64::MAX)]), vec![(0, 80)]);
+        // A hole swallowing the range leaves nothing — the whole take was dead
+        // air, and no line should be kept.
+        assert!(subtract_ranges(&[(10, 90)], &[(0, 200)]).is_empty());
+        // Non-overlapping holes and empty inputs are no-ops.
+        assert_eq!(subtract_ranges(&[(0, 50)], &[(60, 70)]), vec![(0, 50)]);
+        assert_eq!(subtract_ranges(&[(0, 50)], &[]), vec![(0, 50)]);
+        assert!(subtract_ranges(&[], &[(0, 10)]).is_empty());
+        // Multiple holes in one range.
+        assert_eq!(
+            subtract_ranges(&[(0, 100)], &[(10, 20), (50, 60)]),
+            vec![(0, 10), (20, 50), (60, 100)]
+        );
+    }
+
+    /// The founder's episode, in miniature: a capture that RECORDED the whole
+    /// timeline but only had sound for part of it.
+    ///
+    /// The take claims full coverage (it is derived from recorded duration,
+    /// not from signal), so before this fix every line survived and the
+    /// deliverable promised audio it did not have — 469 lines, 229 of them
+    /// silent, and an episode that was half zeros.
+    #[test]
+    fn lines_over_recorded_silence_are_dropped() {
+        if !tool_on_path("ffmpeg") {
+            eprintln!("skipping lines_over_recorded_silence_are_dropped: no ffmpeg");
+            return;
+        }
+        let dir = test_scratch_dir("silentcov");
+        // 20s master: tone for 0-6s, digital silence 6-14s, tone 14-20s.
+        let master = dir.join("master.wav");
+        let ok = Command::new("ffmpeg")
+            .args(["-hide_banner", "-nostdin", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=6",
+                   "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono:d=8",
+                   "-f", "lavfi", "-i", "sine=frequency=440:duration=6",
+                   "-filter_complex", "[0:a][1:a][2:a]concat=n=3:v=0:a=1[out]", "-map", "[out]"])
+            .arg(&master)
+            .output()
+            .unwrap();
+        assert!(ok.status.success(), "{}", String::from_utf8_lossy(&ok.stderr));
+
+        let srt = dir.join("ep.srt");
+        fs::write(
+            &srt,
+            "1\n00:00:01,000 --> 00:00:03,000\nCon audio.\n\n\
+             2\n00:00:08,000 --> 00:00:11,000\nSin audio.\n\n\
+             3\n00:00:16,000 --> 00:00:18,000\nCon audio otra vez.\n",
+        )
+        .unwrap();
+
+        // The take claims it covers everything — which is what the recorder
+        // reports, silence included.
+        let out = condense(&srt, &master, &dir, "ep", Some(&[(0, 20_000)])).unwrap();
+        let sidecar: crate::condense::Sidecar =
+            serde_json::from_str(&fs::read_to_string(dir.join("ep.sidecar.json")).unwrap()).unwrap();
+        let texts: Vec<&str> = sidecar.lines.iter().map(|l| l.text.as_str()).collect();
+
+        assert_eq!(texts, vec!["Con audio.", "Con audio otra vez."], "the silent line must not survive");
+        assert_eq!(out.total_lines, 2);
     }
 
     #[test]

@@ -319,3 +319,27 @@ deleted one has no audio, an un-migrated Drive file has no index, and a runtime
 without MSE cannot play fragments. The encounter is recorded either way — which
 codepath made the sound is a delivery detail, and `source` records it
 (`review:clip` vs `review:tts`) so the two can be weighed differently later.
+
+### Coverage means AUDIBLE, not merely recorded (0.32.0)
+
+A take's `coveredRanges` are derived from segment media times
+(`media_start + audio_ms * rate`) — a measure of how much was RECORDED, which
+is not the same as how much has sound in it. A tap that captured a muted tab,
+or that kept running after losing the browser process, records digital silence
+and still claims full coverage.
+
+`condense` therefore subtracts measured silence (`silent_ranges`, ffmpeg
+`silencedetect` at -60 dB / 1.5 s) from the claimed coverage before deciding
+which subtitle lines to keep. Without it the deliverable promises audio it does
+not have: one real episode listed **469 lines of which 229 had nothing but
+digital silence behind them**, and half of it decoded to zeros — re-listening
+sounded broken because it was, and review clips drawn from those regions played
+nothing identifiable.
+
+The threshold is deliberately near digital zero so that only dead air
+qualifies; quietly-delivered dialogue must survive. When ffmpeg cannot be asked
+the claimed coverage is kept unchanged, because losing real audio is worse than
+keeping some silence.
+
+**Existing deliverables are not repaired by this** — they are already written.
+Re-capturing or rebuilding an affected episode regenerates it correctly.
