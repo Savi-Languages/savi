@@ -36,3 +36,25 @@ Path params: `id` — the library-relative episode id, percent-encoded. No body.
 
 - [`GET /v2/episodes/{id}/sync-manifest`](./get-episodes-id-sync-manifest.md) — the verification data that must precede this call
 - [`DELETE /v2/episodes/{id}/takes/{takeId}`](./delete-episodes-id-takes-takeid.md) — single-take deletion (dashboard), unrelated to sync
+
+## `?force=true` — and why a multi-take store is protected (0.32.1)
+
+Without `force`, this refuses with **409** when the episode has more than one
+take.
+
+What syncs to Drive is the finished **deliverable**, not the takes. The
+individual takes and their coverage ranges — everything the takes screen shows,
+and the only way to re-order or disable one — exist solely in the local store.
+So deleting it to reclaim space destroys a capability permanently and silently.
+
+That is not hypothetical: a two-take episode had its takes view open, and the
+rebuild answered `404 … has no take store` because the sync loop had removed
+the store in between. The takes button then disappeared for good.
+
+| caller | force | why |
+| --- | --- | --- |
+| the audio-sync ack (`driveSync`) | **no** | reclaiming space must never discard data that is not in the cloud |
+| the user's delete button | **yes** | they asked for the episode to be gone |
+
+Single-take stores hold nothing the deliverable does not, so they are still
+reclaimed and the space saving survives for the common case.

@@ -232,7 +232,20 @@ export class ApiClient {
       throw new ApiError(0, `could not reach ${hostOf(url)}`, url);
     }
     if (!res.ok) {
-      throw new ApiError(res.status, `HTTP ${res.status} from ${hostOf(url)}${path}`, url);
+      // Both backends answer errors as `{"error": "..."}`, and that sentence
+      // is the only thing that says WHY. Discarding it left the UI showing
+      // bare statuses — "HTTP 404 from localhost:4030/…/takes/select" instead
+      // of "episode has no take store", which is the difference between a
+      // mystery and a diagnosis. Best-effort: a non-JSON or empty body just
+      // falls back to the status line.
+      let detail = "";
+      try {
+        const body = (await res.json()) as { error?: unknown };
+        if (typeof body?.error === "string" && body.error.trim()) detail = ` — ${body.error}`;
+      } catch {
+        /* not JSON; the status alone will have to do */
+      }
+      throw new ApiError(res.status, `HTTP ${res.status} from ${hostOf(url)}${path}${detail}`, url);
     }
     return (await res.json()) as T;
   }
@@ -347,9 +360,15 @@ export class ApiClient {
    *  the episode keeps appearing from there. Answers 409 while a capture is
    *  open for it, which callers should show rather than swallow — retrying
    *  after the capture finishes is the fix. */
+  /** Delete every LOCAL artifact of an episode.
+   *
+   *  `force` because this is the USER asking for the episode to be gone. The
+   *  daemon otherwise protects a multi-take store — the takes are not in the
+   *  cloud, so the sync loop reclaiming space must never discard them — but a
+   *  deliberate delete means exactly that. */
   deleteEpisode(id: string): Promise<{ ok: boolean; deleted: string[] }> {
     return this.deleteJson<{ ok: boolean; deleted: string[] }>(
-      `/v2/episodes/${encodeURIComponent(id)}`,
+      `/v2/episodes/${encodeURIComponent(id)}?force=true`,
     );
   }
 

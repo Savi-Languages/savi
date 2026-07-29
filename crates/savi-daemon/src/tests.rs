@@ -2263,13 +2263,50 @@ async fn subtitles_route_serves_the_raw_track() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
+/// The sync loop reclaims space by deleting local artifacts after a verified
+/// upload — but the TAKES are not what syncs. The deliverable is. So deleting
+/// a multi-take store discards the only copy of the individual takes and their
+/// coverage, which is everything the takes screen is made of.
+///
+/// The founder hit this live: opened the takes view for a two-take episode,
+/// reordered, and the rebuild answered 404 because the sync loop had removed
+/// the store underneath them. The capability was gone for good, and the error
+/// said only "HTTP 404".
+#[tokio::test]
+async fn a_multi_take_store_survives_the_sync_ack() {
+    let env = test_env();
+    let _ = seed_synced_episode(&env, "netflix:keep-ep", "keep_cap", "KeepShow", "Ep1");
+
+    // The sync ack does NOT force: it is reclaiming space, not honouring a
+    // user's request for the episode to be gone.
+    let (status, body) = send(&env, delete_req("/v2/episodes/KeepShow%2FEp1")).await;
+    assert_eq!(status, StatusCode::CONFLICT, "sync ack must be refused: {body}");
+    assert!(
+        body["error"].as_str().unwrap_or_default().contains("multiple takes"),
+        "the reason must be legible to the client: {body}"
+    );
+
+    // And nothing was removed — a refusal that half-deleted would be worse
+    // than either outcome.
+    let lib = env.state.config.library_dir.clone();
+    assert!(lib.join(".episodes/keep_cap").exists(), "the take store must remain");
+    assert!(lib.join("KeepShow/Ep1.m4a").exists(), "the deliverable must remain");
+
+    // The takes API still works, which is the capability being protected.
+    let (status, _) = send(&env, get("/v2/episodes/KeepShow%2FEp1/takes")).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
 #[tokio::test]
 async fn delete_episode_removes_every_artifact_and_prunes_the_show_dir() {
     let env = test_env();
     let id = seed_synced_episode(&env, "netflix:del-ep", "del_cap", "DelShow", "Ep1");
     let lib = env.state.config.library_dir.clone();
 
-    let (status, body) = send(&env, delete_req("/v2/episodes/DelShow%2FEp1")).await;
+    // `force` = the user asked for this episode to be gone. Without it a
+    // multi-take store is protected (see the test below), because the takes
+    // exist nowhere else.
+    let (status, body) = send(&env, delete_req("/v2/episodes/DelShow%2FEp1?force=true")).await;
     assert_eq!(status, StatusCode::OK, "delete: {body}");
     assert_eq!(body["ok"], true);
     let deleted: Vec<&str> =

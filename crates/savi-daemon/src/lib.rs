@@ -964,14 +964,27 @@ fn md5_file(path: &std::path::Path) -> std::io::Result<(u64, String)> {
 }
 
 /// `DELETE /v2/episodes/{id}` — the audio-sync ack: the client verified every
-/// uploaded checksum against Drive, so ALL local artifacts go (deliverable,
-/// sidecar, recap, the whole take store). 409 while a capture session is open
-/// for this episode. Deliberately destructive-by-contract: after this, the
-/// user's Drive holds the only copy.
+/// uploaded checksum against Drive, so local artifacts go (deliverable,
+/// sidecar, recap, and — see below — usually the take store). 409 while a
+/// capture session is open for this episode. Deliberately
+/// destructive-by-contract: after this, the user's Drive holds the only copy.
+///
+/// `?force=true` additionally discards a MULTI-TAKE store, which the sync loop
+/// must never do — see the guard below. An explicit user-initiated delete sets
+/// it, because the user asked for the episode to be gone.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DeleteEpisodeQuery {
+    #[serde(default)]
+    force: bool,
+}
+
 async fn delete_episode(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
+    Query(q): Query<DeleteEpisodeQuery>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    let force = q.force;
     if !valid_id(&id) {
         return Err(ApiError::bad_request("invalid episode id"));
     }
@@ -979,6 +992,25 @@ async fn delete_episode(
     if let Some(s) = &store {
         if capture::CaptureManager::global(&state.config.library_dir).is_active(s.capture_id()) {
             return Err(ApiError::conflict(format!("capture in progress for '{id}'")));
+        }
+        // A MULTI-TAKE store is not recoverable from the cloud.
+        //
+        // What syncs to Drive is the finished deliverable, not the takes. The
+        // individual takes and their coverage ranges — everything the takes
+        // screen shows, and the only way to re-order or disable one — exist
+        // solely here. Deleting the store to reclaim space therefore destroys
+        // a capability, silently and permanently: the founder opened the takes
+        // view for a two-take episode, reordered, and the rebuild answered 404
+        // because the sync loop had removed the store underneath them.
+        //
+        // Single-take stores hold nothing the deliverable does not, so they
+        // are still reclaimed and the space saving survives for the common
+        // case. `?force=true` is the deliberate override, used by an explicit
+        // user delete.
+        if !force && s.takes().map(|t| t.len() > 1).unwrap_or(false) {
+            return Err(ApiError::conflict(format!(
+                "'{id}' has multiple takes — deleting would discard them (they are not in the cloud)"
+            )));
         }
     }
     if store.is_none() && !state.sidecar_path(&id).exists() && !state.audio_path(&id).exists() {
