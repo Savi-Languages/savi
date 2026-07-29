@@ -174,26 +174,45 @@ export async function playClip(
   await onceEvent(media, "sourceopen");
   const sb = media.addSourceBuffer(CLIP_MIME);
 
-  // SHIFT THE CLIP TO TIME ZERO.
+  // PUT THE CLIP AT TIME ZERO.
   //
   // A fragment from 91 seconds into an episode carries presentation timestamps
-  // of ~91 s. Appended as-is, the buffer holds two seconds of audio preceded by
-  // a 91-second void, and WebKit — far stricter about leading gaps than
-  // Chromium — tries to play the hole: the result stutters and breaks up badly
-  // enough to be unintelligible, which is exactly what the founder heard.
+  // of ~91 s. Appended as-is the buffer holds two seconds of audio behind a
+  // 91-second void, and WebKit — far stricter about leading gaps than
+  // Chromium — tries to play the hole and breaks up unintelligibly.
   //
-  // `timestampOffset` rebases the appended media so the fetched fragment starts
-  // at 0 and the buffer is contiguous from the first sample. Every time below
-  // is therefore relative to the fragment, not the episode.
-  sb.timestampOffset = -clip.fragmentStartMs / 1000;
+  // `sequence` mode is the right tool: the buffer lays each appended segment
+  // down starting at `timestampOffset` (0) and IGNORES the timestamps inside
+  // it. A negative `timestampOffset` in the default `segments` mode expresses
+  // the same intent but depends on the arithmetic landing exactly — undershoot
+  // by a hair and the leading frames get adjusted to a negative time and are
+  // DROPPED, which is silence, not a stutter, and no error to fall back from.
+  try {
+    sb.mode = "sequence";
+  } catch {
+    // Some implementations refuse; the offset is the fallback expression.
+    sb.timestampOffset = -clip.fragmentStartMs / 1000;
+  }
 
   await appendChunk(sb, clip.init);
   await appendChunk(sb, clip.fragments);
   if (media.readyState === "open") media.endOfStream();
 
+  // An empty buffer here means every frame was dropped. That must be an ERROR
+  // and not silent success: the caller can only fall back to speech if it is
+  // told something went wrong, and "no sound at all, no fallback" is a worse
+  // failure than the stutter this replaced.
+  if (sb.buffered.length === 0) {
+    cleanup();
+    throw new Error("clip decoded to an empty buffer");
+  }
+
   // Relative to the rebased timeline. The fetched fragment begins at or before
   // the line, so this is >= 0 and usually a fraction of a second.
-  audio.currentTime = Math.max(0, (startMs - clip.fragmentStartMs) / 1000);
+  // Relative to the clip, which now begins at 0. Clamped into the buffer: the
+  // fragment starts at or before the line, so this is a fraction of a second.
+  const bufferedEnd = sb.buffered.end(sb.buffered.length - 1);
+  audio.currentTime = Math.min(Math.max(0, (startMs - clip.fragmentStartMs) / 1000), bufferedEnd);
   // Stop at the end of the LINE, not the end of the fetched fragments — the
   // range deliberately overshoots on both sides.
   const endSec = (endMs - clip.fragmentStartMs) / 1000;
@@ -205,6 +224,46 @@ export async function playClip(
   };
   audio.addEventListener("timeupdate", onTime);
   audio.addEventListener("ended", cleanup, { once: true });
+  // play() rejects under an autoplay policy — several awaits after the user's
+  // keypress, WebKit may no longer count this as user-initiated. Let it
+  // propagate so the caller falls back to speech rather than going quiet.
   await audio.play();
   return { stop: cleanup };
+}
+
+/** Longest we will wait for a clip before giving up and letting the caller
+ *  speak instead. Generous for a cold Drive fetch, short enough that a stuck
+ *  attempt does not read as "the button is broken". */
+export const CLIP_TIMEOUT_MS = 4_000;
+
+/**
+ * Everything between "I want to hear this line" and sound, with the guarantee
+ * that it either plays, or FAILS — never hangs.
+ *
+ * That guarantee is the point. MSE has several ways to stall silently: an
+ * `updateend` that never arrives, a `sourceopen` on a detached element, a
+ * buffer that drops every frame. Any of those left the reviewer with a dead
+ * key and no fallback, which is worse than the glitchy audio it replaced. A
+ * rejected promise the caller can hear is strictly better than a pending one.
+ */
+export async function playLineClip(
+  meta: EpisodeAudioMeta,
+  fetchRange: RangeFetcher,
+  startMs: number,
+  endMs: number,
+): Promise<PlayingClip> {
+  const attempt = (async () => {
+    const clip = await fetchClip(meta, fetchRange, startMs, endMs);
+    if (!clip) throw new Error("clip not placeable");
+    return playClip(clip, startMs, endMs);
+  })();
+  let timer: ReturnType<typeof setTimeout>;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("clip timed out")), CLIP_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([attempt, timeout]);
+  } finally {
+    clearTimeout(timer!);
+  }
 }

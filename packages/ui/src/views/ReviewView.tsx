@@ -14,7 +14,7 @@ import { useAppLang } from "../lib/appLang";
 import { api, drainSoon, queue } from "../lib/instances";
 import { useEngagementClock } from "../lib/useEngagementClock";
 import { primeVoices, speak, speechAvailable, stopSpeaking } from "../lib/speech";
-import { EpisodeAudioCache, fetchClip, isSupported, playClip } from "../lib/clipPlayback";
+import { EpisodeAudioCache, isSupported, playLineClip } from "../lib/clipPlayback";
 import { episodeRangeFetcher } from "../lib/audioSource";
 import PageHeader from "./PageHeader";
 import {
@@ -275,11 +275,11 @@ export default function ReviewView({ onBack, embedded }: Props) {
           const fetchRange = episodeRangeFetcher(line.episode);
           const meta = await clipCache.get(line.episode.id, fetchRange);
           if (!meta) throw new Error("not fragmented");
-          const clip = await fetchClip(meta, fetchRange, line.startMs, line.endMs);
-          if (!clip) throw new Error("clip not placeable");
           stopSpeaking();
-          await playClip(clip, line.startMs, line.endMs);
+          await playLineClip(meta, fetchRange, line.startMs, line.endMs);
         } catch {
+          // Every clip failure is audible as speech. Silence would leave the
+          // key looking broken with nothing to diagnose from.
           speak(line.text, lang);
         }
       })();

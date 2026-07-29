@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  CLIP_TIMEOUT_MS,
   EpisodeAudioCache,
   fetchClip,
   playClip,
+  playLineClip,
   readEpisodeAudioMeta,
   type RangeFetcher,
 } from "./clipPlayback";
@@ -143,6 +145,8 @@ describe("playClip rebases the clip to time zero", () => {
     const appended: Uint8Array[] = [];
     const sb = {
       timestampOffset: 0,
+      mode: "segments",
+      buffered: { length: 1, end: () => 2.02 },
       appendBuffer(chunk: Uint8Array) {
         appended.push(chunk);
         queueMicrotask(() => sb.dispatch("updateend"));
@@ -160,8 +164,11 @@ describe("playClip rebases the clip to time zero", () => {
       readyState: "open",
       addSourceBuffer: () => sb,
       endOfStream: vi.fn(),
+      // Fires SYNCHRONOUSLY, reproducing the race that made this intermittent:
+      // a listener attached after `src` is set misses the event and the whole
+      // attempt hangs — no sound, no error, nothing to fall back from.
       addEventListener(_n: string, f: () => void) {
-        queueMicrotask(f); // sourceopen
+        f();
       },
     };
     return { sb, media, appended };
@@ -197,12 +204,69 @@ describe("playClip rebases the clip to time zero", () => {
       audio,
     );
 
-    // The whole fix: the appended media is moved back to the origin...
-    expect(sb.timestampOffset).toBeCloseTo(-90.883, 3);
+    // `sequence` mode lays the segment down at 0 and IGNORES the ~91 s
+    // timestamps inside it. Expressing the same intent as a negative
+    // `timestampOffset` depends on the arithmetic landing exactly: undershoot
+    // by a hair and the leading frames adjust to a negative time and are
+    // dropped — which is silence, not a stutter, and nothing to fall back from.
+    expect(sb.mode).toBe("sequence");
     // ...so the seek is a fraction of a second in, not 91 seconds in.
     expect(audio.currentTime).toBeCloseTo(0.037, 3);
     expect(appended).toHaveLength(2); // init, then the fragments
     g.MediaSource = prevMs;
     g.URL = prevUrl;
+  });
+
+  it("rejects rather than hangs when every frame is dropped", async () => {
+    // An empty buffer must be an ERROR. Resolving here is what produced the
+    // worst symptom of all: a dead key, no sound, and nothing for the caller
+    // to fall back from.
+    const { sb, media } = fakeMse();
+    sb.buffered = { length: 0, end: () => 0 };
+    const g = globalThis as unknown as Record<string, unknown>;
+    const prevMs = g.MediaSource;
+    const prevUrl = g.URL;
+    g.MediaSource = function () {
+      return media;
+    };
+    g.URL = { createObjectURL: () => "blob:x", revokeObjectURL: () => {} };
+
+    const audio = {
+      currentTime: 0,
+      src: "",
+      play: vi.fn(async () => {}),
+      pause: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    } as unknown as HTMLAudioElement;
+
+    await expect(
+      playClip(
+        { init: new Uint8Array([1]), fragments: new Uint8Array([2]), fragmentStartMs: 0 },
+        0,
+        1_000,
+        audio,
+      ),
+    ).rejects.toThrow(/empty buffer/);
+    expect(audio.play).not.toHaveBeenCalled();
+    g.MediaSource = prevMs;
+    g.URL = prevUrl;
+  });
+});
+
+describe("playLineClip never hangs", () => {
+  it("times out instead of leaving the caller waiting forever", async () => {
+    // MSE has several ways to stall silently — an `updateend` that never
+    // arrives, a `sourceopen` already missed, a detached element. Any of them
+    // used to leave the reviewer with a dead key. A rejection the caller can
+    // hear as speech beats a promise that never settles.
+    vi.useFakeTimers();
+    const meta = { init: new Uint8Array(), index: { entries: [], timescale: 44100 }, totalSize: 0, mediaEnd: 0 };
+    const stuck = (() => new Promise<never>(() => {})) as unknown as RangeFetcher;
+    const p = playLineClip(meta, stuck, 0, 1_000);
+    const assertion = expect(p).rejects.toThrow(/timed out|not placeable/);
+    await vi.advanceTimersByTimeAsync(CLIP_TIMEOUT_MS + 100);
+    await assertion;
+    vi.useRealTimers();
   });
 });
