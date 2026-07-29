@@ -1,0 +1,53 @@
+# Table: `show_simulations`
+
+> New here? See the [concepts primer](../README.md).
+
+> One persisted show-selector result per user + language + show + season (SV-30): the watchlist row. **Derived data** — the deterministic output of `savi-core::simulate` over the user's (real) event log — deletable and replaced on re-run.
+
+- **Lives in:** cloud Postgres only (savi-cloud)
+- **Defined in:** `crates/savi-cloud/migrations/0008_show_selector.sql`
+- **Status:** active
+- **Append-only / mutable:** **mutable** (replace-on-rerun, user-deletable). Not an event stream — no events are ever written by a simulation; hard constraint #3 governs the log this is *computed from*, not this cache of the computation.
+
+## Columns
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `id` | TEXT | no | PRIMARY KEY. Server-assigned UUID; a re-run mints a new id. |
+| `user_id` | TEXT | no | Owner. |
+| `lang` | TEXT | no | Language simulated (`es`, `ja`). The same show under two languages is two rows. |
+| `tmdb_id` | BIGINT | no | TMDB series id — the show's stable identity. |
+| `season_number` | INT | no | |
+| `title` | TEXT | no | Display title at simulation time (client-supplied TMDB metadata). |
+| `poster_url` | TEXT | yes | Full CDN URL, persisted so the watchlist renders without re-querying TMDB. |
+| `rating` | DOUBLE PRECISION | yes | TMDB `vote_average` ("IMDB rating or similar"). |
+| `episode_count` | INT | no | Episodes actually simulated. |
+| `total_runtime_minutes` | DOUBLE PRECISION | no | Σ episode runtimes — the gain-rate denominator. |
+| `known_ratio` | DOUBLE PRECISION | no | `[0,1]` token-weighted expected recall while watching (red < 0.7 in the UI). |
+| `gain_per_hour` | DOUBLE PRECISION | no | Gained lemmas per RUNTIME hour — the headline metric. |
+| `gained_count` | INT | no | `= COUNT(show_simulation_gains rows)`, denormalized for the list read. |
+| `words_per_minute` | DOUBLE PRECISION | no | Raw tokens ÷ merged speaking minutes (silences excluded). |
+| `speaking_ms` | BIGINT | no | Season total merged cue time. |
+| `token_count` | BIGINT | no | Season total raw tokens. |
+| `reviews_per_day` | DOUBLE PRECISION | no | Parameter the user ran with. |
+| `view_minutes_per_day` | DOUBLE PRECISION | no | Parameter the user ran with. |
+| `sim_days` | INT | no | Simulated days (≈ runtime ÷ view rate). |
+| `created_at_ms` | BIGINT | no | When this simulation ran — shown in the detail view. |
+
+## Indexes
+
+- `show_simulations_pkey (id)`
+- `UNIQUE (user_id, lang, tmdb_id, season_number)` — the replace-on-rerun identity.
+- `idx_show_simulations_user_lang (user_id, lang, created_at_ms DESC)` — the watchlist read.
+
+## Semantics
+
+- **Re-run replaces.** `simulation_put` deletes any row matching the unique tuple (children cascade), then inserts — the watchlist always shows the latest evaluation and no history accumulates. Determinism (see [`show-simulation.md`](../show-simulation.md)) is what makes that sound: a changed result means changed word data or algorithms, never noise.
+- **Show metadata is client-supplied** (from the TMDB season endpoint) and persisted unverified — display data for the owner's own watchlist, nothing else reads it.
+- Children: [`show_simulation_genres`](./show_simulation_genres.md), [`show_simulation_gains`](./show_simulation_gains.md), both `ON DELETE CASCADE`.
+
+## Related
+
+- [`POST /v2/shows/simulate`](../cloud-api/post-shows-simulate.md) — the only writer
+- [`GET /v2/shows/simulations`](../cloud-api/get-shows-simulations.md), [`GET /v2/shows/simulations/{id}`](../cloud-api/get-shows-simulations-id.md), [`DELETE /v2/shows/simulations/{id}`](../cloud-api/delete-shows-simulations-id.md)
+- [`../show-simulation.md`](../show-simulation.md) — the algorithm

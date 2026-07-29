@@ -13,6 +13,7 @@ pub mod drive;
 pub mod error;
 pub mod frequency;
 pub mod google;
+pub mod keys;
 pub mod posters;
 pub mod routes;
 pub mod store;
@@ -86,6 +87,11 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // append-only event model. Roams UI prefs (e.g. audioSync) across devices.
         .route("/v2/settings", get(routes::get_settings))
         .route("/v2/settings/{key}", put(routes::put_setting))
+        // The user's own third-party API keys (SV-30): OpenSubtitles today.
+        // Their credentials, roamed to their own clients — see keys.rs for
+        // why GET returns the raw key and why this is not constraint #4.
+        .route("/v2/api-keys", get(keys::get_api_keys).post(keys::post_api_key))
+        .route("/v2/api-keys/{id}", delete(keys::delete_api_key))
         // AI proxy (SV-16): the cloud holds every LLM/DeepL key and runs the
         // multi-provider fallback chain, so no key lives in any client. `chat`
         // is the daemon's segmentation/enrichment transport; `translate` is the

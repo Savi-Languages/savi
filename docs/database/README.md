@@ -18,6 +18,10 @@ Almost everything is an **append-only event log**: captured exposures and delibe
 | [`show_posters`](./show_posters.md) | cloud Postgres only | active | Cached TMDB artwork lookups, shared across users (SV-22). A cache, not an event stream. |
 | [`review_events`](./review_events.md) | cloud Postgres only | active | SV-20 reviewer ratings (FSRS grades per word-sense-direction card); scheduling state is replayed, never stored. |
 | [`settings`](./settings.md) | cloud Postgres only | active | Mutable per-user profile/settings; last-write-wins (the one non-event store). |
+| [`api_keys`](./api_keys.md) | cloud Postgres only | active | The user's own third-party API keys (OpenSubtitles), multiple per provider for quota rotation (SV-30). |
+| [`show_simulations`](./show_simulations.md) | cloud Postgres only | active | Persisted show-selector results, one per user+lang+show+season; replaced on re-run (SV-30). Derived, not an event stream. |
+| [`show_simulation_genres`](./show_simulation_genres.md) | cloud Postgres only | active | Genres of a simulated show, normalized out for filtering (SV-30). |
+| [`show_simulation_gains`](./show_simulation_gains.md) | cloud Postgres only | active | One row per gained lemma of a simulation — the distribution panel's data (SV-30). |
 | [`drive_tokens`](./drive_tokens.md) | cloud Postgres only | active | Sealed Google Drive refresh token per user (audio-sync token broker; no read-back route). |
 | [`drive_oauth_states`](./drive_oauth_states.md) | cloud Postgres only | active | Single-use CSRF/PKCE state for in-flight Drive OAuth dances (10-min TTL). |
 | [`events_seq`](./events_seq.md) | cloud Postgres only | active | The shared `seq` counter (`SEQUENCE`) stamping both event tables for one global pull order. |
