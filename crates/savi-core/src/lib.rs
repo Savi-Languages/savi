@@ -10,5 +10,6 @@ pub mod engagement;
 pub mod event;
 pub mod frequency;
 pub mod review;
+pub mod subtitle;
 pub mod sync;
 pub mod vocab;
