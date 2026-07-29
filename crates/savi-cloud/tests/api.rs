@@ -23,6 +23,8 @@ fn app() -> axum::Router {
         drive: None,
         ai: None,
         posters: None,
+        shows: None,
+        subs: std::sync::Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
     });
     build_router(state)
 }
@@ -534,6 +536,8 @@ fn poster_app(provider: Arc<FakePosters>) -> axum::Router {
         drive: None,
         ai: None,
         posters: Some(PosterState::from_parts("test-token", provider)),
+        shows: None,
+        subs: std::sync::Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
     });
     build_router(state)
 }

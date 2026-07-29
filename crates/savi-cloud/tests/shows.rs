@@ -1,0 +1,357 @@
+//! Show-selector provider routes (SV-30): TMDB search/season metadata and
+//! per-episode subtitle fetch/parse, over the in-memory store with fake
+//! providers. The real Spanish analyzer does the lemmatization.
+
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::http::{header, Request, StatusCode};
+use http_body_util::BodyExt;
+use serde_json::json;
+use tower::ServiceExt;
+
+use savi_core::analyzer::AnalyzerRegistry;
+
+use savi_cloud::auth::Auth;
+use savi_cloud::opensubs::{FakeOpenSubtitles, FakeOutcome, SubtitleProvider};
+use savi_cloud::posters::{FakePosters, PosterMatch, PosterState};
+use savi_cloud::shows::{EpisodeMeta, FakeShowMeta, ShowDetail, ShowHit, ShowMetaState};
+use savi_cloud::store::InMemoryStore;
+use savi_cloud::{build_router, AppState};
+
+fn app_full(
+    shows: Option<Arc<ShowMetaState>>,
+    subs: Arc<dyn SubtitleProvider>,
+    posters: Option<Arc<PosterState>>,
+) -> axum::Router {
+    let state = Arc::new(AppState {
+        store: Arc::new(InMemoryStore::default()),
+        analyzers: AnalyzerRegistry::new(),
+        auth: Auth::Dev,
+        drive: None,
+        ai: None,
+        posters,
+        shows,
+        subs,
+    });
+    build_router(state)
+}
+
+fn app_with_subs(subs: Arc<dyn SubtitleProvider>) -> axum::Router {
+    app_full(None, subs, None)
+}
+
+async fn send(app: &axum::Router, req: Request<Body>) -> (StatusCode, serde_json::Value) {
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    let body = if bytes.is_empty() {
+        serde_json::Value::Null
+    } else {
+        serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null)
+    };
+    (status, body)
+}
+
+fn get(uri: &str) -> Request<Body> {
+    Request::builder()
+        .uri(uri)
+        .header(header::AUTHORIZATION, "Bearer dev:leon")
+        .body(Body::empty())
+        .unwrap()
+}
+
+fn post(uri: &str, body: serde_json::Value) -> Request<Body> {
+    Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header(header::AUTHORIZATION, "Bearer dev:leon")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap()
+}
+
+fn hit(tmdb_id: i64, title: &str, year: i32, poster_path: Option<&str>) -> ShowHit {
+    ShowHit {
+        tmdb_id,
+        title: title.to_string(),
+        year: Some(year),
+        poster_path: poster_path.map(str::to_string),
+    }
+}
+
+fn dark_detail() -> ShowDetail {
+    ShowDetail {
+        tmdb_id: 70523,
+        title: "Dark".into(),
+        year: Some(2017),
+        poster_path: Some("/dark.jpg".into()),
+        rating: Some(8.4),
+        genres: vec!["Drama".into(), "Sci-Fi & Fantasy".into()],
+        season_count: 3,
+    }
+}
+
+fn meta_with_dark() -> Arc<ShowMetaState> {
+    let fake = FakeShowMeta::new()
+        .with_hits("dark", vec![hit(70523, "Dark", 2017, Some("/dark.jpg"))])
+        .with_show(dark_detail())
+        .with_season(
+            70523,
+            1,
+            vec![
+                EpisodeMeta { episode_number: 1, name: Some("Secrets".into()), runtime_minutes: Some(51.0) },
+                EpisodeMeta { episode_number: 2, name: Some("Lies".into()), runtime_minutes: None },
+            ],
+        );
+    ShowMetaState::from_parts("tok", Arc::new(fake))
+}
+
+const SRT: &str = "1\n00:00:01,000 --> 00:00:03,000\nHablamos del castillo\n\n\
+                   2\n00:00:05,000 --> 00:00:06,500\nEl castillo es enorme\n";
+
+fn inert_subs() -> Arc<dyn SubtitleProvider> {
+    Arc::new(FakeOpenSubtitles::new())
+}
+
+// ── TMDB metadata ────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn shows_routes_require_auth() {
+    let app = app_full(Some(meta_with_dark()), inert_subs(), None);
+    let res = app
+        .oneshot(Request::builder().uri("/v2/shows/search?query=dark").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn search_answers_501_without_tmdb() {
+    let (status, _) = send(&app_with_subs(inert_subs()), get("/v2/shows/search?query=dark")).await;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+}
+
+#[tokio::test]
+async fn search_returns_capped_hits_with_cdn_poster_urls() {
+    let many: Vec<ShowHit> = (0..12).map(|i| hit(i, &format!("Dark {i}"), 2017, None)).collect();
+    let fake = FakeShowMeta::new()
+        .with_hits("dark", {
+            let mut v = vec![hit(70523, "Dark", 2017, Some("/dark.jpg"))];
+            v.extend(many);
+            v
+        });
+    let app = app_full(Some(ShowMetaState::from_parts("tok", Arc::new(fake))), inert_subs(), None);
+
+    let (status, body) = send(&app, get("/v2/shows/search?query=dark")).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    let results = body["results"].as_array().unwrap();
+    assert_eq!(results.len(), 10, "capped at 10");
+    assert_eq!(results[0]["tmdbId"], 70523);
+    assert_eq!(results[0]["title"], "Dark");
+    assert_eq!(results[0]["year"], 2017);
+    assert_eq!(results[0]["posterUrl"], "https://image.tmdb.org/t/p/w500/dark.jpg");
+
+    let (status, _) = send(&app, get("/v2/shows/search?query=")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "blank query");
+}
+
+#[tokio::test]
+async fn season_combines_show_detail_and_episode_runtimes() {
+    let app = app_full(Some(meta_with_dark()), inert_subs(), None);
+    let (status, body) = send(&app, get("/v2/shows/70523/season/1")).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["show"]["tmdbId"], 70523);
+    assert_eq!(body["show"]["rating"], 8.4);
+    assert_eq!(body["show"]["genres"], json!(["Drama", "Sci-Fi & Fantasy"]));
+    assert_eq!(body["show"]["seasonCount"], 3);
+    assert_eq!(body["show"]["posterUrl"], "https://image.tmdb.org/t/p/w500/dark.jpg");
+    let episodes = body["season"]["episodes"].as_array().unwrap();
+    assert_eq!(episodes.len(), 2);
+    assert_eq!(episodes[0]["episodeNumber"], 1);
+    assert_eq!(episodes[0]["runtimeMinutes"], 51.0);
+    assert!(episodes[1]["runtimeMinutes"].is_null(), "TMDB often omits runtime");
+}
+
+#[tokio::test]
+async fn season_of_unknown_show_is_404() {
+    let app = app_full(Some(meta_with_dark()), inert_subs(), None);
+    let (status, _) = send(&app, get("/v2/shows/999/season/1")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+// ── episode subtitles ────────────────────────────────────────────────────
+
+fn fetch_body() -> serde_json::Value {
+    json!({ "lang": "es", "tmdbId": 70523, "seasonNumber": 1, "episodeNumber": 3 })
+}
+
+async fn add_key(app: &axum::Router, key: &str) {
+    let (status, body) = send(
+        app,
+        post("/v2/api-keys", json!({ "provider": "opensubtitles", "key": key })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "add_key: {body}");
+}
+
+#[tokio::test]
+async fn episode_subtitles_without_a_key_is_412() {
+    let app = app_with_subs(inert_subs());
+    let (status, body) = send(&app, post("/v2/shows/episode-subtitles", fetch_body())).await;
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED, "body: {body}");
+}
+
+#[tokio::test]
+async fn episode_subtitles_not_found_is_404() {
+    let subs = Arc::new(FakeOpenSubtitles::new()); // nothing scripted = no subtitles
+    let app = app_with_subs(subs);
+    add_key(&app, "key1").await;
+    let (status, _) = send(&app, post("/v2/shows/episode-subtitles", fetch_body())).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn episode_subtitles_processes_spanish_cues() {
+    let subs = Arc::new(
+        FakeOpenSubtitles::new().with_episode(70523, 1, 3, FakeOutcome::Content(SRT.into())),
+    );
+    let app = app_with_subs(subs);
+    add_key(&app, "key1").await;
+
+    let (status, body) = send(&app, post("/v2/shows/episode-subtitles", fetch_body())).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["episodeNumber"], 3);
+    assert_eq!(body["tokenCount"], 7, "raw whitespace tokens, function words included");
+    assert_eq!(body["speakingMs"], 3500, "cue durations, silences excluded");
+    assert_eq!(body["cueCount"], 2);
+    let counts: Vec<(String, u64)> = body["lemmaCounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| (c["lemma"].as_str().unwrap().to_string(), c["count"].as_u64().unwrap()))
+        .collect();
+    assert!(
+        counts.iter().any(|(l, n)| l == "castillo" && *n == 2),
+        "castillo appears twice: {counts:?}"
+    );
+}
+
+#[tokio::test]
+async fn episode_subtitles_rotates_to_the_next_key_on_quota() {
+    let subs = Arc::new(
+        FakeOpenSubtitles::new()
+            .with_episode(70523, 1, 3, FakeOutcome::Content(SRT.into()))
+            .with_quota_key("key1"),
+    );
+    let app = app_with_subs(subs.clone());
+    add_key(&app, "key1").await;
+    add_key(&app, "key2").await;
+
+    let (status, body) = send(&app, post("/v2/shows/episode-subtitles", fetch_body())).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+
+    let keys_tried: Vec<String> = subs.calls().into_iter().map(|(k, _)| k).collect();
+    assert_eq!(keys_tried, vec!["key1".to_string(), "key2".to_string()], "oldest first, rotated");
+
+    // The exhausted key is marked until the next UTC midnight.
+    let (_, listed) = send(&app, get("/v2/api-keys")).await;
+    let keys = listed["keys"].as_array().unwrap();
+    let k1 = keys.iter().find(|k| k["key"] == "key1").unwrap();
+    let k2 = keys.iter().find(|k| k["key"] == "key2").unwrap();
+    assert!(k1["exhaustedUntilMs"].as_i64().unwrap() > 0, "key1 marked: {k1}");
+    assert_eq!(k2["exhaustedUntilMs"], 0, "key2 untouched: {k2}");
+}
+
+#[tokio::test]
+async fn episode_subtitles_answers_429_when_every_key_is_exhausted() {
+    let subs = Arc::new(
+        FakeOpenSubtitles::new()
+            .with_episode(70523, 1, 3, FakeOutcome::Content(SRT.into()))
+            .with_quota_key("key1"),
+    );
+    let app = app_with_subs(subs);
+    add_key(&app, "key1").await;
+
+    let (status, body) = send(&app, post("/v2/shows/episode-subtitles", fetch_body())).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "body: {body}");
+
+    // And the next call short-circuits on the stored exhaustion (no retry
+    // before the reset instant).
+    let (status, _) = send(&app, post("/v2/shows/episode-subtitles", fetch_body())).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn episode_subtitles_upstream_failure_is_502_and_never_marks_the_key() {
+    let subs = Arc::new(
+        FakeOpenSubtitles::new().with_episode(70523, 1, 3, FakeOutcome::Fail("boom".into())),
+    );
+    let app = app_with_subs(subs);
+    add_key(&app, "key1").await;
+
+    let (status, _) = send(&app, post("/v2/shows/episode-subtitles", fetch_body())).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+
+    let (_, listed) = send(&app, get("/v2/api-keys")).await;
+    assert_eq!(
+        listed["keys"][0]["exhaustedUntilMs"], 0,
+        "a blip must not burn the key: {listed}"
+    );
+}
+
+#[tokio::test]
+async fn episode_subtitles_unknown_language_is_501() {
+    let app = app_with_subs(inert_subs());
+    add_key(&app, "key1").await;
+    let body = json!({ "lang": "xx", "tmdbId": 70523, "seasonNumber": 1, "episodeNumber": 3 });
+    let (status, _) = send(&app, post("/v2/shows/episode-subtitles", body)).await;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+}
+
+// ── uploaded subtitles ───────────────────────────────────────────────────
+
+#[tokio::test]
+async fn parse_subtitles_processes_an_uploaded_file() {
+    let app = app_with_subs(inert_subs());
+    let body = json!({ "lang": "es", "episodeNumber": 5, "fileName": "ep5.srt", "content": SRT });
+    let (status, payload) = send(&app, post("/v2/shows/parse-subtitles", body)).await;
+    assert_eq!(status, StatusCode::OK, "body: {payload}");
+    assert_eq!(payload["episodeNumber"], 5);
+    assert_eq!(payload["tokenCount"], 7);
+    assert_eq!(payload["subtitleFileName"], "ep5.srt");
+}
+
+#[tokio::test]
+async fn parse_subtitles_rejects_garbage_and_empty_files() {
+    let app = app_with_subs(inert_subs());
+    for content in ["1\n00:00:oops --> 00:00:02,000\nBad\n", "", "just some prose\n"] {
+        let body = json!({ "lang": "es", "episodeNumber": 1, "fileName": "x.srt", "content": content });
+        let (status, res) = send(&app, post("/v2/shows/parse-subtitles", body)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "content {content:?} → {res}");
+    }
+}
+
+// ── posters tmdbId (dynamic speech-speed threshold dependency) ───────────
+
+#[tokio::test]
+async fn poster_response_carries_the_tmdb_id() {
+    let posters = PosterState::from_parts(
+        "tok",
+        Arc::new(FakePosters::new().with_match(
+            "Dark",
+            PosterMatch {
+                title: Some("Dark".into()),
+                year: Some(2017),
+                poster_path: Some("/dark.jpg".into()),
+                backdrop_path: None,
+                tmdb_id: 70523,
+                kind: "tv",
+            },
+        )),
+    );
+    let app = app_full(None, inert_subs(), Some(posters));
+    let (status, body) = send(&app, get("/v2/posters?showKey=netflix:80209013&title=Dark")).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["tmdbId"], 70523);
+}

@@ -86,8 +86,22 @@ async fn main() -> anyhow::Result<()> {
     // key is set → /v2/ai routes answer 501; the rest of the API is unaffected.
     let ai = savi_cloud::ai::AiState::from_env();
     let posters = savi_cloud::posters::PosterState::from_env();
-    let state =
-        Arc::new(AppState { store, analyzers: AnalyzerRegistry::new(), auth, drive, ai, posters });
+    // Show selector (SV-30): metadata shares TMDB_READ_TOKEN with posters;
+    // the OpenSubtitles transport is credential-free here — user keys come
+    // from the api_keys table per request.
+    let shows = savi_cloud::shows::ShowMetaState::from_env();
+    let subs: Arc<dyn savi_cloud::opensubs::SubtitleProvider> =
+        Arc::new(savi_cloud::opensubs::UreqOpenSubtitles);
+    let state = Arc::new(AppState {
+        store,
+        analyzers: AnalyzerRegistry::new(),
+        auth,
+        drive,
+        ai,
+        posters,
+        shows,
+        subs,
+    });
 
     let addr = format!("0.0.0.0:{port}");
     let listener = tokio::net::TcpListener::bind(&addr).await?;

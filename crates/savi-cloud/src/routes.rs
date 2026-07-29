@@ -196,6 +196,9 @@ pub struct PosterResponse {
     backdrop_url: Option<String>,
     title: Option<String>,
     year: Option<i32>,
+    /// TMDB's id for the match — the join key between a library show and the
+    /// show-selector's simulations (SV-30's dynamic speech-speed threshold).
+    tmdb_id: Option<i64>,
 }
 
 /// TMDB's public image CDN. `w500` is the smallest width that still looks
@@ -275,6 +278,7 @@ pub async fn get_posters(
                 backdrop_url: None,
                 title: None,
                 year: None,
+                tmdb_id: None,
             }));
         }
     };
@@ -289,6 +293,7 @@ fn to_response(row: &PosterRow) -> PosterResponse {
         backdrop_url: row.backdrop_path.as_deref().map(|p| format!("{TMDB_IMAGE_BASE}{p}")),
         title: row.title.clone(),
         year: row.year,
+        tmdb_id: row.tmdb_id,
     }
 }
 

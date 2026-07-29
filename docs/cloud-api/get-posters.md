@@ -29,9 +29,14 @@
   "posterUrl": "https://image.tmdb.org/t/p/w500/abc.jpg",
   "backdropUrl": "https://image.tmdb.org/t/p/w500/def.jpg",
   "title": "Go! Live Your Way",
-  "year": 2019
+  "year": 2019,
+  "tmdbId": 83121
 }
 ```
+
+| Field | Notes |
+| --- | --- |
+| `tmdbId` | TMDB's id for the match, `null` on a miss. Added in SV-30: it is the join key between a library show and the show-selector's simulations — the dynamic speech-speed threshold maps "shows watched recently" to their simulated words-per-minute through it. |
 
 ## Behaviour
 
