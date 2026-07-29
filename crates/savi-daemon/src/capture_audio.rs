@@ -358,8 +358,19 @@ fn run_loop(
         loop {
             match cmd_rx.try_recv() {
                 Ok(Cmd::Begin { segment_id, path }) => {
-                    // A new start implicitly closes the previous segment, so a
-                    // lost segment-end self-heals.
+                    // Re-asserting the segment already open is a NO-OP.
+                    //
+                    // The client repeats the current segment periodically so a
+                    // dropped op cannot strand the recording (see the keepalive
+                    // in the extension's capture controller). Treating that as
+                    // a fresh start would close and truncate the wav every few
+                    // seconds — turning a safety net into shredded audio.
+                    if open.as_ref().is_some_and(|s| s.segment_id == segment_id) {
+                        last_activity = Instant::now();
+                        continue;
+                    }
+                    // A genuinely new start implicitly closes the previous
+                    // segment, so a lost segment-end self-heals.
                     close_segment(&mut open, &on_closed);
                     open = Some(OpenSegment {
                         segment_id,
@@ -662,6 +673,49 @@ mod tests {
             .start("cap1", None, Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
             .unwrap();
         assert!(engine.status("cap1").0);
+        engine.stop("cap1");
+    }
+
+    /// Re-asserting the OPEN segment must not disturb it.
+    ///
+    /// The client repeats its current segment every few seconds so a dropped
+    /// op cannot strand the recording — after a lost `segment-start` nothing
+    /// further is emitted until the next pause or seek, and one real episode
+    /// lost 20 contiguous minutes that way. Treating each keepalive as a fresh
+    /// start would close and truncate the wav on every repeat, shredding the
+    /// capture into 5-second files: a safety net that destroys what it guards.
+    #[test]
+    fn re_asserting_the_open_segment_is_a_no_op() {
+        let dir = tempfile::tempdir().unwrap();
+        let closed: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = {
+            let closed = closed.clone();
+            Arc::new(move |id: &str, _bytes: u64| closed.lock().unwrap().push(id.to_string()))
+        };
+        let engine = AudioEngine::new();
+        engine
+            .start("cap1", None, Box::new(EndlessSource { running: false }), sink)
+            .unwrap();
+
+        let begin = |seq: u64, id: &str| {
+            engine.apply_ops(
+                "cap1",
+                seq,
+                [EngineOp::Begin { segment_id: id.into(), path: dir.path().join(format!("{id}.wav")) }],
+            )
+        };
+        assert!(begin(1, "s0").applied);
+        // Three keepalives for the same segment.
+        assert!(begin(2, "s0").applied);
+        assert!(begin(3, "s0").applied);
+        assert!(begin(4, "s0").applied);
+        wait_for("ops to drain", || engine.status("cap1").0);
+        assert!(closed.lock().unwrap().is_empty(), "a keepalive must not close the segment");
+
+        // A genuinely DIFFERENT segment still implicitly closes the previous
+        // one — that is how a lost segment-end self-heals.
+        assert!(begin(5, "s1").applied);
+        wait_for("s0 to close", || closed.lock().unwrap().iter().any(|id| id == "s0"));
         engine.stop("cap1");
     }
 

@@ -85,3 +85,24 @@ abandoned segment. It has no liveness signal for an open one, and closing it
 unilaterally would truncate legitimately long continuous playback. A rolling
 segment cap (close and immediately reopen a continuation) is the shape that
 would fix it without losing audio.
+
+## The open segment is re-asserted every 5 s (0.33.0)
+
+Retrying delivery narrows the window for a lost op; it cannot recover from one
+that was already lost. After a dropped `segment-start` the segmenter has no
+reason to emit anything further until the next pause or seek — so **continuous
+watching goes unrecorded indefinitely**, and after `WATCHDOG` (10 min) with
+nothing open the tap stops altogether.
+
+Measured on a real 42-minute episode: two independently finished takes, one
+minute apart, each missing the SAME contiguous ~20.4 minutes starting at
+~13:00. Coverage 44% and 36%.
+
+The extension now repeats the currently-open segment on `timeupdate`,
+throttled to one op every 5 seconds. The daemon treats a `Begin` for the
+segment it already has open as a **no-op**, so the keepalive cannot close or
+truncate the wav — without that, the safety net would shred a capture into
+5-second files. A `Begin` for a *different* segment still implicitly closes the
+previous one, which is how a lost `segment-end` self-heals.
+
+This bounds the cost of any single dropped op to about 5 seconds.
