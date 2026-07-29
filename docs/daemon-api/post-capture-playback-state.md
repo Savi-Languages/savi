@@ -57,3 +57,31 @@ The tap hears the browser's (possibly rate-shifted) output in wall-clock time ex
 - [`POST /v2/capture/start`](./post-capture-start.md) — arms the recording (`audio: true`)
 - [`POST /v2/capture/chunk`](./post-capture-chunk.md) — the legacy extension-recorded path this replaces
 - [`POST /v2/capture/finish`](./post-capture-finish.md) — stitch and store
+
+## Boundary ops are retried, and why that matters (0.32.2)
+
+The extension now retries delivery of segment-start/segment-end ops instead of
+firing and forgetting.
+
+These are **not advisory**. A dropped `segment-end` is not a hint the stitcher
+can paper over, because nothing else tells the daemon that playback stopped:
+
+- this route carries no `playing` flag — only ops;
+- the recorder's inactivity watchdog fires only when **no segment is open**, so
+  an abandoned open segment records indefinitely;
+- a take's coverage is `media_start + audio_ms * rate`, so that silence is
+  then claimed as *covered audio*.
+
+One real episode ended up **48% digital silence**, with 229 of its 469 lines
+promising audio that did not exist. MV3 suspends the extension's service worker
+routinely and `sendMessage` rejects while it tears down — which is exactly when
+a pause op is likely to be sent.
+
+Re-applying a batch is safe: `begin_local_segment` is idempotent on
+`segmentId`, and an end with nothing open is a no-op.
+
+**Still true, and worth fixing separately:** the daemon cannot self-heal an
+abandoned segment. It has no liveness signal for an open one, and closing it
+unilaterally would truncate legitimately long continuous playback. A rolling
+segment cap (close and immediately reopen a continuation) is the shape that
+would fix it without losing audio.
