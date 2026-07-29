@@ -21,6 +21,7 @@ import {
 } from "../lib/showSim";
 import { useShowLibrary } from "../lib/showLibrary";
 import type { ShowSimulationSummary } from "../lib/types";
+import AddSimulationFlow from "./AddSimulationFlow";
 import PageHeader from "./PageHeader";
 import SimulationRow from "./SimulationRow";
 
@@ -41,6 +42,10 @@ export default function ShowsPage() {
   const [wpm, setWpm] = useState<WpmThreshold>({
     thresholdWpm: DEFAULT_WPM_THRESHOLD,
     isDefault: true,
+  });
+  const [flow, setFlow] = useState<{ open: boolean; prefill: ShowSimulationSummary | null }>({
+    open: false,
+    prefill: null,
   });
 
   const load = useCallback(() => {
@@ -107,14 +112,24 @@ export default function ShowsPage() {
         actions={
           <button
             type="button"
-            disabled
-            title="The simulation setup flow is on its way"
-            className="rounded-[10px] bg-accent px-3 py-2 text-sm font-medium text-accent-ink opacity-50"
+            onClick={() => setFlow({ open: true, prefill: null })}
+            className="rounded-[10px] bg-accent px-3 py-2 text-sm font-medium text-accent-ink transition-opacity hover:opacity-90"
           >
             Simulate a show
           </button>
         }
       />
+
+      {flow.open && (
+        <AddSimulationFlow
+          prefill={flow.prefill}
+          onClose={() => setFlow({ open: false, prefill: null })}
+          onDone={() => {
+            setFlow({ open: false, prefill: null });
+            load();
+          }}
+        />
+      )}
 
       {error !== null && (
         <div className="rounded-card border border-border bg-surface p-4 text-sm text-danger">
@@ -127,7 +142,7 @@ export default function ShowsPage() {
 
       {sims === null && error === null && <p className="text-sm text-muted">Loading…</p>}
 
-      {sims !== null && sims.length === 0 && (
+      {sims !== null && sims.length === 0 && !flow.open && (
         <div className="flex flex-col items-center gap-3 rounded-card border border-dashed border-border bg-surface p-10 text-center">
           <p className="text-[15px] text-text">Nothing simulated yet.</p>
           <p className="max-w-md text-sm text-muted">
@@ -135,6 +150,13 @@ export default function ShowsPage() {
             subtitles — predicting how much you'd understand, how many words you'd gain per
             hour, and how fast it talks.
           </p>
+          <button
+            type="button"
+            onClick={() => setFlow({ open: true, prefill: null })}
+            className="rounded-[10px] bg-accent px-3 py-2 text-sm font-medium text-accent-ink"
+          >
+            Simulate a show
+          </button>
         </div>
       )}
 
@@ -159,9 +181,7 @@ export default function ShowsPage() {
                 sim={sim}
                 wpm={wpm}
                 onDeleted={(id) => setSims((s) => s?.filter((x) => x.id !== id) ?? null)}
-                onRerun={() => {
-                  /* wired to the setup flow in the next change */
-                }}
+                onRerun={(target) => setFlow({ open: true, prefill: target })}
               />
             ))}
           </ul>

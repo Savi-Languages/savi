@@ -1,0 +1,687 @@
+// The add-simulation flow (SV-30), rendered inline atop the watchlist (no
+// modals): search a show → pick the season → set the rates → run. The run is
+// the client-driven staging pipeline — one episode-subtitles request per
+// episode (REAL progress + rolling ETA, driven through lib/addSimFlow's pure
+// reducer), the per-episode 404 → upload fallback, the flow-level 412 (no
+// key → Settings) and 429 (quota) halts — then one blocking simulate call
+// under the fake progress bar (its sanctioned use: no progress channel).
+
+import { useEffect, useRef, useState } from "react";
+import { useAppLang } from "../lib/appLang";
+import {
+  doneCount,
+  initialRun,
+  nextPending,
+  payloads,
+  runReducer,
+  type RunEvent,
+  type RunState,
+} from "../lib/addSimFlow";
+import { ApiError, describeError } from "../lib/api";
+import { useFakeProgress } from "../lib/fakeProgress";
+import { api } from "../lib/instances";
+import { navigate } from "../lib/navigation";
+import { etaMs } from "../lib/showSim";
+import type {
+  ShowSearchResult,
+  ShowSeasonResponse,
+  ShowSimulationDetail,
+  ShowSimulationSummary,
+} from "../lib/types";
+import { FakeProgressBar } from "./FakeProgressBar";
+
+interface Props {
+  /** Re-run: jump straight to the season/rates of an existing row. */
+  prefill: ShowSimulationSummary | null;
+  onClose(): void;
+  /** A finished simulation — persisted server-side; the caller refreshes. */
+  onDone(detail: ShowSimulationDetail): void;
+}
+
+type Phase = "search" | "setup" | "running";
+
+/** TMDB often omits episode runtimes; this stands in until the user edits. */
+const FALLBACK_RUNTIME_MIN = 40;
+
+export default function AddSimulationFlow({ prefill, onClose, onDone }: Props) {
+  const lang = useAppLang();
+  const [phase, setPhase] = useState<Phase>(prefill !== null ? "setup" : "search");
+
+  // ── search ──
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<ShowSearchResult[] | null>(null);
+  const [searchState, setSearchState] = useState<"idle" | "busy" | "unavailable" | "error">(
+    "idle",
+  );
+  const [searchError, setSearchError] = useState("");
+
+  // ── setup (season + rates) ──
+  const [picked, setPicked] = useState<{ tmdbId: number; title: string } | null>(
+    prefill !== null ? { tmdbId: prefill.tmdbId, title: prefill.title } : null,
+  );
+  const [seasonNumber, setSeasonNumber] = useState(prefill?.seasonNumber ?? 1);
+  const [season, setSeason] = useState<ShowSeasonResponse | null>(null);
+  const [seasonError, setSeasonError] = useState<string | null>(null);
+  const [defaultRuntime, setDefaultRuntime] = useState(FALLBACK_RUNTIME_MIN);
+  const [reviewsPerDay, setReviewsPerDay] = useState(prefill?.reviewsPerDay ?? 20);
+  const [reviewsEstimated, setReviewsEstimated] = useState(true);
+  const [viewMinutesPerDay, setViewMinutesPerDay] = useState(prefill?.viewMinutesPerDay ?? 60);
+  const [watchGlossed, setWatchGlossed] = useState(prefill?.watchGlossed ?? true);
+  const [hasKeys, setHasKeys] = useState<boolean | null>(null);
+
+  // ── running ──
+  const [run, setRun] = useState<RunState | null>(null);
+  const runRef = useRef<RunState | null>(null);
+  const drivingRef = useRef(false);
+  const aliveRef = useRef(true);
+  const [simulating, setSimulating] = useState(false);
+  const simulatingRef = useRef(false);
+  const [simError, setSimError] = useState<string | null>(null);
+  const simProgress = useFakeProgress(simulating, 6000);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
+
+  // Season detail — refetched when the show or season changes.
+  useEffect(() => {
+    if (picked === null) return;
+    let alive = true;
+    setSeason(null);
+    setSeasonError(null);
+    api
+      .showSeason(picked.tmdbId, seasonNumber)
+      .then((res) => alive && setSeason(res))
+      .catch((e) => alive && setSeasonError(describeError(e)));
+    return () => {
+      alive = false;
+    };
+  }, [picked, seasonNumber]);
+
+  // Rate prefills, once per open. The overview's throughput is the user's own
+  // measured pace — unless it is the cold-start default, which must be
+  // labeled an estimate rather than presented as measurement.
+  useEffect(() => {
+    if (prefill !== null) {
+      setReviewsEstimated(false);
+      return;
+    }
+    let alive = true;
+    api
+      .getReviewOverview(lang)
+      .then((overview) => {
+        if (!alive) return;
+        setReviewsPerDay(Math.max(1, Math.round(overview.throughputPerDay)));
+        setReviewsEstimated(overview.throughputIsDefault ?? true);
+      })
+      .catch(() => {});
+    const now = Date.now();
+    api
+      .engagementStats({ lang, fromMs: now - 30 * 86_400_000, toMs: now })
+      .then((report) => {
+        if (!alive) return;
+        const watchMs = report.totals.watchMs + report.totals.relistenMs;
+        const perDay = Math.round(watchMs / 30 / 60_000);
+        if (perDay >= 15) setViewMinutesPerDay(perDay);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [lang, prefill]);
+
+  // Key presence — shown in setup so the 412 surprise happens before the run.
+  const checkKeys = () => {
+    api
+      .listApiKeys("opensubtitles")
+      .then((res) => setHasKeys(res.keys.length > 0))
+      .catch(() => setHasKeys(null));
+  };
+  useEffect(checkKeys, []);
+
+  const apply = (ev: RunEvent) => {
+    if (runRef.current === null) return;
+    runRef.current = runReducer(runRef.current, ev);
+    setRun(runRef.current);
+  };
+
+  /** The sequential fetcher. Re-entered after any user action that frees an
+   *  episode (retry/resume); a single in-flight request at a time keeps the
+   *  ETA honest and stays polite to OpenSubtitles' rate limits. */
+  const drive = async () => {
+    if (drivingRef.current || picked === null) return;
+    drivingRef.current = true;
+    try {
+      for (;;) {
+        if (!aliveRef.current || runRef.current === null) return;
+        const episode = nextPending(runRef.current);
+        if (episode === null) return;
+        apply({ type: "fetching", episode });
+        const started = Date.now();
+        try {
+          const payload = await api.fetchEpisodeSubtitles({
+            lang,
+            tmdbId: picked.tmdbId,
+            seasonNumber,
+            episodeNumber: episode,
+          });
+          if (!aliveRef.current) return;
+          apply({ type: "fetched", episode, payload, elapsedMs: Date.now() - started });
+        } catch (e) {
+          if (!aliveRef.current) return;
+          const status = e instanceof ApiError ? e.status : 0;
+          if (status === 404) apply({ type: "notFound", episode });
+          else if (status === 412) apply({ type: "noKey" });
+          else if (status === 429) apply({ type: "quota", message: describeError(e) });
+          else apply({ type: "failed", episode, message: describeError(e) });
+        }
+      }
+    } finally {
+      drivingRef.current = false;
+    }
+  };
+
+  const startRun = () => {
+    if (season === null) return;
+    const numbers = season.season.episodes.map((e) => e.episodeNumber);
+    runRef.current = initialRun(numbers);
+    setRun(runRef.current);
+    setSimError(null);
+    setPhase("running");
+    void drive();
+  };
+
+  // All payloads in → the one blocking compute call.
+  useEffect(() => {
+    if (run === null || simulatingRef.current || season === null || picked === null) return;
+    const eps = payloads(run);
+    if (eps === null) return;
+    simulatingRef.current = true;
+    setSimulating(true);
+    const runtimeOf = (episodeNumber: number): number =>
+      season.season.episodes.find((e) => e.episodeNumber === episodeNumber)?.runtimeMinutes ??
+      defaultRuntime;
+    api
+      .simulateShow({
+        lang,
+        tmdbId: picked.tmdbId,
+        seasonNumber,
+        title: season.show.title,
+        posterUrl: season.show.posterUrl,
+        rating: season.show.rating,
+        genres: season.show.genres,
+        reviewsPerDay,
+        viewMinutesPerDay,
+        watchGlossed,
+        episodes: eps.map((p) => ({
+          episodeNumber: p.episodeNumber,
+          runtimeMinutes: runtimeOf(p.episodeNumber),
+          tokenCount: p.tokenCount,
+          speakingMs: p.speakingMs,
+          lemmaCounts: p.lemmaCounts,
+        })),
+      })
+      .then((detail) => {
+        if (aliveRef.current) onDone(detail);
+      })
+      .catch((e) => {
+        if (!aliveRef.current) return;
+        simulatingRef.current = false;
+        setSimulating(false);
+        setSimError(describeError(e));
+      });
+  }, [run]); // eslint-disable-line react-hooks/exhaustive-deps -- payload completion is the trigger
+
+  return (
+    <div className="flex flex-col gap-4 rounded-card border border-accent/40 bg-surface p-4">
+      <div className="flex items-center justify-between">
+        <h2 className="text-[15px] font-medium text-text">
+          {phase === "search" && "Simulate a show"}
+          {phase === "setup" && (picked?.title ?? "Set up the simulation")}
+          {phase === "running" && `Simulating ${picked?.title ?? ""}`}
+        </h2>
+        <button
+          type="button"
+          onClick={onClose}
+          className="rounded-md px-2 py-1 text-sm text-muted hover:text-text"
+        >
+          Close
+        </button>
+      </div>
+
+      {phase === "search" && (
+        <SearchStep
+          query={query}
+          setQuery={setQuery}
+          results={results}
+          state={searchState}
+          error={searchError}
+          onSearch={() => {
+            const q = query.trim();
+            if (q === "") return;
+            setSearchState("busy");
+            api
+              .searchShows(q)
+              .then((res) => {
+                setResults(res.results);
+                setSearchState("idle");
+              })
+              .catch((e) => {
+                if (e instanceof ApiError && e.status === 501) {
+                  setSearchState("unavailable");
+                } else {
+                  setSearchError(describeError(e));
+                  setSearchState("error");
+                }
+              });
+          }}
+          onPick={(hit) => {
+            setPicked({ tmdbId: hit.tmdbId, title: hit.title });
+            setSeasonNumber(1);
+            setPhase("setup");
+          }}
+        />
+      )}
+
+      {phase === "setup" && (
+        <SetupStep
+          season={season}
+          seasonError={seasonError}
+          seasonNumber={seasonNumber}
+          setSeasonNumber={setSeasonNumber}
+          defaultRuntime={defaultRuntime}
+          setDefaultRuntime={setDefaultRuntime}
+          reviewsPerDay={reviewsPerDay}
+          setReviewsPerDay={setReviewsPerDay}
+          reviewsEstimated={reviewsEstimated}
+          viewMinutesPerDay={viewMinutesPerDay}
+          setViewMinutesPerDay={setViewMinutesPerDay}
+          watchGlossed={watchGlossed}
+          setWatchGlossed={setWatchGlossed}
+          hasKeys={hasKeys}
+          onBack={prefill === null ? () => setPhase("search") : null}
+          onRun={startRun}
+        />
+      )}
+
+      {phase === "running" && run !== null && (
+        <RunningStep
+          run={run}
+          lang={lang}
+          simulating={simulating}
+          simProgress={simProgress}
+          simError={simError}
+          onUpload={(episode, file) => {
+            void file.text().then((content) =>
+              api
+                .parseSubtitles({ lang, episodeNumber: episode, fileName: file.name, content })
+                .then((payload) => apply({ type: "uploaded", episode, payload }))
+                .catch((e) =>
+                  apply({ type: "failed", episode, message: describeError(e) }),
+                ),
+            );
+          }}
+          onRetry={(episode) => {
+            apply({ type: "retry", episode });
+            void drive();
+          }}
+          onResume={() => {
+            apply({ type: "resume" });
+            checkKeys();
+            void drive();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function SearchStep({
+  query,
+  setQuery,
+  results,
+  state,
+  error,
+  onSearch,
+  onPick,
+}: {
+  query: string;
+  setQuery(q: string): void;
+  results: ShowSearchResult[] | null;
+  state: "idle" | "busy" | "unavailable" | "error";
+  error: string;
+  onSearch(): void;
+  onPick(hit: ShowSearchResult): void;
+}) {
+  return (
+    <div className="flex flex-col gap-3">
+      <form
+        className="flex gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          onSearch();
+        }}
+      >
+        <input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Show name…"
+          autoFocus
+          className="min-w-0 flex-1 rounded-md border border-border bg-bg px-3 py-2 text-sm text-text"
+        />
+        <button
+          type="submit"
+          disabled={state === "busy"}
+          className="rounded-[10px] bg-accent px-3 py-2 text-sm font-medium text-accent-ink disabled:opacity-50"
+        >
+          {state === "busy" ? "Searching…" : "Search"}
+        </button>
+      </form>
+
+      {state === "unavailable" && (
+        <p className="text-sm text-muted">Show search isn't configured on this server.</p>
+      )}
+      {state === "error" && <p className="text-sm text-danger">Search failed — {error}</p>}
+      {results !== null && results.length === 0 && state === "idle" && (
+        <p className="text-sm text-muted">Nothing matched.</p>
+      )}
+
+      {results !== null && results.length > 0 && (
+        <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+          {results.map((hit) => (
+            <li key={hit.tmdbId}>
+              <button
+                type="button"
+                onClick={() => onPick(hit)}
+                className="flex w-full items-center gap-2 rounded-md border border-border bg-bg p-2 text-left text-sm transition-colors hover:border-accent"
+              >
+                {hit.posterUrl !== null && (
+                  <img src={hit.posterUrl} alt="" className="h-12 w-8 rounded object-cover" />
+                )}
+                <span className="min-w-0">
+                  <span className="block truncate text-text">{hit.title}</span>
+                  {hit.year !== null && <span className="text-xs text-muted">{hit.year}</span>}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function SetupStep(props: {
+  season: ShowSeasonResponse | null;
+  seasonError: string | null;
+  seasonNumber: number;
+  setSeasonNumber(n: number): void;
+  defaultRuntime: number;
+  setDefaultRuntime(n: number): void;
+  reviewsPerDay: number;
+  setReviewsPerDay(n: number): void;
+  reviewsEstimated: boolean;
+  viewMinutesPerDay: number;
+  setViewMinutesPerDay(n: number): void;
+  watchGlossed: boolean;
+  setWatchGlossed(b: boolean): void;
+  hasKeys: boolean | null;
+  onBack: (() => void) | null;
+  onRun(): void;
+}) {
+  const { season } = props;
+  const missingRuntimes =
+    season?.season.episodes.filter((e) => e.runtimeMinutes === null).length ?? 0;
+  return (
+    <div className="flex flex-col gap-4">
+      {props.seasonError !== null && (
+        <p className="text-sm text-danger">Couldn't load the season — {props.seasonError}</p>
+      )}
+      {season === null && props.seasonError === null && (
+        <p className="text-sm text-muted">Loading season…</p>
+      )}
+
+      {season !== null && (
+        <>
+          <div className="flex flex-wrap items-center gap-4 text-sm">
+            <label className="flex items-center gap-1.5 text-muted">
+              Season
+              <select
+                value={props.seasonNumber}
+                onChange={(e) => props.setSeasonNumber(Number(e.target.value))}
+                className="rounded-md border border-border bg-surface px-2 py-1 text-text"
+              >
+                {Array.from({ length: Math.max(1, season.show.seasonCount) }, (_, i) => i + 1).map(
+                  (n) => (
+                    <option key={n} value={n}>
+                      {n}
+                    </option>
+                  ),
+                )}
+              </select>
+            </label>
+            <span className="text-muted">
+              {season.season.episodes.length} episodes
+              {season.show.rating !== null && <> · ★ {season.show.rating.toFixed(1)}</>}
+              {season.show.genres.length > 0 && <> · {season.show.genres.join(", ")}</>}
+            </span>
+          </div>
+
+          {missingRuntimes > 0 && (
+            <label className="flex items-center gap-1.5 text-sm text-muted">
+              {missingRuntimes} episodes have no listed runtime — assume
+              <input
+                type="number"
+                min={5}
+                value={props.defaultRuntime}
+                onChange={(e) => props.setDefaultRuntime(Math.max(5, Number(e.target.value) || 5))}
+                className="w-16 rounded-md border border-border bg-surface px-2 py-1 text-text"
+              />
+              minutes each.
+            </label>
+          )}
+
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
+            <label className="flex items-center gap-1.5 text-muted">
+              Reviews/day
+              <input
+                type="number"
+                min={0}
+                max={500}
+                value={props.reviewsPerDay}
+                onChange={(e) => props.setReviewsPerDay(Math.max(0, Number(e.target.value) || 0))}
+                className="w-20 rounded-md border border-border bg-surface px-2 py-1 text-text"
+              />
+              {props.reviewsEstimated && <span className="text-xs">(estimated)</span>}
+            </label>
+            <label className="flex items-center gap-1.5 text-muted">
+              Watch minutes/day
+              <input
+                type="number"
+                min={5}
+                value={props.viewMinutesPerDay}
+                onChange={(e) =>
+                  props.setViewMinutesPerDay(Math.max(5, Number(e.target.value) || 5))
+                }
+                className="w-20 rounded-md border border-border bg-surface px-2 py-1 text-text"
+              />
+            </label>
+            <label className="flex items-center gap-1.5 text-muted" title="Glossed watching restudies unknown words inline; unglossed is harder but unaided. The choice changes how the known-% reads and is shown on the watchlist row.">
+              <input
+                type="checkbox"
+                checked={props.watchGlossed}
+                onChange={(e) => props.setWatchGlossed(e.target.checked)}
+              />
+              Watch with glossing
+            </label>
+          </div>
+
+          {props.hasKeys === false && (
+            <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-bg p-3 text-sm text-muted">
+              Fetching subtitles needs your OpenSubtitles API key.
+              <button
+                type="button"
+                onClick={() => navigate({ page: "settings" })}
+                className="rounded-md border border-border px-2 py-1 text-text hover:border-accent hover:text-accent"
+              >
+                Add a key in Settings
+              </button>
+            </div>
+          )}
+
+          <div className="flex items-center gap-3">
+            {props.onBack !== null && (
+              <button
+                type="button"
+                onClick={props.onBack}
+                className="rounded-[10px] border border-border px-3 py-2 text-sm text-muted hover:text-text"
+              >
+                Back
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={props.onRun}
+              className="rounded-[10px] bg-accent px-3 py-2 text-sm font-medium text-accent-ink"
+            >
+              Fetch subtitles & simulate
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function RunningStep({
+  run,
+  lang,
+  simulating,
+  simProgress,
+  simError,
+  onUpload,
+  onRetry,
+  onResume,
+}: {
+  run: RunState;
+  lang: string;
+  simulating: boolean;
+  simProgress: number;
+  simError: string | null;
+  onUpload(episode: number, file: File): void;
+  onRetry(episode: number): void;
+  onResume(): void;
+}) {
+  const done = doneCount(run);
+  const total = run.order.length;
+  const remaining = total - done;
+  const eta = etaMs(run.sampleMs, remaining);
+
+  return (
+    <div className="flex flex-col gap-3">
+      {!simulating && (
+        <>
+          <div className="flex items-center justify-between text-sm text-muted">
+            <span>
+              Fetching subtitles — {done}/{total} episodes
+            </span>
+            {eta !== null && remaining > 0 && run.halt === null && (
+              <span>~{Math.max(1, Math.round(eta / 1000))}s left</span>
+            )}
+          </div>
+          {/* Real progress: one full unit per completed episode. */}
+          <div className="h-1.5 overflow-hidden rounded-full bg-surface-2" aria-hidden>
+            <div
+              className="h-full bg-accent transition-[width]"
+              style={{ width: `${total === 0 ? 0 : Math.round((done / total) * 100)}%` }}
+            />
+          </div>
+        </>
+      )}
+
+      {run.halt?.kind === "noKey" && (
+        <div className="flex flex-wrap items-center gap-2 rounded-md border border-danger/40 bg-bg p-3 text-sm">
+          <span className="text-danger">No OpenSubtitles API key.</span>
+          <button
+            type="button"
+            onClick={() => navigate({ page: "settings" })}
+            className="rounded-md border border-border px-2 py-1 text-text hover:border-accent"
+          >
+            Add one in Settings
+          </button>
+          <button type="button" onClick={onResume} className="text-muted underline">
+            I've added it — continue
+          </button>
+        </div>
+      )}
+      {run.halt?.kind === "quota" && (
+        <div className="flex flex-wrap items-center gap-2 rounded-md border border-danger/40 bg-bg p-3 text-sm">
+          <span className="text-danger">{run.halt.message}</span>
+          <button type="button" onClick={onResume} className="text-muted underline">
+            Added another key — continue
+          </button>
+        </div>
+      )}
+
+      <ul className="flex flex-col gap-1 text-sm">
+        {run.order.map((n) => {
+          const ep = run.episodes[n];
+          return (
+            <li key={n} className="flex flex-wrap items-center gap-2">
+              <span className="w-12 shrink-0 text-muted">E{n}</span>
+              {ep.status === "pending" && <span className="text-muted">queued</span>}
+              {ep.status === "fetching" && <span className="text-text">fetching…</span>}
+              {ep.status === "done" && (
+                <span className="text-muted">
+                  ✓ {ep.payload.lemmaCounts.length} words · {ep.payload.cueCount} cues
+                </span>
+              )}
+              {ep.status === "needsUpload" && (
+                <>
+                  <span className="text-danger">not on OpenSubtitles</span>
+                  <label className="cursor-pointer rounded-md border border-border px-2 py-0.5 text-text hover:border-accent">
+                    upload {lang.toUpperCase()} subtitles
+                    <input
+                      type="file"
+                      accept=".srt,.vtt,text/plain"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file !== undefined) onUpload(n, file);
+                      }}
+                    />
+                  </label>
+                </>
+              )}
+              {ep.status === "error" && (
+                <>
+                  <span className="text-danger">{ep.message}</span>
+                  <button
+                    type="button"
+                    onClick={() => onRetry(n)}
+                    className="rounded-md border border-border px-2 py-0.5 text-text hover:border-accent"
+                  >
+                    retry
+                  </button>
+                </>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+
+      {simulating && (
+        <div className="flex flex-col gap-1">
+          <p className="text-sm text-muted">Running the learning simulation…</p>
+          <FakeProgressBar value={simProgress} />
+        </div>
+      )}
+      {simError !== null && (
+        <p className="text-sm text-danger">Simulation failed — {simError}</p>
+      )}
+    </div>
+  );
+}
