@@ -61,7 +61,7 @@ The trap: **`capture/start` takes the platform id `episodeId` but `capture/finis
 | DELETE | `/v2/episodes/{id}` | Audio-sync ack: remove ALL local artifacts after verified upload. | [delete-episodes-id.md](delete-episodes-id.md) |
 | POST | `/v2/episodes/{id}/restore` | Write a Drive-synced episode back to local disk (on disconnect). | [post-episodes-id-restore.md](post-episodes-id-restore.md) |
 | POST | `/v2/episodes/{id}/lang` | Durably set an episode's language (survives rebuilds). | [post-episodes-id-lang.md](post-episodes-id-lang.md) |
-| GET | `/v2/episodes/{id}/audio` | Stream condensed episode `.m4a` (Range-aware). | [get-episodes-id-audio.md](get-episodes-id-audio.md) |
+| GET | `/v2/episodes/{id}/audio` | Stream the episode deliverable `.m4a` (full audible capture since 0.36.0; Range-aware). | [get-episodes-id-audio.md](get-episodes-id-audio.md) |
 | GET | `/v2/episodes/{id}/subtitles` | Raw subtitle track as captured (SRT/VTT/ASS). | [get-episodes-id-subtitles.md](get-episodes-id-subtitles.md) |
 | GET | `/v2/episodes/{id}/sidecar` | Raw sidecar bytes (byte-exact for upload; md5 matches the manifest). | [get-episodes-id-sidecar.md](get-episodes-id-sidecar.md) |
 | GET | `/v2/episodes/{id}/sync-manifest` | Per-file sizes + MD5s + capture signals for the Drive upload loop. | [get-episodes-id-sync-manifest.md](get-episodes-id-sync-manifest.md) |

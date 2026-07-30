@@ -337,6 +337,119 @@ pub fn lines_in_ranges(
 /// `lines`, `spans`, and `total_duration_ms` that produced the spans via
 /// [`merge_spans`] — a line that lands outside every span is a contract
 /// violation and returns [`CondenseError::LineOutsideSpans`].
+/// Spans for the FULL-audio deliverable: the audible captured coverage
+/// verbatim, clamped into the real audio — NOT line windows.
+///
+/// Condensing to dialogue-only is a play-time choice now (the player skips
+/// inter-line gaps when the user asks): cutting the connective audio at
+/// capture time destroyed scene/music context that anchors episodic recall,
+/// and — because takes are dropped after the Drive offload — did so
+/// irreversibly. `None` coverage (the manual-ingest path) means the whole
+/// file is the capture.
+pub fn full_spans(audible: Option<&[(i64, i64)]>, total_duration_ms: Option<i64>) -> Vec<Span> {
+    match audible {
+        Some(ranges) => {
+            let mut spans: Vec<Span> = ranges
+                .iter()
+                .map(|&(start, end)| Span {
+                    start_ms: start.max(0),
+                    end_ms: match total_duration_ms {
+                        Some(total) => end.min(total),
+                        None => end,
+                    },
+                })
+                .filter(|s| s.end_ms > s.start_ms)
+                .collect();
+            spans.sort_by_key(|s| s.start_ms);
+            // Merge touching/overlapping neighbours so the cut list is minimal.
+            let mut merged: Vec<Span> = Vec::with_capacity(spans.len());
+            for span in spans {
+                match merged.last_mut() {
+                    Some(last) if span.start_ms <= last.end_ms => {
+                        last.end_ms = last.end_ms.max(span.end_ms);
+                    }
+                    _ => merged.push(span),
+                }
+            }
+            merged
+        }
+        None => match total_duration_ms {
+            Some(total) if total > 0 => vec![Span { start_ms: 0, end_ms: total }],
+            _ => Vec::new(),
+        },
+    }
+}
+
+/// [`build_sidecar`], but a line whose padded window leans over a span edge
+/// is CLAMPED into its best-overlapping span instead of failing the rebuild.
+///
+/// Needed by full-audio spans: `lines_in_ranges` deliberately keeps a line
+/// sitting up to [`PAD_MS`] outside the audible coverage (most of its audio
+/// exists), so its padded window can poke past the span boundary. Under
+/// dialogue-driven spans that was impossible by construction, and the strict
+/// error stays load-bearing there.
+pub fn build_sidecar_clamped(
+    lines: &[SubtitleLine],
+    spans: &[Span],
+    total_duration_ms: Option<i64>,
+    meta: SidecarMeta,
+) -> Result<Sidecar, CondenseError> {
+    let mut condensed_starts = Vec::with_capacity(spans.len());
+    let mut acc = 0i64;
+    for span in spans {
+        condensed_starts.push(acc);
+        acc += span.duration_ms();
+    }
+
+    let mut sidecar_lines = Vec::with_capacity(lines.len());
+    for line in lines {
+        let Some((padded_start, padded_end)) = padded_window(line, total_duration_ms) else {
+            continue;
+        };
+        // Best-overlapping span; a line with no overlap at all was simply not
+        // captured and is dropped from the listing.
+        let best = spans
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (i, (padded_end.min(s.end_ms) - padded_start.max(s.start_ms))))
+            .filter(|&(_, overlap)| overlap > 0)
+            .max_by_key(|&(_, overlap)| overlap);
+        let Some((span_idx, _)) = best else { continue };
+        let span = &spans[span_idx];
+        let condensed_start = condensed_starts[span_idx];
+        let start = padded_start.max(span.start_ms);
+        let end = padded_end.min(span.end_ms);
+        sidecar_lines.push(SidecarLine {
+            index: line.index,
+            text: line.text.clone(),
+            start_ms: condensed_start + (start - span.start_ms),
+            end_ms: condensed_start + (end - span.start_ms),
+            source_start_ms: line.start_ms,
+        });
+    }
+
+    let sidecar_spans = spans
+        .iter()
+        .zip(&condensed_starts)
+        .map(|(span, &condensed_start_ms)| SidecarSpan {
+            source_start_ms: span.start_ms,
+            source_end_ms: span.end_ms,
+            condensed_start_ms,
+        })
+        .collect();
+
+    Ok(Sidecar {
+        title: meta.title,
+        source: meta.source,
+        lang: meta.lang,
+        caption_trust: meta.caption_trust,
+        show: None,
+        show_id: None,
+        spans: sidecar_spans,
+        lines: sidecar_lines,
+    })
+}
+
 pub fn build_sidecar(
     lines: &[SubtitleLine],
     spans: &[Span],
@@ -660,6 +773,7 @@ pub fn condense(
     // un-watched dialogue doesn't pad the output with silence. A capture that
     // covers no dialogue filters to zero lines and falls through to the
     // existing empty-spans (`NoSpans`) error below.
+    let mut audible_coverage: Option<Vec<(i64, i64)>> = None;
     if let Some(ranges) = covered_ranges {
         // COVERAGE MUST MEAN AUDIBLE, NOT MERELY RECORDED.
         //
@@ -685,10 +799,16 @@ pub fn condense(
             Some(silences) => subtract_ranges(ranges, &silences),
         };
         lines = lines_in_ranges(&lines, &audible, PAD_MS);
+        audible_coverage = Some(audible);
     }
 
     let source_duration_ms = probe_duration_ms(audio_path);
-    let spans = merge_spans(&lines, source_duration_ms);
+    // FULL-audio deliverable: everything audibly captured is kept, with the
+    // lines mapped onto it. Dialogue-only condensing moved to play time — the
+    // player skips inter-line gaps on request — because cutting at capture
+    // time destroyed episodic context irreversibly (takes are dropped after
+    // the Drive offload).
+    let spans = full_spans(audible_coverage.as_deref(), source_duration_ms);
     if spans.is_empty() {
         return Err(CondenseError::NoSpans);
     }
@@ -705,7 +825,7 @@ pub fn condense(
         // ingest handler patches this after (as it does title/lang).
         caption_trust: None,
     };
-    let sidecar = build_sidecar(&lines, &spans, source_duration_ms, meta)?;
+    let sidecar = build_sidecar_clamped(&lines, &spans, source_duration_ms, meta)?;
     let sidecar_out = out_dir.join(format!("{episode_id}.sidecar.json"));
     let json = serde_json::to_string_pretty(&sidecar)?;
     fs::write(&sidecar_out, json).map_err(|e| io_err(&sidecar_out, e))?;
@@ -753,6 +873,64 @@ mod tests {
     fn merge_clamps_at_total_duration_and_drops_lines_past_the_end() {
         let spans = merge_spans(&[sub(0, 9000, 9900), sub(1, 12_000, 13_000)], Some(10_000));
         assert_eq!(spans, vec![Span { start_ms: 8750, end_ms: 10_000 }]);
+    }
+
+    // ── Full-audio spans (play-time condensation, SV-30 follow-up) ───────
+
+    #[test]
+    fn full_spans_are_the_audible_coverage_not_line_windows() {
+        // The deliverable keeps EVERYTHING that was audibly captured —
+        // condensing to dialogue is a play-time choice now, because cutting
+        // the connective audio harms episodic recall (founder call).
+        let spans = full_spans(Some(&[(10_000, 25_000)]), Some(30_000));
+        assert_eq!(spans, vec![Span { start_ms: 10_000, end_ms: 25_000 }]);
+
+        // Clamped into the real audio; degenerate ranges vanish.
+        let spans = full_spans(Some(&[(-500, 4_000), (6_000, 6_000), (28_000, 99_000)]), Some(30_000));
+        assert_eq!(
+            spans,
+            vec![Span { start_ms: 0, end_ms: 4_000 }, Span { start_ms: 28_000, end_ms: 30_000 }]
+        );
+    }
+
+    #[test]
+    fn full_spans_default_to_the_whole_source_without_coverage_info() {
+        // The manual-ingest path has no coverage ranges: the whole file is
+        // the capture.
+        let spans = full_spans(None, Some(30_000));
+        assert_eq!(spans, vec![Span { start_ms: 0, end_ms: 30_000 }]);
+        assert!(full_spans(None, None).is_empty(), "nothing measurable → no spans");
+    }
+
+    #[test]
+    fn full_sidecar_keeps_lines_in_place_and_clamps_edge_leaners() {
+        // One span covering [10s, 25s]. A fully-inside line keeps its
+        // position; a line leaning over the coverage edge (pulled in by the
+        // lines_in_ranges PAD tolerance) is CLAMPED to the span instead of
+        // failing the whole rebuild.
+        let spans = full_spans(Some(&[(10_000, 25_000)]), Some(30_000));
+        let lines = vec![sub(0, 9_900, 11_000), sub(1, 20_000, 21_000)];
+        let meta = SidecarMeta { title: None, source: None, lang: None, caption_trust: None };
+        let sidecar = build_sidecar_clamped(&lines, &spans, Some(30_000), meta).unwrap();
+
+        assert_eq!(sidecar.lines.len(), 2);
+        // Edge leaner: padded window [9650, 11250] clamps to the span start.
+        assert_eq!(sidecar.lines[0].start_ms, 0);
+        assert_eq!(sidecar.lines[0].end_ms, 1_250);
+        assert_eq!(sidecar.lines[0].source_start_ms, 9_900);
+        // Interior line: padded [19750, 21250] − span start 10_000.
+        assert_eq!(sidecar.lines[1].start_ms, 9_750);
+        assert_eq!(sidecar.lines[1].end_ms, 11_250);
+    }
+
+    #[test]
+    fn full_sidecar_drops_a_line_with_no_covering_span() {
+        let spans = full_spans(Some(&[(10_000, 25_000)]), Some(30_000));
+        let lines = vec![sub(0, 2_000, 3_000), sub(1, 20_000, 21_000)];
+        let meta = SidecarMeta { title: None, source: None, lang: None, caption_trust: None };
+        let sidecar = build_sidecar_clamped(&lines, &spans, Some(30_000), meta).unwrap();
+        assert_eq!(sidecar.lines.len(), 1, "uncaptured dialogue is not listed");
+        assert_eq!(sidecar.lines[0].index, 1);
     }
 
     #[test]
@@ -1200,15 +1378,21 @@ mod tests {
         .unwrap();
 
         let out_dir = dir.join("out");
-        // Full audio (the whole tone) → no covered-range filtering.
+        // No coverage info (manual ingest) → the WHOLE file is the capture.
+        // Dialogue-only condensing is a play-time choice now, so the
+        // deliverable keeps every captured millisecond.
         let out = condense(&srt_path, &tone, &out_dir, "ep1", None).unwrap();
 
         assert_eq!(out.audio_path, out_dir.join("ep1.m4a"));
         assert_eq!(out.sidecar_path, out_dir.join("ep1.sidecar.json"));
-        assert!(out.audio_path.is_file(), "condensed m4a must exist");
+        assert!(out.audio_path.is_file(), "deliverable m4a must exist");
         assert!(out.sidecar_path.is_file(), "sidecar json must exist");
         assert_eq!(out.total_lines, 3);
-        assert_eq!(out.kept_duration_ms, 4500);
+        assert!(
+            (out.kept_duration_ms - 10_000).abs() <= 300,
+            "full audio kept, got {} ms",
+            out.kept_duration_ms
+        );
 
         let source = out.source_duration_ms.expect("ffprobe present → source duration");
         assert!((source - 10_000).abs() <= 300, "source duration was {source} ms");
