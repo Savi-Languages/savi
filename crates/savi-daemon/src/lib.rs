@@ -38,6 +38,7 @@ pub mod store;
 pub mod synthesis;
 pub mod tap;
 pub mod transcribe;
+pub mod youtube;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -396,6 +397,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/segment", post(post_segment))
         .route("/v2/explain", post(post_explain))
         .route("/v2/ingest", post(post_ingest))
+        .route("/v2/ingest/youtube", post(post_ingest_youtube))
         .route("/v2/capture/start", post(post_capture_start))
         .route(
             "/v2/capture/chunk",
@@ -1975,6 +1977,121 @@ async fn post_ingest(
         "totalLines": output.total_lines,
         "keptDurationMs": output.kept_duration_ms,
         "sourceDurationMs": output.source_duration_ms,
+    })))
+}
+
+// ── YouTube ingest ───────────────────────────────────────────────────────
+
+impl From<youtube::YoutubeError> for ApiError {
+    fn from(e: youtube::YoutubeError) -> Self {
+        use youtube::YoutubeError as YE;
+        let message = e.to_string();
+        match e {
+            // The caller can fix these by changing the request.
+            YE::NotAYoutubeUrl(_)
+            | YE::NoTrack { .. }
+            | YE::AutoNotAllowed { .. }
+            | YE::TranslatedRefused { .. } => ApiError::bad_request(message),
+            // Our environment is wrong, not the request.
+            YE::YtDlpNotFound | YE::Spawn(_) | YE::Io { .. } => ApiError::internal(message),
+            // YouTube (via yt-dlp) failed or answered with something unusable.
+            YE::YtDlp { .. } | YE::Metadata(_) | YE::MissingOutput { .. } => {
+                ApiError::upstream(message)
+            }
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct YoutubeIngestBody {
+    /// A YouTube watch/share/shorts URL, or a bare 11-character video id.
+    url: String,
+    /// Defaults to `yt-<videoId>`.
+    episode_id: Option<String>,
+    /// Caption language to fetch. Defaults to the daemon's `default_lang`.
+    lang: Option<String>,
+    /// Overrides the video's own title in the sidecar.
+    title: Option<String>,
+    /// Accept YouTube ASR when no human captions exist. Off by default —
+    /// see `youtube::CaptionTrust`.
+    #[serde(default)]
+    allow_auto_captions: bool,
+}
+
+/// YouTube ingest: fetch timeline-true audio + the real caption track, then
+/// condense exactly as the manual path does.
+///
+/// This is the ingest route that needs no alignment knob. Manual ingest
+/// (`POST /v2/ingest`) takes audio the user captured "any old way", which is
+/// timeline-suspect by construction; here `yt-dlp` gives us the full audio
+/// stream from t=0 against captions timed to the same origin, so subtitle
+/// timings drive the condense directly.
+async fn post_ingest_youtube(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<YoutubeIngestBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let video_id = youtube::extract_video_id(&body.url)?;
+    let episode_id = body.episode_id.unwrap_or_else(|| youtube::default_episode_id(&video_id));
+    if !valid_id(&episode_id) {
+        return Err(ApiError::bad_request(format!("invalid episode id {episode_id:?}")));
+    }
+    let lang = normalize_lang(body.lang.as_deref().unwrap_or(&state.config.default_lang));
+
+    // Downloads land under a dot-prefixed working dir, which `valid_id`
+    // rejects — so a scratch dir can never be mistaken for an episode.
+    let work_dir = state.config.library_dir.join(".youtube").join(&video_id);
+    let library = state.config.library_dir.clone();
+    let allow_auto = body.allow_auto_captions;
+    let (work, id, want_lang) = (work_dir.clone(), episode_id.clone(), lang.clone());
+
+    let fetched = tokio::task::spawn_blocking(move || {
+        let fetched = youtube::fetch(&video_id, &want_lang, allow_auto, &work)?;
+        // Auto-captions are rolling windows; collapse before condensing or
+        // duplicated text inflates every per-lemma exposure count.
+        let (subtitles, collapsed_away) =
+            youtube::normalize_subtitles(&fetched.subtitle_path, fetched.track.trust)?;
+        // yt-dlp audio covers the whole track, so no covered-range filtering.
+        let condensed = condense::condense(&subtitles, &fetched.audio_path, &library, &id, None)
+            .map_err(|e| ApiError::bad_request(format!("condense: {e}")))?;
+        Ok::<_, ApiError>((fetched, condensed, collapsed_away))
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("youtube ingest task: {e}")))?;
+
+    // The raw full-length download is scratch: the condensed .m4a and sidecar
+    // are the deliverable, so it never becomes a stored copy of the source.
+    // Cleaned on the error path too, hence before `?`.
+    let _ = std::fs::remove_dir_all(&work_dir);
+    let (fetched, output, collapsed_away) = fetched?;
+
+    // Patch what condense couldn't know (it only ever saw two files).
+    let mut sidecar = state.load_sidecar(&episode_id)?;
+    sidecar.title = body.title.or(fetched.meta.title.clone()).or(Some(episode_id.clone()));
+    sidecar.lang = Some(lang.clone());
+    sidecar.source = Some(youtube::canonical_url(&fetched.meta.id));
+    sidecar.caption_trust = Some(fetched.track.trust.as_str().to_string());
+    let pretty = serde_json::to_string_pretty(&sidecar)
+        .map_err(|e| ApiError::internal(format!("sidecar rewrite: {e}")))?;
+    std::fs::write(state.sidecar_path(&episode_id), pretty)
+        .map_err(|e| ApiError::internal(format!("sidecar write: {e}")))?;
+
+    Ok(Json(serde_json::json!({
+        "episodeId": episode_id,
+        "videoId": fetched.meta.id,
+        "title": sidecar.title,
+        "lang": lang,
+        "captionTrust": fetched.track.trust.as_str(),
+        "captionLangTag": fetched.track.lang_tag,
+        "collapsedCues": collapsed_away,
+        "audioPath": output.audio_path,
+        "sidecarPath": output.sidecar_path,
+        "totalLines": output.total_lines,
+        "keptDurationMs": output.kept_duration_ms,
+        "sourceDurationMs": output.source_duration_ms,
+        // yt-dlp's own duration, so a caller can confirm the audio it got
+        // matches the video it asked for (a timeline-true sanity check).
+        "videoDurationMs": fetched.meta.duration_ms,
     })))
 }
 

@@ -87,6 +87,12 @@ export interface SidecarLine {
   sourceStartMs: number;
 }
 
+/// How much to trust an episode's transcript text. Absent on episodes ingested
+/// before provenance was recorded, and on manual ingests where it isn't known.
+/// `"autoTranslated"` never reaches a stored sidecar — YouTube ingest refuses
+/// it — but it is part of the wire enum.
+export type CaptionTrust = "human" | "auto" | "autoTranslated";
+
 export interface Sidecar {
   title: string;
   source: string;
@@ -95,6 +101,7 @@ export interface Sidecar {
    *  deliverable through upload → restore. Absent on older sidecars. */
   show?: string | null;
   showId?: string | null;
+  captionTrust?: CaptionTrust;
   spans: SidecarSpan[];
   lines: SidecarLine[];
 }

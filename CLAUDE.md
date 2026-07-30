@@ -29,6 +29,7 @@ Data flow: platform capture adapter → VAD → local Whisper → tokenize → *
 - `pnpm build:desktop` — local unsigned bundle (target/release/bundle/macos); `pnpm build:web` — the web bundle
 - `cargo test -p savi-core` — fast core test loop (use this; `cargo test --workspace` needs apps/desktop/dist to exist)
 - `pnpm install` → if it reports ignored build scripts, run `pnpm approve-builds`
+- **External tools the daemon shells out to** (both from `PATH`; the shell will ship ffmpeg as a Tauri sidecar eventually): `ffmpeg`/`ffprobe` for condensing, and `yt-dlp` for `POST /v2/ingest/youtube` (`brew install ffmpeg yt-dlp`). Tests that need them skip with a printed reason rather than failing, so a machine without them still runs green. The YouTube end-to-end tests additionally require `SAVI_YOUTUBE_E2E=1` because they hit the network: `SAVI_YOUTUBE_E2E=1 cargo test -p savi-daemon youtube`.
 
 ## Versioning (global semver — bump & sync on notable changes)
 
