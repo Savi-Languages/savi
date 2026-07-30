@@ -418,7 +418,14 @@ pub struct EpisodePayload {
     pub speaking_ms: i64,
     pub cue_count: usize,
     pub subtitle_file_name: Option<String>,
+    /// Where the file came from: `"upload"` (the user's own cached file) or
+    /// `"opensubtitles"`. Uploads outrank the provider on fetch.
+    pub source: String,
 }
+
+/// `EpisodePayload::source` values.
+const SOURCE_UPLOAD: &str = "upload";
+const SOURCE_OPENSUBTITLES: &str = "opensubtitles";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -491,6 +498,7 @@ fn process_lines(
     episode_number: i32,
     lines: &[SubtitleLine],
     file_name: Option<String>,
+    source: &str,
 ) -> ApiResult<EpisodePayload> {
     let Some(analyzer) = state.analyzers.get(lang) else {
         return Err(ApiError::not_implemented(format!("no analyzer for language {lang:?}")));
@@ -548,6 +556,7 @@ fn process_lines(
         speaking_ms: speaking_time_ms(lines),
         cue_count: lines.len(),
         subtitle_file_name: file_name,
+        source: source.to_string(),
     })
 }
 
@@ -577,6 +586,27 @@ pub async fn post_episode_subtitles(
     // Analyzer check first: a missing language must not consume quota.
     if state.analyzers.get(&body.lang).is_none() {
         return Err(ApiError::not_implemented(format!("no analyzer for language {:?}", body.lang)));
+    }
+    // The user's own cached upload outranks OpenSubtitles: it is exactly the
+    // file they chose, costs no quota, and answers even with no key stored —
+    // so key checks come after. (Content was validated at upload time; a
+    // parse failure here would mean a served-format regression, worth a 500.)
+    if let Some(upload) = state
+        .store
+        .subtitle_upload_get(&user, &body.lang, body.tmdb_id, body.season_number, body.episode_number)
+        .await?
+    {
+        let lines = parse_subtitles(&upload.content)
+            .map_err(|e| ApiError::internal(format!("cached upload no longer parses: {e}")))?;
+        return process_lines(
+            &state,
+            &body.lang,
+            body.episode_number,
+            &lines,
+            upload.file_name,
+            SOURCE_UPLOAD,
+        )
+        .map(Json);
     }
     let keys = state.store.api_keys(&user, Some("opensubtitles")).await?;
     if keys.is_empty() {
@@ -618,6 +648,7 @@ pub async fn post_episode_subtitles(
                     body.episode_number,
                     &lines,
                     Some(download.file_name),
+                    SOURCE_OPENSUBTITLES,
                 )
                 .map(Json);
             }
@@ -663,6 +694,13 @@ pub struct ParseSubtitlesBody {
     #[serde(default)]
     file_name: Option<String>,
     content: String,
+    /// With BOTH present, the raw file is cached under its episode identity
+    /// and answers future episode-subtitles fetches for it (replace on
+    /// re-upload). Absent, the parse is one-shot — nothing persists.
+    #[serde(default)]
+    tmdb_id: Option<i64>,
+    #[serde(default)]
+    season_number: Option<i32>,
 }
 
 /// Uploaded files can be generous; a season's simulate call is capped
@@ -674,7 +712,7 @@ pub const PARSE_BODY_LIMIT: usize = 4 * 1024 * 1024;
 /// route returns.
 pub async fn post_parse_subtitles(
     State(state): State<Arc<AppState>>,
-    AuthUser(_user): AuthUser,
+    AuthUser(user): AuthUser,
     Json(body): Json<ParseSubtitlesBody>,
 ) -> ApiResult<Json<EpisodePayload>> {
     if body.content.len() > 2 * 1024 * 1024 {
@@ -687,7 +725,27 @@ pub async fn post_parse_subtitles(
             "subtitle file held no usable cues — expected SRT, WebVTT or TTML/DFXP (Netflix .xml)",
         ));
     }
-    process_lines(&state, &body.lang, body.episode_number, &lines, body.file_name).map(Json)
+    // Cache AFTER validation so only files that actually parse are ever
+    // served back from the cache.
+    if let (Some(tmdb_id), Some(season_number)) = (body.tmdb_id, body.season_number) {
+        state
+            .store
+            .subtitle_upload_put(
+                &user,
+                crate::store::SubtitleUploadRow {
+                    lang: body.lang.clone(),
+                    tmdb_id,
+                    season_number,
+                    episode_number: body.episode_number,
+                    file_name: body.file_name.clone(),
+                    content: body.content.clone(),
+                    created_at_ms: now_ms(),
+                },
+            )
+            .await?;
+    }
+    process_lines(&state, &body.lang, body.episode_number, &lines, body.file_name, SOURCE_UPLOAD)
+        .map(Json)
 }
 
 // ── Handlers: simulate + watchlist CRUD ──────────────────────────────────

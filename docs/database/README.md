@@ -22,6 +22,7 @@ Almost everything is an **append-only event log**: captured exposures and delibe
 | [`show_simulations`](./show_simulations.md) | cloud Postgres only | active | Persisted show-selector results, one per user+lang+show+season; replaced on re-run (SV-30). Derived, not an event stream. |
 | [`show_simulation_genres`](./show_simulation_genres.md) | cloud Postgres only | active | Genres of a simulated show, normalized out for filtering (SV-30). |
 | [`show_simulation_gains`](./show_simulation_gains.md) | cloud Postgres only | active | One row per gained lemma of a simulation — the distribution panel's data (SV-30). |
+| [`subtitle_uploads`](./subtitle_uploads.md) | cloud Postgres only | active | User-uploaded subtitle files cached per episode identity; re-runs serve them before OpenSubtitles (SV-30 follow-up). |
 | [`drive_tokens`](./drive_tokens.md) | cloud Postgres only | active | Sealed Google Drive refresh token per user (audio-sync token broker; no read-back route). |
 | [`drive_oauth_states`](./drive_oauth_states.md) | cloud Postgres only | active | Single-use CSRF/PKCE state for in-flight Drive OAuth dances (10-min TTL). |
 | [`events_seq`](./events_seq.md) | cloud Postgres only | active | The shared `seq` counter (`SEQUENCE`) stamping both event tables for one global pull order. |

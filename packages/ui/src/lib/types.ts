@@ -576,6 +576,9 @@ export interface EpisodeSubtitlesPayload {
   speakingMs: number;
   cueCount: number;
   subtitleFileName: string | null;
+  /** Where the file came from — the user's cached upload outranks the
+   *  provider on fetch. */
+  source?: "upload" | "opensubtitles";
 }
 
 export interface SimulateEpisodeIn {

@@ -452,12 +452,16 @@ export class ApiClient {
     return this.postJson<EpisodeSubtitlesPayload>("/v2/shows/episode-subtitles", body);
   }
 
-  /** The upload fallback: same payload shape from a user-supplied SRT/VTT. */
+  /** The upload fallback: same payload shape from a user-supplied SRT/VTT.
+   *  With tmdbId + seasonNumber the file is also cached server-side under its
+   *  episode identity, so re-runs fetch it instead of re-prompting. */
   parseSubtitles(body: {
     lang: string;
     episodeNumber: number;
     fileName?: string;
     content: string;
+    tmdbId?: number;
+    seasonNumber?: number;
   }): Promise<EpisodeSubtitlesPayload> {
     return this.postJson<EpisodeSubtitlesPayload>("/v2/shows/parse-subtitles", body);
   }

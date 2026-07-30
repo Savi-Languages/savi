@@ -207,6 +207,21 @@ pub struct ApiKeyRow {
     pub created_at_ms: i64,
 }
 
+/// One row of `subtitle_uploads` — a user-uploaded subtitle file cached under
+/// its episode identity (SV-30 follow-up). Raw content by design: re-runs
+/// re-parse with the current analyzer, so lemmatization improvements
+/// propagate. OpenSubtitles downloads are never cached here.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SubtitleUploadRow {
+    pub lang: String,
+    pub tmdb_id: i64,
+    pub season_number: i32,
+    pub episode_number: i32,
+    pub file_name: Option<String>,
+    pub content: String,
+    pub created_at_ms: i64,
+}
+
 /// One row of `show_simulations` — a persisted show-selector result (SV-30).
 /// Derived, deletable, replaced on re-run; never an event stream.
 #[derive(Debug, Clone, PartialEq)]
@@ -342,6 +357,21 @@ pub trait Store: Send + Sync {
     /// foreign or unknown id.
     async fn api_key_mark_exhausted(&self, user_id: &str, id: &str, until_ms: i64) -> anyhow::Result<()>;
 
+    /// REPLACE-upsert one uploaded subtitle file under its episode identity
+    /// (user + lang + tmdb + season + episode) — the simulate flow's upload
+    /// cache.
+    async fn subtitle_upload_put(&self, user_id: &str, row: SubtitleUploadRow) -> anyhow::Result<()>;
+
+    /// The cached upload for one episode, if any.
+    async fn subtitle_upload_get(
+        &self,
+        user_id: &str,
+        lang: &str,
+        tmdb_id: i64,
+        season_number: i32,
+        episode_number: i32,
+    ) -> anyhow::Result<Option<SubtitleUploadRow>>;
+
     /// REPLACE-upsert one simulation: any existing row for the same
     /// (user, lang, tmdb_id, season) is deleted first — children cascade —
     /// then the new row + genres + gains land in one transaction.
@@ -391,6 +421,8 @@ struct Inner {
     posters: HashMap<String, PosterRow>,
     /// (user_id, row) — SV-30 api keys.
     api_keys: Vec<(String, ApiKeyRow)>,
+    /// (user_id, row) — cached subtitle uploads, one per episode identity.
+    subtitle_uploads: Vec<(String, SubtitleUploadRow)>,
     /// (user_id, row, genres, gains) — SV-30 simulation results.
     simulations: Vec<(String, ShowSimulationRow, Vec<String>, Vec<SimGainRow>)>,
 }
@@ -671,6 +703,42 @@ impl Store for InMemoryStore {
         Ok(())
     }
 
+    async fn subtitle_upload_put(&self, user_id: &str, row: SubtitleUploadRow) -> anyhow::Result<()> {
+        let mut inner = self.inner.lock().unwrap();
+        // Same REPLACE semantics as Pg's composite-PK upsert.
+        inner.subtitle_uploads.retain(|(u, r)| {
+            !(u == user_id
+                && r.lang == row.lang
+                && r.tmdb_id == row.tmdb_id
+                && r.season_number == row.season_number
+                && r.episode_number == row.episode_number)
+        });
+        inner.subtitle_uploads.push((user_id.to_string(), row));
+        Ok(())
+    }
+
+    async fn subtitle_upload_get(
+        &self,
+        user_id: &str,
+        lang: &str,
+        tmdb_id: i64,
+        season_number: i32,
+        episode_number: i32,
+    ) -> anyhow::Result<Option<SubtitleUploadRow>> {
+        let inner = self.inner.lock().unwrap();
+        Ok(inner
+            .subtitle_uploads
+            .iter()
+            .find(|(u, r)| {
+                u == user_id
+                    && r.lang == lang
+                    && r.tmdb_id == tmdb_id
+                    && r.season_number == season_number
+                    && r.episode_number == episode_number
+            })
+            .map(|(_, r)| r.clone()))
+    }
+
     async fn simulation_put(
         &self,
         user_id: &str,
@@ -765,6 +833,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/0010_simulation_glossing_identity.sql"),
     ),
     ("0011_engagement_speech.sql", include_str!("../migrations/0011_engagement_speech.sql")),
+    ("0012_subtitle_uploads.sql", include_str!("../migrations/0012_subtitle_uploads.sql")),
 ];
 
 #[cfg(feature = "postgres")]
@@ -1383,6 +1452,65 @@ mod pg {
             Ok(())
         }
 
+        async fn subtitle_upload_put(&self, user_id: &str, row: SubtitleUploadRow) -> anyhow::Result<()> {
+            self.deallocate_all().await?;
+            sqlx::query(
+                "INSERT INTO subtitle_uploads
+                   (user_id, lang, tmdb_id, season_number, episode_number,
+                    file_name, content, created_at_ms)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+                 ON CONFLICT (user_id, lang, tmdb_id, season_number, episode_number)
+                 DO UPDATE SET file_name = EXCLUDED.file_name,
+                               content = EXCLUDED.content,
+                               created_at_ms = EXCLUDED.created_at_ms",
+            )
+            .bind(user_id)
+            .bind(&row.lang)
+            .bind(row.tmdb_id)
+            .bind(row.season_number)
+            .bind(row.episode_number)
+            .bind(&row.file_name)
+            .bind(&row.content)
+            .bind(row.created_at_ms)
+            .execute(&self.pool)
+            .await?;
+            Ok(())
+        }
+
+        async fn subtitle_upload_get(
+            &self,
+            user_id: &str,
+            lang: &str,
+            tmdb_id: i64,
+            season_number: i32,
+            episode_number: i32,
+        ) -> anyhow::Result<Option<SubtitleUploadRow>> {
+            self.deallocate_all().await?;
+            let row = sqlx::query(
+                "SELECT lang, tmdb_id, season_number, episode_number,
+                        file_name, content, created_at_ms
+                 FROM subtitle_uploads
+                 WHERE user_id = $1 AND lang = $2 AND tmdb_id = $3
+                   AND season_number = $4 AND episode_number = $5",
+            )
+            .bind(user_id)
+            .bind(lang)
+            .bind(tmdb_id)
+            .bind(season_number)
+            .bind(episode_number)
+            .fetch_optional(&self.pool)
+            .await?;
+            Ok(row.map(|r| SubtitleUploadRow {
+                lang: r.get("lang"),
+                tmdb_id: r.get("tmdb_id"),
+                season_number: r.get("season_number"),
+                episode_number: r.get("episode_number"),
+                file_name: r.get("file_name"),
+                content: r.get("content"),
+                created_at_ms: r.get("created_at_ms"),
+            }))
+        }
+
         async fn simulation_put(
             &self,
             user_id: &str,
@@ -1809,6 +1937,35 @@ mod tests {
         assert!(store.simulation_delete("u1", "s1").await.unwrap());
         assert!(store.simulation_get("u1", "s1").await.unwrap().is_none());
         assert!(store.simulations("u1", "es").await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn subtitle_upload_replaces_on_identity_and_isolates_users() {
+        let store = InMemoryStore::default();
+        let mk = |content: &str, at: i64| SubtitleUploadRow {
+            lang: "es".into(),
+            tmdb_id: 70523,
+            season_number: 1,
+            episode_number: 3,
+            file_name: Some("ep3.srt".into()),
+            content: content.into(),
+            created_at_ms: at,
+        };
+        store.subtitle_upload_put("u1", mk("v1", 1000)).await.unwrap();
+        store.subtitle_upload_put("u1", mk("v2", 2000)).await.unwrap();
+
+        let hit = store
+            .subtitle_upload_get("u1", "es", 70523, 1, 3)
+            .await
+            .unwrap()
+            .expect("identity hit");
+        assert_eq!(hit.content, "v2", "re-upload replaces, never duplicates");
+
+        // Every identity column scopes the lookup; other users see nothing.
+        assert!(store.subtitle_upload_get("u1", "es", 70523, 1, 4).await.unwrap().is_none());
+        assert!(store.subtitle_upload_get("u1", "es", 70523, 2, 3).await.unwrap().is_none());
+        assert!(store.subtitle_upload_get("u1", "ja", 70523, 1, 3).await.unwrap().is_none());
+        assert!(store.subtitle_upload_get("u2", "es", 70523, 1, 3).await.unwrap().is_none());
     }
 
     #[tokio::test]

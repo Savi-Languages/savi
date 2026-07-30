@@ -317,7 +317,15 @@ export default function AddSimulationFlow({ prefill, onClose, onDone }: Props) {
           onUpload={(episode, file) => {
             void file.text().then((content) =>
               api
-                .parseSubtitles({ lang, episodeNumber: episode, fileName: file.name, content })
+                .parseSubtitles({
+                  lang,
+                  episodeNumber: episode,
+                  fileName: file.name,
+                  content,
+                  // Identity makes the upload stick server-side — a re-run of
+                  // this season fetches it instead of re-prompting.
+                  ...(picked !== null ? { tmdbId: picked.tmdbId, seasonNumber } : {}),
+                })
                 .then((payload) => apply({ type: "uploaded", episode, payload }))
                 .catch((e) =>
                   apply({ type: "failed", episode, message: describeError(e) }),
