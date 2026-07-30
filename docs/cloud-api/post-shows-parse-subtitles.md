@@ -2,7 +2,7 @@
 
 > New here? See the [concepts primer](../README.md).
 
-> The upload fallback (SV-30): process a user-supplied SRT/WebVTT file into the same per-episode payload [`POST /v2/shows/episode-subtitles`](./post-shows-episode-subtitles.md) returns — for episodes OpenSubtitles doesn't have. Nothing is persisted.
+> The upload fallback (SV-30): process a user-supplied SRT, WebVTT or TTML/DFXP file into the same per-episode payload [`POST /v2/shows/episode-subtitles`](./post-shows-episode-subtitles.md) returns — for episodes OpenSubtitles doesn't have. Nothing is persisted.
 
 - **Surface:** cloud (savi-cloud)
 - **Auth:** Supabase JWT as `Authorization: Bearer <jwt>`
@@ -11,7 +11,7 @@
 ## Request
 
 ```json
-{ "lang": "es", "episodeNumber": 3, "fileName": "ep3.srt", "content": "<raw SRT/VTT text>" }
+{ "lang": "es", "episodeNumber": 3, "fileName": "ep3.srt", "content": "<raw SRT / WebVTT / TTML text>" }
 ```
 
 | Field | Type | Required | Notes |
@@ -30,7 +30,10 @@
 
 ## Behaviour
 
-- Same tolerant parser (savi-core `subtitle::parse_subtitles` — SRT + WebVTT, mixed decimal separators, BOM, tags stripped) and the same processing as the fetch route, so uploaded and fetched episodes are indistinguishable to the simulation.
+- Same tolerant parser (savi-core `subtitle::parse_subtitles`) and the same processing as the fetch route, so uploaded and fetched episodes are indistinguishable to the simulation. **Three formats, detected by content, never by extension** (real libraries mislabel files, so a VTT named `.srt` is fine):
+  - **SRT** and **WebVTT** — mixed decimal separators, BOM, cue ids, hour-optional timestamps, inline tags stripped.
+  - **TTML / DFXP** — the XML timed-text family, including Netflix `.xml` sidecars: `<p begin= end=>` (or `dur=`), clock *and* offset timing (`66050000t` against `ttp:tickRate`, `10s`, `250ms`), XML entities decoded, and `<br/>`-separated spans joined with a space rather than welded together. Added after Netflix was found shipping TTML for two episodes of a series and WebVTT for the other thirteen.
+- ASS/SSA is still unsupported; such a file yields the `400` below rather than silent nonsense.
 - A parse failure here is a `400` (the user picked the file); the fetch route maps the same failure to `502` (OpenSubtitles sent it).
 
 ## Related

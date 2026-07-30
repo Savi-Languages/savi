@@ -646,7 +646,7 @@ function RunningStep({
                     upload {lang.toUpperCase()} subtitles
                     <input
                       type="file"
-                      accept=".srt,.vtt,text/plain"
+                      accept=".srt,.vtt,.xml,.ttml,.dfxp,text/plain,text/xml,application/xml"
                       className="hidden"
                       onChange={(e) => {
                         const file = e.target.files?.[0];

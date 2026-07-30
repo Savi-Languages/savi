@@ -602,7 +602,9 @@ pub async fn post_parse_subtitles(
     let lines = parse_subtitles(&body.content)
         .map_err(|e| ApiError::bad_request(format!("could not parse subtitle file: {e}")))?;
     if lines.is_empty() {
-        return Err(ApiError::bad_request("subtitle file held no usable cues"));
+        return Err(ApiError::bad_request(
+            "subtitle file held no usable cues — expected SRT, WebVTT or TTML/DFXP (Netflix .xml)",
+        ));
     }
     process_lines(&state, &body.lang, body.episode_number, &lines, body.file_name).map(Json)
 }

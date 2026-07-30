@@ -5,7 +5,7 @@
 //! drive everything — no ASR is needed when the source audio is
 //! timeline-true to media time:
 //!
-//! 1. Parse SRT/WebVTT into [`SubtitleLine`]s (hand-rolled, std-only).
+//! 1. Parse SRT/WebVTT/TTML into [`SubtitleLine`]s (savi-core, std-only).
 //! 2. Pad each line by [`PAD_MS`] on both sides, then merge windows whose
 //!    gap is below [`JOIN_GAP_MS`] into keep-[`Span`]s (the
 //!    shuku/subs2cia recipe).
