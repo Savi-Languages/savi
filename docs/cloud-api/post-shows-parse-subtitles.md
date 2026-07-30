@@ -37,6 +37,7 @@
 - ASS/SSA is still unsupported; such a file yields the `400` below rather than silent nonsense.
 - A parse failure here is a `400` (the user picked the file); the fetch route maps the same failure to `502` (OpenSubtitles sent it).
 - Caching happens AFTER validation, so only files that actually parse are ever served back from the cache. Raw content is stored (not the parsed payload): re-runs re-parse with the current analyzer, so lemmatization improvements propagate to old uploads.
+- **This route is also how a wrong upload is corrected** — posting a new file under the same identity replaces the cached one. There is no delete endpoint, so the client must keep that path reachable: the run list offers *replace* on every `source: "upload"` episode and pauses before simulating when any episode came from the cache (see [`subtitle_uploads`](../database/subtitle_uploads.md)).
 
 ## Related
 

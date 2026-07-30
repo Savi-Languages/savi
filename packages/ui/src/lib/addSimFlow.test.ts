@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  cachedUploadEpisodes,
   doneCount,
   initialRun,
   nextPending,
@@ -9,7 +10,10 @@ import {
 } from "./addSimFlow";
 import type { EpisodeSubtitlesPayload } from "./types";
 
-function payload(episode: number): EpisodeSubtitlesPayload {
+function payload(
+  episode: number,
+  source?: EpisodeSubtitlesPayload["source"],
+): EpisodeSubtitlesPayload {
   return {
     episodeNumber: episode,
     lemmaCounts: [{ lemma: "casa", count: 1 }],
@@ -17,6 +21,7 @@ function payload(episode: number): EpisodeSubtitlesPayload {
     speakingMs: 60_000,
     cueCount: 50,
     subtitleFileName: `ep${episode}.srt`,
+    ...(source !== undefined ? { source } : {}),
   };
 }
 
@@ -55,6 +60,31 @@ describe("the staged-fetch run state", () => {
     );
     expect(state.episodes[1]).toEqual({ status: "done", payload: payload(1) });
     expect(state.sampleMs).toEqual([]);
+  });
+
+  // Cached uploads (v0.37.0) answer episode-subtitles BEFORE OpenSubtitles,
+  // so a wrong file resolves as `done` and the 404-gated upload control never
+  // appears. These episodes are the ones the run must offer to replace —
+  // without this the mistake is unfixable from inside the app.
+  it("names the episodes served from a cached upload", () => {
+    const state = run(
+      { type: "fetched", episode: 1, payload: payload(1, "opensubtitles"), elapsedMs: 900 },
+      { type: "fetched", episode: 2, payload: payload(2, "upload"), elapsedMs: 5 },
+      { type: "notFound", episode: 3 },
+      { type: "uploaded", episode: 3, payload: payload(3, "upload") },
+    );
+    // Episode 2 came back from the cache; episode 3 is this run's own upload,
+    // which is equally replaceable and equally invisible to the 404 path.
+    expect(cachedUploadEpisodes(state)).toEqual([2, 3]);
+  });
+
+  it("names none when every episode came from the provider", () => {
+    const state = run(
+      { type: "fetched", episode: 1, payload: payload(1, "opensubtitles"), elapsedMs: 1 },
+      // A payload from a pre-0.37 cloud carries no source at all.
+      { type: "fetched", episode: 2, payload: payload(2), elapsedMs: 1 },
+    );
+    expect(cachedUploadEpisodes(state)).toEqual([]);
   });
 
   it("a failure is retryable", () => {

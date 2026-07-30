@@ -109,6 +109,22 @@ export function doneCount(state: RunState): number {
   return state.order.filter((n) => state.episodes[n]?.status === "done").length;
 }
 
+/** Episodes whose subtitles came from the user's own file rather than the
+ *  provider — this run's uploads AND cached ones the cloud served instead of
+ *  querying OpenSubtitles (v0.37.0).
+ *
+ *  The run offers to replace exactly these. The upload control is otherwise
+ *  gated on a 404, and a cached file answers 200, so without this a wrong
+ *  upload silently feeds every future simulation of the season with no way
+ *  back. Payloads from a pre-0.37 cloud carry no `source` and count as
+ *  provider-sourced. */
+export function cachedUploadEpisodes(state: RunState): number[] {
+  return state.order.filter((n) => {
+    const ep = state.episodes[n];
+    return ep?.status === "done" && ep.payload.source === "upload";
+  });
+}
+
 /** Every episode's payload in season order — or null while any is unresolved. */
 export function payloads(state: RunState): EpisodeSubtitlesPayload[] | null {
   const out: EpisodeSubtitlesPayload[] = [];

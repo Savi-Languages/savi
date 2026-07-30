@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useAppLang } from "../lib/appLang";
 import {
+  cachedUploadEpisodes,
   doneCount,
   initialRun,
   nextPending,
@@ -78,6 +79,10 @@ export default function AddSimulationFlow({ prefill, onClose, onDone }: Props) {
   const simulatingRef = useRef(false);
   const [simError, setSimError] = useState<string | null>(null);
   const simProgress = useFakeProgress(simulating, 6000);
+  // Set once the user has looked at the your-file episodes and said go. A
+  // cached upload resolves instantly and silently, so without this pause a
+  // wrong file would feed the simulation before anyone could see it named.
+  const [uploadsConfirmed, setUploadsConfirmed] = useState(false);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -194,11 +199,14 @@ export default function AddSimulationFlow({ prefill, onClose, onDone }: Props) {
     void drive();
   };
 
-  // All payloads in → the one blocking compute call.
+  // All payloads in → the one blocking compute call, unless some episodes
+  // came from the user's own files: those pause for a look first (see
+  // `uploadsConfirmed`).
   useEffect(() => {
     if (run === null || simulatingRef.current || season === null || picked === null) return;
     const eps = payloads(run);
     if (eps === null) return;
+    if (cachedUploadEpisodes(run).length > 0 && !uploadsConfirmed) return;
     simulatingRef.current = true;
     setSimulating(true);
     const runtimeOf = (episodeNumber: number): number =>
@@ -233,7 +241,7 @@ export default function AddSimulationFlow({ prefill, onClose, onDone }: Props) {
         setSimulating(false);
         setSimError(describeError(e));
       });
-  }, [run]); // eslint-disable-line react-hooks/exhaustive-deps -- payload completion is the trigger
+  }, [run, uploadsConfirmed]); // eslint-disable-line react-hooks/exhaustive-deps -- payload completion is the trigger
 
   return (
     <div className="flex flex-col gap-4 rounded-card border border-accent/40 bg-surface p-4">
@@ -341,6 +349,7 @@ export default function AddSimulationFlow({ prefill, onClose, onDone }: Props) {
             checkKeys();
             void drive();
           }}
+          onConfirmUploads={() => setUploadsConfirmed(true)}
         />
       )}
     </div>
@@ -573,6 +582,7 @@ function RunningStep({
   onUpload,
   onRetry,
   onResume,
+  onConfirmUploads,
 }: {
   run: RunState;
   lang: string;
@@ -582,11 +592,14 @@ function RunningStep({
   onUpload(episode: number, file: File): void;
   onRetry(episode: number): void;
   onResume(): void;
+  onConfirmUploads(): void;
 }) {
   const done = doneCount(run);
   const total = run.order.length;
   const remaining = total - done;
   const eta = etaMs(run.sampleMs, remaining);
+  const fromYourFiles = cachedUploadEpisodes(run);
+  const awaitingConfirm = !simulating && done === total && fromYourFiles.length > 0;
 
   return (
     <div className="flex flex-col gap-3">
@@ -647,6 +660,30 @@ function RunningStep({
                   ✓ {ep.payload.lemmaCounts.length} words · {ep.payload.cueCount} cues
                 </span>
               )}
+              {/* Your own file — from this run's upload or the server-side
+                  cache of an earlier one. The 404 path can't surface these
+                  (a cached file answers 200), so replacing it here is the
+                  only way to correct a wrong upload from inside the app. */}
+              {ep.status === "done" && ep.payload.source === "upload" && (
+                <>
+                  <span className="text-muted">
+                    · your file
+                    {ep.payload.subtitleFileName !== null && ` (${ep.payload.subtitleFileName})`}
+                  </span>
+                  <label className="cursor-pointer rounded-md border border-border px-2 py-0.5 text-text hover:border-accent">
+                    replace
+                    <input
+                      type="file"
+                      accept=".srt,.vtt,.xml,.ttml,.dfxp,text/plain,text/xml,application/xml"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file !== undefined) onUpload(n, file);
+                      }}
+                    />
+                  </label>
+                </>
+              )}
               {ep.status === "needsUpload" && (
                 <>
                   <span className="text-danger">not on OpenSubtitles</span>
@@ -681,6 +718,25 @@ function RunningStep({
         })}
       </ul>
 
+      {awaitingConfirm && (
+        <div className="flex flex-wrap items-center gap-3 rounded-md border border-border bg-bg p-3 text-sm">
+          <span className="text-muted">
+            {fromYourFiles.length === 1
+              ? `Episode ${fromYourFiles[0]} uses subtitles you uploaded.`
+              : fromYourFiles.length === total
+                ? `All ${total} episodes use subtitles you uploaded.`
+                : `Episodes ${fromYourFiles.join(", ")} use subtitles you uploaded.`}{" "}
+            Wrong file? Replace it above — Savi remembers the last one you gave it.
+          </span>
+          <button
+            type="button"
+            onClick={onConfirmUploads}
+            className="rounded-md border border-accent px-3 py-1 text-accent hover:bg-accent-dim"
+          >
+            Looks right — simulate
+          </button>
+        </div>
+      )}
       {simulating && (
         <div className="flex flex-col gap-1">
           <p className="text-sm text-muted">Running the learning simulation…</p>
