@@ -25,8 +25,10 @@ import AddSimulationFlow from "./AddSimulationFlow";
 import PageHeader from "./PageHeader";
 import SimulationRow from "./SimulationRow";
 
+// The gainPerHour SORT now ranks by the net headline (new + reinforced,
+// legacy rows on their matured-count figure) — see showSim.headlinePerHour.
 const SORT_LABELS: Record<SimSortKey, string> = {
-  gainPerHour: "Gain per hour",
+  gainPerHour: "Value per hour",
   knownRatio: "Known words",
   wordsPerMinute: "Speaking speed",
   rating: "Rating",

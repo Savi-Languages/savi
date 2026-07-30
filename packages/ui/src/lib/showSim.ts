@@ -32,10 +32,40 @@ export const NO_FILTERS: SimFilters = {
   maxWpm: null,
 };
 
+export interface HeadlinePerHour {
+  /** Net expected recallable words per runtime hour vs the counterfactual. */
+  value: number;
+  /** The New/Reinforced decomposition; null on legacy rows. */
+  split: { newPerHour: number; reinforcedPerHour: number } | null;
+  /** True when the row predates the recall-delta metric (pre-0.37.0) and
+   *  `value` falls back to the matured-count gainPerHour. */
+  legacy: boolean;
+}
+
+/** The watchlist's headline figure (re-watch fix, 2026-07-30): the net
+ *  expected-recall delta — New (words the show introduces) + Reinforced
+ *  (ladder words it advances or preserves, review displacement included) —
+ *  so a re-watch's sub-threshold reinforcement counts and a vocabulary-dense
+ *  new show pays its review-dilution cost. Rows simulated before the metric
+ *  existed fall back to the matured-count figure until re-run. */
+export function headlinePerHour(
+  sim: Pick<ShowSimulationSummary, "gainPerHour" | "newPerHour" | "reinforcedPerHour">,
+): HeadlinePerHour {
+  const { newPerHour, reinforcedPerHour } = sim;
+  if (typeof newPerHour === "number" && typeof reinforcedPerHour === "number") {
+    return {
+      value: newPerHour + reinforcedPerHour,
+      split: { newPerHour, reinforcedPerHour },
+      legacy: false,
+    };
+  }
+  return { value: sim.gainPerHour, split: null, legacy: true };
+}
+
 function sortValue(sim: ShowSimulationSummary, key: SimSortKey): number | null {
   switch (key) {
     case "gainPerHour":
-      return sim.gainPerHour;
+      return headlinePerHour(sim).value;
     case "knownRatio":
       return sim.knownRatio;
     case "wordsPerMinute":

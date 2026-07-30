@@ -620,10 +620,18 @@ export interface ShowSimulationSummary {
   totalRuntimeMinutes: number;
   /** [0, 1] token-weighted expected un-glossed recall (red < 0.7). */
   knownRatio: number;
-  /** Show-attributable gained lemmas per RUNTIME hour — the headline.
-   *  Counted after a 60-day reviews-only settle period, net of the
-   *  counterfactual. */
+  /** Show-attributable gained lemmas per RUNTIME hour. Counted after a
+   *  60-day reviews-only settle period, net of the counterfactual. The
+   *  headline on legacy rows; superseded by the recall-delta pair below. */
   gainPerHour: number;
+  /** Net expected-recall delta vs the counterfactual per runtime hour, from
+   *  lemmas with no prior card. Together with `reinforcedPerHour` this is
+   *  the re-watch-fair headline (see showSim.headlinePerHour). Absent/null =
+   *  simulated before v0.37.0 — re-run to populate. */
+  newPerHour?: number | null;
+  /** Same delta from lemmas already on the ladder — a re-watch's
+   *  reinforcement value plus the (signed) review-displacement term. */
+  reinforcedPerHour?: number | null;
   gainedCount: number;
   /** New words the show introduces into the review pipeline (no prior
    *  card); `gainedCount` is the subset predicted to mature. */

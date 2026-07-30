@@ -5,6 +5,7 @@ import {
   DEFAULT_WPM_THRESHOLD,
   etaMs,
   formatRuntime,
+  headlinePerHour,
   NO_FILTERS,
   sortAndFilter,
   watchedShows,
@@ -81,6 +82,37 @@ describe("sortAndFilter", () => {
     );
     // b fails knownRatio+wpm, c fails rating (null < 5), a passes.
     expect(out.map((s) => s.id)).toEqual(["a"]);
+  });
+});
+
+describe("headlinePerHour", () => {
+  it("sums new + reinforced when the recall-delta pair is present", () => {
+    const h = headlinePerHour(sim({ gainPerHour: 5, newPerHour: 9.5, reinforcedPerHour: 3.25 }));
+    expect(h.value).toBeCloseTo(12.75);
+    expect(h.legacy).toBe(false);
+    expect(h.split).toEqual({ newPerHour: 9.5, reinforcedPerHour: 3.25 });
+  });
+
+  it("falls back to the matured-count figure on legacy rows", () => {
+    for (const over of [
+      { newPerHour: null, reinforcedPerHour: null },
+      { newPerHour: undefined, reinforcedPerHour: undefined },
+    ]) {
+      const h = headlinePerHour(sim({ gainPerHour: 5, ...over }));
+      expect(h.value).toBe(5);
+      expect(h.legacy).toBe(true);
+      expect(h.split).toBeNull();
+    }
+  });
+
+  it("drives the gainPerHour sort, so legacy and new rows compare on one axis", () => {
+    const rows = [
+      sim({ id: "legacy", title: "L", gainPerHour: 10 }),
+      sim({ id: "rewatch", title: "R", gainPerHour: 1, newPerHour: 2, reinforcedPerHour: 14 }),
+      sim({ id: "small", title: "S", gainPerHour: 3, newPerHour: 1, reinforcedPerHour: 1 }),
+    ];
+    const out = sortAndFilter(rows, { key: "gainPerHour", dir: "desc" }, NO_FILTERS);
+    expect(out.map((s) => s.id)).toEqual(["rewatch", "legacy", "small"]);
   });
 });
 

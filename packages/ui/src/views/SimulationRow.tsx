@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { describeError } from "../lib/api";
 import { api } from "../lib/instances";
-import { formatRuntime, type WpmThreshold } from "../lib/showSim";
+import { formatRuntime, headlinePerHour, type WpmThreshold } from "../lib/showSim";
 import { generatedTile } from "../lib/showTile";
 import type { ShowSimulationDetail, ShowSimulationSummary } from "../lib/types";
 
@@ -49,6 +49,7 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
   const tile = generatedTile(`tmdb:${sim.tmdbId}`, sim.title);
   const tooFast = sim.wordsPerMinute > wpm.thresholdWpm;
   const knownPct = Math.round(sim.knownRatio * 100);
+  const headline = headlinePerHour(sim);
 
   return (
     <li className="rounded-card border border-border bg-surface">
@@ -123,12 +124,22 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
           </span>
         </span>
 
-        {/* The headline metric, prominent. */}
+        {/* The headline metric, prominent: net expected recallable words vs
+            not watching. The split shows WHERE the value lives — a re-watch
+            reads "mostly kept", a new show "mostly new". */}
         <span className="shrink-0 text-right">
           <span className="block text-2xl font-semibold tabular-nums text-accent">
-            {sim.gainPerHour.toFixed(1)}
+            {headline.value.toFixed(1)}
           </span>
-          <span className="block text-xs text-muted">words/h gained</span>
+          <span className="block text-xs text-muted">
+            {headline.legacy ? "words/h gained" : "words/h net"}
+          </span>
+          {headline.split !== null && (
+            <span className="block text-xs tabular-nums text-muted">
+              {headline.split.newPerHour.toFixed(1)} new ·{" "}
+              {headline.split.reinforcedPerHour.toFixed(1)} kept
+            </span>
+          )}
         </span>
         <span className="text-xl text-muted" aria-hidden>
           {open ? "▾" : "›"}
@@ -163,9 +174,27 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
 
 function Expanded({ detail, wpm }: { detail: ShowSimulationDetail; wpm: WpmThreshold }) {
   const ran = new Date(detail.createdAtMs);
+  const headline = headlinePerHour(detail);
   return (
     <>
       <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-sm sm:grid-cols-3">
+        <div>
+          <dt className="text-muted">Net value</dt>
+          <dd className="text-text">
+            {headline.value.toFixed(1)} words/h runtime
+            {headline.split !== null ? (
+              <span className="block text-xs text-muted">
+                {headline.split.newPerHour.toFixed(1)} new words +{" "}
+                {headline.split.reinforcedPerHour.toFixed(1)} kept from fading — expected
+                recallable words vs skipping the show
+              </span>
+            ) : (
+              <span className="block text-xs text-muted">
+                simulated before v0.37 — re-run for the new / kept split
+              </span>
+            )}
+          </dd>
+        </div>
         <div>
           <dt className="text-muted">Expected gain</dt>
           <dd className="text-text">

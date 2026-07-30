@@ -808,6 +808,13 @@ pub struct SimulationSummary {
     total_runtime_minutes: f64,
     known_ratio: f64,
     gain_per_hour: f64,
+    /// Net expected-recall delta vs the counterfactual per runtime hour,
+    /// split New (no prior card) / Reinforced (ladder words advanced or
+    /// preserved, displacement included) — the re-watch-fair headline pair.
+    /// `null` on rows simulated before v0.37.0; clients fall back to
+    /// `gainPerHour` until a re-run.
+    new_per_hour: Option<f64>,
+    reinforced_per_hour: Option<f64>,
     gained_count: i32,
     /// New words the show introduces into the review pipeline (no prior
     /// card). `gained_count` is the subset predicted to reach 21d stability
@@ -871,6 +878,8 @@ fn summary_dto(row: crate::store::ShowSimulationRow, genres: Vec<String>) -> Sim
         total_runtime_minutes: row.total_runtime_minutes,
         known_ratio: row.known_ratio,
         gain_per_hour: row.gain_per_hour,
+        new_per_hour: row.new_per_hour,
+        reinforced_per_hour: row.reinforced_per_hour,
         gained_count: row.gained_count,
         seeded_count: row.seeded_count,
         words_per_minute: row.words_per_minute,
@@ -1042,11 +1051,9 @@ pub async fn post_simulate(
         })
         .collect();
 
-    let gain_per_hour = if outcome.total_runtime_minutes > 0.0 {
-        outcome.gained.len() as f64 / (outcome.total_runtime_minutes / 60.0)
-    } else {
-        0.0
-    };
+    let runtime_hours = outcome.total_runtime_minutes / 60.0;
+    let per_hour = |v: f64| if runtime_hours > 0.0 { v / runtime_hours } else { 0.0 };
+    let gain_per_hour = per_hour(outcome.gained.len() as f64);
     let row = crate::store::ShowSimulationRow {
         id: uuid::Uuid::new_v4().to_string(),
         lang: body.lang.clone(),
@@ -1059,6 +1066,8 @@ pub async fn post_simulate(
         total_runtime_minutes: outcome.total_runtime_minutes,
         known_ratio: outcome.known_ratio,
         gain_per_hour,
+        new_per_hour: Some(per_hour(outcome.new_recall_delta)),
+        reinforced_per_hour: Some(per_hour(outcome.reinforced_recall_delta)),
         gained_count: outcome.gained.len() as i32,
         seeded_count: outcome.seeded as i32,
         words_per_minute: outcome.words_per_minute,
@@ -1087,11 +1096,15 @@ pub async fn post_simulate(
     // server log alone (a field report of "hung then 500" cost a diagnosis
     // round trip without this).
     eprintln!(
-        "simulate: {} eps, deck fold {fold_ms}ms, sim {sim_ms}ms, store {}ms — seeded {}, gained {}",
+        "simulate: {} eps, deck fold {fold_ms}ms, sim {sim_ms}ms, store {}ms — seeded {}, \
+         gained {}, recall Δ new {:.1} / reinforced {:.1} (off-corpus {:+.1})",
         body.episodes.len(),
         put_started.elapsed().as_millis(),
         outcome.seeded,
         outcome.gained.len(),
+        outcome.new_recall_delta,
+        outcome.reinforced_recall_delta,
+        outcome.off_corpus_recall_delta,
     );
     Ok(Json(detail_dto(row, genres, &gains, bands.is_some())))
 }
