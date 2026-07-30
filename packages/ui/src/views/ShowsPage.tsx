@@ -42,6 +42,7 @@ export default function ShowsPage() {
   const [wpm, setWpm] = useState<WpmThreshold>({
     thresholdWpm: DEFAULT_WPM_THRESHOLD,
     isDefault: true,
+    basis: "default",
   });
   const [flow, setFlow] = useState<{ open: boolean; prefill: ShowSimulationSummary | null }>({
     open: false,
@@ -61,13 +62,14 @@ export default function ShowsPage() {
     load();
   }, [load]);
 
-  // The dynamic speech-speed threshold (spec: 120% of the average speed of
-  // shows watched in the last two months, default 120 WPM until then).
-  // Watched shows come from engagement sources mapped through the library
-  // and the poster cache's tmdbId — entirely best-effort: any gap in the
-  // chain just leaves the default in place.
+  // The dynamic speech-speed threshold (spec: 120% of the speed the user
+  // demonstrably handles, default 120 WPM until data exists). Best evidence
+  // first: measured watch+relisten speech from the engagement report (SV-30);
+  // else the simulated WPM of watched shows, mapped through the library and
+  // the poster cache's tmdbId. Entirely best-effort: any gap in the chain
+  // just leaves the default in place.
   useEffect(() => {
-    if (sims === null || sims.length === 0 || library.episodes.length === 0) return;
+    if (sims === null || sims.length === 0) return;
     let alive = true;
     (async () => {
       try {
@@ -77,6 +79,13 @@ export default function ShowsPage() {
           fromMs: now - 60 * 86_400_000,
           toMs: now,
         });
+        // The poster round-trips only serve the simulated fallback — skip
+        // them when measured speech will decide anyway.
+        const measured = wpmThreshold(sims, new Set(), report.speech);
+        if (measured.basis === "measured") {
+          if (alive) setWpm(measured);
+          return;
+        }
         const watched = watchedShows(report.topSources, library.episodes);
         if (watched.length === 0) return;
         const tmdbIds = new Set<number>();
@@ -90,7 +99,7 @@ export default function ShowsPage() {
             }
           }),
         );
-        if (alive) setWpm(wpmThreshold(sims, tmdbIds));
+        if (alive) setWpm(wpmThreshold(sims, tmdbIds, report.speech));
       } catch {
         /* stays at the default */
       }

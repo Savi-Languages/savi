@@ -96,6 +96,7 @@ describe("wpmThreshold", () => {
     expect(wpmThreshold([sim({})], new Set())).toEqual({
       thresholdWpm: DEFAULT_WPM_THRESHOLD,
       isDefault: true,
+      basis: "default",
     });
   });
 
@@ -124,6 +125,74 @@ describe("wpmThreshold", () => {
       sim({ id: "b", tmdbId: 2, wordsPerMinute: 140, watchGlossed: true }),
     ];
     expect(wpmThreshold(sims, new Set([1, 2])).thresholdWpm).toBeCloseTo(1.2 * 120);
+  });
+});
+
+describe("wpmThreshold (measured speech)", () => {
+  const ZERO = { speakingMs: 0, spokenTokenCount: 0 };
+  const speech = (over: Partial<Record<"watch" | "relisten" | "listen" | "ambient" | "flashcard", { speakingMs: number; spokenTokenCount: number }>>) => ({
+    flashcard: ZERO,
+    watch: ZERO,
+    relisten: ZERO,
+    listen: ZERO,
+    ambient: ZERO,
+    ...over,
+  });
+
+  it("prefers measured watch+relisten WPM over the simulated proxy", () => {
+    // 20 min of watched speech at 150 WPM + 10 min relistened at 120 WPM →
+    // 4200 tokens / 30 min = 140 measured; threshold 1.2 × 140. The simulated
+    // numbers (which would say 100) must not participate at all.
+    const out = wpmThreshold(
+      [sim({ tmdbId: 1, wordsPerMinute: 100 })],
+      new Set([1]),
+      speech({
+        watch: { speakingMs: 20 * 60_000, spokenTokenCount: 3_000 },
+        relisten: { speakingMs: 10 * 60_000, spokenTokenCount: 1_200 },
+      }),
+    );
+    expect(out.basis).toBe("measured");
+    expect(out.isDefault).toBe(false);
+    expect(out.thresholdWpm).toBeCloseTo(1.2 * 140);
+  });
+
+  it("never counts ambient, listen, or flashcard speech in the average", () => {
+    // An hour of fast ambient audio must not move the threshold: with no
+    // watch/relisten speech it falls back to the simulated proxy.
+    const out = wpmThreshold(
+      [sim({ tmdbId: 1, wordsPerMinute: 100 })],
+      new Set([1]),
+      speech({
+        ambient: { speakingMs: 60 * 60_000, spokenTokenCount: 12_000 },
+        listen: { speakingMs: 60 * 60_000, spokenTokenCount: 12_000 },
+        flashcard: { speakingMs: 60 * 60_000, spokenTokenCount: 12_000 },
+      }),
+    );
+    expect(out.basis).toBe("simulated");
+    expect(out.thresholdWpm).toBeCloseTo(1.2 * 100);
+  });
+
+  it("needs ten minutes of measured speech before trusting it", () => {
+    // One short clip is not a speaking-speed profile; below the floor the
+    // simulated proxy still rules.
+    const out = wpmThreshold(
+      [sim({ tmdbId: 1, wordsPerMinute: 100 })],
+      new Set([1]),
+      speech({ watch: { speakingMs: 5 * 60_000, spokenTokenCount: 900 } }),
+    );
+    expect(out.basis).toBe("simulated");
+
+    const enough = wpmThreshold(
+      [sim({ tmdbId: 1, wordsPerMinute: 100 })],
+      new Set([1]),
+      speech({ watch: { speakingMs: 10 * 60_000, spokenTokenCount: 1_800 } }),
+    );
+    expect(enough.basis).toBe("measured");
+  });
+
+  it("degrades to the default when nothing measured and nothing watched", () => {
+    const out = wpmThreshold([sim({ tmdbId: 1 })], new Set(), speech({}));
+    expect(out).toEqual({ thresholdWpm: DEFAULT_WPM_THRESHOLD, isDefault: true, basis: "default" });
   });
 });
 

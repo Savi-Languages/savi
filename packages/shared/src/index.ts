@@ -161,7 +161,40 @@ export interface EngagementSession {
    *  attribute a session to the local day it actually happened on, so moving
    *  timezones never re-buckets history. Absent on older clients (default 0). */
   tzOffsetMin?: number;
+  /** SV-30 measured WPM: overlap-merged ms of actual SPEECH the user was
+   *  exposed to in this block — distinct from engagedMs, which also credits
+   *  thinking pauses. Both-or-neither with spokenTokenCount (the server drops
+   *  a lone half); absent when the emitter can't measure. */
+  speakingMs?: number;
+  /** Raw whitespace tokens of that speech (the show-simulation convention). */
+  spokenTokenCount?: number;
+  /** The gloss environment the session ran under. Session-level: within a
+   *  glossed watch, individual tokens still split by the recall threshold —
+   *  this records the mode, not any token's outcome. Absent where the axis is
+   *  meaningless (ambient, flashcard). */
+  glossMode?: GlossMode;
   createdAtMs: number;
+}
+
+/** Mirrors savi-core's `GlossMode` (snake_case canon). */
+export type GlossMode = "bare" | "glossed";
+
+/** One kind's speech-exposure sums; measured WPM = tokens / (ms / 60000).
+ *  Mirrors savi-core's `SpeechTotal`. */
+export interface SpeechTotal {
+  speakingMs: number;
+  spokenTokenCount: number;
+}
+
+/** Speech-exposure totals per activity kind (SV-30 measured WPM). A zero sum
+ *  means "no data" — sessions without stats contribute nothing — and must
+ *  never be read as 0 WPM. Mirrors savi-core's `SpeechByKind`. */
+export interface SpeechByKind {
+  flashcard: SpeechTotal;
+  watch: SpeechTotal;
+  relisten: SpeechTotal;
+  listen: SpeechTotal;
+  ambient: SpeechTotal;
 }
 
 // ── Level-2 engagement projections ──────────────────────────────────────

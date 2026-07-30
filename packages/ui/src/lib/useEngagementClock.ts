@@ -41,6 +41,12 @@ export interface UseEngagementClockOptions {
   /** Master switch — a paused/idle surface still needs the clock mounted so it
    *  can flush, so this gates accrual rather than the hook itself. */
   enabled?: boolean;
+  /** Called once per flush to DRAIN the speech played since the last flush
+   *  (SV-30 measured WPM). Return `undefined` when nothing accrued — the
+   *  session then carries no speech fields rather than zeros. */
+  speechStats?: () => { speakingMs: number; spokenTokenCount: number } | undefined;
+  /** The session's gloss environment, stamped onto every flushed block. */
+  glossMode?: "bare" | "glossed";
 }
 
 /**
@@ -69,6 +75,9 @@ export function useEngagementClock(options: UseEngagementClockOptions): { sample
         optsRef.current.backgroundKind === undefined ? null : optsRef.current.backgroundKind,
       onFlush: (session) => {
         const { lang, source } = optsRef.current;
+        // Drained BEFORE the lang gate — speech that played under an unset
+        // language must be discarded with its block, not leak into the next.
+        const speech = optsRef.current.speechStats?.();
         if (!lang) return;
         const payload: EngagementSessionPayload = {
           id: crypto.randomUUID(),
@@ -81,6 +90,8 @@ export function useEngagementClock(options: UseEngagementClockOptions): { sample
           // Recorded now because it can never be recovered: without it,
           // relocating would retroactively re-bucket this day.
           tzOffsetMin: -new Date().getTimezoneOffset(),
+          ...(speech ?? {}),
+          glossMode: optsRef.current.glossMode,
           createdAtMs: Date.now(),
         };
         // Through the queue, so a flush while offline survives to the next

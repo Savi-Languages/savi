@@ -193,7 +193,11 @@ function Expanded({ detail, wpm }: { detail: ShowSimulationDetail; wpm: WpmThres
             {Math.round(detail.wordsPerMinute)} wpm
             <span className="block text-xs text-muted">
               red above {Math.round(wpm.thresholdWpm)} wpm —{" "}
-              {wpm.isDefault ? "default threshold" : "120% of your watched average"}
+              {wpm.basis === "measured"
+                ? "120% of your measured listening speed"
+                : wpm.basis === "simulated"
+                  ? "120% of your watched average"
+                  : "default threshold"}
             </span>
           </dd>
         </div>

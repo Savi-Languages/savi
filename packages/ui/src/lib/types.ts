@@ -479,6 +479,12 @@ export interface EngagementSessionPayload {
   startedAtMs: number;
   endedAtMs: number;
   tzOffsetMin: number;
+  /** SV-30 measured WPM: speech ms + raw tokens of the lines that played in
+   *  this block, and the session's gloss environment. Both speech halves or
+   *  neither — the server drops a lone half. */
+  speakingMs?: number;
+  spokenTokenCount?: number;
+  glossMode?: "bare" | "glossed";
   createdAtMs: number;
 }
 

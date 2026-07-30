@@ -36,12 +36,29 @@ export interface SourceTotal {
   engagedMs: number;
 }
 
+/** One kind's speech-exposure sums (SV-30 measured WPM). A zero sum means
+ *  "no data" — never 0 WPM. */
+export interface SpeechTotal {
+  speakingMs: number;
+  spokenTokenCount: number;
+}
+
+export interface SpeechByKind {
+  flashcard: SpeechTotal;
+  watch: SpeechTotal;
+  relisten: SpeechTotal;
+  listen: SpeechTotal;
+  ambient: SpeechTotal;
+}
+
 /** `GET /v2/stats/engagement`. */
 export interface EngagementReport {
   buckets: EngagementBucket[];
   bucketMs: number;
   totals: EngagementByKind;
   topSources: SourceTotal[];
+  /** Optional so a client pointed at a pre-SV-30 cloud degrades gracefully. */
+  speech?: SpeechByKind;
 }
 
 /** One local calendar day of engaged time. */

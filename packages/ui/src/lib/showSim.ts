@@ -4,7 +4,7 @@
 // that feeds it.
 
 import { showKeyOf } from "./episodeDisplay";
-import type { SourceTotal } from "./localDays";
+import type { SourceTotal, SpeechByKind } from "./localDays";
 import type { ShowSimulationSummary } from "./types";
 
 // ── Sort + filter ────────────────────────────────────────────────────────
@@ -82,22 +82,44 @@ export function allGenres(sims: readonly ShowSimulationSummary[]): string[] {
 /** The spec's fallback: red above 120 WPM until real watch history exists. */
 export const DEFAULT_WPM_THRESHOLD = 120;
 
+/** Measured speech below this total is one short clip, not a speaking-speed
+ *  profile — the simulated proxy keeps ruling until real data accrues. */
+export const MIN_MEASURED_SPEECH_MS = 10 * 60_000;
+
+/** What the threshold was computed from, best first: `measured` = the user's
+ *  actual watch+relisten speech stats; `simulated` = the simulated WPM of
+ *  watched shows (the proxy); `default` = the spec's 120 WPM. */
+export type WpmBasis = "measured" | "simulated" | "default";
+
 export interface WpmThreshold {
   thresholdWpm: number;
-  /** True while no simulated show has been watched — the UI names the basis
-   *  ("default 120 WPM" vs "120% of your watched average"). */
+  /** True while nothing real backs the number — kept alongside `basis` for
+   *  the simple "is this still the placeholder?" checks. */
   isDefault: boolean;
+  basis: WpmBasis;
 }
 
 /**
- * The spec's rule, self-activating: 120% of the average simulated speaking
- * speed of the shows the user actually watched (the feature's natural loop —
- * simulate, then watch); the 120 WPM default until that intersection exists.
+ * The spec's rule, self-activating and upgraded by SV-30's measured WPM:
+ * 120% of the speaking speed the user demonstrably handles. Best evidence
+ * first — the measured watch+relisten speech stats (ground truth from the
+ * engagement stream; `listen`/`ambient` are deliberately excluded as
+ * too-ambient); then the simulated WPM of watched shows (the original proxy);
+ * then the 120 WPM default.
  */
 export function wpmThreshold(
   sims: readonly ShowSimulationSummary[],
   watchedTmdbIds: ReadonlySet<number>,
+  speech?: SpeechByKind,
 ): WpmThreshold {
+  if (speech) {
+    const speakingMs = speech.watch.speakingMs + speech.relisten.speakingMs;
+    const tokens = speech.watch.spokenTokenCount + speech.relisten.spokenTokenCount;
+    if (speakingMs >= MIN_MEASURED_SPEECH_MS && tokens > 0) {
+      const measured = tokens / (speakingMs / 60_000);
+      return { thresholdWpm: measured * 1.2, isDefault: false, basis: "measured" };
+    }
+  }
   // One entry per SHOW, not per simulation: speaking speed is a property of
   // the show, so the glossed and unglossed variants of a season carry the
   // same number and averaging both would double-weight that show.
@@ -108,11 +130,11 @@ export function wpmThreshold(
     }
   }
   if (perShow.size === 0) {
-    return { thresholdWpm: DEFAULT_WPM_THRESHOLD, isDefault: true };
+    return { thresholdWpm: DEFAULT_WPM_THRESHOLD, isDefault: true, basis: "default" };
   }
   const speeds = [...perShow.values()];
   const mean = speeds.reduce((sum, wpm) => sum + wpm, 0) / speeds.length;
-  return { thresholdWpm: mean * 1.2, isDefault: false };
+  return { thresholdWpm: mean * 1.2, isDefault: false, basis: "simulated" };
 }
 
 /** The episode fields the watched-show mapping reads — structurally satisfied

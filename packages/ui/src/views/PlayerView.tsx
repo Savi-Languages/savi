@@ -7,6 +7,7 @@ import { daemonApi as api, drainSoon, positions, queue } from "../lib/instances"
 import { useAppLang } from "../lib/appLang";
 import { useEngagementClock } from "../lib/useEngagementClock";
 import { PlaybackTracker } from "../lib/playbackTracker";
+import { SpeechAccumulator } from "../lib/speechStats";
 import { resumePositionMs } from "../lib/playbackPosition";
 import { wordClass } from "../lib/annotation";
 import { findActiveLineIndex, nextLineStart, prevLineStart } from "../lib/sidecarSync";
@@ -72,6 +73,10 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const appLang = useAppLang();
+  // Speech played since the last engagement flush (SV-30 measured WPM). Fed
+  // by the same tracker callback that emits heard-encounters, so "speech the
+  // user heard" means the same thing in both streams.
+  const speechRef = useRef(new SpeechAccumulator());
   // Backgrounding audio is still relistening — unlike video, nothing is
   // lost by not looking at it — so foreground and background agree.
   const engagement = useEngagementClock({
@@ -79,6 +84,10 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     backgroundKind: "relisten",
     lang: episode.lang ?? appLang,
     source: `relisten:${episode.id}`,
+    speechStats: () => speechRef.current.drain(),
+    // Condensed audio has no translation aid — the transcript annotations are
+    // readings/colors, not glosses — so the environment is honestly "bare".
+    glossMode: "bare",
     playing: () => {
       const a = audioRef.current;
       return a !== null && !a.paused && !a.ended && a.readyState >= 2;
@@ -135,6 +144,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         linesRef.current = s.lines;
         trackerRef.current = new PlaybackTracker(s.lines, (lineIndex, atMs) => {
           const line = s.lines[lineIndex];
+          speechRef.current.addLine(line);
           // Local episode → daemon tokenizes from its sidecar. Drive episode →
           // no daemon here, so send the line TEXT to the cloud to tokenize.
           const enqueued =
