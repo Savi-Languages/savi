@@ -11,7 +11,7 @@ interface Props {
  *  every episode of every show in one flat column, which stopped being
  *  navigable at about two shows. */
 export default function RelistenPage({ onOpenShow }: Props) {
-  const { shows, ungrouped, loading, unwired, error } = useShowLibrary();
+  const { shows, loading, unwired, error } = useShowLibrary();
 
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-5 p-4 md:p-6">
@@ -33,33 +33,23 @@ export default function RelistenPage({ onOpenShow }: Props) {
         <Empty>Couldn't reach the library — {error}</Empty>
       ) : loading ? (
         <Empty>Loading…</Empty>
-      ) : shows.length === 0 && ungrouped.length === 0 ? (
+      ) : shows.length === 0 ? (
         <Empty>
           Nothing captured yet. Watch something with the browser extension and it will
           appear here.
         </Empty>
       ) : (
-        <>
-          {/* Wider cards, fewer per row: 16:9 artwork needs the width, and a
-              show is a bigger decision than a thumbnail grid implies. */}
-          <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {shows.map((show) => (
-              <li key={show.key}>
-                <ShowTile show={show} onOpen={() => onOpenShow(show.key)} />
-              </li>
-            ))}
-          </ul>
-
-          {ungrouped.length > 0 && (
-            <button
-              type="button"
-              onClick={() => onOpenShow("")}
-              className="min-h-11 self-start rounded-[10px] border border-border px-4 text-[15px] text-muted hover:bg-surface-2 hover:text-text"
-            >
-              {ungrouped.length} loose episode{ungrouped.length === 1 ? "" : "s"}
-            </button>
-          )}
-        </>
+        /* Wider cards, fewer per row: 16:9 artwork needs the width, and a
+           show is a bigger decision than a thumbnail grid implies. Films and
+           flat legacy captures are single-episode cards in the same grid —
+           there is no "loose episodes" bucket anymore. */
+        <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {shows.map((show) => (
+            <li key={show.key}>
+              <ShowTile show={show} onOpen={() => onOpenShow(show.key)} />
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );
