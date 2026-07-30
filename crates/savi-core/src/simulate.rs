@@ -75,14 +75,37 @@ pub struct GainedLemma {
     pub end_stability_days: f64,
 }
 
+/// How long BOTH runs keep reviewing (no watching) after the season's last
+/// episode before the gain set is counted.
+///
+/// Without this, the gain metric was degenerate in the field: a brand-new
+/// word seeds at ~half a day of stability and cannot reach the 21-day line
+/// inside a one-or-two-week viewing window — especially since weak cards
+/// rank below the backlog in urgency — so counting at the last episode
+/// reported ~0 whenever reviews were on. The show's real contribution is the
+/// words it feeds INTO the review pipeline; the settle period lets the
+/// pipeline finish the job in both runs, and the counterfactual (which never
+/// met the show's words) keeps the credit honest. A fixed horizon also keeps
+/// seasons of different lengths comparable. Sixty days: comfortably longer
+/// than the seed→21d review trajectory (~a week of touches spread over a few
+/// weeks), and calendar-meaningful — "words this show adds within two
+/// months".
+pub const SETTLE_DAYS: u32 = 60;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct SimOutcome {
     /// Token-weighted expected recall over the whole season, measured at each
     /// episode's watch instant BEFORE that episode updates the deck.
     pub known_ratio: f64,
-    /// Sorted by lemma.
+    /// Sorted by lemma. Counted AFTER the settle period.
     pub gained: Vec<GainedLemma>,
+    /// The VIEWING window (runtime ÷ daily budget) — the settle days are not
+    /// included; they are the metric's accounting horizon, not the plan.
     pub sim_days: u32,
+    /// Corpus lemmas the show introduces: reportable words with no prior
+    /// card at all (exclusions filtered). The pipeline-entry count — every
+    /// one becomes reviewable through watching.
+    pub seeded: u32,
     /// Raw tokens per minute of merged speaking time.
     pub words_per_minute: f64,
     pub total_runtime_minutes: f64,
@@ -195,16 +218,26 @@ pub fn simulate_show(
     let weights = DepthWeights::default();
     let days = watch_days(episodes, params.view_minutes_per_day);
     let sim_days = days.iter().max().map(|d| d + 1).unwrap_or(0);
-    let sizes = session_sizes(params.reviews_per_day, sim_days);
+    // Reviews continue through the settle period; watching stops at sim_days.
+    let total_days = if episodes.is_empty() { 0 } else { sim_days + SETTLE_DAYS };
+    let sizes = session_sizes(params.reviews_per_day, total_days);
 
     let start_known = known_lemmas(deck, Direction::Comprehension);
+    let seeded = episodes
+        .iter()
+        .flat_map(|e| e.lemma_counts.iter().map(|(l, _)| l.as_str()))
+        .collect::<HashSet<&str>>()
+        .into_iter()
+        .filter(|l| !exclude_lemma(l))
+        .filter(|l| !deck.cards.contains_key(&((*l).to_string(), Direction::Comprehension)))
+        .count() as u32;
     let mut combined = deck.clone();
     let mut counterfactual = deck.clone();
 
     let mut num = 0.0f64;
     let mut den = 0.0f64;
 
-    for d in 0..sim_days {
+    for d in 0..total_days {
         let t_d = params.now_ms + d as i64 * DAY_MS;
 
         // Reviews first (a session precedes the evening's viewing): same
@@ -226,9 +259,12 @@ pub fn simulate_show(
             }
         }
 
-        // Then the day's episodes (combined run only). Known-% is measured
-        // over the whole episode BEFORE its updates apply — recall at the
-        // moment of watching, not after the exposure credit.
+        // Then the day's episodes (combined run only; none during settle).
+        // Known-% is measured over the whole episode BEFORE its updates
+        // apply — recall at the moment of watching, not after the credit.
+        if d >= sim_days {
+            continue;
+        }
         for (idx, episode) in episodes.iter().enumerate() {
             if days[idx] != d {
                 continue;
@@ -288,6 +324,7 @@ pub fn simulate_show(
         known_ratio: if den > 0.0 { num / den } else { 0.0 },
         gained,
         sim_days,
+        seeded,
         words_per_minute,
         total_runtime_minutes,
         speaking_ms,
@@ -399,13 +436,47 @@ mod tests {
     fn watch_driven_maturation_is_a_gain_when_reviews_alone_would_not_cross() {
         // S = 20d, last seen 20 days ago → r = 0.9; a single bare watch
         // exposure multiplies stability by ≈1.41, crossing the 21d line.
-        // With zero reviews the counterfactual cannot cross → a show gain.
+        // With zero reviews the counterfactual cannot cross → a show gain
+        // (and the settle period, having no reviews, changes nothing).
         let deck = deck_with(&[("casi", 20.0, EPOCH - 20 * DAY_MS)]);
         let eps = vec![ep(1, 60.0, &[("casi", 1)])];
         let out = simulate_show(&deck, &eps, &params(0.0, 60.0), |_| false);
         assert_eq!(out.gained.len(), 1, "gained: {:?}", out.gained);
         assert_eq!(out.gained[0].lemma, "casi");
         assert!(out.gained[0].end_stability_days >= 21.0);
+        assert_eq!(out.seeded, 0, "casi was already in the deck");
+    }
+
+    #[test]
+    fn settle_reviews_mature_the_words_the_show_seeds() {
+        // The degenerate case found in the field: a NEW word cannot reach the
+        // 21-day line inside a short viewing window, so counting at the last
+        // episode reported 0 gains whenever reviews were on. The settle
+        // period fixes it: watching seeds the word, the following weeks'
+        // reviews mature it in the combined run, and the counterfactual never
+        // met it at all → a real, attributable gain.
+        let eps = vec![ep(1, 45.0, &[("oscuridad", 3)])];
+        let out = simulate_show(&Deck::default(), &eps, &params(5.0, 60.0), |_| false);
+        assert_eq!(out.sim_days, 1, "the viewing window itself is one day");
+        assert_eq!(out.seeded, 1);
+        assert_eq!(out.gained.len(), 1, "gained: {:?}", out.gained);
+        assert_eq!(out.gained[0].lemma, "oscuridad");
+        assert!(out.gained[0].end_stability_days >= 21.0);
+    }
+
+    #[test]
+    fn seeded_counts_only_never_met_corpus_lemmas() {
+        let deck = deck_with(&[("casa", 5.0, EPOCH - 2 * DAY_MS)]);
+        let eps = vec![ep(1, 45.0, &[("casa", 2), ("nuevo", 1), ("lejos", 1)])];
+        let out = simulate_show(&deck, &eps, &params(0.0, 60.0), |_| false);
+        assert_eq!(out.seeded, 2, "casa was already met; nuevo and lejos are new");
+    }
+
+    #[test]
+    fn excluded_lemmas_do_not_count_as_seeded() {
+        let eps = vec![ep(1, 45.0, &[("müller", 4)])];
+        let out = simulate_show(&Deck::default(), &eps, &params(0.0, 60.0), |l| l == "müller");
+        assert_eq!(out.seeded, 0);
     }
 
     #[test]
@@ -471,6 +542,7 @@ mod tests {
         assert_eq!(out.known_ratio, 0.0);
         assert!(out.gained.is_empty());
         assert_eq!(out.words_per_minute, 0.0);
+        assert_eq!(out.seeded, 0);
     }
 
     #[test]

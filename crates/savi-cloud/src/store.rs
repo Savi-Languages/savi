@@ -223,6 +223,9 @@ pub struct ShowSimulationRow {
     pub known_ratio: f64,
     pub gain_per_hour: f64,
     pub gained_count: i32,
+    /// Corpus lemmas the show introduces (no prior card) — the
+    /// pipeline-entry count beside the matured `gained_count`.
+    pub seeded_count: i32,
     pub words_per_minute: f64,
     pub speaking_ms: i64,
     pub token_count: i64,
@@ -752,6 +755,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     // (there is no applied-version table to confuse).
     ("0007_review.sql", include_str!("../migrations/0007_review.sql")),
     ("0008_show_selector.sql", include_str!("../migrations/0008_show_selector.sql")),
+    ("0009_simulation_seeded.sql", include_str!("../migrations/0009_simulation_seeded.sql")),
 ];
 
 #[cfg(feature = "postgres")]
@@ -1385,9 +1389,9 @@ mod pg {
                 "INSERT INTO show_simulations
                    (id, user_id, lang, tmdb_id, season_number, title, poster_url, rating,
                     episode_count, total_runtime_minutes, known_ratio, gain_per_hour,
-                    gained_count, words_per_minute, speaking_ms, token_count,
+                    gained_count, seeded_count, words_per_minute, speaking_ms, token_count,
                     reviews_per_day, view_minutes_per_day, watch_glossed, sim_days, created_at_ms)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)",
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)",
             )
             .bind(&row.id)
             .bind(user_id)
@@ -1402,6 +1406,7 @@ mod pg {
             .bind(row.known_ratio)
             .bind(row.gain_per_hour)
             .bind(row.gained_count)
+            .bind(row.seeded_count)
             .bind(row.words_per_minute)
             .bind(row.speaking_ms)
             .bind(row.token_count)
@@ -1538,8 +1543,8 @@ mod pg {
     /// the two can't drift.
     const SIM_COLUMNS: &str = "id, lang, tmdb_id, season_number, title, poster_url, rating, \
          episode_count, total_runtime_minutes, known_ratio, gain_per_hour, gained_count, \
-         words_per_minute, speaking_ms, token_count, reviews_per_day, view_minutes_per_day, \
-         watch_glossed, sim_days, created_at_ms";
+         seeded_count, words_per_minute, speaking_ms, token_count, reviews_per_day, \
+         view_minutes_per_day, watch_glossed, sim_days, created_at_ms";
 
     fn row_to_simulation(row: &PgRow) -> ShowSimulationRow {
         ShowSimulationRow {
@@ -1555,6 +1560,7 @@ mod pg {
             known_ratio: row.get("known_ratio"),
             gain_per_hour: row.get("gain_per_hour"),
             gained_count: row.get("gained_count"),
+            seeded_count: row.get("seeded_count"),
             words_per_minute: row.get("words_per_minute"),
             speaking_ms: row.get("speaking_ms"),
             token_count: row.get("token_count"),
@@ -1648,6 +1654,7 @@ mod tests {
             known_ratio: 0.83,
             gain_per_hour: 6.2,
             gained_count: 53,
+            seeded_count: 210,
             words_per_minute: 131.0,
             speaking_ms: 14_810_000,
             token_count: 42_310,

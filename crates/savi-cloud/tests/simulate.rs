@@ -155,6 +155,7 @@ async fn simulate_persists_and_serves_the_watchlist() {
     assert_eq!(detail["simDays"], 1);
     assert_eq!(detail["distributionAvailable"], true, "Spanish has frequency bands");
     assert_eq!(detail["watchGlossed"], false, "the parameter is echoed back");
+    assert_eq!(detail["seededCount"], 0, "casa was already in the deck");
     let banded: i64 = detail["gainBands"]
         .as_array()
         .unwrap()
@@ -227,9 +228,38 @@ async fn simulate_japanese_serves_core_metrics_without_distribution() {
     assert_eq!(status, StatusCode::OK, "body: {detail}");
     assert_eq!(detail["distributionAvailable"], false, "no JA frequency bands: {detail}");
     assert_eq!(detail["gainBands"], json!([]));
-    assert_eq!(detail["gainedCount"], 0, "an empty deck gains nothing in one episode");
+    assert_eq!(
+        detail["gainedCount"], 0,
+        "with zero reviews the settle period cannot mature the seeded words"
+    );
+    assert_eq!(detail["seededCount"], 2, "both JA lemmas are new to the deck");
     assert_eq!(detail["wordsPerMinute"], 180.0, "900 tokens / 5min speech");
     assert_eq!(detail["watchGlossed"], true, "glossed watching is the default when omitted");
+}
+
+#[tokio::test]
+async fn settle_period_matures_seeded_words_under_a_real_review_habit() {
+    // The field-reported degenerate case: with any reviews/day > 0, gains
+    // came out 0 because new words can't reach 21d stability inside the
+    // viewing window. The 60-day settle continuation fixes it — the show
+    // seeds the word, the following weeks' reviews mature it, and the
+    // counterfactual (which never met it) can't claim it.
+    let app = app();
+    let body = json!({
+        "lang": "es", "tmdbId": 555, "seasonNumber": 1,
+        "title": "Nuevo Mundo", "posterUrl": null, "rating": null, "genres": [],
+        "reviewsPerDay": 10.0, "viewMinutesPerDay": 60.0, "watchGlossed": true,
+        "episodes": [{
+            "episodeNumber": 1, "runtimeMinutes": 45.0,
+            "tokenCount": 500, "speakingMs": 900000,
+            "lemmaCounts": [{ "lemma": "oscuridad", "count": 3 }]
+        }]
+    });
+    let (status, detail) = send(&app, req("POST", "/v2/shows/simulate", "leon", Some(body))).await;
+    assert_eq!(status, StatusCode::OK, "body: {detail}");
+    assert_eq!(detail["seededCount"], 1, "oscuridad is new: {detail}");
+    assert_eq!(detail["simDays"], 1, "the viewing plan itself is one day");
+    assert_eq!(detail["gainedCount"], 1, "settle reviews mature it: {detail}");
 }
 
 #[tokio::test]

@@ -159,7 +159,16 @@ function Expanded({ detail, wpm }: { detail: ShowSimulationDetail; wpm: WpmThres
         <div>
           <dt className="text-muted">Expected gain</dt>
           <dd className="text-text">
-            {detail.gainedCount} words over the season ({detail.gainPerHour.toFixed(1)}/h runtime)
+            {detail.gainedCount} words learned ({detail.gainPerHour.toFixed(1)}/h runtime)
+            <span className="block text-xs text-muted">
+              matured within ~2 months of watching, beyond what reviews alone would teach
+            </span>
+          </dd>
+        </div>
+        <div>
+          <dt className="text-muted">New words met</dt>
+          <dd className="text-text">
+            {detail.seededCount} enter your review queue
           </dd>
         </div>
         <div>

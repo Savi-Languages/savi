@@ -27,6 +27,7 @@ function sim(over: Partial<ShowSimulationSummary>): ShowSimulationSummary {
     knownRatio: 0.8,
     gainPerHour: 5,
     gainedCount: 40,
+    seededCount: 120,
     wordsPerMinute: 120,
     speakingMs: 1_000_000,
     tokenCount: 10_000,

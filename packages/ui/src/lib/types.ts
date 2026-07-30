@@ -606,9 +606,14 @@ export interface ShowSimulationSummary {
   totalRuntimeMinutes: number;
   /** [0, 1] token-weighted expected un-glossed recall (red < 0.7). */
   knownRatio: number;
-  /** Show-attributable gained lemmas per RUNTIME hour — the headline. */
+  /** Show-attributable gained lemmas per RUNTIME hour — the headline.
+   *  Counted after a 60-day reviews-only settle period, net of the
+   *  counterfactual. */
   gainPerHour: number;
   gainedCount: number;
+  /** New words the show introduces into the review pipeline (no prior
+   *  card); `gainedCount` is the subset predicted to mature. */
+  seededCount: number;
   /** Raw tokens per minute of merged speaking time. */
   wordsPerMinute: number;
   speakingMs: number;

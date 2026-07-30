@@ -5,7 +5,7 @@
 > One persisted show-selector result per user + language + show + season (SV-30): the watchlist row. **Derived data** — the deterministic output of `savi-core::simulate` over the user's (real) event log — deletable and replaced on re-run.
 
 - **Lives in:** cloud Postgres only (savi-cloud)
-- **Defined in:** `crates/savi-cloud/migrations/0008_show_selector.sql`
+- **Defined in:** `crates/savi-cloud/migrations/0008_show_selector.sql` (+ `0009_simulation_seeded.sql` adds `seeded_count`)
 - **Status:** active
 - **Append-only / mutable:** **mutable** (replace-on-rerun, user-deletable). Not an event stream — no events are ever written by a simulation; hard constraint #3 governs the log this is *computed from*, not this cache of the computation.
 
@@ -24,8 +24,9 @@
 | `episode_count` | INT | no | Episodes actually simulated. |
 | `total_runtime_minutes` | DOUBLE PRECISION | no | Σ episode runtimes — the gain-rate denominator. |
 | `known_ratio` | DOUBLE PRECISION | no | `[0,1]` token-weighted expected recall while watching (red < 0.7 in the UI). |
-| `gain_per_hour` | DOUBLE PRECISION | no | Gained lemmas per RUNTIME hour — the headline metric. |
+| `gain_per_hour` | DOUBLE PRECISION | no | Gained lemmas per RUNTIME hour — the headline metric. Counted after the 60-day reviews-only settle period (`simulate::SETTLE_DAYS`). |
 | `gained_count` | INT | no | `= COUNT(show_simulation_gains rows)`, denormalized for the list read. |
+| `seeded_count` | INT | no (default `0`) | New words the show introduces (no prior card) — the pipeline-entry count beside the matured `gained_count`. Added by 0009. |
 | `words_per_minute` | DOUBLE PRECISION | no | Raw tokens ÷ merged speaking minutes (silences excluded). |
 | `speaking_ms` | BIGINT | no | Season total merged cue time. |
 | `token_count` | BIGINT | no | Season total raw tokens. |

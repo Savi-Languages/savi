@@ -33,9 +33,23 @@ per day — an episode belongs to the day its cumulative runtime *finishes*, so
 `simDays = ceil(totalRuntime / viewMinutesPerDay)` and an episode longer than
 the daily budget lands days later.
 
+After the last episode, **both runs continue reviews-only for
+`SETTLE_DAYS = 60` more days** before anything is counted. This is the
+metric's accounting horizon, not part of the viewing plan (`simDays` stays
+the viewing window). Without it the gain metric was degenerate in the field:
+a brand-new word seeds at ~half a day of stability and cannot reach the
+21-day line inside a one-or-two-week viewing window — weak cards also rank
+below the backlog in urgency, so with a real review habit they aren't even
+selected until the backlog clears — which reported ~0 gains whenever reviews
+were on. The show's real contribution is the words it feeds INTO the review
+pipeline; the settle period lets the pipeline finish the job in both runs,
+while the counterfactual (which never met the show's words) keeps the credit
+honest. A fixed horizon also keeps seasons of different lengths comparable:
+the metric reads "words this show adds to Known within ~two months".
+
 Two decks run through the same loop:
 
-- **combined** — reviews + watching;
+- **combined** — reviews + watching (watching stops at `simDays`);
 - **counterfactual** — the same reviews only, never any watch encounter.
 
 Each simulated day `d` (instant `t_d = nowMs + d·DAY_MS`):
@@ -92,14 +106,19 @@ Each simulated day `d` (instant `t_d = nowMs + d·DAY_MS`):
   gained = (known(combined) − known(start)) − (known(cf) − known(start))
   ```
 
-  intersected with the corpus lemma set and the proper-noun exclusion.
-  `known` is `known_lemmas`: every presentable comprehension sense at
-  stability ≥ 21 days (`MATURE_STABILITY_DAYS` — Anki's maturity line and the
-  bar the rest of savi already calls Known). Subtracting the counterfactual
-  removes words your reviews would have matured anyway, so two shows can be
-  compared on what *they* contribute. Each gain carries its governing-sense
-  end stability; the cloud tags gains with frequency band and supersense
+  intersected with the corpus lemma set and the proper-noun exclusion, and
+  counted at the END of the settle period. `known` is `known_lemmas`: every
+  presentable comprehension sense at stability ≥ 21 days
+  (`MATURE_STABILITY_DAYS` — Anki's maturity line and the bar the rest of
+  savi already calls Known). Subtracting the counterfactual removes words
+  your reviews would have matured anyway, so two shows can be compared on
+  what *they* contribute. Each gain carries its governing-sense end
+  stability; the cloud tags gains with frequency band and supersense
   (Spanish only) for the distribution panel.
+- **`seeded`** — the pipeline-entry companion number: corpus lemmas with no
+  prior card at all (exclusions filtered) — the new words the show
+  introduces into the review queue, of which `gained` is the subset predicted
+  to mature within the horizon.
 - **`wordsPerMinute`** — raw tokens ÷ merged speaking minutes. Speaking time,
   not runtime: silences don't dilute the number, so a dense show reads fast
   even when it is half quiet.

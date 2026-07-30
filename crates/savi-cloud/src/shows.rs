@@ -668,6 +668,10 @@ pub struct SimulationSummary {
     known_ratio: f64,
     gain_per_hour: f64,
     gained_count: i32,
+    /// New words the show introduces into the review pipeline (no prior
+    /// card). `gained_count` is the subset predicted to reach 21d stability
+    /// within the settle horizon.
+    seeded_count: i32,
     words_per_minute: f64,
     speaking_ms: i64,
     token_count: i64,
@@ -727,6 +731,7 @@ fn summary_dto(row: crate::store::ShowSimulationRow, genres: Vec<String>) -> Sim
         known_ratio: row.known_ratio,
         gain_per_hour: row.gain_per_hour,
         gained_count: row.gained_count,
+        seeded_count: row.seeded_count,
         words_per_minute: row.words_per_minute,
         speaking_ms: row.speaking_ms,
         token_count: row.token_count,
@@ -888,6 +893,7 @@ pub async fn post_simulate(
         known_ratio: outcome.known_ratio,
         gain_per_hour,
         gained_count: outcome.gained.len() as i32,
+        seeded_count: outcome.seeded as i32,
         words_per_minute: outcome.words_per_minute,
         speaking_ms: outcome.speaking_ms,
         token_count: outcome.token_count as i64,
