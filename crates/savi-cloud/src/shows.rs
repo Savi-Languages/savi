@@ -832,7 +832,9 @@ pub async fn post_simulate(
         return Err(ApiError::not_implemented(format!("no analyzer for language {:?}", body.lang)));
     };
 
+    let fold_started = std::time::Instant::now();
     let deck = crate::routes::review_deck(&state, &user, &body.lang).await?;
+    let fold_ms = fold_started.elapsed().as_millis();
     let episodes: Vec<savi_core::simulate::EpisodeCorpus> = body
         .episodes
         .iter()
@@ -854,13 +856,15 @@ pub async fn post_simulate(
     };
 
     // CPU-bound double run off the async runtime.
+    let sim_started = std::time::Instant::now();
     let outcome = tokio::task::spawn_blocking(move || {
         savi_core::simulate::simulate_show(&deck, &episodes, &params, |lemma| {
             savi_core::review::is_probable_proper_noun(&deck, lemma)
         })
     })
     .await
-    .map_err(|e| ApiError::internal(format!("simulate task: {e}")))?;
+    .map_err(|e| ApiError::internal(format!("simulate task panicked: {e}")))?;
+    let sim_ms = sim_started.elapsed().as_millis();
 
     let bands = crate::frequency::bands_for(&body.lang, analyzer.as_ref());
     let supersenses = crate::supersense::supersenses_for(&body.lang);
@@ -910,7 +914,22 @@ pub async fn post_simulate(
         .filter(|g| !g.is_empty())
         .take(10)
         .collect();
-    state.store.simulation_put(&user, row.clone(), &genres, &gains).await?;
+    let put_started = std::time::Instant::now();
+    state
+        .store
+        .simulation_put(&user, row.clone(), &genres, &gains)
+        .await
+        .map_err(|e| ApiError::internal(format!("simulation store write: {e}")))?;
+    // One ops line per simulation, so a slow stage is attributable from the
+    // server log alone (a field report of "hung then 500" cost a diagnosis
+    // round trip without this).
+    eprintln!(
+        "simulate: {} eps, deck fold {fold_ms}ms, sim {sim_ms}ms, store {}ms — seeded {}, gained {}",
+        body.episodes.len(),
+        put_started.elapsed().as_millis(),
+        outcome.seeded,
+        outcome.gained.len(),
+    );
     Ok(Json(detail_dto(row, genres, &gains, bands.is_some())))
 }
 

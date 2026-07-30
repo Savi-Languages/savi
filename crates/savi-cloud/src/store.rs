@@ -1417,28 +1417,42 @@ mod pg {
             .bind(row.created_at_ms)
             .execute(&mut *tx)
             .await?;
-            for genre in genres {
+            // Children land as ONE statement each via UNNEST, not row-by-row.
+            // A season can gain a thousand-plus lemmas, and with the pooler
+            // workaround disabling the statement cache every statement costs a
+            // full network round trip — per-row inserts turned one simulate
+            // call into minutes of transaction (field-reported as a hang, then
+            // a 500 when the transaction died).
+            if !genres.is_empty() {
                 sqlx::query(
-                    "INSERT INTO show_simulation_genres (simulation_id, genre) VALUES ($1, $2)
+                    "INSERT INTO show_simulation_genres (simulation_id, genre)
+                     SELECT $1, g FROM UNNEST($2::text[]) AS t(g)
                      ON CONFLICT DO NOTHING",
                 )
                 .bind(&row.id)
-                .bind(genre)
+                .bind(genres)
                 .execute(&mut *tx)
                 .await?;
             }
-            for gain in gains {
+            if !gains.is_empty() {
+                let lemmas: Vec<&str> = gains.iter().map(|g| g.lemma.as_str()).collect();
+                let stabilities: Vec<f64> = gains.iter().map(|g| g.end_stability_days).collect();
+                let bands: Vec<Option<i32>> = gains.iter().map(|g| g.band).collect();
+                let supersenses: Vec<Option<&str>> =
+                    gains.iter().map(|g| g.supersense.as_deref()).collect();
                 sqlx::query(
                     "INSERT INTO show_simulation_gains
                        (simulation_id, lemma, end_stability_days, band, supersense)
-                     VALUES ($1,$2,$3,$4,$5)
+                     SELECT $1, t.lemma, t.stability, t.band, t.supersense
+                     FROM UNNEST($2::text[], $3::double precision[], $4::int[], $5::text[])
+                       AS t(lemma, stability, band, supersense)
                      ON CONFLICT DO NOTHING",
                 )
                 .bind(&row.id)
-                .bind(&gain.lemma)
-                .bind(gain.end_stability_days)
-                .bind(gain.band)
-                .bind(&gain.supersense)
+                .bind(&lemmas)
+                .bind(&stabilities)
+                .bind(&bands)
+                .bind(&supersenses)
                 .execute(&mut *tx)
                 .await?;
             }
