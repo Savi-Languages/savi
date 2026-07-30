@@ -41,9 +41,11 @@ The status vocabulary is part of the contract — the UI branches on it before a
 
 | Field | Notes |
 | --- | --- |
-| `lemmaCounts` | Analyzer-**reportable** lemma → occurrences (function words carry no tracked state and are absent). First-seen order — part of the simulation's deterministic input. |
+| `lemmaCounts` | Analyzer-**reportable** lemma → occurrences (function words carry no tracked state and are absent). First-seen order — part of the simulation's deterministic input. Each entry also carries `midCueCount`/`midCueUpper`: occurrences NOT in cue-initial position (where Spanish capitalizes everything) and how many were capitalized anyway — the case evidence [`POST /v2/shows/simulate`](./post-shows-simulate.md) uses to spot character names the user never captured. |
 | `tokenCount` | RAW whitespace tokens, function words included — the WPM numerator. Deliberately a different count from `lemmaCounts`. |
 | `speakingMs` | Overlap-merged cue time (`savi-core subtitle::speaking_time_ms`) — silences excluded; the WPM denominator. NOT the daemon's padded condensing merge. |
+
+**Closed-caption scrubbing.** Before tokenizing, cue text is stripped of CC furniture: bracketed/parenthesised annotations (`[risas]`, `(SUSPIRA)`, `[Marcelo]` speaker attributions) and ALL-CAPS speaker labels (`LUPE:`). None of it is dialogue — a real `es[cc]` season carried 490 such annotations, inflating exposure counts and depressing known-% with words nobody spoke. `tokenCount` counts the scrubbed text, so WPM measures speech. Applies to [`parse-subtitles`](./post-shows-parse-subtitles.md) uploads identically.
 
 ## Behaviour
 

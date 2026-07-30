@@ -107,7 +107,13 @@ Each simulated day `d` (instant `t_d = nowMs + d·DAY_MS`):
   ```
 
   intersected with the corpus lemma set and the proper-noun exclusion, and
-  counted at the END of the settle period. `known` is `known_lemmas`: every
+  counted at the END of the settle period. The exclusion has TWO sources:
+  the deck's capitalization history (`is_probable_proper_noun`, for words
+  the user has captured) and the corpus's own mid-cue case tally (≥3
+  non-cue-initial occurrences, >80% capitalized) — the show's cast, which
+  the deck has never seen; without the latter, character names were the top
+  off-list "gains" in the field. Excluded lemmas are never reviewed, never
+  in the known-% accumulator, never seeded, never gained. `known` is `known_lemmas`: every
   presentable comprehension sense at stability ≥ 21 days
   (`MATURE_STABILITY_DAYS` — Anki's maturity line and the bar the rest of
   savi already calls Known). Subtracting the counterfactual removes words

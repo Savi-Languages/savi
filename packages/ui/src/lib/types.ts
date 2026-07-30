@@ -550,6 +550,11 @@ export interface ShowSeasonEpisode {
 export interface LemmaCountPayload {
   lemma: string;
   count: number;
+  /** Mid-cue occurrences and how many were capitalized — the server's
+   *  evidence for spotting character names (cue-initial capitalization is
+   *  just orthography). Pass through untouched. */
+  midCueCount?: number;
+  midCueUpper?: number;
 }
 
 /** One processed episode from `POST /v2/shows/episode-subtitles` or

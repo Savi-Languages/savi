@@ -425,6 +425,62 @@ pub struct EpisodePayload {
 pub struct LemmaCount {
     pub lemma: String,
     pub count: u32,
+    /// Occurrences NOT in cue-initial position (where Spanish capitalizes
+    /// everything), and how many of those were capitalized anyway — the
+    /// evidence the simulation uses to spot character names it never met in
+    /// the user's capture history. Old payloads default to 0 = no evidence.
+    #[serde(default)]
+    pub mid_cue_count: u32,
+    #[serde(default)]
+    pub mid_cue_upper: u32,
+}
+
+/// Strip closed-caption furniture before tokenizing: bracketed and
+/// parenthesised annotations (`[risas]`, `(SUSPIRA)`, `[Marcelo]` speaker
+/// attributions) and ALL-CAPS speaker labels (`LUPE:`). None of it is
+/// dialogue — counting it inflates exposure and known-% with words nobody
+/// spoke, and a real CC season carried 490 such annotations. Applied to the
+/// simulation corpus only; the player's display text is untouched.
+fn scrub_cc(text: &str) -> String {
+    // Bracketed/parenthesised runs → a space (unclosed ones stay literal,
+    // same posture as the subtitle parser's tag stripping).
+    let mut unbracketed = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find(['[', '(']) {
+        unbracketed.push_str(&rest[..open]);
+        unbracketed.push(' ');
+        let closer = if rest.as_bytes()[open] == b'[' { ']' } else { ')' };
+        match rest[open + 1..].find(closer) {
+            Some(rel) => rest = &rest[open + 1 + rel + 1..],
+            None => break,
+        }
+    }
+    if !rest.is_empty() && !rest.starts_with(['[', '(']) {
+        unbracketed.push_str(rest);
+    } else if rest.starts_with(['[', '(']) {
+        unbracketed.push_str(rest); // the unclosed remainder, kept literal
+    }
+
+    // ALL-CAPS speaker labels: a colon-terminated word whose letters are all
+    // uppercase, plus any all-caps words directly before it ("TÍA MARTA:").
+    // "Dijo: hola" survives — "Dijo" isn't all-caps.
+    let all_caps = |word: &str| {
+        word.chars().any(char::is_alphabetic)
+            && word.chars().filter(|c| c.is_alphabetic()).count() >= 2
+            && word.chars().all(|c| c.is_uppercase() || !c.is_alphabetic())
+    };
+    let mut kept: Vec<&str> = Vec::new();
+    for word in unbracketed.split_whitespace() {
+        match word.strip_suffix(':') {
+            Some(label) if all_caps(label) => {
+                while kept.last().is_some_and(|prev| all_caps(prev)) {
+                    kept.pop();
+                }
+            }
+            _ => kept.push(word),
+        }
+    }
+    kept.join(" ")
 }
 
 /// Tokenize + lemmatize parsed cues into the per-episode payload. 501 when
@@ -439,17 +495,37 @@ fn process_lines(
     let Some(analyzer) = state.analyzers.get(lang) else {
         return Err(ApiError::not_implemented(format!("no analyzer for language {lang:?}")));
     };
+    #[derive(Default)]
+    struct Tally {
+        count: u32,
+        mid_cue_count: u32,
+        mid_cue_upper: u32,
+    }
     let mut order: Vec<String> = Vec::new();
-    let mut counts: HashMap<String, u32> = HashMap::new();
+    let mut counts: HashMap<String, Tally> = HashMap::new();
     let mut token_count: u64 = 0;
     for line in lines {
-        token_count += line.text.split_whitespace().count() as u64;
-        for token in analyzer.reportable_lemmas(&line.text) {
-            match counts.get_mut(&token.lemma) {
-                Some(n) => *n += 1,
+        let dialogue = scrub_cc(&line.text);
+        token_count += dialogue.split_whitespace().count() as u64;
+        // analyze (not reportable_lemmas): positions matter — the first token
+        // of a cue is capitalized because Spanish capitalizes sentence
+        // starts, so only mid-cue tokens carry case evidence about names.
+        for (position, token) in analyzer.analyze(&dialogue).into_iter().enumerate() {
+            if !token.is_reportable() {
+                continue;
+            }
+            let tally = match counts.get_mut(&token.lemma) {
+                Some(t) => t,
                 None => {
-                    counts.insert(token.lemma.clone(), 1);
-                    order.push(token.lemma);
+                    order.push(token.lemma.clone());
+                    counts.entry(token.lemma.clone()).or_default()
+                }
+            };
+            tally.count += 1;
+            if position > 0 {
+                tally.mid_cue_count += 1;
+                if token.surface.chars().next().is_some_and(char::is_uppercase) {
+                    tally.mid_cue_upper += 1;
                 }
             }
         }
@@ -459,8 +535,13 @@ fn process_lines(
         lemma_counts: order
             .into_iter()
             .map(|lemma| {
-                let count = counts[&lemma];
-                LemmaCount { lemma, count }
+                let tally = &counts[&lemma];
+                LemmaCount {
+                    count: tally.count,
+                    mid_cue_count: tally.mid_cue_count,
+                    mid_cue_upper: tally.mid_cue_upper,
+                    lemma,
+                }
             })
             .collect(),
         token_count,
@@ -857,11 +938,33 @@ pub async fn post_simulate(
         seed: sim_seed(&user, body.tmdb_id, body.season_number),
     };
 
+    // Probable proper nouns from the CORPUS's own case evidence — the deck
+    // heuristic below only knows words the user has captured, so without
+    // this a season "teaches" its own cast list (character names were the
+    // top off-list gains in the field). Same 80% bar as the deck heuristic,
+    // over mid-cue occurrences only (cue-initial capitalization is just
+    // Spanish orthography), with a floor of 3 sightings so a rare word seen
+    // capitalized once or twice isn't condemned.
+    let mut case_tallies: HashMap<&str, (u64, u64)> = HashMap::new();
+    for episode in &body.episodes {
+        for c in &episode.lemma_counts {
+            let tally = case_tallies.entry(c.lemma.as_str()).or_default();
+            tally.0 += u64::from(c.mid_cue_count);
+            tally.1 += u64::from(c.mid_cue_upper);
+        }
+    }
+    let corpus_names: std::collections::HashSet<String> = case_tallies
+        .into_iter()
+        .filter(|(_, (mid, upper))| *mid >= 3 && *upper as f64 / *mid as f64 > 0.8)
+        .map(|(lemma, _)| lemma.to_string())
+        .collect();
+
     // CPU-bound double run off the async runtime.
     let sim_started = std::time::Instant::now();
     let outcome = tokio::task::spawn_blocking(move || {
         savi_core::simulate::simulate_show(&deck, &episodes, &params, |lemma| {
-            savi_core::review::is_probable_proper_noun(&deck, lemma)
+            corpus_names.contains(lemma)
+                || savi_core::review::is_probable_proper_noun(&deck, lemma)
         })
     })
     .await

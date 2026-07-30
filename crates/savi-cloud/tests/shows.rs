@@ -323,6 +323,42 @@ async fn parse_subtitles_processes_an_uploaded_file() {
 }
 
 #[tokio::test]
+async fn parse_subtitles_scrubs_cc_noise_and_tallies_capitalization() {
+    // Closed-caption furniture — bracketed sound descriptions, bracketed
+    // speaker attributions, ALL-CAPS speaker labels — is not dialogue and
+    // must not enter the corpus. Real words keep a mid-cue capitalization
+    // tally so the simulation can spot character names it never met before.
+    let app = app_with_subs(inert_subs());
+    let srt = "1\n00:00:01,000 --> 00:00:03,000\n[risas] LUPE: Hola, Lupe canta\n\n\
+               2\n00:00:05,000 --> 00:00:06,500\n(SUSPIRA) Vamos con Lupe\n";
+    let body = json!({ "lang": "es", "episodeNumber": 1, "fileName": "e1.srt", "content": srt });
+    let (status, payload) = send(&app, post("/v2/shows/parse-subtitles", body)).await;
+    assert_eq!(status, StatusCode::OK, "body: {payload}");
+
+    let lemmas: Vec<&str> =
+        payload["lemmaCounts"].as_array().unwrap().iter().map(|c| c["lemma"].as_str().unwrap()).collect();
+    assert!(!lemmas.contains(&"risa"), "[risas] is an annotation, not dialogue: {lemmas:?}");
+    assert!(!lemmas.contains(&"suspirar"), "(SUSPIRA) too: {lemmas:?}");
+    assert!(lemmas.contains(&"cantar"), "the actual dialogue survives: {lemmas:?}");
+
+    let lupe = payload["lemmaCounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["lemma"] == "lupe")
+        .expect("lupe spoken twice in dialogue");
+    // Both dialogue occurrences sit mid-cue and capitalized — the shape of a
+    // name. (The LUPE: label was scrubbed and never counted.)
+    assert_eq!(lupe["count"], 2, "{lupe}");
+    assert_eq!(lupe["midCueCount"], 2, "{lupe}");
+    assert_eq!(lupe["midCueUpper"], 2, "{lupe}");
+
+    // tokenCount counts the SCRUBBED text: cue 1 'Hola, Lupe canta' (3) +
+    // cue 2 'Vamos con Lupe' (3).
+    assert_eq!(payload["tokenCount"], 6, "{payload}");
+}
+
+#[tokio::test]
 async fn parse_subtitles_rejects_garbage_and_empty_files() {
     let app = app_with_subs(inert_subs());
     for content in ["1\n00:00:oops --> 00:00:02,000\nBad\n", "", "just some prose\n"] {

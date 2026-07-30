@@ -349,6 +349,7 @@ mod es {
         if let Some(lemma) = table.by_form.get(lower) {
             return (*lemma).to_string();
         }
+        // Rioplatense voseo, PRESENT tense: entendés → entender.
         for (suffix, infinitive_ending) in [("ás", "ar"), ("és", "er"), ("ís", "ir")] {
             if let Some(stem) = lower.strip_suffix(suffix) {
                 if stem.chars().count() >= 2 {
@@ -359,7 +360,95 @@ mod es {
                 }
             }
         }
+        // Voseo IMPERATIVE (tomá → tomar) and enclitic pronouns (decime →
+        // decir, siéntelo → sentir) — the other Rioplatense shapes the
+        // dataset lacks. A real Argentine season put dozens of these on the
+        // off-list tail as their own junk lemmas (SV-30). Both rules are
+        // dictionary-validated like the present-tense one, so neither can
+        // invent a non-word.
+        if let Some(lemma) = voseo_imperative(lower, false) {
+            return lemma;
+        }
+        if let Some(lemma) = enclitic_stripped(lower) {
+            return lemma;
+        }
         lower.to_string()
+    }
+
+    /// Vos imperative: stem + stressed final vowel (`tomá`, `vendé`, `decí`)
+    /// → stem + r, accepted only when that infinitive is a known lemma.
+    ///
+    /// `bare_vowels` additionally tries unaccented finals — ONLY safe after
+    /// enclitic stripping, where the written accent legitimately disappears
+    /// (`decime` → base `deci` → `decir`). A standalone unknown ending in a
+    /// plain vowel is usually a name or loanword, not an imperative.
+    fn voseo_imperative(lower: &str, bare_vowels: bool) -> Option<String> {
+        let table = lemma_table();
+        const ACCENTED: [(&str, &str); 3] = [("á", "ar"), ("é", "er"), ("í", "ir")];
+        const BARE: [(&str, &str); 3] = [("a", "ar"), ("e", "er"), ("i", "ir")];
+        let pairs: &[(&str, &str)] =
+            if bare_vowels { &[ACCENTED[0], ACCENTED[1], ACCENTED[2], BARE[0], BARE[1], BARE[2]] } else { &ACCENTED };
+        for (suffix, infinitive_ending) in pairs {
+            if let Some(stem) = lower.strip_suffix(suffix) {
+                if stem.chars().count() >= 2 {
+                    let candidate = format!("{stem}{infinitive_ending}");
+                    if table.lemmas.contains(candidate.as_str()) {
+                        return Some(candidate);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Pronouns that attach to imperatives, infinitives and gerunds, longest
+    /// first so `contámelo` strips `melo`, not `lo`.
+    const ENCLITICS: [&str; 25] = [
+        "melos", "melas", "telos", "telas", "selos", "selas", "noslo", "nosla", "melo", "mela",
+        "telo", "tela", "selo", "sela", "les", "los", "las", "nos", "me", "te", "se", "le", "lo",
+        "la", "os",
+    ];
+
+    /// `decime` → `decir`, `siéntelo` → `sentir`, `mirándote` → `mirar`.
+    ///
+    /// The base left after removing the pronoun(s) must itself resolve —
+    /// directly in the dictionary, with its acute accents dropped (enclisis
+    /// ADDS a written accent to the verb: `siente` + `lo` = `siéntelo`), or
+    /// through the imperative rule (`deci` + `r`) — otherwise the strip is
+    /// rejected. Names that merely end in clitic-shaped letters (`lupe`,
+    /// `fede`) fall through unchanged.
+    fn enclitic_stripped(lower: &str) -> Option<String> {
+        let table = lemma_table();
+        for suffix in ENCLITICS {
+            let Some(base) = lower.strip_suffix(suffix) else { continue };
+            if base.chars().count() < 3 {
+                continue;
+            }
+            let deaccented = strip_acutes(base);
+            for candidate in [base, deaccented.as_str()] {
+                if let Some(lemma) = table.by_form.get(candidate) {
+                    return Some((*lemma).to_string());
+                }
+                if let Some(lemma) = voseo_imperative(candidate, true) {
+                    return Some(lemma);
+                }
+            }
+        }
+        None
+    }
+
+    /// á→a, é→e, í→i, ó→o, ú→u; everything else (ü, ñ) untouched.
+    fn strip_acutes(s: &str) -> String {
+        s.chars()
+            .map(|c| match c {
+                'á' => 'a',
+                'é' => 'e',
+                'í' => 'i',
+                'ó' => 'o',
+                'ú' => 'u',
+                other => other,
+            })
+            .collect()
     }
 
     /// Structural function words: articles, pronouns, prepositions,
@@ -646,6 +735,51 @@ mod tests {
         // The voseo rule never invents non-words: a dictionary-missing name
         // ending in -és stays itself.
         assert_eq!(EsAnalyzer.analyze("zzandrés")[0].lemma, "zzandrés");
+    }
+
+    #[test]
+    fn spanish_lemmatizes_voseo_imperatives() {
+        // Every one of these was a distinct off-list lemma in a real
+        // Argentine season (SV-30's show selector): the vos imperative ends
+        // in a stressed vowel the dataset doesn't list. Stem + r, accepted
+        // only when the infinitive is a known lemma.
+        for (form, lemma) in
+            [("tomá", "tomar"), ("esperá", "esperar"), ("dejá", "dejar"), ("decí", "decir")]
+        {
+            assert_eq!(EsAnalyzer.reportable_lemmas(form)[0].lemma, lemma, "{form}");
+        }
+        // Never invents a word: an unknown -á form with no matching
+        // infinitive stays itself.
+        assert_eq!(EsAnalyzer.analyze("zzemá")[0].lemma, "zzemá");
+    }
+
+    #[test]
+    fn spanish_strips_enclitic_pronouns() {
+        // Imperative/infinitive/gerund + attached pronoun(s), same field
+        // data: decime→decir, contame→contar, siéntelo→sentir (enclisis
+        // shifts a written accent onto the verb), contámelo→contar (double
+        // clitic), mirándote→mirar (gerund).
+        for (form, lemma) in [
+            ("decime", "decir"),
+            ("contame", "contar"),
+            ("decile", "decir"),
+            ("siéntelo", "sentir"),
+            ("contámelo", "contar"),
+            ("mirándote", "mirar"),
+        ] {
+            assert_eq!(EsAnalyzer.reportable_lemmas(form)[0].lemma, lemma, "{form}");
+        }
+    }
+
+    #[test]
+    fn enclitic_stripping_never_invents_words() {
+        // Names and unknowns that merely END in clitic-shaped letters must
+        // fall through unchanged — every strip is dictionary-validated.
+        for name in ["lupe", "fede", "ciska", "zzquime"] {
+            assert_eq!(EsAnalyzer.analyze(name)[0].lemma, name, "{name}");
+        }
+        // A dictionary word never even reaches the fallback.
+        assert_eq!(EsAnalyzer.reportable_lemmas("chisme")[0].lemma, "chisme");
     }
 
     /// The founder's bug report, verbatim: the "known" word list held `miar`
