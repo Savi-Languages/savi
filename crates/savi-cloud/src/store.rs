@@ -679,13 +679,17 @@ impl Store for InMemoryStore {
         gains: &[SimGainRow],
     ) -> anyhow::Result<()> {
         let mut inner = self.inner.lock().unwrap();
-        // Same REPLACE semantics as Pg: the unique (user, lang, tmdb, season)
-        // tuple evicts the old row and, with it, its embedded children.
+        // Same REPLACE semantics as Pg: the unique
+        // (user, lang, tmdb, season, watch_glossed) tuple evicts the old row
+        // and, with it, its embedded children. Glossing is part of the key —
+        // a glossed and an unglossed run are different simulations, so
+        // re-running one must not disturb the other.
         inner.simulations.retain(|(u, r, _, _)| {
             !(u == user_id
                 && r.lang == row.lang
                 && r.tmdb_id == row.tmdb_id
-                && r.season_number == row.season_number)
+                && r.season_number == row.season_number
+                && r.watch_glossed == row.watch_glossed)
         });
         let mut gains = gains.to_vec();
         gains.sort_by(|a, b| a.lemma.cmp(&b.lemma));
@@ -756,6 +760,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0007_review.sql", include_str!("../migrations/0007_review.sql")),
     ("0008_show_selector.sql", include_str!("../migrations/0008_show_selector.sql")),
     ("0009_simulation_seeded.sql", include_str!("../migrations/0009_simulation_seeded.sql")),
+    (
+        "0010_simulation_glossing_identity.sql",
+        include_str!("../migrations/0010_simulation_glossing_identity.sql"),
+    ),
 ];
 
 #[cfg(feature = "postgres")]
@@ -1375,14 +1383,18 @@ mod pg {
             let mut tx = self.pool.begin().await?;
             // REPLACE on the unique tuple: children go with the old row via
             // ON DELETE CASCADE, then everything new lands atomically.
+            // watch_glossed is part of the identity (migration 0010), so a
+            // glossed re-run leaves the unglossed variant alone.
             sqlx::query(
                 "DELETE FROM show_simulations
-                 WHERE user_id = $1 AND lang = $2 AND tmdb_id = $3 AND season_number = $4",
+                 WHERE user_id = $1 AND lang = $2 AND tmdb_id = $3 AND season_number = $4
+                   AND watch_glossed = $5",
             )
             .bind(user_id)
             .bind(&row.lang)
             .bind(row.tmdb_id)
             .bind(row.season_number)
+            .bind(row.watch_glossed)
             .execute(&mut *tx)
             .await?;
             sqlx::query(
@@ -1687,6 +1699,42 @@ mod tests {
             band: Some(1),
             supersense: Some("noun.food".into()),
         }
+    }
+
+    /// Glossed vs unglossed are DIFFERENT simulations of the same season, not
+    /// a re-run of one: the two rates describe the user's schedule (fixed
+    /// circumstances), while glossing is a free choice that changes how the
+    /// learning happens — so both must sit on the watchlist to be compared.
+    #[tokio::test]
+    async fn glossing_variants_of_one_season_coexist() {
+        let store = InMemoryStore::default();
+        let glossed = ShowSimulationRow {
+            watch_glossed: true,
+            ..sim_row("glossed", "es", 70523, 1, 1000)
+        };
+        let unglossed = ShowSimulationRow {
+            watch_glossed: false,
+            ..sim_row("unglossed", "es", 70523, 1, 2000)
+        };
+        store.simulation_put("u1", glossed.clone(), &[], &[gain("decir")]).await.unwrap();
+        store.simulation_put("u1", unglossed.clone(), &[], &[gain("casa")]).await.unwrap();
+
+        let sims = store.simulations("u1", "es").await.unwrap();
+        assert_eq!(sims.len(), 2, "both glossing variants stay: {sims:?}");
+        assert!(store.simulation_get("u1", "glossed").await.unwrap().is_some());
+        assert!(store.simulation_get("u1", "unglossed").await.unwrap().is_some());
+
+        // Re-running ONE variant replaces only its own row.
+        let reglossed =
+            ShowSimulationRow { watch_glossed: true, ..sim_row("glossed2", "es", 70523, 1, 3000) };
+        store.simulation_put("u1", reglossed, &[], &[]).await.unwrap();
+        let sims = store.simulations("u1", "es").await.unwrap();
+        assert_eq!(sims.len(), 2, "still two: {sims:?}");
+        assert!(store.simulation_get("u1", "glossed").await.unwrap().is_none(), "old glossed gone");
+        assert!(
+            store.simulation_get("u1", "unglossed").await.unwrap().is_some(),
+            "the unglossed variant is untouched by a glossed re-run"
+        );
     }
 
     #[tokio::test]

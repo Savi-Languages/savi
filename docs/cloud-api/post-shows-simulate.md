@@ -30,7 +30,7 @@ Body limit: **8 MiB** (a long season of lemma counts exceeds axum's default).
 | `title`/`posterUrl`/`rating`/`genres` | Display metadata from [`GET /v2/shows/{tmdbId}/season/{n}`](./get-shows-season.md), persisted unverified. |
 | `reviewsPerDay` | Clamped [0, 500]. Prefill from the review overview's `throughputPerDay`. |
 | `viewMinutesPerDay` | Must be positive — show RUNTIME watched per day. |
-| `watchGlossed` | Default **true**. Whether the simulated watching has inline glossing on: per occurrence, a word whose recall sits below the user's `review.glossThreshold` setting (default 0.8) gets a Glossed exposure (restudy — full anchor reset) instead of a Bare one. Rides the watchlist row: it changes how `knownRatio` reads (glossed shows are ~fully comprehensible, the ratio measures cognitive load; unglossed shows stand or fall on it). |
+| `watchGlossed` | Default **true**. Whether the simulated watching has inline glossing on: per occurrence, a word whose recall sits below the user's `review.glossThreshold` setting (default 0.8) gets a Glossed exposure (restudy — full anchor reset) instead of a Bare one. **Part of the simulation's identity** (see Behaviour): the glossed and unglossed runs of one season coexist on the watchlist so the user can compare them. It also changes how `knownRatio` reads — glossed shows are ~fully comprehensible so the ratio measures cognitive load; unglossed shows stand or fall on it. |
 | `episodes[]` | The payloads from [episode-subtitles](./post-shows-episode-subtitles.md)/[parse-subtitles](./post-shows-parse-subtitles.md), each merged with its FINAL `runtimeMinutes` (TMDB value or the user's edit). |
 
 ## Response
@@ -68,7 +68,7 @@ Body limit: **8 MiB** (a long season of lemma counts exceeds axum's default).
 
 ## Behaviour
 
-- **Replace-on-rerun**: one row per (user, lang, tmdbId, seasonNumber) — see [`show_simulations`](../database/show_simulations.md). A re-run mints a new id; the old one 404s.
+- **Replace-on-rerun**: one row per (user, lang, tmdbId, seasonNumber, **watchGlossed**) — see [`show_simulations`](../database/show_simulations.md). A re-run mints a new id and the old one 404s, but only for the SAME glossing choice: flipping `watchGlossed` creates a second, independent row rather than overwriting the first. The rates are schedule facts the user can't freely vary, so a new estimate supersedes; glossing is a free choice worth comparing.
 - The deck is folded from the user's real event streams; the review sets each simulated day are selected by the real urgency ranking; the seed is per-user-per-show, so a same-day re-run over unchanged data is byte-identical.
 - **No events are written.** The result tables are derived and deletable.
 - Gains are tagged with frequency band + WordNet supersense at simulation time (Spanish only).

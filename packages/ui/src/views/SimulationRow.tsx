@@ -80,6 +80,22 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
           <span className="flex flex-wrap items-baseline gap-x-2">
             <span className="truncate text-[15px] font-medium text-text">{sim.title}</span>
             <span className="text-sm text-muted">S{sim.seasonNumber}</span>
+            {/* Part of the row's IDENTITY, not a metric: a season can appear
+                twice, once per glossing choice, and the two answer different
+                questions. It also changes what the known-% means — glossed
+                shows are ~fully comprehensible so the number reads as
+                cognitive load; unglossed shows stand or fall on it. Hence the
+                title line rather than the stats line. */}
+            <span
+              className={
+                "rounded-full px-2 py-0.5 text-xs " +
+                (sim.watchGlossed
+                  ? "bg-accent-dim text-accent"
+                  : "border border-border text-muted")
+              }
+            >
+              {sim.watchGlossed ? "glossed" : "unglossed"}
+            </span>
             {sim.rating !== null && (
               <span className="text-sm text-muted">★ {sim.rating.toFixed(1)}</span>
             )}
@@ -88,12 +104,6 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
             <span className={knownPctClass(sim.knownRatio)}>{knownPct}% known</span>
             <span className={wpmClass(sim.wordsPerMinute, wpm)}>
               {Math.round(sim.wordsPerMinute)} wpm
-            </span>
-            {/* The glossing choice rides the ROW: it changes what the known-%
-                means — glossed shows are ~fully comprehensible and the number
-                measures cognitive load; unglossed shows stand or fall on it. */}
-            <span className="rounded-full bg-surface-2 px-2 py-0.5 text-xs text-muted">
-              {sim.watchGlossed ? "glossed" : "unglossed"}
             </span>
             {tooFast && (
               <span className="text-xs text-danger" role="note">

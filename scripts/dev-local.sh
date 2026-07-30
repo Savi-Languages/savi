@@ -55,6 +55,23 @@ if curl -fsS --max-time 1 "$cloud_url/v2/health" >/dev/null 2>&1; then
   if [[ "$use_db" == 1 ]]; then
     echo "[dev-local] note: --db ignored — can't change an already-running cloud"
   fi
+  # /v2/health is a bare liveness probe, so "reuse" would happily attach to a
+  # cloud left running from another session — or another WORKTREE — and never
+  # rebuild it. That has cost real debugging time (an SV-30 upload 500 that was
+  # only a stale binary), so compare what it is running against this checkout.
+  # A warning, not a kill: the process isn't ours, and it may be deliberate.
+  running_sha="$(curl -fsS --max-time 2 "$cloud_url/v2/info" 2>/dev/null |
+    sed -n 's/.*"gitSha":"\([^"]*\)".*/\1/p')"
+  head_sha="$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
+  if [[ -n "$running_sha" && "$running_sha" != "$head_sha"* ]]; then
+    echo "[dev-local] ⚠ that cloud is running $running_sha but this checkout is at $head_sha."
+    echo "[dev-local]   It will NOT pick up your local changes. To rebuild:"
+    echo "[dev-local]     kill the process on port $port, then re-run this command"
+    echo "[dev-local]   (find it with: lsof -ti tcp:$port)"
+  elif [[ "$running_sha" == *-dirty ]]; then
+    echo "[dev-local] note: that cloud was built from uncommitted changes ($running_sha);"
+    echo "[dev-local]   restart it if you have edited code since."
+  fi
 elif [[ "$use_db" == 1 ]]; then
   if [[ ! -f crates/savi-cloud/.env ]]; then
     echo "[dev-local] --db needs crates/savi-cloud/.env (DATABASE_URL, SUPABASE_JWKS_URL)" >&2

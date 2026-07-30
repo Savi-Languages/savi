@@ -263,6 +263,42 @@ async fn settle_period_matures_seeded_words_under_a_real_review_habit() {
 }
 
 #[tokio::test]
+async fn glossed_and_unglossed_runs_of_one_season_both_appear_on_the_watchlist() {
+    // The comparison the feature exists for: same season, same schedule, the
+    // one thing the user can freely choose differing. Both rows must stand.
+    let app = app();
+    seed_casa(&app, "leon").await;
+
+    let mut glossed = simulate_body(0.0);
+    glossed["watchGlossed"] = json!(true);
+    let (status, g) = send(&app, req("POST", "/v2/shows/simulate", "leon", Some(glossed))).await;
+    assert_eq!(status, StatusCode::OK, "body: {g}");
+    let (status, u) =
+        send(&app, req("POST", "/v2/shows/simulate", "leon", Some(simulate_body(0.0)))).await;
+    assert_eq!(status, StatusCode::OK, "body: {u}");
+    assert_ne!(g["id"], u["id"]);
+
+    let (_, list) = send(&app, req("GET", "/v2/shows/simulations?lang=es", "leon", None)).await;
+    let sims = list["simulations"].as_array().unwrap();
+    assert_eq!(sims.len(), 2, "both variants listed: {list}");
+    let flags: Vec<bool> =
+        sims.iter().map(|s| s["watchGlossed"].as_bool().unwrap()).collect();
+    assert!(flags.contains(&true) && flags.contains(&false), "one of each: {flags:?}");
+
+    // Re-running the glossed variant replaces only itself.
+    let mut reglossed = simulate_body(5.0);
+    reglossed["watchGlossed"] = json!(true);
+    let (_, g2) = send(&app, req("POST", "/v2/shows/simulate", "leon", Some(reglossed))).await;
+    let (_, list) = send(&app, req("GET", "/v2/shows/simulations?lang=es", "leon", None)).await;
+    let sims = list["simulations"].as_array().unwrap();
+    assert_eq!(sims.len(), 2, "still two after a re-run: {list}");
+    let ids: Vec<&str> = sims.iter().map(|s| s["id"].as_str().unwrap()).collect();
+    assert!(ids.contains(&g2["id"].as_str().unwrap()), "the new glossed row is there");
+    assert!(ids.contains(&u["id"].as_str().unwrap()), "the unglossed row survived");
+    assert!(!ids.contains(&g["id"].as_str().unwrap()), "the old glossed row was replaced");
+}
+
+#[tokio::test]
 async fn delete_simulation_removes_the_row() {
     let app = app();
     seed_casa(&app, "leon").await;

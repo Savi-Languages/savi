@@ -2,10 +2,10 @@
 
 > New here? See the [concepts primer](../README.md).
 
-> One persisted show-selector result per user + language + show + season (SV-30): the watchlist row. **Derived data** — the deterministic output of `savi-core::simulate` over the user's (real) event log — deletable and replaced on re-run.
+> One persisted show-selector result per user + language + show + season + **glossing choice** (SV-30): the watchlist row. **Derived data** — the deterministic output of `savi-core::simulate` over the user's (real) event log — deletable and replaced on re-run.
 
 - **Lives in:** cloud Postgres only (savi-cloud)
-- **Defined in:** `crates/savi-cloud/migrations/0008_show_selector.sql` (+ `0009_simulation_seeded.sql` adds `seeded_count`)
+- **Defined in:** `crates/savi-cloud/migrations/0008_show_selector.sql` (+ `0009_simulation_seeded.sql` adds `seeded_count`; `0010_simulation_glossing_identity.sql` widens the unique key)
 - **Status:** active
 - **Append-only / mutable:** **mutable** (replace-on-rerun, user-deletable). Not an event stream — no events are ever written by a simulation; hard constraint #3 governs the log this is *computed from*, not this cache of the computation.
 
@@ -39,12 +39,12 @@
 ## Indexes
 
 - `show_simulations_pkey (id)`
-- `UNIQUE (user_id, lang, tmdb_id, season_number)` — the replace-on-rerun identity.
+- `show_simulations_identity_key UNIQUE (user_id, lang, tmdb_id, season_number, watch_glossed)` — the replace-on-rerun identity. **Glossing is part of it** (0010): the two rates describe the user's schedule, which they can't freely vary, so a fresh estimate of those supersedes the old row; glossing is a free choice that changes how the learning happens, and comparing the two side by side is the point. 0008 shipped the narrower four-column key.
 - `idx_show_simulations_user_lang (user_id, lang, created_at_ms DESC)` — the watchlist read.
 
 ## Semantics
 
-- **Re-run replaces.** `simulation_put` deletes any row matching the unique tuple (children cascade), then inserts — the watchlist always shows the latest evaluation and no history accumulates. Determinism (see [`show-simulation.md`](../show-simulation.md)) is what makes that sound: a changed result means changed word data or algorithms, never noise.
+- **Re-run replaces, per glossing variant.** `simulation_put` deletes any row matching the unique tuple (children cascade), then inserts — so re-running the glossed simulation of a season leaves its unglossed sibling untouched, and the watchlist shows at most two rows per season: the latest of each. Determinism (see [`show-simulation.md`](../show-simulation.md)) is what makes that sound: a changed result means changed word data or algorithms, never noise.
 - **Show metadata is client-supplied** (from the TMDB season endpoint) and persisted unverified — display data for the owner's own watchlist, nothing else reads it.
 - Children: [`show_simulation_genres`](./show_simulation_genres.md), [`show_simulation_gains`](./show_simulation_gains.md), both `ON DELETE CASCADE`.
 

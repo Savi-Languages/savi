@@ -114,6 +114,17 @@ describe("wpmThreshold", () => {
     const sims = [sim({ id: "a", tmdbId: 1, wordsPerMinute: 0 })];
     expect(wpmThreshold(sims, new Set([1])).isDefault).toBe(true);
   });
+
+  it("counts a show once even when both glossing variants are simulated", () => {
+    // Speaking speed is a property of the SHOW, identical in both variants, so
+    // averaging both rows would double-weight that show against the others.
+    const sims = [
+      sim({ id: "a1", tmdbId: 1, wordsPerMinute: 100, watchGlossed: true }),
+      sim({ id: "a2", tmdbId: 1, wordsPerMinute: 100, watchGlossed: false }),
+      sim({ id: "b", tmdbId: 2, wordsPerMinute: 140, watchGlossed: true }),
+    ];
+    expect(wpmThreshold(sims, new Set([1, 2])).thresholdWpm).toBeCloseTo(1.2 * 120);
+  });
 });
 
 describe("watchedShows", () => {

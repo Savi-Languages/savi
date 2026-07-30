@@ -98,11 +98,20 @@ export function wpmThreshold(
   sims: readonly ShowSimulationSummary[],
   watchedTmdbIds: ReadonlySet<number>,
 ): WpmThreshold {
-  const watched = sims.filter((s) => watchedTmdbIds.has(s.tmdbId) && s.wordsPerMinute > 0);
-  if (watched.length === 0) {
+  // One entry per SHOW, not per simulation: speaking speed is a property of
+  // the show, so the glossed and unglossed variants of a season carry the
+  // same number and averaging both would double-weight that show.
+  const perShow = new Map<number, number>();
+  for (const s of sims) {
+    if (watchedTmdbIds.has(s.tmdbId) && s.wordsPerMinute > 0 && !perShow.has(s.tmdbId)) {
+      perShow.set(s.tmdbId, s.wordsPerMinute);
+    }
+  }
+  if (perShow.size === 0) {
     return { thresholdWpm: DEFAULT_WPM_THRESHOLD, isDefault: true };
   }
-  const mean = watched.reduce((sum, s) => sum + s.wordsPerMinute, 0) / watched.length;
+  const speeds = [...perShow.values()];
+  const mean = speeds.reduce((sum, wpm) => sum + wpm, 0) / speeds.length;
   return { thresholdWpm: mean * 1.2, isDefault: false };
 }
 
