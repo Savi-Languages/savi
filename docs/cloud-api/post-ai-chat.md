@@ -26,7 +26,7 @@ Path params: None. Query params: None. JSON body:
 
 | Status | Meaning |
 | --- | --- |
-| `200 OK` | `{ "text": "…", "provider": "groq", "model": "llama-3.3-70b-versatile" }`. `provider`/`model` identify which key served it. |
+| `200 OK` | `{ "text": "…", "provider": "groq", "model": "llama-3.3-70b-versatile", "truncated": false }`. `provider`/`model` identify which key served it; `truncated` is the stop reason (below). |
 | `400 Bad Request` | `messages` is empty. |
 | `401 Unauthorized` | Missing/invalid JWT. |
 | `502 Bad Gateway` | Every configured provider failed (or none is configured). |
@@ -36,6 +36,14 @@ Path params: None. Query params: None. JSON body:
 
 - Fallback chain **OpenRouter → Gemini → Groq → Cerebras → OpenAI → Anthropic**, each enabled only when its key (env var / Secret Manager) is present. A transient error (429/5xx) is retried once before falling through to the next provider.
 - Keys never leave the cloud. The daemon reaches this endpoint by **relaying the caller's Supabase JWT** (it verified that same token on the inbound `/v2/segment` · `/v2/explain` · `/v2/anki/mine` request); the daemon holds no key of its own.
+
+### `truncated` — the completion hit `maxTokens`
+
+`true` when the serving provider stopped because it ran out of budget rather than because it finished: OpenAI-compatible `finish_reason: "length"`, Anthropic `stop_reason: "max_tokens"`. An absent or unrecognized stop reason reads as **finished** — a false positive (never caching anything) costs far more than a false negative (one uncached answer).
+
+The truncated text is still returned, and the chain does **not** fall through to the next provider: the ceiling is the caller's `maxTokens`, so every provider would hit it — retrying would just burn quota to produce another fragment.
+
+**Callers that persist a completion must not cache a truncated one.** These caches have no TTL and no invalidation, so writing a fragment makes a transient budget overrun permanent. The daemon's `explain_word` shows a truncated explanation but skips the cache write, so the next tap retries. Clients written against a cloud build predating this field see it absent, which correctly reads as finished.
 
 ## Related
 

@@ -33,9 +33,17 @@ const MAX_TOKENS: u32 = 3000;
 // One line of segmentation chunks is far smaller than a full card — a tighter
 // budget keeps the per-hover segmentation call cheap and fast.
 const SEGMENT_MAX_TOKENS: u32 = 1200;
-// A focused 3-5 sentence in-context explanation of one word — enough headroom for
-// Japanese + English prose (plus a fast provider's optional reasoning).
-const EXPLAIN_MAX_TOKENS: u32 = 800;
+// A 2-3 sentence in-context explanation of one word. This is a CIRCUIT BREAKER,
+// not a length control: the prompt is what makes the answer concise, and a
+// too-tight ceiling doesn't shorten the model — it cuts it off mid-sentence.
+// The budget must still clear an ~80-word answer that may name a Japanese
+// grammar pattern (kanji costs more tokens than Latin script), plus whatever
+// reasoning the serving model emits — the "fast" profile only puts
+// Groq/Cerebras first WHEN THEY ARE CONFIGURED, so this call can land on a
+// thinking model like gemini-2.5-flash whose reasoning counts against the same
+// budget. Truncation is detected (`truncated` from the cloud) and, critically,
+// never cached — see `explain_word`.
+const EXPLAIN_MAX_TOKENS: u32 = 450;
 // The cloud fans out to several providers (each with its own per-call timeout)
 // behind one request, so give the whole chain generous headroom before we give
 // up and fall back to the dictionary/rule-based path.
@@ -62,16 +70,26 @@ fn user_message(prompt: &str) -> Vec<serde_json::Value> {
     vec![serde_json::json!({ "role": "user", "content": prompt })]
 }
 
+/// A cloud completion plus whether the provider cut it off at the token ceiling.
+///
+/// The flag matters only to callers that PERSIST the text. A truncated reply is
+/// still worth showing — a cut-off answer beats none — but caching one turns a
+/// transient budget overrun into a permanent wrong answer.
+struct CloudReply {
+    text: String,
+    truncated: bool,
+}
+
 /// Ask the cloud AI proxy for a completion, relaying the caller's JWT. Returns
-/// the reply text, or `None` on any failure (no JWT, no cloud, network, non-2xx,
-/// or a reply without non-empty `text`) — the caller then falls back. The cloud
-/// runs the multi-provider chain internally; `profile` is `"fast"`/`"quality"`.
+/// the reply, or `None` on any failure (no JWT, no cloud, network, non-2xx, or a
+/// reply without non-empty `text`) — the caller then falls back. The cloud runs
+/// the multi-provider chain internally; `profile` is `"fast"`/`"quality"`.
 fn call_cloud(
     cloud: &Cloud,
     messages: Vec<serde_json::Value>,
     max_tokens: u32,
     profile: &str,
-) -> Option<String> {
+) -> Option<CloudReply> {
     if cloud.jwt.is_empty() || cloud.base_url.is_empty() {
         return None; // LAN-token caller (not signed in) or no cloud → AI off
     }
@@ -95,7 +113,10 @@ fn call_cloud(
             return None;
         }
     };
-    resp["text"].as_str().map(str::to_string).filter(|s| !s.trim().is_empty())
+    let text = resp["text"].as_str().map(str::to_string).filter(|s| !s.trim().is_empty())?;
+    // A missing `truncated` (older cloud build) reads as false — never invent
+    // truncation, or a perfectly good reply gets thrown away.
+    Some(CloudReply { text, truncated: resp["truncated"].as_bool().unwrap_or(false) })
 }
 
 /// Enrich a card, cached on disk under `cache_dir`. Asks the cloud AI proxy for
@@ -124,7 +145,7 @@ pub fn enrich(
     }
     let prompt =
         build_prompt(term, reading, sentence, glosses, kanji_context, prev_lines, next_lines, episode_gist);
-    let text = call_cloud(cloud, user_message(&prompt), MAX_TOKENS, "quality")?;
+    let text = call_cloud(cloud, user_message(&prompt), MAX_TOKENS, "quality")?.text;
     match parse_enrichment(&text) {
         Some(enriched) => {
             write_cache(cache_dir, &key, &enriched);
@@ -153,7 +174,7 @@ pub fn episode_gist(cloud: &Cloud, cache_dir: &Path, lines: &[String]) -> Option
         return Some(cached);
     }
     let prompt = build_gist_prompt(&condense_transcript(lines));
-    let gist = call_cloud(cloud, user_message(&prompt), MAX_TOKENS, "quality")?.trim().to_string();
+    let gist = call_cloud(cloud, user_message(&prompt), MAX_TOKENS, "quality")?.text.trim().to_string();
     if gist.is_empty() {
         return None;
     }
@@ -275,7 +296,7 @@ pub fn segment_line(
     // Segmentation is interactive (fires on a word tap) → the "fast" profile
     // tells the cloud to prefer Groq/Cerebras (sub-second) over qwen/OpenRouter.
     let prompt = build_segment_prompt(line, prev_lines, next_lines, episode_gist);
-    let text = call_cloud(cloud, user_message(&prompt), SEGMENT_MAX_TOKENS, "fast")?;
+    let text = call_cloud(cloud, user_message(&prompt), SEGMENT_MAX_TOKENS, "fast")?.text;
     let raw = match parse_segmentation(&text) {
         Some(raw) => raw,
         None => {
@@ -430,11 +451,11 @@ fn write_segment_cache(dir: &Path, key: &str, chunks: &[SegmentChunk]) {
     }
 }
 
-/// A professor-style explanation of ONE word as used in a specific sentence — what
-/// it means HERE, its nuance/tone, its grammatical role, and why the speaker uses
-/// it. Cached on disk by (term, sentence, scene). The "fast" profile is used
-/// (this is interactive — fires on a word tap). `None` when the caller isn't
-/// signed in or the cloud fails.
+/// A tutor-style explanation of ONE word as used in a specific sentence — what
+/// it means HERE, its grammatical role, and its nuance, in 2-3 sentences. Cached
+/// on disk by (term, sentence, scene), **except when the reply was truncated**
+/// (see below). The "fast" profile is used (this is interactive — fires on a
+/// word tap). `None` when the caller isn't signed in or the cloud fails.
 #[allow(clippy::too_many_arguments)]
 pub fn explain_word(
     cloud: &Cloud,
@@ -455,10 +476,20 @@ pub fn explain_word(
     }
     // Interactive (fires on a tap) → "fast" profile (Groq/Cerebras first).
     let prompt = build_explain_prompt(term, reading, sentence, prev_lines, next_lines, episode_gist);
-    let explanation =
-        call_cloud(cloud, user_message(&prompt), EXPLAIN_MAX_TOKENS, "fast")?.trim().to_string();
+    let reply = call_cloud(cloud, user_message(&prompt), EXPLAIN_MAX_TOKENS, "fast")?;
+    let explanation = reply.text.trim().to_string();
     if explanation.is_empty() {
         return None;
+    }
+    // Show a truncated explanation but NEVER cache it. The cache has no TTL and
+    // no invalidation, so writing a fragment here would serve that half-sentence
+    // for this word forever; leaving it out means the next tap simply retries.
+    if reply.truncated {
+        eprintln!(
+            "savi ai: explanation for {term:?} hit the {EXPLAIN_MAX_TOKENS}-token ceiling — \
+             returning it uncached"
+        );
+        return Some(explanation);
     }
     write_explain_cache(cache_dir, &key, &explanation);
     Some(explanation)
@@ -492,17 +523,14 @@ fn build_explain_prompt(
         }
     }
     format!(
-        "You are a warm, expert Japanese language professor teaching an intermediate \
-         learner. Explain the word 「{term}」{reading_part} exactly as it is used in THIS line:\n\n\
-         「{sentence}」\n{ctx}\n\
-         Teach it the way a great sensei would — specific and grounded in this line, not \
-         generic. In flowing prose (NOT a bullet list, no headings, no markdown), cover: \
-         what it means here (beyond the dictionary gloss); its nuance, tone, or feeling in \
-         this context; its grammatical role and how it works in the sentence; and why the \
-         speaker chose it / what it conveys. If it is a particle, set phrase, or grammar \
-         pattern, name the pattern and show how it functions. A little Japanese with \
-         readings is welcome where it illuminates. Keep it to 3-5 sentences — rich but \
-         focused. Output only the explanation."
+        "You are an expert Japanese tutor. Explain how 「{term}」{reading_part} works in \
+         THIS line:\n\n「{sentence}」\n{ctx}\n\
+         Be concise but complete. In 2-3 sentences of flowing prose (about 60 words, max \
+         80; no lists, headings, or markdown), cover all three: what it means HERE beyond \
+         the dictionary gloss; its grammatical role — and if it is a particle, set phrase, \
+         or grammar pattern, name the pattern; and the nuance, or why the speaker chose it. \
+         Pack it tight — every clause earns its place, no filler or restating the obvious. \
+         Output only the explanation."
     )
 }
 
@@ -748,6 +776,123 @@ mod tests {
     // The provider fallback chain + keys moved to savi-cloud (SV-16); its
     // ordering/retry/quota-fallthrough is tested there (crates/savi-cloud/src/ai.rs).
     // Here we only guard the daemon's side: no relayed JWT → no cloud call.
+
+    /// A one-shot loopback stand-in for `POST /v2/ai/chat`.
+    ///
+    /// Worth a real socket rather than a seam: the behaviour under test is
+    /// partly *parsing* the cloud's `truncated` field, which a hand-rolled fake
+    /// of `call_cloud` would assume rather than exercise. Serves exactly one
+    /// request, then the thread ends.
+    fn fake_cloud(body: serde_json::Value) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else { return };
+            // Read the WHOLE request — headers, then exactly Content-Length
+            // bytes — before replying. Responding after a single read races the
+            // client's write: closing early resets the connection mid-send and
+            // the call fails for reasons that have nothing to do with the test.
+            let mut req = Vec::new();
+            let mut buf = [0u8; 1024];
+            let body_start = loop {
+                match stream.read(&mut buf) {
+                    Ok(0) => break None,
+                    Ok(n) => {
+                        req.extend_from_slice(&buf[..n]);
+                        if let Some(i) = req.windows(4).position(|w| w == b"\r\n\r\n") {
+                            break Some(i + 4);
+                        }
+                    }
+                    Err(_) => break None,
+                }
+            };
+            if let Some(start) = body_start {
+                let headers = String::from_utf8_lossy(&req[..start]).to_ascii_lowercase();
+                let len = headers
+                    .split("content-length:")
+                    .nth(1)
+                    .and_then(|rest| rest.split(['\r', '\n']).next())
+                    .and_then(|v| v.trim().parse::<usize>().ok())
+                    .unwrap_or(0);
+                while req.len() - start < len {
+                    match stream.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => req.extend_from_slice(&buf[..n]),
+                    }
+                }
+            }
+            let payload = body.to_string();
+            let _ = stream.write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+                    payload.len()
+                )
+                .as_bytes(),
+            );
+        });
+        base
+    }
+
+    fn cached_files(dir: &std::path::Path) -> Vec<String> {
+        let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+        entries.filter_map(|e| Some(e.ok()?.file_name().to_string_lossy().into_owned())).collect()
+    }
+
+    fn explain_against(reply: serde_json::Value, cache: &std::path::Path) -> Option<String> {
+        let base = fake_cloud(reply);
+        let cloud = Cloud { base_url: &base, jwt: "test-jwt" };
+        explain_word(&cloud, cache, "なんて", None, "なんて言えばいい", &[], &[], None)
+    }
+
+    #[test]
+    fn a_truncated_explanation_is_returned_but_never_cached() {
+        // The cache has no TTL and no invalidation, so persisting a fragment
+        // would serve that half-sentence for this word forever. Showing it is
+        // fine — a cut-off answer beats none — caching it is not.
+        let cache = tempfile::tempdir().unwrap();
+        let out = explain_against(
+            serde_json::json!({
+                "text": "It marks surprise, and the speaker is",
+                "provider": "gemini", "model": "flash", "truncated": true
+            }),
+            cache.path(),
+        );
+        assert_eq!(out.as_deref(), Some("It marks surprise, and the speaker is"));
+        assert!(
+            cached_files(cache.path()).is_empty(),
+            "a truncated reply must leave the cache untouched, got {:?}",
+            cached_files(cache.path())
+        );
+    }
+
+    #[test]
+    fn a_complete_explanation_is_cached() {
+        let cache = tempfile::tempdir().unwrap();
+        let out = explain_against(
+            serde_json::json!({
+                "text": "A complete, finished explanation.",
+                "provider": "groq", "model": "llama", "truncated": false
+            }),
+            cache.path(),
+        );
+        assert_eq!(out.as_deref(), Some("A complete, finished explanation."));
+        assert_eq!(cached_files(cache.path()).len(), 1, "the finished reply is cached");
+    }
+
+    #[test]
+    fn a_reply_without_the_truncated_field_is_treated_as_complete() {
+        // Back-compat with a cloud deployed before this field existed: absent
+        // must not read as truncated, or nothing would ever cache again.
+        let cache = tempfile::tempdir().unwrap();
+        let out = explain_against(
+            serde_json::json!({ "text": "Older cloud build.", "provider": "groq", "model": "m" }),
+            cache.path(),
+        );
+        assert_eq!(out.as_deref(), Some("Older cloud build."));
+        assert_eq!(cached_files(cache.path()).len(), 1, "absent truncated → cacheable");
+    }
 
     #[test]
     fn call_cloud_returns_none_without_a_jwt() {
