@@ -8,8 +8,8 @@ use axum::extract::{Path, Query, State};
 use axum::Json;
 use savi_core::encounter::{LearningAction, TokenEncounter};
 use savi_core::engagement::{
-    bucket_over, top_sources_over, totals_over, ActivityKind, EngagementBucket, EngagementByKind,
-    SourceTotal, DEFAULT_BUCKET_MS,
+    bucket_over, speech_over, top_sources_over, totals_over, ActivityKind, EngagementBucket,
+    EngagementByKind, SourceTotal, SpeechByKind, DEFAULT_BUCKET_MS,
 };
 use savi_core::event::now_ms;
 use savi_core::review;
@@ -111,6 +111,10 @@ pub struct EngagementReport {
     totals: EngagementByKind,
     /// Heaviest provenances in the window (what the time went to).
     top_sources: Vec<SourceTotal>,
+    /// Speech-exposure sums by kind (SV-30 measured WPM). Sessions without
+    /// stats contribute nothing here — a zero sum means "no data", and the
+    /// client must not read it as 0 WPM.
+    speech: SpeechByKind,
 }
 
 /// `GET /v2/stats/engagement` — engaged learning time, in **UTC buckets**.
@@ -171,6 +175,10 @@ pub async fn get_stats_engagement(
         bucket_ms,
         totals: totals_over(&sessions),
         top_sources: top_sources_over(&sessions),
+        // After the deliberate-apps reclassification above, on purpose: a
+        // drilled app's speech lands under flashcard, keeping it out of any
+        // watch/relisten WPM average.
+        speech: speech_over(&sessions),
     }))
 }
 

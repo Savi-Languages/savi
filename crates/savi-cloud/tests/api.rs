@@ -400,6 +400,51 @@ async fn ingest_then_read_engagement_buckets() {
 }
 
 #[tokio::test]
+async fn engagement_report_carries_speech_totals_by_kind() {
+    // SV-30 measured WPM: sessions may carry speech-exposure stats; the report
+    // sums them per kind so the client can average WPM under any kind filter.
+    // Rows without stats (all history) contribute engaged time but no speech —
+    // absence must never read as zero WPM.
+    let app = app();
+
+    let mut watched = session("s1", "watch", T0, 120_000);
+    watched["speakingMs"] = serde_json::json!(80_000);
+    watched["spokenTokenCount"] = serde_json::json!(200);
+    watched["glossMode"] = serde_json::json!("glossed");
+    let mut watched2 = session("s2", "watch", T0 + 120_000, 60_000);
+    watched2["speakingMs"] = serde_json::json!(40_000);
+    watched2["spokenTokenCount"] = serde_json::json!(100);
+    let mut ambient = session("s3", "ambient", T0 + 240_000, 60_000);
+    ambient["source"] = serde_json::json!("ambient:com.spotify.client");
+    ambient["speakingMs"] = serde_json::json!(30_000);
+    ambient["spokenTokenCount"] = serde_json::json!(90);
+    let legacy = session("s4", "watch", T0 + 360_000, 60_000);
+
+    let (status, body) = send(
+        &app,
+        post("/v2/events", serde_json::json!({ "sessions": [watched, watched2, ambient, legacy] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["stored"], 4);
+
+    let (status, report) = send(
+        &app,
+        get(&format!("/v2/stats/engagement?fromMs={}&toMs={}", T0 - 1, T0 + 3_600_000)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    assert_eq!(report["speech"]["watch"]["speakingMs"], 120_000);
+    assert_eq!(report["speech"]["watch"]["spokenTokenCount"], 300);
+    assert_eq!(report["speech"]["ambient"]["speakingMs"], 30_000);
+    assert_eq!(report["speech"]["ambient"]["spokenTokenCount"], 90);
+    assert_eq!(report["speech"]["relisten"]["speakingMs"], 0, "no data is a zero SUM");
+    // The legacy row still engaged 60s of watch but added no speech.
+    assert_eq!(report["totals"]["watchMs"], 240_000);
+}
+
+#[tokio::test]
 async fn engagement_never_returns_a_date_string() {
     // The load-bearing contract: this endpoint does no calendar arithmetic, so
     // the client can cut local days with a real IANA timezone. A "YYYY-MM-DD"

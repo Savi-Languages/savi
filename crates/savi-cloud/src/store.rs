@@ -764,6 +764,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0010_simulation_glossing_identity.sql",
         include_str!("../migrations/0010_simulation_glossing_identity.sql"),
     ),
+    ("0011_engagement_speech.sql", include_str!("../migrations/0011_engagement_speech.sql")),
 ];
 
 #[cfg(feature = "postgres")]
@@ -863,6 +864,7 @@ mod pg {
 
     fn row_to_session(row: &PgRow) -> EngagementSession {
         let kind: String = row.get("kind");
+        let gloss: Option<String> = row.get("gloss_mode");
         EngagementSession {
             id: row.get("id"),
             // An unknown kind (a row written by a newer deploy) degrades to the
@@ -874,6 +876,10 @@ mod pg {
             started_at_ms: row.get("started_at_ms"),
             ended_at_ms: row.get("ended_at_ms"),
             tz_offset_min: row.get("tz_offset_min"),
+            speaking_ms: row.get("speaking_ms"),
+            spoken_token_count: row.get("spoken_token_count"),
+            // Same posture as `kind`: an unknown mode degrades, never fails.
+            gloss_mode: gloss.as_deref().and_then(savi_core::engagement::GlossMode::parse),
             created_at_ms: row.get("created_at_ms"),
         }
     }
@@ -954,8 +960,9 @@ mod pg {
                 }
                 let res = sqlx::query(
                     "INSERT INTO engagement_sessions
-                       (id, user_id, kind, lang, source, engaged_ms, started_at_ms, ended_at_ms, tz_offset_min, created_at_ms)
-                     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+                       (id, user_id, kind, lang, source, engaged_ms, started_at_ms, ended_at_ms, tz_offset_min,
+                        speaking_ms, spoken_token_count, gloss_mode, created_at_ms)
+                     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
                      ON CONFLICT (id) DO NOTHING",
                 )
                 .bind(&s.id)
@@ -967,6 +974,9 @@ mod pg {
                 .bind(s.started_at_ms)
                 .bind(s.ended_at_ms)
                 .bind(s.tz_offset_min)
+                .bind(s.speaking_ms)
+                .bind(s.spoken_token_count)
+                .bind(s.gloss_mode.map(|m| m.as_str()))
                 .bind(s.created_at_ms)
                 .execute(&mut *tx)
                 .await?;
@@ -1045,7 +1055,8 @@ mod pg {
         ) -> anyhow::Result<Vec<EngagementSession>> {
             self.deallocate_all().await?;
             let rows = sqlx::query(
-                "SELECT id, kind, lang, source, engaged_ms, started_at_ms, ended_at_ms, tz_offset_min, created_at_ms
+                "SELECT id, kind, lang, source, engaged_ms, started_at_ms, ended_at_ms, tz_offset_min,
+                        speaking_ms, spoken_token_count, gloss_mode, created_at_ms
                  FROM engagement_sessions
                  WHERE user_id = $1
                    AND started_at_ms >= $2 AND started_at_ms < $3
@@ -1835,6 +1846,9 @@ mod tests {
             started_at_ms: user_started,
             ended_at_ms: user_started + 60_000,
             tz_offset_min: -180,
+            speaking_ms: None,
+            spoken_token_count: None,
+            gloss_mode: None,
             created_at_ms: user_started,
         };
 
@@ -1880,6 +1894,9 @@ mod tests {
             started_at_ms: 1_700_000_000_000,
             ended_at_ms: 1_700_000_000_000,
             tz_offset_min: 0,
+            speaking_ms: None,
+            spoken_token_count: None,
+            gloss_mode: None,
             created_at_ms: 1_700_000_000_000,
         };
         let res = store

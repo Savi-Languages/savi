@@ -27,10 +27,12 @@
     { "id": "…", "kind": "flagged", "lang": "ja", "lemma": "容疑者", "pos": null, "source": null, "intervalDays": null, "occurredAtMs": 2, "createdAtMs": 2 }
   ],
   "sessions": [
-    { "id": "…", "kind": "watch", "lang": "es", "source": "watch:netflix:80209013", "engagedMs": 300000, "startedAtMs": 3, "endedAtMs": 300003, "tzOffsetMin": -180, "createdAtMs": 300003 }
+    { "id": "…", "kind": "watch", "lang": "es", "source": "watch:netflix:80209013", "engagedMs": 300000, "startedAtMs": 3, "endedAtMs": 300003, "tzOffsetMin": -180, "speakingMs": 210000, "spokenTokenCount": 520, "glossMode": "glossed", "createdAtMs": 300003 }
   ]
 }
 ```
+
+Sessions may additionally carry the SV-30 speech stats (`speakingMs`, `spokenTokenCount`, `glossMode`) — omitted entirely when the emitter didn't measure them; drain them through verbatim.
 
 > **Clients must count every array.** A batch may legitimately carry *only* `sessions` — a stretch of attentive watching produces engaged time even when it turns up no new vocabulary. A drain loop that sizes the batch as `encounters + actions` reads such a batch as empty and never pushes it, so engaged time silently never syncs.
 

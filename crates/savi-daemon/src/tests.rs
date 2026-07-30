@@ -580,6 +580,36 @@ async fn session_stores_engaged_time_verbatim() {
 }
 
 #[tokio::test]
+async fn session_speech_stats_ride_the_route_to_the_outbox() {
+    // SV-30 measured WPM, blackboxed across the whole local half: POST with
+    // speech stats → stored → drained with the fields intact. An unknown
+    // glossMode from a newer client degrades to absent instead of 4xx-ing.
+    let env = test_env();
+
+    let mut with_stats = session_body("s1", 120_000);
+    with_stats["speakingMs"] = serde_json::json!(80_000);
+    with_stats["spokenTokenCount"] = serde_json::json!(210);
+    with_stats["glossMode"] = serde_json::json!("glossed");
+    let (status, _) = send(&env, post_json("/v2/events/session", with_stats)).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let mut unknown_mode = session_body("s2", 60_000);
+    unknown_mode["glossMode"] = serde_json::json!("subliminal");
+    let (status, _) = send(&env, post_json("/v2/events/session", unknown_mode)).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (_, batch) = send(&env, get("/v2/outbox?limit=500")).await;
+    let sessions = batch["sessions"].as_array().unwrap();
+    let s1 = sessions.iter().find(|s| s["id"] == "s1").unwrap();
+    assert_eq!(s1["speakingMs"], 80_000);
+    assert_eq!(s1["spokenTokenCount"], 210);
+    assert_eq!(s1["glossMode"], "glossed");
+    let s2 = sessions.iter().find(|s| s["id"] == "s2").unwrap();
+    assert!(s2.get("speakingMs").is_none_or(|v| v.is_null()), "no stats sent, none invented");
+    assert!(s2.get("glossMode").is_none_or(|v| v.is_null()), "unknown mode never stored");
+}
+
+#[tokio::test]
 async fn session_is_idempotent_on_the_client_id() {
     // The client owns the id precisely so a retry after a dropped response
     // lands on the same row instead of double-crediting minutes of learning.

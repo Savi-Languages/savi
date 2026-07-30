@@ -163,3 +163,36 @@ async fn simulation_put_batches_a_thousand_gains_on_real_postgres() {
     // Leave the shared DB tidy.
     store.simulation_delete(&user, &rerun.id).await.unwrap();
 }
+
+#[tokio::test]
+async fn session_speech_stats_roundtrip_on_real_postgres() {
+    // 0011's columns: ingest a session WITH speech stats and one without;
+    // both must come back exactly, NULLs staying NULL.
+    let Some(store) = connect().await else {
+        eprintln!("DATABASE_URL unset — skipping Postgres integration test");
+        return;
+    };
+    use savi_core::engagement::{ActivityKind, EngagementSession, GlossMode};
+
+    let user = format!("itest-{}", uuid::Uuid::new_v4());
+    let base = 1_785_000_000_000i64;
+    let mut with_stats = EngagementSession::new(ActivityKind::Watch, "es", 120_000, None);
+    with_stats.started_at_ms = base;
+    with_stats.ended_at_ms = base + 120_000;
+    with_stats.speaking_ms = Some(80_000);
+    with_stats.spoken_token_count = Some(200);
+    with_stats.gloss_mode = Some(GlossMode::Glossed);
+    let mut legacy = EngagementSession::new(ActivityKind::Relisten, "es", 60_000, None);
+    legacy.started_at_ms = base + 200_000;
+    legacy.ended_at_ms = base + 260_000;
+
+    let batch = EventBatch { sessions: vec![with_stats.clone(), legacy], ..Default::default() };
+    assert_eq!(store.ingest(&user, batch).await.unwrap().stored, 2);
+
+    let rows = store.sessions(&user, Some("es"), base - 1, base + 1_000_000).await.unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].speaking_ms, Some(80_000));
+    assert_eq!(rows[0].spoken_token_count, Some(200));
+    assert_eq!(rows[0].gloss_mode, Some(GlossMode::Glossed));
+    assert_eq!((rows[1].speaking_ms, rows[1].gloss_mode), (None, None), "NULL stays NULL");
+}
