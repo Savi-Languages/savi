@@ -897,6 +897,34 @@ pub(crate) async fn projections(
         return Ok(cached);
     }
 
+    // Cold start: memory is empty (a Cloud Run start, deploy, or scale-to-zero)
+    // but the fold may be on disk. Restoring it turns a full history replay
+    // into a row read — and it lands in the SAME cache slot, so the delta path
+    // below then brings it up to date exactly as if it had been folded here.
+    //
+    // A restore failure is never fatal: this is a cache, so we fall through to
+    // folding from the log, which is always correct.
+    if state.deck_cache.get_stale(user, lang).is_none() {
+        if let Ok(Some(saved)) = state
+            .store
+            .lemma_state_load(user, lang, crate::lemma_state::PROJECTION_VERSION)
+            .await
+        {
+            let (deck, aggs) = crate::lemma_state::assemble(saved.rows);
+            state.deck_cache.put(
+                user,
+                lang,
+                deck,
+                aggs,
+                saved.folded_through_seq,
+                saved.folded_rows,
+                saved.max_occurred_at_ms,
+                now,
+            );
+            state.deck_cache.mark_dirty(user, lang);
+        }
+    }
+
     // Delta path: bring the existing fold up to date instead of replaying the
     // whole history. Two guards decide whether that is SAFE, and either one
     // failing falls through to a full re-fold rather than serving a deck that
@@ -978,7 +1006,41 @@ pub(crate) async fn projections(
     // A full fold consumed everything the store holds, so the watermark is
     // whatever `streams_since` would report as the ceiling.
     let max_seq = state.store.streams_since(user, lang, i64::MIN).await?.max_seq;
-    Ok(state.deck_cache.put(user, lang, deck, aggs, max_seq, rows, max_at, now))
+    let projections = state.deck_cache.put(user, lang, deck, aggs, max_seq, rows, max_at, now);
+    persist(state, user, lang, &projections).await;
+    Ok(projections)
+}
+
+/// Write a fold to `lemma_state` so the next cold start reads rows instead of
+/// replaying the log.
+///
+/// Only on a FULL fold: a delta re-persists the whole projection for a handful
+/// of changed lemmas, which during watching (a drain every ~30 s) would mean
+/// rewriting every row a couple of times a minute. Cold starts are rare, and a
+/// slightly-behind snapshot costs only the delta needed to catch it up — which
+/// the restore path runs anyway.
+///
+/// Failure is logged, never propagated: this is a cache, and a read that
+/// couldn't be saved is still a correct read.
+async fn persist(
+    state: &Arc<AppState>,
+    user: &str,
+    lang: &str,
+    projections: &crate::deck_cache::Projections,
+) {
+    let saved = crate::store::PersistedProjection {
+        rows: crate::lemma_state::slice(&projections.deck, &projections.aggs),
+        folded_through_seq: projections.folded_through_seq,
+        folded_rows: projections.folded_rows,
+        max_occurred_at_ms: projections.max_occurred_at_ms,
+    };
+    if let Err(e) = state
+        .store
+        .lemma_state_save(user, lang, &saved, crate::lemma_state::PROJECTION_VERSION)
+        .await
+    {
+        eprintln!("savi: lemma_state save failed for {lang} (cache only, read still served): {e}");
+    }
 }
 
 /// The latest `occurred_at_ms` across all three streams, or `i64::MIN` when

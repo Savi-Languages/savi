@@ -22,8 +22,14 @@ fn app() -> axum::Router {
 /// The router plus its state, for tests that assert on the SV-26 projection
 /// cache (which hangs off `AppState`, so it must be reachable to be observed).
 fn app_with_state() -> (axum::Router, Arc<AppState>) {
+    app_sharing(Arc::new(InMemoryStore::default()))
+}
+
+/// A router over a store someone else owns — for simulating a SECOND instance
+/// (a Cloud Run cold start) against the same database: fresh memory, same rows.
+fn app_sharing(store: Arc<InMemoryStore>) -> (axum::Router, Arc<AppState>) {
     let state = Arc::new(AppState {
-        store: Arc::new(InMemoryStore::default()),
+        store,
         deck_cache: Default::default(),
         analyzers: AnalyzerRegistry::new(),
         auth: Auth::Dev,
@@ -1726,4 +1732,60 @@ async fn a_backdated_event_forces_a_rebuild_and_matches_an_uncached_fold() {
         (a - b).abs() < 1e-9,
         "a rebuilt deck must equal one folded from scratch\ncached:   {cached}\nuncached: {uncached}"
     );
+}
+
+/// Cold start (SV-26): a fresh process — Cloud Run start, deploy, scale-to-zero
+/// — has empty memory. Restoring the persisted fold must give the SAME answers
+/// as the warm instance, without replaying the log.
+#[tokio::test]
+async fn a_cold_start_restores_the_fold_instead_of_replaying_the_log() {
+    let store = std::sync::Arc::new(savi_cloud::store::InMemoryStore::default());
+    let warm = app_sharing(store.clone());
+
+    send(&warm.0, post("/v2/words/mark-known", serde_json::json!({"lang":"es","lemma":"saber"})))
+        .await;
+    let batch = serde_json::json!({
+        "encounters": [{"id":"c1","lang":"es","surface":"nube","reading":null,"pos":null,"source":null,"occurredAtMs": T0 + 1000,"createdAtMs": T0 + 1000}],
+        "actions": []
+    });
+    send(&warm.0, post("/v2/events", batch)).await;
+    let (_, warm_body) = send(&warm.0, gloss_line("Yo no sabía nada.", &["sabía"])).await;
+
+    // A NEW instance over the SAME store: empty memory, persisted rows present.
+    let cold = app_sharing(store);
+    let (status, cold_body) = send(&cold.0, gloss_line("Yo no sabía nada.", &["sabía"])).await;
+
+    assert_eq!(status, StatusCode::OK, "body: {cold_body}");
+    assert_eq!(
+        cold_body["words"][0]["skip"], warm_body["words"][0]["skip"],
+        "a restored fold must decide identically\nwarm: {warm_body}\ncold: {cold_body}"
+    );
+    assert_eq!(
+        cold.1.deck_cache.full_folds("leon", "es"),
+        0,
+        "the cold instance must RESTORE, not replay the history"
+    );
+}
+
+/// `projection_version` is what stops a stored fold silently outliving a change
+/// to the rules it was folded under (the analyzer, FSRS weights, stopwords).
+#[tokio::test]
+async fn a_stale_projection_version_is_ignored_rather_than_served() {
+    let store = savi_cloud::store::InMemoryStore::default();
+    let saved = savi_cloud::store::PersistedProjection {
+        rows: Vec::new(),
+        folded_through_seq: 42,
+        folded_rows: 7,
+        max_occurred_at_ms: T0,
+    };
+    let current = savi_cloud::lemma_state::PROJECTION_VERSION;
+    savi_cloud::store::Store::lemma_state_save(&store, "leon", "es", &saved, current - 1)
+        .await
+        .unwrap();
+
+    let loaded = savi_cloud::store::Store::lemma_state_load(&store, "leon", "es", current)
+        .await
+        .unwrap();
+
+    assert!(loaded.is_none(), "a fold stamped with an older rule set must not be served");
 }

@@ -201,6 +201,15 @@ impl DeckCache {
         }
     }
 
+    /// Mark a key stale without discarding its deck. Used after restoring a
+    /// projection from disk: the rows were folded at some past watermark, so
+    /// the delta path must run to catch up on anything since.
+    pub fn mark_dirty(&self, user: &str, lang: &str) {
+        if let Ok(mut dirty) = self.dirty.lock() {
+            dirty.insert((user.to_string(), lang.to_string()));
+        }
+    }
+
     /// Record that a fold replayed the WHOLE history rather than a delta —
     /// either a cold miss or a guard rejecting the delta.
     pub fn note_full_fold(&self, user: &str, lang: &str) {

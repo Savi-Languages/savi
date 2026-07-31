@@ -62,6 +62,16 @@ pub fn roll_up_sessions(sessions: &[EngagementSession], bucket_ms: i64) -> Vec<E
     groups.into_values().collect()
 }
 
+/// A folded Level-2 projection as it crosses the store boundary (SV-26) —
+/// the per-lemma rows plus the watermark that says how far the log they were
+/// folded from extends.
+pub struct PersistedProjection {
+    pub rows: Vec<crate::lemma_state::LemmaRow>,
+    pub folded_through_seq: i64,
+    pub folded_rows: i64,
+    pub max_occurred_at_ms: i64,
+}
+
 /// The tail of a user+language's event log, for the SV-26 delta fold.
 pub struct StreamDelta {
     /// Only the events above the caller's watermark.
@@ -344,6 +354,30 @@ pub trait Store: Send + Sync {
         after_seq: i64,
     ) -> anyhow::Result<StreamDelta>;
 
+    /// The persisted Level-2 projection for `(user, lang)` (SV-26), or `None`
+    /// when absent or stamped with a different `projection_version` — a code
+    /// change to any fold input must re-fold rather than serve stale numbers.
+    async fn lemma_state_load(
+        &self,
+        user_id: &str,
+        lang: &str,
+        projection_version: i32,
+    ) -> anyhow::Result<Option<PersistedProjection>>;
+
+    /// Replace the persisted projection for `(user, lang)`.
+    ///
+    /// A full replace, not a merge: the rows are a snapshot of one fold, and a
+    /// partial write would leave a lemma's state from one fold beside the
+    /// cursor from another — which reads as complete and is not. Cheap because
+    /// this runs on a fold, not per request.
+    async fn lemma_state_save(
+        &self,
+        user_id: &str,
+        lang: &str,
+        projection: &PersistedProjection,
+        projection_version: i32,
+    ) -> anyhow::Result<()>;
+
     /// Engagement sessions for the stats read, **pre-aggregated to
     /// `(bucket, kind, source)`** — one synthetic session per group, carrying
     /// the summed `engaged_ms` / `speaking_ms` / `spoken_token_count` and
@@ -506,7 +540,19 @@ pub trait Store: Send + Sync {
 // ── In-memory store ─────────────────────────────────────────────────────────
 
 #[derive(Default)]
+/// One saved fold in the in-memory store — mirrors the two Postgres tables.
+struct SavedProjection {
+    rows: Vec<crate::lemma_state::LemmaRow>,
+    folded_through_seq: i64,
+    folded_rows: i64,
+    max_occurred_at_ms: i64,
+    version: i32,
+}
+
+#[derive(Default)]
 struct Inner {
+    /// (user_id, lang) → the materialised Level-2 projection (SV-26).
+    lemma_state: HashMap<(String, String), SavedProjection>,
     seq: i64,
     encounters: Vec<(String, i64, TokenEncounter)>,
     actions: Vec<(String, i64, LearningAction)>,
@@ -616,6 +662,48 @@ impl Store for InMemoryStore {
         // backends return the same shape and the tests exercise the real path.
         let raw = self.sessions(user_id, lang, from_ms, to_ms).await?;
         Ok(roll_up_sessions(&raw, bucket_ms))
+    }
+
+    async fn lemma_state_load(
+        &self,
+        user_id: &str,
+        lang: &str,
+        projection_version: i32,
+    ) -> anyhow::Result<Option<PersistedProjection>> {
+        let inner = self.inner.lock().unwrap();
+        let Some(saved) = inner.lemma_state.get(&(user_id.to_string(), lang.to_string())) else {
+            return Ok(None);
+        };
+        if saved.version != projection_version {
+            return Ok(None); // a fold input changed meaning — re-fold
+        }
+        Ok(Some(PersistedProjection {
+            rows: saved.rows.clone(),
+            folded_through_seq: saved.folded_through_seq,
+            folded_rows: saved.folded_rows,
+            max_occurred_at_ms: saved.max_occurred_at_ms,
+        }))
+    }
+
+    async fn lemma_state_save(
+        &self,
+        user_id: &str,
+        lang: &str,
+        projection: &PersistedProjection,
+        projection_version: i32,
+    ) -> anyhow::Result<()> {
+        let mut inner = self.inner.lock().unwrap();
+        inner.lemma_state.insert(
+            (user_id.to_string(), lang.to_string()),
+            SavedProjection {
+                rows: projection.rows.clone(),
+                folded_through_seq: projection.folded_through_seq,
+                folded_rows: projection.folded_rows,
+                max_occurred_at_ms: projection.max_occurred_at_ms,
+                version: projection_version,
+            },
+        );
+        Ok(())
     }
 
     async fn streams(&self, user_id: &str, lang: &str) -> anyhow::Result<Streams> {
@@ -1418,8 +1506,12 @@ mod pg {
                 .iter()
                 .map(|r| {
                     let started_at_ms: i64 = r.get("bucket_start");
-                    let kind = savi_core::engagement::ActivityKind::from_wire(r.get("kind"))
-                        .unwrap_or(savi_core::engagement::ActivityKind::Ambient);
+                    // An unknown kind (a row written by a newer deploy) degrades
+                    // to the shallowest bucket rather than failing the whole
+                    // stats read — same rule as `row_to_session`.
+                    let kind_str: String = r.get("kind");
+                    let kind =
+                        ActivityKind::parse(&kind_str).unwrap_or(ActivityKind::Ambient);
                     let mut s = EngagementSession::new(
                         kind,
                         r.get("lang"),
@@ -1440,6 +1532,125 @@ mod pg {
                     s
                 })
                 .collect())
+        }
+
+        async fn lemma_state_load(
+            &self,
+            user_id: &str,
+            lang: &str,
+            projection_version: i32,
+        ) -> anyhow::Result<Option<PersistedProjection>> {
+            self.deallocate_all().await?;
+            // The cursor gates the read: no cursor means nothing was ever
+            // folded, and a version mismatch means a fold INPUT changed
+            // meaning, so the stored rows are stale by definition.
+            let cursor = sqlx::query(
+                "SELECT folded_through_seq, folded_rows, max_occurred_at_ms
+                 FROM lemma_state_cursor
+                 WHERE user_id = $1 AND lang = $2 AND projection_version = $3",
+            )
+            .bind(user_id)
+            .bind(lang)
+            .bind(projection_version)
+            .fetch_optional(&self.pool)
+            .await?;
+            let Some(cursor) = cursor else { return Ok(None) };
+
+            let rows = sqlx::query(
+                "SELECT lemma, cards, surface_upper, surface_total,
+                        encountered_as, review_days, agg
+                 FROM lemma_state WHERE user_id = $1 AND lang = $2",
+            )
+            .bind(user_id)
+            .bind(lang)
+            .fetch_all(&self.pool)
+            .await?;
+
+            let mut out = Vec::with_capacity(rows.len());
+            for r in &rows {
+                out.push(crate::lemma_state::LemmaRow {
+                    lemma: r.get("lemma"),
+                    cards: serde_json::from_value(r.get("cards"))?,
+                    surface_upper: r.get::<i64, _>("surface_upper") as u64,
+                    surface_total: r.get::<i64, _>("surface_total") as u64,
+                    encountered_as: serde_json::from_value(r.get("encountered_as"))?,
+                    review_days: serde_json::from_value(r.get("review_days"))?,
+                    agg: serde_json::from_value(r.get("agg"))?,
+                });
+            }
+            Ok(Some(PersistedProjection {
+                rows: out,
+                folded_through_seq: cursor.get("folded_through_seq"),
+                folded_rows: cursor.get("folded_rows"),
+                max_occurred_at_ms: cursor.get("max_occurred_at_ms"),
+            }))
+        }
+
+        async fn lemma_state_save(
+            &self,
+            user_id: &str,
+            lang: &str,
+            projection: &PersistedProjection,
+            projection_version: i32,
+        ) -> anyhow::Result<()> {
+            self.deallocate_all().await?;
+            let mut tx = self.pool.begin().await?;
+
+            // Replace wholesale, in ONE transaction: the rows are a snapshot of
+            // a single fold, and a partial write would leave one fold's lemma
+            // state beside another fold's cursor — which reads as complete and
+            // is not. The cursor is written last, so a crash mid-write leaves
+            // no cursor and the next read simply re-folds.
+            sqlx::query("DELETE FROM lemma_state WHERE user_id = $1 AND lang = $2")
+                .bind(user_id)
+                .bind(lang)
+                .execute(&mut *tx)
+                .await?;
+
+            for row in &projection.rows {
+                sqlx::query(
+                    "INSERT INTO lemma_state
+                       (user_id, lang, lemma, cards, surface_upper, surface_total,
+                        encountered_as, review_days, agg)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                )
+                .bind(user_id)
+                .bind(lang)
+                .bind(&row.lemma)
+                .bind(serde_json::to_value(&row.cards)?)
+                .bind(row.surface_upper as i64)
+                .bind(row.surface_total as i64)
+                .bind(serde_json::to_value(&row.encountered_as)?)
+                .bind(serde_json::to_value(&row.review_days)?)
+                .bind(serde_json::to_value(&row.agg)?)
+                .execute(&mut *tx)
+                .await?;
+            }
+
+            sqlx::query(
+                "INSERT INTO lemma_state_cursor
+                   (user_id, lang, folded_through_seq, folded_rows,
+                    max_occurred_at_ms, projection_version, updated_at_ms)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7)
+                 ON CONFLICT (user_id, lang) DO UPDATE SET
+                   folded_through_seq = EXCLUDED.folded_through_seq,
+                   folded_rows        = EXCLUDED.folded_rows,
+                   max_occurred_at_ms = EXCLUDED.max_occurred_at_ms,
+                   projection_version = EXCLUDED.projection_version,
+                   updated_at_ms      = EXCLUDED.updated_at_ms",
+            )
+            .bind(user_id)
+            .bind(lang)
+            .bind(projection.folded_through_seq)
+            .bind(projection.folded_rows)
+            .bind(projection.max_occurred_at_ms)
+            .bind(projection_version)
+            .bind(savi_core::event::now_ms())
+            .execute(&mut *tx)
+            .await?;
+
+            tx.commit().await?;
+            Ok(())
         }
 
         async fn settings(
