@@ -156,13 +156,6 @@ async fn simulate_persists_and_serves_the_watchlist() {
     assert_eq!(detail["distributionAvailable"], true, "Spanish has frequency bands");
     assert_eq!(detail["watchGlossed"], false, "the parameter is echoed back");
     assert_eq!(detail["seededCount"], 0, "casa was already in the deck");
-    // The recall-delta pair (re-watch fix): casa is already on the ladder, so
-    // the whole benefit is reinforcement — nothing new.
-    assert_eq!(detail["newPerHour"].as_f64().unwrap(), 0.0, "{detail}");
-    assert!(
-        detail["reinforcedPerHour"].as_f64().unwrap() > 0.0,
-        "the refresh of casa counts: {detail}"
-    );
     let banded: i64 = detail["gainBands"]
         .as_array()
         .unwrap()
@@ -183,10 +176,6 @@ async fn simulate_persists_and_serves_the_watchlist() {
         "the list row must carry the glossing choice — it changes how knownRatio reads"
     );
     assert!(sims[0].get("gainBands").is_none(), "summaries carry no distribution: {list}");
-    assert!(
-        sims[0]["reinforcedPerHour"].as_f64().unwrap() > 0.0,
-        "the watchlist row carries the recall-delta pair: {list}"
-    );
 
     // The detail read matches what simulate returned.
     let (status, fetched) =
@@ -271,10 +260,6 @@ async fn settle_period_matures_seeded_words_under_a_real_review_habit() {
     assert_eq!(detail["seededCount"], 1, "oscuridad is new: {detail}");
     assert_eq!(detail["simDays"], 1, "the viewing plan itself is one day");
     assert_eq!(detail["gainedCount"], 1, "settle reviews mature it: {detail}");
-    assert!(
-        detail["newPerHour"].as_f64().unwrap() > 0.0,
-        "a brand-new word is New-bucket recall delta: {detail}"
-    );
 }
 
 #[tokio::test]

@@ -238,14 +238,6 @@ pub struct ShowSimulationRow {
     pub known_ratio: f64,
     pub gain_per_hour: f64,
     pub gained_count: i32,
-    /// Net expected-recall delta vs the counterfactual per runtime hour,
-    /// from lemmas with no prior card (re-watch fix). None = a legacy row
-    /// simulated before migration 0013 — clients fall back to
-    /// `gain_per_hour` until a re-run.
-    pub new_per_hour: Option<f64>,
-    /// Same delta from lemmas already on the ladder — the re-watch's
-    /// reinforcement value plus the (signed) review-displacement term.
-    pub reinforced_per_hour: Option<f64>,
     /// Corpus lemmas the show introduces (no prior card) — the
     /// pipeline-entry count beside the matured `gained_count`.
     pub seeded_count: i32,
@@ -842,9 +834,11 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ),
     ("0011_engagement_speech.sql", include_str!("../migrations/0011_engagement_speech.sql")),
     ("0012_subtitle_uploads.sql", include_str!("../migrations/0012_subtitle_uploads.sql")),
+    // Replaces the original 0013, which ADDed these columns (the short-lived
+    // v0.37.0 recall-delta headline) — see the migration file's comment.
     (
-        "0013_simulation_recall_deltas.sql",
-        include_str!("../migrations/0013_simulation_recall_deltas.sql"),
+        "0013_drop_simulation_recall_deltas.sql",
+        include_str!("../migrations/0013_drop_simulation_recall_deltas.sql"),
     ),
 ];
 
@@ -1552,10 +1546,9 @@ mod pg {
                 "INSERT INTO show_simulations
                    (id, user_id, lang, tmdb_id, season_number, title, poster_url, rating,
                     episode_count, total_runtime_minutes, known_ratio, gain_per_hour,
-                    new_per_hour, reinforced_per_hour,
                     gained_count, seeded_count, words_per_minute, speaking_ms, token_count,
                     reviews_per_day, view_minutes_per_day, watch_glossed, sim_days, created_at_ms)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)",
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)",
             )
             .bind(&row.id)
             .bind(user_id)
@@ -1569,8 +1562,6 @@ mod pg {
             .bind(row.total_runtime_minutes)
             .bind(row.known_ratio)
             .bind(row.gain_per_hour)
-            .bind(row.new_per_hour)
-            .bind(row.reinforced_per_hour)
             .bind(row.gained_count)
             .bind(row.seeded_count)
             .bind(row.words_per_minute)
@@ -1722,8 +1713,7 @@ mod pg {
     /// The `show_simulations` column list, shared by the list and get reads so
     /// the two can't drift.
     const SIM_COLUMNS: &str = "id, lang, tmdb_id, season_number, title, poster_url, rating, \
-         episode_count, total_runtime_minutes, known_ratio, gain_per_hour, new_per_hour, \
-         reinforced_per_hour, gained_count, \
+         episode_count, total_runtime_minutes, known_ratio, gain_per_hour, gained_count, \
          seeded_count, words_per_minute, speaking_ms, token_count, reviews_per_day, \
          view_minutes_per_day, watch_glossed, sim_days, created_at_ms";
 
@@ -1740,8 +1730,6 @@ mod pg {
             total_runtime_minutes: row.get("total_runtime_minutes"),
             known_ratio: row.get("known_ratio"),
             gain_per_hour: row.get("gain_per_hour"),
-            new_per_hour: row.get("new_per_hour"),
-            reinforced_per_hour: row.get("reinforced_per_hour"),
             gained_count: row.get("gained_count"),
             seeded_count: row.get("seeded_count"),
             words_per_minute: row.get("words_per_minute"),
@@ -1836,8 +1824,6 @@ mod tests {
             total_runtime_minutes: 510.0,
             known_ratio: 0.83,
             gain_per_hour: 6.2,
-            new_per_hour: Some(9.1),
-            reinforced_per_hour: Some(3.4),
             gained_count: 53,
             seeded_count: 210,
             words_per_minute: 131.0,

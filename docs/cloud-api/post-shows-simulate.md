@@ -47,8 +47,7 @@ Body limit: **8 MiB** (a long season of lemma counts exceeds axum's default).
   "id": "6f0b…", "lang": "es", "tmdbId": 70523, "seasonNumber": 1,
   "title": "Dark", "posterUrl": "…", "rating": 8.4, "genres": ["Drama", "Sci-Fi & Fantasy"],
   "episodeCount": 10, "totalRuntimeMinutes": 510.0,
-  "knownRatio": 0.831, "gainPerHour": 6.2, "newPerHour": 9.1, "reinforcedPerHour": 3.4,
-  "gainedCount": 53, "seededCount": 210,
+  "knownRatio": 0.831, "gainPerHour": 6.2, "gainedCount": 53, "seededCount": 210,
   "wordsPerMinute": 131.4, "speakingMs": 14810000, "tokenCount": 42310,
   "reviewsPerDay": 20.0, "viewMinutesPerDay": 60.0, "watchGlossed": true, "simDays": 9,
   "createdAtMs": 1785312000000,
@@ -62,8 +61,7 @@ Body limit: **8 MiB** (a long season of lemma counts exceeds axum's default).
 | Field | Notes |
 | --- | --- |
 | `knownRatio` | `[0,1]` token-weighted expected UN-glossed recall at watch time (red < 0.7 in the UI). The metric's definition is glossing-independent; the glossing switch changes the learning *dynamics* feeding it. |
-| `gainPerHour` | Show-attributable gained lemmas per RUNTIME hour — combined minus the reviews-only counterfactual, stability ≥ 21 days, **counted after a 60-day reviews-only settle period** (new words can't reach 21d inside a viewing window; see [`../show-simulation.md`](../show-simulation.md)). The headline on legacy rows; superseded by the recall-delta pair below. |
-| `newPerHour`, `reinforcedPerHour` | The headline pair since v0.37.0 (re-watch fix): net expected-recall delta vs the counterfactual at the horizon, per runtime hour, over the WHOLE deck — `new` from lemmas with no prior card, `reinforced` from ladder lemmas (a re-watch's sub-threshold refreshes + the signed review-displacement term). Clients display `new + reinforced` as the headline and sort on it. `null` on rows simulated before v0.37.0 — re-run to populate. See [`../show-simulation.md`](../show-simulation.md). |
+| `gainPerHour` | Show-attributable gained lemmas per RUNTIME hour — combined minus the reviews-only counterfactual, stability ≥ 21 days, **counted after a 60-day reviews-only settle period** (new words can't reach 21d inside a viewing window; see [`../show-simulation.md`](../show-simulation.md)). The headline metric. |
 | `seededCount` | New words the show introduces into the review pipeline (no prior card); `gainedCount` is the subset predicted to mature within the horizon. |
 | `wordsPerMinute` | Raw tokens ÷ merged speaking minutes (silences excluded). |
 | `distributionAvailable` | False for languages without frequency data (Japanese) — `gainBands`/`gainOffList` empty/0, core metrics still stand. |

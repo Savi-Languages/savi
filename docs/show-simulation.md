@@ -125,39 +125,6 @@ Each simulated day `d` (instant `t_d = nowMs + d·DAY_MS`):
   prior card at all (exclusions filtered) — the new words the show
   introduces into the review queue, of which `gained` is the subset predicted
   to mature within the horizon.
-- **The recall-delta pair** (`newRecallDelta` / `reinforcedRecallDelta`,
-  served per runtime hour as `newPerHour` / `reinforcedPerHour`) — the
-  **headline** since v0.37.0 (the re-watch fix, 2026-07-30). At the horizon
-  (end of settle, the same instant in both runs), sum over every
-  comprehension-ladder lemma — the WHOLE deck, not just the corpus — of
-  `P(recall | combined) − P(recall | counterfactual)`, in expected-word
-  units, split by start state:
-  - **New** — lemmas with no card at start (only watching seeds cards, so
-    these are always corpus words). A word ending at 55% recall that the
-    counterfactual never met contributes +0.55.
-  - **Reinforced** — lemmas already on the ladder. Carries the re-watch's
-    real value: learning-state words refreshed by watching but never drawn by
-    reviews cross no threshold, so `gained` is blind to them, while the
-    recall delta counts the partial progress continuously. Also carries the
-    (signed) **displacement** term from off-corpus lemmas: sessions rank the
-    whole deck, so a vocabulary-dense new show's seeded words crowd backlog
-    words out of review slots — mature-in-cf-only words are a real cost the
-    old corpus-restricted positive-only `gained` silently dropped
-    (`offCorpusRecallDelta` exposes the slice for diagnostics; it is not
-    persisted).
-
-  Why not "gains minus losses"? The baseline decay of an unrefreshed backlog
-  happens under EVERY show choice (it's in both runs), so it cancels — which
-  is what keeps the number positive in practice — and charging show A the
-  reinforcement show B would have provided depends on which alternative you
-  name; opportunity cost lives in comparing rows, not inside one row's
-  number. The structural requirement is only that each row's number be
-  complete: `new + reinforced` is, where `gained` under-credited re-watches
-  (sub-threshold progress discarded) and over-credited new shows
-  (displacement dropped). `gained` stays as the discrete "expected to reach
-  Known" set behind `gainedCount` and the distribution panel. Lemmas are
-  sorted before the float summation — HashMap order varies per instance and
-  float addition is order-sensitive, which would break byte-identical re-runs.
 - **`wordsPerMinute`** — raw tokens ÷ merged speaking minutes. Speaking time,
   not runtime: silences don't dilute the number, so a dense show reads fast
   even when it is half quiet.
