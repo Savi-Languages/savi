@@ -1751,6 +1751,28 @@ async fn a_cold_start_restores_the_fold_instead_of_replaying_the_log() {
     send(&warm.0, post("/v2/events", batch)).await;
     let (_, warm_body) = send(&warm.0, gloss_line("Yo no sabía nada.", &["sabía"])).await;
 
+    // Persisting is deliberately OFF the request path (awaiting it made every
+    // cold read wait for the whole write), so it is eventually consistent —
+    // wait for it to land rather than racing it.
+    let mut persisted = false;
+    for _ in 0..200 {
+        if savi_cloud::store::Store::lemma_state_load(
+            store.as_ref(),
+            "leon",
+            "es",
+            savi_cloud::lemma_state::PROJECTION_VERSION,
+        )
+        .await
+        .unwrap()
+        .is_some()
+        {
+            persisted = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(persisted, "the background persist never landed");
+
     // A NEW instance over the SAME store: empty memory, persisted rows present.
     let cold = app_sharing(store);
     let (status, cold_body) = send(&cold.0, gloss_line("Yo no sabía nada.", &["sabía"])).await;

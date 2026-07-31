@@ -1548,10 +1548,14 @@ mod pg {
                 // rounding on epoch milliseconds.
                 "SELECT started_at_ms - (((started_at_ms % $5) + $5) % $5) AS bucket_start,
                         kind, lang, source,
-                        SUM(engaged_ms)                     AS engaged_ms,
+                        -- ::bigint because SUM(bigint) yields NUMERIC in
+                        -- Postgres (it widens to avoid overflow), and decoding
+                        -- NUMERIC as i64 panics. MAX keeps its argument's type,
+                        -- so ended_at_ms needs no cast.
+                        SUM(engaged_ms)::bigint             AS engaged_ms,
                         MAX(ended_at_ms)                    AS ended_at_ms,
-                        SUM(speaking_ms)                    AS speaking_ms,
-                        SUM(spoken_token_count)             AS spoken_token_count
+                        SUM(speaking_ms)::bigint            AS speaking_ms,
+                        SUM(spoken_token_count)::bigint     AS spoken_token_count
                  FROM engagement_sessions
                  WHERE user_id = $1
                    AND started_at_ms >= $2 AND started_at_ms < $3

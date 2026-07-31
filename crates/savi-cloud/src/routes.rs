@@ -997,7 +997,19 @@ pub(crate) async fn projections(
     // whatever `streams_since` would report as the ceiling.
     let max_seq = state.store.streams_since(user, lang, i64::MIN).await?.max_seq;
     let projections = state.deck_cache.put(user, lang, deck, aggs, max_seq, rows, max_at, now);
-    persist(state, user, lang, &projections).await;
+    // Written in the BACKGROUND, never in the request path. Persisting a real
+    // deck is tens of thousands of rows across five tables, and awaiting that
+    // made every cold read wait for the whole write to Supabase before
+    // answering — the Words tab hung for minutes.
+    //
+    // Fire-and-forget is safe precisely because this is a cache: the reader
+    // already has its answer from memory, and if the write is lost the next
+    // cold start just folds from the log again.
+    let (bg_state, bg_user, bg_lang, bg_proj) =
+        (state.clone(), user.to_string(), lang.to_string(), projections.clone());
+    tokio::spawn(async move {
+        persist(&bg_state, &bg_user, &bg_lang, &bg_proj).await;
+    });
     Ok(projections)
 }
 

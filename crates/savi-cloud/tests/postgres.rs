@@ -324,3 +324,75 @@ async fn lemma_state_round_trips_on_real_postgres() {
     store.purge_user_events_and_projection(&user).await.unwrap();
     assert!(store.lemma_state_load(&user, "es", version).await.unwrap().is_none());
 }
+
+/// The engagement stats GROUP BY, against real Postgres (SV-26).
+///
+/// This existed only in `postgres_e2e.rs`, which additionally requires an HS256
+/// `SUPABASE_JWT_URL` that this deployment does not configure — so it always
+/// skipped, and a decode panic reached the founder instead: `SUM(bigint)`
+/// yields NUMERIC in Postgres, and decoding NUMERIC as i64 blows up. A test
+/// gated on more than it needs is a test that does not run.
+#[tokio::test]
+async fn engagement_rollup_decodes_on_real_postgres() {
+    let Some(store) = connect().await else {
+        eprintln!("DATABASE_URL unset — skipping engagement rollup Postgres test");
+        return;
+    };
+    let user = format!("it-eng-{}", uuid::Uuid::new_v4());
+    const T0: i64 = 1_753_189_200_000; // a 15-minute boundary
+    const BUCKET_MS: i64 = 900_000;
+
+    let session = |source: &str, at: i64, engaged: i64, speech: Option<(i64, i64)>| {
+        let mut s = savi_core::engagement::EngagementSession::new(
+            savi_core::engagement::ActivityKind::Watch,
+            "es",
+            engaged,
+            Some(source.to_string()),
+        );
+        s.started_at_ms = at;
+        s.ended_at_ms = at + engaged;
+        if let Some((ms, tokens)) = speech {
+            s.speaking_ms = Some(ms);
+            s.spoken_token_count = Some(tokens);
+        }
+        s
+    };
+
+    store
+        .ingest(
+            &user,
+            EventBatch {
+                sessions: vec![
+                    // Same bucket AND source → must merge.
+                    session("watch:ep1", T0, 60_000, Some((30_000, 90))),
+                    session("watch:ep1", T0 + 120_000, 30_000, Some((20_000, 60))),
+                    // Same bucket, different source → must NOT merge.
+                    session("watch:ep2", T0 + 180_000, 15_000, None),
+                ],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    // The decode itself is the regression: this panicked before the ::bigint casts.
+    let rolled = store
+        .sessions_rolled_up(&user, Some("es"), T0, T0 + BUCKET_MS, BUCKET_MS)
+        .await
+        .unwrap();
+
+    assert_eq!(rolled.len(), 2, "two sources in one bucket stay separable: {rolled:?}");
+    let total: i64 = rolled.iter().map(|s| s.engaged_ms).sum();
+    assert_eq!(total, 105_000, "SUM over the groups must equal the raw total");
+
+    let ep1 = rolled.iter().find(|s| s.source.as_deref() == Some("watch:ep1")).unwrap();
+    assert_eq!(ep1.engaged_ms, 90_000, "the two same-source sessions merged");
+    assert_eq!(ep1.started_at_ms, T0, "floored to the bucket start");
+    assert_eq!(ep1.speaking_ms, Some(50_000), "speech sums across the group");
+    assert_eq!(ep1.spoken_token_count, Some(150));
+
+    let ep2 = rolled.iter().find(|s| s.source.as_deref() == Some("watch:ep2")).unwrap();
+    assert_eq!(ep2.speaking_ms, None, "a group with no speech stays None, never 0");
+
+    store.purge_user_events_and_projection(&user).await.unwrap();
+}
