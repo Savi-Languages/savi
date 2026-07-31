@@ -255,3 +255,111 @@ async fn live_engagement_grouping_preserves_totals() {
     assert!(sources.contains(&"watch:ep1"), "topSources: {report}");
     assert!(sources.contains(&"watch:ep2"), "two apps in one bucket must stay separable: {report}");
 }
+
+/// The normalized `lemma_state` round trip against REAL Postgres (SV-26).
+///
+/// Migration 0015 replaced the JSONB columns with five child tables, so a fold
+/// is now decomposed on write and stitched back on read. That is the riskiest
+/// code in the cache and the in-memory suite cannot reach any of it — it stores
+/// `LemmaRow` directly and never touches SQL.
+///
+/// The assertion that matters: a SECOND instance over the same database, with
+/// an empty in-process cache, must answer identically to the one that folded —
+/// and must do it by RESTORING, not by replaying the log.
+#[tokio::test]
+async fn live_lemma_state_round_trips_through_postgres() {
+    let (Ok(url), Ok(secret)) =
+        (std::env::var("DATABASE_URL"), std::env::var("SUPABASE_JWT_URL"))
+    else {
+        eprintln!("DATABASE_URL / SUPABASE_JWT_URL unset — skipping live lemma_state e2e");
+        return;
+    };
+    if url.is_empty() || secret.is_empty() {
+        eprintln!("DATABASE_URL / SUPABASE_JWT_URL empty — skipping live lemma_state e2e");
+        return;
+    }
+
+    let store = Arc::new(PgStore::connect(&url).await.unwrap());
+    store.migrate().await.unwrap();
+    let build = || {
+        let state = Arc::new(AppState {
+            store: store.clone(),
+            deck_cache: Default::default(),
+            analyzers: AnalyzerRegistry::new(),
+            auth: Auth::Supabase { secret: secret.clone(), audience: "authenticated".into() },
+            drive: None,
+            ai: None,
+            posters: None,
+            shows: None,
+            subs: std::sync::Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
+        });
+        (build_router(state.clone()), state)
+    };
+
+    let user = format!("e2e-lemma-{}", uuid::Uuid::new_v4());
+    let jwt = mint(&secret, &user);
+    let auth = format!("Bearer {jwt}");
+    const T0: i64 = 1_753_189_200_000;
+
+    // Spanish, so the real analyzer lemmatizes: two encounters of a
+    // conjugation (exercising forms + exposure days) and a graded review
+    // (exercising the sense state and the review-day set).
+    let batch = serde_json::json!({
+        "encounters": [
+            {"id": uuid::Uuid::new_v4().to_string(), "lang":"es","surface":"sabía","reading":null,
+             "pos":null,"source":"episode:1:line:2","encounterContext":"glossed","gloss":"knew",
+             "occurredAtMs": T0, "createdAtMs": T0},
+            {"id": uuid::Uuid::new_v4().to_string(), "lang":"es","surface":"sabes","reading":null,
+             "pos":null,"source":"episode:1:line:9","occurredAtMs": T0 + 86_400_000,
+             "createdAtMs": T0 + 86_400_000}
+        ],
+        "actions": [
+            {"id": uuid::Uuid::new_v4().to_string(), "kind":"flagged","lang":"es","lemma":"nube",
+             "pos":null,"source":null,"intervalDays":null,
+             "occurredAtMs": T0 + 1000, "createdAtMs": T0 + 1000}
+        ]
+    });
+
+    let (warm_app, _) = build();
+    let (status, body) = send(
+        &warm_app,
+        Request::builder()
+            .method("POST")
+            .uri("/v2/events")
+            .header(header::AUTHORIZATION, &auth)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(batch.to_string()))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "ingest failed: {body}");
+
+    let read = |app: axum::Router, auth: String| async move {
+        send(
+            &app,
+            Request::builder()
+                .uri("/v2/words/es/list?limit=50")
+                .header(header::AUTHORIZATION, auth)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+    };
+
+    // Fold + persist.
+    let (status, warm) = read(warm_app, auth.clone()).await;
+    assert_eq!(status, StatusCode::OK, "warm read failed: {warm}");
+    assert!(warm["total"].as_u64().unwrap() > 0, "fixture produced no words: {warm}");
+
+    // A NEW instance over the SAME database: empty cache, rows on disk.
+    let (cold_app, cold_state) = build();
+    let (status, cold) = read(cold_app, auth).await;
+    assert_eq!(status, StatusCode::OK, "cold read failed: {cold}");
+
+    assert_eq!(cold, warm, "a restored projection must answer identically to the folded one");
+    assert_eq!(
+        cold_state.deck_cache.full_folds(&user, "es"),
+        0,
+        "the cold instance must RESTORE from lemma_state, not replay the log"
+    );
+}

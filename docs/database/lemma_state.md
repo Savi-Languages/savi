@@ -28,7 +28,7 @@ Collections are stored at their own natural grain in child tables, **not as JSON
 | `lemma_exposure_day` | `+ day` | Distinct UTC days with an exposure. |
 | `lemma_review_day` | `+ day` | Distinct UTC days graded on (`Deck::review_day_words`). |
 
-Two modelling notes worth keeping:
+Three modelling notes worth keeping:
 
 - **The day tables store sets, not counts.** Reads only want `exposure_days.len()`, but folding a batch forward has to know whether a day is *already* present — a count can't answer that.
 - **Exposure days and review days are separate tables.** One is passive contact, the other deliberate review; conflating them would inflate measured throughput.
