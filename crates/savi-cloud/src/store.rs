@@ -1801,10 +1801,30 @@ mod pg {
                 }
             }
 
+            // A cursor claiming folded events while NO lemma rows exist is
+            // torn state, not an empty deck — and serving it would be silently
+            // catastrophic: the delta path would fold only events above that
+            // watermark onto an EMPTY deck, and the completeness guard would
+            // pass (folded_rows + 0 == total), so a near-empty projection would
+            // look authoritative.
+            //
+            // Observed in the wild: migration 0015 originally dropped
+            // `lemma_state` on every startup but never the cursor, leaving
+            // exactly this shape. Re-folding is always correct, so prefer it.
+            let folded_rows: i64 = cursor.get("folded_rows");
+            let rows: Vec<_> = rows.into_values().collect();
+            if rows.is_empty() && folded_rows > 0 {
+                eprintln!(
+                    "savi: lemma_state cursor claims {folded_rows} folded events but no rows — \
+                     re-folding from the log"
+                );
+                return Ok(None);
+            }
+
             Ok(Some(PersistedProjection {
-                rows: rows.into_values().collect(),
+                rows,
                 folded_through_seq: cursor.get("folded_through_seq"),
-                folded_rows: cursor.get("folded_rows"),
+                folded_rows,
                 max_occurred_at_ms: cursor.get("max_occurred_at_ms"),
             }))
         }

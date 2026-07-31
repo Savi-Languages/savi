@@ -982,21 +982,26 @@ pub(crate) async fn projections(
 
     // Full fold: no cached deck, or a guard rejected the delta.
     state.deck_cache.note_full_fold(user, lang);
-    let (encs, acts, revs) = state.store.streams(user, lang).await?;
-    let deck = deck_over(state, lang, &encs, &revs);
+    // ONE fetch. `streams_since(i64::MIN)` IS the whole history, and it also
+    // returns the watermark and row count — which an earlier version refetched
+    // the entire log a second time to obtain, doubling the slowest thing a cold
+    // read does and hanging the Words tab on a large log.
+    let all = state.store.streams_since(user, lang, i64::MIN).await?;
+    let (encs, acts, revs) = &all.streams;
+    let deck = deck_over(state, lang, encs, revs);
     let mut aggs = HashMap::new();
     match state.analyzers.get(lang) {
-        Some(analyzer) => savi_core::vocab::aggregate_into(&mut aggs, lang, &encs, &acts, |e| {
+        Some(analyzer) => savi_core::vocab::aggregate_into(&mut aggs, lang, encs, acts, |e| {
             analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
         }),
-        None => savi_core::vocab::aggregate_into(&mut aggs, lang, &encs, &acts, |_| None),
+        None => savi_core::vocab::aggregate_into(&mut aggs, lang, encs, acts, |_| None),
     }
-    let rows = (encs.len() + acts.len() + revs.len()) as i64;
-    let max_at = latest_instant(&encs, &acts, &revs);
-    // A full fold consumed everything the store holds, so the watermark is
-    // whatever `streams_since` would report as the ceiling.
-    let max_seq = state.store.streams_since(user, lang, i64::MIN).await?.max_seq;
-    let projections = state.deck_cache.put(user, lang, deck, aggs, max_seq, rows, max_at, now);
+    // The store's own count, not the fetched lengths — it is what the delta
+    // path's completeness guard compares against, so they must agree.
+    let rows = all.total_rows;
+    let max_at = latest_instant(encs, acts, revs);
+    let projections =
+        state.deck_cache.put(user, lang, deck, aggs, all.max_seq, rows, max_at, now);
     // Written in the BACKGROUND, never in the request path. Persisting a real
     // deck is tens of thousands of rows across five tables, and awaiting that
     // made every cold read wait for the whole write to Supabase before
