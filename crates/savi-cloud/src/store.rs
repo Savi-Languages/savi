@@ -1100,6 +1100,12 @@ const MIGRATIONS: &[(&str, &str)] = &[
     // The materialised Level-2 projection (SV-26). A cache: both tables are
     // derivable from the event log and safe to TRUNCATE.
     ("0014_lemma_state.sql", include_str!("../migrations/0014_lemma_state.sql")),
+    // Replaces 0014's JSONB columns with real relational structure. Safe to
+    // drop-and-recreate: these tables are a cache, rebuilt from the log.
+    (
+        "0015_lemma_state_normalized.sql",
+        include_str!("../migrations/0015_lemma_state_normalized.sql"),
+    ),
 ];
 
 #[cfg(feature = "postgres")]
@@ -1573,30 +1579,119 @@ mod pg {
             .await?;
             let Some(cursor) = cursor else { return Ok(None) };
 
-            let rows = sqlx::query(
-                "SELECT lemma, cards, surface_upper, surface_total,
-                        encountered_as, review_days, agg
+            // One query per table, then stitch by lemma — five round trips for
+            // the whole projection regardless of its size.
+            let mut rows: std::collections::BTreeMap<String, crate::lemma_state::LemmaRow> =
+                Default::default();
+            for r in sqlx::query(
+                "SELECT lemma, surface_upper, surface_total, exposures,
+                        first_seen_ms, last_seen_ms, latest_known_at, latest_box_at
                  FROM lemma_state WHERE user_id = $1 AND lang = $2",
             )
             .bind(user_id)
             .bind(lang)
             .fetch_all(&self.pool)
-            .await?;
+            .await?
+            {
+                let lemma: String = r.get("lemma");
+                rows.insert(
+                    lemma.clone(),
+                    crate::lemma_state::LemmaRow {
+                        lemma,
+                        cards: Default::default(),
+                        surface_upper: r.get::<i64, _>("surface_upper") as u64,
+                        surface_total: r.get::<i64, _>("surface_total") as u64,
+                        encountered_as: Vec::new(),
+                        review_days: Vec::new(),
+                        agg: savi_core::vocab::LemmaAgg {
+                            exposures: r.get::<i64, _>("exposures") as u64,
+                            exposure_days: Default::default(),
+                            first_seen_ms: r.get("first_seen_ms"),
+                            last_seen_ms: r.get("last_seen_ms"),
+                            latest_known_at: r.get("latest_known_at"),
+                            latest_box_at: r.get("latest_box_at"),
+                        },
+                    },
+                );
+            }
 
-            let mut out = Vec::with_capacity(rows.len());
-            for r in &rows {
-                out.push(crate::lemma_state::LemmaRow {
-                    lemma: r.get("lemma"),
-                    cards: serde_json::from_value(r.get("cards"))?,
-                    surface_upper: r.get::<i64, _>("surface_upper") as u64,
-                    surface_total: r.get::<i64, _>("surface_total") as u64,
-                    encountered_as: serde_json::from_value(r.get("encountered_as"))?,
-                    review_days: serde_json::from_value(r.get("review_days"))?,
-                    agg: serde_json::from_value(r.get("agg"))?,
+            for r in sqlx::query(
+                "SELECT lemma, direction, sense_key, stability, difficulty,
+                        anchor_ms, reviews, exposure, label
+                 FROM lemma_sense_state WHERE user_id = $1 AND lang = $2",
+            )
+            .bind(user_id)
+            .bind(lang)
+            .fetch_all(&self.pool)
+            .await?
+            {
+                let Some(row) = rows.get_mut(&r.get::<String, _>("lemma")) else { continue };
+                let dir_raw: String = r.get("direction");
+                let Some(direction) = savi_core::review::Direction::parse(&dir_raw) else {
+                    continue;
+                };
+                let cards = row.cards.entry(direction).or_default();
+                let sense_key: String = r.get("sense_key");
+                cards.senses.insert(
+                    sense_key.clone(),
+                    savi_core::review::PairState {
+                        stability: r.get("stability"),
+                        difficulty: r.get("difficulty"),
+                        anchor_ms: r.get("anchor_ms"),
+                        reviews: r.get::<i32, _>("reviews") as u32,
+                    },
+                );
+                cards.exposure.insert(sense_key.clone(), r.get::<i64, _>("exposure") as u64);
+                if let Some(label) = r.get::<Option<String>, _>("label") {
+                    cards.labels.insert(sense_key, label);
+                }
+            }
+
+            for r in sqlx::query(
+                "SELECT lemma, surface, source, at_ms FROM lemma_form
+                 WHERE user_id = $1 AND lang = $2 ORDER BY lemma, position ASC",
+            )
+            .bind(user_id)
+            .bind(lang)
+            .fetch_all(&self.pool)
+            .await?
+            {
+                let Some(row) = rows.get_mut(&r.get::<String, _>("lemma")) else { continue };
+                row.encountered_as.push(savi_core::review::EncounterRef {
+                    surface: r.get("surface"),
+                    source: r.get("source"),
+                    at_ms: r.get("at_ms"),
                 });
             }
+
+            for r in sqlx::query(
+                "SELECT lemma, day FROM lemma_exposure_day WHERE user_id = $1 AND lang = $2",
+            )
+            .bind(user_id)
+            .bind(lang)
+            .fetch_all(&self.pool)
+            .await?
+            {
+                if let Some(row) = rows.get_mut(&r.get::<String, _>("lemma")) {
+                    row.agg.exposure_days.insert(r.get("day"));
+                }
+            }
+
+            for r in sqlx::query(
+                "SELECT lemma, day FROM lemma_review_day WHERE user_id = $1 AND lang = $2",
+            )
+            .bind(user_id)
+            .bind(lang)
+            .fetch_all(&self.pool)
+            .await?
+            {
+                if let Some(row) = rows.get_mut(&r.get::<String, _>("lemma")) {
+                    row.review_days.push(r.get("day"));
+                }
+            }
+
             Ok(Some(PersistedProjection {
-                rows: out,
+                rows: rows.into_values().collect(),
                 folded_through_seq: cursor.get("folded_through_seq"),
                 folded_rows: cursor.get("folded_rows"),
                 max_occurred_at_ms: cursor.get("max_occurred_at_ms"),
@@ -1618,30 +1713,157 @@ mod pg {
             // state beside another fold's cursor — which reads as complete and
             // is not. The cursor is written last, so a crash mid-write leaves
             // no cursor and the next read simply re-folds.
-            sqlx::query("DELETE FROM lemma_state WHERE user_id = $1 AND lang = $2")
-                .bind(user_id)
-                .bind(lang)
-                .execute(&mut *tx)
-                .await?;
+            for table in [
+                "lemma_state",
+                "lemma_sense_state",
+                "lemma_form",
+                "lemma_exposure_day",
+                "lemma_review_day",
+            ] {
+                sqlx::query(&format!("DELETE FROM {table} WHERE user_id = $1 AND lang = $2"))
+                    .bind(user_id)
+                    .bind(lang)
+                    .execute(&mut *tx)
+                    .await?;
+            }
 
+            // Column-per-vector + UNNEST: one statement per table however many
+            // lemmas there are. Row-at-a-time INSERTs would be thousands of
+            // round trips on a real deck.
+            let mut lemmas = Vec::new();
+            let (mut s_upper, mut s_total, mut exposures) = (Vec::new(), Vec::new(), Vec::new());
+            let (mut first_seen, mut last_seen) = (Vec::new(), Vec::new());
+            let (mut known_at, mut box_at) = (Vec::new(), Vec::new());
             for row in &projection.rows {
+                lemmas.push(row.lemma.clone());
+                s_upper.push(row.surface_upper as i64);
+                s_total.push(row.surface_total as i64);
+                exposures.push(row.agg.exposures as i64);
+                first_seen.push(row.agg.first_seen_ms);
+                last_seen.push(row.agg.last_seen_ms);
+                known_at.push(row.agg.latest_known_at);
+                box_at.push(row.agg.latest_box_at);
+            }
+            if !lemmas.is_empty() {
                 sqlx::query(
                     "INSERT INTO lemma_state
-                       (user_id, lang, lemma, cards, surface_upper, surface_total,
-                        encountered_as, review_days, agg)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                       (user_id, lang, lemma, surface_upper, surface_total, exposures,
+                        first_seen_ms, last_seen_ms, latest_known_at, latest_box_at)
+                     SELECT $1, $2, * FROM UNNEST($3::text[], $4::bigint[], $5::bigint[],
+                        $6::bigint[], $7::bigint[], $8::bigint[], $9::bigint[], $10::bigint[])",
                 )
                 .bind(user_id)
                 .bind(lang)
-                .bind(&row.lemma)
-                .bind(serde_json::to_value(&row.cards)?)
-                .bind(row.surface_upper as i64)
-                .bind(row.surface_total as i64)
-                .bind(serde_json::to_value(&row.encountered_as)?)
-                .bind(serde_json::to_value(&row.review_days)?)
-                .bind(serde_json::to_value(&row.agg)?)
+                .bind(&lemmas)
+                .bind(&s_upper)
+                .bind(&s_total)
+                .bind(&exposures)
+                .bind(&first_seen)
+                .bind(&last_seen)
+                .bind(&known_at)
+                .bind(&box_at)
                 .execute(&mut *tx)
                 .await?;
+            }
+
+            let (mut sl, mut sd, mut sk) = (Vec::new(), Vec::new(), Vec::new());
+            let (mut stab, mut diff, mut anchor) = (Vec::new(), Vec::new(), Vec::new());
+            let (mut revs, mut expo, mut labels) = (Vec::new(), Vec::new(), Vec::new());
+            for row in &projection.rows {
+                for (direction, cards) in &row.cards {
+                    for (key, state) in &cards.senses {
+                        sl.push(row.lemma.clone());
+                        sd.push(direction.as_str().to_string());
+                        sk.push(key.clone());
+                        stab.push(state.stability);
+                        diff.push(state.difficulty);
+                        anchor.push(state.anchor_ms);
+                        revs.push(state.reviews as i32);
+                        expo.push(cards.exposure.get(key).copied().unwrap_or(0) as i64);
+                        labels.push(cards.labels.get(key).cloned());
+                    }
+                }
+            }
+            if !sl.is_empty() {
+                sqlx::query(
+                    "INSERT INTO lemma_sense_state
+                       (user_id, lang, lemma, direction, sense_key, stability, difficulty,
+                        anchor_ms, reviews, exposure, label)
+                     SELECT $1, $2, * FROM UNNEST($3::text[], $4::text[], $5::text[],
+                        $6::float8[], $7::float8[], $8::bigint[], $9::int[], $10::bigint[],
+                        $11::text[])",
+                )
+                .bind(user_id)
+                .bind(lang)
+                .bind(&sl)
+                .bind(&sd)
+                .bind(&sk)
+                .bind(&stab)
+                .bind(&diff)
+                .bind(&anchor)
+                .bind(&revs)
+                .bind(&expo)
+                .bind(&labels)
+                .execute(&mut *tx)
+                .await?;
+            }
+
+            let (mut fl, mut fs, mut fp) = (Vec::new(), Vec::new(), Vec::new());
+            let (mut fsrc, mut fat) = (Vec::new(), Vec::new());
+            for row in &projection.rows {
+                for (i, form) in row.encountered_as.iter().enumerate() {
+                    fl.push(row.lemma.clone());
+                    fs.push(form.surface.clone());
+                    fp.push(i as i16);
+                    fsrc.push(form.source.clone());
+                    fat.push(form.at_ms);
+                }
+            }
+            if !fl.is_empty() {
+                sqlx::query(
+                    "INSERT INTO lemma_form (user_id, lang, lemma, surface, position, source, at_ms)
+                     SELECT $1, $2, * FROM UNNEST($3::text[], $4::text[], $5::smallint[],
+                        $6::text[], $7::bigint[])",
+                )
+                .bind(user_id)
+                .bind(lang)
+                .bind(&fl)
+                .bind(&fs)
+                .bind(&fp)
+                .bind(&fsrc)
+                .bind(&fat)
+                .execute(&mut *tx)
+                .await?;
+            }
+
+            for (table, pick) in [
+                ("lemma_exposure_day", true),
+                ("lemma_review_day", false),
+            ] {
+                let (mut dl, mut dd) = (Vec::new(), Vec::new());
+                for row in &projection.rows {
+                    let days: Vec<i64> = if pick {
+                        row.agg.exposure_days.iter().copied().collect()
+                    } else {
+                        row.review_days.clone()
+                    };
+                    for day in days {
+                        dl.push(row.lemma.clone());
+                        dd.push(day);
+                    }
+                }
+                if !dl.is_empty() {
+                    sqlx::query(&format!(
+                        "INSERT INTO {table} (user_id, lang, lemma, day)
+                         SELECT $1, $2, * FROM UNNEST($3::text[], $4::bigint[])"
+                    ))
+                    .bind(user_id)
+                    .bind(lang)
+                    .bind(&dl)
+                    .bind(&dd)
+                    .execute(&mut *tx)
+                    .await?;
+                }
             }
 
             sqlx::query(

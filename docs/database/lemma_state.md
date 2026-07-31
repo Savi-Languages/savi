@@ -5,7 +5,7 @@
 > The **materialised Level-2 projection** (SV-26): one row per lemma holding its complete folded state, plus a per-`(user, lang)` cursor saying how far the event log has been folded.
 
 - **Surface:** cloud (savi-cloud) — Postgres
-- **Migration:** `crates/savi-cloud/migrations/0014_lemma_state.sql`
+- **Migrations:** `0014_lemma_state.sql` (original), `0015_lemma_state_normalized.sql` (replaced its JSONB columns with the child tables below)
 - **Slicing / reassembly:** `crates/savi-cloud/src/lemma_state.rs`
 
 ## These are a cache, not a source of truth
@@ -16,19 +16,25 @@ Nothing in them is user data. They hold no review progress — graded reviews ar
 
 ## Why one row per lemma
 
-Every field of the folded projection is per-lemma once decomposed:
+Every field of the folded projection is per-lemma once decomposed — so the table name is literal. Nothing is deck-level **except** the watermark, which is why that lives on `lemma_state_cursor` rather than being duplicated onto every lemma row (where advancing it would become a full-table write).
 
-| Projection field | Keyed by | Column |
+Collections are stored at their own natural grain in child tables, **not as JSON**. An earlier revision (migration 0014) used JSONB for `cards`, `encountered_as`, `review_days` and `agg`; 0015 replaced it. JSON put a schema the database cannot check inside columns it cannot index: a field rename becomes a silent deserialization failure at read time instead of a migration, and querying anything inside means a JSON path expression rather than a column.
+
+| Table | Grain | Holds |
 | --- | --- | --- |
-| `Deck::cards` | `(lemma, direction)` | `cards` (JSONB, direction → `LemmaCards`) |
-| `Deck::surface_case` | `lemma` | `surface_upper` / `surface_total` |
-| `Deck::encountered_as` | `lemma` | `encountered_as` (JSONB) |
-| `Deck::review_day_words` | `(day, lemma)` | `review_days` (JSONB) |
-| `LemmaAgg` | `lemma` | `agg` (JSONB) |
+| `lemma_state` | `(user, lang, lemma)` | Scalars: the proper-noun counters (`Deck::surface_case`) and the `LemmaAgg` scalars. |
+| `lemma_sense_state` | `+ (direction, sense_key)` | The FSRS cards — stability, difficulty, anchor, reviews, per-sense exposure, label. This is the grain FSRS actually schedules at. |
+| `lemma_form` | `+ surface` | Distinct forms met, `position` preserving most-recent-first (`Deck::encountered_as`). |
+| `lemma_exposure_day` | `+ day` | Distinct UTC days with an exposure. |
+| `lemma_review_day` | `+ day` | Distinct UTC days graded on (`Deck::review_day_words`). |
 
-So the table name is literal — nothing in the projection is deck-level **except** the watermark, which is why that lives on `lemma_state_cursor` rather than being duplicated onto every lemma row (where advancing it would become a full-table write).
+Two modelling notes worth keeping:
 
-Collection-valued parts are JSONB rather than child tables: they are read and written whole, always for one lemma at a time, and never queried inside.
+- **The day tables store sets, not counts.** Reads only want `exposure_days.len()`, but folding a batch forward has to know whether a day is *already* present — a count can't answer that.
+- **Exposure days and review days are separate tables.** One is passive contact, the other deliberate review; conflating them would inflate measured throughput.
+- **Nullable means absent, not zero.** `first_seen_ms`, `latest_known_at` and `latest_box_at` are `Option` in Rust, and `0` would classify as an instant at the epoch rather than "no evidence yet".
+
+Writes replace a `(user, lang)` slice wholesale in one transaction, batched with `UNNEST` — one statement per table however many lemmas there are, rather than thousands of round trips. The cursor is written **last**, so a crash mid-write leaves no cursor and the next read simply re-folds.
 
 ## `lemma_state_cursor`
 

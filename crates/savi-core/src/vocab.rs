@@ -235,18 +235,23 @@ const DAY_MS: i64 = 86_400_000;
 /// line, not a materialised map of the whole vocabulary.
 #[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct LemmaAgg {
-    /// `pub` so the projection can be persisted and restored verbatim
-    /// (savi-cloud `lemma_state`); still written only by the fold.
+    /// Every field is `pub` so the projection can be persisted into real
+    /// relational columns and rebuilt verbatim (savi-cloud `lemma_state`).
+    /// Still written only by the fold — public here means "readable and
+    /// reconstructible", not "mutable by anyone".
     pub exposures: u64,
-    exposure_days: BTreeSet<i64>,
+    /// Distinct UTC days with an exposure. A SET, not a count: the count is
+    /// what reads want (`exposure_days.len()`), but folding a new batch
+    /// forward has to know whether a day is already present.
+    pub exposure_days: BTreeSet<i64>,
     /// Earliest instant this lemma appears anywhere in the log — the moment it
     /// entered the vocabulary, which is what a "words gained" rate counts.
     /// `None` until the first event, so a lemma known only from an import with
     /// no timestamp doesn't claim to have been met at the epoch.
-    first_seen_ms: Option<i64>,
-    last_seen_ms: i64,
-    latest_known_at: Option<i64>,
-    latest_box_at: Option<i64>,
+    pub first_seen_ms: Option<i64>,
+    pub last_seen_ms: i64,
+    pub latest_known_at: Option<i64>,
+    pub latest_box_at: Option<i64>,
 }
 
 impl LemmaAgg {
