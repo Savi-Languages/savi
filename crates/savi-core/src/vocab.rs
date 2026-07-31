@@ -233,9 +233,11 @@ const DAY_MS: i64 = 86_400_000;
 /// Public so a caller can HOLD them across reads (SV-26) and re-derive one
 /// lemma's bucket on demand — `POST /v2/gloss` needs ~10 lemmas per subtitle
 /// line, not a materialised map of the whole vocabulary.
-#[derive(Default, Clone)]
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct LemmaAgg {
-    exposures: u64,
+    /// `pub` so the projection can be persisted and restored verbatim
+    /// (savi-cloud `lemma_state`); still written only by the fold.
+    pub exposures: u64,
     exposure_days: BTreeSet<i64>,
     /// Earliest instant this lemma appears anywhere in the log — the moment it
     /// entered the vocabulary, which is what a "words gained" rate counts.

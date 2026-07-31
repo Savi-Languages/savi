@@ -16,6 +16,7 @@ pub mod frequency;
 pub mod gloss;
 pub mod google;
 pub mod keys;
+pub mod lemma_state;
 pub mod opensubs;
 pub mod posters;
 pub mod routes;

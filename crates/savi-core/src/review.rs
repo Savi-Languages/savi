@@ -232,7 +232,7 @@ pub fn normalize_sense_key(gloss: &str) -> String {
 pub const UNKNOWN_SENSE: &str = "";
 
 /// Per-card FSRS memory state (derived by replay, never stored).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PairState {
     /// Stability: days until retrievability decays to 90%.
     pub stability: f64,
@@ -375,7 +375,7 @@ impl PairState {
 }
 
 /// One card of a lemma: its per-sense states in one direction.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct LemmaCards {
     /// sense_key → state.
     pub senses: HashMap<String, PairState>,
@@ -390,7 +390,7 @@ pub const MAX_FORM_VARIANTS: usize = 8;
 
 /// One encounter behind a card — what to PROMPT with, as opposed to the lemma
 /// the card is keyed and scheduled by.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct EncounterRef {
     /// The surface as captured: `mía`, not `mío`.
     pub surface: String,
@@ -436,7 +436,9 @@ pub struct Deck {
     /// rewarding the user with a "faster" pace for failing more. Throughput
     /// means *distinct words cleared per day*, which is what the estimate is
     /// actually about.
-    review_day_words: std::collections::HashSet<(i64, String)>,
+    /// `pub` so the projection can be persisted and restored verbatim
+    /// (savi-cloud `lemma_state`); still written only by the fold.
+    pub review_day_words: std::collections::HashSet<(i64, String)>,
 }
 
 impl Deck {
