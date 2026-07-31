@@ -6,32 +6,35 @@
 -- failure at read time instead of a migration, and `WHERE` on anything inside
 -- them means a JSON path expression rather than a column.
 --
--- These tables hold a CACHE (see lemma_state.md), so the safe move is to drop
--- and recreate rather than convert: nothing here is a source of truth, and
--- everything rebuilds from the event log on the next read. A separate migration
--- rather than an edit to 0014 because 0014 may already have been applied by a
--- `dev:local --db` run.
-DROP TABLE IF EXISTS lemma_state;
+-- A separate migration rather than an edit to 0014, because 0014 may already
+-- have been applied by a `dev:local --db` run.
+--
+-- IDEMPOTENT, because `migrate()` re-runs EVERY migration on EVERY startup —
+-- there is no applied-migrations table, which is why every file here uses
+-- `IF NOT EXISTS`. An earlier draft of this migration opened with
+-- `DROP TABLE lemma_state`, which meant every boot, deploy and Cloud Run cold
+-- start silently wiped the persisted projection — destroying the whole point of
+-- storing it, since the restore would always find nothing.
+--
+-- So: alter the 0014 table in place rather than replacing it. Rows written
+-- under the old JSONB shape keep NULL/default values in the new columns, and
+-- are NOT deleted here (a DELETE would re-run every startup too). They are
+-- unreachable instead: `PROJECTION_VERSION` moved to 2, so every cursor
+-- written under the old shape fails the version check and its rows are
+-- replaced wholesale by the next save. That is exactly what the version is for.
+ALTER TABLE lemma_state
+    DROP COLUMN IF EXISTS cards,
+    DROP COLUMN IF EXISTS encountered_as,
+    DROP COLUMN IF EXISTS review_days,
+    DROP COLUMN IF EXISTS agg;
 
--- One row per lemma: the scalars. Collections live in the child tables below,
--- at their own natural grain.
-CREATE TABLE IF NOT EXISTS lemma_state (
-    user_id         TEXT   NOT NULL,
-    lang            TEXT   NOT NULL,
-    lemma           TEXT   NOT NULL,
-    -- The ES proper-noun heuristic's counters (Deck::surface_case).
-    surface_upper   BIGINT NOT NULL DEFAULT 0,
-    surface_total   BIGINT NOT NULL DEFAULT 0,
-    -- The vocab aggregates every bucket is derived from (LemmaAgg). NULLable
-    -- where the Rust type is Option: "no known-evidence yet" is genuinely
-    -- absent, and 0 would classify as an instant at the epoch.
-    exposures       BIGINT NOT NULL DEFAULT 0,
-    first_seen_ms   BIGINT,
-    last_seen_ms    BIGINT NOT NULL DEFAULT 0,
-    latest_known_at BIGINT,
-    latest_box_at   BIGINT,
-    PRIMARY KEY (user_id, lang, lemma)
-);
+ALTER TABLE lemma_state
+    ADD COLUMN IF NOT EXISTS exposures       BIGINT NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS first_seen_ms   BIGINT,
+    ADD COLUMN IF NOT EXISTS last_seen_ms    BIGINT NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS latest_known_at BIGINT,
+    ADD COLUMN IF NOT EXISTS latest_box_at   BIGINT;
+
 
 -- The scheduled cards: one row per sense pair, which is the grain FSRS
 -- actually schedules at. `label` is NULLable — a sense can be exposed before

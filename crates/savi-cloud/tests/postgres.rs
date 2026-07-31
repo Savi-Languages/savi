@@ -196,3 +196,131 @@ async fn session_speech_stats_roundtrip_on_real_postgres() {
     assert_eq!(rows[0].gloss_mode, Some(GlossMode::Glossed));
     assert_eq!((rows[1].speaking_ms, rows[1].gloss_mode), (None, None), "NULL stays NULL");
 }
+
+/// The normalized `lemma_state` round trip, against real Postgres (SV-26).
+///
+/// Migration 0015 decomposes a fold across five tables on write and stitches it
+/// back on read. Nothing else covers that SQL: the in-memory suite stores
+/// `LemmaRow` directly, and the HTTP-level e2e suite additionally needs an
+/// HS256 `SUPABASE_JWT_URL` that this deployment does not configure (it uses
+/// JWKS/ES256), so it always skips. This needs only DATABASE_URL, because the
+/// thing under test is the SQL, not the auth path.
+#[tokio::test]
+async fn lemma_state_round_trips_on_real_postgres() {
+    let Some(store) = connect().await else {
+        eprintln!("DATABASE_URL unset — skipping lemma_state Postgres test");
+        return;
+    };
+    let user = format!("it-lemma-{}", uuid::Uuid::new_v4());
+    let version = savi_cloud::lemma_state::PROJECTION_VERSION;
+
+    // Absent until something is written.
+    assert!(store.lemma_state_load(&user, "es", version).await.unwrap().is_none());
+
+    // A projection exercising every child table: two directions of cards with
+    // distinct senses, several forms, and both day sets.
+    let mut cards = std::collections::HashMap::new();
+    let mut comprehension = savi_core::review::LemmaCards::default();
+    comprehension.senses.insert(
+        "to know".into(),
+        savi_core::review::PairState {
+            stability: 12.5,
+            difficulty: 6.25,
+            anchor_ms: 1_753_189_200_000,
+            reviews: 3,
+        },
+    );
+    comprehension.exposure.insert("to know".into(), 7);
+    comprehension.labels.insert("to know".into(), "to know".into());
+    cards.insert(savi_core::review::Direction::Comprehension, comprehension);
+
+    let mut production = savi_core::review::LemmaCards::default();
+    production.senses.insert(
+        "saber".into(),
+        savi_core::review::PairState {
+            stability: 1.0,
+            difficulty: 5.0,
+            anchor_ms: 1_753_189_300_000,
+            reviews: 0,
+        },
+    );
+    production.exposure.insert("saber".into(), 1);
+    // No label for this sense — the column is nullable on purpose.
+    cards.insert(savi_core::review::Direction::Production, production);
+
+    let row = savi_cloud::lemma_state::LemmaRow {
+        lemma: "saber".into(),
+        cards,
+        surface_upper: 2,
+        surface_total: 9,
+        encountered_as: vec![
+            savi_core::review::EncounterRef {
+                surface: "sabía".into(),
+                source: Some("episode:1:line:2".into()),
+                at_ms: 1_753_189_200_000,
+            },
+            savi_core::review::EncounterRef {
+                surface: "sabes".into(),
+                source: None, // nullable source
+                at_ms: 1_753_100_000_000,
+            },
+        ],
+        review_days: vec![20_291, 20_293],
+        agg: savi_core::vocab::LemmaAgg {
+            exposures: 9,
+            exposure_days: [20_290i64, 20_291, 20_295].into_iter().collect(),
+            first_seen_ms: Some(1_753_000_000_000),
+            last_seen_ms: 1_753_189_200_000,
+            latest_known_at: None, // stays absent, not 0
+            latest_box_at: Some(1_753_189_100_000),
+        },
+    };
+    let saved = savi_cloud::store::PersistedProjection {
+        rows: vec![row.clone()],
+        folded_through_seq: 4242,
+        folded_rows: 17,
+        max_occurred_at_ms: 1_753_189_200_000,
+    };
+    store.lemma_state_save(&user, "es", &saved, version).await.unwrap();
+
+    let loaded = store.lemma_state_load(&user, "es", version).await.unwrap().expect("saved");
+    assert_eq!(loaded.folded_through_seq, 4242);
+    assert_eq!(loaded.folded_rows, 17);
+    assert_eq!(loaded.max_occurred_at_ms, 1_753_189_200_000);
+    assert_eq!(loaded.rows.len(), 1);
+
+    let got = &loaded.rows[0];
+    assert_eq!(got.lemma, "saber");
+    assert_eq!((got.surface_upper, got.surface_total), (2, 9));
+    // Form ORDER is meaning, not decoration — it drives prompt rotation.
+    assert_eq!(
+        got.encountered_as.iter().map(|f| f.surface.as_str()).collect::<Vec<_>>(),
+        vec!["sabía", "sabes"]
+    );
+    assert_eq!(got.encountered_as[1].source, None, "a null source must stay None");
+    assert_eq!(got.review_days, vec![20_291, 20_293]);
+    assert_eq!(got.agg.exposures, 9);
+    assert_eq!(got.agg.exposure_days, row.agg.exposure_days);
+    assert_eq!(got.agg.first_seen_ms, Some(1_753_000_000_000));
+    assert_eq!(got.agg.latest_known_at, None, "absent must not come back as 0");
+    assert_eq!(got.agg.latest_box_at, Some(1_753_189_100_000));
+
+    let comp = &got.cards[&savi_core::review::Direction::Comprehension];
+    assert_eq!(comp.senses["to know"].stability, 12.5);
+    assert_eq!(comp.senses["to know"].reviews, 3);
+    assert_eq!(comp.exposure["to know"], 7);
+    assert_eq!(comp.labels["to know"], "to know");
+    let prod = &got.cards[&savi_core::review::Direction::Production];
+    assert!(prod.labels.is_empty(), "a sense with no label must not invent one");
+
+    // A newer rule set must not serve rows folded under the old one.
+    assert!(store.lemma_state_load(&user, "es", version + 1).await.unwrap().is_none());
+
+    // A re-save REPLACES rather than accumulating.
+    store.lemma_state_save(&user, "es", &saved, version).await.unwrap();
+    let again = store.lemma_state_load(&user, "es", version).await.unwrap().unwrap();
+    assert_eq!(again.rows.len(), 1, "a second save must replace, not duplicate");
+
+    store.purge_user_events_and_projection(&user).await.unwrap();
+    assert!(store.lemma_state_load(&user, "es", version).await.unwrap().is_none());
+}

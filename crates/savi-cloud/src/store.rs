@@ -1240,6 +1240,48 @@ mod pg {
         }
     }
 
+    impl PgStore {
+    /// Delete one user's event log and materialised projection.
+    ///
+    /// Exists for the live e2e suite, which writes to a REAL database and
+    /// must not accumulate rows across runs. Deliberately NOT on the
+    /// `Store` trait: the event log is append-only by product design, and
+    /// a delete belongs to operations, not to the projection path.
+    ///
+    /// **Scope is exactly what the e2e tests create** — the three event
+    /// streams, engagement sessions, and the lemma_state family. This is
+    /// NOT account deletion: settings, drive tokens, API keys and show
+    /// simulations are untouched, and calling it that would be a lie a
+    /// future reader might rely on.
+    ///
+    /// Matches `user_id` by EQUALITY, never a prefix or `LIKE` pattern —
+    /// a wildcard here could reach a real account whose id merely starts
+    /// the same way. The caller passes the exact id it generated.
+    pub async fn purge_user_events_and_projection(&self, user_id: &str) -> anyhow::Result<()> {
+        self.deallocate_all().await?;
+        let mut tx = self.pool.begin().await?;
+        for table in [
+            "token_encounters",
+            "learning_actions",
+            "review_events",
+            "engagement_sessions",
+            "lemma_state",
+            "lemma_sense_state",
+            "lemma_form",
+            "lemma_exposure_day",
+            "lemma_review_day",
+            "lemma_state_cursor",
+        ] {
+            sqlx::query(&format!("DELETE FROM {table} WHERE user_id = $1"))
+                .bind(user_id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+    }
+
     #[async_trait]
     impl Store for PgStore {
         async fn ingest(&self, user_id: &str, batch: EventBatch) -> anyhow::Result<PushResponse> {

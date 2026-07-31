@@ -62,10 +62,10 @@ async fn live_auth_and_postgres_roundtrip() {
         return;
     }
 
-    let store = PgStore::connect(&url).await.unwrap();
+    let store = Arc::new(PgStore::connect(&url).await.unwrap());
     store.migrate().await.unwrap();
     let state = Arc::new(AppState {
-        store: Arc::new(store),
+        store: store.clone(),
         deck_cache: Default::default(),
         analyzers: AnalyzerRegistry::new(),
         auth: Auth::Supabase { secret: secret.clone(), audience: "authenticated".into() },
@@ -142,8 +142,14 @@ async fn live_auth_and_postgres_roundtrip() {
         .filter_map(|s| s["lemma"].as_str())
         .collect();
     assert!(box_lemmas.contains(&"黙秘"), "report: {report}");
-}
 
+    // Leave the shared database as we found it. Keyed on the EXACT id this run
+    // generated — never a prefix — so no real account can be reached.
+    //
+    // Only on success: a failing assert panics before this line, deliberately
+    // leaving the rows behind for inspection.
+    store.purge_user_events_and_projection(&user).await.unwrap();
+}
 /// The engagement stats read against REAL Postgres (SV-26).
 ///
 /// This path has no other coverage: the store-side `GROUP BY` lives only in
@@ -168,10 +174,10 @@ async fn live_engagement_grouping_preserves_totals() {
         return;
     }
 
-    let store = PgStore::connect(&url).await.unwrap();
+    let store = Arc::new(PgStore::connect(&url).await.unwrap());
     store.migrate().await.unwrap();
     let state = Arc::new(AppState {
-        store: Arc::new(store),
+        store: store.clone(),
         deck_cache: Default::default(),
         analyzers: AnalyzerRegistry::new(),
         auth: Auth::Supabase { secret: secret.clone(), audience: "authenticated".into() },
@@ -254,8 +260,14 @@ async fn live_engagement_grouping_preserves_totals() {
         report["topSources"].as_array().unwrap().iter().filter_map(|s| s["source"].as_str()).collect();
     assert!(sources.contains(&"watch:ep1"), "topSources: {report}");
     assert!(sources.contains(&"watch:ep2"), "two apps in one bucket must stay separable: {report}");
-}
 
+    // Leave the shared database as we found it. Keyed on the EXACT id this run
+    // generated — never a prefix — so no real account can be reached.
+    //
+    // Only on success: a failing assert panics before this line, deliberately
+    // leaving the rows behind for inspection.
+    store.purge_user_events_and_projection(&user).await.unwrap();
+}
 /// The normalized `lemma_state` round trip against REAL Postgres (SV-26).
 ///
 /// Migration 0015 replaced the JSONB columns with five child tables, so a fold
@@ -362,4 +374,11 @@ async fn live_lemma_state_round_trips_through_postgres() {
         0,
         "the cold instance must RESTORE from lemma_state, not replay the log"
     );
+
+    // Leave the shared database as we found it. Keyed on the EXACT id this run
+    // generated — never a prefix — so no real account can be reached.
+    //
+    // Only on success: a failing assert panics before this line, deliberately
+    // leaving the rows behind for inspection.
+    store.purge_user_events_and_projection(&user).await.unwrap();
 }

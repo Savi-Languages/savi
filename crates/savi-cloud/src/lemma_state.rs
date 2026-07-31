@@ -43,7 +43,12 @@ use serde::{Deserialize, Serialize};
 /// re-derives for free — un-stopwording nine words (v0.16.0) fixed every
 /// affected lemma with no migration — and a stored fold silently keeps the old
 /// answer instead. The version check turns "silently stale" into "rebuilt".
-pub const PROJECTION_VERSION: i32 = 1;
+/// **2** — migration 0015 replaced 0014's JSONB columns with real relational
+/// ones. Rows written under the old shape survive in the table (deleting them
+/// in the migration would re-run on every startup, since `migrate()` has no
+/// applied-migrations tracking) but their cursor now fails this check, so they
+/// are unreachable and get replaced wholesale by the next save.
+pub const PROJECTION_VERSION: i32 = 2;
 
 /// One lemma's complete folded state — the row shape of `lemma_state`.
 #[derive(Serialize, Deserialize, Clone)]
