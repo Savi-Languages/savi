@@ -999,6 +999,9 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0013_drop_simulation_recall_deltas.sql",
         include_str!("../migrations/0013_drop_simulation_recall_deltas.sql"),
     ),
+    // The materialised Level-2 projection (SV-26). A cache: both tables are
+    // derivable from the event log and safe to TRUNCATE.
+    ("0014_lemma_state.sql", include_str!("../migrations/0014_lemma_state.sql")),
 ];
 
 #[cfg(feature = "postgres")]
