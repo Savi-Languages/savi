@@ -1,0 +1,20 @@
+{
+  "_comment": "The ACTIVE depth weights (savi_core::review::DepthWeights). Produced by `cargo run -p savi-cloud --bin train-weights` (SV-23) and committed by a human after reading the report. Parameters the fit could not identify keep their DepthWeights::ANCHORED value. Omitted fields fall back to ANCHORED.",
+  "weights": {
+    "bareRead": 0.2,
+    "bareHeard": 0.2,
+    "bareRelisten": 0.2,
+    "reviewAudio": 0.2,
+    "glossed": 0.1,
+    "hoverGlossed": 0.2,
+    "lineIncidental": 0.04,
+    "crossFromComprehension": 0.5,
+    "crossFromProduction": 1.0,
+    "hoverDifficultyStep": 0.25,
+    "passiveSeedStability": 0.4872
+  },
+  "provenance": {
+    "source": "anchored",
+    "note": "Hand-set from the retrieval-practice literature; no fit adopted yet. Identical to DepthWeights::ANCHORED."
+  }
+}

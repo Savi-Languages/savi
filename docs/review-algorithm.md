@@ -38,13 +38,26 @@ S′ = S · (1 + w · (SInc(S, D, R) − 1))
 
 with one config vector of weights (`DepthWeights`, `review.rs`):
 
-| Event | w | Anchor reset | Difficulty |
-| --- | --- | --- | --- |
-| bare encounter | **0.20 · R** | **partial** — anchor moves toward now by fraction R | unchanged |
-| inline-gloss encounter | 0.10 | full | unchanged |
-| hover-gloss encounter | 0.20 | full | +25% of the "Again" step (weak evidence of failed retrieval) |
-| comprehension review → production pair | 0.50 | full | unchanged |
-| production review → comprehension pair | 1.00 | full | unchanged |
+| Event | Parameter | w | Anchor reset | Difficulty |
+| --- | --- | --- | --- | --- |
+| bare, read on screen (`watch:`) | `bare_read` | **0.20 · R** | **partial** — anchor moves toward now by fraction R | unchanged |
+| bare, heard in ambient audio (`ambient:`) | `bare_heard` | **0.20 · R** | partial | unchanged |
+| bare, heard in the re-listen player (`episode:`) | `bare_relisten` | **0.20 · R** | partial | unchanged |
+| the card's own word played aloud in a review | `review_audio` | **0.20 · R** | partial | unchanged |
+| inline-gloss encounter | `glossed` | 0.10 | full | unchanged |
+| hover-gloss encounter | `hover_glossed` | 0.20 | full | +25% of the "Again" step (`hover_difficulty_step`) |
+| a word co-occurring in a played example line | `line_incidental` | 0.04 · R | partial | unchanged |
+| comprehension review → production pair | `cross_from_comprehension` | 0.50 | full | unchanged |
+| production review → comprehension pair | `cross_from_production` | 1.00 | full | unchanged |
+
+Plus one parameter that is not a fraction: **`passive_seed_stability`** (0.4872
+days) — the stability a card is seeded with the first time it is met passively,
+before any grade exists. It was hard-coded until SV-23 found it to be the term
+that actually dominates predictions about passively-met words; see *Fitting the
+depth weights* below.
+
+The three-way `bare` split routes on the encounter's **source prefix** at Level
+2, so the whole historical log reclassifies without touching an immutable row.
 
 Explicit ratings apply the full FSRS update. Sense attribution: labeled encounters reinforce **their** pair; bare encounters reinforce all pairs of the lemma. Receptive encounters reinforce both directions (documented simplification).
 
@@ -164,9 +177,93 @@ Per-lemma **proficiency** = exposure-weighted mean retrievability of the compreh
 
 `Deck::fold` + `assemble_session` are pure: callers pass `now_ms` and the shuffle seed. The cloud seeds with `user-hash ⊕ epoch-day`, so a session is stable within a day and rotates across days.
 
+## Fitting the depth weights (SV-23)
+
+The weights above are **hand-set**, and `crates/savi-cloud/src/train/` exists to
+check them against evidence. Every explicit rating is a ground-truth
+observation: the model predicted retrievability `R`, and the user either
+recalled (`rating >= 2`) or did not. Minimizing the log-loss of `R` against
+those outcomes is a well-posed few-parameter fit — unlike refitting the
+17-weight FSRS vector, which stays at the pre-trained defaults.
+
+```sh
+set -a && . crates/savi-cloud/.env && set +a
+cargo run --release -p savi-cloud --features postgres --bin train-weights -- --lang es
+```
+
+Read-only against Postgres, snapshot-bounded at a fixed `events_seq` so a run
+reproduces. It prints a report and recommends; a human commits
+`crates/savi-core/data/depth_weights.json`. There is no admin endpoint and no
+new table — weights move through code review and deploy.
+
+**Two vectors, deliberately.** `DepthWeights::ANCHORED` is the hand-set,
+literature-reasoned column above; it moves only by human decision and is what
+every scheduler test asserts against. `DepthWeights::default()` is the
+**active** vector, parsed from `data/depth_weights.json`. They are currently
+identical — no fit has been adopted.
+
+### The `bare` split
+
+`bare` became three weights, routed on the encounter's **source prefix** at
+Level 2: `bare_read` (`watch:`), `bare_heard` (`ambient:`), `bare_relisten`
+(`episode:`), plus `review_audio` for the card's own read-out. Routing at Level
+2 rather than minting new `EncounterContext` variants reclassifies the entire
+existing log for free — historical rows are all written as `bare` and events are
+immutable, so new contexts would reclassify nothing. Same division of
+responsibility as the `plausible_instant` filter.
+
+### How it decides what it may fit
+
+A free parameter always lowers training loss, so "the loss went down" is not
+evidence. Summed log-loss is a negative log-likelihood, so the harness uses the
+standard **likelihood-ratio test** on nested models (pinned vs free):
+`2·(LL₁ − LL₀) ~ χ²(1)`, Bonferroni-corrected across the eleven tests to a bar
+of **7.88**. Forward stepwise selection frees one parameter at a time until
+nothing clears the bar. Everything else keeps its ANCHORED value. Adoption
+needs a further gate: 5-fold cross-validation **grouped by card** must beat
+anchored by more than one standard error.
+
+### What the first run found (2026-07-31, 1,061 ratings, 615 usable)
+
+The run **halts** rather than fitting: the anchored model scores 1.243 nats
+against a base-rate constant's 0.652. A model with the whole event history in
+front of it that loses to a single number has a problem no weight tuning
+fixes, so the harness reports and stops (`--force` fits anyway, for diagnosis,
+and still never adopts).
+
+The diagnosis is specific, and it is not the depth weights:
+
+- **Stability at review time is 0.49 days at p25, median AND p75** — the seed,
+  unmoved. Passive encounters cluster in time, each moves the anchor nearly to
+  now, so the next one sees `r ≈ 1` and `stability_increase → 1`. The spacing
+  effect is working exactly as designed, and the consequence is that the depth
+  weights are close to **inert** for the words the reviewer actually asks about.
+- **The dominant term is the seed**, which was hard-coded to
+  `initial_stability(1)` = 0.4872 days — the model asserting that hearing a word
+  once leaves it as strong as failing a review of it does. It is now the
+  eleventh fittable parameter, `passive_seed_stability`.
+- Freeing it moves cross-validated log-loss 1.243 → 0.913 (9.2 SE) and makes
+  73% of observations well calibrated (predicted 0.368 vs observed 0.387;
+  predicted 0.418 vs observed 0.411). It lands on the **floor of its range**,
+  which says the data wants "lower still" — an interior optimum was not found,
+  so this is a direction, not a number.
+- The residual miscalibration sits entirely in cards with real graded history,
+  where FSRS's own 17 weights drive the prediction. Out of SV-23's scope by
+  explicit decision.
+
+Two open items this surfaced, neither actioned here:
+
+1. **`ReviewAudio` encounters are recorded at review time and land *before* the
+   rating in the fold's timeline**, so playing the card's audio reinforces the
+   card just before the grade for that same card is predicted. The fit drives
+   `review_audio` to 0, which may be patching that artifact rather than
+   measuring a memory effect.
+2. **Selection bias.** The reviewer picks low-urgency-adjusted words on purpose,
+   so this fit describes the words the scheduler chose to ask about, not all
+   passively-met words.
+
 ## Future work
 
-1. **Train the implicit weights from our own data.** Every explicit rating is a ground-truth observation of predicted-R vs actual recall. Fit the ~5 implicit weights (including the bare ceiling, whose crossover against glossed currently falls out of a hand-set number rather than being chosen) by minimizing log-loss of predicted R against observed review outcomes — well-posed at personal-tool scale, unlike refitting the full 17-weight FSRS vector. (Linear: backlog issue.)
-2. **Exact urgency EV.** `benefit(E[T_alt])` ≠ `E[benefit(T_alt)]` (Jensen's inequality — benefit is nonlinear in T). The exact version integrates benefit over the uniform wait distribution (0, B/throughput]; the point estimate at B/(2·throughput) is the accepted v1 simplification. (Linear: backlog issue.)
-3. **Context-aware per-pair glossing.** If the exposure-weighted proficiency aggregate misbehaves (e.g. a dominant sense masks a weak one that the current context actually uses), switch the glossing decision to: translate every candidate word at gloss time, match the context's translation to its sense pair, and gloss on **that pair's** proficiency. (Linear: backlog issue.)
-4. **Context-aware fallback gloss generation.** Session-time generated glosses are context-free (the cloud stores no line text for watch encounters — transcript snippets are sensitivity-tiered). A future enhancement could source context from the daemon's episode sidecars on desktop.
+1. **Exact urgency EV.** `benefit(E[T_alt])` ≠ `E[benefit(T_alt)]` (Jensen's inequality — benefit is nonlinear in T). The exact version integrates benefit over the uniform wait distribution (0, B/throughput]; the point estimate at B/(2·throughput) is the accepted v1 simplification. (Linear: backlog issue.)
+2. **Context-aware per-pair glossing.** If the exposure-weighted proficiency aggregate misbehaves (e.g. a dominant sense masks a weak one that the current context actually uses), switch the glossing decision to: translate every candidate word at gloss time, match the context's translation to its sense pair, and gloss on **that pair's** proficiency. (Linear: backlog issue.)
+3. **Context-aware fallback gloss generation.** Session-time generated glosses are context-free (the cloud stores no line text for watch encounters — transcript snippets are sensitivity-tiered). A future enhancement could source context from the daemon's episode sidecars on desktop.

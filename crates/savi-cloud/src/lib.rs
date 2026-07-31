@@ -24,6 +24,9 @@ pub mod routes;
 pub mod shows;
 pub mod store;
 pub mod supersense;
+/// SV-23: fitting the review depth weights to observed review outcomes.
+/// Pure math except for `train::extract`, which is `postgres`-gated.
+pub mod train;
 
 use std::sync::Arc;
 

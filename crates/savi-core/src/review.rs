@@ -56,15 +56,26 @@ const DECAY: f64 = -0.5;
 const FACTOR: f64 = 19.0 / 81.0;
 
 /// Depth weights for implicit (non-reviewer) reinforcement, as fractions of a
-/// full "Good" review's stability effect. One config vector, hand-set from
-/// the retrieval-practice literature; training them from our own review
-/// outcomes is future work (docs/review-algorithm.md → Future work).
-#[derive(Debug, Clone, Copy)]
+/// full "Good" review's stability effect.
+///
+/// [`DepthWeights::ANCHORED`] is the hand-set vector, reasoned from the
+/// retrieval-practice literature. [`DepthWeights::default()`] is the **active**
+/// vector, parsed from `data/depth_weights.json`, which SV-23's trainer
+/// (`cargo run -p savi-cloud --bin train-weights`) rewrites when a fit clears
+/// its evidence bar. Parameters the data cannot identify keep their ANCHORED
+/// value — see `docs/review-algorithm.md` → Fitting the depth weights.
+/// Missing fields fall back to [`DepthWeights::ANCHORED`], NOT to
+/// `Default` — `Default` parses this very file, so pointing serde at it would
+/// re-enter the `LazyLock` mid-initialization. Anchored-as-default is also the
+/// semantics we want: a file listing only the fitted parameters leaves every
+/// other weight at its hand-set value.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default = "DepthWeights::anchored")]
 pub struct DepthWeights {
-    /// Word shown with no aid — an unaided RETRIEVAL, scaled by how likely it
-    /// is that one actually happened.
+    /// Word READ on screen with no aid (`watch:` sources) — an unaided
+    /// RETRIEVAL, scaled by how likely it is that one actually happened.
     ///
-    /// This is a ceiling, not a flat rate: the credit applied is `bare · r`,
+    /// This is a ceiling, not a flat rate: the credit applied is `w · r`,
     /// where `r` is the word's retrievability at that instant. Founder's
     /// observation, and it was right — a bare word demands more processing
     /// than a glossed one, since nobody handed you the meaning. Reading it and
@@ -82,7 +93,24 @@ pub struct DepthWeights {
     /// It also stops the model contradicting itself: the anchor already moved
     /// by exactly this fraction (see `apply_implicit`), so stability now
     /// follows the same rule the clock always did.
-    pub bare: f64,
+    pub bare_read: f64,
+    /// Word HEARD unaided in ambient system audio (`ambient:` sources).
+    ///
+    /// Split from [`Self::bare_read`] by SV-23: hearing a word in speech you
+    /// cannot pause and reading it in a subtitle are different retrieval
+    /// events, and for a listening-first product the difference is the
+    /// product. Same `× r` shape and partial anchor move as reading.
+    pub bare_heard: f64,
+    /// Word heard again in the re-listen player (`episode:` sources) —
+    /// deliberate repeat exposure to material the user already chose.
+    pub bare_relisten: f64,
+    /// The card's own word PLAYED as audio during a review.
+    ///
+    /// Records that the word was *heard*, where the review contexts record
+    /// that it was *shown*. Borrowed the bare weight until SV-23 gave it its
+    /// own; same `× r` shape (we are still inferring whether a retrieval
+    /// happened) with the partial anchor move.
+    pub review_audio: f64,
     /// Inline gloss label displayed unprompted — passive restudy.
     pub glossed: f64,
     /// User revealed the gloss on demand — attention + failed/unsure recall.
@@ -91,9 +119,9 @@ pub struct DepthWeights {
     ///
     /// The shallowest signal there is: attention was on the card's word, and
     /// this one arrived alongside it, heard once, unglossed, possibly unnoticed.
-    /// Scaled by retrievability like `bare` — for the same reason, doubled. We
-    /// are guessing both whether a retrieval happened AND whether the word was
-    /// attended to at all.
+    /// Scaled by retrievability like the bare weights — for the same reason,
+    /// doubled. We are guessing both whether a retrieval happened AND whether
+    /// the word was attended to at all.
     pub line_incidental: f64,
     /// A comprehension review acting as implicit reinforcement of the
     /// production direction of the same pair.
@@ -104,31 +132,192 @@ pub struct DepthWeights {
     /// Fraction of the "Again" difficulty step applied on hover-gloss (weak
     /// evidence of failed retrieval).
     pub hover_difficulty_step: f64,
+    /// Stability (DAYS) a card is seeded with the first time it is met
+    /// passively — before any grade has ever been observed.
+    ///
+    /// Not a fraction like the others, and added late (SV-23) because the data
+    /// insisted. It was previously hard-coded to `initial_stability(1)`
+    /// (0.4872 days), the FSRS initial stability for a card you just answered
+    /// "Again" on — i.e. the model asserted that merely *hearing* a word once
+    /// leaves it as strong as failing a review of it does.
+    ///
+    /// It turns out to be the parameter that actually matters. Passive
+    /// encounters cluster in time (a word recurs five times in one episode),
+    /// and each one moves the anchor nearly to now, so the next sees r ≈ 1 and
+    /// `stability_increase` → 1 — FSRS's spacing effect working exactly as
+    /// designed. The consequence is that for most passively-met cards the
+    /// stability never leaves this seed, which makes the seed, not the depth
+    /// weights, the dominant term in every prediction about them.
+    pub passive_seed_stability: f64,
+}
+
+impl DepthWeights {
+    /// The hand-set vector, reasoned from the retrieval-practice literature.
+    ///
+    /// Moves only by human decision. It is the reference every scheduler test
+    /// asserts against, the fallback for parameters SV-23's fit cannot
+    /// identify, and the starting point of the fit itself.
+    pub const ANCHORED: Self = Self {
+        // Ceiling for a certain retrieval — the value at r = 1. Above
+        // `glossed`, because succeeding unaided beats being told. All four
+        // unaided contexts start from the one number the literature argument
+        // produced; the data decides whether they diverge.
+        bare_read: 0.20,
+        bare_heard: 0.20,
+        bare_relisten: 0.20,
+        review_audio: 0.20,
+        glossed: 0.10,
+        hover_glossed: 0.20,
+        // Below every attended context. A review session can play a lot of
+        // lines, and each carries ~8 words the learner never looked at; this
+        // must not let flashcard sessions quietly manufacture vocabulary
+        // knowledge.
+        line_incidental: 0.04,
+        cross_from_comprehension: 0.5,
+        cross_from_production: 1.0,
+        hover_difficulty_step: 0.25,
+        // = initial_stability(1). The value it was hard-coded to before SV-23
+        // made it visible, kept here so ANCHORED reproduces the old behaviour
+        // exactly and adopting a fit is a deliberate, reviewable change.
+        passive_seed_stability: 0.4872,
+    };
+
+    /// [`Self::ANCHORED`] as a function, for `#[serde(default = ...)]`.
+    pub fn anchored() -> Self {
+        Self::ANCHORED
+    }
+
+    /// Field-order-stable view for the trainer: (name, value) for all ten.
+    ///
+    /// The optimizer works on a plain `[f64; N]`, so it needs one canonical
+    /// ordering. Defining it here — beside the struct — is what keeps the
+    /// trainer from silently transposing two weights after a field is added.
+    pub const NAMES: [&'static str; DEPTH_WEIGHT_COUNT] = [
+        "bareRead",
+        "bareHeard",
+        "bareRelisten",
+        "reviewAudio",
+        "glossed",
+        "hoverGlossed",
+        "lineIncidental",
+        "crossFromComprehension",
+        "crossFromProduction",
+        "hoverDifficultyStep",
+        "passiveSeedStability",
+    ];
+
+    /// Inclusive fit bounds per parameter, in [`Self::NAMES`] order.
+    ///
+    /// The cross weights get headroom above 1.0 so `cross_from_production`
+    /// (anchored at exactly 1.0) is not pinned against its own boundary — a
+    /// parameter sitting on a bound breaks the likelihood-ratio test's
+    /// assumption of an interior optimum.
+    pub const BOUNDS: [(f64, f64); DEPTH_WEIGHT_COUNT] = [
+        (0.0, 1.0),
+        (0.0, 1.0),
+        (0.0, 1.0),
+        (0.0, 1.0),
+        (0.0, 1.0),
+        (0.0, 1.0),
+        (0.0, 1.0),
+        (0.0, 1.5),
+        (0.0, 1.5),
+        (0.0, 1.0),
+        // Days, not a fraction. Floor above zero because a stability of 0 is
+        // undefined in the forgetting curve; ceiling at three weeks, which is
+        // FSRS's own maturity line — a passively-met word claiming more than
+        // that would be an extraordinary claim.
+        (0.01, 21.0),
+    ];
+
+    pub fn to_array(self) -> [f64; DEPTH_WEIGHT_COUNT] {
+        [
+            self.bare_read,
+            self.bare_heard,
+            self.bare_relisten,
+            self.review_audio,
+            self.glossed,
+            self.hover_glossed,
+            self.line_incidental,
+            self.cross_from_comprehension,
+            self.cross_from_production,
+            self.hover_difficulty_step,
+            self.passive_seed_stability,
+        ]
+    }
+
+    pub fn from_array(a: [f64; DEPTH_WEIGHT_COUNT]) -> Self {
+        Self {
+            bare_read: a[0],
+            bare_heard: a[1],
+            bare_relisten: a[2],
+            review_audio: a[3],
+            glossed: a[4],
+            hover_glossed: a[5],
+            line_incidental: a[6],
+            cross_from_comprehension: a[7],
+            cross_from_production: a[8],
+            hover_difficulty_step: a[9],
+            passive_seed_stability: a[10],
+        }
+    }
+
+    /// Which unaided weight a `Bare` encounter earns, by source provenance.
+    ///
+    /// Level-2 routing on the source prefix rather than new Level-1 contexts:
+    /// every historical bare row is already written as `bare` and events are
+    /// immutable, so new contexts would reclassify nothing while this
+    /// reclassifies the whole log for free. Same division of responsibility as
+    /// [`plausible_instant`] — repair the projection, never the log.
+    ///
+    /// Unknown or missing provenance falls back to `bare_read`, the
+    /// on-screen reading case that produced the original hand-set number.
+    pub fn bare_for_source(&self, source: Option<&str>) -> f64 {
+        match source.and_then(|s| s.split(':').next()) {
+            Some("ambient") => self.bare_heard,
+            Some("episode") => self.bare_relisten,
+            _ => self.bare_read,
+        }
+    }
+}
+
+/// Number of free parameters in [`DepthWeights`] — the trainer's dimension.
+pub const DEPTH_WEIGHT_COUNT: usize = 11;
+
+/// The active weight vector, as shipped in `data/depth_weights.json`.
+///
+/// Parsed once. A malformed or absent file falls back to
+/// [`DepthWeights::ANCHORED`] rather than panicking: the scheduler running on
+/// literature-anchored numbers is a far better failure than the cloud refusing
+/// to start.
+static ACTIVE_WEIGHTS: std::sync::LazyLock<DepthWeights> = std::sync::LazyLock::new(|| {
+    serde_json::from_str::<ActiveWeightsFile>(include_str!("../data/depth_weights.json"))
+        .map(|f| f.weights)
+        .unwrap_or(DepthWeights::ANCHORED)
+});
+
+/// Shape of `data/depth_weights.json`. Only `weights` is read at runtime; the
+/// `provenance` block exists so a fitted vector is never a set of anonymous
+/// magic numbers, and is deserialized as opaque JSON.
+#[derive(serde::Deserialize)]
+struct ActiveWeightsFile {
+    weights: DepthWeights,
 }
 
 impl Default for DepthWeights {
     fn default() -> Self {
-        Self {
-            // Ceiling for a certain retrieval — the value at r = 1. Above
-            // `glossed`, because succeeding unaided beats being told.
-            bare: 0.20,
-            glossed: 0.10,
-            hover_glossed: 0.20,
-            // Below every attended context. A review session can play a lot of
-            // lines, and each carries ~8 words the learner never looked at;
-            // this must not let flashcard sessions quietly manufacture
-            // vocabulary knowledge.
-            line_incidental: 0.04,
-            cross_from_comprehension: 0.5,
-            cross_from_production: 1.0,
-            hover_difficulty_step: 0.25,
-        }
+        *ACTIVE_WEIGHTS
     }
 }
 
 /// Card direction. Comprehension = target→known (recognition); production =
 /// known→target (recall). Scheduled independently per pair.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+// `Ord` so card keys can be sorted into a deterministic order — SV-23's
+// cross-validation assigns folds from a sorted card list, since HashSet
+// iteration order is not reproducible across runs.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Direction {
     Comprehension,
@@ -300,10 +489,14 @@ fn lapse_stability(s: f64, d: f64, r: f64) -> f64 {
 
 impl PairState {
     /// Seed state for a card first met through a passive encounter (no grade
-    /// observed): weakest initial stability, medium difficulty.
-    fn seeded_at(at_ms: i64) -> Self {
+    /// observed): `seed_stability` days, medium difficulty.
+    ///
+    /// `seed_stability` was hard-coded to `initial_stability(1)` until SV-23
+    /// found it to be the dominant term in predictions about passively-met
+    /// words — see `DepthWeights::passive_seed_stability`.
+    fn seeded_at(at_ms: i64, seed_stability: f64) -> Self {
         Self {
-            stability: initial_stability(1),
+            stability: seed_stability.max(0.01),
             difficulty: initial_difficulty(3),
             anchor_ms: at_ms,
             reviews: 0,
@@ -371,6 +564,59 @@ impl PairState {
             // toward now by that fraction.
             self.anchor_ms += ((at_ms - self.anchor_ms) as f64 * r) as i64;
         }
+    }
+}
+
+/// One graded review paired with what the model predicted just before it —
+/// SV-23's unit of training data.
+///
+/// There is no feature vector here on purpose. The "features" of this
+/// observation are the card's entire prior event history; `predicted_r` is
+/// that history compressed through the memory simulator under one particular
+/// [`DepthWeights`]. Change the weights and every `predicted_r` changes;
+/// `recalled` never does. That asymmetry is the whole fit.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReviewObservation {
+    pub review_id: String,
+    pub lemma: String,
+    /// Normalized sense the rating resolved to.
+    pub sense_key: String,
+    pub direction: Direction,
+    pub occurred_at_ms: i64,
+    /// Model-predicted recall probability immediately before the rating.
+    ///
+    /// `None` when the card had no prior state, which is NOT the same as
+    /// "predicted 1.0": with nothing to decay from, retrievability is 1.0 by
+    /// construction rather than by inference. Such rows carry no information
+    /// about the weights and must be excluded from any fit — see
+    /// [`LemmaCards::prior_state_for`].
+    pub predicted_r: Option<f64>,
+    /// Explicit ratings already folded into the card before this one. `0`
+    /// marks a card's first rating — the observations where the pre-review
+    /// state is built purely from implicit encounters, and therefore the ones
+    /// most informative about the depth weights.
+    pub prior_reviews: u32,
+    pub rating: u8,
+    /// The label: `rating >= 2`. Grades 2–4 are all successful recalls in
+    /// FSRS's semantics; the grade only modulates the stability update.
+    pub recalled: bool,
+    /// Stability (days) the prediction was made from. `None` with no prior state.
+    pub stability: Option<f64>,
+    /// Days between the card's anchor and this rating.
+    ///
+    /// Recorded because `predicted_r` is a function of exactly these two
+    /// numbers, and when a model is miscalibrated it matters enormously which
+    /// one is responsible: an inflated stability is a depth-weight problem,
+    /// while a near-zero elapsed time is an ANCHOR problem — and the anchor
+    /// reset is not governed by any depth weight (see `apply_implicit`).
+    pub elapsed_days: Option<f64>,
+}
+
+impl ReviewObservation {
+    /// Grouping key for cross-validation — the card, since a card's later
+    /// reviews depend on its earlier ones and must not straddle a fold.
+    pub fn card_key(&self) -> (String, String, Direction) {
+        (self.lemma.clone(), self.sense_key.clone(), self.direction)
     }
 }
 
@@ -601,6 +847,27 @@ impl Deck {
         deck
     }
 
+    /// [`Self::fold`], additionally returning one [`ReviewObservation`] per
+    /// graded review: what the model predicted *immediately before* the rating
+    /// was applied, beside what the user actually did.
+    ///
+    /// This is SV-23's training seam, and it is deliberately the SAME replay
+    /// production uses rather than a parallel implementation — a trainer that
+    /// fits one model while the app ships another is worse than no trainer.
+    /// Both entry points run [`Self::fold_more`]; `fold` just drops what it
+    /// returns.
+    pub fn fold_with_observations(
+        lang: &str,
+        encounters: &[TokenEncounter],
+        reviews: &[ReviewEvent],
+        weights: DepthWeights,
+        lemmatize: impl Fn(&TokenEncounter) -> Option<String>,
+    ) -> (Deck, Vec<ReviewObservation>) {
+        let mut deck = Deck::default();
+        let observations = deck.fold_more(lang, encounters, reviews, weights, lemmatize);
+        (deck, observations)
+    }
+
     /// Apply MORE events to an already-folded deck (SV-26's delta path).
     ///
     /// **Precondition: every event here must be at or after the last instant
@@ -614,6 +881,9 @@ impl Deck {
     /// Out-of-order arrival is not hypothetical: an Anki seed import writes
     /// historical events, and a device that was offline pushes a backdated
     /// batch.
+    /// Returns the [`ReviewObservation`]s produced by the events applied in
+    /// THIS call — SV-23's training seam. Callers that only want the deck
+    /// ignore the return value.
     pub fn fold_more(
         &mut self,
         lang: &str,
@@ -621,7 +891,7 @@ impl Deck {
         reviews: &[ReviewEvent],
         weights: DepthWeights,
         lemmatize: impl Fn(&TokenEncounter) -> Option<String>,
-    ) {
+    ) -> Vec<ReviewObservation> {
         enum Ev<'a> {
             Enc(&'a TokenEncounter, String),
             Rev(&'a ReviewEvent),
@@ -655,6 +925,7 @@ impl Deck {
         // Bound as `deck` so the replay below reads identically whether it is
         // starting from empty or continuing an existing deck.
         let deck = self;
+        let mut observations: Vec<ReviewObservation> = Vec::new();
         for (at, ev) in timeline {
             // The one lemma this event can move across the maturity line,
             // sampled before the event so the transition can be detected after.
@@ -699,14 +970,27 @@ impl Deck {
                     }
 
                     // The trailing flag is "scale this by retrievability" —
-                    // true only for bare, the one context where we are
+                    // true only for the unaided contexts, where we are
                     // guessing whether a retrieval happened at all.
                     let (weight, full_reset, d_step, sense, scale_by_r) = match e.encounter_context {
-                        EncounterContext::Bare => (weights.bare, false, 0.0, None, true),
+                        // SV-23: which unaided weight depends on HOW the word
+                        // arrived — read on screen, heard in ambient audio, or
+                        // heard again in the re-listen player. Routed on the
+                        // source prefix at Level 2 so the whole existing log
+                        // reclassifies without touching an immutable row.
+                        EncounterContext::Bare => (
+                            weights.bare_for_source(e.source.as_deref()),
+                            false,
+                            0.0,
+                            None,
+                            true,
+                        ),
                         // Heard, not shown. Same shape as bare — unaided, and
                         // scaled by retrievability because we are inferring
                         // whether a retrieval happened.
-                        EncounterContext::ReviewAudio => (weights.bare, false, 0.0, None, true),
+                        EncounterContext::ReviewAudio => {
+                            (weights.review_audio, false, 0.0, None, true)
+                        }
                         EncounterContext::LineIncidental => {
                             (weights.line_incidental, false, 0.0, None, true)
                         }
@@ -727,7 +1011,7 @@ impl Deck {
                     // unaffected).
                     for dir in [Direction::Comprehension, Direction::Production] {
                         let cards = deck.cards.entry((lemma.clone(), dir)).or_default();
-                        cards.touch(sense, e.gloss.as_deref(), weight, full_reset, d_step, at, scale_by_r);
+                        cards.touch(sense, e.gloss.as_deref(), weight, full_reset, d_step, at, scale_by_r, weights.passive_seed_stability);
                     }
                 }
                 Ev::Rev(r) => {
@@ -738,7 +1022,27 @@ impl Deck {
                         .cards
                         .entry((r.lemma.clone(), r.direction))
                         .or_default();
-                    cards.review(&r.sense_key, &r.gloss, r.rating, at);
+                    // READ BEFORE WRITE. The prediction must see only events
+                    // strictly earlier than this rating; computing it after
+                    // `cards.review` would leak the answer into the feature
+                    // and produce a beautiful, meaningless loss curve.
+                    let key = LemmaCards::review_key(&r.sense_key, &r.gloss);
+                    let prior = cards.prior_state_for(&key);
+                    observations.push(ReviewObservation {
+                        review_id: r.id.clone(),
+                        lemma: r.lemma.clone(),
+                        sense_key: key,
+                        direction: r.direction,
+                        occurred_at_ms: at,
+                        predicted_r: prior.map(|s| retrievability(&s, at)),
+                        prior_reviews: prior.map(|s| s.reviews).unwrap_or(0),
+                        rating: r.rating,
+                        recalled: r.rating >= 2,
+                        stability: prior.map(|s| s.stability),
+                        elapsed_days: prior
+                            .map(|s| (at - s.anchor_ms).max(0) as f64 / DAY_MS as f64),
+                    });
+                    cards.review(&r.sense_key, &r.gloss, r.rating, at, weights.passive_seed_stability);
                     // Cross-direction implicit reinforcement.
                     let (w, _) = match r.direction {
                         Direction::Comprehension => (weights.cross_from_comprehension, ()),
@@ -750,11 +1054,12 @@ impl Deck {
                         .or_default();
                     // Cross-direction reinforcement from an EXPLICIT rating:
                     // the retrieval is observed, so no probability discount.
-                    sibling.touch(Some(&r.gloss), Some(&r.gloss), w, true, 0.0, at, false);
+                    sibling.touch(Some(&r.gloss), Some(&r.gloss), w, true, 0.0, at, false, weights.passive_seed_stability);
                 }
             }
             deck.note_maturity(&touched, at);
         }
+        observations
     }
 
     /// Record a crossing of the maturity line for one lemma, if this event
@@ -843,6 +1148,7 @@ impl LemmaCards {
         d_step: f64,
         at_ms: i64,
         scale_by_retrievability: bool,
+        seed_stability: f64,
     ) {
         match sense {
             Some(raw) => {
@@ -851,7 +1157,7 @@ impl LemmaCards {
                     self.labels.insert(key.clone(), l.trim().to_string());
                 }
                 *self.exposure.entry(key.clone()).or_default() += 1;
-                let seed = self.seed_for(&key, at_ms);
+                let seed = self.seed_for(&key, at_ms, seed_stability);
                 let state = self.senses.entry(key).or_insert(seed);
                 state.apply_implicit(weight, full_reset, d_step, at_ms, scale_by_retrievability);
             }
@@ -860,7 +1166,7 @@ impl LemmaCards {
                 // placeholder when none exist yet.
                 if self.senses.is_empty() {
                     self.senses
-                        .insert(UNKNOWN_SENSE.to_string(), PairState::seeded_at(at_ms));
+                        .insert(UNKNOWN_SENSE.to_string(), PairState::seeded_at(at_ms, seed_stability));
                     *self.exposure.entry(UNKNOWN_SENSE.to_string()).or_default() += 1;
                     return;
                 }
@@ -872,22 +1178,47 @@ impl LemmaCards {
         }
     }
 
-    fn review(&mut self, sense_key: &str, gloss: &str, rating: u8, at_ms: i64) {
-        let key = normalize_sense_key(if sense_key.is_empty() { gloss } else { sense_key });
+    fn review(&mut self, sense_key: &str, gloss: &str, rating: u8, at_ms: i64, seed_stability: f64) {
+        let key = Self::review_key(sense_key, gloss);
         self.labels.insert(key.clone(), gloss.trim().to_string());
         *self.exposure.entry(key.clone()).or_default() += 1;
-        let seed = self.seed_for(&key, at_ms);
+        let seed = self.seed_for(&key, at_ms, seed_stability);
         let state = self.senses.entry(key).or_insert(seed);
         state.apply_review(rating, at_ms);
     }
 
-    fn seed_for(&self, key: &str, at_ms: i64) -> PairState {
+    fn seed_for(&self, key: &str, at_ms: i64, seed_stability: f64) -> PairState {
+        self.prior_state_for(key)
+            .unwrap_or_else(|| PairState::seeded_at(at_ms, seed_stability))
+    }
+
+    /// The state a review of `key` will actually update, or `None` when the
+    /// card has no history at all.
+    ///
+    /// `None` is the signal SV-23's trainer needs: with no prior state,
+    /// [`Self::seed_for`] hands back a state anchored at *now*, so
+    /// retrievability is exactly 1.0 — a structural artifact, not a
+    /// prediction, and a lapse against it would contribute a near-infinite
+    /// log-loss. Written as the one source of truth for both, so the trainer's
+    /// notion of "prior state" cannot drift from the scheduler's.
+    pub(crate) fn prior_state_for(&self, key: &str) -> Option<PairState> {
+        if let Some(state) = self.senses.get(key) {
+            return Some(*state);
+        }
         if key != UNKNOWN_SENSE {
+            // Word-form familiarity transfers from the bare-only placeholder.
             if let Some(placeholder) = self.senses.get(UNKNOWN_SENSE) {
-                return *placeholder; // word-form familiarity transfers
+                return Some(*placeholder);
             }
         }
-        PairState::seeded_at(at_ms)
+        None
+    }
+
+    /// The sense key a [`ReviewEvent`] resolves to — the same normalization
+    /// [`Self::review`] applies, exposed so the trainer can look up the
+    /// pre-review state without duplicating the rule.
+    pub(crate) fn review_key(sense_key: &str, gloss: &str) -> String {
+        normalize_sense_key(if sense_key.is_empty() { gloss } else { sense_key })
     }
 
     /// Has a MEANING ever been presented for this card — a glossed or
@@ -1004,7 +1335,9 @@ pub fn apply_expected_review(state: &mut PairState, at_ms: i64) {
 pub fn apply_watch_exposure(deck: &mut Deck, lemma: &str, at_ms: i64, weights: &DepthWeights) {
     for dir in [Direction::Comprehension, Direction::Production] {
         let cards = deck.cards.entry((lemma.to_string(), dir)).or_default();
-        cards.touch(None, None, weights.bare, false, 0.0, at_ms, true);
+        // `bare_read`: the simulation models WATCHING a show, which is the
+        // on-screen unaided case.
+        cards.touch(None, None, weights.bare_read, false, 0.0, at_ms, true, weights.passive_seed_stability);
     }
 }
 
@@ -1017,7 +1350,7 @@ pub fn apply_watch_exposure(deck: &mut Deck, lemma: &str, at_ms: i64, weights: &
 pub fn apply_glossed_exposure(deck: &mut Deck, lemma: &str, at_ms: i64, weights: &DepthWeights) {
     for dir in [Direction::Comprehension, Direction::Production] {
         let cards = deck.cards.entry((lemma.to_string(), dir)).or_default();
-        cards.touch(None, None, weights.glossed, true, 0.0, at_ms, false);
+        cards.touch(None, None, weights.glossed, true, 0.0, at_ms, false, weights.passive_seed_stability);
     }
 }
 
@@ -1581,15 +1914,23 @@ mod tests {
         Some(e.surface.to_lowercase())
     }
 
-    /// The SHIPPED weights, not a copy of them.
+    /// The ANCHORED weights, not a hand-written copy of them.
     ///
-    /// This was a hand-written duplicate of `DepthWeights::default()`, and it
-    /// drifted the moment the defaults changed — every test kept asserting
-    /// against `bare: 0.05` while the product shipped `0.20`, so the change
-    /// under test was invisible to the suite. Deriving it removes the failure
-    /// mode rather than re-syncing it.
+    /// This was once a literal duplicate of the defaults, and it drifted the
+    /// moment they changed — every test kept asserting against `bare: 0.05`
+    /// while the product shipped `0.20`, so the change under test was
+    /// invisible to the suite. Deriving it removes the failure mode.
+    ///
+    /// ANCHORED rather than `default()` since SV-23: `default()` now reads
+    /// `data/depth_weights.json`, which a training run may rewrite. These
+    /// tests assert scheduler *behaviour* (bare beats glossed above the
+    /// crossover, maturity pace, the issue's urgency example), and that
+    /// behaviour is a property of the hand-set vector. Pinning them to
+    /// ANCHORED means adopting a fit can never silently invalidate the
+    /// reasoning they encode — a fit that breaks them should be read in the
+    /// trainer's report, not as a red suite.
     fn w() -> DepthWeights {
-        DepthWeights::default()
+        DepthWeights::ANCHORED
     }
 
     // ---- FSRS base math -------------------------------------------------
@@ -1729,7 +2070,7 @@ mod tests {
         assert!(retrievability(&base, at) > 0.95);
 
         let mut bare = base;
-        bare.apply_implicit(w().bare, false, 0.0, at, true);
+        bare.apply_implicit(w().bare_read, false, 0.0, at, true);
         let mut glossed = base;
         glossed.apply_implicit(w().glossed, true, 0.0, at, false);
 
@@ -1751,7 +2092,7 @@ mod tests {
         assert!(retrievability(&base, at) < 0.4);
 
         let mut bare = base;
-        bare.apply_implicit(w().bare, false, 0.0, at, true);
+        bare.apply_implicit(w().bare_read, false, 0.0, at, true);
         let mut glossed = base;
         glossed.apply_implicit(w().glossed, true, 0.0, at, false);
 
@@ -1772,9 +2113,9 @@ mod tests {
         let r = retrievability(&base, at);
 
         let mut scaled = base;
-        scaled.apply_implicit(w().bare, false, 0.0, at, true);
+        scaled.apply_implicit(w().bare_read, false, 0.0, at, true);
         let mut flat = base;
-        flat.apply_implicit(w().bare, false, 0.0, at, false);
+        flat.apply_implicit(w().bare_read, false, 0.0, at, false);
 
         let ratio = (scaled.stability - 5.0) / (flat.stability - 5.0);
         assert!((ratio - r).abs() < 1e-9, "expected ×{r}, got ×{ratio}");
@@ -1789,7 +2130,7 @@ mod tests {
         let gain = |elapsed_days: f64| {
             let base = PairState { stability: 5.0, difficulty: 5.0, anchor_ms: 0, reviews: 1 };
             let mut s = base;
-            s.apply_implicit(w().bare, false, 0.0, (elapsed_days * DAY_MS as f64) as i64, true);
+            s.apply_implicit(w().bare_read, false, 0.0, (elapsed_days * DAY_MS as f64) as i64, true);
             s.stability - 5.0
         };
         let certain = gain(0.05); // r ≈ 1.00
@@ -1807,7 +2148,7 @@ mod tests {
         let r = retrievability(&base, at);
 
         let mut bare = base;
-        bare.apply_implicit(w().bare, false, 0.0, at, false);
+        bare.apply_implicit(w().bare_read, false, 0.0, at, false);
         let expected_anchor = (at as f64 * r) as i64;
         assert!((bare.anchor_ms - expected_anchor).abs() < 2, "partial reset ∝ R");
 
@@ -1964,7 +2305,7 @@ mod tests {
 
     #[test]
     fn due_at_ms_is_the_ninety_percent_retention_instant() {
-        let mut state = PairState::seeded_at(1_000 * DAY_MS);
+        let mut state = PairState::seeded_at(1_000 * DAY_MS, w().passive_seed_stability);
         state.stability = 7.0;
         let due = due_at_ms(&state);
         // Round-trip through the forward curve: at `due`, retrievability must
@@ -2767,7 +3108,7 @@ mod tests {
         // version must blend the Good and Again initial states by r — not run
         // the seasoned-card update.
         let at = EPOCH + 10 * DAY_MS;
-        let mut s = PairState::seeded_at(EPOCH);
+        let mut s = PairState::seeded_at(EPOCH, w().passive_seed_stability);
         let r = retrievability(&s, at);
         apply_expected_review(&mut s, at);
         let want_s = r * initial_stability(3) + (1.0 - r) * initial_stability(1);
@@ -2867,6 +3208,216 @@ mod tests {
         assert_eq!(back, r);
         for d in [Direction::Comprehension, Direction::Production] {
             assert_eq!(Direction::parse(d.as_str()), Some(d));
+        }
+    }
+
+    // ---- SV-23: the bare split + the training seam -------------------------
+
+    fn enc_from(surface: &str, source: &str, at: i64) -> TokenEncounter {
+        let mut e = enc(surface, EncounterContext::Bare, None, at);
+        e.source = Some(source.to_string());
+        e
+    }
+
+    #[test]
+    fn bare_weight_routes_on_source_prefix() {
+        let mut w = DepthWeights::ANCHORED;
+        w.bare_read = 0.11;
+        w.bare_heard = 0.22;
+        w.bare_relisten = 0.33;
+
+        assert_eq!(w.bare_for_source(Some("watch:ep7:line:12")), 0.11);
+        assert_eq!(w.bare_for_source(Some("ambient:Spotify")), 0.22);
+        assert_eq!(w.bare_for_source(Some("episode:abc123")), 0.33);
+        // Unknown and missing provenance fall back to the on-screen reading
+        // case, which is the one the hand-set number was reasoned about.
+        assert_eq!(w.bare_for_source(Some("something-new:x")), 0.11);
+        assert_eq!(w.bare_for_source(None), 0.11);
+        assert_eq!(w.bare_for_source(Some("watch")), 0.11);
+    }
+
+    #[test]
+    fn split_bare_weights_reach_the_fold_and_move_stability_apart() {
+        // Same word, same instant, different provenance: a heard encounter
+        // worth 10x a read one must leave a strictly stronger card.
+        let mut w = DepthWeights::ANCHORED;
+        w.bare_read = 0.02;
+        w.bare_heard = 0.90;
+
+        let stability_after = |source: &str| {
+            let encs = vec![
+                enc_from("hablar", source, 0),
+                enc_from("hablar", source, 20 * DAY_MS),
+            ];
+            Deck::fold("es", &encs, &[], w, identity).cards
+                [&("hablar".into(), Direction::Comprehension)]
+                .senses[UNKNOWN_SENSE]
+                .stability
+        };
+
+        let read = stability_after("watch:ep1:line:3");
+        let heard = stability_after("ambient:Spotify");
+        assert!(
+            heard > read * 1.5,
+            "heard {heard} should outgrow read {read} when its weight is 45x"
+        );
+    }
+
+    #[test]
+    fn review_audio_has_its_own_weight_not_the_bare_one() {
+        let mut w = DepthWeights::ANCHORED;
+        w.bare_read = 0.0;
+        w.bare_heard = 0.0;
+        w.bare_relisten = 0.0;
+        w.review_audio = 0.9;
+
+        let mut played = enc("hablar", EncounterContext::ReviewAudio, None, 0);
+        played.source = Some("review:session".into());
+        let mut later = played.clone();
+        later.id = uuid::Uuid::new_v4().to_string();
+        later.occurred_at_ms = EPOCH + 20 * DAY_MS;
+
+        let deck = Deck::fold("es", &[played, later], &[], w, identity);
+        let state = deck.cards[&("hablar".into(), Direction::Comprehension)].senses[UNKNOWN_SENSE];
+        assert!(
+            state.stability > initial_stability(1) * 1.2,
+            "review_audio must reinforce on its own weight, got {}",
+            state.stability
+        );
+    }
+
+    #[test]
+    fn observations_are_recorded_before_the_rating_is_applied() {
+        // The anti-leakage test. Two identical histories differing ONLY in the
+        // grade given: the recorded prediction must be identical, because the
+        // model cannot have known the answer when it made it.
+        let history = |rating: u8| {
+            let encs = vec![
+                enc("hablar", EncounterContext::Glossed, Some("to speak"), 0),
+                enc("hablar", EncounterContext::Glossed, Some("to speak"), 3 * DAY_MS),
+            ];
+            let revs = vec![rev(
+                "hablar",
+                "to speak",
+                Direction::Comprehension,
+                rating,
+                10 * DAY_MS,
+            )];
+            let (_, obs) = Deck::fold_with_observations(
+                "es",
+                &encs,
+                &revs,
+                DepthWeights::ANCHORED,
+                identity,
+            );
+            obs
+        };
+
+        let failed = history(1);
+        let easy = history(4);
+        assert_eq!(failed.len(), 1);
+        assert_eq!(easy.len(), 1);
+        assert_eq!(
+            failed[0].predicted_r, easy[0].predicted_r,
+            "the prediction must not depend on the grade it is predicting"
+        );
+        assert!(!failed[0].recalled && easy[0].recalled);
+        assert_eq!(failed[0].prior_reviews, 0, "first rating of this card");
+    }
+
+    #[test]
+    fn a_review_with_no_prior_history_has_no_prediction() {
+        // R = 1.0 by construction, not by inference: `seed_for` anchors at
+        // now, so nothing has decayed. These rows must be excluded from a fit,
+        // and `None` is how the trainer is told.
+        let revs = vec![rev("hablar", "to speak", Direction::Comprehension, 1, 0)];
+        let (_, obs) =
+            Deck::fold_with_observations("es", &[], &revs, DepthWeights::ANCHORED, identity);
+        assert_eq!(obs.len(), 1);
+        assert_eq!(obs[0].predicted_r, None);
+
+        // With history, the prediction exists and has actually decayed.
+        let encs = vec![enc("hablar", EncounterContext::Bare, None, 0)];
+        let revs = vec![rev("hablar", "to speak", Direction::Comprehension, 1, 9 * DAY_MS)];
+        let (_, obs) =
+            Deck::fold_with_observations("es", &encs, &revs, DepthWeights::ANCHORED, identity);
+        let r = obs[0].predicted_r.expect("prior state exists");
+        assert!(r > 0.0 && r < 1.0, "expected a decayed prediction, got {r}");
+    }
+
+    #[test]
+    fn fold_and_fold_with_observations_agree_on_the_deck() {
+        // One replay, not two. If these ever diverge, the trainer is fitting a
+        // model the product does not ship.
+        let encs = vec![
+            enc_from("hablar", "ambient:Spotify", 0),
+            enc("hablar", EncounterContext::Glossed, Some("to speak"), 2 * DAY_MS),
+            enc_from("hablar", "watch:ep1:line:9", 5 * DAY_MS),
+        ];
+        let revs = vec![
+            rev("hablar", "to speak", Direction::Comprehension, 3, 9 * DAY_MS),
+            rev("hablar", "to speak", Direction::Production, 1, 20 * DAY_MS),
+        ];
+        let w = DepthWeights::ANCHORED;
+        let plain = Deck::fold("es", &encs, &revs, w, identity);
+        let (with_obs, obs) = Deck::fold_with_observations("es", &encs, &revs, w, identity);
+
+        for dir in [Direction::Comprehension, Direction::Production] {
+            let a = &plain.cards[&("hablar".into(), dir)].senses;
+            let b = &with_obs.cards[&("hablar".into(), dir)].senses;
+            assert_eq!(a, b, "{dir:?} states must match");
+        }
+        assert_eq!(obs.len(), 2);
+        // The production card was cross-reinforced by the comprehension rating
+        // at day 9, but `touch` does not increment `reviews` — so its own first
+        // rating still reports zero prior GRADED reviews. That distinction is
+        // what makes `prior_reviews == 0` mean "state built purely from
+        // implicit evidence", which is what the trainer relies on.
+        assert_eq!(obs[1].prior_reviews, 0, "a cross-direction touch is not a rating");
+        assert!(
+            obs[1].predicted_r.is_some(),
+            "the cross touch still left state to predict from"
+        );
+    }
+
+    // ---- SV-23: the weight vector ------------------------------------------
+
+    #[test]
+    fn shipped_weights_file_parses_and_is_currently_anchored() {
+        // The shipped JSON is the ACTIVE vector. Until a fit is adopted it
+        // must equal ANCHORED — and when one is adopted, this assertion is the
+        // deliberate speed bump that makes the change visible in review.
+        assert_eq!(DepthWeights::default(), DepthWeights::ANCHORED);
+    }
+
+    #[test]
+    fn a_partial_weights_file_falls_back_to_anchored() {
+        let partial: DepthWeights = serde_json::from_str(r#"{"glossed": 0.03}"#).unwrap();
+        assert_eq!(partial.glossed, 0.03);
+        assert_eq!(partial.bare_read, DepthWeights::ANCHORED.bare_read);
+        assert_eq!(
+            partial.hover_difficulty_step,
+            DepthWeights::ANCHORED.hover_difficulty_step
+        );
+    }
+
+    #[test]
+    fn weight_array_round_trips_in_a_stable_order() {
+        let w = DepthWeights::ANCHORED;
+        assert_eq!(DepthWeights::from_array(w.to_array()), w);
+        assert_eq!(DepthWeights::NAMES.len(), DEPTH_WEIGHT_COUNT);
+        assert_eq!(DepthWeights::BOUNDS.len(), DEPTH_WEIGHT_COUNT);
+        // Every anchored value must sit inside its own fit bounds, or the
+        // optimizer cannot even start from where we are.
+        for (i, v) in w.to_array().iter().enumerate() {
+            let (lo, hi) = DepthWeights::BOUNDS[i];
+            assert!(*v >= lo && *v <= hi, "{} = {v} outside [{lo}, {hi}]", DepthWeights::NAMES[i]);
+        }
+        // NAMES must be the serde field names, so a report and a JSON file
+        // never disagree about which number is which.
+        let json = serde_json::to_value(w).unwrap();
+        for name in DepthWeights::NAMES {
+            assert!(json.get(name).is_some(), "missing field {name} in serde output");
         }
     }
 }

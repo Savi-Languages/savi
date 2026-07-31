@@ -198,6 +198,7 @@ fn simulate_review_session(
                 0.0,
                 t_d,
                 false,
+                weights.passive_seed_stability,
             );
         }
     }

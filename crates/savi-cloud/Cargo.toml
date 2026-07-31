@@ -44,6 +44,13 @@ sqlx = { version = "0.8", default-features = false, features = [
     "postgres",
 ], optional = true }
 
+[[bin]]
+name = "train-weights"
+path = "src/bin/train_weights.rs"
+# SV-23's offline fitter. Needs Postgres to read the event log; the pure
+# fitting math in `train::` builds without the feature.
+required-features = ["postgres"]
+
 [dev-dependencies]
 http-body-util = "0.1.3"
 tower = { version = "0.5.3", features = ["util"] }
