@@ -2,13 +2,14 @@
 // simulation detail with the gained-lemma distribution. No modals, per house
 // rule: expansion is inline, delete is the two-click armed idiom.
 
-import { useEffect, useState } from "react";
-import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { useEffect, useMemo, useState } from "react";
 import { describeError } from "../lib/api";
 import { api } from "../lib/instances";
+import { densifyBands } from "../lib/rankHistogram";
 import { formatRuntime, type WpmThreshold } from "../lib/showSim";
 import { generatedTile } from "../lib/showTile";
 import type { ShowSimulationDetail, ShowSimulationSummary } from "../lib/types";
+import RankHistogram from "./RankHistogram";
 
 interface Props {
   sim: ShowSimulationSummary;
@@ -229,27 +230,50 @@ function wpmClass2(wordsPerMinute: number, wpm: WpmThreshold): string {
   return wordsPerMinute > wpm.thresholdWpm ? "text-danger" : "text-text";
 }
 
+/** Where on the frequency curve the predicted gains fall — the same rank
+ *  histogram the words tab uses for coverage, so the two read alike.
+ *
+ *  Two shape differences from the payload are handled here rather than in the
+ *  chart: the cloud omits bands with no gains (a histogram's bins must tile
+ *  the axis, so `densifyBands` restores the zeros), and off-list words have no
+ *  rank at all, so they cannot sit on a rank axis — they get the same
+ *  below-the-chart line the coverage view gives them. */
 function GainDistribution({ detail }: { detail: ShowSimulationDetail }) {
-  if (detail.gainBands.length === 0 && detail.gainOffList === 0) {
+  const bins = useMemo(
+    () =>
+      densifyBands(detail.gainBands).map((b) => ({
+        startRank: b.startRank,
+        endRank: b.endRank,
+        label: b.label,
+        values: { gained: b.count },
+      })),
+    [detail.gainBands],
+  );
+
+  if (bins.length === 0 && detail.gainOffList === 0) {
     return <p className="text-sm text-muted">No predicted word gains to break down.</p>;
   }
-  const data = [
-    ...detail.gainBands.map((b) => ({ label: b.label, count: b.count })),
-    ...(detail.gainOffList > 0 ? [{ label: "off-list", count: detail.gainOffList }] : []),
-  ];
+
   return (
     <div className="flex flex-col gap-2">
-      <h3 className="text-sm font-medium text-text">Gained words by frequency band</h3>
-      <div className="h-40">
-        <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: -18 }}>
-            <XAxis dataKey="label" tick={{ fontSize: 11 }} tickLine={false} />
-            <YAxis allowDecimals={false} tick={{ fontSize: 11 }} tickLine={false} />
-            <Tooltip cursor={{ fillOpacity: 0.08 }} />
-            <Bar dataKey="count" fill="var(--color-accent)" radius={[4, 4, 0, 0]} />
-          </BarChart>
-        </ResponsiveContainer>
+      <div className="flex flex-wrap items-baseline gap-x-2">
+        <h3 className="text-sm font-medium text-text">Gained words by frequency band</h3>
+        <span className="text-xs text-muted/70">where on the frequency curve they sit</span>
       </div>
+      {bins.length > 0 && (
+        <RankHistogram
+          bins={bins}
+          series={GAIN_SERIES}
+          yLabel="words gained in this bin"
+          heightClass="h-44"
+        />
+      )}
+      {detail.gainOffList > 0 && (
+        <p className="text-xs text-muted">
+          Plus {detail.gainOffList} word{detail.gainOffList === 1 ? "" : "s"} rarer than the top{" "}
+          {bins.length * 1000 || 1000} — names, jargon, and the genuinely obscure.
+        </p>
+      )}
       {detail.gainSupersenses.length > 0 && (
         <p className="flex flex-wrap gap-1.5 text-xs text-muted">
           {detail.gainSupersenses.slice(0, 8).map((s) => (
@@ -262,6 +286,11 @@ function GainDistribution({ detail }: { detail: ShowSimulationDetail }) {
     </div>
   );
 }
+
+/** Single series — these are all the same kind of word (predicted to reach
+ *  Known), so the colour is the words tab's "known" green rather than the
+ *  generic accent. */
+const GAIN_SERIES = [{ key: "gained", color: "var(--color-word-known)", label: "gained" }];
 
 /** Two-click armed delete, mirroring the episode list's idiom: first click
  *  arms, a beat of inactivity disarms, the second click deletes. */
