@@ -1141,15 +1141,80 @@ mod pg {
             Ok(Self { pool })
         }
 
-        /// Apply the embedded schema. Idempotent (`IF NOT EXISTS`).
+        /// Apply any migrations this database has not seen.
+        ///
+        /// Previously every migration ran on EVERY startup. That is why each
+        /// file is written idempotently — and it cost 16 DDL round trips per
+        /// instance start, which locally (laptop → Supabase) is ~55 s and made
+        /// the live test suite slow enough that it stopped being run. Three
+        /// bugs reached production through SQL that "had a test".
+        ///
+        /// A ledger makes the steady state a single SELECT. On a database that
+        /// predates the ledger the table is empty, so everything re-runs once —
+        /// harmless, because they are all idempotent — and is recorded.
+        ///
+        /// Concurrency: Cloud Run can start several instances at once, and
+        /// concurrent DDL on the same objects serializes on ACCESS EXCLUSIVE
+        /// locks at best and deadlocks at worst. A session-level advisory lock
+        /// makes one instance migrate while the others wait, then find nothing
+        /// to do. The constant is arbitrary but must never change.
         pub async fn migrate(&self) -> anyhow::Result<()> {
-            for (name, sql) in super::MIGRATIONS {
-                sqlx::raw_sql(sql)
-                    .execute(&self.pool)
-                    .await
-                    .map_err(|e| anyhow::anyhow!("migration {name} failed: {e}"))?;
+            const MIGRATION_LOCK: i64 = 0x5A56_4D49_4752_0001; // "SAVI MIGR" + version
+
+            sqlx::raw_sql(
+                "CREATE TABLE IF NOT EXISTS schema_migrations (
+                     name          TEXT PRIMARY KEY,
+                     applied_at_ms BIGINT NOT NULL
+                 )",
+            )
+            .execute(&self.pool)
+            .await?;
+
+            let mut conn = self.pool.acquire().await?;
+            sqlx::query("SELECT pg_advisory_lock($1)")
+                .bind(MIGRATION_LOCK)
+                .execute(&mut *conn)
+                .await?;
+
+            let result = async {
+                let applied: std::collections::HashSet<String> =
+                    sqlx::query_scalar::<_, String>("SELECT name FROM schema_migrations")
+                        .fetch_all(&mut *conn)
+                        .await?
+                        .into_iter()
+                        .collect();
+
+                for (name, sql) in super::MIGRATIONS {
+                    if applied.contains(*name) {
+                        continue;
+                    }
+                    sqlx::raw_sql(sql)
+                        .execute(&mut *conn)
+                        .await
+                        .map_err(|e| anyhow::anyhow!("migration {name} failed: {e}"))?;
+                    // Recorded only after it succeeded, so a failure part-way
+                    // through leaves it un-recorded and it is retried next
+                    // start rather than silently skipped.
+                    sqlx::query(
+                        "INSERT INTO schema_migrations (name, applied_at_ms) VALUES ($1, $2)
+                         ON CONFLICT (name) DO NOTHING",
+                    )
+                    .bind(*name)
+                    .bind(savi_core::event::now_ms())
+                    .execute(&mut *conn)
+                    .await?;
+                }
+                Ok::<(), anyhow::Error>(())
             }
-            Ok(())
+            .await;
+
+            // Released explicitly rather than on connection drop, so a pooled
+            // connection never carries the lock back into the pool.
+            sqlx::query("SELECT pg_advisory_unlock($1)")
+                .bind(MIGRATION_LOCK)
+                .execute(&mut *conn)
+                .await?;
+            result
         }
 
         /// Drop any prepared statements left on the connection's backend.
