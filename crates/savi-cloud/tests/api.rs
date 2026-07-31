@@ -1644,3 +1644,86 @@ async fn the_projection_cache_is_per_user() {
         "leon's marked-known word must not leak into khalifa's decisions: {body}"
     );
 }
+
+/// The delta fold: after the first fold, a new batch must be folded ONTO the
+/// existing deck, not trigger another whole-history replay. This is the ~90x
+/// that separates "fewer folds" from "cheap folds".
+#[tokio::test]
+async fn new_events_fold_onto_the_existing_deck_instead_of_replaying() {
+    let (app, state) = app_with_state();
+    send(&app, gloss_line("Yo no sabía nada.", &["sabía"])).await; // cold fold
+    let full_after_prime = state.deck_cache.full_folds("leon", "es");
+
+    for i in 0..3 {
+        let at = T0 + 10_000 + i * 1000;
+        let batch = serde_json::json!({
+            "encounters": [{"id":format!("d{i}"),"lang":"es","surface":"nube","reading":null,"pos":null,"source":null,"occurredAtMs": at,"createdAtMs": at}],
+            "actions": []
+        });
+        let (status, body) = send(&app, post("/v2/events", batch)).await;
+        assert_eq!(status, StatusCode::OK, "body: {body}");
+        send(&app, gloss_line("Yo no sabía nada.", &["sabía"])).await;
+    }
+
+    assert_eq!(
+        state.deck_cache.full_folds("leon", "es"),
+        full_after_prime,
+        "in-order batches must take the delta path, never a whole-history replay"
+    );
+    assert!(
+        state.deck_cache.builds("leon", "es") > 1,
+        "the deck must actually have been refreshed for each batch"
+    );
+}
+
+/// A BACKDATED event breaks the delta path's precondition — FSRS is
+/// path-dependent, so it has to be replayed in its true position. The cache
+/// must notice and rebuild, and the answer must match a fold that never
+/// cached at all.
+///
+/// Real sources: an Anki seed import writes historical events, and a device
+/// that was offline pushes a batch older than what already synced.
+#[tokio::test]
+async fn a_backdated_event_forces_a_rebuild_and_matches_an_uncached_fold() {
+    let (app, state) = app_with_state();
+
+    let recent = serde_json::json!({
+        "encounters": [{"id":"r1","lang":"es","surface":"nube","reading":null,"pos":null,"source":null,"occurredAtMs": T0 + 900_000,"createdAtMs": T0 + 900_000}],
+        "actions": []
+    });
+    send(&app, post("/v2/events", recent.clone())).await;
+    send(&app, gloss_line("Una nube gris.", &["nube"])).await; // fold, watermark set
+    let full_before = state.deck_cache.full_folds("leon", "es");
+
+    // Now a batch stamped EARLIER than what is already folded.
+    let backdated = serde_json::json!({
+        "encounters": [{"id":"b1","lang":"es","surface":"nube","reading":null,"pos":null,"source":null,"occurredAtMs": T0 + 1000,"createdAtMs": T0 + 950_000}],
+        "actions": []
+    });
+    send(&app, post("/v2/events", backdated.clone())).await;
+    let (_, cached) = send(&app, gloss_line("Una nube gris.", &["nube"])).await;
+
+    assert!(
+        state.deck_cache.full_folds("leon", "es") > full_before,
+        "a backdated arrival must force a whole-history replay"
+    );
+
+    // Same events, never cached: the two must agree exactly.
+    let fresh_app = app_with_state().0;
+    send(&fresh_app, post("/v2/events", recent)).await;
+    send(&fresh_app, post("/v2/events", backdated)).await;
+    let (_, uncached) = send(&fresh_app, gloss_line("Una nube gris.", &["nube"])).await;
+
+    // Compared with a tolerance, not exactly: proficiency is retrievability at
+    // the REQUEST's `now`, and these two requests are milliseconds apart, so
+    // the last few float digits legitimately differ. A real fold divergence
+    // (a dropped or double-counted event) moves this far more than 1e-9.
+    let (a, b) = (
+        cached["words"][0]["proficiency"].as_f64().unwrap(),
+        uncached["words"][0]["proficiency"].as_f64().unwrap(),
+    );
+    assert!(
+        (a - b).abs() < 1e-9,
+        "a rebuilt deck must equal one folded from scratch\ncached:   {cached}\nuncached: {uncached}"
+    );
+}

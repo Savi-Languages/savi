@@ -228,8 +228,13 @@ pub struct BucketReport {
 /// One epoch day in milliseconds (UTC), for distinct-day counting.
 const DAY_MS: i64 = 86_400_000;
 
-#[derive(Default)]
-struct LemmaAgg {
+/// Per-lemma accumulators every Level-2 bucket projection is derived from.
+///
+/// Public so a caller can HOLD them across reads (SV-26) and re-derive one
+/// lemma's bucket on demand — `POST /v2/gloss` needs ~10 lemmas per subtitle
+/// line, not a materialised map of the whole vocabulary.
+#[derive(Default, Clone)]
+pub struct LemmaAgg {
     exposures: u64,
     exposure_days: BTreeSet<i64>,
     /// Earliest instant this lemma appears anywhere in the log — the moment it
@@ -240,6 +245,14 @@ struct LemmaAgg {
     last_seen_ms: i64,
     latest_known_at: Option<i64>,
     latest_box_at: Option<i64>,
+}
+
+impl LemmaAgg {
+    /// This lemma's bucket, by the one shared rule ([`classify`]). `None` when
+    /// there is no evidence at all — an untracked lemma.
+    pub fn bucket(&self) -> Option<Bucket> {
+        classify(self.latest_known_at, self.latest_box_at, self.exposures)
+    }
 }
 
 /// Fold the two source streams into per-lemma aggregates for one language.
@@ -255,7 +268,24 @@ fn aggregate(
     lemmatize: impl Fn(&TokenEncounter) -> Option<String>,
 ) -> HashMap<String, LemmaAgg> {
     let mut aggs: HashMap<String, LemmaAgg> = HashMap::new();
+    aggregate_into(&mut aggs, lang, encounters, actions, lemmatize);
+    aggs
+}
 
+/// [`aggregate`], but ADDING to aggregates already built — the bucket half of
+/// SV-26's delta fold.
+///
+/// Unlike the FSRS deck, this needs no ordering guard: every accumulator here
+/// is a max, a min, a count, or a set insert, so applying a batch late gives
+/// the same answer as replaying everything. Only `Deck::fold_more` is
+/// path-dependent.
+pub fn aggregate_into(
+    aggs: &mut HashMap<String, LemmaAgg>,
+    lang: &str,
+    encounters: &[TokenEncounter],
+    actions: &[LearningAction],
+    lemmatize: impl Fn(&TokenEncounter) -> Option<String>,
+) {
     for e in encounters.iter().filter(|e| e.lang == lang) {
         let Some(lemma) = lemmatize(e) else { continue };
         let agg = aggs.entry(lemma).or_default();
@@ -278,8 +308,6 @@ fn aggregate(
             agg.latest_box_at = Some(cur.max(a.occurred_at_ms));
         }
     }
-
-    aggs
 }
 
 /// Pure Level-2 projection over the source event streams: lemmatize surface

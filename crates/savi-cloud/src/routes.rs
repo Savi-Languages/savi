@@ -882,15 +882,104 @@ pub(crate) async fn projections(
     if let Some(cached) = state.deck_cache.get(user, lang, now) {
         return Ok(cached);
     }
+
+    // Delta path: bring the existing fold up to date instead of replaying the
+    // whole history. Two guards decide whether that is SAFE, and either one
+    // failing falls through to a full re-fold rather than serving a deck that
+    // disagrees with the log.
+    if let Some(stale) = state.deck_cache.get_stale(user, lang) {
+        let delta = state.store.streams_since(user, lang, stale.folded_through_seq).await?;
+        let (encs, acts, revs) = &delta.streams;
+        let new_rows = (encs.len() + acts.len() + revs.len()) as i64;
+
+        // Guard 1 — completeness. `seq` is assigned at INSERT time, so a
+        // lower-seq transaction can commit after a higher one and never appear
+        // above the watermark again. Counting rows catches that (and any other
+        // skip) regardless of cause.
+        let complete = stale.folded_rows + new_rows == delta.total_rows;
+
+        // Guard 2 — ordering. `Deck::fold_more` is a replay and FSRS is
+        // path-dependent, so a backdated event must be re-played in its true
+        // position. An Anki seed import or an offline device catching up
+        // produces exactly that.
+        let in_order = encs.iter().all(|e| e.occurred_at_ms >= stale.max_occurred_at_ms)
+            && revs.iter().all(|r| r.occurred_at_ms >= stale.max_occurred_at_ms);
+
+        if complete && in_order {
+            if new_rows == 0 {
+                // Nothing new — just re-stamp so the TTL recheck backs off.
+                return Ok(state.deck_cache.put(
+                    user,
+                    lang,
+                    stale.deck.clone(),
+                    stale.aggs.clone(),
+                    stale.folded_through_seq,
+                    stale.folded_rows,
+                    stale.max_occurred_at_ms,
+                    now,
+                ));
+            }
+            let mut deck = stale.deck.clone();
+            let mut aggs = stale.aggs.clone();
+            let max_at = latest_instant(encs, acts, revs).max(stale.max_occurred_at_ms);
+            match state.analyzers.get(lang) {
+                Some(analyzer) => {
+                    let lemmatize = |e: &TokenEncounter| {
+                        analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
+                    };
+                    deck.fold_more(lang, encs, revs, review::DepthWeights::default(), &lemmatize);
+                    savi_core::vocab::aggregate_into(&mut aggs, lang, encs, acts, &lemmatize);
+                }
+                None => {
+                    deck.fold_more(lang, encs, revs, review::DepthWeights::default(), |_| None);
+                    savi_core::vocab::aggregate_into(&mut aggs, lang, encs, acts, |_| None);
+                }
+            }
+            return Ok(state.deck_cache.put(
+                user,
+                lang,
+                deck,
+                aggs,
+                delta.max_seq,
+                delta.total_rows,
+                max_at,
+                now,
+            ));
+        }
+    }
+
+    // Full fold: no cached deck, or a guard rejected the delta.
+    state.deck_cache.note_full_fold(user, lang);
     let (encs, acts, revs) = state.store.streams(user, lang).await?;
     let deck = deck_over(state, lang, &encs, &revs);
-    let buckets = match state.analyzers.get(lang) {
-        Some(analyzer) => buckets_over(lang, &encs, &acts, |e| {
+    let mut aggs = HashMap::new();
+    match state.analyzers.get(lang) {
+        Some(analyzer) => savi_core::vocab::aggregate_into(&mut aggs, lang, &encs, &acts, |e| {
             analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
         }),
-        None => buckets_over(lang, &encs, &acts, |_| None),
-    };
-    Ok(state.deck_cache.put(user, lang, deck, buckets, now))
+        None => savi_core::vocab::aggregate_into(&mut aggs, lang, &encs, &acts, |_| None),
+    }
+    let rows = (encs.len() + acts.len() + revs.len()) as i64;
+    let max_at = latest_instant(&encs, &acts, &revs);
+    // A full fold consumed everything the store holds, so the watermark is
+    // whatever `streams_since` would report as the ceiling.
+    let max_seq = state.store.streams_since(user, lang, i64::MIN).await?.max_seq;
+    Ok(state.deck_cache.put(user, lang, deck, aggs, max_seq, rows, max_at, now))
+}
+
+/// The latest `occurred_at_ms` across all three streams, or `i64::MIN` when
+/// they are empty — the delta path's ordering floor.
+fn latest_instant(
+    encs: &[TokenEncounter],
+    acts: &[LearningAction],
+    revs: &[review::ReviewEvent],
+) -> i64 {
+    encs.iter()
+        .map(|e| e.occurred_at_ms)
+        .chain(acts.iter().map(|a| a.occurred_at_ms))
+        .chain(revs.iter().map(|r| r.occurred_at_ms))
+        .max()
+        .unwrap_or(i64::MIN)
 }
 
 /// The deck fold itself, over streams the caller already holds. Split out of

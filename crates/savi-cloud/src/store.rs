@@ -25,6 +25,30 @@ use serde::Serialize;
 /// Raw streams for one user + language, for Level-2 projection.
 pub type Streams = (Vec<TokenEncounter>, Vec<LearningAction>, Vec<ReviewEvent>);
 
+/// The tail of a user+language's event log, for the SV-26 delta fold.
+pub struct StreamDelta {
+    /// Only the events above the caller's watermark.
+    pub streams: Streams,
+    /// Highest `seq` among them — the caller's next watermark. Equals the
+    /// requested `after_seq` when nothing is new.
+    pub max_seq: i64,
+    /// TOTAL events for this user+language, all three tables, ignoring the
+    /// watermark.
+    ///
+    /// This is what makes a `seq` watermark safe. `seq` comes from `nextval`
+    /// at INSERT time, but a transaction holding a LOWER seq can COMMIT after
+    /// a higher one — so "everything above the watermark" can miss a row
+    /// permanently, and no amount of re-scanning would ever find it again.
+    /// Gap detection can't help either: `events_seq` is global across users,
+    /// so one user's seqs are legitimately sparse.
+    ///
+    /// Comparing counts catches it regardless of cause: if
+    /// `already_folded + returned != total`, some row was skipped and the
+    /// caller rebuilds from scratch instead of quietly serving a deck that is
+    /// missing events.
+    pub total_rows: i64,
+}
+
 /// One setting as seen by the HTTP layer (the reassembled object + LWW meta).
 /// The wire shape is unchanged; the STORAGE is decomposed into typed scalar rows
 /// (SV-16 chore) — see the `settings` table doc and `flatten`/`reassemble` below.
@@ -272,6 +296,16 @@ pub trait Store: Send + Sync {
 
     /// Raw encounter + action streams for one user + language.
     async fn streams(&self, user_id: &str, lang: &str) -> anyhow::Result<Streams>;
+
+    /// Events for this user+language ABOVE `after_seq`, for the SV-26 delta
+    /// fold — plus the two numbers that let the caller decide whether a delta
+    /// is safe at all. See [`StreamDelta`].
+    async fn streams_since(
+        &self,
+        user_id: &str,
+        lang: &str,
+        after_seq: i64,
+    ) -> anyhow::Result<StreamDelta>;
 
     /// Engagement sessions started in `[from_ms, to_ms)`, optionally one
     /// language, ordered by `started_at_ms`.
@@ -525,6 +559,51 @@ impl Store for InMemoryStore {
             .map(|(_, _, r)| r.clone())
             .collect();
         Ok((encs, acts, revs))
+    }
+
+    async fn streams_since(
+        &self,
+        user_id: &str,
+        lang: &str,
+        after_seq: i64,
+    ) -> anyhow::Result<StreamDelta> {
+        let inner = self.inner.lock().unwrap();
+        let mut max_seq = after_seq;
+        let mut total_rows = 0i64;
+        let mut encs = Vec::new();
+        for (u, seq, e) in inner.encounters.iter() {
+            if u != user_id || e.lang != lang {
+                continue;
+            }
+            total_rows += 1;
+            if *seq > after_seq {
+                max_seq = max_seq.max(*seq);
+                encs.push(e.clone());
+            }
+        }
+        let mut acts = Vec::new();
+        for (u, seq, a) in inner.actions.iter() {
+            if u != user_id || a.lang != lang {
+                continue;
+            }
+            total_rows += 1;
+            if *seq > after_seq {
+                max_seq = max_seq.max(*seq);
+                acts.push(a.clone());
+            }
+        }
+        let mut revs = Vec::new();
+        for (u, seq, r) in inner.reviews.iter() {
+            if u != user_id || r.lang != lang {
+                continue;
+            }
+            total_rows += 1;
+            if *seq > after_seq {
+                max_seq = max_seq.max(*seq);
+                revs.push(r.clone());
+            }
+        }
+        Ok(StreamDelta { streams: (encs, acts, revs), max_seq, total_rows })
     }
 
     async fn settings(&self, user_id: &str) -> anyhow::Result<BTreeMap<String, SettingRow>> {
@@ -1119,6 +1198,74 @@ mod pg {
                 act_rows.iter().map(row_to_action).collect(),
                 rev_rows.iter().map(row_to_review).collect(),
             ))
+        }
+
+        async fn streams_since(
+            &self,
+            user_id: &str,
+            lang: &str,
+            after_seq: i64,
+        ) -> anyhow::Result<StreamDelta> {
+            self.deallocate_all().await?;
+            let enc_rows = sqlx::query(
+                "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss, occurred_at_ms, created_at_ms, seq
+                 FROM token_encounters WHERE user_id = $1 AND lang = $2 AND seq > $3 ORDER BY occurred_at_ms ASC",
+            )
+            .bind(user_id)
+            .bind(lang)
+            .bind(after_seq)
+            .fetch_all(&self.pool)
+            .await?;
+            let act_rows = sqlx::query(
+                "SELECT id, kind, lang, lemma, pos, source, interval_days, occurred_at_ms, created_at_ms, seq
+                 FROM learning_actions WHERE user_id = $1 AND lang = $2 AND seq > $3 ORDER BY occurred_at_ms ASC",
+            )
+            .bind(user_id)
+            .bind(lang)
+            .bind(after_seq)
+            .fetch_all(&self.pool)
+            .await?;
+            let rev_rows = sqlx::query(
+                "SELECT id, lang, lemma, sense_key, gloss, direction, rating, occurred_at_ms, created_at_ms, seq
+                 FROM review_events WHERE user_id = $1 AND lang = $2 AND seq > $3 ORDER BY occurred_at_ms ASC",
+            )
+            .bind(user_id)
+            .bind(lang)
+            .bind(after_seq)
+            .fetch_all(&self.pool)
+            .await?;
+
+            let max_seq = enc_rows
+                .iter()
+                .chain(act_rows.iter())
+                .chain(rev_rows.iter())
+                .map(|r| r.get::<i64, _>("seq"))
+                .max()
+                .unwrap_or(after_seq)
+                .max(after_seq);
+
+            // One aggregate over all three tables, so a skipped row is caught
+            // however it was skipped. Each predicate rides the existing
+            // (user_id, lang, occurred_at_ms) index.
+            let total_rows: i64 = sqlx::query_scalar(
+                "SELECT (SELECT COUNT(*) FROM token_encounters WHERE user_id = $1 AND lang = $2)
+                      + (SELECT COUNT(*) FROM learning_actions  WHERE user_id = $1 AND lang = $2)
+                      + (SELECT COUNT(*) FROM review_events     WHERE user_id = $1 AND lang = $2)",
+            )
+            .bind(user_id)
+            .bind(lang)
+            .fetch_one(&self.pool)
+            .await?;
+
+            Ok(StreamDelta {
+                streams: (
+                    enc_rows.iter().map(row_to_encounter).collect(),
+                    act_rows.iter().map(row_to_action).collect(),
+                    rev_rows.iter().map(row_to_review).collect(),
+                ),
+                max_seq,
+                total_rows,
+            })
         }
 
         async fn sessions(

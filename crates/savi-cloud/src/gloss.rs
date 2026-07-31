@@ -182,7 +182,7 @@ pub async fn post_gloss(
     // safe to hold.
     let projections = crate::routes::projections(&state, &user, &lang).await?;
     let proficiency = savi_core::review::proficiency_map(&projections.deck, now);
-    let buckets = &projections.buckets;
+    let aggs = &projections.aggs;
 
     let mut out = Vec::with_capacity(body.words.len());
     for word in &body.words {
@@ -208,7 +208,10 @@ pub async fn post_gloss(
             continue;
         }
         let p = proficiency.get(&lemma).copied().unwrap_or(0.0);
-        let marked_known = buckets.get(&lemma) == Some(&savi_core::vocab::Bucket::Known);
+        // Classified per lemma rather than over the whole vocabulary: a line
+        // asks about ~10 words, not the user's entire deck.
+        let marked_known =
+            aggs.get(&lemma).and_then(|a| a.bucket()) == Some(savi_core::vocab::Bucket::Known);
         if marked_known || p >= threshold {
             out.push(GlossWord {
                 word: word.clone(),
