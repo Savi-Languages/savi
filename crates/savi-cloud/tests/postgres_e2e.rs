@@ -143,3 +143,115 @@ async fn live_auth_and_postgres_roundtrip() {
         .collect();
     assert!(box_lemmas.contains(&"黙秘"), "report: {report}");
 }
+
+/// The engagement stats read against REAL Postgres (SV-26).
+///
+/// This path has no other coverage: the store-side `GROUP BY` lives only in
+/// `PgStore`, which needs a database, so the default in-memory suite exercises
+/// the Rust reference implementation instead and never touches the SQL. That
+/// gap already let a compile error (`ActivityKind::from_wire`) and a
+/// truncate-vs-floor bucketing bug reach commits.
+///
+/// It asserts the two properties the SQL can plausibly get wrong on its own:
+/// that grouping preserves the totals, and that `source` survives the grain so
+/// per-app reclassification still has something to key on.
+#[tokio::test]
+async fn live_engagement_grouping_preserves_totals() {
+    let (Ok(url), Ok(secret)) =
+        (std::env::var("DATABASE_URL"), std::env::var("SUPABASE_JWT_URL"))
+    else {
+        eprintln!("DATABASE_URL / SUPABASE_JWT_URL unset — skipping live engagement e2e");
+        return;
+    };
+    if url.is_empty() || secret.is_empty() {
+        eprintln!("DATABASE_URL / SUPABASE_JWT_URL empty — skipping live engagement e2e");
+        return;
+    }
+
+    let store = PgStore::connect(&url).await.unwrap();
+    store.migrate().await.unwrap();
+    let state = Arc::new(AppState {
+        store: Arc::new(store),
+        deck_cache: Default::default(),
+        analyzers: AnalyzerRegistry::new(),
+        auth: Auth::Supabase { secret: secret.clone(), audience: "authenticated".into() },
+        drive: None,
+        ai: None,
+        posters: None,
+        shows: None,
+        subs: std::sync::Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
+    });
+    let app = build_router(state);
+
+    let user = format!("e2e-eng-{}", uuid::Uuid::new_v4());
+    let jwt = mint(&secret, &user);
+    let auth = format!("Bearer {jwt}");
+
+    // A 15-minute bucket boundary, so the grouping arithmetic is unambiguous.
+    const T0: i64 = 1_753_189_200_000;
+    const BUCKET_MS: i64 = 900_000;
+
+    // THREE sessions that must collapse to TWO rows: the first two share a
+    // bucket AND a source; the third shares the bucket but not the source, so
+    // merging them would destroy the per-app axis.
+    let sessions = serde_json::json!({
+        "sessions": [
+            {"id": uuid::Uuid::new_v4().to_string(), "kind":"watch","lang":"es","source":"watch:ep1",
+             "engagedMs": 60_000, "startedAtMs": T0, "endedAtMs": T0 + 60_000,
+             "tzOffsetMin": -180, "createdAtMs": T0},
+            {"id": uuid::Uuid::new_v4().to_string(), "kind":"watch","lang":"es","source":"watch:ep1",
+             "engagedMs": 30_000, "startedAtMs": T0 + 120_000, "endedAtMs": T0 + 150_000,
+             "tzOffsetMin": -180, "createdAtMs": T0},
+            {"id": uuid::Uuid::new_v4().to_string(), "kind":"watch","lang":"es","source":"watch:ep2",
+             "engagedMs": 15_000, "startedAtMs": T0 + 180_000, "endedAtMs": T0 + 195_000,
+             "tzOffsetMin": -180, "createdAtMs": T0}
+        ]
+    });
+    let (status, body) = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/v2/events")
+            .header(header::AUTHORIZATION, &auth)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(sessions.to_string()))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "ingest failed: {body}");
+
+    let uri = format!(
+        "/v2/stats/engagement?fromMs={}&toMs={}&bucketMs={BUCKET_MS}",
+        T0,
+        T0 + BUCKET_MS
+    );
+    let (status, report) = send(
+        &app,
+        Request::builder()
+            .uri(&uri)
+            .header(header::AUTHORIZATION, &auth)
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "stats read failed: {report}");
+
+    // Totals survive the grouping: 60s + 30s + 15s all landed.
+    assert_eq!(
+        report["totals"]["watch"], 105_000,
+        "SUM over the group must equal the raw total: {report}"
+    );
+
+    // One bucket, one kind — the two same-source sessions merged.
+    let buckets = report["buckets"].as_array().unwrap();
+    assert_eq!(buckets.len(), 1, "same bucket + kind must collapse to one row: {report}");
+    assert_eq!(buckets[0]["bucketStartMs"], T0, "floored to the bucket start: {report}");
+    assert_eq!(buckets[0]["engagedMs"], 105_000);
+
+    // `source` survived the grain — the per-app reclassification the stats read
+    // performs at READ time has nothing to key on otherwise.
+    let sources: Vec<&str> =
+        report["topSources"].as_array().unwrap().iter().filter_map(|s| s["source"].as_str()).collect();
+    assert!(sources.contains(&"watch:ep1"), "topSources: {report}");
+    assert!(sources.contains(&"watch:ep2"), "two apps in one bucket must stay separable: {report}");
+}
