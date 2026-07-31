@@ -9,6 +9,7 @@
 pub mod ai;
 pub mod auth;
 pub mod crypto;
+pub mod deck_cache;
 pub mod drive;
 pub mod error;
 pub mod frequency;
@@ -35,6 +36,10 @@ use crate::store::Store;
 
 pub struct AppState {
     pub store: Arc<dyn Store>,
+    /// Level-2 projections folded once and shared across reads (SV-26).
+    /// Belongs to the instance, not the process: it is only valid for the
+    /// `store` above. Default-constructed — it is a pure cache.
+    pub deck_cache: deck_cache::DeckCache,
     /// Per-language analyzers (Level-2 lemmatization), built lazily on first
     /// use so a non-Japanese user never loads the Japanese dictionary.
     pub analyzers: AnalyzerRegistry,

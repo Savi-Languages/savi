@@ -1020,9 +1020,9 @@ pub async fn post_simulate(
     // CPU-bound double run off the async runtime.
     let sim_started = std::time::Instant::now();
     let outcome = tokio::task::spawn_blocking(move || {
-        savi_core::simulate::simulate_show(&deck, &episodes, &params, |lemma| {
+        savi_core::simulate::simulate_show(&deck.deck, &episodes, &params, |lemma| {
             corpus_names.contains(lemma)
-                || savi_core::review::is_probable_proper_noun(&deck, lemma)
+                || savi_core::review::is_probable_proper_noun(&deck.deck, lemma)
         })
     })
     .await

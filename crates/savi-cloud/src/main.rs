@@ -94,6 +94,7 @@ async fn main() -> anyhow::Result<()> {
         Arc::new(savi_cloud::opensubs::UreqOpenSubtitles);
     let state = Arc::new(AppState {
         store,
+        deck_cache: Default::default(),
         analyzers: AnalyzerRegistry::new(),
         auth,
         drive,

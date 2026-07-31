@@ -26,6 +26,7 @@ fn app_full(
 ) -> axum::Router {
     let state = Arc::new(AppState {
         store: Arc::new(InMemoryStore::default()),
+        deck_cache: Default::default(),
         analyzers: AnalyzerRegistry::new(),
         auth: Auth::Dev,
         drive: None,

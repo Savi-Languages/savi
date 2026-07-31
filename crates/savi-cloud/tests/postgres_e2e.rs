@@ -66,6 +66,7 @@ async fn live_auth_and_postgres_roundtrip() {
     store.migrate().await.unwrap();
     let state = Arc::new(AppState {
         store: Arc::new(store),
+        deck_cache: Default::default(),
         analyzers: AnalyzerRegistry::new(),
         auth: Auth::Supabase { secret: secret.clone(), audience: "authenticated".into() },
         drive: None,

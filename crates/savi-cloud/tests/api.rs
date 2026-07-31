@@ -16,8 +16,15 @@ use savi_cloud::store::InMemoryStore;
 use savi_cloud::{build_router, AppState};
 
 fn app() -> axum::Router {
+    app_with_state().0
+}
+
+/// The router plus its state, for tests that assert on the SV-26 projection
+/// cache (which hangs off `AppState`, so it must be reachable to be observed).
+fn app_with_state() -> (axum::Router, Arc<AppState>) {
     let state = Arc::new(AppState {
         store: Arc::new(InMemoryStore::default()),
+        deck_cache: Default::default(),
         analyzers: AnalyzerRegistry::new(),
         auth: Auth::Dev,
         drive: None,
@@ -26,7 +33,7 @@ fn app() -> axum::Router {
         shows: None,
         subs: std::sync::Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
     });
-    build_router(state)
+    (build_router(state.clone()), state)
 }
 
 async fn send(app: &axum::Router, req: Request<Body>) -> (StatusCode, serde_json::Value) {
@@ -576,6 +583,7 @@ use savi_cloud::posters::{FakePosters, PosterMatch, PosterState};
 fn poster_app(provider: Arc<FakePosters>) -> axum::Router {
     let state = Arc::new(AppState {
         store: Arc::new(InMemoryStore::default()),
+        deck_cache: Default::default(),
         analyzers: AnalyzerRegistry::new(),
         auth: Auth::Dev,
         drive: None,
@@ -1545,4 +1553,94 @@ async fn an_untracked_content_word_is_not_skipped() {
     let word = &body["words"][0];
     assert_eq!(word["lemma"], "pañuelo", "body: {body}");
     assert!(word["skip"].is_null(), "an untracked word must stay glossable: {body}");
+}
+
+// ── SV-26: the Level-2 projection cache ────────────────────────────────────
+
+/// Every review-flavoured read used to replay the user's ENTIRE encounter
+/// history from scratch. Tolerable at page cadence; fatal for SV-40, which
+/// asks a question per subtitle line — ~900 full folds an episode.
+///
+/// Reads of the same (user, lang) must therefore share one fold.
+#[tokio::test]
+async fn repeated_reads_share_one_projection() {
+    let (app, state) = app_with_state();
+    send(&app, post("/v2/words/mark-known", serde_json::json!({"lang":"es","lemma":"saber"}))).await;
+    let before = state.deck_cache.builds("leon", "es");
+
+    for _ in 0..5 {
+        let (status, _) = send(&app, gloss_line("Yo no sabía nada.", &["sabía"])).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    assert_eq!(
+        state.deck_cache.builds("leon", "es") - before,
+        1,
+        "five reads must fold the history once, not five times"
+    );
+}
+
+/// The cache is a CACHE: new evidence has to be visible, or a word marked
+/// known mid-episode would keep its label until a redeploy. Invalidation keys
+/// off rows ACTUALLY stored — ingest is `ON CONFLICT DO NOTHING`, so a replayed
+/// batch changes nothing and must not force a re-fold.
+#[tokio::test]
+async fn ingesting_new_evidence_refolds_but_a_replay_does_not() {
+    let (app, state) = app_with_state();
+    send(&app, gloss_line("Yo no sabía nada.", &["sabía"])).await; // prime
+    let after_prime = state.deck_cache.builds("leon", "es");
+
+    // New evidence → the next read must see it.
+    let (status, body) =
+        send(&app, post("/v2/words/mark-known", serde_json::json!({"lang":"es","lemma":"saber"})))
+            .await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    let (_, body) = send(&app, gloss_line("Yo no sabía nada.", &["sabía"])).await;
+    assert_eq!(body["words"][0]["skip"], "known", "a fresh mark-known must apply: {body}");
+    let after_evidence = state.deck_cache.builds("leon", "es");
+    assert!(after_evidence > after_prime, "new evidence must invalidate");
+
+    // A replayed batch stores nothing — no re-fold.
+    let replay = serde_json::json!({
+        "encounters": [{"id":"e1","lang":"es","surface":"nube","reading":null,"pos":null,"source":null,"occurredAtMs": T0 + 1000,"createdAtMs": T0 + 1000}],
+        "actions": []
+    });
+    send(&app, post("/v2/events", replay.clone())).await; // first time: stores 1
+    let after_first = state.deck_cache.builds("leon", "es");
+    send(&app, gloss_line("Yo no sabía nada.", &["sabía"])).await;
+    let baseline = state.deck_cache.builds("leon", "es");
+
+    send(&app, post("/v2/events", replay)).await; // identical UUID → stores 0
+    send(&app, gloss_line("Yo no sabía nada.", &["sabía"])).await;
+
+    assert_eq!(
+        state.deck_cache.builds("leon", "es"),
+        baseline,
+        "a replayed batch stores no rows and must not invalidate (after_first={after_first})"
+    );
+}
+
+/// The cache must not let one user read another's deck.
+#[tokio::test]
+async fn the_projection_cache_is_per_user() {
+    let app = app();
+    send(&app, post("/v2/words/mark-known", serde_json::json!({"lang":"es","lemma":"saber"}))).await;
+
+    let other = Request::builder()
+        .method("POST")
+        .uri("/v2/gloss")
+        .header(header::AUTHORIZATION, "Bearer dev:khalifa")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            serde_json::json!({"lang":"es","glossLang":"en","line":"Yo no sabía nada.","words":["sabía"]})
+                .to_string(),
+        ))
+        .unwrap();
+    let (status, body) = send(&app, other).await;
+
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert!(
+        body["words"][0]["skip"].is_null(),
+        "leon's marked-known word must not leak into khalifa's decisions: {body}"
+    );
 }

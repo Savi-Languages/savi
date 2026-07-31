@@ -46,7 +46,27 @@ pub async fn post_events(
     AuthUser(user): AuthUser,
     Json(batch): Json<EventBatch>,
 ) -> ApiResult<Json<PushResponse>> {
-    Ok(Json(state.store.ingest(&user, batch).await?))
+    Ok(Json(ingest(&state, &user, batch).await?))
+}
+
+/// Store a batch and drop this user's cached projections IF anything actually
+/// landed (SV-26).
+///
+/// The `stored` check is load-bearing, not an optimisation: ingest is
+/// idempotent on the client UUID (`ON CONFLICT DO NOTHING`), so a replayed
+/// batch — which the push-only sync protocol makes routine — stores zero rows
+/// and changes no projection. Keying invalidation off the request ARRIVING
+/// would re-fold the whole history on every retry.
+pub(crate) async fn ingest(
+    state: &Arc<AppState>,
+    user: &str,
+    batch: EventBatch,
+) -> Result<PushResponse, ApiError> {
+    let response = state.store.ingest(user, batch).await?;
+    if response.stored > 0 {
+        state.deck_cache.invalidate_user(user);
+    }
+    Ok(response)
 }
 
 /// `GET /v2/words/{lang}/report` — the New/WordBox projection, computed in the
@@ -764,7 +784,7 @@ pub async fn post_heard(
         }
     }
     let lemmas = encounters.len();
-    state.store.ingest(&user, EventBatch { encounters, ..Default::default() }).await?;
+    ingest(&state, &user, EventBatch { encounters, ..Default::default() }).await?;
     Ok(Json(serde_json::json!({ "lemmas": lemmas })))
 }
 
@@ -825,10 +845,7 @@ pub async fn post_mark_known(
     Json(body): Json<MarkKnownBody>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let action = LearningAction::marked_known(&body.lang, &body.lemma);
-    state
-        .store
-        .ingest(&user, EventBatch { actions: vec![action], ..Default::default() })
-        .await?;
+    ingest(&state, &user, EventBatch { actions: vec![action], ..Default::default() }).await?;
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
@@ -842,9 +859,38 @@ pub(crate) async fn review_deck(
     state: &Arc<AppState>,
     user: &str,
     lang: &str,
-) -> Result<review::Deck, ApiError> {
-    let (encs, _acts, revs) = state.store.streams(user, lang).await?;
-    Ok(deck_over(state, lang, &encs, &revs))
+) -> Result<Arc<crate::deck_cache::Projections>, ApiError> {
+    projections(state, user, lang).await
+}
+
+/// This user+language's Level-2 projections, folded once and shared (SV-26).
+///
+/// Every caller used to fetch the whole history and replay it independently,
+/// so opening Review then Stats folded the log four or five times — and
+/// `POST /v2/gloss` would have folded it once per subtitle line. Now the fold
+/// happens on a miss and is reused until an ingest invalidates it (or the
+/// TTL lapses; see `deck_cache`).
+///
+/// Both projections are built together from ONE `streams()` fetch because the
+/// callers need both and they read the same three streams.
+pub(crate) async fn projections(
+    state: &Arc<AppState>,
+    user: &str,
+    lang: &str,
+) -> Result<Arc<crate::deck_cache::Projections>, ApiError> {
+    let now = now_ms();
+    if let Some(cached) = state.deck_cache.get(user, lang, now) {
+        return Ok(cached);
+    }
+    let (encs, acts, revs) = state.store.streams(user, lang).await?;
+    let deck = deck_over(state, lang, &encs, &revs);
+    let buckets = match state.analyzers.get(lang) {
+        Some(analyzer) => buckets_over(lang, &encs, &acts, |e| {
+            analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
+        }),
+        None => buckets_over(lang, &encs, &acts, |_| None),
+    };
+    Ok(state.deck_cache.put(user, lang, deck, buckets, now))
 }
 
 /// The deck fold itself, over streams the caller already holds. Split out of
@@ -957,7 +1003,8 @@ pub async fn get_review_session(
         Some("production") => review::Direction::Production,
         Some(other) => return Err(ApiError::bad_request(format!("unknown mode: {other}"))),
     };
-    let deck = review_deck(&state, &user, &lang).await?;
+    let projections = review_deck(&state, &user, &lang).await?;
+    let deck = &projections.deck;
     let now = savi_core::event::now_ms();
     let throughput = deck.throughput_per_day(now, THROUGHPUT_WINDOW_DAYS, DEFAULT_THROUGHPUT);
     // Session identity doubles as the vicinity-shuffle seed: same day + same
@@ -1098,7 +1145,8 @@ pub async fn get_review_overview(
         Some("production") => review::Direction::Production,
         Some(other) => return Err(ApiError::bad_request(format!("unknown mode: {other}"))),
     };
-    let deck = review_deck(&state, &user, &lang).await?;
+    let projections = review_deck(&state, &user, &lang).await?;
+    let deck = &projections.deck;
     let now = savi_core::event::now_ms();
     let measured = deck.measured_throughput_per_day(now, THROUGHPUT_WINDOW_DAYS);
     let throughput = measured.unwrap_or(DEFAULT_THROUGHPUT);
@@ -1332,7 +1380,8 @@ pub async fn get_words_proficiency(
     AuthUser(user): AuthUser,
     Path(lang): Path<String>,
 ) -> ApiResult<Json<ProficiencyResponse>> {
-    let deck = review_deck(&state, &user, &lang).await?;
+    let projections = review_deck(&state, &user, &lang).await?;
+    let deck = &projections.deck;
     let now = savi_core::event::now_ms();
     Ok(Json(ProficiencyResponse {
         proficiency: review::proficiency_map(&deck, now),

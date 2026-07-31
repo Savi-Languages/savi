@@ -165,8 +165,10 @@ pub async fn post_gloss(
         None => HashMap::new(),
     };
 
-    // Both Level-2 signals from ONE stream fetch. They are genuinely different
-    // questions and a word can pass either:
+    // Both Level-2 signals, from ONE cached fold (SV-26 — this endpoint is
+    // called per subtitle line, so re-folding the history here would be ~900
+    // full replays an episode). They are genuinely different questions and a
+    // word can pass either:
     //   * proficiency — the SV-20 reviewer's momentary recall probability;
     //   * the `known` BUCKET — an explicit `marked_known` tap or a mature Anki
     //     import, which the FSRS deck never sees.
@@ -174,15 +176,13 @@ pub async fn post_gloss(
     // deliberately marked known (their proficiency is 0.0 — nothing scheduled
     // it), which is the same "labelled forever with no way out" failure this
     // endpoint exists to end.
-    let (encs, acts, revs) = state.store.streams(&user, &lang).await?;
-    let deck = crate::routes::deck_over(&state, &lang, &encs, &revs);
-    let proficiency = savi_core::review::proficiency_map(&deck, now);
-    let buckets = match state.analyzers.get(&lang) {
-        Some(analyzer) => savi_core::vocab::buckets_over(&lang, &encs, &acts, |e| {
-            analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
-        }),
-        None => savi_core::vocab::buckets_over(&lang, &encs, &acts, |_| None),
-    };
+    //
+    // Retrievability is computed HERE, at this request's `now`, rather than
+    // cached — it decays continuously, so only the FSRS state beneath it is
+    // safe to hold.
+    let projections = crate::routes::projections(&state, &user, &lang).await?;
+    let proficiency = savi_core::review::proficiency_map(&projections.deck, now);
+    let buckets = &projections.buckets;
 
     let mut out = Vec::with_capacity(body.words.len());
     for word in &body.words {
