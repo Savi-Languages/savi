@@ -55,6 +55,16 @@ pub fn roll_up_sessions(sessions: &[EngagementSession], bucket_ms: i64) -> Vec<E
                 // Pin to the bucket start so `bucket_over` lands it in exactly
                 // the bucket it was grouped under.
                 acc.started_at_ms = bucket;
+                // Fields that do NOT aggregate are cleared rather than
+                // inherited from whichever member happened to be first. A
+                // group can span sessions recorded in different timezones and
+                // gloss modes, so carrying one member's value would be
+                // arbitrary — and the Postgres path, which rebuilds rows from
+                // the grouped columns, cannot carry them at all. Clearing both
+                // keeps the two backends identical instead of accidentally
+                // divergent on a field nothing currently reads.
+                acc.tz_offset_min = 0;
+                acc.gloss_mode = None;
                 groups.insert(key, acc);
             }
         }
@@ -1481,7 +1491,14 @@ mod pg {
             // `lang` is grouped too, so a language-agnostic read still yields
             // rows whose `lang` is truthful rather than an arbitrary member's.
             let rows = sqlx::query(
-                "SELECT (started_at_ms / $5) * $5 AS bucket_start,
+                // FLOOR division, matching savi-core's `div_euclid` — SQL `/`
+                // truncates toward ZERO, which for a negative instant would
+                // fold the last bucket of 1969 into the first of 1970. The
+                // Rust reference (`roll_up_sessions`) floors, so plain `/`
+                // here made the two backends disagree on exactly the case
+                // savi-core documents twice. Integer-only, so no float
+                // rounding on epoch milliseconds.
+                "SELECT started_at_ms - (((started_at_ms % $5) + $5) % $5) AS bucket_start,
                         kind, lang, source,
                         SUM(engaged_ms)                     AS engaged_ms,
                         MAX(ended_at_ms)                    AS ended_at_ms,
@@ -2789,6 +2806,46 @@ mod rollup_tests {
 
         assert_eq!(rolled[0].speaking_ms, None);
         assert_eq!(rolled[0].spoken_token_count, None);
+    }
+
+    /// Bucketing must FLOOR, not truncate toward zero.
+    ///
+    /// savi-core says this twice: `/` would fold the last bucket of 1969 into
+    /// the first of 1970. The Rust path uses `div_euclid`; the Postgres path
+    /// shipped with plain `/` and therefore disagreed on exactly that case.
+    /// Pinned here because the SQL half cannot be tested without a database,
+    /// so this is the only guard the default suite can offer.
+    #[test]
+    fn a_pre_epoch_instant_floors_like_savi_core() {
+        let before_epoch = -DEFAULT_BUCKET_MS / 2; // inside the last bucket of 1969
+        let mut s = EngagementSession::new(ActivityKind::Ambient, "es", 1_000, None);
+        s.started_at_ms = before_epoch;
+        s.ended_at_ms = before_epoch + 1_000;
+
+        let rolled = roll_up_sessions(&[s], DEFAULT_BUCKET_MS);
+
+        assert_eq!(
+            rolled[0].started_at_ms,
+            before_epoch.div_euclid(DEFAULT_BUCKET_MS) * DEFAULT_BUCKET_MS,
+            "must floor: truncation toward zero would land it in the 1970 bucket"
+        );
+        assert!(rolled[0].started_at_ms < 0, "a pre-1970 instant stays pre-1970");
+    }
+
+    /// Fields that do not aggregate must be cleared, not inherited from
+    /// whichever session sorted first — a group can span timezones, and the
+    /// Postgres path cannot carry them at all.
+    #[test]
+    fn non_aggregatable_fields_are_cleared_not_inherited() {
+        let mut a = session(ActivityKind::Watch, "watch:ep1", 0, 60_000, None);
+        a.tz_offset_min = -180;
+        let mut b = session(ActivityKind::Watch, "watch:ep1", 1_000, 60_000, None);
+        b.tz_offset_min = 540;
+
+        let rolled = roll_up_sessions(&[a, b], DEFAULT_BUCKET_MS);
+
+        assert_eq!(rolled.len(), 1);
+        assert_eq!(rolled[0].tz_offset_min, 0, "no member's timezone may be presented as the group's");
     }
 
     /// Grouping is per bucket width, so a coarser read collapses further while
