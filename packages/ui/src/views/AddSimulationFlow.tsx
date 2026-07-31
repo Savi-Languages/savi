@@ -733,7 +733,7 @@ function RunningStep({
             onClick={onConfirmUploads}
             className="rounded-md border border-accent px-3 py-1 text-accent hover:bg-accent-dim"
           >
-            Looks right — simulate
+            Start simulation
           </button>
         </div>
       )}
