@@ -1,0 +1,273 @@
+//! `POST /v2/gloss` (SV-40) — the per-line glossing decision, made where the
+//! lemmatizer lives.
+//!
+//! ## Why this endpoint exists
+//!
+//! The extension used to decide locally: fetch `/v2/words/{lang}/proficiency`
+//! once per video bind, then for each subtitle line gloss any content word not
+//! in that set. The set is keyed by **lemma**; the extension's key was the
+//! lowercased **surface**. So every conjugation missed the lookup and was
+//! labelled forever — `saber` read 100% recall on the words page while `sabía`
+//! still carried a gloss on screen, and each new encounter of `sabía` only
+//! pushed `saber` higher. The extension cannot fix this itself: lemmatization
+//! is a ~500k-entry table plus ambiguity resolution, and a second copy would
+//! drift from savi-core.
+//!
+//! Deciding here also retires the extension's hand-generated
+//! `SPANISH_AUXILIARY_FORMS` list, which existed only to hide conjugations
+//! whose LEMMA is a function word (`estuvieron` → `estar`) — unreviewable
+//! words the surface-keyed client had no way to recognise.
+//!
+//! ## One call per line, not per word
+//!
+//! The line is the unit: the client sends its content words together and gets
+//! every decision back at once. That is FEWER round trips than the old design
+//! (one bulk proficiency fetch + one translate per unknown word), and it hands
+//! the translator the full line as context for free.
+//!
+//! The decision is independent of the translation succeeding — a provider
+//! outage yields labels-less words, never silently "known" ones.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use axum::extract::State;
+use axum::Json;
+use serde::{Deserialize, Serialize};
+
+use crate::auth::AuthUser;
+use crate::error::{ApiError, ApiResult};
+use crate::AppState;
+
+/// Fallback when the user has never set `review.glossThreshold`. Mirrors the
+/// extension's `DEFAULT_GLOSS_THRESHOLD`; see the endpoint doc for why it sits
+/// below FSRS's 0.9 retention convention.
+pub const DEFAULT_GLOSS_THRESHOLD: f64 = 0.8;
+
+/// A line's worth of glossing work. `words` is what the client actually wants
+/// decided — it has already dropped punctuation and (for Spanish) mid-sentence
+/// capitalised words it reads as proper nouns, which only it can judge, since
+/// only it knows where the sentence started.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GlossBody {
+    /// The learning language the line is in.
+    pub lang: String,
+    /// The language to gloss INTO (the learner's known language).
+    pub gloss_lang: String,
+    /// The full subtitle line — translation context, and what the words are
+    /// lemmatized within.
+    pub line: String,
+    /// The surfaces to decide, in display order.
+    pub words: Vec<String>,
+}
+
+/// Why a word got no label. Absent ⇒ it is glossable and `gloss` carries the
+/// label (or is absent when every translation provider failed).
+#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "kebab-case")]
+pub enum GlossSkip {
+    /// Proficiency ≥ the user's threshold — the learner knows it.
+    Known,
+    /// Its LEMMA is a function word, so savi-core drops it and it can never
+    /// enter review. Labelling it forever would be a dead end.
+    FunctionWord,
+    /// No analyzer for this language, or the token isn't a word at all.
+    Untokenized,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GlossWord {
+    /// The surface as sent, echoed so the client can match without ordering
+    /// assumptions.
+    pub word: String,
+    /// The dictionary form the surface resolved to — the key everything else
+    /// in savi is stored under. Absent when the word could not be analyzed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lemma: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skip: Option<GlossSkip>,
+    /// Current recall probability of the lemma, `[0, 1]`. Present whenever a
+    /// lemma resolved (0.0 for an untracked word), so the client can surface
+    /// "why is this glossed?" without a second call.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proficiency: Option<f64>,
+    /// The label to render. Absent when skipped, or when translation failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gloss: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GlossResponse {
+    pub words: Vec<GlossWord>,
+    /// The threshold applied, echoed so the client can explain the decision
+    /// (and so it no longer needs its own `/v2/settings` round trip).
+    pub threshold: f64,
+    pub generated_at: i64,
+}
+
+/// The user's `review.glossThreshold`, or [`DEFAULT_GLOSS_THRESHOLD`].
+/// Out-of-range values are ignored rather than honoured: a stored `0` would
+/// gloss nothing and a stored `1` would gloss everything, and in both cases
+/// the user would have no idea why.
+async fn gloss_threshold(state: &Arc<AppState>, user: &str) -> f64 {
+    let Ok(settings) = state.store.settings(user).await else {
+        return DEFAULT_GLOSS_THRESHOLD;
+    };
+    settings
+        .get("review")
+        .and_then(|row| row.value.get("glossThreshold"))
+        .and_then(|v| v.as_f64())
+        .filter(|v| *v > 0.0 && *v < 1.0)
+        .unwrap_or(DEFAULT_GLOSS_THRESHOLD)
+}
+
+/// `POST /v2/gloss` — lemmatize a line's words, decide each against the
+/// learner's proficiency, and translate the survivors.
+pub async fn post_gloss(
+    State(state): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Json(body): Json<GlossBody>,
+) -> ApiResult<Json<GlossResponse>> {
+    if body.lang.trim().is_empty() {
+        return Err(ApiError::bad_request("lang is required"));
+    }
+    if body.gloss_lang.trim().is_empty() {
+        return Err(ApiError::bad_request("glossLang is required"));
+    }
+    // A line with no words to decide is a client bug, not an error worth
+    // failing on — answer with an empty decision set.
+    if body.words.is_empty() {
+        return Ok(Json(GlossResponse {
+            words: Vec::new(),
+            threshold: gloss_threshold(&state, &user).await,
+            generated_at: savi_core::event::now_ms(),
+        }));
+    }
+
+    let lang = crate::routes::base_lang(&body.lang);
+    let threshold = gloss_threshold(&state, &user).await;
+    let now = savi_core::event::now_ms();
+
+    // Analyze the LINE, not each word alone: an analyzer that uses context
+    // (Japanese) needs it, and it costs one pass instead of N.
+    let analyzed: HashMap<String, (String, bool)> = match state.analyzers.get(&lang) {
+        Some(analyzer) => analyzer
+            .analyze(&body.line)
+            .into_iter()
+            .map(|t| {
+                let reportable = t.is_reportable();
+                (t.surface.to_lowercase(), (t.lemma, reportable))
+            })
+            .collect(),
+        None => HashMap::new(),
+    };
+
+    // Both Level-2 signals from ONE stream fetch. They are genuinely different
+    // questions and a word can pass either:
+    //   * proficiency — the SV-20 reviewer's momentary recall probability;
+    //   * the `known` BUCKET — an explicit `marked_known` tap or a mature Anki
+    //     import, which the FSRS deck never sees.
+    // Consulting only proficiency would re-gloss every word the learner had
+    // deliberately marked known (their proficiency is 0.0 — nothing scheduled
+    // it), which is the same "labelled forever with no way out" failure this
+    // endpoint exists to end.
+    let (encs, acts, revs) = state.store.streams(&user, &lang).await?;
+    let deck = crate::routes::deck_over(&state, &lang, &encs, &revs);
+    let proficiency = savi_core::review::proficiency_map(&deck, now);
+    let buckets = match state.analyzers.get(&lang) {
+        Some(analyzer) => savi_core::vocab::buckets_over(&lang, &encs, &acts, |e| {
+            analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
+        }),
+        None => savi_core::vocab::buckets_over(&lang, &encs, &acts, |_| None),
+    };
+
+    let mut out = Vec::with_capacity(body.words.len());
+    for word in &body.words {
+        let key = word.to_lowercase();
+        let Some((lemma, reportable)) = analyzed.get(&key).cloned() else {
+            out.push(GlossWord {
+                word: word.clone(),
+                lemma: None,
+                skip: Some(GlossSkip::Untokenized),
+                proficiency: None,
+                gloss: None,
+            });
+            continue;
+        };
+        if !reportable {
+            out.push(GlossWord {
+                word: word.clone(),
+                lemma: Some(lemma),
+                skip: Some(GlossSkip::FunctionWord),
+                proficiency: None,
+                gloss: None,
+            });
+            continue;
+        }
+        let p = proficiency.get(&lemma).copied().unwrap_or(0.0);
+        let marked_known = buckets.get(&lemma) == Some(&savi_core::vocab::Bucket::Known);
+        if marked_known || p >= threshold {
+            out.push(GlossWord {
+                word: word.clone(),
+                lemma: Some(lemma),
+                skip: Some(GlossSkip::Known),
+                proficiency: Some(p),
+                gloss: None,
+            });
+            continue;
+        }
+        out.push(GlossWord {
+            word: word.clone(),
+            lemma: Some(lemma),
+            skip: None,
+            proficiency: Some(p),
+            gloss: None, // filled below, once we know which words survived
+        });
+    }
+
+    translate_survivors(&state, &body, &lang, &mut out).await;
+
+    Ok(Json(GlossResponse { words: out, threshold, generated_at: now }))
+}
+
+/// Fill in labels for the words that weren't skipped. Runs off the request
+/// thread because the provider calls are blocking. A missing AI config (or a
+/// total provider failure) leaves the labels empty — never an error, since the
+/// DECISIONS are still valid and the client renders plain text for a word with
+/// no label.
+async fn translate_survivors(
+    state: &Arc<AppState>,
+    body: &GlossBody,
+    lang: &str,
+    out: &mut [GlossWord],
+) {
+    let Some(ai) = state.ai.clone() else { return };
+    let pending: Vec<(usize, String)> = out
+        .iter()
+        .enumerate()
+        .filter(|(_, w)| w.skip.is_none())
+        .map(|(i, w)| (i, w.word.clone()))
+        .collect();
+    if pending.is_empty() {
+        return;
+    }
+    let (line, gloss_lang, source) =
+        (body.line.clone(), body.gloss_lang.clone(), lang.to_string());
+    let translated = tokio::task::spawn_blocking(move || {
+        pending
+            .into_iter()
+            .map(|(i, word)| {
+                let g = crate::ai::translate_in_context(&ai, &word, &gloss_lang, &source, &line);
+                (i, g)
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .unwrap_or_default();
+    for (i, gloss) in translated {
+        out[i].gloss = gloss;
+    }
+}

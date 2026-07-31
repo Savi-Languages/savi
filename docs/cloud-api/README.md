@@ -37,6 +37,7 @@ Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API
 | `DELETE` | `/v2/shows/simulations/{id}` | Remove one watchlist row (children cascade). | [delete-shows-simulations-id.md](./delete-shows-simulations-id.md) |
 | `POST` | `/v2/ai/chat` | Proxy an LLM completion through the multi-provider chain (cloud holds the keys). | [post-ai-chat.md](./post-ai-chat.md) |
 | `POST` | `/v2/ai/translate` | Translate text — DeepL first, LLM fallback (cloud holds the keys). | [post-ai-translate.md](./post-ai-translate.md) |
+| `POST` | `/v2/gloss` | Per-line glossing decision: lemmatize, decide vs. proficiency, translate survivors. | [post-gloss.md](./post-gloss.md) |
 | `POST` | `/v2/drive/oauth/start` | Begin connecting the user's Google Drive; returns the consent URL. | [post-drive-oauth-start.md](./post-drive-oauth-start.md) |
 | `GET` | `/v2/drive/oauth/callback` | Google's browser redirect target (no JWT — state-nonce authed); stores the link **unconfirmed**. | [get-drive-oauth-callback.md](./get-drive-oauth-callback.md) |
 | `POST` | `/v2/drive/confirm` | Approve the pending link after seeing its Google account (CSRF defense). | [post-drive-confirm.md](./post-drive-confirm.md) |

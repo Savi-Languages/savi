@@ -728,7 +728,7 @@ pub struct HeardTextBody {
 }
 
 /// Base language subtag ("ja-CC" → "ja"), matching the daemon's normalize.
-fn base_lang(lang: &str) -> String {
+pub(crate) fn base_lang(lang: &str) -> String {
     lang.split(['-', '_']).next().unwrap_or(lang).trim().to_lowercase()
 }
 
@@ -844,19 +844,30 @@ pub(crate) async fn review_deck(
     lang: &str,
 ) -> Result<review::Deck, ApiError> {
     let (encs, _acts, revs) = state.store.streams(user, lang).await?;
-    let deck = match state.analyzers.get(lang) {
+    Ok(deck_over(state, lang, &encs, &revs))
+}
+
+/// The deck fold itself, over streams the caller already holds. Split out of
+/// [`review_deck`] so a handler needing BOTH the deck and the vocab buckets
+/// (`POST /v2/gloss`) pays for one `streams()` fetch instead of two.
+pub(crate) fn deck_over(
+    state: &Arc<AppState>,
+    lang: &str,
+    encs: &[TokenEncounter],
+    revs: &[savi_core::review::ReviewEvent],
+) -> review::Deck {
+    match state.analyzers.get(lang) {
         Some(analyzer) => review::Deck::fold(
             lang,
-            &encs,
-            &revs,
+            encs,
+            revs,
             review::DepthWeights::default(),
             |e: &TokenEncounter| {
                 analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
             },
         ),
-        None => review::Deck::fold(lang, &encs, &revs, review::DepthWeights::default(), |_| None),
-    };
-    Ok(deck)
+        None => review::Deck::fold(lang, encs, revs, review::DepthWeights::default(), |_| None),
+    }
 }
 
 #[derive(Deserialize)]

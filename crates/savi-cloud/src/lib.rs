@@ -12,6 +12,7 @@ pub mod crypto;
 pub mod drive;
 pub mod error;
 pub mod frequency;
+pub mod gloss;
 pub mod google;
 pub mod keys;
 pub mod opensubs;
@@ -86,6 +87,11 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/review/{lang}/overview", get(routes::get_review_overview))
         .route("/v2/words/{lang}/proficiency", get(routes::get_words_proficiency))
         .route("/v2/words/{lang}/list", get(routes::get_words_list))
+        // The per-line glossing decision (SV-40): lemmatize server-side, then
+        // decide + translate in one round trip. Replaces the extension's
+        // surface-keyed local filter, which could never match a conjugation
+        // against a lemma-keyed known set.
+        .route("/v2/gloss", post(gloss::post_gloss))
         // Engaged learning time (SV-21). UTC buckets only — day cutoffs are
         // the client's job, where the real timezone lives.
         .route("/v2/stats/engagement", get(routes::get_stats_engagement))

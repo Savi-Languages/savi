@@ -726,6 +726,28 @@ pub async fn translate(
         .ok_or_else(|| ApiError::new(StatusCode::BAD_GATEWAY, "all translation providers failed"))
 }
 
+/// Translate ONE word with its subtitle line as context, for `POST /v2/gloss`
+/// (SV-40). Same provider chain as [`translate`]; `None` when every provider
+/// fails, so one dead label never fails the whole line.
+pub fn translate_in_context(
+    ai: &AiState,
+    text: &str,
+    target_lang: &str,
+    source_lang: &str,
+    context: &str,
+) -> Option<String> {
+    run_translate(
+        ai,
+        &TranslateRequest {
+            text: text.to_string(),
+            target_lang: target_lang.to_string(),
+            source_lang: Some(source_lang.to_string()),
+            context: Some(context.to_string()),
+        },
+    )
+    .map(|r| r.text)
+}
+
 // ── Test double ───────────────────────────────────────────────────────────────
 
 /// In-memory fake transport for tests: scripted per provider-name / DeepL-key,
