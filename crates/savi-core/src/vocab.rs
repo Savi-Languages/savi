@@ -256,12 +256,7 @@ fn aggregate(
 ) -> HashMap<String, LemmaAgg> {
     let mut aggs: HashMap<String, LemmaAgg> = HashMap::new();
 
-    // SV-28: pre-fix extensions reported one shown line many times (100 ms
-    // poll-loop bursts), and those rows are immutable history — collapse each
-    // burst to the single display it was before anything is counted.
-    let encounters = crate::encounter::collapse_watch_bursts(encounters);
-
-    for e in encounters.into_iter().filter(|e| e.lang == lang) {
+    for e in encounters.iter().filter(|e| e.lang == lang) {
         let Some(lemma) = lemmatize(e) else { continue };
         let agg = aggs.entry(lemma).or_default();
         agg.exposures += 1;
@@ -531,53 +526,6 @@ mod report_over_tests {
         assert!(r.new.is_empty());
         assert_eq!(r.word_box.len(), 1);
         assert_eq!(r.word_box[0].exposures, 2);
-    }
-
-    #[test]
-    fn watch_line_burst_counts_as_one_exposure() {
-        // SV-28: the pre-fix extension reported the same shown line once per
-        // 100 ms poll tick (double per line while playing, 10 Hz forever while
-        // paused inside the start window). Those rows are already immutable in
-        // the log, so the projection must collapse them: same watch: line
-        // source, instants chained closer than the burst window = ONE display.
-        let watch = |surface: &str, at_ms: i64| {
-            let mut e = TokenEncounter::new("es", surface, Some("watch:netflix:80220494:1011605".into()));
-            e.occurred_at_ms = at_ms;
-            e
-        };
-        // Five minutes paused on one line: 10 Hz reports, 100 ms apart.
-        let mut encs: Vec<TokenEncounter> = Vec::new();
-        for i in 0..3000 {
-            encs.push(watch("sos", i * 100));
-            encs.push(watch("martina", i * 100));
-        }
-        let r = report_over("es", &encs, &[], identity);
-        for s in r.new.iter() {
-            assert_eq!(s.exposures, 1, "burst must collapse for {}", s.lemma);
-        }
-        assert_eq!(r.new.len(), 2);
-
-        // A genuine re-show of the same line (seek back, next day's rewatch)
-        // sits far outside the window and still counts.
-        let encs = vec![watch("sos", 0), watch("sos", 60_000)];
-        let r = report_over("es", &encs, &[], identity);
-        assert_eq!(r.word_box[0].exposures, 2);
-    }
-
-    #[test]
-    fn burst_collapse_leaves_non_watch_sources_alone() {
-        // Ambient/episode sources identify an app or a re-listen line, not a
-        // single watched display — nearby repeats there are real repetition
-        // (Whisper hears "no, no, no"; a re-listen replays a line). Only the
-        // watch: namespace carries the SV-28 poll-loop bursts.
-        let ambient = |at_ms: i64| {
-            let mut e = TokenEncounter::new("es", "hacer", Some("ambient:com.spotify.client".into()));
-            e.occurred_at_ms = at_ms;
-            e
-        };
-        let encs = vec![ambient(0), ambient(2_000), ambient(4_000)];
-        let r = report_over("es", &encs, &[], identity);
-        assert_eq!(r.word_box[0].exposures, 3);
     }
 
     #[test]
