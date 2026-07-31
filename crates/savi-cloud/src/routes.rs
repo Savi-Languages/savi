@@ -166,7 +166,21 @@ pub async fn get_stats_engagement(
         return Err(ApiError::bad_request("bucketMs must be positive"));
     }
 
-    let mut sessions = state.store.sessions(&user, q.lang.as_deref(), q.from_ms, q.to_ms).await?;
+    // Pre-aggregated in the STORE to (bucket, kind, source) — Postgres returns
+    // a few hundred rows instead of every session. The folds below are
+    // untouched: `bucket_over` attributes a session wholly to its
+    // `started_at_ms` bucket, and all four are sums keyed on subsets of that
+    // grain, so they cannot tell a group from the rows it replaces.
+    //
+    // Measured first (`savi-core/tests/engagement_scale.rs`): 200k sessions
+    // fold in 21ms, so the projection was never the cost — transferring ~10MB
+    // of rows out of Postgres was. That is also why this is a query change and
+    // not the rollup TABLE originally sketched: there is no CPU to save, and a
+    // materialised table would have bought staleness and a migration for it.
+    let mut sessions = state
+        .store
+        .sessions_rolled_up(&user, q.lang.as_deref(), q.from_ms, q.to_ms, bucket_ms)
+        .await?;
 
     // Per-app reclassification (founder request). The OS tap cannot tell an
     // app that drills you from one playing background music — both are just

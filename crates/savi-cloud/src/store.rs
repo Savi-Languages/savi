@@ -25,6 +25,43 @@ use serde::Serialize;
 /// Raw streams for one user + language, for Level-2 projection.
 pub type Streams = (Vec<TokenEncounter>, Vec<LearningAction>, Vec<ReviewEvent>);
 
+/// Collapse sessions to one synthetic row per `(bucket, kind, source)`, summing
+/// the additive fields. The reference implementation of the grouping the
+/// Postgres store pushes into SQL — and what the in-memory store uses directly,
+/// so the two backends cannot disagree about the shape.
+///
+/// `speaking_ms` / `spoken_token_count` stay both-or-neither: `sanitize` drops
+/// a lone half, and downstream code relies on that. A group contributes speech
+/// only if at least one member had it.
+pub fn roll_up_sessions(sessions: &[EngagementSession], bucket_ms: i64) -> Vec<EngagementSession> {
+    use std::collections::BTreeMap;
+    let mut groups: BTreeMap<(i64, String, Option<String>), EngagementSession> = BTreeMap::new();
+    for s in sessions {
+        let bucket = s.started_at_ms.div_euclid(bucket_ms) * bucket_ms;
+        let key = (bucket, format!("{:?}", s.kind), s.source.clone());
+        match groups.get_mut(&key) {
+            Some(acc) => {
+                acc.engaged_ms += s.engaged_ms;
+                // Keep the widest span the group covers; nothing reads it in
+                // the stats projection, but a truthful row beats a stale one.
+                acc.ended_at_ms = acc.ended_at_ms.max(s.ended_at_ms);
+                if let (Some(ms), Some(tok)) = (s.speaking_ms, s.spoken_token_count) {
+                    acc.speaking_ms = Some(acc.speaking_ms.unwrap_or(0) + ms);
+                    acc.spoken_token_count = Some(acc.spoken_token_count.unwrap_or(0) + tok);
+                }
+            }
+            None => {
+                let mut acc = s.clone();
+                // Pin to the bucket start so `bucket_over` lands it in exactly
+                // the bucket it was grouped under.
+                acc.started_at_ms = bucket;
+                groups.insert(key, acc);
+            }
+        }
+    }
+    groups.into_values().collect()
+}
+
 /// The tail of a user+language's event log, for the SV-26 delta fold.
 pub struct StreamDelta {
     /// Only the events above the caller's watermark.
@@ -307,6 +344,35 @@ pub trait Store: Send + Sync {
         after_seq: i64,
     ) -> anyhow::Result<StreamDelta>;
 
+    /// Engagement sessions for the stats read, **pre-aggregated to
+    /// `(bucket, kind, source)`** — one synthetic session per group, carrying
+    /// the summed `engaged_ms` / `speaking_ms` / `spoken_token_count` and
+    /// `started_at_ms` pinned to the bucket start.
+    ///
+    /// Measured, not guessed (`crates/savi-core/tests/engagement_scale.rs`):
+    /// folding 200k sessions costs 21ms, so the projection was never the
+    /// bottleneck — moving ~10MB of rows out of Postgres was. Grouping in the
+    /// STORE cuts the transfer while leaving every Level-2 fold untouched.
+    ///
+    /// Returning sessions rather than a new row type is what keeps the
+    /// projection identical: `bucket_over` attributes a session wholly to its
+    /// `started_at_ms` bucket (it never splits one across buckets), and all
+    /// four folds are sums keyed on subsets of this grain — so they cannot
+    /// tell a group from the rows it replaces.
+    ///
+    /// `source` stays in the grain because the stats read re-projects
+    /// `ambient` sessions by app name at READ time (the `deliberateApps`
+    /// setting). Dropping it would bake in a `kind` that is meant to stay
+    /// re-derivable, and silently break that setting on historical data.
+    async fn sessions_rolled_up(
+        &self,
+        user_id: &str,
+        lang: Option<&str>,
+        from_ms: i64,
+        to_ms: i64,
+        bucket_ms: i64,
+    ) -> anyhow::Result<Vec<EngagementSession>>;
+
     /// Engagement sessions started in `[from_ms, to_ms)`, optionally one
     /// language, ordered by `started_at_ms`.
     ///
@@ -536,6 +602,20 @@ impl Store for InMemoryStore {
             .collect();
         out.sort_by_key(|s| s.started_at_ms);
         Ok(out)
+    }
+
+    async fn sessions_rolled_up(
+        &self,
+        user_id: &str,
+        lang: Option<&str>,
+        from_ms: i64,
+        to_ms: i64,
+        bucket_ms: i64,
+    ) -> anyhow::Result<Vec<EngagementSession>> {
+        // No transfer to save in memory — grouping here anyway so both
+        // backends return the same shape and the tests exercise the real path.
+        let raw = self.sessions(user_id, lang, from_ms, to_ms).await?;
+        Ok(roll_up_sessions(&raw, bucket_ms))
     }
 
     async fn streams(&self, user_id: &str, lang: &str) -> anyhow::Result<Streams> {
@@ -1292,6 +1372,71 @@ mod pg {
             .fetch_all(&self.pool)
             .await?;
             Ok(rows.iter().map(row_to_session).collect())
+        }
+
+        async fn sessions_rolled_up(
+            &self,
+            user_id: &str,
+            lang: Option<&str>,
+            from_ms: i64,
+            to_ms: i64,
+            bucket_ms: i64,
+        ) -> anyhow::Result<Vec<EngagementSession>> {
+            self.deallocate_all().await?;
+            // The whole point: Postgres returns one row per
+            // (bucket, kind, source) instead of every session. Folding was
+            // never the cost (21ms for 200k rows) — moving them was.
+            //
+            // `lang` is grouped too, so a language-agnostic read still yields
+            // rows whose `lang` is truthful rather than an arbitrary member's.
+            let rows = sqlx::query(
+                "SELECT (started_at_ms / $5) * $5 AS bucket_start,
+                        kind, lang, source,
+                        SUM(engaged_ms)                     AS engaged_ms,
+                        MAX(ended_at_ms)                    AS ended_at_ms,
+                        SUM(speaking_ms)                    AS speaking_ms,
+                        SUM(spoken_token_count)             AS spoken_token_count
+                 FROM engagement_sessions
+                 WHERE user_id = $1
+                   AND started_at_ms >= $2 AND started_at_ms < $3
+                   AND ($4::text IS NULL OR lang = $4)
+                 GROUP BY bucket_start, kind, lang, source
+                 ORDER BY bucket_start ASC",
+            )
+            .bind(user_id)
+            .bind(from_ms)
+            .bind(to_ms)
+            .bind(lang)
+            .bind(bucket_ms)
+            .fetch_all(&self.pool)
+            .await?;
+
+            Ok(rows
+                .iter()
+                .map(|r| {
+                    let started_at_ms: i64 = r.get("bucket_start");
+                    let kind = savi_core::engagement::ActivityKind::from_wire(r.get("kind"))
+                        .unwrap_or(savi_core::engagement::ActivityKind::Ambient);
+                    let mut s = EngagementSession::new(
+                        kind,
+                        r.get("lang"),
+                        r.get::<Option<i64>, _>("engaged_ms").unwrap_or(0),
+                        r.get("source"),
+                    );
+                    s.started_at_ms = started_at_ms;
+                    s.ended_at_ms = r.get::<Option<i64>, _>("ended_at_ms").unwrap_or(started_at_ms);
+                    // Both-or-neither, matching `sanitize`: SUM over a group
+                    // where nobody measured speech is NULL, not 0, so the pair
+                    // stays absent rather than claiming zero WPM.
+                    let speaking_ms: Option<i64> = r.get("speaking_ms");
+                    let tokens: Option<i64> = r.get("spoken_token_count");
+                    if let (Some(ms), Some(t)) = (speaking_ms, tokens) {
+                        s.speaking_ms = Some(ms);
+                        s.spoken_token_count = Some(t);
+                    }
+                    s
+                })
+                .collect())
         }
 
         async fn settings(
@@ -2347,5 +2492,99 @@ mod tests {
         let stale = store.put_setting("u1", "audioSync", serde_json::json!({ "enabled": true }), 150).await.unwrap();
         assert_eq!(stale.value, v2, "stale write must not apply");
         assert_eq!(stale.version, 2, "rejected write must not bump the version");
+    }
+}
+
+#[cfg(test)]
+mod rollup_tests {
+    use super::*;
+    use savi_core::engagement::{
+        bucket_over, speech_over, top_sources_over, totals_over, ActivityKind, DEFAULT_BUCKET_MS,
+    };
+
+    const T0: i64 = 1_753_189_200_000; // a 15-minute bucket boundary in UTC
+
+    fn session(
+        kind: ActivityKind,
+        source: &str,
+        at: i64,
+        engaged_ms: i64,
+        speech: Option<(i64, i64)>,
+    ) -> EngagementSession {
+        let mut s = EngagementSession::new(kind, "es", engaged_ms, Some(source.to_string()));
+        s.started_at_ms = T0 + at;
+        s.ended_at_ms = s.started_at_ms + engaged_ms;
+        if let Some((ms, tokens)) = speech {
+            s.speaking_ms = Some(ms);
+            s.spoken_token_count = Some(tokens);
+        }
+        s
+    }
+
+    /// Several sessions sharing a bucket, several sharing a bucket but NOT a
+    /// source, and one in a later bucket — the shapes the grouping has to keep
+    /// apart.
+    fn history() -> Vec<EngagementSession> {
+        vec![
+            session(ActivityKind::Watch, "watch:ep1", 0, 60_000, Some((30_000, 90))),
+            session(ActivityKind::Watch, "watch:ep1", 60_000, 45_000, Some((20_000, 60))),
+            session(ActivityKind::Ambient, "ambient:com.spotify", 120_000, 30_000, None),
+            session(ActivityKind::Watch, "watch:ep2", 180_000, 15_000, Some((5_000, 10))),
+            session(ActivityKind::Relisten, "relisten:ep1", 30 * 60_000, 90_000, None),
+        ]
+    }
+
+    /// The property the whole optimisation rests on: every stats fold must give
+    /// the same answer over grouped rows as over the rows they replace. If this
+    /// drifts, the chart silently changes shape.
+    #[test]
+    fn rolled_up_sessions_fold_identically_to_the_rows_they_replace() {
+        let raw = history();
+        let rolled = roll_up_sessions(&raw, DEFAULT_BUCKET_MS);
+
+        assert!(rolled.len() < raw.len(), "the grouping must actually collapse rows");
+        assert_eq!(bucket_over(&raw, DEFAULT_BUCKET_MS), bucket_over(&rolled, DEFAULT_BUCKET_MS));
+        assert_eq!(totals_over(&raw), totals_over(&rolled));
+        assert_eq!(speech_over(&raw), speech_over(&rolled));
+        assert_eq!(top_sources_over(&raw), top_sources_over(&rolled));
+    }
+
+    /// `source` must stay in the grain. The stats read re-projects `ambient`
+    /// sessions by app name at READ time (the `deliberateApps` setting), so
+    /// collapsing two apps into one row would bake in a `kind` that is meant to
+    /// stay re-derivable — and silently break that setting on history.
+    #[test]
+    fn two_apps_in_one_bucket_stay_separable() {
+        let raw = vec![
+            session(ActivityKind::Ambient, "ambient:com.spotify", 0, 60_000, None),
+            session(ActivityKind::Ambient, "ambient:com.anki", 60_000, 30_000, None),
+        ];
+        let rolled = roll_up_sessions(&raw, DEFAULT_BUCKET_MS);
+
+        assert_eq!(rolled.len(), 2, "same bucket + same kind, different app: must not merge");
+        assert_eq!(top_sources_over(&raw), top_sources_over(&rolled));
+    }
+
+    /// A group where nobody measured speech must stay ABSENT, not become zero —
+    /// `sanitize` drops a lone half and downstream code reads absence as "no
+    /// data", never as 0 WPM.
+    #[test]
+    fn a_group_with_no_speech_data_reports_none_not_zero() {
+        let raw = vec![session(ActivityKind::Ambient, "ambient:com.spotify", 0, 60_000, None)];
+        let rolled = roll_up_sessions(&raw, DEFAULT_BUCKET_MS);
+
+        assert_eq!(rolled[0].speaking_ms, None);
+        assert_eq!(rolled[0].spoken_token_count, None);
+    }
+
+    /// Grouping is per bucket width, so a coarser read collapses further while
+    /// still agreeing with the raw fold at that width.
+    #[test]
+    fn the_grain_follows_the_requested_bucket_width() {
+        let raw = history();
+        let hourly = roll_up_sessions(&raw, 3_600_000);
+
+        assert_eq!(bucket_over(&raw, 3_600_000), bucket_over(&hourly, 3_600_000));
+        assert!(hourly.len() <= roll_up_sessions(&raw, DEFAULT_BUCKET_MS).len());
     }
 }
