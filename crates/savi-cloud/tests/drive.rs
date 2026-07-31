@@ -50,6 +50,7 @@ fn harness() -> Harness {
         auth: Auth::Dev,
         drive: Some(Arc::new(drive)),
         ai: None,
+        posters: None,
     });
     Harness { app: build_router(state), store, google }
 }
@@ -61,6 +62,7 @@ fn unconfigured_app() -> axum::Router {
         auth: Auth::Dev,
         drive: None,
         ai: None,
+        posters: None,
     });
     build_router(state)
 }

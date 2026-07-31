@@ -245,6 +245,9 @@ fn assemble_in_batches(
     cmd.args(["-hide_banner", "-nostdin", "-y", "-f", "concat", "-safe", "0", "-i"])
         .arg(&list_path)
         .args(["-c:a", "aac"])
+        // Fragmented like the episode deliverable — a recap is streamed the
+        // same way and gains the same cheap seeking. See condense::FRAGMENT_ARGS.
+        .args(crate::condense::FRAGMENT_ARGS)
         .arg(out_m4a);
     run_ffmpeg(cmd)
 }
@@ -261,6 +264,10 @@ fn assemble_single_pass(
     cmd.args(["-hide_banner", "-nostdin", "-y", "-i"])
         .arg(condensed_audio)
         .args(["-filter_complex", &build_reel_filter(segments), "-map", "[out]", "-c:a", "aac"])
+        // Also here, not only in the concat: `assemble_audio_batched` returns
+        // this pass DIRECTLY when the spans fit one batch, which is the common
+        // case. Fragmenting only the concat left most real episodes unfragmented.
+        .args(crate::condense::FRAGMENT_ARGS)
         .arg(out_m4a);
     run_ffmpeg(cmd)
 }
@@ -401,6 +408,8 @@ mod tests {
             title: Some("ep".into()),
             source: None,
             lang: Some("xx".into()),
+            show: None,
+            show_id: None,
             spans: vec![],
             lines: lines
                 .iter()

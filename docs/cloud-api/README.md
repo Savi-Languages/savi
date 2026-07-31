@@ -10,11 +10,18 @@ Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API
 | --- | --- | --- | --- |
 | `GET` | `/v2/health` | Liveness probe (no auth). | [get-health.md](./get-health.md) |
 | `GET` | `/v2/info` | Build info: global semver + git SHA + built-at (no auth). | [get-info.md](./get-info.md) |
-| `POST` | `/v2/events` | Idempotent batch ingest of encounters + actions (push-only). | [post-events.md](./post-events.md) |
+| `POST` | `/v2/events` | Idempotent batch ingest of encounters + actions + reviews (push-only). | [post-events.md](./post-events.md) |
 | `POST` | `/v2/events/heard` | Tokenize a line's text + record exposure (Drive-sourced playback). | [post-events-heard.md](./post-events-heard.md) |
 | `GET` | `/v2/words/{lang}/report` | New / WordBox vocabulary report, computed via savi-core. | [get-words-lang-report.md](./get-words-lang-report.md) |
 | `GET` | `/v2/words/{lang}/buckets` | Known-inclusive per-lemma bucket map (glossing / SV-13). | [get-words-lang-buckets.md](./get-words-lang-buckets.md) |
+| `GET` | `/v2/words/{lang}/distribution` | Lexical coverage by frequency band (Nation). | [get-words-lang-distribution.md](./get-words-lang-distribution.md) |
+| `GET` | `/v2/words/{lang}/list` | Browsable word list — searched, filtered, sorted, paged. | [get-words-lang-list.md](./get-words-lang-list.md) |
+| `GET` | `/v2/stats/engagement` | Engaged learning time in UTC buckets, by activity kind. | [get-stats-engagement.md](./get-stats-engagement.md) |
+| `GET` | `/v2/posters` | Cached show artwork (TMDB) for the Re-listen grid. | [get-posters.md](./get-posters.md) |
+| `GET` | `/v2/words/{lang}/proficiency` | Per-lemma proficiency `[0,1]` — the SV-20 glossing-decision signal. | [get-words-lang-proficiency.md](./get-words-lang-proficiency.md) |
 | `POST` | `/v2/words/mark-known` | Record a one-tap "I know this" as a `marked_known` action. | [post-words-mark-known.md](./post-words-mark-known.md) |
+| `GET` | `/v2/review/{lang}/session` | Assemble an urgency-ranked review session (SV-20 reviewer). | [get-review-lang-session.md](./get-review-lang-session.md) |
+| `GET` | `/v2/review/{lang}/overview` | Review backlog + urgency histogram (SV-22 Review page). | [get-review-lang-overview.md](./get-review-lang-overview.md) |
 | `GET` | `/v2/settings` | All mutable per-user settings (LWW), e.g. `audioSync`. | [get-settings.md](./get-settings.md) |
 | `PUT` | `/v2/settings/{key}` | Last-write-wins upsert of one setting; returns the winning row. | [put-settings-key.md](./put-settings-key.md) |
 | `POST` | `/v2/ai/chat` | Proxy an LLM completion through the multi-provider chain (cloud holds the keys). | [post-ai-chat.md](./post-ai-chat.md) |
@@ -36,6 +43,10 @@ These two families are only the **overlapping** routes. The cloud is a small sub
 ## Auth
 
 Every endpoint except `/v2/health`, `/v2/info`, and `/v2/drive/oauth/callback` requires a Supabase-issued JWT forwarded as `Authorization: Bearer <jwt>`. (The OAuth callback is Google redirecting the user's *browser* — it is authenticated by its single-use `state` nonce instead; see [get-drive-oauth-callback.md](./get-drive-oauth-callback.md).) The cloud owns no sessions: it only **verifies** the token (HS256, via the Supabase project's JWT secret) and reads the `sub` claim as the user id (`crates/savi-cloud/src/auth.rs`, the `AuthUser` extractor). A missing or invalid token yields `401 Unauthorized` with a `{ "error": "<message>" }` body. (A `Dev` auth mode trusting `dev:<user-id>` tokens exists for tests/local dev only — never enabled in production.)
+
+## Caching
+
+Every response carries `Cache-Control: no-store` (stamped by an outermost router layer, `crates/savi-cloud/src/lib.rs::stamp_no_store`). The Firebase `/v2` proxy fronts this API with a CDN; API responses are per-user and must never be cached — an unstamped transient error once got edge-cached and outlived its fix.
 
 ## Related
 

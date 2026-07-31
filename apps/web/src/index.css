@@ -1,0 +1,23 @@
+/* Tailwind entry for the web host.
+ *
+ * CASCADE LAYERS, not import order, decide who wins here.
+ *
+ * Tailwind v4 emits everything into layers (`theme`, `base` = preflight,
+ * `components`, `utilities`). Unlayered CSS beats layered CSS outright, no
+ * matter the specificity — so an unlayered `button { color: … }` in
+ * styles.css silently beats `.text-accent`, and a shell nav item renders in
+ * the wrong colour with nothing obviously wrong in the markup.
+ *
+ * So styles.css is imported INTO its own layer, ordered between preflight and
+ * utilities. That gives exactly what both eras need:
+ *   base (preflight)  <  legacy (styles.css)  <  utilities (new views)
+ * The pre-SV-22 views keep beating preflight; the new views beat styles.css.
+ *
+ * The layer statement must precede the @imports (CSS allows only @charset and
+ * @layer statements before them). styles.css is imported HERE rather than from
+ * main.tsx, because layer assignment is only expressible in CSS. */
+@layer theme, base, legacy, components, utilities;
+
+@import "tailwindcss";
+@import "@savi/ui/theme.css";
+@import "@savi/ui/styles.css" layer(legacy);

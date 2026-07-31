@@ -12,6 +12,7 @@ import { daemonApi, drive } from "./instances";
 import { driveAudioUrl } from "./driveAudioPath";
 import type { LibraryEpisode } from "./driveLibrary";
 import type { Sidecar } from "./types";
+import type { RangeFetcher } from "./clipPlayback";
 
 export interface ResolvedAudio {
   url: string;
@@ -68,4 +69,61 @@ export async function resolveSidecar(episode: LibraryEpisode): Promise<Sidecar> 
   const res = await drive.getMedia(episode.drive!.sidecarFileId);
   if (!res.ok) throw new Error(`Drive sidecar ${res.status}`);
   return (await res.json()) as Sidecar;
+}
+
+/**
+ * A byte-range reader for an episode's audio.
+ *
+ * This is what makes MSE clip playback work on BOTH hosts with one code path:
+ * JS issues the request, so it can carry the daemon token in the URL or the
+ * Drive bearer in a header — the thing an `<audio>` element cannot do, and the
+ * reason the desktop otherwise had to download whole files.
+ *
+ * The total size comes from `Content-Range` (`bytes 0-4095/3033146`), since the
+ * index lives at the end of the file and cannot be located without it.
+ */
+export function episodeRangeFetcher(episode: LibraryEpisode): RangeFetcher {
+  return async (start: number, end: number) => {
+    const range = `bytes=${start}-${end}`;
+    const res =
+      episode.source === "daemon"
+        ? await fetch(daemonApi.audioUrl(episode.id), { headers: { Range: range } })
+        : await drive.getMedia(episode.drive!.audioFileId, range);
+    if (!res.ok) throw new Error(`episode audio ${res.status}`);
+
+    const contentRange = res.headers.get("Content-Range");
+    const total = contentRange ? Number(contentRange.split("/")[1]) : NaN;
+    let bytes = new Uint8Array(await res.arrayBuffer());
+
+    // A server that IGNORES Range answers 200 with the entire file. Trusting
+    // that would hand the caller the whole episode where it asked for two
+    // seconds — and since the clip is appended in `sequence` mode, which lays
+    // media down at zero regardless of its internal timestamps, playback would
+    // start at the beginning of the episode. That is not a subtle failure: it
+    // plays the intro music instead of the line, confidently and with no
+    // error anywhere.
+    //
+    // We have the bytes, so slice the window ourselves. Slow, but correct —
+    // and correctness is the part that cannot be recovered later.
+    const askedFor = end - start + 1;
+    if (res.status !== 206 && bytes.byteLength > askedFor) {
+      console.warn(
+        `savi: ${episode.id} audio ignored Range (asked ${askedFor}B, got ${bytes.byteLength}B) — slicing locally`,
+      );
+      const whole = bytes;
+      bytes = whole.subarray(start, Math.min(end + 1, whole.byteLength));
+      return { bytes, totalSize: whole.byteLength };
+    }
+
+    if (Number.isFinite(total) && total > 0) {
+      // A 206 whose payload is not the window we asked for is worse than an
+      // error: every offset computed from it is wrong by an unknown amount.
+      if (bytes.byteLength > askedFor) {
+        throw new Error(`range mismatch: asked ${askedFor}B, got ${bytes.byteLength}B`);
+      }
+      return { bytes, totalSize: total };
+    }
+    if (res.status !== 206) return { bytes, totalSize: bytes.byteLength };
+    throw new Error("range response without Content-Range");
+  };
 }

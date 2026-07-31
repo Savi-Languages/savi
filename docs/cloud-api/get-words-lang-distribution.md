@@ -1,0 +1,132 @@
+# `GET /v2/words/{lang}/distribution`
+
+> New here? See the [concepts primer](../README.md).
+
+> Nation-style **lexical coverage**: how much of the commonest vocabulary the user has met, by frequency band (SV-22).
+
+- **Surface:** cloud (savi-cloud)
+- **Auth:** Supabase JWT as `Authorization: Bearer <jwt>`
+- **Handler:** `crates/savi-cloud/src/routes.rs::get_words_distribution`
+
+Deliberately **not** folded into [`/v2/words/{lang}/report`](./get-words-lang-report.md): that route is a hot path hit on every gloss decision, and merging this would force the frequency table into each of those calls for data no glosser needs.
+
+## Request
+
+| Path | Type | Notes |
+| --- | --- | --- |
+| `lang` | string | Normalized to its base subtag. |
+
+No query params.
+
+## Response
+
+| Status | Meaning |
+| --- | --- |
+| `200 OK` | Body below. |
+| `401 Unauthorized` | Missing/invalid JWT. |
+| `501 Not Implemented` | No analyzer, or no frequency list shipped for this language. Render as "not available for this language" — it is a fact about the deployment, not a failure. |
+
+```json
+{
+  "summary": {
+    "known": 574, "wordBox": 486, "new": 342, "tracked": 1402,
+    "gains": [
+      { "fromMs": 1753488000000, "known": 0,  "wordBox": 2,   "new": 9 },
+      { "fromMs": 1752969600000, "known": 3,  "wordBox": 24,  "new": 61 },
+      { "fromMs": 1750982400000, "known": 37, "wordBox": 96,  "new": 214 },
+      { "fromMs": 1745798400000, "known": 88, "wordBox": 210, "new": 505 }
+    ]
+  },
+  "bands": [
+    { "band": 1, "label": "1–1000", "startRank": 0, "endRank": 1000, "total": 872, "known": 640, "wordBox": 120, "new": 40, "untracked": 72 }
+  ],
+  "offList": { "band": 0, "label": "off-list", "startRank": 0, "endRank": 0, "total": 31, "known": 4, "wordBox": 9, "new": 18, "untracked": 0 },
+  "supersenses": [
+    { "domain": "noun.person", "label": "Person", "known": 210, "wordBox": 44, "new": 12 },
+    { "domain": "verb.motion", "label": "Motion", "known": 96, "wordBox": 31, "new": 8 }
+  ]
+}
+```
+
+| Field | Notes |
+| --- | --- |
+| `summary` | Headline counts for the Words tab, over the user's **whole** vocabulary — banded or not. A word too rare for the frequency list is still a word you know, and a summary that excluded it would contradict the word list beneath it. This is why `summary.known` is legitimately larger than the sum of `bands[].known`. |
+| `summary.gains[]` | Words that **entered** each bucket during the window — movement, not membership. A word that was `new` at the window start and is `wordBox` now counts once, as `wordBox`; a word that has not changed bucket counts nowhere, however long it has been tracked. |
+| `summary.gains[].fromMs` | The cutoff this row measures from, **echoed back verbatim** from the request. The client sent it, so the client is what maps it to a label ("Today", "7d"). |
+
+### Request: `gainsFrom`
+
+Optional, comma-separated epoch-ms instants (max 6). Every listed cutoff gets one row, in request order.
+
+**The client computes these from its own local midnights**, because a local day is a calendar fact and this endpoint performs no calendar arithmetic — the same contract [`/v2/stats/engagement`](./get-stats-engagement.md) documents, and for the same reason: only the client knows the viewer's IANA zone, DST rules and offset.
+
+The original implementation used rolling `now - days × 24h` windows on the server, and it was wrong in exactly the way that rule exists to prevent: at 23:00 a "Today" window starting `now − 24h` is mostly *yesterday*, which is what a user sees and reports as a bug. `gains_measure_from_the_cutoffs_the_client_asks_for` pins it with a word met 20 hours ago and a local midnight 6 hours ago — inside the rolling window, outside today.
+
+A cutoff in the future is clamped to now (it would otherwise report every word as gained). Omitting the parameter falls back to rolling 24-hour multiples of 1/7/30/90 days, which is the honest default for a caller with no timezone — `curl`, or a client older than this field.
+
+Each window is computed by replaying the same projection over the prefix of the log that existed at its start, then diffing the bucket maps. Notes on that:
+
+- **Set difference, not count delta.** A delta would let a word that lapsed out cancel one that matured in and report "no progress" to someone who made some.
+- **Both sides run the FULL bucket rule** (explicit evidence ∪ mature). Comparing today's full rule against a mature-only past counted every long-ago `marked_known` word as newly known, every window, forever.
+- **Cost is one log replay per window** (four), on top of the current-state pass. This endpoint is a page load, not a hot path; serving all four together is what buys an instant selector.
+| `bands[].band` | 1-based. Band 1 is the commonest 1000 words of the source corpus. |
+| `bands[].label` | The **rank** range (`"1–1000"`), which is what a band means. |
+| `bands[].startRank` / `endRank` | The bin's half-open rank interval, `[startRank, endRank)`. Sent explicitly so a client can draw a histogram with ticks on the bin **edges** without re-deriving the band size — which would silently mislabel every axis the day that constant changes. `0`/`0` on `offList`, which has no place on the rank axis. |
+| `bands[].total` | Distinct **reportable** lemmas the band contains — the denominator. See below: this is well under 1000 and that is correct. |
+| `bands[].known` / `wordBox` / `new` | The user's lemmas in that band, by [bucket](../README.md). |
+| `bands[].untracked` | Banded lemmas with no evidence yet — the room left to grow, and the reason a denominator is shown at all. |
+| `offList` | Lemmas the user has met that are rarer than the shipped list reaches (proper nouns, jargon, typos). Not a band: it has no meaningful denominator. |
+| `supersenses` | Semantic domains — WordNet **supersenses** — commonest first. `domain` is WordNet's lexicographer file (`noun.food`); `label` is the display form with the POS prefix stripped (`Food`). Empty for a language with no shipped map. |
+
+## Behaviour
+
+- **`total` is far below 1000, on purpose.** The analyzer drops function words, so `de`/`que`/`no` — the actual top of any Spanish frequency list — never enter a band. Every coverage denominator in Savi is over [reportable tokens](../README.md), so this one matches; reporting "640 of 1000" would be a lie about what was measured.
+- **Buckets come from the same `buckets_over` projection the words report uses**, so the two screens cannot disagree about which bucket a lemma is in.
+- **What counts as `known`.** Three paths, any one of which suffices:
+  1. an explicit `marked_known` action;
+  2. a mature Anki import (interval ≥ 21 days);
+  3. **reviewer state** — every presentable sense at a stability of at least
+     `review::MATURE_STABILITY_DAYS` (21).
+
+  The third was added after a founder report that finishing a flashcard
+  session left `known` at `0`: buckets classify on *explicit* evidence only, so
+  ratings could never move this chart.
+
+  Rules 2 and 3 are **the same predicate**. Anki calls a card mature at
+  `interval >= 21 days`; under FSRS-4.5 at 0.9 desired retention the interval
+  *is* the stability (that is what stability means), so a word earned here and
+  an Anki card imported here have to clear the identical bar. They previously
+  did not.
+- **Not retrievability.** The first implementation used "every sense at or
+  above 0.9 retrievability" — the complement of the review backlog. That is a
+  *momentary* property: true immediately after any review or even one passive
+  exposure, false again a day later, so a word met five minutes ago read as
+  known. It answers the backlog's question ("would you recall this now"), not
+  this chart's ("have you learned this"). The backlog still uses it; they are
+  different questions.
+- **Passive exposure does reach Known**, just slowly. `apply_implicit`
+  multiplies stability by `1 + weight·(sinc − 1)`, so fractional credit still
+  compounds: measured at ~14 glossed encounters spread weekly, ~28 at 3-day
+  spacing, ~77 daily (`passive_exposure_reaches_maturity_slowly`). Spacing
+  dominates volume, which is FSRS getting the spacing effect right rather than
+  anything Savi added. Bare exposure works too and takes more. What must NOT
+  happen is a handful of glances reaching the line — that is the invariant the
+  chart depends on.
+- **`known` is not lost to the passage of time.** Maturity, once earned, stays
+  — stability rises through reinforcement and falls only on a lapse, which
+  requires evidence. Nothing is mutated either way: this is a read-time
+  projection, so retuning the threshold reinterprets history rather than
+  rewriting it.
+- **The frequency list is lemmatized at runtime**, by the same analyzer that lemmatizes the user's encounters — not pre-reduced into a committed lemma file. That makes the two sides comparable by construction: a pre-built map would be keyed by whatever the lemmatizer said the day it was generated, and every later dictionary improvement would widen a silent mismatch. The reduction runs once per process (`OnceLock`).
+- **A lemma keeps its best (lowest) band** when several of its inflections appear at different ranks — a common verb must not look rare because one inflection is.
+- **Context-free lemmatization is imprecise, harmlessly.** Banding a bare word list has no sentence to disambiguate with, so Spanish `casa` reduces to the verb `casar` rather than the noun. Both sides of the comparison run the identical reduction, so the coverage arithmetic is unaffected.
+- **Domains are computed over the same bucket map as the bands**, so the two charts on the page describe one vocabulary rather than two.
+- **One domain per lemma.** A polysemous lemma belongs to several synsets and therefore several domains; the build keeps the most frequent. An approximation — *banco* is both furniture and finance — but a distribution only reads if the parts sum to the whole.
+- **The domain map is a committed build artifact**, unlike the frequency list. A word's domain is recoverable only from a 16 MB join of Spanish WordNet against English WordNet's lexicographer assignments, so the join runs offline (`scripts/build-supersenses.mjs`). The cost is the risk the frequency bands avoid: OMW's lemma spelling and our analyzer's output can disagree. Measured coverage of the commonest 3,000 content words is **88%**, and a test fails the build below 70%.
+- **Spanish only for now.** Japanese surface-form frequency is noisy; the useful analogue there is JLPT level, which is a different data source and a separate design question. Japanese WordNet exists and is a separate import.
+
+## Related
+
+- [`GET /v2/words/{lang}/report`](./get-words-lang-report.md) — the New/WordBox report
+- `crates/savi-core/data/FREQUENCY-ES-ATTRIBUTION.md` — frequency corpus and licence
+- `crates/savi-cloud/data/SUPERSENSE-ES-ATTRIBUTION.md` — WordNet sources, licences, and how the join is built

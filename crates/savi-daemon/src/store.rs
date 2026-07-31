@@ -3,11 +3,48 @@ use std::path::Path;
 use rusqlite::{params, Connection};
 
 use savi_core::encounter::{ActionKind, LearningAction, TokenEncounter};
+use savi_core::engagement::{ActivityKind, EngagementSession};
 use savi_core::event::LearningEvent;
 use savi_core::vocab::{
     classify, Bucket, BucketReport, LemmaSummary, WordEvent, GRADUATION_EXPOSURE_DAYS,
     MATURE_INTERVAL_DAYS,
 };
+
+/// Shared by migrations 6 and 7 — see the note in `migrate` about the
+/// SV-20/SV-21 `user_version` collision. `IF NOT EXISTS` throughout, so
+/// applying it twice is a no-op.
+const ENGAGEMENT_SESSIONS_DDL: &str = "CREATE TABLE IF NOT EXISTS engagement_sessions (
+    id             TEXT PRIMARY KEY,
+    kind           TEXT NOT NULL,
+    lang           TEXT NOT NULL,
+    source         TEXT,
+    engaged_ms     INTEGER NOT NULL,
+    started_at_ms  INTEGER NOT NULL,
+    ended_at_ms    INTEGER NOT NULL,
+    tz_offset_min  INTEGER NOT NULL DEFAULT 0,
+    created_at_ms  INTEGER NOT NULL,
+    sync_status    TEXT NOT NULL DEFAULT 'pending',
+    sync_attempts  INTEGER NOT NULL DEFAULT 0,
+    synced_at_ms   INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_engagement_sessions_lang
+    ON engagement_sessions (lang, started_at_ms);
+CREATE INDEX IF NOT EXISTS idx_engagement_sessions_outbox
+    ON engagement_sessions (sync_status, created_at_ms);";
+
+/// Does `table` already have `column`? SQLite has no `ADD COLUMN IF NOT
+/// EXISTS`, and a duplicate add is a hard error.
+fn column_exists(conn: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(1)?;
+        if name == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
 
 /// Local SQLite event store. Doubles as the sync outbox: every event starts
 /// `pending` and is marked `synced` once the cloud acknowledges it.
@@ -117,6 +154,63 @@ impl EventStore {
                 PRAGMA user_version = 3;",
             )?;
         }
+        if version < 4 {
+            // Gloss labeling (SV-12/13 watching UX): whether an inline gloss
+            // was displayed for the token at encounter time. Aided vs bare
+            // exposure is a Level-2 signal; historical rows default to bare.
+            conn.execute_batch(
+                "ALTER TABLE token_encounters
+                    ADD COLUMN glossed INTEGER NOT NULL DEFAULT 0;
+                PRAGMA user_version = 4;",
+            )?;
+        }
+        if version < 5 {
+            // The boolean grew into a three-way context: bare (unaided —
+            // retrieval opportunity) / glossed (inline label shown — passive)
+            // / hover_glossed (revealed on demand — active lookup). Backfill
+            // the short-lived boolean, then drop it.
+            conn.execute_batch(
+                "ALTER TABLE token_encounters
+                    ADD COLUMN encounter_context TEXT NOT NULL DEFAULT 'bare';
+                UPDATE token_encounters SET encounter_context = 'glossed' WHERE glossed = 1;
+                ALTER TABLE token_encounters DROP COLUMN glossed;
+                PRAGMA user_version = 5;",
+            )?;
+        }
+        if version < 6 {
+            // SV-21: engaged learning time — the third source stream. Neither
+            // table above can express duration: an encounter is an instant, and
+            // attentive listening that turns up no new vocabulary writes
+            // nothing at all. All instants are epoch ms (UTC); `tz_offset_min`
+            // is the device's offset AT CAPTURE TIME so a later move to another
+            // timezone can't retroactively re-bucket past days.
+            conn.execute_batch(ENGAGEMENT_SESSIONS_DDL)?;
+            conn.execute_batch("PRAGMA user_version = 6;")?;
+        }
+        if version < 7 {
+            // SV-20: persist the translation label that was on screen for
+            // glossed/hover-glossed tokens. Links a target-language word to the
+            // known-language sense the user actually saw — the review scheduler
+            // keys sense pairs off it. NULL for bare encounters and all prior
+            // history.
+            //
+            // SV-20 originally shipped this AS user_version 6, which SV-21's
+            // engagement_sessions also claimed — the two branches were
+            // developed in parallel and never saw each other. The collision is
+            // resolved in favour of SV-21's numbering (its branch was pushed
+            // first and may already have been run), so this step moved to 7.
+            //
+            // Which means a machine that ran the SV-20 build sits at 6 with the
+            // gloss column and NO engagement_sessions table. Both steps are
+            // therefore re-asserted defensively rather than assumed: the table
+            // creation is `IF NOT EXISTS`, and the column is added only when
+            // absent (`ALTER TABLE ADD COLUMN` errors on a duplicate).
+            conn.execute_batch(ENGAGEMENT_SESSIONS_DDL)?;
+            if !column_exists(conn, "token_encounters", "gloss")? {
+                conn.execute_batch("ALTER TABLE token_encounters ADD COLUMN gloss TEXT;")?;
+            }
+            conn.execute_batch("PRAGMA user_version = 7;")?;
+        }
         Ok(())
     }
 
@@ -197,8 +291,8 @@ impl EventStore {
     pub fn insert_encounter(&self, e: &TokenEncounter) -> rusqlite::Result<()> {
         self.conn.execute(
             "INSERT OR IGNORE INTO token_encounters
-                 (id, lang, surface, reading, pos, source, occurred_at_ms, created_at_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                 (id, lang, surface, reading, pos, source, encounter_context, gloss, occurred_at_ms, created_at_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 e.id,
                 e.lang,
@@ -206,6 +300,8 @@ impl EventStore {
                 e.reading,
                 e.pos,
                 e.source,
+                e.encounter_context.as_str(),
+                e.gloss,
                 e.occurred_at_ms,
                 e.created_at_ms
             ],
@@ -234,12 +330,37 @@ impl EventStore {
         Ok(())
     }
 
+    /// Idempotent on `id`: replaying a session is a no-op.
+    ///
+    /// Idempotency is load-bearing here in a way it isn't for the other two
+    /// streams — a session carries minutes of credit, so a retry that
+    /// double-inserted would inflate every downstream stat.
+    pub fn insert_session(&self, s: &EngagementSession) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO engagement_sessions
+                 (id, kind, lang, source, engaged_ms, started_at_ms, ended_at_ms, tz_offset_min, created_at_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                s.id,
+                s.kind.as_str(),
+                s.lang,
+                s.source,
+                s.engaged_ms,
+                s.started_at_ms,
+                s.ended_at_ms,
+                s.tz_offset_min,
+                s.created_at_ms
+            ],
+        )?;
+        Ok(())
+    }
+
     // ── Outbox drain (push-only) ─────────────────────────────────────────
 
     /// Outbox read: encounters not yet pushed to the cloud, oldest first.
     pub fn pending_encounters(&self, limit: u32) -> rusqlite::Result<Vec<TokenEncounter>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, lang, surface, reading, pos, source, occurred_at_ms, created_at_ms
+            "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss, occurred_at_ms, created_at_ms
              FROM token_encounters
              WHERE sync_status = 'pending'
              ORDER BY created_at_ms ASC
@@ -284,6 +405,51 @@ impl EventStore {
             stmt.execute(params![id, now])?;
         }
         Ok(())
+    }
+
+    /// Outbox read: sessions not yet pushed to the cloud, oldest first.
+    pub fn pending_sessions(&self, limit: u32) -> rusqlite::Result<Vec<EngagementSession>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, kind, lang, source, engaged_ms, started_at_ms, ended_at_ms, tz_offset_min, created_at_ms
+             FROM engagement_sessions
+             WHERE sync_status = 'pending'
+             ORDER BY created_at_ms ASC
+             LIMIT ?1",
+        )?;
+        let rows = stmt.query_map([limit], row_to_session)?;
+        rows.collect()
+    }
+
+    /// Mark sessions as pushed (cloud acknowledged). Idempotent.
+    pub fn mark_sessions_synced(&self, ids: &[String]) -> rusqlite::Result<()> {
+        let now = savi_core::event::now_ms();
+        let mut stmt = self.conn.prepare(
+            "UPDATE engagement_sessions SET sync_status = 'synced', synced_at_ms = ?2 WHERE id = ?1",
+        )?;
+        for id in ids {
+            stmt.execute(params![id, now])?;
+        }
+        Ok(())
+    }
+
+    /// Engaged sessions in `[from_ms, to_ms)` by `started_at_ms`, optionally
+    /// one language. Local-only: the cloud is the source of truth for stats,
+    /// but the daemon runs the same projection for its offline surfaces.
+    pub fn sessions_between(
+        &self,
+        lang: Option<&str>,
+        from_ms: i64,
+        to_ms: i64,
+    ) -> rusqlite::Result<Vec<EngagementSession>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, kind, lang, source, engaged_ms, started_at_ms, ended_at_ms, tz_offset_min, created_at_ms
+             FROM engagement_sessions
+             WHERE started_at_ms >= ?1 AND started_at_ms < ?2
+               AND (?3 IS NULL OR lang = ?3)
+             ORDER BY started_at_ms ASC",
+        )?;
+        let rows = stmt.query_map(params![from_ms, to_ms, lang], row_to_session)?;
+        rows.collect()
     }
 
     pub fn count_word_events(&self, lang: &str, lemma: &str) -> rusqlite::Result<u64> {
@@ -380,9 +546,10 @@ impl EventStore {
     }
 }
 
-/// Column order: `id, lang, surface, reading, pos, source, occurred_at_ms,
-/// created_at_ms`. Every encounter SELECT must project these in order.
+/// Column order: `id, lang, surface, reading, pos, source, encounter_context,
+/// gloss, occurred_at_ms, created_at_ms`. Every encounter SELECT must match.
 fn row_to_encounter(row: &rusqlite::Row) -> rusqlite::Result<TokenEncounter> {
+    let context_str: String = row.get(6)?;
     Ok(TokenEncounter {
         id: row.get(0)?,
         lang: row.get(1)?,
@@ -390,8 +557,33 @@ fn row_to_encounter(row: &rusqlite::Row) -> rusqlite::Result<TokenEncounter> {
         reading: row.get(3)?,
         pos: row.get(4)?,
         source: row.get(5)?,
-        occurred_at_ms: row.get(6)?,
-        created_at_ms: row.get(7)?,
+        // Unknown strings (a future kind read by an old build) degrade to bare
+        // rather than failing the whole projection read.
+        encounter_context: savi_core::encounter::EncounterContext::parse(&context_str)
+            .unwrap_or_default(),
+        gloss: row.get(7)?,
+        occurred_at_ms: row.get(8)?,
+        created_at_ms: row.get(9)?,
+    })
+}
+
+/// Column order: `id, kind, lang, source, engaged_ms, started_at_ms,
+/// ended_at_ms, tz_offset_min, created_at_ms`. Every session SELECT must match.
+fn row_to_session(row: &rusqlite::Row) -> rusqlite::Result<EngagementSession> {
+    let kind_str: String = row.get(1)?;
+    Ok(EngagementSession {
+        id: row.get(0)?,
+        // An unknown kind (a row written by a newer build) degrades to the
+        // shallowest bucket rather than failing the whole outbox drain — a
+        // stuck drain would block every other stream too.
+        kind: ActivityKind::parse(&kind_str).unwrap_or(ActivityKind::Ambient),
+        lang: row.get(2)?,
+        source: row.get(3)?,
+        engaged_ms: row.get(4)?,
+        started_at_ms: row.get(5)?,
+        ended_at_ms: row.get(6)?,
+        tz_offset_min: row.get(7)?,
+        created_at_ms: row.get(8)?,
     })
 }
 
@@ -427,7 +619,7 @@ impl savi_core::vocab::EventLog for EventStore {
 
     fn encounters(&self, lang: &str) -> rusqlite::Result<Vec<TokenEncounter>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, lang, surface, reading, pos, source, occurred_at_ms, created_at_ms
+            "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss, occurred_at_ms, created_at_ms
              FROM token_encounters
              WHERE lang = ?1
              ORDER BY occurred_at_ms ASC",
@@ -739,6 +931,36 @@ mod tests {
     }
 
     #[test]
+    fn encounter_context_round_trips_through_store_and_outbox() {
+        use savi_core::encounter::EncounterContext;
+
+        let store = EventStore::open_in_memory().unwrap();
+        let mut aided = enc_at("es", "gato", 1000);
+        aided.encounter_context = EncounterContext::Glossed;
+        store.insert_encounter(&aided).unwrap();
+        let mut looked_up = enc_at("es", "perro", 2000);
+        looked_up.encounter_context = EncounterContext::HoverGlossed;
+        store.insert_encounter(&looked_up).unwrap();
+        store.insert_encounter(&enc_at("es", "casa", 3000)).unwrap();
+
+        let encs = savi_core::vocab::EventLog::encounters(&store, "es").unwrap();
+        assert_eq!(
+            encs.iter().map(|e| (e.surface.as_str(), e.encounter_context)).collect::<Vec<_>>(),
+            vec![
+                ("gato", EncounterContext::Glossed),
+                ("perro", EncounterContext::HoverGlossed),
+                ("casa", EncounterContext::Bare),
+            ]
+        );
+        // The outbox read (what syncs to the cloud) carries the context too.
+        let pending = store.pending_encounters(10).unwrap();
+        assert_eq!(
+            pending.iter().filter(|e| e.encounter_context != EncounterContext::Bare).count(),
+            2
+        );
+    }
+
+    #[test]
     fn report_through_eventlog_partitions_and_excludes_known() {
         let store = EventStore::open_in_memory().unwrap();
         // New: one exposure.
@@ -793,4 +1015,126 @@ mod tests {
         assert!(store.pending_actions(100).unwrap().is_empty());
     }
 
+    fn a_session(id: &str, kind: ActivityKind, started_at_ms: i64) -> EngagementSession {
+        EngagementSession {
+            id: id.into(),
+            kind,
+            lang: "es".into(),
+            source: Some("watch:netflix:80209013".into()),
+            engaged_ms: 60_000,
+            started_at_ms,
+            ended_at_ms: started_at_ms + 60_000,
+            tz_offset_min: -180,
+            created_at_ms: started_at_ms,
+        }
+    }
+
+    #[test]
+    fn sessions_drain_and_mark_synced_clears_the_outbox() {
+        let store = EventStore::open_in_memory().unwrap();
+        store.insert_session(&a_session("s1", ActivityKind::Watch, 1_000)).unwrap();
+        store.insert_session(&a_session("s2", ActivityKind::Listen, 2_000)).unwrap();
+
+        let pending = store.pending_sessions(100).unwrap();
+        assert_eq!(pending.len(), 2);
+        // Every field must survive the round-trip, including the capture-time
+        // offset — it can never be reconstructed later.
+        assert_eq!(pending[0].kind, ActivityKind::Watch);
+        assert_eq!(pending[0].tz_offset_min, -180);
+        assert_eq!(pending[0].source.as_deref(), Some("watch:netflix:80209013"));
+        assert_eq!(pending[0].engaged_ms, 60_000);
+
+        store
+            .mark_sessions_synced(&pending.iter().map(|s| s.id.clone()).collect::<Vec<_>>())
+            .unwrap();
+        assert!(store.pending_sessions(100).unwrap().is_empty());
+    }
+
+    #[test]
+    fn inserting_the_same_session_twice_credits_it_once() {
+        // A session carries minutes of credit, so a retried write that
+        // double-inserted would inflate every downstream stat.
+        let store = EventStore::open_in_memory().unwrap();
+        let s = a_session("dup", ActivityKind::Relisten, 1_000);
+        store.insert_session(&s).unwrap();
+        store.insert_session(&s).unwrap();
+        assert_eq!(store.pending_sessions(100).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn sessions_between_is_half_open_and_lang_scoped() {
+        let store = EventStore::open_in_memory().unwrap();
+        store.insert_session(&a_session("s1", ActivityKind::Watch, 1_000)).unwrap();
+        let mut ja = a_session("s2", ActivityKind::Watch, 2_000);
+        ja.lang = "ja".into();
+        store.insert_session(&ja).unwrap();
+
+        assert_eq!(store.sessions_between(None, 0, 10_000).unwrap().len(), 2);
+        assert_eq!(store.sessions_between(Some("es"), 0, 10_000).unwrap().len(), 1);
+        // from inclusive, to exclusive.
+        let clipped = store.sessions_between(None, 1_000, 2_000).unwrap();
+        assert_eq!(clipped.len(), 1);
+        assert_eq!(clipped[0].id, "s1");
+    }
+
+    #[test]
+    fn a_v5_database_upgrades_to_the_head_without_losing_rows() {
+        // Real installs upgrade in place; a migration that dropped existing
+        // encounters would destroy capture history that only exists locally
+        // until it drains.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.db");
+        {
+            let store = EventStore::open(&path).unwrap();
+            store.insert_encounter(&TokenEncounter::new("es", "gato", None)).unwrap();
+            // Rewind to v5 so the next open replays 6 and 7.
+            store
+                .conn
+                .execute_batch(
+                    "DROP TABLE engagement_sessions;
+                     ALTER TABLE token_encounters DROP COLUMN gloss;
+                     PRAGMA user_version = 5;",
+                )
+                .unwrap();
+        }
+
+        let upgraded = EventStore::open(&path).unwrap();
+        let version: i64 = upgraded.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(version, 7);
+        assert_eq!(upgraded.pending_encounters(100).unwrap().len(), 1, "history survived");
+
+        upgraded.insert_session(&a_session("s1", ActivityKind::Flashcard, 1_000)).unwrap();
+        assert_eq!(upgraded.pending_sessions(100).unwrap().len(), 1);
+        assert!(column_exists(&upgraded.conn, "token_encounters", "gloss").unwrap());
+    }
+
+    #[test]
+    fn a_database_left_at_sv20s_version_6_still_gets_engagement_sessions() {
+        // SV-20 and SV-21 both shipped a `user_version = 6` on unmerged
+        // branches — SV-20's added the gloss column, SV-21's created
+        // engagement_sessions. A dev machine that ran the SV-20 build sits at 6
+        // WITH gloss and WITHOUT the table, so a naive `version < 7` step that
+        // only added the column would strand it permanently.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.db");
+        {
+            let store = EventStore::open(&path).unwrap();
+            store.insert_encounter(&TokenEncounter::new("es", "gato", None)).unwrap();
+            // Reconstruct exactly what SV-20's build left behind.
+            store
+                .conn
+                .execute_batch("DROP TABLE engagement_sessions; PRAGMA user_version = 6;")
+                .unwrap();
+        }
+
+        let upgraded = EventStore::open(&path).unwrap();
+        let version: i64 = upgraded.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(version, 7);
+        // The table is there despite step 6 having been "already applied"…
+        upgraded.insert_session(&a_session("s1", ActivityKind::Watch, 1_000)).unwrap();
+        assert_eq!(upgraded.pending_sessions(100).unwrap().len(), 1);
+        // …and re-adding the existing gloss column didn't error.
+        assert!(column_exists(&upgraded.conn, "token_encounters", "gloss").unwrap());
+        assert_eq!(upgraded.pending_encounters(100).unwrap().len(), 1);
+    }
 }

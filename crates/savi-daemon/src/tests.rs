@@ -48,6 +48,21 @@ struct TestEnv {
 }
 
 fn make_state(library_dir: PathBuf) -> Arc<AppState> {
+    make_state_with_factory(
+        library_dir,
+        Box::new(|_| Box::new(crate::tap::FakeCaptureSource::new(3))),
+    )
+}
+
+/// An inert hub for tests: enumerates nothing, spawns nothing.
+fn inert_hub() -> Arc<crate::tap::hub::TapHub> {
+    crate::tap::hub::TapHub::new(
+        Box::new(|_| Err(crate::tap::CaptureError::Unavailable("test hub".into()))),
+        Box::new(Vec::new),
+    )
+}
+
+fn make_state_with_factory(library_dir: PathBuf, tap_factory: TapFactory) -> Arc<AppState> {
     let config = ServerConfig {
         db_path: library_dir.join("savi.db"),
         library_dir,
@@ -55,6 +70,8 @@ fn make_state(library_dir: PathBuf) -> Arc<AppState> {
         default_lang: "xx".into(),
         anki_url: "http://127.0.0.1:1".into(), // nothing listens — upstream errors only
         cloud_url: String::new(), // no cloud in unit tests → AI features are off
+        whisper_model: None,      // ambient pipeline off in unit tests
+        ambient_langs: vec!["es".into(), "ja".into()],
     };
     let store = EventStore::open(&config.db_path).unwrap();
     let analyzers = AnalyzerRegistry::new();
@@ -64,6 +81,10 @@ fn make_state(library_dir: PathBuf) -> Arc<AppState> {
         analyzers,
         config,
         trust: auth_jwt::TrustState::default(),
+        audio_engine: crate::capture_audio::AudioEngine::new(),
+        tap_factory,
+        tap_hub: inert_hub(),
+        browser_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
     })
 }
 
@@ -80,6 +101,10 @@ fn test_env() -> TestEnv {
 /// libraries under a single leaked base dir that lives for the whole test
 /// process; each env still gets a unique subdir for store/sidecar isolation.
 fn capture_test_env() -> TestEnv {
+    capture_test_env_with_factory(Box::new(|_| Box::new(crate::tap::FakeCaptureSource::new(3))))
+}
+
+fn capture_test_env_with_factory(tap_factory: TapFactory) -> TestEnv {
     use std::sync::atomic::{AtomicU64, Ordering};
     static BASE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     static SEQ: AtomicU64 = AtomicU64::new(0);
@@ -89,7 +114,7 @@ fn capture_test_env() -> TestEnv {
     let n = SEQ.fetch_add(1, Ordering::Relaxed);
     let library = base.join(format!("cap-env-{n}"));
     std::fs::create_dir_all(&library).unwrap();
-    TestEnv { state: make_state(library), _library: None }
+    TestEnv { state: make_state_with_factory(library, tap_factory), _library: None }
 }
 
 fn write_sidecar(env: &TestEnv, id: &str, lang: Option<&str>, lines: &[(usize, &str, i64, i64)]) {
@@ -520,6 +545,289 @@ async fn heard_404s_unknown_line() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
+fn session_body(id: &str, engaged_ms: i64) -> serde_json::Value {
+    let started = 1_753_189_200_000_i64;
+    serde_json::json!({
+        "id": id,
+        "kind": "watch",
+        "lang": "xx",
+        "source": "watch:netflix:81234567",
+        "engagedMs": engaged_ms,
+        "startedAtMs": started,
+        "endedAtMs": started + engaged_ms,
+        "tzOffsetMin": -180,
+    })
+}
+
+#[tokio::test]
+async fn session_stores_engaged_time_verbatim() {
+    let env = test_env();
+
+    let (status, body) =
+        send(&env, post_json("/v2/events/session", session_body("s1", 120_000))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["stored"], true);
+    assert_eq!(body["engagedMs"], 120_000);
+
+    let store = env.state.store.lock().unwrap();
+    let pending = store.pending_sessions(10).unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].kind, savi_core::engagement::ActivityKind::Watch);
+    assert_eq!(pending[0].engaged_ms, 120_000);
+    assert_eq!(pending[0].source.as_deref(), Some("watch:netflix:81234567"));
+    // The capture-time offset must survive — it can never be reconstructed.
+    assert_eq!(pending[0].tz_offset_min, -180);
+}
+
+#[tokio::test]
+async fn session_is_idempotent_on_the_client_id() {
+    // The client owns the id precisely so a retry after a dropped response
+    // lands on the same row instead of double-crediting minutes of learning.
+    let env = test_env();
+
+    for _ in 0..3 {
+        let (status, _) =
+            send(&env, post_json("/v2/events/session", session_body("dup", 60_000))).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    let store = env.state.store.lock().unwrap();
+    let pending = store.pending_sessions(10).unwrap();
+    assert_eq!(pending.len(), 1, "three posts, one row");
+    assert_eq!(pending[0].engaged_ms, 60_000, "credit is not summed");
+}
+
+#[tokio::test]
+async fn session_clamps_instead_of_rejecting() {
+    let env = test_env();
+
+    // An hour of credit inside a 5-minute-capped session.
+    let mut over = session_body("over", 60 * 60_000);
+    over["endedAtMs"] = serde_json::json!(1_753_189_200_000_i64 + 60 * 60_000);
+    let (status, body) = send(&env, post_json("/v2/events/session", over)).await;
+    assert_eq!(status, StatusCode::OK, "clamped, never rejected — a 4xx would wedge the outbox");
+    assert_eq!(body["engagedMs"], savi_core::engagement::MAX_SESSION_MS);
+
+    // Zero credit: accepted so the client acks, but nothing is kept.
+    let (status, body) =
+        send(&env, post_json("/v2/events/session", session_body("empty", 0))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["stored"], false);
+
+    let store = env.state.store.lock().unwrap();
+    let pending = store.pending_sessions(10).unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].id, "over");
+}
+
+#[tokio::test]
+async fn session_rejects_an_unknown_kind_a_blank_id_and_missing_auth() {
+    let env = test_env();
+
+    let mut bad_kind = session_body("k", 1_000);
+    bad_kind["kind"] = serde_json::json!("skimming");
+    let (status, _) = send(&env, post_json("/v2/events/session", bad_kind)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "an unknown kind is a client bug, not data");
+
+    let (status, _) = send(&env, post_json("/v2/events/session", session_body("  ", 1_000))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let unauthed = Request::builder()
+        .method("POST")
+        .uri("/v2/events/session")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(session_body("s", 1_000).to_string()))
+        .unwrap();
+    let (status, _) = send(&env, unauthed).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    assert!(env.state.store.lock().unwrap().pending_sessions(10).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_session_reaches_the_cloud_through_the_outbox() {
+    // Blackbox the whole local half of the sync path: write → drain → ack.
+    let env = test_env();
+
+    send(&env, post_json("/v2/events/session", session_body("s1", 90_000))).await;
+
+    let (status, batch) = send(&env, get("/v2/outbox?limit=500")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(batch["sessions"].as_array().unwrap().len(), 1);
+    assert_eq!(batch["sessions"][0]["engagedMs"], 90_000);
+    assert_eq!(batch["sessions"][0]["kind"], "watch");
+    assert_eq!(batch["sessions"][0]["tzOffsetMin"], -180);
+
+    let (status, _) = send(
+        &env,
+        post_json("/v2/outbox/ack", serde_json::json!({ "sessionIds": ["s1"] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (_, drained) = send(&env, get("/v2/outbox?limit=500")).await;
+    assert!(drained["sessions"].as_array().unwrap().is_empty(), "acked rows leave the outbox");
+}
+
+#[tokio::test]
+async fn watched_writes_exposures_from_raw_text() {
+    let env = test_env();
+
+    let (status, body) = send(
+        &env,
+        post_json(
+            "/v2/events/watched",
+            serde_json::json!({
+                "lang": "xx",
+                "text": "mokuhi noise_wa keigo",
+                "source": "watch:netflix:81234567:84210",
+                "occurredAtMs": 1_753_189_200_000_i64,
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["tokens"], 2); // noise_wa filtered by the analyzer
+
+    let store = env.state.store.lock().unwrap();
+    let encounters = store.encounters("xx").unwrap();
+    assert_eq!(encounters.len(), 2);
+    for e in &encounters {
+        assert_eq!(e.source.as_deref(), Some("watch:netflix:81234567:84210"));
+        assert_eq!(e.occurred_at_ms, 1_753_189_200_000);
+    }
+    let surfaces: std::collections::HashSet<&str> =
+        encounters.iter().map(|e| e.surface.as_str()).collect();
+    assert!(surfaces.contains("mokuhi") && surfaces.contains("keigo"));
+}
+
+#[tokio::test]
+async fn watched_assigns_encounter_context_with_inline_gloss_winning() {
+    use savi_core::encounter::EncounterContext;
+
+    let env = test_env();
+
+    let (status, body) = send(
+        &env,
+        post_json(
+            "/v2/events/watched",
+            serde_json::json!({
+                "lang": "xx",
+                "text": "Mokuhi keigo hanasu wakaru",
+                "glossedWords": ["mokuhi", "HANASU"],
+                // hanasu in both lists → the inline label wins (passive);
+                // wakaru only hovered → active lookup.
+                "hoverGlossedWords": ["hanasu", "wakaru"],
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["tokens"], 4);
+    assert_eq!(body["glossed"], 2);
+    assert_eq!(body["hoverGlossed"], 1);
+
+    let store = env.state.store.lock().unwrap();
+    let by_surface: std::collections::HashMap<String, EncounterContext> = store
+        .encounters("xx")
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.surface, e.encounter_context))
+        .collect();
+    assert_eq!(by_surface.get("Mokuhi"), Some(&EncounterContext::Glossed), "case-insensitive");
+    assert_eq!(by_surface.get("keigo"), Some(&EncounterContext::Bare));
+    assert_eq!(by_surface.get("hanasu"), Some(&EncounterContext::Glossed), "inline wins over hover");
+    assert_eq!(by_surface.get("wakaru"), Some(&EncounterContext::HoverGlossed));
+}
+
+#[tokio::test]
+async fn watched_stores_gloss_labels_from_the_sv20_entry_shape() {
+    use savi_core::encounter::EncounterContext;
+
+    let env = test_env();
+
+    // SV-20 extensions send {word, gloss} entries; the two shapes can mix
+    // (an old hover list alongside a new glossed list).
+    let (status, body) = send(
+        &env,
+        post_json(
+            "/v2/events/watched",
+            serde_json::json!({
+                "lang": "xx",
+                "text": "llevar nube keigo",
+                "glossedWords": [{ "word": "llevar", "gloss": "to carry" }],
+                "hoverGlossedWords": [{ "word": "nube", "gloss": "  cloud " }, "keigo"],
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["glossed"], 1);
+    assert_eq!(body["hoverGlossed"], 2);
+
+    let store = env.state.store.lock().unwrap();
+    let by_surface: std::collections::HashMap<String, (EncounterContext, Option<String>)> = store
+        .encounters("xx")
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.surface, (e.encounter_context, e.gloss)))
+        .collect();
+    assert_eq!(
+        by_surface.get("llevar"),
+        Some(&(EncounterContext::Glossed, Some("to carry".to_string())))
+    );
+    // Labels are trimmed; bare-string entries store context without a label.
+    assert_eq!(
+        by_surface.get("nube"),
+        Some(&(EncounterContext::HoverGlossed, Some("cloud".to_string())))
+    );
+    assert_eq!(by_surface.get("keigo"), Some(&(EncounterContext::HoverGlossed, None)));
+}
+
+#[tokio::test]
+async fn watched_defaults_source_and_occurred_at() {
+    let env = test_env();
+
+    let (status, body) =
+        send(&env, post_json("/v2/events/watched", serde_json::json!({ "lang": "xx", "text": "hola" })))
+            .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["tokens"], 1);
+
+    let store = env.state.store.lock().unwrap();
+    let encounters = store.encounters("xx").unwrap();
+    assert_eq!(encounters[0].source, None);
+    assert!(encounters[0].occurred_at_ms > 0);
+}
+
+#[tokio::test]
+async fn watched_rejects_bad_lang_blank_text_and_missing_auth() {
+    let env = test_env();
+
+    // Unknown analyzer → 400 (same contract as every analyzer-backed route).
+    let (status, _) =
+        send(&env, post_json("/v2/events/watched", serde_json::json!({ "lang": "zz", "text": "hola" })))
+            .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Blank text → 400, nothing stored.
+    let (status, _) =
+        send(&env, post_json("/v2/events/watched", serde_json::json!({ "lang": "xx", "text": "   " })))
+            .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(env.state.store.lock().unwrap().encounters("xx").unwrap().is_empty());
+
+    // No credential → 401 like every other route.
+    let unauthed = Request::builder()
+        .method("POST")
+        .uri("/v2/events/watched")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(serde_json::json!({ "lang": "xx", "text": "hola" }).to_string()))
+        .unwrap();
+    let (status, _) = send(&env, unauthed).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
 #[tokio::test]
 async fn flag_skips_known_lemmas_and_reports_the_rest() {
     let env = test_env();
@@ -758,6 +1066,8 @@ async fn explain_relays_the_owner_jwt_to_the_cloud() {
         default_lang: "xx".into(),
         anki_url: "http://127.0.0.1:1".into(),
         cloud_url,
+        whisper_model: None,
+        ambient_langs: vec!["es".into(), "ja".into()],
     };
     let store = EventStore::open(&config.db_path).unwrap();
     let analyzers = AnalyzerRegistry::new();
@@ -767,6 +1077,10 @@ async fn explain_relays_the_owner_jwt_to_the_cloud() {
         analyzers,
         config,
         trust: auth_jwt::TrustState::default(),
+        audio_engine: crate::capture_audio::AudioEngine::new(),
+        tap_factory: Box::new(|_| Box::new(crate::tap::FakeCaptureSource::new(3))),
+        tap_hub: inert_hub(),
+        browser_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
     });
     state.trust.install(&test_keys::jwks(), "owner-1").unwrap();
     let env = TestEnv { state, _library: Some(library) };
@@ -1112,6 +1426,7 @@ async fn capture_session_through_routes_produces_an_episode() {
             serde_json::json!({
                 "episodeId": "netflix:cap-route-ep",
                 "show": "Demo Show",
+                "showId": "netflix:99001122",
                 "title": "Captured",
                 "lang": "xx"
             }),
@@ -1173,17 +1488,346 @@ async fn capture_session_through_routes_produces_an_episode() {
     assert_eq!(body["episodeId"], "Demo Show/Captured");
 
     // The captured episode is a first-class library citizen under its show
-    // folder (not a flat root file).
+    // folder (not a flat root file), carrying the VERBATIM show name.
     let (_, listing) = send(&env, get("/v2/episodes")).await;
-    let ids: Vec<&str> = listing["episodes"]
+    let captured = listing["episodes"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|e| e["id"].as_str().unwrap())
-        .collect();
-    assert!(ids.contains(&"Demo Show/Captured"), "episodes: {ids:?}");
+        .find(|e| e["id"] == "Demo Show/Captured")
+        .unwrap_or_else(|| panic!("episode missing from listing: {listing}"));
+    assert_eq!(captured["show"], "Demo Show");
+    assert_eq!(captured["showId"], "netflix:99001122", "stable grouping id survives the pipeline");
 
     // Finishing twice is a clean 404, not a panic.
+    let (status, _) = send(
+        &env,
+        post_json("/v2/capture/finish", serde_json::json!({ "captureId": capture_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn capture_start_focuses_the_hub_and_finish_unfocuses() {
+    use crate::tap::hub::{HubCaptureSource, ProcessHandle, TapHub};
+    use crate::tap::{AudioChunk, CaptureSource};
+
+    // A hub whose "system" has one Chrome process backed by a chunk source.
+    struct FakeTap;
+    impl CaptureSource for FakeTap {
+        fn name(&self) -> &'static str {
+            "fake"
+        }
+        fn start(&mut self) -> Result<(), crate::tap::CaptureError> {
+            Ok(())
+        }
+        fn stop(&mut self) {}
+        fn poll_chunk(&mut self) -> Option<AudioChunk> {
+            None
+        }
+    }
+    let hub = TapHub::new(
+        Box::new(|_| Ok(Box::new(FakeTap))),
+        Box::new(|| {
+            vec![ProcessHandle {
+                id: 7,
+                bundle_id: "com.google.Chrome.helper".into(),
+            }]
+        }),
+    );
+
+    let factory_hub = hub.clone();
+    let env = capture_test_env_with_factory(Box::new(move |hint| {
+        Box::new(HubCaptureSource::new(
+            factory_hub.clone(),
+            crate::tap::browser_prefixes(hint),
+        ))
+    }));
+
+    let (status, body) = send(
+        &env,
+        post_json(
+            "/v2/capture/start",
+            serde_json::json!({ "episodeId": "cap-hub-focus", "audio": true }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["audio"]["state"], "recording", "body: {body}");
+    assert!(hub.is_focused(), "capture start must focus the hub synchronously");
+    let capture_id = body["captureId"].as_str().unwrap().to_string();
+
+    let (status, _) = send(
+        &env,
+        post_json(
+            "/v2/capture/subtitles",
+            serde_json::json!({
+                "captureId": capture_id,
+                "content": "1\n00:00:00,500 --> 00:00:02,000\nhola mundo\n",
+                "format": "srt"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // No audio arrived (fake tap yields nothing) → transcript-only finish.
+    let (status, body) = send(
+        &env,
+        post_json("/v2/capture/finish", serde_json::json!({ "captureId": capture_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["transcriptOnly"], true);
+
+    // The engine's stop drops the focus handle on its own thread; give it a beat.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while hub.is_focused() {
+        assert!(std::time::Instant::now() < deadline, "hub must unfocus after finish");
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    hub.shutdown();
+}
+
+#[tokio::test]
+async fn capture_start_reports_audio_states() {
+    let env = capture_test_env();
+
+    // Pre-SV-18 extension (no `audio` field) → legacy: tap NOT started.
+    let (status, body) = send(
+        &env,
+        post_json("/v2/capture/start", serde_json::json!({ "episodeId": "cap-audio-legacy" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["audio"]["state"], "legacy");
+
+    // audio: false → disabled.
+    let (_, body) = send(
+        &env,
+        post_json(
+            "/v2/capture/start",
+            serde_json::json!({ "episodeId": "cap-audio-off", "audio": false }),
+        ),
+    )
+    .await;
+    assert_eq!(body["audio"]["state"], "disabled");
+
+    // audio: true with a working source → recording.
+    let (_, body) = send(
+        &env,
+        post_json(
+            "/v2/capture/start",
+            serde_json::json!({ "episodeId": "cap-audio-on", "audio": true, "browser": "chrome" }),
+        ),
+    )
+    .await;
+    assert_eq!(body["audio"]["state"], "recording", "body: {body}");
+
+    // A second session can't record while the first holds the tap.
+    let (_, body) = send(
+        &env,
+        post_json(
+            "/v2/capture/start",
+            serde_json::json!({ "episodeId": "cap-audio-second", "audio": true }),
+        ),
+    )
+    .await;
+    assert_eq!(body["audio"]["state"], "unavailable");
+    assert!(
+        body["audio"]["reason"].as_str().unwrap().contains("another capture"),
+        "body: {body}"
+    );
+}
+
+#[tokio::test]
+async fn capture_start_reports_unavailable_when_the_tap_cannot_start() {
+    let env = capture_test_env_with_factory(Box::new(|_| {
+        struct Dead;
+        impl crate::tap::CaptureSource for Dead {
+            fn name(&self) -> &'static str {
+                "dead"
+            }
+            fn start(&mut self) -> Result<(), crate::tap::CaptureError> {
+                Err(crate::tap::CaptureError::Unavailable("macOS too old".into()))
+            }
+            fn stop(&mut self) {}
+            fn poll_chunk(&mut self) -> Option<crate::tap::AudioChunk> {
+                None
+            }
+        }
+        Box::new(Dead)
+    }));
+
+    let (status, body) = send(
+        &env,
+        post_json(
+            "/v2/capture/start",
+            serde_json::json!({ "episodeId": "cap-audio-dead", "audio": true }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "session still starts");
+    assert_eq!(body["audio"]["state"], "unavailable");
+    assert!(body["audio"]["reason"].as_str().unwrap().contains("macOS too old"));
+}
+
+#[tokio::test]
+async fn playback_state_registers_wav_segments_and_guards_seq() {
+    let env = capture_test_env();
+    let (_, body) = send(
+        &env,
+        post_json(
+            "/v2/capture/start",
+            serde_json::json!({ "episodeId": "cap-playback", "audio": true }),
+        ),
+    )
+    .await;
+    let capture_id = body["captureId"].as_str().unwrap().to_string();
+    assert_eq!(body["audio"]["state"], "recording");
+
+    let ops = serde_json::json!({
+        "captureId": capture_id,
+        "seq": 1,
+        "ops": [
+            {"op": "segment-start", "segment": {"segmentId": "s0", "mediaTimeMs": 100, "rate": 1.5}},
+            {"op": "segment-end"}
+        ]
+    });
+    let (status, body) = send(&env, post_json("/v2/capture/playback-state", ops.clone())).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["ok"], true, "body: {body}");
+    assert_eq!(body["audio"], "recording");
+
+    // The segment landed in the session manifest as a wav file with its
+    // media-time/rate stamps. (The manager root is process-global — resolve
+    // through it, not this env's library dir.)
+    let manifest_path = capture::CaptureManager::global(&env.state.config.library_dir)
+        .root()
+        .join(&capture_id)
+        .join("manifest.json");
+    let manifest: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
+    let segments = manifest["segments"].as_array().unwrap();
+    assert_eq!(segments.len(), 1);
+    assert_eq!(segments[0]["segmentId"], "s0");
+    assert_eq!(segments[0]["file"], "s0.wav");
+    assert_eq!(segments[0]["mediaTimeMs"], 100);
+    assert_eq!(segments[0]["rate"], 1.5);
+
+    // A replayed (same-seq) batch is dropped whole.
+    let (_, body) = send(&env, post_json("/v2/capture/playback-state", ops)).await;
+    assert_eq!(body["ok"], false);
+    assert_eq!(body["staleSeq"], true);
+
+    // Unknown capture → 200 with sessionGone: the extension's cue to drop
+    // stale bookkeeping and restart (the session may have been auto-finished
+    // by the orphan sweep behind its back).
+    let (status, body) = send(
+        &env,
+        post_json(
+            "/v2/capture/playback-state",
+            serde_json::json!({ "captureId": "nope", "seq": 1, "ops": [] }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["ok"], false);
+    assert_eq!(body["sessionGone"], true);
+}
+
+#[tokio::test]
+async fn playback_state_is_a_noop_when_audio_is_off() {
+    let env = capture_test_env();
+    let (_, body) = send(
+        &env,
+        post_json(
+            "/v2/capture/start",
+            serde_json::json!({ "episodeId": "cap-playback-off", "audio": false }),
+        ),
+    )
+    .await;
+    let capture_id = body["captureId"].as_str().unwrap().to_string();
+
+    let (status, body) = send(
+        &env,
+        post_json(
+            "/v2/capture/playback-state",
+            serde_json::json!({
+                "captureId": capture_id,
+                "seq": 1,
+                "ops": [{"op": "segment-start", "segment": {"segmentId": "s0", "mediaTimeMs": 0, "rate": 1.0}}]
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["ok"], true);
+    assert_eq!(body["audio"], "off");
+
+    // No phantom segments were registered.
+    let manifest_path = capture::CaptureManager::global(&env.state.config.library_dir)
+        .root()
+        .join(&capture_id)
+        .join("manifest.json");
+    let manifest: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
+    assert_eq!(manifest["segments"].as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn finish_with_subtitles_but_no_audio_is_transcript_only() {
+    let env = capture_test_env();
+    let (_, body) = send(
+        &env,
+        post_json(
+            "/v2/capture/start",
+            serde_json::json!({ "episodeId": "cap-transcript-only", "audio": false }),
+        ),
+    )
+    .await;
+    let capture_id = body["captureId"].as_str().unwrap().to_string();
+
+    let (status, _) = send(
+        &env,
+        post_json(
+            "/v2/capture/subtitles",
+            serde_json::json!({
+                "captureId": capture_id,
+                "content": "1\n00:00:00,500 --> 00:00:02,000\nhola mundo\n\n2\n00:00:03,000 --> 00:00:04,000\nadiós\n",
+                "format": "srt"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, body) = send(
+        &env,
+        post_json("/v2/capture/finish", serde_json::json!({ "captureId": capture_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["transcriptOnly"], true);
+    assert_eq!(body["totalLines"], 2);
+
+    // The track landed where the episode-gist reads it, and the working dir
+    // is gone (like a normal finish).
+    let transcript = env
+        .state
+        .config
+        .library_dir
+        .join(".episodes")
+        .join(&capture_id)
+        .join("subtitles.srt");
+    assert!(transcript.exists());
+    let session_dir = capture::CaptureManager::global(&env.state.config.library_dir)
+        .root()
+        .join(&capture_id);
+    assert!(!session_dir.exists(), "working dir must be cleaned up");
+
+    // Finishing twice stays a clean 404.
     let (status, _) = send(
         &env,
         post_json("/v2/capture/finish", serde_json::json!({ "captureId": capture_id })),
@@ -1264,6 +1908,7 @@ async fn capture_take(
     env: &TestEnv,
     episode_id: &str,
     show: &str,
+    show_id: Option<&str>,
     title: &str,
     seg_media_ms: i64,
     tone_secs: u32,
@@ -1273,7 +1918,10 @@ async fn capture_take(
         env,
         post_json(
             "/v2/capture/start",
-            serde_json::json!({ "episodeId": episode_id, "show": show, "title": title, "lang": "xx" }),
+            serde_json::json!({
+                "episodeId": episode_id, "show": show, "showId": show_id,
+                "title": title, "lang": "xx"
+            }),
         ),
     )
     .await;
@@ -1339,7 +1987,7 @@ async fn takes_accumulate_across_captures_and_dashboard_edits_rebuild() {
     let id = "Takes%20Show%2FMulti";
 
     // First watch: media 0..2s, one line ("uno") inside it.
-    let b1 = capture_take(&env, "netflix:takes-ep", "Takes Show", "Multi", 0, 2, "1\n00:00:00,500 --> 00:00:01,500\nuno\n").await;
+    let b1 = capture_take(&env, "netflix:takes-ep", "Takes Show", None, "Multi", 0, 2, "1\n00:00:00,500 --> 00:00:01,500\nuno\n").await;
     assert_eq!(b1["episodeId"], "Takes Show/Multi");
 
     let find_ep = |listing: &serde_json::Value| -> serde_json::Value {
@@ -1357,7 +2005,7 @@ async fn takes_accumulate_across_captures_and_dashboard_edits_rebuild() {
     // Second watch of the SAME episode: media 1..3s (overlaps 1..2s) + a new
     // line ("dos") at 2.6..3.0s that only the second take's audio covers.
     let subs2 = "1\n00:00:00,500 --> 00:00:01,500\nuno\n\n2\n00:00:02,600 --> 00:00:03,000\ndos\n";
-    let b2 = capture_take(&env, "netflix:takes-ep", "Takes Show", "Multi", 1000, 2, subs2).await;
+    let b2 = capture_take(&env, "netflix:takes-ep", "Takes Show", None, "Multi", 1000, 2, subs2).await;
     assert_eq!(b2["episodeId"], "Takes Show/Multi", "same episode → same deliverable");
     assert_eq!(b2["totalLines"], 2, "union 0..3s keeps both lines");
 
@@ -1501,6 +2149,7 @@ fn seed_synced_episode(env: &TestEnv, episode_id: &str, capture_id: &str, show: 
         episode_id,
         capture_id,
         Some(show.into()),
+        None,
         Some(ep.into()),
         Some("ja".into()),
         "srt",
@@ -1614,13 +2263,50 @@ async fn subtitles_route_serves_the_raw_track() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
+/// The sync loop reclaims space by deleting local artifacts after a verified
+/// upload — but the TAKES are not what syncs. The deliverable is. So deleting
+/// a multi-take store discards the only copy of the individual takes and their
+/// coverage, which is everything the takes screen is made of.
+///
+/// The founder hit this live: opened the takes view for a two-take episode,
+/// reordered, and the rebuild answered 404 because the sync loop had removed
+/// the store underneath them. The capability was gone for good, and the error
+/// said only "HTTP 404".
+#[tokio::test]
+async fn a_multi_take_store_survives_the_sync_ack() {
+    let env = test_env();
+    let _ = seed_synced_episode(&env, "netflix:keep-ep", "keep_cap", "KeepShow", "Ep1");
+
+    // The sync ack does NOT force: it is reclaiming space, not honouring a
+    // user's request for the episode to be gone.
+    let (status, body) = send(&env, delete_req("/v2/episodes/KeepShow%2FEp1")).await;
+    assert_eq!(status, StatusCode::CONFLICT, "sync ack must be refused: {body}");
+    assert!(
+        body["error"].as_str().unwrap_or_default().contains("multiple takes"),
+        "the reason must be legible to the client: {body}"
+    );
+
+    // And nothing was removed — a refusal that half-deleted would be worse
+    // than either outcome.
+    let lib = env.state.config.library_dir.clone();
+    assert!(lib.join(".episodes/keep_cap").exists(), "the take store must remain");
+    assert!(lib.join("KeepShow/Ep1.m4a").exists(), "the deliverable must remain");
+
+    // The takes API still works, which is the capability being protected.
+    let (status, _) = send(&env, get("/v2/episodes/KeepShow%2FEp1/takes")).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
 #[tokio::test]
 async fn delete_episode_removes_every_artifact_and_prunes_the_show_dir() {
     let env = test_env();
     let id = seed_synced_episode(&env, "netflix:del-ep", "del_cap", "DelShow", "Ep1");
     let lib = env.state.config.library_dir.clone();
 
-    let (status, body) = send(&env, delete_req("/v2/episodes/DelShow%2FEp1")).await;
+    // `force` = the user asked for this episode to be gone. Without it a
+    // multi-take store is protected (see the test below), because the takes
+    // exist nowhere else.
+    let (status, body) = send(&env, delete_req("/v2/episodes/DelShow%2FEp1?force=true")).await;
     assert_eq!(status, StatusCode::OK, "delete: {body}");
     assert_eq!(body["ok"], true);
     let deleted: Vec<&str> =
@@ -1745,6 +2431,7 @@ async fn delete_episode_conflicts_with_an_active_capture() {
         "netflix:conflict-ep",
         &capture_id,
         Some("NineShow".into()),
+        None,
         Some("Conflict".into()),
         None,
         "srt",
@@ -1757,4 +2444,247 @@ async fn delete_episode_conflicts_with_an_active_capture() {
     let (status, body) = send(&env, delete_req("/v2/episodes/NineShow%2FConflict")).await;
     assert_eq!(status, StatusCode::CONFLICT, "must refuse mid-capture: {body}");
     assert!(env.state.sidecar_path(&id).exists(), "nothing may be deleted on 409");
+}
+
+// ── Take import (cloud → local merge) ────────────────────────────────────
+
+/// The cross-session merge: day 1's half was synced to the cloud and locally
+/// deleted; day 2 captured only the other half. Importing the synced
+/// deliverable reconstructs it as a take and the rebuild covers BOTH halves.
+#[tokio::test]
+async fn take_import_merges_a_synced_first_half_and_is_idempotent() {
+    if !ffmpeg_available() {
+        eprintln!("skipping take_import test: ffmpeg not on PATH");
+        return;
+    }
+    let env = capture_test_env();
+    let id = "Import%20Show%2FEp";
+
+    // Day 2's LOCAL capture: only the SECOND half (media 3..5s → line "dos").
+    let subs = "1\n00:00:00,500 --> 00:00:01,500\nuno\n\n2\n00:00:03,600 --> 00:00:04,000\ndos\n";
+    let b = capture_take(&env, "netflix:import-ep", "Import Show", None, "Ep", 3000, 2, subs).await;
+    assert_eq!(b["episodeId"], "Import Show/Ep");
+    let (_, ep) = send(&env, get(&format!("/v2/episodes/{id}"))).await;
+    assert_eq!(ep["lines"].as_array().unwrap().len(), 1, "local-only build keeps just 'dos'");
+
+    // The "remote" (day 1) deliverable: 2s of condensed audio whose sidecar
+    // span map says it came from source 0..2s — the window holding "uno".
+    let work = tempfile::tempdir().unwrap();
+    let remote = work.path().join("remote.m4a");
+    let ok = std::process::Command::new("ffmpeg")
+        .args(["-f", "lavfi", "-i", "sine=frequency=550:duration=2", "-c:a", "aac", "-y"])
+        .arg(&remote)
+        .output()
+        .unwrap();
+    assert!(ok.status.success());
+    use base64::Engine as _;
+    let audio_b64 = base64::engine::general_purpose::STANDARD.encode(std::fs::read(&remote).unwrap());
+    let sidecar_json = serde_json::json!({
+        "title": "Ep", "source": null, "lang": "xx",
+        "spans": [{ "sourceStartMs": 0, "sourceEndMs": 2000, "condensedStartMs": 0 }],
+        "lines": []
+    })
+    .to_string();
+
+    let import = serde_json::json!({
+        "sidecarJson": sidecar_json,
+        "audioBase64": audio_b64,
+        "sourceMd5": "remote-md5-1",
+        "createdAtMs": 5,
+    });
+    let (status, body) =
+        send(&env, post_json(&format!("/v2/episodes/{id}/takes/import"), import.clone())).await;
+    assert_eq!(status, StatusCode::OK, "import body: {body}");
+    assert_eq!(body["ok"], true);
+    assert_eq!(body["alreadyImported"], false);
+    assert_eq!(body["coveredMs"], 2000);
+
+    // The rebuilt deliverable covers BOTH halves now.
+    let (_, ep) = send(&env, get(&format!("/v2/episodes/{id}"))).await;
+    assert_eq!(ep["lines"].as_array().unwrap().len(), 2, "merged build has 'uno' AND 'dos'");
+    let (_, takes) = send(&env, get(&format!("/v2/episodes/{id}/takes"))).await;
+    assert_eq!(takes["takes"].as_array().unwrap().len(), 2, "the import is a real take");
+
+    // Same remote file again → recognized, not duplicated.
+    let (status, body) = send(&env, post_json(&format!("/v2/episodes/{id}/takes/import"), import)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["alreadyImported"], true);
+    let (_, takes) = send(&env, get(&format!("/v2/episodes/{id}/takes"))).await;
+    assert_eq!(takes["takes"].as_array().unwrap().len(), 2, "no duplicate take");
+}
+
+#[tokio::test]
+async fn take_import_404s_without_a_local_store() {
+    let env = capture_test_env();
+    let (status, _) = send(
+        &env,
+        post_json(
+            "/v2/episodes/No%20Show%2FNothing/takes/import",
+            serde_json::json!({
+                "sidecarJson": "{}", "audioBase64": "", "sourceMd5": "x"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// The show identity must survive the take store's deletion (audio sync
+/// uploads then deletes local takes): `rebuild_deliverable` stamps
+/// show/showId into the sidecar, and the listing falls back to it — so a
+/// renamed show never splits into two groups just because the older
+/// episodes' stores are gone.
+#[tokio::test]
+async fn listing_keeps_show_identity_after_the_take_store_is_gone() {
+    if !ffmpeg_available() {
+        eprintln!("skipping show-identity test: ffmpeg not on PATH");
+        return;
+    }
+    let env = capture_test_env();
+    let subs = "1\n00:00:00,500 --> 00:00:01,500\nhola\n";
+    let b = capture_take(
+        &env, "netflix:sid-ep", "Stamp Show", Some("netflix:80209013"), "Ep", 0, 2, subs,
+    )
+    .await;
+    assert_eq!(b["episodeId"], "Stamp Show/Ep");
+
+    let find = |listing: &serde_json::Value| -> serde_json::Value {
+        listing["episodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["id"] == "Stamp Show/Ep")
+            .unwrap()
+            .clone()
+    };
+    let (_, listing) = send(&env, get("/v2/episodes")).await;
+    let ep = find(&listing);
+    assert_eq!(ep["show"], "Stamp Show");
+    assert_eq!(ep["showId"], "netflix:80209013");
+
+    // Simulate the post-sync state: the take store is gone, only the
+    // deliverable (audio + sidecar) remains.
+    let store =
+        episode_store::EpisodeStore::find_by_library_id(&env.state.config.library_dir, "Stamp Show/Ep")
+            .unwrap()
+            .unwrap();
+    std::fs::remove_dir_all(
+        env.state.config.library_dir.join(".episodes").join(store.capture_id()),
+    )
+    .unwrap();
+
+    let (_, listing) = send(&env, get("/v2/episodes")).await;
+    let ep = find(&listing);
+    assert_eq!(ep["show"], "Stamp Show", "sidecar fallback keeps the verbatim show");
+    assert_eq!(ep["showId"], "netflix:80209013", "sidecar fallback keeps the stable id");
+    assert_eq!(ep["takeCount"], 1, "store-less episode lists as a single take");
+}
+
+// ── Orphan sweep (auto-finish abandoned captures) ────────────────────────
+
+/// A browser quit/crash never sends capture/finish. The sweeper finishes the
+/// idle session exactly like an explicit finish would, and later ops from a
+/// stale extension get a clean `sessionGone` signal instead of an error.
+#[tokio::test]
+async fn orphan_sweep_finishes_idle_sessions_and_ops_report_session_gone() {
+    if !ffmpeg_available() {
+        eprintln!("skipping orphan sweep test: ffmpeg not on PATH");
+        return;
+    }
+    let env = capture_test_env();
+
+    // Open a capture (start + one audio segment + subtitles), NO finish.
+    let (status, body) = send(
+        &env,
+        post_json(
+            "/v2/capture/start",
+            serde_json::json!({ "episodeId": "netflix:orphan-ep", "show": "Orphan Show", "title": "Ep", "lang": "xx" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "start: {body}");
+    let capture_id = body["captureId"].as_str().unwrap().to_string();
+
+    let work = tempfile::tempdir().unwrap();
+    let wav = work.path().join("seg.wav");
+    let ok = std::process::Command::new("ffmpeg")
+        .args(["-f", "lavfi", "-i", "sine=frequency=440:duration=2", "-y"])
+        .arg(&wav)
+        .output()
+        .unwrap();
+    assert!(ok.status.success());
+    let chunk = Request::builder()
+        .method("POST")
+        .uri(format!("/v2/capture/chunk?captureId={capture_id}&segmentId=s0&mediaTimeMs=0&rate=1"))
+        .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+        .header(header::CONTENT_TYPE, "audio/wav")
+        .body(Body::from(std::fs::read(&wav).unwrap()))
+        .unwrap();
+    let (status, _) = send(&env, chunk).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = send(
+        &env,
+        post_json(
+            "/v2/capture/subtitles",
+            serde_json::json!({
+                "captureId": capture_id,
+                "content": "1\n00:00:00,500 --> 00:00:01,500\nhola\n",
+                "format": "srt"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let manager = capture::CaptureManager::global(&env.state.config.library_dir);
+
+    // A fresh session survives a generous sweep untouched.
+    sweep_orphan_captures(&env.state, std::time::Duration::from_secs(3600)).await;
+    assert!(manager.is_active(&capture_id), "active session must not be reaped early");
+
+    // Age THIS session past the threshold (the manager is process-global —
+    // a zero-threshold sweep would reap other tests' live sessions too).
+    manager.backdate_activity(&capture_id, std::time::Duration::from_secs(7200));
+    sweep_orphan_captures(&env.state, std::time::Duration::from_secs(3600)).await;
+    assert!(!manager.is_active(&capture_id), "idle session auto-finished");
+    let (_, listing) = send(&env, get("/v2/episodes")).await;
+    assert!(
+        listing["episodes"].as_array().unwrap().iter().any(|e| e["id"] == "Orphan Show/Ep"),
+        "auto-finish produced the episode: {listing}"
+    );
+
+    // A stale extension's ops now get sessionGone (200) — its cue to restart.
+    let (status, body) = send(
+        &env,
+        post_json(
+            "/v2/capture/playback-state",
+            serde_json::json!({ "captureId": capture_id, "seq": 1, "ops": [] }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["ok"], false);
+    assert_eq!(body["sessionGone"], true);
+}
+
+/// The sweep releases even an EMPTY session (nothing to finish) so it can't
+/// block audio sync forever; its working dir stays for a future resume.
+#[tokio::test]
+async fn orphan_sweep_releases_an_empty_session() {
+    let env = capture_test_env();
+    let (status, body) = send(
+        &env,
+        post_json(
+            "/v2/capture/start",
+            serde_json::json!({ "episodeId": "netflix:empty-orphan", "title": "Ep", "lang": "xx" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let capture_id = body["captureId"].as_str().unwrap().to_string();
+
+    let manager = capture::CaptureManager::global(&env.state.config.library_dir);
+    manager.backdate_activity(&capture_id, std::time::Duration::from_secs(7200));
+    sweep_orphan_captures(&env.state, std::time::Duration::from_secs(3600)).await;
+    assert!(!manager.is_active(&capture_id), "empty session released");
 }

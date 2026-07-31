@@ -32,7 +32,9 @@ Body is the `Sidecar` struct (camelCase):
 | `title` | string \| null | Episode title. |
 | `source` | string \| null | Source provenance. |
 | `lang` | string \| null | Language (raw, not normalized). |
-| `spans` | array | Kept spans: `{ sourceStartMs, sourceEndMs, condensedStartMs }` — the condensed↔source offset remap. |
+| `show` | string \| null | Show identity stamped at rebuild — travels with the deliverable through upload → restore so a store-less episode still groups with its show. Absent on older sidecars. |
+| `showId` | string \| null | The show's stable platform id (see [`GET /v2/episodes`](./get-episodes.md)). Absent on older sidecars. |
+| `spans` | array | Kept spans: `{ sourceStartMs, sourceEndMs, condensedStartMs }` — the condensed↔source offset remap. Also drive the [take-import reconstruction](./post-episodes-id-takes-import.md). |
 | `lines` | array | Subtitle lines: `{ index, text, startMs, endMs, sourceStartMs }`. `startMs`/`endMs` are the line's padded window in CONDENSED time; `sourceStartMs` is its unpadded start in SOURCE time. |
 
 ## Behaviour

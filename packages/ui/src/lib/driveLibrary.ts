@@ -18,6 +18,18 @@ export interface DriveEpisode {
   title: string;
   lineCount: number;
   durationMs: number;
+  /** Show identity from the audio file's appProperties — lets Drive rows
+   *  group (and be labeled) with their show even after a display-language
+   *  rename split the folder names. Null on pre-stamp uploads until the sync
+   *  loop backfills them. */
+  show: string | null;
+  showId: string | null;
+  /** Drive's `createdTime` for the audio file, as epoch ms — the upload
+   *  moment, which is the closest thing a synced episode has to a capture
+   *  date. `null` when Drive omitted it. Lets the shows grid sort synced
+   *  episodes alongside local ones (SV-22). Optional, matching
+   *  EpisodeSummary: pre-SV-22 cached rows simply don't carry it. */
+  createdAtMs?: number | null;
   audioFileId: string;
   sidecarFileId: string;
   subtitlesFileId: string | null;
@@ -65,6 +77,9 @@ export function assembleDriveEpisodes(files: DriveFile[]): DriveEpisode[] {
       title: props.saviTitle ?? props.saviEpisodeId ?? captureId,
       lineCount: props.saviLineCount ? Number(props.saviLineCount) : 0,
       durationMs: props.saviDurationMs ? Number(props.saviDurationMs) : 0,
+      show: props.saviShow ?? null,
+      showId: props.saviShowId ?? null,
+      createdAtMs: audio.createdTime ? Date.parse(audio.createdTime) || null : null,
       audioFileId: audio.id,
       sidecarFileId: sidecar.id,
       subtitlesFileId: kinds.get("subtitles")?.id ?? null,
@@ -91,12 +106,20 @@ export interface LibraryEpisode extends EpisodeSummary {
  *  episode has no local take dashboard. */
 export function driveLibraryEpisode(ep: DriveEpisode): LibraryEpisode {
   return {
+    // Carried through deliberately: without it a Drive-sourced row has an
+    // UNDEFINED capture id, and every caller that keys on durable identity
+    // silently no-ops. (That is exactly how the delete button failed to drop
+    // the row from the list — `d.captureId !== undefined` matches everything.)
+    captureId: ep.captureId,
     id: ep.episodeId,
     title: ep.title,
     lang: ep.lang,
     lineCount: ep.lineCount,
     durationMs: ep.durationMs,
     takeCount: 1,
+    show: ep.show,
+    showId: ep.showId,
+    createdAtMs: ep.createdAtMs,
     source: "drive",
     drive: ep,
   };
@@ -125,4 +148,57 @@ export function mergeLibrary(local: EpisodeSummary[], drive: DriveEpisode[]): Li
   }
   merged.sort((a, b) => a.id.localeCompare(b.id));
   return merged;
+}
+
+/** The Drive copy of a local episode, if one has been synced.
+ *
+ *  `mergeLibrary` keeps the daemon row and hides the Drive twin, so a
+ *  daemon-sourced `LibraryEpisode` never carries its own `.drive` — the twin
+ *  has to be found again to delete it. Matched on `captureId`, the durable
+ *  identity, NOT the display path: the path is recyclable and a rename would
+ *  otherwise orphan the cloud files (or, worse, match the wrong episode).
+ */
+export function driveCopyOf(
+  episode: LibraryEpisode,
+  driveEpisodes: readonly DriveEpisode[],
+): DriveEpisode | undefined {
+  if (episode.drive) return episode.drive;
+  const captureId = episode.captureId;
+  if (!captureId) return undefined;
+  return driveEpisodes.find((d) => d.captureId === captureId);
+}
+
+/** Every Drive file that makes up one synced episode. */
+export function driveFileIdsOf(ep: DriveEpisode): string[] {
+  return [ep.audioFileId, ep.sidecarFileId, ep.subtitlesFileId, ep.recapFileId].filter(
+    (id): id is string => typeof id === "string" && id.length > 0,
+  );
+}
+
+/**
+ * Move an episode's Drive files to the TRASH (not a permanent delete).
+ *
+ * Trash because this is a user-facing destructive action on their own Drive:
+ * a permanent delete would make a mis-click unrecoverable, while trash is
+ * undoable from Drive's own UI for 30 days and still makes the episode vanish
+ * from Savi immediately (the listing filters trashed files).
+ *
+ * Best-effort per file: a partially-uploaded episode may be missing its recap
+ * or subtitles, and one already-gone file must not strand the other three.
+ * Returns the ids that failed so the caller can be honest about it.
+ */
+export async function trashDriveEpisode(
+  drive: { trashFile(fileId: string): Promise<void> },
+  ep: DriveEpisode,
+): Promise<{ trashed: number; failed: string[] }> {
+  const ids = driveFileIdsOf(ep);
+  const failed: string[] = [];
+  for (const id of ids) {
+    try {
+      await drive.trashFile(id);
+    } catch {
+      failed.push(id);
+    }
+  }
+  return { trashed: ids.length - failed.length, failed };
 }

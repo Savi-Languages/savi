@@ -19,6 +19,11 @@ import type {
   MarkKnownResponse,
   RecapOptions,
   RecapResponse,
+  ReviewDirection,
+  ReviewOverviewResponse,
+  ReviewRatePayload,
+  ReviewRateResponse,
+  ReviewSessionResponse,
   SelectTakesPayload,
   SelectTakesResponse,
   SettingRow,
@@ -28,8 +33,16 @@ import type {
   TakesResponse,
   TranslateResponse,
   WordsBuckets,
+  WordsProficiency,
   WordsReport,
+  DistributionResponse,
+  EventBatchPayload,
+  PosterResponse,
+  PushResponse,
+  WordListQuery,
+  WordListResponse,
 } from "./types";
+import type { EngagementReport } from "./localDays";
 
 // Default storage keys (the cloud client's). Every ApiClient instance MUST get
 // its own `storagePrefix` — two instances sharing keys silently clobber each
@@ -219,7 +232,20 @@ export class ApiClient {
       throw new ApiError(0, `could not reach ${hostOf(url)}`, url);
     }
     if (!res.ok) {
-      throw new ApiError(res.status, `HTTP ${res.status} from ${hostOf(url)}${path}`, url);
+      // Both backends answer errors as `{"error": "..."}`, and that sentence
+      // is the only thing that says WHY. Discarding it left the UI showing
+      // bare statuses — "HTTP 404 from localhost:4030/…/takes/select" instead
+      // of "episode has no take store", which is the difference between a
+      // mystery and a diagnosis. Best-effort: a non-JSON or empty body just
+      // falls back to the status line.
+      let detail = "";
+      try {
+        const body = (await res.json()) as { error?: unknown };
+        if (typeof body?.error === "string" && body.error.trim()) detail = ` — ${body.error}`;
+      } catch {
+        /* not JSON; the status alone will have to do */
+      }
+      throw new ApiError(res.status, `HTTP ${res.status} from ${hostOf(url)}${path}${detail}`, url);
     }
     return (await res.json()) as T;
   }
@@ -308,6 +334,85 @@ export class ApiClient {
     return this.postJson<FlagResponse>("/v2/events/flag", payload);
   }
 
+  /** Idempotent batch ingest — the whole sync protocol. The UI only ever
+   *  pushes `sessions`; encounters and actions reach the cloud through the
+   *  daemon's outbox, drained by the desktop shell. */
+  postEvents(batch: EventBatchPayload): Promise<PushResponse> {
+    return this.postJson<PushResponse>("/v2/events", batch);
+  }
+
+  /** Lexical coverage by frequency band. 501 for a language with no shipped
+   *  frequency list — render that as "not available here", not an error. */
+  wordsDistribution(lang: string, gainsFromMs: number[] = []): Promise<DistributionResponse> {
+    // The cutoffs are LOCAL midnights, computed by the caller. The server does
+    // no calendar arithmetic — same contract as `/v2/stats/engagement` — so
+    // "today" has to be measured on the side that knows the timezone.
+    const q = gainsFromMs.length > 0 ? `?gainsFrom=${gainsFromMs.join(",")}` : "";
+    return this.getJson<DistributionResponse>(
+      `/v2/words/${encodeURIComponent(lang)}/distribution${q}`,
+    );
+  }
+
+  /** Delete every LOCAL artifact of an episode — deliverable, sidecar, recap
+   *  and the whole take store.
+   *
+   *  Irreversible, and not a cloud delete: a Drive-synced copy survives and
+   *  the episode keeps appearing from there. Answers 409 while a capture is
+   *  open for it, which callers should show rather than swallow — retrying
+   *  after the capture finishes is the fix. */
+  /** Delete every LOCAL artifact of an episode.
+   *
+   *  `force` because this is the USER asking for the episode to be gone. The
+   *  daemon otherwise protects a multi-take store — the takes are not in the
+   *  cloud, so the sync loop reclaiming space must never discard them — but a
+   *  deliberate delete means exactly that. */
+  deleteEpisode(id: string): Promise<{ ok: boolean; deleted: string[] }> {
+    return this.deleteJson<{ ok: boolean; deleted: string[] }>(
+      `/v2/episodes/${encodeURIComponent(id)}?force=true`,
+    );
+  }
+
+  /** One page of the browsable word list. Search/sort/filter and paging are
+   *  all server-side — the alternative is shipping the whole vocabulary on
+   *  every visit, and a client holding 20 of 5,000 rows can't order them. */
+  wordsList(lang: string, opts: WordListQuery = {}): Promise<WordListResponse> {
+    const q = new URLSearchParams();
+    if (opts.q) q.set("q", opts.q);
+    if (opts.bucket) q.set("bucket", opts.bucket);
+    if (opts.sort) q.set("sort", opts.sort);
+    q.set("limit", String(opts.limit ?? 20));
+    q.set("offset", String(opts.offset ?? 0));
+    return this.getJson<WordListResponse>(
+      `/v2/words/${encodeURIComponent(lang)}/list?${q.toString()}`,
+    );
+  }
+
+  /** Cached show artwork. Answers 501 when the deployment has no TMDB token,
+   *  which callers should treat as "no artwork" rather than an error — the
+   *  generated tile is a complete fallback. */
+  showPoster(showKey: string, title: string): Promise<PosterResponse> {
+    const q = new URLSearchParams({ showKey, title });
+    return this.getJson<PosterResponse>(`/v2/posters?${q.toString()}`);
+  }
+
+  /** Engaged time in UTC buckets. Deliberately takes UTC instants and returns
+   *  no date strings — the caller cuts local days with `foldToLocalDays`,
+   *  which is the only layer that knows the viewer's real IANA timezone. */
+  engagementStats(params: {
+    lang?: string;
+    fromMs: number;
+    toMs: number;
+    bucketMs?: number;
+  }): Promise<EngagementReport> {
+    const q = new URLSearchParams({
+      fromMs: String(params.fromMs),
+      toMs: String(params.toMs),
+    });
+    if (params.lang) q.set("lang", params.lang);
+    if (params.bucketMs !== undefined) q.set("bucketMs", String(params.bucketMs));
+    return this.getJson<EngagementReport>(`/v2/stats/engagement?${q.toString()}`);
+  }
+
   markKnown(payload: MarkKnownPayload): Promise<MarkKnownResponse> {
     return this.postJson<MarkKnownResponse>("/v2/words/mark-known", payload);
   }
@@ -329,6 +434,44 @@ export class ApiClient {
    *  `known` here (SV-13). `wordsReport` omits Known, so it can't answer this. */
   wordsBuckets(lang: string): Promise<WordsBuckets> {
     return this.getJson<WordsBuckets>(`/v2/words/${encodeURIComponent(lang)}/buckets`);
+  }
+
+  // ── Reviewer (SV-20, cloud) ─────────────────────────────────────────────
+
+  /** Assemble an urgency-ranked review session. Scheduling is recomputed from
+   *  the event streams on every call — nothing is stored server-side. */
+  getReviewSession(
+    lang: string,
+    size: number,
+    mode: ReviewDirection,
+  ): Promise<ReviewSessionResponse> {
+    return this.getJson<ReviewSessionResponse>(
+      `/v2/review/${encodeURIComponent(lang)}/session?size=${size}&mode=${mode}`,
+    );
+  }
+
+  /** Backlog size + urgency histogram (the SV-22 Review-page glance). */
+  getReviewOverview(lang: string, mode?: ReviewDirection): Promise<ReviewOverviewResponse> {
+    const query = mode ? `?mode=${mode}` : "";
+    return this.getJson<ReviewOverviewResponse>(
+      `/v2/review/${encodeURIComponent(lang)}/overview${query}`,
+    );
+  }
+
+  /** Per-lemma proficiency [0,1] — the glossing-decision signal. */
+  wordsProficiency(lang: string): Promise<WordsProficiency> {
+    return this.getJson<WordsProficiency>(
+      `/v2/words/${encodeURIComponent(lang)}/proficiency`,
+    );
+  }
+
+  /** Post one reviewer rating: the ReviewEvent + its paired review-context
+   *  encounter, in one idempotent /v2/events batch (client UUIDs). */
+  postReviewRate(payload: ReviewRatePayload): Promise<ReviewRateResponse> {
+    return this.postJson<ReviewRateResponse>("/v2/events", {
+      encounters: [payload.encounter],
+      reviews: [payload.review],
+    });
   }
 
   // ── AI proxy (cloud, SV-16) ──────────────────────────────────────────────

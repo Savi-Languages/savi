@@ -1,0 +1,2175 @@
+//! SV-20: the modified-FSRS review scheduler (see docs/review-algorithm.md).
+//!
+//! A pure, recomputable Level-2 projection: replaying (encounters + review
+//! events) yields per-card memory state — **nothing scheduled is ever
+//! stored** (hard constraint #3). Cards are (lemma, sense_key, direction)
+//! pairs; passive encounters apply *confidence-weighted fractional* FSRS
+//! updates (bare exposure scaled by retrievability — see docs/review-algorithm.md),
+//! explicit reviewer ratings apply the full FSRS-4.5 update.
+//!
+//! Everything here is deterministic: callers pass `now_ms` and an RNG seed.
+
+use std::collections::HashMap;
+
+use crate::encounter::{EncounterContext, TokenEncounter};
+use crate::event::now_ms;
+
+/// One epoch day in milliseconds.
+const DAY_MS: i64 = 86_400_000;
+
+/// Earliest instant an event may claim and still be believed: 2020-01-01.
+///
+/// Not paranoia — a real bug produced 81 of these. The re-listen player sent a
+/// line's MEDIA time (`1711` ms = 1.7 s into the episode) where wall-clock was
+/// expected, so encounters landed in 1970. FSRS then saw ~20,000 days between
+/// that encounter and the next real one, drove retrievability to zero, and
+/// applied an enormous stability increase — permanently marking words the user
+/// had met a handful of times as Known.
+///
+/// The write side is fixed, but events are append-only: the bad rows cannot be
+/// edited or deleted. Filtering them HERE, in the Level-2 projection, repairs
+/// the derived state without touching the log — which is exactly the division
+/// of responsibility that makes recomputed-not-stored worth having.
+pub const EARLIEST_PLAUSIBLE_MS: i64 = 1_577_836_800_000;
+
+/// Is this instant believable as something that happened to a user?
+///
+/// Rejects the epoch-adjacent values a media-time-as-timestamp bug produces.
+/// Deliberately not an upper bound: a device with a fast clock produces
+/// slightly-future events, and `sanitize` already handles those.
+pub fn plausible_instant(at_ms: i64) -> bool {
+    at_ms >= EARLIEST_PLAUSIBLE_MS
+}
+
+/// FSRS-4.5 pre-trained default weights (open-spaced-repetition defaults,
+/// fitted on large public Anki review datasets). w0..w3 are the initial
+/// stabilities per first grade; the rest parameterize the D/S update loop.
+/// Per-user optimization is future work — see docs/review-algorithm.md.
+pub const FSRS_WEIGHTS: [f64; 17] = [
+    0.4872, 1.4003, 3.7145, 13.8206, 5.1618, 1.2298, 0.8975, 0.031, 1.6474, 0.1367, 1.0461,
+    2.1072, 0.0793, 0.3246, 1.587, 0.2272, 2.8755,
+];
+
+/// Forgetting-curve shape (FSRS-4.5): R(t) = (1 + FACTOR·t/S)^DECAY, chosen
+/// so R(S) = 0.9 — stability is "days until retrievability decays to 90%".
+const DECAY: f64 = -0.5;
+const FACTOR: f64 = 19.0 / 81.0;
+
+/// Depth weights for implicit (non-reviewer) reinforcement, as fractions of a
+/// full "Good" review's stability effect. One config vector, hand-set from
+/// the retrieval-practice literature; training them from our own review
+/// outcomes is future work (docs/review-algorithm.md → Future work).
+#[derive(Debug, Clone, Copy)]
+pub struct DepthWeights {
+    /// Word shown with no aid — an unaided RETRIEVAL, scaled by how likely it
+    /// is that one actually happened.
+    ///
+    /// This is a ceiling, not a flat rate: the credit applied is `bare · r`,
+    /// where `r` is the word's retrievability at that instant. Founder's
+    /// observation, and it was right — a bare word demands more processing
+    /// than a glossed one, since nobody handed you the meaning. Reading it and
+    /// carrying on IS retrieval practice, and glossing only fires below the
+    /// proficiency threshold, so a bare word is usually one the scheduler
+    /// already believes you know. Weighting that below restudy had it exactly
+    /// backwards.
+    ///
+    /// What the old flat `0.05` really encoded was CONFIDENCE that anything
+    /// happened at all — you may equally have skimmed past the word. Scaling
+    /// by `r` keeps that caution where it belongs (a word you don't know,
+    /// shown bare, earns almost nothing) while paying out where the retrieval
+    /// was probably real.
+    ///
+    /// It also stops the model contradicting itself: the anchor already moved
+    /// by exactly this fraction (see `apply_implicit`), so stability now
+    /// follows the same rule the clock always did.
+    pub bare: f64,
+    /// Inline gloss label displayed unprompted — passive restudy.
+    pub glossed: f64,
+    /// User revealed the gloss on demand — attention + failed/unsure recall.
+    pub hover_glossed: f64,
+    /// A word merely CO-OCCURRING in an example line the user played.
+    ///
+    /// The shallowest signal there is: attention was on the card's word, and
+    /// this one arrived alongside it, heard once, unglossed, possibly unnoticed.
+    /// Scaled by retrievability like `bare` — for the same reason, doubled. We
+    /// are guessing both whether a retrieval happened AND whether the word was
+    /// attended to at all.
+    pub line_incidental: f64,
+    /// A comprehension review acting as implicit reinforcement of the
+    /// production direction of the same pair.
+    pub cross_from_comprehension: f64,
+    /// A production review acting as implicit reinforcement of the
+    /// comprehension direction of the same pair (deepest cross signal).
+    pub cross_from_production: f64,
+    /// Fraction of the "Again" difficulty step applied on hover-gloss (weak
+    /// evidence of failed retrieval).
+    pub hover_difficulty_step: f64,
+}
+
+impl Default for DepthWeights {
+    fn default() -> Self {
+        Self {
+            // Ceiling for a certain retrieval — the value at r = 1. Above
+            // `glossed`, because succeeding unaided beats being told.
+            bare: 0.20,
+            glossed: 0.10,
+            hover_glossed: 0.20,
+            // Below every attended context. A review session can play a lot of
+            // lines, and each carries ~8 words the learner never looked at;
+            // this must not let flashcard sessions quietly manufacture
+            // vocabulary knowledge.
+            line_incidental: 0.04,
+            cross_from_comprehension: 0.5,
+            cross_from_production: 1.0,
+            hover_difficulty_step: 0.25,
+        }
+    }
+}
+
+/// Card direction. Comprehension = target→known (recognition); production =
+/// known→target (recall). Scheduled independently per pair.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Direction {
+    Comprehension,
+    Production,
+}
+
+impl Direction {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Direction::Comprehension => "comprehension",
+            Direction::Production => "production",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "comprehension" => Direction::Comprehension,
+            "production" => Direction::Production,
+            _ => return None,
+        })
+    }
+
+    pub fn review_context(&self) -> EncounterContext {
+        match self {
+            Direction::Comprehension => EncounterContext::ReviewComprehension,
+            Direction::Production => EncounterContext::ReviewProduction,
+        }
+    }
+
+    fn sibling(&self) -> Direction {
+        match self {
+            Direction::Comprehension => Direction::Production,
+            Direction::Production => Direction::Comprehension,
+        }
+    }
+}
+
+/// An explicit reviewer rating — the third append-only event stream (beside
+/// `TokenEncounter` and `LearningAction`). Client-UUID idempotent, immutable.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewEvent {
+    pub id: String,
+    pub lang: String,
+    /// Dictionary form reviewed (analyzer lemma).
+    pub lemma: String,
+    /// Normalized sense key ([`normalize_sense_key`]) of the shown label.
+    pub sense_key: String,
+    /// The known-language label exactly as shown on the card.
+    pub gloss: String,
+    pub direction: Direction,
+    /// FSRS grade: 1=Again, 2=Hard, 3=Good, 4=Easy.
+    pub rating: u8,
+    pub occurred_at_ms: i64,
+    pub created_at_ms: i64,
+}
+
+impl ReviewEvent {
+    pub fn new(
+        lang: &str,
+        lemma: &str,
+        gloss: &str,
+        direction: Direction,
+        rating: u8,
+    ) -> Self {
+        let now = now_ms();
+        Self {
+            id: uuid::Uuid::new_v4().to_string(),
+            lang: lang.into(),
+            lemma: lemma.into(),
+            sense_key: normalize_sense_key(gloss),
+            gloss: gloss.into(),
+            direction,
+            rating: rating.clamp(1, 4),
+            occurred_at_ms: now,
+            created_at_ms: now,
+        }
+    }
+}
+
+/// Normalize a free-text gloss label into a stable sense key so "to carry",
+/// "To carry " and "carry" name one sense. Lowercase, trim, strip ONE leading
+/// English function word ("to/a/an/the").
+pub fn normalize_sense_key(gloss: &str) -> String {
+    let lower = gloss.trim().to_lowercase();
+    for prefix in ["to ", "a ", "an ", "the "] {
+        if let Some(rest) = lower.strip_prefix(prefix) {
+            let rest = rest.trim();
+            if !rest.is_empty() {
+                return rest.to_string();
+            }
+        }
+    }
+    lower
+}
+
+/// Sense key of the placeholder pair that accumulates bare-only history for a
+/// lemma before any gloss label has been seen. Never presented directly: at
+/// session time it triggers fallback gloss generation, and its state seeds
+/// the first real pair (word-form familiarity transfers).
+pub const UNKNOWN_SENSE: &str = "";
+
+/// Per-card FSRS memory state (derived by replay, never stored).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PairState {
+    /// Stability: days until retrievability decays to 90%.
+    pub stability: f64,
+    /// Difficulty in [1, 10].
+    pub difficulty: f64,
+    /// Last reinforcement instant the forgetting curve decays from.
+    pub anchor_ms: i64,
+    /// Explicit reviewer ratings folded into this state.
+    pub reviews: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PairKey {
+    pub direction: Direction,
+}
+
+/// Full pair identity: lemma + sense + direction.
+pub type CardKey = (String, String, Direction);
+
+/// Retrievability of a state at `now_ms` — the probability of successful
+/// recall, decaying along the FSRS-4.5 power curve from the anchor.
+pub fn retrievability(state: &PairState, now_ms: i64) -> f64 {
+    let elapsed_days = ((now_ms - state.anchor_ms).max(0)) as f64 / DAY_MS as f64;
+    (1.0 + FACTOR * elapsed_days / state.stability.max(0.1)).powf(DECAY)
+}
+
+fn initial_stability(rating: u8) -> f64 {
+    FSRS_WEIGHTS[(rating.clamp(1, 4) - 1) as usize].max(0.1)
+}
+
+fn initial_difficulty(rating: u8) -> f64 {
+    let g = rating.clamp(1, 4) as f64;
+    (FSRS_WEIGHTS[4] - (g - 3.0) * FSRS_WEIGHTS[5]).clamp(1.0, 10.0)
+}
+
+fn next_difficulty(d: f64, rating: u8) -> f64 {
+    let g = rating.clamp(1, 4) as f64;
+    let shifted = d - FSRS_WEIGHTS[6] * (g - 3.0);
+    // Mean reversion toward D0(Easy) keeps difficulty from saturating.
+    (FSRS_WEIGHTS[7] * initial_difficulty(4) + (1.0 - FSRS_WEIGHTS[7]) * shifted).clamp(1.0, 10.0)
+}
+
+/// FSRS-4.5 stability-increase factor for a successful review at
+/// retrievability `r`. > 1; → 1 as r → 1 (the built-in spacing effect: a
+/// just-seen card gains ~nothing).
+fn stability_increase(s: f64, d: f64, r: f64, rating: u8) -> f64 {
+    let hard_penalty = if rating == 2 { FSRS_WEIGHTS[15] } else { 1.0 };
+    let easy_bonus = if rating == 4 { FSRS_WEIGHTS[16] } else { 1.0 };
+    1.0 + FSRS_WEIGHTS[8].exp()
+        * (11.0 - d)
+        * s.max(0.1).powf(-FSRS_WEIGHTS[9])
+        * ((FSRS_WEIGHTS[10] * (1.0 - r)).exp() - 1.0)
+        * hard_penalty
+        * easy_bonus
+}
+
+/// Post-lapse stability (rating = Again). Always ≤ the current stability.
+fn lapse_stability(s: f64, d: f64, r: f64) -> f64 {
+    let sf = FSRS_WEIGHTS[11]
+        * d.powf(-FSRS_WEIGHTS[12])
+        * ((s + 1.0).powf(FSRS_WEIGHTS[13]) - 1.0)
+        * (FSRS_WEIGHTS[14] * (1.0 - r)).exp();
+    sf.clamp(0.1, s.max(0.1))
+}
+
+impl PairState {
+    /// Seed state for a card first met through a passive encounter (no grade
+    /// observed): weakest initial stability, medium difficulty.
+    fn seeded_at(at_ms: i64) -> Self {
+        Self {
+            stability: initial_stability(1),
+            difficulty: initial_difficulty(3),
+            anchor_ms: at_ms,
+            reviews: 0,
+        }
+    }
+
+    /// Full FSRS-4.5 update from an explicit grade.
+    fn apply_review(&mut self, rating: u8, at_ms: i64) {
+        if self.reviews == 0 {
+            // First graded review replaces the encounter-seeded guess with
+            // the grade-derived initial state (standard FSRS first review).
+            self.stability = initial_stability(rating);
+            self.difficulty = initial_difficulty(rating);
+        } else {
+            let r = retrievability(self, at_ms);
+            self.difficulty = next_difficulty(self.difficulty, rating);
+            self.stability = if rating == 1 {
+                lapse_stability(self.stability, self.difficulty, r)
+            } else {
+                self.stability * stability_increase(self.stability, self.difficulty, r, rating)
+            };
+        }
+        self.anchor_ms = at_ms;
+        self.reviews += 1;
+    }
+
+    /// Depth-weighted implicit reinforcement: fractional Good-review
+    /// stability growth; anchor reset full or partial; difficulty untouched
+    /// unless `difficulty_step` > 0 (hover).
+    fn apply_implicit(
+        &mut self,
+        weight: f64,
+        full_anchor_reset: bool,
+        difficulty_step: f64,
+        at_ms: i64,
+        scale_by_retrievability: bool,
+    ) {
+        if at_ms <= self.anchor_ms {
+            return; // out-of-order or duplicate-instant event: no decay elapsed
+        }
+        let r = retrievability(self, at_ms);
+        // A bare exposure is a retrieval we did not observe. `r` is the
+        // model's own estimate that it succeeded, so it is the honest
+        // multiplier — the same one the anchor uses below.
+        //
+        // Note the resulting curve is deliberately humped rather than
+        // monotonic: `stability_increase` shrinks toward 1 as r → 1, so a word
+        // you certainly knew gains little (there was nothing to strengthen),
+        // and a word you certainly didn't gains little (you probably never
+        // retrieved it). The credit peaks in between, where the retrieval was
+        // both effortful and probably successful.
+        let effective = if scale_by_retrievability { weight * r } else { weight };
+        let sinc = stability_increase(self.stability, self.difficulty, r, 3);
+        self.stability *= 1.0 + effective * (sinc - 1.0);
+        if difficulty_step > 0.0 {
+            // Fraction of the "Again" D-step: Again shifts D by +2·w6.
+            self.difficulty =
+                (self.difficulty + difficulty_step * 2.0 * FSRS_WEIGHTS[6]).clamp(1.0, 10.0);
+        }
+        if full_anchor_reset {
+            self.anchor_ms = at_ms;
+        } else {
+            // Bare exposure: the clock resets only with probability ≈ R that
+            // the user actually retrieved the meaning — move the anchor
+            // toward now by that fraction.
+            self.anchor_ms += ((at_ms - self.anchor_ms) as f64 * r) as i64;
+        }
+    }
+}
+
+/// One card of a lemma: its per-sense states in one direction.
+#[derive(Debug, Clone, Default)]
+pub struct LemmaCards {
+    /// sense_key → state.
+    pub senses: HashMap<String, PairState>,
+    /// sense_key → encounters attributed (proficiency weights).
+    pub exposure: HashMap<String, u64>,
+    /// sense_key → the most recent raw label seen for that sense.
+    pub labels: HashMap<String, String>,
+}
+
+/// How many distinct surface forms a card keeps for prompt rotation.
+pub const MAX_FORM_VARIANTS: usize = 8;
+
+/// One encounter behind a card — what to PROMPT with, as opposed to the lemma
+/// the card is keyed and scheduled by.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct EncounterRef {
+    /// The surface as captured: `mía`, not `mío`.
+    pub surface: String,
+    /// Provenance, verbatim from the encounter (`episode:<id>:line:<n>`,
+    /// `ambient:Spotify`, …). Kept as the opaque string it is — deciding which
+    /// sources address a retrievable line is the caller's business, not the
+    /// scheduler's.
+    pub source: Option<String>,
+    /// When, so a caller can say "heard 3 days ago".
+    pub at_ms: i64,
+}
+
+/// The replayed deck for one (lang, direction-agnostic) event history.
+#[derive(Debug, Clone, Default)]
+pub struct Deck {
+    /// (lemma, direction) → cards.
+    pub cards: HashMap<(String, Direction), LemmaCards>,
+    /// lemma → (uppercase-initial encounter surfaces, total surfaces) — the
+    /// ES proper-noun heuristic input (JA is filtered by the analyzer).
+    pub surface_case: HashMap<String, (u64, u64)>,
+    /// lemma → the distinct FORMS the learner met it as, most recent first.
+    ///
+    /// Cards are keyed by lemma, which is the right unit to SCHEDULE and the
+    /// wrong one to show: `mío` is correct and `mía` is what was heard. This
+    /// carries the encounters back out of the fold so a card can be prompted
+    /// with a form — and, when the source addresses a subtitle line, with the
+    /// sentence it was heard in.
+    ///
+    /// Several rather than one, so successive reviews of the same card can
+    /// show DIFFERENT forms (`mía`, then `míos`, then `mías`). A card that
+    /// always prompts with the same surface teaches that surface; rotating
+    /// them is what teaches that they are one word — which is the entire
+    /// claim lemma-keyed scheduling makes. One entry per distinct surface,
+    /// each holding that surface's most recent encounter.
+    pub encountered_as: HashMap<String, Vec<EncounterRef>>,
+    /// All review events' occurred_at days (for throughput estimation).
+    /// `(UTC day, lemma)` for every graded review, deduplicated.
+    ///
+    /// A SET, not a count of events: Anki-style relearning re-shows a lapsed
+    /// word later in the same session, so one word can be graded two or three
+    /// times in a sitting. Counting those as separate reviews would inflate
+    /// the measured pace, shorten `t_alt`, and quietly reshuffle urgency —
+    /// rewarding the user with a "faster" pace for failing more. Throughput
+    /// means *distinct words cleared per day*, which is what the estimate is
+    /// actually about.
+    review_day_words: std::collections::HashSet<(i64, String)>,
+}
+
+impl Deck {
+    /// Replay one language's streams into per-card states. `lemmatize` maps a
+    /// surface encounter to its lemma (`None` drops noise — same seam as
+    /// `vocab::report_over`). Events are processed in `occurred_at_ms` order.
+    ///
+    /// Consumes bare/glossed/hover encounters (implicit) + review events
+    /// (full FSRS). `review_*`-context encounters are IGNORED here — they
+    /// exist so exposure counting sees reviewer activity; the grade already
+    /// carries the update (no double-count).
+    pub fn fold(
+        lang: &str,
+        encounters: &[TokenEncounter],
+        reviews: &[ReviewEvent],
+        weights: DepthWeights,
+        lemmatize: impl Fn(&TokenEncounter) -> Option<String>,
+    ) -> Deck {
+        enum Ev<'a> {
+            Enc(&'a TokenEncounter, String),
+            Rev(&'a ReviewEvent),
+        }
+        let mut timeline: Vec<(i64, Ev)> = Vec::new();
+        for e in encounters.iter().filter(|e| e.lang == lang) {
+            if matches!(
+                e.encounter_context,
+                EncounterContext::ReviewComprehension | EncounterContext::ReviewProduction
+            ) {
+                continue;
+            }
+            // A corrupt instant is worse than a missing one: it does not just
+            // fail to help, it actively destroys the pair's memory state.
+            if !plausible_instant(e.occurred_at_ms) {
+                continue;
+            }
+            let Some(lemma) = lemmatize(e) else { continue };
+            timeline.push((e.occurred_at_ms, Ev::Enc(e, lemma)));
+        }
+        for r in reviews.iter().filter(|r| r.lang == lang) {
+            if !plausible_instant(r.occurred_at_ms) {
+                continue;
+            }
+            timeline.push((r.occurred_at_ms, Ev::Rev(r)));
+        }
+        // Stable sort: same-instant events keep stream order (encounters
+        // before reviews only by construction of the Vec, which is fine).
+        timeline.sort_by_key(|(at, _)| *at);
+
+        let mut deck = Deck::default();
+        for (at, ev) in timeline {
+            match ev {
+                Ev::Enc(e, lemma) => {
+                    let (upper, total) = deck.surface_case.entry(lemma.clone()).or_default();
+                    if e.surface.chars().next().is_some_and(|c| c.is_uppercase()) {
+                        *upper += 1;
+                    }
+                    *total += 1;
+
+                    // Most-recent-first, one slot per distinct surface. The
+                    // timeline is sorted, so removing any older entry for this
+                    // surface and pushing to the front keeps both invariants
+                    // without comparing timestamps.
+                    let variants = deck.encountered_as.entry(lemma.clone()).or_default();
+                    variants.retain(|v| v.surface != e.surface);
+                    variants.insert(
+                        0,
+                        EncounterRef {
+                            surface: e.surface.clone(),
+                            source: e.source.clone(),
+                            at_ms: at,
+                        },
+                    );
+                    // A long history can meet a word in dozens of forms; a
+                    // review only ever shows one. Keeping the freshest few
+                    // bounds the deck, and the rotation has plenty to work
+                    // with — the tail is forms not seen in months anyway.
+                    variants.truncate(MAX_FORM_VARIANTS);
+
+                    // The trailing flag is "scale this by retrievability" —
+                    // true only for bare, the one context where we are
+                    // guessing whether a retrieval happened at all.
+                    let (weight, full_reset, d_step, sense, scale_by_r) = match e.encounter_context {
+                        EncounterContext::Bare => (weights.bare, false, 0.0, None, true),
+                        // Heard, not shown. Same shape as bare — unaided, and
+                        // scaled by retrievability because we are inferring
+                        // whether a retrieval happened.
+                        EncounterContext::ReviewAudio => (weights.bare, false, 0.0, None, true),
+                        EncounterContext::LineIncidental => {
+                            (weights.line_incidental, false, 0.0, None, true)
+                        }
+                        EncounterContext::Glossed => {
+                            (weights.glossed, true, 0.0, e.gloss.as_deref(), false)
+                        }
+                        EncounterContext::HoverGlossed => (
+                            weights.hover_glossed,
+                            true,
+                            weights.hover_difficulty_step,
+                            e.gloss.as_deref(),
+                            false,
+                        ),
+                        _ => unreachable!("review contexts filtered above"),
+                    };
+                    // Receptive input reinforces both directions of the pair
+                    // (documented simplification; the depth hierarchy is
+                    // unaffected).
+                    for dir in [Direction::Comprehension, Direction::Production] {
+                        let cards = deck.cards.entry((lemma.clone(), dir)).or_default();
+                        cards.touch(sense, e.gloss.as_deref(), weight, full_reset, d_step, at, scale_by_r);
+                    }
+                }
+                Ev::Rev(r) => {
+                    deck
+                        .review_day_words
+                        .insert((r.occurred_at_ms.div_euclid(DAY_MS), r.lemma.clone()));
+                    let cards = deck
+                        .cards
+                        .entry((r.lemma.clone(), r.direction))
+                        .or_default();
+                    cards.review(&r.sense_key, &r.gloss, r.rating, at);
+                    // Cross-direction implicit reinforcement.
+                    let (w, _) = match r.direction {
+                        Direction::Comprehension => (weights.cross_from_comprehension, ()),
+                        Direction::Production => (weights.cross_from_production, ()),
+                    };
+                    let sibling = deck
+                        .cards
+                        .entry((r.lemma.clone(), r.direction.sibling()))
+                        .or_default();
+                    // Cross-direction reinforcement from an EXPLICIT rating:
+                    // the retrieval is observed, so no probability discount.
+                    sibling.touch(Some(&r.gloss), Some(&r.gloss), w, true, 0.0, at, false);
+                }
+            }
+        }
+        deck
+    }
+
+    /// Trailing-average reviews/day over the last `window_days` days with the
+    /// cold-start default when no history exists.
+    /// Measured throughput, or `None` when there is no review history in the
+    /// window to measure.
+    ///
+    /// Separate from [`Self::throughput_per_day`] because the two callers want
+    /// different things: the urgency maths needs *a* number and is happy with
+    /// a default, but the UI must not present that default as the user's own
+    /// pace — "~6 days to clear at your current pace" is a fabrication before
+    /// anyone has reviewed anything.
+    pub fn measured_throughput_per_day(&self, now_ms: i64, window_days: i64) -> Option<f64> {
+        let today = now_ms.div_euclid(DAY_MS);
+        let recent: Vec<i64> = self
+            .review_day_words
+            .iter()
+            .map(|(day, _)| *day)
+            .filter(|d| today - d < window_days && today - d >= 0)
+            .collect();
+        if recent.is_empty() {
+            return None;
+        }
+        let earliest = recent.iter().min().copied().unwrap_or(today);
+        let span = ((today - earliest) + 1).max(1) as f64;
+        Some(recent.len() as f64 / span)
+    }
+
+    pub fn throughput_per_day(&self, now_ms: i64, window_days: i64, default: f64) -> f64 {
+        // Averaged over the days SPANNED since the earliest recent review, not
+        // just the active ones, so sparse reviewing reads as low throughput.
+        self.measured_throughput_per_day(now_ms, window_days).unwrap_or(default)
+    }
+}
+
+impl LemmaCards {
+    /// Route an implicit event to its sense pair(s); seed states on first
+    /// contact, seeding new real senses from the UNKNOWN_SENSE placeholder so
+    /// pre-gloss word-form familiarity transfers.
+    #[allow(clippy::too_many_arguments)]
+    fn touch(
+        &mut self,
+        sense: Option<&str>,
+        label: Option<&str>,
+        weight: f64,
+        full_reset: bool,
+        d_step: f64,
+        at_ms: i64,
+        scale_by_retrievability: bool,
+    ) {
+        match sense {
+            Some(raw) => {
+                let key = normalize_sense_key(raw);
+                if let Some(l) = label {
+                    self.labels.insert(key.clone(), l.trim().to_string());
+                }
+                *self.exposure.entry(key.clone()).or_default() += 1;
+                let seed = self.seed_for(&key, at_ms);
+                let state = self.senses.entry(key).or_insert(seed);
+                state.apply_implicit(weight, full_reset, d_step, at_ms, scale_by_retrievability);
+            }
+            None => {
+                // Bare: no sense info — reinforce every known pair, or the
+                // placeholder when none exist yet.
+                if self.senses.is_empty() {
+                    self.senses
+                        .insert(UNKNOWN_SENSE.to_string(), PairState::seeded_at(at_ms));
+                    *self.exposure.entry(UNKNOWN_SENSE.to_string()).or_default() += 1;
+                    return;
+                }
+                for (key, state) in self.senses.iter_mut() {
+                    *self.exposure.entry(key.clone()).or_default() += 1;
+                    state.apply_implicit(weight, full_reset, d_step, at_ms, scale_by_retrievability);
+                }
+            }
+        }
+    }
+
+    fn review(&mut self, sense_key: &str, gloss: &str, rating: u8, at_ms: i64) {
+        let key = normalize_sense_key(if sense_key.is_empty() { gloss } else { sense_key });
+        self.labels.insert(key.clone(), gloss.trim().to_string());
+        *self.exposure.entry(key.clone()).or_default() += 1;
+        let seed = self.seed_for(&key, at_ms);
+        let state = self.senses.entry(key).or_insert(seed);
+        state.apply_review(rating, at_ms);
+    }
+
+    fn seed_for(&self, key: &str, at_ms: i64) -> PairState {
+        if key != UNKNOWN_SENSE {
+            if let Some(placeholder) = self.senses.get(UNKNOWN_SENSE) {
+                return *placeholder; // word-form familiarity transfers
+            }
+        }
+        PairState::seeded_at(at_ms)
+    }
+
+    /// The presentable senses: real ones when any exist (placeholder hidden),
+    /// capped to the top `cap` by exposure count.
+    pub fn presentable_senses(&self, cap: usize) -> Vec<(&str, &PairState)> {
+        let mut real: Vec<(&str, &PairState)> = self
+            .senses
+            .iter()
+            .filter(|(k, _)| k.as_str() != UNKNOWN_SENSE)
+            .map(|(k, s)| (k.as_str(), s))
+            .collect();
+        if real.is_empty() {
+            return self
+                .senses
+                .get(UNKNOWN_SENSE)
+                .map(|s| vec![(UNKNOWN_SENSE, s)])
+                .unwrap_or_default();
+        }
+        real.sort_by(|a, b| {
+            let ea = self.exposure.get(a.0).copied().unwrap_or(0);
+            let eb = self.exposure.get(b.0).copied().unwrap_or(0);
+            eb.cmp(&ea).then_with(|| a.0.cmp(b.0))
+        });
+        real.truncate(cap);
+        real
+    }
+}
+
+/// Max senses presented per word — the issue's "double- or triple-card".
+pub const SENSE_CAP: usize = 3;
+
+/// Retention target used to size the backlog (FSRS's desired-retention
+/// convention).
+pub const DESIRED_RETENTION: f64 = 0.9;
+
+/// Stability (days) at which a card counts as **mature** — Anki's own line,
+/// and the same number savi already applies to imported Anki cards
+/// (`vocab::MATURE_INTERVAL_DAYS`). Anki's rule is `interval >= 21 days`, and
+/// under FSRS-4.5 at [`DESIRED_RETENTION`] the interval equals the stability,
+/// so the two predicates coincide. Re-stated here rather than imported so the
+/// scheduler doesn't depend on the bucket module.
+pub const MATURE_STABILITY_DAYS: f64 = crate::vocab::MATURE_INTERVAL_DAYS as f64;
+
+/// Expected post-review stability if the card is reviewed at `at_ms`:
+/// success-weighted between the Good-success update and the Again lapse.
+/// This is the "benefit" term of the urgency model.
+pub fn expected_post_review_stability(state: &PairState, at_ms: i64) -> f64 {
+    let r = retrievability(state, at_ms);
+    let success = state.stability * stability_increase(state.stability, state.difficulty, r, 3);
+    let fail = lapse_stability(state.stability, state.difficulty, r);
+    r * success + (1.0 - r) * fail
+}
+
+/// Urgency = benefit(review now) − benefit(review at the expected alternate
+/// time). T_alt point-estimates the wait under random selection:
+/// backlog/(throughput·2). (Exact EV over the wait distribution is future
+/// work — Jensen's inequality note in docs/review-algorithm.md.)
+pub fn urgency(state: &PairState, now_ms: i64, t_alt_ms: i64) -> f64 {
+    expected_post_review_stability(state, now_ms)
+        - expected_post_review_stability(state, t_alt_ms.max(now_ms))
+}
+
+/// One selected session card.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionCard {
+    pub lemma: String,
+    pub direction: Direction,
+    pub urgency: f64,
+    pub senses: Vec<SessionSense>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionSense {
+    pub sense_key: String,
+    /// The label to show — the stored one; empty for UNKNOWN_SENSE (the
+    /// caller generates a fallback gloss and marks `generated`).
+    pub gloss: String,
+    pub urgency: f64,
+    pub retrievability: f64,
+}
+
+/// Deterministic xorshift64* — enough randomness for vicinity sampling
+/// without pulling a rand dependency into savi-core.
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        let mut x = self.0.max(1);
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.0 = x;
+        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+}
+
+/// Assemble a review session for one direction.
+///
+/// - Word urgency = max over its presentable senses' pair urgencies.
+/// - Backlog = words whose weakest sense is below [`DESIRED_RETENTION`].
+/// - `t_alt` = now + backlog/(throughput·2) days.
+/// - Selection: top-`size` by urgency, but words within the *vicinity band*
+///   of the cut (±5% of the boundary urgency) are shuffled with `seed` so
+///   near-ties rotate between sessions instead of starving.
+/// - `exclude_lemma` hooks language-specific filters (ES proper-noun
+///   capitalization heuristic; grammar words never enter — the lemmatizer
+///   already dropped them).
+pub fn assemble_session(
+    deck: &Deck,
+    direction: Direction,
+    size: usize,
+    now_ms: i64,
+    throughput_per_day: f64,
+    seed: u64,
+    exclude_lemma: impl Fn(&str) -> bool,
+) -> Vec<SessionCard> {
+    let mut backlog = 0usize;
+    let mut candidates: Vec<SessionCard> = Vec::new();
+
+    // First pass: backlog size (needed for t_alt before urgency ranking).
+    for ((lemma, dir), cards) in deck.cards.iter() {
+        if *dir != direction || exclude_lemma(lemma) {
+            continue;
+        }
+        let senses = cards.presentable_senses(SENSE_CAP);
+        if senses.is_empty() {
+            continue;
+        }
+        if senses.iter().any(|(_, s)| retrievability(s, now_ms) < DESIRED_RETENTION) {
+            backlog += 1;
+        }
+    }
+
+    let wait_days = backlog as f64 / (throughput_per_day.max(0.1) * 2.0);
+    let t_alt_ms = now_ms + (wait_days * DAY_MS as f64) as i64;
+
+    for ((lemma, dir), cards) in deck.cards.iter() {
+        if *dir != direction || exclude_lemma(lemma) {
+            continue;
+        }
+        let senses = cards.presentable_senses(SENSE_CAP);
+        if senses.is_empty() {
+            continue;
+        }
+        let sense_cards: Vec<SessionSense> = senses
+            .iter()
+            .map(|(key, state)| SessionSense {
+                sense_key: key.to_string(),
+                gloss: cards.labels.get(*key).cloned().unwrap_or_default(),
+                urgency: urgency(state, now_ms, t_alt_ms),
+                retrievability: retrievability(state, now_ms),
+            })
+            .collect();
+        let word_urgency =
+            sense_cards.iter().map(|s| s.urgency).fold(f64::NEG_INFINITY, f64::max);
+        candidates.push(SessionCard {
+            lemma: lemma.clone(),
+            direction,
+            urgency: word_urgency,
+            senses: sense_cards,
+        });
+    }
+
+    // Deterministic base order, then vicinity shuffle around the cut.
+    candidates.sort_by(|a, b| {
+        b.urgency.partial_cmp(&a.urgency).unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.lemma.cmp(&b.lemma))
+    });
+    if candidates.len() > size && size > 0 {
+        let boundary = candidates[size - 1].urgency;
+        let band = boundary.abs() * 0.05;
+        let lo_limit = boundary - band;
+        let hi_limit = boundary + band;
+        let band_start = candidates.iter().position(|c| c.urgency <= hi_limit).unwrap_or(0);
+        let band_end = candidates
+            .iter()
+            .position(|c| c.urgency < lo_limit)
+            .unwrap_or(candidates.len());
+        if band_end > band_start + 1 {
+            let mut rng = Rng(seed ^ 0x9E37_79B9_7F4A_7C15);
+            let slice = &mut candidates[band_start..band_end];
+            for i in (1..slice.len()).rev() {
+                let j = (rng.next() % (i as u64 + 1)) as usize;
+                slice.swap(i, j);
+            }
+        }
+    }
+    candidates.truncate(size);
+    candidates
+}
+
+/// Per-lemma proficiency in [0, 1]: exposure-weighted mean of the
+/// comprehension pairs' retrievabilities. This is the number the glossing
+/// decision consumes (gloss when below the user's threshold).
+pub fn proficiency_map(deck: &Deck, now_ms: i64) -> HashMap<String, f64> {
+    let mut out = HashMap::new();
+    for ((lemma, dir), cards) in deck.cards.iter() {
+        if *dir != Direction::Comprehension {
+            continue;
+        }
+        let mut num = 0.0f64;
+        let mut den = 0.0f64;
+        for (key, state) in cards.senses.iter() {
+            let w = (cards.exposure.get(key).copied().unwrap_or(0) + 1) as f64;
+            num += w * retrievability(state, now_ms);
+            den += w;
+        }
+        if den > 0.0 {
+            out.insert(lemma.clone(), num / den);
+        }
+    }
+    out
+}
+
+/// Lemmas of `direction` that are **mature** — every presentable sense with a
+/// stability of at least [`MATURE_STABILITY_DAYS`].
+///
+/// This is Anki's maturity line, not a savi invention. Anki calls a card mature
+/// at `interval >= 21 days`; under FSRS-4.5 at 0.9 desired retention the
+/// interval IS the stability (that is what stability means — see
+/// [`due_at_ms`]), so "stability ≥ 21d" and Anki's rule are the same predicate.
+/// It also makes savi's two roads into Known agree: an imported Anki card
+/// counts as known at `MATURE_INTERVAL_DAYS`, and now so does a word earned
+/// here.
+///
+/// **Why not retrievability ≥ 0.9** (the first implementation): that is a
+/// *momentary* property — true immediately after any review or even a single
+/// passive exposure, then false again a day later. It answers "would you recall
+/// this right now", which is the backlog's question, not "have you learned
+/// this". Using it made a word met once five minutes ago read as Known.
+/// Stability answers the durable question: this memory holds for three weeks.
+/// It rises only through real reinforcement and never decays with mere time.
+///
+/// The backlog deliberately keeps the retrievability rule — *due* and *known*
+/// are different questions, and a word with 2-day stability reviewed an hour
+/// ago is neither due nor known.
+///
+/// Weakest-sense, not a mean: [`proficiency_map`] is exposure-weighted, so a
+/// word with one strong and one weak sense averages above any bar while half
+/// of it is unlearned. A mean is right for the glossing decision (how well do
+/// you know this word, roughly?); Known has to be a floor.
+pub fn known_lemmas(deck: &Deck, direction: Direction) -> std::collections::HashSet<String> {
+    let mut out = std::collections::HashSet::new();
+    for ((lemma, dir), cards) in deck.cards.iter() {
+        if *dir != direction {
+            continue;
+        }
+        let senses = cards.presentable_senses(SENSE_CAP);
+        if senses.is_empty() {
+            continue;
+        }
+        if senses.iter().all(|(_, s)| s.stability >= MATURE_STABILITY_DAYS) {
+            out.insert(lemma.clone());
+        }
+    }
+    out
+}
+
+/// The instant a state's retrievability decays to [`DESIRED_RETENTION`] — the
+/// moment the card joins the backlog, and the "due" a word list shows.
+///
+/// Inverts the forgetting curve: R(t) = (1 + FACTOR·t/S)^DECAY = 0.9 solves to
+/// t = S·(0.9^(1/DECAY) − 1)/FACTOR days. With FSRS-4.5's constants that
+/// simplifies to exactly `t = S` — stability IS the 90%-retention interval —
+/// but it is written out rather than hardcoded so retuning DECAY/FACTOR can't
+/// silently leave this behind.
+pub fn due_at_ms(state: &PairState) -> i64 {
+    let t_days =
+        state.stability.max(0.1) * (DESIRED_RETENTION.powf(1.0 / DECAY) - 1.0) / FACTOR;
+    state.anchor_ms + (t_days * DAY_MS as f64) as i64
+}
+
+/// One word's review standing, independent of session selection.
+///
+/// The three FSRS quantities all describe the **governing sense** — the one
+/// with the lowest stability, which is the sense that decides whether the word
+/// counts as known ([`known_lemmas`]) and the one holding it back. Reporting
+/// each from a different sense (weakest stability, weakest retrievability,
+/// hardest difficulty) would produce a row describing no card that exists.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WordStanding {
+    pub urgency: f64,
+    /// Governing sense's stability in days — how long the memory holds. This
+    /// is the quantity [`MATURE_STABILITY_DAYS`] is compared against.
+    pub stability: f64,
+    /// Governing sense's difficulty, 1 (easy) – 10 (hard). Intrinsic to the
+    /// item and your history with it; it does not decay.
+    pub difficulty: f64,
+    /// Governing sense's retrievability — probability of recall right now.
+    pub retrievability: f64,
+    /// EARLIEST instant any sense hits [`DESIRED_RETENTION`] — "when does this
+    /// word next need attention", so it takes the min across senses rather
+    /// than following the governing sense. Already past for a word in the
+    /// backlog.
+    pub due_at_ms: i64,
+}
+
+/// Every reviewable word's urgency and due instant, unranked and unshuffled.
+///
+/// What a word list needs and [`assemble_session`] deliberately won't give:
+/// that returns only the chosen top-N, with near-ties shuffled so they rotate
+/// between sessions. This runs the SAME urgency math over every candidate — by
+/// calling `assemble_session` with an unbounded size, the door
+/// [`urgency_histogram`] already uses — so a list and a session can never
+/// disagree about which word is more urgent.
+pub fn word_standings(
+    deck: &Deck,
+    direction: Direction,
+    now_ms: i64,
+    throughput_per_day: f64,
+    exclude_lemma: impl Fn(&str) -> bool,
+) -> HashMap<String, WordStanding> {
+    let all =
+        assemble_session(deck, direction, usize::MAX, now_ms, throughput_per_day, 0, exclude_lemma);
+    let mut out: HashMap<String, WordStanding> = all
+        .into_iter()
+        .map(|card| {
+            // Urgency is the only field `SessionCard` carries that the deck
+            // cannot cheaply re-derive; the FSRS trio comes from the pass
+            // below, which has the `PairState`s themselves.
+            (
+                card.lemma,
+                WordStanding {
+                    urgency: card.urgency,
+                    stability: 0.0,
+                    difficulty: 0.0,
+                    retrievability: 0.0,
+                    due_at_ms: 0,
+                },
+            )
+        })
+        .collect();
+
+    // Second pass over the deck: `SessionSense` exposes retrievability but not
+    // the stability and difficulty behind it. Only lemmas already in `out` are
+    // touched, so the exclusion filter above still governs membership.
+    for ((lemma, dir), cards) in deck.cards.iter() {
+        if *dir != direction {
+            continue;
+        }
+        let Some(standing) = out.get_mut(lemma) else { continue };
+        let senses = cards.presentable_senses(SENSE_CAP);
+        // The governing sense: lowest stability. It decides `known_lemmas`, so
+        // reporting the trio from it keeps the list's numbers and the list's
+        // bucket telling one story.
+        let Some((_, weakest)) = senses
+            .iter()
+            .min_by(|a, b| a.1.stability.partial_cmp(&b.1.stability).unwrap_or(std::cmp::Ordering::Equal))
+        else {
+            continue;
+        };
+        standing.stability = weakest.stability;
+        standing.difficulty = weakest.difficulty;
+        standing.retrievability = retrievability(weakest, now_ms);
+        // Due is the EARLIEST across senses — "when does this word next need
+        // attention" — which need not be the governing sense's, since senses
+        // decay from different anchors.
+        if let Some(due) = senses.iter().map(|(_, state)| due_at_ms(state)).min() {
+            standing.due_at_ms = due;
+        }
+    }
+    out
+}
+
+/// Urgency histogram over words of one direction — the SV-22 Review-page
+/// distribution graph's raw bins.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UrgencyBin {
+    /// Bin edges on a FIXED [0, 1] axis of **recall deficit**
+    /// (`1 - retrievability` of the word's weakest sense): 0 = just reviewed,
+    /// 1 = fully forgotten. Not raw urgency — see `urgency_histogram`.
+    pub bin_min: f64,
+    pub bin_max: f64,
+    pub count: u64,
+}
+
+pub fn urgency_histogram(
+    deck: &Deck,
+    direction: Direction,
+    now_ms: i64,
+    throughput_per_day: f64,
+    bins: usize,
+    exclude_lemma: impl Fn(&str) -> bool,
+) -> (usize, Vec<UrgencyBin>) {
+    let all = assemble_session(
+        deck,
+        direction,
+        usize::MAX,
+        now_ms,
+        throughput_per_day,
+        0,
+        exclude_lemma,
+    );
+    let backlog = all
+        .iter()
+        .filter(|c| c.senses.iter().any(|s| s.retrievability < DESIRED_RETENTION))
+        .count();
+    if bins == 0 {
+        return (backlog, Vec::new());
+    }
+
+    // Bins are FIXED over [0, 1] and always all emitted, including empty ones.
+    //
+    // They used to span the observed `[min, max]` of raw urgency, which made
+    // the axis rescale on every load: the curve always filled the width, so
+    // reviewing could never be seen to move it. A person reviewing words wants
+    // to watch the mass slide left, and a self-normalizing axis can't show
+    // that — it is the one thing it structurally cannot show.
+    //
+    // The x quantity is therefore RECALL DEFICIT, `1 - retrievability` of the
+    // weakest sense, not raw urgency. Urgency is a difference of expected
+    // stabilities measured in DAYS: unbounded above, and scaling with how
+    // mature a card is, so a single overdue mature word would squash every
+    // other word into the first bin of any fixed scale. Deficit is bounded by
+    // construction, needs no arbitrary ceiling, and moves the right way — a
+    // reviewed word jumps to retrievability ~1, i.e. deficit ~0, i.e. hard
+    // left.
+    //
+    // It also agrees with the backlog rule directly above: a word is in the
+    // backlog exactly when some sense sits below DESIRED_RETENTION, which is
+    // deficit > 0.1 — the right nine tenths of the axis.
+    let mut counts = vec![0u64; bins];
+    for c in &all {
+        let weakest = c.senses.iter().map(|s| s.retrievability).fold(f64::INFINITY, f64::min);
+        if !weakest.is_finite() {
+            continue;
+        }
+        let deficit = (1.0 - weakest).clamp(0.0, 1.0);
+        // `min` keeps deficit == 1.0 inside the last bin rather than off the end.
+        let idx = ((deficit * bins as f64) as usize).min(bins - 1);
+        counts[idx] += 1;
+    }
+
+    let width = 1.0 / bins as f64;
+    let out = counts
+        .into_iter()
+        .enumerate()
+        .map(|(i, count)| UrgencyBin {
+            bin_min: i as f64 * width,
+            bin_max: (i + 1) as f64 * width,
+            count,
+        })
+        .collect();
+    (backlog, out)
+}
+
+/// ES proper-noun heuristic: predominantly uppercase-initial surfaces
+/// mid-corpus ⇒ likely a name (the analyzer can't tag it). JA is unaffected
+/// (no case). Applied by the cloud at assembly time.
+pub fn is_probable_proper_noun(deck: &Deck, lemma: &str) -> bool {
+    match deck.surface_case.get(lemma) {
+        Some((upper, total)) if *total > 0 => (*upper as f64 / *total as f64) > 0.8,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::encounter::TokenEncounter;
+
+    /// Tests write times as small offsets ("day 5"), but `Deck::fold` now
+    /// discards instants before 2020 as corrupt — so the helpers rebase onto a
+    /// plausible epoch. Relative arithmetic is unchanged; only the origin
+    /// moves. `EPOCH` is exported for the handful of tests that compute an
+    /// expected `now` themselves.
+    const EPOCH: i64 = EARLIEST_PLAUSIBLE_MS;
+
+    fn enc(surface: &str, ctx: EncounterContext, gloss: Option<&str>, at: i64) -> TokenEncounter {
+        let mut e = TokenEncounter::new("es", surface, None);
+        e.encounter_context = ctx;
+        e.gloss = gloss.map(|g| g.to_string());
+        e.occurred_at_ms = EPOCH + at;
+        e
+    }
+
+    fn rev(lemma: &str, gloss: &str, dir: Direction, rating: u8, at: i64) -> ReviewEvent {
+        let mut r = ReviewEvent::new("es", lemma, gloss, dir, rating);
+        r.occurred_at_ms = EPOCH + at;
+        r
+    }
+
+    fn identity(e: &TokenEncounter) -> Option<String> {
+        Some(e.surface.to_lowercase())
+    }
+
+    /// The SHIPPED weights, not a copy of them.
+    ///
+    /// This was a hand-written duplicate of `DepthWeights::default()`, and it
+    /// drifted the moment the defaults changed — every test kept asserting
+    /// against `bare: 0.05` while the product shipped `0.20`, so the change
+    /// under test was invisible to the suite. Deriving it removes the failure
+    /// mode rather than re-syncing it.
+    fn w() -> DepthWeights {
+        DepthWeights::default()
+    }
+
+    // ---- FSRS base math -------------------------------------------------
+
+    #[test]
+    fn initial_states_match_weights() {
+        for g in 1..=4u8 {
+            assert_eq!(initial_stability(g), FSRS_WEIGHTS[(g - 1) as usize]);
+        }
+        // D0 is linear in the grade, harder for Again than Easy.
+        assert!(initial_difficulty(1) > initial_difficulty(3));
+        assert!(initial_difficulty(3) > initial_difficulty(4));
+        assert!((initial_difficulty(3) - FSRS_WEIGHTS[4]).abs() < 1e-9);
+    }
+
+    #[test]
+    fn retrievability_is_090_at_stability_days() {
+        let s = PairState { stability: 10.0, difficulty: 5.0, anchor_ms: 0, reviews: 1 };
+        let r = retrievability(&s, 10 * DAY_MS);
+        assert!((r - 0.9).abs() < 1e-6, "R(S) should be 0.9, got {r}");
+        assert!(retrievability(&s, 0) > 0.999);
+        assert!(retrievability(&s, 100 * DAY_MS) < 0.7);
+    }
+
+    #[test]
+    fn success_grows_stability_lapse_shrinks_it() {
+        let mut good = PairState { stability: 10.0, difficulty: 5.0, anchor_ms: 0, reviews: 1 };
+        good.apply_review(3, 10 * DAY_MS);
+        assert!(good.stability > 10.0);
+
+        let mut again = PairState { stability: 10.0, difficulty: 5.0, anchor_ms: 0, reviews: 1 };
+        again.apply_review(1, 10 * DAY_MS);
+        assert!(again.stability < 10.0);
+        assert!(again.difficulty > 5.0, "Again raises difficulty");
+
+        let mut hard = PairState { stability: 10.0, difficulty: 5.0, anchor_ms: 0, reviews: 1 };
+        hard.apply_review(2, 10 * DAY_MS);
+        let mut easy = PairState { stability: 10.0, difficulty: 5.0, anchor_ms: 0, reviews: 1 };
+        easy.apply_review(4, 10 * DAY_MS);
+        assert!(hard.stability < good.stability);
+        assert!(good.stability < easy.stability);
+    }
+
+    #[test]
+    fn spacing_effect_is_built_in() {
+        // Reviewing when R ≈ 1 (just seen) gains almost nothing; reviewing
+        // when R is low gains a lot.
+        let s = PairState { stability: 10.0, difficulty: 5.0, anchor_ms: 0, reviews: 1 };
+        let sinc_fresh = stability_increase(10.0, 5.0, retrievability(&s, 3_600_000), 3);
+        let sinc_late = stability_increase(10.0, 5.0, retrievability(&s, 30 * DAY_MS), 3);
+        assert!(sinc_fresh < 1.05, "fresh SInc ~1, got {sinc_fresh}");
+        assert!(sinc_late > sinc_fresh + 0.5, "late review must gain much more");
+    }
+
+    // ---- implicit (confidence-weighted) updates -------------------------
+
+    #[test]
+    fn implicit_weight_interpolates_between_noop_and_full_good() {
+        let base = PairState { stability: 5.0, difficulty: 5.0, anchor_ms: 0, reviews: 1 };
+        let at = 10 * DAY_MS;
+
+        let mut zero = base;
+        zero.apply_implicit(0.0, true, 0.0, at, false);
+        assert!((zero.stability - 5.0).abs() < 1e-9);
+
+        // w = 1.0 equals a full Good stability gain AT THE CURRENT
+        // DIFFICULTY (implicit events never move D; a graded review updates
+        // D first, so it differs slightly by construction).
+        let mut full = base;
+        full.apply_implicit(1.0, true, 0.0, at, false);
+        let r = retrievability(&base, at);
+        let expected = base.stability * stability_increase(base.stability, base.difficulty, r, 3);
+        assert!((full.stability - expected).abs() < 1e-9);
+        assert_eq!(full.difficulty, base.difficulty);
+
+        let mut frac = base;
+        frac.apply_implicit(0.10, true, 0.0, at, false);
+        assert!(frac.stability > 5.0 && frac.stability < full.stability);
+    }
+
+    #[test]
+    fn a_media_time_masquerading_as_a_timestamp_cannot_mark_a_word_known() {
+        // The real incident, reproduced from the founder's data. The re-listen
+        // player sent a line's MEDIA time (1711 ms = 1.7 s into the episode)
+        // where wall-clock was expected, so 81 encounters landed in 1970. FSRS
+        // then saw ~20,000 days to the next real encounter, drove R to zero,
+        // and applied a colossal stability increase — `usar`, met a handful of
+        // times, came out "holds 13 months" and permanently Known.
+        let real = EPOCH + 400 * DAY_MS;
+        let mut poison = TokenEncounter::new("es", "usar", None);
+        poison.encounter_context = EncounterContext::Bare;
+        poison.occurred_at_ms = 1711; // 1.7 s after the epoch
+
+        let mut normal: Vec<TokenEncounter> = (0..7)
+            .map(|i| enc("usar", EncounterContext::Bare, None, 400 * DAY_MS + i * DAY_MS / 4))
+            .collect();
+        let clean = Deck::fold("es", &normal, &[], w(), identity);
+        normal.insert(0, poison);
+        let poisoned = Deck::fold("es", &normal, &[], w(), identity);
+
+        let stability = |d: &Deck| {
+            d.cards[&("usar".to_string(), Direction::Comprehension)]
+                .senses.values().next().expect("a sense").stability
+        };
+        // Identical: the corrupt row is discarded, not merely diluted.
+        assert!(
+            (stability(&poisoned) - stability(&clean)).abs() < 1e-9,
+            "poisoned {} should equal clean {}",
+            stability(&poisoned),
+            stability(&clean),
+        );
+        // And seven passive encounters do not make a word Known.
+        let _ = real;
+        assert!(
+            !known_lemmas(&poisoned, Direction::Comprehension).contains("usar"),
+            "seven glances is not 21 days of stability",
+        );
+    }
+
+    #[test]
+    fn plausible_instant_rejects_the_epoch_and_accepts_the_present() {
+        assert!(!plausible_instant(0));
+        assert!(!plausible_instant(1711)); // the founder's actual value
+        assert!(!plausible_instant(34_791));
+        assert!(plausible_instant(EARLIEST_PLAUSIBLE_MS));
+        assert!(plausible_instant(1_785_050_000_000)); // mid-2026
+    }
+
+    #[test]
+    fn an_unaided_read_of_a_known_word_beats_being_told() {
+        // The founder's argument, made concrete: a bare word demands the
+        // retrieval that a glossed one hands you, so where the retrieval
+        // probably SUCCEEDED it must be worth more. Under the old flat 0.05 it
+        // was worth half as much, which had retrieval-vs-restudy backwards.
+        let base = PairState { stability: 5.0, difficulty: 5.0, anchor_ms: 0, reviews: 1 };
+        let at = DAY_MS / 2; // r ≈ 0.99 — you almost certainly knew it
+        assert!(retrievability(&base, at) > 0.95);
+
+        let mut bare = base;
+        bare.apply_implicit(w().bare, false, 0.0, at, true);
+        let mut glossed = base;
+        glossed.apply_implicit(w().glossed, true, 0.0, at, false);
+
+        assert!(
+            bare.stability - 5.0 > (glossed.stability - 5.0) * 1.5,
+            "bare {} should clearly beat glossed {} at high r",
+            bare.stability,
+            glossed.stability,
+        );
+    }
+
+    #[test]
+    fn being_told_beats_a_read_you_probably_failed() {
+        // The other side of the same rule, and why this is a SCALE rather than
+        // a swap: if the word was likely gone, seeing the meaning is real
+        // restudy while an unobserved retrieval probably never happened.
+        let base = PairState { stability: 5.0, difficulty: 5.0, anchor_ms: 0, reviews: 1 };
+        let at = 200 * DAY_MS; // r ≈ 0.31
+        assert!(retrievability(&base, at) < 0.4);
+
+        let mut bare = base;
+        bare.apply_implicit(w().bare, false, 0.0, at, true);
+        let mut glossed = base;
+        glossed.apply_implicit(w().glossed, true, 0.0, at, false);
+
+        assert!(
+            bare.stability < glossed.stability,
+            "at low r, glossed {} should beat bare {}",
+            glossed.stability,
+            bare.stability,
+        );
+    }
+
+    #[test]
+    fn bare_credit_is_proportional_to_retrievability() {
+        // The mechanism itself, isolated from the forgetting curve: same state,
+        // same instant, the scaled call earns exactly `r` times the unscaled.
+        let base = PairState { stability: 5.0, difficulty: 5.0, anchor_ms: 0, reviews: 1 };
+        let at = 10 * DAY_MS;
+        let r = retrievability(&base, at);
+
+        let mut scaled = base;
+        scaled.apply_implicit(w().bare, false, 0.0, at, true);
+        let mut flat = base;
+        flat.apply_implicit(w().bare, false, 0.0, at, false);
+
+        let ratio = (scaled.stability - 5.0) / (flat.stability - 5.0);
+        assert!((ratio - r).abs() < 1e-9, "expected ×{r}, got ×{ratio}");
+    }
+
+    #[test]
+    fn bare_credit_peaks_in_the_middle_and_fades_at_both_ends() {
+        // Deliberately humped, and worth pinning because it is the property
+        // that makes a flat weight wrong in BOTH directions: a word you
+        // certainly knew has little left to strengthen, and one you certainly
+        // did not was probably never retrieved.
+        let gain = |elapsed_days: f64| {
+            let base = PairState { stability: 5.0, difficulty: 5.0, anchor_ms: 0, reviews: 1 };
+            let mut s = base;
+            s.apply_implicit(w().bare, false, 0.0, (elapsed_days * DAY_MS as f64) as i64, true);
+            s.stability - 5.0
+        };
+        let certain = gain(0.05); // r ≈ 1.00
+        let middle = gain(90.0); // r ≈ 0.44
+        let gone = gain(5000.0); // r ≈ 0.07
+
+        assert!(middle > certain, "middle {middle} should beat near-certain {certain}");
+        assert!(middle > gone, "middle {middle} should beat long-gone {gone}");
+    }
+
+    #[test]
+    fn bare_anchor_reset_is_partial_by_retrievability() {
+        let base = PairState { stability: 5.0, difficulty: 5.0, anchor_ms: 0, reviews: 1 };
+        let at = 20 * DAY_MS;
+        let r = retrievability(&base, at);
+
+        let mut bare = base;
+        bare.apply_implicit(w().bare, false, 0.0, at, false);
+        let expected_anchor = (at as f64 * r) as i64;
+        assert!((bare.anchor_ms - expected_anchor).abs() < 2, "partial reset ∝ R");
+
+        let mut glossed = base;
+        glossed.apply_implicit(w().glossed, true, 0.0, at, false);
+        assert_eq!(glossed.anchor_ms, at, "aided contexts reset fully");
+    }
+
+    #[test]
+    fn hover_bumps_difficulty_others_do_not() {
+        let base = PairState { stability: 5.0, difficulty: 5.0, anchor_ms: 0, reviews: 1 };
+        let mut hover = base;
+        hover.apply_implicit(w().hover_glossed, true, w().hover_difficulty_step, DAY_MS, false);
+        assert!((hover.difficulty - (5.0 + 0.25 * 2.0 * FSRS_WEIGHTS[6])).abs() < 1e-9);
+
+        let mut glossed = base;
+        glossed.apply_implicit(w().glossed, true, 0.0, DAY_MS, false);
+        assert_eq!(glossed.difficulty, 5.0);
+    }
+
+    // ---- sense keys & fold ----------------------------------------------
+
+    #[test]
+    fn sense_key_normalization_merges_label_variants() {
+        assert_eq!(normalize_sense_key(" To Carry "), "carry");
+        assert_eq!(normalize_sense_key("carry"), "carry");
+        assert_eq!(normalize_sense_key("The house"), "house");
+        assert_eq!(normalize_sense_key("a while"), "while");
+        // Only ONE leading article strips; real content survives.
+        assert_eq!(normalize_sense_key("to the point"), "the point");
+        // A bare article is not emptied out.
+        assert_eq!(normalize_sense_key("the"), "the");
+    }
+
+    #[test]
+    fn fold_attributes_glossed_to_pair_and_bare_to_all() {
+        let encounters = vec![
+            enc("llevar", EncounterContext::Glossed, Some("to carry"), DAY_MS),
+            enc("llevar", EncounterContext::Glossed, Some("to wear"), 2 * DAY_MS),
+            enc("llevar", EncounterContext::Bare, None, 3 * DAY_MS),
+        ];
+        let deck = Deck::fold("es", &encounters, &[], w(), identity);
+        let cards = &deck.cards[&("llevar".to_string(), Direction::Comprehension)];
+        assert!(cards.senses.contains_key("carry"));
+        assert!(cards.senses.contains_key("wear"));
+        // Bare exposure counted on every existing pair.
+        assert_eq!(cards.exposure["carry"], 2);
+        assert_eq!(cards.exposure["wear"], 2);
+        // Labels keep the raw display form.
+        assert_eq!(cards.labels["carry"], "to carry");
+    }
+
+    #[test]
+    fn bare_only_lemma_uses_placeholder_then_seeds_first_real_sense() {
+        let encounters = vec![
+            enc("nube", EncounterContext::Bare, None, DAY_MS),
+            enc("nube", EncounterContext::Bare, None, 2 * DAY_MS),
+        ];
+        let deck = Deck::fold("es", &encounters, &[], w(), identity);
+        let cards = &deck.cards[&("nube".to_string(), Direction::Comprehension)];
+        let senses = cards.presentable_senses(SENSE_CAP);
+        assert_eq!(senses.len(), 1);
+        assert_eq!(senses[0].0, UNKNOWN_SENSE);
+
+        // A later glossed encounter creates the real pair seeded FROM the
+        // placeholder (stability carried over, not reset to scratch).
+        let mut with_gloss = encounters.clone();
+        with_gloss.push(enc("nube", EncounterContext::Glossed, Some("cloud"), 3 * DAY_MS));
+        let deck2 = Deck::fold("es", &with_gloss, &[], w(), identity);
+        let cards2 = &deck2.cards[&("nube".to_string(), Direction::Comprehension)];
+        let senses2 = cards2.presentable_senses(SENSE_CAP);
+        assert_eq!(senses2.len(), 1);
+        assert_eq!(senses2[0].0, "cloud");
+        let placeholder_s = cards2.senses[UNKNOWN_SENSE].stability;
+        assert!(senses2[0].1.stability >= placeholder_s, "seeded from placeholder + boost");
+    }
+
+    #[test]
+    fn review_events_apply_full_updates_and_cross_direction() {
+        let reviews = vec![rev("llevar", "to carry", Direction::Production, 3, DAY_MS)];
+        let deck = Deck::fold("es", &[], &reviews, w(), identity);
+
+        let prod = &deck.cards[&("llevar".to_string(), Direction::Production)];
+        let prod_state = prod.senses["carry"];
+        assert_eq!(prod_state.reviews, 1);
+        assert_eq!(prod_state.stability, initial_stability(3));
+
+        // Production review implicitly touched comprehension at w=1.0.
+        let comp = &deck.cards[&("llevar".to_string(), Direction::Comprehension)];
+        assert!(comp.senses.contains_key("carry"));
+        assert_eq!(comp.senses["carry"].reviews, 0, "implicit, not graded");
+    }
+
+    #[test]
+    fn review_context_encounters_are_ignored_by_the_fold() {
+        let encounters =
+            vec![enc("llevar", EncounterContext::ReviewComprehension, Some("to carry"), DAY_MS)];
+        let deck = Deck::fold("es", &encounters, &[], w(), identity);
+        assert!(deck.cards.is_empty(), "review encounters are exposure-only");
+    }
+
+    // ---- urgency & session ----------------------------------------------
+
+    #[test]
+    fn issue_example_fresh_hover_beats_old_reinforced() {
+        // "hover-glossed yesterday" vs "seen two weeks ago, reinforced 4×".
+        let now = 30 * DAY_MS;
+        let fresh = PairState {
+            stability: initial_stability(1),
+            difficulty: initial_difficulty(3),
+            anchor_ms: now - DAY_MS,
+            reviews: 0,
+        };
+        let mut old = PairState {
+            stability: 2.0,
+            difficulty: 5.0,
+            anchor_ms: 0,
+            reviews: 1,
+        };
+        for i in 1..=4 {
+            old.apply_review(3, i * 5 * DAY_MS);
+        }
+        let t_alt = now + 2 * DAY_MS;
+        assert!(
+            urgency(&fresh, now, t_alt) > urgency(&old, now, t_alt),
+            "fresh weak word must be more urgent"
+        );
+    }
+
+    #[test]
+    fn session_selects_top_urgency_and_respects_size() {
+        let mut encounters = Vec::new();
+        // 10 words hovered at staggered ages → distinct urgencies.
+        for i in 0..10 {
+            encounters.push(enc(
+                &format!("palabra{i}"),
+                EncounterContext::Glossed,
+                Some(&format!("word{i}")),
+                (i as i64 + 1) * DAY_MS,
+            ));
+        }
+        let deck = Deck::fold("es", &encounters, &[], w(), identity);
+        let now = 40 * DAY_MS;
+        let session = assemble_session(&deck, Direction::Comprehension, 5, now, 20.0, 42, |_| false);
+        assert_eq!(session.len(), 5);
+        // All selected are comprehension cards with 1 sense each.
+        for card in &session {
+            assert_eq!(card.direction, Direction::Comprehension);
+            assert_eq!(card.senses.len(), 1);
+        }
+        let session2 = assemble_session(&deck, Direction::Comprehension, 5, now, 20.0, 42, |_| false);
+        assert_eq!(session, session2, "same seed ⇒ deterministic");
+    }
+
+    #[test]
+    fn due_at_ms_is_the_ninety_percent_retention_instant() {
+        let mut state = PairState::seeded_at(1_000 * DAY_MS);
+        state.stability = 7.0;
+        let due = due_at_ms(&state);
+        // Round-trip through the forward curve: at `due`, retrievability must
+        // be the desired-retention line the backlog is defined by.
+        assert!(
+            (retrievability(&state, due) - DESIRED_RETENTION).abs() < 1e-6,
+            "R(due) = {} should be {DESIRED_RETENTION}",
+            retrievability(&state, due)
+        );
+        // …and it must be in the future of the anchor, scaling with stability.
+        assert!(due > state.anchor_ms);
+        let mut stronger = state;
+        stronger.stability = 30.0;
+        assert!(due_at_ms(&stronger) > due, "a more stable card is due later");
+    }
+
+    #[test]
+    fn word_standings_cover_every_candidate_and_agree_with_the_session() {
+        let mut encounters = Vec::new();
+        for i in 0..10 {
+            encounters.push(enc(
+                &format!("palabra{i}"),
+                EncounterContext::Glossed,
+                Some(&format!("word{i}")),
+                (i as i64 + 1) * DAY_MS,
+            ));
+        }
+        let deck = Deck::fold("es", &encounters, &[], w(), identity);
+        let now = EPOCH + 40 * DAY_MS;
+
+        let standings = word_standings(&deck, Direction::Comprehension, now, 20.0, |_| false);
+        // Unbounded, unlike a session: every candidate is present.
+        assert_eq!(standings.len(), 10);
+
+        // The list and the reviewer must not disagree about urgency — this is
+        // the whole reason `word_standings` reuses `assemble_session` rather
+        // than recomputing the model.
+        let session = assemble_session(&deck, Direction::Comprehension, 5, now, 20.0, 42, |_| false);
+        for card in &session {
+            let s = standings.get(&card.lemma).expect("session card must be in the standings");
+            assert!((s.urgency - card.urgency).abs() < 1e-12, "urgency must match exactly");
+        }
+
+        // The top of the standings by urgency is the top the session drew from.
+        let mut ranked: Vec<_> = standings.iter().collect();
+        ranked.sort_by(|a, b| {
+            b.1.urgency.partial_cmp(&a.1.urgency).unwrap().then_with(|| a.0.cmp(b.0))
+        });
+        let top: std::collections::HashSet<&String> =
+            ranked.iter().take(5).map(|(l, _)| *l).collect();
+        let picked: std::collections::HashSet<&String> = session.iter().map(|c| &c.lemma).collect();
+        // The vicinity band can rotate the boundary card, so require the
+        // session to be drawn from the top of the ranking, not equal to it.
+        assert!(
+            picked.intersection(&top).count() >= 4,
+            "session {picked:?} should come from the most urgent {top:?}"
+        );
+
+        // Every standing carries a real due instant.
+        for (lemma, s) in &standings {
+            assert!(s.due_at_ms > 0, "{lemma} has no due instant");
+            assert!(s.retrievability > 0.0 && s.retrievability <= 1.0);
+        }
+    }
+
+    #[test]
+    fn word_standings_report_one_card_not_three() {
+        // The trio must describe the SAME sense — the governing (lowest
+        // stability) one, which is also what `known_lemmas` judges. Mixing
+        // "weakest stability, weakest retrievability, hardest difficulty"
+        // would print a row describing no card that exists.
+        let now = 100 * DAY_MS;
+        let mut deck = Deck::default();
+        let cards = deck
+            .cards
+            .entry((String::from("llevar"), Direction::Comprehension))
+            .or_default();
+        // The weak sense is ALSO the easier one, so a row that mixed sources
+        // would report difficulty 9 next to stability 2.
+        cards.senses.insert("carry".into(), PairState { stability: 300.0, difficulty: 9.0, anchor_ms: now - DAY_MS, reviews: 4 });
+        cards.senses.insert("wear".into(), PairState { stability: 2.0, difficulty: 3.0, anchor_ms: now - DAY_MS, reviews: 1 });
+        cards.labels.insert("carry".into(), "to carry".into());
+        cards.labels.insert("wear".into(), "to wear".into());
+        cards.exposure.insert("carry".into(), 5);
+        cards.exposure.insert("wear".into(), 5);
+
+        let wear = cards.senses["wear"];
+        let earliest = cards.senses.values().map(due_at_ms).min().unwrap();
+
+        let standings = word_standings(&deck, Direction::Comprehension, now, 20.0, |_| false);
+        let s = &standings["llevar"];
+        assert_eq!(s.stability, 2.0, "governing sense is the least stable one");
+        assert_eq!(s.difficulty, 3.0, "…and its difficulty comes from the same card");
+        assert!(
+            (s.retrievability - retrievability(&wear, now)).abs() < 1e-12,
+            "…as does its retrievability"
+        );
+
+        // Due is deliberately the EARLIEST across senses, not the governing
+        // sense's — it answers "when does this word next need attention".
+        assert_eq!(s.due_at_ms, earliest);
+    }
+
+    #[test]
+    fn word_standings_respect_the_exclusion_hook() {
+        let encounters = vec![
+            enc("nube", EncounterContext::Glossed, Some("cloud"), DAY_MS),
+            enc("lluvia", EncounterContext::Glossed, Some("rain"), DAY_MS),
+        ];
+        let deck = Deck::fold("es", &encounters, &[], w(), identity);
+        let standings =
+            word_standings(&deck, Direction::Comprehension, 10 * DAY_MS, 20.0, |l| l == "nube");
+        assert!(!standings.contains_key("nube"));
+        assert!(standings.contains_key("lluvia"));
+    }
+
+    #[test]
+    fn exclusion_hook_filters_lemmas() {
+        let encounters = vec![
+            enc("Elena", EncounterContext::Bare, None, DAY_MS),
+            enc("Elena", EncounterContext::Bare, None, 2 * DAY_MS),
+            enc("nube", EncounterContext::Glossed, Some("cloud"), DAY_MS),
+        ];
+        let deck = Deck::fold("es", &encounters, &[], w(), identity);
+        assert!(is_probable_proper_noun(&deck, "elena"));
+        assert!(!is_probable_proper_noun(&deck, "nube"));
+        let session = assemble_session(&deck, Direction::Comprehension, 10, 10 * DAY_MS, 20.0, 1, |l| {
+            is_probable_proper_noun(&deck, l)
+        });
+        assert!(session.iter().all(|c| c.lemma != "elena"));
+        assert!(session.iter().any(|c| c.lemma == "nube"));
+    }
+
+    #[test]
+    fn sense_cap_keeps_top_three_by_exposure() {
+        let mut encounters = Vec::new();
+        for (i, g) in ["one", "two", "three", "four"].iter().enumerate() {
+            for rep in 0..(4 - i) {
+                encounters.push(enc(
+                    "banco",
+                    EncounterContext::Glossed,
+                    Some(g),
+                    (i as i64 * 10 + rep as i64 + 1) * DAY_MS,
+                ));
+            }
+        }
+        let deck = Deck::fold("es", &encounters, &[], w(), identity);
+        let cards = &deck.cards[&("banco".to_string(), Direction::Comprehension)];
+        let senses = cards.presentable_senses(SENSE_CAP);
+        assert_eq!(senses.len(), 3);
+        assert!(senses.iter().all(|(k, _)| *k != "four"), "lowest-exposure sense dropped");
+    }
+
+    // ---- proficiency, throughput, histogram ------------------------------
+
+    #[test]
+    fn histogram_bins_are_fixed_so_progress_is_visible() {
+        // The founder's requirement: reviewing should visibly slide the curve
+        // LEFT. That is impossible on a self-normalizing axis — the old bins
+        // spanned the observed min..max of urgency, so the shape always
+        // refilled the width no matter what the user did.
+        let mut deck = Deck::default();
+        let now = 100 * DAY_MS;
+        let mut put = |lemma: &str, stability: f64, anchor_ms: i64| {
+            let cards =
+                deck.cards.entry((lemma.to_string(), Direction::Comprehension)).or_default();
+            cards.senses.insert(
+                "g".into(),
+                PairState { stability, difficulty: 5.0, anchor_ms, reviews: 1 },
+            );
+            cards.labels.insert("g".into(), "gloss".into());
+        };
+        // Three badly-decayed words: long past due, so deficit is near 1.
+        put("a", 1.0, now - 60 * DAY_MS);
+        put("b", 1.0, now - 60 * DAY_MS);
+        put("c", 1.0, now - 60 * DAY_MS);
+
+        let (backlog, bins) =
+            urgency_histogram(&deck, Direction::Comprehension, now, 20.0, 10, |_| false);
+        assert_eq!(backlog, 3);
+        assert_eq!(bins.len(), 10, "every bin is emitted, including empty ones");
+        // Fixed edges, independent of the data.
+        assert!((bins[0].bin_min - 0.0).abs() < 1e-9);
+        assert!((bins[9].bin_max - 1.0).abs() < 1e-9);
+        // All the mass sits on the RIGHT half — these words are mostly gone.
+        let right: u64 = bins[5..].iter().map(|b| b.count).sum();
+        assert_eq!(right, 3, "forgotten words belong on the right: {bins:?}");
+        assert_eq!(bins[0].count, 0);
+
+        // Now review them: retrievability jumps to ~1, deficit to ~0.
+        for lemma in ["a", "b", "c"] {
+            let cards = deck.cards.get_mut(&(lemma.to_string(), Direction::Comprehension)).unwrap();
+            let state = cards.senses.get_mut("g").unwrap();
+            state.anchor_ms = now;
+            state.stability = 30.0;
+        }
+        let (_, after) =
+            urgency_histogram(&deck, Direction::Comprehension, now, 20.0, 10, |_| false);
+        assert_eq!(after.len(), 10);
+        assert_eq!(after[0].count, 3, "reviewing moved the mass to the left: {after:?}");
+        assert_eq!(after[5..].iter().map(|b| b.count).sum::<u64>(), 0);
+        // …and the axis did NOT rescale to follow it, which is the whole point.
+        assert!((after[0].bin_min - 0.0).abs() < 1e-9);
+        assert!((after[9].bin_max - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn histogram_emits_empty_bins_rather_than_stopping_short() {
+        // "Don't just make the curve disappear; lower it to 0 instead."
+        // One word, well remembered: bin 0 has it, bins 1..9 are present with
+        // count 0 so the curve descends to the axis rather than ending.
+        let mut deck = Deck::default();
+        let now = 100 * DAY_MS;
+        let cards =
+            deck.cards.entry(("fresco".to_string(), Direction::Comprehension)).or_default();
+        cards.senses.insert(
+            "g".into(),
+            PairState { stability: 100.0, difficulty: 5.0, anchor_ms: now, reviews: 2 },
+        );
+        cards.labels.insert("g".into(), "fresh".into());
+
+        let (_, bins) =
+            urgency_histogram(&deck, Direction::Comprehension, now, 20.0, 10, |_| false);
+        assert_eq!(bins.len(), 10);
+        assert_eq!(bins[0].count, 1);
+        assert!(bins[1..].iter().all(|b| b.count == 0));
+    }
+
+    #[test]
+    fn an_empty_deck_still_yields_a_full_axis() {
+        let deck = Deck::default();
+        let (backlog, bins) =
+            urgency_histogram(&deck, Direction::Comprehension, 0, 20.0, 10, |_| false);
+        assert_eq!(backlog, 0);
+        assert_eq!(bins.len(), 10, "the axis exists even with nothing on it");
+        assert!(bins.iter().all(|b| b.count == 0));
+    }
+
+    #[test]
+    fn known_lemmas_uses_the_weakest_sense_not_the_mean() {
+        // A word whose senses AVERAGE above any bar can still have one sense
+        // that is nowhere near learned. Known has to be a floor, or the
+        // coverage chart claims vocabulary the user does not have.
+        let mut deck = Deck::default();
+        let key = (String::from("llevar"), Direction::Comprehension);
+        let cards = deck.cards.entry(key).or_default();
+        let now = 100 * DAY_MS;
+        // One sense rock solid, one barely started.
+        cards.senses.insert("carry".into(), PairState { stability: 400.0, difficulty: 5.0, anchor_ms: now - DAY_MS, reviews: 3 });
+        cards.senses.insert("wear".into(), PairState { stability: 0.4, difficulty: 8.0, anchor_ms: now - 30 * DAY_MS, reviews: 1 });
+        cards.labels.insert("carry".into(), "to carry".into());
+        cards.labels.insert("wear".into(), "to wear".into());
+
+        let mean = proficiency_map(&deck, now)["llevar"];
+        assert!(mean > 0.4, "the strong sense drags the mean up: {mean}");
+        assert!(
+            !known_lemmas(&deck, Direction::Comprehension).contains("llevar"),
+            "a word with an unlearned sense is not known"
+        );
+    }
+
+    /// Exposures of one kind at a fixed spacing until the word matures, or
+    /// `None` if it never does within `cap`.
+    fn exposures_to_maturity(
+        ctx: EncounterContext,
+        gloss: Option<&str>,
+        spacing_days: i64,
+        cap: i64,
+    ) -> Option<i64> {
+        let mut encounters = Vec::new();
+        for i in 0..cap {
+            encounters.push(enc("palabra", ctx, gloss, (i + 1) * spacing_days * DAY_MS));
+            let deck = Deck::fold("es", &encounters, &[], w(), identity);
+            if known_lemmas(&deck, Direction::Comprehension).contains("palabra") {
+                return Some(i + 1);
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn passive_exposure_reaches_maturity_slowly() {
+        // Founder's challenge to an earlier version of the UI copy, which
+        // claimed passive exposure could never reach "known": in reality you
+        // do eventually learn a word you keep hearing, and `apply_implicit`
+        // models that — it multiplies stability by `1 + weight·(sinc − 1)`, so
+        // fractional credit still compounds. The claim was wrong and the copy
+        // was fixed; this pins the actual behaviour so it can't drift back.
+        let weekly = exposures_to_maturity(EncounterContext::Glossed, Some("g"), 7, 400)
+            .expect("glossed exposure must eventually mature a word");
+        assert!(
+            (10..=25).contains(&weekly),
+            "≈14 weekly glossed encounters should mature a word, got {weekly}"
+        );
+
+        // Bare exposure is now FASTER than glossed — ~8 weekly encounters
+        // against ~14. That reversal is the point of scaling bare by
+        // retrievability: once a word is holding at all, meeting it unaided
+        // and carrying on is a successful retrieval, and retrieval beats being
+        // shown the answer. Under the old flat 0.05 this was backwards, and
+        // this assertion used to encode the backwards version.
+        let bare = exposures_to_maturity(EncounterContext::Bare, None, 7, 400)
+            .expect("bare exposure must mature a word");
+        assert!(
+            bare < weekly,
+            "unaided repetition ({bare}) should now beat aided ({weekly})"
+        );
+    }
+
+    #[test]
+    fn spacing_beats_volume_for_passive_exposure() {
+        // The spacing effect, which is the single most-replicated finding the
+        // product is built on. FSRS gets it for free: stability gains are
+        // largest when retrievability is LOW at review time, so the same
+        // encounters spread out are worth far more than the same encounters
+        // crammed together. If this ever inverts, the scheduler has a bug.
+        let daily = exposures_to_maturity(EncounterContext::Glossed, Some("g"), 1, 400)
+            .expect("daily exposure matures eventually");
+        let weekly = exposures_to_maturity(EncounterContext::Glossed, Some("g"), 7, 400)
+            .expect("weekly exposure matures eventually");
+        assert!(
+            weekly * 3 < daily,
+            "spaced exposure must be dramatically cheaper: {weekly} weekly vs {daily} daily"
+        );
+    }
+
+    #[test]
+    fn repeated_hover_lookups_make_a_word_harder() {
+        // Why hover-glossed can be SLOWER to mature than plain glossed despite
+        // carrying twice the weight: each hover is evidence of failed recall
+        // and applies a fraction of the Again difficulty step, and stability
+        // gains shrink as difficulty rises. Needing to look a word up over and
+        // over is exactly what "this item is hard for me" means.
+        let mut encounters = Vec::new();
+        for i in 0..20i64 {
+            encounters.push(enc("palabra", EncounterContext::HoverGlossed, Some("g"), (i + 1) * DAY_MS));
+        }
+        let deck = Deck::fold("es", &encounters, &[], w(), identity);
+        let cards = &deck.cards[&("palabra".to_string(), Direction::Comprehension)];
+        let hovered = cards.senses.values().next().expect("a sense").difficulty;
+
+        let mut plain = Vec::new();
+        for i in 0..20i64 {
+            plain.push(enc("palabra", EncounterContext::Glossed, Some("g"), (i + 1) * DAY_MS));
+        }
+        let deck = Deck::fold("es", &plain, &[], w(), identity);
+        let cards = &deck.cards[&("palabra".to_string(), Direction::Comprehension)];
+        let shown = cards.senses.values().next().expect("a sense").difficulty;
+
+        assert!(hovered > shown, "hovering ({hovered:.2}) must raise difficulty above passive ({shown:.2})");
+    }
+
+    #[test]
+    fn known_lemmas_is_ankis_maturity_line() {
+        // Known must mean the same thing however a word got there: an imported
+        // Anki card counts as known at MATURE_INTERVAL_DAYS (21), so a word
+        // earned here must too. Under FSRS-4.5 at 0.9 retention the interval
+        // IS the stability, which is what makes the two comparable at all.
+        assert_eq!(MATURE_STABILITY_DAYS, crate::vocab::MATURE_INTERVAL_DAYS as f64);
+
+        let mut deck = Deck::default();
+        let mut put = |lemma: &str, stability: f64| {
+            let cards = deck.cards.entry((lemma.to_string(), Direction::Comprehension)).or_default();
+            cards.senses.insert(
+                "gloss".into(),
+                PairState { stability, difficulty: 5.0, anchor_ms: 0, reviews: 2 },
+            );
+            cards.labels.insert("gloss".into(), "gloss".into());
+        };
+        put("justo_bajo", MATURE_STABILITY_DAYS - 0.01);
+        put("justo", MATURE_STABILITY_DAYS);
+        put("maduro", 90.0);
+
+        let known = known_lemmas(&deck, Direction::Comprehension);
+        assert!(!known.contains("justo_bajo"), "below the line is not known");
+        assert!(known.contains("justo"), "the line itself counts, as in Anki");
+        assert!(known.contains("maduro"));
+    }
+
+    #[test]
+    fn a_word_met_once_is_not_known_however_recently() {
+        // The reason this is stability and not retrievability. A single
+        // passive exposure leaves retrievability at ~1.0 for a while, so the
+        // old predicate called a word met five minutes ago "known" and then
+        // un-called it the next day. Stability is the durable question.
+        let now = 100 * DAY_MS;
+        let encounters = vec![enc("efimero", EncounterContext::Glossed, Some("ephemeral"), now)];
+        let deck = Deck::fold("es", &encounters, &[], w(), identity);
+
+        let cards = &deck.cards[&("efimero".to_string(), Direction::Comprehension)];
+        let state = cards.presentable_senses(SENSE_CAP)[0].1;
+        assert!(
+            retrievability(state, now) > DESIRED_RETENTION,
+            "a just-met word IS momentarily retrievable — that was the trap"
+        );
+        assert!(
+            !known_lemmas(&deck, Direction::Comprehension).contains("efimero"),
+            "…but one exposure is not three weeks of stability"
+        );
+    }
+
+    #[test]
+    fn known_lemmas_does_not_decay_with_the_passage_of_time_alone() {
+        // Complement of the above: maturity, once earned, is not lost merely
+        // by not showing up. (Lapses still reduce stability — that is the
+        // path back out, and it requires evidence.)
+        let mut deck = Deck::default();
+        let cards = deck
+            .cards
+            .entry((String::from("gato"), Direction::Comprehension))
+            .or_default();
+        cards.senses.insert(
+            "cat".into(),
+            PairState { stability: 200.0, difficulty: 5.0, anchor_ms: 0, reviews: 2 },
+        );
+        cards.labels.insert("cat".into(), "cat".into());
+
+        // The predicate takes no `now` at all — which is the point, and is why
+        // this property is structural rather than a range check.
+        assert!(known_lemmas(&deck, Direction::Comprehension).contains("gato"));
+    }
+
+    #[test]
+    fn proficiency_is_exposure_weighted_and_bounded() {
+        let encounters = vec![
+            enc("llevar", EncounterContext::Glossed, Some("to carry"), DAY_MS),
+            enc("llevar", EncounterContext::Glossed, Some("to carry"), 2 * DAY_MS),
+            enc("llevar", EncounterContext::Glossed, Some("to wear"), 2 * DAY_MS),
+        ];
+        let deck = Deck::fold("es", &encounters, &[], w(), identity);
+        let prof = proficiency_map(&deck, EPOCH + 3 * DAY_MS);
+        let p = prof["llevar"];
+        assert!(p > 0.0 && p <= 1.0);
+
+        // Dominant strong sense outweighs a rare weak one: rate "carry"
+        // repeatedly Good, then check proficiency sits nearer carry's R.
+        let reviews = vec![
+            rev("llevar", "to carry", Direction::Comprehension, 3, 3 * DAY_MS),
+            rev("llevar", "to carry", Direction::Comprehension, 3, 10 * DAY_MS),
+        ];
+        let deck2 = Deck::fold("es", &encounters, &reviews, w(), identity);
+        let now = EPOCH + 12 * DAY_MS;
+        let cards = &deck2.cards[&("llevar".to_string(), Direction::Comprehension)];
+        let r_carry = retrievability(&cards.senses["carry"], now);
+        let r_wear = retrievability(&cards.senses["wear"], now);
+        let p2 = proficiency_map(&deck2, now)["llevar"];
+        assert!(r_carry > r_wear);
+        assert!(p2 > (r_carry + r_wear) / 2.0, "weighting leans toward the dominant sense");
+    }
+
+    #[test]
+    fn measured_throughput_is_none_before_any_history() {
+        // The UI needs to tell "you review 20/day" from "we had to guess 20".
+        let deck = Deck::default();
+        assert_eq!(deck.measured_throughput_per_day(100 * DAY_MS, 14), None);
+        assert_eq!(deck.throughput_per_day(100 * DAY_MS, 14, 20.0), 20.0);
+    }
+
+    #[test]
+    fn throughput_defaults_then_tracks_history() {
+        let deck = Deck::fold("es", &[], &[], w(), identity);
+        assert_eq!(deck.throughput_per_day(EPOCH + 100 * DAY_MS, 14, 20.0), 20.0);
+
+        // Ten DISTINCT words over six spanned days.
+        let reviews: Vec<ReviewEvent> = (0..10)
+            .map(|i| {
+                rev(&format!("w{i}"), "y", Direction::Comprehension, 3, (95 + i / 2) * DAY_MS)
+            })
+            .collect();
+        let deck2 = Deck::fold("es", &[], &reviews, w(), identity);
+        let tp = deck2.throughput_per_day(EPOCH + 100 * DAY_MS, 14, 20.0);
+        assert!((tp - 10.0 / 6.0).abs() < 1e-9, "10 words over 6 spanned days, got {tp}");
+    }
+
+    #[test]
+    fn the_deck_remembers_the_form_and_line_a_word_was_last_met_in() {
+        // A card is keyed and scheduled by lemma, which is the wrong thing to
+        // show: the learner heard `mía`, and `mío` is a word they may never
+        // have seen written. The fold carries the encounter back out so the
+        // prompt can be the form, in the sentence it arrived in.
+        let mut first = enc("mío", EncounterContext::Bare, None, DAY_MS);
+        first.surface = "mías".into();
+        first.source = Some("episode:Show/Ep1:line:12".into());
+        let mut latest = enc("mío", EncounterContext::Bare, None, 5 * DAY_MS);
+        latest.surface = "mía".into();
+        latest.source = Some("episode:Show/Ep2:line:412".into());
+
+        // A real lemmatizer, since the whole point is that the form the
+        // learner met differs from the lemma the card is keyed by.
+        let posesivo = |_: &TokenEncounter| Some("mío".to_string());
+        let deck = Deck::fold("es", &[first.clone(), latest.clone()], &[], w(), posesivo);
+        let seen = &deck.encountered_as["mío"];
+        // BOTH forms are kept, so successive reviews can rotate between them —
+        // a card that always prompts `mía` teaches `mía`, not `mío`.
+        assert_eq!(seen.len(), 2, "distinct forms must all be available to prompt with");
+        assert_eq!(seen[0].surface, "mía", "most recent first");
+        assert_eq!(seen[0].source.as_deref(), Some("episode:Show/Ep2:line:412"));
+        assert_eq!(seen[0].at_ms, EPOCH + 5 * DAY_MS);
+        assert_eq!(seen[1].surface, "mías");
+
+        // Meeting a form again refreshes THAT form's line rather than adding a
+        // duplicate — otherwise a word heard 500 times in one episode would
+        // rotate through 8 copies of the same surface.
+        let mut again = enc("mío", EncounterContext::Bare, None, 9 * DAY_MS);
+        again.surface = "mías".into();
+        again.source = Some("episode:Show/Ep3:line:7".into());
+        let deck = Deck::fold("es", &[first, latest, again], &[], w(), posesivo);
+        let seen = &deck.encountered_as["mío"];
+        assert_eq!(seen.len(), 2, "a repeat surface must not create a second slot");
+        assert_eq!(seen[0].surface, "mías");
+        assert_eq!(seen[0].source.as_deref(), Some("episode:Show/Ep3:line:7"));
+
+        // Bounded: a word met in many forms keeps the freshest few.
+        let many: Vec<_> = (0..20)
+            .map(|i| {
+                let mut e = enc("x", EncounterContext::Bare, None, (i + 1) * DAY_MS);
+                e.surface = format!("form{i}");
+                e
+            })
+            .collect();
+        let deck = Deck::fold("es", &many, &[], w(), |_| Some("x".to_string()));
+        assert_eq!(deck.encountered_as["x"].len(), MAX_FORM_VARIANTS);
+        assert_eq!(deck.encountered_as["x"][0].surface, "form19", "freshest kept");
+
+        // A source that addresses no line is still carried verbatim — whether
+        // it resolves is the client's problem, not the scheduler's.
+        let mut ambient = enc("perro", EncounterContext::Bare, None, DAY_MS);
+        ambient.source = Some("ambient:Spotify".into());
+        let deck = Deck::fold("es", &[ambient], &[], w(), identity);
+        assert_eq!(deck.encountered_as["perro"][0].source.as_deref(), Some("ambient:Spotify"));
+
+        // A word that reached the deck without any encounter has no form to
+        // show, and must not fabricate one.
+        assert!(Deck::fold("es", &[], &[], w(), identity).encountered_as.is_empty());
+    }
+
+    #[test]
+    fn relearning_a_lapsed_word_does_not_inflate_throughput() {
+        // Anki-style relearning re-shows a word you pressed Again on, so one
+        // word can be graded several times in a sitting. Counting each grade
+        // would make failing MORE improve your apparent pace — which then
+        // shortens `t_alt` and reshuffles urgency. Throughput means distinct
+        // words cleared per day.
+        // NOTE: `rev()` rebases onto EPOCH itself — this offset must stay raw.
+        let day = 95 * DAY_MS;
+        let once = vec![rev("ir", "to go", Direction::Comprehension, 3, day)];
+        let relearned = vec![
+            rev("ir", "to go", Direction::Comprehension, 1, day),
+            rev("ir", "to go", Direction::Comprehension, 1, day + 60_000),
+            rev("ir", "to go", Direction::Comprehension, 3, day + 300_000),
+        ];
+
+        let a = Deck::fold("es", &[], &once, w(), identity)
+            .measured_throughput_per_day(EPOCH + 95 * DAY_MS, 14)
+            .expect("history exists");
+        let b = Deck::fold("es", &[], &relearned, w(), identity)
+            .measured_throughput_per_day(EPOCH + 95 * DAY_MS, 14)
+            .expect("history exists");
+        assert_eq!(a, b, "three grades of one word is still one word cleared");
+    }
+
+    #[test]
+    fn a_same_session_repeat_barely_moves_stability() {
+        // Why storing the repeat is safe. FSRS-4.5's stability_increase carries
+        // an `exp(w10·(1−r)) − 1` factor, and minutes after a review r ≈ 0.9996,
+        // so that factor is ~0 and SInc ≈ 1. NOT exactly 1 — r is not exactly 1
+        // and the difficulty update feeds back in — so three extra grades move
+        // stability by about a third of a percent. Small enough that a
+        // relearning loop cannot inflate memory strength, but worth pinning as
+        // a bound rather than claiming a zero the maths does not deliver.
+        let day = 95 * DAY_MS;
+        let base = vec![rev("ir", "to go", Direction::Comprehension, 3, day)];
+        let mut repeated = base.clone();
+        for i in 1..=3 {
+            repeated.push(rev("ir", "to go", Direction::Comprehension, 3, day + i * 120_000));
+        }
+
+        let stability_of = |reviews: &[ReviewEvent]| {
+            let deck = Deck::fold("es", &[], reviews, w(), identity);
+            deck.cards[&("ir".to_string(), Direction::Comprehension)]
+                .senses
+                .values()
+                .next()
+                .expect("a sense")
+                .stability
+        };
+        let one = stability_of(&base);
+        let many = stability_of(&repeated);
+        let drift = (many - one).abs() / one;
+        assert!(
+            drift < 0.01,
+            "three extra same-session grades moved stability {one} → {many} ({:.2}%)",
+            drift * 100.0
+        );
+    }
+
+    #[test]
+    fn histogram_bins_cover_all_candidates() {
+        let mut encounters = Vec::new();
+        for i in 0..8 {
+            encounters.push(enc(
+                &format!("w{i}"),
+                EncounterContext::Glossed,
+                Some(&format!("g{i}")),
+                (i as i64 + 1) * DAY_MS,
+            ));
+        }
+        let deck = Deck::fold("es", &encounters, &[], w(), identity);
+        let (backlog, bins) =
+            urgency_histogram(&deck, Direction::Comprehension, EPOCH + 40 * DAY_MS, 20.0, 4, |_| false);
+        assert_eq!(bins.len(), 4);
+        assert_eq!(bins.iter().map(|b| b.count).sum::<u64>(), 8);
+        assert!(backlog > 0);
+    }
+
+    // ---- wire format ------------------------------------------------------
+
+    #[test]
+    fn review_event_serde_matches_db_strings() {
+        let r = ReviewEvent::new("es", "llevar", "to carry", Direction::Production, 3);
+        let json = serde_json::to_string(&r).unwrap();
+        assert!(json.contains(r#""direction":"production""#), "json: {json}");
+        assert!(json.contains(r#""senseKey":"carry""#), "json: {json}");
+        assert!(json.contains(r#""gloss":"to carry""#), "json: {json}");
+        assert!(json.contains(r#""rating":3"#), "json: {json}");
+        let back: ReviewEvent = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, r);
+        for d in [Direction::Comprehension, Direction::Production] {
+            assert_eq!(Direction::parse(d.as_str()), Some(d));
+        }
+    }
+}
+
+

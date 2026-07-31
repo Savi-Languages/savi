@@ -241,6 +241,18 @@ button {
   font-size: 13px;
 }
 
+.show-filter {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--accent-dim);
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+}
+
 .lang-chip {
   text-transform: uppercase;
   font-size: 11px;
@@ -1314,4 +1326,387 @@ button {
 
 .web-signout:hover {
   color: var(--text);
+}
+
+/* ── Reviewer (SV-20) ─────────────────────────────────────────────────── */
+
+.field-hint {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.field input[type="range"] {
+  width: 100%;
+  height: 28px;
+  accent-color: var(--accent);
+  margin: 0;
+}
+
+.review-setup {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 18px;
+  padding: 20px;
+  max-width: 420px;
+  width: 100%;
+  margin: 0 auto;
+  box-sizing: border-box;
+}
+
+.review-modes {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+}
+
+.review-mode-hint {
+  margin: -8px 0 0;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.review-size {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.review-size input[type="range"] {
+  height: 32px;
+  accent-color: var(--accent);
+  margin: 0;
+}
+
+.review-backlog {
+  margin: 0;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.review-stage {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 14px;
+  padding: 12px 16px calc(env(safe-area-inset-bottom) + 16px);
+  max-width: 480px;
+  width: 100%;
+  margin: 0 auto;
+  box-sizing: border-box;
+}
+
+.review-progress {
+  /* The counter stays optically centred; undo sits to its right without
+     shifting it, so the number doesn't jump when the button appears after
+     the first rating. */
+  position: relative;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.review-undo {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  white-space: nowrap;
+  background: none;
+  border: none;
+  padding: 4px 8px;
+  min-height: 32px;
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+  border-radius: 8px;
+}
+
+.review-undo:hover {
+  color: var(--text);
+  background: var(--surface-2);
+}
+
+.review-card {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 24px 16px;
+  min-height: 220px;
+  text-align: center;
+}
+
+.review-front-word {
+  font-size: 34px;
+  font-weight: 700;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+/* The sentence the word was last met in. Deliberately quiet: it is context for
+   the headword, not a second thing to read. Sized so a long subtitle line
+   still fits without pushing the rating buttons off a phone screen. */
+.review-context-line {
+  margin: 14px auto 0;
+  max-width: 34em;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* The line's own play button sits inline, at the end of the sentence, so it
+   reads as part of the line rather than as another control competing with the
+   word's. */
+.review-context-line .review-replay {
+  vertical-align: -3px;
+  opacity: 0.75;
+}
+
+/* The form actually heard — `mía` where the headword is `mío`. The whole point
+   of showing the line, so it carries the emphasis. */
+.review-context-surface {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.review-front-glosses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: center;
+  font-size: 22px;
+  font-weight: 650;
+}
+
+.review-answer-word {
+  font-size: 30px;
+  font-weight: 700;
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+
+.review-flip-hint {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.review-senses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: center;
+  width: 100%;
+}
+
+.review-sense {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--surface-2);
+  border: 2px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 14px;
+  font-size: 18px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.review-sense.focused {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+/* Marks a gloss written from the lemma alone, with no line of context —
+   renamed from `.review-ai-badge`, whose label described provenance rather
+   than the caveat the reader needs. Lower-case and quiet: it is a footnote on
+   the definition, not a feature to advertise. */
+.review-generic-badge {
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 0 5px;
+  cursor: help;
+}
+
+/* Deleting an episode is irreversible, so the control is quiet until armed:
+   a dim icon that only becomes a labelled, coloured button on the first
+   click. Sized to the same 32px rhythm as the takes/download buttons beside
+   it so the row doesn't reflow when it changes shape. */
+.episode-delete {
+  flex: none;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  opacity: 0.45;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.episode-delete:hover {
+  opacity: 1;
+  background: var(--surface-2);
+}
+
+.episode-delete.confirm {
+  opacity: 1;
+  color: var(--danger);
+  border-color: var(--danger);
+  font-size: 12px;
+}
+
+.episode-delete.error {
+  opacity: 1;
+  color: var(--danger);
+  border-color: var(--danger);
+  font-weight: 700;
+}
+
+.review-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: center;
+}
+
+.review-focus-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.review-grades {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  width: 100%;
+}
+
+.grade-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 10px 4px;
+  min-height: 56px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.grade-key {
+  font-size: 11px;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0 5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.grade-btn.grade-1 { border-bottom: 3px solid #ff6b6b; }
+.grade-btn.grade-2 { border-bottom: 3px solid var(--flag); }
+.grade-btn.grade-3 { border-bottom: 3px solid var(--accent); }
+.grade-btn.grade-4 { border-bottom: 3px solid #6bd98a; }
+
+.review-summary {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 20px;
+  text-align: center;
+}
+
+.review-summary h2 {
+  margin: 0;
+  font-size: 22px;
+}
+
+.review-summary-total {
+  margin: 0;
+  color: var(--muted);
+}
+
+.review-summary-grades {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 15px;
+}
+
+.review-summary-grades li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.grade-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.grade-dot.grade-1 { background: #ff6b6b; }
+.grade-dot.grade-2 { background: var(--flag); }
+.grade-dot.grade-3 { background: var(--accent); }
+.grade-dot.grade-4 { background: #6bd98a; }
+
+.review-summary-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: center;
+  margin-top: 8px;
+}
+
+/* Flashcard audio replay (SV-22): sits inline with the target-language word,
+   sized to stay a comfortable tap target without crowding the card. */
+.review-replay {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  margin-left: 0.5em;
+  padding: 6px;
+  min-height: 34px;
+  min-width: 34px;
+  border-radius: 999px;
+  color: var(--muted);
+  background: var(--surface-2);
+}
+.review-replay:hover {
+  color: var(--accent);
 }

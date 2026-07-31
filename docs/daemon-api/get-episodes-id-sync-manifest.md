@@ -2,7 +2,7 @@
 
 > New here? See the [concepts primer](../README.md).
 
-> Everything the client's Drive-upload loop needs about one episode: the durable identity (`captureId`), the capture-activity/quiescence signals, and per-file sizes + **MD5s** — Drive reports `md5Checksum` for uploads, so the client verifies the whole disk→webview→Drive chain byte-for-byte before asking the daemon to [delete](./delete-episodes-id.md). The daemon stays Drive-unaware: it serves bytes and checksums; all cloud I/O is the client's.
+> Everything the client's Drive-upload loop needs about one episode: the durable identity (`captureId`), the capture-activity signal, and per-file sizes + **MD5s** — Drive reports `md5Checksum` for uploads, so the client verifies the whole disk→webview→Drive chain byte-for-byte before asking the daemon to [delete](./delete-episodes-id.md). The daemon stays Drive-unaware: it serves bytes and checksums; all cloud I/O is the client's.
 
 - **Surface:** daemon (savi-daemon)
 - **Auth:** LAN token or owner JWT (standard daemon auth)
@@ -42,7 +42,7 @@ Path params: `id` — the library-relative episode id (`Show/Ep` or flat), perce
 | --- | --- |
 | `captureId` | The **durable** episode identity (deterministic per real-world episode; never recycled, unlike the path-shaped `episodeId`, which returns to the free pool after deletion). Drive files are keyed on this. `null` for legacy flat ingests — the client substitutes `ingest:<episodeId>`. |
 | `capturing` | A capture session is open for this episode right now — do not sync. |
-| `lastTakeAtMs` | Wall-clock time of the newest take; the client skips episodes with a take newer than its quiescence window (~10 min): a just-captured episode is probably still being watched. |
+| `lastTakeAtMs` | Wall-clock time of the newest take (display/telemetry). The client no longer waits on it: a just-finished episode syncs immediately, because a later re-capture [merges the cloud copy back](./post-episodes-id-takes-import.md) instead of being clobbered by it. |
 | `files[].kind` | `audio` (deliverable `.m4a`) \| `sidecar` (transcript JSON) \| `subtitles` (raw track, only with a take store) \| `recap` (reel, only if built). Missing artifacts are omitted, not errored. |
 | `files[].md5` | Lowercase hex, streaming-computed per request off the request thread. |
 

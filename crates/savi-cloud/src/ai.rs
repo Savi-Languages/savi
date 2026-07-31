@@ -535,6 +535,21 @@ fn run_translate(ai: &AiState, req: &TranslateRequest) -> Option<TranslateRespon
     })
 }
 
+/// SV-20 fallback gloss: a short English label for a single word with no
+/// stored gloss history (context-free v1 — the encounter's line text is not
+/// stored in the cloud; see docs/review-algorithm.md → Future work). Runs the
+/// same DeepL-first chain as `/v2/ai/translate`. Blocking — call from
+/// `spawn_blocking`.
+pub fn gloss_word(ai: &AiState, source_lang: &str, word: &str) -> Option<String> {
+    let req = TranslateRequest {
+        text: word.to_string(),
+        target_lang: "en".to_string(),
+        source_lang: Some(source_lang.to_string()),
+        context: None,
+    };
+    run_translate(ai, &req).map(|r| r.text.trim().to_string()).filter(|t| !t.is_empty())
+}
+
 fn translate_messages(
     text: &str,
     target_lang: &str,

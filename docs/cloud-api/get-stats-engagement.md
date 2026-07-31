@@ -1,0 +1,93 @@
+# `GET /v2/stats/engagement`
+
+> New here? See the [concepts primer](../README.md).
+
+> Engaged learning time for the authenticated user, folded into fixed **UTC** buckets and totalled by activity kind. The Level-2 read over the [`engagement_sessions`](../database/engagement_sessions.md) stream (SV-21).
+
+- **Surface:** cloud (savi-cloud)
+- **Auth:** Supabase JWT as `Authorization: Bearer <jwt>`
+- **Handler:** `crates/savi-cloud/src/routes.rs::get_stats_engagement`
+
+## ⚠️ This endpoint knows nothing about calendars
+
+It accepts a half-open window of **UTC instants** and answers with **UTC buckets**. It never accepts a timezone, never performs calendar arithmetic, and never returns a date string. Cutting local days out of the buckets is the **client's** job — `packages/ui/src/lib/localDays.ts` does it with `Intl` and a real IANA zone.
+
+That split is deliberate. A fixed UTC offset (`-180`) cannot express DST, so any window spanning a transition would bucket the earlier days wrong; and resolving a real zone server-side would mean shipping a tzdata copy inside the binary that silently goes stale between deploys. The platform's own tz database is always current and handles half-hour zones and historical rule changes for free.
+
+## Request
+
+Path params: none.
+
+| Query | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `fromMs` | integer (i64) | **yes** | Window start, epoch ms (UTC). **Inclusive.** |
+| `toMs` | integer (i64) | **yes** | Window end, epoch ms (UTC). **Exclusive.** Must be `> fromMs`, and the window may not exceed **730 days**. |
+| `lang` | string | no | Language filter; omitted = every language. |
+| `bucketMs` | integer (i64) | no | Bucket width; defaults to `900000` (15 minutes). Must be positive. |
+
+**Why 15 minutes by default.** Every UTC offset in real-world use is a whole multiple of 15 minutes (+05:30 India, +05:45 Nepal, +12:45 Chatham, −03:00 Argentina), so a local midnight always falls exactly on a bucket boundary. That makes the client's day-cutting lossless for every zone. Pick a coarser `bucketMs` only if you know your consumer never cuts days.
+
+The client computes `fromMs`/`toMs` from its **own local midnights** rather than asking for "the last 30 days" — "a day" is a client-side concept here.
+
+## Response
+
+| Status | Meaning |
+| --- | --- |
+| `200 OK` | Report body below. |
+| `400 Bad Request` | `toMs <= fromMs`, a window over 730 days, or a non-positive `bucketMs`. |
+| `401 Unauthorized` | Missing/invalid JWT. |
+| `500 Internal Server Error` | Store failure. |
+
+```json
+{
+  "buckets": [
+    { "bucketStartMs": 1753189200000, "kind": "watch",  "engagedMs": 180000 },
+    { "bucketStartMs": 1753189200000, "kind": "listen", "engagedMs": 90000 },
+    { "bucketStartMs": 1753190100000, "kind": "watch",  "engagedMs": 30000 }
+  ],
+  "bucketMs": 900000,
+  "totals": {
+    "flashcardMs": 0,
+    "watchMs": 210000,
+    "relistenMs": 0,
+    "listenMs": 90000,
+    "ambientMs": 0
+  },
+  "topSources": [
+    { "source": "watch:netflix:80209013", "kind": "watch",  "engagedMs": 210000 },
+    { "source": "watch:netflix:80209013", "kind": "listen", "engagedMs": 90000 }
+  ]
+}
+```
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `buckets` | array | One entry per `(bucketStartMs, kind)` pair with time in it. **Sparse** — empty buckets are absent, so the client zero-fills what it renders. Ordered by `(bucketStartMs, kind)`. |
+| `bucketMs` | integer | The width actually used (echoes the request or the default). |
+| `totals` | `EngagementByKind` | Window totals per kind. Explicit fields, not a map, so a sixth kind is a compile error in every consumer rather than a silent zero. |
+| `topSources` | array | Heaviest provenances, engaged-ms descending, capped at 20. Sessions with no `source` are omitted. |
+
+Note in the example that **one episode appears twice**, as `watch` and as `listen`. That is correct and is the point of the split: the user watched it with the tab focused, then let it play while doing something else. `kind` is the *depth* axis, `source` the *method* axis.
+
+## Behaviour
+
+- Reads sessions whose `startedAtMs` falls in `[fromMs, toMs)` and folds them via savi-core's `bucket_over` / `totals_over` / `top_sources_over`. Level 2 lives in savi-core so the daemon and the cloud cannot diverge — and so the fold is unit-testable without a database.
+- **Day attribution.** A session's whole `engagedMs` is credited to the bucket containing its `startedAtMs`, never split across a boundary. The 5-minute `MAX_SESSION_MS` cap bounds the resulting error at a local midnight to 5 minutes; proportional splitting is not worth the complexity.
+- **Two readings of "what day was that?"** Each session also stores the device's `tzOffsetMin` at capture time, so a client can render either *"the local day where I am now"* or *"the local day where I was then"*. The second is only possible because the offset was recorded at capture — it cannot be reconstructed afterwards, which is why the column exists. `foldToLocalDays(..., { mode })` selects.
+- **The 730-day ceiling** is the one unbounded-work surface here, so it is enforced rather than assumed of well-behaved clients.
+- **Unrelated but worth knowing:** `exposureDays` on the words report predates this and still counts **UTC** days, so the two surfaces can disagree about a late-evening session west of UTC.
+
+## Per-app reclassification
+
+Sessions with `kind: "ambient"` whose `source` (`ambient:<bundleId>`) matches the user's `engagement.deliberateApps` setting are reported as **`flashcard`** instead — deliberate practice rather than background listening.
+
+The OS tap hears an app; it cannot tell a drill from a playlist, so the user names the deliberate ones. The setting is a **comma-separated string** (the settings store decomposes values into typed scalar leaves and rejects arrays), matched case-insensitively as a **bundle-id prefix**, so `com.rosettastone` covers every app that vendor ships.
+
+This is a read-time projection: stored events are never rewritten, so editing the list re-reads existing history rather than migrating it. `topSources` keeps the original `ambient:` provenance, which is how you can still see *which* app the time came from.
+
+## Related
+
+- [`engagement_sessions`](../database/engagement_sessions.md) — the table
+- [`POST /v2/events`](post-events.md) — how sessions get here
+- [`POST /v2/events/session`](../daemon-api/post-events-session.md) — the daemon-side write
+- `packages/ui/src/lib/localDays.ts` — the only place local days are computed

@@ -11,9 +11,12 @@ pub mod auth;
 pub mod crypto;
 pub mod drive;
 pub mod error;
+pub mod frequency;
 pub mod google;
+pub mod posters;
 pub mod routes;
 pub mod store;
+pub mod supersense;
 
 use std::sync::Arc;
 
@@ -39,6 +42,9 @@ pub struct AppState {
     /// configured, in which case every /v2/ai route answers 501. This is the
     /// sole place API keys live (SV-16).
     pub ai: Option<Arc<ai::AiState>>,
+    /// Show-artwork lookup; `None` when TMDB_READ_TOKEN isn't set, in which
+    /// case /v2/posters answers 501 and clients use generated tiles.
+    pub posters: Option<Arc<posters::PosterState>>,
 }
 
 pub fn build_router(state: Arc<AppState>) -> Router {
@@ -58,7 +64,24 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // (synthesis, word detail, stats) follow the same shape.
         .route("/v2/words/{lang}/report", get(routes::get_words_report))
         .route("/v2/words/{lang}/buckets", get(routes::get_words_buckets))
+        // Lexical coverage by frequency band (SV-22). Separate from /report,
+        // which is a hot path on every gloss decision.
+        .route("/v2/words/{lang}/distribution", get(routes::get_words_distribution))
         .route("/v2/words/mark-known", post(routes::post_mark_known))
+        // SV-20 reviewer: urgency-ranked sessions, the SV-22 overview
+        // histogram, and the per-lemma proficiency map that drives the
+        // extension's glossing decision. Ratings flow through POST /v2/events
+        // (the `reviews` stream) — no dedicated write route.
+        .route("/v2/review/{lang}/session", get(routes::get_review_session))
+        .route("/v2/review/{lang}/overview", get(routes::get_review_overview))
+        .route("/v2/words/{lang}/proficiency", get(routes::get_words_proficiency))
+        .route("/v2/words/{lang}/list", get(routes::get_words_list))
+        // Engaged learning time (SV-21). UTC buckets only — day cutoffs are
+        // the client's job, where the real timezone lives.
+        .route("/v2/stats/engagement", get(routes::get_stats_engagement))
+        // Show artwork for the Re-listen grid (SV-22). Cached globally —
+        // a poster is a fact about the show, not about a user.
+        .route("/v2/posters", get(routes::get_posters))
         // Mutable per-user settings (LWW) — the one deliberate exception to the
         // append-only event model. Roams UI prefs (e.g. audioSync) across devices.
         .route("/v2/settings", get(routes::get_settings))
@@ -79,7 +102,24 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/drive/status", get(drive::get_status))
         .route("/v2/drive", delete(drive::delete_drive))
         .layer(cors_layer())
+        // Outermost: EVERY response — success, error, CORS preflight — leaves
+        // with `Cache-Control: no-store` (see `stamp_no_store`).
+        .layer(axum::middleware::map_response(|r: axum::response::Response| async {
+            stamp_no_store(r)
+        }))
         .with_state(state)
+}
+
+/// Stamp `Cache-Control: no-store` on a response. The Firebase `/v2` proxy
+/// fronts this API with a CDN that may cache responses lacking cache headers
+/// (keyed per encoding/origin variant) — during one bad deploy window it
+/// cached transient 404s and kept serving them to browsers after the fix.
+/// API responses are per-user and never cacheable; say so on every response.
+fn stamp_no_store(mut response: axum::response::Response) -> axum::response::Response {
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
 }
 
 /// Firebase Hosting origins this project owns — the live site and its ephemeral
@@ -123,6 +163,17 @@ fn cors_layer() -> CorsLayer {
         }))
         .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE])
         .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
+}
+
+#[cfg(test)]
+mod no_store_tests {
+    use super::*;
+
+    #[test]
+    fn every_response_is_stamped_no_store() {
+        let response = stamp_no_store(axum::response::Response::new(axum::body::Body::empty()));
+        assert_eq!(response.headers().get(header::CACHE_CONTROL).unwrap(), "no-store");
+    }
 }
 
 #[cfg(test)]

@@ -17,13 +17,18 @@ tauri-build = { version = "2.6.2", features = [] }
 [dependencies]
 # savi-core is reached transitively through savi-daemon (which now owns the
 # tap + stats the shell uses); no direct dependency needed.
-savi-daemon = { path = "../../../crates/savi-daemon" }
+# `whisper` enables ambient transcription (whisper.cpp, Metal) in shipping
+# builds; the daemon's own fast test loop builds without it.
+savi-daemon = { path = "../../../crates/savi-daemon", features = ["whisper"] }
 tauri = { version = "2.11.2", features = ["tray-icon"] }
 # Webview-CORS-free HTTP: the client's cloud + daemon requests run Rust-side.
 tauri-plugin-http = "2"
 # Open the Google Drive OAuth consent URL in the SYSTEM browser (Google blocks
 # consent inside embedded webviews).
 tauri-plugin-opener = "2"
+# One-time background fetch of the whisper model (the daemon stays
+# network-silent by design, so this lives in the shell).
+ureq = "2"
 serde = { workspace = true }
 serde_json = { workspace = true }
 base64 = "0.22"

@@ -40,3 +40,26 @@
 - [`POST /v2/events`](./post-events.md) — the idempotent batch sync (client-UUID keyed)
 - [`GET /v2/words/{lang}/report`](./get-words-lang-report.md) — where these exposures surface
 - daemon `POST /v2/events/heard` — the local-episode equivalent (tokenizes from the sidecar)
+
+## Encounter context (0.28.0)
+
+Three optional fields let a caller say what KIND of exposure a line was:
+
+| Field | Meaning |
+| --- | --- |
+| `encounterContext` | Applied to every token in `text`. Absent = `bare` — what playback exposure has always meant, and what older clients send. |
+| `focusSurface` | One token to treat differently, matched case-insensitively against the analyzer's surface. |
+| `focusContext` | The context for `focusSurface`. Ignored without it. |
+
+The reviewer uses all three. Playing a card's example line posts the line with
+`encounterContext: "line_incidental"` and names the card's own word as
+`focusSurface` with `focusContext: "review_audio"` — so the words that merely
+co-occurred are recorded as the shallow exposure they were, while the word the
+learner was actually attending to is recorded as heard. Playing just the word
+posts it as a one-word `text` with `review_audio`.
+
+**Every play is one encounter, deliberately not deduplicated.** Hearing a word
+twice is hearing it twice; massed repetition is discounted where it can be
+weighed (retrievability is ~1 immediately after a play, so the stability gain
+collapses), rather than thrown away at capture time where the log could never
+recover it.

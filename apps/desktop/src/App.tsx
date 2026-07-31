@@ -5,6 +5,7 @@ import { AuthGate, App as SaviApp, createAuthClient } from "@savi/ui";
 import type { Session } from "@savi/ui";
 import { provisionDaemonTrust } from "./daemon-auth";
 import { startDriveSyncLoop } from "./driveSync";
+import { startFragmentMigration } from "./fragmentMigration";
 import { startPushLoop } from "./sync";
 
 // Drive OAuth consent must open in the SYSTEM browser (Google rejects embedded
@@ -43,6 +44,10 @@ function SignedIn({ session, onSignOut }: { session: Session; onSignOut: () => v
   // The Drive upload loop: gated on the audioSync setting, so it no-ops until
   // the user turns sync on (same early return as offline/opted-out).
   useEffect(() => startDriveSyncLoop(), []);
+  // One-off: bring already-synced Drive audio to the fragmented format
+  // (0.29.0). Runs itself once per Drive connection and is a no-op after
+  // that — see fragmentMigration.ts for why it cannot be a shell script.
+  useEffect(() => startFragmentMigration(), []);
   useEffect(() => {
     void provisionDaemonTrust(session);
   }, [session]);

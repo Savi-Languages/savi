@@ -16,10 +16,13 @@ JSON body (camelCase):
 | --- | --- | --- | --- |
 | `encounterIds` | string[] | no | `token_encounters` ids the cloud accepted. Defaults to `[]`. |
 | `actionIds` | string[] | no | `learning_actions` ids the cloud accepted. Defaults to `[]`. |
+| `sessionIds` | string[] | no | `engagement_sessions` ids the cloud accepted. Defaults to `[]`. |
 
 ```json
-{ "encounterIds": ["e1", "e2"], "actionIds": ["a1"] }
+{ "encounterIds": ["e1", "e2"], "actionIds": ["a1"], "sessionIds": ["s1"] }
 ```
+
+> Ack **every** stream the drain counted. Rows a client pushes but never acks stay `pending` forever, and since the desktop drains in a loop until a cycle moves zero rows, an un-acked stream turns that loop into a spin.
 
 ## Response
 
@@ -35,7 +38,7 @@ JSON body (camelCase):
 
 ## Behaviour
 
-Sets `sync_status = 'synced'` on the given ids via `EventStore::mark_encounters_synced` + `mark_actions_synced`. Idempotent: acking an already-synced or unknown id is a no-op, so a retried ack is safe. The client calls this only AFTER the cloud's [`POST /v2/events`](../cloud-api/post-events.md) returns OK; if the client crashes before acking, the rows stay `pending` and re-push next drain (the cloud dedupes on UUID).
+Sets `sync_status = 'synced'` on the given ids via `EventStore::mark_encounters_synced` + `mark_actions_synced` + `mark_sessions_synced`. Idempotent: acking an already-synced or unknown id is a no-op, so a retried ack is safe. The client calls this only AFTER the cloud's [`POST /v2/events`](../cloud-api/post-events.md) returns OK; if the client crashes before acking, the rows stay `pending` and re-push next drain (the cloud dedupes on UUID).
 
 ## Related
 

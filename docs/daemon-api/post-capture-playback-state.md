@@ -1,0 +1,124 @@
+# `POST /v2/capture/playback-state`
+
+> Segment cuts (media time + rate) from the extension, slicing the daemon's own tap recording — the SV-18 replacement for the webm chunk stream.
+
+> New here? See the [concepts primer](../README.md).
+
+- **Surface:** daemon (savi-daemon, localhost)
+- **Auth:** daemon bearer token (`Authorization: Bearer <token>` or `?token=`)
+- **Handler:** `crates/savi-daemon/src/lib.rs::post_capture_playback_state`
+
+## Request
+
+JSON body (`PlaybackStateBody`):
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `captureId` | string | Yes | From [`capture/start`](./post-capture-start.md). |
+| `seq` | number | Yes | Strictly-increasing per-capture batch counter (the extension persists it across service-worker restarts). Guards HTTP reordering/retries: a batch with `seq <= last applied` is dropped WHOLE. |
+| `ops` | array | Yes | The extension's `SaviSegmentOp` wire shape, verbatim: `{"op": "segment-start", "segment": {"segmentId", "mediaTimeMs", "rate"}}` \| `{"op": "segment-end"}`. |
+
+```json
+{
+  "captureId": "netflix_81932329",
+  "seq": 7,
+  "ops": [
+    { "op": "segment-start", "segment": { "segmentId": "s3", "mediaTimeMs": 812400, "rate": 1.25 } },
+    { "op": "segment-end" }
+  ]
+}
+```
+
+## Response
+
+| Status | Meaning |
+| --- | --- |
+| `200 OK` | Body below — including accepted-but-stale, audio-off no-ops, and unknown sessions (`sessionGone`). |
+| `401 Unauthorized` | Missing/wrong token. |
+| `500 Internal Server Error` | Manifest write failure. |
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `ok` | bool | False when the batch was dropped as stale — or the session is gone. |
+| `staleSeq` | bool | True when dropped for `seq <= last`. |
+| `sessionGone` | bool | The daemon no longer knows this session (orphan-sweep auto-finish after ~90 min idle, or a daemon restart). Not an error: the extension clears its bookkeeping and restarts the capture — the new take merges with whatever was already finished. |
+| `audio` | string | `recording` (tap live) \| `idle` (engine thread stopped — watchdog) \| `off` (audio was never armed for this session: disabled/legacy/unavailable). |
+
+## Behaviour
+
+Each `segment-start` registers a `<segmentId>.wav` segment in the session manifest (`CaptureManager::begin_local_segment` — the daemon-owned analog of `chunk`'s first-chunk branch; idempotent on `segmentId`) and tells the capture-audio engine to route tap samples into that file; `segment-end` closes it. A `segment-start` implicitly closes any open segment, so a lost `segment-end` self-heals. Samples arriving with no open segment are dropped immediately — pause/seek gaps never enter the audio, and memory stays bounded across multi-hour sessions.
+
+The engine's 10-minute inactivity watchdog stops the tap when nothing is open (user paused and walked away); this route **re-arms** it (seq state preserved) when ops resume. Sessions whose audio was never armed (`audio: false` / legacy / unavailable at start) accept ops as a no-op (`audio: "off"`) so the extension's send loop needs no special-casing.
+
+The tap hears the browser's (possibly rate-shifted) output in wall-clock time exactly as the old tab-capture MediaRecorder did, so the downstream first-listen-wins stitch and `atempo(1/rate)` tempo correction are unchanged. Wav and legacy webm segments coexist in one session.
+
+## Related
+
+- [`POST /v2/capture/start`](./post-capture-start.md) — arms the recording (`audio: true`)
+- [`POST /v2/capture/chunk`](./post-capture-chunk.md) — the legacy extension-recorded path this replaces
+- [`POST /v2/capture/finish`](./post-capture-finish.md) — stitch and store
+
+## Boundary ops are retried, and why that matters (0.32.2)
+
+The extension now retries delivery of segment-start/segment-end ops instead of
+firing and forgetting.
+
+These are **not advisory**. A dropped `segment-end` is not a hint the stitcher
+can paper over, because nothing else tells the daemon that playback stopped:
+
+- this route carries no `playing` flag — only ops;
+- the recorder's inactivity watchdog fires only when **no segment is open**, so
+  an abandoned open segment records indefinitely;
+- a take's coverage is `media_start + audio_ms * rate`, so that silence is
+  then claimed as *covered audio*.
+
+One real episode ended up **48% digital silence**, with 229 of its 469 lines
+promising audio that did not exist. MV3 suspends the extension's service worker
+routinely and `sendMessage` rejects while it tears down — which is exactly when
+a pause op is likely to be sent.
+
+Re-applying a batch is safe: `begin_local_segment` is idempotent on
+`segmentId`, and an end with nothing open is a no-op.
+
+**Still true, and worth fixing separately:** the daemon cannot self-heal an
+abandoned segment. It has no liveness signal for an open one, and closing it
+unilaterally would truncate legitimately long continuous playback. A rolling
+segment cap (close and immediately reopen a continuation) is the shape that
+would fix it without losing audio.
+
+## The open segment is re-asserted every 5 s (0.33.0)
+
+Retrying delivery narrows the window for a lost op; it cannot recover from one
+that was already lost. After a dropped `segment-start` the segmenter has no
+reason to emit anything further until the next pause or seek — so **continuous
+watching goes unrecorded indefinitely**, and after `WATCHDOG` (10 min) with
+nothing open the tap stops altogether.
+
+Measured on a real 42-minute episode: two independently finished takes, one
+minute apart, each missing the SAME contiguous ~20.4 minutes starting at
+~13:00. Coverage 44% and 36%.
+
+The extension now repeats the currently-open segment on `timeupdate`,
+throttled to one op every 5 seconds. The daemon treats a `Begin` for the
+segment it already has open as a **no-op**, so the keepalive cannot close or
+truncate the wav — without that, the safety net would shred a capture into
+5-second files. A `Begin` for a *different* segment still implicitly closes the
+previous one, which is how a lost `segment-end` self-heals.
+
+This bounds the cost of any single dropped op to about 5 seconds.
+
+## Liveness: an abandoned segment is closed (0.33.0)
+
+The keepalive gives the daemon something it never had — a way to tell a client
+that is still watching from one that has gone. If an open segment hears nothing
+for **60 s**, the recorder closes it.
+
+Without this the tap records into the abandoned segment until the session is
+finished, and `media_start + audio_ms * rate` claims all of it as covered
+audio. That is how an episode reached 48% digital silence.
+
+**Armed adaptively.** The timeout applies only after a client has repeated its
+open segment at least once, proving it speaks the keepalive protocol. An older
+extension paired with a newer daemon therefore keeps its previous behaviour
+rather than having every capture chopped a minute in — version skew here would
+be worse than the bug.

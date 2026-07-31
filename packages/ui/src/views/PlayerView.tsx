@@ -4,6 +4,8 @@ import type { LibraryEpisode } from "../lib/driveLibrary";
 import { formatDuration } from "../lib/format";
 import { describeError } from "../lib/api";
 import { daemonApi as api, drainSoon, positions, queue } from "../lib/instances";
+import { useAppLang } from "../lib/appLang";
+import { useEngagementClock } from "../lib/useEngagementClock";
 import { PlaybackTracker } from "../lib/playbackTracker";
 import { resumePositionMs } from "../lib/playbackPosition";
 import { wordClass } from "../lib/annotation";
@@ -69,6 +71,23 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   } | null>(null);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const appLang = useAppLang();
+  // Backgrounding audio is still relistening — unlike video, nothing is
+  // lost by not looking at it — so foreground and background agree.
+  const engagement = useEngagementClock({
+    kind: "relisten",
+    backgroundKind: "relisten",
+    lang: episode.lang ?? appLang,
+    source: `relisten:${episode.id}`,
+    playing: () => {
+      const a = audioRef.current;
+      return a !== null && !a.paused && !a.ended && a.readyState >= 2;
+    },
+    // Sitting on a loaded-but-unstarted episode, or on one that has finished,
+    // is not relistening — even with the tab focused and the mouse moving.
+    everPlayed: () => (audioRef.current?.played.length ?? 0) > 0,
+    ended: () => audioRef.current?.ended ?? false,
+  });
   const trackerRef = useRef<PlaybackTracker | null>(null);
   const linesRef = useRef<SidecarLine[]>([]);
   const lineElsRef = useRef(new Map<number, HTMLElement>());
@@ -129,7 +148,14 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
                   lang: episode.lang ?? "und",
                   text: line.text,
                   source: `episode:${episode.id}:line:${line.index}`,
-                  occurredAtMs: Math.round(atMs),
+                  // WALL CLOCK, not `atMs`. `atMs` is the playback position —
+                  // correct for `mediaTimeMs` above, catastrophic here: an
+                  // encounter stamped 1.7 s after the epoch makes the next real
+                  // one look 56 years later, which drives retrievability to 0,
+                  // the FSRS stability increase to enormous, and marks the word
+                  // permanently Known. That is what put `usar` and `pañuelo` in
+                  // the known list having been met a handful of times.
+                  occurredAtMs: Date.now(),
                 });
           void enqueued.then(drainSoon);
         });
@@ -172,6 +198,11 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   const sample = useCallback(() => {
     const audio = audioRef.current;
     if (!audio) return;
+    // Engaged time (SV-21). Sampled here as well as on the clock's own
+    // interval: backgrounded audio is the whole point of `relisten`, and iOS
+    // Safari can freeze a hidden tab's timers while the media pipeline keeps
+    // firing. Extra ticks are free — credit comes from the delta, not the count.
+    engagement.sample();
     const tMs = audio.currentTime * 1000;
     trackerRef.current?.tick(tMs);
     setActiveIndex((prev) => {

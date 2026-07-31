@@ -15,10 +15,15 @@ interface ServerInfo {
 }
 
 /** Shape we need off `GET /v2/outbox` — the full event objects pass straight
- *  through to the cloud; we only read `id` here, for the ack. */
+ *  through to the cloud; we only read `id` here, for the ack.
+ *
+ *  Every stream is optional: a daemon older than the client omits arrays it
+ *  doesn't know about, and reading `.length` off `undefined` would throw and
+ *  wedge the entire drain — including the streams that daemon *does* serve. */
 interface OutboxBatch {
-  encounters: Array<{ id: string }>;
-  actions: Array<{ id: string }>;
+  encounters?: Array<{ id: string }>;
+  actions?: Array<{ id: string }>;
+  sessions?: Array<{ id: string }>;
 }
 
 const POLL_MS = 30_000;
@@ -53,7 +58,14 @@ export async function drainCycle(deps: DrainDeps): Promise<number> {
   const outRes = await deps.fetchFn(`${daemon}/v2/outbox?limit=500`, { headers: daemonAuth });
   if (!outRes.ok) throw new Error(`outbox drain failed: HTTP ${outRes.status}`);
   const batch = (await outRes.json()) as OutboxBatch;
-  const moved = batch.encounters.length + batch.actions.length;
+  const encounters = batch.encounters ?? [];
+  const actions = batch.actions ?? [];
+  const sessions = batch.sessions ?? [];
+  // Must count EVERY stream: a zero here means "outbox empty" and skips the
+  // push, so an omitted stream would silently never sync. It also has to stay
+  // in lockstep with the ack below — counting rows we then fail to ack would
+  // leave them pending and spin `startPushLoop`'s drain loop forever.
+  const moved = encounters.length + actions.length + sessions.length;
   if (moved === 0) return 0;
 
   const pushRes = await deps.fetchFn(`${cloud}/v2/events`, {
@@ -67,8 +79,9 @@ export async function drainCycle(deps: DrainDeps): Promise<number> {
     method: "POST",
     headers: { ...daemonAuth, "content-type": "application/json" },
     body: JSON.stringify({
-      encounterIds: batch.encounters.map((e) => e.id),
-      actionIds: batch.actions.map((a) => a.id),
+      encounterIds: encounters.map((e) => e.id),
+      actionIds: actions.map((a) => a.id),
+      sessionIds: sessions.map((s) => s.id),
     }),
   });
   return moved;

@@ -1,6 +1,9 @@
 import { createRoot } from "react-dom/client";
 import { api } from "@savi/ui";
-import "@savi/ui/styles.css";
+// index.css pulls in @savi/ui/styles.css too — it has to, because the
+// cascade-layer assignment that makes the two eras coexist is only
+// expressible in CSS. See apps/web/src/index.css.
+import "./index.css";
 import App from "./App";
 
 // The web client talks to the CLOUD. In production (Firebase Hosting), leave

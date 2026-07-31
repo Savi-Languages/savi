@@ -25,11 +25,24 @@ type Busy = null | "connecting" | "confirming" | "saving" | "disconnecting" | "t
 /** A one-line description of what the desktop upload loop is doing. */
 function syncStatusText(s: ReturnType<typeof useDriveSyncStatus>): string {
   if (s.note) return s.note;
+  // The migration is a one-off that touches every synced file, so it outranks
+  // the routine sync chatter while it is happening.
+  if (s.fragmentMigration === "running") {
+    return "Upgrading synced audio so review clips load instantly…";
+  }
+  if (s.fragmentFailed > 0) {
+    return `Audio upgrade incomplete — ${s.fragmentFailed} file${s.fragmentFailed === 1 ? "" : "s"} will retry on the next launch.`;
+  }
   if (s.active) return "Syncing…";
   if (s.waiting > 0) {
     return `${s.waiting} episode${s.waiting === 1 ? "" : "s"} waiting — new recordings sync about 10 minutes after you finish capturing.`;
   }
-  if (s.lastUploadedAtMs) return "Library synced to your Drive.";
+  if (s.lastUploadedAtMs) {
+    return s.fragmentMigration === "done"
+      ? "Library synced to your Drive. Audio upgraded for instant review clips."
+      : "Library synced to your Drive.";
+  }
+  if (s.fragmentMigration === "done") return "Audio upgraded for instant review clips.";
   return "Watching for new episodes to sync (they upload ~10 min after capture).";
 }
 

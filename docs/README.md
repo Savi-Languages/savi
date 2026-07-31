@@ -6,8 +6,11 @@ practice. This folder is the reference for its APIs and data; this page gives
 you the project layout and the vocabulary the other docs use.
 
 (Product thesis and the bigger design decisions live in [`../CLAUDE.md`](../CLAUDE.md)
-and [`immersion-loop-design.md`](immersion-loop-design.md). This page is the
-orientation; the per-endpoint and per-table pages are the detail.)
+and [`immersion-loop-design.md`](immersion-loop-design.md); the reviewer's
+scheduling model is specified in [`review-algorithm.md`](review-algorithm.md);
+the vendored linguistic datasets and the attribution they oblige us to show
+before shipping are in [`third-party-data.md`](third-party-data.md). This page
+is the orientation; the per-endpoint and per-table pages are the detail.)
 
 ## Project structure
 
@@ -53,7 +56,18 @@ report (the episode-vs-buckets diff).
 
 Level 1 stores **surfaces**; turning a surface into a lemma (**lemmatization**)
 is a **Level-2** step — so it stays recomputable and is never baked into the
-stored events.
+stored events. That is not a technicality: when 0.25.0 fixed Spanish lemma
+disambiguation, every user's word list was re-derived correctly on the next
+read, with no migration and no rewritten history.
+
+**One surface can have several candidate lemmas.** The vendored Spanish
+dictionary maps 5,877 forms to more than one (`mía` → both `mío` and `miar`,
+to meow) and offers no ordering. `analyzer::es::disambiguate` picks: a citation
+form is its own lemma, digits and function words lose to real trackable words,
+and otherwise the most frequent *inflectional family* wins. Genuine syncretism
+— `fue` is honestly both `ser` and `ir` — is not resolved, and cannot be
+without the sentence; the guarantee is only that the chosen lemma is one of the
+readings of what the learner actually heard.
 
 ### Reportable token
 
@@ -62,10 +76,12 @@ punctuation, proper nouns, numerals, and other function words are dropped as
 noise. Exposure counts and reports are over **reportable tokens only** — when a
 doc says "tokens seen" or a comprehension denominator, it means these.
 
-### The two event streams (the source of truth)
+### The three event streams (the source of truth)
 
-Both are append-only, and every row carries a **client-generated UUID** so
-re-sending the same event is a harmless no-op (idempotent):
+All three are append-only, and every row carries a **client-generated UUID** so
+re-sending the same event is a harmless no-op (idempotent). They answer three
+different questions — *what did you meet*, *what did you decide*, *how long were
+you engaged*:
 
 - **`TokenEncounter`** — one Level-1 raw **surface**-token encounter: *this
   surface was heard/read at this time, from this source*. High-volume; on the
@@ -74,6 +90,47 @@ re-sending the same event is a harmless no-op (idempotent):
 - **`LearningAction`** — a deliberate or imported, already-**lemma**-resolved
   event: the user **flagged** a word, **mined** it, **marked it known**, or an
   **Anki** card was imported (`anki_seed`).
+- **`EngagementSession`** — one contiguous block of actively-engaged time
+  (SV-21). Neither stream above can express this: an encounter is an instant,
+  and attentive listening that turns up no new vocabulary emits nothing at all.
+
+All three ride the same `EventBatch` on `POST /v2/events`, and every array on it
+is optional — the streams version independently.
+
+#### Engaged time
+
+- **Engagement session** — a block of engaged time at a single **activity
+  kind**, carrying accrued `engagedMs` (*not* the wall span: a block the user
+  half-ignored is worth less than the clock on the wall). Emitted in chunks of
+  at most **5 minutes**, because ingest is idempotent on the UUID and a
+  re-send carrying a larger total would be silently dropped — so sessions are
+  never revised, only summed. Not to be confused with a **capture session**
+  below, which is about recording audio.
+- **Activity kind** — encodes **processing depth**, shallowest last:
+  `flashcard` (deliberate retrieval) → `watch` (subtitled video, tab visible
+  and focused — including a paused video the user is actively working on) →
+  `relisten` (the condensed-episode player) → `listen` (video playing while the
+  tab is hidden or unfocused, so only the audio is reaching them) → `ambient`
+  (picked up by the OS tap). The session's `source` string carries the
+  orthogonal *method* axis (`watch:<episodeId>`, `relisten:<episodeId>`, …), so
+  the same episode can appear as both `watch` and `listen` time.
+- **Engaged vs elapsed.** Time accrues while media is playing, or while it is
+  paused and the user has interacted within the last minute (hovering a word
+  for a gloss is studying). A paused, unfocused window accrues nothing.
+
+#### Time is UTC, always
+
+Every instant in the system is **epoch milliseconds** — absolute and zone-free.
+No date string and no `timestamptz` is ever stored or returned. Level 2 folds
+engaged time into fixed **15-minute UTC buckets**; the **client** cuts local
+days out of those using a real IANA timezone, which is the only layer that can
+get DST and half-hour zones right. 15 minutes works because every UTC offset in
+use is a whole multiple of it, so any local midnight lands on a bucket edge.
+
+Each session also stores the device's `tzOffsetMin` at capture time, so a client
+can render "the local day where I was then" and relocating never retroactively
+re-buckets past days. Note that `exposureDays` on the words report predates this
+and still counts **UTC** days.
 
 ### Word state: buckets
 
@@ -206,3 +263,83 @@ cloud's is unauthenticated text.
 API versioning note: paths are under `/v2/`. We document the **current** version
 only; older versions live in git history (a tag/commit per release), so doc
 filenames carry no version token.
+
+## Audio format: fragmented MP4 (0.29.0)
+
+Every streamed deliverable — the condensed episode and the recap — is written
+as a **fragmented** MP4 (CMAF, ~2 s fragments) by
+`savi_daemon::condense::FRAGMENT_ARGS`.
+
+A plain MP4 carries one index for the whole file, so playing three seconds out
+of the middle means having the whole file. A fragmented one is a chain of
+independently decodable pieces behind a ~729-byte init segment, so a client
+fetches the init, the index, and the two fragments it needs — about **67 KB
+instead of 3 MB**. It is still an ordinary MP4 that plays in a plain `<audio>`,
+so this is not a bet on any one client strategy; MSE, range requests and a
+custom protocol handler all get cheaper.
+
+Existing libraries are converted in place by
+[`scripts/fragment-library-audio.sh`](../scripts/fragment-library-audio.sh):
+a stream copy, verified per file, idempotent, and it leaves the original in
+place on any failure.
+
+**The remux is not bit-identical, and that is expected.** Re-muxing a file that
+carries an AAC edit list makes the decoder emit the primed samples it had been
+trimming: the output gains exactly one run of digital silence (measured: 1024
+samples = 23 ms, amplitude zero) and everything after it shifts by that much.
+The script verifies precisely that shape and rejects anything else. Line
+timings are therefore up to 23 ms early against migrated audio, which is
+inaudible for clip playback but worth knowing before chasing a "drift" bug.
+
+### Clip playback (0.31.0)
+
+Review cards play the **real audio** for their example line — the actual voice,
+at natural speed — by fetching only the fragments that cover it.
+
+`clipPlayback.ts` makes three range requests per episode (head → init segment +
+timescale + total size; tail → the `mfra` index; then one per clip), and caches
+head+tail per episode, so the second clip from an episode costs a single ~64 KB
+request. `mp4Index.ts` holds the pure parsing and is tested against real bytes
+from a daemon-produced episode rather than synthetic fixtures.
+
+**MSE is why one code path serves both hosts.** With Media Source Extensions,
+JS issues every request, so it can carry a daemon token or a Drive bearer — the
+thing an `<audio>` element cannot do, and the reason the desktop previously had
+to download whole files. A service worker (web-only) or a Tauri custom protocol
+handler (desktop-only) would each have solved half the problem.
+
+Verified in the real WKWebView, not a proxy:
+`MediaSource.isTypeSupported('audio/mp4; codecs="mp4a.40.2"')` is **true** on
+`tauri://localhost`. Note that origin reports `isSecureContext: false`, which is
+the concrete reason a service worker can never register there — and means any
+other secure-context-gated API is unavailable in the desktop webview too.
+
+TTS remains the fallback, never silence: ambient encounters have no episode, a
+deleted one has no audio, an un-migrated Drive file has no index, and a runtime
+without MSE cannot play fragments. The encounter is recorded either way — which
+codepath made the sound is a delivery detail, and `source` records it
+(`review:clip` vs `review:tts`) so the two can be weighed differently later.
+
+### Coverage means AUDIBLE, not merely recorded (0.32.0)
+
+A take's `coveredRanges` are derived from segment media times
+(`media_start + audio_ms * rate`) — a measure of how much was RECORDED, which
+is not the same as how much has sound in it. A tap that captured a muted tab,
+or that kept running after losing the browser process, records digital silence
+and still claims full coverage.
+
+`condense` therefore subtracts measured silence (`silent_ranges`, ffmpeg
+`silencedetect` at -60 dB / 1.5 s) from the claimed coverage before deciding
+which subtitle lines to keep. Without it the deliverable promises audio it does
+not have: one real episode listed **469 lines of which 229 had nothing but
+digital silence behind them**, and half of it decoded to zeros — re-listening
+sounded broken because it was, and review clips drawn from those regions played
+nothing identifiable.
+
+The threshold is deliberately near digital zero so that only dead air
+qualifies; quietly-delivered dialogue must survive. When ffmpeg cannot be asked
+the claimed coverage is kept unchanged, because losing real audio is worse than
+keeping some silence.
+
+**Existing deliverables are not repaired by this** — they are already written.
+Re-capturing or rebuilding an affected episode regenerates it correctly.

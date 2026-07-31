@@ -40,6 +40,11 @@ export interface SaviAppProperties {
   /** audio only. */
   saviDurationMs?: string;
   saviLineCount?: string;
+  /** audio only: the show's verbatim display name + STABLE platform id, so
+   *  Drive-sourced rows group with their show even after a display-language
+   *  rename. Backfilled onto older uploads by the sync loop. */
+  saviShow?: string;
+  saviShowId?: string;
 }
 
 /** One Savi file as returned by the library listing. */
@@ -270,6 +275,18 @@ export class DriveClient {
   }
 
   /** Move a file to the trash (best-effort duplicate cleanup). */
+  /** PATCH a file's metadata in place (no content upload) — used to backfill
+   *  appProperties (e.g. show identity) onto files uploaded before those
+   *  properties existed, and to refresh them after a show rename. */
+  async updateMetadata(fileId: string, metadata: { appProperties?: SaviAppProperties }): Promise<void> {
+    const res = await this.driveFetch(`${DRIVE_API}/files/${encodeURIComponent(fileId)}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(metadata),
+    });
+    if (!res.ok) throw new DriveError(res.status, `Drive metadata update ${res.status}`);
+  }
+
   async trashFile(fileId: string): Promise<void> {
     const res = await this.driveFetch(`${DRIVE_API}/files/${encodeURIComponent(fileId)}`, {
       method: "PATCH",

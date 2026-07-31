@@ -19,11 +19,13 @@
 //! credential is not optional.
 
 // Level-1 + serving + dictionary modules, absorbed from savi-core in the strip.
+pub mod ambient;
 pub mod annotate;
 pub mod anki;
 pub mod anki_client;
 pub mod auth_jwt;
 pub mod capture;
+pub mod capture_audio;
 pub mod card;
 pub mod condense;
 pub mod dict;
@@ -35,6 +37,7 @@ pub mod stats;
 pub mod store;
 pub mod synthesis;
 pub mod tap;
+pub mod transcribe;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -78,6 +81,37 @@ pub struct ServerConfig {
     /// Defaults to the production domain; a dev build points it at a local cloud.
     #[serde(default = "default_cloud_url")]
     pub cloud_url: String,
+    /// GGML whisper model for ambient transcription. None (or a missing file,
+    /// or a build without the `whisper` feature) cleanly disables the ambient
+    /// pipeline — capture recording is unaffected.
+    #[serde(default)]
+    pub whisper_model: Option<PathBuf>,
+    /// Languages ambient capture is allowed to record, lowercase.
+    ///
+    /// Defaults to every language savi can analyze EXCEPT English. An analyzer
+    /// exists for English so that English system audio counts as English word
+    /// exposure — defensible in principle, but in practice it means every
+    /// meeting, podcast and video near the machine gets transcribed into rows
+    /// the language selector then hides. Neither builder is studying English,
+    /// so the default excludes it.
+    ///
+    /// Deliberately NOT `[default_lang]`: that field is the fallback for
+    /// untagged sidecars and can easily be stale (an install set up for
+    /// Japanese while its owner studies Spanish), and silently dropping the
+    /// language somebody IS learning would be far worse than keeping one they
+    /// are not. Narrow it explicitly — `"ambient_langs": ["es"]` — to record
+    /// only your own.
+    #[serde(default = "default_ambient_langs")]
+    pub ambient_langs: Vec<String>,
+}
+
+pub(crate) fn default_ambient_langs() -> Vec<String> {
+    vec!["es".into(), "ja".into()]
+}
+
+/// The same default, for embedders building a `ServerConfig` by hand.
+pub fn default_ambient_langs_public() -> Vec<String> {
+    default_ambient_langs()
 }
 
 fn default_lang() -> String {
@@ -92,6 +126,10 @@ fn default_cloud_url() -> String {
     "https://savi.tianxiaocao.com".into()
 }
 
+/// Builds the capture-audio source for a browser hint. Injected so route
+/// tests can substitute scripted sources for the real Core Audio tap.
+pub type TapFactory = Box<dyn Fn(Option<&str>) -> Box<dyn tap::CaptureSource> + Send + Sync>;
+
 pub struct AppState {
     pub store: Mutex<EventStore>,
     /// Per-language analyzers (Level-2 lemmatization), built lazily on first
@@ -102,7 +140,69 @@ pub struct AppState {
     /// webview via `POST /v2/auth/trust`. Empty until provisioned — the LAN
     /// token is then the only accepted credential.
     pub trust: auth_jwt::TrustState,
+    /// SV-18 daemon-side audio recording: slices the browser tap into
+    /// media-time wav segments during capture sessions.
+    pub audio_engine: capture_audio::AudioEngine,
+    pub tap_factory: TapFactory,
+    /// The single owner of system-audio taps: ambient per-process capture
+    /// normally, browser-focused during capture sessions.
+    pub tap_hub: Arc<tap::hub::TapHub>,
+    /// Epoch ms until which a browser is presumed to be actively watching, so
+    /// ambient capture must not also record it.
+    ///
+    /// Watched lines arrive steadily from the extension for as long as
+    /// somebody is watching, which makes them a heartbeat without needing a
+    /// new endpoint or a new message. See `note_browser_activity`.
+    pub browser_busy_until_ms: std::sync::atomic::AtomicI64,
 }
+
+/// How long one watched line vouches for the browser. Subtitle lines can be
+/// many seconds apart (a quiet scene, a pause to look a word up), so this is
+/// generous — over-suppressing ambient for a browser costs some Spotify-tab
+/// listening time, while under-suppressing double-counts a whole show.
+pub const BROWSER_BUSY_GRACE_MS: i64 = 90_000;
+
+impl AppState {
+    /// Mark the browser as actively watching. Called from the routes the
+    /// extension hits while a show is playing.
+    pub fn note_browser_activity(&self) {
+        self.browser_busy_until_ms.store(
+            savi_core::event::now_ms() + BROWSER_BUSY_GRACE_MS,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+
+    /// Whether ambient should ignore this bundle right now.
+    ///
+    /// Two exclusions, both closing a double-count the founder asked about:
+    ///
+    /// - **Savi itself, always.** The reviewer speaks the target word aloud;
+    ///   the tap would hear it and record an encounter for the very word being
+    ///   reviewed, plus an `ambient` session overlapping the `flashcard` one.
+    ///   The app must not hear itself and call it exposure.
+    /// - **A browser, while the extension is reporting watched lines.** That
+    ///   path already records the show from subtitles — exactly, with real
+    ///   timings — so transcribing the same audio produces a worse duplicate
+    ///   of both the words and the time. Capture *recording* was already safe
+    ///   (the hub switches to Focused mode), but watching WITHOUT recording is
+    ///   the common case, since `saviCaptureEnabled` defaults false.
+    pub fn ambient_should_skip(&self, bundle_id: &str) -> bool {
+        let lower = bundle_id.to_ascii_lowercase();
+        if lower.starts_with(SELF_BUNDLE_PREFIX) {
+            return true;
+        }
+        if tap::matches_browser_bundle(bundle_id, tap::BROWSER_BUNDLE_PREFIXES) {
+            let until = self.browser_busy_until_ms.load(std::sync::atomic::Ordering::Relaxed);
+            return savi_core::event::now_ms() < until;
+        }
+        false
+    }
+}
+
+/// Savi's own bundle id, lowercased. Matches the Tauri identifier in
+/// `apps/desktop/src-tauri/tauri.conf.json`; a prefix so helper processes
+/// (`dev.leoncao.savi.helper`) are covered too.
+const SELF_BUNDLE_PREFIX: &str = "dev.leoncao.savi";
 
 impl AppState {
     /// Production state: opens the store. Language analyzers and the embedded
@@ -117,11 +217,25 @@ impl AppState {
         // lazily on the first capture request) makes startup the recovery
         // point, so a resumed episode is ready before the extension reconnects.
         capture::CaptureManager::global(&config.library_dir);
+        let tap_hub = tap::hub::TapHub::system();
+        let factory_hub = tap_hub.clone();
         Ok(Arc::new(Self {
             store: Mutex::new(store),
             analyzers: AnalyzerRegistry::new(),
             config,
             trust: auth_jwt::TrustState::default(),
+            audio_engine: capture_audio::AudioEngine::new(),
+            // Capture sessions focus the hub on the browser family; the
+            // focus/unfocus lifecycle rides the engine's start/stop of this
+            // source, so the tap is live inside the capture/start request.
+            tap_factory: Box::new(move |hint| {
+                Box::new(tap::hub::HubCaptureSource::new(
+                    factory_hub.clone(),
+                    tap::browser_prefixes(hint),
+                ))
+            }),
+            tap_hub,
+            browser_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
         }))
     }
 
@@ -180,7 +294,7 @@ fn valid_id(id: &str) -> bool {
 /// `es-419` → `es`. Streaming subtitle tracks report per-variant codes (CC,
 /// region), but analyzers and word events are keyed by the base language, so
 /// everything must collapse to it or buckets split and the analyzer is missed.
-fn normalize_lang(lang: &str) -> String {
+pub(crate) fn normalize_lang(lang: &str) -> String {
     lang.split(['-', '_']).next().unwrap_or(lang).trim().to_lowercase()
 }
 
@@ -264,7 +378,14 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/episodes/{id}/annotated", get(get_annotated))
         .route("/v2/episodes/{id}/recap", post(post_recap))
         .route("/v2/episodes/{id}/recap/audio", get(get_recap_audio))
+        .route(
+            "/v2/audio/fragment",
+            post(post_audio_fragment)
+                .layer(axum::extract::DefaultBodyLimit::max(96 * 1024 * 1024)),
+        )
         .route("/v2/events/heard", post(post_heard))
+        .route("/v2/events/watched", post(post_watched))
+        .route("/v2/events/session", post(post_events_session))
         .route("/v2/events/flag", post(post_flag))
         .route("/v2/words/mark-known", post(post_mark_known))
         .route("/v2/outbox", get(get_outbox))
@@ -281,9 +402,17 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             post(post_capture_chunk).layer(axum::extract::DefaultBodyLimit::max(32 * 1024 * 1024)),
         )
         .route("/v2/capture/subtitles", post(post_capture_subtitles))
+        .route("/v2/capture/playback-state", post(post_capture_playback_state))
         .route("/v2/capture/finish", post(post_capture_finish))
         .route("/v2/episode/transcript", post(post_episode_transcript))
         .route("/v2/episodes/{id}/takes", get(get_takes))
+        // Merge a synced (cloud) deliverable back in as a take, so a partial
+        // re-capture EXPANDS what the cloud already holds instead of replacing
+        // it. Audio rides as base64 in a JSON body, like /restore.
+        .route(
+            "/v2/episodes/{id}/takes/import",
+            post(post_take_import).layer(axum::extract::DefaultBodyLimit::max(96 * 1024 * 1024)),
+        )
         .route("/v2/episodes/{id}/takes/select", post(post_select_takes))
         .route("/v2/episodes/{id}/takes/{takeId}", delete(delete_take))
         .route("/v2/episodes/{id}/takes/{takeId}/audio", get(get_take_audio))
@@ -326,6 +455,21 @@ pub async fn serve(
     tls: Option<(PathBuf, PathBuf)>,
     static_dir: Option<PathBuf>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    start_ambient_if_configured(&state);
+    // Orphan sweep: a browser quit/crash mid-capture never sends finish; the
+    // session would otherwise stay "capturing" (and its episode unsyncable)
+    // until the daemon restarts. See ORPHAN_IDLE.
+    {
+        let state = state.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(ORPHAN_SWEEP_EVERY);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tick.tick().await;
+                sweep_orphan_captures(&state, ORPHAN_IDLE).await;
+            }
+        });
+    }
     let app = build_app(state, static_dir);
     match tls {
         Some((cert, key)) => {
@@ -342,6 +486,73 @@ pub async fn serve(
 #[derive(Deserialize)]
 struct TokenQuery {
     token: Option<String>,
+}
+
+/// How often to re-check for a model that isn't there yet. The shell may be
+/// downloading it right now; a stat call every 15s costs nothing and the task
+/// ends the moment it lands.
+const MODEL_POLL_EVERY: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Boot the ambient exposure pipeline when everything it needs exists: the
+/// `whisper` feature, a readable model file, and a platform with taps. Any
+/// missing piece disables it with one log line — capture recording is
+/// unaffected either way. The always-on hub also means the system-audio TCC
+/// prompt fires here, at daemon start, rather than at first capture.
+///
+/// A CONFIGURED-but-absent model is not a failure: the desktop shell fetches
+/// it in the background on first run, so this waits rather than deciding
+/// "off" forever at boot. The shell renames the finished file into place
+/// atomically, so seeing the path at all means the download completed.
+fn start_ambient_if_configured(state: &Arc<AppState>) {
+    if !cfg!(target_os = "macos") {
+        return; // no tap on this OS — the hub is inert
+    }
+    let Some(model) = state.config.whisper_model.clone() else {
+        eprintln!("savi: ambient exposure off (no whisper model configured)");
+        return;
+    };
+
+    if model.exists() {
+        start_ambient_with_model(state, &model);
+        return;
+    }
+
+    eprintln!("savi: ambient exposure waiting for a model at {}", model.display());
+    let state = state.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(MODEL_POLL_EVERY);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            if model.exists() {
+                start_ambient_with_model(&state, &model);
+                return;
+            }
+        }
+    });
+}
+
+/// Start the pipeline against a model that is present on disk.
+fn start_ambient_with_model(state: &Arc<AppState>, model: &std::path::Path) {
+    #[cfg(feature = "whisper")]
+    {
+        let transcriber = match transcribe::WhisperTranscriber::new(model) {
+            Ok(t) => Arc::new(t) as Arc<dyn transcribe::Transcriber>,
+            Err(e) => {
+                eprintln!("savi: ambient exposure off ({e})");
+                return;
+            }
+        };
+        let events = state.tap_hub.start_ambient();
+        // Leaked deliberately: the pipeline lives for the daemon's lifetime.
+        std::mem::forget(ambient::start_ambient_engine(state.clone(), transcriber, events));
+        eprintln!("savi: ambient exposure ON (model {})", model.display());
+    }
+    #[cfg(not(feature = "whisper"))]
+    {
+        let _ = (state, model);
+        eprintln!("savi: ambient exposure off (built without the whisper feature)");
+    }
 }
 
 /// Auth middleware — two accepted credentials, tried in order:
@@ -435,6 +646,23 @@ pub struct EpisodeSummary {
     /// it instead of on the path (a reclaimed path must not hide a distinct
     /// synced episode).
     pub capture_id: Option<String>,
+    /// The show name VERBATIM as captured ("Go! Live Your Way") — the id's
+    /// folder component is its sanitized shadow. `null` for legacy/ingested
+    /// episodes; clients fall back to the id folder for display.
+    pub show: Option<String>,
+    /// The show's STABLE platform id ("netflix:80209013"). Display names
+    /// drift with the profile's UI language; clients group the library by
+    /// this, falling back to the (sanitized) show folder where absent.
+    pub show_id: Option<String>,
+    /// When this episode's deliverable was last written, from the sidecar's
+    /// mtime (`null` if unreadable). The library had NO timestamp at all
+    /// before SV-22, so "newest first" was impossible.
+    ///
+    /// Deliberately the sidecar mtime rather than the newest take's
+    /// `created_at_ms`: takes live in separate per-take files, so reading them
+    /// would turn one listing into an extra file read per take. The rebuild
+    /// time tracks capture recency closely enough to sort by.
+    pub created_at_ms: Option<i64>,
 }
 
 async fn list_episodes(
@@ -485,6 +713,17 @@ fn push_episode(
     let meta = stores.get(&id);
     let take_count = meta.map(|m| m.take_count).unwrap_or(1).max(1);
     let capture_id = meta.map(|m| m.capture_id.clone());
+    // Show identity: the store is authoritative; a store-less episode (e.g.
+    // restored from cloud sync after its takes were deleted) falls back to
+    // what `rebuild_deliverable` stamped into its sidecar, so it still groups
+    // with its show after a display-name change.
+    let show = meta.and_then(|m| m.show.clone()).or_else(|| sidecar.show.clone());
+    let show_id = meta.and_then(|m| m.show_id.clone()).or_else(|| sidecar.show_id.clone());
+    let created_at_ms = std::fs::metadata(state.sidecar_path(&id))
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as i64);
     episodes.push(EpisodeSummary {
         title: sidecar.title.clone(),
         lang: sidecar.lang.clone(),
@@ -492,6 +731,9 @@ fn push_episode(
         duration_ms: sidecar.lines.last().map(|l| l.end_ms).unwrap_or(0),
         take_count,
         capture_id,
+        show,
+        show_id,
+        created_at_ms,
         id,
     });
 }
@@ -722,14 +964,27 @@ fn md5_file(path: &std::path::Path) -> std::io::Result<(u64, String)> {
 }
 
 /// `DELETE /v2/episodes/{id}` — the audio-sync ack: the client verified every
-/// uploaded checksum against Drive, so ALL local artifacts go (deliverable,
-/// sidecar, recap, the whole take store). 409 while a capture session is open
-/// for this episode. Deliberately destructive-by-contract: after this, the
-/// user's Drive holds the only copy.
+/// uploaded checksum against Drive, so local artifacts go (deliverable,
+/// sidecar, recap, and — see below — usually the take store). 409 while a
+/// capture session is open for this episode. Deliberately
+/// destructive-by-contract: after this, the user's Drive holds the only copy.
+///
+/// `?force=true` additionally discards a MULTI-TAKE store, which the sync loop
+/// must never do — see the guard below. An explicit user-initiated delete sets
+/// it, because the user asked for the episode to be gone.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DeleteEpisodeQuery {
+    #[serde(default)]
+    force: bool,
+}
+
 async fn delete_episode(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
+    Query(q): Query<DeleteEpisodeQuery>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    let force = q.force;
     if !valid_id(&id) {
         return Err(ApiError::bad_request("invalid episode id"));
     }
@@ -737,6 +992,25 @@ async fn delete_episode(
     if let Some(s) = &store {
         if capture::CaptureManager::global(&state.config.library_dir).is_active(s.capture_id()) {
             return Err(ApiError::conflict(format!("capture in progress for '{id}'")));
+        }
+        // A MULTI-TAKE store is not recoverable from the cloud.
+        //
+        // What syncs to Drive is the finished deliverable, not the takes. The
+        // individual takes and their coverage ranges — everything the takes
+        // screen shows, and the only way to re-order or disable one — exist
+        // solely here. Deleting the store to reclaim space therefore destroys
+        // a capability, silently and permanently: the founder opened the takes
+        // view for a two-take episode, reordered, and the rebuild answered 404
+        // because the sync loop had removed the store underneath them.
+        //
+        // Single-take stores hold nothing the deliverable does not, so they
+        // are still reclaimed and the space saving survives for the common
+        // case. `?force=true` is the deliberate override, used by an explicit
+        // user delete.
+        if !force && s.takes().map(|t| t.len() > 1).unwrap_or(false) {
+            return Err(ApiError::conflict(format!(
+                "'{id}' has multiple takes — deleting would discard them (they are not in the cloud)"
+            )));
         }
     }
     if store.is_none() && !state.sidecar_path(&id).exists() && !state.audio_path(&id).exists() {
@@ -814,6 +1088,90 @@ async fn post_restore(
     Ok(Json(serde_json::json!({ "ok": true, "episodeId": id })))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TakeImportBody {
+    /// The synced sidecar's exact JSON (carries the span map).
+    sidecar_json: String,
+    /// The synced condensed `.m4a`, base64 (standard).
+    audio_base64: String,
+    /// The remote audio file's MD5 — the idempotency key for re-imports.
+    source_md5: String,
+    /// Wall-clock time of the remote copy (take ordering display); now if absent.
+    created_at_ms: Option<i64>,
+}
+
+/// `POST /v2/episodes/{id}/takes/import` — merge a synced (cloud) deliverable
+/// back into the local take store.
+///
+/// The audio-sync client calls this when the cloud's audio differs from the
+/// local build — i.e. a previous watch session was uploaded and its local
+/// artifacts deleted, and a NEW capture of the same episode now exists. The
+/// condensed audio is reconstructed into a media-time-true take via the
+/// sidecar's span map ([`episode_store::reconstruct_media_true`]), appended at
+/// LOWEST priority (local audio wins overlaps; the import fills the gaps), and
+/// the deliverable is rebuilt — so coverage only ever EXPANDS across sessions
+/// and devices, and watching half an episode per day converges on the full
+/// episode. Idempotent on `sourceMd5`; 409 while a capture session is open.
+async fn post_take_import(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    Json(body): Json<TakeImportBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if !valid_id(&id) {
+        return Err(ApiError::bad_request("invalid episode id"));
+    }
+    let library = state.config.library_dir.clone();
+    let Some(store) = episode_store::EpisodeStore::find_by_library_id(&library, &id)? else {
+        return Err(ApiError::not_found(format!("no take store for episode '{id}'")));
+    };
+    if capture::CaptureManager::global(&library).is_active(store.capture_id()) {
+        return Err(ApiError::conflict(format!("capture in progress for '{id}'")));
+    }
+    if store.has_import(&body.source_md5)? {
+        return Ok(Json(serde_json::json!({ "ok": true, "alreadyImported": true })));
+    }
+    let sidecar = serde_json::from_str::<Sidecar>(&body.sidecar_json)
+        .map_err(|e| ApiError::bad_request(format!("invalid sidecar: {e}")))?;
+    use base64::Engine as _;
+    let audio = base64::engine::general_purpose::STANDARD
+        .decode(body.audio_base64.as_bytes())
+        .map_err(|_| ApiError::bad_request("audio is not valid base64"))?;
+    let created_at_ms = body.created_at_ms.unwrap_or_else(episode_store::now_ms);
+    let source_md5 = body.source_md5.clone();
+
+    let mut store = store;
+    let (take_id, covered) = tokio::task::spawn_blocking(
+        move || -> Result<(String, Vec<(i64, i64)>), capture::CaptureError> {
+            let scratch = library.join(format!(".import-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&scratch)?;
+            let result = (|| {
+                let condensed = scratch.join("condensed.m4a");
+                std::fs::write(&condensed, &audio)?;
+                let take = scratch.join("take.m4a");
+                let covered = episode_store::reconstruct_media_true(&sidecar, &condensed, &take)?;
+                let take_id =
+                    store.add_imported_take(&take, covered.clone(), created_at_ms, &source_md5)?;
+                episode_store::rebuild_deliverable(&store, &library)?;
+                Ok((take_id, covered))
+            })();
+            let _ = std::fs::remove_dir_all(&scratch);
+            result
+        },
+    )
+    .await
+    .map_err(|e| ApiError::internal(format!("import task: {e}")))?
+    .map_err(ApiError::from)?;
+
+    let covered_ms: i64 = covered.iter().map(|(a, b)| b - a).sum();
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "alreadyImported": false,
+        "takeId": take_id,
+        "coveredMs": covered_ms,
+    })))
+}
+
 // ── Events ───────────────────────────────────────────────────────────────
 
 #[derive(Deserialize)]
@@ -854,6 +1212,189 @@ async fn post_heard(
         n += 1;
     }
     Ok(Json(serde_json::json!({ "lemmas": n })))
+}
+
+/// One glossed-word entry. Pre-SV-20 extensions send bare word strings;
+/// SV-20+ sends `{word, gloss}` so the shown label is persisted on the
+/// encounter (the reviewer keys sense pairs off it). Untagged: both shapes
+/// deserialize from the same field.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum GlossedEntry {
+    Word(String),
+    Labeled { word: String, gloss: String },
+}
+
+impl GlossedEntry {
+    /// (lowercased word key, shown label if any)
+    fn pair(&self) -> (String, Option<String>) {
+        match self {
+            GlossedEntry::Word(w) => (w.to_lowercase(), None),
+            GlossedEntry::Labeled { word, gloss } => {
+                let label = gloss.trim();
+                (word.to_lowercase(), (!label.is_empty()).then(|| label.to_string()))
+            }
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WatchedBody {
+    lang: String,
+    text: String,
+    source: Option<String>,
+    occurred_at_ms: Option<i64>,
+    /// Word forms that carried an inline gloss label while the line displayed
+    /// (SV-12/13) — stored as `glossed` (passive aided), with the label text
+    /// when the extension sends it (SV-20).
+    #[serde(default)]
+    glossed_words: Vec<GlossedEntry>,
+    /// Word forms whose gloss the user revealed on demand (hover) — stored as
+    /// `hover_glossed` (active lookup). An inline label wins when a word
+    /// appears in both lists (it was already on screen).
+    #[serde(default)]
+    hover_glossed_words: Vec<GlossedEntry>,
+}
+
+/// Watch-time exposure (Level 1): the extension posts each subtitle line as it
+/// is displayed. Unlike `heard`, no stored episode exists yet during live
+/// watching, so the line arrives as raw text + language and is tokenized at
+/// receipt. Same storage contract as `heard`: raw SURFACE tokens, noise
+/// filtered, lemmatization deferred to Level 2.
+async fn post_watched(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<WatchedBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if body.text.trim().is_empty() {
+        return Err(ApiError::bad_request("text must not be blank"));
+    }
+    use savi_core::encounter::EncounterContext;
+
+    // Capture heartbeat: watched lines flow steadily during real watching —
+    // for audio-less captures they're the ONLY steady signal — so an open
+    // session for this episode is alive, not an orphan. Source shape:
+    // `watch:<episodeId>:<lineStartMs>`.
+    if let Some(rest) = body.source.as_deref().and_then(|s| s.strip_prefix("watch:")) {
+        if let Some(episode_id) = rest.rsplit_once(':').map(|(id, _)| id) {
+            capture::CaptureManager::global(&state.config.library_dir)
+                .touch(&capture::safe(episode_id));
+        }
+        // …and the same steady signal tells ambient capture to leave the
+        // browser alone: this line is already being recorded, from subtitles,
+        // far better than ASR could.
+        state.note_browser_activity();
+    }
+
+    let lang = normalize_lang(&body.lang);
+    let analyzer = state.analyzer(&lang)?;
+    let glossed_words: std::collections::HashMap<String, Option<String>> =
+        body.glossed_words.iter().map(GlossedEntry::pair).collect();
+    let hover_words: std::collections::HashMap<String, Option<String>> =
+        body.hover_glossed_words.iter().map(GlossedEntry::pair).collect();
+
+    let store = state.store.lock().unwrap();
+    let mut n = 0u64;
+    let mut glossed_n = 0u64;
+    let mut hover_n = 0u64;
+    for token in analyzer.reportable_lemmas(&body.text) {
+        let mut e = TokenEncounter::new(&lang, &token.surface, body.source.clone());
+        e.reading = token.reading;
+        e.pos = Some(token.pos);
+        let key = token.surface.to_lowercase();
+        // Inline label wins: if it was on screen, the exposure was passive
+        // regardless of a (redundant) hover.
+        e.encounter_context = if let Some(label) = glossed_words.get(&key) {
+            glossed_n += 1;
+            e.gloss = label.clone();
+            EncounterContext::Glossed
+        } else if let Some(label) = hover_words.get(&key) {
+            hover_n += 1;
+            e.gloss = label.clone();
+            EncounterContext::HoverGlossed
+        } else {
+            EncounterContext::Bare
+        };
+        // Only if it is believable. A client that sends a MEDIA time here
+        // (1711 ms = 1.7 s into an episode) poisons the word's memory state
+        // permanently: the log is append-only, so a bad instant cannot be
+        // edited out later. Falling back to the daemon's own clock loses a
+        // little precision and keeps the row usable.
+        if let Some(at) = body.occurred_at_ms.filter(|at| savi_core::review::plausible_instant(*at))
+        {
+            e.occurred_at_ms = at;
+        }
+        store.insert_encounter(&e)?;
+        n += 1;
+    }
+    Ok(Json(serde_json::json!({ "tokens": n, "glossed": glossed_n, "hoverGlossed": hover_n })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SessionBody {
+    /// Client-generated UUID. REQUIRED — unlike the other write routes, which
+    /// mint ids server-side. A session carries minutes of credit, so a retry
+    /// after a dropped response must land on the same row rather than
+    /// double-crediting; the client owns the identity that makes that work.
+    id: String,
+    kind: String,
+    lang: String,
+    source: Option<String>,
+    engaged_ms: i64,
+    started_at_ms: i64,
+    ended_at_ms: i64,
+    /// Device UTC offset in minutes east of UTC at capture time.
+    #[serde(default)]
+    tz_offset_min: i32,
+}
+
+/// Engaged learning time (SV-21): the extension posts one finished block of
+/// actively-engaged time. The clock lives client-side — only the page can see
+/// playback state, visibility, focus, and interaction — so this route just
+/// validates and stores.
+async fn post_events_session(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<SessionBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if body.id.trim().is_empty() {
+        return Err(ApiError::bad_request("id must not be blank"));
+    }
+    let Some(kind) = savi_core::engagement::ActivityKind::parse(&body.kind) else {
+        return Err(ApiError::bad_request("unknown activity kind"));
+    };
+
+    let mut session = savi_core::engagement::EngagementSession {
+        id: body.id,
+        kind,
+        lang: normalize_lang(&body.lang),
+        source: body.source.clone(),
+        engaged_ms: body.engaged_ms,
+        started_at_ms: body.started_at_ms,
+        ended_at_ms: body.ended_at_ms,
+        tz_offset_min: body.tz_offset_min,
+        created_at_ms: savi_core::event::now_ms(),
+    };
+
+    // Clamp, don't reject (see EngagementSession::sanitize): this row is
+    // already in the client's hands and a 4xx would just have it retried
+    // forever. A row with nothing creditable left is accepted and dropped.
+    if !session.sanitize(savi_core::event::now_ms()) {
+        return Ok(Json(serde_json::json!({ "ok": true, "stored": false, "engagedMs": 0 })));
+    }
+
+    // Capture heartbeat, same as `watched`. This matters most in exactly the
+    // case watched-lines can't cover: a long pause spent studying one line
+    // emits no new lines at all, so without this the orphan sweep could
+    // auto-finish a capture the user is actively working through.
+    if let Some(episode_id) = body.source.as_deref().and_then(|s| s.strip_prefix("watch:")) {
+        capture::CaptureManager::global(&state.config.library_dir).touch(&capture::safe(episode_id));
+    }
+
+    let engaged_ms = session.engaged_ms;
+    let store = state.store.lock().unwrap();
+    store.insert_session(&session)?;
+    Ok(Json(serde_json::json!({ "ok": true, "stored": true, "engagedMs": engaged_ms })))
 }
 
 #[derive(Deserialize)]
@@ -933,6 +1474,8 @@ struct OutboxAck {
     encounter_ids: Vec<String>,
     #[serde(default)]
     action_ids: Vec<String>,
+    #[serde(default)]
+    session_ids: Vec<String>,
 }
 
 /// Outbox drain (push-only sync). The client (the desktop shell) reads pending
@@ -948,7 +1491,11 @@ async fn get_outbox(
     let store = state.store.lock().unwrap();
     let encounters = store.pending_encounters(limit)?;
     let actions = store.pending_actions(limit)?;
-    Ok(Json(savi_core::sync::EventBatch { encounters, actions }))
+    let sessions = store.pending_sessions(limit)?;
+    // No review stream here — reviews originate in the UI and go straight to
+    // the cloud (see docs/review-algorithm.md), unlike engaged time, which the
+    // extension writes through the daemon.
+    Ok(Json(savi_core::sync::EventBatch { encounters, actions, sessions, ..Default::default() }))
 }
 
 /// Mark outbox rows the cloud has accepted as synced. Idempotent.
@@ -959,6 +1506,7 @@ async fn post_outbox_ack(
     let store = state.store.lock().unwrap();
     store.mark_encounters_synced(&body.encounter_ids)?;
     store.mark_actions_synced(&body.action_ids)?;
+    store.mark_sessions_synced(&body.session_ids)?;
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
@@ -1454,8 +2002,36 @@ impl From<capture::CaptureError> for ApiError {
 struct CaptureStartBody {
     episode_id: String,
     show: Option<String>,
+    /// The show's STABLE platform id ("netflix:80209013") when the site has
+    /// one. Display names are localized and drift with the profile language;
+    /// the library groups by this, name-falling-back where absent.
+    show_id: Option<String>,
     title: Option<String>,
     lang: Option<String>,
+    /// SV-18: whether the daemon should record audio for this session via its
+    /// own browser tap. `None` = a pre-SV-18 extension that records tab audio
+    /// itself and POSTs chunks — the tap must NOT also start (double audio).
+    audio: Option<bool>,
+    /// Browser family hint (`chrome`, `firefox`, …) narrowing the tap's
+    /// process match; unknown/absent taps every known browser.
+    browser: Option<String>,
+}
+
+/// The `audio` object in capture-start (and `audio` string in playback-state)
+/// responses, so the extension can surface "recording (no audio)" states.
+fn audio_status_json(state: &str, reason: Option<String>, source_app: Option<String>) -> serde_json::Value {
+    serde_json::json!({ "state": state, "reason": reason, "sourceApp": source_app })
+}
+
+/// The engine's close callback: record final wav sizes into the session
+/// manifest. Best-effort — the session may already have finished.
+fn segment_close_reporter(library_dir: &std::path::Path, capture_id: String) -> capture_audio::SegmentClosed {
+    let manager = capture::CaptureManager::global(library_dir);
+    Arc::new(move |segment_id: &str, bytes: u64| {
+        if let Err(e) = manager.finish_local_segment(&capture_id, segment_id, bytes) {
+            eprintln!("savi: segment size record failed for {capture_id}/{segment_id}: {e}");
+        }
+    })
 }
 
 /// Start (or resume) a capture. The `episodeId` is the platform-stable id the
@@ -1475,8 +2051,26 @@ async fn post_capture_start(
         return Err(ApiError::bad_request("episodeId is required"));
     }
     let manager = capture::CaptureManager::global(&state.config.library_dir);
-    let capture_id = manager.start(body.episode_id, body.show, body.title, body.lang)?;
-    Ok(Json(serde_json::json!({ "captureId": capture_id })))
+    let capture_id = manager.start(body.episode_id, body.show, body.show_id, body.title, body.lang)?;
+
+    // SV-18: arm the daemon's own audio recording when the extension asked
+    // for it. The TCC system-audio prompt fires here, at session start.
+    let audio = match body.audio {
+        None => audio_status_json("legacy", None, None),
+        Some(false) => audio_status_json("disabled", None, None),
+        Some(true) => {
+            let source = (state.tap_factory)(body.browser.as_deref());
+            let reporter = segment_close_reporter(&state.config.library_dir, capture_id.clone());
+            match state.audio_engine.start(&capture_id, body.browser.clone(), source, reporter) {
+                Ok(()) => {
+                    let (_, source_app) = state.audio_engine.status(&capture_id);
+                    audio_status_json("recording", None, source_app)
+                }
+                Err(e) => audio_status_json("unavailable", Some(e.to_string()), None),
+            }
+        }
+    };
+    Ok(Json(serde_json::json!({ "captureId": capture_id, "audio": audio })))
 }
 
 #[derive(Deserialize)]
@@ -1506,6 +2100,109 @@ async fn post_capture_chunk(
     let written =
         manager.append_chunk(&q.capture_id, &q.segment_id, q.media_time_ms, q.rate, &body)?;
     Ok(Json(serde_json::json!({ "bytes": written })))
+}
+
+/// `POST /v2/audio/fragment` — remux audio bytes into a **fragmented** MP4.
+///
+/// Bytes in, bytes out. Deliberately stateless and episode-agnostic, because
+/// the caller is migrating audio that lives in the user's Google Drive and has
+/// no local presence at all — and because the daemon must not learn to talk to
+/// Drive (it holds no cloud credential and does no outbound I/O). The client
+/// downloads, hands the bytes here, and uploads the result back. The
+/// credential stays where it belongs and the daemon just runs ffmpeg.
+///
+/// A stream copy: no re-encode, no quality loss. Already-fragmented input is
+/// returned untouched, so a re-run costs one structural check.
+async fn post_audio_fragment(
+    body: axum::body::Bytes,
+) -> Result<axum::response::Response, ApiError> {
+    use axum::response::IntoResponse;
+    if body.is_empty() {
+        return Err(ApiError::bad_request("empty body"));
+    }
+    if condense::is_fragmented_mp4(&body) {
+        return Ok(([(axum::http::header::CONTENT_TYPE, "audio/mp4")], body).into_response());
+    }
+    let out = tokio::task::spawn_blocking(move || condense::fragment_audio_bytes(&body))
+        .await
+        .map_err(|e| ApiError::internal(format!("fragment task: {e}")))?
+        .map_err(|e| ApiError::internal(format!("fragment: {e}")))?;
+    Ok(([(axum::http::header::CONTENT_TYPE, "audio/mp4")], out).into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PlaybackStateBody {
+    capture_id: String,
+    /// Per-capture strictly-increasing batch counter; stale batches are
+    /// dropped whole (HTTP reordering / background retries).
+    seq: u64,
+    ops: Vec<capture_audio::WireSegmentOp>,
+}
+
+/// SV-18: playback-state ops from the extension (segment-start/segment-end
+/// with media time + rate) — the daemon-recording replacement for the webm
+/// chunk stream. Registers segments with the `CaptureManager` (manifest) and
+/// forwards the cuts to the audio engine, re-arming a watchdog-stopped tap
+/// on the way.
+async fn post_capture_playback_state(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<PlaybackStateBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let manager = capture::CaptureManager::global(&state.config.library_dir);
+    if !manager.is_active(&body.capture_id) {
+        // Not an error: the session was finished behind the extension's back
+        // (orphan sweep after a long idle, daemon restart). Saying so lets
+        // the extension drop its stale bookkeeping and restart the capture —
+        // the new take merges with what was already finished.
+        return Ok(Json(serde_json::json!({ "ok": false, "sessionGone": true })));
+    }
+    manager.touch(&body.capture_id);
+
+    // Watchdog re-arm: a long pause stopped the tap; playback resuming means
+    // audio matters again. Seq state survives the re-arm.
+    if let Some(hint) = state.audio_engine.dormant_hint(&body.capture_id) {
+        let source = (state.tap_factory)(hint.as_deref());
+        let reporter = segment_close_reporter(&state.config.library_dir, body.capture_id.clone());
+        if let Err(e) = state.audio_engine.start(&body.capture_id, hint, source, reporter) {
+            eprintln!("savi: audio re-arm failed for {}: {e}", body.capture_id);
+        }
+    }
+
+    // Audio was never armed for this session (disabled / legacy / tap
+    // unavailable): accept the ops as a no-op — no phantom segments in the
+    // manifest — so the extension's send loop needs no special-casing.
+    if !state.audio_engine.status(&body.capture_id).0 {
+        return Ok(Json(serde_json::json!({ "ok": true, "staleSeq": false, "audio": "off" })));
+    }
+
+    // Register segment files up front (idempotent on segmentId), so even ops
+    // the engine drops as stale never invent unregistered paths.
+    let mut engine_ops = Vec::with_capacity(body.ops.len());
+    for op in &body.ops {
+        match op {
+            capture_audio::WireSegmentOp::Start { segment } => {
+                let path = manager.begin_local_segment(
+                    &body.capture_id,
+                    &segment.segment_id,
+                    segment.media_time_ms,
+                    segment.rate,
+                )?;
+                engine_ops.push(capture_audio::EngineOp::Begin {
+                    segment_id: segment.segment_id.clone(),
+                    path,
+                });
+            }
+            capture_audio::WireSegmentOp::End => engine_ops.push(capture_audio::EngineOp::End),
+        }
+    }
+
+    let outcome = state.audio_engine.apply_ops(&body.capture_id, body.seq, engine_ops);
+    Ok(Json(serde_json::json!({
+        "ok": outcome.applied,
+        "staleSeq": !outcome.applied,
+        "audio": if outcome.recording { "recording" } else { "idle" },
+    })))
 }
 
 #[derive(Deserialize)]
@@ -1587,20 +2284,101 @@ async fn post_capture_finish(
     State(state): State<Arc<AppState>>,
     Json(body): Json<CaptureFinishBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    finish_capture_session(&state, &body.capture_id).await.map(Json)
+}
+
+/// Finish one capture session — the shared body of `POST /v2/capture/finish`
+/// and the orphan sweeper.
+async fn finish_capture_session(
+    state: &Arc<AppState>,
+    capture_id: &str,
+) -> Result<serde_json::Value, ApiError> {
     let manager = capture::CaptureManager::global(&state.config.library_dir);
-    let session = manager.take(&body.capture_id)?;
+    // Close any open wav segment (reporting its size) before the stitcher
+    // measures the files.
+    state.audio_engine.stop(capture_id);
+    let session = manager.take(capture_id)?;
+
+    // SV-18: audio-less sessions (toggle off, tap unavailable, or nothing
+    // captured) finish as TRANSCRIPT-ONLY: the subtitle track is stored where
+    // the episode-gist reads it, encounters/synthesis still work, and no
+    // silent fake episode is created. Keep what the fallback needs — the
+    // session itself is consumed by finish_session.
+    let transcript = session.subtitles.clone();
+    let episode_id = session.episode_id.clone();
+    let session_dir = session.dir.clone();
+
     let library = state.config.library_dir.clone();
-    let output = tokio::task::spawn_blocking(move || capture::finish_session(session, &library))
+    let result = tokio::task::spawn_blocking(move || capture::finish_session(session, &library))
         .await
-        .map_err(|e| ApiError::internal(format!("capture task: {e}")))??;
-    Ok(Json(serde_json::json!({
-        // Relative library id `<show>/<episode>` — what the library API now
-        // addresses this episode by (not the flat file stem).
-        "episodeId": output.library_id,
-        "segmentsStitched": output.segments_stitched,
-        "totalLines": output.condense.total_lines,
-        "keptDurationMs": output.condense.kept_duration_ms,
-    })))
+        .map_err(|e| ApiError::internal(format!("capture task: {e}")))?;
+    match result {
+        Ok(output) => {
+            capture::reclaim_working_dir(&manager, capture_id, &session_dir);
+            Ok(serde_json::json!({
+                // Relative library id `<show>/<episode>` — what the library API
+                // now addresses this episode by (not the flat file stem).
+                "episodeId": output.library_id,
+                "segmentsStitched": output.segments_stitched,
+                "totalLines": output.condense.total_lines,
+                "keptDurationMs": output.condense.kept_duration_ms,
+            }))
+        }
+        Err(capture::CaptureError::NoSegments) => {
+            let (content, format) = transcript.ok_or_else(|| {
+                ApiError::bad_request("capture has no subtitles and no audio segments")
+            })?;
+            let ext = match format.as_str() {
+                "vtt" => "vtt",
+                _ => "srt",
+            };
+            let total_lines = crate::condense::parse_subtitles(&content).map(|l| l.len()).unwrap_or(0);
+            let dir = state.config.library_dir.join(".episodes").join(capture::safe(&episode_id));
+            tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+                std::fs::create_dir_all(&dir)?;
+                std::fs::write(dir.join(format!("subtitles.{ext}")), content.as_bytes())?;
+                Ok(())
+            })
+            .await
+            .map_err(|e| ApiError::internal(format!("transcript task: {e}")))?
+            .map_err(|e| ApiError::internal(format!("write transcript: {e}")))?;
+            // Same guard as the audio path: a transcript-only finish must not
+            // delete a directory a restarted capture is already recording into.
+            capture::reclaim_working_dir(&manager, capture_id, &session_dir);
+            Ok(serde_json::json!({
+                "transcriptOnly": true,
+                "totalLines": total_lines,
+            }))
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// How long a capture session may sit with no activity (no ops, chunks,
+/// subtitles, or watched lines) before the sweeper finishes it. Real watching
+/// produces a heartbeat every few seconds; this only ever fires when the
+/// browser went away without finishing (quit/crash/sleep). Generous, so a
+/// long dinner-break pause never trips it — and even if it did, the
+/// extension's sessionGone handling restarts the capture and the takes merge.
+const ORPHAN_IDLE: std::time::Duration = std::time::Duration::from_secs(90 * 60);
+const ORPHAN_SWEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
+/// Finish every capture session idle for at least `idle_for`. Best-effort:
+/// a session that can't finish (e.g. empty — no subtitles, no segments) is
+/// still removed from the registry, so a dead session can never block audio
+/// sync forever; its working dir stays on disk for a future resume.
+async fn sweep_orphan_captures(state: &Arc<AppState>, idle_for: std::time::Duration) {
+    let manager = capture::CaptureManager::global(&state.config.library_dir);
+    for capture_id in manager.idle_ids(idle_for) {
+        match finish_capture_session(state, &capture_id).await {
+            Ok(result) => {
+                eprintln!("savi: auto-finished idle capture '{capture_id}': {result}");
+            }
+            Err(e) => {
+                eprintln!("savi: idle capture '{capture_id}' could not finish ({e:?}) — session released");
+            }
+        }
+    }
 }
 
 // ── Takes (multi-capture accumulator dashboard) ──────────────────────────

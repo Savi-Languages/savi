@@ -4,15 +4,22 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::Json;
 use savi_core::encounter::{LearningAction, TokenEncounter};
+use savi_core::engagement::{
+    bucket_over, top_sources_over, totals_over, ActivityKind, EngagementBucket, EngagementByKind,
+    SourceTotal, DEFAULT_BUCKET_MS,
+};
+use savi_core::event::now_ms;
+use savi_core::review;
 use savi_core::sync::{EventBatch, PushResponse};
 use savi_core::vocab::{buckets_over, report_over, Bucket, BucketReport};
 use serde::{Deserialize, Serialize};
 
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
+use crate::posters::PosterRow;
 use crate::store::SettingRow;
 use crate::AppState;
 
@@ -51,7 +58,7 @@ pub async fn get_words_report(
     AuthUser(user): AuthUser,
     Path(lang): Path<String>,
 ) -> ApiResult<Json<BucketReport>> {
-    let (encs, acts) = state.store.streams(&user, &lang).await?;
+    let (encs, acts, _revs) = state.store.streams(&user, &lang).await?;
     let report = match state.analyzers.get(&lang) {
         Some(analyzer) => report_over(&lang, &encs, &acts, |e| {
             analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
@@ -59,6 +66,230 @@ pub async fn get_words_report(
         None => report_over(&lang, &encs, &acts, |_| None),
     };
     Ok(Json(report))
+}
+
+/// The user's deliberate-practice app list, lowercased.
+///
+/// Stored as a COMMA-SEPARATED STRING, not an array: the SV-16 settings
+/// decomposition flattens values into typed scalar leaves and rejects arrays
+/// outright (`flatten` returns an error for them).
+async fn deliberate_apps(state: &Arc<AppState>, user: &str) -> Vec<String> {
+    let Ok(settings) = state.store.settings(user).await else { return Vec::new() };
+    let Some(row) = settings.get("engagement") else { return Vec::new() };
+    let raw = row.value.get("deliberateApps").and_then(|v| v.as_str()).unwrap_or("");
+    raw.split(',')
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+/// Longest window the stats read will serve. The only unbounded-work surface
+/// here, so it gets an explicit ceiling rather than a promise of good clients.
+const MAX_STATS_WINDOW_MS: i64 = 730 * 86_400_000;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngagementQuery {
+    /// Optional language filter; omitted = every language.
+    lang: Option<String>,
+    /// Window start, epoch ms (UTC), inclusive.
+    from_ms: i64,
+    /// Window end, epoch ms (UTC), exclusive.
+    to_ms: i64,
+    /// Bucket width in ms. Defaults to 15 minutes; see the response docs for
+    /// why that specific grain.
+    bucket_ms: Option<i64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngagementReport {
+    /// Sparse `(bucketStart, kind)` totals — empty buckets are absent.
+    buckets: Vec<EngagementBucket>,
+    bucket_ms: i64,
+    /// Totals across the window, by kind.
+    totals: EngagementByKind,
+    /// Heaviest provenances in the window (what the time went to).
+    top_sources: Vec<SourceTotal>,
+}
+
+/// `GET /v2/stats/engagement` — engaged learning time, in **UTC buckets**.
+///
+/// This endpoint deliberately performs no calendar arithmetic and returns no
+/// date strings. It takes a half-open window of UTC instants and answers with
+/// fixed-width UTC buckets; the CLIENT cuts local days out of those with a real
+/// IANA timezone. That is the only layer that can get DST, half-hour zones, and
+/// historical rule changes right — and doing it here would mean shipping a
+/// tzdata copy inside the binary that silently goes stale between deploys.
+///
+/// The default 15-minute grain is what makes that division lossless: every UTC
+/// offset in real-world use is a whole multiple of 15 minutes (+05:30 India,
+/// +05:45 Nepal, +12:45 Chatham), so any local midnight falls exactly on a
+/// bucket boundary.
+pub async fn get_stats_engagement(
+    State(state): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Query(q): Query<EngagementQuery>,
+) -> ApiResult<Json<EngagementReport>> {
+    if q.to_ms <= q.from_ms {
+        return Err(ApiError::bad_request("toMs must be greater than fromMs"));
+    }
+    if q.to_ms - q.from_ms > MAX_STATS_WINDOW_MS {
+        return Err(ApiError::bad_request("window too large (max 730 days)"));
+    }
+    let bucket_ms = q.bucket_ms.unwrap_or(DEFAULT_BUCKET_MS);
+    if bucket_ms <= 0 {
+        return Err(ApiError::bad_request("bucketMs must be positive"));
+    }
+
+    let mut sessions = state.store.sessions(&user, q.lang.as_deref(), q.from_ms, q.to_ms).await?;
+
+    // Per-app reclassification (founder request). The OS tap cannot tell an
+    // app that drills you from one playing background music — both are just
+    // audio — so the user names the deliberate ones and this re-projects them
+    // at READ time. The stored events are untouched: changing the list
+    // reinterprets history rather than rewriting it, which is the whole reason
+    // Level 2 is recomputed rather than stored.
+    let deliberate = deliberate_apps(&state, &user).await;
+    if !deliberate.is_empty() {
+        for s in sessions.iter_mut() {
+            if s.kind != ActivityKind::Ambient {
+                continue;
+            }
+            let Some(bundle) = s.source.as_deref().and_then(|x| x.strip_prefix("ambient:")) else {
+                continue;
+            };
+            let bundle = bundle.to_ascii_lowercase();
+            if deliberate.iter().any(|app| bundle.starts_with(app.as_str())) {
+                s.kind = ActivityKind::Flashcard;
+            }
+        }
+    }
+
+    Ok(Json(EngagementReport {
+        buckets: bucket_over(&sessions, bucket_ms),
+        bucket_ms,
+        totals: totals_over(&sessions),
+        top_sources: top_sources_over(&sessions),
+    }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PosterQuery {
+    /// Stable grouping key — "netflix:80209013", or "name:<lowercased title>"
+    /// for a show with no platform id. The CACHE key.
+    show_key: String,
+    /// What to search TMDB for. The client sends its already-cleaned display
+    /// label: `episodeDisplay.cleanTitle` strips SxxEyy, [CC], .nfimsc and the
+    /// Netflix track-label tail, and display naming is the client's job.
+    title: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PosterResponse {
+    /// Ready-to-use CDN URL, or null when nothing matched. A URL, never bytes
+    /// — the browser fetches from TMDB's CDN and Savi stays out of the media
+    /// path.
+    poster_url: Option<String>,
+    backdrop_url: Option<String>,
+    title: Option<String>,
+    year: Option<i32>,
+}
+
+/// TMDB's public image CDN. `w500` is the smallest width that still looks
+/// sharp on a 2:3 grid tile at 2x.
+const TMDB_IMAGE_BASE: &str = "https://image.tmdb.org/t/p/w500";
+
+/// `GET /v2/posters` — cached show artwork for the Re-listen grid.
+///
+/// Answers `501` when no TMDB token is configured, exactly like the `/v2/ai`
+/// and `/v2/drive` routes; the client then falls back to its generated tile,
+/// which is why that tile was built first.
+pub async fn get_posters(
+    State(state): State<Arc<AppState>>,
+    AuthUser(_user): AuthUser,
+    Query(q): Query<PosterQuery>,
+) -> ApiResult<Json<PosterResponse>> {
+    let Some(posters) = state.posters.clone() else {
+        return Err(ApiError::not_implemented("poster lookup is not configured"));
+    };
+    if q.show_key.trim().is_empty() || q.title.trim().is_empty() {
+        return Err(ApiError::bad_request("showKey and title are required"));
+    }
+
+    let now = now_ms();
+    if let Some(row) = state.store.poster_get(&q.show_key).await? {
+        // A cached MISS is only trustworthy for the title it was searched
+        // with. Show names arrive late and improve — the capture may have
+        // stored a sanitized folder before the extension read the real display
+        // name — so a DIFFERENT title is new information and gets a fresh
+        // lookup rather than waiting out the 7-day miss TTL. Without this, a
+        // show that missed once stayed blank for a week even after its name
+        // was fixed.
+        let same_title = row.title.as_deref().map(str::trim).unwrap_or("") == q.title.trim();
+        if row.is_fresh(now) && (!row.miss || same_title) {
+            return Ok(Json(to_response(&row)));
+        }
+    }
+
+    // Blocking HTTP off the async runtime, same as the AI routes.
+    let title = q.title.clone();
+    let found = tokio::task::spawn_blocking(move || posters.search(&title))
+        .await
+        .map_err(|e| ApiError::internal(format!("poster task: {e}")))?;
+
+    let row = match found {
+        Ok(Some(m)) => PosterRow {
+            show_key: q.show_key.clone(),
+            title: m.title,
+            year: m.year,
+            poster_path: m.poster_path,
+            backdrop_path: m.backdrop_path,
+            tmdb_id: Some(m.tmdb_id),
+            tmdb_kind: Some(m.kind.to_string()),
+            miss: false,
+            fetched_at_ms: now,
+        },
+        Ok(None) => PosterRow {
+            show_key: q.show_key.clone(),
+            title: Some(q.title.clone()),
+            year: None,
+            poster_path: None,
+            backdrop_path: None,
+            tmdb_id: None,
+            tmdb_kind: None,
+            // Cache the miss: otherwise an unmatched show re-queries TMDB on
+            // every render of the grid, forever.
+            miss: true,
+            fetched_at_ms: now,
+        },
+        Err(e) => {
+            // An upstream failure is NOT a miss — caching it would suppress
+            // retries for a week over a transient blip. Answer "no artwork"
+            // and leave the cache untouched so the next render tries again.
+            eprintln!("posters: lookup failed for {}: {e}", q.show_key);
+            return Ok(Json(PosterResponse {
+                poster_url: None,
+                backdrop_url: None,
+                title: None,
+                year: None,
+            }));
+        }
+    };
+
+    state.store.poster_put(row.clone()).await?;
+    Ok(Json(to_response(&row)))
+}
+
+fn to_response(row: &PosterRow) -> PosterResponse {
+    PosterResponse {
+        poster_url: row.poster_path.as_deref().map(|p| format!("{TMDB_IMAGE_BASE}{p}")),
+        backdrop_url: row.backdrop_path.as_deref().map(|p| format!("{TMDB_IMAGE_BASE}{p}")),
+        title: row.title.clone(),
+        year: row.year,
+    }
 }
 
 #[derive(Serialize)]
@@ -78,7 +309,7 @@ pub async fn get_words_buckets(
     AuthUser(user): AuthUser,
     Path(lang): Path<String>,
 ) -> ApiResult<Json<BucketsResponse>> {
-    let (encs, acts) = state.store.streams(&user, &lang).await?;
+    let (encs, acts, _revs) = state.store.streams(&user, &lang).await?;
     let buckets = match state.analyzers.get(&lang) {
         Some(analyzer) => buckets_over(&lang, &encs, &acts, |e| {
             analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
@@ -86,6 +317,370 @@ pub async fn get_words_buckets(
         None => buckets_over(&lang, &encs, &acts, |_| None),
     };
     Ok(Json(BucketsResponse { buckets }))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BandCoverage {
+    /// 1-based; band 1 is the commonest 1000 words of the source corpus.
+    band: u32,
+    /// e.g. "1–1000" — the RANK range, which is what the band means.
+    label: String,
+    /// The bin's half-open rank interval, `[start_rank, end_rank)`. Sent
+    /// explicitly so the client can draw a real histogram — ticks on the bin
+    /// EDGES — without re-deriving `BAND_SIZE`, which would silently mislabel
+    /// every axis the day that constant changes. `0`/`0` on the off-list row,
+    /// which has no position on the rank axis.
+    start_rank: u32,
+    end_rank: u32,
+    /// Distinct reportable lemmas the band actually contains. The denominator:
+    /// far below 1000, because function words are filtered out.
+    total: u32,
+    known: u32,
+    word_box: u32,
+    new: u32,
+    /// Banded lemmas with no evidence at all — the room left to grow, and the
+    /// whole point of showing a denominator.
+    untracked: u32,
+}
+
+/// Fallback windows when the client sends no cutoffs: rolling 24-hour
+/// multiples. Correct only as a default for a caller that has no timezone —
+/// `curl`, an older client — and NOT what "today" means to a person.
+const GAIN_WINDOWS_DAYS: [i64; 4] = [1, 7, 30, 90];
+
+/// Most cutoffs one request may ask for. Each costs a replay of the log
+/// prefix, so this is the bound on that work.
+const MAX_GAIN_WINDOWS: usize = 6;
+
+/// Words that ENTERED each bucket during a window.
+///
+/// Entry, not membership: a word that was `new` at the window start and is
+/// `word_box` now counts as learning gained, and does not also count as seen
+/// gained. So the three numbers describe movement, and a word contributes to
+/// at most one of them per window.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowGain {
+    /// The instant this window opens — echoed back verbatim so the client can
+    /// match a row to the cutoff it asked for. It is the CLIENT that knows
+    /// what "today" means, so it is the client that names the window.
+    from_ms: i64,
+    known: u32,
+    word_box: u32,
+    new: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DistributionQuery {
+    /// Comma-separated epoch-ms instants to measure gains from.
+    ///
+    /// The client computes these from its own local midnights, because a
+    /// local day is a calendar fact and this server deliberately performs no
+    /// calendar arithmetic — the same contract `GET /v2/stats/engagement`
+    /// documents. Rolling 24-hour multiples were the original implementation
+    /// and were wrong for exactly the reason that rule exists: at 23:00 a
+    /// "Today" window that starts `now - 24h` is mostly yesterday.
+    #[serde(default)]
+    gains_from: Option<String>,
+}
+
+/// Headline counts for the Words tab — the same role the Total/Streak row
+/// plays on the Learning Time tab.
+///
+/// Counted over the user's WHOLE vocabulary, not just the banded part: a word
+/// too rare for the frequency list is still a word you know, and a summary
+/// that silently excluded it would disagree with the word list underneath it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WordsSummary {
+    known: u32,
+    word_box: u32,
+    new: u32,
+    /// Every lemma with any evidence — the three above summed.
+    tracked: u32,
+    /// Bucket entries per window, in `GAIN_WINDOWS_DAYS` order.
+    gains: Vec<WindowGain>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DistributionResponse {
+    /// Headline counts + the last-30-days rates.
+    summary: WordsSummary,
+    bands: Vec<BandCoverage>,
+    /// Lemmas the user has met that are rarer than the shipped list reaches
+    /// (or are proper nouns / typos). Not a band — they have no denominator.
+    off_list: BandCoverage,
+    /// Semantic domains (WordNet supersenses), commonest first. Empty for a
+    /// language with no shipped map.
+    supersenses: Vec<DomainCoverage>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DomainCoverage {
+    /// WordNet's lexicographer file, e.g. `noun.food`.
+    domain: String,
+    /// Display form with the POS prefix stripped, e.g. `Food`.
+    label: String,
+    known: u32,
+    word_box: u32,
+    new: u32,
+}
+
+/// `GET /v2/words/{lang}/distribution` — Nation-style lexical coverage.
+///
+/// Deliberately NOT folded into `/v2/words/{lang}/report`: that is a hot path
+/// hit on every gloss decision, and this would force the frequency table into
+/// each of those calls for data no glosser needs.
+///
+/// Answers `501` for a language with no shipped frequency list (currently
+/// anything but Spanish), which the UI renders as "not available for this
+/// language" rather than an error.
+pub async fn get_words_distribution(
+    State(state): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Path(lang): Path<String>,
+    Query(q): Query<DistributionQuery>,
+) -> ApiResult<Json<DistributionResponse>> {
+    let lang = base_lang(&lang);
+    let Some(analyzer) = state.analyzers.get(&lang) else {
+        return Err(ApiError::not_implemented("no analyzer for this language"));
+    };
+    let Some(bands) = crate::frequency::bands_for(&lang, analyzer.as_ref()) else {
+        return Err(ApiError::not_implemented("no frequency list for this language"));
+    };
+
+    let (encs, acts, reviews) = state.store.streams(&user, &lang).await?;
+    // The SAME projection the words report uses, so the two screens can never
+    // disagree about which bucket a lemma is in.
+    let mut buckets = buckets_over(&lang, &encs, &acts, |e| {
+        analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
+    });
+
+    // Reviews promote too. The founder's report — "I finished a session and
+    // known is still 0" — exposed that buckets classify on EXPLICIT evidence
+    // only (marked_known, mature Anki), so no amount of rating could ever move
+    // this chart.
+    //
+    // "Known" here is Anki's maturity line: every presentable sense at a
+    // stability of at least 21 days (`MATURE_STABILITY_DAYS`), which under
+    // FSRS-4.5 at 0.9 retention is exactly Anki's `interval >= 21d`. That also
+    // makes savi's two roads into Known agree — an imported Anki card counts
+    // as known at the same threshold a word earned here does.
+    //
+    // Not retrievability: that is momentary (true right after any exposure,
+    // false a day later) and answers the backlog's question, not this chart's.
+    // The event log is untouched; this is a read-time projection like every
+    // other Level-2 number.
+    let deck = review::Deck::fold(
+        &lang,
+        &encs,
+        &reviews,
+        review::DepthWeights::default(),
+        |e: &TokenEncounter| {
+            analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
+        },
+    );
+    let known = review::known_lemmas(&deck, review::Direction::Comprehension);
+    for (lemma, bucket) in buckets.iter_mut() {
+        if *bucket != Bucket::Known && known.contains(lemma) {
+            *bucket = Bucket::Known;
+        }
+    }
+
+    // ── Headline summary + the per-window gains row ──────────────────────
+    let now = now_ms();
+    let lemmatize = |e: &TokenEncounter| {
+        analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
+    };
+
+    /// The bucket map as it stood at `at_ms`: the SAME projection, replayed
+    /// over the prefix of the log that existed then.
+    ///
+    /// Both sides of every comparison must run the FULL rule (explicit
+    /// evidence ∪ mature), not just the scheduler's half. Comparing today's
+    /// full rule against a mature-only past counted every long-ago
+    /// `marked_known` word as newly known, every window, forever.
+    fn buckets_at(
+        lang: &str,
+        at_ms: i64,
+        encs: &[TokenEncounter],
+        acts: &[LearningAction],
+        reviews: &[savi_core::review::ReviewEvent],
+        lemmatize: impl Fn(&TokenEncounter) -> Option<String> + Copy,
+    ) -> HashMap<String, Bucket> {
+        let encs_before: Vec<TokenEncounter> =
+            encs.iter().filter(|e| e.occurred_at_ms < at_ms).cloned().collect();
+        let acts_before: Vec<LearningAction> =
+            acts.iter().filter(|a| a.occurred_at_ms < at_ms).cloned().collect();
+        let revs_before: Vec<_> =
+            reviews.iter().filter(|r| r.occurred_at_ms < at_ms).cloned().collect();
+        let mut out = buckets_over(lang, &encs_before, &acts_before, lemmatize);
+        let deck = review::Deck::fold(
+            lang,
+            &encs_before,
+            &revs_before,
+            review::DepthWeights::default(),
+            lemmatize,
+        );
+        let mature = review::known_lemmas(&deck, review::Direction::Comprehension);
+        for (lemma, bucket) in out.iter_mut() {
+            if *bucket != Bucket::Known && mature.contains(lemma) {
+                *bucket = Bucket::Known;
+            }
+        }
+        out
+    }
+
+    // One replay per window. Each is a set DIFFERENCE, not a count delta: a
+    // count delta lets a word that lapsed out cancel one that matured in, and
+    // reports "no progress" to someone who made some.
+    let cutoffs: Vec<i64> = match q.gains_from.as_deref() {
+        Some(raw) if !raw.trim().is_empty() => {
+            let mut parsed: Vec<i64> = Vec::new();
+            for part in raw.split(',') {
+                let Ok(at) = part.trim().parse::<i64>() else {
+                    return Err(ApiError::bad_request(format!("bad gainsFrom instant: {part}")));
+                };
+                // A future cutoff would report every word as "gained".
+                parsed.push(at.min(now));
+            }
+            parsed.truncate(MAX_GAIN_WINDOWS);
+            parsed
+        }
+        // No timezone to work from: rolling multiples, the honest default.
+        _ => GAIN_WINDOWS_DAYS.iter().map(|&d| now - d * 86_400_000).collect(),
+    };
+
+    let gains = cutoffs
+        .into_iter()
+        .map(|from_ms| {
+            let before = buckets_at(&lang, from_ms, &encs, &acts, &reviews, lemmatize);
+            let mut gain = WindowGain { from_ms, known: 0, word_box: 0, new: 0 };
+            for (lemma, bucket) in buckets.iter() {
+                // Entry, not membership: unchanged since the window start
+                // means no movement to report, whatever the bucket.
+                if before.get(lemma) == Some(bucket) {
+                    continue;
+                }
+                match bucket {
+                    Bucket::Known => gain.known += 1,
+                    Bucket::WordBox => gain.word_box += 1,
+                    Bucket::New => gain.new += 1,
+                }
+            }
+            gain
+        })
+        .collect();
+
+    let mut summary =
+        WordsSummary { known: 0, word_box: 0, new: 0, tracked: buckets.len() as u32, gains };
+    for bucket in buckets.values() {
+        match bucket {
+            Bucket::Known => summary.known += 1,
+            Bucket::WordBox => summary.word_box += 1,
+            Bucket::New => summary.new += 1,
+        }
+    }
+
+    let n = bands.band_count();
+    let mut known = vec![0u32; n];
+    let mut word_box = vec![0u32; n];
+    let mut fresh = vec![0u32; n];
+    let mut off = BandCoverage {
+        band: 0,
+        label: "off-list".into(),
+        start_rank: 0,
+        end_rank: 0,
+        total: 0,
+        known: 0,
+        word_box: 0,
+        new: 0,
+        untracked: 0,
+    };
+
+    for (lemma, bucket) in &buckets {
+        let slot = match bands.band_of(lemma) {
+            Some(band) => Some((band - 1) as usize),
+            None => None,
+        };
+        let (k, w, f) = match slot {
+            Some(i) => (&mut known[i], &mut word_box[i], &mut fresh[i]),
+            None => (&mut off.known, &mut off.word_box, &mut off.new),
+        };
+        match bucket {
+            Bucket::Known => *k += 1,
+            Bucket::WordBox => *w += 1,
+            Bucket::New => *f += 1,
+        }
+        if slot.is_none() {
+            off.total += 1;
+        }
+    }
+
+    let bands_out = (0..n)
+        .map(|i| {
+            let total = bands.band_sizes()[i];
+            let seen = known[i] + word_box[i] + fresh[i];
+            let start = (i * crate::frequency::BAND_SIZE) as u32;
+            let end = ((i + 1) * crate::frequency::BAND_SIZE) as u32;
+            BandCoverage {
+                band: (i + 1) as u32,
+                label: format!("{}–{}", start + 1, end),
+                start_rank: start,
+                end_rank: end,
+                total,
+                known: known[i],
+                word_box: word_box[i],
+                new: fresh[i],
+                // Saturating: a lemma can be banded from an inflection the
+                // user met but that the band list reached by another route,
+                // so `seen` can momentarily exceed `total`.
+                untracked: total.saturating_sub(seen),
+            }
+        })
+        .collect();
+
+    // Semantic domains over the SAME bucket map, so the two charts on the page
+    // describe one vocabulary rather than two.
+    let mut domains: std::collections::BTreeMap<&'static str, (u32, u32, u32)> = Default::default();
+    if let Some(senses) = crate::supersense::supersenses_for(&lang) {
+        for (lemma, bucket) in &buckets {
+            let Some(domain) = senses.domain_of(lemma) else { continue };
+            let slot = domains.entry(domain).or_default();
+            match bucket {
+                Bucket::Known => slot.0 += 1,
+                Bucket::WordBox => slot.1 += 1,
+                Bucket::New => slot.2 += 1,
+            }
+        }
+    }
+    let mut supersenses: Vec<DomainCoverage> = domains
+        .into_iter()
+        .map(|(domain, (known, word_box, new))| DomainCoverage {
+            label: crate::supersense::pretty(domain),
+            domain: domain.to_string(),
+            known,
+            word_box,
+            new,
+        })
+        .collect();
+    // Commonest first; ties on the domain name so the order is reproducible.
+    supersenses.sort_by(|a, b| {
+        (b.known + b.word_box + b.new)
+            .cmp(&(a.known + a.word_box + a.new))
+            .then_with(|| a.domain.cmp(&b.domain))
+    });
+
+    Ok(Json(DistributionResponse {
+        summary,
+        bands: bands_out,
+        off_list: off,
+        supersenses,
+    }))
 }
 
 #[derive(Deserialize)]
@@ -104,6 +699,19 @@ pub struct HeardTextBody {
     text: String,
     source: Option<String>,
     occurred_at_ms: Option<i64>,
+    /// Context applied to EVERY token in `text`. Absent = `bare`, which is
+    /// what playback exposure has always meant and what old clients send.
+    ///
+    /// The reviewer uses `line_incidental` here: playing an example line is
+    /// real exposure for the words in it, but shallow — attention was on the
+    /// card's word, not on them.
+    encounter_context: Option<savi_core::encounter::EncounterContext>,
+    /// One token to treat differently, matched case-insensitively against the
+    /// analyzer's surface. The reviewer names the card's own word, so the line
+    /// it appeared in does not record it as incidental — it was the point.
+    focus_surface: Option<String>,
+    /// Context for `focus_surface`. Ignored without it.
+    focus_context: Option<savi_core::encounter::EncounterContext>,
 }
 
 /// Base language subtag ("ja-CC" → "ja"), matching the daemon's normalize.
@@ -124,12 +732,18 @@ pub async fn post_heard(
     Json(body): Json<HeardTextBody>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let lang = base_lang(&body.lang);
+    let default_ctx = body.encounter_context.unwrap_or_default();
+    let focus = body.focus_surface.as_deref().map(str::to_lowercase);
     let mut encounters = Vec::new();
     if let Some(analyzer) = state.analyzers.get(&lang) {
         for token in analyzer.reportable_lemmas(&body.text) {
             let mut e = TokenEncounter::new(&lang, &token.surface, body.source.clone());
             e.reading = token.reading;
             e.pos = Some(token.pos);
+            e.encounter_context = match (&focus, body.focus_context) {
+                (Some(f), Some(ctx)) if *f == token.surface.to_lowercase() => ctx,
+                _ => default_ctx,
+            };
             if let Some(ms) = body.occurred_at_ms {
                 e.occurred_at_ms = ms;
             }
@@ -137,7 +751,7 @@ pub async fn post_heard(
         }
     }
     let lemmas = encounters.len();
-    state.store.ingest(&user, EventBatch { encounters, actions: vec![] }).await?;
+    state.store.ingest(&user, EventBatch { encounters, ..Default::default() }).await?;
     Ok(Json(serde_json::json!({ "lemmas": lemmas })))
 }
 
@@ -200,7 +814,610 @@ pub async fn post_mark_known(
     let action = LearningAction::marked_known(&body.lang, &body.lemma);
     state
         .store
-        .ingest(&user, EventBatch { encounters: vec![], actions: vec![action] })
+        .ingest(&user, EventBatch { actions: vec![action], ..Default::default() })
         .await?;
     Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+// ── SV-20: the Anki-style word reviewer ─────────────────────────────────────
+
+/// The replay + filter shared by the three review endpoints: fold this user's
+/// streams into the modified-FSRS deck (docs/review-algorithm.md) and build
+/// the lemma-exclusion predicate (ES proper-noun heuristic; grammar words are
+/// already dropped by the analyzer's reportable-lemma filter).
+async fn review_deck(
+    state: &Arc<AppState>,
+    user: &str,
+    lang: &str,
+) -> Result<review::Deck, ApiError> {
+    let (encs, _acts, revs) = state.store.streams(user, lang).await?;
+    let deck = match state.analyzers.get(lang) {
+        Some(analyzer) => review::Deck::fold(
+            lang,
+            &encs,
+            &revs,
+            review::DepthWeights::default(),
+            |e: &TokenEncounter| {
+                analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
+            },
+        ),
+        None => review::Deck::fold(lang, &encs, &revs, review::DepthWeights::default(), |_| None),
+    };
+    Ok(deck)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewSessionQuery {
+    /// Session card count (the slider). Clamped to [1, 100]; default 20.
+    #[serde(default)]
+    size: Option<usize>,
+    /// "comprehension" (default) or "production".
+    #[serde(default)]
+    mode: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewSessionResponse {
+    cards: Vec<SessionCardDto>,
+    backlog_size: usize,
+    throughput_per_day: f64,
+    generated_at: i64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionCardDto {
+    lemma: String,
+    direction: review::Direction,
+    urgency: f64,
+    senses: Vec<SessionSenseDto>,
+    /// Where the learner last met this word — the FORM they heard and the
+    /// line it came from. Absent for a word with no encounter behind it
+    /// (imported/known-marked words reach a card through `LearningAction`).
+    ///
+    /// The line text itself is deliberately NOT here. It lives in the episode
+    /// sidecar, which the client already resolves for playback — from the
+    /// daemon on desktop, from Drive on web. Serving it from the cloud would
+    /// mean storing transcript snippets server-side, which is a sensitivity
+    /// tier of its own (hard constraint #2) and would only ever cover
+    /// encounters recorded after the change. A pointer costs nothing and works
+    /// on the whole history.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context: Option<CardContextDto>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CardContextDto {
+    /// The surface as captured: `mía` where the lemma is `mío`.
+    surface: String,
+    /// Opaque provenance string; `episode:<id>:line:<n>` is the resolvable
+    /// shape. The client decides what it can resolve.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source: Option<String>,
+    at_ms: i64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionSenseDto {
+    sense_key: String,
+    gloss: String,
+    /// True when the label was AI-generated at session time because no stored
+    /// label existed (bare-only history). Rating the card persists it.
+    generated: bool,
+    urgency: f64,
+    retrievability: f64,
+}
+
+/// Trailing window for the review-throughput estimate (days).
+const THROUGHPUT_WINDOW_DAYS: i64 = 14;
+/// Cold-start reviews/day before any history exists.
+const DEFAULT_THROUGHPUT: f64 = 20.0;
+
+/// `GET /v2/review/{lang}/session?size=N&mode=comprehension|production` —
+/// assemble an urgency-ranked review session (SV-20). Senses with no stored
+/// label get a context-free AI-generated gloss (`generated: true`); once the
+/// user rates the card, the review event persists that label (self-healing).
+pub async fn get_review_session(
+    State(state): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Path(lang): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<ReviewSessionQuery>,
+) -> ApiResult<Json<ReviewSessionResponse>> {
+    let size = q.size.unwrap_or(20).clamp(1, 100);
+    let mode = match q.mode.as_deref() {
+        None | Some("comprehension") => review::Direction::Comprehension,
+        Some("production") => review::Direction::Production,
+        Some(other) => return Err(ApiError::bad_request(format!("unknown mode: {other}"))),
+    };
+    let deck = review_deck(&state, &user, &lang).await?;
+    let now = savi_core::event::now_ms();
+    let throughput = deck.throughput_per_day(now, THROUGHPUT_WINDOW_DAYS, DEFAULT_THROUGHPUT);
+    // Session identity doubles as the vicinity-shuffle seed: same day + same
+    // backlog → same session (deterministic), new day → fresh rotation.
+    let seed = (now.div_euclid(86_400_000) as u64) ^ fxhash(&user);
+    let cards = {
+        let deck_ref = &deck;
+        review::assemble_session(deck_ref, mode, size, now, throughput, seed, |lemma| {
+            review::is_probable_proper_noun(deck_ref, lemma)
+        })
+    };
+    let (backlog_size, _) = review::urgency_histogram(&deck, mode, now, throughput, 1, |lemma| {
+        review::is_probable_proper_noun(&deck, lemma)
+    });
+
+    // Fallback gloss generation for senseless (bare-only) words.
+    let mut dtos = Vec::with_capacity(cards.len());
+    for card in cards {
+        let mut senses = Vec::with_capacity(card.senses.len());
+        for s in card.senses {
+            let (gloss, generated) = if s.gloss.trim().is_empty() {
+                match generate_gloss(&state, &lang, &card.lemma).await {
+                    Some(g) => (g, true),
+                    None => continue, // no provider configured — skip the sense
+                }
+            } else {
+                (s.gloss, false)
+            };
+            senses.push(SessionSenseDto {
+                sense_key: s.sense_key,
+                gloss,
+                generated,
+                urgency: s.urgency,
+                retrievability: s.retrievability,
+            });
+        }
+        if senses.is_empty() {
+            continue; // a word whose only sense had no label and no generator
+        }
+        // Rotate which FORM prompts this card: one per card per session,
+        // stable if the session is re-fetched, different tomorrow, and rotating
+        // independently per card so a session is not every-word-in-its-1st-form.
+        //
+        // The index MUST come from an avalanching mix, not from `seed ^ hash`
+        // as the first cut had it. `seed` embeds the day number, which
+        // increments by one, so `(day ^ h) % n` is not random across days — it
+        // is a low-bit pattern. With 8 variants that is literally
+        // `low3(day) ^ low3(h)`, so a card reviewed on an 8-day interval —
+        // an utterly ordinary FSRS interval — lands on the SAME form every
+        // single time, forever. The learner would see one surface and conclude
+        // the rotation does not work. `mix64` decorrelates the day, so
+        // consecutive and regularly-spaced days pick independently and every
+        // form gets an equal share of early reviews.
+        let context = deck.encountered_as.get(&card.lemma).and_then(|variants| {
+            let pick = mix64(seed ^ fxhash(&card.lemma)) as usize % variants.len().max(1);
+            variants.get(pick)
+        }).map(|e| CardContextDto {
+            surface: e.surface.clone(),
+            source: e.source.clone(),
+            at_ms: e.at_ms,
+        });
+        dtos.push(SessionCardDto {
+            lemma: card.lemma,
+            direction: card.direction,
+            urgency: card.urgency,
+            senses,
+            context,
+        });
+    }
+
+    Ok(Json(ReviewSessionResponse {
+        cards: dtos,
+        backlog_size,
+        throughput_per_day: throughput,
+        generated_at: now,
+    }))
+}
+
+async fn generate_gloss(state: &Arc<AppState>, lang: &str, lemma: &str) -> Option<String> {
+    let ai = state.ai.clone()?;
+    let lang = lang.to_string();
+    let lemma = lemma.to_string();
+    tokio::task::spawn_blocking(move || crate::ai::gloss_word(&ai, &lang, &lemma))
+        .await
+        .ok()
+        .flatten()
+}
+
+/// SplitMix64 finalizer — an avalanching integer mix.
+///
+/// Needed wherever a *sequential* input (a day number) has to behave like a
+/// random one. XOR and modulo preserve low-bit structure, so `(day ^ k) % n`
+/// is periodic in `day`; a card reviewed on a regular interval then keeps
+/// drawing the same value. One pass of this decorrelates neighbouring and
+/// evenly-spaced inputs, which is exactly the property the form rotation
+/// depends on.
+fn mix64(mut x: u64) -> u64 {
+    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^ (x >> 31)
+}
+
+/// Cheap deterministic string hash for the per-user seed component.
+fn fxhash(s: &str) -> u64 {
+    s.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x1000_0000_01b3))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewOverviewResponse {
+    backlog_size: usize,
+    histogram: Vec<review::UrgencyBin>,
+    throughput_per_day: f64,
+    /// True when `throughputPerDay` is the cold-start CONSTANT rather than a
+    /// measurement — i.e. there is no review history in the window.
+    ///
+    /// Without this the two are indistinguishable on the wire, and a client
+    /// showing "N days to clear at your current pace" would state a
+    /// fabrication with full confidence to someone who has never reviewed.
+    throughput_is_default: bool,
+    generated_at: i64,
+}
+
+/// Histogram bin count for the SV-22 urgency-distribution graph.
+const OVERVIEW_BINS: usize = 20;
+
+/// `GET /v2/review/{lang}/overview?mode=…` — backlog size + raw urgency
+/// histogram bins. Consumed by SV-22's Review page (which smooths the curve
+/// client-side).
+pub async fn get_review_overview(
+    State(state): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Path(lang): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<ReviewSessionQuery>,
+) -> ApiResult<Json<ReviewOverviewResponse>> {
+    let mode = match q.mode.as_deref() {
+        None | Some("comprehension") => review::Direction::Comprehension,
+        Some("production") => review::Direction::Production,
+        Some(other) => return Err(ApiError::bad_request(format!("unknown mode: {other}"))),
+    };
+    let deck = review_deck(&state, &user, &lang).await?;
+    let now = savi_core::event::now_ms();
+    let measured = deck.measured_throughput_per_day(now, THROUGHPUT_WINDOW_DAYS);
+    let throughput = measured.unwrap_or(DEFAULT_THROUGHPUT);
+    let (backlog_size, histogram) =
+        review::urgency_histogram(&deck, mode, now, throughput, OVERVIEW_BINS, |lemma| {
+            review::is_probable_proper_noun(&deck, lemma)
+        });
+    Ok(Json(ReviewOverviewResponse {
+        backlog_size,
+        histogram,
+        throughput_per_day: throughput,
+        throughput_is_default: measured.is_none(),
+        generated_at: now,
+    }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WordListQuery {
+    /// Case- and accent-insensitive substring match on the lemma.
+    #[serde(default)]
+    q: Option<String>,
+    /// Restrict to one bucket (`new` | `word_box` | `known`); absent = all.
+    #[serde(default)]
+    bucket: Option<String>,
+    /// `urgent` (default) | `proficiency` | `recent` | `alpha` | `exposures`.
+    #[serde(default)]
+    sort: Option<String>,
+    #[serde(default)]
+    limit: Option<usize>,
+    #[serde(default)]
+    offset: Option<usize>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WordListRow {
+    lemma: String,
+    bucket: Bucket,
+    exposures: u64,
+    exposure_days: u64,
+    last_seen_ms: i64,
+    /// Exposure-weighted mean retrievability across the lemma's comprehension
+    /// senses, in [0, 1]. `0.0` for a lemma with no memory state at all.
+    proficiency: f64,
+    /// FSRS stability in days — how long the memory holds, and the quantity
+    /// the 21-day Known line is compared against. From the GOVERNING sense
+    /// (lowest stability), as are `difficulty` and `retrievability`, so the
+    /// three describe one card rather than three different ones.
+    stability: Option<f64>,
+    /// FSRS difficulty, 1 (easy) – 10 (hard). Intrinsic to the item; unlike
+    /// retrievability it does not decay with time.
+    difficulty: Option<f64>,
+    /// Probability of recalling the governing sense right now. Differs from
+    /// `proficiency`, which is a mean over ALL senses — this one is the floor.
+    retrievability: Option<f64>,
+    /// `null` for a word the scheduler has no card for (no presentable sense),
+    /// which is why the column is nullable rather than 0 — "not reviewable"
+    /// and "not urgent" are different facts.
+    urgency: Option<f64>,
+    /// When the weakest sense decays past the 0.9 retention line. Already past
+    /// for a word in the backlog. `null` alongside a null `urgency`.
+    due_at_ms: Option<i64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WordListResponse {
+    words: Vec<WordListRow>,
+    /// Rows matching the filters BEFORE paging — the list's "of N" and the
+    /// signal that another page exists.
+    total: usize,
+    offset: usize,
+    limit: usize,
+    generated_at: i64,
+}
+
+/// Lowercase and strip combining accents so "voy" finds "vóy" and "ir" finds
+/// "Ir". Deliberately not a full Unicode fold: the search box is a filter over
+/// a list the user is already looking at, not a dictionary lookup.
+fn search_key(s: &str) -> String {
+    s.to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'á' | 'à' | 'â' | 'ä' | 'ã' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'í' | 'ì' | 'î' | 'ï' => 'i',
+            'ó' | 'ò' | 'ô' | 'ö' | 'õ' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' => 'u',
+            'ñ' => 'n',
+            'ç' => 'c',
+            other => other,
+        })
+        .collect()
+}
+
+/// `GET /v2/words/{lang}/list` — the browsable word list (SV-22): one row per
+/// tracked lemma with its bucket, exposure history, proficiency and review
+/// standing, filtered/sorted/paged server-side.
+///
+/// Paging is server-side because the alternative is shipping the user's entire
+/// vocabulary on every visit. Sorting must be too, then: a client that holds
+/// twenty of five thousand rows cannot order them.
+///
+/// Urgency comes from savi-core's `word_standings`, which routes through the
+/// same `assemble_session` the reviewer uses — so the list and the flashcard
+/// queue can never disagree about which word is more urgent.
+pub async fn get_words_list(
+    State(state): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Path(lang): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<WordListQuery>,
+) -> ApiResult<Json<WordListResponse>> {
+    let limit = q.limit.unwrap_or(20).clamp(1, 200);
+    let offset = q.offset.unwrap_or(0);
+    let bucket_filter = match q.bucket.as_deref() {
+        None | Some("") | Some("all") => None,
+        Some("new") => Some(Bucket::New),
+        Some("word_box") => Some(Bucket::WordBox),
+        Some("known") => Some(Bucket::Known),
+        Some(other) => return Err(ApiError::bad_request(format!("unknown bucket: {other}"))),
+    };
+    let sort = q.sort.as_deref().unwrap_or("urgent");
+    if !matches!(sort, "urgent" | "proficiency" | "recent" | "alpha" | "exposures") {
+        return Err(ApiError::bad_request(format!("unknown sort: {sort}")));
+    }
+
+    let (encs, acts, reviews) = state.store.streams(&user, &lang).await?;
+    let analyzer = state.analyzers.get(&lang);
+    let lemmatize = |e: &TokenEncounter| match &analyzer {
+        Some(a) => a.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma),
+        None => None,
+    };
+
+    let mut rows_src = savi_core::vocab::inventory_over(&lang, &encs, &acts, lemmatize);
+
+    let now = now_ms();
+    let deck =
+        review::Deck::fold(&lang, &encs, &reviews, review::DepthWeights::default(), lemmatize);
+    let throughput = deck.throughput_per_day(now, THROUGHPUT_WINDOW_DAYS, DEFAULT_THROUGHPUT);
+    let standings =
+        review::word_standings(&deck, review::Direction::Comprehension, now, throughput, |lemma| {
+            review::is_probable_proper_noun(&deck, lemma)
+        });
+    let proficiency = review::proficiency_map(&deck, now);
+    // The same read-time promotion the coverage chart applies, for the same
+    // reason: buckets classify on explicit evidence only, so without it a word
+    // the scheduler considers finished still reads as "learning" here.
+    let known = review::known_lemmas(&deck, review::Direction::Comprehension);
+
+    if let Some(want) = bucket_filter {
+        rows_src.retain(|e| {
+            let bucket = if e.bucket != Bucket::Known && known.contains(&e.lemma) {
+                Bucket::Known
+            } else {
+                e.bucket
+            };
+            bucket == want
+        });
+    }
+    if let Some(needle) = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let needle = search_key(needle);
+        rows_src.retain(|e| search_key(&e.lemma).contains(&needle));
+    }
+
+    let mut rows: Vec<WordListRow> = rows_src
+        .into_iter()
+        .map(|e| {
+            let standing = standings.get(&e.lemma);
+            WordListRow {
+                bucket: if e.bucket != Bucket::Known && known.contains(&e.lemma) {
+                    Bucket::Known
+                } else {
+                    e.bucket
+                },
+                proficiency: proficiency.get(&e.lemma).copied().unwrap_or(0.0),
+                urgency: standing.map(|s| s.urgency),
+                stability: standing.map(|s| s.stability),
+                difficulty: standing.map(|s| s.difficulty),
+                retrievability: standing.map(|s| s.retrievability),
+                due_at_ms: standing.map(|s| s.due_at_ms),
+                lemma: e.lemma,
+                exposures: e.exposures,
+                exposure_days: e.exposure_days,
+                last_seen_ms: e.last_seen_ms,
+            }
+        })
+        .collect();
+
+    // Every comparison falls back to the lemma, so paging is stable: without a
+    // total order, two rows that tie on the key can swap between page requests
+    // and the user sees a row twice or never.
+    let cmp_f = |a: f64, b: f64| b.partial_cmp(&a).unwrap_or(std::cmp::Ordering::Equal);
+    rows.sort_by(|a, b| {
+        let primary = match sort {
+            // Unreviewable words sort last rather than first: `None` must not
+            // masquerade as maximally urgent.
+            "urgent" => cmp_f(
+                a.urgency.unwrap_or(f64::NEG_INFINITY),
+                b.urgency.unwrap_or(f64::NEG_INFINITY),
+            ),
+            "proficiency" => cmp_f(b.proficiency, a.proficiency), // weakest first
+            "recent" => b.last_seen_ms.cmp(&a.last_seen_ms),
+            "exposures" => b.exposures.cmp(&a.exposures),
+            _ => std::cmp::Ordering::Equal, // "alpha" — the tie-break IS the sort
+        };
+        primary.then_with(|| a.lemma.cmp(&b.lemma))
+    });
+
+    let total = rows.len();
+    let words = rows.into_iter().skip(offset).take(limit).collect();
+    Ok(Json(WordListResponse { words, total, offset, limit, generated_at: now }))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProficiencyResponse {
+    /// lemma → proficiency in [0, 1] (exposure-weighted mean retrievability
+    /// of the comprehension pairs). Untracked lemmas are absent — treat as 0
+    /// (gloss). The glossing rule: gloss when below the user's threshold
+    /// (roaming setting `review.glossThreshold`, default 0.8).
+    proficiency: HashMap<String, f64>,
+    generated_at: i64,
+}
+
+/// `GET /v2/words/{lang}/proficiency` — the SV-20 by-product that drives (and
+/// dominates) the extension's glossing decision, superseding the binary
+/// buckets signal.
+pub async fn get_words_proficiency(
+    State(state): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Path(lang): Path<String>,
+) -> ApiResult<Json<ProficiencyResponse>> {
+    let deck = review_deck(&state, &user, &lang).await?;
+    let now = savi_core::event::now_ms();
+    Ok(Json(ProficiencyResponse {
+        proficiency: review::proficiency_map(&deck, now),
+        generated_at: now,
+    }))
+}
+
+#[cfg(test)]
+mod rotation_tests {
+    use super::*;
+
+    /// The form a card prompts with must actually vary across the days a card
+    /// is REVIEWED on — which are spaced, not consecutive.
+    ///
+    /// The first implementation used `(seed ^ hash) % n` directly. `seed`
+    /// embeds the day number, so with 8 variants the index was
+    /// `low3(day) ^ low3(hash)` — and a card on an 8-day interval (an entirely
+    /// ordinary FSRS interval) drew the SAME form at every single review,
+    /// forever. This test fails loudly on that.
+    #[test]
+    fn form_rotation_does_not_alias_with_regular_review_intervals() {
+        let lemma_hash = fxhash("mío");
+        for variants in [2usize, 3, 4, 5, 8] {
+            for interval in [1i64, 2, 3, 4, 6, 7, 8, 12, 16, 21, 32, 64] {
+                let picks: std::collections::HashSet<usize> = (0..24)
+                    .map(|r| {
+                        let day = 20_000 + r * interval;
+                        let seed = (day as u64) ^ fxhash("user-abc");
+                        mix64(seed ^ lemma_hash) as usize % variants
+                    })
+                    .collect();
+                assert!(
+                    picks.len() > 1,
+                    "{variants} variants reviewed every {interval}d always drew form {:?}",
+                    picks
+                );
+            }
+        }
+    }
+
+    /// Over many cards the forms must be drawn about equally — no form should
+    /// be systematically favoured with the earlier (and thus more frequent)
+    /// reviews.
+    #[test]
+    fn form_rotation_is_evenly_distributed() {
+        let variants = 4usize;
+        let mut counts = vec![0usize; variants];
+        for lemma in 0..4000 {
+            let seed = 20_000u64 ^ fxhash("user-abc");
+            counts[mix64(seed ^ fxhash(&format!("lemma{lemma}"))) as usize % variants] += 1;
+        }
+        let expected = 4000 / variants;
+        for (i, &c) in counts.iter().enumerate() {
+            let drift = (c as i64 - expected as i64).abs();
+            assert!(drift < expected as i64 / 5, "form {i} drew {c}, expected ~{expected}");
+        }
+    }
+
+    /// Re-fetching the same session must not reshuffle the prompt.
+    #[test]
+    fn form_rotation_is_stable_within_a_session() {
+        let seed = 20_000u64 ^ fxhash("user-abc");
+        let once = mix64(seed ^ fxhash("mío")) as usize % 8;
+        assert_eq!(once, mix64(seed ^ fxhash("mío")) as usize % 8);
+    }
+}
+
+#[cfg(test)]
+mod heard_context_tests {
+    use super::*;
+    use savi_core::encounter::EncounterContext;
+
+    fn body(json: serde_json::Value) -> HeardTextBody {
+        serde_json::from_value(json).expect("HeardTextBody")
+    }
+
+    /// Playback exposure has always meant `bare`, and old clients send no
+    /// context at all. The field must default to that rather than to whatever
+    /// the enum's first variant happens to be after a future reorder.
+    #[test]
+    fn an_absent_context_still_means_bare() {
+        let b = body(serde_json::json!({ "lang": "es", "text": "no es mía" }));
+        assert_eq!(b.encounter_context, None);
+        assert_eq!(b.encounter_context.unwrap_or_default(), EncounterContext::Bare);
+        assert_eq!(b.focus_surface, None);
+    }
+
+    #[test]
+    fn the_reviewer_shape_round_trips() {
+        let b = body(serde_json::json!({
+            "lang": "es",
+            "text": "No es mía.",
+            "source": "review:tts",
+            "encounterContext": "line_incidental",
+            "focusSurface": "mía",
+            "focusContext": "review_audio",
+        }));
+        assert_eq!(b.encounter_context, Some(EncounterContext::LineIncidental));
+        assert_eq!(b.focus_context, Some(EncounterContext::ReviewAudio));
+        assert_eq!(b.focus_surface.as_deref(), Some("mía"));
+    }
+
+    /// The wire strings are the contract across four stores and the TS mirror.
+    #[test]
+    fn the_new_contexts_use_their_canonical_strings() {
+        assert_eq!(EncounterContext::ReviewAudio.as_str(), "review_audio");
+        assert_eq!(EncounterContext::LineIncidental.as_str(), "line_incidental");
+        for c in [EncounterContext::ReviewAudio, EncounterContext::LineIncidental] {
+            assert_eq!(EncounterContext::parse(c.as_str()), Some(c), "{c:?} must round-trip");
+        }
+    }
 }

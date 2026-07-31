@@ -3,7 +3,7 @@
 The browser client — the **shared UI** (`@savi/ui`) pointed at the **cloud**
 (`savi-cloud`). Because the cloud serves the words/SRS contract (not episode
 audio, which is local-first on the daemon), the web app is a **review-focused
-shell**: it mounts `@savi/ui`'s `WordsView` today; stats / chat / SRS views
+shell**: it mounts `@savi/ui`'s `App` (the SV-22 sidebar shell); new views
 follow the same compose pattern as the cloud read contract grows.
 
 Same `@savi/ui` code as the desktop — only the backend (cloud vs local daemon)

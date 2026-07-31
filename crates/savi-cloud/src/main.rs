@@ -85,7 +85,9 @@ async fn main() -> anyhow::Result<()> {
     // The AI proxy holds every LLM/DeepL key (SV-16). `None` when no provider
     // key is set → /v2/ai routes answer 501; the rest of the API is unaffected.
     let ai = savi_cloud::ai::AiState::from_env();
-    let state = Arc::new(AppState { store, analyzers: AnalyzerRegistry::new(), auth, drive, ai });
+    let posters = savi_cloud::posters::PosterState::from_env();
+    let state =
+        Arc::new(AppState { store, analyzers: AnalyzerRegistry::new(), auth, drive, ai, posters });
 
     let addr = format!("0.0.0.0:{port}");
     let listener = tokio::net::TcpListener::bind(&addr).await?;

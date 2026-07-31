@@ -47,6 +47,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         default_lang: "ja".into(),
         anki_url: "http://127.0.0.1:8765".into(),
         cloud_url: cloud_url.clone(),
+        // Ambient exposure in the dev daemon: point SAVI_WHISPER_MODEL at a
+        // GGML file (and build with --features whisper) to enable.
+        whisper_model: std::env::var("SAVI_WHISPER_MODEL").ok().map(Into::into),
+        ambient_langs: vec!["es".into(), "ja".into()],
     };
     let state = AppState::new(config)?;
 

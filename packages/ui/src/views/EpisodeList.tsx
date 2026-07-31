@@ -1,8 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppLang } from "../lib/appLang";
 import { useAudioSync } from "../lib/audioSyncSettings";
-import { loadDriveLibrary, mergeLibrary, type DriveEpisode, type LibraryEpisode } from "../lib/driveLibrary";
-import { useLibraryRevision } from "../lib/libraryRevision";
+import {
+  driveCopyOf,
+  loadDriveLibrary,
+  mergeLibrary,
+  trashDriveEpisode,
+  type DriveEpisode,
+  type LibraryEpisode,
+} from "../lib/driveLibrary";
+import { bumpLibrary, useLibraryRevision } from "../lib/libraryRevision";
+import {
+  compareEpisodesLatestFirst,
+  displayTitle,
+  episodeLabel,
+  showGroups,
+} from "../lib/episodeDisplay";
+import PageHeader from "./PageHeader";
 import { formatDuration } from "../lib/format";
 import { describeError } from "../lib/api";
 import { daemonApi as api, drive, episodeCache } from "../lib/instances";
@@ -11,15 +25,20 @@ import type { EpisodeSummary } from "../lib/types";
 interface Props {
   onOpen(episode: LibraryEpisode): void;
   onOpenTakes(episode: LibraryEpisode): void;
-  onOpenWords(): void;
-  onOpenSettings(): void;
+  /** Restrict to one show (a `showGroups` key). Empty string = every episode,
+   *  which is how the Re-listen page's "browse all" entry point works. */
+  showKey?: string;
+  onBack?(): void;
 }
 
 type DownloadState = "downloading" | "downloaded";
 
-export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSettings }: Props) {
+export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Props) {
   const [episodes, setEpisodes] = useState<EpisodeSummary[] | null>(null);
-  const [driveEps, setDriveEps] = useState<DriveEpisode[]>([]);
+  // `null` until the Drive half answers — see showLibrary.ts: a Drive-synced
+  // library has no local episodes, so gating the empty state on the daemon
+  // fetch alone flashed "No episodes" before Drive arrived.
+  const [driveEps, setDriveEps] = useState<DriveEpisode[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
   const [downloads, setDownloads] = useState<ReadonlyMap<string, DownloadState>>(new Map());
@@ -56,17 +75,44 @@ export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSe
   const lang = useAppLang();
   // Merge local (daemon) + Drive episodes; local wins on a display-id
   // collision (a re-captured episode hides its still-present Drive copy).
-  const merged = mergeLibrary(episodes ?? [], driveEps);
-  const visibleEpisodes = merged.filter((ep) => ep.lang == null || ep.lang === lang);
+  const merged = mergeLibrary(episodes ?? [], driveEps ?? []);
+  const settled = episodes !== null && driveEps !== null;
+  const langEpisodes = merged.filter((ep) => ep.lang == null || ep.lang === lang);
+
+  // Scope comes from the route: a show key (the shows grid is the navigation
+  // now — the old in-page dropdown duplicated it and is gone), "" for the
+  // loose episodes that belong to no show, or undefined for everything.
+  // Grouping keys on the STABLE platform show id where known (display names
+  // drift with the streaming profile's UI language), with sanitized-folder
+  // fallback + aliasing so pre-showId and Drive copies land together.
+  const groups = showGroups(langEpisodes);
+  const inShow = showKey !== undefined && showKey !== "";
+  const headerTitle = inShow
+    ? (groups.options.find(([key]) => key === showKey)?.[1] ?? "Episodes")
+    : showKey === ""
+      ? "Loose episodes"
+      : "Episodes";
+  const visibleEpisodes = (
+    inShow
+      ? langEpisodes.filter((ep) => groups.keyFor(ep) === showKey)
+      : showKey === ""
+        ? langEpisodes.filter((ep) => groups.keyFor(ep) === null)
+        : langEpisodes
+  )
+    // "Latest episodes first" (the spec): newest episode number first — see
+    // compareEpisodesLatestFirst for why file dates can't be trusted to lead.
+    .slice()
+    .sort(compareEpisodesLatestFirst);
 
   // Load the Drive library when audio sync is on. Best-effort: a mint failure
   // (not connected on this device, revoked) just leaves the Drive list empty.
   useEffect(() => {
     if (!audioSync.enabled) {
-      setDriveEps([]);
+      setDriveEps([]); // nothing to wait for
       return;
     }
     let alive = true;
+    setDriveEps(null);
     loadDriveLibrary(drive)
       .then((eps) => {
         if (alive) setDriveEps(eps);
@@ -150,6 +196,37 @@ export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSe
     load();
   }, [load, libraryRevision]);
 
+  // SILENT refresh: a capture finished in the browser must appear here without
+  // navigating away and back. Unlike load(), never resets state (no "Loading…"
+  // flash) and failures keep the last good list. Focus/visibility catches the
+  // switch back from the browser instantly; the interval covers same-screen
+  // waiting.
+  const refresh = useCallback(() => {
+    if (unwired) return;
+    api
+      .getEpisodes()
+      .then((r) => {
+        if (!aliveRef.current) return;
+        setEpisodes(r.episodes);
+        setOffline(false);
+      })
+      .catch(() => {});
+  }, [unwired]);
+
+  useEffect(() => {
+    const onWake = () => {
+      if (!document.hidden) refresh();
+    };
+    window.addEventListener("focus", onWake);
+    document.addEventListener("visibilitychange", onWake);
+    const timer = window.setInterval(refresh, 20_000);
+    return () => {
+      window.removeEventListener("focus", onWake);
+      document.removeEventListener("visibilitychange", onWake);
+      window.clearInterval(timer);
+    };
+  }, [refresh]);
+
   const download = (ep: EpisodeSummary) => {
     setDownload(ep.id, "downloading");
     episodeCache
@@ -162,7 +239,7 @@ export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSe
   };
 
   const remove = (ep: EpisodeSummary) => {
-    if (!window.confirm(`Remove the offline download of “${ep.title}”?`)) return;
+    if (!window.confirm(`Remove the offline download of “${displayTitle(ep)}”?`)) return;
     void episodeCache
       .removeDownload(ep.id)
       .then(() => setDownload(ep.id, null))
@@ -194,15 +271,19 @@ export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSe
 
   return (
     <div className="screen">
-      <header className="topbar">
-        <h1 className="topbar-title">savi</h1>
-        <button className="icon-btn words-btn" aria-label="Word box" onClick={onOpenWords}>
-          📦
-        </button>
-        <button className="icon-btn" aria-label="Settings" onClick={onOpenSettings}>
-          ⚙︎
-        </button>
-      </header>
+      {/* The shell owns the app chrome now (SV-22); this header is just the
+          drill-down's own title + back. */}
+      <div className="p-4 pb-2">
+        <PageHeader
+          title={headerTitle}
+          subtitle={
+            visibleEpisodes.length > 0
+              ? `${visibleEpisodes.length} episode${visibleEpisodes.length === 1 ? "" : "s"}`
+              : undefined
+          }
+          onBack={onBack}
+        />
+      </div>
 
       {error !== null && (
         <div className="center-state">
@@ -219,11 +300,11 @@ export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSe
         </div>
       )}
 
-      {error === null && episodes === null && visibleEpisodes.length === 0 && (
+      {error === null && !settled && visibleEpisodes.length === 0 && (
         <div className="center-state">Loading…</div>
       )}
 
-      {error === null && episodes !== null && visibleEpisodes.length === 0 && (
+      {error === null && settled && visibleEpisodes.length === 0 && (
         <div className="center-state">
           {unwired && !audioSync.enabled
             ? "Re-listen isn't available on this device yet — episodes live on the desktop's local daemon, or turn on Google Drive audio sync in settings to play your synced library here."
@@ -246,7 +327,9 @@ export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSe
           {visibleEpisodes.map((ep) => (
             <div key={`${ep.source}:${ep.id}`} className="episode-card">
               <button className="episode-open" onClick={() => onOpen(ep)}>
-                <span className="episode-title">{ep.title}</span>
+                <span className="episode-title">
+                  {inShow ? episodeLabel(ep) : displayTitle(ep, groups.labelFor(ep))}
+                </span>
                 <span className="episode-meta">
                   <span className="lang-chip">{ep.lang ?? "?"}</span>
                   <span>{ep.lineCount} lines</span>
@@ -273,10 +356,145 @@ export default function EpisodeList({ onOpen, onOpenTakes, onOpenWords, onOpenSe
                 </button>
               )}
               {ep.source === "daemon" && episodeCache.available && downloadButton(ep)}
+              <DeleteEpisodeButton
+                  episode={ep}
+                  driveCopy={driveCopyOf(ep, driveEps ?? [])}
+                  onDeleted={(removedCaptureId) => {
+                    // Drop it locally AND bump the revision, so the shows grid
+                    // (a separate loader) re-counts instead of showing a stale
+                    // episode count for the show.
+                    // Drop BOTH halves optimistically. The Drive list is not
+                    // refetched by `load()` (it reloads only when audio-sync
+                    // toggles), so without this the row survives until the
+                    // view is remounted — which is what the founder saw.
+                    setEpisodes((prev) => prev?.filter((e) => e.id !== ep.id) ?? prev);
+                    if (removedCaptureId !== undefined) {
+                      setDriveEps((prev) =>
+                        prev ? prev.filter((d) => d.captureId !== removedCaptureId) : prev,
+                      );
+                    }
+                    bumpLibrary();
+                  }}
+                />
             </div>
           ))}
         </main>
       )}
     </div>
+  );
+}
+
+/** Delete an episode's local files.
+ *
+ *  Deliberately understated — an icon that only commits on a second, explicit
+ *  click. Destructive and irreversible (deliverable, sidecar, recap and the
+ *  whole take store), so it must not sit one stray tap away from a list people
+ *  scroll; but it also must exist, because a mis-captured or duplicated
+ *  episode is otherwise stuck in the library forever.
+ *
+ *  Inline confirm rather than a modal: a modal for a per-row action steals
+ *  focus and hides the row you are deleting, and the second click is already
+ *  the deliberate act.
+ */
+function DeleteEpisodeButton({
+  episode,
+  driveCopy,
+  onDeleted,
+}: {
+  episode: LibraryEpisode;
+  /** The synced twin, if this episode has one — deleted alongside the local
+   *  copy, since leaving it would make the row reappear from the cloud. */
+  driveCopy?: DriveEpisode;
+  /** Passes back the capture id actually removed, so the caller can drop the
+   *  Drive row too — a Drive-sourced `LibraryEpisode` and its `DriveEpisode`
+   *  are two different objects, and only the latter is in `driveEps`. */
+  onDeleted(removedCaptureId?: string): void;
+}) {
+  const [armed, setArmed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Disarm on a beat of inactivity, so a half-pressed delete never lingers
+  // waiting for an accidental second click.
+  useEffect(() => {
+    if (!armed) return;
+    const t = window.setTimeout(() => setArmed(false), 4000);
+    return () => window.clearTimeout(t);
+  }, [armed]);
+
+  if (error !== null) {
+    return (
+      <button
+        className="episode-delete error"
+        title={error}
+        onClick={() => setError(null)}
+        aria-label={`Delete failed: ${error}`}
+      >
+        !
+      </button>
+    );
+  }
+
+  if (!armed) {
+    return (
+      <button
+        className="episode-delete"
+        aria-label={
+          driveCopy
+            ? `Delete ${episode.title} from this computer and Google Drive`
+            : `Delete ${episode.title} from this computer`
+        }
+        title={driveCopy ? "Delete here and from Google Drive" : "Delete from this computer"}
+        onClick={() => setArmed(true)}
+      >
+        🗑
+      </button>
+    );
+  }
+
+  return (
+    <button
+      className="episode-delete confirm"
+      disabled={busy}
+      aria-label={`Confirm deleting ${episode.title}`}
+      title={
+        driveCopy
+          ? "Removes the audio, transcript and every take — here AND from your Google Drive (to its trash). Click again to confirm."
+          : "Removes the audio, transcript and every take. Click again to confirm."
+      }
+      onClick={() => {
+        setBusy(true);
+        void (async () => {
+          try {
+            // Local first. If the Drive half then fails, the episode is still
+            // listed (from the cloud) and can be retried — whereas trashing
+            // the cloud copy first and failing locally would let the sync loop
+            // re-upload it, and the delete would silently undo itself.
+            if (episode.source === "daemon") {
+              await api.deleteEpisode(episode.id);
+            }
+            if (driveCopy) {
+              const { failed } = await trashDriveEpisode(drive, driveCopy);
+              if (failed.length > 0) {
+                throw new Error(
+                  `local copy deleted, but ${failed.length} Drive file${
+                    failed.length === 1 ? "" : "s"
+                  } could not be trashed`,
+                );
+              }
+            }
+            onDeleted(driveCopy?.captureId ?? episode.captureId ?? undefined);
+          } catch (e: unknown) {
+            setBusy(false);
+            setArmed(false);
+            // 409 = a capture is still running for this episode; the daemon's
+            // message says so, and retrying after it finishes is the fix.
+            setError(describeError(e));
+          }
+        })();
+      }}
+    >
+      {busy ? "…" : "delete?"}
+    </button>
   );
 }

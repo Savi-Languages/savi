@@ -17,6 +17,19 @@ export interface EpisodeSummary {
    * recyclable `id` path, this is stable per real-world episode — used to dedup
    * local vs Drive episodes so a reclaimed path can't hide a distinct one. */
   captureId?: string | null;
+  /** The show name VERBATIM as captured ("Go! Live Your Way") — the id's
+   * folder component is its sanitized shadow. Null/absent for legacy,
+   * ingested, and Drive episodes; display falls back to the id folder. */
+  show?: string | null;
+  /** The show's STABLE platform id ("netflix:80209013"). Display names drift
+   * with the profile's UI language; the library groups by this, falling back
+   * to the (sanitized) show folder where absent. */
+  showId?: string | null;
+  /** When the episode's deliverable was last written (daemon: sidecar mtime;
+   *  Drive: the file's createdTime). Absent on older daemons and on cached
+   *  summaries — sorts LAST rather than first, so a missing timestamp can't
+   *  masquerade as brand new. */
+  createdAtMs?: number | null;
 }
 
 export interface EpisodesResponse {
@@ -78,11 +91,27 @@ export interface Sidecar {
   title: string;
   source: string;
   lang: string;
+  /** Show identity stamped by the daemon's rebuild — travels with the
+   *  deliverable through upload → restore. Absent on older sidecars. */
+  show?: string | null;
+  showId?: string | null;
   spans: SidecarSpan[];
   lines: SidecarLine[];
 }
 
 // ── Events ───────────────────────────────────────────────────────────────
+
+/** Mirror of savi-core's EncounterContext (snake_case canonical strings).
+ *  Duplicated from @savi/shared rather than imported — this file is
+ *  deliberately dependency-free (see the header). */
+export type EncounterContext =
+  | "bare"
+  | "glossed"
+  | "hover_glossed"
+  | "review_comprehension"
+  | "review_production"
+  | "review_audio"
+  | "line_incidental";
 
 export interface HeardPayload {
   episodeId: string;
@@ -145,6 +174,109 @@ export interface WordsReport {
  *  words; `WordsReport` cannot, since it omits Known. */
 export interface WordsBuckets {
   buckets: Record<string, Bucket>;
+}
+
+// ── Reviewer (SV-20, cloud /v2/review/*) ────────────────────────────────
+
+export type ReviewDirection = "comprehension" | "production";
+
+/** One sense card inside a word's (possibly multi-)card row. */
+export interface ReviewSense {
+  senseKey: string;
+  /** The label to show — stored gloss history, or AI-generated when none. */
+  gloss: string;
+  /** True when AI-generated at session time (no stored label yet). */
+  generated: boolean;
+  urgency: number;
+  retrievability: number;
+}
+
+/** Where the learner last met a word, in the form this session chose to prompt
+ *  with. The server rotates the form between sessions (`mía` today, `míos`
+ *  tomorrow) so the card teaches the LEMMA rather than one of its surfaces. */
+export interface ReviewCardContext {
+  /** The form as captured — `llevaba`, where the lemma is `llevar`. */
+  surface: string;
+  /** Provenance verbatim. `episode:<episodeId>:line:<n>` addresses a subtitle
+   *  line and can be resolved to text; `ambient:<app>` cannot. */
+  source?: string;
+  atMs: number;
+}
+
+export interface ReviewCard {
+  lemma: string;
+  direction: ReviewDirection;
+  urgency: number;
+  /** 1–3 senses; multi-sense words render side-by-side, rated per sense. */
+  senses: ReviewSense[];
+  /** Absent for a word with no encounter behind it (marked known by import). */
+  context?: ReviewCardContext;
+}
+
+/** GET /v2/review/{lang}/session */
+export interface ReviewSessionResponse {
+  cards: ReviewCard[];
+  backlogSize: number;
+  throughputPerDay: number;
+  generatedAt: number;
+}
+
+/** GET /v2/review/{lang}/overview (SV-22 Review page). */
+export interface ReviewOverviewResponse {
+  backlogSize: number;
+  /** Fixed bins over a `[0, 1]` **recall-deficit** axis (`1 - retrievability`
+   *  of the weakest sense): 0 = just reviewed, 1 = fully forgotten. Always
+   *  every bin, including empty ones, so the curve descends to zero instead of
+   *  stopping short — and the axis never rescales, so reviewing visibly moves
+   *  the mass left. */
+  histogram: { binMin: number; binMax: number; count: number }[];
+  throughputPerDay: number;
+  /** True when `throughputPerDay` is the cold-start constant rather than a
+   *  measurement. Never present it as the user's own pace when this is set —
+   *  before any reviewing, they don't have one. Absent on an older cloud,
+   *  which callers should treat as "unknown", i.e. don't claim a pace. */
+  throughputIsDefault?: boolean;
+  generatedAt: number;
+}
+
+/** GET /v2/words/{lang}/proficiency — absent lemma ⇒ 0 ⇒ gloss it. */
+export interface WordsProficiency {
+  proficiency: Record<string, number>;
+  generatedAt: number;
+}
+
+/** One rating posted from the reviewer: the ReviewEvent plus its paired
+ *  review-context TokenEncounter, ingested together via POST /v2/events.
+ *  IDs are client-generated at enqueue time so drain retries stay idempotent. */
+export interface ReviewRatePayload {
+  review: {
+    id: string;
+    lang: string;
+    lemma: string;
+    senseKey: string;
+    gloss: string;
+    direction: ReviewDirection;
+    rating: number;
+    occurredAtMs: number;
+    createdAtMs: number;
+  };
+  encounter: {
+    id: string;
+    lang: string;
+    surface: string;
+    reading: null;
+    pos: null;
+    source: string;
+    encounterContext: "review_comprehension" | "review_production";
+    gloss: string;
+    occurredAtMs: number;
+    createdAtMs: number;
+  };
+}
+
+export interface ReviewRateResponse {
+  stored: number;
+  maxSeq: number;
 }
 
 // ── Recap reel (POST /v2/episodes/{id}/recap) ───────────────────────────
@@ -247,6 +379,13 @@ export interface HeardTextPayload {
   text: string;
   source?: string;
   occurredAtMs?: number;
+  /** Context for every token in `text`. Omitted = `bare` (plain playback). */
+  encounterContext?: EncounterContext;
+  /** One token to treat differently — the reviewer names the card's own word
+   *  so the line does not record it as merely incidental. */
+  focusSurface?: string;
+  /** Context for `focusSurface`. Ignored without it. */
+  focusContext?: EncounterContext;
 }
 
 export interface HeardTextResponse {
@@ -272,6 +411,15 @@ export interface AudioSyncSettings {
   vaultPath: string;
   /** Drive folder id of the vault leaf, once created (stable across renames). */
   vaultFolderId: string | null;
+  /** When the one-off fragmented-MP4 migration finished for this connection
+   *  (0.30.0), or absent/null if it has not run.
+   *
+   *  Carried on the Drive connection rather than in a separate key because
+   *  that is exactly its scope: connecting a DIFFERENT Drive brings a
+   *  different set of files, which have not been migrated. Resetting the
+   *  connection therefore resets this, which is the correct behaviour and is
+   *  free. */
+  fragmentMigratedAtMs?: number | null;
 }
 
 // ── Google Drive token broker (GET /v2/drive/status) ────────────────────
@@ -308,4 +456,163 @@ export interface SyncManifest {
   lastTakeAtMs: number | null;
   subtitlesFormat: string | null;
   files: SyncFileEntry[];
+}
+
+// ── Engaged learning time (SV-21) ────────────────────────────────────────
+
+/** One session as pushed to the cloud in an `EventBatch`. Mirrors savi-core's
+ *  `EngagementSession`; `ActivityKind` lives in `engagementClock.ts` so the
+ *  clock file stays a standalone twin of the extension's copy. */
+export interface EngagementSessionPayload {
+  id: string;
+  kind: import("./engagementClock").ActivityKind;
+  lang: string;
+  source?: string;
+  engagedMs: number;
+  startedAtMs: number;
+  endedAtMs: number;
+  tzOffsetMin: number;
+  createdAtMs: number;
+}
+
+/** The `POST /v2/events` batch. Only `sessions` is used from the UI — the
+ *  other two streams reach the cloud via the daemon outbox. */
+export interface EventBatchPayload {
+  encounters?: unknown[];
+  actions?: unknown[];
+  sessions?: EngagementSessionPayload[];
+}
+
+export interface PushResponse {
+  stored: number;
+  maxSeq: number;
+}
+
+/** `GET /v2/posters`. A CDN URL, never image bytes — the browser fetches
+ *  straight from TMDB and Savi stays out of the media path. */
+export interface PosterResponse {
+  posterUrl: string | null;
+  backdropUrl: string | null;
+  title: string | null;
+  year: number | null;
+}
+
+// ── Lexical coverage by frequency band (SV-22) ───────────────────────────
+
+export interface BandCoverage {
+  /** 1-based; band 1 is the commonest 1000 words of the source corpus. */
+  band: number;
+  /** The RANK range, e.g. "1–1000". */
+  label: string;
+  /** The bin's half-open rank interval, `[startRank, endRank)` — the histogram
+   *  x-axis is drawn from these, so the ticks land on bin edges. `0`/`0` for
+   *  the off-list row, which has no place on the rank axis. */
+  startRank: number;
+  endRank: number;
+  /** Distinct reportable lemmas the band contains — the denominator. Well
+   *  below 1000, because function words are filtered out of the bands. */
+  total: number;
+  known: number;
+  wordBox: number;
+  new: number;
+  /** Banded lemmas with no evidence yet — the room left to grow. */
+  untracked: number;
+}
+
+/** One WordNet semantic domain the user has vocabulary in. */
+export interface DomainCoverage {
+  /** WordNet's lexicographer file, e.g. "noun.food". */
+  domain: string;
+  /** Display form, POS prefix stripped: "Food". */
+  label: string;
+  known: number;
+  wordBox: number;
+  new: number;
+}
+
+/** Sort keys the word list accepts. `urgent` leads by default; `proficiency`
+ *  is weakest-first, because the list is a study tool. */
+export type WordListSort = "urgent" | "proficiency" | "recent" | "alpha" | "exposures";
+
+export interface WordListQuery {
+  /** Case- and accent-insensitive substring match on the lemma. */
+  q?: string;
+  bucket?: Bucket;
+  sort?: WordListSort;
+  /** Clamped server-side to [1, 200]; default 20. */
+  limit?: number;
+  offset?: number;
+}
+
+export interface WordListRow {
+  lemma: string;
+  bucket: Bucket;
+  exposures: number;
+  /** Distinct UTC days with an exposure. */
+  exposureDays: number;
+  lastSeenMs: number;
+  /** Exposure-weighted mean retrievability, [0, 1]. `0` with no memory state. */
+  proficiency: number;
+  /** FSRS stability in days — how long the memory holds, and what the 21-day
+   *  Known line is compared against. From the GOVERNING sense (the lowest
+   *  stability one), as are `difficulty` and `retrievability`, so the three
+   *  describe one card. `null` for a word with no card. */
+  stability: number | null;
+  /** FSRS difficulty, 1 (easy) – 10 (hard). Does not decay with time. */
+  difficulty: number | null;
+  /** Recall probability for the governing sense right now — the floor, where
+   *  `proficiency` is a mean across senses. */
+  retrievability: number | null;
+  /** `null` for a word the scheduler has no card for — "not reviewable" and
+   *  "not urgent" are different facts, so this is nullable, not 0. */
+  urgency: number | null;
+  /** When the weakest sense decays past the 0.9 line; already past for a word
+   *  in the backlog. `null` alongside a null `urgency`. */
+  dueAtMs: number | null;
+}
+
+export interface WordListResponse {
+  words: WordListRow[];
+  /** Matching rows BEFORE paging — drives "of N" and "is there another page". */
+  total: number;
+  offset: number;
+  limit: number;
+  generatedAt: number;
+}
+
+/** Words that ENTERED each bucket during one window.
+ *
+ *  Entry, not membership: a word that was `new` at the window start and is
+ *  `wordBox` now counts as learning gained and not as seen gained, so a word
+ *  contributes to at most one figure per window. */
+export interface WindowGain {
+  /** The instant this window opens, echoed back from the request — the client
+   *  computed it from a local midnight, so the client is what maps it to a
+   *  label. */
+  fromMs: number;
+  known: number;
+  wordBox: number;
+  new: number;
+}
+
+/** Headline counts for the Words tab — the counterpart of Learning Time's
+ *  Total/Streak strip. Counted over the WHOLE vocabulary, banded or not. */
+export interface WordsSummary {
+  known: number;
+  wordBox: number;
+  new: number;
+  /** Every lemma with any evidence — the three above summed. */
+  tracked: number;
+  /** Every window in one response, shortest first, so the selector below the
+   *  headline never has to refetch. */
+  gains: WindowGain[];
+}
+
+export interface DistributionResponse {
+  summary: WordsSummary;
+  bands: BandCoverage[];
+  /** Met, but rarer than the shipped list reaches. No denominator. */
+  offList: BandCoverage;
+  /** Commonest first. Empty for a language with no shipped domain map. */
+  supersenses: DomainCoverage[];
 }

@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   assembleDriveEpisodes,
+  driveCopyOf,
+  driveLibraryEpisode,
+  driveFileIdsOf,
   mergeLibrary,
+  trashDriveEpisode,
   type DriveEpisode,
+  type LibraryEpisode,
 } from "./driveLibrary";
 import type { DriveFile } from "./drive";
 import type { EpisodeSummary } from "./types";
@@ -93,6 +98,8 @@ describe("mergeLibrary", () => {
     title: `Drive ${episodeId}`,
     lineCount: 5,
     durationMs: 500,
+    show: null,
+    showId: null,
     audioFileId: "a",
     sidecarFileId: "s",
     subtitlesFileId: null,
@@ -133,5 +140,124 @@ describe("mergeLibrary", () => {
   it("tags every local episode as daemon-sourced", () => {
     const merged = mergeLibrary([localEp("Show/Ep1", "cap-1")], []);
     expect(merged.every((e) => e.source === "daemon")).toBe(true);
+  });
+});
+
+const driveEp = (over: Partial<DriveEpisode> = {}): DriveEpisode => ({
+  captureId: "netflix_1",
+  episodeId: "GO/S01E01",
+  lang: "es",
+  title: "S01E01",
+  lineCount: 400,
+  durationMs: 1_400_000,
+  show: "GO",
+  showId: "netflix:80209013",
+  createdAtMs: 1_753_000_000_000,
+  audioFileId: "a1",
+  sidecarFileId: "s1",
+  subtitlesFileId: "t1",
+  recapFileId: "r1",
+  ...over,
+});
+
+const localEp = (over: Partial<LibraryEpisode> = {}): LibraryEpisode => ({
+  id: "GO/S01E01",
+  title: "S01E01",
+  lang: "es",
+  lineCount: 400,
+  durationMs: 1_400_000,
+  takeCount: 1,
+  captureId: "netflix_1",
+  source: "daemon",
+  ...over,
+});
+
+describe("driveCopyOf", () => {
+  it("finds the synced twin of a local episode", () => {
+    // `mergeLibrary` hides the Drive row and keeps the daemon one, so deleting
+    // needs to find the twin again — otherwise the cloud copy survives and the
+    // row reappears.
+    const drive = [driveEp({ captureId: "other" }), driveEp()];
+    expect(driveCopyOf(localEp(), drive)?.audioFileId).toBe("a1");
+  });
+
+  it("matches on captureId, never the display path", () => {
+    // Library paths are recycled once freed, so a path match could delete a
+    // DIFFERENT episode's cloud files.
+    const drive = [driveEp({ captureId: "someone-else", episodeId: "GO/S01E01" })];
+    expect(driveCopyOf(localEp({ captureId: "netflix_1" }), drive)).toBeUndefined();
+  });
+
+  it("returns the row's own payload for a drive-sourced episode", () => {
+    const ep = driveEp();
+    expect(driveCopyOf({ ...localEp(), source: "drive", drive: ep }, [])).toBe(ep);
+  });
+
+  it("is undefined for a legacy episode with no capture id", () => {
+    expect(driveCopyOf(localEp({ captureId: null }), [driveEp()])).toBeUndefined();
+  });
+
+  it("is undefined when nothing is synced", () => {
+    expect(driveCopyOf(localEp(), [])).toBeUndefined();
+  });
+});
+
+describe("trashDriveEpisode", () => {
+  it("trashes every file of the episode", () => {
+    expect(driveFileIdsOf(driveEp())).toEqual(["a1", "s1", "t1", "r1"]);
+  });
+
+  it("skips the files a partial upload never created", () => {
+    // Subtitles and recap are optional; a missing one must not be sent as an
+    // empty id (which would 404 and abort the rest).
+    expect(driveFileIdsOf(driveEp({ subtitlesFileId: null, recapFileId: null }))).toEqual([
+      "a1",
+      "s1",
+    ]);
+  });
+
+  it("trashes all four and reports success", async () => {
+    const seen: string[] = [];
+    const res = await trashDriveEpisode(
+      {
+        trashFile: async (id) => {
+          seen.push(id);
+        },
+      },
+      driveEp(),
+    );
+    expect(seen).toEqual(["a1", "s1", "t1", "r1"]);
+    expect(res).toEqual({ trashed: 4, failed: [] });
+  });
+
+  it("keeps going when one file fails, and names it", async () => {
+    // One already-deleted file must not strand the other three in the user's
+    // Drive — that is the state that leaves a half-deleted episode behind.
+    const res = await trashDriveEpisode(
+      {
+        trashFile: async (id) => {
+          if (id === "s1") throw new Error("404");
+        },
+      },
+      driveEp(),
+    );
+    expect(res.trashed).toBe(3);
+    expect(res.failed).toEqual(["s1"]);
+  });
+});
+
+describe("driveLibraryEpisode", () => {
+  it("carries the capture id onto the library row", () => {
+    // It didn't, and the delete button's list update keyed on it — so
+    // `d.captureId !== undefined` matched every file and removed none. The row
+    // survived until the view was remounted.
+    const row = driveLibraryEpisode(driveEp({ captureId: "netflix_7" }));
+    expect(row.captureId).toBe("netflix_7");
+    expect(row.source).toBe("drive");
+  });
+
+  it("keeps a drive row filterable by capture id", () => {
+    const rows = [driveEp({ captureId: "a" }), driveEp({ captureId: "b" })].map(driveLibraryEpisode);
+    expect(rows.filter((r) => r.captureId !== "a").map((r) => r.captureId)).toEqual(["b"]);
   });
 });

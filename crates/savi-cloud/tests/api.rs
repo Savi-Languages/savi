@@ -22,6 +22,7 @@ fn app() -> axum::Router {
         auth: Auth::Dev,
         drive: None,
         ai: None,
+        posters: None,
     });
     build_router(state)
 }
@@ -71,11 +72,11 @@ async fn ingest_then_report_projects_in_the_cloud() {
     // 黙秘 heard twice (→ word box); 容疑者 flagged (→ word box).
     let batch = serde_json::json!({
         "encounters": [
-            {"id":"e1","lang":"ja","surface":"黙秘","reading":null,"pos":null,"source":null,"occurredAtMs":1000,"createdAtMs":1000},
-            {"id":"e2","lang":"ja","surface":"黙秘","reading":null,"pos":null,"source":null,"occurredAtMs":2000,"createdAtMs":2000}
+            {"id":"e1","lang":"ja","surface":"黙秘","reading":null,"pos":null,"source":null,"occurredAtMs": T0 + 1000,"createdAtMs": T0 + 1000},
+            {"id":"e2","lang":"ja","surface":"黙秘","reading":null,"pos":null,"source":null,"occurredAtMs": T0 + 2000,"createdAtMs": T0 + 2000}
         ],
         "actions": [
-            {"id":"a1","kind":"flagged","lang":"ja","lemma":"容疑者","pos":null,"source":null,"intervalDays":null,"occurredAtMs":1500,"createdAtMs":1500}
+            {"id":"a1","kind":"flagged","lang":"ja","lemma":"容疑者","pos":null,"source":null,"intervalDays":null,"occurredAtMs": T0 + 1500,"createdAtMs": T0 + 1500}
         ]
     });
     let (status, body) = send(&app, post("/v2/events", batch)).await;
@@ -99,7 +100,7 @@ async fn mark_known_writes_to_the_cloud_and_excludes_from_report() {
     let app = app();
     // Hear 黙秘 once (would be "new"), then mark it known via the web write path.
     let batch = serde_json::json!({
-        "encounters": [{"id":"e1","lang":"ja","surface":"黙秘","reading":null,"pos":null,"source":null,"occurredAtMs":1000,"createdAtMs":1000}],
+        "encounters": [{"id":"e1","lang":"ja","surface":"黙秘","reading":null,"pos":null,"source":null,"occurredAtMs": T0 + 1000,"createdAtMs": T0 + 1000}],
         "actions": []
     });
     send(&app, post("/v2/events", batch)).await;
@@ -118,8 +119,8 @@ async fn buckets_include_known_which_the_report_excludes() {
     let app = app();
     // 黙秘 heard once then marked known (→ known); 容疑者 flagged (→ word_box).
     let batch = serde_json::json!({
-        "encounters": [{"id":"e1","lang":"ja","surface":"黙秘","reading":null,"pos":null,"source":null,"occurredAtMs":1000,"createdAtMs":1000}],
-        "actions": [{"id":"a1","kind":"flagged","lang":"ja","lemma":"容疑者","pos":null,"source":null,"intervalDays":null,"occurredAtMs":1500,"createdAtMs":1500}]
+        "encounters": [{"id":"e1","lang":"ja","surface":"黙秘","reading":null,"pos":null,"source":null,"occurredAtMs": T0 + 1000,"createdAtMs": T0 + 1000}],
+        "actions": [{"id":"a1","kind":"flagged","lang":"ja","lemma":"容疑者","pos":null,"source":null,"intervalDays":null,"occurredAtMs": T0 + 1500,"createdAtMs": T0 + 1500}]
     });
     send(&app, post("/v2/events", batch)).await;
     send(&app, post("/v2/words/mark-known", serde_json::json!({"lang":"ja","lemma":"黙秘"}))).await;
@@ -159,7 +160,7 @@ async fn heard_text_tokenizes_in_the_cloud_and_feeds_the_report() {
                 "lang": "ja",
                 "text": "黙秘 黙秘",
                 "source": "episode:Show/Ep1:line:3",
-                "occurredAtMs": 1000
+                "occurredAtMs": T0 + 1000
             }),
         ),
     )
@@ -201,6 +202,116 @@ async fn heard_text_requires_auth_and_ignores_unanalyzed_languages() {
     assert_eq!(body["lemmas"], 0);
 }
 
+// ── SV-20: reviewer endpoints ───────────────────────────────────────────────
+
+/// Two Spanish glossed encounters far in the past — both words are due.
+fn seed_review_batch() -> serde_json::Value {
+    serde_json::json!({
+        "encounters": [
+            {"id":"g1","lang":"es","surface":"nube","reading":null,"pos":null,"source":null,
+             "encounterContext":"glossed","gloss":"cloud","occurredAtMs": T0 + 1000,"createdAtMs": T0 + 1000},
+            {"id":"g2","lang":"es","surface":"llevar","reading":null,"pos":null,"source":null,
+             "encounterContext":"glossed","gloss":"to carry","occurredAtMs": T0 + 2000,"createdAtMs": T0 + 2000}
+        ]
+    })
+}
+
+#[tokio::test]
+async fn review_session_serves_urgency_ranked_cards_with_stored_labels() {
+    let app = app();
+    let (status, body) = send(&app, post("/v2/events", seed_review_batch())).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+
+    let (status, session) = send(&app, get("/v2/review/es/session?size=10")).await;
+    assert_eq!(status, StatusCode::OK, "body: {session}");
+    let cards = session["cards"].as_array().unwrap();
+    assert_eq!(cards.len(), 2, "both due words selected: {session}");
+    assert!(session["backlogSize"].as_u64().unwrap() >= 2);
+    assert!(session["throughputPerDay"].as_f64().unwrap() > 0.0);
+    for card in cards {
+        assert_eq!(card["direction"], "comprehension");
+        let senses = card["senses"].as_array().unwrap();
+        assert_eq!(senses.len(), 1);
+        assert_eq!(senses[0]["generated"], false, "stored label, not AI: {card}");
+        assert!(!senses[0]["gloss"].as_str().unwrap().is_empty());
+        assert!(senses[0]["retrievability"].as_f64().unwrap() < 0.9, "due card");
+    }
+    let glosses: Vec<&str> = cards
+        .iter()
+        .map(|c| c["senses"][0]["gloss"].as_str().unwrap())
+        .collect();
+    assert!(glosses.contains(&"cloud") && glosses.contains(&"to carry"), "{session}");
+
+    // Production mode serves the same pairs in the other direction; an
+    // unknown mode is a 400.
+    let (status, prod) = send(&app, get("/v2/review/es/session?size=10&mode=production")).await;
+    assert_eq!(status, StatusCode::OK, "body: {prod}");
+    assert_eq!(prod["cards"].as_array().unwrap().len(), 2);
+    assert_eq!(prod["cards"][0]["direction"], "production");
+    let (status, _) = send(&app, get("/v2/review/es/session?mode=nonsense")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn review_ratings_ingest_and_raise_proficiency() {
+    let app = app();
+    send(&app, post("/v2/events", seed_review_batch())).await;
+
+    let (_, before) = send(&app, get("/v2/words/es/proficiency")).await;
+    let p_before = before["proficiency"]["nube"].as_f64().unwrap();
+    assert!(p_before < 0.9, "long-unseen word is weak: {before}");
+
+    // Rate nube Good just now (client-generated UUID + paired review-context
+    // encounter, exactly what the UI's offline queue sends).
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    let batch = serde_json::json!({
+        "encounters": [
+            {"id":"re1","lang":"es","surface":"nube","reading":null,"pos":null,"source":Some("review:session"),
+             "encounterContext":"review_comprehension","gloss":"cloud","occurredAtMs":now,"createdAtMs":now}
+        ],
+        "reviews": [
+            {"id":"r1","lang":"es","lemma":"nube","senseKey":"cloud","gloss":"cloud",
+             "direction":"comprehension","rating":3,"occurredAtMs":now,"createdAtMs":now}
+        ]
+    });
+    let (status, body) = send(&app, post("/v2/events", batch)).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["stored"], 2);
+
+    let (_, after) = send(&app, get("/v2/words/es/proficiency")).await;
+    let p_after = after["proficiency"]["nube"].as_f64().unwrap();
+    assert!(p_after > p_before, "rating must raise proficiency: {p_before} → {p_after}");
+    assert!(p_after > 0.9, "just-reviewed word is fresh: {after}");
+}
+
+#[tokio::test]
+async fn review_overview_histogram_covers_all_candidates() {
+    let app = app();
+    send(&app, post("/v2/events", seed_review_batch())).await;
+
+    let (status, body) = send(&app, get("/v2/review/es/overview")).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["backlogSize"], 2);
+    let total: u64 = body["histogram"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["count"].as_u64().unwrap())
+        .sum();
+    assert_eq!(total, 2, "every candidate lands in a bin: {body}");
+
+    // Auth required like every other read endpoint.
+    let res = app
+        .clone()
+        .oneshot(Request::builder().uri("/v2/review/es/overview").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+}
+
 #[tokio::test]
 async fn info_reports_version_and_build_stamp_without_auth() {
     let app = app();
@@ -212,4 +323,1114 @@ async fn info_reports_version_and_build_stamp_without_auth() {
     // Build stamps always present (fall back to "unknown", never empty).
     assert!(!json["gitSha"].as_str().unwrap().is_empty());
     assert!(!json["builtAt"].as_str().unwrap().is_empty());
+}
+
+// ── Engaged learning time (SV-21) ───────────────────────────────────────────
+
+const T0: i64 = 1_753_189_200_000; // a 15-minute bucket boundary in UTC
+
+fn session(id: &str, kind: &str, started_at_ms: i64, engaged_ms: i64) -> serde_json::Value {
+    serde_json::json!({
+        "id": id,
+        "kind": kind,
+        "lang": "es",
+        "source": "watch:netflix:80209013",
+        "engagedMs": engaged_ms,
+        "startedAtMs": started_at_ms,
+        "endedAtMs": started_at_ms + engaged_ms,
+        "tzOffsetMin": -180,
+        "createdAtMs": started_at_ms + engaged_ms,
+    })
+}
+
+#[tokio::test]
+async fn ingest_then_read_engagement_buckets() {
+    let app = app();
+
+    let (status, body) = send(
+        &app,
+        post(
+            "/v2/events",
+            serde_json::json!({
+                "sessions": [
+                    session("s1", "watch", T0, 120_000),
+                    session("s2", "watch", T0 + 60_000, 60_000),
+                    session("s3", "listen", T0 + 120_000, 90_000),
+                    // Next 15-minute bucket.
+                    session("s4", "watch", T0 + 15 * 60_000, 30_000),
+                ]
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["stored"], 4);
+
+    let (status, report) = send(
+        &app,
+        get(&format!("/v2/stats/engagement?fromMs={}&toMs={}", T0 - 1, T0 + 3_600_000)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    assert_eq!(report["bucketMs"], 900_000);
+    // Sparse and grouped by (bucket, kind): the two `watch` sessions in the
+    // first bucket merge; `listen` stays its own row even though it is the
+    // same episode, because kind is the depth axis.
+    let buckets = report["buckets"].as_array().unwrap();
+    assert_eq!(buckets.len(), 3);
+    assert_eq!(buckets[0]["bucketStartMs"], T0);
+    assert_eq!(buckets[0]["kind"], "watch");
+    assert_eq!(buckets[0]["engagedMs"], 180_000);
+    assert_eq!(buckets[1]["kind"], "listen");
+    assert_eq!(buckets[1]["engagedMs"], 90_000);
+    assert_eq!(buckets[2]["bucketStartMs"], T0 + 15 * 60_000);
+
+    assert_eq!(report["totals"]["watchMs"], 210_000);
+    assert_eq!(report["totals"]["listenMs"], 90_000);
+    assert_eq!(report["totals"]["flashcardMs"], 0);
+
+    // The same episode under two depths — one source, two entries.
+    let top = report["topSources"].as_array().unwrap();
+    assert_eq!(top.len(), 2);
+    assert_eq!(top[0]["source"], "watch:netflix:80209013");
+    assert_eq!(top[0]["kind"], "watch");
+}
+
+#[tokio::test]
+async fn engagement_never_returns_a_date_string() {
+    // The load-bearing contract: this endpoint does no calendar arithmetic, so
+    // the client can cut local days with a real IANA timezone. A "YYYY-MM-DD"
+    // appearing here would mean the server had picked a timezone for the user.
+    let app = app();
+    send(&app, post("/v2/events", serde_json::json!({ "sessions": [session("s1", "watch", T0, 60_000)] })))
+        .await;
+
+    let (_, report) = send(
+        &app,
+        get(&format!("/v2/stats/engagement?fromMs={}&toMs={}", T0 - 1, T0 + 3_600_000)),
+    )
+    .await;
+
+    let raw = report.to_string();
+    assert!(
+        !regex_lite_date(&raw),
+        "the stats response must carry only UTC instants, got: {raw}"
+    );
+}
+
+/// Crude "does this look like a YYYY-MM-DD?" scan — no regex dependency needed.
+fn regex_lite_date(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.windows(10).any(|w| {
+        w[..4].iter().all(u8::is_ascii_digit)
+            && w[4] == b'-'
+            && w[5..7].iter().all(u8::is_ascii_digit)
+            && w[7] == b'-'
+            && w[8..10].iter().all(u8::is_ascii_digit)
+    })
+}
+
+#[tokio::test]
+async fn engagement_is_language_scoped_and_window_scoped() {
+    let app = app();
+    let mut ja = session("s-ja", "relisten", T0, 60_000);
+    ja["lang"] = serde_json::json!("ja");
+    send(
+        &app,
+        post(
+            "/v2/events",
+            serde_json::json!({ "sessions": [session("s-es", "watch", T0, 60_000), ja] }),
+        ),
+    )
+    .await;
+
+    let (_, all) =
+        send(&app, get(&format!("/v2/stats/engagement?fromMs={}&toMs={}", T0 - 1, T0 + 60_000))).await;
+    assert_eq!(all["buckets"].as_array().unwrap().len(), 2);
+
+    let (_, es) = send(
+        &app,
+        get(&format!("/v2/stats/engagement?lang=es&fromMs={}&toMs={}", T0 - 1, T0 + 60_000)),
+    )
+    .await;
+    assert_eq!(es["buckets"].as_array().unwrap().len(), 1);
+    assert_eq!(es["totals"]["watchMs"], 60_000);
+
+    // A window that starts after the session excludes it.
+    let (_, later) = send(
+        &app,
+        get(&format!("/v2/stats/engagement?fromMs={}&toMs={}", T0 + 1, T0 + 60_000)),
+    )
+    .await;
+    assert!(later["buckets"].as_array().unwrap().is_empty());
+    assert_eq!(later["totals"]["watchMs"], 0);
+}
+
+#[tokio::test]
+async fn engagement_rejects_an_inverted_or_oversized_window() {
+    let app = app();
+
+    let (status, _) =
+        send(&app, get(&format!("/v2/stats/engagement?fromMs={}&toMs={}", T0, T0))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let three_years = 3 * 365 * 86_400_000i64;
+    let (status, _) = send(
+        &app,
+        get(&format!("/v2/stats/engagement?fromMs=0&toMs={three_years}")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "the one unbounded-work surface needs a ceiling");
+}
+
+#[tokio::test]
+async fn engagement_requires_auth_and_is_per_user() {
+    let app = app();
+    let unauthed = Request::builder()
+        .uri(&format!("/v2/stats/engagement?fromMs=0&toMs={}", T0 + 1))
+        .body(Body::empty())
+        .unwrap();
+    let (status, _) = send(&app, unauthed).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    send(&app, post("/v2/events", serde_json::json!({ "sessions": [session("s1", "watch", T0, 60_000)] })))
+        .await;
+
+    let other = Request::builder()
+        .uri(&format!("/v2/stats/engagement?fromMs={}&toMs={}", T0 - 1, T0 + 60_000))
+        .header(header::AUTHORIZATION, "Bearer dev:khalifa")
+        .body(Body::empty())
+        .unwrap();
+    let (status, report) = send(&app, other).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(report["buckets"].as_array().unwrap().is_empty(), "another user sees nothing");
+}
+
+#[tokio::test]
+async fn replaying_a_session_batch_credits_it_once() {
+    let app = app();
+    let batch = serde_json::json!({ "sessions": [session("s1", "watch", T0, 120_000)] });
+
+    let (_, first) = send(&app, post("/v2/events", batch.clone())).await;
+    assert_eq!(first["stored"], 1);
+    let (_, again) = send(&app, post("/v2/events", batch)).await;
+    assert_eq!(again["stored"], 0, "a retried push must not double-credit minutes of learning");
+
+    let (_, report) =
+        send(&app, get(&format!("/v2/stats/engagement?fromMs={}&toMs={}", T0 - 1, T0 + 60_000))).await;
+    assert_eq!(report["totals"]["watchMs"], 120_000);
+}
+
+// ── Show artwork (SV-22) ────────────────────────────────────────────────────
+
+use savi_cloud::posters::{FakePosters, PosterMatch, PosterState};
+
+fn poster_app(provider: Arc<FakePosters>) -> axum::Router {
+    let state = Arc::new(AppState {
+        store: Arc::new(InMemoryStore::default()),
+        analyzers: AnalyzerRegistry::new(),
+        auth: Auth::Dev,
+        drive: None,
+        ai: None,
+        posters: Some(PosterState::from_parts("test-token", provider)),
+    });
+    build_router(state)
+}
+
+fn a_match() -> PosterMatch {
+    PosterMatch {
+        title: Some("Go! Live Your Way".into()),
+        year: Some(2019),
+        poster_path: Some("/abc.jpg".into()),
+        backdrop_path: Some("/def.jpg".into()),
+        tmdb_id: 87654,
+        kind: "tv",
+    }
+}
+
+#[tokio::test]
+async fn posters_answer_501_when_no_token_is_configured() {
+    // The client falls back to its generated tile on this, which is exactly
+    // why the tile was built before the lookup.
+    let (status, _) =
+        send(&app(), get("/v2/posters?showKey=netflix:1&title=Whatever")).await;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+}
+
+#[tokio::test]
+async fn posters_return_a_cdn_url_never_bytes() {
+    let fake = Arc::new(FakePosters::new().with_match("Go! Live Your Way", a_match()));
+    let app = poster_app(fake);
+
+    let (status, body) = send(
+        &app,
+        get("/v2/posters?showKey=netflix:80209013&title=Go%21%20Live%20Your%20Way"),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["posterUrl"], "https://image.tmdb.org/t/p/w500/abc.jpg");
+    assert_eq!(body["backdropUrl"], "https://image.tmdb.org/t/p/w500/def.jpg");
+    assert_eq!(body["title"], "Go! Live Your Way");
+    assert_eq!(body["year"], 2019);
+}
+
+#[tokio::test]
+async fn a_cached_hit_does_not_query_upstream_again() {
+    let fake = Arc::new(FakePosters::new().with_match("Go! Live Your Way", a_match()));
+    let app = poster_app(fake.clone());
+    let uri = "/v2/posters?showKey=netflix:80209013&title=Go%21%20Live%20Your%20Way";
+
+    send(&app, get(uri)).await;
+    send(&app, get(uri)).await;
+    send(&app, get(uri)).await;
+
+    assert_eq!(fake.queries().len(), 1, "the grid renders often; TMDB is asked once");
+}
+
+#[tokio::test]
+async fn a_miss_is_cached_so_an_unmatched_show_stops_re_querying() {
+    // Without negative caching, a show TMDB has never heard of would hit the
+    // upstream on every render of the grid, forever.
+    let fake = Arc::new(FakePosters::new().with_miss("Some Home Video"));
+    let app = poster_app(fake.clone());
+    let uri = "/v2/posters?showKey=name:some%20home%20video&title=Some%20Home%20Video";
+
+    let (status, body) = send(&app, get(uri)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["posterUrl"].is_null());
+
+    send(&app, get(uri)).await;
+    assert_eq!(fake.queries().len(), 1);
+}
+
+#[tokio::test]
+async fn an_upstream_failure_is_not_cached_as_a_miss() {
+    // The distinction that matters: caching a transient 500 as a miss would
+    // suppress retries for a week over a blip.
+    let fake = Arc::new(FakePosters::new().failing(503));
+    let app = poster_app(fake.clone());
+    let uri = "/v2/posters?showKey=netflix:80209013&title=Go%21%20Live%20Your%20Way";
+
+    let (status, body) = send(&app, get(uri)).await;
+    assert_eq!(status, StatusCode::OK, "the grid still renders; artwork is optional");
+    assert!(body["posterUrl"].is_null());
+
+    send(&app, get(uri)).await;
+    assert_eq!(fake.queries().len(), 2, "the next render retries rather than serving a cached failure");
+}
+
+#[tokio::test]
+async fn posters_require_auth_and_reject_a_blank_query() {
+    let fake = Arc::new(FakePosters::new());
+    let app = poster_app(fake);
+
+    let unauthed = Request::builder()
+        .uri("/v2/posters?showKey=netflix:1&title=X")
+        .body(Body::empty())
+        .unwrap();
+    let (status, _) = send(&app, unauthed).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let (status, _) = send(&app, get("/v2/posters?showKey=&title=X")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn the_cache_is_shared_across_users() {
+    // A poster is a fact about the show, so one lookup serves everyone.
+    let fake = Arc::new(FakePosters::new().with_match("Go! Live Your Way", a_match()));
+    let app = poster_app(fake.clone());
+    let uri = "/v2/posters?showKey=netflix:80209013&title=Go%21%20Live%20Your%20Way";
+
+    send(&app, get(uri)).await;
+    let other = Request::builder()
+        .uri(uri)
+        .header(header::AUTHORIZATION, "Bearer dev:khalifa")
+        .body(Body::empty())
+        .unwrap();
+    let (status, body) = send(&app, other).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["posterUrl"], "https://image.tmdb.org/t/p/w500/abc.jpg");
+    assert_eq!(fake.queries().len(), 1);
+}
+
+// ── Lexical coverage by frequency band (SV-22) ──────────────────────────────
+
+#[tokio::test]
+async fn distribution_bands_the_users_words_against_the_frequency_list() {
+    let app = app();
+
+    // Meet a very common word twice (→ WordBox), mark another known.
+    let enc = |id: &str, surface: &str, at: i64| {
+        serde_json::json!({
+            "id": id, "lang": "es", "surface": surface, "reading": null, "pos": null,
+            "source": null, "occurredAtMs": at, "createdAtMs": at
+        })
+    };
+    send(
+        &app,
+        post(
+            "/v2/events",
+            serde_json::json!({
+                "encounters": [
+                    enc("e1", "casa", 1), enc("e2", "casa", 2),
+                    enc("e3", "hormonales", 3),
+                ]
+            }),
+        ),
+    )
+    .await;
+
+    let (status, body) = send(&app, get("/v2/words/es/distribution")).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let bands = body["bands"].as_array().unwrap();
+    assert!(!bands.is_empty(), "Spanish ships a frequency list");
+    assert_eq!(bands[0]["band"], 1);
+    assert_eq!(bands[0]["label"], "1–1000");
+
+    // The denominator is the band's REAL size, not 1000: function words are
+    // filtered out of the bands entirely.
+    let total = bands[0]["total"].as_u64().unwrap();
+    assert!(total > 0 && total < 1000, "band 1 held {total} reportable lemmas");
+
+    // Every band accounts for its own size exactly.
+    for b in bands {
+        let seen = b["known"].as_u64().unwrap()
+            + b["wordBox"].as_u64().unwrap()
+            + b["new"].as_u64().unwrap();
+        let untracked = b["untracked"].as_u64().unwrap();
+        assert!(
+            seen + untracked >= b["total"].as_u64().unwrap(),
+            "band {} does not account for its lemmas",
+            b["band"]
+        );
+    }
+
+    // Something the user actually met is banked somewhere.
+    let banded: u64 = bands
+        .iter()
+        .map(|b| b["wordBox"].as_u64().unwrap() + b["new"].as_u64().unwrap())
+        .sum();
+    let off = body["offList"]["wordBox"].as_u64().unwrap() + body["offList"]["new"].as_u64().unwrap();
+    assert!(banded + off >= 2, "the encountered lemmas must appear somewhere");
+
+    // Semantic domains describe the SAME vocabulary as the bands above.
+    let senses = body["supersenses"].as_array().unwrap();
+    assert!(!senses.is_empty(), "Spanish ships a supersense map");
+    for d in senses {
+        let domain = d["domain"].as_str().unwrap();
+        assert!(domain.contains('.'), "{domain} should be a WordNet lexicographer file");
+        // The label is what the UI shows — no POS prefix, capitalised.
+        let label = d["label"].as_str().unwrap();
+        assert!(!label.contains('.'), "{label} still carries its POS prefix");
+        assert!(label.chars().next().unwrap().is_uppercase());
+    }
+    // Commonest first.
+    let totals: Vec<u64> = senses
+        .iter()
+        .map(|d| {
+            d["known"].as_u64().unwrap() + d["wordBox"].as_u64().unwrap() + d["new"].as_u64().unwrap()
+        })
+        .collect();
+    assert!(totals.windows(2).all(|w| w[0] >= w[1]), "domains must be ordered by size");
+}
+
+#[tokio::test]
+async fn distribution_agrees_with_the_words_report_about_buckets() {
+    // Both screens run the same buckets_over projection; if they ever diverge,
+    // a word would read as Known on one page and New on the other.
+    let app = app();
+    send(
+        &app,
+        post(
+            "/v2/events",
+            serde_json::json!({
+                "actions": [{
+                    "id": "a1", "kind": "marked_known", "lang": "es", "lemma": "casa",
+                    "pos": null, "source": null, "intervalDays": null,
+                    "occurredAtMs": T0 + 1, "createdAtMs": T0 + 1
+                }]
+            }),
+        ),
+    )
+    .await;
+
+    let (_, dist) = send(&app, get("/v2/words/es/distribution")).await;
+    let known: u64 = dist["bands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["known"].as_u64().unwrap())
+        .sum::<u64>()
+        + dist["offList"]["known"].as_u64().unwrap();
+    assert_eq!(known, 1, "the marked-known lemma is counted exactly once");
+
+    // …and the report still excludes it, as it always has.
+    let (_, report) = send(&app, get("/v2/words/es/report")).await;
+    let in_report = report["new"].as_array().unwrap().len() + report["wordBox"].as_array().unwrap().len();
+    assert_eq!(in_report, 0, "Known is excluded from the report");
+}
+
+#[tokio::test]
+async fn distribution_is_501_for_a_language_with_no_frequency_list() {
+    // Japanese has an analyzer but no shipped list — surface-form frequency is
+    // noisy there, and JLPT levels are the right analogue.
+    let (status, _) = send(&app(), get("/v2/words/ja/distribution")).await;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+}
+
+#[tokio::test]
+async fn distribution_requires_auth() {
+    let unauthed =
+        Request::builder().uri("/v2/words/es/distribution").body(Body::empty()).unwrap();
+    let (status, _) = send(&app(), unauthed).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn flashcards_move_the_coverage_chart() {
+    // The founder's report: a finished session left "known" at 0. Buckets
+    // classify on EXPLICIT evidence only (marked_known / mature Anki), so no
+    // amount of rating could ever move the chart. Reviews now overlay at read
+    // time, using ANKI'S MATURITY LINE — every sense at stability >= 21 days,
+    // which under FSRS-4.5 at 0.9 retention is exactly Anki's `interval >= 21d`
+    // and the same threshold an imported Anki card must clear. Both roads into
+    // Known therefore mean the same thing.
+    let app = app();
+
+    // Key the review event on whatever lemma the analyzer produces for the
+    // surface, so both sides of the join agree.
+    let analyzer = AnalyzerRegistry::new().get("es").expect("es analyzer");
+    let lemma = analyzer
+        .reportable_lemmas("gato")
+        .into_iter()
+        .next()
+        .expect("gato is reportable")
+        .lemma;
+
+    let known_total = |body: &serde_json::Value| -> u64 {
+        body["bands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| b["known"].as_u64().unwrap())
+            .sum::<u64>()
+            + body["offList"]["known"].as_u64().unwrap()
+    };
+
+    let now = savi_core::event::now_ms();
+    const DAY: i64 = 86_400_000;
+
+    // 1. A passive exposure is not knowledge, however it is timed.
+    send(
+        &app,
+        post(
+            "/v2/events",
+            serde_json::json!({
+                "encounters": [{
+                    "id": "e-old", "lang": "es", "surface": "gato", "reading": null,
+                    "pos": null, "source": null,
+                    "occurredAtMs": now - 60 * DAY, "createdAtMs": now - 60 * DAY
+                }]
+            }),
+        ),
+    )
+    .await;
+    let (_, stale) = send(&app, get("/v2/words/es/distribution")).await;
+    assert_eq!(known_total(&stale), 0, "a glance is not knowledge");
+
+    // 2. ONE rating is not enough either — Easy seeds ~13 days of stability,
+    //    short of the 21-day line. This is the honest part of the new rule.
+    send(
+        &app,
+        post(
+            "/v2/events",
+            serde_json::json!({
+                "reviews": [{
+                    "id": "r1", "lang": "es", "lemma": lemma, "senseKey": "cat",
+                    "gloss": "cat", "direction": "comprehension", "rating": 4,
+                    "occurredAtMs": now - 40 * DAY, "createdAtMs": now - 40 * DAY
+                }]
+            }),
+        ),
+    )
+    .await;
+    let (_, once) = send(&app, get("/v2/words/es/distribution")).await;
+    assert_eq!(known_total(&once), 0, "one Easy is ~13d of stability, not 21");
+
+    // 3. Successful reviews SPACED OUT grow stability past the line, and the
+    //    chart moves — the thing the founder saw fail.
+    for (i, at) in [now - 20 * DAY, now - 5 * DAY].into_iter().enumerate() {
+        send(
+            &app,
+            post(
+                "/v2/events",
+                serde_json::json!({
+                    "reviews": [{
+                        "id": format!("r{}", i + 2), "lang": "es", "lemma": lemma,
+                        "senseKey": "cat", "gloss": "cat",
+                        "direction": "comprehension", "rating": 4,
+                        "occurredAtMs": at, "createdAtMs": at
+                    }]
+                }),
+            ),
+        )
+        .await;
+    }
+    let (_, matured) = send(&app, get("/v2/words/es/distribution")).await;
+    assert_eq!(known_total(&matured), 1, "spaced successful reviews mature the word");
+}
+
+#[tokio::test]
+async fn a_just_seen_word_is_not_known() {
+    // The trap the maturity rule exists to avoid. A word encountered moments
+    // ago has ~full retrievability, so the first implementation of this
+    // overlay called it "known" and then un-called it a day later. Knowing a
+    // word is a durable property; being able to recall it right now is not.
+    let app = app();
+    let now = savi_core::event::now_ms();
+    send(
+        &app,
+        post(
+            "/v2/events",
+            serde_json::json!({
+                "encounters": [{
+                    "id": "e-fresh", "lang": "es", "surface": "gato", "reading": null,
+                    "pos": null, "source": null,
+                    "occurredAtMs": now - 60_000, "createdAtMs": now - 60_000
+                }]
+            }),
+        ),
+    )
+    .await;
+
+    let (_, body) = send(&app, get("/v2/words/es/distribution")).await;
+    let known: u64 = body["bands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["known"].as_u64().unwrap())
+        .sum::<u64>()
+        + body["offList"]["known"].as_u64().unwrap();
+    assert_eq!(known, 0, "one exposure a minute ago is not three weeks of stability");
+}
+
+#[tokio::test]
+async fn deliberate_apps_reclassify_ambient_time_as_practice() {
+    // Founder request: time in Rosetta Stone should read as deliberate
+    // practice, not background noise. The tap can't tell those apart, so the
+    // user names the app and the projection re-reads history.
+    let app = app();
+    let t0 = 1_753_189_200_000i64;
+    let session = |id: &str, source: &str| {
+        serde_json::json!({
+            "id": id, "kind": "ambient", "lang": "es", "source": source,
+            "engagedMs": 300_000, "startedAtMs": t0, "endedAtMs": t0 + 300_000,
+            "tzOffsetMin": 0, "createdAtMs": t0 + 300_000
+        })
+    };
+    send(
+        &app,
+        post(
+            "/v2/events",
+            serde_json::json!({
+                "sessions": [
+                    session("s1", "ambient:com.rosettastone.Learn"),
+                    session("s2", "ambient:com.spotify.client"),
+                ]
+            }),
+        ),
+    )
+    .await;
+
+    let window = format!("/v2/stats/engagement?fromMs={}&toMs={}", t0 - 1, t0 + 3_600_000);
+
+    // Without the setting both are ambient.
+    let (_, before) = send(&app, get(&window)).await;
+    assert_eq!(before["totals"]["ambientMs"], 600_000);
+    assert_eq!(before["totals"]["flashcardMs"], 0);
+
+    // Naming the app re-reads the SAME stored events.
+    let (status, _) = send(
+        &app,
+        Request::builder()
+            .method("PUT")
+            .uri("/v2/settings/engagement.deliberateApps")
+            .header(header::AUTHORIZATION, "Bearer dev:leon")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::json!({ "value": "com.rosettastone", "updatedAtMs": t0 }).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (_, after) = send(&app, get(&window)).await;
+    assert_eq!(after["totals"]["flashcardMs"], 300_000, "Rosetta reads as practice");
+    assert_eq!(after["totals"]["ambientMs"], 300_000, "Spotify stays ambient");
+
+    // The bundle-id match is a case-insensitive prefix, so naming the vendor
+    // covers its apps without listing each one.
+    let sources: Vec<&str> =
+        after["topSources"].as_array().unwrap().iter().map(|s| s["source"].as_str().unwrap()).collect();
+    assert!(sources.contains(&"ambient:com.rosettastone.Learn"), "provenance is untouched");
+}
+
+#[tokio::test]
+async fn a_cached_miss_is_retried_when_the_title_improves() {
+    // Show names arrive late: a capture can store a sanitized folder before
+    // the extension reads the real display name. A miss cached against the bad
+    // title kept the show blank for a week; a better title is new information.
+    let fake = Arc::new(
+        FakePosters::new().with_miss("GO Vive a tu manera").with_match("GO! Vive a tu manera", a_match()),
+    );
+    let app = poster_app(fake.clone());
+
+    let (_, first) =
+        send(&app, get("/v2/posters?showKey=netflix:80209013&title=GO%20Vive%20a%20tu%20manera")).await;
+    assert!(first["posterUrl"].is_null(), "the bad title finds nothing");
+
+    // Same show key, better title → immediate re-lookup, not a 7-day wait.
+    let (_, second) = send(
+        &app,
+        get("/v2/posters?showKey=netflix:80209013&title=GO%21%20Vive%20a%20tu%20manera"),
+    )
+    .await;
+    assert_eq!(second["posterUrl"], "https://image.tmdb.org/t/p/w500/abc.jpg");
+    assert_eq!(fake.queries().len(), 2, "the improved title was actually searched");
+
+    // And the now-successful row is cached: no third lookup.
+    send(&app, get("/v2/posters?showKey=netflix:80209013&title=GO%21%20Vive%20a%20tu%20manera")).await;
+    assert_eq!(fake.queries().len(), 2);
+}
+
+#[tokio::test]
+async fn a_cached_miss_is_not_retried_for_the_same_title() {
+    // The negative cache still has to work, or every grid render re-queries.
+    let fake = Arc::new(FakePosters::new().with_miss("Home Video"));
+    let app = poster_app(fake.clone());
+    let uri = "/v2/posters?showKey=name:home%20video&title=Home%20Video";
+    send(&app, get(uri)).await;
+    send(&app, get(uri)).await;
+    send(&app, get(uri)).await;
+    assert_eq!(fake.queries().len(), 1);
+}
+
+/// Seed a vocabulary with a known shape: 12 lemmas, one exposure each except
+/// `黙秘` (three, on three days) and `容疑者` (explicitly marked known).
+async fn seed_word_list(app: &axum::Router) {
+    let mut encounters = Vec::new();
+    // Offsets are rebased onto T0 here so callers can keep writing them as
+    // plain "day 1, day 2" values.
+    let mut push = |id: &str, surface: &str, at: i64| {
+        encounters.push(serde_json::json!({
+            "id": id, "lang": "ja", "surface": surface, "reading": null, "pos": null,
+            "source": null, "occurredAtMs": T0 + at, "createdAtMs": T0 + at
+        }));
+    };
+    const DAY: i64 = 86_400_000;
+    for (i, w) in ["容疑者", "弁護士", "判決", "証拠", "起訴", "供述", "拘留", "審理"]
+        .iter()
+        .enumerate()
+    {
+        push(&format!("w{i}"), w, 1_000 + i as i64 * 1_000);
+    }
+    push("m1", "黙秘", DAY);
+    push("m2", "黙秘", 2 * DAY);
+    push("m3", "黙秘", 3 * DAY);
+
+    let batch = serde_json::json!({
+        "encounters": encounters,
+        "actions": [{
+            "id":"k1","kind":"marked_known","lang":"ja","lemma":"容疑者","pos":null,
+            "source":null,"intervalDays":null,"occurredAtMs": T0 + 4 * DAY,"createdAtMs": T0 + 4 * DAY
+        }]
+    });
+    let (status, body) = send(app, post("/v2/events", batch)).await;
+    assert_eq!(status, StatusCode::OK, "seed failed: {body}");
+}
+
+fn lemmas(v: &serde_json::Value) -> Vec<String> {
+    v["words"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["lemma"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn word_list_pages_without_losing_or_repeating_a_row() {
+    // The property staged loading depends on: page 2 must continue page 1
+    // exactly. Without a total order on the sort key, rows that tie can swap
+    // between requests and the reader sees one twice and another never.
+    let app = app();
+    seed_word_list(&app).await;
+
+    let (status, first) = send(&app, get("/v2/words/ja/list?limit=4&offset=0")).await;
+    assert_eq!(status, StatusCode::OK, "body: {first}");
+    let total = first["total"].as_u64().unwrap();
+    assert!(total >= 9, "seeded vocabulary should be present, got {total}");
+    assert_eq!(first["words"].as_array().unwrap().len(), 4, "limit is honoured");
+
+    let mut seen = lemmas(&first);
+    let mut offset = 4;
+    while (seen.len() as u64) < total {
+        let (_, page) =
+            send(&app, get(&format!("/v2/words/ja/list?limit=4&offset={offset}"))).await;
+        seen.extend(lemmas(&page));
+        offset += 4;
+        assert!(offset < 100, "paging must terminate");
+    }
+    assert_eq!(seen.len() as u64, total, "every row appears exactly once");
+    let unique: std::collections::HashSet<_> = seen.iter().collect();
+    assert_eq!(unique.len(), seen.len(), "no row is repeated across pages");
+
+    // Re-requesting page 1 returns the identical page — the whole point.
+    let (_, again) = send(&app, get("/v2/words/ja/list?limit=4&offset=0")).await;
+    assert_eq!(lemmas(&again), lemmas(&first));
+}
+
+#[tokio::test]
+async fn word_list_rows_carry_the_columns_the_ui_shows() {
+    let app = app();
+    seed_word_list(&app).await;
+
+    let (_, body) = send(&app, get("/v2/words/ja/list?q=黙秘")).await;
+    assert_eq!(body["total"], 1, "search narrows to one lemma: {body}");
+    let row = &body["words"][0];
+    assert_eq!(row["lemma"], "黙秘");
+    assert_eq!(row["bucket"], "word_box");
+    assert_eq!(row["exposures"], 3);
+    assert_eq!(row["exposureDays"], 3, "three distinct UTC days");
+    assert!(row["lastSeenMs"].as_i64().unwrap() > 0);
+    assert!(row["proficiency"].as_f64().unwrap() >= 0.0);
+    // Encounters seed memory state, so this word IS reviewable and both
+    // scheduler columns are populated rather than null.
+    assert!(row["urgency"].as_f64().is_some(), "row: {row}");
+    assert!(row["dueAtMs"].as_i64().is_some(), "row: {row}");
+
+    // The FSRS trio, all from the governing sense so they describe one card.
+    let stability = row["stability"].as_f64().expect("stability");
+    let difficulty = row["difficulty"].as_f64().expect("difficulty");
+    let retrievability = row["retrievability"].as_f64().expect("retrievability");
+    assert!(stability > 0.0, "stability is a positive number of days: {stability}");
+    assert!((1.0..=10.0).contains(&difficulty), "difficulty is 1-10: {difficulty}");
+    assert!((0.0..=1.0).contains(&retrievability), "retrievability is a probability");
+    // Three exposures is not three weeks of stability. Passive encounters DO
+    // build toward maturity (see `passive_exposure_reaches_maturity_slowly`),
+    // but a handful of them must not, or "known" would mean nothing.
+    assert!(stability < 21.0, "three glances is not three weeks of stability");
+}
+
+#[tokio::test]
+async fn word_list_filters_by_bucket_including_known() {
+    // Known is the bucket `/report` refuses to return, and the reason the list
+    // reads `inventory_over` rather than the report.
+    let app = app();
+    seed_word_list(&app).await;
+
+    let (_, known) = send(&app, get("/v2/words/ja/list?bucket=known&limit=50")).await;
+    let names = lemmas(&known);
+    assert!(names.contains(&"容疑者".to_string()), "marked-known word is listed: {names:?}");
+    for w in known["words"].as_array().unwrap() {
+        assert_eq!(w["bucket"], "known");
+    }
+
+    let (_, new) = send(&app, get("/v2/words/ja/list?bucket=new&limit=50")).await;
+    for w in new["words"].as_array().unwrap() {
+        assert_eq!(w["bucket"], "new");
+    }
+    assert!(!lemmas(&new).contains(&"黙秘".to_string()), "three exposures is not New");
+
+    let (status, _) = send(&app, get("/v2/words/ja/list?bucket=nonsense")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = send(&app, get("/v2/words/ja/list?sort=nonsense")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn word_list_sorts_are_real_orderings() {
+    let app = app();
+    seed_word_list(&app).await;
+
+    let (_, alpha) = send(&app, get("/v2/words/ja/list?sort=alpha&limit=50")).await;
+    let names = lemmas(&alpha);
+    let mut sorted = names.clone();
+    sorted.sort();
+    assert_eq!(names, sorted, "alpha is lexicographic");
+
+    let (_, recent) = send(&app, get("/v2/words/ja/list?sort=recent&limit=50")).await;
+    let times: Vec<i64> =
+        recent["words"].as_array().unwrap().iter().map(|w| w["lastSeenMs"].as_i64().unwrap()).collect();
+    assert!(times.windows(2).all(|p| p[0] >= p[1]), "recent is newest-first: {times:?}");
+
+    let (_, exposures) = send(&app, get("/v2/words/ja/list?sort=exposures&limit=50")).await;
+    assert_eq!(lemmas(&exposures)[0], "黙秘", "the most-met word leads");
+
+    // Unreviewable words must sort LAST under `urgent`, not first — a null
+    // urgency is "no card", not "maximally urgent".
+    let (_, urgent) = send(&app, get("/v2/words/ja/list?sort=urgent&limit=50")).await;
+    let rows = urgent["words"].as_array().unwrap();
+    let first_null = rows.iter().position(|w| w["urgency"].is_null());
+    if let Some(i) = first_null {
+        assert!(
+            rows[i..].iter().all(|w| w["urgency"].is_null()),
+            "nulls must form the tail, not be interleaved"
+        );
+    }
+}
+
+#[tokio::test]
+async fn word_list_is_per_user_and_requires_auth() {
+    let app = app();
+    seed_word_list(&app).await;
+
+    let res = app
+        .clone()
+        .oneshot(Request::builder().uri("/v2/words/ja/list").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+
+    let other = Request::builder()
+        .uri("/v2/words/ja/list")
+        .header(header::AUTHORIZATION, "Bearer dev:khalifa")
+        .body(Body::empty())
+        .unwrap();
+    let (status, body) = send(&app, other).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["total"], 0, "another user's vocabulary is not visible: {body}");
+}
+
+/// The gain row for one cutoff, as `(known, wordBox, new)`.
+fn gain_at(summary: &serde_json::Value, from_ms: i64) -> (u64, u64, u64) {
+    let row = summary["gains"]
+        .as_array()
+        .expect("gains array")
+        .iter()
+        .find(|g| g["fromMs"] == from_ms)
+        .unwrap_or_else(|| panic!("no window from {from_ms} in {summary}"));
+    (
+        row["known"].as_u64().unwrap(),
+        row["wordBox"].as_u64().unwrap(),
+        row["new"].as_u64().unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn distribution_summary_counts_the_whole_vocabulary() {
+    // The Words tab's headline row, the counterpart of Learning Time's
+    // Total/Streak strip. It counts over the WHOLE vocabulary, not just the
+    // banded part — a word too rare for the frequency list is still a word you
+    // know, and a summary that quietly excluded it would contradict the word
+    // list underneath it.
+    let app = app();
+    const DAY: i64 = 86_400_000;
+    let now = savi_core::event::now_ms();
+
+    let batch = serde_json::json!({
+        "encounters": [
+            {"id":"o1","lang":"es","surface":"banco","reading":null,"pos":null,"source":null,
+             "occurredAtMs": now - 200 * DAY, "createdAtMs": now - 200 * DAY},
+            {"id":"o2","lang":"es","surface":"banco","reading":null,"pos":null,"source":null,
+             "occurredAtMs": now - 199 * DAY, "createdAtMs": now - 199 * DAY},
+            {"id":"o3","lang":"es","surface":"perro","reading":null,"pos":null,"source":null,
+             "occurredAtMs": now - 150 * DAY, "createdAtMs": now - 150 * DAY},
+            {"id":"n1","lang":"es","surface":"nube","reading":null,"pos":null,"source":null,
+             "occurredAtMs": now - 2 * DAY, "createdAtMs": now - 2 * DAY}
+        ]
+    });
+    let (status, body) = send(&app, post("/v2/events", batch)).await;
+    assert_eq!(status, StatusCode::OK, "seed failed: {body}");
+
+    let (_, dist) = send(&app, get("/v2/words/es/distribution")).await;
+    let s = &dist["summary"];
+    assert_eq!(s["tracked"], 3, "three distinct lemmas: {s}");
+    assert_eq!(s["wordBox"], 1, "banco has two exposures");
+    assert_eq!(s["new"], 2, "perro and nube have one each");
+    assert_eq!(s["known"], 0, "passive exposure this sparse is not maturity");
+
+    // The counts must agree with the word list, or the summary is lying about
+    // the rows directly beneath it.
+    let (_, list) = send(&app, get("/v2/words/es/list?limit=200")).await;
+    assert_eq!(list["total"], s["tracked"]);
+}
+
+#[tokio::test]
+async fn gains_report_bucket_ENTRIES_across_every_window() {
+    // The gains row (founder request): "new known / learning / seen once in
+    // the selected period", with 1d/7d/30d/90d all served in one response so
+    // the selector needs no refetch.
+    let app = app();
+    const DAY: i64 = 86_400_000;
+    let now = savi_core::event::now_ms();
+
+    // "perro": met twice long ago → word_box, and unchanged since. Movement
+    // in NO window, which is the property a membership-based count gets wrong.
+    // "nube": first met 3 days ago → entered `new` inside 7d but not 1d.
+    let batch = serde_json::json!({
+        "encounters": [
+            {"id":"p1","lang":"es","surface":"perro","reading":null,"pos":null,"source":null,
+             "occurredAtMs": now - 200 * DAY, "createdAtMs": now - 200 * DAY},
+            {"id":"p2","lang":"es","surface":"perro","reading":null,"pos":null,"source":null,
+             "occurredAtMs": now - 199 * DAY, "createdAtMs": now - 199 * DAY},
+            {"id":"n1","lang":"es","surface":"nube","reading":null,"pos":null,"source":null,
+             "occurredAtMs": now - 3 * DAY, "createdAtMs": now - 3 * DAY}
+        ]
+    });
+    let (status, body) = send(&app, post("/v2/events", batch)).await;
+    assert_eq!(status, StatusCode::OK, "seed failed: {body}");
+
+    // Explicit cutoffs, as a real client sends: local midnights it computed.
+    let cutoffs = [now - DAY, now - 7 * DAY, now - 30 * DAY, now - 90 * DAY];
+    let joined = cutoffs.iter().map(|c| c.to_string()).collect::<Vec<_>>().join(",");
+    let (_, dist) =
+        send(&app, get(&format!("/v2/words/es/distribution?gainsFrom={joined}"))).await;
+    let s = &dist["summary"];
+    assert_eq!(
+        s["gains"].as_array().unwrap().len(),
+        4,
+        "every window ships in one response: {s}"
+    );
+
+    let at = |days: i64| gain_at(s, now - days * DAY);
+    assert_eq!(at(1), (0, 0, 0), "nothing moved today");
+    assert_eq!(at(7), (0, 0, 1), "nube entered `new` three days ago");
+    assert_eq!(at(30), (0, 0, 1));
+    // perro settled into word_box 200 days ago, so even the widest window here
+    // sees no movement for it — membership would have counted it every time.
+    assert_eq!(at(90), (0, 0, 1), "perro has not MOVED in 90 days");
+
+    // Now meet nube a second time: it LEAVES `new` and ENTERS word_box. It
+    // must count once, as learning — not twice, and not as `new` any more.
+    let (status, _) = send(
+        &app,
+        post(
+            "/v2/events",
+            serde_json::json!({
+                "encounters": [{
+                    "id":"n2","lang":"es","surface":"nube","reading":null,"pos":null,
+                    "source":null,"occurredAtMs": now - 3600_000, "createdAtMs": now - 3600_000
+                }]
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (_, after) =
+        send(&app, get(&format!("/v2/words/es/distribution?gainsFrom={joined}"))).await;
+    let s = &after["summary"];
+    let at = |days: i64| gain_at(s, now - days * DAY);
+    assert_eq!(at(1), (0, 1, 0), "moved to learning within the day");
+    assert_eq!(at(7), (0, 1, 0), "counted once, as its CURRENT bucket");
+}
+
+#[tokio::test]
+async fn a_long_ago_graduation_is_not_counted_as_this_weeks_progress() {
+    // The gain figure compares two runs of the FULL bucket rule. An earlier
+    // version compared today's (explicit evidence ∪ mature) against the
+    // window start's (mature only), so a word marked known years ago counted
+    // as newly known every single week — a progress number that congratulated
+    // the user for standing still.
+    let app = app();
+    const DAY: i64 = 86_400_000;
+    let now = savi_core::event::now_ms();
+
+    let batch = serde_json::json!({
+        "encounters": [{
+            "id":"e1","lang":"es","surface":"perro","reading":null,"pos":null,"source":null,
+            "occurredAtMs": now - 400 * DAY, "createdAtMs": now - 400 * DAY
+        }],
+        "actions": [{
+            "id":"mk-old","kind":"marked_known","lang":"es","lemma":"perro","pos":null,
+            "source":null,"intervalDays":null,
+            "occurredAtMs": now - 300 * DAY, "createdAtMs": now - 300 * DAY
+        }]
+    });
+    let (status, body) = send(&app, post("/v2/events", batch)).await;
+    assert_eq!(status, StatusCode::OK, "seed failed: {body}");
+
+    let joined = [1i64, 7, 30, 90]
+        .iter()
+        .map(|d| (now - d * DAY).to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    let (_, dist) =
+        send(&app, get(&format!("/v2/words/es/distribution?gainsFrom={joined}"))).await;
+    let s = &dist["summary"];
+    assert_eq!(s["known"], 1, "still known, of course");
+    for days in [1, 7, 30, 90] {
+        assert_eq!(
+            gain_at(s, now - days * DAY),
+            (0, 0, 0),
+            "learned 300 days ago, not in {days}d: {s}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn gains_measure_from_the_cutoffs_the_client_asks_for() {
+    // The founder saw "yesterday's data" under a chip labelled Today. The
+    // windows were `now - days*24h` — ROLLING hours — so at 23:00 the "today"
+    // window reached back into yesterday evening. A local day is a calendar
+    // fact and this server does no calendar arithmetic, so the client now
+    // computes its own local midnights and sends them.
+    let app = app();
+    const DAY: i64 = 86_400_000;
+    let now = savi_core::event::now_ms();
+
+    // A word met 20 hours ago: inside a rolling 24h window, OUTSIDE a local
+    // day that began 6 hours ago. That difference is the whole bug.
+    let midnight = now - 6 * 3_600_000;
+    let batch = serde_json::json!({
+        "encounters": [{
+            "id":"y1","lang":"es","surface":"nube","reading":null,"pos":null,"source":null,
+            "occurredAtMs": now - 20 * 3_600_000, "createdAtMs": now - 20 * 3_600_000
+        }]
+    });
+    let (status, body) = send(&app, post("/v2/events", batch)).await;
+    assert_eq!(status, StatusCode::OK, "seed failed: {body}");
+
+    let (_, dist) =
+        send(&app, get(&format!("/v2/words/es/distribution?gainsFrom={midnight}"))).await;
+    let s = &dist["summary"];
+    assert_eq!(s["gains"].as_array().unwrap().len(), 1, "one cutoff asked, one returned");
+    assert_eq!(gain_at(s, midnight), (0, 0, 0), "yesterday evening is not today");
+
+    // The rolling window would have counted it — proving the two differ, so
+    // the test isn't vacuous.
+    let (_, rolling) =
+        send(&app, get(&format!("/v2/words/es/distribution?gainsFrom={}", now - DAY))).await;
+    assert_eq!(gain_at(&rolling["summary"], now - DAY), (0, 0, 1));
+}
+
+#[tokio::test]
+async fn gains_accept_several_cutoffs_and_echo_each_one_back() {
+    let app = app();
+    const DAY: i64 = 86_400_000;
+    let now = savi_core::event::now_ms();
+    let cutoffs = [now - DAY, now - 7 * DAY, now - 30 * DAY, now - 90 * DAY];
+    let joined =
+        cutoffs.iter().map(|c| c.to_string()).collect::<Vec<_>>().join(",");
+
+    let (status, dist) =
+        send(&app, get(&format!("/v2/words/es/distribution?gainsFrom={joined}"))).await;
+    assert_eq!(status, StatusCode::OK);
+    let rows = dist["summary"]["gains"].as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    // Echoed verbatim and in order: the client matches rows to its own labels
+    // by this field, so a reordered or rounded value would mislabel the UI.
+    for (row, expected) in rows.iter().zip(cutoffs) {
+        assert_eq!(row["fromMs"], expected);
+    }
+
+    let (status, _) = send(&app, get("/v2/words/es/distribution?gainsFrom=notanumber")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 }

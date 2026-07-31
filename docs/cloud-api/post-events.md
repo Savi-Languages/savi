@@ -2,7 +2,7 @@
 
 > New here? See the [concepts primer](../README.md).
 
-> Idempotent batch ingest of source events — the two append-only streams: raw surface-token *encounters* (`TokenEncounter`) and lemma-resolved *actions* (`LearningAction`); see the primer — for the authenticated user.
+> Idempotent batch ingest of source events — the four append-only streams: raw surface-token *encounters* (`TokenEncounter`), lemma-resolved *actions* (`LearningAction`), engaged-time *sessions* (`EngagementSession`, SV-21), and reviewer *ratings* (`ReviewEvent`, SV-20); see the primer — for the authenticated user.
 
 - **Surface:** cloud (savi-cloud)
 - **Auth:** Supabase JWT as `Authorization: Bearer <jwt>`
@@ -12,12 +12,16 @@
 
 Path params: None. Query params: None.
 
-JSON body — an `EventBatch` (`crates/savi-core/src/sync.rs`). Both arrays are optional and default to empty, so a batch may carry only encounters, only actions, or both in one round-trip.
+JSON body — an `EventBatch` (`crates/savi-core/src/sync.rs`). Every array is optional and defaults to empty, so a batch may carry any combination of the four streams in one round-trip.
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `encounters` | array of `TokenEncounter` | No (defaults to `[]`) | Level-1 raw surface tokens. |
 | `actions` | array of `LearningAction` | No (defaults to `[]`) | Deliberate / imported, lemma-resolved evidence. |
+| `sessions` | array of `EngagementSession` | No (defaults to `[]`) | Blocks of actively-engaged time (SV-21). |
+| `reviews` | array of `ReviewEvent` | No (defaults to `[]`) | Reviewer ratings (SV-20). Each is usually accompanied by a paired `review_comprehension`/`review_production` encounter in the same batch. |
+
+Unknown fields are ignored and every array defaults, so the four streams version independently: a newer client talking to an older cloud has its extra array dropped rather than the whole batch rejected.
 
 ### `TokenEncounter` object (`crates/savi-core/src/encounter.rs`)
 
@@ -29,6 +33,8 @@ JSON body — an `EventBatch` (`crates/savi-core/src/sync.rs`). Both arrays are 
 | `reading` | string \| null | No | Optional analyzer hint (e.g. a JP reading); never authoritative. |
 | `pos` | string \| null | No | Optional capture-time POS hint for noise filtering. |
 | `source` | string \| null | No | Provenance, e.g. `"ambient:Spotify"` or `"episode:<id>:line:<n>"`. |
+| `encounterContext` | string enum | No (defaults `"bare"`) | `bare` \| `glossed` \| `hover_glossed` \| `review_comprehension` \| `review_production` (snake_case values). |
+| `gloss` | string \| null | No | SV-20: the translation label that was on screen for this token (glossed/hover/review contexts). `null` for bare encounters and pre-SV-20 history. |
 | `occurredAtMs` | integer (i64) | Yes | When the token was encountered (playback/heard time). |
 | `createdAtMs` | integer (i64) | Yes | When the event row was created. |
 
@@ -44,6 +50,33 @@ JSON body — an `EventBatch` (`crates/savi-core/src/sync.rs`). Both arrays are 
 | `source` | string \| null | No | Provenance, e.g. `"episode:<id>:line:<n>"` or `"anki:<deck>"`. |
 | `intervalDays` | integer (i64) \| null | No | Anki card interval; only meaningful for `anki_seed`. |
 | `occurredAtMs` | integer (i64) | Yes | When the evidence happened (playback / import time). |
+| `createdAtMs` | integer (i64) | Yes | When the event row was created. |
+
+### `EngagementSession` object (`crates/savi-core/src/engagement.rs`)
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `id` | string | Yes | Client-generated UUID; the idempotency key. |
+| `kind` | string enum | Yes | One of `flashcard`, `watch`, `relisten`, `listen`, `ambient` (snake_case). Encodes **processing depth** — see the primer. |
+| `lang` | string | Yes | BCP-47-ish code. |
+| `source` | string \| null | No | The orthogonal *method* axis: `"watch:<episodeId>"`, `"relisten:<episodeId>"`, `"flashcard:<sessionId>"`, `"ambient:<bundleId>"`. |
+| `engagedMs` | integer (i64) | Yes | **Accrued** engaged time, not the wall span. Clamped server-side; see Behaviour. |
+| `startedAtMs` | integer (i64) | Yes | Epoch ms (UTC) of the first accrual — the attribution anchor. |
+| `endedAtMs` | integer (i64) | Yes | Epoch ms (UTC) of the last accrual. |
+| `tzOffsetMin` | integer (i32) | No (defaults to `0`) | The device's UTC offset in **minutes east of UTC** at capture time (`-new Date().getTimezoneOffset()`; `-180` in Buenos Aires). Lets a client attribute a session to the local day it actually happened on, so relocating never re-buckets history. |
+
+### `ReviewEvent` object (`crates/savi-core/src/review.rs`)
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `id` | string | Yes | Client-generated UUID; the idempotency key. |
+| `lang` | string | Yes | BCP-47-ish code. |
+| `lemma` | string | Yes | Dictionary form reviewed. |
+| `senseKey` | string | Yes | Normalized gloss label keying the sense pair (`normalize_sense_key`). |
+| `gloss` | string | Yes | The label exactly as shown on the card. |
+| `direction` | string enum | Yes | `comprehension` \| `production`. |
+| `rating` | integer | Yes | FSRS grade: 1=Again, 2=Hard, 3=Good, 4=Easy. |
+| `occurredAtMs` | integer (i64) | Yes | When the user rated. |
 | `createdAtMs` | integer (i64) | Yes | When the event row was created. |
 
 ```json
@@ -72,6 +105,19 @@ JSON body — an `EventBatch` (`crates/savi-core/src/sync.rs`). Both arrays are 
       "occurredAtMs": 1718000000000,
       "createdAtMs": 1718000000000
     }
+  ],
+  "sessions": [
+    {
+      "id": "3d70…",
+      "kind": "listen",
+      "lang": "es",
+      "source": "watch:netflix:80209013",
+      "engagedMs": 300000,
+      "startedAtMs": 1718000000000,
+      "endedAtMs": 1718000320000,
+      "tzOffsetMin": -180,
+      "createdAtMs": 1718000320000
+    }
   ]
 }
 ```
@@ -99,13 +145,17 @@ JSON body — an `EventBatch` (`crates/savi-core/src/sync.rs`). Both arrays are 
 
 ## Behaviour
 
-Stores the batch into the append-only event log for the authenticated user (`AuthUser.0` = the JWT `sub`). Encounters land in `token_encounters`, actions in `learning_actions`. This is the **whole** sync protocol — push-only; clients read derived state from `GET /v2/words/{lang}/report`, never by pulling events.
+Stores the batch into the append-only event log for the authenticated user (`AuthUser.0` = the JWT `sub`). Encounters land in `token_encounters`, actions in `learning_actions`, sessions in `engagement_sessions`, reviews in `review_events`. This is the **whole** sync protocol — push-only; clients read derived state from `GET /v2/words/{lang}/report`, `GET /v2/stats/engagement`, and `GET /v2/review/{lang}/overview`, never by pulling events.
 
 - **Idempotent on the client UUID.** Each event's `id` is the primary key; insertion is `ON CONFLICT (id) DO NOTHING`. Re-pushing the same UUIDs is a no-op, so `stored` only counts rows that did not already exist. This makes retries safe — a client that crashes between push and ack re-pushes harmlessly.
 - **Server-assigned monotonic `seq`.** Each newly stored row gets the next value of a single `events_seq` sequence shared by both tables *and all users*, ordering ingest. `maxSeq` reflects that sequence's current global high-water mark — not a per-user value.
 - Events are immutable once stored; corrections are new events, never in-place mutation.
+- **Sessions are clamped, never rejected** (`EngagementSession::sanitize`). Each row carries minutes of credit, so a buggy client could distort every downstream stat — but refusing a row would wedge the daemon's outbox, which retries until acked. So: `engagedMs` is capped at 5 minutes and at the wall span (with a 5 s grace for drift between the monotonic accrual clock and the wall stamps); a session whose `startedAtMs` is more than 24 h in the future is pulled back to now; `tzOffsetMin` is clamped to ±14 h; and a row left with no positive credit is dropped silently but still counted as stored, so the client acks it and moves on.
+- **A backward clock step keeps its credit.** If `endedAtMs < startedAtMs` the wall stamps are incoherent, but `engagedMs` accrues from a *monotonic* clock and is still trustworthy — so the duration is kept and the span is rebuilt as `startedAtMs + engagedMs` rather than discarding real learning time.
+- **No calendar arithmetic happens here.** Instants are stored verbatim as epoch ms; day cutoffs are the client's job (see the primer).
 
 ## Related
 
 - [`POST /v2/words/mark-known`](./post-words-mark-known.md) — a thin write that ingests one `marked_known` action through this same path
-- `../database/token_encounters.md`, `../database/learning_actions.md` — table docs
+- [`GET /v2/review/{lang}/session`](./get-review-lang-session.md) — the read side of the `reviews` stream
+- `../database/token_encounters.md`, `../database/learning_actions.md`, `../database/review_events.md` — table docs

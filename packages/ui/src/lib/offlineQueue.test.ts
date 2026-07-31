@@ -5,10 +5,18 @@ import {
   createQueueStore,
   type EventPoster,
 } from "./offlineQueue";
-import type { FlagPayload, HeardPayload, HeardTextPayload, MarkKnownPayload } from "./types";
+import type {
+  EngagementSessionPayload,
+  EventBatchPayload,
+  FlagPayload,
+  HeardPayload,
+  HeardTextPayload,
+  MarkKnownPayload,
+  ReviewRatePayload,
+} from "./types";
 
 interface PostedRecord {
-  kind: "heard" | "heardText" | "flag" | "markKnown";
+  kind: "heard" | "heardText" | "flag" | "markKnown" | "session" | "review";
   payload: unknown;
 }
 
@@ -36,6 +44,14 @@ function stubPoster(failWhen: (rec: PostedRecord) => boolean = () => false) {
       await attempt("markKnown", p);
       return { ok: true };
     },
+    postEvents: async (b: EventBatchPayload) => {
+      await attempt("session", b);
+      return { stored: b.sessions?.length ?? 0, maxSeq: 1 };
+    },
+    postReviewRate: async (p: ReviewRatePayload) => {
+      await attempt("review", p);
+      return { stored: 2, maxSeq: 1 };
+    },
   };
   return { poster, posted };
 }
@@ -43,6 +59,31 @@ function stubPoster(failWhen: (rec: PostedRecord) => boolean = () => false) {
 const heard = (lineId: number): HeardPayload => ({ episodeId: "ep1", lineId, mediaTimeMs: lineId * 1000 });
 const flag = (lineId: number): FlagPayload => ({ episodeId: "ep1", lineId });
 const known: MarkKnownPayload = { lang: "ja", lemma: "屋根裏" };
+const rate: ReviewRatePayload = {
+  review: {
+    id: "rev-1",
+    lang: "es",
+    lemma: "llevar",
+    senseKey: "carry",
+    gloss: "to carry",
+    direction: "comprehension",
+    rating: 3,
+    occurredAtMs: 100,
+    createdAtMs: 100,
+  },
+  encounter: {
+    id: "enc-1",
+    lang: "es",
+    surface: "llevar",
+    reading: null,
+    pos: null,
+    source: "review:session",
+    encounterContext: "review_comprehension",
+    gloss: "to carry",
+    occurredAtMs: 100,
+    createdAtMs: 100,
+  },
+};
 
 describe("MemoryQueueStore via OfflineQueue.enqueue", () => {
   it("stores events and reports counts", async () => {
@@ -87,19 +128,23 @@ describe("OfflineQueue.drain", () => {
     expect(await queue.count()).toBe(0);
   });
 
-  it("routes each kind to the right backend (heardText + markKnown → cloud)", async () => {
+  it("routes each kind to the right backend (heardText + markKnown + review → cloud)", async () => {
     const queue = new OfflineQueue(new MemoryQueueStore());
     await queue.enqueue("heard", heard(0), { id: "a", ts: 1 });
     await queue.enqueue("heardText", { lang: "ja", text: "黙秘", source: "episode:S/E:line:3" }, { id: "b", ts: 2 });
     await queue.enqueue("flag", flag(4), { id: "c", ts: 3 });
     await queue.enqueue("markKnown", known, { id: "d", ts: 4 });
+    await queue.enqueue("review", rate, { id: "e", ts: 5 });
 
     const cloud = stubPoster();
     const daemon = stubPoster();
     await queue.drain(cloud.poster, daemon.poster);
 
     expect(daemon.posted.map((p) => p.kind).sort()).toEqual(["flag", "heard"]);
-    expect(cloud.posted.map((p) => p.kind).sort()).toEqual(["heardText", "markKnown"]);
+    expect(cloud.posted.map((p) => p.kind).sort()).toEqual(["heardText", "markKnown", "review"]);
+    // The rate payload arrives intact — the cloud call is what carries the
+    // client-generated UUIDs that make retries idempotent.
+    expect(cloud.posted.find((p) => p.kind === "review")?.payload).toEqual(rate);
   });
 
   it("stops on the first network failure and keeps the failed + later events", async () => {
@@ -139,6 +184,8 @@ describe("OfflineQueue.drain", () => {
       postHeardText: async () => ({ lemmas: 0 }),
       postFlag: async () => ({ flagged: [] }),
       markKnown: async () => ({ ok: true }),
+      postEvents: async () => ({ stored: 1, maxSeq: 1 }),
+      postReviewRate: async () => ({ stored: 0, maxSeq: 0 }),
     };
 
     const first = queue.drain(slowPoster, slowPoster);
@@ -161,5 +208,46 @@ describe("createQueueStore", () => {
   it("falls back to the in-memory store when indexedDB is unavailable (node)", () => {
     expect(typeof indexedDB).toBe("undefined");
     expect(createQueueStore()).toBeInstanceOf(MemoryQueueStore);
+  });
+});
+
+describe("engagement sessions route to the cloud", () => {
+  const session = (id: string): EngagementSessionPayload => ({
+    id,
+    kind: "relisten",
+    lang: "es",
+    source: "relisten:Show/S01E01",
+    engagedMs: 60_000,
+    startedAtMs: 1_753_189_200_000,
+    endedAtMs: 1_753_189_260_000,
+    tzOffsetMin: -180,
+    createdAtMs: 1_753_189_260_000,
+  });
+
+  it("posts to the cloud poster, not the daemon", async () => {
+    // Web has no daemon at all, and the relisten player runs on both hosts —
+    // routing this to the daemon would strand every browser user's time.
+    const cloud = stubPoster();
+    const daemon = stubPoster();
+    const queue = new OfflineQueue(new MemoryQueueStore());
+    await queue.enqueue("session", session("s1"));
+
+    const result = await queue.drain(cloud.poster, daemon.poster);
+
+    expect(result).toEqual({ posted: 1, remaining: 0 });
+    expect(cloud.posted.map((p) => p.kind)).toEqual(["session"]);
+    expect(daemon.posted).toEqual([]);
+    expect((cloud.posted[0].payload as EventBatchPayload).sessions).toEqual([session("s1")]);
+  });
+
+  it("keeps the session queued when the push fails", async () => {
+    const cloud = stubPoster((rec) => rec.kind === "session");
+    const daemon = stubPoster();
+    const queue = new OfflineQueue(new MemoryQueueStore());
+    await queue.enqueue("session", session("s1"));
+
+    const result = await queue.drain(cloud.poster, daemon.poster);
+    expect(result.posted).toBe(0);
+    expect(result.remaining).toBe(1);
   });
 });

@@ -1,0 +1,111 @@
+// Speaking the target-language side of a flashcard (founder request).
+//
+// Latency is the whole design constraint: this fires the moment a card's
+// target side appears, and a stall between seeing a word and hearing it makes
+// the card feel broken. So — local voices only where possible (a network voice
+// can take hundreds of ms on first use), the voice list is primed at mount
+// rather than on the first card, and nothing here ever awaits.
+//
+// Web Speech is best-effort by nature: WKWebView, WebView2 and Chrome ship
+// different voice sets, and some have none for a given language. Every entry
+// point degrades to silence rather than throwing — the card still works.
+
+/** The subset of SpeechSynthesisVoice this module needs. Keeping it structural
+ *  makes `pickVoice` testable in Node, which has no Web Speech at all. */
+export interface VoiceLike {
+  lang: string;
+  name: string;
+  localService: boolean;
+  default?: boolean;
+}
+
+function speech(): SpeechSynthesis | null {
+  if (typeof window === "undefined") return null;
+  return window.speechSynthesis ?? null;
+}
+
+/** Is speech available at all? Drives whether the replay button renders. */
+export function speechAvailable(): boolean {
+  return speech() !== null && typeof window.SpeechSynthesisUtterance === "function";
+}
+
+/**
+ * Best voice for `lang`, or `null` to let the platform choose from
+ * `utterance.lang`.
+ *
+ * Ranked by: exact locale match over bare-language match; **local over
+ * network** (the latency rule above); then the platform default. A bare "es"
+ * request happily takes "es-MX" — a regional accent is a far better outcome
+ * than silence, and the dogfooding languages are exactly the ones where the
+ * generic tag is rarely present.
+ */
+export function pickVoice(voices: readonly VoiceLike[], lang: string): VoiceLike | null {
+  const want = (lang ?? "").trim().toLowerCase();
+  if (want === "") return null;
+  const base = want.split("-")[0];
+
+  const candidates = voices.filter((v) => {
+    const have = (v.lang ?? "").toLowerCase().replace("_", "-");
+    return have === want || have.split("-")[0] === base;
+  });
+  if (candidates.length === 0) return null;
+
+  const score = (v: VoiceLike): number => {
+    const have = (v.lang ?? "").toLowerCase().replace("_", "-");
+    let n = 0;
+    if (have === want) n += 4;
+    if (v.localService) n += 2; // latency beats locale precision
+    if (v.default) n += 1;
+    return n;
+  };
+  return candidates.reduce((best, v) => (score(v) > score(best) ? v : best), candidates[0]);
+}
+
+/**
+ * Warm the voice list.
+ *
+ * Chrome populates voices asynchronously and returns `[]` on the first call,
+ * so without this the first card of a session is the one that goes silent —
+ * the worst possible one to lose.
+ */
+export function primeVoices(): void {
+  const s = speech();
+  if (!s) return;
+  s.getVoices();
+  if (typeof s.addEventListener === "function") {
+    s.addEventListener("voiceschanged", () => s.getVoices(), { once: true });
+  }
+}
+
+/**
+ * Speak `text` in `lang`. Fire-and-forget; never throws.
+ *
+ * Cancels anything in flight first: rating a card fast enough to outrun the
+ * previous utterance should hear the NEW word, not queue behind the old one.
+ */
+export function speak(text: string, lang: string): void {
+  const s = speech();
+  if (!s || !text.trim() || !speechAvailable()) return;
+  try {
+    s.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = lang;
+    const voice = pickVoice(s.getVoices() as unknown as VoiceLike[], lang);
+    if (voice) {
+      // The picked voice is one of the real objects from getVoices().
+      utterance.voice = voice as unknown as SpeechSynthesisVoice;
+    }
+    s.speak(utterance);
+  } catch {
+    // A webview with a hostile/partial implementation must not break the card.
+  }
+}
+
+/** Stop any in-flight speech (leaving the reviewer, unmount). */
+export function stopSpeaking(): void {
+  try {
+    speech()?.cancel();
+  } catch {
+    /* nothing to stop */
+  }
+}

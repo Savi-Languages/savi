@@ -3,9 +3,11 @@ import ReactDOM from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import { api, daemonApi, drive } from "@savi/ui";
-import "@savi/ui/styles.css";
-import App from "./App";
+// index.css pulls in @savi/ui/styles.css too — it has to, because the
+// cascade-layer assignment that makes the two eras coexist is only
+// expressible in CSS. See apps/web/src/index.css.
 import "./index.css";
+import App from "./App";
 
 // Both clients route through the Tauri HTTP plugin (Rust-side fetch) so the
 // webview's cloud AND daemon calls bypass CORS. `api` → the CLOUD (words;

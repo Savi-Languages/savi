@@ -216,7 +216,7 @@ function WordSection({
               onClick={() => onKnown(entry)}
               aria-label={`Mark ${entry.lemma} as known`}
             >
-              知ってる
+              I know it
             </button>
           </li>
         ))}

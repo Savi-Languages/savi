@@ -39,7 +39,7 @@ async fn ingest_pull_streams_roundtrip_on_real_postgres() {
         LearningAction::flagged("ja", "弊社", None),
         LearningAction::marked_known("ja", "取締役"),
     ];
-    let batch = EventBatch { encounters, actions };
+    let batch = EventBatch { encounters, actions, ..Default::default() };
 
     let r1 = store.ingest(&user, batch.clone()).await.unwrap();
     assert_eq!(r1.stored, 5, "first ingest stores every row");

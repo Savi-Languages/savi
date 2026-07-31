@@ -14,11 +14,16 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 use savi_core::encounter::{LearningAction, TokenEncounter};
+use savi_core::engagement::EngagementSession;
+use savi_core::event::now_ms;
+use savi_core::review::ReviewEvent;
 use savi_core::sync::{EventBatch, PushResponse};
+
+use crate::posters::PosterRow;
 use serde::Serialize;
 
 /// Raw streams for one user + language, for Level-2 projection.
-pub type Streams = (Vec<TokenEncounter>, Vec<LearningAction>);
+pub type Streams = (Vec<TokenEncounter>, Vec<LearningAction>, Vec<ReviewEvent>);
 
 /// One setting as seen by the HTTP layer (the reassembled object + LWW meta).
 /// The wire shape is unchanged; the STORAGE is decomposed into typed scalar rows
@@ -193,6 +198,21 @@ pub trait Store: Send + Sync {
     /// Raw encounter + action streams for one user + language.
     async fn streams(&self, user_id: &str, lang: &str) -> anyhow::Result<Streams>;
 
+    /// Engagement sessions started in `[from_ms, to_ms)`, optionally one
+    /// language, ordered by `started_at_ms`.
+    ///
+    /// The window is a half-open range of **UTC instants** — no calendar
+    /// arithmetic happens in the store or anywhere above it. The Level-2 fold
+    /// into buckets is savi-core's job; cutting local days out of those is the
+    /// client's.
+    async fn sessions(
+        &self,
+        user_id: &str,
+        lang: Option<&str>,
+        from_ms: i64,
+        to_ms: i64,
+    ) -> anyhow::Result<Vec<EngagementSession>>;
+
     /// All settings rows for one user, keyed by setting name.
     async fn settings(&self, user_id: &str) -> anyhow::Result<BTreeMap<String, SettingRow>>;
 
@@ -241,6 +261,13 @@ pub trait Store: Send + Sync {
     /// already used). Expiry (OAUTH_STATE_TTL_MS) is the caller's check so the
     /// row is consumed either way.
     async fn oauth_state_take(&self, state: &str) -> anyhow::Result<Option<OauthStateRow>>;
+
+    /// A cached artwork lookup. GLOBAL, not per-user — a show's poster is a
+    /// fact about the show.
+    async fn poster_get(&self, show_key: &str) -> anyhow::Result<Option<PosterRow>>;
+
+    /// Upsert a lookup (a match or a recorded miss).
+    async fn poster_put(&self, row: PosterRow) -> anyhow::Result<()>;
 }
 
 // ── In-memory store ─────────────────────────────────────────────────────────
@@ -250,12 +277,15 @@ struct Inner {
     seq: i64,
     encounters: Vec<(String, i64, TokenEncounter)>,
     actions: Vec<(String, i64, LearningAction)>,
+    sessions: Vec<(String, i64, EngagementSession)>,
+    reviews: Vec<(String, i64, ReviewEvent)>,
     seen: HashSet<String>,
     /// (user_id, leaf_key) → leaf. Settings are stored decomposed into typed
     /// scalar leaves (SV-16), same as the Postgres table; reads reassemble them.
     settings: HashMap<(String, String), Leaf>,
     drive_tokens: HashMap<String, DriveTokenRow>,
     oauth_states: HashMap<String, OauthStateRow>,
+    posters: HashMap<String, PosterRow>,
 }
 
 /// In-memory event log — the FakeCloud semantics, production-shaped: monotonic
@@ -287,7 +317,52 @@ impl Store for InMemoryStore {
                 stored += 1;
             }
         }
+        for mut s in batch.sessions {
+            // Same clamp-don't-reject contract as PgStore: a row with no
+            // usable credit is counted as stored so the client acks it,
+            // but nothing is kept.
+            let usable = s.sanitize(now_ms());
+            if inner.seen.insert(s.id.clone()) {
+                stored += 1;
+                if usable {
+                    inner.seq += 1;
+                    let seq = inner.seq;
+                    inner.sessions.push((user_id.to_string(), seq, s));
+                }
+            }
+        }
+        for r in batch.reviews {
+            if inner.seen.insert(r.id.clone()) {
+                inner.seq += 1;
+                let seq = inner.seq;
+                inner.reviews.push((user_id.to_string(), seq, r));
+                stored += 1;
+            }
+        }
         Ok(PushResponse { stored, max_seq: inner.seq })
+    }
+
+    async fn sessions(
+        &self,
+        user_id: &str,
+        lang: Option<&str>,
+        from_ms: i64,
+        to_ms: i64,
+    ) -> anyhow::Result<Vec<EngagementSession>> {
+        let inner = self.inner.lock().unwrap();
+        let mut out: Vec<EngagementSession> = inner
+            .sessions
+            .iter()
+            .filter(|(u, _, s)| {
+                u == user_id
+                    && s.started_at_ms >= from_ms
+                    && s.started_at_ms < to_ms
+                    && lang.is_none_or(|l| s.lang == l)
+            })
+            .map(|(_, _, s)| s.clone())
+            .collect();
+        out.sort_by_key(|s| s.started_at_ms);
+        Ok(out)
     }
 
     async fn streams(&self, user_id: &str, lang: &str) -> anyhow::Result<Streams> {
@@ -304,7 +379,13 @@ impl Store for InMemoryStore {
             .filter(|(u, _, a)| u == user_id && a.lang == lang)
             .map(|(_, _, a)| a.clone())
             .collect();
-        Ok((encs, acts))
+        let revs = inner
+            .reviews
+            .iter()
+            .filter(|(u, _, r)| u == user_id && r.lang == lang)
+            .map(|(_, _, r)| r.clone())
+            .collect();
+        Ok((encs, acts, revs))
     }
 
     async fn settings(&self, user_id: &str) -> anyhow::Result<BTreeMap<String, SettingRow>> {
@@ -438,9 +519,42 @@ impl Store for InMemoryStore {
     async fn oauth_state_take(&self, state: &str) -> anyhow::Result<Option<OauthStateRow>> {
         Ok(self.inner.lock().unwrap().oauth_states.remove(state))
     }
+
+    async fn poster_get(&self, show_key: &str) -> anyhow::Result<Option<PosterRow>> {
+        Ok(self.inner.lock().unwrap().posters.get(show_key).cloned())
+    }
+
+    async fn poster_put(&self, row: PosterRow) -> anyhow::Result<()> {
+        self.inner.lock().unwrap().posters.insert(row.show_key.clone(), row);
+        Ok(())
+    }
 }
 
 // ── Postgres store (deployment) ─────────────────────────────────────────────
+
+/// Every Postgres migration, in apply order: `(filename, SQL)`.
+///
+/// The SQL is embedded at COMPILE time — the deployed container has no
+/// `migrations/` directory — so a file that exists on disk but is missing from
+/// this list simply never runs. That failure is silent and only shows up in
+/// production as "relation does not exist" on the first request that touches
+/// the new table. `all_migration_files_are_embedded` guards it.
+///
+/// Deliberately one list rather than a sequence of `include_str!` calls inside
+/// `migrate`: a second list would need the same guarding, and two lists drift.
+const MIGRATIONS: &[(&str, &str)] = &[
+    ("0001_init.sql", include_str!("../migrations/0001_init.sql")),
+    ("0002_drive.sql", include_str!("../migrations/0002_drive.sql")),
+    ("0003_settings_kv.sql", include_str!("../migrations/0003_settings_kv.sql")),
+    ("0004_encounters_glossed.sql", include_str!("../migrations/0004_encounters_glossed.sql")),
+    ("0005_engagement_sessions.sql", include_str!("../migrations/0005_engagement_sessions.sql")),
+    ("0006_show_posters.sql", include_str!("../migrations/0006_show_posters.sql")),
+    // SV-20 authored this as 0005, colliding with SV-21's engagement_sessions —
+    // the two branches never saw each other. Renumbered on merge, which is safe
+    // here because these are idempotent and re-applied in full on every boot
+    // (there is no applied-version table to confuse).
+    ("0007_review.sql", include_str!("../migrations/0007_review.sql")),
+];
 
 #[cfg(feature = "postgres")]
 pub use pg::PgStore;
@@ -449,6 +563,7 @@ pub use pg::PgStore;
 mod pg {
     use super::*;
     use savi_core::encounter::ActionKind;
+    use savi_core::engagement::ActivityKind;
     use sqlx::postgres::{PgConnectOptions, PgPool, PgRow};
     use sqlx::Row;
     use std::str::FromStr;
@@ -476,15 +591,12 @@ mod pg {
 
         /// Apply the embedded schema. Idempotent (`IF NOT EXISTS`).
         pub async fn migrate(&self) -> anyhow::Result<()> {
-            sqlx::raw_sql(include_str!("../migrations/0001_init.sql"))
-                .execute(&self.pool)
-                .await?;
-            sqlx::raw_sql(include_str!("../migrations/0002_drive.sql"))
-                .execute(&self.pool)
-                .await?;
-            sqlx::raw_sql(include_str!("../migrations/0003_settings_kv.sql"))
-                .execute(&self.pool)
-                .await?;
+            for (name, sql) in super::MIGRATIONS {
+                sqlx::raw_sql(sql)
+                    .execute(&self.pool)
+                    .await
+                    .map_err(|e| anyhow::anyhow!("migration {name} failed: {e}"))?;
+            }
             Ok(())
         }
 
@@ -510,7 +622,48 @@ mod pg {
             reading: row.get("reading"),
             pos: row.get("pos"),
             source: row.get("source"),
+            encounter_context: savi_core::encounter::EncounterContext::parse(
+                row.get::<String, _>("encounter_context").as_str(),
+            )
+            .unwrap_or_default(),
+            gloss: row.get("gloss"),
             occurred_at_ms: row.get("occurred_at_ms"),
+            created_at_ms: row.get("created_at_ms"),
+        }
+    }
+
+    fn row_to_review(row: &PgRow) -> ReviewEvent {
+        ReviewEvent {
+            id: row.get("id"),
+            lang: row.get("lang"),
+            lemma: row.get("lemma"),
+            sense_key: row.get("sense_key"),
+            gloss: row.get("gloss"),
+            // Unknown direction strings (a future kind read by an old build)
+            // degrade to comprehension rather than failing the read.
+            direction: savi_core::review::Direction::parse(
+                row.get::<String, _>("direction").as_str(),
+            )
+            .unwrap_or(savi_core::review::Direction::Comprehension),
+            rating: row.get::<i16, _>("rating").clamp(1, 4) as u8,
+            occurred_at_ms: row.get("occurred_at_ms"),
+            created_at_ms: row.get("created_at_ms"),
+        }
+    }
+
+    fn row_to_session(row: &PgRow) -> EngagementSession {
+        let kind: String = row.get("kind");
+        EngagementSession {
+            id: row.get("id"),
+            // An unknown kind (a row written by a newer deploy) degrades to the
+            // shallowest bucket rather than failing the whole stats read.
+            kind: ActivityKind::parse(&kind).unwrap_or(ActivityKind::Ambient),
+            lang: row.get("lang"),
+            source: row.get("source"),
+            engaged_ms: row.get("engaged_ms"),
+            started_at_ms: row.get("started_at_ms"),
+            ended_at_ms: row.get("ended_at_ms"),
+            tz_offset_min: row.get("tz_offset_min"),
             created_at_ms: row.get("created_at_ms"),
         }
     }
@@ -539,8 +692,8 @@ mod pg {
             for e in &batch.encounters {
                 let res = sqlx::query(
                     "INSERT INTO token_encounters
-                       (id, user_id, lang, surface, reading, pos, source, occurred_at_ms, created_at_ms)
-                     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+                       (id, user_id, lang, surface, reading, pos, source, encounter_context, gloss, occurred_at_ms, created_at_ms)
+                     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
                      ON CONFLICT (id) DO NOTHING",
                 )
                 .bind(&e.id)
@@ -550,6 +703,8 @@ mod pg {
                 .bind(&e.reading)
                 .bind(&e.pos)
                 .bind(&e.source)
+                .bind(e.encounter_context.as_str())
+                .bind(&e.gloss)
                 .bind(e.occurred_at_ms)
                 .bind(e.created_at_ms)
                 .execute(&mut *tx)
@@ -577,6 +732,57 @@ mod pg {
                 .await?;
                 stored += res.rows_affected() as usize;
             }
+            for s in &batch.sessions {
+                // Clamped, never rejected: the daemon outbox retries until it
+                // is acked, so refusing a row would wedge that client's queue
+                // forever. A row left with no credit is skipped but still
+                // counted as stored, so the client acks it and moves on.
+                let mut s = s.clone();
+                if !s.sanitize(now_ms()) {
+                    stored += 1;
+                    continue;
+                }
+                let res = sqlx::query(
+                    "INSERT INTO engagement_sessions
+                       (id, user_id, kind, lang, source, engaged_ms, started_at_ms, ended_at_ms, tz_offset_min, created_at_ms)
+                     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+                     ON CONFLICT (id) DO NOTHING",
+                )
+                .bind(&s.id)
+                .bind(user_id)
+                .bind(s.kind.as_str())
+                .bind(&s.lang)
+                .bind(&s.source)
+                .bind(s.engaged_ms)
+                .bind(s.started_at_ms)
+                .bind(s.ended_at_ms)
+                .bind(s.tz_offset_min)
+                .bind(s.created_at_ms)
+                .execute(&mut *tx)
+                .await?;
+                stored += res.rows_affected() as usize;
+            }
+            for r in &batch.reviews {
+                let res = sqlx::query(
+                    "INSERT INTO review_events
+                       (id, user_id, lang, lemma, sense_key, gloss, direction, rating, occurred_at_ms, created_at_ms)
+                     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+                     ON CONFLICT (id) DO NOTHING",
+                )
+                .bind(&r.id)
+                .bind(user_id)
+                .bind(&r.lang)
+                .bind(&r.lemma)
+                .bind(&r.sense_key)
+                .bind(&r.gloss)
+                .bind(r.direction.as_str())
+                .bind(r.rating as i16)
+                .bind(r.occurred_at_ms)
+                .bind(r.created_at_ms)
+                .execute(&mut *tx)
+                .await?;
+                stored += res.rows_affected() as usize;
+            }
             let max_seq: i64 = sqlx::query_scalar(
                 "SELECT COALESCE(last_value, 0) FROM events_seq",
             )
@@ -590,7 +796,7 @@ mod pg {
         async fn streams(&self, user_id: &str, lang: &str) -> anyhow::Result<Streams> {
             self.deallocate_all().await?;
             let enc_rows = sqlx::query(
-                "SELECT id, lang, surface, reading, pos, source, occurred_at_ms, created_at_ms
+                "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss, occurred_at_ms, created_at_ms
                  FROM token_encounters WHERE user_id = $1 AND lang = $2 ORDER BY occurred_at_ms ASC",
             )
             .bind(user_id)
@@ -605,10 +811,44 @@ mod pg {
             .bind(lang)
             .fetch_all(&self.pool)
             .await?;
+            let rev_rows = sqlx::query(
+                "SELECT id, lang, lemma, sense_key, gloss, direction, rating, occurred_at_ms, created_at_ms
+                 FROM review_events WHERE user_id = $1 AND lang = $2 ORDER BY occurred_at_ms ASC",
+            )
+            .bind(user_id)
+            .bind(lang)
+            .fetch_all(&self.pool)
+            .await?;
             Ok((
                 enc_rows.iter().map(row_to_encounter).collect(),
                 act_rows.iter().map(row_to_action).collect(),
+                rev_rows.iter().map(row_to_review).collect(),
             ))
+        }
+
+        async fn sessions(
+            &self,
+            user_id: &str,
+            lang: Option<&str>,
+            from_ms: i64,
+            to_ms: i64,
+        ) -> anyhow::Result<Vec<EngagementSession>> {
+            self.deallocate_all().await?;
+            let rows = sqlx::query(
+                "SELECT id, kind, lang, source, engaged_ms, started_at_ms, ended_at_ms, tz_offset_min, created_at_ms
+                 FROM engagement_sessions
+                 WHERE user_id = $1
+                   AND started_at_ms >= $2 AND started_at_ms < $3
+                   AND ($4::text IS NULL OR lang = $4)
+                 ORDER BY started_at_ms ASC",
+            )
+            .bind(user_id)
+            .bind(from_ms)
+            .bind(to_ms)
+            .bind(lang)
+            .fetch_all(&self.pool)
+            .await?;
+            Ok(rows.iter().map(row_to_session).collect())
         }
 
         async fn settings(
@@ -804,6 +1044,57 @@ mod pg {
                 created_at_ms: row.get("created_at_ms"),
             }))
         }
+
+        async fn poster_get(&self, show_key: &str) -> anyhow::Result<Option<PosterRow>> {
+            self.deallocate_all().await?;
+            let row = sqlx::query(
+                "SELECT show_key, title, year, poster_path, backdrop_path, tmdb_id, tmdb_kind,
+                        miss, fetched_at_ms
+                 FROM show_posters WHERE show_key = $1",
+            )
+            .bind(show_key)
+            .fetch_optional(&self.pool)
+            .await?;
+            Ok(row.map(|r| PosterRow {
+                show_key: r.get("show_key"),
+                title: r.get("title"),
+                year: r.get("year"),
+                poster_path: r.get("poster_path"),
+                backdrop_path: r.get("backdrop_path"),
+                tmdb_id: r.get("tmdb_id"),
+                tmdb_kind: r.get("tmdb_kind"),
+                miss: r.get("miss"),
+                fetched_at_ms: r.get("fetched_at_ms"),
+            }))
+        }
+
+        async fn poster_put(&self, row: PosterRow) -> anyhow::Result<()> {
+            self.deallocate_all().await?;
+            // Upsert: a refresh after the TTL replaces the row in place rather
+            // than accumulating one per lookup.
+            sqlx::query(
+                "INSERT INTO show_posters
+                   (show_key, title, year, poster_path, backdrop_path, tmdb_id, tmdb_kind, miss, fetched_at_ms)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+                 ON CONFLICT (show_key) DO UPDATE SET
+                   title = EXCLUDED.title, year = EXCLUDED.year,
+                   poster_path = EXCLUDED.poster_path, backdrop_path = EXCLUDED.backdrop_path,
+                   tmdb_id = EXCLUDED.tmdb_id, tmdb_kind = EXCLUDED.tmdb_kind,
+                   miss = EXCLUDED.miss, fetched_at_ms = EXCLUDED.fetched_at_ms",
+            )
+            .bind(&row.show_key)
+            .bind(&row.title)
+            .bind(row.year)
+            .bind(&row.poster_path)
+            .bind(&row.backdrop_path)
+            .bind(row.tmdb_id)
+            .bind(&row.tmdb_kind)
+            .bind(row.miss)
+            .bind(row.fetched_at_ms)
+            .execute(&self.pool)
+            .await?;
+            Ok(())
+        }
     }
 
     /// Decode a `settings` leaf row (`key, value, value_type, version, updated_at_ms`).
@@ -833,11 +1124,114 @@ mod pg {
 mod tests {
     use super::*;
 
+    #[test]
+    fn all_migration_files_are_embedded_in_order() {
+        // The deployed container has no migrations/ directory — the SQL is
+        // embedded at compile time. A file on disk that never made it into
+        // MIGRATIONS therefore just doesn't run, and the omission surfaces only
+        // in production, as "relation does not exist" on the first request that
+        // touches the new table. Catch it here instead.
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+        let mut on_disk: Vec<String> = std::fs::read_dir(&dir)
+            .expect("migrations directory")
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".sql"))
+            .collect();
+        on_disk.sort();
+
+        let embedded: Vec<String> = MIGRATIONS.iter().map(|(n, _)| n.to_string()).collect();
+        assert_eq!(
+            embedded, on_disk,
+            "MIGRATIONS is out of sync with crates/savi-cloud/migrations/ — \
+             add the new file to the MIGRATIONS array in store.rs"
+        );
+
+        // Filenames sort in apply order, so the embedded order must match the
+        // sorted directory listing exactly (asserted above) — and no entry may
+        // be empty, which would silently no-op.
+        for (name, sql) in MIGRATIONS {
+            assert!(!sql.trim().is_empty(), "migration {name} is empty");
+        }
+    }
+
+    #[tokio::test]
+    async fn sessions_are_idempotent_isolated_and_window_scoped() {
+        use savi_core::engagement::{ActivityKind, EngagementSession};
+
+        let store = InMemoryStore::default();
+        let base = 1_700_000_000_000i64;
+        let mk = |id: &str, user_started: i64, lang: &str| EngagementSession {
+            id: id.into(),
+            kind: ActivityKind::Watch,
+            lang: lang.into(),
+            source: Some("watch:ep1".into()),
+            engaged_ms: 60_000,
+            started_at_ms: user_started,
+            ended_at_ms: user_started + 60_000,
+            tz_offset_min: -180,
+            created_at_ms: user_started,
+        };
+
+        let batch = EventBatch {
+            sessions: vec![mk("s1", base, "es"), mk("s2", base + 3_600_000, "ja")],
+            ..Default::default()
+        };
+        let res = store.ingest("u1", batch.clone()).await.unwrap();
+        assert_eq!(res.stored, 2);
+
+        // Replay is a no-op — a session carries minutes of credit, so a
+        // double-insert would inflate every downstream stat.
+        assert_eq!(store.ingest("u1", batch).await.unwrap().stored, 0);
+
+        let all = store.sessions("u1", None, base - 1, base + 10_000_000).await.unwrap();
+        assert_eq!(all.len(), 2);
+        assert!(all[0].started_at_ms <= all[1].started_at_ms, "ordered by start");
+
+        // Language filter and the half-open window.
+        let es = store.sessions("u1", Some("es"), base - 1, base + 10_000_000).await.unwrap();
+        assert_eq!(es.len(), 1);
+        assert_eq!(es[0].id, "s1");
+
+        let excl = store.sessions("u1", None, base, base + 3_600_000).await.unwrap();
+        assert_eq!(excl.len(), 1, "to_ms is exclusive, from_ms inclusive");
+        assert_eq!(excl[0].id, "s1");
+
+        // Another user sees none of it.
+        assert!(store.sessions("u2", None, 0, i64::MAX).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_unusable_session_is_counted_stored_so_the_client_can_ack() {
+        use savi_core::engagement::{ActivityKind, EngagementSession};
+
+        let store = InMemoryStore::default();
+        let junk = EngagementSession {
+            id: "bad".into(),
+            kind: ActivityKind::Watch,
+            lang: "es".into(),
+            source: None,
+            engaged_ms: 0, // nothing to credit
+            started_at_ms: 1_700_000_000_000,
+            ended_at_ms: 1_700_000_000_000,
+            tz_offset_min: 0,
+            created_at_ms: 1_700_000_000_000,
+        };
+        let res = store
+            .ingest("u1", EventBatch { sessions: vec![junk], ..Default::default() })
+            .await
+            .unwrap();
+
+        // Counted, so the daemon acks and drops it from the outbox — refusing
+        // it would wedge that client's queue forever.
+        assert_eq!(res.stored, 1);
+        assert!(store.sessions("u1", None, 0, i64::MAX).await.unwrap().is_empty());
+    }
+
     #[tokio::test]
     async fn ingest_is_idempotent_and_assigns_monotonic_seq() {
         let store = InMemoryStore::default();
         let e = TokenEncounter::new("ja", "黙秘", None);
-        let batch = EventBatch { encounters: vec![e.clone()], actions: vec![] };
+        let batch = EventBatch { encounters: vec![e.clone()], ..Default::default() };
 
         let r1 = store.ingest("u1", batch.clone()).await.unwrap();
         assert_eq!(r1.stored, 1);
@@ -851,17 +1245,48 @@ mod tests {
     async fn streams_are_per_user() {
         let store = InMemoryStore::default();
         store
-            .ingest("u1", EventBatch { encounters: vec![TokenEncounter::new("ja", "黙秘", None)], actions: vec![] })
+            .ingest(
+                "u1",
+                EventBatch {
+                    encounters: vec![TokenEncounter::new("ja", "黙秘", None)],
+                    ..Default::default()
+                },
+            )
             .await
             .unwrap();
         store
-            .ingest("u2", EventBatch { encounters: vec![TokenEncounter::new("ja", "容疑者", None)], actions: vec![] })
+            .ingest(
+                "u2",
+                EventBatch {
+                    encounters: vec![TokenEncounter::new("ja", "容疑者", None)],
+                    ..Default::default()
+                },
+            )
             .await
             .unwrap();
 
-        let (encs, _acts) = store.streams("u1", "ja").await.unwrap();
+        let (encs, _acts, _revs) = store.streams("u1", "ja").await.unwrap();
         assert_eq!(encs.len(), 1, "u1 must not see u2's events");
         assert_eq!(encs[0].surface, "黙秘");
+    }
+
+    #[tokio::test]
+    async fn review_stream_ingests_dedups_and_serves_per_user() {
+        use savi_core::review::{Direction, ReviewEvent};
+        let store = InMemoryStore::default();
+        let r = ReviewEvent::new("es", "llevar", "to carry", Direction::Comprehension, 3);
+        let batch = EventBatch { reviews: vec![r.clone()], ..Default::default() };
+
+        let p1 = store.ingest("u1", batch.clone()).await.unwrap();
+        assert_eq!(p1.stored, 1);
+        let p2 = store.ingest("u1", batch).await.unwrap();
+        assert_eq!(p2.stored, 0, "review ingest is idempotent on the client UUID");
+
+        let (_encs, _acts, revs) = store.streams("u1", "es").await.unwrap();
+        assert_eq!(revs.len(), 1);
+        assert_eq!(revs[0].sense_key, "carry");
+        let (_e2, _a2, revs2) = store.streams("u2", "es").await.unwrap();
+        assert!(revs2.is_empty(), "u2 must not see u1's reviews");
     }
 
     // ── Settings decomposition (SV-16) ───────────────────────────────────────

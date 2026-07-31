@@ -62,7 +62,13 @@ describe("loadAudioSync", () => {
     expect(isAudioSyncLoaded()).toBe(false);
     await loadAudioSync(api);
     expect(isAudioSyncLoaded()).toBe(true);
-    expect(getAudioSync()).toEqual({ enabled: true, vaultPath: "Learning/Savi", vaultFolderId: "f1" });
+    expect(getAudioSync()).toEqual({
+      enabled: true,
+      vaultPath: "Learning/Savi",
+      vaultFolderId: "f1",
+      // Absent in the stored row = the fragmented-audio migration has not run.
+      fragmentMigratedAtMs: null,
+    });
   });
 
   it("keeps the disabled default when the cloud is unreachable", async () => {
@@ -78,7 +84,12 @@ describe("loadAudioSync", () => {
     }));
     await loadAudioSync(api);
     // enabled coerced to false (only true===true enables); vaultPath falls back.
-    expect(getAudioSync()).toEqual({ enabled: false, vaultPath: "Savi", vaultFolderId: null });
+    expect(getAudioSync()).toEqual({
+      enabled: false,
+      vaultPath: "Savi",
+      vaultFolderId: null,
+      fragmentMigratedAtMs: null,
+    });
   });
 });
 
@@ -108,6 +119,11 @@ describe("updateAudioSync", () => {
       json: { value: { enabled: false, vaultPath: "Other", vaultFolderId: null }, version: 5, updatedAtMs: 10_000 },
     }));
     const next = await updateAudioSync(api, { enabled: true });
-    expect(next).toEqual({ enabled: false, vaultPath: "Other", vaultFolderId: null });
+    expect(next).toEqual({
+      enabled: false,
+      vaultPath: "Other",
+      vaultFolderId: null,
+      fragmentMigratedAtMs: null,
+    });
   });
 });

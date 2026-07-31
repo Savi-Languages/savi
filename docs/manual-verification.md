@@ -250,9 +250,9 @@ once: `openssl rand -base64 32`.
 
 **B. Capture → sync → local delete**
 
-1. Capture (or ingest) an episode. Confirm it does **not** upload within ~10 min
-   of the last take (the quiescence window).
-2. After quiescence, watch the vault appear in drive.google.com at the nested
+1. Capture (or ingest) an episode. It uploads on the next sync cycle (≤ ~1 min
+   after the capture finishes — there is no quiescence window anymore).
+2. Watch the vault appear in drive.google.com at the nested
    path, containing `<Ep>.m4a`, `<Ep>.sidecar.json`, `<Ep>.<srt|vtt|ass>`
    (and `.recap.m4a` if built). Visually confirm the folder/name scheme.
 3. Confirm the local files vanish: `ls "~/Library/Application Support/…/library"`
@@ -273,8 +273,12 @@ once: `openssl rand -base64 32`.
 
 **D. Recapture + revoke + crash-safety**
 
-1. Re-watch the synced episode → the Drive file is **updated in place** (same
-   fileId, new md5), not duplicated.
+1. Re-watch the synced episode → the sync loop first **merges the cloud copy
+   back in** (an imported take appears in the takes dashboard), then the Drive
+   file is **updated in place** (same fileId, new md5), not duplicated.
+   Split-session check: watch the FIRST half only, let it sync + local-delete,
+   then watch the SECOND half → after the next cycle the episode lists every
+   line and the Drive audio plays through both halves.
 2. Revoke access at myaccount.google.com → the UI flips to **"Reconnect Google
    Drive"** (mint returns 410). Reconnect works.
 3. Kill the app between a verified upload and the local delete → relaunch
@@ -292,3 +296,108 @@ once: `openssl rand -base64 32`.
 **Known follow-up (not blocking):** line-flagging is disabled for
 Drive-sourced episodes (a daemon-bound flag would block the ordered offline
 queue on a daemon-less host) — revisit with a cloud flag route.
+
+---
+
+## Reviewer end-to-end (SV-20 + SV-21 + SV-22)
+
+**Why this differs from SV-20's own checklist.** That checklist was written
+against the pre-renovation UI and its own branch. Three of its instructions no
+longer apply: the worktree is **`savi-sv22`**, not `savi-sv20`; the review
+migration is **`0007_review.sql`**, renumbered on merge because SV-21 had
+already taken `0005`; and there is no **🃏** topbar button — Review is a
+sidebar destination. Its *criteria* are all preserved below.
+
+### Setup — pick one
+
+- `cd savi-sv22 && pnpm dev:local:desktop --db` — a local cloud against the
+  **real** Supabase Postgres. ⚠️ On boot this applies the migrations to the
+  live database. They are additive and `IF NOT EXISTS`, but it is still a
+  live schema change: `0005_engagement_sessions`, `0006_show_posters`,
+  `0007_review`.
+- Or deploy the cloud first and use `pnpm dev:remote:desktop`.
+
+Either way the cloud must be running `0007_review.sql` or the review endpoints
+don't exist. Check `GET /v2/info` against the expected git SHA if unsure.
+
+### 1. Baseline — note four numbers
+
+| Where | What |
+|---|---|
+| **Review** | Backlog: "N words could use review right now", and the curve's shape. |
+| **Review** | The pace line. On a first run it reads **"pace unknown until you've reviewed"** — correct, not a bug (see below). |
+| **Stats → Learning time** | Today's total, and whether **Review** appears in the depth mix. |
+| **Review → Flashcards → Start** | Flip two or three cards and note the small **expected-recall %** on each revealed sense (the scheduler's estimate *before* that review). The word list that used to show per-word proficiency was retired; this is where the number lives now. |
+
+**Is the backlog sane?** It counts tracked candidate words below 90% estimated
+recall, so with months of sparse encounters it should be a **large fraction of
+your tracked words** and **never larger than all of them**. Compare against
+Stats → Words: sum the *learning* + *seen once* counts across the bands and
+the off-list line — the backlog should be the same order of magnitude and no
+bigger. Insane: `0`, or more words than you have ever tracked.
+
+### 2. Run a session
+
+Sidebar → **Review** → **Flashcards** → *Comprehension* → **Start** (default 20).
+
+**Check the cards themselves:**
+
+- Real content words only — no `Elena`/`Madrid` (the proper-noun heuristic) and
+  no stopwords.
+- Glosses are plausible for the word.
+- Cards flip on Space/Enter, rate with 1–4. Multi-sense words show one focus
+  ring per sense and want a rating each.
+
+Then repeat with **Production** (meaning on the front). It is scheduled
+separately, so its backlog will differ from comprehension — that is correct.
+
+### 3. Verify, entirely in the UI
+
+| Check | Where | Expected |
+|---|---|---|
+| Ratings left the device | Settings | "0 events queued offline". A count that never drains means the cloud push is failing. |
+| Ratings reached the cloud | Review | Backlog **lower**, curve mass shifted **left**. |
+| **The schedule actually moved** | Rate a session all *Good*, then Start again | Those words **do not reappear** — retrievability jumped to ~1 and urgency collapsed. Words rated *Again* should come back soon. |
+| Proficiency updated | Next session's card backs | A word rated *Good/Easy* shows a **higher** expected-recall % when it next appears; one rated *Again* comes back soon with a **lower** %. |
+| Review time was counted | Stats → Learning time | Total grew by roughly the session length and **Review** appears in the depth mix. (The SV-21 clock — a signal SV-20 had no way to show.) |
+| Ambient time (Rosetta Stone etc.) | Stats → Learning time | With ambient capture running, use Rosetta Stone (or any target-language audio app) for a few minutes → **Ambient** appears in the depth mix, credited for the prompts *and* the thinking pauses between them (silence over a minute ends the run). Requires the OS tap (macOS Screen/Audio Recording permission) and an analyzable detected language. |
+| Rosetta reads as practice | Settings → deliberate apps, then Stats | Put `com.rosettastone` (confirm the real bundle id) in "Apps that count as deliberate practice" → that time moves from **Ambient** to **Review** in the depth mix, including sessions already recorded. |
+| Glossing follows proficiency | Settings slider, then watch something | Raise the threshold → more labels; lower → fewer. A word at 95% should stop being glossed. |
+
+### First-run caveats — expected, not bugs
+
+- **Almost every card carries an "AI" badge.** All history predates gloss
+  persistence, so labels are generated on demand. Each rating persists its
+  label, so the deck self-heals as you review.
+- **The first session build is slow** — up to one translate call per selected
+  word (~20).
+- **The pace line reads "pace unknown until you've reviewed."** The server's
+  urgency maths needs *a* throughput and falls back to a constant 20/day, but
+  the response now flags that as a default (`throughputIsDefault`) so the UI
+  won't present a constant as your measured pace. It switches to "~N days to
+  clear at your current pace" once you have review history.
+
+### If sessions come back EMPTY on real data
+
+Check the **cloud's AI configuration** (`crates/savi-cloud/.env`) before
+suspecting the scheduler. Words with no stored gloss label need a generated
+one, and when no AI provider is configured they are silently dropped — so a
+label-less deck plus an unconfigured cloud yields an empty session with
+nothing obviously wrong.
+
+**Pass criteria**
+
+- Backlog falls and the curve shifts left after a session; rated words don't
+  immediately reappear.
+- Proficiency moves in the direction of the ratings given.
+- Review time shows up in Stats.
+- Nothing stays stuck in the offline queue.
+
+**Known gaps (not blocking, from SV-20's report)**
+
+- Production mode groups per *target* lemma, so one English prompt doesn't yet
+  gather `llevar` + `cargar` on a single card.
+- Fallback gloss generation is context-free — the cloud stores no line text for
+  watch encounters (transcript-sensitivity tier).
+- Anki-seeded Known words still don't reach the cloud (pre-existing SV-18 gap),
+  so a word known only via Anki can still appear as a review candidate.

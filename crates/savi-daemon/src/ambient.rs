@@ -1,0 +1,841 @@
+//! Ambient exposure pipeline (SV-18 extension): always-on per-process system
+//! audio → VAD speech windows → local whisper → language-detected word
+//! exposure. NOTHING is stored: audio lives only in in-memory buffers,
+//! transcript text is dropped after tokenization, and the only persistent
+//! output is the same Level-1 `TokenEncounter` rows `watched`/`heard` write,
+//! tagged `source: "ambient:<bundleId>"`.
+//!
+//! This file starts with the pure pieces (resampler + speech gate); the
+//! engine wiring lives below them.
+
+// ── Tuning (spec: docs/superpowers/specs — window/gap/min-speech values) ──
+
+/// A window never grows past this — long monologues cut into chunks whisper
+/// handles comfortably.
+const MAX_WINDOW_SECS: f32 = 25.0;
+/// Trailing silence that closes a window (a natural utterance boundary).
+const SILENCE_GAP_SECS: f32 = 1.2;
+/// Closed windows shorter than this are noise blips — dropped.
+const MIN_SPEECH_SECS: f32 = 2.0;
+/// RMS threshold separating speech-ish audio from silence, per ~100 ms frame.
+const RMS_THRESHOLD: f32 = 0.01;
+
+// ── Resampler ─────────────────────────────────────────────────────────────
+
+/// Linear-interpolation resample to whisper's native 16 kHz. Quality is
+/// deliberately modest — ASR is tolerant, and this runs on every speech
+/// window; identity when the input is already 16 kHz.
+pub fn resample_to_16k(samples: &[f32], rate_hz: u32) -> Vec<f32> {
+    const TARGET: f64 = 16_000.0;
+    if rate_hz == TARGET as u32 || samples.is_empty() {
+        return samples.to_vec();
+    }
+    let ratio = rate_hz as f64 / TARGET;
+    let out_len = (samples.len() as f64 / ratio).floor() as usize;
+    let mut out = Vec::with_capacity(out_len);
+    for i in 0..out_len {
+        let pos = i as f64 * ratio;
+        let base = pos.floor() as usize;
+        let frac = (pos - base as f64) as f32;
+        let a = samples[base.min(samples.len() - 1)];
+        let b = samples[(base + 1).min(samples.len() - 1)];
+        out.push(a + (b - a) * frac);
+    }
+    out
+}
+
+// ── Ambient engaged time (SV-21 M7, prompted by Rosetta Stone) ────────────
+//
+// The tap already hears apps like Rosetta Stone; encounters record the WORDS
+// but nothing recorded the TIME. This folds the same speech windows into
+// `EngagementSession { kind: Ambient }` rows: a run of windows from one app in
+// one detected language, closed by a minute of silence.
+//
+// `engaged_ms` covers the speech AND the silences between prompts, up to the
+// run gap — the founder's call, and the same rule the flashcard clock applies
+// to a paused card: Rosetta's shape is a short prompt followed by the user
+// thinking and answering, and that thinking IS the engagement. What is NOT
+// credited is silence longer than a minute, which ends the run exactly as
+// idleness stops the UI clock.
+
+/// Silence longer than this ends an ambient run — the same idle threshold the
+/// engagement clock uses for a paused video.
+pub const AMBIENT_RUN_GAP_MS: i64 = 60_000;
+
+/// One speech window's identity + timing, as the sessionizer sees it.
+struct AmbientRun {
+    bundle_id: String,
+    lang: String,
+    started_at_ms: i64,
+    last_end_ms: i64,
+    engaged_ms: i64,
+}
+
+/// Folds per-app speech windows into engagement sessions. Pure — the engine
+/// drives it, tests drive it directly.
+pub struct AmbientSessionizer {
+    open: Option<AmbientRun>,
+    /// Host UTC offset at construction, stamped onto every emitted session.
+    tz_offset_min: i32,
+}
+
+impl AmbientSessionizer {
+    pub fn new(tz_offset_min: i32) -> Self {
+        Self { open: None, tz_offset_min }
+    }
+
+    /// Record one transcribed speech window. Returns any session this window
+    /// CLOSED (by app change, language change, a long gap, or the 5-minute
+    /// chunk cap — sessions are immutable once stored, so long runs must
+    /// arrive as several rows, exactly like the UI clock's chunking).
+    pub fn push(
+        &mut self,
+        bundle_id: &str,
+        lang: &str,
+        window_start_ms: i64,
+        window_end_ms: i64,
+    ) -> Option<savi_core::engagement::EngagementSession> {
+        use savi_core::engagement::MAX_SESSION_MS;
+        let duration = (window_end_ms - window_start_ms).max(0);
+
+        let mut emitted = None;
+        let continues = self.open.as_ref().is_some_and(|run| {
+            // The thinking gap since the last prompt is part of the credit, so
+            // it participates in the cap check too.
+            let gap = (window_start_ms - run.last_end_ms).clamp(0, AMBIENT_RUN_GAP_MS + 1);
+            run.bundle_id == bundle_id
+                && run.lang == lang
+                && window_start_ms - run.last_end_ms <= AMBIENT_RUN_GAP_MS
+                // Close BEFORE the cap is crossed: the server clamps at
+                // MAX_SESSION_MS, so an overshooting row would silently lose
+                // the overshoot on ingest.
+                && run.engaged_ms + gap + duration <= MAX_SESSION_MS
+        });
+        if !continues {
+            emitted = self.flush();
+        }
+
+        match &mut self.open {
+            Some(run) => {
+                // Prompt + the thinking pause that preceded it (the run-gap
+                // check above already bounded the pause at a minute).
+                run.engaged_ms += duration + (window_start_ms - run.last_end_ms).max(0);
+                run.last_end_ms = window_end_ms.max(run.last_end_ms);
+            }
+            None => {
+                self.open = Some(AmbientRun {
+                    bundle_id: bundle_id.to_string(),
+                    lang: lang.to_string(),
+                    started_at_ms: window_start_ms,
+                    last_end_ms: window_end_ms,
+                    engaged_ms: duration,
+                });
+            }
+        }
+        emitted
+    }
+
+    /// Emit the open run if the world has gone quiet — called from the
+    /// engine's idle path so sessions land promptly instead of at shutdown.
+    pub fn flush_if_idle(&mut self, now_ms: i64) -> Option<savi_core::engagement::EngagementSession> {
+        match &self.open {
+            Some(run) if now_ms - run.last_end_ms > AMBIENT_RUN_GAP_MS => self.flush(),
+            _ => None,
+        }
+    }
+
+    /// Emit whatever is open (shutdown).
+    pub fn flush(&mut self) -> Option<savi_core::engagement::EngagementSession> {
+        let run = self.open.take()?;
+        if run.engaged_ms <= 0 {
+            return None;
+        }
+        Some(savi_core::engagement::EngagementSession {
+            id: uuid::Uuid::new_v4().to_string(),
+            kind: savi_core::engagement::ActivityKind::Ambient,
+            lang: run.lang,
+            source: Some(format!("ambient:{}", run.bundle_id)),
+            engaged_ms: run.engaged_ms,
+            started_at_ms: run.started_at_ms,
+            ended_at_ms: run.last_end_ms,
+            tz_offset_min: self.tz_offset_min,
+            created_at_ms: run.last_end_ms,
+        })
+    }
+}
+
+/// The host's UTC offset in minutes east, for stamping ambient sessions —
+/// they have no webview to ask, unlike every other session producer.
+#[cfg(unix)]
+pub fn host_tz_offset_min() -> i32 {
+    // SAFETY: localtime_r with valid pointers; tm_gmtoff is seconds east of
+    // UTC on the BSD/GNU tm struct (macOS and Linux both).
+    unsafe {
+        let now = libc::time(std::ptr::null_mut());
+        let mut tm: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&now, &mut tm).is_null() {
+            return 0;
+        }
+        (tm.tm_gmtoff / 60) as i32
+    }
+}
+
+#[cfg(not(unix))]
+pub fn host_tz_offset_min() -> i32 {
+    0 // Windows daemon has no tap yet; UTC attribution is the honest fallback.
+}
+
+// ── Speech gate (energy VAD) ──────────────────────────────────────────────
+
+pub struct SpeechWindow {
+    /// At the ORIGINAL sample rate — resample at the transcription boundary.
+    pub samples: Vec<f32>,
+    pub sample_rate_hz: u32,
+    /// Wall-clock of the first speech chunk (becomes `occurred_at_ms`).
+    pub started_at_ms: i64,
+}
+
+/// Per-process energy gate. Leading silence never enters; interior silence
+/// shorter than the gap is kept (natural pauses); a window closes on a long
+/// gap or at [`MAX_WINDOW_SECS`]; closed windows under [`MIN_SPEECH_SECS`]
+/// are dropped. Pure and synchronous — the engine drives it.
+pub struct SpeechGate {
+    sample_rate_hz: u32,
+    buf: Vec<f32>,
+    started_at_ms: Option<i64>,
+    /// Trailing-silence run length, in samples, at the end of `buf`.
+    trailing_silence: usize,
+}
+
+impl SpeechGate {
+    pub fn new(sample_rate_hz: u32) -> Self {
+        Self {
+            sample_rate_hz: sample_rate_hz.max(1),
+            buf: Vec::new(),
+            started_at_ms: None,
+            trailing_silence: 0,
+        }
+    }
+
+    fn secs_to_samples(&self, secs: f32) -> usize {
+        (secs * self.sample_rate_hz as f32) as usize
+    }
+
+    /// Feed a chunk stamped with its arrival wall-clock. Returns a closed
+    /// window when this chunk completed one.
+    pub fn push(&mut self, chunk: &[f32], at_ms: i64) -> Option<SpeechWindow> {
+        // Judge speech vs silence in ~100 ms sub-frames so one long chunk
+        // containing both speech and a gap still detects the boundary.
+        let frame = (self.sample_rate_hz as usize / 10).max(1);
+        let mut closed: Option<SpeechWindow> = None;
+
+        for sub in chunk.chunks(frame) {
+            let rms = (sub.iter().map(|s| s * s).sum::<f32>() / sub.len() as f32).sqrt();
+            let speech = rms >= RMS_THRESHOLD;
+
+            if self.started_at_ms.is_none() {
+                if !speech {
+                    continue; // leading silence is discarded
+                }
+                self.started_at_ms = Some(at_ms);
+            }
+
+            self.buf.extend_from_slice(sub);
+            self.trailing_silence = if speech { 0 } else { self.trailing_silence + sub.len() };
+
+            let gap = self.trailing_silence >= self.secs_to_samples(SILENCE_GAP_SECS);
+            let full = self.buf.len() >= self.secs_to_samples(MAX_WINDOW_SECS);
+            if (gap || full) && closed.is_none() {
+                closed = self.close();
+            } else if gap || full {
+                // A second window closing inside ONE push is not possible at
+                // sane chunk sizes; drop state rather than lose ordering.
+                self.reset();
+            }
+        }
+        closed
+    }
+
+    /// Close whatever is in progress (subject to the minimum), e.g. when the
+    /// source stream ends.
+    pub fn flush(&mut self) -> Option<SpeechWindow> {
+        self.close()
+    }
+
+    /// Discard any partial window (focus pause: ambient must not carry audio
+    /// across a capture session).
+    pub fn reset(&mut self) {
+        self.buf.clear();
+        self.started_at_ms = None;
+        self.trailing_silence = 0;
+    }
+
+    fn close(&mut self) -> Option<SpeechWindow> {
+        let started_at_ms = self.started_at_ms.take()?;
+        let mut samples = std::mem::take(&mut self.buf);
+        // The trailing silence run carried the window to its close; it adds
+        // nothing to transcription.
+        samples.truncate(samples.len().saturating_sub(self.trailing_silence));
+        self.trailing_silence = 0;
+        let speech_len = samples.len();
+        if speech_len < self.secs_to_samples(MIN_SPEECH_SECS) {
+            return None; // a blip — dropped
+        }
+        Some(SpeechWindow {
+            samples,
+            sample_rate_hz: self.sample_rate_hz,
+            started_at_ms,
+        })
+    }
+}
+
+// ── The engine ────────────────────────────────────────────────────────────
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use crate::tap::hub::AmbientEvent;
+use crate::transcribe::Transcriber;
+use savi_core::encounter::TokenEncounter;
+
+/// Windows waiting for transcription. Bounded; when full the OLDEST window
+/// drops — fresher audio beats stale backlog when whisper can't keep up.
+const QUEUE_CAP: usize = 3;
+
+pub struct AmbientHandle {
+    stop: Arc<AtomicBool>,
+}
+
+impl AmbientHandle {
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Drop for AmbientHandle {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Start the ambient pipeline over a hub event stream: gate thread (VAD per
+/// process) + one serial transcription worker. Returns a handle that stops
+/// both threads (also on drop).
+pub fn start_ambient_engine(
+    state: Arc<crate::AppState>,
+    transcriber: Arc<dyn Transcriber>,
+    events: Receiver<AmbientEvent>,
+) -> AmbientHandle {
+    let stop = Arc::new(AtomicBool::new(false));
+    let queue: Arc<Mutex<VecDeque<(String, SpeechWindow)>>> = Arc::default();
+
+    // Gate thread: chunks → per-process SpeechGates → window queue.
+    {
+        let stop = stop.clone();
+        let queue = queue.clone();
+        let _ = std::thread::Builder::new().name("savi-ambient-gate".into()).spawn(move || {
+            let mut gates: HashMap<String, SpeechGate> = HashMap::new();
+            loop {
+                if stop.load(Ordering::Relaxed) {
+                    return;
+                }
+                match events.recv_timeout(Duration::from_millis(100)) {
+                    Ok(AmbientEvent::Chunk(tagged)) => {
+                        let rate = tagged.chunk.sample_rate_hz;
+                        let gate = gates
+                            .entry(tagged.bundle_id.clone())
+                            .or_insert_with(|| SpeechGate::new(rate));
+                        if let Some(window) =
+                            gate.push(&tagged.chunk.samples, tagged.chunk.captured_at_ms)
+                        {
+                            let mut q = queue.lock().unwrap();
+                            if q.len() >= QUEUE_CAP {
+                                q.pop_front(); // drop the OLDEST — freshest wins
+                                eprintln!("savi: ambient transcription backlog — dropped a window");
+                            }
+                            q.push_back((tagged.bundle_id, window));
+                        }
+                    }
+                    // A capture focus began/ended: partial windows must never
+                    // carry audio across a session — clean slate either way.
+                    Ok(AmbientEvent::Paused) | Ok(AmbientEvent::Resumed) => gates.clear(),
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => return,
+                }
+            }
+        });
+    }
+
+    // Worker thread: window → whisper → analyzer → TokenEncounters. Raw audio
+    // and transcript text both die here; only token rows persist.
+    {
+        let stop = stop.clone();
+        let _ = std::thread::Builder::new().name("savi-ambient-transcribe".into()).spawn(
+            move || {
+                let mut sessions = AmbientSessionizer::new(host_tz_offset_min());
+                let store_session = |state: &crate::AppState,
+                                     s: savi_core::engagement::EngagementSession| {
+                    let mut s = s;
+                    if s.sanitize(savi_core::event::now_ms()) {
+                        if let Err(err) = state.store.lock().unwrap().insert_session(&s) {
+                            eprintln!("savi: ambient session insert failed: {err}");
+                        }
+                    }
+                };
+                loop {
+                    if stop.load(Ordering::Relaxed) {
+                        // Shutdown: the open run is real listening — keep it.
+                        if let Some(s) = sessions.flush() {
+                            store_session(&state, s);
+                        }
+                        return;
+                    }
+                    let next = queue.lock().unwrap().pop_front();
+                    let Some((bundle_id, window)) = next else {
+                        // Quiet: land any finished run now rather than at exit.
+                        if let Some(s) = sessions.flush_if_idle(savi_core::event::now_ms()) {
+                            store_session(&state, s);
+                        }
+                        std::thread::sleep(Duration::from_millis(100));
+                        continue;
+                    };
+                // Before spending a whisper call on it: is this window ours
+                // to record at all? Skipping here rather than after
+                // transcription also saves the CPU.
+                if state.ambient_should_skip(&bundle_id) {
+                    continue;
+                }
+                let samples = resample_to_16k(&window.samples, window.sample_rate_hz);
+                let transcription = match transcriber.transcribe(&samples) {
+                    Ok(t) => t,
+                    Err(e) => {
+                        eprintln!("savi: ambient transcription failed: {e}");
+                        continue;
+                    }
+                };
+                if transcription.text.trim().is_empty() {
+                    continue;
+                }
+                let lang = crate::normalize_lang(&transcription.lang);
+                // Only languages the user is actually studying. An analyzer
+                // exists for English too, so without this every English
+                // podcast, meeting and video near the machine was transcribed
+                // into word rows nobody will ever look at — the language
+                // selector hides them, but they are still stored, and still
+                // transcribed from the user's surroundings.
+                if !state.config.ambient_langs.iter().any(|l| l == &lang) {
+                    continue;
+                }
+                let Some(analyzer) = state.analyzers.get(&lang) else {
+                    continue; // no analyzer for the detected language — drop
+                };
+                    let source = Some(format!("ambient:{bundle_id}"));
+                    // Engaged time rides the same policy gate as the words: a
+                    // window only counts once its speech proved to be in a
+                    // language we analyze, so Spotify vocals in English don't
+                    // become "learning time" any more than they become
+                    // encounters. Duration = the speech itself.
+                    let window_ms =
+                        (window.samples.len() as i64 * 1000) / window.sample_rate_hz.max(1) as i64;
+                    if let Some(s) = sessions.push(
+                        &bundle_id,
+                        &lang,
+                        window.started_at_ms,
+                        window.started_at_ms + window_ms,
+                    ) {
+                        store_session(&state, s);
+                    }
+                    let store = state.store.lock().unwrap();
+                    for token in analyzer.reportable_lemmas(&transcription.text) {
+                        let mut e = TokenEncounter::new(&lang, &token.surface, source.clone());
+                        e.reading = token.reading;
+                        e.pos = Some(token.pos);
+                        e.occurred_at_ms = window.started_at_ms;
+                        if let Err(err) = store.insert_encounter(&e) {
+                            eprintln!("savi: ambient encounter insert failed: {err}");
+                        }
+                    }
+                }
+            },
+        );
+    }
+
+    AmbientHandle { stop }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // ── Ambient exclusions ────────────────────────────────────────────────
+
+    #[test]
+    fn ambient_never_records_savi_itself() {
+        // The reviewer speaks the target word aloud. Without this the tap
+        // hears it and files an encounter for the very word being reviewed —
+        // the app grading itself as passive exposure — plus an `ambient`
+        // session overlapping the `flashcard` one.
+        let tmp = tempfile::tempdir().unwrap();
+        let state = test_state(tmp.path());
+        assert!(state.ambient_should_skip("dev.leoncao.savi"));
+        assert!(state.ambient_should_skip("dev.leoncao.savi.helper"));
+        // Case-insensitively, since bundle ids arrive as the OS reports them.
+        assert!(state.ambient_should_skip("DEV.LEONCAO.SAVI"));
+    }
+
+    #[test]
+    fn ambient_yields_to_the_browser_only_while_it_is_watching() {
+        // Watching WITHOUT recording is the common case (saviCaptureEnabled
+        // defaults false), and there the extension already captures the show
+        // from subtitles — exactly, with real timings. Transcribing the same
+        // audio would double-count both the words and the minutes.
+        let tmp = tempfile::tempdir().unwrap();
+        let state = test_state(tmp.path());
+        // Idle: a browser playing something savi isn't tracking is fair game.
+        assert!(!state.ambient_should_skip("com.google.Chrome.helper"));
+
+        state.note_browser_activity();
+        assert!(state.ambient_should_skip("com.google.Chrome.helper"));
+        assert!(state.ambient_should_skip("com.apple.WebKit.GPU"));
+
+        // …but only the browser. Music and drill apps keep being recorded
+        // through the same period — the suppression is targeted, not global.
+        assert!(!state.ambient_should_skip("com.spotify.client"));
+        assert!(!state.ambient_should_skip("com.rosettastone.Learn"));
+    }
+
+    #[test]
+    fn the_browser_reprieve_expires() {
+        // Watched lines are the heartbeat; when they stop, ambient takes the
+        // browser back rather than being suppressed forever.
+        let tmp = tempfile::tempdir().unwrap();
+        let state = test_state(tmp.path());
+        state
+            .browser_busy_until_ms
+            .store(savi_core::event::now_ms() - 1, std::sync::atomic::Ordering::Relaxed);
+        assert!(!state.ambient_should_skip("com.google.Chrome"));
+    }
+
+    #[test]
+    fn default_ambient_langs_exclude_english_but_keep_both_dogfood_languages() {
+        // English has an analyzer, so without an explicit list every English
+        // podcast near the machine became stored word rows. Dropping the
+        // language somebody IS studying would be the worse failure, so the
+        // default keeps both es and ja.
+        let langs = crate::default_ambient_langs();
+        assert!(langs.contains(&"es".to_string()));
+        assert!(langs.contains(&"ja".to_string()));
+        assert!(!langs.contains(&"en".to_string()));
+    }
+
+    // ── AmbientSessionizer ────────────────────────────────────────────────
+
+    #[test]
+    fn thinking_gaps_between_prompts_count_like_a_paused_flashcard() {
+        let mut s = AmbientSessionizer::new(-180);
+        // Two 20s prompts with 30s of thinking between them — Rosetta's shape.
+        // The founder's rule: that thinking IS the engagement, same as the
+        // flashcard clock counting a paused-but-active card.
+        assert!(s.push("com.rosettastone", "es", 0, 20_000).is_none());
+        assert!(s.push("com.rosettastone", "es", 50_000, 70_000).is_none());
+        let out = s.flush().expect("an open run flushes");
+
+        assert_eq!(out.engaged_ms, 70_000, "prompts plus the thinking between them");
+        assert_eq!(out.started_at_ms, 0);
+        assert_eq!(out.ended_at_ms, 70_000);
+        assert_eq!(out.source.as_deref(), Some("ambient:com.rosettastone"));
+        assert_eq!(out.kind, savi_core::engagement::ActivityKind::Ambient);
+        assert_eq!(out.lang, "es");
+        assert_eq!(out.tz_offset_min, -180);
+    }
+
+    #[test]
+    fn a_long_silence_closes_the_run() {
+        let mut s = AmbientSessionizer::new(0);
+        assert!(s.push("app", "es", 0, 10_000).is_none());
+        // 61s past the last END → new run; the old one is emitted.
+        let closed = s.push("app", "es", 10_000 + AMBIENT_RUN_GAP_MS + 1_000, 200_000).unwrap();
+        assert_eq!(closed.engaged_ms, 10_000);
+        let second = s.flush().unwrap();
+        assert_eq!(second.started_at_ms, 10_000 + AMBIENT_RUN_GAP_MS + 1_000);
+    }
+
+    #[test]
+    fn an_app_or_language_change_closes_the_run() {
+        let mut s = AmbientSessionizer::new(0);
+        s.push("rosetta", "es", 0, 10_000);
+        let closed = s.push("spotify", "es", 11_000, 20_000).unwrap();
+        assert_eq!(closed.source.as_deref(), Some("ambient:rosetta"));
+
+        let closed = s.push("spotify", "ja", 21_000, 30_000).unwrap();
+        assert_eq!(closed.lang, "es", "language flip is a different kind of listening");
+        assert_eq!(s.flush().unwrap().lang, "ja");
+    }
+
+    #[test]
+    fn runs_chunk_below_the_server_clamp() {
+        use savi_core::engagement::MAX_SESSION_MS;
+        // The server clamps engaged_ms at 5 minutes, so the sessionizer must
+        // close BEFORE crossing it or the overshoot is silently lost on
+        // ingest. 25s prompts + 1s pauses back-to-back, a Rosetta drill.
+        let mut s = AmbientSessionizer::new(0);
+        let mut emitted = Vec::new();
+        for i in 0..30 {
+            let start = i * 26_000;
+            if let Some(done) = s.push("rosetta", "es", start, start + 25_000) {
+                emitted.push(done);
+            }
+        }
+        emitted.extend(s.flush());
+
+        assert!(emitted.len() >= 2, "a 13-minute drill cannot be one row");
+        let total: i64 = emitted.iter().map(|e| e.engaged_ms).sum();
+        // Every prompt is credited; the 1s pauses count except across a chunk
+        // boundary, where the closed row can't absorb the next pause.
+        assert!(
+            total >= 30 * 25_000 && total <= 30 * 26_000,
+            "chunking must not lose prompt time: {total}"
+        );
+        for e in &emitted {
+            assert!(e.engaged_ms <= MAX_SESSION_MS, "a chunk above the clamp loses time");
+            assert!(e.engaged_ms <= e.ended_at_ms - e.started_at_ms);
+        }
+    }
+
+    #[test]
+    fn idle_flush_lands_a_finished_run_without_waiting_for_shutdown() {
+        let mut s = AmbientSessionizer::new(0);
+        s.push("rosetta", "es", 0, 10_000);
+        assert!(s.flush_if_idle(10_000 + AMBIENT_RUN_GAP_MS).is_none(), "not idle yet");
+        let out = s.flush_if_idle(10_000 + AMBIENT_RUN_GAP_MS + 1).unwrap();
+        assert_eq!(out.engaged_ms, 10_000);
+        assert!(s.flush().is_none(), "nothing left open");
+    }
+
+    #[test]
+    fn empty_and_degenerate_runs_emit_nothing() {
+        let mut s = AmbientSessionizer::new(0);
+        assert!(s.flush().is_none());
+        s.push("app", "es", 5_000, 5_000); // zero-length window
+        assert!(s.flush().is_none(), "zero engaged ms is not a session");
+    }
+
+    #[test]
+    fn host_tz_offset_is_a_real_utc_offset() {
+        let off = host_tz_offset_min();
+        assert!((-14 * 60..=14 * 60).contains(&off), "got {off}");
+        assert_eq!(off % 15, 0, "every real zone is a quarter-hour multiple");
+    }
+
+    fn tone(secs: f32, rate: u32) -> Vec<f32> {
+        (0..(secs * rate as f32) as usize).map(|i| (i as f32 * 0.05).sin() * 0.5).collect()
+    }
+
+    fn silence(secs: f32, rate: u32) -> Vec<f32> {
+        vec![0.0; (secs * rate as f32) as usize]
+    }
+
+    #[test]
+    fn resample_halves_and_handles_441() {
+        assert_eq!(resample_to_16k(&[0.5; 48_000], 48_000).len(), 16_000);
+        let n = resample_to_16k(&[0.5; 44_100], 44_100).len();
+        assert!((15_990..=16_010).contains(&n), "44.1k -> {n}");
+        assert_eq!(resample_to_16k(&[0.5; 16_000], 16_000).len(), 16_000);
+    }
+
+    #[test]
+    fn gate_emits_a_window_after_a_silence_gap_and_drops_short_blips() {
+        let mut gate = SpeechGate::new(16_000);
+        assert!(gate.push(&silence(1.0, 16_000), 0).is_none()); // leading silence discarded
+        assert!(gate.push(&tone(3.0, 16_000), 1_000).is_none()); // speech accumulating
+        let w = gate.push(&silence(1.5, 16_000), 4_000).expect("gap closes the window");
+        assert_eq!(w.started_at_ms, 1_000);
+        assert!(w.samples.len() >= 3 * 16_000 - 1_600, "kept the speech: {}", w.samples.len());
+
+        // A short blip (< MIN_SPEECH) between gaps yields nothing.
+        assert!(gate.push(&tone(0.5, 16_000), 10_000).is_none());
+        assert!(gate.push(&silence(1.5, 16_000), 10_500).is_none());
+    }
+
+    #[test]
+    fn gate_cuts_at_max_window() {
+        let mut gate = SpeechGate::new(16_000);
+        let mut cut = None;
+        for i in 0..30 {
+            if let Some(w) = gate.push(&tone(1.0, 16_000), i * 1_000) {
+                cut = Some(w);
+                break;
+            }
+        }
+        let w = cut.expect("continuous speech must cut at MAX_WINDOW");
+        assert!(
+            (24 * 16_000..=26 * 16_000).contains(&w.samples.len()),
+            "window len {}",
+            w.samples.len()
+        );
+    }
+
+    #[test]
+    fn gate_flush_and_reset() {
+        let mut gate = SpeechGate::new(16_000);
+        gate.push(&tone(3.0, 16_000), 0);
+        assert!(gate.flush().is_some());
+        gate.push(&tone(3.0, 16_000), 0);
+        gate.reset();
+        assert!(gate.flush().is_none());
+    }
+
+    // ── Engine tests (fake stream + fake transcriber, real store) ────────
+
+    use crate::tap::hub::TaggedChunk;
+    use crate::tap::AudioChunk;
+    use crate::transcribe::FakeTranscriber;
+    use savi_core::vocab::EventLog; // the `encounters` read seam
+    use std::sync::mpsc::SyncSender;
+
+    fn test_state(dir: &std::path::Path) -> Arc<crate::AppState> {
+        let config = crate::ServerConfig {
+            db_path: dir.join("savi.db"),
+            library_dir: dir.to_path_buf(),
+            token: "test-token".into(),
+            default_lang: "es".into(),
+            anki_url: "http://127.0.0.1:1".into(),
+            cloud_url: String::new(),
+            whisper_model: None,
+            ambient_langs: vec!["es".into(), "ja".into()],
+        };
+        let store = crate::store::EventStore::open(&config.db_path).unwrap();
+        Arc::new(crate::AppState {
+            store: Mutex::new(store),
+            analyzers: savi_core::analyzer::AnalyzerRegistry::new(),
+            config,
+            trust: crate::auth_jwt::TrustState::default(),
+            audio_engine: crate::capture_audio::AudioEngine::new(),
+            tap_factory: Box::new(|_| Box::new(crate::tap::FakeCaptureSource::new(0))),
+            tap_hub: crate::tap::hub::TapHub::new(
+                Box::new(|_| Err(crate::tap::CaptureError::Unavailable("test hub".into()))),
+                Box::new(Vec::new),
+            ),
+            browser_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
+        })
+    }
+
+    fn chunk_event(bundle: &str, samples: Vec<f32>, at_ms: i64) -> AmbientEvent {
+        AmbientEvent::Chunk(TaggedChunk {
+            bundle_id: bundle.into(),
+            chunk: AudioChunk {
+                samples,
+                sample_rate_hz: 16_000,
+                source_app: Some(bundle.into()),
+                captured_at_ms: at_ms,
+            },
+        })
+    }
+
+    fn engine_fixture(
+        script: Vec<(&str, &str)>,
+    ) -> (Arc<crate::AppState>, Arc<FakeTranscriber>, SyncSender<AmbientEvent>, AmbientHandle, tempfile::TempDir)
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let transcriber = Arc::new(FakeTranscriber::new(script));
+        let (tx, rx) = std::sync::mpsc::sync_channel(64);
+        let handle = start_ambient_engine(state.clone(), transcriber.clone(), rx);
+        (state, transcriber, tx, handle, dir)
+    }
+
+    fn wait_until<F: FnMut() -> bool>(what: &str, mut cond: F) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !cond() {
+            assert!(std::time::Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn ambient_engine_writes_exposure_from_transcribed_speech() {
+        let (state, _t, tx, handle, _dir) = engine_fixture(vec![("es", "hola gato bonito")]);
+
+        tx.send(chunk_event("com.spotify.client", tone(3.0, 16_000), 5_000)).unwrap();
+        tx.send(chunk_event("com.spotify.client", silence(1.5, 16_000), 8_000)).unwrap();
+
+        wait_until("es encounters", || {
+            state.store.lock().unwrap().encounters("es").unwrap().len() == 3
+        });
+        let encounters = state.store.lock().unwrap().encounters("es").unwrap();
+        let surfaces: Vec<&str> = encounters.iter().map(|e| e.surface.as_str()).collect();
+        assert_eq!(surfaces, vec!["hola", "gato", "bonito"]);
+        for e in &encounters {
+            assert_eq!(e.source.as_deref(), Some("ambient:com.spotify.client"));
+            assert_eq!(e.occurred_at_ms, 5_000, "stamped at window start");
+        }
+        handle.stop();
+    }
+
+    #[test]
+    fn ambient_engine_writes_an_engagement_session_on_stop() {
+        // The full loop for Rosetta-style listening: speech window → detected
+        // language passes the analyzer gate → time lands in the outbox as an
+        // `ambient` session, flushed by the worker when the engine stops.
+        let (state, _t, tx, handle, _dir) = engine_fixture(vec![("es", "hola gato bonito")]);
+
+        tx.send(chunk_event("com.rosettastone.app", tone(3.0, 16_000), 5_000)).unwrap();
+        tx.send(chunk_event("com.rosettastone.app", silence(1.5, 16_000), 8_000)).unwrap();
+        wait_until("es encounters", || {
+            !state.store.lock().unwrap().encounters("es").unwrap().is_empty()
+        });
+
+        handle.stop();
+        wait_until("ambient session", || {
+            !state.store.lock().unwrap().pending_sessions(10).unwrap().is_empty()
+        });
+
+        let sessions = state.store.lock().unwrap().pending_sessions(10).unwrap();
+        assert_eq!(sessions.len(), 1);
+        let s = &sessions[0];
+        assert_eq!(s.kind, savi_core::engagement::ActivityKind::Ambient);
+        assert_eq!(s.lang, "es");
+        assert_eq!(s.source.as_deref(), Some("ambient:com.rosettastone.app"));
+        assert_eq!(s.started_at_ms, 5_000, "stamped at the window start");
+        assert!(s.engaged_ms > 0, "the speech itself is the credit");
+        assert!(
+            s.engaged_ms <= 3_500,
+            "credit is the ~3s of speech, never the wall clock: {}",
+            s.engaged_ms
+        );
+    }
+
+    #[test]
+    fn ambient_engine_drops_languages_without_an_analyzer() {
+        let (state, transcriber, tx, handle, _dir) = engine_fixture(vec![("zz", "mystery words")]);
+
+        tx.send(chunk_event("com.spotify.client", tone(3.0, 16_000), 0)).unwrap();
+        tx.send(chunk_event("com.spotify.client", silence(1.5, 16_000), 3_000)).unwrap();
+
+        wait_until("transcriber consulted", || transcriber.calls() >= 1);
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(state.store.lock().unwrap().encounters("zz").unwrap().is_empty());
+        handle.stop();
+    }
+
+    #[test]
+    fn pause_discards_partial_windows() {
+        let (state, transcriber, tx, handle, _dir) = engine_fixture(vec![("es", "no debería salir")]);
+
+        // Speech WITHOUT a closing gap, then a capture focus begins.
+        tx.send(chunk_event("com.spotify.client", tone(3.0, 16_000), 0)).unwrap();
+        tx.send(AmbientEvent::Paused).unwrap();
+        // Post-resume silence: with the partial window discarded there is
+        // nothing for this to close.
+        tx.send(AmbientEvent::Resumed).unwrap();
+        tx.send(chunk_event("com.spotify.client", silence(1.5, 16_000), 5_000)).unwrap();
+
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(transcriber.calls(), 0, "partial window must not transcribe");
+        assert!(state.store.lock().unwrap().encounters("es").unwrap().is_empty());
+        handle.stop();
+    }
+}

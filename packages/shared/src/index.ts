@@ -73,9 +73,32 @@ export interface TokenEncounter {
   reading: string | null;
   pos: string | null;
   source: string | null;
+  /** How the token was encountered w.r.t. translation aid (SV-12/13):
+   *  "bare" = unaided (a retrieval opportunity), "glossed" = inline label
+   *  shown unprompted (passive), "hover_glossed" = revealed on demand
+   *  (active lookup), "review_comprehension" / "review_production" = an
+   *  SV-20 reviewer flashcard interaction (deepest), "review_audio" = the
+   *  card's word PLAYED aloud (heard rather than shown), "line_incidental" =
+   *  a word that merely co-occurred in a played example line. Absent in
+   *  pre-gloss events (Rust default: bare). */
+  encounterContext?: EncounterContext;
+  /** SV-20: the translation label that was on screen for this token
+   *  (glossed/hover/review contexts). Absent/null for bare encounters and
+   *  pre-SV-20 history. */
+  gloss?: string | null;
   occurredAtMs: number;
   createdAtMs: number;
 }
+
+/** Mirror of savi-core's EncounterContext (snake_case canonical strings). */
+export type EncounterContext =
+  | "bare"
+  | "glossed"
+  | "hover_glossed"
+  | "review_comprehension"
+  | "review_production"
+  | "review_audio"
+  | "line_incidental";
 
 export type ActionKind = "mined" | "flagged" | "anki_seed" | "marked_known";
 
@@ -93,15 +116,119 @@ export interface LearningAction {
   createdAtMs: number;
 }
 
+// ── Engaged time (SV-21; engagement.rs) ─────────────────────────────────
+// The third source stream. Neither stream above can express duration: an
+// encounter is an instant, and attentive listening that turns up no new
+// vocabulary emits nothing at all.
+
+/** What the user was doing — and so how deeply they were processing the
+ *  language. Ordered shallowest-last (the depth ladder). */
+export type ActivityKind =
+  /** Deliberate retrieval practice — an SRS card session. */
+  | "flashcard"
+  /** Subtitled video, tab visible AND focused. Also a PAUSED video the user is
+   *  actively working on (hovering a word for a gloss) — that is studying. */
+  | "watch"
+  /** The Savi condensed-episode player. */
+  | "relisten"
+  /** Video playing while the tab is hidden/unfocused — only the audio reaches
+   *  them, so the depth is not comparable to "watch". */
+  | "listen"
+  /** Incidental exposure via the OS audio tap. */
+  | "ambient";
+
+/** One contiguous block of actively-engaged time.
+ *
+ *  Emitted in chunks of at most 5 minutes: ingest is idempotent on the UUID, so
+ *  a re-send carrying a larger total would be silently dropped — sessions are
+ *  never revised, only summed. */
+export interface EngagementSession {
+  id: string;
+  kind: ActivityKind;
+  lang: string;
+  /** The orthogonal *method* axis, where `kind` is the *depth* axis:
+   *  "watch:<episodeId>" | "relisten:<episodeId>" | "flashcard:<sessionId>" |
+   *  "ambient:<bundleId>". */
+  source: string | null;
+  /** ACCRUED engaged time, not the wall span. */
+  engagedMs: number;
+  /** Epoch ms (UTC) of the first accrual — the attribution anchor. */
+  startedAtMs: number;
+  /** Epoch ms (UTC) of the last accrual. */
+  endedAtMs: number;
+  /** The device's UTC offset in MINUTES EAST of UTC at capture time
+   *  (`-new Date().getTimezoneOffset()`; -180 in Buenos Aires). Lets a client
+   *  attribute a session to the local day it actually happened on, so moving
+   *  timezones never re-buckets history. Absent on older clients (default 0). */
+  tzOffsetMin?: number;
+  createdAtMs: number;
+}
+
+// ── Level-2 engagement projections ──────────────────────────────────────
+// The server does UTC only: no date strings, no calendar arithmetic. Clients
+// cut local days out of these buckets with a real IANA timezone.
+
+/** Engaged ms for one (bucket, kind) pair. Sparse — empty buckets are absent. */
+export interface EngagementBucket {
+  /** Epoch ms (UTC) of the bucket start; a multiple of the bucket width. */
+  bucketStartMs: number;
+  kind: ActivityKind;
+  engagedMs: number;
+}
+
+/** Totals per kind. Explicit fields, not a map, so adding a sixth ActivityKind
+ *  is a compile error here rather than a silently-missing zero in a chart. */
+export interface EngagementByKind {
+  flashcardMs: number;
+  watchMs: number;
+  relistenMs: number;
+  listenMs: number;
+  ambientMs: number;
+}
+
+export interface SourceTotal {
+  source: string;
+  kind: ActivityKind;
+  engagedMs: number;
+}
+
 // ── Sync wire types (sync.rs) ───────────────────────────────────────────
 // Push-only: a client POSTs a batch (idempotent on the client UUID). There is
 // no pull and no cursor — clients read derived state (Level-2) from the cloud.
 // The desktop drains the daemon's outbox (`GET /v2/outbox` → `EventBatch`) and
 // pushes it to the cloud itself.
 
+// ── Reviewer events (review.rs, SV-20) ──────────────────────────────────
+
+/** Card direction: comprehension = target→known, production = known→target. */
+export type ReviewDirection = "comprehension" | "production";
+
+/** An explicit reviewer rating — the third append-only event stream. */
+export interface ReviewEvent {
+  id: string;
+  lang: string;
+  /** Dictionary form reviewed (analyzer lemma). */
+  lemma: string;
+  /** Normalized sense key of the shown label (lowercase, trimmed, one
+   *  leading "to/a/an/the" stripped — mirror of normalize_sense_key). */
+  senseKey: string;
+  /** The known-language label exactly as shown on the card. */
+  gloss: string;
+  direction: ReviewDirection;
+  /** FSRS grade: 1=Again, 2=Hard, 3=Good, 4=Easy. */
+  rating: number;
+  occurredAtMs: number;
+  createdAtMs: number;
+}
+
 export interface EventBatch {
   encounters: TokenEncounter[];
   actions: LearningAction[];
+  /** Engaged-time blocks. Optional on the wire: every array defaults, so the
+   *  three streams version independently. */
+  sessions?: EngagementSession[];
+  /** SV-20 reviewer ratings; optional so pre-SV-20 payloads stay valid. */
+  reviews?: ReviewEvent[];
 }
 
 export interface PushResponse {
