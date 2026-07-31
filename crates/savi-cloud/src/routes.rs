@@ -14,7 +14,10 @@ use savi_core::engagement::{
 use savi_core::event::now_ms;
 use savi_core::review;
 use savi_core::sync::{EventBatch, PushResponse};
-use savi_core::vocab::{buckets_over, report_over, Bucket, BucketReport};
+// `buckets_over` survives for the distribution's GAINS row alone, which folds
+// prefixes of the log at past cutoffs — the one projection the current-state
+// cache cannot serve.
+use savi_core::vocab::{buckets_over, Bucket, BucketReport};
 use serde::{Deserialize, Serialize};
 
 use crate::auth::AuthUser;
@@ -78,14 +81,9 @@ pub async fn get_words_report(
     AuthUser(user): AuthUser,
     Path(lang): Path<String>,
 ) -> ApiResult<Json<BucketReport>> {
-    let (encs, acts, _revs) = state.store.streams(&user, &lang).await?;
-    let report = match state.analyzers.get(&lang) {
-        Some(analyzer) => report_over(&lang, &encs, &acts, |e| {
-            analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
-        }),
-        None => report_over(&lang, &encs, &acts, |_| None),
-    };
-    Ok(Json(report))
+    // SV-26: the shared fold, not a private replay of the whole history.
+    let projections = projections(&state, &user, &lang).await?;
+    Ok(Json(savi_core::vocab::report_from_aggs(&projections.aggs)))
 }
 
 /// The user's deliberate-practice app list, lowercased.
@@ -356,14 +354,9 @@ pub async fn get_words_buckets(
     AuthUser(user): AuthUser,
     Path(lang): Path<String>,
 ) -> ApiResult<Json<BucketsResponse>> {
-    let (encs, acts, _revs) = state.store.streams(&user, &lang).await?;
-    let buckets = match state.analyzers.get(&lang) {
-        Some(analyzer) => buckets_over(&lang, &encs, &acts, |e| {
-            analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
-        }),
-        None => buckets_over(&lang, &encs, &acts, |_| None),
-    };
-    Ok(Json(BucketsResponse { buckets }))
+    // SV-26: the shared fold, not a private replay of the whole history.
+    let projections = projections(&state, &user, &lang).await?;
+    Ok(Json(BucketsResponse { buckets: savi_core::vocab::buckets_from_aggs(&projections.aggs) }))
 }
 
 #[derive(Serialize)]
@@ -501,11 +494,17 @@ pub async fn get_words_distribution(
     };
 
     let (encs, acts, reviews) = state.store.streams(&user, &lang).await?;
-    // The SAME projection the words report uses, so the two screens can never
-    // disagree about which bucket a lemma is in.
-    let mut buckets = buckets_over(&lang, &encs, &acts, |e| {
-        analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
-    });
+    // The banding half reads the SHARED fold (SV-26), which is also what makes
+    // it literally the same projection the words report uses — the two screens
+    // now cannot disagree about a lemma's bucket even in principle.
+    //
+    // The GAINS half below still folds PREFIXES of the log at past cutoffs, so
+    // it keeps the raw streams: a cache of CURRENT state cannot answer "what
+    // did this look like 30 days ago". Recording bucket-ENTRY timestamps during
+    // the fold would retire those prefix folds for any window; that is its own
+    // change and is deliberately not bundled here.
+    let projections = projections(&state, &user, &lang).await?;
+    let mut buckets = savi_core::vocab::buckets_from_aggs(&projections.aggs);
 
     // Reviews promote too. The founder's report — "I finished a session and
     // known is still 0" — exposed that buckets classify on EXPLICIT evidence
@@ -522,16 +521,7 @@ pub async fn get_words_distribution(
     // false a day later) and answers the backlog's question, not this chart's.
     // The event log is untouched; this is a read-time projection like every
     // other Level-2 number.
-    let deck = review::Deck::fold(
-        &lang,
-        &encs,
-        &reviews,
-        review::DepthWeights::default(),
-        |e: &TokenEncounter| {
-            analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
-        },
-    );
-    let known = review::known_lemmas(&deck, review::Direction::Comprehension);
+    let known = review::known_lemmas(&projections.deck, review::Direction::Comprehension);
     for (lemma, bucket) in buckets.iter_mut() {
         if *bucket != Bucket::Known && known.contains(lemma) {
             *bucket = Bucket::Known;
@@ -1439,24 +1429,21 @@ pub async fn get_words_list(
         return Err(ApiError::bad_request(format!("unknown sort: {sort}")));
     }
 
-    let (encs, acts, reviews) = state.store.streams(&user, &lang).await?;
-    let analyzer = state.analyzers.get(&lang);
-    let lemmatize = |e: &TokenEncounter| match &analyzer {
-        Some(a) => a.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma),
-        None => None,
-    };
+    // SV-26: one shared fold serves BOTH halves this endpoint needs — the
+    // vocab inventory and the FSRS deck — instead of replaying the user's
+    // whole history twice per page load.
+    let projections = projections(&state, &user, &lang).await?;
+    let deck = &projections.deck;
 
-    let mut rows_src = savi_core::vocab::inventory_over(&lang, &encs, &acts, lemmatize);
+    let mut rows_src = savi_core::vocab::inventory_from_aggs(&projections.aggs);
 
     let now = now_ms();
-    let deck =
-        review::Deck::fold(&lang, &encs, &reviews, review::DepthWeights::default(), lemmatize);
     let throughput = deck.throughput_per_day(now, THROUGHPUT_WINDOW_DAYS, DEFAULT_THROUGHPUT);
     let standings =
-        review::word_standings(&deck, review::Direction::Comprehension, now, throughput, |lemma| {
-            review::is_probable_proper_noun(&deck, lemma)
+        review::word_standings(deck, review::Direction::Comprehension, now, throughput, |lemma| {
+            review::is_probable_proper_noun(deck, lemma)
         });
-    let proficiency = review::proficiency_map(&deck, now);
+    let proficiency = review::proficiency_map(deck, now);
     // The same read-time promotion the coverage chart applies, for the same
     // reason: buckets classify on explicit evidence only, so without it a word
     // the scheduler considers finished still reads as "learning" here.

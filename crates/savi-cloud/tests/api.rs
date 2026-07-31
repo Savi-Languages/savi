@@ -1789,3 +1789,68 @@ async fn a_stale_projection_version_is_ignored_rather_than_served() {
 
     assert!(loaded.is_none(), "a fold stamped with an older rule set must not be served");
 }
+
+/// SV-26: the word screens must SHARE the fold. Each of these used to replay
+/// the user's entire history independently — opening Review then Stats folded
+/// the log four or five times.
+#[tokio::test]
+async fn the_word_endpoints_share_one_fold() {
+    let (app, state) = app_with_state();
+    let batch = serde_json::json!({
+        "encounters": [
+            {"id":"s1","lang":"es","surface":"nube","reading":null,"pos":null,"source":null,"occurredAtMs": T0 + 1000,"createdAtMs": T0 + 1000},
+            {"id":"s2","lang":"es","surface":"nube","reading":null,"pos":null,"source":null,"occurredAtMs": T0 + 2000,"createdAtMs": T0 + 2000}
+        ],
+        "actions": []
+    });
+    send(&app, post("/v2/events", batch)).await;
+
+    // Prime once, then hit every migrated endpoint.
+    send(&app, get("/v2/words/es/report")).await;
+    let baseline = state.deck_cache.full_folds("leon", "es");
+
+    for uri in [
+        "/v2/words/es/report",
+        "/v2/words/es/buckets",
+        "/v2/words/es/list",
+        "/v2/words/es/proficiency",
+    ] {
+        let (status, body) = send(&app, get(uri)).await;
+        assert_eq!(status, StatusCode::OK, "{uri} → {body}");
+    }
+    send(&app, gloss_line("Una nube gris.", &["nube"])).await;
+
+    assert_eq!(
+        state.deck_cache.full_folds("leon", "es"),
+        baseline,
+        "every word screen must read the shared fold, not replay the history"
+    );
+}
+
+/// The migration must not CHANGE any answer — `report_from_aggs` and
+/// `buckets_from_aggs` are extractions, and `report_over`/`buckets_over` now
+/// delegate to them, so the two paths have to agree exactly.
+#[tokio::test]
+async fn the_cached_projections_match_the_uncached_ones() {
+    let (app, _) = app_with_state();
+    let batch = serde_json::json!({
+        "encounters": [
+            {"id":"m1","lang":"es","surface":"nube","reading":null,"pos":null,"source":null,"occurredAtMs": T0 + 1000,"createdAtMs": T0 + 1000},
+            {"id":"m2","lang":"es","surface":"nube","reading":null,"pos":null,"source":null,"occurredAtMs": T0 + 2000,"createdAtMs": T0 + 2000},
+            {"id":"m3","lang":"es","surface":"pañuelo","reading":null,"pos":null,"source":null,"occurredAtMs": T0 + 3000,"createdAtMs": T0 + 3000}
+        ],
+        "actions": [{"id":"m4","kind":"flagged","lang":"es","lemma":"llevar","pos":null,"source":null,"intervalDays":null,"occurredAtMs": T0 + 4000,"createdAtMs": T0 + 4000}]
+    });
+    send(&app, post("/v2/events", batch.clone())).await;
+    let (_, cached_report) = send(&app, get("/v2/words/es/report")).await;
+    let (_, cached_buckets) = send(&app, get("/v2/words/es/buckets")).await;
+
+    // A second instance that has never folded: same store contents, cold cache.
+    let fresh = app_with_state().0;
+    send(&fresh, post("/v2/events", batch)).await;
+    let (_, fresh_report) = send(&fresh, get("/v2/words/es/report")).await;
+    let (_, fresh_buckets) = send(&fresh, get("/v2/words/es/buckets")).await;
+
+    assert_eq!(cached_report, fresh_report, "report must be unchanged by the cache");
+    assert_eq!(cached_buckets, fresh_buckets, "buckets must be unchanged by the cache");
+}

@@ -324,10 +324,16 @@ pub fn report_over(
     actions: &[LearningAction],
     lemmatize: impl Fn(&TokenEncounter) -> Option<String>,
 ) -> BucketReport {
-    let aggs = aggregate(lang, encounters, actions, lemmatize);
+    report_from_aggs(&aggregate(lang, encounters, actions, lemmatize))
+}
 
+/// [`report_over`] over aggregates the caller already holds — the SV-26 cached
+/// path. `report_over` delegates here, so there is one implementation of the
+/// bucket rules, not two that drift.
+pub fn report_from_aggs(aggs: &HashMap<String, LemmaAgg>) -> BucketReport {
     let mut report = BucketReport { new: Vec::new(), word_box: Vec::new() };
     for (lemma, agg) in aggs {
+        let lemma = lemma.clone();
         let bucket = classify(agg.latest_known_at, agg.latest_box_at, agg.exposures);
         let exposure_days = agg.exposure_days.len() as u64;
         let summary = LemmaSummary {
@@ -384,12 +390,17 @@ pub fn inventory_over(
     actions: &[LearningAction],
     lemmatize: impl Fn(&TokenEncounter) -> Option<String>,
 ) -> Vec<LemmaEntry> {
-    let mut out: Vec<LemmaEntry> = aggregate(lang, encounters, actions, lemmatize)
-        .into_iter()
+    inventory_from_aggs(&aggregate(lang, encounters, actions, lemmatize))
+}
+
+/// [`inventory_over`] over aggregates the caller already holds (SV-26).
+pub fn inventory_from_aggs(aggs: &HashMap<String, LemmaAgg>) -> Vec<LemmaEntry> {
+    let mut out: Vec<LemmaEntry> = aggs
+        .iter()
         .filter_map(|(lemma, agg)| {
             let bucket = classify(agg.latest_known_at, agg.latest_box_at, agg.exposures)?;
             Some(LemmaEntry {
-                lemma,
+                lemma: lemma.clone(),
                 bucket,
                 exposures: agg.exposures,
                 exposure_days: agg.exposure_days.len() as u64,
@@ -415,11 +426,13 @@ pub fn buckets_over(
     actions: &[LearningAction],
     lemmatize: impl Fn(&TokenEncounter) -> Option<String>,
 ) -> HashMap<String, Bucket> {
-    aggregate(lang, encounters, actions, lemmatize)
-        .into_iter()
-        .filter_map(|(lemma, agg)| {
-            classify(agg.latest_known_at, agg.latest_box_at, agg.exposures).map(|b| (lemma, b))
-        })
+    buckets_from_aggs(&aggregate(lang, encounters, actions, lemmatize))
+}
+
+/// [`buckets_over`] over aggregates the caller already holds (SV-26).
+pub fn buckets_from_aggs(aggs: &HashMap<String, LemmaAgg>) -> HashMap<String, Bucket> {
+    aggs.iter()
+        .filter_map(|(lemma, agg)| agg.bucket().map(|b| (lemma.clone(), b)))
         .collect()
 }
 
