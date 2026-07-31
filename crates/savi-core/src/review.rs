@@ -375,7 +375,7 @@ impl PairState {
 }
 
 /// One card of a lemma: its per-sense states in one direction.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct LemmaCards {
     /// sense_key → state.
     pub senses: HashMap<String, PairState>,
@@ -404,7 +404,7 @@ pub struct EncounterRef {
 }
 
 /// The replayed deck for one (lang, direction-agnostic) event history.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Deck {
     /// (lemma, direction) → cards.
     pub cards: HashMap<(String, Direction), LemmaCards>,
@@ -460,7 +460,11 @@ impl Deck {
             Rev(&'a ReviewEvent),
         }
         let mut timeline: Vec<(i64, Ev)> = Vec::new();
-        for e in encounters.iter().filter(|e| e.lang == lang) {
+        // SV-28: collapse the pre-fix extension's 100 ms poll-loop bursts
+        // (immutable history) so a line shown once folds once — phantom
+        // repeats would otherwise compound straight into memory stability.
+        let encounters = crate::encounter::collapse_watch_bursts(encounters);
+        for e in encounters.into_iter().filter(|e| e.lang == lang) {
             if matches!(
                 e.encounter_context,
                 EncounterContext::ReviewComprehension | EncounterContext::ReviewProduction
@@ -1237,6 +1241,31 @@ mod tests {
     /// mode rather than re-syncing it.
     fn w() -> DepthWeights {
         DepthWeights::default()
+    }
+
+    #[test]
+    fn watch_line_burst_folds_as_one_encounter() {
+        // SV-28: 10 Hz poll-loop bursts (same watch: line source, ~100 ms
+        // apart) are already immutable in the log; the fold must treat a burst
+        // as the single display it was, or the phantom repeats compound into
+        // absurd stability ("recall 100%" for words met once).
+        let watch = |at: i64| {
+            let mut e = enc("sos", EncounterContext::Bare, None, at);
+            e.source = Some("watch:netflix:80220494:1011605".into());
+            e
+        };
+        let burst: Vec<TokenEncounter> = (0..3000).map(|i| watch(i * 100)).collect();
+        let single = vec![watch(3000 * 100 - 100)];
+
+        let from_burst = Deck::fold("es", &burst, &[], w(), identity);
+        let from_single = Deck::fold("es", &single, &[], w(), identity);
+        assert_eq!(from_burst, from_single, "a burst must fold exactly like its last report");
+
+        // Distinct displays of the same line (seek back a minute later) still
+        // both count.
+        let two = vec![watch(0), watch(60_000)];
+        let from_two = Deck::fold("es", &two, &[], w(), identity);
+        assert_ne!(from_two, Deck::fold("es", &[watch(60_000)], &[], w(), identity));
     }
 
     // ---- FSRS base math -------------------------------------------------
