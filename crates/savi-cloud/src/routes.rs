@@ -884,8 +884,17 @@ pub(crate) async fn projections(
 ) -> Result<Arc<crate::deck_cache::Projections>, ApiError> {
     let now = now_ms();
     if let Some(cached) = state.deck_cache.get(user, lang, now) {
+        // Memory hits are SILENT, and deliberately so: `POST /v2/gloss` calls
+        // this once per subtitle line, so logging them would bury everything
+        // else. Silence here means the cache is doing its job — any line below
+        // means a read paid for something.
         return Ok(cached);
     }
+    // How a read was served, and what it cost. Answers "why did the Words tab
+    // take 15 seconds?" by looking instead of guessing — the same reason the
+    // gloss path explains itself. One line per non-memory read, so a normal
+    // browsing session is quiet.
+    let started = std::time::Instant::now();
 
     // Cold start: memory is empty (a Cloud Run start, deploy, or scale-to-zero)
     // but the fold may be on disk. Restoring it turns a full history replay
@@ -900,7 +909,12 @@ pub(crate) async fn projections(
             .lemma_state_load(user, lang, crate::lemma_state::PROJECTION_VERSION)
             .await
         {
+            let restored = saved.rows.len();
             let (deck, aggs) = crate::lemma_state::assemble(saved.rows);
+            eprintln!(
+                "savi: projections {lang} — restored {restored} lemmas from lemma_state ({:?})",
+                started.elapsed()
+            );
             state.deck_cache.put(
                 user,
                 lang,
@@ -939,6 +953,10 @@ pub(crate) async fn projections(
 
         if complete && in_order {
             if new_rows == 0 {
+                eprintln!(
+                    "savi: projections {lang} — delta: no new events ({:?})",
+                    started.elapsed()
+                );
                 // Nothing new — just re-stamp so the TTL recheck backs off.
                 return Ok(state.deck_cache.put(
                     user,
@@ -967,6 +985,10 @@ pub(crate) async fn projections(
                     savi_core::vocab::aggregate_into(&mut aggs, lang, encs, acts, |_| None);
                 }
             }
+            eprintln!(
+                "savi: projections {lang} — delta: {new_rows} new events ({:?})",
+                started.elapsed()
+            );
             return Ok(state.deck_cache.put(
                 user,
                 lang,
@@ -1000,6 +1022,11 @@ pub(crate) async fn projections(
     // path's completeness guard compares against, so they must agree.
     let rows = all.total_rows;
     let max_at = latest_instant(encs, acts, revs);
+    eprintln!(
+        "savi: projections {lang} — FULL FOLD of {rows} events ({:?}) — \
+         expected only on a cold start, a rebuild, or an out-of-order batch",
+        started.elapsed()
+    );
     let projections =
         state.deck_cache.put(user, lang, deck, aggs, all.max_seq, rows, max_at, now);
     // Written in the BACKGROUND, never in the request path. Persisting a real
@@ -1041,12 +1068,24 @@ async fn persist(
         folded_rows: projections.folded_rows,
         max_occurred_at_ms: projections.max_occurred_at_ms,
     };
-    if let Err(e) = state
+    let rows = saved.rows.len();
+    let started = std::time::Instant::now();
+    match state
         .store
         .lemma_state_save(user, lang, &saved, crate::lemma_state::PROJECTION_VERSION)
         .await
     {
-        eprintln!("savi: lemma_state save failed for {lang} (cache only, read still served): {e}");
+        // Logged on SUCCESS too, not just failure: this write is what turns
+        // the next cold start into a row read instead of a full fold, and it
+        // had never once landed — so "did it persist?" needs an answer that
+        // isn't the absence of an error.
+        Ok(()) => eprintln!(
+            "savi: lemma_state saved {rows} lemmas for {lang} ({:?})",
+            started.elapsed()
+        ),
+        Err(e) => {
+            eprintln!("savi: lemma_state save failed for {lang} (cache only, read still served): {e}")
+        }
     }
 }
 
