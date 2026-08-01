@@ -174,9 +174,20 @@ pub fn episode_gist(cloud: &Cloud, cache_dir: &Path, lines: &[String]) -> Option
         return Some(cached);
     }
     let prompt = build_gist_prompt(&condense_transcript(lines));
-    let gist = call_cloud(cloud, user_message(&prompt), MAX_TOKENS, "quality")?.text.trim().to_string();
+    let reply = call_cloud(cloud, user_message(&prompt), MAX_TOKENS, "quality")?;
+    let gist = reply.text.trim().to_string();
     if gist.is_empty() {
         return None;
+    }
+    // Same rule as `explain_word`: show it, never persist it. This one matters
+    // more, not less — unlike an explanation (which fails one word at a time),
+    // the gist is fed into `build_explain_prompt`, `build_segment_prompt` and
+    // `build_prompt`, so a cached fragment silently degrades the context of
+    // every explain, segment and enrichment call for this episode, forever.
+    // `gist_cache_key` is derived from the transcript, so the bad key is stable.
+    if reply.truncated {
+        eprintln!("savi ai: episode gist hit the {MAX_TOKENS}-token ceiling — returning it uncached");
+        return Some(gist);
     }
     write_gist_cache(cache_dir, &key, &gist);
     Some(gist)
@@ -844,6 +855,50 @@ mod tests {
         let base = fake_cloud(reply);
         let cloud = Cloud { base_url: &base, jwt: "test-jwt" };
         explain_word(&cloud, cache, "なんて", None, "なんて言えばいい", &[], &[], None)
+    }
+
+    /// `episode_gist` needs >= 10 lines to get past its early return.
+    fn gist_against(reply: serde_json::Value, cache: &std::path::Path) -> Option<String> {
+        let base = fake_cloud(reply);
+        let cloud = Cloud { base_url: &base, jwt: "test-jwt" };
+        let lines: Vec<String> = (0..12).map(|i| format!("línea {i} del episodio")).collect();
+        episode_gist(&cloud, cache, &lines)
+    }
+
+    #[test]
+    fn a_truncated_episode_gist_is_returned_but_never_cached() {
+        // Worse than the explain case: the gist feeds build_explain_prompt,
+        // build_segment_prompt AND build_prompt, so a cached fragment degrades
+        // every AI call for the episode — and gist_cache_key is derived from the
+        // transcript, so the poisoned key is stable forever.
+        let cache = tempfile::tempdir().unwrap();
+        let out = gist_against(
+            serde_json::json!({
+                "text": "A detective drama set in Osaka. The lead is",
+                "provider": "openrouter", "model": "qwen", "truncated": true
+            }),
+            cache.path(),
+        );
+        assert_eq!(out.as_deref(), Some("A detective drama set in Osaka. The lead is"));
+        assert!(
+            cached_files(cache.path()).is_empty(),
+            "a truncated gist must leave the cache untouched, got {:?}",
+            cached_files(cache.path())
+        );
+    }
+
+    #[test]
+    fn a_complete_episode_gist_is_cached() {
+        let cache = tempfile::tempdir().unwrap();
+        let out = gist_against(
+            serde_json::json!({
+                "text": "A complete three-sentence summary of the episode.",
+                "provider": "openrouter", "model": "qwen", "truncated": false
+            }),
+            cache.path(),
+        );
+        assert_eq!(out.as_deref(), Some("A complete three-sentence summary of the episode."));
+        assert_eq!(cached_files(cache.path()).len(), 1, "the finished gist is cached");
     }
 
     #[test]

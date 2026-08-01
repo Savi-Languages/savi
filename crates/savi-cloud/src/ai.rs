@@ -548,6 +548,16 @@ fn run_chat(
                     truncated: completion.truncated,
                 });
             }
+            if completion.truncated {
+                // Empty AND truncated: the whole budget went to reasoning tokens
+                // before any answer was emitted (a thinking model like
+                // gemini-2.5-flash on a tight ceiling — the most likely way a
+                // low `max_tokens` actually bites). The ceiling is still ours, so
+                // the next provider has nothing better to offer; falling through
+                // here would burn the entire chain for exactly the reason the
+                // branch above refuses to. Stop and let the caller fall back.
+                return None;
+            }
         }
     }
     None
@@ -917,6 +927,35 @@ mod tests {
         let out = run_chat(&fake, &chain(), &msgs(), 100).unwrap();
         assert_eq!(out.provider, "openrouter");
         assert_eq!(fake.chat_calls(), vec!["openrouter"], "must not try the next provider");
+    }
+
+    #[test]
+    fn run_chat_does_not_burn_the_chain_when_truncation_ate_the_whole_budget() {
+        // A thinking model can spend the entire ceiling on reasoning tokens and
+        // emit NO text. That is still "the ceiling is ours", so the chain must
+        // stop — the `!text.is_empty()` guard alone would let it fall through
+        // and burn every remaining provider for precisely the reason the
+        // non-empty branch refuses to.
+        let fake = FakeLlm::new()
+            .with_truncated_chat("openrouter", "")
+            .with_chat("groq", Ok("complete answer"));
+        assert!(run_chat(&fake, &chain(), &msgs(), 100).is_none());
+        assert_eq!(fake.chat_calls(), vec!["openrouter"], "must not try the next provider");
+    }
+
+    #[test]
+    fn an_empty_untruncated_reply_still_falls_through() {
+        // A provider that simply returned nothing (not a budget problem) is a
+        // failure of THAT provider — the next one may well answer.
+        let fake = FakeLlm::new().with_chat("openrouter", Ok("")).with_chat("groq", Ok("answer"));
+        let out = run_chat(&fake, &chain(), &msgs(), 100).unwrap();
+        assert_eq!(out.provider, "groq");
+    }
+
+    #[test]
+    fn completion_constructors_match_struct_literals() {
+        assert_eq!(Completion::finished("done"), Completion { text: "done".into(), truncated: false });
+        assert_eq!(Completion::truncated("cut"), Completion { text: "cut".into(), truncated: true });
     }
 
     #[test]

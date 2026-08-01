@@ -41,7 +41,9 @@ Path params: None. Query params: None. JSON body:
 
 `true` when the serving provider stopped because it ran out of budget rather than because it finished: OpenAI-compatible `finish_reason: "length"`, Anthropic `stop_reason: "max_tokens"`. An absent or unrecognized stop reason reads as **finished** — a false positive (never caching anything) costs far more than a false negative (one uncached answer).
 
-The truncated text is still returned, and the chain does **not** fall through to the next provider: the ceiling is the caller's `maxTokens`, so every provider would hit it — retrying would just burn quota to produce another fragment.
+A truncated reply that produced text is still returned, and the chain does **not** fall through to the next provider: the ceiling is the caller's `maxTokens`, so every provider would hit it — retrying would just burn quota to produce another fragment.
+
+The same reasoning covers the **empty** truncated case, which is how a tight ceiling most often bites: a thinking model can spend the whole budget on reasoning tokens and emit no answer at all. That also stops the chain, but there is nothing to return, so the endpoint responds `502` and the caller falls back — rather than burning every remaining provider on a budget none of them can fit.
 
 **Callers that persist a completion must not cache a truncated one.** These caches have no TTL and no invalidation, so writing a fragment makes a transient budget overrun permanent. The daemon's `explain_word` shows a truncated explanation but skips the cache write, so the next tap retries. Clients written against a cloud build predating this field see it absent, which correctly reads as finished.
 
