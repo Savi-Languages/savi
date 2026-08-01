@@ -67,7 +67,7 @@ The trade this makes explicit: gains stop being freely re-derivable at read time
 
 Bump it when **any input to the fold changes meaning**: the analyzer or its lemmatization table, `DepthWeights`, the FSRS weights, `MATURE_STABILITY_DAYS`, or the stopword list. Rows stamped with an older version are ignored and re-folded.
 
-Currently **3**. History: 1 → the original JSONB shape; 2 → migration 0015's relational columns; 3 → migration 0016's bucket-entry instants, which older rows cannot supply at all (a restored projection without them reports every gain as zero — silent wrongness, which is precisely what this version converts into a rebuild).
+Currently **4**. History: 1 → the original JSONB shape; 2 → migration 0015's relational columns; 3 → migration 0016's bucket-entry instants, which older rows cannot supply at all (a restored projection without them reports every gain as zero — silent wrongness, which is precisely what this version converts into a rebuild); 4 → the ES lemmatization fix, which changes the **lemma** every row is keyed by.
 
 This is a real trade, not a formality. Today a projection change re-derives for free — un-stopwording nine words (v0.16.0) fixed every affected lemma with no migration, because Level 2 is recomputed at read time. A stored fold would silently keep the old answer. The version check turns *silently stale* into *rebuilt*.
 

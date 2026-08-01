@@ -212,7 +212,33 @@ pub async fn post_gloss(
         // asks about ~10 words, not the user's entire deck.
         let marked_known =
             aggs.get(&lemma).and_then(|a| a.bucket()) == Some(savi_core::vocab::Bucket::Known);
-        if marked_known || p >= threshold {
+        // DURABILITY GATE. Retrievability alone is not knowledge.
+        //
+        // Founder report: `arreglar`, `iglesia`, `pastor`, `cortar`, `metió` —
+        // all unglossed, all incomprehensible, all first met minutes earlier in
+        // the same episode. A passive encounter seeds a card anchored at that
+        // instant, so `retrievability` is ~0.999 immediately afterwards and
+        // clears any threshold in (0,1). The word was suppressed exactly when
+        // it was newest, and re-suppressed on every repeat.
+        //
+        // The words-distribution chart hit this and fixed it the same way, and
+        // its docs already say why: *"a word met five minutes ago read as
+        // known"*. Retrievability answers "could you recall this right now",
+        // which right after hearing it is trivially yes and says nothing about
+        // whether the learner knows the word. Maturity — every presentable
+        // sense at stability >= MATURE_STABILITY_DAYS — answers the question
+        // actually being asked.
+        //
+        // The threshold keeps its job rather than losing it: among words the
+        // learner HAS learned, it decides how far recall may decay before a
+        // label comes back. So a mature word met yesterday stays clean, and one
+        // untouched for six months gets its gloss again.
+        //
+        // Strictly more conservative than the rule it replaces — it can only
+        // ADD glosses, never remove one. For a learning tool that is the right
+        // direction to be wrong in.
+        let learned = matches!(projections.deck.maturity_changed_at(&lemma), Some((true, _)));
+        if marked_known || (learned && p >= threshold) {
             out.push(GlossWord {
                 word: word.clone(),
                 lemma: Some(lemma),

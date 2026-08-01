@@ -55,7 +55,14 @@ use serde::{Deserialize, Serialize};
 /// a restored projection with no entry instants reports every gain as zero.
 /// That is silent wrongness, which is precisely what this version exists to
 /// convert into a rebuild. The next read after deploy pays one full fold.
-pub const PROJECTION_VERSION: i32 = 3;
+///
+/// **4** — the ES lemmatization table changed meaning. A form that is also a
+/// lemma in its own right now competes for itself, so 179 of the 1,200
+/// commonest Spanish words stop being filed under a verb they merely conjugate
+/// to (`casa` under `casar`, `agua` under `aguar`). Lemmas are the KEY of every
+/// stored row, so this is the case the version exists for: the old rows are not
+/// stale, they are filed under names that no longer exist.
+pub const PROJECTION_VERSION: i32 = 4;
 
 /// One lemma's complete folded state — the row shape of `lemma_state`.
 #[derive(Serialize, Deserialize, Clone)]
