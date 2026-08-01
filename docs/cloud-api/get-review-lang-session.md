@@ -34,6 +34,7 @@ Example: `GET /v2/review/es/session?size=20&mode=comprehension`
       "lemma": "llevar",
       "direction": "comprehension",
       "urgency": 1.83,
+      "exploration": false,
       "senses": [
         { "senseKey": "carry", "gloss": "to carry", "generated": false, "urgency": 1.83, "retrievability": 0.41 },
         { "senseKey": "wear",  "gloss": "to wear",  "generated": false, "urgency": 0.92, "retrievability": 0.66 }
@@ -67,12 +68,13 @@ Example: `GET /v2/review/es/session?size=20&mode=comprehension`
   - **Preferring a candidate that resolves is the CLIENT's job.** The server cannot know which sources address a retrievable line — `ambient:Spotify` names none — so it emits all of them in order and leaves the choice to whoever can actually resolve them.
   - `source` is the encounter's provenance verbatim; the server does not interpret it. **Two shapes address a line**, written by different capture paths: `episode:<libraryId>:line:<n>` (the re-listen player and the daemon's line routes) and `watch:<platformId>:<lineStartMs>` (the extension, live while watching — at that moment no library episode exists yet, so it can only name the platform id and the line's media time). `ambient:<app>` addresses none. A client that handles only the first shape shows a line on almost nothing, since watching is where most encounters come from.
   - **The line TEXT is deliberately not served here.** It lives in the episode sidecar, which the client already resolves for playback — the daemon on desktop, Drive on web (`resolveSidecar`). Storing transcript snippets server-side is a sensitivity tier of its own (hard constraint #2) and would only ever cover encounters recorded after the change; a pointer costs nothing and works across the whole history. A client that cannot resolve the source simply shows the card without a line.
+- `exploration` (SV-23) = this card was drawn by the **exploration slice** rather than by urgency. 10% of each session (`savi_core::review::EXPLORATION_SHARE`) is sampled uniformly from the whole reviewable vocabulary — including words the model is confident about, which urgency ranking would never surface. Exploration cards sit at the END of the returned list. Clients need do nothing special with the flag; it exists so the resulting ratings can be identified as an unbiased subsample. Membership is a pure function of `(user, epoch-day, lemma)` via `is_exploration_pick`, so it is recomputable after the fact and is deliberately NOT stored on the review event.
 - `urgency` = retention benefit lost by deferring the review to the expected alternate time (`backlog/(throughput·2)` days out). Word urgency = max over its senses. See the algorithm doc for the derivation.
 - Grammar words never appear (the analyzer's reportable-lemma filter drops them at replay); Spanish proper nouns are excluded by the capitalization heuristic (`>80%` uppercase-initial surfaces); Japanese proper nouns by the analyzer (`固有名詞`).
 
 ## Behaviour
 
-Replays the user's `token_encounters` (bare/glossed/hover contexts) + `review_events` through `savi_core::review::Deck::fold`, ranks candidate words by urgency (near-ties around the size cutoff are seed-shuffled per user+day so borderline words rotate between sessions), and resolves each sense's display label from the most recent stored gloss. **Ratings do NOT post here** — the client writes a `ReviewEvent` + a paired `review_comprehension`/`review_production` `TokenEncounter` through [`POST /v2/events`](./post-events.md).
+Replays the user's `token_encounters` (bare/glossed/hover contexts) + `review_events` through `savi_core::review::Deck::fold`, withholds today's exploration-eligible lemmas, ranks the rest by urgency (near-ties around the size cutoff are seed-shuffled per user+day so borderline words rotate between sessions), then fills the remaining ~10% uniformly at random from the withheld set, and resolves each sense's display label from the most recent stored gloss. **Ratings do NOT post here** — the client writes a `ReviewEvent` + a paired `review_comprehension`/`review_production` `TokenEncounter` through [`POST /v2/events`](./post-events.md).
 
 ## Related
 

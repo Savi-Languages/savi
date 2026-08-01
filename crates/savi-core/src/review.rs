@@ -1426,6 +1426,13 @@ pub struct SessionCard {
     pub direction: Direction,
     pub urgency: f64,
     pub senses: Vec<SessionSense>,
+    /// This card was drawn by the **exploration slice**, not by urgency.
+    ///
+    /// See [`EXPLORATION_SHARE`]. The flag exists so the rating can be
+    /// identified later as part of an unbiased sample — every other rating in
+    /// the log was chosen by the scheduler's own beliefs, which makes the log
+    /// useless for checking whether those beliefs are right.
+    pub exploration: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -1441,6 +1448,48 @@ pub struct SessionSense {
 
 /// Deterministic xorshift64* — enough randomness for vicinity sampling
 /// without pulling a rand dependency into savi-core.
+/// Fraction of each session drawn uniformly at random instead of by urgency.
+///
+/// **Why a scheduler deliberately makes itself slightly worse.** Every rating
+/// in the log was produced by a card the scheduler chose, using urgency
+/// computed from the very memory state we want to check. That is a closed
+/// loop: if the model wrongly believes a class of words is known, it stops
+/// asking about them, so it never collects the evidence that would prove it
+/// wrong — and every future fit inherits the blind spot. More data does not
+/// dissolve this; sampling bias does not shrink with n, it just gets tighter
+/// error bars.
+///
+/// The fix is the standard one from bandit problems: spend a small, fixed
+/// share of each session on exploration. These cards are drawn uniformly from
+/// the whole reviewable vocabulary — including words the model is confident
+/// about, which urgency ranking would never surface — giving an unbiased
+/// subsample to validate against.
+///
+/// 10% costs very little (two cards in a twenty-card session) and is the only
+/// data in the log that can honestly answer "is the model right?".
+pub const EXPLORATION_SHARE: f64 = 0.10;
+
+/// Is this lemma in today's exploration slice?
+///
+/// A pure function of the session seed (which already encodes user ⊕ epoch-day)
+/// and the lemma, so membership is **recomputable after the fact** from
+/// `(user, day, lemma)` alone — no scheduling state, no model state.
+///
+/// FNV-1a rather than `DefaultHasher`: the standard library's hasher is
+/// explicitly not stable across releases, and a membership rule that silently
+/// changes under a compiler upgrade would invalidate every historical
+/// exploration rating. **Do not change this function.** Changing it, or
+/// [`EXPLORATION_SHARE`], re-partitions history and breaks the ability to
+/// identify past exploration ratings.
+pub fn is_exploration_pick(seed: u64, lemma: &str, share: f64) -> bool {
+    let mut h = seed ^ 0xcbf2_9ce4_8422_2325;
+    for b in lemma.as_bytes() {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    (h % 10_000) < (share.clamp(0.0, 1.0) * 10_000.0) as u64
+}
+
 struct Rng(u64);
 impl Rng {
     fn next(&mut self) -> u64 {
@@ -1471,6 +1520,11 @@ pub fn assemble_session(
     now_ms: i64,
     throughput_per_day: f64,
     seed: u64,
+    // `exploration_share`: fraction of the session drawn uniformly instead of
+    // by urgency. Pass EXPLORATION_SHARE in production; 0.0 disables it, for
+    // tests that assert on pure urgency ranking and for the SV-30 simulation,
+    // which models a scheduler rather than instrumenting one.
+    exploration_share: f64,
     exclude_lemma: impl Fn(&str) -> bool,
 ) -> Vec<SessionCard> {
     let mut backlog = 0usize;
@@ -1517,8 +1571,41 @@ pub fn assemble_session(
             direction,
             urgency: word_urgency,
             senses: sense_cards,
+            exploration: is_exploration_pick(seed, lemma, exploration_share),
         });
     }
+
+    // Split off the exploration slice BEFORE ranking.
+    //
+    // Eligible lemmas are withheld from urgency selection entirely, which is
+    // what makes membership decidable after the fact: a rating of an eligible
+    // lemma on that day can only have come from the exploration quota, so the
+    // analysis side needs nothing recorded beyond (user, day, lemma).
+    let quota = ((size as f64) * exploration_share).round() as usize;
+    let mut explore: Vec<SessionCard> = Vec::new();
+    if quota > 0 {
+        let (mut eligible, rest): (Vec<SessionCard>, Vec<SessionCard>) =
+            candidates.into_iter().partition(|c| c.exploration);
+        candidates = rest;
+        // Uniform draw over the WHOLE reviewable vocabulary — deliberately
+        // including words the model is confident about. Those are precisely
+        // the ones urgency would never surface, and precisely the ones whose
+        // outcomes tell us whether that confidence is earned.
+        eligible.sort_by(|a, b| a.lemma.cmp(&b.lemma));
+        let mut rng = Rng(seed ^ 0x5DEE_CE66_D9E4_1F03);
+        for i in (1..eligible.len()).rev() {
+            let j = (rng.next() % (i as u64 + 1)) as usize;
+            eligible.swap(i, j);
+        }
+        eligible.truncate(quota);
+        explore = eligible;
+    } else {
+        for c in candidates.iter_mut() {
+            c.exploration = false;
+        }
+    }
+    // The urgency half fills what the exploration slice did not claim.
+    let size = size.saturating_sub(explore.len());
 
     // Deterministic base order, then vicinity shuffle around the cut.
     candidates.sort_by(|a, b| {
@@ -1545,6 +1632,10 @@ pub fn assemble_session(
         }
     }
     candidates.truncate(size);
+    // Exploration cards ride at the end of the ranking rather than being
+    // interleaved: the caller presents in order, and a low-urgency word
+    // appearing mid-session would otherwise look like a ranking bug.
+    candidates.extend(explore);
     candidates
 }
 
@@ -1786,7 +1877,7 @@ pub fn word_standings(
     exclude_lemma: impl Fn(&str) -> bool,
 ) -> HashMap<String, WordStanding> {
     let all =
-        assemble_session(deck, direction, usize::MAX, now_ms, throughput_per_day, 0, exclude_lemma);
+        assemble_session(deck, direction, usize::MAX, now_ms, throughput_per_day, 0, 0.0, exclude_lemma);
     let mut out: HashMap<String, WordStanding> = all
         .into_iter()
         .map(|card| {
@@ -1865,6 +1956,9 @@ pub fn urgency_histogram(
         now_ms,
         throughput_per_day,
         0,
+        // The histogram describes the whole backlog, not a sitting: an
+        // exploration slice would silently drop 10% of the deck from it.
+        0.0,
         exclude_lemma,
     );
     let backlog = all
@@ -2338,14 +2432,14 @@ mod tests {
         }
         let deck = Deck::fold("es", &encounters, &[], w(), identity);
         let now = 40 * DAY_MS;
-        let session = assemble_session(&deck, Direction::Comprehension, 5, now, 20.0, 42, |_| false);
+        let session = assemble_session(&deck, Direction::Comprehension, 5, now, 20.0, 42, 0.0, |_| false);
         assert_eq!(session.len(), 5);
         // All selected are comprehension cards with 1 sense each.
         for card in &session {
             assert_eq!(card.direction, Direction::Comprehension);
             assert_eq!(card.senses.len(), 1);
         }
-        let session2 = assemble_session(&deck, Direction::Comprehension, 5, now, 20.0, 42, |_| false);
+        let session2 = assemble_session(&deck, Direction::Comprehension, 5, now, 20.0, 42, 0.0, |_| false);
         assert_eq!(session, session2, "same seed ⇒ deterministic");
     }
 
@@ -2389,7 +2483,7 @@ mod tests {
         // The list and the reviewer must not disagree about urgency — this is
         // the whole reason `word_standings` reuses `assemble_session` rather
         // than recomputing the model.
-        let session = assemble_session(&deck, Direction::Comprehension, 5, now, 20.0, 42, |_| false);
+        let session = assemble_session(&deck, Direction::Comprehension, 5, now, 20.0, 42, 0.0, |_| false);
         for card in &session {
             let s = standings.get(&card.lemma).expect("session card must be in the standings");
             assert!((s.urgency - card.urgency).abs() < 1e-12, "urgency must match exactly");
@@ -2478,7 +2572,7 @@ mod tests {
         let deck = Deck::fold("es", &encounters, &[], w(), identity);
         assert!(is_probable_proper_noun(&deck, "elena"));
         assert!(!is_probable_proper_noun(&deck, "nube"));
-        let session = assemble_session(&deck, Direction::Comprehension, 10, 10 * DAY_MS, 20.0, 1, |l| {
+        let session = assemble_session(&deck, Direction::Comprehension, 10, 10 * DAY_MS, 20.0, 1, 0.0, |l| {
             is_probable_proper_noun(&deck, l)
         });
         assert!(session.iter().all(|c| c.lemma != "elena"));
@@ -3257,6 +3351,120 @@ mod tests {
         }
     }
 
+    // ---- SV-23: the exploration slice --------------------------------------
+
+    /// A deck of `n` words, each met once, `days_ago` days before `now`.
+    fn deck_of(n: usize, now: i64) -> Deck {
+        let encs: Vec<TokenEncounter> = (0..n)
+            .flat_map(|i| {
+                // Two encounters so every card has real state, spaced so the
+                // urgency ranking has something to order by.
+                [
+                    enc(&format!("w{i}"), EncounterContext::Bare, None, (i as i64 % 20) * DAY_MS),
+                    enc(
+                        &format!("w{i}"),
+                        EncounterContext::Glossed,
+                        Some("meaning"),
+                        (i as i64 % 20) * DAY_MS + DAY_MS,
+                    ),
+                ]
+            })
+            .collect();
+        let _ = now;
+        Deck::fold("es", &encs, &[], DepthWeights::ANCHORED, identity)
+    }
+
+    #[test]
+    fn the_exploration_slice_is_about_a_tenth_of_the_session() {
+        let now = EPOCH + 60 * DAY_MS;
+        let deck = deck_of(400, now);
+        let session =
+            assemble_session(&deck, Direction::Comprehension, 20, now, 20.0, 7, 0.10, |_| false);
+
+        assert_eq!(session.len(), 20);
+        let explored = session.iter().filter(|c| c.exploration).count();
+        assert_eq!(explored, 2, "10% of 20");
+        assert!(session.iter().take(18).all(|c| !c.exploration));
+    }
+
+    #[test]
+    fn exploration_picks_are_not_the_urgent_ones() {
+        // The whole point: these must be words urgency ranking would NOT have
+        // surfaced. If the slice merely re-drew from the top of the ranking it
+        // would carry the same selection bias it exists to remove.
+        let now = EPOCH + 60 * DAY_MS;
+        let deck = deck_of(400, now);
+        let ranked =
+            assemble_session(&deck, Direction::Comprehension, 400, now, 20.0, 7, 0.0, |_| false);
+        let top: std::collections::HashSet<&str> =
+            ranked.iter().take(18).map(|c| c.lemma.as_str()).collect();
+
+        let session =
+            assemble_session(&deck, Direction::Comprehension, 20, now, 20.0, 7, 0.10, |_| false);
+        let picks: Vec<&SessionCard> = session.iter().filter(|c| c.exploration).collect();
+        assert!(!picks.is_empty());
+        assert!(
+            picks.iter().all(|c| !top.contains(c.lemma.as_str())),
+            "exploration drew from the urgency head: {:?}",
+            picks.iter().map(|c| &c.lemma).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn exploration_membership_is_recomputable_from_seed_and_lemma() {
+        // This is what makes the slice usable WITHOUT storing provenance: an
+        // analyst holding (user, day, lemma) can re-derive whether a rating was
+        // an exploration pick, because eligible lemmas are withheld from
+        // urgency selection and so could not have arrived any other way.
+        let now = EPOCH + 60 * DAY_MS;
+        let deck = deck_of(400, now);
+        let session =
+            assemble_session(&deck, Direction::Comprehension, 20, now, 20.0, 7, 0.10, |_| false);
+
+        for card in &session {
+            assert_eq!(
+                card.exploration,
+                is_exploration_pick(7, &card.lemma, 0.10),
+                "{} disagrees with the recomputed membership",
+                card.lemma
+            );
+        }
+    }
+
+    #[test]
+    fn the_exploration_hash_is_stable_and_roughly_uniform() {
+        // Pinned literals: this function partitions history, so a change to it
+        // silently re-labels every past exploration rating. If these fail,
+        // someone edited `is_exploration_pick` — that is the alarm, not a bug.
+        assert!(is_exploration_pick(7, "w0", 0.10));
+        assert!(is_exploration_pick(7, "w14", 0.10));
+        assert!(!is_exploration_pick(7, "w1", 0.10));
+        assert!(!is_exploration_pick(0, "casa", 0.10));
+
+        let hits = (0..10_000).filter(|i| is_exploration_pick(99, &format!("w{i}"), 0.10)).count();
+        assert!((900..1_100).contains(&hits), "expected ~1000 of 10000, got {hits}");
+
+        // Different days (the seed carries the epoch-day) re-partition.
+        let a: Vec<bool> = (0..200).map(|i| is_exploration_pick(1, &format!("w{i}"), 0.1)).collect();
+        let b: Vec<bool> = (0..200).map(|i| is_exploration_pick(2, &format!("w{i}"), 0.1)).collect();
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn a_zero_share_reproduces_pure_urgency_selection() {
+        // The simulation and the urgency histogram pass 0.0 and must be
+        // completely unaffected by this feature.
+        let now = EPOCH + 60 * DAY_MS;
+        let deck = deck_of(200, now);
+        let session =
+            assemble_session(&deck, Direction::Comprehension, 20, now, 20.0, 3, 0.0, |_| false);
+        assert_eq!(session.len(), 20);
+        assert!(session.iter().all(|c| !c.exploration));
+        // Ranking is monotone in urgency (the vicinity shuffle only reorders
+        // within ±5% of the cutoff, which cannot reach the head).
+        assert!(session[0].urgency >= session[19].urgency);
+    }
+
     // ---- SV-23: the bare split + the training seam -------------------------
 
     fn enc_from(surface: &str, source: &str, at: i64) -> TokenEncounter {
@@ -3495,11 +3703,35 @@ mod tests {
     // ---- SV-23: the weight vector ------------------------------------------
 
     #[test]
-    fn shipped_weights_file_parses_and_is_currently_anchored() {
-        // The shipped JSON is the ACTIVE vector. Until a fit is adopted it
-        // must equal ANCHORED — and when one is adopted, this assertion is the
-        // deliberate speed bump that makes the change visible in review.
-        assert_eq!(DepthWeights::default(), DepthWeights::ANCHORED);
+    fn shipped_weights_differ_from_anchored_only_where_a_fit_was_adopted() {
+        // The shipped JSON is the ACTIVE vector, and this test is the speed
+        // bump that makes every adoption visible in review: adding a fitted
+        // parameter REQUIRES editing this list, so a weight can never move
+        // without someone writing down that it moved.
+        //
+        // Adopted 2026-08-01 (SV-23): `passiveSeedStability` 0.4872 → 0.02.
+        // ANCHORED's value was `initial_stability(1)` — the model asserting
+        // that hearing a word once leaves it as strong as failing a review of
+        // it. See `data/depth_weights.json` for the evidence and for why 0.02
+        // rather than the optimizer's boundary value.
+        const ADOPTED: [&str; 1] = ["passiveSeedStability"];
+
+        let active = DepthWeights::default().to_array();
+        let anchored = DepthWeights::ANCHORED.to_array();
+        for (i, name) in DepthWeights::NAMES.iter().enumerate() {
+            if ADOPTED.contains(name) {
+                assert_ne!(
+                    active[i], anchored[i],
+                    "{name} is listed as adopted but still equals ANCHORED"
+                );
+            } else {
+                assert_eq!(
+                    active[i], anchored[i],
+                    "{name} moved without being listed in ADOPTED"
+                );
+            }
+        }
+        assert_eq!(DepthWeights::default().passive_seed_stability, 0.02);
     }
 
     #[test]
@@ -4148,8 +4380,8 @@ mod meaning_presented_tests {
     #[test]
     fn bare_exposure_presents_no_meaning() {
         let mut cards = LemmaCards::default();
-        cards.touch(None, None, 0.05, false, 0.0, AT, true);
-        cards.touch(None, None, 0.05, false, 0.0, AT + 60_000, true);
+        cards.touch(None, None, 0.05, false, 0.0, AT, true, DepthWeights::ANCHORED.passive_seed_stability);
+        cards.touch(None, None, 0.05, false, 0.0, AT + 60_000, true, DepthWeights::ANCHORED.passive_seed_stability);
 
         assert!(!cards.meaning_presented(), "hearing a form twice taught the form, not the meaning");
     }
@@ -4158,7 +4390,7 @@ mod meaning_presented_tests {
     #[test]
     fn a_glossed_encounter_presents_the_meaning() {
         let mut cards = LemmaCards::default();
-        cards.touch(Some("church"), Some("church"), 0.2, true, 0.0, AT, false);
+        cards.touch(Some("church"), Some("church"), 0.2, true, 0.0, AT, false, DepthWeights::ANCHORED.passive_seed_stability);
 
         assert!(cards.meaning_presented());
     }
@@ -4167,7 +4399,7 @@ mod meaning_presented_tests {
     #[test]
     fn a_review_presents_the_meaning() {
         let mut cards = LemmaCards::default();
-        cards.review("church", "church", 3, AT);
+        cards.review("church", "church", 3, AT, DepthWeights::ANCHORED.passive_seed_stability);
 
         assert!(cards.meaning_presented());
     }
@@ -4177,8 +4409,8 @@ mod meaning_presented_tests {
     #[test]
     fn later_bare_exposure_does_not_unpresent() {
         let mut cards = LemmaCards::default();
-        cards.touch(Some("church"), Some("church"), 0.2, true, 0.0, AT, false);
-        cards.touch(None, None, 0.05, false, 0.0, AT + 60_000, true);
+        cards.touch(Some("church"), Some("church"), 0.2, true, 0.0, AT, false, DepthWeights::ANCHORED.passive_seed_stability);
+        cards.touch(None, None, 0.05, false, 0.0, AT + 60_000, true, DepthWeights::ANCHORED.passive_seed_stability);
 
         assert!(cards.meaning_presented());
     }
@@ -4188,7 +4420,7 @@ mod meaning_presented_tests {
     #[test]
     fn an_empty_label_presents_nothing() {
         let mut cards = LemmaCards::default();
-        cards.touch(Some(""), Some(""), 0.2, true, 0.0, AT, false);
+        cards.touch(Some(""), Some(""), 0.2, true, 0.0, AT, false, DepthWeights::ANCHORED.passive_seed_stability);
 
         assert!(!cards.meaning_presented(), "a blank label is not a meaning");
     }

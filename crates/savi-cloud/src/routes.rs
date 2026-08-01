@@ -1373,9 +1373,21 @@ pub async fn get_review_session(
     let seed = (now.div_euclid(86_400_000) as u64) ^ fxhash(&user);
     let cards = {
         let deck_ref = &deck;
-        review::assemble_session(deck_ref, mode, size, now, throughput, seed, |lemma| {
-            review::is_probable_proper_noun(deck_ref, lemma)
-        })
+        // The exploration slice (SV-23): 10% of the session is drawn uniformly
+        // rather than by urgency, so the log contains a subsample that was NOT
+        // selected by the scheduler's own beliefs. Without it every rating is
+        // conditioned on the model being validated, and no amount of
+        // accumulated data can check whether those beliefs are right.
+        review::assemble_session(
+            deck_ref,
+            mode,
+            size,
+            now,
+            throughput,
+            seed,
+            review::EXPLORATION_SHARE,
+            |lemma| review::is_probable_proper_noun(deck_ref, lemma),
+        )
     };
     let (backlog_size, _) = review::urgency_histogram(&deck, mode, now, throughput, 1, |lemma| {
         review::is_probable_proper_noun(&deck, lemma)
