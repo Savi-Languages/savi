@@ -212,6 +212,36 @@ impl Dataset {
         &self.kept_ids
     }
 
+    /// review id → how many encounters of that lemma preceded the rating.
+    ///
+    /// The blunt question the model is supposed to answer: does meeting a word
+    /// more often actually make you likelier to recall it? If observed recall
+    /// is flat across these buckets, the exposure signal is not there to be
+    /// learned and no weighting of it can help.
+    pub fn prior_exposures(&self) -> HashMap<String, usize> {
+        let mut seen: HashMap<&str, usize> = HashMap::new();
+        let mut out = HashMap::new();
+        let mut timeline: Vec<(i64, Option<&TokenEncounter>, Option<&ReviewEvent>)> = Vec::new();
+        for e in &self.encounters {
+            timeline.push((e.occurred_at_ms, Some(e), None));
+        }
+        for r in self.reviews.iter().filter(|r| r.lang == self.lang) {
+            timeline.push((r.occurred_at_ms, None, Some(r)));
+        }
+        timeline.sort_by_key(|(at, _, _)| *at);
+        for (_, enc, rev) in timeline {
+            if let Some(e) = enc {
+                if let Some(l) = self.lemma_by_encounter.get(&e.id) {
+                    *seen.entry(l.as_str()).or_default() += 1;
+                }
+            }
+            if let Some(r) = rev {
+                out.insert(r.id.clone(), seen.get(r.lemma.as_str()).copied().unwrap_or(0));
+            }
+        }
+        out
+    }
+
     /// Support count per weight: how many kept examples have at least one
     /// encounter of the relevant kind in the card's prior history.
     ///

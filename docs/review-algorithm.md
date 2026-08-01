@@ -223,44 +223,67 @@ nothing clears the bar. Everything else keeps its ANCHORED value. Adoption
 needs a further gate: 5-fold cross-validation **grouped by card** must beat
 anchored by more than one standard error.
 
-### What the first run found (2026-07-31, 1,061 ratings, 615 usable)
+### What the first run found (2026-08-01, 1,114 ratings, 600 usable)
 
-The run **halts** rather than fitting: the anchored model scores 1.243 nats
-against a base-rate constant's 0.652. A model with the whole event history in
-front of it that loses to a single number has a problem no weight tuning
-fixes, so the harness reports and stops (`--force` fits anyway, for diagnosis,
-and still never adopts).
+The run **halts** rather than fitting: the anchored model scores 0.869 nats
+against a base-rate constant's 0.655. A model with the whole event history in
+front of it that loses to a single number has a problem no weight tuning fixes,
+so the harness reports and stops (`--force` fits anyway, for diagnosis, and
+still never adopts).
 
-The diagnosis is specific, and it is not the depth weights:
+Three distinct causes were found, in order of how much they mattered.
 
-- **Stability at review time is 0.49 days at p25, median AND p75** — the seed,
-  unmoved. Passive encounters cluster in time, each moves the anchor nearly to
-  now, so the next one sees `r ≈ 1` and `stability_increase → 1`. The spacing
-  effect is working exactly as designed, and the consequence is that the depth
-  weights are close to **inert** for the words the reviewer actually asks about.
-- **The dominant term is the seed**, which was hard-coded to
-  `initial_stability(1)` = 0.4872 days — the model asserting that hearing a word
-  once leaves it as strong as failing a review of it does. It is now the
-  eleventh fittable parameter, `passive_seed_stability`.
-- Freeing it moves cross-validated log-loss 1.243 → 0.913 (9.2 SE) and makes
-  73% of observations well calibrated (predicted 0.368 vs observed 0.387;
-  predicted 0.418 vs observed 0.411). It lands on the **floor of its range**,
-  which says the data wants "lower still" — an interior optimum was not found,
-  so this is a direction, not a number.
-- The residual miscalibration sits entirely in cards with real graded history,
-  where FSRS's own 17 weights drive the prediction. Out of SV-23's scope by
-  explicit decision.
+**1. A card's own audio prompt was reinforcing it before its grade.** The
+reviewer writes a `ReviewAudio` encounter when it reads the card word aloud,
+timestamped a median of **4.0 s** before the rating, so it sorted ahead of the
+rating and reset the card's forgetting clock to "just now". 95 of the 97 reviews
+the model called at ~95% confidence had their audio played seconds earlier; the
+user recalled 28% of them. This is not the label leaking — it is the model
+treating *being prompted* as evidence of memory. `Deck::fold` now drops a
+`ReviewAudio` encounter that falls within `PROMPT_AUDIO_WINDOW_MS` before a
+rating of the same lemma, exactly as the paired `review_comprehension` /
+`review_production` encounters were already dropped. Playback outside a review
+is still real listening exposure and still counts. **Log-loss 1.243 → 0.869 from
+this fix alone**, and `review_audio`'s χ² fell from 174.8 to 0.00 — proof the
+weight had been patching a leak rather than measuring memory.
 
-Two open items this surfaced, neither actioned here:
+**2. The seed dominates, and it was ~7× too high.** Stability at review time is
+0.49 days at p25, median AND p75 — the seed, unmoved. Passive encounters cluster
+in time, each moves the anchor nearly to now, so the next sees `r ≈ 1` and
+`stability_increase → 1`; FSRS's spacing effect working as designed leaves the
+depth weights close to **inert**. The seed was hard-coded to
+`initial_stability(1)` — the model asserting that hearing a word once leaves it
+as strong as failing a review of it does. It is now the eleventh fittable
+parameter. Freeing it moves cross-validated log-loss 0.869 → 0.756 (5.2 SE) and
+calibrates first ratings almost exactly (predicted 0.384, observed 0.411). It
+lands on the **floor of its range**, so this is a direction, not a number.
 
-1. **`ReviewAudio` encounters are recorded at review time and land *before* the
-   rating in the fold's timeline**, so playing the card's audio reinforces the
-   card just before the grade for that same card is predicted. The fit drives
-   `review_audio` to 0, which may be patching that artifact rather than
-   measuring a memory effect.
-2. **Selection bias.** The reviewer picks low-urgency-adjusted words on purpose,
-   so this fit describes the words the scheduler chose to ask about, not all
-   passively-met words.
+**3. Passive exposure count does not predict recall in this dataset.** The blunt
+check, with no model involved — observed recall against prior encounters, first
+ratings only:
+
+| encounters | n | observed recall |
+| --- | --- | --- |
+| 0–2 | 237 | 0.422 |
+| 3–4 | 144 | 0.403 |
+| 5–7 | 26 | 0.423 |
+| 8–12 | 9 | 0.333 |
+| 13–20 | 4 | 0.250 |
+
+Flat, across the three well-populated buckets that hold 97% of the data. This is
+the assumption the whole depth-weight scheme rests on, and on this evidence it
+does not hold at the exposure volumes observed. Read it with its caveats: one
+user, 421 observations, a sample **selected by the scheduler's own urgency
+ranking**, and almost no coverage above 7 encounters. It is a reason to
+instrument the question properly, not to conclude that immersion does not work.
+
+**What is left.** After the seed fit, first ratings (421) improve 0.847 → 0.686
+while repeat ratings (179) are untouched at 0.920 — as they must be, since
+`apply_review` discards the seed the moment a card is first graded. That residual
+belongs to the pre-trained FSRS-17 vector, which SV-23 does not refit. And the
+fitted model is now well *calibrated* without being *discriminative*: it predicts
+the right average and cannot say which words you will know, which is what the
+flat exposure table above predicts it would do.
 
 ## Future work
 

@@ -17,6 +17,15 @@ use crate::event::now_ms;
 /// One epoch day in milliseconds.
 pub(crate) const DAY_MS: i64 = 86_400_000;
 
+/// How long before a rating a `ReviewAudio` encounter counts as that rating's
+/// PROMPT rather than as listening exposure (SV-23).
+///
+/// Measured on the real log: from a card's audio playback to its rating is 1.9 s
+/// at p10, 4.0 s at p50, 9.4 s at p90, and 160 of 161 land inside a minute.
+/// Two minutes is comfortably past the tail while staying far below any gap a
+/// deliberate re-listen would sit in.
+pub const PROMPT_AUDIO_WINDOW_MS: i64 = 120_000;
+
 /// Earliest instant an event may claim and still be believed: 2020-01-01.
 ///
 /// Not paranoia — a real bug produced 81 of these. The re-listen player sent a
@@ -921,6 +930,43 @@ impl Deck {
         // Stable sort: same-instant events keep stream order (encounters
         // before reviews only by construction of the Vec, which is fine).
         timeline.sort_by_key(|(at, _)| *at);
+
+        // Drop a card's own audio playback from the events that reinforce it
+        // before that same card is graded (SV-23).
+        //
+        // The reviewer writes a `ReviewAudio` encounter when it reads the card
+        // word aloud, timestamped a few seconds BEFORE the rating — measured
+        // median 4.0 s, p90 9.4 s. Sorted into the timeline it lands ahead of
+        // the rating and moves the card's anchor to "just now", so the model
+        // predicts near-certain recall for the very attempt that playback was
+        // part of. Measured on the real log: 95 of the 97 reviews the model
+        // called at ~95% confidence had their audio played seconds earlier, and
+        // the user recalled 28% of them.
+        //
+        // This is not the label leaking — it is the model treating *being
+        // prompted* as evidence of memory. The word read aloud IS the question.
+        // `review_comprehension` / `review_production` encounters are already
+        // skipped above for the same reason (the paired ReviewEvent carries the
+        // update); `ReviewAudio` reached the same trap by a different route.
+        //
+        // Only the playbacks tied to a rating are dropped. A replay the user
+        // asks for outside a review is real listening exposure and still counts.
+        {
+            let mut rating_times: HashMap<&str, Vec<i64>> = HashMap::new();
+            for (at, ev) in timeline.iter() {
+                if let Ev::Rev(r) = ev {
+                    rating_times.entry(r.lemma.as_str()).or_default().push(*at);
+                }
+            }
+            timeline.retain(|(at, ev)| match ev {
+                Ev::Enc(e, lemma) if e.encounter_context == EncounterContext::ReviewAudio => {
+                    !rating_times.get(lemma.as_str()).is_some_and(|times| {
+                        times.iter().any(|t| *t >= *at && *t - *at < PROMPT_AUDIO_WINDOW_MS)
+                    })
+                }
+                _ => true,
+            });
+        }
 
         // Bound as `deck` so the replay below reads identically whether it is
         // starting from empty or continuing an existing deck.
@@ -3284,6 +3330,72 @@ mod tests {
             "review_audio must reinforce on its own weight, got {}",
             state.stability
         );
+    }
+
+    #[test]
+    fn a_cards_own_audio_prompt_does_not_reinforce_it_before_its_grade() {
+        // The reviewer reads the word aloud ~4 s before the user rates. That
+        // playback is the QUESTION, not a study event, and must not move the
+        // card's anchor into the prediction for that same rating.
+        let mut audio = enc("hablar", EncounterContext::ReviewAudio, None, 10 * DAY_MS - 4_000);
+        audio.source = Some("review:session".into());
+        let encs = vec![
+            enc("hablar", EncounterContext::Bare, None, 0),
+            enc("hablar", EncounterContext::Bare, None, 2 * DAY_MS),
+            audio,
+        ];
+        let revs = vec![rev("hablar", "to speak", Direction::Comprehension, 1, 10 * DAY_MS)];
+
+        let with_prompt =
+            Deck::fold_with_observations("es", &encs, &revs, DepthWeights::ANCHORED, identity).1;
+        // The control: the identical log with the playback never recorded.
+        let without = Deck::fold_with_observations(
+            "es",
+            &encs[..2],
+            &revs,
+            DepthWeights::ANCHORED,
+            identity,
+        )
+        .1;
+
+        assert_eq!(
+            with_prompt[0].predicted_r, without[0].predicted_r,
+            "a card's own prompt audio must not change the prediction for that rating"
+        );
+        // And sanity: the prediction is a real decayed one, not ~1.0.
+        let r = with_prompt[0].predicted_r.unwrap();
+        assert!(r < 0.7, "expected 8 days of decay, got {r}");
+        assert!(with_prompt[0].elapsed_days.unwrap() > 7.0);
+    }
+
+    #[test]
+    fn audio_played_outside_a_review_is_still_real_listening_exposure() {
+        // Only playbacks tied to a rating are dropped. A replay the user asks
+        // for on its own is exposure and must keep counting.
+        let mut lone = enc("hablar", EncounterContext::ReviewAudio, None, 5 * DAY_MS);
+        lone.source = Some("review:session".into());
+        let encs = vec![enc("hablar", EncounterContext::Bare, None, 0), lone];
+        // The rating is a fortnight later — far outside the prompt window.
+        let revs = vec![rev("hablar", "to speak", Direction::Comprehension, 1, 19 * DAY_MS)];
+
+        let with_replay =
+            Deck::fold_with_observations("es", &encs, &revs, DepthWeights::ANCHORED, identity).1;
+        let without = Deck::fold_with_observations(
+            "es",
+            &encs[..1],
+            &revs,
+            DepthWeights::ANCHORED,
+            identity,
+        )
+        .1;
+
+        assert!(
+            with_replay[0].elapsed_days.unwrap() < without[0].elapsed_days.unwrap(),
+            "the day-5 playback should still have moved the anchor: {:?} vs {:?}",
+            with_replay[0].elapsed_days,
+            without[0].elapsed_days
+        );
+        assert!(with_replay[0].predicted_r.unwrap() > without[0].predicted_r.unwrap());
     }
 
     #[test]

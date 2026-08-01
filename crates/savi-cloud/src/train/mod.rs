@@ -80,10 +80,120 @@ pub struct TrainingReport {
     pub cv: Option<cv::CvResult>,
     pub calibration_anchored: Vec<CalibrationBin>,
     pub calibration_fitted: Vec<CalibrationBin>,
+    /// Fit quality split by whether the card had been graded before.
+    ///
+    /// The two halves are governed by different machinery and this is the only
+    /// place that shows it: a card's FIRST rating is predicted from state built
+    /// purely by passive encounters (depth weights + seed — SV-23's territory),
+    /// while a repeat rating is predicted from state the pre-trained FSRS-17
+    /// vector produced, which SV-23 explicitly does not refit. A fix that helps
+    /// one and not the other is doing exactly what it should.
+    pub by_history: Vec<HistorySplit>,
+    /// Observed recall against how many times the word had been encountered
+    /// before the rating — the raw signal, with no model in the way.
+    ///
+    /// This is the question underneath the whole feature: does more passive
+    /// exposure actually predict recall? If observed recall is flat across
+    /// these buckets there is nothing for any weighting scheme to find, and
+    /// that is a product finding, not a fitting problem.
+    pub by_exposure: Vec<ExposureBucket>,
     /// The vector recommended for `data/depth_weights.json`. Equals ANCHORED
     /// unless every gate passed.
     pub recommended: DepthWeights,
     pub adopt: bool,
+}
+
+/// Observed recall at a given amount of prior exposure.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExposureBucket {
+    pub min_encounters: usize,
+    pub max_encounters: usize,
+    pub n: usize,
+    pub observed_recall: f64,
+    pub mean_predicted: f64,
+}
+
+fn exposure_buckets(dataset: &Dataset, weights: DepthWeights) -> Vec<ExposureBucket> {
+    let exposures = dataset.prior_exposures();
+    let firsts: std::collections::HashSet<&String> = dataset
+        .examples()
+        .iter()
+        .filter(|e| e.prior_reviews == 0)
+        .map(|e| &e.review_id)
+        .collect();
+    let rows: Vec<(usize, f64, bool)> = dataset
+        .observe(weights)
+        .into_iter()
+        .filter(|o| firsts.contains(&o.review_id))
+        .filter_map(|o| {
+            let n = *exposures.get(&o.review_id)?;
+            Some((n, o.predicted_r?, o.recalled))
+        })
+        .collect();
+
+    [(0, 2), (3, 4), (5, 7), (8, 12), (13, 20), (21, usize::MAX)]
+        .into_iter()
+        .filter_map(|(lo, hi)| {
+            let inside: Vec<&(usize, f64, bool)> =
+                rows.iter().filter(|(n, _, _)| *n >= lo && *n <= hi).collect();
+            if inside.is_empty() {
+                return None;
+            }
+            let n = inside.len();
+            Some(ExposureBucket {
+                min_encounters: lo,
+                max_encounters: hi,
+                n,
+                observed_recall: inside.iter().filter(|(_, _, y)| *y).count() as f64 / n as f64,
+                mean_predicted: inside.iter().map(|(_, r, _)| r).sum::<f64>() / n as f64,
+            })
+        })
+        .collect()
+}
+
+/// One row of the first-rating vs repeat-rating breakdown.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistorySplit {
+    /// "first rating" (state is purely passive) or "repeat rating" (state came
+    /// out of a full FSRS update).
+    pub group: &'static str,
+    pub n: usize,
+    pub anchored: LossStats,
+    pub fitted: LossStats,
+}
+
+fn history_split(
+    dataset: &Dataset,
+    anchored: DepthWeights,
+    fitted: DepthWeights,
+) -> Vec<HistorySplit> {
+    let firsts: std::collections::HashSet<String> = dataset
+        .examples()
+        .iter()
+        .filter(|e| e.prior_reviews == 0)
+        .map(|e| e.review_id.clone())
+        .collect();
+
+    let split = |w: DepthWeights, want_first: bool| {
+        let preds: Vec<(f64, bool)> = dataset
+            .observe(w)
+            .into_iter()
+            .filter(|o| dataset.kept_ids().contains(&o.review_id))
+            .filter(|o| firsts.contains(&o.review_id) == want_first)
+            .filter_map(|o| o.predicted_r.map(|r| (r, o.recalled)))
+            .collect();
+        loss::evaluate(&preds)
+    };
+
+    [("first rating", true), ("repeat rating", false)]
+        .into_iter()
+        .map(|(group, want_first)| {
+            let a = split(anchored, want_first);
+            HistorySplit { group, n: a.n, anchored: a, fitted: split(fitted, want_first) }
+        })
+        .collect()
 }
 
 /// Percentiles of the two numbers a prediction is made from.
@@ -175,6 +285,8 @@ pub fn run(
         cv: None,
         calibration_anchored: loss::calibration(&anchored_preds, 10),
         calibration_fitted: Vec::new(),
+        by_history: history_split(dataset, anchored, anchored),
+        by_exposure: exposure_buckets(dataset, anchored),
         recommended: anchored,
         adopt: false,
     };
@@ -216,6 +328,7 @@ pub fn run(
     let fitted_preds = dataset.predictions(selection.weights, None);
     report.fitted = loss::evaluate(&fitted_preds);
     report.calibration_fitted = loss::calibration(&fitted_preds, 10);
+    report.by_history = history_split(dataset, anchored, selection.weights);
 
     let cv = cv::cross_validate(dataset, &free, 5, budget, budget.seed);
     // A halted run never adopts, however good the fit looks. The halt means we
@@ -272,6 +385,27 @@ impl TrainingReport {
             "  stability (days)      {:.2} / {:.2} / {:.2}",
             st.stability_p25, st.stability_median, st.stability_p75
         );
+
+        if !self.by_exposure.is_empty() {
+            let _ = writeln!(
+                s,
+                "\n── does more exposure predict recall? (first ratings only, no model) ──"
+            );
+            let _ = writeln!(s, "  {:<16} {:>6} {:>11} {:>11}", "encounters", "n", "observed", "predicted");
+            for b in &self.by_exposure {
+                let label = if b.max_encounters == usize::MAX {
+                    format!("{}+", b.min_encounters)
+                } else {
+                    format!("{}–{}", b.min_encounters, b.max_encounters)
+                };
+                let _ = writeln!(
+                    s,
+                    "  {:<16} {:>6} {:>11.3} {:>11.3}",
+                    label, b.n, b.observed_recall, b.mean_predicted
+                );
+            }
+        }
+
 
         let _ = writeln!(s, "\n── log-loss (nats, lower is better) ──");
         let _ = writeln!(s, "  base rate (constant)  {:.4}", self.base_rate.log_loss);
@@ -335,6 +469,34 @@ impl TrainingReport {
                 cv.improvement, cv.stderr, cv.z
             );
             let _ = writeln!(s, "  {}", cv.note);
+        }
+
+        if !self.by_history.is_empty() {
+            let _ = writeln!(s, "\n── first rating vs repeat rating ──");
+            let _ = writeln!(
+                s,
+                "  {:<15} {:>5} {:>22} {:>22}",
+                "", "n", "anchored (loss/pred)", "fitted (loss/pred)"
+            );
+            for h in &self.by_history {
+                let _ = writeln!(
+                    s,
+                    "  {:<15} {:>5} {:>14.4} {:>7.3} {:>14.4} {:>7.3}",
+                    h.group,
+                    h.n,
+                    h.anchored.log_loss,
+                    h.anchored.mean_prediction,
+                    h.fitted.log_loss,
+                    h.fitted.mean_prediction
+                );
+            }
+            for h in &self.by_history {
+                let _ = writeln!(
+                    s,
+                    "  {:<15} observed {:.3}",
+                    h.group, h.anchored.observed_rate
+                );
+            }
         }
 
         let _ = write!(s, "\n{}", render_calibration("anchored", &self.calibration_anchored));
