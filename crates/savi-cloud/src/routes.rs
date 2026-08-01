@@ -982,6 +982,48 @@ pub(crate) async fn projections(
     // failing falls through to a full re-fold rather than serving a deck that
     // disagrees with the log.
     if let Some(stale) = state.deck_cache.get_stale(user, lang) {
+        // Ask the cheap question first: has anything changed AT ALL?
+        //
+        // This is the warm read, and it is by far the commonest one — the TTL
+        // lapses far more often than the log moves. Answering it used to mean
+        // calling `streams_since`, which fetches every new event and runs a
+        // three-table `COUNT(*)`: five sequential round trips (a `DEALLOCATE
+        // ALL`, three selects, a count) to establish that nothing had happened.
+        // On a 299ms-RTT link that measured ~1.9s of pure latency moving zero
+        // rows, on every Words tab load past the 60-second TTL.
+        //
+        // A probe failure is NEVER fatal — fall through to the delta path,
+        // which is always correct, just slower.
+        if let Ok((max_seq, total_rows)) = state.store.event_watermark(user, lang).await {
+            // `total_rows` is the load-bearing half: the log is append-only, so
+            // an unchanged count means nothing was added. `max_seq` is checked
+            // too because it is free here, and `None` (no events in this
+            // language at all) must not be compared against a watermark that
+            // was never set.
+            let seq_unchanged = match max_seq {
+                Some(seq) => seq == stale.folded_through_seq,
+                None => true,
+            };
+            if total_rows == stale.folded_rows && seq_unchanged {
+                eprintln!(
+                    "savi: projections {lang} — unchanged at {total_rows} events \
+                     ({:?}, {:?} total)",
+                    stage.elapsed(),
+                    started.elapsed()
+                );
+                return Ok(state.deck_cache.put(
+                    user,
+                    lang,
+                    stale.deck.clone(),
+                    stale.aggs.clone(),
+                    stale.folded_through_seq,
+                    stale.folded_rows,
+                    stale.max_occurred_at_ms,
+                    now,
+                ));
+            }
+        }
+
         let delta = state.store.streams_since(user, lang, stale.folded_through_seq).await?;
         let (encs, acts, revs) = &delta.streams;
         let new_rows = (encs.len() + acts.len() + revs.len()) as i64;

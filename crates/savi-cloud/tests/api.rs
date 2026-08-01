@@ -1654,6 +1654,99 @@ async fn a_backdated_action_forces_a_rebuild_rather_than_a_misdated_entry() {
     );
 }
 
+/// A stale-but-unchanged fold must be revalidated WITHOUT fetching events.
+///
+/// The warm read is the commonest read: the 60-second TTL lapses far more often
+/// than the log moves, and an ingest in ANY language marks every language dirty
+/// (invalidation is per-user, because a batch may span languages). Both land
+/// here. Answering "has anything changed?" used to mean calling `streams_since`
+/// — every new event plus a three-table `COUNT(*)`, five sequential round trips
+/// to discover nothing had happened, ~1.9s of pure latency on a 299ms link.
+///
+/// Asserted on store calls, not on the body: a correct implementation that
+/// fetched everything returns exactly the same JSON.
+#[tokio::test]
+async fn revalidating_an_unchanged_fold_fetches_no_events() {
+    let store = Arc::new(InMemoryStore::default());
+    let (app, _) = app_sharing(store.clone());
+    const DAY: i64 = 86_400_000;
+    let now = savi_core::event::now_ms();
+
+    let (status, body) = send(
+        &app,
+        post(
+            "/v2/events",
+            serde_json::json!({
+                "encounters": [{
+                    "id":"w1","lang":"es","surface":"perro","reading":null,"pos":null,
+                    "source":null,"occurredAtMs": now - DAY, "createdAtMs": now - DAY
+                }]
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "seed failed: {body}");
+    send(&app, get("/v2/words/es/report")).await; // folds
+    let fetches = store.streams_since_calls();
+    assert!(fetches > 0, "the first fold must have fetched — else this proves nothing");
+
+    // A JAPANESE ingest. It stores rows, so it invalidates this user — every
+    // language — but nothing about `es` has changed.
+    let (status, _) = send(
+        &app,
+        post(
+            "/v2/events",
+            serde_json::json!({
+                "encounters": [{
+                    "id":"w2","lang":"ja","surface":"猫","reading":null,"pos":null,
+                    "source":null,"occurredAtMs": now, "createdAtMs": now
+                }]
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, after) = send(&app, get("/v2/words/es/report")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        store.streams_since_calls(),
+        fetches,
+        "an unchanged log must be revalidated by the watermark probe alone"
+    );
+    assert_eq!(after["wordBox"].as_array().map(Vec::len), Some(0), "and still answer correctly");
+    assert_eq!(after["new"].as_array().map(Vec::len), Some(1), "perro is still there: {after}");
+}
+
+/// …but a log that HAS moved must still be fetched. The probe is an
+/// optimisation for the unchanged case, never a reason to serve a stale fold.
+#[tokio::test]
+async fn revalidating_a_changed_fold_still_fetches_the_new_events() {
+    let store = Arc::new(InMemoryStore::default());
+    let (app, _) = app_sharing(store.clone());
+    let now = savi_core::event::now_ms();
+
+    let enc = |id: &str, at: i64| {
+        serde_json::json!({
+            "encounters": [{
+                "id": id, "lang":"es","surface":"perro","reading":null,"pos":null,
+                "source":null,"occurredAtMs": at, "createdAtMs": at
+            }]
+        })
+    };
+    send(&app, post("/v2/events", enc("c1", now - 86_400_000))).await;
+    send(&app, get("/v2/words/es/report")).await;
+    let fetches = store.streams_since_calls();
+
+    // A SECOND exposure of the same word: perro must move New → WordBox.
+    send(&app, post("/v2/events", enc("c2", now))).await;
+    let (_, after) = send(&app, get("/v2/words/es/report")).await;
+
+    assert!(store.streams_since_calls() > fetches, "new events must actually be fetched");
+    assert_eq!(after["new"].as_array().map(Vec::len), Some(0), "{after}");
+    assert_eq!(after["wordBox"].as_array().map(Vec::len), Some(1), "{after}");
+}
+
 /// One user's cached response must never be served to another.
 #[tokio::test]
 async fn the_distribution_cache_is_per_user() {

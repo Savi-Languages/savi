@@ -57,7 +57,7 @@ The trade this makes explicit: gains stop being freely re-derivable at read time
 | Column | Notes |
 | --- | --- |
 | `folded_through_seq` | Highest event `seq` folded in; the delta fold asks the store for everything above it. |
-| `folded_rows` | Events folded in. Cross-checked against the store's total to catch a row the `seq` scan could never see — `seq` comes from `nextval` at INSERT time, but a **lower-seq transaction can COMMIT after a higher one**, and gap detection can't help because `events_seq` is global across users, so one user's seqs are legitimately sparse. |
+| `folded_rows` | Events folded in. Cross-checked against the store's total to catch a row the `seq` scan could never see — `seq` comes from `nextval` at INSERT time, but a **lower-seq transaction can COMMIT after a higher one**, and gap detection can't help because `events_seq` is global across users, so one user's seqs are legitimately sparse. Also the load-bearing half of the warm read's revalidation: `Store::event_watermark` asks the log for `(max seq, total rows)` in one round trip, and an unchanged pair means the cached fold is still current without fetching a single event. |
 | `max_occurred_at_ms` | Latest instant folded in. A batch containing anything earlier breaks the delta fold's precondition (FSRS is path-dependent) and forces a rebuild. |
 | `projection_version` | See below. |
 

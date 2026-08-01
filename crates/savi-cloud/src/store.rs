@@ -364,6 +364,28 @@ pub trait Store: Send + Sync {
         after_seq: i64,
     ) -> anyhow::Result<StreamDelta>;
 
+    /// "Has anything changed?" asked DIRECTLY: `(highest seq, total rows)` for
+    /// this user+language, in ONE round trip transferring two numbers.
+    ///
+    /// `None` for the seq when the user has no events in this language at all —
+    /// distinct from seq 0, which is a real row.
+    ///
+    /// Exists because that question dominated the warm read path. A cached fold
+    /// still has to be checked against the log — with several Cloud Run
+    /// instances, memory alone cannot know whether a sibling ingested something
+    /// — and [`Self::streams_since`] answered it by fetching every new event
+    /// plus a three-table `COUNT(*)`: five sequential round trips to discover
+    /// that nothing had happened. Measured at ~1.9s on a 299ms-RTT link, all of
+    /// it latency, none of it data.
+    ///
+    /// The common case is "nothing new", so ask that first and fetch only when
+    /// the answer is yes.
+    async fn event_watermark(
+        &self,
+        user_id: &str,
+        lang: &str,
+    ) -> anyhow::Result<(Option<i64>, i64)>;
+
     /// The persisted Level-2 projection for `(user, lang)` (SV-26), or `None`
     /// when absent or stamped with a different `projection_version` — a code
     /// change to any fold input must re-fold rather than serve stale numbers.
@@ -589,6 +611,21 @@ struct Inner {
 #[derive(Default)]
 pub struct InMemoryStore {
     inner: Mutex<Inner>,
+    /// Calls to [`Store::streams_since`], for tests.
+    ///
+    /// The warm read path's whole point is to answer "has anything changed?"
+    /// WITHOUT fetching events, and that is invisible in a response body — a
+    /// correct implementation that fetched everything returns exactly the same
+    /// JSON. Counting the calls is what makes the guarantee observable, the
+    /// same reason `DeckCache` counts folds.
+    streams_since_calls: std::sync::atomic::AtomicU64,
+}
+
+impl InMemoryStore {
+    /// How many times a caller fetched events to bring a fold up to date.
+    pub fn streams_since_calls(&self) -> u64 {
+        self.streams_since_calls.load(std::sync::atomic::Ordering::Relaxed)
+    }
 }
 
 #[async_trait]
@@ -745,6 +782,7 @@ impl Store for InMemoryStore {
         lang: &str,
         after_seq: i64,
     ) -> anyhow::Result<StreamDelta> {
+        self.streams_since_calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let inner = self.inner.lock().unwrap();
         let mut max_seq = after_seq;
         let mut total_rows = 0i64;
@@ -782,6 +820,36 @@ impl Store for InMemoryStore {
             }
         }
         Ok(StreamDelta { streams: (encs, acts, revs), max_seq, total_rows })
+    }
+
+    async fn event_watermark(
+        &self,
+        user_id: &str,
+        lang: &str,
+    ) -> anyhow::Result<(Option<i64>, i64)> {
+        let inner = self.inner.lock().unwrap();
+        let mut max_seq: Option<i64> = None;
+        let mut total_rows = 0i64;
+        let mut note = |seq: i64| {
+            total_rows += 1;
+            max_seq = Some(max_seq.map_or(seq, |m: i64| m.max(seq)));
+        };
+        for (u, seq, e) in inner.encounters.iter() {
+            if u == user_id && e.lang == lang {
+                note(*seq);
+            }
+        }
+        for (u, seq, a) in inner.actions.iter() {
+            if u == user_id && a.lang == lang {
+                note(*seq);
+            }
+        }
+        for (u, seq, r) in inner.reviews.iter() {
+            if u == user_id && r.lang == lang {
+                note(*seq);
+            }
+        }
+        Ok((max_seq, total_rows))
     }
 
     async fn settings(&self, user_id: &str) -> anyhow::Result<BTreeMap<String, SettingRow>> {
@@ -1134,7 +1202,43 @@ mod pg {
     }
 
     impl PgStore {
+        /// A store whose pool holds at most ONE connection — for tests.
+        ///
+        /// The pooler's cap is on TOTAL clients across every process, and
+        /// `#[tokio::test]` gives each test its own runtime, so a shared pool
+        /// is not an option (its background tasks would die with the first
+        /// runtime to finish). Each test therefore connects for itself, and
+        /// `max_connections(5)` × N tests in parallel blows the cap: at eight
+        /// tests that is forty clients against a limit of fifteen, and the
+        /// tests that lose fail with errors about whatever they were doing
+        /// rather than about connections.
+        ///
+        /// One apiece keeps the whole suite under the cap with room for a dev
+        /// server alongside. Tests are sequential inside themselves, so a
+        /// single connection costs them nothing.
+        pub async fn connect_for_tests(database_url: &str) -> anyhow::Result<Self> {
+            Self::connect_with_pool_size(database_url, 1).await
+        }
+
+        /// Supabase's pooler caps TOTAL clients (session mode: `pool_size` 15,
+        /// shared across every process pointing at it). sqlx defaults to 10, so
+        /// one server plus one `cargo test` run is already 20 and the pooler
+        /// starts refusing connections outright:
+        ///
+        ///   `(EMAXCONNSESSION) max clients reached in session mode`
+        ///
+        /// which surfaces as unrelated 500s on whichever request loses the
+        /// race. Five leaves room for a dev server, a test run, and a psql
+        /// session at the same time. Background persists queue behind it rather
+        /// than opening more.
         pub async fn connect(database_url: &str) -> anyhow::Result<Self> {
+            Self::connect_with_pool_size(database_url, 5).await
+        }
+
+        async fn connect_with_pool_size(
+            database_url: &str,
+            max_connections: u32,
+        ) -> anyhow::Result<Self> {
             // Supabase's transaction-mode pooler multiplexes server backends,
             // which breaks sqlx's assumption that a prepared statement persists
             // on "its" connection. `statement_cache_capacity(0)` stops sqlx from
@@ -1143,21 +1247,8 @@ mod pg {
             // `DEALLOCATE ALL` (see `deallocate_all`) safe rather than a source
             // of "prepared statement does not exist" cache-staleness errors.
             let opts = PgConnectOptions::from_str(database_url)?.statement_cache_capacity(0);
-            // Supabase's pooler caps TOTAL clients (session mode: pool_size 15,
-            // shared across every process pointing at it). sqlx defaults to 10,
-            // so one server plus one `cargo test` run is already 20 and the
-            // pooler starts refusing connections outright:
-            //
-            //   (EMAXCONNSESSION) max clients reached in session mode
-            //
-            // which surfaces as unrelated 500s on whichever request loses the
-            // race. Five leaves room for a dev server, a test run, and a psql
-            // session at the same time. Background persists queue behind it
-            // rather than opening more.
-            let pool = PgPoolOptions::new()
-                .max_connections(5)
-                .connect_with(opts)
-                .await?;
+            let pool =
+                PgPoolOptions::new().max_connections(max_connections).connect_with(opts).await?;
             Ok(Self { pool })
         }
 
@@ -1618,6 +1709,41 @@ mod pg {
                 max_seq,
                 total_rows,
             })
+        }
+
+        async fn event_watermark(
+            &self,
+            user_id: &str,
+            lang: &str,
+        ) -> anyhow::Result<(Option<i64>, i64)> {
+            // ONE round trip, and deliberately NO `deallocate_all` before it.
+            //
+            // That call exists because Supabase's transaction pooler multiplexes
+            // backends and sqlx's NAMED prepared statements collide across them.
+            // `.persistent(false)` uses the unnamed statement instead, which
+            // cannot collide — so this query needs no slate-clearing, and the
+            // warm read path costs exactly one round trip rather than two.
+            //
+            // Both halves come from one statement because the point is the
+            // round trip, not the work: each is an index-only scan the server
+            // does in single-digit milliseconds, while a second trip to ask the
+            // other half would cost a full RTT.
+            let row: (Option<i64>, i64) = sqlx::query_as(
+                "SELECT GREATEST(
+                          (SELECT MAX(seq) FROM token_encounters WHERE user_id = $1 AND lang = $2),
+                          (SELECT MAX(seq) FROM learning_actions  WHERE user_id = $1 AND lang = $2),
+                          (SELECT MAX(seq) FROM review_events     WHERE user_id = $1 AND lang = $2)
+                        ),
+                        (SELECT COUNT(*) FROM token_encounters WHERE user_id = $1 AND lang = $2)
+                      + (SELECT COUNT(*) FROM learning_actions  WHERE user_id = $1 AND lang = $2)
+                      + (SELECT COUNT(*) FROM review_events     WHERE user_id = $1 AND lang = $2)",
+            )
+            .bind(user_id)
+            .bind(lang)
+            .persistent(false)
+            .fetch_one(&self.pool)
+            .await?;
+            Ok(row)
         }
 
         async fn sessions(
