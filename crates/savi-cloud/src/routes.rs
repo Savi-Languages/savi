@@ -493,7 +493,17 @@ pub async fn get_words_distribution(
         return Err(ApiError::not_implemented("no frequency list for this language"));
     };
 
+    // The GAINS half's full-log fetch — UNCACHED and unlogged until now, and
+    // the prime suspect for a Words tab that takes 20s while its projection
+    // line reports 1.5s. Timed separately so the answer stops being a guess.
+    let gains_fetch = std::time::Instant::now();
     let (encs, acts, reviews) = state.store.streams(&user, &lang).await?;
+    eprintln!(
+        "savi: distribution {lang} — gains fetched {} events ({:?}) — UNCACHED, \
+         folds 4 prefixes at past cutoffs",
+        encs.len(),
+        gains_fetch.elapsed()
+    );
     // The banding half reads the SHARED fold (SV-26), which is also what makes
     // it literally the same projection the words report uses — the two screens
     // now cannot disagree about a lemma's bucket even in principle.
@@ -1486,6 +1496,7 @@ pub async fn get_words_list(
     Path(lang): Path<String>,
     axum::extract::Query(q): axum::extract::Query<WordListQuery>,
 ) -> ApiResult<Json<WordListResponse>> {
+    let handler_started = std::time::Instant::now();
     let limit = q.limit.unwrap_or(20).clamp(1, 200);
     let offset = q.offset.unwrap_or(0);
     let bucket_filter = match q.bucket.as_deref() {
@@ -1581,6 +1592,7 @@ pub async fn get_words_list(
 
     let total = rows.len();
     let words = rows.into_iter().skip(offset).take(limit).collect();
+    eprintln!("savi: words/list {lang} — served in {:?}", handler_started.elapsed());
     Ok(Json(WordListResponse { words, total, offset, limit, generated_at: now }))
 }
 
