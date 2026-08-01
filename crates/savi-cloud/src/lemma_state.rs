@@ -48,7 +48,14 @@ use serde::{Deserialize, Serialize};
 /// in the migration would re-run on every startup, since `migrate()` has no
 /// applied-migrations tracking) but their cursor now fails this check, so they
 /// are unreachable and get replaced wholesale by the next save.
-pub const PROJECTION_VERSION: i32 = 2;
+///
+/// **3** — SV-26 bucket-ENTRY instants (`bucket_since_ms` on the aggregate, the
+/// maturity edge on the deck). A transition is knowable only during the replay
+/// that produced it, so rows written before this carry no answer at all — and
+/// a restored projection with no entry instants reports every gain as zero.
+/// That is silent wrongness, which is precisely what this version exists to
+/// convert into a rebuild. The next read after deploy pays one full fold.
+pub const PROJECTION_VERSION: i32 = 3;
 
 /// One lemma's complete folded state — the row shape of `lemma_state`.
 #[derive(Serialize, Deserialize, Clone)]
@@ -65,6 +72,16 @@ pub struct LemmaRow {
     pub review_days: Vec<i64>,
     /// The vocab accumulators (buckets, inventory).
     pub agg: LemmaAgg,
+    /// The comprehension-maturity edge: `Some((true, at))` if it became mature
+    /// then and still is, `Some((false, at))` if it stopped being mature then,
+    /// `None` if it has never been mature.
+    ///
+    /// Persisted because it is a TRANSITION, and a transition is knowable only
+    /// during the replay that produced it. Restoring a projection without it
+    /// would leave a cold instance unable to say when anything became known —
+    /// which is exactly what the gains row needs, and exactly what a full
+    /// re-fold used to be for.
+    pub maturity: Option<(bool, i64)>,
 }
 
 /// Decompose a folded projection into one row per lemma.
@@ -81,6 +98,11 @@ pub fn slice(deck: &Deck, aggs: &HashMap<String, LemmaAgg>) -> Vec<LemmaRow> {
     lemmas.extend(deck.encountered_as.keys().map(String::as_str));
     lemmas.extend(deck.review_day_words.iter().map(|(_, l)| l.as_str()));
     lemmas.extend(aggs.keys().map(String::as_str));
+    // A lemma can be mature with no cards under its own key in the maps above
+    // only in principle, but its maturity EDGE is state in its own right —
+    // collect from there too, so no lemma's transition is silently dropped.
+    lemmas.extend(deck.mature_since.keys().map(String::as_str));
+    lemmas.extend(deck.de_matured_at.keys().map(String::as_str));
 
     lemmas
         .into_iter()
@@ -108,6 +130,7 @@ pub fn slice(deck: &Deck, aggs: &HashMap<String, LemmaAgg>) -> Vec<LemmaRow> {
                 encountered_as: deck.encountered_as.get(lemma).cloned().unwrap_or_default(),
                 review_days,
                 agg: aggs.get(lemma).cloned().unwrap_or_default(),
+                maturity: deck.maturity_changed_at(lemma),
             }
         })
         .collect()
@@ -133,6 +156,15 @@ pub fn assemble(rows: Vec<LemmaRow>) -> (Deck, HashMap<String, LemmaAgg>) {
         }
         for day in row.review_days {
             deck.review_day_words.insert((day, row.lemma.clone()));
+        }
+        match row.maturity {
+            Some((true, at)) => {
+                deck.mature_since.insert(row.lemma.clone(), at);
+            }
+            Some((false, at)) => {
+                deck.de_matured_at.insert(row.lemma.clone(), at);
+            }
+            None => {}
         }
         if row.agg.bucket().is_some() || row.agg.exposures > 0 {
             aggs.insert(row.lemma.clone(), row.agg);
@@ -204,6 +236,62 @@ mod tests {
             assert_eq!(restored_aggs[lemma].bucket(), agg.bucket(), "bucket for {lemma}");
             assert_eq!(restored_aggs[lemma].exposures, agg.exposures, "exposures for {lemma}");
         }
+        assert_eq!(
+            savi_core::review::bucket_standings(&restored, &restored_aggs),
+            savi_core::review::bucket_standings(&deck, &aggs),
+            "a restored projection must answer the gains question identically"
+        );
+    }
+
+    /// The entry instants specifically, because they are what a cold instance
+    /// cannot re-derive: the fold that knew them is gone. If they do not
+    /// survive the round trip, a Cloud Run cold start reports zero progress in
+    /// every window and there is nothing in the response to say so.
+    #[test]
+    fn bucket_entry_instants_survive_the_round_trip() {
+        let (deck, aggs) = folded();
+        let rows = slice(&deck, &aggs);
+        assert!(
+            rows.iter().any(|r| r.agg.bucket_since_ms.is_some()),
+            "fixture must have a dated bucket entry, or this proves nothing"
+        );
+
+        let (restored, restored_aggs) = assemble(rows);
+
+        for (lemma, agg) in &aggs {
+            assert_eq!(
+                restored_aggs[lemma].bucket_since_ms, agg.bucket_since_ms,
+                "entry instant for {lemma}"
+            );
+        }
+        assert_eq!(restored.mature_since, deck.mature_since);
+        assert_eq!(restored.de_matured_at, deck.de_matured_at);
+    }
+
+    /// The maturity edge is the half that lives on the DECK rather than the
+    /// aggregate, so it round-trips through a different column and needs its
+    /// own coverage with a word that actually matured.
+    #[test]
+    fn a_matured_lemmas_edge_survives_the_round_trip() {
+        use savi_core::review::ReviewEvent;
+        const DAY_MS: i64 = 86_400_000;
+
+        let reviews: Vec<ReviewEvent> = [20, 50, 100]
+            .into_iter()
+            .map(|d| {
+                let mut r = ReviewEvent::new("es", "gato", "cat", Direction::Comprehension, 4);
+                r.occurred_at_ms = T0 + d * DAY_MS;
+                r
+            })
+            .collect();
+        let deck = Deck::fold("es", &[], &reviews, DepthWeights::default(), |_| None);
+        let aggs: HashMap<String, LemmaAgg> = HashMap::new();
+        let edge = deck.maturity_changed_at("gato").expect("spaced reviews mature the word");
+        assert!(edge.0, "precondition: gato is mature");
+
+        let (restored, _) = assemble(slice(&deck, &aggs));
+
+        assert_eq!(restored.maturity_changed_at("gato"), Some(edge));
     }
 
     /// A lemma with vocab evidence but no scheduled card (marked known, never

@@ -1106,6 +1106,12 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0015_lemma_state_normalized.sql",
         include_str!("../migrations/0015_lemma_state_normalized.sql"),
     ),
+    // Bucket-ENTRY instants, so "words gained since T" stops needing the whole
+    // event log at four past cutoffs.
+    (
+        "0016_lemma_state_bucket_entries.sql",
+        include_str!("../migrations/0016_lemma_state_bucket_entries.sql"),
+    ),
 ];
 
 #[cfg(feature = "postgres")]
@@ -1748,7 +1754,8 @@ mod pg {
                 Default::default();
             for r in sqlx::query(
                 "SELECT lemma, surface_upper, surface_total, exposures,
-                        first_seen_ms, last_seen_ms, latest_known_at, latest_box_at
+                        first_seen_ms, last_seen_ms, latest_known_at, latest_box_at,
+                        bucket_since_ms, mature_since_ms, de_matured_at_ms
                  FROM lemma_state WHERE user_id = $1 AND lang = $2",
             )
             .bind(user_id)
@@ -1757,6 +1764,17 @@ mod pg {
             .await?
             {
                 let lemma: String = r.get("lemma");
+                // At most one is non-NULL — the two states are exclusive. If
+                // both somehow are, "still mature" wins: it is the state the
+                // maturity edge was last written INTO.
+                let maturity = match (
+                    r.get::<Option<i64>, _>("mature_since_ms"),
+                    r.get::<Option<i64>, _>("de_matured_at_ms"),
+                ) {
+                    (Some(at), _) => Some((true, at)),
+                    (None, Some(at)) => Some((false, at)),
+                    (None, None) => None,
+                };
                 rows.insert(
                     lemma.clone(),
                     crate::lemma_state::LemmaRow {
@@ -1773,7 +1791,9 @@ mod pg {
                             last_seen_ms: r.get("last_seen_ms"),
                             latest_known_at: r.get("latest_known_at"),
                             latest_box_at: r.get("latest_box_at"),
+                            bucket_since_ms: r.get("bucket_since_ms"),
                         },
+                        maturity,
                     },
                 );
             }
@@ -1917,6 +1937,8 @@ mod pg {
             let (mut s_upper, mut s_total, mut exposures) = (Vec::new(), Vec::new(), Vec::new());
             let (mut first_seen, mut last_seen) = (Vec::new(), Vec::new());
             let (mut known_at, mut box_at) = (Vec::new(), Vec::new());
+            let (mut bucket_since, mut mature_since, mut de_matured) =
+                (Vec::new(), Vec::new(), Vec::new());
             for row in &projection.rows {
                 lemmas.push(row.lemma.clone());
                 s_upper.push(row.surface_upper as i64);
@@ -1926,14 +1948,21 @@ mod pg {
                 last_seen.push(row.agg.last_seen_ms);
                 known_at.push(row.agg.latest_known_at);
                 box_at.push(row.agg.latest_box_at);
+                bucket_since.push(row.agg.bucket_since_ms);
+                // Exclusive by construction — the row records which side of
+                // the maturity line the lemma last crossed to.
+                mature_since.push(row.maturity.and_then(|(m, at)| m.then_some(at)));
+                de_matured.push(row.maturity.and_then(|(m, at)| (!m).then_some(at)));
             }
             if !lemmas.is_empty() {
                 sqlx::query(
                     "INSERT INTO lemma_state
                        (user_id, lang, lemma, surface_upper, surface_total, exposures,
-                        first_seen_ms, last_seen_ms, latest_known_at, latest_box_at)
+                        first_seen_ms, last_seen_ms, latest_known_at, latest_box_at,
+                        bucket_since_ms, mature_since_ms, de_matured_at_ms)
                      SELECT $1, $2, * FROM UNNEST($3::text[], $4::bigint[], $5::bigint[],
-                        $6::bigint[], $7::bigint[], $8::bigint[], $9::bigint[], $10::bigint[])",
+                        $6::bigint[], $7::bigint[], $8::bigint[], $9::bigint[], $10::bigint[],
+                        $11::bigint[], $12::bigint[], $13::bigint[])",
                 )
                 .bind(user_id)
                 .bind(lang)
@@ -1945,6 +1974,9 @@ mod pg {
                 .bind(&last_seen)
                 .bind(&known_at)
                 .bind(&box_at)
+                .bind(&bucket_since)
+                .bind(&mature_since)
+                .bind(&de_matured)
                 .execute(&mut *tx)
                 .await?;
             }

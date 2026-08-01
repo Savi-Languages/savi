@@ -439,6 +439,15 @@ pub struct Deck {
     /// `pub` so the projection can be persisted and restored verbatim
     /// (savi-cloud `lemma_state`); still written only by the fold.
     pub review_day_words: std::collections::HashSet<(i64, String)>,
+    /// lemma → the instant it BECAME comprehension-mature, for lemmas that are
+    /// mature now. See [`Deck::maturity_changed_at`].
+    pub mature_since: HashMap<String, i64>,
+    /// lemma → the instant it STOPPED being comprehension-mature, for lemmas
+    /// that were and no longer are (a lapse dropped a sense below the line).
+    ///
+    /// Disjoint from `mature_since` by construction: a lemma is in at most one
+    /// of them, and in neither until it first matures.
+    pub de_matured_at: HashMap<String, i64>,
 }
 
 impl Deck {
@@ -517,6 +526,12 @@ impl Deck {
         // starting from empty or continuing an existing deck.
         let deck = self;
         for (at, ev) in timeline {
+            // The one lemma this event can move across the maturity line,
+            // sampled before the event so the transition can be detected after.
+            let touched = match &ev {
+                Ev::Enc(_, lemma) => lemma.clone(),
+                Ev::Rev(r) => r.lemma.clone(),
+            };
             match ev {
                 Ev::Enc(e, lemma) => {
                     let (upper, total) = deck.surface_case.entry(lemma.clone()).or_default();
@@ -600,7 +615,46 @@ impl Deck {
                     sibling.touch(Some(&r.gloss), Some(&r.gloss), w, true, 0.0, at, false);
                 }
             }
+            deck.note_maturity(&touched, at);
         }
+    }
+
+    /// Record a crossing of the maturity line for one lemma, if this event
+    /// caused one. Called after every folded event, from inside the replay —
+    /// which is the only place the instant of a crossing is knowable.
+    ///
+    /// Why the fold and not a read: maturity is a step function whose edges
+    /// are events, so "when did this word become known?" is answerable exactly
+    /// here and NOWHERE else without replaying the log again. Replaying it
+    /// again — four times, once per gain window — is precisely what this
+    /// retires (SV-26).
+    fn note_maturity(&mut self, lemma: &str, at: i64) {
+        let mature = self
+            .cards
+            .get(&(lemma.to_string(), Direction::Comprehension))
+            .is_some_and(is_mature);
+        let was = self.mature_since.contains_key(lemma);
+        if mature == was {
+            return;
+        }
+        if mature {
+            self.mature_since.insert(lemma.to_string(), at);
+            self.de_matured_at.remove(lemma);
+        } else {
+            self.mature_since.remove(lemma);
+            self.de_matured_at.insert(lemma.to_string(), at);
+        }
+    }
+
+    /// When this lemma last crossed the comprehension-maturity line, and which
+    /// way: `Some((true, at))` if it BECAME mature then and still is,
+    /// `Some((false, at))` if it stopped being mature then, `None` if it has
+    /// never been mature.
+    pub fn maturity_changed_at(&self, lemma: &str) -> Option<(bool, i64)> {
+        if let Some(at) = self.mature_since.get(lemma) {
+            return Some((true, *at));
+        }
+        self.de_matured_at.get(lemma).map(|at| (false, *at))
     }
 
     /// Trailing-average reviews/day over the last `window_days` days with the
@@ -1013,18 +1067,133 @@ pub fn proficiency_map(deck: &Deck, now_ms: i64) -> HashMap<String, f64> {
 pub fn known_lemmas(deck: &Deck, direction: Direction) -> std::collections::HashSet<String> {
     let mut out = std::collections::HashSet::new();
     for ((lemma, dir), cards) in deck.cards.iter() {
-        if *dir != direction {
-            continue;
-        }
-        let senses = cards.presentable_senses(SENSE_CAP);
-        if senses.is_empty() {
-            continue;
-        }
-        if senses.iter().all(|(_, s)| s.stability >= MATURE_STABILITY_DAYS) {
+        if *dir == direction && is_mature(cards) {
             out.insert(lemma.clone());
         }
     }
     out
+}
+
+/// One lemma's bucket AND when it last entered that bucket.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BucketStanding {
+    pub bucket: crate::vocab::Bucket,
+    /// The instant the lemma last entered `bucket` — `None` only when the
+    /// projection was restored from rows written before entry tracking
+    /// existed. Readers treat `None` as "entered long ago": a gain figure must
+    /// never invent progress it cannot evidence.
+    pub entered_at_ms: Option<i64>,
+}
+
+impl BucketStanding {
+    /// Did this lemma enter its current bucket at or after `from_ms`?
+    ///
+    /// The whole gains row, in one comparison. Note it asks about ENTRY, not
+    /// membership: a word that settled into the word box 200 days ago is still
+    /// there, and reporting it as this week's progress — which a membership
+    /// count does — congratulates the user for standing still.
+    pub fn entered_since(&self, from_ms: i64) -> bool {
+        self.entered_at_ms.is_some_and(|at| at >= from_ms)
+    }
+}
+
+/// Every tracked lemma's bucket and entry instant, by the FULL rule: explicit
+/// vocab evidence ∪ FSRS maturity.
+///
+/// This is the one place the two roads into "Known" are joined, so the
+/// coverage chart, the summary counts and the gains row all read the same
+/// answer — they used to run the join separately, and the gains row ran it
+/// four more times over prefixes of the log.
+///
+/// ## Combining two step functions
+///
+/// The vocab half knows when *its* answer last changed
+/// ([`crate::vocab::LemmaAgg::bucket_since_ms`]); the deck half knows when
+/// maturity last flipped ([`Deck::maturity_changed_at`]). The final bucket is
+/// a function of both, so its entry instant is derived:
+///
+/// - **Mature now** → Known. If the vocab half also says Known, the run began
+///   at the earlier of the two; otherwise maturity alone carries it, and the
+///   run began exactly when maturity did.
+/// - **Not mature** → the vocab bucket, entered at the LATER of "the vocab
+///   answer settled" and "maturity ended" — a word that dropped out of Known
+///   yesterday entered the word box yesterday, not whenever it was last met.
+///
+/// The residual approximation: a lemma whose two halves alternated with an
+/// overlap (vocab Known, then maturity taking over before the vocab evidence
+/// lapsed) reports the later of the surviving edges rather than the true start
+/// of the combined run. Reconstructing that needs each half's full history,
+/// not its last edge. It requires a demotion — the user graduating a word they
+/// had marked known, or a lapse dropping a mature sense — so it cannot happen
+/// to a word that has only ever moved forwards.
+pub fn bucket_standings(
+    deck: &Deck,
+    aggs: &HashMap<String, crate::vocab::LemmaAgg>,
+) -> HashMap<String, BucketStanding> {
+    use crate::vocab::Bucket;
+
+    let mut out: HashMap<String, BucketStanding> = HashMap::with_capacity(aggs.len());
+    for (lemma, agg) in aggs {
+        let Some(bucket) = agg.bucket() else { continue };
+        out.insert(
+            lemma.clone(),
+            standing(bucket, agg.bucket_since_ms, deck.maturity_changed_at(lemma)),
+        );
+    }
+    // A lemma can be mature with no vocab evidence at all — reviewed into
+    // maturity having never been marked or flagged. `aggs` would not list it,
+    // and the chart would lose a word the user demonstrably knows.
+    for lemma in deck.mature_since.keys() {
+        out.entry(lemma.clone()).or_insert(BucketStanding {
+            bucket: Bucket::Known,
+            entered_at_ms: deck.mature_since.get(lemma).copied(),
+        });
+    }
+    out
+}
+
+/// The combination rule, split out so it is testable on its inputs alone.
+fn standing(
+    vocab_bucket: crate::vocab::Bucket,
+    vocab_since_ms: Option<i64>,
+    maturity: Option<(bool, i64)>,
+) -> BucketStanding {
+    use crate::vocab::Bucket;
+    match maturity {
+        // Mature now: Known, whatever the vocab half says.
+        Some((true, mature_at)) if vocab_bucket == Bucket::Known => BucketStanding {
+            bucket: Bucket::Known,
+            // Both roads lead here; the run began at whichever arrived first.
+            entered_at_ms: Some(vocab_since_ms.map_or(mature_at, |v| v.min(mature_at))),
+        },
+        Some((true, mature_at)) => {
+            BucketStanding { bucket: Bucket::Known, entered_at_ms: Some(mature_at) }
+        }
+        // Was mature, no longer: the vocab bucket resumed at the later edge.
+        Some((false, ended_at)) => BucketStanding {
+            bucket: vocab_bucket,
+            entered_at_ms: Some(vocab_since_ms.map_or(ended_at, |v| v.max(ended_at))),
+        },
+        // Never mature: the vocab half is the whole story.
+        None => BucketStanding { bucket: vocab_bucket, entered_at_ms: vocab_since_ms },
+    }
+}
+
+/// Anki's maturity line for one lemma's cards: every presentable sense at a
+/// stability of at least [`MATURE_STABILITY_DAYS`].
+///
+/// Extracted so [`known_lemmas`] and the fold's transition tracking apply
+/// literally the same rule — two copies of this would let the "known" chart
+/// and the "words gained" row disagree about the same word, which is exactly
+/// the class of bug the shared projection exists to prevent.
+///
+/// Note what it does NOT depend on: `now`. Stability is a property of the
+/// memory model that moves only when an event arrives, unlike retrievability,
+/// which decays continuously. That is what makes maturity a step function with
+/// edges at events — and therefore something the fold can timestamp at all.
+fn is_mature(cards: &LemmaCards) -> bool {
+    let senses = cards.presentable_senses(SENSE_CAP);
+    !senses.is_empty() && senses.iter().all(|(_, s)| s.stability >= MATURE_STABILITY_DAYS)
 }
 
 /// The instant a state's retrievability decays to [`DESIRED_RETENTION`] — the
@@ -2495,5 +2664,443 @@ mod delta_fold_tests {
             "if this ever passes, the ordering guard is no longer load-bearing \
              and the delta path's precondition should be revisited"
         );
+    }
+}
+
+/// SV-26: bucket-ENTRY instants, and the equivalence that lets them replace
+/// prefix folds.
+///
+/// The gains row used to answer "what moved since T?" by replaying the whole
+/// log at T and diffing two bucket maps — one full-history fetch per window,
+/// the most expensive thing the Words tab did (22.8s of a ~25s response on the
+/// founder's deck). Recording WHEN a lemma entered its bucket answers the same
+/// question by comparison, for any window rather than four hardcoded ones.
+///
+/// The load-bearing test here is [`entry_instants_agree_with_replaying_the_prefix`]:
+/// it runs the OLD algorithm alongside the new one and demands the same
+/// numbers. Everything else pins a specific behaviour that test would only
+/// catch in aggregate.
+#[cfg(test)]
+mod bucket_entry_tests {
+    use super::*;
+    use crate::encounter::{LearningAction, TokenEncounter};
+    use crate::vocab::{aggregate_into, buckets_over, Bucket, LemmaAgg};
+
+    const EPOCH: i64 = EARLIEST_PLAUSIBLE_MS;
+    const DAY: i64 = 86_400_000;
+
+    fn enc(surface: &str, ctx: EncounterContext, gloss: Option<&str>, at: i64) -> TokenEncounter {
+        let mut e = TokenEncounter::new("es", surface, None);
+        e.encounter_context = ctx;
+        e.gloss = gloss.map(str::to_string);
+        e.occurred_at_ms = EPOCH + at;
+        e
+    }
+
+    fn rev(lemma: &str, gloss: &str, rating: u8, at: i64) -> ReviewEvent {
+        let mut r = ReviewEvent::new("es", lemma, gloss, Direction::Comprehension, rating);
+        r.occurred_at_ms = EPOCH + at;
+        r
+    }
+
+    fn act(mut a: LearningAction, at: i64) -> LearningAction {
+        a.occurred_at_ms = EPOCH + at;
+        a
+    }
+
+    fn lemma_of(e: &TokenEncounter) -> Option<String> {
+        Some(e.surface.to_lowercase())
+    }
+
+    fn fold(
+        encs: &[TokenEncounter],
+        acts: &[LearningAction],
+        revs: &[ReviewEvent],
+    ) -> (Deck, HashMap<String, LemmaAgg>) {
+        let deck = Deck::fold("es", encs, revs, DepthWeights::default(), lemma_of);
+        let mut aggs = HashMap::new();
+        aggregate_into(&mut aggs, "es", encs, acts, lemma_of);
+        (deck, aggs)
+    }
+
+    /// The OLD gains algorithm, verbatim in shape: the full bucket rule
+    /// replayed over the prefix of the log that existed at `at_ms`.
+    fn buckets_at(
+        at_ms: i64,
+        encs: &[TokenEncounter],
+        acts: &[LearningAction],
+        revs: &[ReviewEvent],
+    ) -> HashMap<String, Bucket> {
+        let encs_before: Vec<_> =
+            encs.iter().filter(|e| e.occurred_at_ms < at_ms).cloned().collect();
+        let acts_before: Vec<_> =
+            acts.iter().filter(|a| a.occurred_at_ms < at_ms).cloned().collect();
+        let revs_before: Vec<_> =
+            revs.iter().filter(|r| r.occurred_at_ms < at_ms).cloned().collect();
+        let mut out = buckets_over("es", &encs_before, &acts_before, lemma_of);
+        let deck =
+            Deck::fold("es", &encs_before, &revs_before, DepthWeights::default(), lemma_of);
+        let mature = known_lemmas(&deck, Direction::Comprehension);
+        for (lemma, bucket) in out.iter_mut() {
+            if *bucket != Bucket::Known && mature.contains(lemma) {
+                *bucket = Bucket::Known;
+            }
+        }
+        out
+    }
+
+    /// `(known, word_box, new)` gained since `from_ms`, the OLD way.
+    fn gains_by_replay(
+        from_ms: i64,
+        encs: &[TokenEncounter],
+        acts: &[LearningAction],
+        revs: &[ReviewEvent],
+    ) -> (u32, u32, u32) {
+        let (deck, aggs) = fold(encs, acts, revs);
+        let mut now_buckets = crate::vocab::buckets_from_aggs(&aggs);
+        for lemma in known_lemmas(&deck, Direction::Comprehension) {
+            now_buckets.insert(lemma, Bucket::Known);
+        }
+        let before = buckets_at(from_ms, encs, acts, revs);
+        let mut out = (0, 0, 0);
+        for (lemma, bucket) in &now_buckets {
+            if before.get(lemma) == Some(bucket) {
+                continue;
+            }
+            match bucket {
+                Bucket::Known => out.0 += 1,
+                Bucket::WordBox => out.1 += 1,
+                Bucket::New => out.2 += 1,
+            }
+        }
+        out
+    }
+
+    /// `(known, word_box, new)` gained since `from_ms`, the NEW way.
+    fn gains_by_entry(
+        from_ms: i64,
+        encs: &[TokenEncounter],
+        acts: &[LearningAction],
+        revs: &[ReviewEvent],
+    ) -> (u32, u32, u32) {
+        let (deck, aggs) = fold(encs, acts, revs);
+        let mut out = (0, 0, 0);
+        for standing in bucket_standings(&deck, &aggs).values() {
+            if !standing.entered_since(from_ms) {
+                continue;
+            }
+            match standing.bucket {
+                Bucket::Known => out.0 += 1,
+                Bucket::WordBox => out.1 += 1,
+                Bucket::New => out.2 += 1,
+            }
+        }
+        out
+    }
+
+    /// A history exercising every road into every bucket: passive exposure
+    /// (New → WordBox), an explicit mark (→ Known), an Anki seed, and reviews
+    /// spaced far enough apart to cross the maturity line.
+    #[allow(clippy::type_complexity)]
+    fn history() -> (Vec<TokenEncounter>, Vec<LearningAction>, Vec<ReviewEvent>) {
+        let encounters = vec![
+            // "perro": met twice, long ago — settled in the word box and
+            // has not moved since. The case membership counting gets wrong.
+            enc("perro", EncounterContext::Bare, None, 10 * DAY),
+            enc("perro", EncounterContext::Bare, None, 11 * DAY),
+            // "nube": met once at 100d (New), again at 190d (WordBox).
+            enc("nube", EncounterContext::Bare, None, 100 * DAY),
+            enc("nube", EncounterContext::Glossed, Some("cloud"), 190 * DAY),
+            // "gato": reviewed into maturity, never marked.
+            enc("gato", EncounterContext::Glossed, Some("cat"), 20 * DAY),
+            // "pañuelo": met once recently and left there.
+            enc("pañuelo", EncounterContext::Bare, None, 185 * DAY),
+            // "saber": marked known long after being met.
+            enc("saber", EncounterContext::Bare, None, 30 * DAY),
+        ];
+        let actions = vec![
+            act(LearningAction::marked_known("es", "saber"), 150 * DAY),
+            act(LearningAction::anki_seed("es", "libro", 60, "core"), 170 * DAY),
+            act(LearningAction::flagged("es", "nube", None), 195 * DAY),
+        ];
+        let reviews = vec![
+            rev("gato", "cat", 4, 40 * DAY),
+            rev("gato", "cat", 4, 70 * DAY),
+            rev("gato", "cat", 4, 120 * DAY),
+        ];
+        (encounters, actions, reviews)
+    }
+
+    /// **The migration's whole justification.** Entry instants must answer the
+    /// gains question exactly as replaying the prefix did — at every window,
+    /// not one convenient one.
+    #[test]
+    fn entry_instants_agree_with_replaying_the_prefix() {
+        let (encs, acts, revs) = history();
+        // Every window from "just now" out past the whole history, so no
+        // single lucky cutoff can carry the test.
+        for days in [0, 1, 3, 5, 8, 15, 21, 30, 45, 60, 90, 120, 150, 180, 200, 365] {
+            let from = EPOCH + 200 * DAY - days * DAY;
+            assert_eq!(
+                gains_by_entry(from, &encs, &acts, &revs),
+                gains_by_replay(from, &encs, &acts, &revs),
+                "the {days}-day window must agree with a prefix replay"
+            );
+        }
+    }
+
+    /// The same equivalence, for a history with NO reviews at all — the
+    /// vocab-only path, which is most users most of the time.
+    #[test]
+    fn entry_instants_agree_with_the_prefix_replay_without_any_reviews() {
+        let (encs, acts, _) = history();
+        for days in [1, 7, 30, 90, 365] {
+            let from = EPOCH + 200 * DAY - days * DAY;
+            assert_eq!(
+                gains_by_entry(from, &encs, &acts, &[]),
+                gains_by_replay(from, &encs, &acts, &[]),
+                "the {days}-day window must agree with a prefix replay"
+            );
+        }
+    }
+
+    /// A word that settled long ago must never read as progress, however wide
+    /// the window — the "congratulated for standing still" bug.
+    #[test]
+    fn a_word_that_has_not_moved_is_never_a_gain() {
+        let (encs, acts, revs) = history();
+        let (deck, aggs) = fold(&encs, &acts, &revs);
+        let standings = bucket_standings(&deck, &aggs);
+
+        let perro = standings.get("perro").expect("perro is tracked");
+        assert_eq!(perro.bucket, Bucket::WordBox, "met twice, never marked");
+        assert_eq!(
+            perro.entered_at_ms,
+            Some(EPOCH + 11 * DAY),
+            "it entered the box on its SECOND exposure, not its most recent"
+        );
+        assert!(!perro.entered_since(EPOCH + 20 * DAY), "settled 9 days before the cutoff");
+    }
+
+    /// A repeat exposure of a word already in the box must not reset its
+    /// entry — otherwise every re-watch would re-report the same word as
+    /// newly learned, forever.
+    #[test]
+    fn a_repeat_exposure_does_not_reset_the_entry() {
+        let encs = vec![
+            enc("perro", EncounterContext::Bare, None, DAY),
+            enc("perro", EncounterContext::Bare, None, 2 * DAY),
+            enc("perro", EncounterContext::Bare, None, 90 * DAY),
+        ];
+        let (deck, aggs) = fold(&encs, &[], &[]);
+
+        let standings = bucket_standings(&deck, &aggs);
+        assert_eq!(
+            standings["perro"].entered_at_ms,
+            Some(EPOCH + 2 * DAY),
+            "the third exposure changes nothing — it was already in the box"
+        );
+    }
+
+    /// Entering a bucket is counted ONCE, as the bucket the word is in now.
+    #[test]
+    fn a_word_that_moved_on_counts_only_in_its_current_bucket() {
+        let encs = vec![
+            enc("nube", EncounterContext::Bare, None, 100 * DAY),
+            enc("nube", EncounterContext::Bare, None, 190 * DAY),
+        ];
+        let (deck, aggs) = fold(&encs, &[], &[]);
+        let standings = bucket_standings(&deck, &aggs);
+
+        assert_eq!(standings["nube"].bucket, Bucket::WordBox);
+        assert_eq!(standings["nube"].entered_at_ms, Some(EPOCH + 190 * DAY));
+        // A 30-day window from day 200 catches the move to WordBox, and does
+        // NOT also credit the New it left behind.
+        assert_eq!(
+            gains_by_entry(EPOCH + 170 * DAY, &encs, &[], &[]),
+            (0, 1, 0),
+            "one word moved, into one bucket"
+        );
+    }
+
+    /// Maturity is the OTHER road into Known, and it must be timestamped by
+    /// the review that crossed the line — not by the word's first review.
+    #[test]
+    fn maturity_is_timestamped_by_the_review_that_crossed_the_line() {
+        let encs = vec![enc("gato", EncounterContext::Glossed, Some("cat"), 20 * DAY)];
+        let revs =
+            vec![rev("gato", "cat", 4, 40 * DAY), rev("gato", "cat", 4, 70 * DAY), rev("gato", "cat", 4, 120 * DAY)];
+        let (deck, aggs) = fold(&encs, &[], &revs);
+
+        let (mature, at) = deck.maturity_changed_at("gato").expect("gato matured");
+        assert!(mature, "spaced successful reviews mature a word");
+        assert!(
+            at > EPOCH + 40 * DAY,
+            "the FIRST review is ~13 days of stability, short of the 21-day line — \
+             maturity cannot be dated to it"
+        );
+        assert_eq!(bucket_standings(&deck, &aggs)["gato"].bucket, Bucket::Known);
+        assert_eq!(bucket_standings(&deck, &aggs)["gato"].entered_at_ms, Some(at));
+    }
+
+    /// An explicit mark dates Known to the mark, not to when the word was met.
+    #[test]
+    fn marking_a_word_known_dates_the_entry_to_the_mark() {
+        let encs = vec![enc("saber", EncounterContext::Bare, None, 30 * DAY)];
+        let acts = vec![act(LearningAction::marked_known("es", "saber"), 150 * DAY)];
+        let (deck, aggs) = fold(&encs, &acts, &[]);
+
+        let standings = bucket_standings(&deck, &aggs);
+        assert_eq!(standings["saber"].bucket, Bucket::Known);
+        assert_eq!(standings["saber"].entered_at_ms, Some(EPOCH + 150 * DAY));
+        assert!(!standings["saber"].entered_since(EPOCH + 160 * DAY), "marked 10 days earlier");
+    }
+
+    /// Dropping OUT of Known re-enters the vocab bucket at the moment of the
+    /// drop, not whenever the word was last met. Without this, a lapse would
+    /// silently vanish from every gains row.
+    #[test]
+    fn losing_maturity_re_enters_the_vocab_bucket_at_the_lapse() {
+        let mut encs = vec![enc("gato", EncounterContext::Glossed, Some("cat"), 20 * DAY)];
+        // A second exposure so the vocab half says WordBox underneath.
+        encs.push(enc("gato", EncounterContext::Bare, None, 21 * DAY));
+        let mut revs = vec![
+            rev("gato", "cat", 4, 40 * DAY),
+            rev("gato", "cat", 4, 70 * DAY),
+            rev("gato", "cat", 4, 120 * DAY),
+        ];
+        let (deck, _) = fold(&encs, &[], &revs);
+        assert!(deck.maturity_changed_at("gato").expect("matured").0, "precondition");
+
+        // Now fail it, hard, twice — a lapse drops stability under the line.
+        revs.push(rev("gato", "cat", 1, 150 * DAY));
+        revs.push(rev("gato", "cat", 1, 151 * DAY));
+        let (deck, aggs) = fold(&encs, &[], &revs);
+
+        let (mature, at) = deck.maturity_changed_at("gato").expect("has a maturity history");
+        assert!(!mature, "two Agains must drop a word out of maturity");
+        let standings = bucket_standings(&deck, &aggs);
+        assert_eq!(standings["gato"].bucket, Bucket::WordBox, "it falls back to vocab evidence");
+        assert_eq!(
+            standings["gato"].entered_at_ms,
+            Some(at),
+            "it re-entered the box when it lapsed, not when it was last met on day 21"
+        );
+    }
+
+    /// A word reviewed into maturity with no vocab evidence at all must still
+    /// appear. `aggs` does not list it, so a naive join would lose a word the
+    /// user demonstrably knows.
+    #[test]
+    fn a_word_known_only_from_reviews_still_has_a_standing() {
+        let revs = vec![
+            rev("libro", "book", 4, 40 * DAY),
+            rev("libro", "book", 4, 70 * DAY),
+            rev("libro", "book", 4, 120 * DAY),
+        ];
+        let (deck, aggs) = fold(&[], &[], &revs);
+        assert!(!aggs.contains_key("libro"), "no encounters, no actions — no vocab evidence");
+
+        let standings = bucket_standings(&deck, &aggs);
+        assert_eq!(standings["libro"].bucket, Bucket::Known);
+        assert!(standings["libro"].entered_at_ms.is_some(), "and it is dated");
+    }
+
+    /// The delta path must reach the same entry instants as a full fold, or a
+    /// cached projection reports different progress than a rebuilt one.
+    #[test]
+    fn a_delta_fold_reaches_the_same_entry_instants() {
+        let (encs, acts, revs) = history();
+        let (full_deck, full_aggs) = fold(&encs, &acts, &revs);
+
+        // Split mid-history, in order — the delta path's precondition.
+        let split = EPOCH + 100 * DAY;
+        let (e1, e2): (Vec<_>, Vec<_>) = encs.iter().cloned().partition(|e| e.occurred_at_ms < split);
+        let (a1, a2): (Vec<_>, Vec<_>) = acts.iter().cloned().partition(|a| a.occurred_at_ms < split);
+        let (r1, r2): (Vec<_>, Vec<_>) = revs.iter().cloned().partition(|r| r.occurred_at_ms < split);
+
+        let (mut deck, mut aggs) = fold(&e1, &a1, &r1);
+        deck.fold_more("es", &e2, &r2, DepthWeights::default(), lemma_of);
+        aggregate_into(&mut aggs, "es", &e2, &a2, lemma_of);
+
+        let delta = bucket_standings(&deck, &aggs);
+        let full = bucket_standings(&full_deck, &full_aggs);
+        assert_eq!(delta.len(), full.len(), "same lemmas");
+        for (lemma, expected) in &full {
+            assert_eq!(delta.get(lemma), Some(expected), "standing for {lemma}");
+        }
+    }
+
+    /// The combination rule, on its inputs alone — the cases a history-level
+    /// test reaches only by accident.
+    #[test]
+    fn the_combination_rule_picks_the_right_edge() {
+        // Mature only: Known, dated by maturity.
+        assert_eq!(
+            standing(Bucket::WordBox, Some(10), Some((true, 50))),
+            BucketStanding { bucket: Bucket::Known, entered_at_ms: Some(50) }
+        );
+        // Both roads Known: the run began at whichever arrived first.
+        assert_eq!(
+            standing(Bucket::Known, Some(10), Some((true, 50))),
+            BucketStanding { bucket: Bucket::Known, entered_at_ms: Some(10) }
+        );
+        assert_eq!(
+            standing(Bucket::Known, Some(80), Some((true, 50))),
+            BucketStanding { bucket: Bucket::Known, entered_at_ms: Some(50) }
+        );
+        // Lapsed out of maturity: the vocab bucket resumed at the later edge.
+        assert_eq!(
+            standing(Bucket::WordBox, Some(10), Some((false, 90))),
+            BucketStanding { bucket: Bucket::WordBox, entered_at_ms: Some(90) }
+        );
+        // Never mature: the vocab half is the whole story.
+        assert_eq!(
+            standing(Bucket::New, Some(10), None),
+            BucketStanding { bucket: Bucket::New, entered_at_ms: Some(10) }
+        );
+    }
+
+    /// The guard's other half, and the reason `savi-cloud`'s delta path now
+    /// checks ACTIONS for ordering too.
+    ///
+    /// Before entry instants, the vocab accumulators were pure max/min/count/
+    /// set — genuinely order-free, so a backdated action could be folded in
+    /// last with no consequence, and the guard deliberately exempted them.
+    /// `bucket_since_ms` is a transition, and transitions are not order-free.
+    ///
+    /// This test asserts the DIVERGENCE. If it ever starts failing, the delta
+    /// path could stop checking actions — but until then the exemption would
+    /// silently misdate every word marked known by a catching-up device.
+    #[test]
+    fn a_backdated_action_folded_late_misdates_the_entry() {
+        let early = act(LearningAction::marked_known("es", "saber"), 50 * DAY);
+        let late = act(LearningAction::marked_known("es", "saber"), 200 * DAY);
+
+        // In order: Known arrives on day 50 and never leaves.
+        let mut full = HashMap::new();
+        aggregate_into(&mut full, "es", &[], &[early.clone(), late.clone()], lemma_of);
+        assert_eq!(full["saber"].bucket_since_ms, Some(EPOCH + 50 * DAY));
+
+        // Out of order: the day-50 mark applied AFTER the day-200 one moves no
+        // max and so records no transition — leaving the entry dated 200.
+        let mut delta = HashMap::new();
+        aggregate_into(&mut delta, "es", &[], &[late], lemma_of);
+        aggregate_into(&mut delta, "es", &[], &[early], lemma_of);
+
+        assert_eq!(delta["saber"].bucket(), full["saber"].bucket(), "the BUCKET is order-free");
+        assert_ne!(
+            delta["saber"].bucket_since_ms, full["saber"].bucket_since_ms,
+            "if this ever passes, actions no longer need the delta path's ordering guard"
+        );
+    }
+
+    /// A projection restored from rows written before entry tracking existed
+    /// carries no instant. It must read as "entered long ago" — a gains row
+    /// that INVENTS progress is worse than one that misses some.
+    #[test]
+    fn an_undated_standing_is_never_counted_as_a_gain() {
+        let undated = BucketStanding { bucket: Bucket::Known, entered_at_ms: None };
+        assert!(!undated.entered_since(i64::MIN), "never a gain, at any window");
     }
 }

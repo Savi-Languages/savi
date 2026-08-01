@@ -5,7 +5,7 @@
 > The **materialised Level-2 projection** (SV-26): one row per lemma holding its complete folded state, plus a per-`(user, lang)` cursor saying how far the event log has been folded.
 
 - **Surface:** cloud (savi-cloud) — Postgres
-- **Migrations:** `0014_lemma_state.sql` (original), `0015_lemma_state_normalized.sql` (replaced its JSONB columns with the child tables below)
+- **Migrations:** `0014_lemma_state.sql` (original), `0015_lemma_state_normalized.sql` (replaced its JSONB columns with the child tables below), `0016_lemma_state_bucket_entries.sql` (bucket-entry instants)
 - **Slicing / reassembly:** `crates/savi-cloud/src/lemma_state.rs`
 
 ## These are a cache, not a source of truth
@@ -22,7 +22,7 @@ Collections are stored at their own natural grain in child tables, **not as JSON
 
 | Table | Grain | Holds |
 | --- | --- | --- |
-| `lemma_state` | `(user, lang, lemma)` | Scalars: the proper-noun counters (`Deck::surface_case`) and the `LemmaAgg` scalars. |
+| `lemma_state` | `(user, lang, lemma)` | Scalars: the proper-noun counters (`Deck::surface_case`), the `LemmaAgg` scalars, and the **bucket-entry instants** below. |
 | `lemma_sense_state` | `+ (direction, sense_key)` | The FSRS cards — stability, difficulty, anchor, reviews, per-sense exposure, label. This is the grain FSRS actually schedules at. |
 | `lemma_form` | `+ surface` | Distinct forms met, `position` preserving most-recent-first (`Deck::encountered_as`). |
 | `lemma_exposure_day` | `+ day` | Distinct UTC days with an exposure. |
@@ -36,6 +36,22 @@ Three modelling notes worth keeping:
 
 Writes replace a `(user, lang)` slice wholesale in one transaction, batched with `UNNEST` — one statement per table however many lemmas there are, rather than thousands of round trips. The cursor is written **last**, so a crash mid-write leaves no cursor and the next read simply re-folds.
 
+## Bucket-entry instants (migration 0016)
+
+Three nullable `BIGINT` columns on `lemma_state` record **when** a lemma reached the state it is in — not just what that state is.
+
+| Column | Holds |
+| --- | --- |
+| `bucket_since_ms` | When `vocab::classify` last changed its answer for this lemma — the vocab half of the bucket rule. |
+| `mature_since_ms` | When the lemma became comprehension-mature, if it is now. |
+| `de_matured_at_ms` | When it **stopped** being mature, if it was and no longer is. |
+
+The last two are mutually exclusive, and both `NULL` until a lemma first matures.
+
+They exist because [`GET /v2/words/{lang}/distribution`](../cloud-api/get-words-lang-distribution.md) answers "words gained in the last *N* days", and current state cannot answer a question about the past. That row used to replay the **entire event history** at each of four past cutoffs — 41,333 events, ~23s, uncached, on every request. A bucket transition is knowable only during the fold that produces it, so it is folded once and stored; every window then becomes a comparison, and any window works rather than four hardcoded ones.
+
+The trade this makes explicit: gains stop being freely re-derivable at read time, so a change to the bucket rules needs a `projection_version` bump and a rebuild rather than just taking effect. **No backfill is possible** — rows written before 0016 have no answer to backfill *from*, which is exactly why the version moved to 3.
+
 ## `lemma_state_cursor`
 
 | Column | Notes |
@@ -48,6 +64,8 @@ Writes replace a `(user, lang)` slice wholesale in one transaction, batched with
 ## `projection_version` — the price of materialising Level 2
 
 Bump it when **any input to the fold changes meaning**: the analyzer or its lemmatization table, `DepthWeights`, the FSRS weights, `MATURE_STABILITY_DAYS`, or the stopword list. Rows stamped with an older version are ignored and re-folded.
+
+Currently **3**. History: 1 → the original JSONB shape; 2 → migration 0015's relational columns; 3 → migration 0016's bucket-entry instants, which older rows cannot supply at all (a restored projection without them reports every gain as zero — silent wrongness, which is precisely what this version converts into a rebuild).
 
 This is a real trade, not a formality. Today a projection change re-derives for free — un-stopwording nine words (v0.16.0) fixed every affected lemma with no migration, because Level 2 is recomputed at read time. A stored fold would silently keep the old answer. The version check turns *silently stale* into *rebuilt*.
 

@@ -1,13 +1,52 @@
 # SV-40 / SV-26 handoff
 
-Written 2026-08-01 at the end of a long session. Branch `sv-40` in **both**
-repos, version **0.39.7**. Production is still **0.33.1** — none of this is live.
+Written 2026-08-01, **updated the same day** after the three tasks in §2 were
+worked through. Branch `sv-40` in **both** repos, version **0.40.0**.
+Production is still **0.33.1** — none of this is live.
 
 - `savi-sv40/` — cloud + core (this repo)
 - `asbplayer-sv40/` — the extension fork
 
-Both worktrees are committed and clean. 167 savi-core + 199 savi-cloud + 289
-extension tests green; `cargo check -p savi-cloud --features postgres` clean.
+180 savi-core + 220 savi-cloud + 289 extension tests green;
+`cargo check -p savi-cloud --features postgres --tests` clean; the live
+`tests/postgres.rs` suite 7/7 against the real database.
+
+## Status of the three tasks
+
+| Task | Outcome |
+| --- | --- |
+| 1 — cache + single-flight the distribution | **Done** (`read_cache.rs`). Keyed `(user, lang, cutoffs)`, stamped with the fold's `(folded_through_seq, folded_rows)` rather than a TTL, so a hit is exact and an ingest is a miss. |
+| 2 — bucket-entry timestamps | **Done** (migration 0016, `PROJECTION_VERSION` 3). The full-log fetch is gone; `build_distribution` is no longer `async`. |
+| 3 — pre-parse the lemmatization table | **Not done, deliberately.** The premise was wrong — see below. |
+
+**Task 3's premise did not survive measurement.** The table builds in **~96ms**,
+in both profiles (`cargo run --release -p savi-core --example table_build`), not
+the seconds inferred from "first delta after a restart 11.9s vs 1.5-1.8s later".
+That gap was the **`lemma_state` restore, counted twice**: `projections()` set
+one `Instant` before the restore and both the restore line and the delta line
+printed `started.elapsed()`, so the delta line reported restore + delta. It
+reconciles exactly with this document's own numbers (§4: restore 10-12s, delta
+1.5-1.9s). Each line now reports its own stage plus a total.
+
+That is §7's lesson landing on §7's author, one section further down the same
+page. **Two log lines sharing a clock is a measurement bug**, and it cost a
+queued task.
+
+**One correction to Task 2's design table below.** Entry timestamps do NOT match
+the prefix fold exactly. A lemma that entered a bucket, left, and re-entered
+*inside* the window start's reach disagrees: prefix says "same bucket then and
+now, no gain", entry says "entered 10 days ago, gained". It needs a demotion
+straddling the cutoff, so it cannot happen to a word that has only moved
+forwards — and the entry reading arguably matches the endpoint's stated meaning
+better. Documented on `review::bucket_standings` rather than papered over.
+
+**The delta path's ordering guard now covers ACTIONS too.** It did not need to
+before: the vocab accumulators were pure max/min/count/set, genuinely order-free.
+`bucket_since_ms` is a transition and transitions are not, so a backdated
+`marked_known` from a catching-up device would be misdated. Pinned by
+`a_backdated_action_folded_late_misdates_the_entry` (core, asserts the
+divergence) and `a_backdated_action_forces_a_rebuild_rather_than_a_misdated_entry`
+(endpoint, asserts the guard fires).
 
 ---
 
@@ -37,6 +76,9 @@ forced:
 ---
 
 ## 2. The three tasks, in priority order
+
+*(Kept as written, for the reasoning. See the status table above for what
+actually happened to each.)*
 
 ### Task 1 — deduplicate and cache the distribution gains fetch
 
@@ -190,7 +232,21 @@ hit 100% twice, badly enough that tool output could not be written.
 
 ---
 
-## 6. Known-open, not in the three tasks
+## 6. Known-open
+
+**Still open, and now the top of the list:**
+
+- **The `lemma_state` restore is the cold read.** ~10-12s, thousands of rows
+  across five tables. With the gains fetch gone it is the single most expensive
+  thing left in the read path — and it was never 11.9s of analyzer, whatever
+  the old delta line said.
+- **Nothing has been verified against the founder's real deck.** Every number
+  here is from tests and the previous session's logs. The Words tab should now
+  be seconds rather than 40-60s, and the first read after deploy pays one full
+  fold (~209s) because `PROJECTION_VERSION` moved to 3. Worth watching the logs
+  for that one fold, then confirming the gains rows still read correctly.
+
+**Pre-existing:**
 
 - **axum cancels the handler on client disconnect.** A fold that outlives the
   UI's patience never persists — at 42s you are inside the timeout now, but one

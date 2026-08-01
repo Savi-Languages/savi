@@ -67,6 +67,7 @@ async fn live_auth_and_postgres_roundtrip() {
     let state = Arc::new(AppState {
         store: store.clone(),
         deck_cache: Default::default(),
+        distribution_cache: Default::default(),
         analyzers: AnalyzerRegistry::new(),
         auth: Auth::Supabase { secret: secret.clone(), audience: "authenticated".into() },
         drive: None,
@@ -179,6 +180,7 @@ async fn live_engagement_grouping_preserves_totals() {
     let state = Arc::new(AppState {
         store: store.clone(),
         deck_cache: Default::default(),
+        distribution_cache: Default::default(),
         analyzers: AnalyzerRegistry::new(),
         auth: Auth::Supabase { secret: secret.clone(), audience: "authenticated".into() },
         drive: None,
@@ -297,6 +299,7 @@ async fn live_lemma_state_round_trips_through_postgres() {
         let state = Arc::new(AppState {
             store: store.clone(),
             deck_cache: Default::default(),
+            distribution_cache: Default::default(),
             analyzers: AnalyzerRegistry::new(),
             auth: Auth::Supabase { secret: secret.clone(), audience: "authenticated".into() },
             drive: None,

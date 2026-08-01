@@ -273,7 +273,10 @@ async fn lemma_state_round_trips_on_real_postgres() {
             last_seen_ms: 1_753_189_200_000,
             latest_known_at: None, // stays absent, not 0
             latest_box_at: Some(1_753_189_100_000),
+            bucket_since_ms: Some(1_753_189_100_000),
         },
+        // Mature now, since a specific instant (migration 0016).
+        maturity: Some((true, 1_753_150_000_000)),
     };
     let saved = savi_cloud::store::PersistedProjection {
         rows: vec![row.clone()],
@@ -304,6 +307,12 @@ async fn lemma_state_round_trips_on_real_postgres() {
     assert_eq!(got.agg.first_seen_ms, Some(1_753_000_000_000));
     assert_eq!(got.agg.latest_known_at, None, "absent must not come back as 0");
     assert_eq!(got.agg.latest_box_at, Some(1_753_189_100_000));
+    // Migration 0016. These are the columns a cold instance cannot re-derive:
+    // a bucket transition is knowable only during the fold that produced it,
+    // so if they do not survive the round trip the Words tab reports zero
+    // progress in every window with nothing in the response to say why.
+    assert_eq!(got.agg.bucket_since_ms, Some(1_753_189_100_000));
+    assert_eq!(got.maturity, Some((true, 1_753_150_000_000)));
 
     let comp = &got.cards[&savi_core::review::Direction::Comprehension];
     assert_eq!(comp.senses["to know"].stability, 12.5);
@@ -323,6 +332,68 @@ async fn lemma_state_round_trips_on_real_postgres() {
 
     store.purge_user_events_and_projection(&user).await.unwrap();
     assert!(store.lemma_state_load(&user, "es", version).await.unwrap().is_none());
+}
+
+/// All three maturity states through real Postgres (migration 0016).
+///
+/// The edge is stored as TWO nullable columns — `mature_since_ms` and
+/// `de_matured_at_ms` — which are mutually exclusive, plus the both-NULL case
+/// for a word that has never matured. Three states, three column patterns, and
+/// only real SQL can show that NULL comes back as `None` rather than 0: an
+/// entry instant of 0 reads as "entered at the epoch", which silently means
+/// "never a gain" for every window forever.
+#[tokio::test]
+async fn every_maturity_state_round_trips_on_real_postgres() {
+    let Some(store) = connect().await else {
+        eprintln!("DATABASE_URL unset — skipping maturity-state Postgres test");
+        return;
+    };
+    let user = format!("it-maturity-{}", uuid::Uuid::new_v4());
+    let version = savi_cloud::lemma_state::PROJECTION_VERSION;
+
+    let row = |lemma: &str, maturity, bucket_since| savi_cloud::lemma_state::LemmaRow {
+        lemma: lemma.into(),
+        cards: Default::default(),
+        surface_upper: 0,
+        surface_total: 1,
+        encountered_as: Vec::new(),
+        review_days: Vec::new(),
+        agg: savi_core::vocab::LemmaAgg {
+            exposures: 1,
+            exposure_days: Default::default(),
+            first_seen_ms: Some(1_753_000_000_000),
+            last_seen_ms: 1_753_000_000_000,
+            latest_known_at: None,
+            latest_box_at: None,
+            bucket_since_ms: bucket_since,
+        },
+        maturity,
+    };
+    let saved = savi_cloud::store::PersistedProjection {
+        rows: vec![
+            row("mature", Some((true, 1_753_100_000_000)), Some(1_753_000_000_000)),
+            row("lapsed", Some((false, 1_753_200_000_000)), Some(1_753_000_000_000)),
+            row("never", None, None),
+        ],
+        folded_through_seq: 1,
+        folded_rows: 3,
+        max_occurred_at_ms: 1_753_200_000_000,
+    };
+    store.lemma_state_save(&user, "es", &saved, version).await.unwrap();
+
+    let loaded = store.lemma_state_load(&user, "es", version).await.unwrap().expect("saved");
+    let by_lemma: std::collections::HashMap<_, _> =
+        loaded.rows.iter().map(|r| (r.lemma.as_str(), r)).collect();
+
+    assert_eq!(by_lemma["mature"].maturity, Some((true, 1_753_100_000_000)));
+    assert_eq!(by_lemma["lapsed"].maturity, Some((false, 1_753_200_000_000)));
+    assert_eq!(by_lemma["never"].maturity, None, "never mature is not the same as mature at 0");
+    assert_eq!(
+        by_lemma["never"].agg.bucket_since_ms, None,
+        "an absent entry instant must not decode as the epoch"
+    );
+
+    store.purge_user_events_and_projection(&user).await.unwrap();
 }
 
 /// The engagement stats GROUP BY, against real Postgres (SV-26).

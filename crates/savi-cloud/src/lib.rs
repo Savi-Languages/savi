@@ -19,6 +19,7 @@ pub mod keys;
 pub mod lemma_state;
 pub mod opensubs;
 pub mod posters;
+pub mod read_cache;
 pub mod routes;
 pub mod shows;
 pub mod store;
@@ -41,6 +42,11 @@ pub struct AppState {
     /// Belongs to the instance, not the process: it is only valid for the
     /// `store` above. Default-constructed — it is a pure cache.
     pub deck_cache: deck_cache::DeckCache,
+    /// The built `GET /v2/words/{lang}/distribution` response, memoised
+    /// against the fold it was built from (SV-26). Separate from `deck_cache`
+    /// because the expensive half of that endpoint is NOT the fold — it is the
+    /// gains row, which asks about PAST cutoffs. See `read_cache`.
+    pub distribution_cache: read_cache::ReadCache<routes::DistributionResponse>,
     /// Per-language analyzers (Level-2 lemmatization), built lazily on first
     /// use so a non-Japanese user never loads the Japanese dictionary.
     pub analyzers: AnalyzerRegistry,
@@ -62,6 +68,18 @@ pub struct AppState {
     /// credential is per-user (`api_keys` table), so "unconfigured" is a
     /// per-user 412, never a deployment 501.
     pub subs: Arc<dyn opensubs::SubtitleProvider>,
+}
+
+impl AppState {
+    /// Distribution responses BUILT for this user+language since the process
+    /// started, across every set of gain cutoffs.
+    ///
+    /// Exists for tests: whether two requests shared one build is invisible in
+    /// their bodies — a correct uncached implementation returns identical
+    /// bodies — so the guarantee has to be observed at the cache.
+    pub fn distribution_builds(&self, user: &str, lang: &str) -> u64 {
+        self.distribution_cache.builds_with_prefix(&routes::distribution_key_prefix(user, lang))
+    }
 }
 
 pub fn build_router(state: Arc<AppState>) -> Router {

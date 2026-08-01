@@ -95,6 +95,7 @@ async fn main() -> anyhow::Result<()> {
     let state = Arc::new(AppState {
         store,
         deck_cache: Default::default(),
+        distribution_cache: Default::default(),
         analyzers: AnalyzerRegistry::new(),
         auth,
         drive,

@@ -14,10 +14,7 @@ use savi_core::engagement::{
 use savi_core::event::now_ms;
 use savi_core::review;
 use savi_core::sync::{EventBatch, PushResponse};
-// `buckets_over` survives for the distribution's GAINS row alone, which folds
-// prefixes of the log at past cutoffs — the one projection the current-state
-// cache cannot serve.
-use savi_core::vocab::{buckets_over, Bucket, BucketReport};
+use savi_core::vocab::{Bucket, BucketReport};
 use serde::{Deserialize, Serialize};
 
 use crate::auth::AuthUser;
@@ -359,7 +356,7 @@ pub async fn get_words_buckets(
     Ok(Json(BucketsResponse { buckets: savi_core::vocab::buckets_from_aggs(&projections.aggs) }))
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct BandCoverage {
     /// 1-based; band 1 is the commonest 1000 words of the source corpus.
@@ -399,7 +396,7 @@ const MAX_GAIN_WINDOWS: usize = 6;
 /// `word_box` now counts as learning gained, and does not also count as seen
 /// gained. So the three numbers describe movement, and a word contributes to
 /// at most one of them per window.
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct WindowGain {
     /// The instant this window opens — echoed back verbatim so the client can
@@ -432,7 +429,7 @@ pub struct DistributionQuery {
 /// Counted over the user's WHOLE vocabulary, not just the banded part: a word
 /// too rare for the frequency list is still a word you know, and a summary
 /// that silently excluded it would disagree with the word list underneath it.
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct WordsSummary {
     known: u32,
@@ -444,7 +441,7 @@ pub struct WordsSummary {
     gains: Vec<WindowGain>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct DistributionResponse {
     /// Headline counts + the last-30-days rates.
@@ -458,7 +455,7 @@ pub struct DistributionResponse {
     supersenses: Vec<DomainCoverage>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct DomainCoverage {
     /// WordNet's lexicographer file, e.g. `noun.food`.
@@ -486,106 +483,84 @@ pub async fn get_words_distribution(
     Query(q): Query<DistributionQuery>,
 ) -> ApiResult<Json<DistributionResponse>> {
     let lang = base_lang(&lang);
-    let Some(analyzer) = state.analyzers.get(&lang) else {
+    // Both 501s BEFORE any work: a language with no analyzer or no frequency
+    // list can never produce a response, so it must not fold anything first.
+    if state.analyzers.get(&lang).is_none() {
         return Err(ApiError::not_implemented("no analyzer for this language"));
-    };
-    let Some(bands) = crate::frequency::bands_for(&lang, analyzer.as_ref()) else {
+    }
+    if crate::frequency::bands_for(&lang, state.analyzers.get(&lang).unwrap().as_ref()).is_none() {
         return Err(ApiError::not_implemented("no frequency list for this language"));
-    };
+    }
 
-    // The GAINS half's full-log fetch — UNCACHED and unlogged until now, and
-    // the prime suspect for a Words tab that takes 20s while its projection
-    // line reports 1.5s. Timed separately so the answer stops being a guess.
-    let gains_fetch = std::time::Instant::now();
-    let (encs, acts, reviews) = state.store.streams(&user, &lang).await?;
-    eprintln!(
-        "savi: distribution {lang} — gains fetched {} events ({:?}) — UNCACHED, \
-         folds 4 prefixes at past cutoffs",
-        encs.len(),
-        gains_fetch.elapsed()
-    );
-    // The banding half reads the SHARED fold (SV-26), which is also what makes
-    // it literally the same projection the words report uses — the two screens
-    // now cannot disagree about a lemma's bucket even in principle.
-    //
-    // The GAINS half below still folds PREFIXES of the log at past cutoffs, so
-    // it keeps the raw streams: a cache of CURRENT state cannot answer "what
-    // did this look like 30 days ago". Recording bucket-ENTRY timestamps during
-    // the fold would retire those prefix folds for any window; that is its own
-    // change and is deliberately not bundled here.
+    let cutoffs = gain_cutoffs(&q, now_ms())?;
+    // The fold FIRST — it is already single-flighted and usually a memory hit,
+    // and its identity is what stamps the cached response below.
     let projections = projections(&state, &user, &lang).await?;
-    let mut buckets = savi_core::vocab::buckets_from_aggs(&projections.aggs);
+    let version = (projections.folded_through_seq, projections.folded_rows);
+    let key = distribution_key(&user, &lang, &cutoffs);
 
-    // Reviews promote too. The founder's report — "I finished a session and
-    // known is still 0" — exposed that buckets classify on EXPLICIT evidence
-    // only (marked_known, mature Anki), so no amount of rating could ever move
-    // this chart.
-    //
-    // "Known" here is Anki's maturity line: every presentable sense at a
-    // stability of at least 21 days (`MATURE_STABILITY_DAYS`), which under
-    // FSRS-4.5 at 0.9 retention is exactly Anki's `interval >= 21d`. That also
-    // makes savi's two roads into Known agree — an imported Anki card counts
-    // as known at the same threshold a word earned here does.
-    //
-    // Not retrievability: that is momentary (true right after any exposure,
-    // false a day later) and answers the backlog's question, not this chart's.
-    // The event log is untouched; this is a read-time projection like every
-    // other Level-2 number.
-    let known = review::known_lemmas(&projections.deck, review::Direction::Comprehension);
-    for (lemma, bucket) in buckets.iter_mut() {
-        if *bucket != Bucket::Known && known.contains(lemma) {
-            *bucket = Bucket::Known;
-        }
+    if let Some(hit) = state.distribution_cache.get(&key, version) {
+        return Ok(Json((*hit).clone()));
+    }
+    // SINGLE-FLIGHT, the half `deck_cache` never covered. The Words tab issues
+    // this request twice concurrently (`<React.StrictMode>` mounts
+    // `CoverageBands` twice), and both used to run the full-log fetch —
+    // 41,333 events each, competing for the link and the 5-connection pool.
+    let build_lock = state.distribution_cache.builder_lock(&key);
+    let _building = build_lock.lock().await;
+    if let Some(hit) = state.distribution_cache.get(&key, version) {
+        return Ok(Json((*hit).clone()));
     }
 
-    // ── Headline summary + the per-window gains row ──────────────────────
-    let now = now_ms();
-    let lemmatize = |e: &TokenEncounter| {
-        analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
-    };
+    let built = build_distribution(&state, &lang, &cutoffs, &projections)?;
+    Ok(Json((*state.distribution_cache.put(key, version, built)).clone()))
+}
 
-    /// The bucket map as it stood at `at_ms`: the SAME projection, replayed
-    /// over the prefix of the log that existed then.
-    ///
-    /// Both sides of every comparison must run the FULL rule (explicit
-    /// evidence ∪ mature), not just the scheduler's half. Comparing today's
-    /// full rule against a mature-only past counted every long-ago
-    /// `marked_known` word as newly known, every window, forever.
-    fn buckets_at(
-        lang: &str,
-        at_ms: i64,
-        encs: &[TokenEncounter],
-        acts: &[LearningAction],
-        reviews: &[savi_core::review::ReviewEvent],
-        lemmatize: impl Fn(&TokenEncounter) -> Option<String> + Copy,
-    ) -> HashMap<String, Bucket> {
-        let encs_before: Vec<TokenEncounter> =
-            encs.iter().filter(|e| e.occurred_at_ms < at_ms).cloned().collect();
-        let acts_before: Vec<LearningAction> =
-            acts.iter().filter(|a| a.occurred_at_ms < at_ms).cloned().collect();
-        let revs_before: Vec<_> =
-            reviews.iter().filter(|r| r.occurred_at_ms < at_ms).cloned().collect();
-        let mut out = buckets_over(lang, &encs_before, &acts_before, lemmatize);
-        let deck = review::Deck::fold(
-            lang,
-            &encs_before,
-            &revs_before,
-            review::DepthWeights::default(),
-            lemmatize,
-        );
-        let mature = review::known_lemmas(&deck, review::Direction::Comprehension);
-        for (lemma, bucket) in out.iter_mut() {
-            if *bucket != Bucket::Known && mature.contains(lemma) {
-                *bucket = Bucket::Known;
-            }
-        }
-        out
+/// The cache key's `(user, lang)` prefix — every cutoff set for one user's
+/// language sorts under it. Split out so `AppState::distribution_builds` can
+/// count the family without knowing how cutoffs are encoded.
+///
+/// `\u{1f}` (unit separator) as the delimiter: it cannot occur in a Supabase
+/// user id or a language subtag, so no pair of distinct inputs can collide on
+/// one key — which for a per-user cache would be a data leak, not a bug.
+pub(crate) fn distribution_key_prefix(user: &str, lang: &str) -> String {
+    format!("{user}\u{1f}{lang}\u{1f}")
+}
+
+fn distribution_key(user: &str, lang: &str, cutoffs: &[i64]) -> String {
+    let joined = cutoffs.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+    format!("{}{joined}", distribution_key_prefix(user, lang))
+}
+
+#[cfg(test)]
+mod distribution_key_tests {
+    use super::*;
+
+    /// Every input that changes the answer must change the key. A collision
+    /// here is not a stale number — it is one user's vocabulary served to
+    /// another, or a 90-day gain row labelled 7-day.
+    #[test]
+    fn the_key_separates_users_languages_and_cutoffs() {
+        let base = distribution_key("u", "es", &[1, 2]);
+        assert_ne!(base, distribution_key("v", "es", &[1, 2]), "user");
+        assert_ne!(base, distribution_key("u", "ja", &[1, 2]), "language");
+        assert_ne!(base, distribution_key("u", "es", &[1, 3]), "cutoffs");
+        assert_ne!(base, distribution_key("u", "es", &[1]), "cutoff count");
+        assert_eq!(base, distribution_key("u", "es", &[1, 2]), "same question, same key");
     }
 
-    // One replay per window. Each is a set DIFFERENCE, not a count delta: a
-    // count delta lets a word that lapsed out cancel one that matured in, and
-    // reports "no progress" to someone who made some.
-    let cutoffs: Vec<i64> = match q.gains_from.as_deref() {
+    /// The separator must not be forgeable out of the fields themselves —
+    /// otherwise a crafted user id could address another user's entry.
+    #[test]
+    fn fields_cannot_run_together_into_another_keys_bytes() {
+        assert_ne!(distribution_key("a\u{1f}es", "x", &[1]), distribution_key("a", "es", &[1]));
+    }
+}
+
+/// The instants to measure gains from: the client's own local midnights, or
+/// rolling multiples when it names none.
+fn gain_cutoffs(q: &DistributionQuery, now: i64) -> Result<Vec<i64>, ApiError> {
+    match q.gains_from.as_deref() {
         Some(raw) if !raw.trim().is_empty() => {
             let mut parsed: Vec<i64> = Vec::new();
             for part in raw.split(',') {
@@ -596,24 +571,65 @@ pub async fn get_words_distribution(
                 parsed.push(at.min(now));
             }
             parsed.truncate(MAX_GAIN_WINDOWS);
-            parsed
+            Ok(parsed)
         }
         // No timezone to work from: rolling multiples, the honest default.
-        _ => GAIN_WINDOWS_DAYS.iter().map(|&d| now - d * 86_400_000).collect(),
-    };
+        // These move every millisecond, so a caller relying on them (curl, an
+        // older client) never hits the response cache. Real clients send
+        // `gainsFrom` — stable local midnights — and do.
+        _ => Ok(GAIN_WINDOWS_DAYS.iter().map(|&d| now - d * 86_400_000).collect()),
+    }
+}
 
+/// Build the distribution response. Called only on a cache miss.
+///
+/// Not `async` any more, and that is the headline: this function used to fetch
+/// the user's entire event log. Everything it needs now is the shared fold it
+/// is handed, plus two static tables (frequency bands, supersenses).
+fn build_distribution(
+    state: &Arc<AppState>,
+    lang: &str,
+    cutoffs: &[i64],
+    projections: &Arc<crate::deck_cache::Projections>,
+) -> Result<DistributionResponse, ApiError> {
+    let lang = lang.to_string();
+    let analyzer =
+        state.analyzers.get(&lang).ok_or_else(|| ApiError::not_implemented("no analyzer"))?;
+    let bands = crate::frequency::bands_for(&lang, analyzer.as_ref())
+        .ok_or_else(|| ApiError::not_implemented("no frequency list for this language"))?;
+
+    // ONE read of the shared fold answers the chart, the summary AND every
+    // gains window (SV-26).
+    //
+    // `bucket_standings` joins the two roads into Known — explicit vocab
+    // evidence (`marked_known`, a mature Anki seed) and FSRS maturity — and
+    // carries WHEN each lemma entered the bucket it is in. That last part is
+    // what retired this endpoint's full-log fetch: "gained since T" used to
+    // mean replaying the whole history at T, once per window, because current
+    // state cannot answer a question about the past. An entry instant can.
+    //
+    // "Known" via maturity is Anki's line: every presentable sense at a
+    // stability of at least 21 days (`MATURE_STABILITY_DAYS`), which under
+    // FSRS-4.5 at 0.9 retention is exactly Anki's `interval >= 21d` — so an
+    // imported Anki card counts as known at the same threshold a word earned
+    // here does. Not retrievability: that is momentary (true right after any
+    // exposure, false a day later) and answers the backlog's question, not
+    // this chart's. The event log is untouched; this is a read-time projection
+    // like every other Level-2 number.
+    let standings = review::bucket_standings(&projections.deck, &projections.aggs);
+
+    // ── Headline summary + the per-window gains row ──────────────────────
+    //
+    // A comparison per lemma per window, over data already in memory. Each
+    // window counts ENTRIES, not membership: a word that settled into the word
+    // box 200 days ago is still there, and reporting it as this week's
+    // progress congratulates the user for standing still.
     let gains = cutoffs
-        .into_iter()
-        .map(|from_ms| {
-            let before = buckets_at(&lang, from_ms, &encs, &acts, &reviews, lemmatize);
+        .iter()
+        .map(|&from_ms| {
             let mut gain = WindowGain { from_ms, known: 0, word_box: 0, new: 0 };
-            for (lemma, bucket) in buckets.iter() {
-                // Entry, not membership: unchanged since the window start
-                // means no movement to report, whatever the bucket.
-                if before.get(lemma) == Some(bucket) {
-                    continue;
-                }
-                match bucket {
+            for standing in standings.values().filter(|s| s.entered_since(from_ms)) {
+                match standing.bucket {
                     Bucket::Known => gain.known += 1,
                     Bucket::WordBox => gain.word_box += 1,
                     Bucket::New => gain.new += 1,
@@ -624,9 +640,9 @@ pub async fn get_words_distribution(
         .collect();
 
     let mut summary =
-        WordsSummary { known: 0, word_box: 0, new: 0, tracked: buckets.len() as u32, gains };
-    for bucket in buckets.values() {
-        match bucket {
+        WordsSummary { known: 0, word_box: 0, new: 0, tracked: standings.len() as u32, gains };
+    for standing in standings.values() {
+        match standing.bucket {
             Bucket::Known => summary.known += 1,
             Bucket::WordBox => summary.word_box += 1,
             Bucket::New => summary.new += 1,
@@ -649,16 +665,13 @@ pub async fn get_words_distribution(
         untracked: 0,
     };
 
-    for (lemma, bucket) in &buckets {
-        let slot = match bands.band_of(lemma) {
-            Some(band) => Some((band - 1) as usize),
-            None => None,
-        };
+    for (lemma, standing) in &standings {
+        let slot = bands.band_of(lemma).map(|band| (band - 1) as usize);
         let (k, w, f) = match slot {
             Some(i) => (&mut known[i], &mut word_box[i], &mut fresh[i]),
             None => (&mut off.known, &mut off.word_box, &mut off.new),
         };
-        match bucket {
+        match standing.bucket {
             Bucket::Known => *k += 1,
             Bucket::WordBox => *w += 1,
             Bucket::New => *f += 1,
@@ -695,10 +708,10 @@ pub async fn get_words_distribution(
     // describe one vocabulary rather than two.
     let mut domains: std::collections::BTreeMap<&'static str, (u32, u32, u32)> = Default::default();
     if let Some(senses) = crate::supersense::supersenses_for(&lang) {
-        for (lemma, bucket) in &buckets {
+        for (lemma, standing) in &standings {
             let Some(domain) = senses.domain_of(lemma) else { continue };
             let slot = domains.entry(domain).or_default();
-            match bucket {
+            match standing.bucket {
                 Bucket::Known => slot.0 += 1,
                 Bucket::WordBox => slot.1 += 1,
                 Bucket::New => slot.2 += 1,
@@ -722,12 +735,7 @@ pub async fn get_words_distribution(
             .then_with(|| a.domain.cmp(&b.domain))
     });
 
-    Ok(Json(DistributionResponse {
-        summary,
-        bands: bands_out,
-        off_list: off,
-        supersenses,
-    }))
+    Ok(DistributionResponse { summary, bands: bands_out, off_list: off, supersenses })
 }
 
 #[derive(Deserialize)]
@@ -919,7 +927,21 @@ pub(crate) async fn projections(
     // take 15 seconds?" by looking instead of guessing — the same reason the
     // gloss path explains itself. One line per non-memory read, so a normal
     // browsing session is quiet.
+    //
+    // TWO clocks, and the difference matters. `started` is the whole read;
+    // `stage` is reset after each stage that logs, so every line reports the
+    // work that line is about. Sharing one clock is how the restore's cost got
+    // attributed to the delta: on a cold instance the restore takes ~10-12s and
+    // the delta that follows it takes 1.5-1.8s, but both printed
+    // `started.elapsed()`, so the delta line read "11.9s". That gap was then
+    // blamed on the analyzer's 497k-line lemmatization table being built on
+    // first use — which `cargo run --release -p savi-core --example
+    // table_build` measures at ~96ms, two orders of magnitude out. A
+    // misattributed measurement is worse than no measurement: it is a
+    // confident wrong answer, and it queued a build-time precompute that would
+    // have bought a tenth of a second.
     let started = std::time::Instant::now();
+    let mut stage = started;
 
     // Cold start: memory is empty (a Cloud Run start, deploy, or scale-to-zero)
     // but the fold may be on disk. Restoring it turns a full history replay
@@ -938,8 +960,9 @@ pub(crate) async fn projections(
             let (deck, aggs) = crate::lemma_state::assemble(saved.rows);
             eprintln!(
                 "savi: projections {lang} — restored {restored} lemmas from lemma_state ({:?})",
-                started.elapsed()
+                stage.elapsed()
             );
+            stage = std::time::Instant::now();
             state.deck_cache.put(
                 user,
                 lang,
@@ -973,13 +996,22 @@ pub(crate) async fn projections(
         // path-dependent, so a backdated event must be re-played in its true
         // position. An Anki seed import or an offline device catching up
         // produces exactly that.
+        //
+        // ACTIONS are checked too, since SV-26's bucket-entry instants. The
+        // vocab accumulators used to be pure max/min/count/set — order-free by
+        // construction, which is why actions were exempt — but
+        // `bucket_since_ms` records a TRANSITION, and a backdated
+        // `marked_known` replayed last would date the word's arrival in Known
+        // to the wrong instant and misreport every gains window after it.
         let in_order = encs.iter().all(|e| e.occurred_at_ms >= stale.max_occurred_at_ms)
-            && revs.iter().all(|r| r.occurred_at_ms >= stale.max_occurred_at_ms);
+            && revs.iter().all(|r| r.occurred_at_ms >= stale.max_occurred_at_ms)
+            && acts.iter().all(|a| a.occurred_at_ms >= stale.max_occurred_at_ms);
 
         if complete && in_order {
             if new_rows == 0 {
                 eprintln!(
-                    "savi: projections {lang} — delta: no new events ({:?})",
+                    "savi: projections {lang} — delta: no new events ({:?}, {:?} total)",
+                    stage.elapsed(),
                     started.elapsed()
                 );
                 // Nothing new — just re-stamp so the TTL recheck backs off.
@@ -1011,7 +1043,8 @@ pub(crate) async fn projections(
                 }
             }
             eprintln!(
-                "savi: projections {lang} — delta: {new_rows} new events ({:?})",
+                "savi: projections {lang} — delta: {new_rows} new events ({:?}, {:?} total)",
+                stage.elapsed(),
                 started.elapsed()
             );
             return Ok(state.deck_cache.put(
