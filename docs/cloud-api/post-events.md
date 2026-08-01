@@ -157,6 +157,14 @@ Stores the batch into the append-only event log for the authenticated user (`Aut
 - **A backward clock step keeps its credit.** If `endedAtMs < startedAtMs` the wall stamps are incoherent, but `engagedMs` accrues from a *monotonic* clock and is still trustworthy — so the duration is kept and the span is rebuilt as `startedAtMs + engagedMs` rather than discarding real learning time.
 - **No calendar arithmetic happens here.** Instants are stored verbatim as epoch ms; day cutoffs are the client's job (see the primer).
 
+## `reviews[].selection` (SV-23)
+
+Optional. `"urgency"` | `"exploration"` — how the reviewer surfaced the card,
+copied from the session card's `exploration` flag. Omitted by older clients, and
+stored as `NULL`, which reads as *unknown provenance* rather than as `urgency`.
+See [`review_events`](../database/review_events.md) for why it is recorded
+rather than derived.
+
 ## Related
 
 - [`POST /v2/words/mark-known`](./post-words-mark-known.md) — a thin write that ingests one `marked_known` action through this same path

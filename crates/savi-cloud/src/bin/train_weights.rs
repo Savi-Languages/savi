@@ -62,6 +62,27 @@ async fn main() -> anyhow::Result<()> {
         );
     }
 
+    // Preflight: the trainer reads `review_events.selection` (SV-23), which
+    // arrives with migration 0018. Migrations run at cloud STARTUP, not from
+    // this read-only tool, so a branch can be ahead of the database. Say that
+    // plainly rather than surfacing a bare "column does not exist".
+    let has_selection: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM information_schema.columns
+                        WHERE table_name = 'review_events' AND column_name = 'selection')",
+    )
+    .fetch_one(&pool)
+    .await?;
+    if !has_selection {
+        anyhow::bail!(
+            "review_events.selection is missing — migration 0018_review_selection.sql \
+             has not been applied to this database.\n\
+             Migrations run when the cloud starts, so either deploy, or run it once \
+             against this database:\n    \
+             set -a && . crates/savi-cloud/.env && set +a \\\n    \
+             && cargo run -p savi-cloud --features postgres"
+        );
+    }
+
     println!("\nloading snapshot at seq <= {seq} …");
     let snap = train::extract::load(&pool, &lang, user.as_deref(), seq).await?;
     println!(

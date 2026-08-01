@@ -1224,6 +1224,13 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0017_lemma_form_multiple_lines.sql",
         include_str!("../migrations/0017_lemma_form_multiple_lines.sql"),
     ),
+    // How a reviewed card was chosen (SV-23): the exploration slice is only
+    // useful if its ratings can be told apart from the ones the scheduler
+    // picked using the beliefs under test.
+    (
+        "0018_review_selection.sql",
+        include_str!("../migrations/0018_review_selection.sql"),
+    ),
 ];
 
 #[cfg(feature = "postgres")]
@@ -1418,6 +1425,13 @@ mod pg {
             )
             .unwrap_or(savi_core::review::Direction::Comprehension),
             rating: row.get::<i16, _>("rating").clamp(1, 4) as u8,
+            // NULL (every row predating SV-23) and any unrecognized value both
+            // read as None — "we do not know how this was chosen", which is
+            // distinct from "urgency" and must not collapse into it.
+            selection: row
+                .get::<Option<String>, _>("selection")
+                .as_deref()
+                .and_then(savi_core::review::Selection::parse),
             occurred_at_ms: row.get("occurred_at_ms"),
             created_at_ms: row.get("created_at_ms"),
         }
@@ -1565,7 +1579,7 @@ mod pg {
             ),
             (
                 "reviews since seq",
-                "SELECT id, lang, lemma, sense_key, gloss, direction, rating, occurred_at_ms, created_at_ms, seq
+                "SELECT id, lang, lemma, sense_key, gloss, direction, rating, selection, occurred_at_ms, created_at_ms, seq
                  FROM review_events WHERE user_id = $1 AND lang = $2 AND seq > $3 ORDER BY occurred_at_ms ASC",
             ),
             (
@@ -1740,8 +1754,8 @@ mod pg {
             for r in &batch.reviews {
                 let res = sqlx::query(
                     "INSERT INTO review_events
-                       (id, user_id, lang, lemma, sense_key, gloss, direction, rating, occurred_at_ms, created_at_ms)
-                     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+                       (id, user_id, lang, lemma, sense_key, gloss, direction, rating, selection, occurred_at_ms, created_at_ms)
+                     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
                      ON CONFLICT (id) DO NOTHING",
                 )
                 .bind(&r.id)
@@ -1752,6 +1766,7 @@ mod pg {
                 .bind(&r.gloss)
                 .bind(r.direction.as_str())
                 .bind(r.rating as i16)
+                .bind(r.selection.map(|s| s.as_str()))
                 .bind(r.occurred_at_ms)
                 .bind(r.created_at_ms)
                 .execute(&mut *tx)
@@ -1787,7 +1802,7 @@ mod pg {
             .fetch_all(&self.pool)
             .await?;
             let rev_rows = sqlx::query(
-                "SELECT id, lang, lemma, sense_key, gloss, direction, rating, occurred_at_ms, created_at_ms
+                "SELECT id, lang, lemma, sense_key, gloss, direction, rating, selection, occurred_at_ms, created_at_ms
                  FROM review_events WHERE user_id = $1 AND lang = $2 ORDER BY occurred_at_ms ASC",
             )
             .bind(user_id)
@@ -1847,7 +1862,7 @@ mod pg {
                 .persistent(false)
                 .fetch_all(&self.pool),
                 sqlx::query(
-                    "SELECT id, lang, lemma, sense_key, gloss, direction, rating, occurred_at_ms, created_at_ms, seq
+                    "SELECT id, lang, lemma, sense_key, gloss, direction, rating, selection, occurred_at_ms, created_at_ms, seq
                      FROM review_events WHERE user_id = $1 AND lang = $2 AND seq > $3 ORDER BY occurred_at_ms ASC",
                 )
                 .bind(user_id)

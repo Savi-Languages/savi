@@ -56,6 +56,7 @@ describe("session flow", () => {
       senseKey: "cloud",
       gloss: "cloud",
       rating: 3,
+      selection: "urgency",
     });
     expect(isDone(state)).toBe(true);
     expect(state.ratings).toHaveLength(1);
@@ -127,6 +128,33 @@ describe("summarize", () => {
   });
 });
 
+describe("selection provenance (SV-23)", () => {
+  it("carries a card's exploration flag onto the rating and into the payload", () => {
+    // The whole point of the exploration slice is that the resulting ratings
+    // are IDENTIFIABLE later. If the flag is dropped anywhere along
+    // card -> rating -> payload, the unbiased subsample is unrecoverable and
+    // the feature silently does nothing.
+    const explored: ReviewCard = { ...single, exploration: true };
+    let s = startSession([explored]);
+    s = flip(s);
+    const { rated } = rate(s, 4);
+    expect(rated?.selection).toBe("exploration");
+
+    const payload = buildRatePayload(rated!, "es", 1234, "rid", "eid");
+    expect(payload.review.selection).toBe("exploration");
+  });
+
+  it("defaults to urgency when the server sends no flag", () => {
+    // An older cloud omits `exploration`. That must read as urgency-selected —
+    // which is what it was — rather than as undefined.
+    let s = startSession([single]);
+    s = flip(s);
+    const { rated } = rate(s, 3);
+    expect(rated?.selection).toBe("urgency");
+    expect(buildRatePayload(rated!, "es", 1, "r", "e").review.selection).toBe("urgency");
+  });
+});
+
 describe("buildRatePayload", () => {
   it("pairs the review event with a review-context encounter", () => {
     const record = {
@@ -135,6 +163,7 @@ describe("buildRatePayload", () => {
       senseKey: "carry",
       gloss: "to carry",
       rating: 2,
+      selection: "exploration" as const,
     };
     const p = buildRatePayload(record, "es", 1234, "rid", "eid");
     expect(p.review).toMatchObject({

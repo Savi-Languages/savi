@@ -250,9 +250,18 @@ export interface ReviewEvent {
   direction: ReviewDirection;
   /** FSRS grade: 1=Again, 2=Hard, 3=Good, 4=Easy. */
   rating: number;
+  /** How the reviewer surfaced this card (SV-23). `"urgency"` = ranked to the
+   *  top by the model being validated; `"exploration"` = drawn uniformly,
+   *  independent of what the model believes. Omitted by clients that do not
+   *  send it, and absent on every rating predating the field — which reads as
+   *  "unknown", NOT as "urgency". */
+  selection?: ReviewSelection;
   occurredAtMs: number;
   createdAtMs: number;
 }
+
+/** Mirror of savi_core::review::Selection. */
+export type ReviewSelection = 'urgency' | 'exploration';
 
 export interface EventBatch {
   encounters: TokenEncounter[];

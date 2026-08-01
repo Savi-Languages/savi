@@ -68,6 +68,7 @@ const rate: ReviewRatePayload = {
     gloss: "to carry",
     direction: "comprehension",
     rating: 3,
+    selection: "urgency",
     occurredAtMs: 100,
     createdAtMs: 100,
   },

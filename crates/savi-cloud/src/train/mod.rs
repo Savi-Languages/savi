@@ -63,6 +63,9 @@ pub struct TrainingReport {
     pub examples: usize,
     pub exclusions: dataset::Exclusions,
     pub first_review_examples: usize,
+    /// (exploration, urgency, unknown) among the kept examples — how much of
+    /// this dataset was NOT chosen by the model being validated.
+    pub selection_counts: (usize, usize, usize),
     /// Why the predictions look the way they do. `predicted_r` is a function of
     /// exactly (stability, elapsed_days), so when calibration is broken these
     /// percentiles say which of the two is responsible — and only one of them
@@ -276,6 +279,7 @@ pub fn run(
         examples: dataset.examples().len(),
         exclusions: dataset.exclusions,
         first_review_examples,
+        selection_counts: dataset.selection_counts(),
         state_at_review: state_percentiles(&dataset.observe(anchored), dataset.kept_ids()),
         base_rate,
         anchored: anchored_stats,
@@ -369,6 +373,19 @@ impl TrainingReport {
             self.examples, self.first_review_examples
         );
         let _ = writeln!(s, "  observed recall rate  {:.3}", self.anchored.observed_rate);
+        let (explore, urgency, unknown) = self.selection_counts;
+        let _ = writeln!(
+            s,
+            "  selection             {explore} exploration / {urgency} urgency / {unknown} unknown"
+        );
+        if explore < 100 {
+            let _ = writeln!(
+                s,
+                "    ⚠ every result below describes words the SCHEDULER chose to ask about.\n      \
+                 The exploration slice is the only unbiased sample; it needs to grow\n      \
+                 before any of this can be called a measurement of the model."
+            );
+        }
 
         let st = &self.state_at_review;
         let _ = writeln!(s, "\n── what the prediction was made from (p25 / median / p75) ──");

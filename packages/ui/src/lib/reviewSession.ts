@@ -7,6 +7,7 @@ import type {
   ReviewCardContext,
   ReviewDirection,
   ReviewRatePayload,
+  ReviewSelection,
 } from "./types";
 
 /** FSRS grades, in hotkey order 1–4. */
@@ -27,6 +28,10 @@ export interface RatingRecord {
   senseKey: string;
   gloss: string;
   rating: number;
+  /** Carried from the card so the rating records HOW it was chosen (SV-23).
+   *  Without it the log cannot distinguish the unbiased exploration subsample
+   *  from the 90% the scheduler picked using the beliefs under test. */
+  selection: ReviewSelection;
 }
 
 /** How many other presentations a lapsed sense waits behind before it comes
@@ -234,6 +239,7 @@ export function rate(
     senseKey: sense.senseKey,
     gloss: sense.gloss,
     rating,
+    selection: card.exploration ? "exploration" : "urgency",
   };
 
   const snapshot: Snapshot = {
@@ -365,6 +371,7 @@ export function buildRatePayload(
       gloss: record.gloss,
       direction: record.direction,
       rating: record.rating,
+      selection: record.selection,
       occurredAtMs: nowMs,
       createdAtMs: nowMs,
     },

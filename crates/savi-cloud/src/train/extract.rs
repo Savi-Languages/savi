@@ -7,7 +7,7 @@
 
 use anyhow::Result;
 use savi_core::encounter::{EncounterContext, TokenEncounter};
-use savi_core::review::{Direction, ReviewEvent};
+use savi_core::review::{Direction, ReviewEvent, Selection};
 use sqlx::{PgPool, Row};
 
 pub struct Snapshot {
@@ -68,7 +68,7 @@ pub async fn load(pool: &PgPool, lang: &str, user: Option<&str>, seq: i64) -> Re
         .collect();
 
     let rev_rows = sqlx::query(
-        "SELECT id, lang, lemma, sense_key, gloss, direction, rating,
+        "SELECT id, lang, lemma, sense_key, gloss, direction, rating, selection,
                 occurred_at_ms, created_at_ms
          FROM review_events
          WHERE lang = $1 AND seq <= $2 AND ($3::text IS NULL OR user_id = $3)
@@ -91,6 +91,10 @@ pub async fn load(pool: &PgPool, lang: &str, user: Option<&str>, seq: i64) -> Re
             direction: Direction::parse(&r.get::<String, _>("direction"))
                 .unwrap_or(Direction::Comprehension),
             rating: r.get::<i16, _>("rating").clamp(1, 4) as u8,
+            selection: r
+                .get::<Option<String>, _>("selection")
+                .as_deref()
+                .and_then(Selection::parse),
             occurred_at_ms: r.get("occurred_at_ms"),
             created_at_ms: r.get("created_at_ms"),
         })

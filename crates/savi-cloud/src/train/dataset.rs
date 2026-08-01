@@ -10,7 +10,9 @@ use std::collections::{HashMap, HashSet};
 
 use savi_core::analyzer::Analyzer;
 use savi_core::encounter::TokenEncounter;
-use savi_core::review::{Deck, DepthWeights, Direction, ReviewEvent, ReviewObservation};
+use savi_core::review::{
+    Deck, DepthWeights, Direction, ReviewEvent, ReviewObservation, Selection,
+};
 
 /// Gap that ends a review sitting. Anything closer is treated as the same
 /// session for the purpose of dropping relearning repeats.
@@ -210,6 +212,33 @@ impl Dataset {
 
     pub fn kept_ids(&self) -> &HashSet<String> {
         &self.kept_ids
+    }
+
+    /// How many kept examples came from the exploration slice (SV-23), and how
+    /// many carry no provenance at all.
+    ///
+    /// The second number is the honest one for now: every rating predating the
+    /// `selection` column is `None`, and `None` means "we do not know how this
+    /// card was chosen" — NOT "urgency". The first number is what makes a
+    /// trustworthy run possible: until it is large enough to fit against on its
+    /// own, every result here describes words the scheduler chose to ask about.
+    pub fn selection_counts(&self) -> (usize, usize, usize) {
+        let by_id: HashMap<&str, Option<Selection>> = self
+            .reviews
+            .iter()
+            .map(|r| (r.id.as_str(), r.selection))
+            .collect();
+        let mut exploration = 0;
+        let mut urgency = 0;
+        let mut unknown = 0;
+        for ex in &self.kept {
+            match by_id.get(ex.review_id.as_str()).copied().flatten() {
+                Some(Selection::Exploration) => exploration += 1,
+                Some(Selection::Urgency) => urgency += 1,
+                None => unknown += 1,
+            }
+        }
+        (exploration, urgency, unknown)
     }
 
     /// review id → how many encounters of that lemma preceded the rating.

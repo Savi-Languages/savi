@@ -1262,6 +1262,11 @@ pub struct SessionCardDto {
     lemma: String,
     direction: review::Direction,
     urgency: f64,
+    /// SV-23: drawn by the exploration slice rather than by urgency. The client
+    /// echoes it back as the rating's `selection` so the log records how the
+    /// card was chosen. Serialized always (not skipped when false) — a client
+    /// must be able to tell "urgency" from "field absent, old server".
+    exploration: bool,
     senses: Vec<SessionSenseDto>,
     /// Where the learner last met this word — the FORM they heard and the
     /// line it came from. Absent for a word with no encounter behind it
@@ -1423,6 +1428,7 @@ pub async fn get_review_session(
             lemma: card.lemma,
             direction: card.direction,
             urgency: card.urgency,
+            exploration: card.exploration,
             senses,
             context: contexts.first().cloned(),
             contexts,

@@ -212,10 +212,18 @@ export interface ReviewCardContext {
   atMs: number;
 }
 
+/** Mirror of savi_core::review::Selection — how a card reached the session. */
+export type ReviewSelection = "urgency" | "exploration";
+
 export interface ReviewCard {
   lemma: string;
   direction: ReviewDirection;
   urgency: number;
+  /** SV-23: this card was drawn by the exploration slice, not by urgency —
+   *  10% of each session is sampled uniformly so the log contains ratings that
+   *  were NOT selected by the model being validated. Echoed back on the rating
+   *  as `selection`; nothing else in the UI treats these cards differently. */
+  exploration?: boolean;
   /** 1–3 senses; multi-sense words render side-by-side, rated per sense. */
   senses: ReviewSense[];
   /** The card's opening context — always `contexts[0]`. Kept for clients built
@@ -281,6 +289,8 @@ export interface ReviewRatePayload {
     gloss: string;
     direction: ReviewDirection;
     rating: number;
+    /** SV-23: how the reviewer chose this card. */
+    selection: ReviewSelection;
     occurredAtMs: number;
     createdAtMs: number;
   };

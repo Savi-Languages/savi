@@ -364,6 +364,46 @@ impl Direction {
     }
 }
 
+/// How the reviewer chose to show this card (SV-23).
+///
+/// Recorded rather than recomputed. It is a fact about what happened, and the
+/// append-only log is where facts about what happened live — a hash-based
+/// reconstruction would re-label history whenever [`EXPLORATION_SHARE`] or the
+/// hash changed, and would misattribute any rating whose session straddled UTC
+/// midnight.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Selection {
+    /// Ranked to the top by the urgency model — i.e. chosen BY the beliefs
+    /// under test. The overwhelming majority of ratings, and unusable on its
+    /// own for checking whether those beliefs are right.
+    Urgency,
+    /// Drawn uniformly from the whole reviewable vocabulary, independent of
+    /// what the model believes. The unbiased subsample.
+    Exploration,
+}
+
+impl Selection {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Selection::Urgency => "urgency",
+            Selection::Exploration => "exploration",
+        }
+    }
+
+    /// `None` for anything unrecognized, including the `NULL` on every rating
+    /// that predates the column. Deliberately not defaulted to `Urgency`:
+    /// "chosen by urgency" and "we do not know" are different claims, and
+    /// collapsing them would quietly enlarge the biased sample.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "urgency" => Some(Selection::Urgency),
+            "exploration" => Some(Selection::Exploration),
+            _ => None,
+        }
+    }
+}
+
 /// An explicit reviewer rating — the third append-only event stream (beside
 /// `TokenEncounter` and `LearningAction`). Client-UUID idempotent, immutable.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -380,6 +420,10 @@ pub struct ReviewEvent {
     pub direction: Direction,
     /// FSRS grade: 1=Again, 2=Hard, 3=Good, 4=Easy.
     pub rating: u8,
+    /// How the reviewer surfaced this card (SV-23). `None` on ratings that
+    /// predate the column, and on any client that does not send it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection: Option<Selection>,
     pub occurred_at_ms: i64,
     pub created_at_ms: i64,
 }
@@ -401,9 +445,16 @@ impl ReviewEvent {
             gloss: gloss.into(),
             direction,
             rating: rating.clamp(1, 4),
+            selection: None,
             occurred_at_ms: now,
             created_at_ms: now,
         }
+    }
+
+    /// Builder form: the reviewer stamps how it chose the card.
+    pub fn with_selection(mut self, selection: Selection) -> Self {
+        self.selection = Some(selection);
+        self
     }
 }
 
@@ -1472,15 +1523,21 @@ pub const EXPLORATION_SHARE: f64 = 0.10;
 /// Is this lemma in today's exploration slice?
 ///
 /// A pure function of the session seed (which already encodes user ⊕ epoch-day)
-/// and the lemma, so membership is **recomputable after the fact** from
-/// `(user, day, lemma)` alone — no scheduling state, no model state.
+/// and the lemma. Rotates daily: a word withheld from urgency ranking today is
+/// ~90% likely to be an ordinary candidate tomorrow, so nothing is permanently
+/// excluded from proper scheduling.
 ///
-/// FNV-1a rather than `DefaultHasher`: the standard library's hasher is
-/// explicitly not stable across releases, and a membership rule that silently
-/// changes under a compiler upgrade would invalidate every historical
-/// exploration rating. **Do not change this function.** Changing it, or
-/// [`EXPLORATION_SHARE`], re-partitions history and breaks the ability to
-/// identify past exploration ratings.
+/// FNV-1a rather than `DefaultHasher`, whose output is explicitly not stable
+/// across Rust releases — the partition would reshuffle under a compiler
+/// upgrade, which would be a silent behaviour change even though it is no
+/// longer a correctness one.
+///
+/// **This decides selection only, never analysis.** Which ratings came from the
+/// slice is READ FROM [`Selection`] on the stored event, not recomputed here.
+/// An earlier design did recompute it — that made `EXPLORATION_SHARE` and this
+/// function un-changeable without re-labelling history, and misattributed any
+/// rating whose session straddled UTC midnight (assembled under one day's seed,
+/// timestamped under the next). Recording the fact removed both problems.
 pub fn is_exploration_pick(seed: u64, lemma: &str, share: f64) -> bool {
     let mut h = seed ^ 0xcbf2_9ce4_8422_2325;
     for b in lemma.as_bytes() {
@@ -3411,11 +3468,11 @@ mod tests {
     }
 
     #[test]
-    fn exploration_membership_is_recomputable_from_seed_and_lemma() {
-        // This is what makes the slice usable WITHOUT storing provenance: an
-        // analyst holding (user, day, lemma) can re-derive whether a rating was
-        // an exploration pick, because eligible lemmas are withheld from
-        // urgency selection and so could not have arrived any other way.
+    fn the_flag_on_a_card_matches_the_membership_rule() {
+        // Selection and the flag must not drift: the flag is what gets
+        // recorded on the rating, so if it disagreed with which cards were
+        // actually withheld from urgency, the stored provenance would be a
+        // lie about how the card was chosen.
         let now = EPOCH + 60 * DAY_MS;
         let deck = deck_of(400, now);
         let session =
@@ -3433,9 +3490,10 @@ mod tests {
 
     #[test]
     fn the_exploration_hash_is_stable_and_roughly_uniform() {
-        // Pinned literals: this function partitions history, so a change to it
-        // silently re-labels every past exploration rating. If these fail,
-        // someone edited `is_exploration_pick` — that is the alarm, not a bug.
+        // Pinned literals so a change to the hash is deliberate rather than
+        // accidental. Provenance is stored now, so editing it no longer
+        // corrupts history — but it would still silently change who gets
+        // sampled, which is worth a failing test rather than a surprise.
         assert!(is_exploration_pick(7, "w0", 0.10));
         assert!(is_exploration_pick(7, "w14", 0.10));
         assert!(!is_exploration_pick(7, "w1", 0.10));

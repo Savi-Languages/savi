@@ -285,6 +285,36 @@ fitted model is now well *calibrated* without being *discriminative*: it predict
 the right average and cannot say which words you will know, which is what the
 flat exposure table above predicts it would do.
 
+## The exploration slice (SV-23)
+
+**10%** of every session (`EXPLORATION_SHARE`) is drawn uniformly from the whole
+reviewable vocabulary instead of by urgency — including words the model is
+confident about, which urgency ranking would never surface.
+
+This deliberately makes scheduling slightly worse, and it is worth it. Every
+other rating in the log was produced by a card the scheduler chose, using
+urgency computed from the very memory state the rating is then used to check.
+That closed loop is self-reinforcing: a class of words the model wrongly
+believes is known simply stops being asked about, so the evidence that would
+correct it never arrives. Sampling bias does not shrink with n, so no amount of
+waiting fixes it — only a sample drawn independently of the model's beliefs
+does. It is the standard exploration slice from bandit problems.
+
+- Today's eligible lemmas are **withheld from urgency ranking**, and the quota is
+  filled uniformly from them. Cost: on any given day 10% of the vocabulary is
+  invisible to urgency, delaying a genuinely urgent word by ~1 day if it happens
+  to be eligible.
+- Eligibility rotates **daily** (the session seed is `epoch-day ⊕ user-hash`), so
+  nothing is permanently excluded.
+- Exploration cards sit at the **end** of the returned session.
+- How a card was chosen is **recorded** on the rating (`review_events.selection`),
+  not recomputed. See [`docs/database/review_events.md`](database/review_events.md)
+  for why.
+
+Until that slice is large enough to fit against on its own, every number the
+trainer prints describes the words the scheduler chose to ask about. The trainer
+says so, loudly, in its dataset section.
+
 ## Future work
 
 1. **Exact urgency EV.** `benefit(E[T_alt])` ≠ `E[benefit(T_alt)]` (Jensen's inequality — benefit is nonlinear in T). The exact version integrates benefit over the uniform wait distribution (0, B/throughput]; the point estimate at B/(2·throughput) is the accepted v1 simplification. (Linear: backlog issue.)
