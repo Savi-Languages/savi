@@ -890,6 +890,21 @@ pub(crate) async fn projections(
         // means a read paid for something.
         return Ok(cached);
     }
+    // SINGLE-FLIGHT. The Words tab fires several requests at once and each one
+    // missed the cache independently — two concurrent 209-second folds of the
+    // same 41,608 events, then two persists corrupting each other. Whoever
+    // arrives second waits here and, below, finds the winner's fold already
+    // published.
+    let build_lock = state.deck_cache.builder_lock(user, lang);
+    let _building = build_lock.lock().await;
+
+    // Double-check: the wait may have been exactly long enough for the winner
+    // to publish, in which case there is nothing left to do.
+    let now = now_ms();
+    if let Some(cached) = state.deck_cache.get(user, lang, now) {
+        return Ok(cached);
+    }
+
     // How a read was served, and what it cost. Answers "why did the Words tab
     // take 15 seconds?" by looking instead of guessing — the same reason the
     // gloss path explains itself. One line per non-memory read, so a normal

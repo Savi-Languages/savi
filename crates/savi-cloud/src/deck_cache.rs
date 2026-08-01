@@ -121,6 +121,21 @@ pub struct DeckCache {
     /// Of those, how many replayed the whole history. The delta path's whole
     /// purpose is to keep this flat while `builds` climbs.
     full_folds: Mutex<HashMap<(String, String), u64>>,
+    /// One build lock per `(user, lang)` — the single-flight guard.
+    ///
+    /// The Words tab fires several requests at once (list, distribution,
+    /// report), and every one of them missed the cache independently and ran
+    /// its OWN full fold: two concurrent 209-second replays of the same 41,608
+    /// events, observed in production logs. Worse, each then spawned a persist,
+    /// and the two interleaved — A deletes, B deletes, A inserts, B inserts
+    /// into A's rows — so `lemma_state` never populated:
+    ///
+    ///   duplicate key value violates unique constraint "lemma_state_pkey"
+    ///
+    /// This was visible as a race when the cache was written and dismissed as
+    /// "harmless, last wins". It is not harmless when the work is minutes long
+    /// and has a side effect.
+    builders: Mutex<HashMap<(String, String), Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl DeckCache {
@@ -228,6 +243,20 @@ impl DeckCache {
             .unwrap_or(0)
     }
 
+    /// The build lock for `(user, lang)`, created on first use. Callers await
+    /// it and then RE-CHECK the cache: whoever loses the race finds the winner's
+    /// fold already published and does no work at all.
+    pub fn builder_lock(&self, user: &str, lang: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let key = (user.to_string(), lang.to_string());
+        let mut guard = match self.builders.lock() {
+            Ok(g) => g,
+            // Poisoned only if a builder panicked; an unshared lock still
+            // yields correct (if unserialised) behaviour.
+            Err(_) => return Arc::new(tokio::sync::Mutex::new(())),
+        };
+        guard.entry(key).or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))).clone()
+    }
+
     /// Folds performed for `(user, lang)` since this instance started.
     pub fn builds(&self, user: &str, lang: &str) -> u64 {
         self.builds
@@ -278,6 +307,39 @@ mod tests {
 
         assert!(cache.get("u", "es", 1_000_000).is_some());
         assert!(cache.get("u", "ja", 1_000_000).is_some());
+    }
+
+    /// Single-flight: concurrent builders of the SAME key must contend on one
+    /// lock, and different keys must not block each other.
+    ///
+    /// Deliberately a unit test of the mechanism, not an end-to-end race. An
+    /// endpoint-level version was written first and PASSED with single-flight
+    /// disabled — the in-memory store's futures never yield, so `tokio::join!`
+    /// just runs them one after another. A test that cannot fail is worse than
+    /// none, so the guarantee is pinned where it is actually observable.
+    #[test]
+    fn one_build_lock_per_key() {
+        let cache = DeckCache::default();
+
+        let a = cache.builder_lock("u", "es");
+        let b = cache.builder_lock("u", "es");
+        assert!(Arc::ptr_eq(&a, &b), "same key must share one lock, or folds duplicate");
+
+        let other_lang = cache.builder_lock("u", "ja");
+        let other_user = cache.builder_lock("v", "es");
+        assert!(!Arc::ptr_eq(&a, &other_lang), "a language must not block another");
+        assert!(!Arc::ptr_eq(&a, &other_user), "a user must not block another");
+    }
+
+    /// Holding one key's lock must not stop another key being built.
+    #[tokio::test]
+    async fn a_held_lock_blocks_only_its_own_key() {
+        let cache = DeckCache::default();
+        let held = cache.builder_lock("u", "es");
+        let _guard = held.lock().await;
+
+        assert!(cache.builder_lock("u", "es").try_lock().is_err(), "same key is blocked");
+        assert!(cache.builder_lock("u", "ja").try_lock().is_ok(), "another key is free");
     }
 
     /// The eviction bound must never grow past the cap, however many users.

@@ -13,7 +13,7 @@ postgres = ["dep:sqlx"]
 
 [dependencies]
 axum = { workspace = true }
-tokio = { workspace = true, features = ["net", "time"] }
+tokio = { workspace = true, features = ["net", "time", "sync"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 uuid = { workspace = true }
