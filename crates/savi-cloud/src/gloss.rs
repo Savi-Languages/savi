@@ -212,33 +212,37 @@ pub async fn post_gloss(
         // asks about ~10 words, not the user's entire deck.
         let marked_known =
             aggs.get(&lemma).and_then(|a| a.bucket()) == Some(savi_core::vocab::Bucket::Known);
-        // DURABILITY GATE. Retrievability alone is not knowledge.
+        // MEANING GATE. Retrievability describes a memory's decay — and a
+        // form-meaning memory that was never formed has nothing to decay.
         //
         // Founder report: `arreglar`, `iglesia`, `pastor`, `cortar`, `metió` —
-        // all unglossed, all incomprehensible, all first met minutes earlier in
-        // the same episode. A passive encounter seeds a card anchored at that
-        // instant, so `retrievability` is ~0.999 immediately afterwards and
-        // clears any threshold in (0,1). The word was suppressed exactly when
-        // it was newest, and re-suppressed on every repeat.
+        // all unglossed, all incomprehensible, all heard minutes earlier with
+        // no translation ever shown. A bare encounter seeds a card anchored at
+        // that instant, so `retrievability` reads ~0.999 minutes later and
+        // clears any threshold in (0,1) — for ANY seed stability; at t≈0 the
+        // forgetting curve is ~1 regardless. But that card records that the
+        // FORM was heard. Nothing ever presented the meaning, so there is no
+        // memory whose recall the number could describe.
         //
-        // The words-distribution chart hit this and fixed it the same way, and
-        // its docs already say why: *"a word met five minutes ago read as
-        // known"*. Retrievability answers "could you recall this right now",
-        // which right after hearing it is trivially yes and says nothing about
-        // whether the learner knows the word. Maturity — every presentable
-        // sense at stability >= MATURE_STABILITY_DAYS — answers the question
-        // actually being asked.
+        // Hence the gate: the reviewer road suppresses only for a card whose
+        // meaning has actually been PRESENTED — a glossed/hover encounter
+        // carrying its label, or a graded review (`meaning_presented`, the
+        // UNKNOWN_SENSE discriminator). A bare-only card never suppresses,
+        // however recently it was heard.
         //
-        // The threshold keeps its job rather than losing it: among words the
-        // learner HAS learned, it decides how far recall may decay before a
-        // label comes back. So a mature word met yesterday stays clean, and one
-        // untouched for six months gets its gloss again.
-        //
-        // Strictly more conservative than the rule it replaces — it can only
-        // ADD glosses, never remove one. For a learning tool that is the right
-        // direction to be wrong in.
-        let learned = matches!(projections.deck.maturity_changed_at(&lemma), Some((true, _)));
-        if marked_known || (learned && p >= threshold) {
+        // Deliberately NOT a maturity requirement (tried; the founder rejected
+        // it as over-glossing): a word learned last week has stability well
+        // under 21 days and is still learned. Once a meaning HAS been seen,
+        // the threshold does its real job — how far may recall decay before
+        // the label returns. And a learner who infers a meaning from bare
+        // exposure alone can say so: that is the word-box graduation tap
+        // (`marked_known`), which is the branch above this one.
+        let meaning_seen = projections
+            .deck
+            .cards
+            .get(&(lemma.clone(), savi_core::review::Direction::Comprehension))
+            .is_some_and(savi_core::review::LemmaCards::meaning_presented);
+        if marked_known || (meaning_seen && p >= threshold) {
             out.push(GlossWord {
                 word: word.clone(),
                 lemma: Some(lemma),

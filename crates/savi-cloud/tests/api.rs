@@ -1932,12 +1932,48 @@ async fn an_explicitly_known_word_stays_suppressed() {
     assert_eq!(word_skip(&body), "known", "a deliberate mark must still win: {body}");
 }
 
-/// The road the durability gate actually gates: a word MATURED through spaced
-/// reviews must still be suppressed.
+/// The founder's counter to a maturity gate, pinned: a word learned LAST WEEK
+/// has stability far under 21 days and is still learned.
 ///
-/// Without this, "stop trusting retrievability" could be satisfied by ignoring
-/// the reviewer entirely — and every word the learner has genuinely earned
-/// would be glossed forever, which is the same complaint from the other side.
+/// The first fix for "hearing is not knowing" required maturity, and the
+/// founder rejected it: "I should know a lot of words that are not mature
+/// yet." The replacement gates on the meaning having been PRESENTED — so a
+/// word whose gloss was on screen an hour ago, recall still high, suppresses
+/// today. Under the maturity gate this test fails, which is exactly why it
+/// exists: it blocks that gate from coming back.
+#[tokio::test]
+async fn a_recently_learned_immature_word_is_still_suppressed() {
+    let app = app();
+    let now = savi_core::event::now_ms();
+
+    // The meaning was PRESENTED: a glossed encounter, label on screen, an hour
+    // ago. Stability is the seed (~0.5 days) — nowhere near mature.
+    let (status, body) = send(
+        &app,
+        post(
+            "/v2/events",
+            serde_json::json!({
+                "encounters": [{
+                    "id":"gl-1","lang":"es","surface":"iglesia","reading":null,"pos":null,
+                    "source":"episode:1:line:3","encounterContext":"glossed","gloss":"church",
+                    "occurredAtMs": now - 3_600_000, "createdAtMs": now - 3_600_000
+                }]
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "seed failed: {body}");
+
+    let (_, body) = send(&app, gloss_line("Vamos a la iglesia.", &["iglesia"])).await;
+    assert_eq!(
+        word_skip(&body),
+        "known",
+        "meaning seen an hour ago + recall above threshold must suppress, \
+         however immature the card: {body}"
+    );
+}
+
+/// The reviewer road still suppresses — reviews present the meaning too.
 #[tokio::test]
 async fn a_word_matured_through_reviews_is_suppressed() {
     let app = app();

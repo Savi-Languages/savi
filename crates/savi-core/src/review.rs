@@ -752,6 +752,23 @@ impl LemmaCards {
         PairState::seeded_at(at_ms)
     }
 
+    /// Has a MEANING ever been presented for this card — a glossed or
+    /// hover-glossed encounter carrying its label, or a graded review? Bare
+    /// exposure only ever creates the [`UNKNOWN_SENSE`] placeholder, so a card
+    /// whose senses are placeholder-only has been *heard*, never *understood*.
+    ///
+    /// The distinction matters because retrievability describes a memory's
+    /// decay — and a form-meaning memory that was never formed has nothing to
+    /// decay. A bare-only card's high `retrievability` says "you heard this
+    /// recently", not "you know what it means"; the founder's report was five
+    /// words suppressed as ~100% recall that he could not understand, all of
+    /// them heard minutes earlier with no gloss ever shown. Callers deciding
+    /// whether a learner KNOWS a word (the gloss decision) must gate on this;
+    /// callers measuring familiarity or scheduling review need not.
+    pub fn meaning_presented(&self) -> bool {
+        self.senses.keys().any(|k| k != UNKNOWN_SENSE)
+    }
+
     /// The presentable senses: real ones when any exist (placeholder hidden),
     /// capped to the top `cap` by exposure count.
     pub fn presentable_senses(&self, cap: usize) -> Vec<(&str, &PairState)> {
@@ -3102,5 +3119,63 @@ mod bucket_entry_tests {
     fn an_undated_standing_is_never_counted_as_a_gain() {
         let undated = BucketStanding { bucket: Bucket::Known, entered_at_ms: None };
         assert!(!undated.entered_since(i64::MIN), "never a gain, at any window");
+    }
+}
+
+/// The meaning-presented discriminator: heard is not understood.
+#[cfg(test)]
+mod meaning_presented_tests {
+    use super::*;
+
+    const AT: i64 = 1_753_189_200_000;
+
+    /// Bare exposure creates only the placeholder — no meaning was on screen,
+    /// so none can have been presented.
+    #[test]
+    fn bare_exposure_presents_no_meaning() {
+        let mut cards = LemmaCards::default();
+        cards.touch(None, None, 0.05, false, 0.0, AT, true);
+        cards.touch(None, None, 0.05, false, 0.0, AT + 60_000, true);
+
+        assert!(!cards.meaning_presented(), "hearing a form twice taught the form, not the meaning");
+    }
+
+    /// A glossed encounter carries its label — the moment form met meaning.
+    #[test]
+    fn a_glossed_encounter_presents_the_meaning() {
+        let mut cards = LemmaCards::default();
+        cards.touch(Some("church"), Some("church"), 0.2, true, 0.0, AT, false);
+
+        assert!(cards.meaning_presented());
+    }
+
+    /// A graded review is the strongest presentation of all.
+    #[test]
+    fn a_review_presents_the_meaning() {
+        let mut cards = LemmaCards::default();
+        cards.review("church", "church", 3, AT);
+
+        assert!(cards.meaning_presented());
+    }
+
+    /// Bare exposure AFTER a real sense exists must not un-present it — the
+    /// placeholder never reappears once a label has been seen.
+    #[test]
+    fn later_bare_exposure_does_not_unpresent() {
+        let mut cards = LemmaCards::default();
+        cards.touch(Some("church"), Some("church"), 0.2, true, 0.0, AT, false);
+        cards.touch(None, None, 0.05, false, 0.0, AT + 60_000, true);
+
+        assert!(cards.meaning_presented());
+    }
+
+    /// An empty gloss string IS the placeholder key — a blank label presented
+    /// nothing, and must not count as a meaning.
+    #[test]
+    fn an_empty_label_presents_nothing() {
+        let mut cards = LemmaCards::default();
+        cards.touch(Some(""), Some(""), 0.2, true, 0.0, AT, false);
+
+        assert!(!cards.meaning_presented(), "a blank label is not a meaning");
     }
 }
