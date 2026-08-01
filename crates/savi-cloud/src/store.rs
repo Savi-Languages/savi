@@ -1455,6 +1455,120 @@ mod pg {
         Ok((fixed, rows.len(), t.elapsed()))
     }
 
+    /// Server-side cost of the delta read's four queries, against the largest
+    /// user in the database, with the wall-clock round trip beside it.
+    ///
+    /// Diagnostic only — it asserts nothing. The point is the SUBTRACTION: a
+    /// query whose `EXPLAIN ANALYZE` execution time is 8ms but whose round trip
+    /// is 5s is a wire problem; one where the two match is a plan problem. The
+    /// two want opposite fixes, and this project has twice spent real time
+    /// guessing which it had.
+    ///
+    /// `seq > (max - 40)` approximates the delta a warm read actually issues —
+    /// a handful of new rows out of tens of thousands, which is the shape where
+    /// a plan that satisfies `ORDER BY occurred_at_ms` from the wrong index
+    /// stops being free.
+    pub async fn explain_delta_read(&self) -> anyhow::Result<String> {
+        use std::fmt::Write as _;
+        use std::time::Instant;
+
+        self.deallocate_all().await?;
+        // The largest user: a plan that is fine on five rows is exactly the
+        // plan that falls over on forty thousand.
+        let Some((user_id, rows)): Option<(String, i64)> = sqlx::query_as(
+            "SELECT user_id, COUNT(*) AS n FROM token_encounters
+             GROUP BY user_id ORDER BY n DESC LIMIT 1",
+        )
+        .persistent(false)
+        .fetch_optional(&self.pool)
+        .await?
+        else {
+            return Ok("  no encounters in this database\n".into());
+        };
+        let lang: String = sqlx::query_scalar(
+            "SELECT lang FROM token_encounters WHERE user_id = $1
+             GROUP BY lang ORDER BY COUNT(*) DESC LIMIT 1",
+        )
+        .bind(&user_id)
+        .persistent(false)
+        .fetch_one(&self.pool)
+        .await?;
+        let max_seq: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(MAX(seq), 0) FROM token_encounters WHERE user_id = $1 AND lang = $2",
+        )
+        .bind(&user_id)
+        .bind(&lang)
+        .persistent(false)
+        .fetch_one(&self.pool)
+        .await?;
+        let after = max_seq - 40;
+
+        let mut out = String::new();
+        let _ = writeln!(out, "  ── delta read plans ──────────────────────────");
+        let _ = writeln!(out, "  user …{} / {lang} / {rows} encounters", &user_id[user_id.len().saturating_sub(6)..]);
+        let _ = writeln!(out, "  simulating a delta from seq > {after}\n");
+
+        let probes: [(&str, &str); 4] = [
+            (
+                "encounters since seq",
+                "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss, occurred_at_ms, created_at_ms, seq
+                 FROM token_encounters WHERE user_id = $1 AND lang = $2 AND seq > $3 ORDER BY occurred_at_ms ASC",
+            ),
+            (
+                "actions since seq",
+                "SELECT id, kind, lang, lemma, pos, source, interval_days, occurred_at_ms, created_at_ms, seq
+                 FROM learning_actions WHERE user_id = $1 AND lang = $2 AND seq > $3 ORDER BY occurred_at_ms ASC",
+            ),
+            (
+                "reviews since seq",
+                "SELECT id, lang, lemma, sense_key, gloss, direction, rating, occurred_at_ms, created_at_ms, seq
+                 FROM review_events WHERE user_id = $1 AND lang = $2 AND seq > $3 ORDER BY occurred_at_ms ASC",
+            ),
+            (
+                "three-table COUNT(*)",
+                // `$3 * 0` only so this shares the three-bind shape of the
+                // others — the count has no seq predicate of its own.
+                "SELECT (SELECT COUNT(*) FROM token_encounters WHERE user_id = $1 AND lang = $2)
+                      + (SELECT COUNT(*) FROM learning_actions  WHERE user_id = $1 AND lang = $2)
+                      + (SELECT COUNT(*) FROM review_events     WHERE user_id = $1 AND lang = $2)
+                   + ($3 * 0)",
+            ),
+        ];
+
+        for (label, sql) in probes {
+            let trip = Instant::now();
+            let plan: Vec<String> = sqlx::query_scalar(&format!("EXPLAIN (ANALYZE, BUFFERS) {sql}"))
+                .bind(&user_id)
+                .bind(&lang)
+                .bind(after)
+                .persistent(false)
+                .fetch_all(&self.pool)
+                .await?;
+            let trip = trip.elapsed();
+            let server: f64 = plan
+                .iter()
+                .find_map(|l| l.trim().strip_prefix("Execution Time:"))
+                .and_then(|l| l.trim().strip_suffix(" ms"))
+                .and_then(|l| l.parse().ok())
+                .unwrap_or(f64::NAN);
+            let _ = writeln!(
+                out,
+                "  {label}\n    round trip {trip:?}, server {server:.1} ms  → wire {:.0} ms",
+                trip.as_secs_f64() * 1000.0 - server
+            );
+            // The scan line is the one that says whether an index was used.
+            for line in plan.iter().filter(|l| {
+                let t = l.trim_start();
+                t.starts_with("->") || t.starts_with("Index") || t.starts_with("Seq")
+                    || t.starts_with("Bitmap") || t.starts_with("Sort")
+            }) {
+                let _ = writeln!(out, "      {}", line.trim());
+            }
+        }
+        let _ = writeln!(out, "  ─────────────────────────────────────────────");
+        Ok(out)
+    }
+
     /// Delete one user's event log and materialised projection.
     ///
     /// Exists for the live e2e suite, which writes to a REAL database and
@@ -1649,34 +1763,67 @@ mod pg {
             lang: &str,
             after_seq: i64,
         ) -> anyhow::Result<StreamDelta> {
-            self.deallocate_all().await?;
-            let enc_rows = sqlx::query(
-                "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss, occurred_at_ms, created_at_ms, seq
-                 FROM token_encounters WHERE user_id = $1 AND lang = $2 AND seq > $3 ORDER BY occurred_at_ms ASC",
-            )
-            .bind(user_id)
-            .bind(lang)
-            .bind(after_seq)
-            .fetch_all(&self.pool)
-            .await?;
-            let act_rows = sqlx::query(
-                "SELECT id, kind, lang, lemma, pos, source, interval_days, occurred_at_ms, created_at_ms, seq
-                 FROM learning_actions WHERE user_id = $1 AND lang = $2 AND seq > $3 ORDER BY occurred_at_ms ASC",
-            )
-            .bind(user_id)
-            .bind(lang)
-            .bind(after_seq)
-            .fetch_all(&self.pool)
-            .await?;
-            let rev_rows = sqlx::query(
-                "SELECT id, lang, lemma, sense_key, gloss, direction, rating, occurred_at_ms, created_at_ms, seq
-                 FROM review_events WHERE user_id = $1 AND lang = $2 AND seq > $3 ORDER BY occurred_at_ms ASC",
-            )
-            .bind(user_id)
-            .bind(lang)
-            .bind(after_seq)
-            .fetch_all(&self.pool)
-            .await?;
+            // CONCURRENT, not sequential, and with no `deallocate_all` first.
+            //
+            // `EXPLAIN (ANALYZE, BUFFERS)` on the founder's real deck
+            // (`tests/query_plans.rs`) settles what this costs: every one of
+            // these four uses an index, and the server executes them in
+            // 0.0-11.7 ms. The round trips measured 402ms, 402ms, 793ms and
+            // 1000ms. There is no query to optimise — it is ALL wire, and five
+            // sequential trips is simply five times one.
+            //
+            // They are independent, so they go together: four connections for
+            // the length of one round trip. `.persistent(false)` uses the
+            // unnamed prepared statement, which cannot collide across the
+            // pooler's multiplexed backends — so each is self-contained and
+            // needs no shared slate-clearing trip, which is what made
+            // sequencing them necessary before.
+            //
+            // Four of the pool's five connections, briefly. Safe because
+            // `projections()` single-flights per `(user, lang)`, so a deck is
+            // never folded twice at once — but it IS the reason this stays
+            // four queries rather than growing.
+            let (enc_rows, act_rows, rev_rows, total_rows) = tokio::try_join!(
+                sqlx::query(
+                    "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss, occurred_at_ms, created_at_ms, seq
+                     FROM token_encounters WHERE user_id = $1 AND lang = $2 AND seq > $3 ORDER BY occurred_at_ms ASC",
+                )
+                .bind(user_id)
+                .bind(lang)
+                .bind(after_seq)
+                .persistent(false)
+                .fetch_all(&self.pool),
+                sqlx::query(
+                    "SELECT id, kind, lang, lemma, pos, source, interval_days, occurred_at_ms, created_at_ms, seq
+                     FROM learning_actions WHERE user_id = $1 AND lang = $2 AND seq > $3 ORDER BY occurred_at_ms ASC",
+                )
+                .bind(user_id)
+                .bind(lang)
+                .bind(after_seq)
+                .persistent(false)
+                .fetch_all(&self.pool),
+                sqlx::query(
+                    "SELECT id, lang, lemma, sense_key, gloss, direction, rating, occurred_at_ms, created_at_ms, seq
+                     FROM review_events WHERE user_id = $1 AND lang = $2 AND seq > $3 ORDER BY occurred_at_ms ASC",
+                )
+                .bind(user_id)
+                .bind(lang)
+                .bind(after_seq)
+                .persistent(false)
+                .fetch_all(&self.pool),
+                // One aggregate over all three tables, so a skipped row is
+                // caught however it was skipped. Each predicate rides the
+                // existing (user_id, lang, occurred_at_ms) index.
+                sqlx::query_scalar::<_, i64>(
+                    "SELECT (SELECT COUNT(*) FROM token_encounters WHERE user_id = $1 AND lang = $2)
+                          + (SELECT COUNT(*) FROM learning_actions  WHERE user_id = $1 AND lang = $2)
+                          + (SELECT COUNT(*) FROM review_events     WHERE user_id = $1 AND lang = $2)",
+                )
+                .bind(user_id)
+                .bind(lang)
+                .persistent(false)
+                .fetch_one(&self.pool),
+            )?;
 
             let max_seq = enc_rows
                 .iter()
@@ -1686,19 +1833,6 @@ mod pg {
                 .max()
                 .unwrap_or(after_seq)
                 .max(after_seq);
-
-            // One aggregate over all three tables, so a skipped row is caught
-            // however it was skipped. Each predicate rides the existing
-            // (user_id, lang, occurred_at_ms) index.
-            let total_rows: i64 = sqlx::query_scalar(
-                "SELECT (SELECT COUNT(*) FROM token_encounters WHERE user_id = $1 AND lang = $2)
-                      + (SELECT COUNT(*) FROM learning_actions  WHERE user_id = $1 AND lang = $2)
-                      + (SELECT COUNT(*) FROM review_events     WHERE user_id = $1 AND lang = $2)",
-            )
-            .bind(user_id)
-            .bind(lang)
-            .fetch_one(&self.pool)
-            .await?;
 
             Ok(StreamDelta {
                 streams: (
@@ -1874,21 +2008,66 @@ mod pg {
             .await?;
             let Some(cursor) = cursor else { return Ok(None) };
 
-            // One query per table, then stitch by lemma — five round trips for
-            // the whole projection regardless of its size.
+            // One query per table, issued TOGETHER, then stitched by lemma.
+            //
+            // They were sequential, which cost five round trips end to end AND
+            // held the transfer to one TCP stream: on a high-latency path a
+            // single stream is window-limited, which is how a 3,225-lemma
+            // restore measured 13s on a good link and 131s on a bad one. Five
+            // concurrent streams pay one round trip between them and give the
+            // link five windows to fill.
+            //
+            // They are independent — every one is keyed `(user_id, lang)` and
+            // none reads another's output; the stitching below is what joins
+            // them, in memory. `.persistent(false)` keeps each self-contained
+            // across the pooler's multiplexed backends.
+            let (state_rows, sense_rows, form_rows, exposure_rows, review_rows) = tokio::try_join!(
+                sqlx::query(
+                    "SELECT lemma, surface_upper, surface_total, exposures,
+                            first_seen_ms, last_seen_ms, latest_known_at, latest_box_at,
+                            bucket_since_ms, mature_since_ms, de_matured_at_ms
+                     FROM lemma_state WHERE user_id = $1 AND lang = $2",
+                )
+                .bind(user_id)
+                .bind(lang)
+                .persistent(false)
+                .fetch_all(&self.pool),
+                sqlx::query(
+                    "SELECT lemma, direction, sense_key, stability, difficulty,
+                            anchor_ms, reviews, exposure, label
+                     FROM lemma_sense_state WHERE user_id = $1 AND lang = $2",
+                )
+                .bind(user_id)
+                .bind(lang)
+                .persistent(false)
+                .fetch_all(&self.pool),
+                sqlx::query(
+                    "SELECT lemma, surface, source, at_ms FROM lemma_form
+                     WHERE user_id = $1 AND lang = $2 ORDER BY lemma, position ASC",
+                )
+                .bind(user_id)
+                .bind(lang)
+                .persistent(false)
+                .fetch_all(&self.pool),
+                sqlx::query(
+                    "SELECT lemma, day FROM lemma_exposure_day WHERE user_id = $1 AND lang = $2",
+                )
+                .bind(user_id)
+                .bind(lang)
+                .persistent(false)
+                .fetch_all(&self.pool),
+                sqlx::query(
+                    "SELECT lemma, day FROM lemma_review_day WHERE user_id = $1 AND lang = $2",
+                )
+                .bind(user_id)
+                .bind(lang)
+                .persistent(false)
+                .fetch_all(&self.pool),
+            )?;
+
             let mut rows: std::collections::BTreeMap<String, crate::lemma_state::LemmaRow> =
                 Default::default();
-            for r in sqlx::query(
-                "SELECT lemma, surface_upper, surface_total, exposures,
-                        first_seen_ms, last_seen_ms, latest_known_at, latest_box_at,
-                        bucket_since_ms, mature_since_ms, de_matured_at_ms
-                 FROM lemma_state WHERE user_id = $1 AND lang = $2",
-            )
-            .bind(user_id)
-            .bind(lang)
-            .fetch_all(&self.pool)
-            .await?
-            {
+            for r in &state_rows {
                 let lemma: String = r.get("lemma");
                 // At most one is non-NULL — the two states are exclusive. If
                 // both somehow are, "still mature" wins: it is the state the
@@ -1924,16 +2103,7 @@ mod pg {
                 );
             }
 
-            for r in sqlx::query(
-                "SELECT lemma, direction, sense_key, stability, difficulty,
-                        anchor_ms, reviews, exposure, label
-                 FROM lemma_sense_state WHERE user_id = $1 AND lang = $2",
-            )
-            .bind(user_id)
-            .bind(lang)
-            .fetch_all(&self.pool)
-            .await?
-            {
+            for r in &sense_rows {
                 let Some(row) = rows.get_mut(&r.get::<String, _>("lemma")) else { continue };
                 let dir_raw: String = r.get("direction");
                 let Some(direction) = savi_core::review::Direction::parse(&dir_raw) else {
@@ -1956,15 +2126,7 @@ mod pg {
                 }
             }
 
-            for r in sqlx::query(
-                "SELECT lemma, surface, source, at_ms FROM lemma_form
-                 WHERE user_id = $1 AND lang = $2 ORDER BY lemma, position ASC",
-            )
-            .bind(user_id)
-            .bind(lang)
-            .fetch_all(&self.pool)
-            .await?
-            {
+            for r in &form_rows {
                 let Some(row) = rows.get_mut(&r.get::<String, _>("lemma")) else { continue };
                 row.encountered_as.push(savi_core::review::EncounterRef {
                     surface: r.get("surface"),
@@ -1973,27 +2135,13 @@ mod pg {
                 });
             }
 
-            for r in sqlx::query(
-                "SELECT lemma, day FROM lemma_exposure_day WHERE user_id = $1 AND lang = $2",
-            )
-            .bind(user_id)
-            .bind(lang)
-            .fetch_all(&self.pool)
-            .await?
-            {
+            for r in &exposure_rows {
                 if let Some(row) = rows.get_mut(&r.get::<String, _>("lemma")) {
                     row.agg.exposure_days.insert(r.get("day"));
                 }
             }
 
-            for r in sqlx::query(
-                "SELECT lemma, day FROM lemma_review_day WHERE user_id = $1 AND lang = $2",
-            )
-            .bind(user_id)
-            .bind(lang)
-            .fetch_all(&self.pool)
-            .await?
-            {
+            for r in &review_rows {
                 if let Some(row) = rows.get_mut(&r.get::<String, _>("lemma")) {
                     row.review_days.push(r.get("day"));
                 }

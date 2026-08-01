@@ -36,6 +36,8 @@ Three modelling notes worth keeping:
 
 Writes replace a `(user, lang)` slice wholesale in one transaction, batched with `UNNEST` — one statement per table however many lemmas there are, rather than thousands of round trips. The cursor is written **last**, so a crash mid-write leaves no cursor and the next read simply re-folds.
 
+Reads issue those five queries **concurrently** and stitch by lemma in memory. They are independent — all keyed `(user_id, lang)`, none reading another's output — and running them in sequence cost five round trips *and* confined the transfer to one TCP stream, which on a high-latency path is window-limited: a 3,225-lemma restore measured 13s on a good link and 131s on a bad one.
+
 ## Bucket-entry instants (migration 0016)
 
 Three nullable `BIGINT` columns on `lemma_state` record **when** a lemma reached the state it is in — not just what that state is.
