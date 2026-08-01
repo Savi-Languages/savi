@@ -321,6 +321,14 @@ fn base_lang(tag: &str) -> String {
 /// ("Hello. Hello?") must keep both.
 pub fn collapse_rolling_captions(lines: &[SubtitleLine]) -> Vec<SubtitleLine> {
     let mut kept: Vec<SubtitleLine> = Vec::with_capacity(lines.len());
+    // The FULL text of the window the last kept cue came from — NOT that cue's
+    // own text, which after a growth step holds only the suffix the window just
+    // grew by. Comparing against the cue text loses the prefix, so a second
+    // consecutive growth matches none of the three rules below and falls
+    // through to the verbatim push — re-emitting the whole accumulated window
+    // and double-counting every word in it. That is the exact duplication this
+    // function exists to remove, so the window must be tracked separately.
+    let mut window = String::new();
 
     for line in lines {
         let text = line.text.trim();
@@ -329,23 +337,26 @@ pub fn collapse_rolling_captions(lines: &[SubtitleLine]) -> Vec<SubtitleLine> {
         }
         let Some(last) = kept.last_mut() else {
             kept.push(SubtitleLine { index: 0, text: text.to_string(), ..*line });
+            window = text.to_string();
             continue;
         };
 
-        if last.text == text {
+        if window == text {
             last.end_ms = last.end_ms.max(line.end_ms);
             continue;
         }
-        if let Some(suffix) = word_suffix_after(&last.text, text) {
+        if let Some(suffix) = word_suffix_after(&window, text) {
             kept.push(SubtitleLine { index: 0, text: suffix, ..*line });
+            window = text.to_string();
             continue;
         }
-        if word_suffix_after(text, &last.text).is_some() {
+        if word_suffix_after(text, &window).is_some() {
             // The window shrank back to a subset of what we already kept.
             last.end_ms = last.end_ms.max(line.end_ms);
             continue;
         }
         kept.push(SubtitleLine { index: 0, text: text.to_string(), ..*line });
+        window = text.to_string();
     }
 
     kept.into_iter()
@@ -885,6 +896,31 @@ mod tests {
             cue(3010, 5000, "hello world this is next"),
         ]);
         assert_eq!(texts(&collapsed), vec!["hello world", "this is next"]);
+    }
+
+    #[test]
+    fn collapse_folds_a_window_that_grows_across_three_cues() {
+        // No bridge cue between growth steps — the shape the other fixtures
+        // never hit, because their sub-MIN_AUTO_CUE_MS exact repeat happened to
+        // keep the accumulated window in the comparison slot.
+        let collapsed = collapse_rolling_captions(&[
+            cue(1000, 3000, "hello world"),
+            cue(3010, 5000, "hello world this is next"),
+            cue(5010, 7000, "hello world this is next indeed"),
+        ]);
+        assert_eq!(texts(&collapsed), vec!["hello world", "this is next", "indeed"]);
+    }
+
+    #[test]
+    fn collapse_folds_a_japanese_window_that_grows_across_three_cues() {
+        // Japanese ASR grows character-by-character with no bridge cue, so this
+        // is the common case rather than the corner one.
+        let collapsed = collapse_rolling_captions(&[
+            cue(1000, 3000, "こんにちは"),
+            cue(3008, 5000, "こんにちは元気"),
+            cue(5008, 7000, "こんにちは元気ですか"),
+        ]);
+        assert_eq!(texts(&collapsed), vec!["こんにちは", "元気", "ですか"]);
     }
 
     #[test]

@@ -1348,6 +1348,13 @@ async fn youtube_rolling_window_collapse_against_real_asr() {
     assert!(!collapsed.is_empty(), "collapse must not empty the transcript");
 
     // The invariant the collapse exists to guarantee.
+    //
+    // `starts_with` alone is too weak, which is how a real duplication bug hid
+    // behind this test: after a growth step the previous KEPT cue is only the
+    // suffix the window grew by, so a re-emitted accumulated window ("hello
+    // world this is next indeed" following "this is next") does not START with
+    // it and slips through — it CONTAINS it. Length-guarded so a genuinely
+    // repeated short word (「うん」) isn't mistaken for duplication.
     for pair in collapsed.windows(2) {
         let (previous, current) = (&pair[0].text, &pair[1].text);
         assert_ne!(previous, current, "adjacent duplicate survived the collapse");
@@ -1355,7 +1362,21 @@ async fn youtube_rolling_window_collapse_against_real_asr() {
             !current.starts_with(previous.as_str()),
             "a rolling window survived uncollapsed: {previous:?} then {current:?}"
         );
+        if previous.chars().count() >= 6 {
+            assert!(
+                !current.contains(previous.as_str()),
+                "a re-emitted accumulated window survived: {previous:?} inside {current:?}"
+            );
+        }
     }
+
+    // Collapsing an already-collapsed track is a no-op on real data too.
+    let twice = youtube::collapse_rolling_captions(&collapsed);
+    assert_eq!(
+        twice.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(),
+        collapsed.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(),
+        "collapse must be idempotent on live ASR"
+    );
     // Bridge cues are gone: every kept cue carries real duration.
     for line in &collapsed {
         assert!(line.end_ms > line.start_ms, "zero-width cue survived: {line:?}");

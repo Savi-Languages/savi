@@ -945,6 +945,7 @@ mod tests {
             lang: None,
             show: None,
             show_id: None,
+            caption_trust: None,
             spans: vec![
                 condense::SidecarSpan {
                     source_start_ms: 10_000,
@@ -979,6 +980,7 @@ mod tests {
             lang: None,
             show: None,
             show_id: None,
+            caption_trust: None,
             spans: vec![],
             lines: vec![],
         };

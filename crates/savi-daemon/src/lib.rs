@@ -2040,7 +2040,15 @@ async fn post_ingest_youtube(
 
     // Downloads land under a dot-prefixed working dir, which `valid_id`
     // rejects — so a scratch dir can never be mistaken for an episode.
-    let work_dir = state.config.library_dir.join(".youtube").join(&video_id);
+    //
+    // The dir is per-REQUEST, not per-video: two concurrent ingests of the same
+    // video would otherwise share one scratch dir and delete each other's
+    // partial downloads mid-flight.
+    let work_dir = state
+        .config
+        .library_dir
+        .join(".youtube")
+        .join(format!("{video_id}-{}", uuid::Uuid::new_v4()));
     let library = state.config.library_dir.clone();
     let allow_auto = body.allow_auto_captions;
     let (work, id, want_lang) = (work_dir.clone(), episode_id.clone(), lang.clone());
@@ -2062,7 +2070,20 @@ async fn post_ingest_youtube(
     // The raw full-length download is scratch: the condensed .m4a and sidecar
     // are the deliverable, so it never becomes a stored copy of the source.
     // Cleaned on the error path too, hence before `?`.
-    let _ = std::fs::remove_dir_all(&work_dir);
+    //
+    // A failure here means source media IS still on disk, which contradicts the
+    // promise this route makes — so it gets logged rather than swallowed. It is
+    // still not fatal: the deliverable is already written, and failing the
+    // request would be a worse answer than a leaked scratch dir.
+    if let Err(e) = std::fs::remove_dir_all(&work_dir) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            eprintln!(
+                "savi youtube: could not remove scratch dir {} — the raw download is still on \
+                 disk: {e}",
+                work_dir.display()
+            );
+        }
+    }
     let (fetched, output, collapsed_away) = fetched?;
 
     // Patch what condense couldn't know (it only ever saw two files).
