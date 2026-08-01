@@ -1116,7 +1116,7 @@ mod pg {
     use super::*;
     use savi_core::encounter::ActionKind;
     use savi_core::engagement::ActivityKind;
-    use sqlx::postgres::{PgConnectOptions, PgPool, PgRow};
+    use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions, PgRow};
     use sqlx::Row;
     use std::str::FromStr;
 
@@ -1137,7 +1137,21 @@ mod pg {
             // `DEALLOCATE ALL` (see `deallocate_all`) safe rather than a source
             // of "prepared statement does not exist" cache-staleness errors.
             let opts = PgConnectOptions::from_str(database_url)?.statement_cache_capacity(0);
-            let pool = PgPool::connect_with(opts).await?;
+            // Supabase's pooler caps TOTAL clients (session mode: pool_size 15,
+            // shared across every process pointing at it). sqlx defaults to 10,
+            // so one server plus one `cargo test` run is already 20 and the
+            // pooler starts refusing connections outright:
+            //
+            //   (EMAXCONNSESSION) max clients reached in session mode
+            //
+            // which surfaces as unrelated 500s on whichever request loses the
+            // race. Five leaves room for a dev server, a test run, and a psql
+            // session at the same time. Background persists queue behind it
+            // rather than opening more.
+            let pool = PgPoolOptions::new()
+                .max_connections(5)
+                .connect_with(opts)
+                .await?;
             Ok(Self { pool })
         }
 
@@ -1306,6 +1320,44 @@ mod pg {
     }
 
     impl PgStore {
+    /// Measure the link to this database: fixed per-query cost, and row
+    /// throughput on the table the Level-2 fold actually reads.
+    ///
+    /// Not a toy. Every cold Level-2 read transfers the user's whole encounter
+    /// history, so this link's throughput — not the query plan, and not the
+    /// fold — is what decides whether a cold read completes at all. A laptop
+    /// on a bad path to the Supabase pooler has been measured at ~9 KB/s,
+    /// which turns a 4.5 MB history into a seven-minute transfer.
+    ///
+    /// Returns `(fixed_query_cost, rows_fetched, fetch_duration)`.
+    pub async fn measure_link(
+        &self,
+        sample_rows: i64,
+    ) -> anyhow::Result<(std::time::Duration, usize, std::time::Duration)> {
+        use std::time::Instant;
+        // Fixed cost: a trivial query, so the number is round-trip + the
+        // per-operation DEALLOCATE ALL, with no payload.
+        let mut fixed = std::time::Duration::MAX;
+        for _ in 0..3 {
+            self.deallocate_all().await?;
+            let t = Instant::now();
+            sqlx::query_scalar::<_, i32>("SELECT 1").fetch_one(&self.pool).await?;
+            fixed = fixed.min(t.elapsed()); // best of three — worst is noise
+        }
+
+        self.deallocate_all().await?;
+        let t = Instant::now();
+        let rows = sqlx::query(
+            "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss,
+                    occurred_at_ms, created_at_ms
+             FROM token_encounters ORDER BY seq DESC LIMIT $1",
+        )
+        .bind(sample_rows)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok((fixed, rows.len(), t.elapsed()))
+    }
+
     /// Delete one user's event log and materialised projection.
     ///
     /// Exists for the live e2e suite, which writes to a REAL database and
