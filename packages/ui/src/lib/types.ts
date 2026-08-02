@@ -198,9 +198,11 @@ export interface ReviewSense {
   retrievability: number;
 }
 
-/** Where the learner last met a word, in the form this session chose to prompt
- *  with. The server rotates the form between sessions (`mía` today, `míos`
- *  tomorrow) so the card teaches the LEMMA rather than one of its surfaces. */
+/** Where the learner met a word, in one of the forms it can be prompted with.
+ *  The card rotates between them — per VIEW within a sitting (rating Again
+ *  re-queues the card, and the repeat shows a different form and sentence) and
+ *  per day across sittings — so the card teaches the LEMMA rather than one of
+ *  its surfaces. */
 export interface ReviewCardContext {
   /** The form as captured — `llevaba`, where the lemma is `llevar`. */
   surface: string;
@@ -216,8 +218,18 @@ export interface ReviewCard {
   urgency: number;
   /** 1–3 senses; multi-sense words render side-by-side, rated per sense. */
   senses: ReviewSense[];
-  /** Absent for a word with no encounter behind it (marked known by import). */
+  /** The card's opening context — always `contexts[0]`. Kept for clients built
+   *  against the older contract; prefer `contexts`. */
   context?: ReviewCardContext;
+  /** Every candidate this card can prompt with, ALREADY in rotation order:
+   *  successive entries walk distinct forms first, then second lines of each.
+   *  The client indexes by view; it never needs to know the ordering rule.
+   *
+   *  Both keys are absent for a word with no encounter behind it (marked known
+   *  by import). Which candidates actually resolve to a sentence is the
+   *  client's business — the server cannot know that `ambient:Spotify` names
+   *  no line — so prefer a resolvable one when choosing what to show. */
+  contexts?: ReviewCardContext[];
 }
 
 /** GET /v2/review/{lang}/session */

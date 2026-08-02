@@ -20,6 +20,8 @@ import PageHeader from "./PageHeader";
 import {
   buildRatePayload,
   clampSessionSize,
+  contextForView,
+  contextsOf,
   currentCard,
   DEFAULT_SESSION_SIZE,
   flip,
@@ -34,21 +36,46 @@ import {
   rate,
   startSession,
   summarize,
+  viewOrdinal,
   type SessionState,
 } from "../lib/reviewSession";
 import type {
   EncounterContext,
-  ReviewCard,
+  ReviewCardContext,
   ReviewDirection,
   ReviewRatePayload,
 } from "../lib/types";
 import { useShowLibrary } from "../lib/showLibrary";
 import {
+  parseLineRef,
   resolveEncounterLine,
   SidecarCache,
   splitAroundSurface,
   type ResolvedLine,
 } from "../lib/encounterLine";
+
+/** How deep into a card's rotation the client resolves lines.
+ *
+ *  A card is shown once, twice or at most three times in a sitting — an Again
+ *  re-queues it behind only `RELEARN_GAP` others — so resolving all 8
+ *  candidates would fetch sidecars for episodes the learner will never reach
+ *  this session. */
+const MAX_ROTATION_DEPTH = 3;
+
+/** How many episodes NOT already needed for a first view the deeper ranks may
+ *  pull sidecars for. A sidecar is a whole episode's subtitles, fetched from
+ *  Drive on web over a link measured at 9–112 KB/s; the first-view set is
+ *  paid for either way, so this bounds only the speculative part. */
+const MAX_EXTRA_EPISODES = 4;
+
+/** The context and line a card is currently showing, as ONE value.
+ *
+ *  A pair rather than two lookups so the highlighted surface can never come
+ *  from a different candidate than the sentence printed beside it. */
+interface Presented {
+  context: ReviewCardContext | null;
+  line: ResolvedLine | null;
+}
 
 interface Props {
   /** Optional: the shell has no global back button, and Review is a top-level
@@ -171,40 +198,84 @@ export default function ReviewView({ onBack, embedded }: Props) {
   useEffect(() => {
     if (!cards) return;
     let cancelled = false;
-    const sources = [
-      ...new Set(cards.map((c) => c.context?.source).filter((s): s is string => !!s)),
+
+    /** The distinct sources at one depth of every card's rotation. */
+    const sourcesAt = (rank: number): string[] => [
+      ...new Set(cards.map((c) => contextsOf(c)[rank]?.source).filter((s): s is string => !!s)),
     ];
-    void Promise.all(
-      sources.map(async (source) => [source, await resolveEncounterLine(source, sidecars)] as const),
-    ).then((pairs) => {
+    const resolve = async (sources: string[]) => {
+      const pairs = await Promise.all(
+        sources.map(async (s) => [s, await resolveEncounterLine(s, sidecars)] as const),
+      );
+      return pairs.filter((p): p is [string, ResolvedLine] => p[1] !== null);
+    };
+
+    void (async () => {
+      // ── Phase 1: what every card opens on ──────────────────────────────
+      // Byte-for-byte the set this resolved before per-view rotation existed
+      // (`context` is `contexts[0]`), so first paint and the clip warm-up
+      // below are unchanged by the feature.
+      const first = await resolve(sourcesAt(0));
       if (cancelled) return;
-      const resolved = pairs.filter((p): p is [string, ResolvedLine] => p[1] !== null);
-      setLines(new Map(resolved));
+      setLines(new Map(first));
 
       // Warm the per-episode index while the user is reading the first card.
       // Two of the three round trips a clip needs (init segment + fragment
       // index) are per-EPISODE, so paying them on the first `o` press is what
       // made the first play feel slow. They are ~68 KB per episode and a
       // session spans only a handful.
+      const episodes = new Set<string>();
+      for (const [, line] of first) episodes.add(line.episode.id);
       if (clipSupported) {
-        const seen = new Set<string>();
-        for (const [, line] of resolved) {
-          if (seen.has(line.episode.id)) continue;
-          seen.add(line.episode.id);
+        for (const [, line] of first) {
           void clipCache.get(line.episode.id, episodeRangeFetcher(line.episode));
         }
       }
-    });
+
+      // ── Phase 2: the rest of the rotation ──────────────────────────────
+      // Only reached if the learner re-sees a card, so it must not compete
+      // with the first paint — and it deliberately does NOT warm clip
+      // indexes, which would double the speculative bytes for a repeat that
+      // may not happen.
+      //
+      // `parseLineRef`/`episodeFor` are synchronous, so a source belonging to
+      // an episode nobody has fetched yet is identifiable BEFORE a byte moves
+      // — which is what makes a cap on the speculative fetch possible at all.
+      let budget = MAX_EXTRA_EPISODES;
+      const affordable = (source: string): boolean => {
+        const ref = parseLineRef(source);
+        const id = ref && sidecars.episodeFor(ref)?.id;
+        if (!id || episodes.has(id)) return true; // already paid for
+        if (budget <= 0) return false;
+        budget--;
+        episodes.add(id);
+        return true;
+      };
+
+      for (let rank = 1; rank < MAX_ROTATION_DEPTH; rank++) {
+        const deeper = await resolve(sourcesAt(rank).filter(affordable));
+        if (cancelled) return;
+        if (deeper.length > 0) setLines((prev) => new Map([...prev, ...deeper]));
+      }
+    })();
+
     return () => {
       cancelled = true;
     };
   }, [cards, sidecars, clipCache, clipSupported]);
 
-  /** The example line for a card, once resolved. */
-  const lineFor = useCallback(
-    (card: ReviewCard | null): ResolvedLine | null =>
-      (card?.context?.source && lines.get(card.context.source)) || null,
-    [lines],
+  /** Source strings that resolved to a real line — what `contextForView` uses
+   *  to prefer a candidate that has a sentence behind it. */
+  const resolvedSources = useMemo(() => new Set(lines.keys()), [lines]);
+
+  /** What this session's current card is showing: the rotation entry for how
+   *  many times it has already been seen, plus that entry's line. */
+  const presentedFor = useCallback(
+    (session: SessionState): Presented => {
+      const context = contextForView(currentCard(session), viewOrdinal(session), resolvedSources);
+      return { context, line: (context?.source && lines.get(context.source)) || null };
+    },
+    [lines, resolvedSources],
   );
 
   // ── Playing a word or a line IS an encounter ──────────────────────────
@@ -371,9 +442,9 @@ export default function ReviewView({ onBack, embedded }: Props) {
         // Same visibility rule as the word: in production the line contains
         // the answer, so it stays silent until the flip.
         const card = currentCard(session);
-        const line = lineFor(card);
+        const { context, line } = presentedFor(session);
         if (line && card && (card.direction === "comprehension" || session.flipped)) {
-          playLine(line, card.context?.surface);
+          playLine(line, context?.surface);
         }
       } else {
         applyRate(session, action.rating);
@@ -381,7 +452,7 @@ export default function ReviewView({ onBack, embedded }: Props) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [phase, applyRate, applyUndo, lineFor, playWord, playLine]);
+  }, [phase, applyRate, applyUndo, presentedFor, playWord, playLine]);
 
   return (
     <div className={embedded ? "flex flex-col" : "screen"}>
@@ -480,7 +551,7 @@ export default function ReviewView({ onBack, embedded }: Props) {
       {phase.name === "review" && !isDone(phase.session) && (
         <CardStage
           session={phase.session}
-          line={lineFor(currentCard(phase.session))}
+          presented={presentedFor(phase.session)}
           onPlayWord={playWord}
           onPlayLine={playLine}
           onFlip={() => setPhase({ name: "review", session: flip(phase.session) })}
@@ -502,7 +573,7 @@ export default function ReviewView({ onBack, embedded }: Props) {
 
 function CardStage({
   session,
-  line,
+  presented,
   onPlayWord,
   onPlayLine,
   onFlip,
@@ -510,8 +581,10 @@ function CardStage({
   onUndo,
 }: {
   session: SessionState;
-  /** The current card's example line, pre-resolved by the session. */
-  line: ResolvedLine | null;
+  /** The rotation entry this view of the card shows, and its pre-resolved
+   *  line — as one value, so the highlighted surface always belongs to the
+   *  sentence printed beside it. */
+  presented: Presented;
   /** Speak + record. Playing is an encounter, so it must not be done locally. */
   onPlayWord(text: string): void;
   onPlayLine(line: ResolvedLine, focusSurface?: string): void;
@@ -538,12 +611,13 @@ function CardStage({
   const replay = <ReplayButton onPlay={() => onPlayWord(card.lemma)} label={`Play ${card.lemma} again`} />;
   // Production hides it until the flip: the line CONTAINS the word, so showing
   // it on a "what's the Spanish for X?" front hands over the answer.
+  const { context: shown, line } = presented;
   const context =
     line && (comprehension || session.flipped) ? (
       <EncounterLine
         line={line.text}
-        surface={card.context?.surface ?? ""}
-        onPlay={() => onPlayLine(line, card.context?.surface)}
+        surface={shown?.surface ?? ""}
+        onPlay={() => onPlayLine(line, shown?.surface)}
       />
     ) : null;
 

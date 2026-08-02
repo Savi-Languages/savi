@@ -1274,11 +1274,24 @@ pub struct SessionCardDto {
     /// tier of its own (hard constraint #2) and would only ever cover
     /// encounters recorded after the change. A pointer costs nothing and works
     /// on the whole history.
+    ///
+    /// Kept as `contexts[0]` so a client built against the older contract goes
+    /// on working unchanged; `contexts` is the additive replacement.
     #[serde(skip_serializing_if = "Option::is_none")]
     context: Option<CardContextDto>,
+    /// Every candidate the card could prompt with, already in rotation order
+    /// — the client walks it by view, and never has to know about
+    /// breadth-first ordering or the day seed.
+    ///
+    /// All of them rather than a page: at most 8 per card and 20 cards a
+    /// session, which is ~16 KB before gzip and irrelevant beside the fold
+    /// this response may sit behind. The bound that matters is how many the
+    /// CLIENT resolves to text, since each new episode is a sidecar fetch.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    contexts: Vec<CardContextDto>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct CardContextDto {
     /// The surface as captured: `mía` where the lemma is `mío`.
@@ -1300,6 +1313,34 @@ pub struct SessionSenseDto {
     generated: bool,
     urgency: f64,
     retrievability: f64,
+}
+
+/// Every candidate this card can prompt with, in the order the client should
+/// walk them across successive views.
+///
+/// `offset` selects the starting FORM: one choice per (card, day), stable if
+/// the session is re-fetched, different tomorrow, and independent per card so
+/// a session is not every-word-in-its-first-form. Ordering the whole list
+/// server-side is what keeps the client from having to know about
+/// breadth-first walks or the day seed — it just indexes by view.
+///
+/// The offset MUST come from an avalanching mix, not from `seed ^ hash` as the
+/// first cut had it. `seed` embeds the day number, which increments by one, so
+/// `(day ^ h) % n` is not random across days — it is a low-bit pattern. With 8
+/// forms that is literally `low3(day) ^ low3(h)`, so a card reviewed on an
+/// 8-day interval — an utterly ordinary FSRS interval — opens on the SAME form
+/// every single time, forever, and the learner concludes the rotation does not
+/// work. `mix64` decorrelates the day, so consecutive and regularly-spaced
+/// days pick independently and every form gets an equal share of first views.
+fn card_contexts(variants: &[review::EncounterRef], offset: u64) -> Vec<CardContextDto> {
+    review::rotation_order(variants, offset)
+        .into_iter()
+        .map(|i| CardContextDto {
+            surface: variants[i].surface.clone(),
+            source: variants[i].source.clone(),
+            at_ms: variants[i].at_ms,
+        })
+        .collect()
 }
 
 /// Trailing window for the review-throughput estimate (days).
@@ -1364,34 +1405,15 @@ pub async fn get_review_session(
         if senses.is_empty() {
             continue; // a word whose only sense had no label and no generator
         }
-        // Rotate which FORM prompts this card: one per card per session,
-        // stable if the session is re-fetched, different tomorrow, and rotating
-        // independently per card so a session is not every-word-in-its-1st-form.
-        //
-        // The index MUST come from an avalanching mix, not from `seed ^ hash`
-        // as the first cut had it. `seed` embeds the day number, which
-        // increments by one, so `(day ^ h) % n` is not random across days — it
-        // is a low-bit pattern. With 8 variants that is literally
-        // `low3(day) ^ low3(h)`, so a card reviewed on an 8-day interval —
-        // an utterly ordinary FSRS interval — lands on the SAME form every
-        // single time, forever. The learner would see one surface and conclude
-        // the rotation does not work. `mix64` decorrelates the day, so
-        // consecutive and regularly-spaced days pick independently and every
-        // form gets an equal share of early reviews.
-        let context = deck.encountered_as.get(&card.lemma).and_then(|variants| {
-            let pick = mix64(seed ^ fxhash(&card.lemma)) as usize % variants.len().max(1);
-            variants.get(pick)
-        }).map(|e| CardContextDto {
-            surface: e.surface.clone(),
-            source: e.source.clone(),
-            at_ms: e.at_ms,
-        });
+        let variants = deck.encountered_as.get(&card.lemma).map(Vec::as_slice).unwrap_or(&[]);
+        let contexts = card_contexts(variants, mix64(seed ^ fxhash(&card.lemma)));
         dtos.push(SessionCardDto {
             lemma: card.lemma,
             direction: card.direction,
             urgency: card.urgency,
             senses,
-            context,
+            context: contexts.first().cloned(),
+            contexts,
         });
     }
 
@@ -1725,59 +1747,134 @@ pub async fn get_words_proficiency(
 mod rotation_tests {
     use super::*;
 
+    /// `forms` distinct surfaces, `lines` sentences each — the shape
+    /// `Deck::encountered_as` stores: grouped by surface, newest first.
+    fn variants(forms: usize, lines: usize) -> Vec<review::EncounterRef> {
+        let mut v = Vec::new();
+        for f in 0..forms {
+            for l in 0..lines {
+                v.push(review::EncounterRef {
+                    surface: format!("form{f}"),
+                    source: Some(format!("episode:E:line:{f}-{l}")),
+                    at_ms: 1_700_000_000_000 + (f * 10 + l) as i64,
+                });
+            }
+        }
+        v
+    }
+
+    fn opens_on(vs: &[review::EncounterRef], offset: u64) -> String {
+        card_contexts(vs, offset)[0].surface.clone()
+    }
+
     /// The form a card prompts with must actually vary across the days a card
     /// is REVIEWED on — which are spaced, not consecutive.
     ///
     /// The first implementation used `(seed ^ hash) % n` directly. `seed`
-    /// embeds the day number, so with 8 variants the index was
+    /// embeds the day number, so with 8 forms the index was
     /// `low3(day) ^ low3(hash)` — and a card on an 8-day interval (an entirely
     /// ordinary FSRS interval) drew the SAME form at every single review,
-    /// forever. This test fails loudly on that.
+    /// forever. This test fails loudly on that. Still load-bearing now that
+    /// the offset picks the STARTING form rather than the only one.
     #[test]
     fn form_rotation_does_not_alias_with_regular_review_intervals() {
         let lemma_hash = fxhash("mío");
-        for variants in [2usize, 3, 4, 5, 8] {
+        for forms in [2usize, 3, 4, 5, 8] {
+            let vs = variants(forms, 2);
             for interval in [1i64, 2, 3, 4, 6, 7, 8, 12, 16, 21, 32, 64] {
-                let picks: std::collections::HashSet<usize> = (0..24)
+                let opened: std::collections::HashSet<String> = (0..24)
                     .map(|r| {
                         let day = 20_000 + r * interval;
                         let seed = (day as u64) ^ fxhash("user-abc");
-                        mix64(seed ^ lemma_hash) as usize % variants
+                        opens_on(&vs, mix64(seed ^ lemma_hash))
                     })
                     .collect();
                 assert!(
-                    picks.len() > 1,
-                    "{variants} variants reviewed every {interval}d always drew form {:?}",
-                    picks
+                    opened.len() > 1,
+                    "{forms} forms reviewed every {interval}d always opened on {opened:?}"
                 );
             }
         }
     }
 
-    /// Over many cards the forms must be drawn about equally — no form should
-    /// be systematically favoured with the earlier (and thus more frequent)
+    /// Over many cards the forms must open about equally — no form should be
+    /// systematically favoured with the earlier (and thus more frequent)
     /// reviews.
     #[test]
     fn form_rotation_is_evenly_distributed() {
-        let variants = 4usize;
-        let mut counts = vec![0usize; variants];
+        let vs = variants(4, 3);
+        let mut counts: HashMap<String, usize> = HashMap::new();
         for lemma in 0..4000 {
             let seed = 20_000u64 ^ fxhash("user-abc");
-            counts[mix64(seed ^ fxhash(&format!("lemma{lemma}"))) as usize % variants] += 1;
+            *counts
+                .entry(opens_on(&vs, mix64(seed ^ fxhash(&format!("lemma{lemma}")))))
+                .or_default() += 1;
         }
-        let expected = 4000 / variants;
-        for (i, &c) in counts.iter().enumerate() {
+        assert_eq!(counts.len(), 4, "every form must open some card");
+        let expected = 4000 / 4;
+        for (form, &c) in &counts {
             let drift = (c as i64 - expected as i64).abs();
-            assert!(drift < expected as i64 / 5, "form {i} drew {c}, expected ~{expected}");
+            assert!(drift < expected as i64 / 5, "{form} opened {c}, expected ~{expected}");
         }
     }
 
     /// Re-fetching the same session must not reshuffle the prompt.
     #[test]
     fn form_rotation_is_stable_within_a_session() {
+        let vs = variants(3, 2);
         let seed = 20_000u64 ^ fxhash("user-abc");
-        let once = mix64(seed ^ fxhash("mío")) as usize % 8;
-        assert_eq!(once, mix64(seed ^ fxhash("mío")) as usize % 8);
+        let key = |cs: Vec<CardContextDto>| -> Vec<(String, Option<String>)> {
+            cs.into_iter().map(|c| (c.surface, c.source)).collect()
+        };
+        let once = key(card_contexts(&vs, mix64(seed ^ fxhash("mío"))));
+        let twice = key(card_contexts(&vs, mix64(seed ^ fxhash("mío"))));
+        assert_eq!(once, twice, "the whole rotation is stable, not just its head");
+    }
+
+    /// The point of serving a list: the learner's SECOND view of a card in one
+    /// sitting is a different word shape, not the same shape in another
+    /// sentence.
+    #[test]
+    fn successive_contexts_walk_distinct_forms() {
+        let vs = variants(3, 3);
+        let cs = card_contexts(&vs, 0);
+        assert_eq!(cs.len(), vs.len(), "every candidate reaches the client");
+        let first_three: Vec<_> = cs[..3].iter().map(|c| c.surface.as_str()).collect();
+        let distinct: std::collections::HashSet<_> = first_three.iter().collect();
+        assert_eq!(distinct.len(), 3, "all three forms before any repeat: {first_three:?}");
+    }
+
+    /// `contexts` is additive: `context` stays as its head so a client built
+    /// against the old contract keeps working, and the two can never disagree
+    /// about what the card opens on.
+    #[test]
+    fn the_legacy_context_field_is_the_first_rotation_entry() {
+        let contexts = card_contexts(&variants(3, 2), 5);
+        let card = SessionCardDto {
+            lemma: "mío".into(),
+            direction: review::Direction::Comprehension,
+            urgency: 1.0,
+            senses: Vec::new(),
+            context: contexts.first().cloned(),
+            contexts,
+        };
+        let json = serde_json::to_value(&card).expect("serialize");
+        assert_eq!(json["context"], json["contexts"][0], "old and new clients must agree");
+
+        // A word that reached a card through an import has no encounter behind
+        // it, and must not serialise an empty rotation the client would then
+        // have to distinguish from "no context at all".
+        let bare = SessionCardDto {
+            lemma: "mío".into(),
+            direction: review::Direction::Comprehension,
+            urgency: 1.0,
+            senses: Vec::new(),
+            context: None,
+            contexts: Vec::new(),
+        };
+        let json = serde_json::to_value(&bare).expect("serialize");
+        assert!(json.get("context").is_none(), "no context key when there is none");
+        assert!(json.get("contexts").is_none(), "no contexts key either");
     }
 }
 

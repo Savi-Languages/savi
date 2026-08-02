@@ -62,7 +62,20 @@ use serde::{Deserialize, Serialize};
 /// to (`casa` under `casar`, `agua` under `aguar`). Lemmas are the KEY of every
 /// stored row, so this is the case the version exists for: the old rows are not
 /// stale, they are filed under names that no longer exist.
-pub const PROJECTION_VERSION: i32 = 4;
+///
+/// **5** — SV-40 per-view rotation. The fold now keeps several example LINES
+/// per surface rather than one, so `encountered_as` has a different shape and
+/// migration 0017 moves `lemma_form`'s key to match. This is the version's
+/// subtler case: rows folded under the old rule are not WRONG, they are THIN
+/// — one line per form, nothing for the rotation to walk — and thin is
+/// invisible. The torn-state guard checks `lemma_state` emptiness only, so
+/// nothing else would ever notice, and every restored deck would quietly
+/// serve a card that never rotates.
+///
+/// Never invalidate by deleting `lemma_form` rows instead. An empty table
+/// beside a live cursor restores a deck with an empty `encountered_as`,
+/// re-folds nothing, and every card silently loses its context entirely.
+pub const PROJECTION_VERSION: i32 = 5;
 
 /// One lemma's complete folded state — the row shape of `lemma_state`.
 #[derive(Serialize, Deserialize, Clone)]

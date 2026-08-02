@@ -257,23 +257,44 @@ async fn lemma_state_round_trips_on_real_postgres() {
     // No label for this sense — the column is nullable on purpose.
     cards.insert(savi_core::review::Direction::Production, production);
 
+    // Two lines sharing ONE surface — precisely the write the pre-0017 primary
+    // key (user_id, lang, lemma, surface) rejected. Only real Postgres can fail
+    // this: the in-memory store has no such constraint, and in production the
+    // symptom is a swallowed `lemma_state_save` error plus a full fold on every
+    // subsequent read, which looks like slowness rather than breakage.
+    let mut encountered_as = vec![
+        savi_core::review::EncounterRef {
+            surface: "sabía".into(),
+            source: Some("episode:1:line:2".into()),
+            at_ms: 1_753_189_200_000,
+        },
+        savi_core::review::EncounterRef {
+            surface: "sabía".into(),
+            source: Some("episode:1:line:88".into()),
+            at_ms: 1_753_189_100_000,
+        },
+        savi_core::review::EncounterRef {
+            surface: "sabes".into(),
+            source: None, // nullable source
+            at_ms: 1_753_100_000_000,
+        },
+    ];
+    // Past `position` 9, so an ordering that sorted as text rather than as a
+    // number ("10" before "2") could not pass by accident.
+    for i in 0..9i64 {
+        encountered_as.push(savi_core::review::EncounterRef {
+            surface: format!("supiera{i}"),
+            source: Some(format!("episode:2:line:{i}")),
+            at_ms: 1_753_000_000_000 + i,
+        });
+    }
+
     let row = savi_cloud::lemma_state::LemmaRow {
         lemma: "saber".into(),
         cards,
         surface_upper: 2,
         surface_total: 9,
-        encountered_as: vec![
-            savi_core::review::EncounterRef {
-                surface: "sabía".into(),
-                source: Some("episode:1:line:2".into()),
-                at_ms: 1_753_189_200_000,
-            },
-            savi_core::review::EncounterRef {
-                surface: "sabes".into(),
-                source: None, // nullable source
-                at_ms: 1_753_100_000_000,
-            },
-        ],
+        encountered_as,
         review_days: vec![20_291, 20_293],
         agg: savi_core::vocab::LemmaAgg {
             exposures: 9,
@@ -304,12 +325,14 @@ async fn lemma_state_round_trips_on_real_postgres() {
     let got = &loaded.rows[0];
     assert_eq!(got.lemma, "saber");
     assert_eq!((got.surface_upper, got.surface_total), (2, 9));
-    // Form ORDER is meaning, not decoration — it drives prompt rotation.
+    // Ref ORDER is meaning, not decoration — it drives prompt rotation, and
+    // `position` is the only thing that carries it (two refs can share both a
+    // surface and an instant).
     assert_eq!(
-        got.encountered_as.iter().map(|f| f.surface.as_str()).collect::<Vec<_>>(),
-        vec!["sabía", "sabes"]
+        got.encountered_as, row.encountered_as,
+        "every ref, in order, including the two lines sharing one surface"
     );
-    assert_eq!(got.encountered_as[1].source, None, "a null source must stay None");
+    assert_eq!(got.encountered_as[2].source, None, "a null source must stay None");
     assert_eq!(got.review_days, vec![20_291, 20_293]);
     assert_eq!(got.agg.exposures, 9);
     assert_eq!(got.agg.exposure_days, row.agg.exposure_days);

@@ -1218,6 +1218,12 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0016_lemma_state_bucket_entries.sql",
         include_str!("../migrations/0016_lemma_state_bucket_entries.sql"),
     ),
+    // A form may keep several example lines, so lemma_form's key moves off
+    // `surface` onto `position` (SV-40). No data change — see the file.
+    (
+        "0017_lemma_form_multiple_lines.sql",
+        include_str!("../migrations/0017_lemma_form_multiple_lines.sql"),
+    ),
 ];
 
 #[cfg(feature = "postgres")]

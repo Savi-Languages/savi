@@ -385,8 +385,17 @@ pub struct LemmaCards {
     pub labels: HashMap<String, String>,
 }
 
-/// How many distinct surface forms a card keeps for prompt rotation.
-pub const MAX_FORM_VARIANTS: usize = 8;
+/// How many SENTENCES one surface form keeps.
+///
+/// More than one because a word met in only ever one form — the common case
+/// for anything but a verb — would otherwise be frozen on a single example
+/// line forever, which is precisely where rotation is most wanted.
+pub const MAX_LINES_PER_FORM: usize = 3;
+
+/// How many encounter refs a card keeps in total, spent breadth-first across
+/// forms. No separate cap on forms is needed: a breadth-first budget of 8 can
+/// never hold more than 8 of them.
+pub const MAX_FORM_REFS: usize = 8;
 
 /// One encounter behind a card — what to PROMPT with, as opposed to the lemma
 /// the card is keyed and scheduled by.
@@ -401,6 +410,120 @@ pub struct EncounterRef {
     pub source: Option<String>,
     /// When, so a caller can say "heard 3 days ago".
     pub at_ms: i64,
+}
+
+/// Indices into `variants`, breadth-first over FORMS: every form's newest
+/// line, then every form's second-newest, and so on.
+///
+/// `offset` selects the starting FORM — not the starting position — so a
+/// caller's day/user seed can rotate where the walk begins without breaking
+/// the breadth-first guarantee. Rotating the flat slice instead would open
+/// mid-form and show the same surface twice before ever reaching the third.
+///
+/// Storage order stays grouped by form (which is what `lemma_form.position`
+/// means on disk); the interleave is a read-time view. Returns a permutation
+/// of every index — empty in, empty out.
+pub fn rotation_order(variants: &[EncounterRef], offset: u64) -> Vec<usize> {
+    let groups = group_by_surface(variants.iter().enumerate(), |(_, v)| &v.surface);
+    let width = groups.len();
+    if width == 0 {
+        return Vec::new();
+    }
+    let start = (offset % width as u64) as usize;
+    let depth = groups.iter().map(Vec::len).max().unwrap_or(0);
+
+    let mut order = Vec::with_capacity(variants.len());
+    for rank in 0..depth {
+        for k in 0..width {
+            if let Some(&(i, _)) = groups[(start + k) % width].get(rank) {
+                order.push(i);
+            }
+        }
+    }
+    order
+}
+
+/// Partition an iterator into runs sharing a surface, preserving both the
+/// order the surfaces first appear and the order of items within each.
+///
+/// Linear scan rather than a map: a lemma holds at most [`MAX_FORM_REFS`]
+/// refs, and hashing to save a handful of string compares would cost the
+/// insertion order this relies on.
+fn group_by_surface<T>(
+    items: impl Iterator<Item = T>,
+    surface_of: impl Fn(&T) -> &str,
+) -> Vec<Vec<T>> {
+    let mut groups: Vec<Vec<T>> = Vec::new();
+    for item in items {
+        match groups
+            .iter_mut()
+            .find(|g| surface_of(&g[0]) == surface_of(&item))
+        {
+            Some(g) => g.push(item),
+            None => groups.push(vec![item]),
+        }
+    }
+    groups
+}
+
+/// Add one encounter to a lemma's refs, keeping the storage invariants:
+/// grouped by surface, the just-met surface's group first, newest line first
+/// within a group, at most [`MAX_LINES_PER_FORM`] lines per surface.
+///
+/// Deduplication is on `(surface, source)` — the LINE — not on the surface
+/// alone. A second slot exists precisely so a form can offer a second
+/// sentence; meeting the same line again refreshes its instant instead.
+fn push_encounter(variants: &mut Vec<EncounterRef>, fresh: EncounterRef) {
+    let mut group: Vec<EncounterRef> = Vec::with_capacity(MAX_LINES_PER_FORM);
+    let mut rest: Vec<EncounterRef> = Vec::with_capacity(variants.len());
+    for v in variants.drain(..) {
+        if v.surface == fresh.surface {
+            // The same line met again: drop the stale copy, the fresh one
+            // goes to the front of the group below with the newer instant.
+            if v.source != fresh.source {
+                group.push(v);
+            }
+        } else {
+            rest.push(v);
+        }
+    }
+    group.insert(0, fresh);
+    group.truncate(MAX_LINES_PER_FORM);
+    variants.extend(group);
+    variants.extend(rest);
+    trim_to_budget(variants);
+}
+
+/// Spend [`MAX_FORM_REFS`] breadth-first across forms: drop a form's Nth line
+/// before any form's (N−1)th.
+///
+/// Plain truncation would evict a whole rarely-met form to keep a third copy
+/// of a common one, which is backwards — the rotation's primary axis is the
+/// form, and a form with no line at all cannot be shown.
+fn trim_to_budget(variants: &mut Vec<EncounterRef>) {
+    if variants.len() <= MAX_FORM_REFS {
+        return;
+    }
+    let groups = group_by_surface(variants.drain(..), |v| &v.surface);
+    let mut keep = vec![0usize; groups.len()];
+    let mut spent = 0;
+    'budget: for rank in 0..MAX_LINES_PER_FORM {
+        for (gi, g) in groups.iter().enumerate() {
+            if g.len() > rank {
+                keep[gi] = rank + 1;
+                spent += 1;
+                if spent == MAX_FORM_REFS {
+                    break 'budget;
+                }
+            }
+        }
+    }
+    // Rebuild grouped, not interleaved: storage order is what
+    // `lemma_form.position` means on disk. The interleave is `rotation_order`.
+    for (mut g, n) in groups.into_iter().zip(keep) {
+        g.truncate(n);
+        variants.extend(g);
+    }
 }
 
 /// The replayed deck for one (lang, direction-agnostic) event history.
@@ -423,8 +546,15 @@ pub struct Deck {
     /// show DIFFERENT forms (`mía`, then `míos`, then `mías`). A card that
     /// always prompts with the same surface teaches that surface; rotating
     /// them is what teaches that they are one word — which is the entire
-    /// claim lemma-keyed scheduling makes. One entry per distinct surface,
-    /// each holding that surface's most recent encounter.
+    /// claim lemma-keyed scheduling makes.
+    ///
+    /// Several LINES per form too ([`MAX_LINES_PER_FORM`]), because most words
+    /// are only ever met in one form and one slot would freeze those cards on
+    /// a single sentence. Stored grouped by surface — the just-met form's
+    /// group first, newest line first inside it — and bounded to
+    /// [`MAX_FORM_REFS`] spent breadth-first, so a rarely-met form keeps a
+    /// line rather than being evicted for a common form's third one. Read it
+    /// through [`rotation_order`], which interleaves the groups.
     pub encountered_as: HashMap<String, Vec<EncounterRef>>,
     /// All review events' occurred_at days (for throughput estimation).
     /// `(UTC day, lemma)` for every graded review, deduplicated.
@@ -540,25 +670,33 @@ impl Deck {
                     }
                     *total += 1;
 
-                    // Most-recent-first, one slot per distinct surface. The
-                    // timeline is sorted, so removing any older entry for this
-                    // surface and pushing to the front keeps both invariants
-                    // without comparing timestamps.
-                    let variants = deck.encountered_as.entry(lemma.clone()).or_default();
-                    variants.retain(|v| v.surface != e.surface);
-                    variants.insert(
-                        0,
-                        EncounterRef {
-                            surface: e.surface.clone(),
-                            source: e.source.clone(),
-                            at_ms: at,
-                        },
-                    );
-                    // A long history can meet a word in dozens of forms; a
-                    // review only ever shows one. Keeping the freshest few
-                    // bounds the deck, and the rotation has plenty to work
-                    // with — the tail is forms not seen in months anyway.
-                    variants.truncate(MAX_FORM_VARIANTS);
+                    // What the learner met in the WILD. The reviewer posts its
+                    // own card audio and line replay back as encounters, with
+                    // a `review:tts`/`review:clip` source that addresses no
+                    // line; as the freshest encounter of the exact word under
+                    // review they would head that card's rotation forever with
+                    // the bare lemma and no sentence. They are still real
+                    // contact, so only the prompt bookkeeping skips them —
+                    // exposure, stability and `surface_case` are untouched.
+                    if !matches!(
+                        e.encounter_context,
+                        EncounterContext::ReviewAudio | EncounterContext::LineIncidental
+                    ) {
+                        // The timeline is sorted, so "newest first" needs no
+                        // timestamp comparison — the freshest is whatever
+                        // arrived last. Caps are re-applied on every event,
+                        // never batched: `fold_more` replays a tail onto a
+                        // restored deck, and a deferred trim would make
+                        // `fold(a ++ b)` and `fold(a).fold_more(b)` disagree.
+                        push_encounter(
+                            deck.encountered_as.entry(lemma.clone()).or_default(),
+                            EncounterRef {
+                                surface: e.surface.clone(),
+                                source: e.source.clone(),
+                                at_ms: at,
+                            },
+                        );
+                    }
 
                     // The trailing flag is "scale this by retrievability" —
                     // true only for bare, the one context where we are
@@ -2327,17 +2465,19 @@ mod tests {
         assert_eq!(seen[0].at_ms, EPOCH + 5 * DAY_MS);
         assert_eq!(seen[1].surface, "mías");
 
-        // Meeting a form again refreshes THAT form's line rather than adding a
-        // duplicate — otherwise a word heard 500 times in one episode would
-        // rotate through 8 copies of the same surface.
+        // Meeting a form again in a NEW line adds that line to the form's own
+        // group and floats the group to the front — the form is what the
+        // learner just met, and the sentence is a second way to show it.
         let mut again = enc("mío", EncounterContext::Bare, None, 9 * DAY_MS);
         again.surface = "mías".into();
         again.source = Some("episode:Show/Ep3:line:7".into());
         let deck = Deck::fold("es", &[first, latest, again], &[], w(), posesivo);
         let seen = &deck.encountered_as["mío"];
-        assert_eq!(seen.len(), 2, "a repeat surface must not create a second slot");
+        assert_eq!(seen.len(), 3, "a second line for a known form is a second slot");
         assert_eq!(seen[0].surface, "mías");
         assert_eq!(seen[0].source.as_deref(), Some("episode:Show/Ep3:line:7"));
+        assert_eq!(seen[1].surface, "mías", "the form's lines stay together, newest first");
+        assert_eq!(seen[1].source.as_deref(), Some("episode:Show/Ep1:line:12"));
 
         // Bounded: a word met in many forms keeps the freshest few.
         let many: Vec<_> = (0..20)
@@ -2348,7 +2488,7 @@ mod tests {
             })
             .collect();
         let deck = Deck::fold("es", &many, &[], w(), |_| Some("x".to_string()));
-        assert_eq!(deck.encountered_as["x"].len(), MAX_FORM_VARIANTS);
+        assert_eq!(deck.encountered_as["x"].len(), MAX_FORM_REFS);
         assert_eq!(deck.encountered_as["x"][0].surface, "form19", "freshest kept");
 
         // A source that addresses no line is still carried verbatim — whether
@@ -2361,6 +2501,182 @@ mod tests {
         // A word that reached the deck without any encounter has no form to
         // show, and must not fabricate one.
         assert!(Deck::fold("es", &[], &[], w(), identity).encountered_as.is_empty());
+    }
+
+    #[test]
+    fn a_word_met_in_only_one_form_still_offers_several_lines() {
+        // Rotation's job is to vary what a card shows, and most words are met
+        // in exactly one form. Keeping one line per form would freeze those
+        // cards on a single sentence forever — the case that needs rotation
+        // most is the one a form-only rule cannot help at all.
+        let lines: Vec<_> = (0..4)
+            .map(|i| {
+                let mut e = enc("mío", EncounterContext::Bare, None, (i + 1) * DAY_MS);
+                e.surface = "mía".into();
+                e.source = Some(format!("episode:Show/Ep1:line:{i}"));
+                e
+            })
+            .collect();
+        let deck = Deck::fold("es", &lines, &[], w(), |_| Some("mío".to_string()));
+        let seen = &deck.encountered_as["mío"];
+        assert_eq!(seen.len(), MAX_LINES_PER_FORM, "one form, several sentences");
+        assert_eq!(
+            seen[0].source.as_deref(),
+            Some("episode:Show/Ep1:line:3"),
+            "newest line first"
+        );
+        assert!(seen.iter().all(|v| v.surface == "mía"), "still one form");
+    }
+
+    #[test]
+    fn meeting_the_same_line_again_refreshes_it_rather_than_taking_a_slot() {
+        // Slots are per LINE now, so the guard that used to come free from
+        // deduplicating on surface has to be stated: the re-listen loop
+        // re-posts the same (surface, source) on every replay, and a word can
+        // be heard hundreds of times in one episode. Without this the budget
+        // fills with copies of a single sentence.
+        let same: Vec<_> = (0..500)
+            .map(|i| {
+                let mut e = enc("perro", EncounterContext::Bare, None, (i + 1) * DAY_MS);
+                e.source = Some("episode:Show/Ep1:line:3".into());
+                e
+            })
+            .collect();
+        let deck = Deck::fold("es", &same, &[], w(), identity);
+        let seen = &deck.encountered_as["perro"];
+        assert_eq!(seen.len(), 1, "one line, one slot");
+        assert_eq!(seen[0].at_ms, EPOCH + 500 * DAY_MS, "refreshed to the newest hearing");
+    }
+
+    #[test]
+    fn the_ref_budget_is_spent_breadth_first_so_no_form_is_lost() {
+        // 5 forms x 3 lines = 15 candidates for a budget of 8. Truncating the
+        // flat most-recent-first list would keep 8 lines belonging to two or
+        // three forms and drop whole forms — exactly backwards, since the
+        // rotation's primary axis is the FORM. Deliberately uneven so a
+        // per-group quota of 8/5 cannot pass this by accident.
+        let mut evs = Vec::new();
+        let mut at = 0;
+        for form in 0..5 {
+            for line in 0..(form + 1).min(3) {
+                at += DAY_MS;
+                let mut e = enc("x", EncounterContext::Bare, None, at);
+                e.surface = format!("form{form}");
+                e.source = Some(format!("episode:E:line:{form}-{line}"));
+                evs.push(e);
+            }
+        }
+        let deck = Deck::fold("es", &evs, &[], w(), |_| Some("x".to_string()));
+        let seen = &deck.encountered_as["x"];
+        assert_eq!(seen.len(), MAX_FORM_REFS, "the whole budget is spent");
+        let forms: std::collections::HashSet<_> =
+            seen.iter().map(|v| v.surface.as_str()).collect();
+        assert_eq!(
+            forms.len(),
+            5,
+            "every form met must keep at least one line, got {seen:?}"
+        );
+    }
+
+    #[test]
+    fn the_reviewers_own_playback_is_not_a_form_the_learner_met() {
+        // The reviewer posts back its own card audio (`review_audio`) and line
+        // replay (`line_incidental`) with a `review:tts`/`review:clip` source
+        // that addresses no line. Those are real CONTACT — they move exposure
+        // — but they are not forms met in the wild, and being the freshest
+        // encounter of the exact word under review they would otherwise head
+        // every reviewed card's rotation with "the lemma, no sentence".
+        let mut met = enc("mío", EncounterContext::Bare, None, DAY_MS);
+        met.surface = "mía".into();
+        met.source = Some("episode:Show/Ep1:line:12".into());
+        let mut played = enc("mío", EncounterContext::ReviewAudio, None, 5 * DAY_MS);
+        played.source = Some("review:tts".into());
+        let mut replayed = enc("mío", EncounterContext::LineIncidental, None, 6 * DAY_MS);
+        replayed.source = Some("review:clip".into());
+
+        let posesivo = |_: &TokenEncounter| Some("mío".to_string());
+        let all = [met.clone(), played, replayed];
+        let deck = Deck::fold("es", &all, &[], w(), posesivo);
+        let seen = &deck.encountered_as["mío"];
+        assert_eq!(seen.len(), 1, "only the form actually met in the wild");
+        assert_eq!(seen[0].surface, "mía");
+
+        // ...but hearing the word still counts as contact. Excluding these
+        // from the PROMPT must not quietly stop them reinforcing the pair.
+        let quiet = Deck::fold("es", &all[..1], &[], w(), posesivo);
+        let exposure = |d: &Deck| -> u64 {
+            d.cards[&("mío".to_string(), Direction::Comprehension)]
+                .exposure
+                .values()
+                .sum()
+        };
+        assert!(
+            exposure(&deck) > exposure(&quiet),
+            "hearing the word is exposure even though it is not a form met"
+        );
+    }
+
+    // ---- rotation order -------------------------------------------------
+
+    fn eref(surface: &str, line: &str, day: i64) -> EncounterRef {
+        EncounterRef {
+            surface: surface.into(),
+            source: Some(format!("episode:E:line:{line}")),
+            at_ms: EPOCH + day * DAY_MS,
+        }
+    }
+
+    #[test]
+    fn rotation_order_visits_every_form_before_showing_one_twice() {
+        // Storage is grouped by form; the rotation reads across the groups so
+        // the second view of a card is a different WORD SHAPE, not the same
+        // shape in a different sentence.
+        let variants = vec![
+            eref("mía", "l1", 9),
+            eref("mía", "l2", 8),
+            eref("míos", "l3", 7),
+            eref("mío", "l4", 6),
+            eref("mío", "l5", 5),
+        ];
+        let order = rotation_order(&variants, 0);
+
+        let mut sorted = order.clone();
+        sorted.sort_unstable();
+        assert_eq!(
+            sorted,
+            (0..variants.len()).collect::<Vec<_>>(),
+            "a permutation — every candidate reachable, none twice"
+        );
+
+        let first_three: Vec<_> =
+            order[..3].iter().map(|&i| variants[i].surface.as_str()).collect();
+        let distinct: std::collections::HashSet<_> = first_three.iter().collect();
+        assert_eq!(distinct.len(), 3, "all three forms before any repeat: {first_three:?}");
+
+        assert!(rotation_order(&[], 7).is_empty(), "no candidates, no order");
+    }
+
+    #[test]
+    fn the_rotation_offset_moves_the_starting_form_not_the_starting_position() {
+        // Rotating the flat slice by `offset` would start the walk mid-form
+        // and open two consecutive views on the same surface. This is the
+        // failure that test exists to catch.
+        let variants = vec![
+            eref("a", "a1", 9),
+            eref("a", "a2", 8),
+            eref("b", "b1", 7),
+            eref("c", "c1", 6),
+            eref("c", "c2", 5),
+        ];
+        let opens_on: Vec<_> = (0..4)
+            .map(|off| variants[rotation_order(&variants, off)[0]].surface.clone())
+            .collect();
+        assert_eq!(opens_on, ["a", "b", "c", "a"], "each offset opens on the next FORM");
+
+        // The breadth-first guarantee survives the offset.
+        let order = rotation_order(&variants, 1);
+        let walk: Vec<_> = order.iter().map(|&i| variants[i].surface.as_str()).collect();
+        assert_eq!(walk, ["b", "c", "a", "c", "a"], "every form, then the second lines");
     }
 
     #[test]
@@ -2633,6 +2949,41 @@ mod delta_fold_tests {
             known_lemmas(&full, Direction::Comprehension),
             "delta-folded maturity must match a full fold"
         );
+    }
+
+    /// The form/line bookkeeping has to survive the delta path too, and it is
+    /// the part most easily broken by an "efficient" rewrite: both caps are
+    /// re-applied after EVERY event precisely so that a restored deck plus a
+    /// tail lands where a full fold lands. Batching the trim to the end of a
+    /// fold would pass a full-fold test and silently diverge here.
+    #[test]
+    fn a_delta_fold_keeps_the_same_forms_and_lines_as_a_full_fold() {
+        // Enough forms and lines to push past both caps, so the split lands
+        // in the middle of trimming rather than before it starts.
+        let mut encounters = Vec::new();
+        let mut at = 0;
+        for round in 0..4 {
+            for form in ["mía", "mío", "mías", "míos"] {
+                at += DAY;
+                let mut e = enc_at("mío", EncounterContext::Bare, None, at);
+                e.surface = form.into();
+                e.source = Some(format!("episode:Show/Ep{round}:line:{form}"));
+                encounters.push(e);
+            }
+        }
+        let posesivo = |_: &TokenEncounter| Some("mío".to_string());
+
+        let full = Deck::fold("es", &encounters, &[], w(), posesivo);
+        assert_eq!(full.encountered_as["mío"].len(), MAX_FORM_REFS, "the caps did bite");
+
+        for split in 0..=encounters.len() {
+            let mut delta = Deck::fold("es", &encounters[..split], &[], w(), posesivo);
+            delta.fold_more("es", &encounters[split..], &[], w(), posesivo);
+            assert_eq!(
+                delta.encountered_as, full.encountered_as,
+                "encountered_as diverged when split at {split}"
+            );
+        }
     }
 
     /// Splitting anywhere must work, not just at the one boundary a single
