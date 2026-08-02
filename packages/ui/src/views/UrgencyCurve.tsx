@@ -13,7 +13,27 @@
 import { useEffect, useMemo, useState } from "react";
 import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { api } from "../lib/instances";
+import { currentTimeZone, startOfLocalDay } from "../lib/localDays";
 import type { ReviewDirection, ReviewOverviewResponse } from "../lib/types";
+
+/** The heading counts work DONE, not work outstanding.
+ *
+ *  It used to read "Waiting for review 2,431". That number is honest — a word
+ *  joins the backlog once any sense drops below 90% recall, and passive
+ *  listening puts every word heard into the deck — but it grows with watching
+ *  rather than with effort, so it climbs fastest exactly when the learner is
+ *  doing the thing the product is for. Reading it as a to-do list is
+ *  demoralising and wrong.
+ *
+ *  Words cleared today is the competence feedback the motivational layer is
+ *  supposed to give (CLAUDE.md: SDT-aligned, competence feedback — not
+ *  points or streak pressure). It goes UP when you work, and resets to a
+ *  reachable zero each morning. The backlog is still fully visible as the
+ *  curve underneath; only the headline number changed. */
+function reviewedHeading(count: number | undefined): string {
+  if (count === undefined) return "Reviewed today"; // older cloud: no number to claim
+  return count === 1 ? "Reviewed 1 word today" : `Reviewed ${count} words today`;
+}
 
 interface Props {
   lang: string;
@@ -27,7 +47,7 @@ function CurveSkeleton() {
   return (
     <section className="flex animate-pulse flex-col gap-2" aria-busy="true">
       <div className="flex flex-wrap items-baseline gap-x-2">
-        <h2 className="text-sm font-medium text-muted">Waiting for review</h2>
+        <h2 className="text-sm font-medium text-muted">Reviewed today</h2>
         <span className="h-4 w-8 rounded bg-surface-2" />
         <span className="ml-auto h-3 w-40 rounded bg-surface-2" />
       </div>
@@ -80,11 +100,17 @@ export default function UrgencyCurve({ lang, mode }: Props) {
   const [data, setData] = useState<ReviewOverviewResponse | null>(null);
   const [failed, setFailed] = useState(false);
 
+  // The learner's OWN midnight — the server does no calendar arithmetic, so
+  // the client that knows the timezone computes it. Recomputed per mount
+  // rather than memoised forever, so a session running past midnight picks up
+  // the new day on its next load.
+  const dayStart = useMemo(() => startOfLocalDay(Date.now(), currentTimeZone()), []);
+
   useEffect(() => {
     let alive = true;
     setFailed(false);
     api
-      .getReviewOverview(lang, mode)
+      .getReviewOverview(lang, mode, dayStart)
       .then((r) => {
         if (alive) setData(r);
       })
@@ -96,7 +122,7 @@ export default function UrgencyCurve({ lang, mode }: Props) {
     return () => {
       alive = false;
     };
-  }, [lang, mode]);
+  }, [lang, mode, dayStart]);
 
   const points = useMemo(() => {
     if (!data) return [];
@@ -137,8 +163,7 @@ export default function UrgencyCurve({ lang, mode }: Props) {
   return (
     <section className="flex flex-col gap-2">
       <div className="flex flex-wrap items-baseline gap-x-2">
-        <h2 className="text-sm font-medium text-muted">Waiting for review</h2>
-        <span className="text-sm tabular-nums text-text">{data.backlogSize}</span>
+        <h2 className="text-sm font-medium text-muted">{reviewedHeading(data.reviewedSince)}</h2>
       </div>
 
       <div className="h-32 w-full">
@@ -186,8 +211,8 @@ export default function UrgencyCurve({ lang, mode }: Props) {
         </ResponsiveContainer>
       </div>
       {/* The axis row carries its own caption, since it describes the SCALE
-          rather than the section — "Waiting for review" counts the backlog,
-          this measures every tracked word.
+          rather than the section — the heading counts today's work, this
+          measures every tracked word.
 
           Three items on one line, so it has to survive a narrow viewport: a
           3-column grid keeps the caption optically centred regardless of the
@@ -199,7 +224,7 @@ export default function UrgencyCurve({ lang, mode }: Props) {
         <span>remembered</span>
         <span
           className="hidden cursor-help truncate text-center text-muted/70 decoration-dotted underline-offset-2 hover:underline sm:block"
-          title="Every word you're tracking, placed by how faded it is right now. Reviewing a word sends it to the far left, so the whole shape drifts leftwards as you work through it. The count beside the heading is only the part past the review line."
+          title="Every word you're tracking, placed by how faded it is right now. Reviewing a word sends it to the far left, so the whole shape drifts leftwards as you work through it."
         >
           how faded your words are
         </span>

@@ -243,6 +243,11 @@ export interface ReviewOverviewResponse {
    *  before any reviewing, they don't have one. Absent on an older cloud,
    *  which callers should treat as "unknown", i.e. don't claim a pace. */
   throughputIsDefault?: boolean;
+  /** DISTINCT words graded since the `reviewedSinceMs` the client sent.
+   *  Absent when it sent none, or on an older cloud — absent means "unknown",
+   *  never zero, so a client must not render "0 reviewed" from a missing
+   *  field. */
+  reviewedSince?: number;
   generatedAt: number;
 }
 

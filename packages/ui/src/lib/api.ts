@@ -537,8 +537,18 @@ export class ApiClient {
   }
 
   /** Backlog size + urgency histogram (the SV-22 Review-page glance). */
-  getReviewOverview(lang: string, mode?: ReviewDirection): Promise<ReviewOverviewResponse> {
-    const query = mode ? `?mode=${mode}` : "";
+  /** `reviewedSinceMs` is the instant the learner's day began — the CLIENT
+   *  computes it, because only it knows the viewer's timezone. Omitting it
+   *  leaves `reviewedSince` absent from the response. */
+  getReviewOverview(
+    lang: string,
+    mode?: ReviewDirection,
+    reviewedSinceMs?: number,
+  ): Promise<ReviewOverviewResponse> {
+    const params = new URLSearchParams();
+    if (mode) params.set("mode", mode);
+    if (reviewedSinceMs !== undefined) params.set("reviewedSinceMs", String(reviewedSinceMs));
+    const query = params.size > 0 ? `?${params}` : "";
     return this.getJson<ReviewOverviewResponse>(
       `/v2/review/${encodeURIComponent(lang)}/overview${query}`,
     );

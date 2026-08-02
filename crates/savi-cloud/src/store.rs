@@ -386,6 +386,28 @@ pub trait Store: Send + Sync {
         lang: &str,
     ) -> anyhow::Result<(Option<i64>, i64)>;
 
+    /// DISTINCT lemmas this user graded at or after `since_ms`, in one
+    /// language — "words reviewed today", where the caller says when today
+    /// began.
+    ///
+    /// Distinct rather than a row count because relearning re-shows a lapsed
+    /// word later in the same session; counting the rows would tell someone
+    /// they reviewed 40 words when they cleared 25, which is the same
+    /// inflation `Deck::review_day_words` is a SET to avoid.
+    ///
+    /// Answered from the event log rather than the folded deck because the
+    /// deck keeps review days at UTC-day grain, and a local day is a calendar
+    /// fact this server refuses to compute — for a UTC-3 learner a UTC day
+    /// rolls over at 21:00, so an evening session would report tomorrow's
+    /// count. The client sends its own midnight, matching the contract
+    /// `gainsFrom` and `/v2/stats/engagement` already follow.
+    async fn reviewed_lemmas_since(
+        &self,
+        user_id: &str,
+        lang: &str,
+        since_ms: i64,
+    ) -> anyhow::Result<i64>;
+
     /// The persisted Level-2 projection for `(user, lang)` (SV-26), or `None`
     /// when absent or stamped with a different `projection_version` — a code
     /// change to any fold input must re-fold rather than serve stale numbers.
@@ -850,6 +872,22 @@ impl Store for InMemoryStore {
             }
         }
         Ok((max_seq, total_rows))
+    }
+
+    async fn reviewed_lemmas_since(
+        &self,
+        user_id: &str,
+        lang: &str,
+        since_ms: i64,
+    ) -> anyhow::Result<i64> {
+        let inner = self.inner.lock().unwrap();
+        let distinct: std::collections::HashSet<&str> = inner
+            .reviews
+            .iter()
+            .filter(|(u, _, r)| u == user_id && r.lang == lang && r.occurred_at_ms >= since_ms)
+            .map(|(_, _, r)| r.lemma.as_str())
+            .collect();
+        Ok(distinct.len() as i64)
     }
 
     async fn settings(&self, user_id: &str) -> anyhow::Result<BTreeMap<String, SettingRow>> {
@@ -1878,6 +1916,27 @@ mod pg {
             .fetch_one(&self.pool)
             .await?;
             Ok(row)
+        }
+
+        async fn reviewed_lemmas_since(
+            &self,
+            user_id: &str,
+            lang: &str,
+            since_ms: i64,
+        ) -> anyhow::Result<i64> {
+            // Rides `idx_rev_user_lang (user_id, lang, occurred_at_ms)` exactly,
+            // and returns ONE number — no rows cross the wire.
+            let n: i64 = sqlx::query_scalar(
+                "SELECT COUNT(DISTINCT lemma) FROM review_events
+                 WHERE user_id = $1 AND lang = $2 AND occurred_at_ms >= $3",
+            )
+            .bind(user_id)
+            .bind(lang)
+            .bind(since_ms)
+            .persistent(false)
+            .fetch_one(&self.pool)
+            .await?;
+            Ok(n)
         }
 
         async fn sessions(

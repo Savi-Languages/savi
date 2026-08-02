@@ -1236,6 +1236,15 @@ pub struct ReviewSessionQuery {
     /// "comprehension" (default) or "production".
     #[serde(default)]
     mode: Option<String>,
+    /// Overview only: the instant "today" began, epoch ms, for the
+    /// reviewed-today count.
+    ///
+    /// The CLIENT names it, because a local day is a calendar fact and this
+    /// server performs no calendar arithmetic — the same contract `gainsFrom`
+    /// and `/v2/stats/engagement` follow. A UTC day would roll over at 21:00
+    /// for a UTC-3 learner and report an evening session as tomorrow's work.
+    #[serde(default)]
+    reviewed_since_ms: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -1436,6 +1445,12 @@ pub struct ReviewOverviewResponse {
     /// showing "N days to clear at your current pace" would state a
     /// fabrication with full confidence to someone who has never reviewed.
     throughput_is_default: bool,
+    /// DISTINCT words graded since `reviewedSinceMs`. `None` when the client
+    /// sent no instant — absent rather than 0, because "you reviewed nothing"
+    /// and "you didn't say when today started" are different statements and
+    /// only one of them is about the learner.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reviewed_since: Option<i64>,
     generated_at: i64,
 }
 
@@ -1465,11 +1480,18 @@ pub async fn get_review_overview(
         review::urgency_histogram(&deck, mode, now, throughput, OVERVIEW_BINS, |lemma| {
             review::is_probable_proper_noun(&deck, lemma)
         });
+    // Clamped to `now`: a future "today" would count nothing and read as "you
+    // have done no work", which is a lie told by a clock skew.
+    let reviewed_since = match q.reviewed_since_ms.map(|at| at.min(now)) {
+        Some(since) => state.store.reviewed_lemmas_since(&user, &lang, since).await.ok(),
+        None => None,
+    };
     Ok(Json(ReviewOverviewResponse {
         backlog_size,
         histogram,
         throughput_per_day: throughput,
         throughput_is_default: measured.is_none(),
+        reviewed_since,
         generated_at: now,
     }))
 }
