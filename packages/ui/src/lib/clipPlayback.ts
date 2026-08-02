@@ -101,9 +101,28 @@ export class EpisodeAudioCache {
   get(key: string, fetchRange: RangeFetcher): Promise<EpisodeAudioMeta | null> {
     const hit = this.pending.get(key);
     if (hit) return hit;
-    // Failures are cached too: a deleted or unfragmented episode must not be
-    // re-probed once per card.
-    const task = readEpisodeAudioMeta(fetchRange).catch(() => null);
+
+    // Two very different "no meta" cases, which an earlier `.catch(() => null)`
+    // flattened into one — and caching both meant a single bad moment made an
+    // episode silent for the whole session:
+    //
+    //   null  — the file is not fragmented, or carries no index. A permanent
+    //           property of those bytes. Cache it; re-probing once per card
+    //           would cost two round trips each to learn the same thing.
+    //   throw — the fetch failed: the episode was still being condensed, the
+    //           daemon was busy, a Drive token had just expired. Nothing about
+    //           the episode, everything about the moment. Caching it stranded
+    //           the reviewer on synthetic speech for an episode that played
+    //           perfectly in the library a minute later.
+    //
+    // So evict on throw and let the next card retry. The promise itself still
+    // resolves to null rather than rejecting — callers (including the
+    // fire-and-forget prewarm) want meta-or-nothing, and concurrent callers
+    // share this one in-flight probe, which is what stops a stampede.
+    const task = readEpisodeAudioMeta(fetchRange).catch(() => {
+      this.pending.delete(key);
+      return null;
+    });
     this.pending.set(key, task);
     return task;
   }

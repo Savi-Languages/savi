@@ -117,7 +117,7 @@ describe("fetchClip", () => {
 });
 
 describe("EpisodeAudioCache", () => {
-  it("probes each episode once, including failures", async () => {
+  it("probes each episode once", async () => {
     const cache = new EpisodeAudioCache();
     const good = vi.fn(fetcherOver(fakeFile()));
     await Promise.all([
@@ -127,13 +127,56 @@ describe("EpisodeAudioCache", () => {
     ]);
     // Two calls for ONE probe (head + tail), not six for three.
     expect(good).toHaveBeenCalledTimes(2);
+  });
 
-    // A failing episode must not be re-probed once per card either.
+  it("caches a permanent 'no index' answer", async () => {
+    // An unfragmented file will not become fragmented while the session is
+    // open. Re-probing it once per card would cost two round trips each to
+    // learn the same thing.
+    const cache = new EpisodeAudioCache();
+    const plain = new Uint8Array(REAL_FILE_SIZE);
+    plain.set(REAL_INIT, 0);
+    const fetch = vi.fn(fetcherOver(plain));
+    expect(await cache.get("ep", fetch as never)).toBeNull();
+    expect(await cache.get("ep", fetch as never)).toBeNull();
+    expect(fetch).toHaveBeenCalledTimes(1); // head only — no moof, so it stops
+  });
+
+  it("retries after a fetch that THREW, so one bad moment is not permanent", async () => {
+    // The failure this exists for: an episode is probed while `condense` is
+    // still writing it, the fetch fails, and every card from that episode then
+    // played synthetic speech for the rest of the session — while the very
+    // same episode played perfectly in the library. Nothing about the episode
+    // was wrong; the probe was just early.
+    const cache = new EpisodeAudioCache();
+    let live = false;
+    const real = fetcherOver(fakeFile());
+    const flaky = vi.fn(async (start: number, end: number) => {
+      if (!live) throw new Error("episode audio 404");
+      return real(start, end);
+    });
+
+    expect(await cache.get("ep", flaky as never)).toBeNull();
+
+    live = true; // condense finishes
+    const meta = await cache.get("ep", flaky as never);
+    expect(meta).not.toBeNull();
+    expect(meta!.index.entries).toHaveLength(95);
+  });
+
+  it("shares one in-flight probe even when it is going to fail", async () => {
+    // Retrying must not become a stampede: cards resolve together, so a whole
+    // session's worth of them can ask at once.
+    const cache = new EpisodeAudioCache();
     const bad = vi.fn(async () => {
       throw new Error("gone");
     });
-    const results = await Promise.all([cache.get("ep2", bad as never), cache.get("ep2", bad as never)]);
-    expect(results).toEqual([null, null]);
+    const results = await Promise.all([
+      cache.get("ep", bad as never),
+      cache.get("ep", bad as never),
+      cache.get("ep", bad as never),
+    ]);
+    expect(results).toEqual([null, null, null]);
     expect(bad).toHaveBeenCalledTimes(1);
   });
 });
