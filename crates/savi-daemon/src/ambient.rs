@@ -505,6 +505,27 @@ mod tests {
     }
 
     #[test]
+    fn ambient_never_records_webkit_helpers_even_with_no_browser_watching() {
+        // Savi's own webview (the reviewer's TTS, the re-listen player) emits
+        // audio from the shared `com.apple.WebKit.GPU` XPC helper, not from
+        // `dev.leoncao.savi` — the own-bundle rule never sees it. The bundle
+        // id cannot distinguish our webview from Safari's, and guessing wrong
+        // records the reviewer's own voice as passive exposure of the very
+        // words under review (observed 2026-08-02: a flashcard session's TTS
+        // came back as 131 s of `ambient:com.apple.WebKit.GPU`). So WebKit
+        // helpers are out unconditionally, not only inside the watched-lines
+        // grace — Safari ambient minutes are the accepted cost.
+        let tmp = tempfile::tempdir().unwrap();
+        let state = test_state(tmp.path());
+        // No browser grace is active: this is the reviewer-TTS case.
+        assert!(state.ambient_should_skip("com.apple.WebKit.GPU"));
+        assert!(state.ambient_should_skip("com.apple.webkit.gpu"));
+        // The Safari APP process is genuinely Safari — it stays under the
+        // watched-lines rule rather than being blanket-skipped.
+        assert!(!state.ambient_should_skip("com.apple.Safari"));
+    }
+
+    #[test]
     fn ambient_yields_to_the_browser_only_while_it_is_watching() {
         // Watching WITHOUT recording is the common case (saviCaptureEnabled
         // defaults false), and there the extension already captures the show

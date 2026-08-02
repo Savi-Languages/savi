@@ -175,12 +175,16 @@ impl AppState {
 
     /// Whether ambient should ignore this bundle right now.
     ///
-    /// Two exclusions, both closing a double-count the founder asked about:
+    /// Three exclusions, all closing double-counts the founder asked about:
     ///
     /// - **Savi itself, always.** The reviewer speaks the target word aloud;
     ///   the tap would hear it and record an encounter for the very word being
     ///   reviewed, plus an `ambient` session overlapping the `flashcard` one.
     ///   The app must not hear itself and call it exposure.
+    /// - **WebKit XPC helpers, always.** Savi's own webview audio arrives
+    ///   under `com.apple.WebKit.GPU`, not under our bundle id — so the rule
+    ///   above never fires for it, and nothing in the bundle id separates our
+    ///   webview from Safari's. See the inline comment.
     /// - **A browser, while the extension is reporting watched lines.** That
     ///   path already records the show from subtitles — exactly, with real
     ///   timings — so transcribing the same audio produces a worse duplicate
@@ -190,6 +194,18 @@ impl AppState {
     pub fn ambient_should_skip(&self, bundle_id: &str) -> bool {
         let lower = bundle_id.to_ascii_lowercase();
         if lower.starts_with(SELF_BUNDLE_PREFIX) {
+            return true;
+        }
+        // WebKit helper processes are unattributable: Savi's OWN webview (the
+        // reviewer's TTS, the re-listen player) and Safari both emit audio
+        // from the same shared `com.apple.WebKit.GPU` XPC service, so the
+        // own-bundle rule above never fires for webview audio and the bundle
+        // id alone can't tell the two apart. Guessing wrong records the
+        // reviewer's voice as passive exposure of the very words under
+        // review, so these are out unconditionally — losing Safari ambient
+        // minutes is the accepted cost until attribution goes by responsible
+        // process. The Safari APP bundle itself stays on the grace rule below.
+        if lower.starts_with(WEBKIT_HELPER_PREFIX) {
             return true;
         }
         if tap::matches_browser_bundle(bundle_id, tap::BROWSER_BUNDLE_PREFIXES) {
@@ -204,6 +220,10 @@ impl AppState {
 /// `apps/desktop/src-tauri/tauri.conf.json`; a prefix so helper processes
 /// (`dev.leoncao.savi.helper`) are covered too.
 const SELF_BUNDLE_PREFIX: &str = "dev.leoncao.savi";
+
+/// The WebKit XPC helpers (`com.apple.WebKit.GPU` et al.), lowercased. Any
+/// WKWebView's audio — including Savi's own — is emitted under these ids.
+const WEBKIT_HELPER_PREFIX: &str = "com.apple.webkit";
 
 impl AppState {
     /// Production state: opens the store. Language analyzers and the embedded
