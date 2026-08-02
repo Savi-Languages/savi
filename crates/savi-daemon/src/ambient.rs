@@ -315,6 +315,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::tap::hub::AmbientEvent;
+use crate::tap::ProcessOwner;
 use crate::transcribe::Transcriber;
 use savi_core::encounter::TokenEncounter;
 
@@ -347,12 +348,13 @@ pub fn start_ambient_engine(
     events: Receiver<AmbientEvent>,
 ) -> AmbientHandle {
     let stop = Arc::new(AtomicBool::new(false));
-    let queue: Arc<Mutex<VecDeque<(String, SpeechWindow)>>> = Arc::default();
+    let queue: Arc<Mutex<VecDeque<(String, ProcessOwner, SpeechWindow)>>> = Arc::default();
 
     // Gate thread: chunks → per-process SpeechGates → window queue.
     {
         let stop = stop.clone();
         let queue = queue.clone();
+        let state = state.clone();
         let _ = std::thread::Builder::new().name("savi-ambient-gate".into()).spawn(move || {
             let mut gates: HashMap<String, SpeechGate> = HashMap::new();
             loop {
@@ -361,6 +363,15 @@ pub fn start_ambient_engine(
                 }
                 match events.recv_timeout(Duration::from_millis(100)) {
                     Ok(AmbientEvent::Chunk(tagged)) => {
+                        // Excluded audio is dropped before it reaches a gate,
+                        // not after windowing: gates are keyed by bundle id,
+                        // and several apps legitimately share one (every
+                        // WKWebView host reports `com.apple.WebKit.GPU`). Let
+                        // our own webview into the gate and its speech rides
+                        // out inside a window tagged as somebody else's.
+                        if state.ambient_should_skip(&tagged.bundle_id, tagged.owner) {
+                            continue;
+                        }
                         let rate = tagged.chunk.sample_rate_hz;
                         let gate = gates
                             .entry(tagged.bundle_id.clone())
@@ -373,7 +384,7 @@ pub fn start_ambient_engine(
                                 q.pop_front(); // drop the OLDEST — freshest wins
                                 eprintln!("savi: ambient transcription backlog — dropped a window");
                             }
-                            q.push_back((tagged.bundle_id, window));
+                            q.push_back((tagged.bundle_id, tagged.owner, window));
                         }
                     }
                     // A capture focus began/ended: partial windows must never
@@ -411,7 +422,7 @@ pub fn start_ambient_engine(
                         return;
                     }
                     let next = queue.lock().unwrap().pop_front();
-                    let Some((bundle_id, window)) = next else {
+                    let Some((bundle_id, owner, window)) = next else {
                         // Quiet: land any finished run now rather than at exit.
                         if let Some(s) = sessions.flush_if_idle(savi_core::event::now_ms()) {
                             store_session(&state, s);
@@ -419,10 +430,11 @@ pub fn start_ambient_engine(
                         std::thread::sleep(Duration::from_millis(100));
                         continue;
                     };
-                // Before spending a whisper call on it: is this window ours
-                // to record at all? Skipping here rather than after
-                // transcription also saves the CPU.
-                if state.ambient_should_skip(&bundle_id) {
+                // Re-checked here because the gate's verdict is a snapshot: a
+                // window can span the moment the extension starts reporting
+                // watched lines, and the newer answer is the right one. Also
+                // still cheaper than spending a whisper call to find out.
+                if state.ambient_should_skip(&bundle_id, owner) {
                     continue;
                 }
                 let samples = resample_to_16k(&window.samples, window.sample_rate_hz);
@@ -498,31 +510,52 @@ mod tests {
         // session overlapping the `flashcard` one.
         let tmp = tempfile::tempdir().unwrap();
         let state = test_state(tmp.path());
-        assert!(state.ambient_should_skip("dev.leoncao.savi"));
-        assert!(state.ambient_should_skip("dev.leoncao.savi.helper"));
+        assert!(state.ambient_should_skip("dev.leoncao.savi", ProcessOwner::Other));
+        assert!(state.ambient_should_skip("dev.leoncao.savi.helper", ProcessOwner::Other));
         // Case-insensitively, since bundle ids arrive as the OS reports them.
-        assert!(state.ambient_should_skip("DEV.LEONCAO.SAVI"));
+        assert!(state.ambient_should_skip("DEV.LEONCAO.SAVI", ProcessOwner::Other));
     }
 
     #[test]
-    fn ambient_never_records_webkit_helpers_even_with_no_browser_watching() {
+    fn ambient_never_records_our_own_webview_whatever_its_bundle_id_says() {
         // Savi's own webview (the reviewer's TTS, the re-listen player) emits
-        // audio from the shared `com.apple.WebKit.GPU` XPC helper, not from
-        // `dev.leoncao.savi` — the own-bundle rule never sees it. The bundle
-        // id cannot distinguish our webview from Safari's, and guessing wrong
-        // records the reviewer's own voice as passive exposure of the very
-        // words under review (observed 2026-08-02: a flashcard session's TTS
-        // came back as 131 s of `ambient:com.apple.WebKit.GPU`). So WebKit
-        // helpers are out unconditionally, not only inside the watched-lines
-        // grace — Safari ambient minutes are the accepted cost.
+        // audio from a shared `com.apple.WebKit.GPU` XPC helper, NOT from
+        // `dev.leoncao.savi` — so the own-bundle rule above never sees it, and
+        // the tap recorded the reviewer's own voice as passive exposure of the
+        // very words under review (observed 2026-08-02: 131 s of
+        // `ambient:com.apple.WebKit.GPU` overlapping one review session).
+        // Ownership, not the bundle id, is what settles this.
         let tmp = tempfile::tempdir().unwrap();
         let state = test_state(tmp.path());
-        // No browser grace is active: this is the reviewer-TTS case.
-        assert!(state.ambient_should_skip("com.apple.WebKit.GPU"));
-        assert!(state.ambient_should_skip("com.apple.webkit.gpu"));
-        // The Safari APP process is genuinely Safari — it stays under the
-        // watched-lines rule rather than being blanket-skipped.
-        assert!(!state.ambient_should_skip("com.apple.Safari"));
+        assert!(state.ambient_should_skip("com.apple.WebKit.GPU", ProcessOwner::SelfApp));
+        // Helpers of ours that report no bundle id at all are still ours.
+        assert!(state.ambient_should_skip("", ProcessOwner::SelfApp));
+    }
+
+    #[test]
+    fn ambient_records_another_apps_webview_audio() {
+        // The whole point of attributing by owner: Safari (or any other
+        // WKWebView host) playing target-language audio is real exposure. Its
+        // helper shares the `com.apple.WebKit.GPU` bundle id with ours —
+        // three different apps hold one on a normal desktop — so a blanket
+        // WebKit skip threw away everyone else's audio to exclude our own.
+        let tmp = tempfile::tempdir().unwrap();
+        let state = test_state(tmp.path());
+        assert!(!state.ambient_should_skip("com.apple.WebKit.GPU", ProcessOwner::Other));
+        assert!(!state.ambient_should_skip("com.apple.Safari", ProcessOwner::Other));
+    }
+
+    #[test]
+    fn unattributable_webview_audio_is_skipped() {
+        // If the responsibility lookup is unavailable (a macOS that drops the
+        // symbol), our own webview is indistinguishable from Safari's. Losing
+        // Safari's ambient minutes is recoverable; grading the reviewer's own
+        // voice as exposure of the word under review corrupts the data.
+        let tmp = tempfile::tempdir().unwrap();
+        let state = test_state(tmp.path());
+        assert!(state.ambient_should_skip("com.apple.WebKit.GPU", ProcessOwner::Unknown));
+        // Targeted, not global: an unattributable Spotify is still Spotify.
+        assert!(!state.ambient_should_skip("com.spotify.client", ProcessOwner::Unknown));
     }
 
     #[test]
@@ -534,16 +567,16 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let state = test_state(tmp.path());
         // Idle: a browser playing something savi isn't tracking is fair game.
-        assert!(!state.ambient_should_skip("com.google.Chrome.helper"));
+        assert!(!state.ambient_should_skip("com.google.Chrome.helper", ProcessOwner::Other));
 
         state.note_browser_activity();
-        assert!(state.ambient_should_skip("com.google.Chrome.helper"));
-        assert!(state.ambient_should_skip("com.apple.WebKit.GPU"));
+        assert!(state.ambient_should_skip("com.google.Chrome.helper", ProcessOwner::Other));
+        assert!(state.ambient_should_skip("com.apple.WebKit.GPU", ProcessOwner::Other));
 
         // …but only the browser. Music and drill apps keep being recorded
         // through the same period — the suppression is targeted, not global.
-        assert!(!state.ambient_should_skip("com.spotify.client"));
-        assert!(!state.ambient_should_skip("com.rosettastone.Learn"));
+        assert!(!state.ambient_should_skip("com.spotify.client", ProcessOwner::Other));
+        assert!(!state.ambient_should_skip("com.rosettastone.Learn", ProcessOwner::Other));
     }
 
     #[test]
@@ -555,7 +588,7 @@ mod tests {
         state
             .browser_busy_until_ms
             .store(savi_core::event::now_ms() - 1, std::sync::atomic::Ordering::Relaxed);
-        assert!(!state.ambient_should_skip("com.google.Chrome"));
+        assert!(!state.ambient_should_skip("com.google.Chrome", ProcessOwner::Other));
     }
 
     #[test]
@@ -779,8 +812,18 @@ mod tests {
     }
 
     fn chunk_event(bundle: &str, samples: Vec<f32>, at_ms: i64) -> AmbientEvent {
+        owned_chunk_event(bundle, ProcessOwner::Other, samples, at_ms)
+    }
+
+    fn owned_chunk_event(
+        bundle: &str,
+        owner: ProcessOwner,
+        samples: Vec<f32>,
+        at_ms: i64,
+    ) -> AmbientEvent {
         AmbientEvent::Chunk(TaggedChunk {
             bundle_id: bundle.into(),
+            owner,
             chunk: AudioChunk {
                 samples,
                 sample_rate_hz: 16_000,
@@ -861,6 +904,73 @@ mod tests {
             "credit is the ~3s of speech, never the wall clock: {}",
             s.engaged_ms
         );
+    }
+
+    #[test]
+    fn ambient_engine_ignores_our_own_webview_but_keeps_another_apps() {
+        // End to end, through the real gate and worker: the reviewer's TTS
+        // (our webview, reporting the shared WebKit helper bundle id) must
+        // produce no encounters and no session, while a DIFFERENT app's
+        // webview audio under the very same bundle id is recorded normally.
+        // Both halves matter — v0.40.4 got the first by sacrificing the
+        // second.
+        let (state, transcriber, tx, handle, _dir) =
+            engine_fixture(vec![("es", "hola gato bonito")]);
+
+        tx.send(owned_chunk_event(
+            "com.apple.WebKit.GPU",
+            ProcessOwner::SelfApp,
+            tone(3.0, 16_000),
+            5_000,
+        ))
+        .unwrap();
+        tx.send(owned_chunk_event(
+            "com.apple.WebKit.GPU",
+            ProcessOwner::SelfApp,
+            silence(1.5, 16_000),
+            8_000,
+        ))
+        .unwrap();
+
+        // Then the same audio from somebody else's webview.
+        tx.send(owned_chunk_event(
+            "com.apple.WebKit.GPU",
+            ProcessOwner::Other,
+            tone(3.0, 16_000),
+            20_000,
+        ))
+        .unwrap();
+        tx.send(owned_chunk_event(
+            "com.apple.WebKit.GPU",
+            ProcessOwner::Other,
+            silence(1.5, 16_000),
+            23_000,
+        ))
+        .unwrap();
+
+        wait_until("es encounters", || {
+            !state.store.lock().unwrap().encounters("es").unwrap().is_empty()
+        });
+        // The worker lands the open session when the engine stops.
+        handle.stop();
+        wait_until("ambient session", || {
+            !state.store.lock().unwrap().pending_sessions(10).unwrap().is_empty()
+        });
+
+        let encounters = state.store.lock().unwrap().encounters("es").unwrap();
+        assert_eq!(
+            encounters.len(),
+            3,
+            "only the other app's window is transcribed, once: {encounters:?}"
+        );
+        for e in &encounters {
+            assert_eq!(e.occurred_at_ms, 20_000, "our own webview's window is not recorded");
+        }
+        assert_eq!(transcriber.calls(), 1, "our own audio never reaches whisper");
+
+        let sessions = state.store.lock().unwrap().pending_sessions(10).unwrap();
+        assert_eq!(sessions.len(), 1, "one session, the other app's");
+        assert_eq!(sessions[0].started_at_ms, 20_000);
     }
 
     #[test]

@@ -23,13 +23,16 @@ use std::sync::mpsc::{Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use super::{matches_browser_bundle, AudioChunk, CaptureError, CaptureSource};
+use super::{matches_browser_bundle, AudioChunk, CaptureError, CaptureSource, ProcessOwner};
 
 /// One process the OS says exists as an audio client.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ProcessHandle {
     pub id: u32,
     pub bundle_id: String,
+    /// Whose process this is — see [`ProcessOwner`]. Resolved at enumeration
+    /// because it is a property of the process, not of the audio.
+    pub owner: ProcessOwner,
 }
 
 /// Builds an (unstarted) tap for one process. The hub starts it.
@@ -40,6 +43,7 @@ pub type ProcessEnumerator = Box<dyn Fn() -> Vec<ProcessHandle> + Send + Sync>;
 
 pub struct TaggedChunk {
     pub bundle_id: String,
+    pub owner: ProcessOwner,
     pub chunk: AudioChunk,
 }
 
@@ -370,6 +374,7 @@ impl TapHub {
                 } else if let Some(tx) = &inner.ambient_tx {
                     match tx.try_send(AmbientEvent::Chunk(TaggedChunk {
                         bundle_id: tap.handle.bundle_id.clone(),
+                        owner: tap.handle.owner,
                         chunk,
                     })) {
                         Ok(()) | Err(TrySendError::Full(_)) => {}
@@ -586,11 +591,13 @@ mod tests {
             let mut procs = vec![ProcessHandle {
                 id: 1,
                 bundle_id: "com.spotify.client".into(),
+                owner: ProcessOwner::Other,
             }];
             if n + 1 >= chrome_from_call {
                 procs.push(ProcessHandle {
                     id: 2,
                     bundle_id: "com.google.Chrome.helper".into(),
+                    owner: ProcessOwner::Other,
                 });
             }
             procs
@@ -722,8 +729,16 @@ mod tests {
         });
         let enumerator: ProcessEnumerator = Box::new(|| {
             vec![
-                ProcessHandle { id: 2, bundle_id: "com.google.Chrome.helper".into() },
-                ProcessHandle { id: 3, bundle_id: "com.google.Chrome.helper".into() },
+                ProcessHandle {
+                    id: 2,
+                    bundle_id: "com.google.Chrome.helper".into(),
+                    owner: ProcessOwner::Other,
+                },
+                ProcessHandle {
+                    id: 3,
+                    bundle_id: "com.google.Chrome.helper".into(),
+                    owner: ProcessOwner::Other,
+                },
             ]
         });
         let hub = TapHub::new_with_intervals(

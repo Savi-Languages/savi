@@ -28,7 +28,7 @@ use core_foundation::dictionary::CFDictionary;
 use core_foundation::number::CFNumber;
 use core_foundation::string::{CFString, CFStringRef};
 
-use super::{AudioChunk, CaptureError, CaptureSource};
+use super::{AudioChunk, CaptureError, CaptureSource, ProcessOwner};
 use savi_core::event::now_ms;
 
 mod ffi {
@@ -58,6 +58,7 @@ mod ffi {
     // Process objects (macOS 14.0+): every audio-client process the HAL knows.
     pub const kAudioHardwarePropertyProcessObjectList: u32 = fourcc(b"prs#");
     pub const kAudioProcessPropertyBundleID: u32 = fourcc(b"pbid");
+    pub const kAudioProcessPropertyPID: u32 = fourcc(b"ppid");
 
     pub const kAudioFormatLinearPCM: u32 = fourcc(b"lpcm");
     pub const kAudioFormatFlagIsFloat: u32 = 1;
@@ -154,6 +155,25 @@ mod ffi {
     pub type CreateProcessTapFn =
         unsafe extern "C" fn(*mut c_void /* CATapDescription* */, *mut AudioObjectID) -> OSStatus;
     pub type DestroyProcessTapFn = unsafe extern "C" fn(AudioObjectID) -> OSStatus;
+
+    /// `responsibility_get_pid_responsible_for_pid` — the call that maps an
+    /// XPC helper back to the app that owns it. Private (libsystem), so it is
+    /// resolved at runtime like the tap entry points below and every caller
+    /// must cope with `None`.
+    pub type ResponsibleForFn = unsafe extern "C" fn(libc::pid_t) -> libc::pid_t;
+
+    pub fn responsible_for_fn() -> Option<ResponsibleForFn> {
+        unsafe {
+            let f = libc::dlsym(
+                libc::RTLD_DEFAULT,
+                c"responsibility_get_pid_responsible_for_pid".as_ptr(),
+            );
+            if f.is_null() {
+                return None;
+            }
+            Some(std::mem::transmute::<*mut c_void, ResponsibleForFn>(f))
+        }
+    }
 
     /// `AudioHardwareCreateProcessTap`/`DestroyProcessTap` exist only on
     /// macOS 14.4+. Resolving them at runtime keeps the binary loadable on
@@ -399,6 +419,52 @@ fn process_bundle_id(object: ffi::AudioObjectID) -> Option<String> {
         .ok()
         .map(|s| s.to_string())
         .filter(|s| !s.is_empty())
+}
+
+/// The OS process id behind an audio process object.
+fn process_pid(object: ffi::AudioObjectID) -> Option<libc::pid_t> {
+    get_property(object, ffi::kAudioProcessPropertyPID, -1 as libc::pid_t)
+        .ok()
+        .filter(|pid| *pid > 0)
+}
+
+/// The app that owns a process — for an XPC helper, the host app; for an
+/// ordinary app, itself. `None` when the platform won't say.
+fn responsible_pid(pid: libc::pid_t) -> Option<libc::pid_t> {
+    let f = ffi::responsible_for_fn()?;
+    let out = unsafe { f(pid) };
+    if out > 0 {
+        Some(out)
+    } else {
+        None
+    }
+}
+
+/// The pid every "is this ours?" comparison is made against, resolved once.
+///
+/// Our *responsible* pid rather than our own: the daemon runs inside the Tauri
+/// app, and asking for the responsible process is what makes the comparison
+/// hold either way — an app is responsible for itself, so this is the app's
+/// pid whether the daemon is the app or a helper of it. Exactly the value the
+/// app's own WKWebView helper reports.
+pub(crate) fn own_responsible_pid() -> Option<libc::pid_t> {
+    static OWN: std::sync::OnceLock<Option<libc::pid_t>> = std::sync::OnceLock::new();
+    *OWN.get_or_init(|| responsible_pid(unsafe { libc::getpid() }))
+}
+
+/// Whose audio this process emits. `Unknown` whenever the lookup fails at any
+/// step: callers treat that as "might be ours" rather than guessing.
+fn process_owner(object: ffi::AudioObjectID) -> ProcessOwner {
+    let (Some(own), Some(theirs)) =
+        (own_responsible_pid(), process_pid(object).and_then(responsible_pid))
+    else {
+        return ProcessOwner::Unknown;
+    };
+    if own == theirs {
+        ProcessOwner::SelfApp
+    } else {
+        ProcessOwner::Other
+    }
 }
 
 /// Builds `[[CATapDescription alloc] initMonoMixdownOfProcesses:@[...]]` — a
@@ -837,7 +903,11 @@ pub(crate) fn enumerate_audio_processes() -> Vec<super::hub::ProcessHandle> {
         .unwrap_or_default()
         .into_iter()
         .filter_map(|id| {
-            process_bundle_id(id).map(|bundle_id| super::hub::ProcessHandle { id, bundle_id })
+            process_bundle_id(id).map(|bundle_id| super::hub::ProcessHandle {
+                id,
+                bundle_id,
+                owner: process_owner(id),
+            })
         })
         .collect()
 }
@@ -917,6 +987,7 @@ mod tests {
         let handle = super::super::hub::ProcessHandle {
             id: 999_999,
             bundle_id: "com.example.app".into(),
+            owner: ProcessOwner::Other,
         };
         let mut src = spawn_single_process_tap(&handle).unwrap();
         assert_eq!(src.name(), "coreaudio-single-process-tap");
@@ -945,6 +1016,37 @@ mod tests {
         hub.shutdown();
         println!("captured {total_samples} samples");
         assert!(total_samples > 0, "no browser audio captured — is a browser playing?");
+    }
+
+    /// Diagnostic, not an assertion: what the tap currently sees and who it
+    /// thinks owns it. Run when ambient records something it shouldn't (or
+    /// misses something it should) — several apps share one WebKit helper
+    /// bundle id, so the owner column is the only way to tell them apart.
+    ///
+    /// `cargo test -p savi-daemon dump_audio_process_attribution -- --ignored --nocapture`
+    #[test]
+    #[ignore = "diagnostic: prints live audio processes"]
+    fn dump_audio_process_attribution() {
+        println!("own responsible pid: {:?}", own_responsible_pid());
+        for h in enumerate_audio_processes() {
+            println!("{:<40} obj={:<6} owner={:?}", h.bundle_id, h.id, h.owner);
+        }
+    }
+
+    #[test]
+    fn this_mac_can_attribute_a_process_to_its_owning_app() {
+        // The ambient exclusion narrows from "skip all WebKit audio" to "skip
+        // OUR webview" only while macOS will name a responsible process. If
+        // this ever fails, attribution is gone and every WKWebView host —
+        // Safari included — falls back to being skipped wholesale.
+        assert!(
+            own_responsible_pid().is_some(),
+            "responsibility_get_pid_responsible_for_pid unavailable: ambient \
+             has fallen back to skipping all webview audio"
+        );
+        // An ordinary app is responsible for itself, which is what makes the
+        // comparison in `process_owner` hold for the app the daemon lives in.
+        assert_eq!(own_responsible_pid(), responsible_pid(unsafe { libc::getpid() }));
     }
 
     #[test]

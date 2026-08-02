@@ -173,39 +173,40 @@ impl AppState {
         );
     }
 
-    /// Whether ambient should ignore this bundle right now.
+    /// Whether ambient should ignore this process right now.
     ///
     /// Three exclusions, all closing double-counts the founder asked about:
     ///
-    /// - **Savi itself, always.** The reviewer speaks the target word aloud;
-    ///   the tap would hear it and record an encounter for the very word being
-    ///   reviewed, plus an `ambient` session overlapping the `flashcard` one.
-    ///   The app must not hear itself and call it exposure.
-    /// - **WebKit XPC helpers, always.** Savi's own webview audio arrives
-    ///   under `com.apple.WebKit.GPU`, not under our bundle id — so the rule
-    ///   above never fires for it, and nothing in the bundle id separates our
-    ///   webview from Safari's. See the inline comment.
+    /// - **Savi itself, always** — by ownership first, bundle id second. The
+    ///   reviewer speaks the target word aloud; the tap would hear it and
+    ///   record an encounter for the very word being reviewed, plus an
+    ///   `ambient` session overlapping the `flashcard` one. The app must not
+    ///   hear itself and call it exposure.
+    /// - **Webview audio we cannot attribute.** Only when the platform won't
+    ///   name an owner — see the inline comment.
     /// - **A browser, while the extension is reporting watched lines.** That
     ///   path already records the show from subtitles — exactly, with real
     ///   timings — so transcribing the same audio produces a worse duplicate
     ///   of both the words and the time. Capture *recording* was already safe
     ///   (the hub switches to Focused mode), but watching WITHOUT recording is
     ///   the common case, since `saviCaptureEnabled` defaults false.
-    pub fn ambient_should_skip(&self, bundle_id: &str) -> bool {
+    pub fn ambient_should_skip(&self, bundle_id: &str, owner: tap::ProcessOwner) -> bool {
+        // Ours by ownership, whatever the process calls itself. Savi's webview
+        // audio (the reviewer's TTS, the re-listen player) comes from a
+        // `com.apple.WebKit.GPU` XPC helper, so no bundle id will ever
+        // identify it — the responsible process is what does.
+        if owner == tap::ProcessOwner::SelfApp {
+            return true;
+        }
         let lower = bundle_id.to_ascii_lowercase();
         if lower.starts_with(SELF_BUNDLE_PREFIX) {
             return true;
         }
-        // WebKit helper processes are unattributable: Savi's OWN webview (the
-        // reviewer's TTS, the re-listen player) and Safari both emit audio
-        // from the same shared `com.apple.WebKit.GPU` XPC service, so the
-        // own-bundle rule above never fires for webview audio and the bundle
-        // id alone can't tell the two apart. Guessing wrong records the
-        // reviewer's voice as passive exposure of the very words under
-        // review, so these are out unconditionally — losing Safari ambient
-        // minutes is the accepted cost until attribution goes by responsible
-        // process. The Safari APP bundle itself stays on the grace rule below.
-        if lower.starts_with(WEBKIT_HELPER_PREFIX) {
+        // Unattributable webview audio: every WKWebView host shares this
+        // bundle id, so without an owner we cannot tell our own reviewer from
+        // Safari. Losing Safari's ambient minutes is recoverable; grading the
+        // reviewer's own voice as exposure of the word under review is not.
+        if owner == tap::ProcessOwner::Unknown && lower.starts_with(WEBKIT_HELPER_PREFIX) {
             return true;
         }
         if tap::matches_browser_bundle(bundle_id, tap::BROWSER_BUNDLE_PREFIXES) {

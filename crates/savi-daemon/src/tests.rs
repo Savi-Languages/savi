@@ -1790,6 +1790,7 @@ async fn capture_start_focuses_the_hub_and_finish_unfocuses() {
             vec![ProcessHandle {
                 id: 7,
                 bundle_id: "com.google.Chrome.helper".into(),
+                owner: crate::tap::ProcessOwner::Other,
             }]
         }),
     );
