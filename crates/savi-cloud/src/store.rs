@@ -3095,6 +3095,28 @@ mod pg {
 mod tests {
     use super::*;
 
+    /// `cargo run -p savi-cloud` must keep meaning "run the server".
+    ///
+    /// SV-23 added a second binary (`train-weights`) and, without
+    /// `default-run`, cargo refuses to guess — which broke
+    /// `scripts/dev-local.sh` and every documented `cargo run -p savi-cloud`
+    /// invocation. Nothing in the build catches that: the crate compiles fine
+    /// and only fails at run time, in a script.
+    #[test]
+    fn cargo_run_has_an_unambiguous_default_binary() {
+        let manifest = include_str!("../Cargo.toml");
+        let bins = manifest.matches("[[bin]]").count();
+        if bins > 0 || manifest.contains("default-run") {
+            assert!(
+                manifest.contains(r#"default-run = "savi-cloud""#),
+                "savi-cloud declares extra binaries, so it MUST set \
+                 `default-run = \"savi-cloud\"` in [package] — otherwise \
+                 `cargo run -p savi-cloud` becomes ambiguous and dev-local.sh \
+                 fails at run time with no compile error to warn you"
+            );
+        }
+    }
+
     #[test]
     fn all_migration_files_are_embedded_in_order() {
         // The deployed container has no migrations/ directory — the SQL is

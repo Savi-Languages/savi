@@ -3,6 +3,11 @@ name = "savi-cloud"
 version.workspace = true
 description = "Savi cloud: all-Rust source-of-truth API — event ingest/pull, Level-2 projections, Supabase JWT auth"
 edition.workspace = true
+# The crate gained a second binary in SV-23 (`train-weights`), which made a
+# bare `cargo run -p savi-cloud` ambiguous and broke scripts/dev-local.sh.
+# The SERVER is what "run savi-cloud" has always meant; the trainer is an
+# offline tool you ask for by name.
+default-run = "savi-cloud"
 
 [features]
 default = []
