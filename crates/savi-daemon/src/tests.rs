@@ -85,6 +85,7 @@ fn make_state_with_factory(library_dir: PathBuf, tap_factory: TapFactory) -> Arc
         tap_factory,
         tap_hub: inert_hub(),
         browser_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
+        self_audio_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
     })
 }
 
@@ -815,6 +816,30 @@ async fn watched_stores_gloss_labels_from_the_sv20_entry_shape() {
 }
 
 #[tokio::test]
+async fn self_audio_route_holds_and_releases_ambient() {
+    // The webview is the only thing that knows the reviewer is speaking (Web
+    // Speech never touches the daemon), so it says so explicitly and keeps
+    // saying so every few seconds while the sound lasts.
+    let env = test_env();
+
+    let (status, _) = send(
+        &env,
+        post_json("/v2/ambient/self-audio", serde_json::json!({ "playing": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(env.state.ambient_should_skip("com.spotify.client", crate::tap::ProcessOwner::Other));
+
+    let (status, _) = send(
+        &env,
+        post_json("/v2/ambient/self-audio", serde_json::json!({ "playing": false })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!env.state.ambient_should_skip("com.spotify.client", crate::tap::ProcessOwner::Other));
+}
+
+#[tokio::test]
 async fn watched_defaults_source_and_occurred_at() {
     let env = test_env();
 
@@ -1097,6 +1122,7 @@ async fn explain_relays_the_owner_jwt_to_the_cloud() {
         tap_factory: Box::new(|_| Box::new(crate::tap::FakeCaptureSource::new(3))),
         tap_hub: inert_hub(),
         browser_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
+        self_audio_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
     });
     state.trust.install(&test_keys::jwks(), "owner-1").unwrap();
     let env = TestEnv { state, _library: Some(library) };

@@ -155,6 +155,10 @@ pub struct AppState {
     /// somebody is watching, which makes them a heartbeat without needing a
     /// new endpoint or a new message. See `note_browser_activity`.
     pub browser_busy_until_ms: std::sync::atomic::AtomicI64,
+    /// Epoch ms until which SAVI ITSELF is presumed to be making sound, so
+    /// ambient must record nothing at all. Set by `POST /v2/ambient/self-audio`
+    /// — see `note_self_audio`.
+    pub self_audio_busy_until_ms: std::sync::atomic::AtomicI64,
 }
 
 /// How long one watched line vouches for the browser. Subtitle lines can be
@@ -162,6 +166,16 @@ pub struct AppState {
 /// generous — over-suppressing ambient for a browser costs some Spotify-tab
 /// listening time, while under-suppressing double-counts a whole show.
 pub const BROWSER_BUSY_GRACE_MS: i64 = 90_000;
+
+/// How long one "I am playing audio" report vouches for Savi itself.
+///
+/// Much tighter than [`BROWSER_BUSY_GRACE_MS`], because this hold suppresses
+/// EVERY process rather than one app. The webview sends an explicit release
+/// when the sound stops, so this deadline only matters when that release never
+/// arrives (a crash, a killed tab); the keepalive refreshes it every ~5 s, so
+/// the window tolerates a couple of missed pings without ever wedging ambient
+/// off for longer than this.
+pub const SELF_AUDIO_GRACE_MS: i64 = 15_000;
 
 impl AppState {
     /// Mark the browser as actively watching. Called from the routes the
@@ -173,9 +187,27 @@ impl AppState {
         );
     }
 
+    /// Report whether Savi itself is making sound (the reviewer speaking a
+    /// card, the re-listen player). `true` refreshes a short hold; `false`
+    /// drops it immediately rather than waiting the hold out, so ambient
+    /// resumes the moment the utterance ends.
+    ///
+    /// The webview has to tell us: Web Speech synthesis happens entirely
+    /// inside the page and never touches the daemon or the network.
+    pub fn note_self_audio(&self, playing: bool) {
+        let until =
+            if playing { savi_core::event::now_ms() + SELF_AUDIO_GRACE_MS } else { 0 };
+        self.self_audio_busy_until_ms.store(until, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// Whether ambient should ignore this process right now.
     ///
-    /// Three exclusions, all closing double-counts the founder asked about:
+    /// Four exclusions, all closing double-counts the founder asked about:
+    ///
+    /// - **Everything, while Savi itself is making sound.** The belt to the
+    ///   ownership rule's suspenders: attribution is per-platform and may not
+    ///   exist at all (Windows), so when we know our own audio is playing,
+    ///   nothing is recorded rather than trusting the tap to tell ours apart.
     ///
     /// - **Savi itself, always** — by ownership first, bundle id second. The
     ///   reviewer speaks the target word aloud; the tap would hear it and
@@ -191,6 +223,15 @@ impl AppState {
     ///   (the hub switches to Focused mode), but watching WITHOUT recording is
     ///   the common case, since `saviCaptureEnabled` defaults false.
     pub fn ambient_should_skip(&self, bundle_id: &str, owner: tap::ProcessOwner) -> bool {
+        // Our own sound is out loud right now: record nothing, from anyone.
+        // The tap hears whatever is in the room, and on a platform that cannot
+        // name the process behind a stream, "ours" is not a decidable
+        // question — so this rule does not ask it.
+        let self_audio_until =
+            self.self_audio_busy_until_ms.load(std::sync::atomic::Ordering::Relaxed);
+        if savi_core::event::now_ms() < self_audio_until {
+            return true;
+        }
         // Ours by ownership, whatever the process calls itself. Savi's webview
         // audio (the reviewer's TTS, the re-listen player) comes from a
         // `com.apple.WebKit.GPU` XPC helper, so no bundle id will ever
@@ -258,6 +299,7 @@ impl AppState {
             }),
             tap_hub,
             browser_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
+            self_audio_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
         }))
     }
 
@@ -405,6 +447,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             post(post_audio_fragment)
                 .layer(axum::extract::DefaultBodyLimit::max(96 * 1024 * 1024)),
         )
+        .route("/v2/ambient/self-audio", post(post_self_audio))
         .route("/v2/events/heard", post(post_heard))
         .route("/v2/events/watched", post(post_watched))
         .route("/v2/events/session", post(post_events_session))
@@ -1259,6 +1302,26 @@ impl GlossedEntry {
             }
         }
     }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SelfAudioBody {
+    /// Is Savi making sound right now? Sent `true` when an utterance or the
+    /// player starts and re-sent every few seconds while it lasts, `false`
+    /// when it stops.
+    playing: bool,
+}
+
+/// Savi's own audio started or stopped (the reviewer speaking a card, the
+/// re-listen player). While it is playing, ambient records nothing at all —
+/// see [`AppState::ambient_should_skip`].
+async fn post_self_audio(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<SelfAudioBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    state.note_self_audio(body.playing);
+    Ok(Json(serde_json::json!({ "ok": true })))
 }
 
 #[derive(Deserialize)]

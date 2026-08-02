@@ -8,6 +8,7 @@ import { useAppLang } from "../lib/appLang";
 import { useEngagementClock } from "../lib/useEngagementClock";
 import { PlaybackTracker } from "../lib/playbackTracker";
 import { SpeechAccumulator } from "../lib/speechStats";
+import { holdSelfAudio } from "../lib/selfAudio";
 import { skipTarget, useCondensedPlayback } from "../lib/condensedPlayback";
 import { resumePositionMs } from "../lib/playbackPosition";
 import { wordClass } from "../lib/annotation";
@@ -74,6 +75,19 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const appLang = useAppLang();
+  // This player IS Savi making noise, so ambient capture must not transcribe
+  // it back in as ambient exposure — it is already counted as `relisten`.
+  // Bracketed by the element's own play/pause/ended, and released on unmount
+  // for the navigate-away-mid-playback case.
+  const audibleRef = useRef<(() => void) | null>(null);
+  const holdAudible = (): void => {
+    audibleRef.current ??= holdSelfAudio();
+  };
+  const releaseAudible = (): void => {
+    audibleRef.current?.();
+    audibleRef.current = null;
+  };
+  useEffect(() => releaseAudible, []);
   // Speech played since the last engagement flush (SV-30 measured WPM). Fed
   // by the same tracker callback that emits heard-encounters, so "speech the
   // user heard" means the same thing in both streams.
@@ -698,11 +712,13 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         onPlay={() => {
           setPlaying(true);
           startClock();
+          holdAudible();
           if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing";
         }}
         onPause={() => {
           setPlaying(false);
           stopClock();
+          releaseAudible();
           sample(); // capture the exact stop position
           if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
           const audio = audioRef.current;
@@ -711,6 +727,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         onEnded={() => {
           setPlaying(false);
           stopClock();
+          releaseAudible();
           if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "none";
           trackerRef.current?.flush();
           // Finished — next open should start fresh, not resume at the credits.

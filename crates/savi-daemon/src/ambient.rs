@@ -559,6 +559,43 @@ mod tests {
     }
 
     #[test]
+    fn nothing_at_all_is_recorded_while_savi_itself_is_playing_audio() {
+        // Belt and suspenders over the ownership rule, which is only as good
+        // as the platform's attribution — macOS answers by responsible
+        // process, Windows will have to answer some other way, and neither is
+        // guaranteed. While our own audio is out loud, no process is recorded
+        // at all, however it identifies itself and whoever owns it. The cost
+        // is real (a Spanish podcast playing behind a review is not counted)
+        // and deliberate: those minutes are already credited as `flashcard`.
+        let tmp = tempfile::tempdir().unwrap();
+        let state = test_state(tmp.path());
+        state.note_self_audio(true);
+        assert!(state.ambient_should_skip("com.spotify.client", ProcessOwner::Other));
+        assert!(state.ambient_should_skip("com.apple.WebKit.GPU", ProcessOwner::Other));
+        assert!(state.ambient_should_skip("com.rosettastone.Learn", ProcessOwner::Other));
+
+        // Released the moment playback stops — not at the end of the hold.
+        state.note_self_audio(false);
+        assert!(!state.ambient_should_skip("com.spotify.client", ProcessOwner::Other));
+    }
+
+    #[test]
+    fn the_self_audio_hold_expires_when_the_keepalive_stops() {
+        // A webview that crashed or was killed mid-utterance never sends its
+        // `playing: false`. The hold is a deadline the keepalive refreshes, so
+        // ambient comes back on its own instead of staying off forever.
+        let tmp = tempfile::tempdir().unwrap();
+        let state = test_state(tmp.path());
+        state.note_self_audio(true);
+        state
+            .self_audio_busy_until_ms
+            .store(savi_core::event::now_ms() - 1, std::sync::atomic::Ordering::Relaxed);
+        assert!(!state.ambient_should_skip("com.spotify.client", ProcessOwner::Other));
+        // …but our own webview is still ours, hold or no hold.
+        assert!(state.ambient_should_skip("com.apple.WebKit.GPU", ProcessOwner::SelfApp));
+    }
+
+    #[test]
     fn ambient_yields_to_the_browser_only_while_it_is_watching() {
         // Watching WITHOUT recording is the common case (saviCaptureEnabled
         // defaults false), and there the extension already captures the show
@@ -808,6 +845,7 @@ mod tests {
                 Box::new(Vec::new),
             ),
             browser_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
+            self_audio_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
         })
     }
 
