@@ -21,7 +21,6 @@ use savi_core::sync::{EventBatch, PushResponse};
 
 use crate::posters::PosterRow;
 use serde::Serialize;
-use crate::{savi_warn};
 
 /// Raw streams for one user + language, for Level-2 projection.
 pub type Streams = (Vec<TokenEncounter>, Vec<LearningAction>, Vec<ReviewEvent>);
