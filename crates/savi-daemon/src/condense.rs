@@ -69,6 +69,11 @@ pub struct SidecarMeta {
     pub title: Option<String>,
     pub source: Option<String>,
     pub lang: Option<String>,
+    /// How much to trust this episode's transcript text — see
+    /// [`crate::youtube::CaptionTrust`]. Held as a string because the sidecar
+    /// is a wire format (like `lang`) and the tiers will grow to cover
+    /// non-YouTube provenance such as Whisper output.
+    pub caption_trust: Option<String>,
 }
 
 /// The offset-remap sidecar shipped next to the condensed `.m4a`. It is the
@@ -88,6 +93,11 @@ pub struct Sidecar {
     pub show: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_id: Option<String>,
+    /// Transcript provenance (`"human"`, `"auto"`, …). `default` + skip keeps
+    /// every sidecar written before this field existed readable, and keeps it
+    /// out of the JSON for episodes whose provenance we don't know.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption_trust: Option<String>,
     pub spans: Vec<SidecarSpan>,
     pub lines: Vec<SidecarLine>,
 }
@@ -526,6 +536,7 @@ pub fn build_sidecar(
         // Stamped by `rebuild_deliverable` — condense only knows the files.
         show: None,
         show_id: None,
+        caption_trust: meta.caption_trust,
         spans: sidecar_spans,
         lines: sidecar_lines,
     })
@@ -838,6 +849,9 @@ pub fn condense(
         title: Some(episode_id.to_string()),
         source: audio_path.file_name().map(|n| n.to_string_lossy().into_owned()),
         lang: None,
+        // Caller-supplied provenance: condense only sees files, so the
+        // ingest handler patches this after (as it does title/lang).
+        caption_trust: None,
     };
     let sidecar = build_sidecar(&lines, &spans, source_duration_ms, meta)?;
     let sidecar_out = out_dir.join(format!("{episode_id}.sidecar.json"));
@@ -1100,6 +1114,7 @@ mod tests {
             title: Some("ep1".into()),
             source: Some("tone.m4a".into()),
             lang: Some("es".into()),
+            caption_trust: Some("human".into()),
         };
         let sc = build_sidecar(&lines, &spans, None, meta).unwrap();
 
@@ -1108,9 +1123,25 @@ mod tests {
         assert!(json.contains("\"sourceStartMs\":1000"), "json was: {json}");
         assert!(json.contains("\"startMs\":"), "json was: {json}");
         assert!(json.contains("\"title\":\"ep1\""), "json was: {json}");
+        assert!(json.contains("\"captionTrust\":\"human\""), "json was: {json}");
 
         let back: Sidecar = serde_json::from_str(&json).unwrap();
         assert_eq!(back, sc);
+    }
+
+    #[test]
+    fn sidecar_without_caption_trust_reads_back_and_omits_the_field() {
+        // Every sidecar written before captionTrust existed must still load,
+        // and an unknown-provenance episode must not gain a null field.
+        let (lines, spans) = sidecar_fixture();
+        let sc = build_sidecar(&lines, &spans, None, SidecarMeta::default()).unwrap();
+        let json = serde_json::to_string(&sc).unwrap();
+        assert!(!json.contains("captionTrust"), "absent trust must be skipped: {json}");
+
+        let legacy = r#"{"title":"old","source":null,"lang":"ja","spans":[],"lines":[]}"#;
+        let back: Sidecar = serde_json::from_str(legacy).unwrap();
+        assert_eq!(back.caption_trust, None);
+        assert_eq!(back.title.as_deref(), Some("old"));
     }
 
     #[test]

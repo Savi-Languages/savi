@@ -410,6 +410,7 @@ mod tests {
             lang: Some("xx".into()),
             show: None,
             show_id: None,
+            caption_trust: None,
             spans: vec![],
             lines: lines
                 .iter()

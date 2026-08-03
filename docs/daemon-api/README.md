@@ -83,6 +83,7 @@ The trap: **`capture/start` takes the platform id `episodeId` but `capture/finis
 | POST | `/v2/segment` | AI context-aware segmentation of one line (superset of tokenize). | [post-segment.md](post-segment.md) |
 | POST | `/v2/explain` | AI professor-style explanation of one word in context. | [post-explain.md](post-explain.md) |
 | POST | `/v2/ingest` | Manual M1 ingest: condense a subtitle+audio pair into an episode. | [post-ingest.md](post-ingest.md) |
+| POST | `/v2/ingest/youtube` | YouTube ingest: fetch timeline-true audio + the real caption track, then condense. | [post-ingest-youtube.md](post-ingest-youtube.md) |
 | POST | `/v2/capture/start` | Start (or resume) an extension capture session (+ arm daemon audio, SV-18). | [post-capture-start.md](post-capture-start.md) |
 | POST | `/v2/capture/playback-state` | Segment cuts slicing the daemon's own tap recording (SV-18). | [post-capture-playback-state.md](post-capture-playback-state.md) |
 | POST | `/v2/capture/chunk` | LEGACY: append an extension-recorded audio chunk (32 MiB body limit). | [post-capture-chunk.md](post-capture-chunk.md) |
