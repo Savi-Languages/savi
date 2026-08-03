@@ -48,7 +48,7 @@ JSON body (`PlaybackStateBody`):
 
 Each `segment-start` registers a `<segmentId>.wav` segment in the session manifest (`CaptureManager::begin_local_segment` — the daemon-owned analog of `chunk`'s first-chunk branch; idempotent on `segmentId`) and tells the capture-audio engine to route tap samples into that file; `segment-end` closes it. A `segment-start` implicitly closes any open segment, so a lost `segment-end` self-heals. Samples arriving with no open segment are dropped immediately — pause/seek gaps never enter the audio, and memory stays bounded across multi-hour sessions.
 
-The engine's 10-minute inactivity watchdog stops the tap when nothing is open (user paused and walked away); this route **re-arms** it (seq state preserved) when ops resume. Sessions whose audio was never armed (`audio: false` / legacy / unavailable at start) accept ops as a no-op (`audio: "off"`) so the extension's send loop needs no special-casing.
+The engine's 10-minute inactivity watchdog stops the tap when nothing is open (user paused and walked away); this route **re-arms** it (seq state preserved) when ops resume. Since 0.44.4 the re-arm asks the SESSION, not the engine — `CaptureManager::audio_hint` answers from the audio intent + browser hint persisted in `manifest.json` at [`capture/start`](./post-capture-start.md) — so it also covers a session whose recorder died with a previous daemon process (see below). Sessions whose audio was never armed (`audio: false` / legacy / unavailable at start) accept ops as a no-op (`audio: "off"`) so the extension's send loop needs no special-casing.
 
 The tap hears the browser's (possibly rate-shifted) output in wall-clock time exactly as the old tab-capture MediaRecorder did, so the downstream first-listen-wins stitch and `atempo(1/rate)` tempo correction are unchanged. Wav and legacy webm segments coexist in one session.
 
@@ -122,3 +122,38 @@ open segment at least once, proving it speaks the keepalive protocol. An older
 extension paired with a newer daemon therefore keeps its previous behaviour
 rather than having every capture chopped a minute in — version skew here would
 be worse than the bug.
+
+## A session that outlives the daemon is re-armed (0.44.4)
+
+`CaptureManager::reload()` restores in-flight sessions from
+`.capture/*/manifest.json` at startup, but the `AudioEngine` is in-memory and
+comes back empty. This route then had to tell "audio was never armed for this
+session" from "audio was armed by a daemon that is gone" — and could not, because
+it asked the engine, which only answers for captures it already tracks.
+
+So a resumed session took the never-armed branch and reported `audio: "off"`
+**for the rest of the episode**: `is_active()` was true (so no `sessionGone`, so
+the extension never restarted), the tap was never re-armed, and every later op
+was a silent no-op while the extension went on showing "recording". Everything
+watched after the restart reached no take at all.
+
+The audio intent (`audio: true`) and browser hint are now persisted in the
+session manifest at `capture/start`, and the re-arm consults those. The engine no
+longer keeps a browser hint of its own — one answer to "should this be
+recording, and off what?", in the place that survives a restart.
+
+## A closed segment is never re-opened (0.44.4)
+
+`WavWriter::create` is `File::create`, which **truncates**. When the liveness
+timeout above called a merely-slow client "gone" and its next 5 s keepalive
+re-asserted the same `segmentId`, the engine had nothing open, treated it as a
+fresh start, and wiped every sample the segment had already recorded —
+3.0 MB in the regression test. The segment kept its original `mediaTimeMs`, so
+the take lost the audio *and* mis-timed what survived, with coverage
+(`media_start + audio_ms * rate`) silently under-claiming by the destroyed span.
+
+The engine now retires a segment id on close and refuses any later `Begin` for
+it. The cost is the remainder of that one segment — recording resumes at the
+client's next real boundary, which carries a fresh id and an accurate media
+time. Honouring the re-open corrupted what was already captured, which is
+strictly worse.

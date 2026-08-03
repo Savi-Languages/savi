@@ -2060,6 +2060,62 @@ async fn playback_state_is_a_noop_when_audio_is_off() {
     assert_eq!(manifest["segments"].as_array().unwrap().len(), 0);
 }
 
+/// A session that outlived the daemon must get its tap back.
+///
+/// `CaptureManager::reload()` restores in-flight sessions from
+/// `.capture/*/manifest.json` on startup, but the `AudioEngine` is new and
+/// knows nothing about them. The route then has to tell "audio was never armed
+/// for this session" apart from "audio was armed by a daemon that is gone" —
+/// and it could not: `dormant_hint` only answers for a capture the engine
+/// already tracks, so a resumed session fell through to the never-armed branch
+/// and reported `audio: "off"` forever. Every later op was a silent no-op, the
+/// tap was never re-armed, and the extension went on showing "recording" —
+/// so the rest of the episode landed in no take at all.
+///
+/// A second `AppState` over the same (process-global) CaptureManager is
+/// exactly that restart: the session survives, the engine's memory of it does
+/// not.
+#[tokio::test]
+async fn a_session_resumed_after_a_daemon_restart_gets_its_tap_back() {
+    let before = capture_test_env();
+    let (_, body) = send(
+        &before,
+        post_json(
+            "/v2/capture/start",
+            serde_json::json!({ "episodeId": "cap-restart", "audio": true }),
+        ),
+    )
+    .await;
+    let capture_id = body["captureId"].as_str().unwrap().to_string();
+    assert_eq!(body["audio"]["state"], "recording");
+
+    // The daemon restarts: same sessions on disk, a brand-new AudioEngine.
+    let after = capture_test_env();
+    assert!(
+        capture::CaptureManager::global(&after.state.config.library_dir).is_active(&capture_id),
+        "the reloaded manager still holds the session — this is what makes it not `sessionGone`"
+    );
+
+    let (status, body) = send(
+        &after,
+        post_json(
+            "/v2/capture/playback-state",
+            serde_json::json!({
+                "captureId": capture_id,
+                "seq": 1,
+                "ops": [{"op": "segment-start", "segment": {"segmentId": "s0", "mediaTimeMs": 0, "rate": 1.0}}]
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body["audio"], "recording",
+        "the resumed session must re-arm the tap, not report itself audio-less: {body}"
+    );
+    assert_eq!(body["ok"], true, "body: {body}");
+}
+
 #[tokio::test]
 async fn finish_with_subtitles_but_no_audio_is_transcript_only() {
     let env = capture_test_env();

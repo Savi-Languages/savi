@@ -2287,7 +2287,15 @@ async fn post_capture_start(
         return Err(ApiError::bad_request("episodeId is required"));
     }
     let manager = capture::CaptureManager::global(&state.config.library_dir);
-    let capture_id = manager.start(body.episode_id, body.show, body.show_id, body.title, body.lang)?;
+    let capture_id = manager.start(
+        body.episode_id,
+        body.show,
+        body.show_id,
+        body.title,
+        body.lang,
+        body.audio,
+        body.browser.clone(),
+    )?;
 
     // SV-18: arm the daemon's own audio recording when the extension asked
     // for it. The TCC system-audio prompt fires here, at session start.
@@ -2297,7 +2305,7 @@ async fn post_capture_start(
         Some(true) => {
             let source = (state.tap_factory)(body.browser.as_deref());
             let reporter = segment_close_reporter(&state.config.library_dir, capture_id.clone());
-            match state.audio_engine.start(&capture_id, body.browser.clone(), source, reporter) {
+            match state.audio_engine.start(&capture_id, source, reporter) {
                 Ok(()) => {
                     let (_, source_app) = state.audio_engine.status(&capture_id);
                     audio_status_json("recording", None, source_app)
@@ -2395,13 +2403,25 @@ async fn post_capture_playback_state(
     }
     manager.touch(&body.capture_id);
 
-    // Watchdog re-arm: a long pause stopped the tap; playback resuming means
-    // audio matters again. Seq state survives the re-arm.
-    if let Some(hint) = state.audio_engine.dormant_hint(&body.capture_id) {
-        let source = (state.tap_factory)(hint.as_deref());
-        let reporter = segment_close_reporter(&state.config.library_dir, body.capture_id.clone());
-        if let Err(e) = state.audio_engine.start(&body.capture_id, hint, source, reporter) {
-            eprintln!("savi: audio re-arm failed for {}: {e}", body.capture_id);
+    // Re-arm whenever the tap SHOULD be live and isn't. Two ways that happens:
+    // the inactivity watchdog stopped it during a long pause, or the daemon
+    // restarted and the (in-memory) engine lost the session entirely while
+    // `reload()` restored it from disk.
+    //
+    // The second case used to fall through to the "never armed" branch below
+    // and report `audio: "off"` for the rest of the session — every later op a
+    // silent no-op, the tap never re-armed, while the extension went on showing
+    // "recording". Whole stretches of a watched episode reached no take at all.
+    // Asking the SESSION (whose audio intent is persisted) instead of the
+    // engine is what distinguishes the two.
+    if !state.audio_engine.status(&body.capture_id).0 {
+        if let Some(hint) = manager.audio_hint(&body.capture_id) {
+            let source = (state.tap_factory)(hint.as_deref());
+            let reporter =
+                segment_close_reporter(&state.config.library_dir, body.capture_id.clone());
+            if let Err(e) = state.audio_engine.start(&body.capture_id, source, reporter) {
+                eprintln!("savi: audio re-arm failed for {}: {e}", body.capture_id);
+            }
         }
     }
 
