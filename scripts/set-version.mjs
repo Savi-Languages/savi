@@ -7,9 +7,17 @@
 //
 // Touched files: root + workspace package.json "version", the Cargo workspace
 // version ([workspace.package] — every crate inherits via version.workspace),
-// and tauri.conf.json (the desktop bundle version). Rust code reads it as
-// env!("CARGO_PKG_VERSION"); TS code can import its package.json. The cloud
-// and daemon serve it at GET /v2/info.
+// tauri.conf.json (the desktop bundle version), and Cargo.lock's entries for
+// our own crates. Rust code reads it as env!("CARGO_PKG_VERSION"); TS code can
+// import its package.json. The cloud and daemon serve it at GET /v2/info.
+//
+// Cargo.lock is here because leaving it out does not merely skip a file — it
+// leaves a COMMITTED file stale, so the next `cargo` invocation rewrites it and
+// every worktree shows a spurious diff forever. Discarding that diff brings it
+// straight back, and the drift compounds across bumps (the lock sat at 0.43.7
+// while every manifest read 0.44.3). Nothing builds with `--locked` today, so
+// this is noise rather than breakage; adding `--locked` to the Cargo.run
+// image, which is ordinary build hardening, would turn it into breakage.
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -26,6 +34,7 @@ const PACKAGE_JSONS = [
 ];
 const TAURI_CONF = "apps/desktop/src-tauri/tauri.conf.json";
 const CARGO_TOML = "Cargo.toml";
+const CARGO_LOCK = "Cargo.lock";
 
 const arg = process.argv[2];
 if (!arg) {
@@ -41,12 +50,53 @@ const cargoVersion = (s) => {
   return m[1];
 };
 
+/** Crate names of our own workspace members, read from each member's manifest
+ *  rather than hardcoded — the directory and the crate name differ (
+ *  apps/desktop/src-tauri is the crate `desktop`), and a new member should not
+ *  need this script edited. Only members that INHERIT the workspace version are
+ *  returned; one pinning its own version is not ours to rewrite. */
+const workspaceCrates = () => {
+  const cargo = readFileSync(join(root, CARGO_TOML), "utf8");
+  const membersLine = cargo.match(/members = \[([^\]]*)\]/s);
+  if (!membersLine) throw new Error("Cargo.toml: [workspace] members not found");
+  const dirs = [...membersLine[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+
+  return dirs.flatMap((dir) => {
+    const manifest = readFileSync(join(root, dir, "Cargo.toml"), "utf8");
+    if (!/^version\.workspace = true/m.test(manifest)) return [];
+    const name = manifest.match(/^name = "([^"]+)"/m);
+    if (!name) throw new Error(`${dir}/Cargo.toml: no package name`);
+    return [name[1]];
+  });
+};
+
+/** Rewrite the version of each of OUR packages in Cargo.lock, and nothing else.
+ *  Matching is anchored to a `[[package]]` block's own name, so a third-party
+ *  crate that happens to sit at the same version is never touched. */
+const lockVersions = (lock, crates) =>
+  crates.reduce(
+    (acc, name) =>
+      acc.replace(
+        new RegExp(`(\\[\\[package\\]\\]\\nname = "${name}"\\nversion = )"[^"]+"`),
+        (_, head) => `${head}"${arg}"`,
+      ),
+    lock,
+  );
+
+/** What Cargo.lock currently claims for each of our packages. */
+const lockVersionsSeen = (lock, crates) =>
+  crates.map((name) => {
+    const m = lock.match(new RegExp(`\\[\\[package\\]\\]\\nname = "${name}"\\nversion = "([^"]+)"`));
+    return [`${CARGO_LOCK} (${name})`, m ? m[1] : "absent"];
+  });
+
 if (arg === "--check") {
   const want = readJson("package.json").version;
   const seen = [];
   for (const p of PACKAGE_JSONS) seen.push([p, readJson(p).version]);
   seen.push([TAURI_CONF, readJson(TAURI_CONF).version]);
   seen.push([CARGO_TOML, cargoVersion(readFileSync(join(root, CARGO_TOML), "utf8"))]);
+  seen.push(...lockVersionsSeen(readFileSync(join(root, CARGO_LOCK), "utf8"), workspaceCrates()));
   const bad = seen.filter(([, v]) => v !== want);
   for (const [p, v] of bad) console.error(`version mismatch: ${p} has ${v}, want ${want}`);
   if (bad.length > 0) process.exit(1);
@@ -83,3 +133,8 @@ writeFileSync(
   ),
 );
 console.log(`${CARGO_TOML} [workspace.package] -> ${arg}`);
+
+const crates = workspaceCrates();
+const lockPath = join(root, CARGO_LOCK);
+writeFileSync(lockPath, lockVersions(readFileSync(lockPath, "utf8"), crates));
+console.log(`${CARGO_LOCK} -> ${arg} (${crates.join(", ")})`);
