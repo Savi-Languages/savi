@@ -93,12 +93,21 @@ export async function readEpisodeAudioMeta(fetchRange: RangeFetcher): Promise<Ep
   };
 }
 
+/** A probe's outcome: the metadata, or why there is none. `meta: null` with no
+ *  `error` means the file genuinely carries no fragment index. */
+export interface EpisodeAudioProbe {
+  meta: EpisodeAudioMeta | null;
+  /** Set only when the probe THREW — a fetch failure, not a fact about the
+   *  file. Carried so the caller can say which happened. */
+  error?: unknown;
+}
+
 /** Per-episode head+index cache. A review session replays lines from a handful
  *  of episodes; without this each clip would re-pay both round trips. */
 export class EpisodeAudioCache {
-  private readonly pending = new Map<string, Promise<EpisodeAudioMeta | null>>();
+  private readonly pending = new Map<string, Promise<EpisodeAudioProbe>>();
 
-  get(key: string, fetchRange: RangeFetcher): Promise<EpisodeAudioMeta | null> {
+  get(key: string, fetchRange: RangeFetcher): Promise<EpisodeAudioProbe> {
     const hit = this.pending.get(key);
     if (hit) return hit;
 
@@ -116,13 +125,23 @@ export class EpisodeAudioCache {
     //           perfectly in the library a minute later.
     //
     // So evict on throw and let the next card retry. The promise itself still
-    // resolves to null rather than rejecting — callers (including the
-    // fire-and-forget prewarm) want meta-or-nothing, and concurrent callers
-    // share this one in-flight probe, which is what stops a stampede.
-    const task = readEpisodeAudioMeta(fetchRange).catch(() => {
-      this.pending.delete(key);
-      return null;
-    });
+    // resolves rather than rejecting — callers (including the fire-and-forget
+    // prewarm) want meta-or-nothing, and concurrent callers share this one
+    // in-flight probe, which is what stops a stampede.
+    //
+    // The thrown REASON is kept, though. Collapsing it to a bare null made the
+    // caller report every failure as "not fragmented" — so a CORS-rejected
+    // fetch, which is a wiring bug in a completely different file, read as a
+    // statement about the audio format and sent two rounds of investigation
+    // at the wrong layer. A diagnostic that confidently names the wrong cause
+    // is worse than one that says nothing.
+    const task = readEpisodeAudioMeta(fetchRange).then(
+      (meta) => ({ meta }),
+      (error: unknown) => {
+        this.pending.delete(key);
+        return { meta: null, error };
+      },
+    );
     this.pending.set(key, task);
     return task;
   }

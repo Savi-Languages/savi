@@ -396,8 +396,12 @@ export default function ReviewView({ onBack, embedded }: Props) {
         setLoadingLine(line.text);
         try {
           const fetchRange = episodeRangeFetcher(line.episode);
-          const meta = await clipCache.get(line.episode.id, fetchRange);
+          const probe = await clipCache.get(line.episode.id, fetchRange);
           indexed = Date.now();
+          // Say which of the two happened. "not fragmented" is a claim about
+          // the FILE and must not be made about a request that never arrived.
+          if (probe.error) throw probe.error;
+          const meta = probe.meta;
           if (!meta) throw new Error("not fragmented");
           stopSpeaking();
           await playLineClip(meta, fetchRange, line.startMs, line.endMs);

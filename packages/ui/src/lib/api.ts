@@ -214,6 +214,24 @@ export class ApiClient {
     this.fetchFn = fn;
   }
 
+  /**
+   * One raw request through THIS client's transport, for callers that need the
+   * `Response` rather than parsed JSON — byte ranges of media, in practice.
+   *
+   * Going through the client is not a stylistic preference. The daemon serves
+   * NO `Access-Control-*` headers, so the webview's own `fetch` cannot read a
+   * response from it at all: cross-origin, and the browser rejects the 206
+   * before the caller sees a byte. The desktop host injects a Tauri HTTP
+   * fetch, which issues the request from Rust and is not bound by that rule —
+   * which is precisely why every other daemon call in the app works. A caller
+   * that reaches for the global `fetch` silently loses local episodes while
+   * Drive ones keep working, and reports it as whatever error it invents for
+   * "no metadata".
+   */
+  fetchRaw(url: string, init?: RequestInit): Promise<Response> {
+    return this.fetchFn(url, init);
+  }
+
   private headers(withJsonBody: boolean): Record<string, string> {
     const h: Record<string, string> = {};
     if (withJsonBody) h["content-type"] = "application/json";

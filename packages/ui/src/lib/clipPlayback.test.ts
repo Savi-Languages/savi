@@ -137,8 +137,8 @@ describe("EpisodeAudioCache", () => {
     const plain = new Uint8Array(REAL_FILE_SIZE);
     plain.set(REAL_INIT, 0);
     const fetch = vi.fn(fetcherOver(plain));
-    expect(await cache.get("ep", fetch as never)).toBeNull();
-    expect(await cache.get("ep", fetch as never)).toBeNull();
+    expect((await cache.get("ep", fetch as never)).meta).toBeNull();
+    expect((await cache.get("ep", fetch as never)).meta).toBeNull();
     expect(fetch).toHaveBeenCalledTimes(1); // head only — no moof, so it stops
   });
 
@@ -156,10 +156,15 @@ describe("EpisodeAudioCache", () => {
       return real(start, end);
     });
 
-    expect(await cache.get("ep", flaky as never)).toBeNull();
+    const first = await cache.get("ep", flaky as never);
+    expect(first.meta).toBeNull();
+    // The REASON survives: reporting a failed fetch as "not fragmented" is a
+    // claim about the file, and it cost two rounds of investigation aimed at
+    // the audio format when the bug was in which fetch the caller used.
+    expect(String((first.error as Error).message)).toContain("404");
 
     live = true; // condense finishes
-    const meta = await cache.get("ep", flaky as never);
+    const meta = (await cache.get("ep", flaky as never)).meta;
     expect(meta).not.toBeNull();
     expect(meta!.index.entries).toHaveLength(95);
   });
@@ -176,7 +181,7 @@ describe("EpisodeAudioCache", () => {
       cache.get("ep", bad as never),
       cache.get("ep", bad as never),
     ]);
-    expect(results).toEqual([null, null, null]);
+    expect(results.map((r) => r.meta)).toEqual([null, null, null]);
     expect(bad).toHaveBeenCalledTimes(1);
   });
 });
