@@ -8,8 +8,8 @@ import { analyticsEnabled } from "@savi/ui";
 /**
  * Whether this build talks to PostHog at all.
  *
- * Silent in development unless `VITE_POSTHOG_ENABLE_IN_DEV=1` (which
- * `pnpm dev:remote:web` sets, since that runs against the deployed cloud). No
+ * Silent in development unless `VITE_POSTHOG_ENABLE_IN_DEV=1`, which
+ * `pnpm dev:local:* --db` sets — the run that touches real data. No
  * keys means no-op rather than a crash: the setup wizard's version THREW in
  * dev when they were absent, which would have made PostHog credentials a
  * prerequisite for running the app.
@@ -40,7 +40,7 @@ if (analyticsOn) {
   console.log(`savi: analytics ON -> ${import.meta.env.VITE_POSTHOG_HOST}`);
 } else if (import.meta.env.VITE_POSTHOG_KEY && import.meta.env.VITE_POSTHOG_HOST) {
   console.log(
-    "savi: analytics off (dev build) — use `pnpm dev:remote:*`, or prefix VITE_POSTHOG_ENABLE_IN_DEV=1",
+    "savi: analytics off (dev build) — use `pnpm dev:local:* --db`, or prefix VITE_POSTHOG_ENABLE_IN_DEV=1",
   );
 } else {
   console.log("savi: analytics off (no VITE_POSTHOG_KEY / VITE_POSTHOG_HOST)");

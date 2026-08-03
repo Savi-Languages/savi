@@ -62,6 +62,21 @@ case "$log_level" in
     ;;
 esac
 export SAVI_LOG="$log_level"
+
+# Analytics follow --db, not the backend's address.
+#
+# `--db` is the run that touches the REAL Supabase data, so its events describe
+# real study sessions and are worth having. Every other dev run is someone
+# poking at half-built things against a throwaway in-memory store, and its
+# events would land in the same funnels as the real ones.
+#
+# `dev:remote:*` deliberately does NOT report, even though it talks to the
+# deployed cloud: it is the casual "does this work against prod" run, and its
+# events are indistinguishable from genuine production usage — which is exactly
+# the data they would corrupt.
+if [[ "$use_db" == 1 ]]; then
+  export VITE_POSTHOG_ENABLE_IN_DEV=1
+fi
 if [[ -z "$app" ]]; then
   echo "usage: $0 web|desktop [--db] [--log debug|info|notice|warning|error]" >&2
   exit 1

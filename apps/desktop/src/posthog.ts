@@ -12,7 +12,7 @@ import posthog from "posthog-js";
 import { analyticsEnabled } from "@savi/ui";
 
 /** Whether this build talks to PostHog at all. Silent in development unless
- *  `VITE_POSTHOG_ENABLE_IN_DEV=1`, which `pnpm dev:remote:desktop` sets. */
+ *  `VITE_POSTHOG_ENABLE_IN_DEV=1`, which `pnpm dev:local:* --db` sets. */
 export const analyticsOn = analyticsEnabled(import.meta.env);
 
 if (analyticsOn) {
@@ -42,7 +42,7 @@ if (analyticsOn) {
   console.log(`savi: analytics ON -> ${import.meta.env.VITE_POSTHOG_HOST}`);
 } else if (import.meta.env.VITE_POSTHOG_KEY && import.meta.env.VITE_POSTHOG_HOST) {
   console.log(
-    "savi: analytics off (dev build) — use `pnpm dev:remote:*`, or prefix VITE_POSTHOG_ENABLE_IN_DEV=1",
+    "savi: analytics off (dev build) — use `pnpm dev:local:* --db`, or prefix VITE_POSTHOG_ENABLE_IN_DEV=1",
   );
 } else {
   console.log("savi: analytics off (no VITE_POSTHOG_KEY / VITE_POSTHOG_HOST)");

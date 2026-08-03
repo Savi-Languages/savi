@@ -18,9 +18,11 @@ describe("analyticsEnabled", () => {
     expect(analyticsEnabled({ ...keys, PROD: true })).toBe(true);
   });
 
-  it("reports from dev when the remote scripts opt in", () => {
-    // `pnpm dev:remote:*` runs against the DEPLOYED cloud, where watching the
-    // pipeline work end to end is the point.
+  it("reports from dev when the run opts in", () => {
+    // `pnpm dev:local:* --db` sets this — the run against the REAL database,
+    // so its sessions are real study rather than scratch data. `dev:remote:*`
+    // deliberately does not: its events would be indistinguishable from
+    // genuine production usage.
     expect(analyticsEnabled({ ...keys, PROD: false, VITE_POSTHOG_ENABLE_IN_DEV: "1" })).toBe(true);
   });
 

@@ -121,14 +121,22 @@ pseudonymous analytics into personal data held by a third party.
 | Build | Sends? |
 | --- | --- |
 | production (`import.meta.env.PROD`) | yes |
-| `pnpm dev:remote:*` | yes — sets `VITE_POSTHOG_ENABLE_IN_DEV=1` |
-| `pnpm dev:local:*`, any other dev run | **no** |
+| `pnpm dev:local:* --db` | yes — the script sets `VITE_POSTHOG_ENABLE_IN_DEV=1` |
+| `pnpm dev:remote:*` | **no** |
+| `pnpm dev:local:*` without `--db`, any other dev run | **no** |
 | no `VITE_POSTHOG_KEY`/`HOST` | no — a silent no-op, never an error |
 
 Dev is silent because a debugging session can fire hundreds of events into the
-same funnels the real ones live in. `dev:remote:*` is the exception because it
-runs against the deployed cloud, where watching the pipeline work end to end is
-the point.
+same funnels the real ones live in.
+
+Reporting follows `--db`, not the backend's address. `--db` is the run that
+touches the REAL Supabase data, so its events describe real study sessions and
+are worth keeping; every other local run uses a throwaway in-memory store.
+
+`dev:remote:*` deliberately does NOT report, even though it talks to the
+deployed cloud. It is the casual "does this work against prod" run, and its
+events would be indistinguishable from genuine production usage — which is
+exactly the data they would corrupt.
 
 Missing credentials must never break a build — a contributor without keys has
 to be able to run the app.
@@ -143,27 +151,29 @@ savi: analytics off (dev build) — use `pnpm dev:remote:*`, or prefix VITE_POST
 savi: analytics off (no VITE_POSTHOG_KEY / VITE_POSTHOG_HOST)
 ```
 
-In the desktop app that line is in the webview's console (right-click →
-Inspect Element; it never reaches the `tauri dev` terminal).
+**In the desktop app that line is in the WEBVIEW's console** — right-click →
+Inspect Element. It never reaches the `tauri dev` terminal, and neither does
+any other `console.*` the app writes. Looking in the terminal and seeing
+nothing is the expected result, not a broken build.
 
 To see events actually arrive, run the path that is meant to report and watch
 PostHog's **Activity** view, which is live:
 
 ```sh
-pnpm dev:remote:desktop     # runs against the DEPLOYED cloud, reports
+pnpm dev:local:desktop --db     # real database, reports
 ```
 
 Start a review session → `flashcard_session_started` should appear within a few
 seconds. Press `o` on a Drive-hosted line to provoke `clip_playback_slow`.
 
-To report while still pointing at a LOCAL cloud, opt in for one run:
+Any run can be opted in for one invocation:
 
 ```sh
 VITE_POSTHOG_ENABLE_IN_DEV=1 pnpm dev:local:desktop
 ```
 
-(Vite exposes any `VITE_`-prefixed variable from the environment, which is the
-same mechanism `dev:remote:*` uses to set `VITE_SAVI_API_URL`.)
+(Vite exposes any `VITE_`-prefixed variable from the process environment — the
+same mechanism `dev:remote:*` uses for `VITE_SAVI_API_URL`.)
 
 To confirm the GATE works rather than the pipe — that an ordinary dev run is
 silent — run plain `pnpm dev:local:desktop` and filter the inspector's Network

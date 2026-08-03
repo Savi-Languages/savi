@@ -58,9 +58,13 @@ export interface AnalyticsEnv {
  *
  * Development is silent by default. A dev run is someone poking at half-built
  * things — its events land in the same funnels as real ones, and a single
- * debugging session can generate hundreds. `pnpm dev:remote:*` sets
- * `VITE_POSTHOG_ENABLE_IN_DEV=1` because it runs against the DEPLOYED cloud,
- * where watching the pipeline work end to end is the point.
+ * debugging session can generate hundreds. `pnpm dev:local:* --db` sets
+ * `VITE_POSTHOG_ENABLE_IN_DEV=1`, because that is the run touching the REAL
+ * database, so its sessions are real study rather than scratch data.
+ *
+ * `dev:remote:*` deliberately does NOT: it talks to the deployed cloud, so its
+ * events are indistinguishable from genuine production usage — the very data
+ * they would corrupt.
  *
  * Missing credentials are a NO-OP, never an error: a contributor without keys
  * must still be able to run the app. (The setup wizard's version threw in dev,
