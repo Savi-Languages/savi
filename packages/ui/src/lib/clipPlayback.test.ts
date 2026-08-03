@@ -241,6 +241,10 @@ describe("playClip rebases the clip to time zero", () => {
       src: "",
       play: vi.fn(async () => {}),
       pause: vi.fn(),
+      // `cleanup` releases the element (removeAttribute + load), so a stub
+      // without them throws from the teardown path and masks the real error.
+      load: vi.fn(),
+      removeAttribute: vi.fn(),
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
     } as unknown as HTMLAudioElement;
@@ -261,6 +265,49 @@ describe("playClip rebases the clip to time zero", () => {
     // ...so the seek is a fraction of a second in, not 91 seconds in.
     expect(audio.currentTime).toBeCloseTo(0.037, 3);
     expect(appended).toHaveLength(2); // init, then the fragments
+    g.MediaSource = prevMs;
+    g.URL = prevUrl;
+  });
+
+  it("releases the element on stop, not just pauses it", async () => {
+    // After a session ended, the play/pause key on the keyboard resurrected
+    // the last clip: a paused <audio> that still has a src remains the
+    // system's current media target. Pausing is not releasing.
+    const { media } = fakeMse();
+    const g = globalThis as unknown as Record<string, unknown>;
+    const prevMs = g.MediaSource;
+    const prevUrl = g.URL;
+    const revoked: string[] = [];
+    g.MediaSource = function () {
+      return media;
+    };
+    g.URL = { createObjectURL: () => "blob:x", revokeObjectURL: (u: string) => revoked.push(u) };
+
+    const calls: string[] = [];
+    const audio = {
+      currentTime: 0,
+      src: "blob:x",
+      play: vi.fn(async () => {}),
+      pause: vi.fn(() => calls.push("pause")),
+      load: vi.fn(() => calls.push("load")),
+      removeAttribute: vi.fn((a: string) => calls.push(`removeAttribute:${a}`)),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    } as unknown as HTMLAudioElement;
+
+    const playing = await playClip(
+      { init: new Uint8Array([1]), fragments: new Uint8Array([2]), fragmentStartMs: 90_883 },
+      90_920,
+      92_260,
+      audio,
+    );
+    playing.stop();
+
+    expect(calls).toEqual(["pause", "removeAttribute:src", "load"]);
+    expect(revoked).toEqual(["blob:x"]); // and the blob is not leaked
+    playing.stop(); // idempotent — a second stop must not re-run any of it
+    expect(calls).toHaveLength(3);
+
     g.MediaSource = prevMs;
     g.URL = prevUrl;
   });
@@ -329,6 +376,10 @@ describe("playClip rebases the clip to time zero", () => {
       src: "",
       play: vi.fn(async () => {}),
       pause: vi.fn(),
+      // `cleanup` releases the element (removeAttribute + load), so a stub
+      // without them throws from the teardown path and masks the real error.
+      load: vi.fn(),
+      removeAttribute: vi.fn(),
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
     } as unknown as HTMLAudioElement;

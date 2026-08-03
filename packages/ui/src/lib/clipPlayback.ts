@@ -206,6 +206,18 @@ export async function playClip(
     if (stopped) return;
     stopped = true;
     audio.pause();
+    // RELEASE the element, don't just pause it.
+    //
+    // A paused <audio> with a src is still the system's current media target,
+    // so after a review session ended, the play/pause key on the keyboard
+    // resurrected the last clip — audio from a session the learner had
+    // already finished, with no visible source. Detaching the src and
+    // reloading drops it out of the media session entirely.
+    //
+    // Order matters: revoke AFTER load(), or the element briefly reloads a
+    // URL that no longer resolves and logs a media error on the way out.
+    audio.removeAttribute("src");
+    audio.load();
     URL.revokeObjectURL(url);
   };
 

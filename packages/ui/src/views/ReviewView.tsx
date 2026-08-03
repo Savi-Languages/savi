@@ -14,7 +14,13 @@ import { useAppLang } from "../lib/appLang";
 import { api, drainSoon, queue } from "../lib/instances";
 import { useEngagementClock } from "../lib/useEngagementClock";
 import { primeVoices, speak, speechAvailable, stopSpeaking } from "../lib/speech";
-import { CLIP_MIME, EpisodeAudioCache, isSupported, playLineClip } from "../lib/clipPlayback";
+import {
+  CLIP_MIME,
+  EpisodeAudioCache,
+  isSupported,
+  playLineClip,
+  type PlayingClip,
+} from "../lib/clipPlayback";
 import { episodeRangeFetcher } from "../lib/audioSource";
 import PageHeader from "./PageHeader";
 import {
@@ -122,7 +128,14 @@ export default function ReviewView({ onBack, embedded }: Props) {
   // doesn't trail the user to another page.
   useEffect(() => {
     primeVoices();
-    return stopSpeaking;
+    return () => {
+      stopSpeaking();
+      // Audio must not outlive the view. Speech was already stopped here; the
+      // clip was not, which is how a finished session stayed reachable from
+      // the keyboard's play/pause key.
+      playingClip.current?.stop();
+      playingClip.current = null;
+    };
   }, []);
   useEngagementClock({
     kind: "flashcard",
@@ -212,6 +225,12 @@ export default function ReviewView({ onBack, embedded }: Props) {
   const [loadingLine, setLoadingLine] = useState<string | null>(null);
   /** So the "no MediaSource" warning is said once, not once per keypress. */
   const warnedNoMse = useRef(false);
+  /** The clip currently sounding, so it can be stopped on the way out.
+   *
+   *  Without this nothing owned it: `playLine` started a clip and dropped the
+   *  handle, so leaving the session left an element the OS still considered
+   *  the current media target. */
+  const playingClip = useRef<PlayingClip | null>(null);
   /** Why the last clip fell back to speech — shown in the UI on DEV builds
    *  only.
    *
@@ -404,7 +423,16 @@ export default function ReviewView({ onBack, embedded }: Props) {
           const meta = probe.meta;
           if (!meta) throw new Error("not fragmented");
           stopSpeaking();
-          await playLineClip(meta, fetchRange, line.startMs, line.endMs);
+          // A second press while one is sounding would otherwise layer two
+          // clips — and leak the first element, which is what kept a finished
+          // session on the system's media target.
+          playingClip.current?.stop();
+          playingClip.current = await playLineClip(
+            meta,
+            fetchRange,
+            line.startMs,
+            line.endMs,
+          );
           // Timing, because "it takes about five seconds" is not something the
           // code can answer from the outside: the index probe and the clip
           // fetch are separate round trips, and MediaSource setup is a third
