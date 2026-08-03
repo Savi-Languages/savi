@@ -212,6 +212,17 @@ export default function ReviewView({ onBack, embedded }: Props) {
   const [loadingLine, setLoadingLine] = useState<string | null>(null);
   /** So the "no MediaSource" warning is said once, not once per keypress. */
   const warnedNoMse = useRef(false);
+  /** Why the last clip fell back to speech — shown in the UI on DEV builds
+   *  only.
+   *
+   *  The console is the natural home for this and stays the detailed one, but
+   *  the desktop app runs in a WKWebView whose inspector is a right-click and
+   *  a menu item away, and its output never reaches the `tauri dev` terminal.
+   *  So the one fact needed to tell "not fragmented" from "decoded to an empty
+   *  buffer" was, in practice, unreachable while dogfooding. Never in a
+   *  production build: a learner mid-flashcard is owed the sentence, not the
+   *  reason. */
+  const [clipError, setClipError] = useState<string | null>(null);
   const cards = phase.name === "review" ? phase.session.cards : null;
   useEffect(() => {
     if (!cards) return;
@@ -395,6 +406,7 @@ export default function ReviewView({ onBack, embedded }: Props) {
           // fetch are separate round trips, and MediaSource setup is a third
           // cost that no network tab attributes to anything. Splitting them is
           // the difference between fixing it and guessing at it.
+          setClipError(null);
           const done = Date.now();
           if (done - began > 750) {
             // warn, not info: WebKit's Web Inspector hides Info by default, so
@@ -409,6 +421,7 @@ export default function ReviewView({ onBack, embedded }: Props) {
             });
           }
         } catch (e) {
+          setClipError(e instanceof Error ? e.message : String(e));
           // Every clip failure is audible as speech AND visible in the console.
           // Swallowing it left a dead key with nothing to diagnose from, which
           // cost several rounds of guessing at symptoms.
@@ -619,6 +632,7 @@ export default function ReviewView({ onBack, embedded }: Props) {
           onPlayWord={playWord}
           onPlayLine={playLine}
           loadingLine={loadingLine}
+          clipError={clipError}
           onFlip={() => setPhase({ name: "review", session: flip(phase.session) })}
           onRate={(rating) => applyRate(phase.session, rating)}
           onUndo={() => applyUndo(phase.session)}
@@ -642,6 +656,7 @@ function CardStage({
   onPlayWord,
   onPlayLine,
   loadingLine,
+  clipError,
   onFlip,
   onRate,
   onUndo,
@@ -656,6 +671,8 @@ function CardStage({
   onPlayLine(line: ResolvedLine, focusSurface?: string): void;
   /** Which line's real audio is currently being fetched, if any. */
   loadingLine: string | null;
+  /** Why the last clip fell back to speech. Rendered on DEV builds only. */
+  clipError: string | null;
   onFlip(): void;
   onRate(rating: number): void;
   onUndo(): void;
@@ -687,6 +704,7 @@ function CardStage({
         surface={shown?.surface ?? ""}
         onPlay={() => onPlayLine(line, shown?.surface)}
         loading={loadingLine === line.text}
+        error={clipError}
       />
     ) : null;
 
@@ -905,11 +923,14 @@ function EncounterLine({
   surface,
   onPlay,
   loading,
+  error,
 }: {
   line: string;
   surface: string;
   onPlay(): void;
   loading?: boolean;
+  /** Why the last clip fell back to speech, on DEV builds only. */
+  error?: string | null;
 }) {
   const split = splitAroundSurface(line, surface);
   return (
@@ -924,6 +945,11 @@ function EncounterLine({
         line
       )}{" "}
       <ReplayButton onPlay={onPlay} label="Play this line (o)" loading={loading} />
+      {import.meta.env.DEV && error ? (
+        <span className="review-clip-error" title="Real audio failed; spoken instead (dev only)">
+          {error}
+        </span>
+      ) : null}
     </p>
   );
 }

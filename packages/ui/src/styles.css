@@ -1732,6 +1732,19 @@ button {
   position: relative;
   color: var(--accent);
 }
+/* DEV builds only (see EncounterLine): why the real clip fell back to speech.
+   A learner is owed the sentence, not the reason — this never ships enabled. */
+.review-clip-error {
+  display: inline-block;
+  margin-left: 0.5em;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 0.72em;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #b45309;
+  background: rgba(180, 83, 9, 0.12);
+  vertical-align: middle;
+}
 @keyframes review-replay-spin {
   to {
     transform: rotate(360deg);
