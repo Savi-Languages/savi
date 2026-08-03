@@ -14,7 +14,7 @@ import { useAppLang } from "../lib/appLang";
 import { api, drainSoon, queue } from "../lib/instances";
 import { useEngagementClock } from "../lib/useEngagementClock";
 import { primeVoices, speak, speechAvailable, stopSpeaking } from "../lib/speech";
-import { EpisodeAudioCache, isSupported, playLineClip } from "../lib/clipPlayback";
+import { CLIP_MIME, EpisodeAudioCache, isSupported, playLineClip } from "../lib/clipPlayback";
 import { episodeRangeFetcher } from "../lib/audioSource";
 import PageHeader from "./PageHeader";
 import {
@@ -210,6 +210,8 @@ export default function ReviewView({ onBack, embedded }: Props) {
    *  say so. Keyed by text rather than by card: the same line can back two
    *  cards, and both buttons should show it. */
   const [loadingLine, setLoadingLine] = useState<string | null>(null);
+  /** So the "no MediaSource" warning is said once, not once per keypress. */
+  const warnedNoMse = useRef(false);
   const cards = phase.name === "review" ? phase.session.cards : null;
   useEffect(() => {
     if (!cards) return;
@@ -365,6 +367,15 @@ export default function ReviewView({ onBack, embedded }: Props) {
       // the sound is a delivery detail, and the exposure happened either way.
       recordPlay(line.text, "line_incidental", focusSurface, clipSupported ? "clip" : "tts");
       if (!clipSupported) {
+        // Say so ONCE per session. This was the only silent route to instant
+        // synthetic speech, and silence made it indistinguishable from a clip
+        // that failed — which is a different bug with a different fix.
+        if (!warnedNoMse.current) {
+          warnedNoMse.current = true;
+          console.warn("savi: no MediaSource for AAC — every line will be spoken", {
+            mime: CLIP_MIME,
+          });
+        }
         speak(line.text, lang);
         return;
       }
@@ -386,7 +397,10 @@ export default function ReviewView({ onBack, embedded }: Props) {
           // the difference between fixing it and guessing at it.
           const done = Date.now();
           if (done - began > 750) {
-            console.info("savi: slow clip", {
+            // warn, not info: WebKit's Web Inspector hides Info by default, so
+            // the one line that says WHERE the seconds went was invisible in
+            // the console of the only runtime that shows the problem.
+            console.warn("savi: slow clip", {
               episode: line.episode.id,
               indexMs: indexed - began,
               playMs: done - indexed,
