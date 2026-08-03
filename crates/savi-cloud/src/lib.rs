@@ -17,6 +17,9 @@ pub mod gloss;
 pub mod google;
 pub mod keys;
 pub mod lemma_state;
+// Declared BEFORE its callers so the `#[macro_export]` macros resolve during
+// the same compilation unit; `#[macro_export]` puts them at the crate root.
+pub mod logging;
 pub mod opensubs;
 pub mod posters;
 pub mod read_cache;

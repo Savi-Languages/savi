@@ -3,6 +3,7 @@
 // rule: expansion is inline, delete is the two-click armed idiom.
 
 import { useEffect, useMemo, useState } from "react";
+import { trackAnalyticsEvent } from "../lib/analytics";
 import { describeError } from "../lib/api";
 import { api } from "../lib/instances";
 import { densifyBands } from "../lib/rankHistogram";
@@ -320,7 +321,10 @@ function DeleteSimulationButton({ id, onDeleted }: { id: string; onDeleted(id: s
         setBusy(true);
         api
           .deleteSimulation(id)
-          .then(() => onDeleted(id))
+          .then(() => {
+            trackAnalyticsEvent({ event: "show_simulation_deleted" });
+            onDeleted(id);
+          })
           .catch((e) => {
             setBusy(false);
             setError(`Couldn't delete — ${describeError(e)}`);

@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
-# One-command local dev stack: `scripts/dev-local.sh web|desktop [--db]`
-# (via `pnpm dev:local:web` / `pnpm dev:local:desktop`; pass the flag as `--db`).
+# One-command local dev stack:
+#   `scripts/dev-local.sh web|desktop [--db] [--log <level>]`
+# (via `pnpm dev:local:web` / `pnpm dev:local:desktop`; pass flags through).
+#
+# `--log` sets the spawned cloud's severity floor (SAVI_LOG). It defaults to
+# WARNING here — a dev terminal wants what broke, not a line per request —
+# where the same binary defaults to INFO on Cloud Run.
 #
 # Ensures a LOCAL savi-cloud is serving on :8080, then starts the chosen app
 # wired to it:
@@ -22,18 +27,43 @@ cd "$(dirname "$0")/.."
 
 app=""
 use_db=0
+# The cloud's own log floor for this run. WARNING keeps a dev terminal to the
+# things that are actually wrong — a full fold, a failed save — instead of a
+# line per request competing with Vite's output. `--log <level>` when you want
+# the detail back; the cloud defaults to INFO when it runs on Cloud Run.
+log_level="${SAVI_LOG:-warning}"
+want_log=0
 for arg in "$@"; do
+  if [[ "$want_log" == 1 ]]; then
+    log_level="$arg"
+    want_log=0
+    continue
+  fi
   case "$arg" in
     web|desktop) app="$arg" ;;
     --db) use_db=1 ;;
+    --log) want_log=1 ;;
+    --log=*) log_level="${arg#--log=}" ;;
     *)
-      echo "usage: $0 web|desktop [--db]" >&2
+      echo "usage: $0 web|desktop [--db] [--log debug|info|notice|warning|error]" >&2
       exit 1
       ;;
   esac
 done
+if [[ "$want_log" == 1 ]]; then
+  echo "usage: $0 web|desktop [--db] [--log debug|info|notice|warning|error]" >&2
+  exit 1
+fi
+case "$log_level" in
+  debug|info|notice|warning|warn|error) ;;
+  *)
+    echo "[dev-local] unknown --log level '$log_level' (debug|info|notice|warning|error)" >&2
+    exit 1
+    ;;
+esac
+export SAVI_LOG="$log_level"
 if [[ -z "$app" ]]; then
-  echo "usage: $0 web|desktop [--db]" >&2
+  echo "usage: $0 web|desktop [--db] [--log debug|info|notice|warning|error]" >&2
   exit 1
 fi
 

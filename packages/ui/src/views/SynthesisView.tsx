@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { trackAnalyticsEvent } from "../lib/analytics";
 import { ApiError, describeError } from "../lib/api";
 import { useFakeProgress } from "../lib/fakeProgress";
 import { FakeProgressBar } from "./FakeProgressBar";
@@ -67,6 +68,7 @@ export default function SynthesisView({ episode, onBack }: Props) {
         const base = api.recapAudioUrl(episode.id);
         const src = `${base}${base.includes("?") ? "&" : "?"}b=${Date.now()}`;
         setRecap({ src, words: res.words });
+        trackAnalyticsEvent({ event: "recap_built", properties: { word_count: res.words.length } });
       })
       .catch((e: unknown) => {
         if (e instanceof ApiError && e.status === 400) {
@@ -82,6 +84,7 @@ export default function SynthesisView({ episode, onBack }: Props) {
     if (!report) return;
     // Optimistic removal — the daemon write rides the offline queue.
     setRemoved((prev) => new Set(prev).add(entry.lemma));
+    trackAnalyticsEvent({ event: "word_marked_known" });
     void queue.enqueue("markKnown", { lang: report.lang, lemma: entry.lemma }).then(drainSoon);
   };
 

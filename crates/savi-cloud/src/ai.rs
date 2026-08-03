@@ -32,6 +32,7 @@ use serde::{Deserialize, Serialize};
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
 use crate::AppState;
+use crate::{savi_notice, savi_warn};
 
 // ── Provider defaults (ported from the daemon's enrichment.rs) ───────────────
 
@@ -394,12 +395,12 @@ impl AiState {
         let chat_providers = chat_providers_from_env();
         let deepl_keys = deepl_keys_from_env();
         if chat_providers.is_empty() && deepl_keys.is_empty() {
-            eprintln!("ai: not configured (no provider keys) — /v2/ai routes answer 501");
+            savi_notice!("ai: not configured (no provider keys) — /v2/ai routes answer 501");
             return None;
         }
         let mut names: Vec<&str> = chat_providers.iter().map(|p| p.name.as_str()).collect();
         names.dedup();
-        eprintln!(
+        savi_notice!(
             "ai: configured — chat providers [{}], {} deepl key(s)",
             names.join(", "),
             deepl_keys.len()
@@ -515,7 +516,7 @@ fn with_retry<T>(f: impl Fn() -> Result<T, LlmError>) -> Option<T> {
         match f() {
             Ok(v) => return Some(v),
             Err(e) => {
-                eprintln!("savi ai: {e}");
+                savi_warn!("ai: {e}");
                 if attempt == 0 && e.is_transient() {
                     continue;
                 }

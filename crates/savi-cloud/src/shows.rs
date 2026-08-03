@@ -28,6 +28,7 @@ use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
 use crate::opensubs::{next_utc_midnight_ms, EpisodeQuery, FetchError};
 use crate::AppState;
+use crate::{savi_info, savi_notice};
 
 const TMDB_BASE: &str = "https://api.themoviedb.org/3";
 const TMDB_IMAGE_BASE: &str = "https://image.tmdb.org/t/p/w500";
@@ -89,7 +90,7 @@ pub struct ShowMetaState {
 impl ShowMetaState {
     pub fn from_env() -> Option<Arc<Self>> {
         let token = std::env::var("TMDB_READ_TOKEN").ok().filter(|t| !t.trim().is_empty())?;
-        eprintln!("shows: TMDB metadata configured");
+        savi_notice!("shows: TMDB metadata configured");
         Some(Arc::new(Self { token, provider: Arc::new(UreqShowMeta) }))
     }
 
@@ -1086,7 +1087,7 @@ pub async fn post_simulate(
     // One ops line per simulation, so a slow stage is attributable from the
     // server log alone (a field report of "hung then 500" cost a diagnosis
     // round trip without this).
-    eprintln!(
+    savi_info!(
         "simulate: {} eps, deck fold {fold_ms}ms, sim {sim_ms}ms, store {}ms — seeded {}, gained {}",
         body.episodes.len(),
         put_started.elapsed().as_millis(),

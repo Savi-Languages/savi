@@ -14,6 +14,7 @@
 
 use std::sync::Arc;
 use std::time::Duration;
+use crate::{savi_notice};
 
 /// Refresh a successful match after this long — artwork changes rarely.
 pub const HIT_TTL_MS: i64 = 90 * 86_400_000;
@@ -172,7 +173,7 @@ impl PosterState {
         // The key lives ONLY here — never in the desktop binary, never on the
         // wire to a client (hard constraint #4).
         let token = std::env::var("TMDB_READ_TOKEN").ok().filter(|t| !t.trim().is_empty())?;
-        eprintln!("posters: configured");
+        savi_notice!("posters: configured");
         Some(Arc::new(Self { token, provider: Arc::new(UreqPosters) }))
     }
 

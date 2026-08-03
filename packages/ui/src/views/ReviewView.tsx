@@ -11,6 +11,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAppLang } from "../lib/appLang";
+import { trackAnalyticsEvent } from "../lib/analytics";
 import { api, drainSoon, queue } from "../lib/instances";
 import { useEngagementClock } from "../lib/useEngagementClock";
 import { primeVoices, speak, speechAvailable, stopSpeaking } from "../lib/speech";
@@ -61,6 +62,29 @@ import {
   splitAroundSurface,
   type ResolvedLine,
 } from "../lib/encounterLine";
+
+/**
+ * A clip failure as a stable CODE, never its message.
+ *
+ * The message can carry an episode id, a URL, or a vendor's wording — none of
+ * which may leave the device, and none of which aggregates. These four cover
+ * every way the path has actually failed, and the split is the diagnosis:
+ * `transport` is a wiring bug (the daemon serves no CORS headers, so the
+ * webview's own fetch is rejected), `no_index` is a property of the file,
+ * `decode` is MSE dropping frames, `timeout` is a stall. Told apart, the CORS
+ * bug would have been one query on day one instead of four rounds of guessing.
+ */
+export function clipFailureReason(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error);
+  if (/not fragmented|not placeable/i.test(text)) return "no_index";
+  if (/empty buffer/i.test(text)) return "decode";
+  if (/timed out/i.test(text)) return "timeout";
+  // A CORS rejection surfaces as a bare TypeError ("Load failed" in WebKit,
+  // "Failed to fetch" in Chromium) — no status, no detail.
+  if (/load failed|failed to fetch|access control|networkerror/i.test(text)) return "transport";
+  if (/episode audio \d+/i.test(text)) return "http_error";
+  return "other";
+}
 
 /** How deep into a card's rotation the client resolves lines.
  *
@@ -184,6 +208,7 @@ export default function ReviewView({ onBack, embedded }: Props) {
         if (res.cards.length === 0) {
           setPhase({ name: "empty" });
         } else {
+          trackAnalyticsEvent({ event: "flashcard_session_started", properties: { card_count: res.cards.length } });
           setPhase({ name: "review", session: startSession(res.cards) });
         }
       })
@@ -489,6 +514,15 @@ export default function ReviewView({ onBack, embedded }: Props) {
             // warn, not info: WebKit's Web Inspector hides Info by default, so
             // the one line that says WHERE the seconds went was invisible in
             // the console of the only runtime that shows the problem.
+            trackAnalyticsEvent({
+              event: "clip_playback_slow",
+              properties: {
+                source: line.episode.source,
+                index_ms: indexed - began,
+                play_ms: done - indexed,
+                warmed: indexed - began < 50,
+              },
+            });
             console.warn("savi: slow clip", {
               episode: line.episode.id,
               indexMs: indexed - began,
@@ -499,6 +533,16 @@ export default function ReviewView({ onBack, embedded }: Props) {
           }
         } catch (e) {
           setClipError(e instanceof Error ? e.message : String(e));
+          trackAnalyticsEvent({
+            event: "clip_playback_failed",
+            properties: {
+              reason: clipFailureReason(e),
+              // WHICH library the episode came from, not which episode: the
+              // daemon/Drive split is exactly what the transport bug turned on.
+              source: line.episode.source,
+              index_ms: indexed - began,
+            },
+          });
           // Every clip failure is audible as speech AND visible in the console.
           // Swallowing it left a dead key with nothing to diagnose from, which
           // cost several rounds of guessing at symptoms.
@@ -931,6 +975,9 @@ function Summary({
   onBack?(): void;
 }) {
   const s = summarize(session.ratings);
+  useEffect(() => {
+    trackAnalyticsEvent({ event: "flashcard_session_completed", properties: { rating_count: s.total } });
+  }, [s.total]);
   return (
     <main className="review-summary">
       <h2>Session done</h2>

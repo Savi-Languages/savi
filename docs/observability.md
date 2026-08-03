@@ -1,0 +1,160 @@
+# Observability — logs and product analytics
+
+> New here? See the [concepts primer](./README.md).
+
+Two separate pipes with different jobs, different audiences, and different
+privacy rules. Keep them separate.
+
+| | Server logs | Product analytics |
+| --- | --- | --- |
+| Where | Cloud Logging (GCP) | PostHog |
+| Written by | `savi-cloud` | the clients (`packages/ui` → each host) |
+| Shape | free text + severity | named events + numeric/enum properties |
+| May contain | lemmas, ids, timings | **codes and numbers only** |
+
+## Server logs
+
+`savi-cloud` emits **one JSON object per line on stdout**, which Cloud Run
+ships to Cloud Logging with no agent. The `severity` field is the load-bearing
+part: a plain-text line arrives as `DEFAULT`, which cannot be filtered, alerted
+on, routed, or excluded — so everything below depends on it.
+
+Call sites use the macros in [`crates/savi-cloud/src/logging.rs`](../crates/savi-cloud/src/logging.rs):
+
+```rust
+savi_notice!("savi: projections {lang} — FULL FOLD of {rows} events ({:?})", elapsed);
+savi_warn!("lemma_state save failed for {lang} (cache only, read still served): {e}");
+```
+
+| Severity | Means | Examples |
+| --- | --- | --- |
+| `DEBUG` | loop-level detail | (none yet; off everywhere by default) |
+| `INFO` | routine, per-request | projection delta timings, `words/list` served-in |
+| `NOTICE` | notable, not wrong | **full fold**, server start, provider configured |
+| `WARNING` | failed, request survived | `lemma_state` save failed, JWKS refresh failed |
+| `ERROR` | failed, caller can tell | — |
+
+`NOTICE` is the answer to "did something expensive happen?" without reading
+every request. A full fold is the case it exists for: never an error, always
+worth knowing about, and a sudden run of them means the projection cache is
+being invalidated more than it should be.
+
+### Levels and output shape
+
+`SAVI_LOG` sets the floor (`debug|info|notice|warning|error`). Defaults differ
+by context, because the audiences do:
+
+| Where | Default | Format |
+| --- | --- | --- |
+| Cloud Run (`K_SERVICE` set) | `INFO` | JSON, one object per line |
+| Anywhere else | `WARNING` | `[warning] message` |
+
+A dev terminal wants what broke, not a line per request competing with Vite's
+output. `pnpm dev:local:*` therefore runs the cloud at `WARNING`; pass
+`--log info` (or any level) through the dev script to get the detail back:
+
+```sh
+pnpm dev:local:desktop --log info
+pnpm dev:local:web --db --log debug
+```
+
+### Retention
+
+Split by severity, applied by [`scripts/setup-cloud-logging.sh`](../scripts/setup-cloud-logging.sh)
+(idempotent — re-run it any time):
+
+| Severity | Bucket | Retention |
+| --- | --- | --- |
+| `>= WARNING` | `savi-warnings` | **60 days** |
+| `< WARNING` | `_Default` | **30 days** |
+
+Retention in Cloud Logging is a property of a *bucket*, not a severity, so
+"keep warnings longer" is really "route warnings elsewhere". The script also
+adds an **exclusion** for `severity>=WARNING` on the `_Default` sink — without
+it, every warning is stored (and billed) in both buckets, because an entry
+matches every sink it qualifies for. Sink filter and exclusion filter must stay
+identical; if they drift, warnings are stored twice or not at all.
+
+Cost is not currently a concern — Cloud Logging's free ingestion allowance is
+far above what two users generate. The severity split exists to make the logs
+*usable*, and to give a lever if that ever changes: an exclusion filter drops
+matched entries before ingestion, so they are never billed.
+
+## Product analytics
+
+`packages/ui` is a pure library and must not know PostHog exists. Views call
+the seam:
+
+```ts
+trackAnalyticsEvent({ event: "flashcard_session_started", properties: { card_count: 20 } });
+```
+
+Each host binds the vendor (`apps/web/src/posthog.ts`, `apps/desktop/src/posthog.ts`)
+and subscribes. Swapping vendors touches two files; no view imports an SDK.
+
+### What may be sent
+
+**Codes and numbers.** Never transcript text, episode titles, lemmas, or
+anything describing *what* the learner is studying — that is sensitivity-tiered
+(hard constraint #2) and this pipe leaves the device for a third party.
+
+The clip diagnostics are the worked example. The console keeps the detail
+(episode id, bounds, split timings); the event carries a classified reason:
+
+```ts
+{ event: "clip_playback_failed",
+  properties: { reason: "transport", source: "daemon", index_ms: 7 } }
+```
+
+`reason` comes from `clipFailureReason`, which maps an error to one of
+`transport | no_index | decode | timeout | http_error | other` — never the
+message, which can carry an episode id or a URL. That distinction is not
+theoretical: `transport` vs `no_index` is precisely what took four rounds to
+work out by hand when local episodes silently fell back to speech.
+
+Users are identified by **account id only**. Email is deliberately not sent —
+the id already correlates a person's sessions, and the address is what turns
+pseudonymous analytics into personal data held by a third party.
+
+### When it is on
+
+| Build | Sends? |
+| --- | --- |
+| production (`import.meta.env.PROD`) | yes |
+| `pnpm dev:remote:*` | yes — sets `VITE_POSTHOG_ENABLE_IN_DEV=1` |
+| `pnpm dev:local:*`, any other dev run | **no** |
+| no `VITE_POSTHOG_KEY`/`HOST` | no — a silent no-op, never an error |
+
+Dev is silent because a debugging session can fire hundreds of events into the
+same funnels the real ones live in. `dev:remote:*` is the exception because it
+runs against the deployed cloud, where watching the pipeline work end to end is
+the point.
+
+Missing credentials must never break a build — a contributor without keys has
+to be able to run the app.
+
+### Credentials
+
+`VITE_POSTHOG_KEY` is the **Project API key** (`phc_…`) from PostHog's
+Settings → Project. It is write-only ingest and ships in the client bundle by
+design, like the Supabase anon key. It is *not* the Personal API key, which can
+read your data and must never be in a build.
+
+`VITE_POSTHOG_HOST` is the ingestion host shown beside the key —
+`https://us.i.posthog.com`, `https://eu.i.posthog.com`, or your own domain when
+self-hosting. Region matters: a key from the EU cloud will not ingest against
+the US host.
+
+Both live in `apps/.env` (see [`apps/.env.example`](../../apps/.env.example)),
+shared by both hosts.
+
+## Not done: cloud → PostHog
+
+Cloud Logging cannot push to PostHog directly; it would take a Pub/Sub sink and
+a function translating entries into `capture` calls — real infrastructure to
+maintain, and it would put server *logs* into a *product analytics* tool, where
+they aggregate badly and carry fields that do not belong there.
+
+If server-side events are ever wanted, the cheap path is for `savi-cloud` to
+call PostHog's capture API directly for the handful that matter, with the same
+codes-and-numbers rule. Logs stay in Cloud Logging, which is built for them.

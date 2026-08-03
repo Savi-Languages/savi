@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { resolveAudioUrl, resolveSidecar } from "../lib/audioSource";
+import { trackAnalyticsEvent } from "../lib/analytics";
 import type { LibraryEpisode } from "../lib/driveLibrary";
 import { formatDuration } from "../lib/format";
 import { describeError } from "../lib/api";
@@ -730,6 +731,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
           releaseAudible();
           if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "none";
           trackerRef.current?.flush();
+          trackAnalyticsEvent({ event: "episode_playback_completed", properties: { source: episode.source } });
           // Finished — next open should start fresh, not resume at the credits.
           positions.clear(episode.id);
         }}

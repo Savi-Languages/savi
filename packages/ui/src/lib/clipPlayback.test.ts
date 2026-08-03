@@ -10,6 +10,7 @@ import {
   type RangeFetcher,
 } from "./clipPlayback";
 import { REAL_FILE_SIZE, REAL_INIT, REAL_MFRA, REAL_MFRA_OFFSET } from "./__fixtures__/realFragmentedMp4";
+import { clipFailureReason } from "../views/ReviewView";
 
 /**
  * A stand-in for the real episode: its actual init segment at the front, its
@@ -184,6 +185,40 @@ describe("EpisodeAudioCache", () => {
     ]);
     expect(results.map((r) => r.meta)).toEqual([null, null, null]);
     expect(bad).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("clipFailureReason", () => {
+  // What leaves the device for a third party. Messages can carry an episode
+  // id, a URL, or a vendor's wording; a code carries none of that AND
+  // aggregates, which a message never does.
+  it("names the transport bug that took four rounds to find", () => {
+    // A CORS rejection is a bare TypeError with no status and no detail —
+    // WebKit says "Load failed", Chromium "Failed to fetch". Distinguishing
+    // it from a format problem is the entire diagnosis.
+    expect(clipFailureReason(new TypeError("Load failed"))).toBe("transport");
+    expect(clipFailureReason(new TypeError("Failed to fetch"))).toBe("transport");
+  });
+
+  it("separates the four ways this path actually fails", () => {
+    expect(clipFailureReason(new Error("not fragmented"))).toBe("no_index");
+    expect(clipFailureReason(new Error("clip not placeable"))).toBe("no_index");
+    expect(clipFailureReason(new Error("clip decoded to an empty buffer"))).toBe("decode");
+    expect(clipFailureReason(new Error("clip timed out"))).toBe("timeout");
+    expect(clipFailureReason(new Error("episode audio 404"))).toBe("http_error");
+  });
+
+  it("falls back to a code, never to the message", () => {
+    // The failure mode that matters: an unrecognised error must not leak its
+    // text into an analytics property.
+    const reason = clipFailureReason(new Error("GO! Vive a tu manera/S01E03 exploded"));
+    expect(reason).toBe("other");
+    expect(reason).not.toContain("Vive");
+  });
+
+  it("survives a non-Error being thrown", () => {
+    expect(clipFailureReason("Load failed")).toBe("transport");
+    expect(clipFailureReason(undefined)).toBe("other");
   });
 });
 

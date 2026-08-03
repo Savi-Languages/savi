@@ -1,11 +1,11 @@
 {
   "name": "savi",
-  "version": "0.43.7",
+  "version": "0.44.0",
   "private": true,
   "packageManager": "pnpm@10.33.0",
   "scripts": {
-    "dev:remote:desktop": "VITE_SAVI_API_URL=https://savi.tianxiaocao.com pnpm --filter @savi/desktop tauri dev",
-    "dev:remote:web": "SAVI_CLOUD_PROXY=https://savi.tianxiaocao.com pnpm --filter @savi/web dev",
+    "dev:remote:desktop": "VITE_POSTHOG_ENABLE_IN_DEV=1 VITE_SAVI_API_URL=https://savi.tianxiaocao.com pnpm --filter @savi/desktop tauri dev",
+    "dev:remote:web": "VITE_POSTHOG_ENABLE_IN_DEV=1 SAVI_CLOUD_PROXY=https://savi.tianxiaocao.com pnpm --filter @savi/web dev",
     "dev:local:desktop": "scripts/dev-local.sh desktop",
     "dev:local:web": "scripts/dev-local.sh web",
     "build:desktop": "pnpm --filter @savi/desktop tauri build",

@@ -21,6 +21,7 @@ use savi_core::sync::{EventBatch, PushResponse};
 
 use crate::posters::PosterRow;
 use serde::Serialize;
+use crate::{savi_warn};
 
 /// Raw streams for one user + language, for Level-2 projection.
 pub type Streams = (Vec<TokenEncounter>, Vec<LearningAction>, Vec<ReviewEvent>);
@@ -2240,8 +2241,8 @@ mod pg {
             let folded_rows: i64 = cursor.get("folded_rows");
             let rows: Vec<_> = rows.into_values().collect();
             if rows.is_empty() && folded_rows > 0 {
-                eprintln!(
-                    "savi: lemma_state cursor claims {folded_rows} folded events but no rows — \
+                savi_warn!(
+                    "lemma_state cursor claims {folded_rows} folded events but no rows — \
                      re-folding from the log"
                 );
                 return Ok(None);

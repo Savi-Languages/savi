@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppLang } from "../lib/appLang";
+import { trackAnalyticsEvent } from "../lib/analytics";
 import { useAudioSync } from "../lib/audioSyncSettings";
 import {
   driveCopyOf,
@@ -338,7 +339,13 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
           )}
           {visibleEpisodes.map((ep) => (
             <div key={`${ep.source}:${ep.id}`} className="episode-card">
-              <button className="episode-open" onClick={() => onOpen(ep)}>
+              <button
+                className="episode-open"
+                onClick={() => {
+                  trackAnalyticsEvent({ event: "episode_opened", properties: { source: ep.source } });
+                  onOpen(ep);
+                }}
+              >
                 <span className="episode-title">
                   {inShow ? episodeLabel(ep) : displayTitle(ep, groups.labelFor(ep))}
                 </span>

@@ -37,6 +37,7 @@ use savi_core::analyzer::AnalyzerRegistry;
 use savi_cloud::auth::{Auth, JwksVerifier};
 use savi_cloud::store::Store;
 use savi_cloud::{build_router, AppState};
+use savi_cloud::{savi_notice, savi_warn};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -62,17 +63,17 @@ async fn main() -> anyhow::Result<()> {
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
                 if let Err(e) = bg.refresh().await {
-                    eprintln!("WARNING: JWKS refresh failed (keeping cached keys): {e}");
+                    savi_warn!("JWKS refresh failed (keeping cached keys): {e}");
                 }
             }
         });
-        eprintln!("auth: Supabase asymmetric JWT verified via JWKS");
+        savi_notice!("auth: Supabase asymmetric JWT verified via JWKS");
         Auth::SupabaseJwks(verifier)
     } else if let Some(secret) = secret {
-        eprintln!("auth: Supabase HS256 shared secret (legacy — prefer SUPABASE_JWKS_URL)");
+        savi_warn!("auth: Supabase HS256 shared secret (legacy — prefer SUPABASE_JWKS_URL)");
         Auth::Supabase { secret, audience }
     } else if std::env::var("SAVI_ALLOW_DEV_AUTH").as_deref() == Ok("1") {
-        eprintln!("WARNING: DEV auth enabled via SAVI_ALLOW_DEV_AUTH=1 — NO real authentication");
+        savi_warn!("DEV auth enabled via SAVI_ALLOW_DEV_AUTH=1 — NO real authentication");
         Auth::Dev
     } else {
         anyhow::bail!(
@@ -107,7 +108,7 @@ async fn main() -> anyhow::Result<()> {
 
     let addr = format!("0.0.0.0:{port}");
     let listener = tokio::net::TcpListener::bind(&addr).await?;
-    eprintln!("savi-cloud listening on http://{addr}");
+    savi_notice!("savi-cloud listening on http://{addr}");
     axum::serve(listener, build_router(state)).await?;
     Ok(())
 }
@@ -126,7 +127,7 @@ fn build_drive() -> anyhow::Result<Option<Arc<savi_cloud::drive::DriveState>>> {
         vars.iter().map(|v| std::env::var(v).ok().filter(|s| !s.is_empty())).collect();
     let set = values.iter().filter(|v| v.is_some()).count();
     if set == 0 {
-        eprintln!("drive: not configured (GOOGLE_OAUTH_* unset) — /v2/drive routes answer 501");
+        savi_notice!("drive: not configured (GOOGLE_OAUTH_* unset) — /v2/drive routes answer 501");
         return Ok(None);
     }
     if set < vars.len() {
@@ -142,7 +143,7 @@ fn build_drive() -> anyhow::Result<Option<Arc<savi_cloud::drive::DriveState>>> {
         values.next().unwrap(),
     );
     let key = savi_cloud::crypto::TokenKey::from_base64(&key_b64)?;
-    eprintln!("drive: token broker configured (redirect: {redirect_url})");
+    savi_notice!("drive: token broker configured (redirect: {redirect_url})");
     Ok(Some(Arc::new(savi_cloud::drive::DriveState::new(
         savi_cloud::google::OAuthClient { client_id, client_secret, redirect_url },
         key,
@@ -171,6 +172,6 @@ async fn build_store() -> anyhow::Result<Arc<dyn Store>> {
 
 #[cfg(not(feature = "postgres"))]
 async fn build_store() -> anyhow::Result<Arc<dyn Store>> {
-    eprintln!("WARNING: built without `postgres` — in-memory store, data is NOT persisted");
+    savi_warn!("built without `postgres` — in-memory store, data is NOT persisted");
     Ok(Arc::new(savi_cloud::store::InMemoryStore::default()))
 }

@@ -22,6 +22,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::posters::PosterRow;
 use crate::store::SettingRow;
 use crate::AppState;
+use crate::{savi_info, savi_notice, savi_warn};
 
 pub async fn health() -> &'static str {
     "ok"
@@ -309,7 +310,7 @@ pub async fn get_posters(
             // An upstream failure is NOT a miss — caching it would suppress
             // retries for a week over a transient blip. Answer "no artwork"
             // and leave the cache untouched so the next render tries again.
-            eprintln!("posters: lookup failed for {}: {e}", q.show_key);
+            savi_warn!("posters: lookup failed for {}: {e}", q.show_key);
             return Ok(Json(PosterResponse {
                 poster_url: None,
                 backdrop_url: None,
@@ -958,7 +959,7 @@ pub(crate) async fn projections(
         {
             let restored = saved.rows.len();
             let (deck, aggs) = crate::lemma_state::assemble(saved.rows);
-            eprintln!(
+            savi_info!(
                 "savi: projections {lang} — restored {restored} lemmas from lemma_state ({:?})",
                 stage.elapsed()
             );
@@ -1005,7 +1006,7 @@ pub(crate) async fn projections(
                 None => true,
             };
             if total_rows == stale.folded_rows && seq_unchanged {
-                eprintln!(
+                savi_info!(
                     "savi: projections {lang} — unchanged at {total_rows} events \
                      ({:?}, {:?} total)",
                     stage.elapsed(),
@@ -1051,7 +1052,7 @@ pub(crate) async fn projections(
 
         if complete && in_order {
             if new_rows == 0 {
-                eprintln!(
+                savi_info!(
                     "savi: projections {lang} — delta: no new events ({:?}, {:?} total)",
                     stage.elapsed(),
                     started.elapsed()
@@ -1084,7 +1085,7 @@ pub(crate) async fn projections(
                     savi_core::vocab::aggregate_into(&mut aggs, lang, encs, acts, |_| None);
                 }
             }
-            eprintln!(
+            savi_info!(
                 "savi: projections {lang} — delta: {new_rows} new events ({:?}, {:?} total)",
                 stage.elapsed(),
                 started.elapsed()
@@ -1122,7 +1123,7 @@ pub(crate) async fn projections(
     // path's completeness guard compares against, so they must agree.
     let rows = all.total_rows;
     let max_at = latest_instant(encs, acts, revs);
-    eprintln!(
+    savi_notice!(
         "savi: projections {lang} — FULL FOLD of {rows} events ({:?}) — \
          expected only on a cold start, a rebuild, or an out-of-order batch",
         started.elapsed()
@@ -1179,12 +1180,12 @@ async fn persist(
         // the next cold start into a row read instead of a full fold, and it
         // had never once landed — so "did it persist?" needs an answer that
         // isn't the absence of an error.
-        Ok(()) => eprintln!(
-            "savi: lemma_state saved {rows} lemmas for {lang} ({:?})",
+        Ok(()) => savi_info!(
+            "lemma_state saved {rows} lemmas for {lang} ({:?})",
             started.elapsed()
         ),
         Err(e) => {
-            eprintln!("savi: lemma_state save failed for {lang} (cache only, read still served): {e}")
+            savi_warn!("lemma_state save failed for {lang} (cache only, read still served): {e}")
         }
     }
 }
@@ -1729,7 +1730,7 @@ pub async fn get_words_list(
 
     let total = rows.len();
     let words = rows.into_iter().skip(offset).take(limit).collect();
-    eprintln!("savi: words/list {lang} — served in {:?}", handler_started.elapsed());
+    savi_info!("words/list {lang} — served in {:?}", handler_started.elapsed());
     Ok(Json(WordListResponse { words, total, offset, limit, generated_at: now }))
 }
 
