@@ -105,6 +105,35 @@ pub struct ChatResponse {
     /// Which provider served it (for logging / debugging which key was used).
     provider: String,
     model: String,
+    /// The provider stopped because it hit `maxTokens`, so `text` is cut
+    /// mid-thought rather than finished. Callers that PERSIST a completion must
+    /// not cache a truncated one — see the daemon's `explain_word`, where a
+    /// cached fragment would otherwise be served for that word forever.
+    truncated: bool,
+}
+
+/// One provider completion, plus why it stopped.
+///
+/// Truncation used to be invisible: the transport returned a bare `String`, so a
+/// reply cut off at `max_tokens` was indistinguishable from a complete one and
+/// flowed into on-disk caches unchallenged. Carrying the stop reason lets
+/// callers tell "short because it finished" from "short because it ran out".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Completion {
+    pub text: String,
+    pub truncated: bool,
+}
+
+impl Completion {
+    /// A completion that ended on its own terms.
+    pub fn finished(text: impl Into<String>) -> Self {
+        Self { text: text.into(), truncated: false }
+    }
+
+    /// A completion cut short by the token budget.
+    pub fn truncated(text: impl Into<String>) -> Self {
+        Self { text: text.into(), truncated: true }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -194,7 +223,7 @@ impl LlmError {
 pub trait LlmTransport: Send + Sync {
     /// One chat completion. `anthropic` on the provider selects the wire format.
     fn chat(&self, provider: &ChatProvider, messages: &[ChatMessage], max_tokens: u32)
-        -> Result<String, LlmError>;
+        -> Result<Completion, LlmError>;
 
     /// One DeepL translate call to `url` with `key`. `context`, when present,
     /// influences the translation but is not itself translated.
@@ -219,7 +248,7 @@ impl LlmTransport for UreqLlm {
         p: &ChatProvider,
         messages: &[ChatMessage],
         max_tokens: u32,
-    ) -> Result<String, LlmError> {
+    ) -> Result<Completion, LlmError> {
         if p.anthropic {
             call_anthropic(p, messages, max_tokens)
         } else {
@@ -263,7 +292,7 @@ impl LlmTransport for UreqLlm {
 }
 
 /// OpenAI `chat/completions` wire (OpenRouter, Gemini-compat, Groq, Cerebras, OpenAI).
-fn call_openai(p: &ChatProvider, messages: &[ChatMessage], max_tokens: u32) -> Result<String, LlmError> {
+fn call_openai(p: &ChatProvider, messages: &[ChatMessage], max_tokens: u32) -> Result<Completion, LlmError> {
     let msgs: Vec<_> = messages
         .iter()
         .map(|m| serde_json::json!({ "role": m.role, "content": m.content }))
@@ -274,15 +303,16 @@ fn call_openai(p: &ChatProvider, messages: &[ChatMessage], max_tokens: u32) -> R
         .set("authorization", &format!("Bearer {}", p.key))
         .set("content-type", "application/json");
     let resp = send_json(req, body)?;
-    resp["choices"][0]["message"]["content"]
+    let text = resp["choices"][0]["message"]["content"]
         .as_str()
         .map(str::to_string)
-        .ok_or_else(|| LlmError::Other(snippet(&p.name, &resp)))
+        .ok_or_else(|| LlmError::Other(snippet(&p.name, &resp)))?;
+    Ok(Completion { text, truncated: openai_truncated(&resp) })
 }
 
 /// Anthropic `/v1/messages` wire — system messages go in a top-level `system`
 /// field, not the `messages` array.
-fn call_anthropic(p: &ChatProvider, messages: &[ChatMessage], max_tokens: u32) -> Result<String, LlmError> {
+fn call_anthropic(p: &ChatProvider, messages: &[ChatMessage], max_tokens: u32) -> Result<Completion, LlmError> {
     let system = messages
         .iter()
         .filter(|m| m.role == "system")
@@ -304,10 +334,26 @@ fn call_anthropic(p: &ChatProvider, messages: &[ChatMessage], max_tokens: u32) -
         .set("anthropic-version", "2023-06-01")
         .set("content-type", "application/json");
     let resp = send_json(req, body)?;
-    resp["content"][0]["text"]
+    let text = resp["content"][0]["text"]
         .as_str()
         .map(str::to_string)
-        .ok_or_else(|| LlmError::Other(snippet(&p.name, &resp)))
+        .ok_or_else(|| LlmError::Other(snippet(&p.name, &resp)))?;
+    Ok(Completion { text, truncated: anthropic_truncated(&resp) })
+}
+
+/// Did an OpenAI-compatible reply stop because it hit the token ceiling?
+///
+/// A missing or unrecognized `finish_reason` reads as finished. Guessing the
+/// other way would discard good answers from providers that omit the field —
+/// the cost of a false negative (one uncached explanation) is far below the cost
+/// of a false positive (never caching anything).
+fn openai_truncated(resp: &serde_json::Value) -> bool {
+    resp["choices"][0]["finish_reason"].as_str() == Some("length")
+}
+
+/// Anthropic's equivalent: `stop_reason: "max_tokens"`.
+fn anthropic_truncated(resp: &serde_json::Value) -> bool {
+    resp["stop_reason"].as_str() == Some("max_tokens")
 }
 
 /// Send a JSON body and parse a JSON reply, mapping a non-2xx into
@@ -488,10 +534,29 @@ fn run_chat(
     max_tokens: u32,
 ) -> Option<ChatResponse> {
     for p in providers {
-        if let Some(text) = with_retry(|| transport.chat(p, messages, max_tokens)) {
-            let text = text.trim().to_string();
+        if let Some(completion) = with_retry(|| transport.chat(p, messages, max_tokens)) {
+            let text = completion.text.trim().to_string();
             if !text.is_empty() {
-                return Some(ChatResponse { text, provider: p.name.clone(), model: p.model.clone() });
+                // A truncated reply is still returned — a cut-off answer beats
+                // none — but the flag rides along so callers can decline to
+                // cache it. Falling through to the next provider instead would
+                // be wrong: the ceiling is ours, so every provider would hit it.
+                return Some(ChatResponse {
+                    text,
+                    provider: p.name.clone(),
+                    model: p.model.clone(),
+                    truncated: completion.truncated,
+                });
+            }
+            if completion.truncated {
+                // Empty AND truncated: the whole budget went to reasoning tokens
+                // before any answer was emitted (a thinking model like
+                // gemini-2.5-flash on a tight ceiling — the most likely way a
+                // low `max_tokens` actually bites). The ceiling is still ours, so
+                // the next provider has nothing better to offer; falling through
+                // here would burn the entire chain for exactly the reason the
+                // branch above refuses to. Stop and let the caller fall back.
+                return None;
             }
         }
     }
@@ -669,6 +734,8 @@ pub async fn translate(
 #[derive(Default)]
 pub struct FakeLlm {
     chat: std::collections::HashMap<String, Result<String, u16>>,
+    /// Providers whose scripted reply should report `truncated`.
+    chat_truncated: std::collections::HashSet<String>,
     deepl: std::collections::HashMap<String, Result<(String, Option<String>), u16>>,
     chat_log: std::sync::Mutex<Vec<String>>,
     deepl_log: std::sync::Mutex<Vec<String>>,
@@ -685,6 +752,14 @@ impl FakeLlm {
     /// Script a provider's response: `Ok(text)` or `Err(http_status)`.
     pub fn with_chat(mut self, provider: &str, resp: Result<&str, u16>) -> Self {
         self.chat.insert(provider.into(), resp.map(str::to_string));
+        self
+    }
+
+    /// Script a provider's reply as cut off at the token ceiling — the
+    /// `finish_reason: "length"` / `stop_reason: "max_tokens"` case.
+    pub fn with_truncated_chat(mut self, provider: &str, text: &str) -> Self {
+        self.chat.insert(provider.into(), Ok(text.to_string()));
+        self.chat_truncated.insert(provider.into());
         self
     }
 
@@ -712,10 +787,13 @@ impl FakeLlm {
 }
 
 impl LlmTransport for FakeLlm {
-    fn chat(&self, p: &ChatProvider, _messages: &[ChatMessage], _max_tokens: u32) -> Result<String, LlmError> {
+    fn chat(&self, p: &ChatProvider, _messages: &[ChatMessage], _max_tokens: u32) -> Result<Completion, LlmError> {
         self.chat_log.lock().unwrap().push(p.name.clone());
         match self.chat.get(&p.name) {
-            Some(Ok(t)) => Ok(t.clone()),
+            Some(Ok(t)) => Ok(Completion {
+                text: t.clone(),
+                truncated: self.chat_truncated.contains(&p.name),
+            }),
             Some(Err(s)) => Err(LlmError::Status(*s, "fake".into())),
             None => Err(LlmError::Other(format!("fake: unscripted provider {}", p.name))),
         }
@@ -786,6 +864,105 @@ mod tests {
             .with_chat("groq", Err(500))
             .with_chat("openai", Err(500));
         assert!(run_chat(&fake, &chain(), &msgs(), 100).is_none());
+    }
+
+    // ── Truncation detection ─────────────────────────────────────────────
+
+    #[test]
+    fn openai_length_finish_reason_is_truncation() {
+        let cut = serde_json::json!({
+            "choices": [{ "message": { "content": "half a thou" }, "finish_reason": "length" }]
+        });
+        assert!(openai_truncated(&cut));
+    }
+
+    #[test]
+    fn openai_other_finish_reasons_are_not_truncation() {
+        // `stop` is the normal case; an absent or unknown reason must read as
+        // finished, or providers that omit the field would never be cacheable.
+        for reason in [
+            serde_json::json!("stop"),
+            serde_json::json!("tool_calls"),
+            serde_json::json!(null),
+        ] {
+            let resp = serde_json::json!({
+                "choices": [{ "message": { "content": "done" }, "finish_reason": reason }]
+            });
+            assert!(!openai_truncated(&resp), "reason {reason:?} must not read as truncated");
+        }
+        let missing = serde_json::json!({ "choices": [{ "message": { "content": "done" } }] });
+        assert!(!openai_truncated(&missing), "absent finish_reason must read as finished");
+        assert!(!openai_truncated(&serde_json::json!({})), "empty body must not panic");
+    }
+
+    #[test]
+    fn anthropic_max_tokens_stop_reason_is_truncation() {
+        let cut = serde_json::json!({
+            "content": [{ "text": "half" }], "stop_reason": "max_tokens"
+        });
+        assert!(anthropic_truncated(&cut));
+
+        let done = serde_json::json!({
+            "content": [{ "text": "all of it" }], "stop_reason": "end_turn"
+        });
+        assert!(!anthropic_truncated(&done));
+        assert!(!anthropic_truncated(&serde_json::json!({})), "empty body must not panic");
+    }
+
+    #[test]
+    fn run_chat_reports_truncation_to_the_caller() {
+        let fake = FakeLlm::new().with_truncated_chat("openrouter", "cut off mid-");
+        let out = run_chat(&fake, &chain(), &msgs(), 100).unwrap();
+        assert_eq!(out.text, "cut off mid-");
+        assert!(out.truncated, "the flag must survive to the HTTP response");
+    }
+
+    #[test]
+    fn run_chat_does_not_burn_the_chain_on_a_truncated_reply() {
+        // The ceiling is ours, not the provider's — every provider would hit it,
+        // so falling through would just waste calls and still return a fragment.
+        let fake = FakeLlm::new()
+            .with_truncated_chat("openrouter", "fragment")
+            .with_chat("groq", Ok("complete answer"));
+        let out = run_chat(&fake, &chain(), &msgs(), 100).unwrap();
+        assert_eq!(out.provider, "openrouter");
+        assert_eq!(fake.chat_calls(), vec!["openrouter"], "must not try the next provider");
+    }
+
+    #[test]
+    fn run_chat_does_not_burn_the_chain_when_truncation_ate_the_whole_budget() {
+        // A thinking model can spend the entire ceiling on reasoning tokens and
+        // emit NO text. That is still "the ceiling is ours", so the chain must
+        // stop — the `!text.is_empty()` guard alone would let it fall through
+        // and burn every remaining provider for precisely the reason the
+        // non-empty branch refuses to.
+        let fake = FakeLlm::new()
+            .with_truncated_chat("openrouter", "")
+            .with_chat("groq", Ok("complete answer"));
+        assert!(run_chat(&fake, &chain(), &msgs(), 100).is_none());
+        assert_eq!(fake.chat_calls(), vec!["openrouter"], "must not try the next provider");
+    }
+
+    #[test]
+    fn an_empty_untruncated_reply_still_falls_through() {
+        // A provider that simply returned nothing (not a budget problem) is a
+        // failure of THAT provider — the next one may well answer.
+        let fake = FakeLlm::new().with_chat("openrouter", Ok("")).with_chat("groq", Ok("answer"));
+        let out = run_chat(&fake, &chain(), &msgs(), 100).unwrap();
+        assert_eq!(out.provider, "groq");
+    }
+
+    #[test]
+    fn completion_constructors_match_struct_literals() {
+        assert_eq!(Completion::finished("done"), Completion { text: "done".into(), truncated: false });
+        assert_eq!(Completion::truncated("cut"), Completion { text: "cut".into(), truncated: true });
+    }
+
+    #[test]
+    fn a_complete_reply_is_not_flagged() {
+        let fake = FakeLlm::new().with_chat("openrouter", Ok("a whole answer"));
+        let out = run_chat(&fake, &chain(), &msgs(), 100).unwrap();
+        assert!(!out.truncated);
     }
 
     #[test]
