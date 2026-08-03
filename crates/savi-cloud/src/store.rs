@@ -1177,6 +1177,12 @@ impl Store for InMemoryStore {
 ///
 /// Deliberately one list rather than a sequence of `include_str!` calls inside
 /// `migrate`: a second list would need the same guarding, and two lists drift.
+///
+/// Gated because the only non-test consumer is the postgres store: without
+/// this, a default `cargo check` calls it dead code, and acting on that
+/// warning would silently break the deployed image, which builds
+/// `--features postgres`.
+#[cfg(any(feature = "postgres", test))]
 const MIGRATIONS: &[(&str, &str)] = &[
     ("0001_init.sql", include_str!("../migrations/0001_init.sql")),
     ("0002_drive.sql", include_str!("../migrations/0002_drive.sql")),
@@ -1239,6 +1245,11 @@ pub use pg::PgStore;
 #[cfg(feature = "postgres")]
 mod pg {
     use super::*;
+    // Imported HERE rather than at file scope: the only call site is inside
+    // this feature-gated module, so a top-level import reads as dead in a
+    // default build and invites exactly the removal that broke the postgres
+    // build once already.
+    use crate::savi_warn;
     use savi_core::encounter::ActionKind;
     use savi_core::engagement::ActivityKind;
     use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions, PgRow};
