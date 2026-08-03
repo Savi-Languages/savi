@@ -75,6 +75,9 @@ First dogfooding languages: **Spanish** (Leon — learning it ahead of ~8-month 
 - Unsigned local builds are fine; Gatekeeper right-click→Open, or `"signingIdentity": "-"`. Signing matters only for distribution.
 - Root Cargo workspace MUST set `resolver = "2"` (virtual manifests default to 1; breaks Tauri feature unification).
 
+## Explicit Confirmation
+When planning to perform changes to the database structure or the API endpoints, always explicitly get the developer's confirmation, whether by putting them in the plan or asking them directly.
+
 ## Minimizing Permission Prompts
 
 `.claude/settings.local.json` and `.claude/settings.json` pre-approves a specific set of bash patterns. **Always shape your commands to match an allowlisted pattern when one exists** — every prompt interrupts the user, and most prompts are caused by avoidable formatting (extra flags, redirects, pipes) rather than by the underlying command being unsafe. Before running a non-trivial bash command, mentally check it against the allowlist and rewrite if needed. The currently allowed forms (check the file for the authoritative list) include:
