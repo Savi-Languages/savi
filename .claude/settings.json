@@ -35,11 +35,11 @@
       "Bash(pnpm typecheck:*)",
       "Bash(pnpm * build:*)",
       "Bash(pnpm build:*)",
-      "Bash(yarn * @project/extension run compile:*)",
-      "Bash(yarn * @project/extension run test:*)",
-      "Bash(yarn * @project/extension run * compile:*)",
-      "Bash(yarn * @project/extension run * test:*)",
-      "Bash(yarn build:extension*)"
+      "Bash(yarn workspace @project/extension run compile:*)",
+      "Bash(yarn workspace @project/extension run test:*)",
+      "Bash(yarn build:extension)",
+      "Bash(yarn build:extension:dev)",
+      "Bash(yarn build:extension:firefox)"
     ],
     "deny": [
       "Bash(git push: *)",
