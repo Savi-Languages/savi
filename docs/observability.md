@@ -179,6 +179,28 @@ To confirm the GATE works rather than the pipe — that an ordinary dev run is
 silent — run plain `pnpm dev:local:desktop` and filter the inspector's Network
 tab for `posthog`: there should be no requests at all.
 
+### TEMPORARY: everyone is marked internal (remove at launch)
+
+Both hosts call `posthog.setInternalOrTestUser()` right after `identify`, which
+tags the person into PostHog's built-in **Internal/Test Users** cohort. The
+project's *"filter out internal and test users"* setting then keeps them out of
+insights and dashboards.
+
+This is correct **only before publication**, when the entire user base is the
+builders and whoever they hand a build to, so every session genuinely is a test
+session. Doing it in code rather than by listing account ids in the PostHog UI
+means a new tester is covered the moment they sign in.
+
+> **Remove this at launch.** Left in, every real user is tagged internal and
+> every insight reads zero — a failure that looks like "nobody uses the app"
+> rather than like a bug, which is the kind that survives a long time. It lives
+> in `markInternalPreRelease()` in each host's `posthog.ts`, deliberately as a
+> named function in one place per host rather than an inline call, so deleting
+> it is a two-file change with a grep-able name.
+
+Events, session replays and `$exception` reports are unaffected — the filter
+only touches insights, which is what makes this safe to run during dogfooding.
+
 ### Credentials
 
 `VITE_POSTHOG_KEY` is the **Project API key** (`phc_…`) from PostHog's

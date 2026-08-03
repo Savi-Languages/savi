@@ -48,4 +48,27 @@ if (analyticsOn) {
   console.log("savi: analytics off (no VITE_POSTHOG_KEY / VITE_POSTHOG_HOST)");
 }
 
+/**
+ * TEMPORARY (pre-release): mark EVERY identified user as internal/test.
+ *
+ * Before publication the entire user base is the two builders and whoever they
+ * hand a build to, so every session is a test session. Tagging them puts them
+ * in PostHog's built-in "Internal/Test Users" cohort, which the project's
+ * "filter out internal and test users" setting excludes from insights and
+ * dashboards — while leaving events, session replays and $exception reports
+ * fully visible, which is exactly what dogfooding needs.
+ *
+ * Doing it here rather than by listing account ids in the PostHog UI means a
+ * new tester is covered the moment they sign in, with nothing to remember.
+ *
+ * REMOVE AT LAUNCH. Left in, it would tag every real user as internal and
+ * every insight would read zero — a failure that looks like "nobody uses the
+ * app" rather than like a bug. Tracked in Linear under the release-publication
+ * project; see docs/observability.md.
+ */
+export function markInternalPreRelease(): void {
+  if (!analyticsOn) return;
+  posthog.setInternalOrTestUser();
+}
+
 export default posthog;

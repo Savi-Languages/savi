@@ -6,7 +6,7 @@ import type { Session } from "@savi/ui";
 import { provisionDaemonTrust } from "./daemon-auth";
 import { startDriveSyncLoop } from "./driveSync";
 import { startFragmentMigration } from "./fragmentMigration";
-import posthog, { analyticsOn } from "./posthog";
+import posthog, { analyticsOn, markInternalPreRelease } from "./posthog";
 import { startPushLoop } from "./sync";
 
 // Drive OAuth consent must open in the SYSTEM browser (Google rejects embedded
@@ -59,6 +59,7 @@ function SignedIn({ session, onSignOut }: { session: Session; onSignOut: () => v
   useEffect(() => {
     if (!analyticsOn) return;
     posthog.identify(userId);
+    markInternalPreRelease();
     return () => posthog.reset();
   }, [userId]);
   useEffect(() => {

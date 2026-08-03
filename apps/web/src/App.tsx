@@ -6,7 +6,7 @@ import {
   subscribeToAnalyticsEvents,
   type Session,
 } from "@savi/ui";
-import posthog, { analyticsOn } from "./posthog";
+import posthog, { analyticsOn, markInternalPreRelease } from "./posthog";
 
 // The web app is a CLOUD client, so it must sign in. Supabase config is public
 // (safe in the bundle, like a Firebase web config) — locally from apps/.env
@@ -59,6 +59,7 @@ function IdentifiedApp({ session, signOut }: { session: Session; signOut(): void
     if (previousUserId.current === userId) return;
     if (previousUserId.current) posthog.reset();
     posthog.identify(userId);
+    markInternalPreRelease();
     previousUserId.current = userId;
   }, [userId]);
 
