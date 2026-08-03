@@ -262,9 +262,19 @@ export async function playClip(
 }
 
 /** Longest we will wait for a clip before giving up and letting the caller
- *  speak instead. Generous for a cold Drive fetch, short enough that a stuck
- *  attempt does not read as "the button is broken". */
-export const CLIP_TIMEOUT_MS = 4_000;
+ *  speak instead.
+ *
+ *  Was 4 s, chosen when a stalled attempt looked identical to a broken button.
+ *  That is no longer the trade: the caller shows the button as loading, so a
+ *  wait is legible and only a HANG needs cutting short. Meanwhile a cold
+ *  episode measured around five seconds in the Tauri webview — comfortably
+ *  over the old limit — so the timeout was converting working-but-slow
+ *  playback into synthetic speech, which is the worse of the two outcomes and
+ *  the one the learner cannot tell from a real failure.
+ *
+ *  Ten seconds is past any legitimate fetch (three range requests, ~170 KB
+ *  total) while still bounding the silent-hang case MSE can produce. */
+export const CLIP_TIMEOUT_MS = 10_000;
 
 /**
  * Everything between "I want to hear this line" and sound, with the guarantee

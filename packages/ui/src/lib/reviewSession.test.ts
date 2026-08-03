@@ -495,6 +495,29 @@ describe("contextForView", () => {
     expect(contextForView(none, 1, new Set())?.surface).toBe("nubes");
   });
 
+  it("changes what it shows when the resolved set shrinks", () => {
+    // Why ReviewView must MERGE resolved lines rather than replace them.
+    //
+    // `useShowLibrary` re-polls every 20 s and returns a fresh array, so the
+    // resolve effect re-ran on a timer. It rebuilt the map from rank 0 only,
+    // and the deeper ranks came back a second or two later — so `resolved`
+    // briefly shrank, and this function, which picks from what resolved,
+    // moved the learner to a different sentence and back mid-read.
+    //
+    // The picking is correct; it is the shrinking that was the bug. Pinning it
+    // here so a future "just rebuild the map, it's simpler" cannot land
+    // quietly: nothing else in the codebase would fail.
+    const card: ReviewCard = {
+      ...single,
+      contexts: [ctx("nube", "ambient:Spotify"), ctx("nubes", "episode:E1:line:2")],
+    };
+    const full = contextForView(card, 0, resolved);
+    const shrunk = contextForView(card, 0, new Set<string>());
+    expect(full?.surface).toBe("nubes");
+    expect(shrunk?.surface).toBe("nube");
+    expect(shrunk?.surface).not.toBe(full?.surface);
+  });
+
   it("has nothing to show for a card with no encounters", () => {
     expect(contextForView(single, 0, resolved)).toBeNull();
     expect(contextForView(null, 0, resolved)).toBeNull();

@@ -190,10 +190,26 @@ export default function ReviewView({ onBack, embedded }: Props) {
   // and the key is exactly what a card carries.
   const { episodes } = useShowLibrary();
   const [lines, setLines] = useState<ReadonlyMap<string, ResolvedLine>>(new Map());
-  const sidecars = useMemo(() => new SidecarCache(episodes), [episodes]);
+  // Keyed on WHAT the library holds, not on the array's identity. The 20 s
+  // poll allocates a fresh array every time, so depending on `episodes`
+  // directly threw away a session's worth of cached sidecars three times a
+  // minute and re-ran the resolve effect with it. `createdAtMs` is when the
+  // deliverable was last WRITTEN (daemon: sidecar mtime), so re-condensing an
+  // episode mid-session still invalidates — the one case where a cached
+  // sidecar really has gone stale.
+  const librarySignature = episodes
+    .map((e) => `${e.id} ${e.source} ${e.createdAtMs ?? ""}`)
+    .join(" ");
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `episodes` is read
+  // through `librarySignature`, which is exactly the content-based key.
+  const sidecars = useMemo(() => new SidecarCache(episodes), [librarySignature]);
   // One index probe per episode per session; see clipPlayback.ts.
   const clipCache = useMemo(() => new EpisodeAudioCache(), []);
   const clipSupported = useMemo(() => isSupported(), []);
+  /** The line text whose real audio is being fetched, so its play button can
+   *  say so. Keyed by text rather than by card: the same line can back two
+   *  cards, and both buttons should show it. */
+  const [loadingLine, setLoadingLine] = useState<string | null>(null);
   const cards = phase.name === "review" ? phase.session.cards : null;
   useEffect(() => {
     if (!cards) return;
@@ -217,7 +233,18 @@ export default function ReviewView({ onBack, embedded }: Props) {
       // below are unchanged by the feature.
       const first = await resolve(sourcesAt(0));
       if (cancelled) return;
-      setLines(new Map(first));
+      // MERGE, never replace. `useShowLibrary` re-polls the daemon every 20 s
+      // and hands back a fresh array each time, so `sidecars` gets a new
+      // identity and this whole effect re-runs on a 20-second cycle. Replacing
+      // the map there dropped every rank-1+ line until it re-resolved — and
+      // because `contextForView` picks from the sources that HAVE resolved,
+      // the visible sentence changed or vanished for a few seconds each cycle,
+      // on a card the learner was in the middle of reading.
+      //
+      // Nothing here can go stale enough to be worth that: a line is (text,
+      // bounds, episode) for an immutable subtitle, so re-resolving only ever
+      // reproduces it.
+      setLines((prev) => new Map([...prev, ...first]));
 
       // Warm the per-episode index while the user is reading the first card.
       // Two of the three round trips a clip needs (init segment + fragment
@@ -342,12 +369,31 @@ export default function ReviewView({ onBack, embedded }: Props) {
         return;
       }
       void (async () => {
+        const began = Date.now();
+        let indexed = began;
+        setLoadingLine(line.text);
         try {
           const fetchRange = episodeRangeFetcher(line.episode);
           const meta = await clipCache.get(line.episode.id, fetchRange);
+          indexed = Date.now();
           if (!meta) throw new Error("not fragmented");
           stopSpeaking();
           await playLineClip(meta, fetchRange, line.startMs, line.endMs);
+          // Timing, because "it takes about five seconds" is not something the
+          // code can answer from the outside: the index probe and the clip
+          // fetch are separate round trips, and MediaSource setup is a third
+          // cost that no network tab attributes to anything. Splitting them is
+          // the difference between fixing it and guessing at it.
+          const done = Date.now();
+          if (done - began > 750) {
+            console.info("savi: slow clip", {
+              episode: line.episode.id,
+              indexMs: indexed - began,
+              playMs: done - indexed,
+              totalMs: done - began,
+              warmed: indexed - began < 50,
+            });
+          }
         } catch (e) {
           // Every clip failure is audible as speech AND visible in the console.
           // Swallowing it left a dead key with nothing to diagnose from, which
@@ -357,9 +403,13 @@ export default function ReviewView({ onBack, embedded }: Props) {
             source: line.episode.source,
             startMs: line.startMs,
             endMs: line.endMs,
+            indexMs: indexed - began,
+            totalMs: Date.now() - began,
             error: e,
           });
           speak(line.text, lang);
+        } finally {
+          setLoadingLine((cur) => (cur === line.text ? null : cur));
         }
       })();
     },
@@ -554,6 +604,7 @@ export default function ReviewView({ onBack, embedded }: Props) {
           presented={presentedFor(phase.session)}
           onPlayWord={playWord}
           onPlayLine={playLine}
+          loadingLine={loadingLine}
           onFlip={() => setPhase({ name: "review", session: flip(phase.session) })}
           onRate={(rating) => applyRate(phase.session, rating)}
           onUndo={() => applyUndo(phase.session)}
@@ -576,6 +627,7 @@ function CardStage({
   presented,
   onPlayWord,
   onPlayLine,
+  loadingLine,
   onFlip,
   onRate,
   onUndo,
@@ -588,6 +640,8 @@ function CardStage({
   /** Speak + record. Playing is an encounter, so it must not be done locally. */
   onPlayWord(text: string): void;
   onPlayLine(line: ResolvedLine, focusSurface?: string): void;
+  /** Which line's real audio is currently being fetched, if any. */
+  loadingLine: string | null;
   onFlip(): void;
   onRate(rating: number): void;
   onUndo(): void;
@@ -618,6 +672,7 @@ function CardStage({
         line={line.text}
         surface={shown?.surface ?? ""}
         onPlay={() => onPlayLine(line, shown?.surface)}
+        loading={loadingLine === line.text}
       />
     ) : null;
 
@@ -835,10 +890,12 @@ function EncounterLine({
   line,
   surface,
   onPlay,
+  loading,
 }: {
   line: string;
   surface: string;
   onPlay(): void;
+  loading?: boolean;
 }) {
   const split = splitAroundSurface(line, surface);
   return (
@@ -852,7 +909,7 @@ function EncounterLine({
       ) : (
         line
       )}{" "}
-      <ReplayButton onPlay={onPlay} label="Play this line (o)" />
+      <ReplayButton onPlay={onPlay} label="Play this line (o)" loading={loading} />
     </p>
   );
 }
@@ -860,6 +917,7 @@ function EncounterLine({
 function ReplayButton({
   onPlay,
   label,
+  loading,
 }: {
   /** Speaking is the caller's job — every play is also an ENCOUNTER, and this
    *  button must not be able to make a sound without recording one. */
@@ -867,13 +925,19 @@ function ReplayButton({
   /** Tooltip; the line's button names its own hotkey, since `o` is otherwise
    *  undiscoverable next to the word's `p`. */
   label: string;
+  /** Fetching the real clip. Real audio costs three range requests on a cold
+   *  episode, which is long enough that a button doing nothing visible reads as
+   *  broken — and the learner presses it again, which records a second
+   *  encounter for a sentence they have not heard yet. */
+  loading?: boolean;
 }) {
   if (!speechAvailable()) return null;
   return (
     <button
       type="button"
-      className="review-replay"
-      aria-label={label}
+      className={loading ? "review-replay is-loading" : "review-replay"}
+      aria-label={loading ? `${label} — loading` : label}
+      aria-busy={loading || undefined}
       title={label}
       onClick={(e) => {
         e.stopPropagation();
