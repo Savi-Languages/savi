@@ -30,4 +30,20 @@ if (analyticsOn) {
   });
 }
 
+// One line at startup saying whether this build reports, and where to.
+//
+// Otherwise the only way to answer "is analytics actually on?" is the Network
+// tab — the same friction that made the clip diagnostics unreachable for two
+// rounds. Says nothing secret: the host is public and the key is already in
+// the bundle.
+if (analyticsOn) {
+  console.log(`savi: analytics ON -> ${import.meta.env.VITE_POSTHOG_HOST}`);
+} else if (import.meta.env.VITE_POSTHOG_KEY && import.meta.env.VITE_POSTHOG_HOST) {
+  console.log(
+    "savi: analytics off (dev build) — use `pnpm dev:remote:*`, or prefix VITE_POSTHOG_ENABLE_IN_DEV=1",
+  );
+} else {
+  console.log("savi: analytics off (no VITE_POSTHOG_KEY / VITE_POSTHOG_HOST)");
+}
+
 export default posthog;

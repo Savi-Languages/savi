@@ -133,6 +133,42 @@ the point.
 Missing credentials must never break a build — a contributor without keys has
 to be able to run the app.
 
+### Checking that it works
+
+Every build says which mode it is in, on startup:
+
+```
+savi: analytics ON -> https://us.i.posthog.com
+savi: analytics off (dev build) — use `pnpm dev:remote:*`, or prefix VITE_POSTHOG_ENABLE_IN_DEV=1
+savi: analytics off (no VITE_POSTHOG_KEY / VITE_POSTHOG_HOST)
+```
+
+In the desktop app that line is in the webview's console (right-click →
+Inspect Element; it never reaches the `tauri dev` terminal).
+
+To see events actually arrive, run the path that is meant to report and watch
+PostHog's **Activity** view, which is live:
+
+```sh
+pnpm dev:remote:desktop     # runs against the DEPLOYED cloud, reports
+```
+
+Start a review session → `flashcard_session_started` should appear within a few
+seconds. Press `o` on a Drive-hosted line to provoke `clip_playback_slow`.
+
+To report while still pointing at a LOCAL cloud, opt in for one run:
+
+```sh
+VITE_POSTHOG_ENABLE_IN_DEV=1 pnpm dev:local:desktop
+```
+
+(Vite exposes any `VITE_`-prefixed variable from the environment, which is the
+same mechanism `dev:remote:*` uses to set `VITE_SAVI_API_URL`.)
+
+To confirm the GATE works rather than the pipe — that an ordinary dev run is
+silent — run plain `pnpm dev:local:desktop` and filter the inspector's Network
+tab for `posthog`: there should be no requests at all.
+
 ### Credentials
 
 `VITE_POSTHOG_KEY` is the **Project API key** (`phc_…`) from PostHog's
