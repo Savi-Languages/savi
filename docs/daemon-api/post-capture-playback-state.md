@@ -43,6 +43,7 @@ JSON body (`PlaybackStateBody`):
 | `staleSeq` | bool | True when dropped for `seq <= last`. |
 | `sessionGone` | bool | The daemon no longer knows this session (orphan-sweep auto-finish after ~90 min idle, or a daemon restart). Not an error: the extension clears its bookkeeping and restarts the capture — the new take merges with whatever was already finished. |
 | `audio` | string | `recording` (tap live) \| `idle` (engine thread stopped — watchdog) \| `off` (audio was never armed for this session: disabled/legacy/unavailable). |
+| `openSegment` | string \| null | **0.44.4.** The `segmentId` the recorder actually has open; `null` when nothing is. Absent on the `sessionGone` / `audio: "off"` early returns, and on any daemon older than 0.44.4 — clients MUST treat absent as "no information" rather than as `null`. See below. |
 
 ## Behaviour
 
@@ -153,7 +154,36 @@ the take lost the audio *and* mis-timed what survived, with coverage
 (`media_start + audio_ms * rate`) silently under-claiming by the destroyed span.
 
 The engine now retires a segment id on close and refuses any later `Begin` for
-it. The cost is the remainder of that one segment — recording resumes at the
-client's next real boundary, which carries a fresh id and an accurate media
-time. Honouring the re-open corrupted what was already captured, which is
-strictly worse.
+it. The retired set lives on the engine's `Active` record, not in the run loop,
+so it **survives a watchdog re-arm** — a fresh thread that had forgotten which
+segments were closed would re-open (and truncate) them all over again.
+
+## `openSegment`: the client can see what is really being recorded (0.44.4)
+
+Refusing the re-open protects the audio but leaves the client asserting a dead
+segment, with nothing recorded until its next pause or seek. The same is true
+after any close it did not initiate. The client had no way to find out.
+
+The response now names the segment the recorder actually has open. On a
+mismatch the client `recut`s: ends its segment and starts a fresh one, with a
+new id, stamped at the **live playhead** — the one thing that can resume
+recording, and at the right position. Recovery takes one keepalive (~5 s)
+instead of an unbounded wait.
+
+Three things this deliberately does NOT do:
+
+- **`null` ≠ absent.** A daemon that never learned the field omits it. A client
+  reading that as "nothing is open" would re-anchor on every keepalive and shred
+  the capture into fragments — the failure mode the 0.33.0 keepalive nearly
+  caused. `@savi/extension` parses absent → `undefined` and acts on neither
+  that nor `audio !== "recording"`.
+- **Boundary batches are not judged.** The engine consumes commands on its own
+  thread, so this field can lag the batch that opened a segment. The client
+  evaluates it only for keepalives — a segment it asserted seconds ago, whose
+  state is long settled.
+- **Re-anchoring is throttled** to one per re-assert interval, so a persistent
+  mismatch costs one recut per 5 s rather than one per `timeupdate`.
+
+Independently, the extension caps a segment at **5 minutes of media time** and
+re-anchors. That bounds what any *undetected* divergence can cost, and stops
+`media_start + audio_ms * rate` extrapolating across a 40-minute segment.

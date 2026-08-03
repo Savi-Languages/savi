@@ -2454,10 +2454,17 @@ async fn post_capture_playback_state(
     }
 
     let outcome = state.audio_engine.apply_ops(&body.capture_id, body.seq, engine_ops);
+    // What is ACTUALLY being recorded, so the client can notice that a segment
+    // it believes open was closed underneath it (liveness timeout, refused
+    // re-open) and cut a fresh one at the live playhead. Read after applying,
+    // but the engine consumes commands on its own thread — so this can still
+    // lag by a poll for ops in THIS batch. The client only acts on it for
+    // keepalives (a segment it asserted seconds ago), which is never in doubt.
     Ok(Json(serde_json::json!({
         "ok": outcome.applied,
         "staleSeq": !outcome.applied,
         "audio": if outcome.recording { "recording" } else { "idle" },
+        "openSegment": state.audio_engine.open_segment(&body.capture_id),
     })))
 }
 

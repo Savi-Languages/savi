@@ -194,13 +194,27 @@ enum Cmd {
 struct Shared {
     alive: AtomicBool,
     source_app: Mutex<Option<String>>,
+    /// The segment the recorder currently has open — published so the routes
+    /// can tell the client what is ACTUALLY being recorded. Without it the
+    /// client cannot discover that a segment it believes open was closed
+    /// underneath it, and goes on re-asserting a dead one.
+    open_segment: Mutex<Option<String>>,
 }
+
+/// Segment ids that have been closed and must never be re-opened.
+type Retired = Arc<Mutex<std::collections::HashSet<String>>>;
 
 struct Active {
     capture_id: String,
     cmd_tx: Sender<Cmd>,
     shared: Arc<Shared>,
     last_seq: u64,
+    /// Shared with the engine thread and PRESERVED across a re-arm, like
+    /// `last_seq`. A watchdog stop spawns a fresh thread; if the retired set
+    /// went with the old one, the client's next keepalive for a
+    /// already-closed segment would re-open — and truncate — a wav that
+    /// already holds audio, which is the failure the set exists to prevent.
+    retired: Retired,
 }
 
 /// One engine per daemon (held on `AppState`); one live recording at a time.
@@ -263,9 +277,14 @@ impl AudioEngine {
                 ));
             }
         }
-        let preserved_seq = match inner.as_ref() {
-            Some(active) if active.capture_id == capture_id => active.last_seq,
-            _ => 0,
+        // Both survive a re-arm for the same capture: the seq counter so
+        // replayed batches stay dropped, and the retired set so a segment
+        // closed before the watchdog can't be re-opened (and truncated) after.
+        let (preserved_seq, preserved_retired) = match inner.as_ref() {
+            Some(active) if active.capture_id == capture_id => {
+                (active.last_seq, active.retired.clone())
+            }
+            _ => (0, Retired::default()),
         };
 
         source.start()?;
@@ -273,12 +292,22 @@ impl AudioEngine {
         let shared = Arc::new(Shared {
             alive: AtomicBool::new(true),
             source_app: Mutex::new(None),
+            open_segment: Mutex::new(None),
         });
         let thread_shared = shared.clone();
+        let thread_retired = preserved_retired.clone();
         std::thread::Builder::new()
             .name("savi-capture-audio".into())
             .spawn(move || {
-                run_loop(source, cmd_rx, thread_shared, on_segment_closed, watchdog, liveness)
+                run_loop(
+                    source,
+                    cmd_rx,
+                    thread_shared,
+                    thread_retired,
+                    on_segment_closed,
+                    watchdog,
+                    liveness,
+                )
             })
             .map_err(|e| CaptureError::Unavailable(format!("audio thread spawn failed: {e}")))?;
 
@@ -287,8 +316,26 @@ impl AudioEngine {
             cmd_tx,
             shared,
             last_seq: preserved_seq,
+            retired: preserved_retired,
         });
         Ok(())
+    }
+
+    /// The segment the recorder currently has open for `capture_id` — `None`
+    /// when nothing is open, this capture is not the live one, or the engine
+    /// has no recording at all.
+    ///
+    /// This is what `playback-state` hands back as `openSegment`, and it is the
+    /// client's only way to notice that the segment it keeps re-asserting was
+    /// closed underneath it (liveness timeout, refused re-open). Without it the
+    /// client waits for its next real boundary — a pause or seek that may be
+    /// many minutes away — before anything is recorded again.
+    pub fn open_segment(&self, capture_id: &str) -> Option<String> {
+        let inner = self.inner.lock().unwrap();
+        inner
+            .as_ref()
+            .filter(|a| a.capture_id == capture_id)
+            .and_then(|a| a.shared.open_segment.lock().unwrap().clone())
     }
 
     /// Apply a playback-state batch. `seq` must be strictly increasing per
@@ -362,15 +409,18 @@ struct OpenSegment {
     writer: Option<WavWriter>,
 }
 
-/// Close the open segment (if any), report its final size, and RETIRE its id so
-/// a later `Begin` can never re-open — and truncate — it.
+/// Close the open segment (if any), report its final size, RETIRE its id so a
+/// later `Begin` can never re-open — and truncate — it, and clear the published
+/// open-segment so the client can see it is no longer being recorded.
 fn close_segment(
     open: &mut Option<OpenSegment>,
-    retired: &mut std::collections::HashSet<String>,
+    retired: &Retired,
+    shared: &Shared,
     on_closed: &SegmentClosed,
 ) {
     if let Some(seg) = open.take() {
-        retired.insert(seg.segment_id.clone());
+        retired.lock().unwrap().insert(seg.segment_id.clone());
+        *shared.open_segment.lock().unwrap() = None;
         let bytes = match seg.writer {
             Some(writer) => match writer.finalize() {
                 Ok(bytes) => bytes,
@@ -389,16 +439,16 @@ fn run_loop(
     mut source: Box<dyn CaptureSource>,
     cmd_rx: Receiver<Cmd>,
     shared: Arc<Shared>,
+    // Segments that have already been closed. A `Begin` naming one of these is
+    // REFUSED rather than honoured, because honouring it means
+    // `WavWriter::create` truncating a file that already holds audio — see the
+    // Begin arm below. Owned by `Active` so it outlives this thread.
+    retired: Retired,
     on_closed: SegmentClosed,
     watchdog: Duration,
     liveness: Duration,
 ) {
     let mut open: Option<OpenSegment> = None;
-    // Segments that have already been closed. A `Begin` naming one of these is
-    // REFUSED rather than honoured, because honouring it means
-    // `WavWriter::create` truncating a file that already holds audio — see the
-    // Begin arm below.
-    let mut retired: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut last_activity = Instant::now();
     // Last time the CLIENT said anything about segments. Distinct from
     // `last_activity`, which audio chunks also refresh — the tap keeps
@@ -443,7 +493,7 @@ fn run_loop(
                     // (recording resumes at the client's next real boundary,
                     // which carries a fresh id and an accurate media time);
                     // honouring it corrupts what was already captured.
-                    if retired.contains(&segment_id) {
+                    if retired.lock().unwrap().contains(&segment_id) {
                         eprintln!(
                             "savi: ignoring re-open of closed segment {segment_id} (its audio is already banked)"
                         );
@@ -454,7 +504,8 @@ fn run_loop(
                     }
                     // A genuinely new start implicitly closes the previous
                     // segment, so a lost segment-end self-heals.
-                    close_segment(&mut open, &mut retired, &on_closed);
+                    close_segment(&mut open, &retired, &shared, &on_closed);
+                    *shared.open_segment.lock().unwrap() = Some(segment_id.clone());
                     open = Some(OpenSegment {
                         segment_id,
                         path,
@@ -464,12 +515,12 @@ fn run_loop(
                     last_client_op = Instant::now();
                 }
                 Ok(Cmd::End) => {
-                    close_segment(&mut open, &mut retired, &on_closed);
+                    close_segment(&mut open, &retired, &shared, &on_closed);
                     last_activity = Instant::now();
                     last_client_op = Instant::now();
                 }
                 Ok(Cmd::Stop) | Err(TryRecvError::Disconnected) => {
-                    close_segment(&mut open, &mut retired, &on_closed);
+                    close_segment(&mut open, &retired, &shared, &on_closed);
                     shared.alive.store(false, Ordering::Relaxed);
                     source.stop();
                     return;
@@ -513,9 +564,13 @@ fn run_loop(
         }
         // Drop the segment without invoking the close callback: there is no
         // file, so there is no size to record and the manifest must not learn
-        // about a segment that never existed.
+        // about a segment that never existed. Not retired either — nothing was
+        // banked, so a later re-open would destroy nothing. The published state
+        // still has to say it is gone, or the client keeps believing this
+        // segment is being recorded when the directory beneath it vanished.
         if vanished {
             open = None;
+            *shared.open_segment.lock().unwrap() = None;
         }
         if open.is_some() && got_audio {
             last_activity = Instant::now();
@@ -534,7 +589,7 @@ fn run_loop(
                 "savi: no segment ops for {}s — closing the abandoned segment",
                 liveness.as_secs()
             );
-            close_segment(&mut open, &mut retired, &on_closed);
+            close_segment(&mut open, &retired, &shared, &on_closed);
             last_activity = Instant::now();
         }
 
@@ -961,6 +1016,103 @@ mod tests {
             recorded,
             std::fs::metadata(&path).unwrap().len(),
         );
+        engine.stop("cap1");
+    }
+
+    /// The retired set must survive a re-arm, or the truncation returns.
+    ///
+    /// The watchdog stops the tap and the next op spawns a FRESH engine thread.
+    /// If the retired set went with the old thread, the client's next keepalive
+    /// for a segment closed before the watchdog would re-open it — and
+    /// `WavWriter::create` would truncate a wav that already holds audio, which
+    /// is exactly the bug the set exists to prevent. This is reachable: the
+    /// liveness close (client quiet) is followed by the watchdog 10 minutes
+    /// later if the client stays quiet, and then by ops when it returns.
+    #[test]
+    fn a_re_armed_engine_still_refuses_segments_the_old_one_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = AudioEngine::new();
+        let path = dir.path().join("s0.wav");
+        let closed: Arc<Mutex<Vec<(String, u64)>>> = Arc::default();
+        let sink = {
+            let closed = closed.clone();
+            Arc::new(move |id: &str, b: u64| closed.lock().unwrap().push((id.to_string(), b)))
+        };
+
+        engine
+            .start_with_watchdog(
+                "cap1",
+                Box::new(EndlessSource { running: false }),
+                sink,
+                Duration::from_millis(50),
+            )
+            .unwrap();
+        assert!(engine
+            .apply_ops("cap1", 1, [EngineOp::Begin { segment_id: "s0".into(), path: path.clone() }])
+            .applied);
+        wait_for("s0 to record something", || {
+            std::fs::metadata(&path).map(|m| m.len() > WAV_HEADER_BYTES).unwrap_or(false)
+        });
+        assert!(engine.apply_ops("cap1", 2, [EngineOp::End]).applied);
+        // The close is asynchronous: read the size the ENGINE reported, not one
+        // sampled while it was still writing.
+        wait_for("s0 to close", || !closed.lock().unwrap().is_empty());
+        let banked = closed.lock().unwrap()[0].1;
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), banked);
+
+        // The watchdog stops the tap; the next op re-arms with a new thread.
+        wait_for("watchdog to fire", || !engine.status("cap1").0);
+        engine
+            .start("cap1", Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
+            .unwrap();
+
+        // A stale client re-asserts the segment the OLD thread closed.
+        assert!(engine
+            .apply_ops("cap1", 3, [EngineOp::Begin { segment_id: "s0".into(), path: path.clone() }])
+            .applied);
+        std::thread::sleep(Duration::from_millis(120));
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().len(),
+            banked,
+            "the re-armed engine forgot s0 was closed and truncated it"
+        );
+        assert_eq!(engine.open_segment("cap1"), None, "the refused segment is not open");
+        engine.stop("cap1");
+    }
+
+    /// The engine publishes what it is actually recording.
+    ///
+    /// This is the client's only way to discover that the segment it keeps
+    /// re-asserting was closed underneath it — without it, nothing is recorded
+    /// again until the client's next pause or seek, which may be many minutes
+    /// of watching away.
+    #[test]
+    fn the_open_segment_is_published_for_the_client() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = AudioEngine::new();
+        engine
+            .start("cap1", Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
+            .unwrap();
+        assert_eq!(engine.open_segment("cap1"), None, "nothing open before the first op");
+
+        let begin = |seq: u64, id: &str| {
+            engine.apply_ops(
+                "cap1",
+                seq,
+                [EngineOp::Begin { segment_id: id.into(), path: dir.path().join(format!("{id}.wav")) }],
+            )
+        };
+        assert!(begin(1, "s0").applied);
+        wait_for("s0 to be published", || engine.open_segment("cap1").as_deref() == Some("s0"));
+
+        // A new segment replaces it; an end clears it.
+        assert!(begin(2, "s1").applied);
+        wait_for("s1 to be published", || engine.open_segment("cap1").as_deref() == Some("s1"));
+        assert!(engine.apply_ops("cap1", 3, [EngineOp::End]).applied);
+        wait_for("the end to clear it", || engine.open_segment("cap1").is_none());
+
+        // Another capture's id never sees this one's state.
+        assert_eq!(engine.open_segment("other"), None);
         engine.stop("cap1");
     }
 
