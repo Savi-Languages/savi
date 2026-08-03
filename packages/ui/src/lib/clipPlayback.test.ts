@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   CLIP_TIMEOUT_MS,
+  ClipBytesCache,
   EpisodeAudioCache,
   fetchClip,
   playClip,
@@ -183,6 +184,78 @@ describe("EpisodeAudioCache", () => {
     ]);
     expect(results.map((r) => r.meta)).toEqual([null, null, null]);
     expect(bad).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("ClipBytesCache", () => {
+  const clip = (n: number) =>
+    ({ init: new Uint8Array([n]), fragments: new Uint8Array([n]), fragmentStartMs: n }) as never;
+
+  it("fetches one clip once, and shares an in-flight request", async () => {
+    // The point of the whole thing: the prefetch for the card on screen and
+    // the keypress that follows it must be ONE request. Racing them would put
+    // two ~98 KB fetches on the slow link this exists to work around.
+    const cache = new ClipBytesCache();
+    const load = vi.fn(async () => clip(1));
+    const key = ClipBytesCache.key("ep", 100, 200);
+    const [a, b] = await Promise.all([cache.get(key, load), cache.get(key, load)]);
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(a).toBe(b);
+    await cache.get(key, load); // and afterwards it is simply warm
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it("keys on the BOUNDS, not just the episode", async () => {
+    // Two lines from one episode are two different clips. Keying by episode
+    // would serve the wrong sentence — silently, and plausibly.
+    const cache = new ClipBytesCache();
+    const first = vi.fn(async () => clip(1));
+    const second = vi.fn(async () => clip(2));
+    await cache.get(ClipBytesCache.key("ep", 100, 200), first);
+    await cache.get(ClipBytesCache.key("ep", 300, 400), second);
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds only a few clips, evicting least-recently-used", async () => {
+    // ~98 KB each; a session's worth would be megabytes held for a keypress
+    // that mostly does not come.
+    const cache = new ClipBytesCache();
+    const load = vi.fn(async () => clip(0));
+    for (let i = 0; i < 6; i++) await cache.get(ClipBytesCache.key("ep", i, i + 1), load);
+    expect(load).toHaveBeenCalledTimes(6);
+    // The newest four survive; the first two were evicted and re-fetch.
+    await cache.get(ClipBytesCache.key("ep", 5, 6), load);
+    expect(load).toHaveBeenCalledTimes(6);
+    await cache.get(ClipBytesCache.key("ep", 0, 1), load);
+    expect(load).toHaveBeenCalledTimes(7);
+  });
+
+  it("re-reads recency on a hit, so a replayed clip is not evicted", async () => {
+    const cache = new ClipBytesCache();
+    const load = vi.fn(async () => clip(0));
+    for (let i = 0; i < 4; i++) await cache.get(ClipBytesCache.key("ep", i, i + 1), load);
+    await cache.get(ClipBytesCache.key("ep", 0, 1), load); // touch the oldest
+    await cache.get(ClipBytesCache.key("ep", 9, 10), load); // evicts key 1, not 0
+    expect(load).toHaveBeenCalledTimes(5);
+    await cache.get(ClipBytesCache.key("ep", 0, 1), load);
+    expect(load).toHaveBeenCalledTimes(5); // still warm
+  });
+
+  it("does not remember a failed fetch as 'no clip'", async () => {
+    // Same rule as the index probe: a transient failure must not make the
+    // line permanently spoken for the rest of the session.
+    const cache = new ClipBytesCache();
+    let live = false;
+    const load = vi.fn(async () => {
+      if (!live) throw new Error("offline");
+      return clip(1);
+    });
+    const key = ClipBytesCache.key("ep", 100, 200);
+    expect(await cache.get(key, load)).toBeNull();
+    live = true;
+    expect(await cache.get(key, load)).not.toBeNull();
+    expect(load).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -412,5 +485,25 @@ describe("playLineClip never hangs", () => {
     await vi.advanceTimersByTimeAsync(CLIP_TIMEOUT_MS + 100);
     await assertion;
     vi.useRealTimers();
+  });
+
+  it("uses a prefetched clip instead of fetching again", async () => {
+    // If the warm-up did not remove the fetch from the keypress path it
+    // bought nothing — it just moved ~98 KB of traffic earlier AND kept the
+    // wait. The stuck fetcher makes a second request impossible to miss: it
+    // would hang, and the timeout would fire.
+    const meta = {
+      init: new Uint8Array(),
+      index: { entries: [], timescale: 44100 },
+      totalSize: 0,
+      mediaEnd: 0,
+    };
+    const stuck = vi.fn(() => new Promise<never>(() => {})) as unknown as RangeFetcher;
+    // A prefetch that resolved to "not placeable" still SHORT-CIRCUITS —
+    // proving the fetcher was never consulted, without needing a live MSE.
+    await expect(
+      playLineClip(meta, stuck, 0, 1_000, Promise.resolve(null)),
+    ).rejects.toThrow(/not placeable/);
+    expect(stuck).not.toHaveBeenCalled();
   });
 });

@@ -16,7 +16,9 @@ import { useEngagementClock } from "../lib/useEngagementClock";
 import { primeVoices, speak, speechAvailable, stopSpeaking } from "../lib/speech";
 import {
   CLIP_MIME,
+  ClipBytesCache,
   EpisodeAudioCache,
+  fetchClip,
   isSupported,
   playLineClip,
   type PlayingClip,
@@ -218,6 +220,8 @@ export default function ReviewView({ onBack, embedded }: Props) {
   const sidecars = useMemo(() => new SidecarCache(episodes), [librarySignature]);
   // One index probe per episode per session; see clipPlayback.ts.
   const clipCache = useMemo(() => new EpisodeAudioCache(), []);
+  /** Bytes for the handful of clips around where the learner is. */
+  const clipBytes = useMemo(() => new ClipBytesCache(), []);
   const clipSupported = useMemo(() => isSupported(), []);
   /** The line text whose real audio is being fetched, so its play button can
    *  say so. Keyed by text rather than by card: the same line can back two
@@ -337,6 +341,41 @@ export default function ReviewView({ onBack, embedded }: Props) {
     [lines, resolvedSources],
   );
 
+  // ── Warm the clip the learner is about to ask for ─────────────────────
+  //
+  // The per-episode index probe was already warmed for the session, which left
+  // the clip's own bytes as the entire remaining wait — and on a Drive episode
+  // that is ~98 KB over a 9–112 KB/s link, measured at 1.5–1.8 s with
+  // `warmed: true`. Nothing about that is avoidable once the key is pressed;
+  // it is entirely avoidable BEFORE, because the card is on screen being read
+  // for several seconds first.
+  //
+  // Deliberately ONE card, not the session. The line on screen is the only one
+  // `o` can play, so this is a single request for the thing about to be asked
+  // for rather than speculation about twenty. On the slow links this exists to
+  // help, prefetching a whole session would compete with the very fetch the
+  // learner is waiting on.
+  const shownLine = phase.name === "review" ? presentedFor(phase.session).line : null;
+  const shownClipKey = shownLine
+    ? ClipBytesCache.key(shownLine.episode.id, shownLine.startMs, shownLine.endMs)
+    : null;
+  useEffect(() => {
+    if (!clipSupported || !shownLine || !shownClipKey) return;
+    void (async () => {
+      const fetchRange = episodeRangeFetcher(shownLine.episode);
+      const probe = await clipCache.get(shownLine.episode.id, fetchRange);
+      if (!probe.meta) return; // no index: playback will fall back to speech
+      // Failures are swallowed: this is speculative, and the keypress path
+      // reports its own errors. Warming must never surface as one.
+      void clipBytes.get(shownClipKey, () =>
+        fetchClip(probe.meta!, fetchRange, shownLine.startMs, shownLine.endMs),
+      );
+    })();
+    // `shownClipKey` identifies the clip; `shownLine` is a fresh object each
+    // render and would re-fire this on every keystroke.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shownClipKey, clipSupported, clipCache, clipBytes]);
+
   // ── Playing a word or a line IS an encounter ──────────────────────────
   //
   // Hearing counts. The review encounter written on rating records that the
@@ -432,6 +471,12 @@ export default function ReviewView({ onBack, embedded }: Props) {
             fetchRange,
             line.startMs,
             line.endMs,
+            // Share the prefetch rather than racing it: if the warm-up for
+            // this exact clip is still in flight, await THAT request instead
+            // of opening a second one on the same slow link.
+            clipBytes.get(ClipBytesCache.key(line.episode.id, line.startMs, line.endMs), () =>
+              fetchClip(meta, fetchRange, line.startMs, line.endMs),
+            ),
           );
           // Timing, because "it takes about five seconds" is not something the
           // code can answer from the outside: the index probe and the clip
@@ -472,7 +517,7 @@ export default function ReviewView({ onBack, embedded }: Props) {
         }
       })();
     },
-    [lang, recordPlay, clipCache, clipSupported],
+    [lang, recordPlay, clipCache, clipBytes, clipSupported],
   );
 
   // The rating you just gave, held back until you move on.

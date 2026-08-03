@@ -169,6 +169,63 @@ export async function fetchClip(
   return { init: meta.init, fragments: bytes, fragmentStartMs: range.fragmentStartMs };
 }
 
+/** How many clips' bytes to keep. A card on screen plus the couple just
+ *  played — enough that re-pressing `o`, or an Again re-queue coming back
+ *  around, is instant, without holding a session's worth of audio (~98 KB
+ *  each) in memory. */
+const CLIP_CACHE_SIZE = 4;
+
+/**
+ * Clip bytes already fetched, keyed by episode + bounds.
+ *
+ * The index probe is cached per episode, but the CLIP itself was fetched fresh
+ * on every press — and on a Drive episode that is the whole cost: ~98 KB over
+ * a 9–112 KB/s link, measured at 1.5–1.8 s with the index already warm. The
+ * bytes are immutable for a given (episode, start, end), so the only reason
+ * to fetch them twice is that nobody kept them.
+ *
+ * Keeping this separate from `EpisodeAudioCache` because the lifetimes differ:
+ * an episode's index is worth holding for the session, a specific clip's bytes
+ * only until the learner has moved a few cards past it.
+ */
+export class ClipBytesCache {
+  private readonly entries = new Map<string, Promise<ClipBytes | null>>();
+
+  /** NUL as the separator, deliberately: an episode id is a library-relative
+   *  PATH ("GO! Vive a tu manera/S01E03 Episodio 3") and may contain any
+   *  printable character a title does, so a visible delimiter could be forged
+   *  by a title and collide two different clips onto one key. */
+  static key(episodeId: string, startMs: number, endMs: number): string {
+    return `${episodeId}\u0000${startMs}\u0000${endMs}`;
+  }
+
+  /** Fetch once per (episode, bounds). Concurrent callers — the prefetch and
+   *  an impatient keypress — share the one request rather than racing. */
+  get(key: string, load: () => Promise<ClipBytes | null>): Promise<ClipBytes | null> {
+    const hit = this.entries.get(key);
+    if (hit) {
+      // Refresh recency: re-inserting moves it to the end of Map order, which
+      // is the eviction order below.
+      this.entries.delete(key);
+      this.entries.set(key, hit);
+      return hit;
+    }
+    const task = load().catch(() => {
+      // A failed fetch must not be remembered as "no clip" — the next press
+      // should try again, exactly as the index probe does.
+      this.entries.delete(key);
+      return null;
+    });
+    this.entries.set(key, task);
+    while (this.entries.size > CLIP_CACHE_SIZE) {
+      const oldest = this.entries.keys().next();
+      if (oldest.done) break;
+      this.entries.delete(oldest.value);
+    }
+    return task;
+  }
+}
+
 function onceEvent(target: EventTarget, name: string): Promise<void> {
   return new Promise((resolve) => target.addEventListener(name, () => resolve(), { once: true }));
 }
@@ -322,9 +379,13 @@ export async function playLineClip(
   fetchRange: RangeFetcher,
   startMs: number,
   endMs: number,
+  cached?: Promise<ClipBytes | null>,
 ): Promise<PlayingClip> {
   const attempt = (async () => {
-    const clip = await fetchClip(meta, fetchRange, startMs, endMs);
+    // `cached` is a prefetch already in flight (or finished) for exactly these
+    // bounds. Awaiting it rather than re-fetching is the whole point: on a
+    // Drive episode the byte fetch IS the wait.
+    const clip = await (cached ?? fetchClip(meta, fetchRange, startMs, endMs));
     if (!clip) throw new Error("clip not placeable");
     return playClip(clip, startMs, endMs);
   })();
