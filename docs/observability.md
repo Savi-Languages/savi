@@ -191,7 +191,8 @@ builders and whoever they hand a build to, so every session genuinely is a test
 session. Doing it in code rather than by listing account ids in the PostHog UI
 means a new tester is covered the moment they sign in.
 
-> **Remove this at launch.** Left in, every real user is tagged internal and
+> **Remove this at launch — [SV-42](https://linear.app/tianxiao-cao/issue/SV-42).**
+> Left in, every real user is tagged internal and
 > every insight reads zero — a failure that looks like "nobody uses the app"
 > rather than like a bug, which is the kind that survives a long time. It lives
 > in `markInternalPreRelease()` in each host's `posthog.ts`, deliberately as a

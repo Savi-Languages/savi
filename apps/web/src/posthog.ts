@@ -59,10 +59,9 @@ if (analyticsOn) {
  * Doing it here rather than by listing account ids in the PostHog UI means a
  * new tester is covered the moment they sign in, with nothing to remember.
  *
- * REMOVE AT LAUNCH. Left in, it would tag every real user as internal and
- * every insight would read zero — a failure that looks like "nobody uses the
- * app" rather than like a bug. Tracked in Linear under the release-publication
- * project; see docs/observability.md.
+ * REMOVE AT LAUNCH — SV-42. Left in, it would tag every real user as internal
+ * and every insight would read zero, a failure that looks like "nobody uses
+ * the app" rather than like a bug. See docs/observability.md.
  */
 export function markInternalPreRelease(): void {
   if (!analyticsOn) return;
