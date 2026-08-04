@@ -795,55 +795,7 @@ mod tests {
     /// of `call_cloud` would assume rather than exercise. Serves exactly one
     /// request, then the thread ends.
     fn fake_cloud(body: serde_json::Value) -> String {
-        use std::io::{Read, Write};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        std::thread::spawn(move || {
-            let Ok((mut stream, _)) = listener.accept() else { return };
-            // Read the WHOLE request — headers, then exactly Content-Length
-            // bytes — before replying. Responding after a single read races the
-            // client's write: closing early resets the connection mid-send and
-            // the call fails for reasons that have nothing to do with the test.
-            let mut req = Vec::new();
-            let mut buf = [0u8; 1024];
-            let body_start = loop {
-                match stream.read(&mut buf) {
-                    Ok(0) => break None,
-                    Ok(n) => {
-                        req.extend_from_slice(&buf[..n]);
-                        if let Some(i) = req.windows(4).position(|w| w == b"\r\n\r\n") {
-                            break Some(i + 4);
-                        }
-                    }
-                    Err(_) => break None,
-                }
-            };
-            if let Some(start) = body_start {
-                let headers = String::from_utf8_lossy(&req[..start]).to_ascii_lowercase();
-                let len = headers
-                    .split("content-length:")
-                    .nth(1)
-                    .and_then(|rest| rest.split(['\r', '\n']).next())
-                    .and_then(|v| v.trim().parse::<usize>().ok())
-                    .unwrap_or(0);
-                while req.len() - start < len {
-                    match stream.read(&mut buf) {
-                        Ok(0) | Err(_) => break,
-                        Ok(n) => req.extend_from_slice(&buf[..n]),
-                    }
-                }
-            }
-            let payload = body.to_string();
-            let _ = stream.write_all(
-                format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
-                     Content-Length: {}\r\nConnection: close\r\n\r\n{payload}",
-                    payload.len()
-                )
-                .as_bytes(),
-            );
-        });
-        base
+        crate::test_http::one_shot_json_cloud(move |_req| body.to_string())
     }
 
     fn cached_files(dir: &std::path::Path) -> Vec<String> {

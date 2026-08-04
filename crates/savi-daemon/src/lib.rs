@@ -3142,4 +3142,7 @@ fn short_hash(s: &str) -> String {
 }
 
 #[cfg(test)]
+mod test_http;
+
+#[cfg(test)]
 mod tests;
