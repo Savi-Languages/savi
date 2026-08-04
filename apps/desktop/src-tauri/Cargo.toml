@@ -27,6 +27,10 @@ tauri-plugin-http = "2"
 # Open the Google Drive OAuth consent URL in the SYSTEM browser (Google blocks
 # consent inside embedded webviews).
 tauri-plugin-opener = "2"
+# Native error dialogs for capture faults (disk full, library unwritable).
+# Rust-side only — the webview never calls it, so it needs no capability entry:
+# a recording that has stopped must reach the user even if no window is open.
+tauri-plugin-dialog = "2"
 # One-time background fetch of the whisper model (the daemon stays
 # network-silent by design, so this lives in the shell).
 ureq = "2"

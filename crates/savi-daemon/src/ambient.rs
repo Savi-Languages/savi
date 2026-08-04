@@ -865,6 +865,7 @@ mod tests {
             ),
             browser_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
             self_audio_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
+            fault_sink: Default::default(),
         })
     }
 

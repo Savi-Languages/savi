@@ -86,6 +86,7 @@ fn make_state_with_factory(library_dir: PathBuf, tap_factory: TapFactory) -> Arc
         tap_hub: inert_hub(),
         browser_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
         self_audio_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
+        fault_sink: Default::default(),
     })
 }
 
@@ -1142,6 +1143,7 @@ async fn explain_relays_the_owner_jwt_to_the_cloud() {
         tap_hub: inert_hub(),
         browser_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
         self_audio_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
+        fault_sink: Default::default(),
     });
     state.trust.install(&test_keys::jwks(), "owner-1").unwrap();
     let env = TestEnv { state, _library: Some(library) };
@@ -3228,4 +3230,49 @@ async fn orphan_sweep_releases_an_empty_session() {
     manager.backdate_activity(&capture_id, std::time::Duration::from_secs(7200));
     sweep_orphan_captures(&env.state, std::time::Duration::from_secs(3600)).await;
     assert!(!manager.is_active(&capture_id), "empty session released");
+}
+
+/// One alert per burst, not one per failed write.
+///
+/// A full disk fails EVERY write and the tap delivers audio continuously, so
+/// the unrate-limited fault rate is tens per second — and the desktop sink is a
+/// modal dialog. An alert the user has to dismiss forty times is worse than no
+/// alert at all. The limit lives in the daemon so every producer inherits it
+/// and it can be tested without a UI.
+#[tokio::test]
+async fn capture_faults_are_rate_limited_before_they_reach_the_user() {
+    let env = test_env();
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    {
+        let seen = seen.clone();
+        env.state.set_fault_sink(Arc::new(move |f| seen.lock().unwrap().push(f.title)));
+    }
+
+    for i in 0..40 {
+        env.state.report_fault(crate::CaptureFault {
+            title: format!("disk full #{i}"),
+            detail: "…".into(),
+        });
+    }
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 1, "a burst of failures is one piece of news: {seen:?}");
+    assert_eq!(seen[0], "disk full #0", "and it is the FIRST one — the rest are the same news");
+}
+
+/// Installing a sink is idempotent: the first shell to claim the channel keeps
+/// it, so a second install cannot silently redirect the user's alerts.
+#[tokio::test]
+async fn the_fault_sink_is_installed_once() {
+    let env = test_env();
+    let first: Arc<Mutex<u32>> = Arc::default();
+    let second: Arc<Mutex<u32>> = Arc::default();
+    {
+        let (a, b) = (first.clone(), second.clone());
+        env.state.set_fault_sink(Arc::new(move |_| *a.lock().unwrap() += 1));
+        env.state.set_fault_sink(Arc::new(move |_| *b.lock().unwrap() += 1));
+    }
+    env.state
+        .report_fault(crate::CaptureFault { title: "x".into(), detail: "y".into() });
+    assert_eq!(*first.lock().unwrap(), 1);
+    assert_eq!(*second.lock().unwrap(), 0);
 }

@@ -159,7 +159,37 @@ pub struct AppState {
     /// ambient must record nothing at all. Set by `POST /v2/ambient/self-audio`
     /// — see `note_self_audio`.
     pub self_audio_busy_until_ms: std::sync::atomic::AtomicI64,
+    /// Where a capture that CANNOT WRITE gets announced. Installed by the
+    /// desktop shell (see [`AppState::set_fault_sink`]); unset in tests and in
+    /// a headless daemon, where the message only reaches stderr.
+    fault_sink: std::sync::OnceLock<FaultSink>,
 }
+
+/// A capture failure the user has to know about, phrased for them rather than
+/// for a log.
+///
+/// These are the failures that cost recording and cannot be retried into
+/// existence: the disk filled, the library directory went away. A capture that
+/// hits one goes on *looking* like it is recording — the extension shows
+/// "recording", the tap keeps running — while every sample is discarded. The
+/// founder lost an episode to exactly that, and the only trace was one stderr
+/// line per audio chunk in a terminal nobody was watching.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CaptureFault {
+    /// One line, dialog-title length.
+    pub title: String,
+    /// What happened, and what it cost.
+    pub detail: String,
+}
+
+/// Announces a [`CaptureFault`] to the user. The desktop shell shows a native
+/// error dialog and bounces the dock icon.
+pub type FaultSink = Arc<dyn Fn(CaptureFault) + Send + Sync>;
+
+/// A full disk fails EVERY write, and the tap delivers audio continuously — so
+/// the raw fault rate is tens per second. One alert per this window; the rest
+/// are the same news.
+const FAULT_QUIET: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// How long one watched line vouches for the browser. Subtitle lines can be
 /// many seconds apart (a quiet scene, a pause to look a word up), so this is
@@ -194,6 +224,36 @@ impl AppState {
     ///
     /// The webview has to tell us: Web Speech synthesis happens entirely
     /// inside the page and never touches the daemon or the network.
+    /// Install the user-facing alert channel. Idempotent; first call wins.
+    ///
+    /// Rate-limits here rather than in the shell, so every producer gets the
+    /// same protection and it can be tested without a UI: a full disk fails
+    /// every write, so the unlimited rate is a dialog per audio chunk.
+    pub fn set_fault_sink(&self, sink: FaultSink) {
+        let last: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+        let limited: FaultSink = Arc::new(move |fault: CaptureFault| {
+            {
+                let mut last = last.lock().unwrap();
+                if last.is_some_and(|t| t.elapsed() < FAULT_QUIET) {
+                    return;
+                }
+                *last = Some(std::time::Instant::now());
+            }
+            sink(fault);
+        });
+        self.audio_engine.set_fault_sink(limited.clone());
+        let _ = self.fault_sink.set(limited);
+    }
+
+    /// Announce a capture fault. Always logged; shown to the user only when a
+    /// shell has installed a sink.
+    pub fn report_fault(&self, fault: CaptureFault) {
+        eprintln!("savi: CAPTURE FAULT — {}: {}", fault.title, fault.detail);
+        if let Some(sink) = self.fault_sink.get() {
+            sink(fault);
+        }
+    }
+
     pub fn note_self_audio(&self, playing: bool) {
         let until =
             if playing { savi_core::event::now_ms() + SELF_AUDIO_GRACE_MS } else { 0 };
@@ -300,6 +360,7 @@ impl AppState {
             tap_hub,
             browser_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
             self_audio_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
+            fault_sink: Default::default(),
         }))
     }
 
@@ -2629,7 +2690,23 @@ async fn finish_capture_session(
                 "totalLines": total_lines,
             }))
         }
-        Err(e) => Err(e.into()),
+        Err(e) => {
+            // The end of a watch session is the worst place to fail quietly:
+            // the recording is over, the episode is not in the library, and the
+            // only signal is a toast in a browser tab the user has probably
+            // already closed. Stitching writes the take and the deliverable, so
+            // a full disk lands here as readily as it does mid-capture.
+            state.report_fault(CaptureFault {
+                title: "Savi couldn't save this episode".into(),
+                detail: format!(
+                    "The recording finished but could not be written to your library ({e}). \
+                     The captured audio is still in Savi's working folder, so freeing space and \
+                     watching the episode again will recover it — but it is not in your library \
+                     yet.",
+                ),
+            });
+            Err(e.into())
+        }
     }
 }
 

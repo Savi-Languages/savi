@@ -221,11 +221,20 @@ struct Active {
 #[derive(Default)]
 pub struct AudioEngine {
     inner: Mutex<Option<Active>>,
+    /// User-facing alerts for writes that FAIL. Unset in tests and in a
+    /// headless daemon; the run loop then only logs.
+    fault: Mutex<Option<crate::FaultSink>>,
 }
 
 impl AudioEngine {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Where "this capture cannot write" is announced. Set once by
+    /// `AppState::set_fault_sink`; already rate-limited when it arrives.
+    pub fn set_fault_sink(&self, sink: crate::FaultSink) {
+        *self.fault.lock().unwrap() = Some(sink);
     }
 
     /// Start recording for `capture_id` with the given source. Idempotent for
@@ -296,6 +305,7 @@ impl AudioEngine {
         });
         let thread_shared = shared.clone();
         let thread_retired = preserved_retired.clone();
+        let thread_fault = self.fault.lock().unwrap().clone();
         std::thread::Builder::new()
             .name("savi-capture-audio".into())
             .spawn(move || {
@@ -304,6 +314,7 @@ impl AudioEngine {
                     cmd_rx,
                     thread_shared,
                     thread_retired,
+                    thread_fault,
                     on_segment_closed,
                     watchdog,
                     liveness,
@@ -435,6 +446,24 @@ fn close_segment(
     }
 }
 
+/// What the user can actually do about this error.
+///
+/// `ErrorKind::StorageFull` is still unstable, so the disk-full case is matched
+/// on the raw errno (ENOSPC = 28 on unix, ERROR_DISK_FULL = 112 on Windows).
+/// Worth the awkwardness: "no space left on device" buried in a Rust io::Error
+/// is not what a user reads, and a full disk is the one cause here they can fix
+/// themselves — it is what cost the founder an episode.
+pub fn remedy_for(e: &std::io::Error) -> &'static str {
+    let full = matches!(e.raw_os_error(), Some(28)) && cfg!(unix)
+        || matches!(e.raw_os_error(), Some(112)) && cfg!(windows);
+    if full {
+        "Your disk is full — free some space, then start the recording again."
+    } else {
+        "Check that Savi's library folder still exists and is writable, then start the \
+         recording again."
+    }
+}
+
 fn run_loop(
     mut source: Box<dyn CaptureSource>,
     cmd_rx: Receiver<Cmd>,
@@ -444,10 +473,24 @@ fn run_loop(
     // `WavWriter::create` truncating a file that already holds audio — see the
     // Begin arm below. Owned by `Active` so it outlives this thread.
     retired: Retired,
+    fault: Option<crate::FaultSink>,
     on_closed: SegmentClosed,
     watchdog: Duration,
     liveness: Duration,
 ) {
+    // A write that fails is not a hiccup to log and carry on from: the disk is
+    // full, or the library went away. Every later sample fails identically, so
+    // the segment is ABANDONED (rather than retried per chunk) and the user is
+    // told once. Before this, a full disk printed one line per audio chunk
+    // while the extension went on showing "recording" — an episode was lost
+    // that way, and nothing in the app ever said so.
+    let announce = |title: &str, detail: String| {
+        let f = crate::CaptureFault { title: title.to_string(), detail };
+        eprintln!("savi: CAPTURE FAULT — {}: {}", f.title, f.detail);
+        if let Some(sink) = &fault {
+            sink(f);
+        }
+    };
     let mut open: Option<OpenSegment> = None;
     let mut last_activity = Instant::now();
     // Last time the CLIENT said anything about segments. Distinct from
@@ -532,10 +575,15 @@ fn run_loop(
         // Bounded drain: a source with a deep backlog (or a test source that
         // is always ready) must not starve the command loop above.
         let mut got_audio = false;
-        // Set when the segment's directory has gone away underneath us. There
-        // is nothing to retry — every later chunk would fail identically — so
-        // the segment is abandoned rather than re-attempted per chunk.
+        // Set when the segment's file could not be created at all (the working
+        // dir went away, the disk is full). There is nothing to retry — every
+        // later chunk fails identically — so the segment is abandoned rather
+        // than re-attempted per chunk.
         let mut vanished = false;
+        // Set when audio was written and then a write failed part-way: unlike
+        // `vanished` there IS a file worth keeping, so the segment is closed
+        // normally rather than dropped.
+        let mut write_failed = false;
         for _ in 0..64 {
             let Some(chunk) = source.poll_chunk() else {
                 break;
@@ -552,15 +600,43 @@ fn run_loop(
                 None => match WavWriter::create(&seg.path, chunk.sample_rate_hz) {
                     Ok(writer) => seg.writer.insert(writer),
                     Err(e) => {
-                        eprintln!("savi: wav create failed for {}: {e}", seg.path.display());
-                        vanished |= e.kind() == std::io::ErrorKind::NotFound;
-                        continue;
+                        announce(
+                            "Savi can't record this episode",
+                            format!(
+                                "Couldn't create the audio file ({e}). Recording has stopped for \
+                                 this episode — anything you watch now is not being saved. \
+                                 {}",
+                                remedy_for(&e)
+                            ),
+                        );
+                        vanished = true;
+                        // Abandon the whole drain, not just this chunk: every
+                        // remaining one fails identically, and retrying 64
+                        // times per loop is 64 log lines saying one thing.
+                        break;
                     }
                 },
             };
             if let Err(e) = writer.append(&chunk.samples) {
-                eprintln!("savi: wav append failed for {}: {e}", seg.segment_id);
+                announce(
+                    "Savi stopped recording this episode",
+                    format!(
+                        "Couldn't write audio ({e}). What was captured up to this point is kept; \
+                         everything after it is not. {}",
+                        remedy_for(&e)
+                    ),
+                );
+                write_failed = true;
+                break; // as above — the rest of this drain fails the same way
             }
+        }
+        // A failed write ends the segment. Retrying per chunk cannot help — the
+        // condition is the disk, not the write — and continuing to hold it open
+        // would let `media_start + audio_ms * rate` claim coverage for audio
+        // that was never written.
+        if write_failed {
+            close_segment(&mut open, &retired, &shared, &on_closed);
+            last_activity = Instant::now();
         }
         // Drop the segment without invoking the close callback: there is no
         // file, so there is no size to record and the manifest must not learn
@@ -1114,6 +1190,66 @@ mod tests {
         // Another capture's id never sees this one's state.
         assert_eq!(engine.open_segment("other"), None);
         engine.stop("cap1");
+    }
+
+    /// A capture that cannot write TELLS somebody.
+    ///
+    /// The founder's disk filled during a recording. The extension went on
+    /// showing "recording", the tap went on running, and every sample was
+    /// discarded — the only trace was one stderr line per audio chunk, in a
+    /// terminal nobody was watching. The episode was gone before anyone knew.
+    #[test]
+    fn a_capture_that_cannot_write_raises_a_fault() {
+        let dir = tempfile::tempdir().unwrap();
+        let faults: Arc<Mutex<Vec<crate::CaptureFault>>> = Arc::default();
+        let engine = AudioEngine::new();
+        {
+            let faults = faults.clone();
+            engine.set_fault_sink(Arc::new(move |f| faults.lock().unwrap().push(f)));
+        }
+        engine
+            .start("cap1", Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
+            .unwrap();
+
+        // A path that cannot be created: its parent is a FILE, not a directory.
+        // Stands in for the full disk — same shape, and reproducible.
+        let blocker = dir.path().join("not-a-dir");
+        std::fs::write(&blocker, b"x").unwrap();
+        assert!(engine
+            .apply_ops(
+                "cap1",
+                1,
+                [EngineOp::Begin { segment_id: "s0".into(), path: blocker.join("s0.wav") }],
+            )
+            .applied);
+
+        wait_for("the fault to be raised", || !faults.lock().unwrap().is_empty());
+        std::thread::sleep(Duration::from_millis(120));
+        // ONCE. The tap delivers continuously and the drain reads 64 chunks a
+        // pass, so a per-chunk retry would raise this dozens of times a second
+        // — and the sink is a modal dialog.
+        assert_eq!(faults.lock().unwrap().len(), 1, "one failure, one alert");
+        let f = faults.lock().unwrap()[0].clone();
+        assert!(f.title.contains("can't record"), "title is for a person: {f:?}");
+        assert!(
+            f.detail.contains("not being saved") || f.detail.contains("is not"),
+            "the detail must say what it COST, not just what errored: {f:?}"
+        );
+        assert!(
+            f.detail.contains("start the recording again"),
+            "and what to do about it: {f:?}"
+        );
+        engine.stop("cap1");
+    }
+
+    /// The disk-full case says so, in words a person can act on.
+    #[test]
+    fn a_full_disk_is_named_as_a_full_disk() {
+        let enospc = std::io::Error::from_raw_os_error(28);
+        assert!(remedy_for(&enospc).contains("disk is full"), "{}", remedy_for(&enospc));
+        // Anything else gets the generic remedy rather than a wrong diagnosis.
+        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        assert!(remedy_for(&denied).contains("library folder"), "{}", remedy_for(&denied));
     }
 
     /// The compatibility contract with the stitcher: a WavWriter file must be
