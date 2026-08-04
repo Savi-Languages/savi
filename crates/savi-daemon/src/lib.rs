@@ -2434,20 +2434,23 @@ async fn post_capture_playback_state(
 
     // Register segment files up front (idempotent on segmentId), so even ops
     // the engine drops as stale never invent unregistered paths.
+    //
+    // Ids are namespaced by the session's resume generation: the client
+    // renumbers from `s0` on every `capture/start`, but the captureId is
+    // deterministic, so without this a re-entered episode's `s0` collides with
+    // the previous run's — same wav (truncated away) and the previous run's
+    // media time, which files the new audio under minutes already covered.
     let mut engine_ops = Vec::with_capacity(body.ops.len());
     for op in &body.ops {
         match op {
             capture_audio::WireSegmentOp::Start { segment } => {
-                let path = manager.begin_local_segment(
+                let (key, path) = manager.begin_local_segment(
                     &body.capture_id,
                     &segment.segment_id,
                     segment.media_time_ms,
                     segment.rate,
                 )?;
-                engine_ops.push(capture_audio::EngineOp::Begin {
-                    segment_id: segment.segment_id.clone(),
-                    path,
-                });
+                engine_ops.push(capture_audio::EngineOp::Begin { segment_id: key, path });
             }
             capture_audio::WireSegmentOp::End => engine_ops.push(capture_audio::EngineOp::End),
         }
@@ -2460,11 +2463,20 @@ async fn post_capture_playback_state(
     // but the engine consumes commands on its own thread — so this can still
     // lag by a poll for ops in THIS batch. The client only acts on it for
     // keepalives (a segment it asserted seconds ago), which is never in doubt.
+    //
+    // Reported in the CLIENT's numbering, not the namespaced key: the client
+    // compares this against its own `segmentId`, so answering `g2-s0` to a
+    // client that said `s0` would be a permanent mismatch — it would re-anchor,
+    // mismatch again, and shred the capture into fragments.
+    let open = state
+        .audio_engine
+        .open_segment(&body.capture_id)
+        .map(|key| manager.client_segment_id(&body.capture_id, &key));
     Ok(Json(serde_json::json!({
         "ok": outcome.applied,
         "staleSeq": !outcome.applied,
         "audio": if outcome.recording { "recording" } else { "idle" },
-        "openSegment": state.audio_engine.open_segment(&body.capture_id),
+        "openSegment": open,
     })))
 }
 

@@ -47,7 +47,7 @@ JSON body (`PlaybackStateBody`):
 
 ## Behaviour
 
-Each `segment-start` registers a `<segmentId>.wav` segment in the session manifest (`CaptureManager::begin_local_segment` — the daemon-owned analog of `chunk`'s first-chunk branch; idempotent on `segmentId`) and tells the capture-audio engine to route tap samples into that file; `segment-end` closes it. A `segment-start` implicitly closes any open segment, so a lost `segment-end` self-heals. Samples arriving with no open segment are dropped immediately — pause/seek gaps never enter the audio, and memory stays bounded across multi-hour sessions.
+Each `segment-start` registers a segment in the session manifest (`CaptureManager::begin_local_segment` — the daemon-owned analog of `chunk`'s first-chunk branch; idempotent on `segmentId` **within one run**, see the generation note below) and tells the capture-audio engine to route tap samples into that file; `segment-end` closes it. A `segment-start` implicitly closes any open segment, so a lost `segment-end` self-heals. Samples arriving with no open segment are dropped immediately — pause/seek gaps never enter the audio, and memory stays bounded across multi-hour sessions.
 
 The engine's 10-minute inactivity watchdog stops the tap when nothing is open (user paused and walked away); this route **re-arms** it (seq state preserved) when ops resume. Since 0.44.4 the re-arm asks the SESSION, not the engine — `CaptureManager::audio_hint` answers from the audio intent + browser hint persisted in `manifest.json` at [`capture/start`](./post-capture-start.md) — so it also covers a session whose recorder died with a previous daemon process (see below). Sessions whose audio was never armed (`audio: false` / legacy / unavailable at start) accept ops as a no-op (`audio: "off"`) so the extension's send loop needs no special-casing.
 
@@ -187,3 +187,33 @@ Three things this deliberately does NOT do:
 Independently, the extension caps a segment at **5 minutes of media time** and
 re-anchors. That bounds what any *undetected* divergence can cost, and stops
 `media_start + audio_ms * rate` extrapolating across a 40-minute segment.
+
+## Segment ids are namespaced per resume (0.44.6)
+
+The client builds a fresh segmenter on every [`capture/start`](./post-capture-start.md),
+numbering from `s0`. The captureId is deterministic, so re-entering an episode
+**resumes the same session** — and `begin_local_segment` is idempotent on
+`segmentId`, so the new run's `s0` used to *be* the old run's `s0`: same wav
+file (truncated away by `WavWriter::create`) and, worse, the old run's
+`mediaTimeMs`.
+
+Observed on a real 47-minute episode watched in two sittings with a Netflix
+back-out in the middle: 11 minutes of the second sitting were filed under the
+first sitting's timestamps — audio that did not belong there, over minutes
+already covered — and the 15 minutes actually watched (18:42 → 33:42) were
+covered by nothing at all.
+
+The session now carries a `segmentGeneration`, incremented by every `start`
+that resumes rather than creates. `CaptureManager` maps the client's id to
+`g<N>-<segmentId>` (generation 0 is verbatim, so fresh captures and every
+manifest written before this are unchanged). The mapping lives in the manager,
+not the routes, so a caller cannot forget it.
+
+**The reply still speaks the client's numbering.** `openSegment` is translated
+back before it is sent: the client compares it against its own `segmentId`, so
+answering `g1-s0` to a client that said `s0` would read as a permanent
+mismatch — it would re-anchor, mismatch again, and shred the capture into
+fragments. There is a test that fails on exactly that leak.
+
+Applies to [`capture/chunk`](./post-capture-chunk.md) too, which has the same
+collision on its append path.

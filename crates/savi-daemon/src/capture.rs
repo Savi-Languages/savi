@@ -136,6 +136,40 @@ pub struct CaptureSession {
     /// Browser-family hint from `capture/start`, kept for the same reason: a
     /// re-arm has to rebuild the same narrowed tap.
     pub browser: Option<String>,
+    /// How many times this session has been RESUMED — see [`segment_key`].
+    ///
+    /// The extension numbers segments from `s0` on every `capture/start`, but
+    /// the captureId is deterministic, so re-entering an episode resumes this
+    /// same session. Without a generation, session 2's `s0` is session 1's
+    /// `s0`: same wav file (truncated away) and, worse, session 1's media
+    /// time, so the new audio is filed under minutes that were already
+    /// covered while the minutes actually watched land nowhere.
+    pub segment_generation: u32,
+}
+
+/// The manifest key for a client-supplied `segment_id` in a given generation.
+///
+/// Generation 0 is verbatim, so a fresh capture (and every manifest written
+/// before generations existed) is unchanged on disk.
+pub fn segment_key(generation: u32, segment_id: &str) -> String {
+    if generation == 0 {
+        segment_id.to_string()
+    } else {
+        format!("g{generation}-{segment_id}")
+    }
+}
+
+/// Inverse of [`segment_key`] — the id the CLIENT knows this segment by.
+///
+/// Required, not cosmetic: `playback-state` reports the open segment back, and
+/// the client compares it against its own id. Answer `g2-s0` to a client that
+/// said `s0` and it sees a permanent mismatch, re-anchors, gets another
+/// mismatch, and shreds the capture into fragments.
+pub fn client_segment_id(generation: u32, key: &str) -> String {
+    if generation == 0 {
+        return key.to_string();
+    }
+    key.strip_prefix(&format!("g{generation}-")).unwrap_or(key).to_string()
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -209,6 +243,11 @@ struct Manifest {
     audio: Option<bool>,
     #[serde(default)]
     browser: Option<String>,
+    /// Resume counter — see [`CaptureSession::segment_generation`]. Defaults to
+    /// 0 so a manifest written before generations existed keeps its verbatim
+    /// segment ids.
+    #[serde(default)]
+    segment_generation: u32,
 }
 
 impl Manifest {
@@ -225,6 +264,7 @@ impl Manifest {
             lang: session.lang.clone(),
             audio: session.audio,
             browser: session.browser.clone(),
+            segment_generation: session.segment_generation,
             subtitles: session
                 .subtitles
                 .as_ref()
@@ -278,6 +318,7 @@ impl Manifest {
             subtitles: self.subtitles.map(|s| (s.content, s.format)),
             audio: self.audio,
             browser: self.browser,
+            segment_generation: self.segment_generation,
         }
     }
 }
@@ -446,6 +487,10 @@ impl CaptureManager {
         if let Some(session) = sessions.get_mut(&capture_id) {
             session.audio = audio;
             session.browser = browser;
+            // A new `start` means a new segmenter on the client, numbering from
+            // s0 again. Bump the generation so those ids cannot land on the
+            // previous run's segments.
+            session.segment_generation += 1;
             write_manifest(session)?;
             return Ok(capture_id);
         }
@@ -458,6 +503,7 @@ impl CaptureManager {
                     let mut session = manifest.into_session(dir);
                     session.audio = audio;
                     session.browser = browser;
+                    session.segment_generation += 1; // see the in-memory branch
                     write_manifest(&session)?;
                     sessions.insert(capture_id.clone(), session);
                     return Ok(capture_id);
@@ -480,6 +526,7 @@ impl CaptureManager {
             subtitles: None,
             audio,
             browser,
+            segment_generation: 0,
         };
         write_manifest(&session)?;
         sessions.insert(capture_id.clone(), session);
@@ -500,6 +547,13 @@ impl CaptureManager {
         (session.audio == Some(true)).then(|| session.browser.clone())
     }
 
+    /// This session's resume counter, for [`segment_key`] /
+    /// [`client_segment_id`]. `0` for an unknown session, which is also the
+    /// identity transform — an unknown id is about to 404 anyway.
+    pub fn segment_generation(&self, capture_id: &str) -> u32 {
+        self.sessions.lock().unwrap().get(capture_id).map_or(0, |s| s.segment_generation)
+    }
+
     /// First chunk of a segment creates it (recording mediaTimeMs + rate);
     /// later chunks with the same segment_id append bytes. The manifest is
     /// rewritten after every chunk so a restart recovers the exact byte/rate
@@ -515,16 +569,19 @@ impl CaptureManager {
         let mut sessions = self.sessions.lock().unwrap();
         let session = sessions.get_mut(capture_id).ok_or(CaptureError::UnknownSession)?;
 
-        let existing = session.segments.iter_mut().find(|s| s.segment_id == segment_id);
+        // Namespaced like `begin_local_segment`: a resumed session's `s0` must
+        // not append into the previous run's file.
+        let key = segment_key(session.segment_generation, segment_id);
+        let existing = session.segments.iter_mut().find(|s| s.segment_id == key);
         let path = match existing {
             Some(meta) => {
                 meta.bytes += bytes.len() as u64;
                 meta.path.clone()
             }
             None => {
-                let path = session.dir.join(format!("{segment_id}.webm"));
+                let path = session.dir.join(format!("{key}.webm"));
                 session.segments.push(SegmentMeta {
-                    segment_id: segment_id.to_string(),
+                    segment_id: key.clone(),
                     media_time_ms,
                     rate,
                     path: path.clone(),
@@ -547,29 +604,39 @@ impl CaptureManager {
     /// path; idempotent on `segment_id`. Wav and webm segments coexist in one
     /// session — the manifest stores bare filenames and the stitcher measures
     /// files with ffmpeg, format-agnostically.
+    /// `segment_id` is the CLIENT's id; the returned key is what the manifest
+    /// and the engine use. Namespacing happens HERE rather than at the call
+    /// site, so a caller cannot forget it and silently reopen the previous
+    /// run's segment.
     pub fn begin_local_segment(
         &self,
         capture_id: &str,
         segment_id: &str,
         media_time_ms: i64,
         rate: f32,
-    ) -> Result<PathBuf, CaptureError> {
+    ) -> Result<(String, PathBuf), CaptureError> {
         let mut sessions = self.sessions.lock().unwrap();
         let session = sessions.get_mut(capture_id).ok_or(CaptureError::UnknownSession)?;
         self.stamp(capture_id);
-        if let Some(meta) = session.segments.iter().find(|s| s.segment_id == segment_id) {
-            return Ok(meta.path.clone());
+        let key = segment_key(session.segment_generation, segment_id);
+        if let Some(meta) = session.segments.iter().find(|s| s.segment_id == key) {
+            return Ok((key, meta.path.clone()));
         }
-        let path = session.dir.join(format!("{segment_id}.wav"));
+        let path = session.dir.join(format!("{key}.wav"));
         session.segments.push(SegmentMeta {
-            segment_id: segment_id.to_string(),
+            segment_id: key.clone(),
             media_time_ms,
             rate,
             path: path.clone(),
             bytes: 0,
         });
         write_manifest(session)?;
-        Ok(path)
+        Ok((key, path))
+    }
+
+    /// The id the CLIENT knows a manifest key by, for this session.
+    pub fn client_segment_id(&self, capture_id: &str, key: &str) -> String {
+        client_segment_id(self.segment_generation(capture_id), key)
     }
 
     /// Record the final size of a daemon-recorded segment once its wav file
@@ -1580,6 +1647,65 @@ mod tests {
         CaptureManager { sessions: Mutex::new(HashMap::new()), activity: Mutex::new(HashMap::new()), root: root.join(".capture") }
     }
 
+    /// A restarted capture must not inherit the previous session's media times.
+    ///
+    /// The extension builds a fresh `Segmenter` on every `start()`, and its ids
+    /// restart at `s0`. The daemon keys sessions by a DETERMINISTIC captureId,
+    /// so re-entering an episode resumes the same session — manifest and all —
+    /// and `begin_local_segment` is idempotent on `segmentId`, returning the
+    /// existing entry with the media time the FIRST session gave it.
+    ///
+    /// So session 2's `s0` gets session 1's wav path (overwriting its audio,
+    /// since `WavWriter::create` truncates) while keeping session 1's
+    /// `mediaTimeMs`. The take then files session-2 audio under first-session
+    /// timestamps: the minutes actually watched land nowhere, and the minutes
+    /// already covered are claimed twice with the wrong sound.
+    #[test]
+    fn a_restarted_capture_does_not_inherit_the_previous_sessions_media_times() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mgr = manager_at(tmp.path());
+
+        // Session 1: the opening of the episode.
+        let id = mgr
+            .start("netflix:ep".into(), None, None, None, None, Some(true), None)
+            .unwrap();
+        let (first_key, first_path) = mgr.begin_local_segment(&id, "s0", 0, 1.0).unwrap();
+        assert_eq!(first_key, "s0", "a fresh capture keeps the client's ids verbatim");
+        // It finishes when the user backs out. The working dir survives,
+        // because the extension restarted the capture while the (slow) finish
+        // was still running — see `reclaim_working_dir`.
+        let _ = mgr.take(&id).unwrap();
+
+        // Session 2: re-entering resumes the SAME capture, and the extension's
+        // segment numbering has restarted — so this `s0` is a different
+        // segment, 18:42 into the episode.
+        let id2 = mgr
+            .start("netflix:ep".into(), None, None, None, None, Some(true), None)
+            .unwrap();
+        assert_eq!(id2, id, "the captureId is deterministic, so the session resumes");
+        let (second_key, second_path) = mgr.begin_local_segment(&id2, "s0", 1_122_000, 1.0).unwrap();
+        assert_ne!(second_key, first_key, "the resumed run's ids are namespaced apart");
+        assert_ne!(
+            second_path, first_path,
+            "session 2's segment must not write into session 1's wav — that truncates it away"
+        );
+        // The client still calls it `s0`, and must be told so — `playback-state`
+        // reports the open segment back and the client compares ids.
+        assert_eq!(mgr.client_segment_id(&id2, &second_key), "s0");
+
+        let session = mgr.take(&id2).unwrap();
+        let new = session.segments.iter().find(|s| s.segment_id == second_key).unwrap();
+        assert_eq!(
+            new.media_time_ms, 1_122_000,
+            "the segment must carry the media time it was actually recorded at, not the \
+             previous session's; otherwise this audio is filed under the wrong minutes"
+        );
+        // Session 1's segment is still there, still pointing at its own audio.
+        let old = session.segments.iter().find(|s| s.segment_id == first_key).unwrap();
+        assert_eq!(old.media_time_ms, 0);
+        assert_eq!(old.path, first_path);
+    }
+
     #[test]
     fn manifest_round_trips_through_a_fresh_manager_reload() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1643,7 +1769,12 @@ mod tests {
         let session = mgr.take(&id1).unwrap();
         assert_eq!(session.segments.len(), 2, "resume appended, did not reset");
         assert_eq!(session.segments[0].segment_id, "seg0");
-        assert_eq!(session.segments[1].segment_id, "seg1");
+        // The resumed run's ids are namespaced by generation. The client
+        // renumbers from scratch on every start, so taking its ids verbatim
+        // would have made this second `seg1` collide with a first-run `seg1` —
+        // inheriting its media time and truncating its audio.
+        assert_eq!(session.segments[1].segment_id, "g1-seg1");
+        assert_eq!(session.segments[1].media_time_ms, 10_000);
     }
 
     #[test]

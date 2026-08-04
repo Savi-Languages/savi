@@ -2116,6 +2116,84 @@ async fn playback_state_reports_which_segment_is_open() {
     assert!(cleared, "a closed segment must not still be reported as open");
 }
 
+/// After a resume, segments are namespaced apart — but the client is still
+/// answered in ITS numbering.
+///
+/// The extension renumbers from `s0` on every `capture/start`, so a re-entered
+/// episode's `s0` used to land on the previous run's segment: same wav, and the
+/// previous run's media time. A real 47-minute episode came out with 11 minutes
+/// of the second sitting filed under the first sitting's timestamps, and a
+/// 15-minute hole where that audio belonged.
+///
+/// The reply must NOT leak the namespaced key. The client compares
+/// `openSegment` against its own `segmentId`; answering `g1-s0` to a client
+/// that said `s0` is a permanent mismatch, so it would re-anchor every few
+/// seconds and shred the capture into fragments.
+#[tokio::test]
+async fn a_resumed_capture_namespaces_segments_but_answers_in_client_ids() {
+    let env = capture_test_env();
+    let start = || {
+        post_json(
+            "/v2/capture/start",
+            serde_json::json!({ "episodeId": "netflix:resume-seg", "audio": true }),
+        )
+    };
+    let (_, body) = send(&env, start()).await;
+    let capture_id = body["captureId"].as_str().unwrap().to_string();
+
+    let seg = |seq: u64, media: i64| {
+        post_json(
+            "/v2/capture/playback-state",
+            serde_json::json!({
+                "captureId": capture_id,
+                "seq": seq,
+                "ops": [{"op": "segment-start", "segment": {"segmentId": "s0", "mediaTimeMs": media, "rate": 1.0}}]
+            }),
+        )
+    };
+
+    // First sitting: the opening of the episode.
+    let (status, body) = send(&env, seg(1, 0)).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+
+    // The user backs out and comes straight back in: same episode, so the same
+    // captureId resumes — and the extension's numbering has restarted at s0.
+    let (_, body) = send(&env, start()).await;
+    assert_eq!(body["captureId"], capture_id.as_str());
+    let (status, body) = send(&env, seg(2, 1_122_000)).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+
+    let manifest_path = capture::CaptureManager::global(&env.state.config.library_dir)
+        .root()
+        .join(&capture_id)
+        .join("manifest.json");
+    let manifest: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
+    let segments = manifest["segments"].as_array().unwrap();
+    assert_eq!(segments.len(), 2, "the resumed run gets its own segment: {manifest}");
+    assert_eq!(segments[0]["mediaTimeMs"], 0);
+    assert_eq!(segments[1]["mediaTimeMs"], 1_122_000, "not the first run's time");
+    assert_ne!(segments[0]["file"], segments[1]["file"], "and its own wav");
+
+    // The reply speaks the client's language.
+    let settled = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        for s in 3.. {
+            let (_, body) = send(&env, seg(s, 1_122_000)).await;
+            if body["openSegment"] == "s0" {
+                return true;
+            }
+            if body["openSegment"].is_string() {
+                panic!("leaked the namespaced key to the client: {body}");
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        false
+    })
+    .await
+    .unwrap_or(false);
+    assert!(settled, "the open segment must be reported as the client's `s0`");
+}
+
 #[tokio::test]
 async fn playback_state_is_a_noop_when_audio_is_off() {
     let env = capture_test_env();
