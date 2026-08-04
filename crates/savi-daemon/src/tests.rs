@@ -1023,37 +1023,23 @@ async fn segment_falls_back_to_rule_based_and_keeps_the_line_intact() {
 
 /// SV-16 relay: a signed-in caller's request makes the daemon forward the SAME
 /// Supabase JWT to the cloud AI proxy (`POST /v2/ai/chat`) and return its
-/// completion — the daemon holds no LLM key. The mock cloud is a bare
-/// synchronous HTTP responder on its own OS thread (independent of the test
-/// runtime), since `call_cloud` uses blocking `ureq`.
+/// completion — the daemon holds no LLM key. The mock cloud is a synchronous
+/// responder on its own OS thread (independent of the test runtime), since
+/// `call_cloud` uses blocking `ureq`.
 #[tokio::test]
 async fn explain_relays_the_owner_jwt_to_the_cloud() {
     use crate::auth_jwt::test_keys;
-    use std::io::{Read, Write};
 
     // Mock cloud: accept one request, record its Authorization header, answer a
     // canned /v2/ai/chat completion.
     let seen_auth: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let seen = seen_auth.clone();
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let cloud_url = format!("http://{}", listener.local_addr().unwrap());
-    std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        let mut buf = [0u8; 8192];
-        let n = stream.read(&mut buf).unwrap_or(0);
-        let req = String::from_utf8_lossy(&buf[..n]);
-        let auth = req.lines().find_map(|l| {
+    let cloud_url = crate::test_http::one_shot_json_cloud(move |req| {
+        *seen.lock().unwrap() = req.lines().find_map(|l| {
             let l = l.trim();
             l.strip_prefix("authorization: ").or_else(|| l.strip_prefix("Authorization: ")).map(str::to_string)
         });
-        *seen.lock().unwrap() = auth;
-        let body = r#"{"text":"It marks the topic here.","provider":"groq","model":"llama"}"#;
-        let resp = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            body.len(),
-            body
-        );
-        let _ = stream.write_all(resp.as_bytes());
+        r#"{"text":"It marks the topic here.","provider":"groq","model":"llama"}"#.to_string()
     });
 
     // Daemon state pointed at the mock cloud, with account trust provisioned so
