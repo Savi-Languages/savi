@@ -312,7 +312,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::tap::hub::AmbientEvent;
 use crate::tap::ProcessOwner;
@@ -322,6 +322,10 @@ use savi_core::encounter::TokenEncounter;
 /// Windows waiting for transcription. Bounded; when full the OLDEST window
 /// drops — fresher audio beats stale backlog when whisper can't keep up.
 const QUEUE_CAP: usize = 3;
+
+/// How often a backlog reports itself. Long enough that a transient stall stays
+/// quiet, short enough that a sustained one is visible while it is happening.
+const DROP_REPORT_EVERY: Duration = Duration::from_secs(60);
 
 pub struct AmbientHandle {
     stop: Arc<AtomicBool>,
@@ -357,7 +361,22 @@ pub fn start_ambient_engine(
         let state = state.clone();
         let _ = std::thread::Builder::new().name("savi-ambient-gate".into()).spawn(move || {
             let mut gates: HashMap<String, SpeechGate> = HashMap::new();
+            // Drops are reported as a COUNT on an interval, not one line each.
+            // A backlog drops windows as fast as the gate produces them, so
+            // per-drop logging buried the terminal in identical lines and still
+            // did not answer the only useful question — how much is being lost.
+            let mut dropped: u64 = 0;
+            let mut last_report = Instant::now();
             loop {
+                if dropped > 0 && last_report.elapsed() >= DROP_REPORT_EVERY {
+                    eprintln!(
+                        "savi: ambient transcription backlog — dropped {dropped} window(s) in the last {}s; \
+                         that speech was not counted",
+                        last_report.elapsed().as_secs()
+                    );
+                    dropped = 0;
+                    last_report = Instant::now();
+                }
                 if stop.load(Ordering::Relaxed) {
                     return;
                 }
@@ -382,7 +401,7 @@ pub fn start_ambient_engine(
                             let mut q = queue.lock().unwrap();
                             if q.len() >= QUEUE_CAP {
                                 q.pop_front(); // drop the OLDEST — freshest wins
-                                eprintln!("savi: ambient transcription backlog — dropped a window");
+                                dropped += 1;
                             }
                             q.push_back((tagged.bundle_id, tagged.owner, window));
                         }
