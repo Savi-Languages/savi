@@ -6,7 +6,7 @@
 // the fake to return "corrupt".
 
 import { describe, expect, it, vi } from "vitest";
-import { driveSyncCycle, type DriveSyncDeps } from "./driveSync";
+import { coverageAddedMs, driveSyncCycle, sidecarSpans, type DriveSyncDeps } from "./driveSync";
 import type { AudioSyncSettings, DriveFile, SaviAppProperties, SyncFileKind, SyncManifest } from "@savi/ui";
 
 const KINDS: SyncFileKind[] = ["audio", "sidecar", "subtitles", "recap"];
@@ -48,11 +48,15 @@ class FakeDrive {
   updated: string[] = [];
   trashed: string[] = [];
   metadataUpdates: Array<{ id: string; props?: SaviAppProperties }> = [];
+  /** Every getMedia id, so a test can assert the big audio download was
+   *  AVOIDED — the whole point of deciding from the sidecar first. */
+  fetched: string[] = [];
   private opts: FakeDriveOptions;
   constructor(opts: FakeDriveOptions = {}) {
     this.opts = opts;
   }
   async getMedia(fileId: string): Promise<Response> {
+    this.fetched.push(fileId);
     const media = this.opts.media?.[fileId];
     if (media === undefined) return { ok: false, status: 404 } as unknown as Response;
     const bytes = typeof media === "string" ? new TextEncoder().encode(media) : media;
@@ -106,7 +110,16 @@ function res(body: unknown, ok = true, status = 200): Response {
   return { ok, status, json: async () => body } as unknown as Response;
 }
 function bytesRes(bytes: Uint8Array): Response {
-  return { ok: true, status: 200, arrayBuffer: async () => bytes.buffer } as unknown as Response;
+  // `text()` as well as `arrayBuffer()`: a real Response has both, and the
+  // merge-back reads the local sidecar as text. A fake that only models the
+  // method the code happened to call on the day it was written turns any new
+  // caller into a mystery failure somewhere else entirely.
+  return {
+    ok: true,
+    status: 200,
+    arrayBuffer: async () => bytes.buffer,
+    text: async () => new TextDecoder().decode(bytes),
+  } as unknown as Response;
 }
 
 interface DaemonScript {
@@ -124,6 +137,13 @@ interface DaemonScript {
   importResult?: unknown;
   /** Make POST /takes/import fail with a 500. */
   importFails?: boolean;
+  /** Status for the DELETE ack (default 200). 409 = the daemon declined. */
+  deleteStatus?: number;
+  /** Real sidecar JSON for GET /sidecar. The merge-back reads it to decide
+   *  whether the cloud copy covers anything local doesn't; without it the
+   *  default `content-sidecar` bytes are unparseable, which (deliberately)
+   *  falls back to importing. */
+  localSidecarJson?: string;
 }
 
 /** A scripted daemon fetch + a call ledger. */
@@ -149,10 +169,19 @@ function daemonFetch(script: DaemonScript) {
     if (method === "GET") {
       if (url.endsWith("/recap/audio")) return bytesRes(bytesFor("recap"));
       if (url.endsWith("/audio")) return bytesRes(bytesFor("audio"));
-      if (url.endsWith("/sidecar")) return bytesRes(bytesFor("sidecar"));
+      if (url.endsWith("/sidecar")) {
+        return bytesRes(
+          script.localSidecarJson === undefined
+            ? bytesFor("sidecar")
+            : new TextEncoder().encode(script.localSidecarJson),
+        );
+      }
       if (url.endsWith("/subtitles")) return bytesRes(bytesFor("subtitles"));
     }
-    if (method === "DELETE") return res({ ok: true, deleted: [] });
+    if (method === "DELETE") {
+      const st = script.deleteStatus ?? 200;
+      return res(st === 200 ? { ok: true, deleted: [] } : { error: "declined" }, st === 200, st);
+    }
     throw new Error(`unexpected daemon ${method} ${url}`);
   }) as unknown as typeof fetch;
   return { fetchFn, calls, importBodies };
@@ -370,6 +399,67 @@ describe("driveSyncCycle merge-back", () => {
     expect(calls.some((c) => c.method === "DELETE")).toBe(false);
   });
 
+  const span = (a: number, b: number) => ({ sourceStartMs: a, sourceEndMs: b });
+  const sidecarOf = (spans: ReturnType<typeof span>[]) => JSON.stringify({ spans });
+  /** A manifest whose sidecar CONTENT is `json`, so the fake's
+   *  content-echoed-as-md5 upload verification still holds. */
+  const manifestWithSidecar = (json: string): SyncManifest =>
+    manifest({
+      files: KINDS.map((kind) =>
+        kind === "sidecar"
+          ? { kind, size: json.length, md5: json }
+          : { kind, size: bytesFor(kind).byteLength, md5: md5For(kind) },
+      ),
+    });
+
+  it("does NOT re-import our own stale upload as a duplicate take", async () => {
+    // The regression: a differing audio md5 means "cloud ≠ local", which is
+    // ALSO true the moment we capture another take — our own upload goes stale
+    // instantly. Importing on md5 alone added a redundant take every cycle, and
+    // it compounded: each import changed the deliverable, so the next cycle
+    // differed again. Real episodes reached eight and ten takes.
+    const local = sidecarOf([span(0, 1_122_000), span(2_023_000, 2_560_000)]);
+    const cloud = sidecarOf([span(0, 1_122_000)]); // a subset — adds nothing
+    const drive = new FakeDrive({ list: cloudFiles(), media: { ...media, "cloud-sidecar": cloud } });
+    const { fetchFn, importBodies } = daemonFetch({
+      localSidecarJson: local,
+      manifests: { "Show/Ep1": manifestWithSidecar(local) },
+    });
+    const r = await driveSyncCycle(deps({ drive, fetchFn }));
+
+    expect(importBodies).toHaveLength(0);
+    // Decided from the sidecar alone — the episode-sized audio was never pulled.
+    expect(drive.fetched).toContain("cloud-sidecar");
+    expect(drive.fetched).not.toContain("cloud-audio");
+    // The richer local build still replaces the stale cloud copy.
+    expect(drive.updated).toContain("cloud-audio");
+    expect(r.deleted).toBe(1);
+  });
+
+  it("still imports when the cloud genuinely holds minutes we lack", async () => {
+    const local = sidecarOf([span(0, 1_122_000)]);
+    const cloud = sidecarOf([span(0, 1_122_000), span(2_023_000, 2_560_000)]);
+    const drive = new FakeDrive({ list: cloudFiles(), media: { ...media, "cloud-sidecar": cloud } });
+    const { fetchFn, importBodies } = daemonFetch({
+      localSidecarJson: local,
+      manifests: { "Show/Ep1": manifestWithSidecar(local) },
+    });
+    await driveSyncCycle(deps({ drive, fetchFn }));
+
+    expect(importBodies).toHaveLength(1);
+    expect(importBodies[0]).toMatchObject({ sourceMd5: "cloud-md5", sidecarJson: cloud });
+    expect(drive.fetched).toContain("cloud-audio");
+  });
+
+  it("imports when the local sidecar can't be read, rather than guessing", async () => {
+    // Unreadable local coverage must never silently drop cloud audio.
+    const cloud = sidecarOf([span(0, 1_122_000)]);
+    const drive = new FakeDrive({ list: cloudFiles(), media: { ...media, "cloud-sidecar": cloud } });
+    const { fetchFn, importBodies } = daemonFetch({}); // /sidecar → non-JSON bytes
+    await driveSyncCycle(deps({ drive, fetchFn }));
+    expect(importBodies).toHaveLength(1);
+  });
+
   it("skips the merge when the cloud has no sidecar to reconstruct from", async () => {
     // Audio-only cloud entry (mid-upload leftovers) → nothing to import;
     // normal update-in-place proceeds.
@@ -432,5 +522,74 @@ describe("driveSyncCycle backoff", () => {
     const r = await driveSyncCycle(deps({ drive, fetchFn }));
     expect(r.rateLimited).toBe(true);
     expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+  });
+});
+
+describe("coverageAddedMs", () => {
+  const s = (a: number, b: number) => ({ sourceStartMs: a, sourceEndMs: b });
+
+  it("is zero when the incoming spans add nothing — the duplicate-take case", () => {
+    // Our own last upload: a subset of what we now hold locally.
+    expect(coverageAddedMs([s(0, 1_000_000)], [s(0, 1_000_000), s(2_000_000, 2_500_000)])).toBe(0);
+    expect(coverageAddedMs([s(100, 900)], [s(0, 1_000)])).toBe(0);
+    expect(coverageAddedMs([], [s(0, 1_000)])).toBe(0);
+  });
+
+  it("counts only the part that is genuinely new", () => {
+    expect(coverageAddedMs([s(0, 2_000)], [s(0, 1_000)])).toBe(1_000);
+    // A hole in the middle of what we have.
+    expect(coverageAddedMs([s(0, 3_000)], [s(0, 1_000), s(2_000, 3_000)])).toBe(1_000);
+    // Disjoint before and after.
+    expect(coverageAddedMs([s(0, 500), s(4_000, 4_500)], [s(1_000, 2_000)])).toBe(1_000);
+  });
+
+  it("treats an empty local library as all-new", () => {
+    expect(coverageAddedMs([s(0, 1_000)], [])).toBe(1_000);
+  });
+
+  it("is not fooled by unsorted or overlapping input", () => {
+    expect(coverageAddedMs([s(2_000, 3_000), s(0, 1_000)], [s(0, 3_000)])).toBe(0);
+    expect(coverageAddedMs([s(0, 2_000), s(1_000, 3_000)], [s(0, 1_000)])).toBe(2_000);
+  });
+});
+
+describe("sidecarSpans", () => {
+  it("reads the spans a sidecar carries", () => {
+    expect(sidecarSpans('{"spans":[{"sourceStartMs":10,"sourceEndMs":20}]}')).toEqual([
+      { sourceStartMs: 10, sourceEndMs: 20 },
+    ]);
+  });
+
+  it("returns null for anything it cannot read, so the caller imports", () => {
+    // Never guess "covers nothing" from a parse failure — that would silently
+    // drop cloud audio this device does not have.
+    expect(sidecarSpans("content-sidecar")).toBeNull();
+    expect(sidecarSpans("{}")).toBeNull();
+    expect(sidecarSpans('{"spans":"nope"}')).toBeNull();
+  });
+});
+
+describe("driveSyncCycle kept-local accounting", () => {
+  it("counts a 409 refusal as keptLocal, not failed", async () => {
+    // A multi-take episode: fully uploaded and verified, but the daemon will
+    // not discard a store whose takes are not in the cloud. Nothing went
+    // wrong — yet before this the cycle reported 0 deleted, 0 failed, and
+    // retried every minute in silence.
+    const { fetchFn } = daemonFetch({ deleteStatus: 409 });
+    const drive = new FakeDrive();
+    const r = await driveSyncCycle(deps({ drive, fetchFn }));
+
+    expect(r.uploaded).toBeGreaterThan(0);
+    expect(r.keptLocal).toBe(1);
+    expect(r.deleted).toBe(0);
+    expect(r.failed).toBe(0);
+  });
+
+  it("still counts a non-409 delete failure as failed", async () => {
+    const { fetchFn } = daemonFetch({ deleteStatus: 500 });
+    const r = await driveSyncCycle(deps({ drive: new FakeDrive(), fetchFn }));
+    expect(r.failed).toBe(1);
+    expect(r.keptLocal).toBe(0);
+    expect(r.deleted).toBe(0);
   });
 });

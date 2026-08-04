@@ -16,7 +16,9 @@ Deliberately **not** folded into [`/v2/words/{lang}/report`](./get-words-lang-re
 | --- | --- | --- |
 | `lang` | string | Normalized to its base subtag. |
 
-No query params.
+| Query | Type | Notes |
+| --- | --- | --- |
+| `gainsFrom` | string | Optional, comma-separated epoch-ms instants (max 6) — see below. |
 
 ## Response
 
@@ -64,11 +66,13 @@ The original implementation used rolling `now - days × 24h` windows on the serv
 
 A cutoff in the future is clamped to now (it would otherwise report every word as gained). Omitting the parameter falls back to rolling 24-hour multiples of 1/7/30/90 days, which is the honest default for a caller with no timezone — `curl`, or a client older than this field.
 
-Each window is computed by replaying the same projection over the prefix of the log that existed at its start, then diffing the bucket maps. Notes on that:
+Each window is one comparison per lemma against a stored **bucket-entry instant**: the lemma moved inside the window iff it entered its current bucket at or after the cutoff. Notes on that:
 
-- **Set difference, not count delta.** A delta would let a word that lapsed out cancel one that matured in and report "no progress" to someone who made some.
-- **Both sides run the FULL bucket rule** (explicit evidence ∪ mature). Comparing today's full rule against a mature-only past counted every long-ago `marked_known` word as newly known, every window, forever.
-- **Cost is one log replay per window** (four), on top of the current-state pass. This endpoint is a page load, not a hot path; serving all four together is what buys an instant selector.
+- **Entry, not membership.** A word that settled into the word box 200 days ago is still there, and counting membership would report it as this week's progress — congratulating the user for standing still.
+- **One bucket per word per window.** A word that was `new` at the window start and is `wordBox` now counts once, as `wordBox`. It cannot also cancel out a word that lapsed, which a signed count delta would allow.
+- **The instant covers the FULL bucket rule** (explicit evidence ∪ mature), because both roads are joined before the entry is derived. An earlier version compared today's full rule against a mature-only past and counted every long-ago `marked_known` word as newly known, every window, forever.
+- **Cost is O(lemmas), not O(events).** Until v0.40.0 each window replayed the entire event log at its cutoff — current state cannot answer a question about the past, so gains fetched the user's whole history on every request: 41,333 events, ~23s, uncached, twice per tab open under `<React.StrictMode>`. Transitions are now recorded during the fold that produces them ([`lemma_state`](../database/lemma_state.md), migration 0016), so any window works and none of them touch the log.
+
 | `bands[].band` | 1-based. Band 1 is the commonest 1000 words of the source corpus. |
 | `bands[].label` | The **rank** range (`"1–1000"`), which is what a band means. |
 | `bands[].startRank` / `endRank` | The bin's half-open rank interval, `[startRank, endRank)`. Sent explicitly so a client can draw a histogram with ticks on the bin **edges** without re-deriving the band size — which would silently mislabel every axis the day that constant changes. `0`/`0` on `offList`, which has no place on the rank axis. |
@@ -81,7 +85,8 @@ Each window is computed by replaying the same projection over the prefix of the 
 ## Behaviour
 
 - **`total` is far below 1000, on purpose.** The analyzer drops function words, so `de`/`que`/`no` — the actual top of any Spanish frequency list — never enter a band. Every coverage denominator in Savi is over [reportable tokens](../README.md), so this one matches; reporting "640 of 1000" would be a lie about what was measured.
-- **Buckets come from the same `buckets_over` projection the words report uses**, so the two screens cannot disagree about which bucket a lemma is in.
+- **Buckets, the summary and every gains window come from one call to `review::bucket_standings`**, over the same shared fold the words report reads. The two screens cannot disagree about a lemma's bucket even in principle, and the chart cannot disagree with the gains row underneath it.
+- **The built response is memoised against the fold it came from.** The cache key is `(user, lang, cutoffs)` and the stamp is the fold's `(folded_through_seq, folded_rows)` — so a hit is exact rather than stale-within-a-TTL, and an ingest that moves either number is a miss. Concurrent identical requests single-flight: the Words tab issues this twice at once (`<React.StrictMode>` mounts `CoverageBands` twice) and the second now waits and reuses. Callers that omit `gainsFrom` get cutoffs derived from `now`, which move every millisecond and therefore never hit the cache.
 - **What counts as `known`.** Three paths, any one of which suffices:
   1. an explicit `marked_known` action;
   2. a mature Anki import (interval ≥ 21 days);

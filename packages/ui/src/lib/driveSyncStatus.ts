@@ -16,6 +16,14 @@ export interface DriveSyncStatus {
   /** Episodes skipped this cycle because they're mid-capture or within the
    *  quiescence window (recently recorded) — they'll sync on a later cycle. */
   waiting: number;
+  /** Episodes fully uploaded and verified in Drive whose LOCAL copies were
+   *  kept anyway, because the daemon refuses to discard a multi-take store
+   *  (the takes are not in the cloud — see DELETE /v2/episodes/{id}).
+   *
+   *  Surfaced because it is otherwise invisible: the cycle reports 0 deleted
+   *  with no error, retries every minute forever, and the only way to learn
+   *  why the disk never shrinks is to read the source. */
+  keptLocal: number;
   /** A blocking condition to surface (vault trashed, rate limit, unreachable). */
   note: string | null;
   /** The one-off fragmented-audio migration (0.30.0). `idle` = nothing to do
@@ -36,6 +44,7 @@ let current: DriveSyncStatus = {
   lastCycleAtMs: null,
   lastUploadedAtMs: null,
   waiting: 0,
+  keptLocal: 0,
   note: null,
   fragmentMigration: "idle",
   fragmentConverted: 0,

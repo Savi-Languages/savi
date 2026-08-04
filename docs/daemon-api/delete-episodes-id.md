@@ -2,7 +2,7 @@
 
 > New here? See the [concepts primer](../README.md).
 
-> The audio-sync **ack**: the client verified every uploaded file's `md5Checksum` in the user's Drive against the [sync-manifest](./get-episodes-id-sync-manifest.md), so ALL local artifacts go — deliverable `.m4a`, sidecar, recap, and the whole `.episodes/<captureId>/` take store (plus the show folder if that emptied it). **After this, the user's Drive holds the only copy.** Destructive by contract — callers must verify first. A later re-capture of the same episode is safe: the sync loop [merges the cloud copy back in as a take](./post-episodes-id-takes-import.md) before uploading, so coverage only ever expands.
+> The audio-sync **ack**: the client verified every uploaded file's `md5Checksum` in the user's Drive against the [sync-manifest](./get-episodes-id-sync-manifest.md), so ALL local artifacts go — deliverable `.m4a`, sidecar, recap, and the whole `.episodes/<captureId>/` take store (plus the show folder if that emptied it). **After this, the user's Drive holds the only copy.** Destructive by contract — callers must verify first. A later re-capture of the same episode is safe: the sync loop [merges the cloud copy back in as a take](./post-episodes-id-takes-import.md) before uploading, so coverage only ever expands. One case is refused without `?force=true` — a store with a **disabled** take; see below.
 
 > **Also the user-facing delete.** SV-22 wires this to a per-episode control in the episode list — a dim icon that arms on first click and commits on a second, disarming after four seconds. A `409` (capture still open) surfaces to the user rather than being swallowed.
 >
@@ -37,24 +37,32 @@ Path params: `id` — the library-relative episode id, percent-encoded. No body.
 - [`GET /v2/episodes/{id}/sync-manifest`](./get-episodes-id-sync-manifest.md) — the verification data that must precede this call
 - [`DELETE /v2/episodes/{id}/takes/{takeId}`](./delete-episodes-id-takes-takeid.md) — single-take deletion (dashboard), unrelated to sync
 
-## `?force=true` — and why a multi-take store is protected (0.32.1)
+## `?force=true` — and what a store is protected FROM (0.32.1, revised 0.44.8)
 
-Without `force`, this refuses with **409** when the episode has more than one
-take.
+Without `force`, this refuses with **409** when any take is **disabled**.
 
-What syncs to Drive is the finished **deliverable**, not the takes. The
-individual takes and their coverage ranges — everything the takes screen shows,
-and the only way to re-order or disable one — exist solely in the local store.
-So deleting it to reclaim space destroys a capability permanently and silently.
+What syncs to Drive is the finished **deliverable**, rebuilt from the *enabled*
+takes. So for a fully-enabled store the deliverable already holds everything
+audible, and reclaiming costs only the ability to re-cut the episode later.
 
-That is not hypothetical: a two-take episode had its takes view open, and the
-rebuild answered `404 … has no take store` because the sync loop had removed
-the store in between. The takes button then disappeared for good.
+A **disabled** take is different in kind: it is a decision recorded nowhere
+else. The deliverable is precisely the version *without* it, so the cloud copy
+can neither say what was excluded nor let the user put it back.
 
 | caller | force | why |
 | --- | --- | --- |
-| the audio-sync ack (`driveSync`) | **no** | reclaiming space must never discard data that is not in the cloud |
+| the audio-sync ack (`driveSync`) | **no** | reclaims a fully-enabled store; never discards an explicit exclusion |
 | the user's delete button | **yes** | they asked for the episode to be gone |
 
-Single-take stores hold nothing the deliverable does not, so they are still
-reclaimed and the space saving survives for the common case.
+**Why this changed.** 0.32.1 refused whenever the store had **more than one
+take**, after a two-take episode's takes view 404'd mid-reorder because the sync
+loop had removed the store underneath it. The guard was right about the danger
+and wrong about the test for it: in a real library *every* episode drifts past
+one take, so nothing was ever reclaimed — 500 MB of stores sat beside a fully
+synced cloud copy, and the cycle reported neither success nor failure. (Made
+worse by a merge-back bug that manufactured extra takes; fixed in 0.44.7.)
+
+A later re-watch is not stranded by reclaiming. The sync loop imports the cloud
+deliverable back as a take before uploading (see
+[`takes/import`](./post-episodes-id-takes-import.md)), so a re-captured episode
+merges with what is already in Drive and coverage only expands.

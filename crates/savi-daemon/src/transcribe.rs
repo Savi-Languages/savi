@@ -138,8 +138,46 @@ mod real {
 
     /// whisper.cpp in-process (Metal on macOS). One context per daemon; a
     /// fresh state per window keeps calls independent.
+    /// Decode threads.
+    ///
+    /// whisper.cpp defaults to `min(4, hardware_concurrency)`, which on this
+    /// M3 (4 performance + 4 efficiency cores) already lands on 4 — so this is
+    /// a no-op here and a real win on a bigger Mac, where the hardcoded 4
+    /// leaves most of the machine idle. Performance cores only: whisper is
+    /// memory-bandwidth bound, and scheduling it onto efficiency cores
+    /// typically makes it slower, not faster.
+    fn decode_threads() -> std::ffi::c_int {
+        #[cfg(target_os = "macos")]
+        {
+            // hw.perflevel0 is the performance cluster. Absent on Intel Macs,
+            // which have no clusters — fall through to the physical count.
+            for key in ["hw.perflevel0.physicalcpu", "hw.physicalcpu"] {
+                if let Ok(out) = std::process::Command::new("sysctl").args(["-n", key]).output() {
+                    if let Ok(n) = String::from_utf8_lossy(&out.stdout).trim().parse::<i32>() {
+                        if n > 0 {
+                            return n.min(8);
+                        }
+                    }
+                }
+            }
+        }
+        std::thread::available_parallelism().map_or(4, |n| (n.get() as i32).min(8))
+    }
+
     pub struct WhisperTranscriber {
-        ctx: whisper_rs::WhisperContext,
+        // No `ctx` field: `WhisperState` holds its own `Arc<WhisperInnerContext>`
+        // (whisper-rs 0.14 `whisper_state.rs`), so the state keeps the loaded
+        // model alive by itself. Checked rather than assumed — a "clearly
+        // unused" field is exactly the kind of thing that turns out to be
+        // load-bearing.
+        threads: std::ffi::c_int,
+        /// Reused across windows instead of rebuilt per call: creating a state
+        /// allocates the KV cache and decoder buffers, which for `small` is a
+        /// real cost to pay every 25-second window. The ambient worker is
+        /// serial, so one state suffices; the mutex just satisfies `&self`.
+        ///
+        /// Reuse makes `no_context` load-bearing — see `transcribe`.
+        state: std::sync::Mutex<whisper_rs::WhisperState>,
     }
 
     impl WhisperTranscriber {
@@ -158,16 +196,29 @@ mod real {
                 whisper_rs::WhisperContextParameters::default(),
             )
             .map_err(|e| TranscribeError::Unavailable(format!("whisper model load: {e}")))?;
-            Ok(Self { ctx })
+            let threads = decode_threads();
+            let state = ctx
+                .create_state()
+                .map_err(|e| TranscribeError::Unavailable(format!("whisper state: {e}")))?;
+            eprintln!("savi: whisper ready ({threads} decode threads)");
+            Ok(Self { threads, state: std::sync::Mutex::new(state) })
         }
     }
 
     impl Transcriber for WhisperTranscriber {
         fn transcribe(&self, samples: &[f32]) -> Result<Transcription, TranscribeError> {
-            let mut state =
-                self.ctx.create_state().map_err(|e| TranscribeError::Failed(e.to_string()))?;
+            let mut state = self.state.lock().unwrap();
             let mut params =
                 whisper_rs::FullParams::new(whisper_rs::SamplingStrategy::Greedy { best_of: 1 });
+            params.set_n_threads(self.threads);
+            // MANDATORY now that the state is reused. whisper carries the
+            // previous decode's tokens forward as a prompt by default, which is
+            // right for consecutive chunks of one recording and wrong for us:
+            // ambient windows are unrelated, arrive from different apps, and
+            // are frequently in different languages. Priming Spanish audio with
+            // the tail of an English podcast is how transcripts start
+            // hallucinating continuity that was never there.
+            params.set_no_context(true);
             params.set_language(Some("auto"));
             params.set_print_progress(false);
             params.set_print_special(false);

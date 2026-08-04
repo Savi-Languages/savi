@@ -38,13 +38,26 @@ S′ = S · (1 + w · (SInc(S, D, R) − 1))
 
 with one config vector of weights (`DepthWeights`, `review.rs`):
 
-| Event | w | Anchor reset | Difficulty |
-| --- | --- | --- | --- |
-| bare encounter | **0.20 · R** | **partial** — anchor moves toward now by fraction R | unchanged |
-| inline-gloss encounter | 0.10 | full | unchanged |
-| hover-gloss encounter | 0.20 | full | +25% of the "Again" step (weak evidence of failed retrieval) |
-| comprehension review → production pair | 0.50 | full | unchanged |
-| production review → comprehension pair | 1.00 | full | unchanged |
+| Event | Parameter | w | Anchor reset | Difficulty |
+| --- | --- | --- | --- | --- |
+| bare, read on screen (`watch:`) | `bare_read` | **0.20 · R** | **partial** — anchor moves toward now by fraction R | unchanged |
+| bare, heard in ambient audio (`ambient:`) | `bare_heard` | **0.20 · R** | partial | unchanged |
+| bare, heard in the re-listen player (`episode:`) | `bare_relisten` | **0.20 · R** | partial | unchanged |
+| the card's own word played aloud in a review | `review_audio` | **0.20 · R** | partial | unchanged |
+| inline-gloss encounter | `glossed` | 0.10 | full | unchanged |
+| hover-gloss encounter | `hover_glossed` | 0.20 | full | +25% of the "Again" step (`hover_difficulty_step`) |
+| a word co-occurring in a played example line | `line_incidental` | 0.04 · R | partial | unchanged |
+| comprehension review → production pair | `cross_from_comprehension` | 0.50 | full | unchanged |
+| production review → comprehension pair | `cross_from_production` | 1.00 | full | unchanged |
+
+Plus one parameter that is not a fraction: **`passive_seed_stability`** (0.4872
+days) — the stability a card is seeded with the first time it is met passively,
+before any grade exists. It was hard-coded until SV-23 found it to be the term
+that actually dominates predictions about passively-met words; see *Fitting the
+depth weights* below.
+
+The three-way `bare` split routes on the encounter's **source prefix** at Level
+2, so the whole historical log reclassifies without touching an immutable row.
 
 Explicit ratings apply the full FSRS update. Sense attribution: labeled encounters reinforce **their** pair; bare encounters reinforce all pairs of the lemma. Receptive encounters reinforce both directions (documented simplification).
 
@@ -164,9 +177,146 @@ Per-lemma **proficiency** = exposure-weighted mean retrievability of the compreh
 
 `Deck::fold` + `assemble_session` are pure: callers pass `now_ms` and the shuffle seed. The cloud seeds with `user-hash ⊕ epoch-day`, so a session is stable within a day and rotates across days.
 
+## Fitting the depth weights (SV-23)
+
+The weights above are **hand-set**, and `crates/savi-cloud/src/train/` exists to
+check them against evidence. Every explicit rating is a ground-truth
+observation: the model predicted retrievability `R`, and the user either
+recalled (`rating >= 2`) or did not. Minimizing the log-loss of `R` against
+those outcomes is a well-posed few-parameter fit — unlike refitting the
+17-weight FSRS vector, which stays at the pre-trained defaults.
+
+```sh
+set -a && . crates/savi-cloud/.env && set +a
+cargo run --release -p savi-cloud --features postgres --bin train-weights -- --lang es
+```
+
+Read-only against Postgres, snapshot-bounded at a fixed `events_seq` so a run
+reproduces. It prints a report and recommends; a human commits
+`crates/savi-core/data/depth_weights.json`. There is no admin endpoint and no
+new table — weights move through code review and deploy.
+
+**Two vectors, deliberately.** `DepthWeights::ANCHORED` is the hand-set,
+literature-reasoned column above; it moves only by human decision and is what
+every scheduler test asserts against. `DepthWeights::default()` is the
+**active** vector, parsed from `data/depth_weights.json`. They are currently
+identical — no fit has been adopted.
+
+### The `bare` split
+
+`bare` became three weights, routed on the encounter's **source prefix** at
+Level 2: `bare_read` (`watch:`), `bare_heard` (`ambient:`), `bare_relisten`
+(`episode:`), plus `review_audio` for the card's own read-out. Routing at Level
+2 rather than minting new `EncounterContext` variants reclassifies the entire
+existing log for free — historical rows are all written as `bare` and events are
+immutable, so new contexts would reclassify nothing. Same division of
+responsibility as the `plausible_instant` filter.
+
+### How it decides what it may fit
+
+A free parameter always lowers training loss, so "the loss went down" is not
+evidence. Summed log-loss is a negative log-likelihood, so the harness uses the
+standard **likelihood-ratio test** on nested models (pinned vs free):
+`2·(LL₁ − LL₀) ~ χ²(1)`, Bonferroni-corrected across the eleven tests to a bar
+of **7.88**. Forward stepwise selection frees one parameter at a time until
+nothing clears the bar. Everything else keeps its ANCHORED value. Adoption
+needs a further gate: 5-fold cross-validation **grouped by card** must beat
+anchored by more than one standard error.
+
+### What the first run found (2026-08-01, 1,114 ratings, 600 usable)
+
+The run **halts** rather than fitting: the anchored model scores 0.869 nats
+against a base-rate constant's 0.655. A model with the whole event history in
+front of it that loses to a single number has a problem no weight tuning fixes,
+so the harness reports and stops (`--force` fits anyway, for diagnosis, and
+still never adopts).
+
+Three distinct causes were found, in order of how much they mattered.
+
+**1. A card's own audio prompt was reinforcing it before its grade.** The
+reviewer writes a `ReviewAudio` encounter when it reads the card word aloud,
+timestamped a median of **4.0 s** before the rating, so it sorted ahead of the
+rating and reset the card's forgetting clock to "just now". 95 of the 97 reviews
+the model called at ~95% confidence had their audio played seconds earlier; the
+user recalled 28% of them. This is not the label leaking — it is the model
+treating *being prompted* as evidence of memory. `Deck::fold` now drops a
+`ReviewAudio` encounter that falls within `PROMPT_AUDIO_WINDOW_MS` before a
+rating of the same lemma, exactly as the paired `review_comprehension` /
+`review_production` encounters were already dropped. Playback outside a review
+is still real listening exposure and still counts. **Log-loss 1.243 → 0.869 from
+this fix alone**, and `review_audio`'s χ² fell from 174.8 to 0.00 — proof the
+weight had been patching a leak rather than measuring memory.
+
+**2. The seed dominates, and it was ~7× too high.** Stability at review time is
+0.49 days at p25, median AND p75 — the seed, unmoved. Passive encounters cluster
+in time, each moves the anchor nearly to now, so the next sees `r ≈ 1` and
+`stability_increase → 1`; FSRS's spacing effect working as designed leaves the
+depth weights close to **inert**. The seed was hard-coded to
+`initial_stability(1)` — the model asserting that hearing a word once leaves it
+as strong as failing a review of it does. It is now the eleventh fittable
+parameter. Freeing it moves cross-validated log-loss 0.869 → 0.756 (5.2 SE) and
+calibrates first ratings almost exactly (predicted 0.384, observed 0.411). It
+lands on the **floor of its range**, so this is a direction, not a number.
+
+**3. Passive exposure count does not predict recall in this dataset.** The blunt
+check, with no model involved — observed recall against prior encounters, first
+ratings only:
+
+| encounters | n | observed recall |
+| --- | --- | --- |
+| 0–2 | 237 | 0.422 |
+| 3–4 | 144 | 0.403 |
+| 5–7 | 26 | 0.423 |
+| 8–12 | 9 | 0.333 |
+| 13–20 | 4 | 0.250 |
+
+Flat, across the three well-populated buckets that hold 97% of the data. This is
+the assumption the whole depth-weight scheme rests on, and on this evidence it
+does not hold at the exposure volumes observed. Read it with its caveats: one
+user, 421 observations, a sample **selected by the scheduler's own urgency
+ranking**, and almost no coverage above 7 encounters. It is a reason to
+instrument the question properly, not to conclude that immersion does not work.
+
+**What is left.** After the seed fit, first ratings (421) improve 0.847 → 0.686
+while repeat ratings (179) are untouched at 0.920 — as they must be, since
+`apply_review` discards the seed the moment a card is first graded. That residual
+belongs to the pre-trained FSRS-17 vector, which SV-23 does not refit. And the
+fitted model is now well *calibrated* without being *discriminative*: it predicts
+the right average and cannot say which words you will know, which is what the
+flat exposure table above predicts it would do.
+
+## The exploration slice (SV-23)
+
+**10%** of every session (`EXPLORATION_SHARE`) is drawn uniformly from the whole
+reviewable vocabulary instead of by urgency — including words the model is
+confident about, which urgency ranking would never surface.
+
+This deliberately makes scheduling slightly worse, and it is worth it. Every
+other rating in the log was produced by a card the scheduler chose, using
+urgency computed from the very memory state the rating is then used to check.
+That closed loop is self-reinforcing: a class of words the model wrongly
+believes is known simply stops being asked about, so the evidence that would
+correct it never arrives. Sampling bias does not shrink with n, so no amount of
+waiting fixes it — only a sample drawn independently of the model's beliefs
+does. It is the standard exploration slice from bandit problems.
+
+- Today's eligible lemmas are **withheld from urgency ranking**, and the quota is
+  filled uniformly from them. Cost: on any given day 10% of the vocabulary is
+  invisible to urgency, delaying a genuinely urgent word by ~1 day if it happens
+  to be eligible.
+- Eligibility rotates **daily** (the session seed is `epoch-day ⊕ user-hash`), so
+  nothing is permanently excluded.
+- Exploration cards sit at the **end** of the returned session.
+- How a card was chosen is **recorded** on the rating (`review_events.selection`),
+  not recomputed. See [`docs/database/review_events.md`](database/review_events.md)
+  for why.
+
+Until that slice is large enough to fit against on its own, every number the
+trainer prints describes the words the scheduler chose to ask about. The trainer
+says so, loudly, in its dataset section.
+
 ## Future work
 
-1. **Train the implicit weights from our own data.** Every explicit rating is a ground-truth observation of predicted-R vs actual recall. Fit the ~5 implicit weights (including the bare ceiling, whose crossover against glossed currently falls out of a hand-set number rather than being chosen) by minimizing log-loss of predicted R against observed review outcomes — well-posed at personal-tool scale, unlike refitting the full 17-weight FSRS vector. (Linear: backlog issue.)
-2. **Exact urgency EV.** `benefit(E[T_alt])` ≠ `E[benefit(T_alt)]` (Jensen's inequality — benefit is nonlinear in T). The exact version integrates benefit over the uniform wait distribution (0, B/throughput]; the point estimate at B/(2·throughput) is the accepted v1 simplification. (Linear: backlog issue.)
-3. **Context-aware per-pair glossing.** If the exposure-weighted proficiency aggregate misbehaves (e.g. a dominant sense masks a weak one that the current context actually uses), switch the glossing decision to: translate every candidate word at gloss time, match the context's translation to its sense pair, and gloss on **that pair's** proficiency. (Linear: backlog issue.)
-4. **Context-aware fallback gloss generation.** Session-time generated glosses are context-free (the cloud stores no line text for watch encounters — transcript snippets are sensitivity-tiered). A future enhancement could source context from the daemon's episode sidecars on desktop.
+1. **Exact urgency EV.** `benefit(E[T_alt])` ≠ `E[benefit(T_alt)]` (Jensen's inequality — benefit is nonlinear in T). The exact version integrates benefit over the uniform wait distribution (0, B/throughput]; the point estimate at B/(2·throughput) is the accepted v1 simplification. (Linear: backlog issue.)
+2. **Context-aware per-pair glossing.** If the exposure-weighted proficiency aggregate misbehaves (e.g. a dominant sense masks a weak one that the current context actually uses), switch the glossing decision to: translate every candidate word at gloss time, match the context's translation to its sense pair, and gloss on **that pair's** proficiency. (Linear: backlog issue.)
+3. **Context-aware fallback gloss generation.** Session-time generated glosses are context-free (the cloud stores no line text for watch encounters — transcript snippets are sensitivity-tiered). A future enhancement could source context from the daemon's episode sidecars on desktop.

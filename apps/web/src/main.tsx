@@ -5,6 +5,7 @@ import { api } from "@savi/ui";
 // expressible in CSS. See apps/web/src/index.css.
 import "./index.css";
 import App from "./App";
+import "./posthog";
 
 // The web client talks to the CLOUD. In production (Firebase Hosting), leave
 // VITE_SAVI_API_URL unset so the ApiClient defaults to this origin and the

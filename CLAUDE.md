@@ -33,7 +33,7 @@ Data flow: platform capture adapter → VAD → local Whisper → tokenize → *
 
 ## Versioning (global semver — bump & sync on notable changes)
 
-One **global semver** covers every component — **including the asbplayer fork** (decided 2026-07-14; previously excluded). The root `package.json` is the source of truth; `pnpm version:set X.Y.Z` (`scripts/set-version.mjs`) fans it out to all workspace package.jsons, the Cargo `[workspace.package]` version, and `tauri.conf.json` — **never hand-edit a component's version individually**; `pnpm version:check` verifies sync. The one deliberate manual step: the fork's version lives in its `extension/wxt.config.ts` (`const version = '…'`), which the fan-out script can't reach — bump it alongside every `version:set`. **When you ship a notable change (feature, endpoint, breaking fix), bump the version as part of that work** — minor for features, patch for fixes; the `/v2/` API path only moves on breaking contract changes. Both API surfaces serve the build identity at `GET /v2/info` (semver + git SHA + built-at, baked in by each crate's `build.rs`; CI/cloudbuild pass the SHA via `_GIT_SHA` since Docker contexts have no `.git`) — check it before diagnosing "is the deployed thing current?".
+One **global semver** covers every component — **including the asbplayer fork** (decided 2026-07-14; previously excluded). The root `package.json` is the source of truth; `pnpm version:set X.Y.Z` (`scripts/set-version.mjs`) fans it out to all workspace package.jsons, the Cargo `[workspace.package]` version, `tauri.conf.json`, and our own crates' entries in `Cargo.lock` — **never hand-edit a component's version individually**; `pnpm version:check` verifies sync (the lock included — leave it stale and every `cargo` run dirties the worktree with a diff that returns as fast as you discard it). The one deliberate manual step: the fork's version lives in its `extension/wxt.config.ts` (`const version = '…'`), which the fan-out script can't reach — bump it alongside every `version:set`. **When you ship a notable change (feature, endpoint, breaking fix), bump the version as part of that work** — minor for features, patch for fixes; the `/v2/` API path only moves on breaking contract changes. Both API surfaces serve the build identity at `GET /v2/info` (semver + git SHA + built-at, baked in by each crate's `build.rs`; CI/cloudbuild pass the SHA via `_GIT_SHA` since Docker contexts have no `.git`) — check it before diagnosing "is the deployed thing current?".
 
 ## Hard constraints (privacy & data model — do not violate)
 
@@ -74,6 +74,9 @@ First dogfooding languages: **Spanish** (Leon — learning it ahead of ~8-month 
 - macOS system-audio capture (future) will require the Screen/Audio Recording permission; Core Audio process taps need macOS 14.4+, ScreenCaptureKit audio 13+.
 - Unsigned local builds are fine; Gatekeeper right-click→Open, or `"signingIdentity": "-"`. Signing matters only for distribution.
 - Root Cargo workspace MUST set `resolver = "2"` (virtual manifests default to 1; breaks Tauri feature unification).
+
+## Explicit Confirmation
+When planning to perform changes to the database structure or the API endpoints, always explicitly get the developer's confirmation, whether by putting them in the plan or asking them directly.
 
 ## Minimizing Permission Prompts
 

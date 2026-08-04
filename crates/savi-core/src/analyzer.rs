@@ -316,6 +316,34 @@ mod es {
                 }
             }
 
+            // A form that is ALSO a lemma in its own right must compete for
+            // itself, even when nothing else claimed it twice.
+            //
+            // The dataset lists `lemma <TAB> form` and does NOT include identity
+            // pairs for every noun. So `casa` appears exactly once in the whole
+            // file — as a form of `casar` — while the noun `casa` exists only as
+            // the lemma of `casas`. One claimant means no collision, no entry in
+            // `ambiguous`, and `disambiguate` never runs: the 90th commonest
+            // word in Spanish was filed under `casar` (rank 2631). Same for
+            // `discurso` → `discursar` and `llama` → `llamar`.
+            //
+            // The visible damage is a vocabulary split by NUMBER — singular
+            // lands on the verb, plural on the noun, and one word becomes two
+            // entries — plus gloss decisions made against the wrong lemma.
+            //
+            // `disambiguate`'s Rule 1 already handles this ("the citation form
+            // joins the race"); it was simply never reached. Registering these
+            // as contested is all that is needed — the scoring below then picks
+            // `casa` (rank 90) over `casar`'s family (287, via `caso`), and
+            // `discurso` (2195) over `discursar` (absent from the list).
+            for (form, current) in
+                by_form.iter().map(|(f, l)| (*f, *l)).collect::<Vec<(&str, &str)>>()
+            {
+                if current != form && lemmas.contains(form) {
+                    ambiguous.entry(form).or_insert_with(|| vec![current]);
+                }
+            }
+
             // Second pass: collect the inflectional families of the competing
             // lemmas only. Scoring needs every form of a candidate, which the
             // first pass discarded (it keys by form, not by lemma).
@@ -761,6 +789,52 @@ mod tests {
         assert_eq!(lemmas, vec!["la", "niño", "comer", "manzana", "rápidamente"]);
         // Surfaces keep their original casing; punctuation never tokenizes.
         assert_eq!(tokens[2].surface, "COMIÓ");
+    }
+
+    /// A common noun must not be filed under a rare verb it happens to
+    /// conjugate to.
+    ///
+    /// The dataset is `lemma <TAB> form` and omits identity pairs, so `casa`
+    /// appeared exactly ONCE in 497k lines — as a form of `casar` — while the
+    /// noun existed only as the lemma of `casas`. One claimant meant no
+    /// collision, so `disambiguate` never ran and its Rule 1 ("the citation
+    /// form joins the race") never fired.
+    ///
+    /// Founder-visible two ways: a vocabulary split by NUMBER (`discurso` under
+    /// `discursar`, `discursos` under `discurso` — one word, two entries), and
+    /// gloss decisions made against a lemma the learner never met. 179 of the
+    /// 1,200 commonest Spanish words were affected.
+    #[test]
+    fn a_noun_is_not_absorbed_by_a_verb_that_conjugates_to_it() {
+        let lemma_of = |w: &str| EsAnalyzer.reportable_lemmas(w)[0].lemma.clone();
+
+        // The reported cases.
+        assert_eq!(lemma_of("discurso"), "discurso", "was `discursar`");
+        assert_eq!(lemma_of("discursos"), "discurso", "and the plural agrees");
+        // Singular and plural on ONE lemma is the property that was broken —
+        // asserting only the singular would pass with the split still there.
+        assert_eq!(lemma_of("discurso"), lemma_of("discursos"));
+
+        // …and the commonest casualties.
+        assert_eq!(lemma_of("casa"), "casa", "rank 90, was filed under `casar` (2631)");
+        assert_eq!(lemma_of("casa"), lemma_of("casas"));
+        assert_eq!(lemma_of("agua"), "agua", "was `aguar`");
+        assert_eq!(lemma_of("amigo"), "amigo", "was `amigar`");
+        assert_eq!(lemma_of("calle"), "calle", "was `callar`");
+        assert_eq!(lemma_of("camino"), "camino", "was `caminar`");
+    }
+
+    /// The fix must not hand every ambiguous form to the noun. Where the verb
+    /// really is better attested, the existing frequency scoring still picks
+    /// it — otherwise this would trade one systematic error for its mirror.
+    #[test]
+    fn a_verb_still_wins_when_it_is_the_better_attested_reading() {
+        // `busca`: the noun exists (rank 1029) but `buscar` (634) is commoner,
+        // so the verb keeps the form.
+        assert_eq!(EsAnalyzer.reportable_lemmas("busca")[0].lemma, "buscar");
+        // Conjugations that are NOT also lemmas are untouched by this rule.
+        assert_eq!(EsAnalyzer.reportable_lemmas("comió")[0].lemma, "comer");
+        assert_eq!(EsAnalyzer.reportable_lemmas("metió")[0].lemma, "meter");
     }
 
     #[test]

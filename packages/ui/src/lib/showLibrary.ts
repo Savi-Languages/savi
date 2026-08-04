@@ -72,6 +72,18 @@ export function singleEpisodeId(showKey: string | undefined): string | undefined
  * bucket. A film is a first-class thing the user watched; "loose" was a
  * storage detail, not a fact about it.
  */
+/** Whether a re-listen view should send the user to the desktop app.
+ *
+ *  `unwired` (no daemon configured — i.e. the web host) is NOT on its own a
+ *  reason. With Drive audio sync on, `useShowLibrary` merges the synced half in
+ *  regardless of the daemon, and `resolveAudioUrl` plays a drive-sourced
+ *  episode without one. RelistenPage used to short-circuit on `unwired` alone
+ *  and hid a library the user could already play. Only when BOTH are missing is
+ *  there genuinely nothing this host can offer. */
+export function needsDesktopForRelisten(unwired: boolean, audioSyncEnabled: boolean): boolean {
+  return unwired && !audioSyncEnabled;
+}
+
 export function buildShowLibrary(inLang: LibraryEpisode[]): { shows: ShowEntry[] } {
   const groups = showGroups(inLang);
 

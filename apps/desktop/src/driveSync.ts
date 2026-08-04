@@ -31,6 +31,78 @@ const POLL_MS = 60_000;
 /** Upload order — audio LAST so half-synced episodes stay invisible. */
 const UPLOAD_ORDER: SyncFileKind[] = ["subtitles", "recap", "sidecar", "audio"];
 
+/** New source-timeline coverage the cloud copy must hold before it is worth
+ *  importing as a take. Small enough that a genuine extra line counts, large
+ *  enough to absorb the rounding a re-encode can shift a span boundary by. */
+const MERGE_MIN_NEW_MS = 1_000;
+
+/** One covered stretch of the ORIGINAL episode timeline, as a sidecar records
+ *  it. (`SidecarSpan` in the daemon — only these two fields matter here.) */
+export interface SourceSpan {
+  sourceStartMs: number;
+  sourceEndMs: number;
+}
+
+const mergeSpans = (spans: SourceSpan[]): SourceSpan[] => {
+  const sorted = [...spans]
+    .filter((s) => Number.isFinite(s.sourceStartMs) && s.sourceEndMs > s.sourceStartMs)
+    .sort((a, b) => a.sourceStartMs - b.sourceStartMs);
+  const out: SourceSpan[] = [];
+  for (const s of sorted) {
+    const last = out[out.length - 1];
+    if (last && s.sourceStartMs <= last.sourceEndMs) {
+      last.sourceEndMs = Math.max(last.sourceEndMs, s.sourceEndMs);
+    } else {
+      out.push({ ...s });
+    }
+  }
+  return out;
+};
+
+/**
+ * Milliseconds of the episode that `incoming` covers and `have` does not.
+ *
+ * The merge-back exists to EXPAND coverage. Audio checksums cannot answer that:
+ * "the cloud holds minutes I lack" and "the cloud is my own last upload, and I
+ * have captured more since" both make the md5s differ — and the second is the
+ * COMMON case, because every new local take rebuilds the deliverable. Acting on
+ * md5 alone re-imported our own previous upload as a fresh take on every cycle,
+ * and it compounds: one redundant take per capture, each one then changing the
+ * deliverable again. Episodes reached eight and ten takes that way.
+ */
+export function coverageAddedMs(incoming: SourceSpan[], have: SourceSpan[]): number {
+  const covered = mergeSpans(have);
+  let added = 0;
+  for (const span of mergeSpans(incoming)) {
+    let cursor = span.sourceStartMs;
+    for (const c of covered) {
+      if (c.sourceEndMs <= cursor) continue;
+      if (c.sourceStartMs >= span.sourceEndMs) break;
+      if (c.sourceStartMs > cursor) added += c.sourceStartMs - cursor;
+      cursor = Math.max(cursor, c.sourceEndMs);
+      if (cursor >= span.sourceEndMs) break;
+    }
+    if (cursor < span.sourceEndMs) added += span.sourceEndMs - cursor;
+  }
+  return added;
+}
+
+/** Spans out of a sidecar's JSON text, or `null` when it can't be read — the
+ *  caller then imports rather than guessing, so a parse failure can never lose
+ *  cloud coverage. */
+export function sidecarSpans(json: string): SourceSpan[] | null {
+  try {
+    const spans = (JSON.parse(json) as { spans?: unknown }).spans;
+    if (!Array.isArray(spans)) return null;
+    return spans.map((s) => ({
+      sourceStartMs: Number((s as SourceSpan).sourceStartMs),
+      sourceEndMs: Number((s as SourceSpan).sourceEndMs),
+    }));
+  } catch {
+    return null;
+  }
+}
+
 interface EpisodeSummary {
   id: string;
   title: string | null;
@@ -48,6 +120,12 @@ export interface DriveSyncResult {
   /** Episodes skipped because a capture session is open right now — they'll
    *  sync on a later cycle. */
   waiting: number;
+  /** Episodes fully uploaded and VERIFIED in Drive whose local copies the
+   *  daemon declined to delete (409) — a multi-take store, whose takes are not
+   *  in the cloud. Counted separately from `failed`: nothing went wrong, the
+   *  space simply cannot be reclaimed without discarding data. Without it the
+   *  cycle reports "0 deleted, 0 failed" and retries forever in silence. */
+  keptLocal: number;
   /** A Google rate limit was hit — the caller should back off. */
   rateLimited: boolean;
   /** Human-readable stop reason (vault trashed, revoked, unreachable…). */
@@ -146,7 +224,7 @@ function indexKey(captureId: string, kind: SyncFileKind): string {
  * daemon) — those return `{ uploaded: 0, … }` so the caller idles quietly.
  */
 export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResult> {
-  const empty: DriveSyncResult = { uploaded: 0, deleted: 0, failed: 0, waiting: 0, rateLimited: false };
+  const empty: DriveSyncResult = { uploaded: 0, deleted: 0, failed: 0, waiting: 0, keptLocal: 0, rateLimited: false };
 
   // ── Gates (all share the offline/opted-out early return) ──────────────────
   if (!deps.cloudToken()) return empty;
@@ -195,7 +273,7 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
 
   // ── Per-episode upload → verify → delete ──────────────────────────────────
   const folderCache = new Map<string, Promise<string>>();
-  const result: DriveSyncResult = { uploaded: 0, deleted: 0, failed: 0, waiting: 0, rateLimited: false };
+  const result: DriveSyncResult = { uploaded: 0, deleted: 0, failed: 0, waiting: 0, keptLocal: 0, rateLimited: false };
 
   for (const episode of episodes) {
     let manifest: SyncManifest;
@@ -228,57 +306,91 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
 
     try {
       // ── Merge-back: the cloud holds audio this local build doesn't ────────
-      // A differing cloud audio means an earlier session was uploaded and its
-      // local takes deleted (or another device synced) while a NEW capture of
-      // the same episode exists here. Import the cloud copy as a take FIRST
-      // (idempotent on its md5), so the upload below EXPANDS coverage instead
-      // of replacing it — watching half an episode per day converges on the
-      // whole thing. On any merge failure, never upload past it: that would
-      // clobber cloud audio this device doesn't have.
+      // An earlier session may have been uploaded and its local takes deleted
+      // (or another device synced) while a NEW capture of the same episode
+      // exists here. Import the cloud copy as a take FIRST (idempotent on its
+      // md5), so the upload below EXPANDS coverage instead of replacing it —
+      // watching half an episode per day converges on the whole thing. On any
+      // merge failure, never upload past it: that would clobber cloud audio
+      // this device doesn't have.
       const localAudio = manifest.files.find((f) => f.kind === "audio");
       const cloudAudio = index.get(indexKey(captureId, "audio"));
       const cloudSidecar = index.get(indexKey(captureId, "sidecar"));
-      if (
-        manifest.captureId &&
-        localAudio &&
-        cloudAudio?.md5Checksum &&
+      const checksumsDiffer =
+        manifest.captureId !== undefined &&
+        localAudio !== undefined &&
+        cloudAudio?.md5Checksum !== undefined &&
         cloudAudio.md5Checksum !== localAudio.md5 &&
-        cloudSidecar
-      ) {
-        const audioRes = await deps.drive.getMedia(cloudAudio.id);
-        if (!audioRes.ok) throw new Error(`cloud audio download failed (Drive ${audioRes.status})`);
-        const audioBase64 = bytesToBase64(new Uint8Array(await audioRes.arrayBuffer()));
-        const sidecarRes = await deps.drive.getMedia(cloudSidecar.id);
+        cloudSidecar !== undefined;
+      if (checksumsDiffer) {
+        // Sidecar FIRST. A differing checksum only says cloud ≠ local, and the
+        // usual reason is our own last upload going stale the moment we
+        // captured another take. The sidecar says what the cloud copy actually
+        // COVERS — the question the merge-back is really asking — and reading
+        // it costs kilobytes instead of downloading the whole episode.
+        const sidecarRes = await deps.drive.getMedia(cloudSidecar!.id);
         if (!sidecarRes.ok) throw new Error(`cloud sidecar download failed (Drive ${sidecarRes.status})`);
         const sidecarJson = await sidecarRes.text();
 
-        const imp = await deps.fetchFn(
+        const cloudSpans = sidecarSpans(sidecarJson);
+        let addedMs = Number.POSITIVE_INFINITY; // unreadable → import; never lose coverage
+        if (cloudSpans !== null) {
+          // Deliberately swallowed: this read only makes the merge SMARTER. If
+          // the local sidecar can't be fetched or parsed we fall back to
+          // importing, which is the old behaviour. Letting it throw would turn
+          // "couldn't optimise" into "episode failed to sync".
+          try {
+            const localSidecarRes = await deps.fetchFn(
+              `${daemonBase}/v2/episodes/${encodeURIComponent(manifest.episodeId)}/sidecar`,
+              { headers: daemonAuth },
+            );
+            if (localSidecarRes.ok) {
+              const localSpans = sidecarSpans(await localSidecarRes.text());
+              if (localSpans !== null) addedMs = coverageAddedMs(cloudSpans, localSpans);
+            }
+          } catch {
+            /* keep addedMs = Infinity → import */
+          }
+        }
+
+        // Below the threshold the cloud copy is our own stale upload: skip the
+        // import (it would only add a duplicate take) and let the richer local
+        // deliverable be uploaded over it below.
+        if (addedMs >= MERGE_MIN_NEW_MS) {
+          const audioRes = await deps.drive.getMedia(cloudAudio!.id);
+          if (!audioRes.ok) throw new Error(`cloud audio download failed (Drive ${audioRes.status})`);
+          const audioBase64 = bytesToBase64(new Uint8Array(await audioRes.arrayBuffer()));
+
+          const imp = await deps.fetchFn(
           `${daemonBase}/v2/episodes/${encodeURIComponent(manifest.episodeId)}/takes/import`,
-          {
-            method: "POST",
-            headers: { ...daemonAuth, "content-type": "application/json" },
-            body: JSON.stringify({
-              sidecarJson,
-              audioBase64,
-              sourceMd5: cloudAudio.md5Checksum,
-              createdAtMs: cloudAudio.createdTime ? Date.parse(cloudAudio.createdTime) : undefined,
-            }),
-          },
-        );
-        if (!imp.ok) {
-          result.failed += 1;
-          continue;
+            {
+              method: "POST",
+              headers: { ...daemonAuth, "content-type": "application/json" },
+              body: JSON.stringify({
+                sidecarJson,
+                audioBase64,
+                sourceMd5: cloudAudio!.md5Checksum,
+                createdAtMs: cloudAudio!.createdTime
+                  ? Date.parse(cloudAudio!.createdTime)
+                  : undefined,
+              }),
+            },
+          );
+          if (!imp.ok) {
+            result.failed += 1;
+            continue;
+          }
+          // The merge rebuilt local files — re-read the manifest for fresh md5s.
+          const again = await deps.fetchFn(
+            `${daemonBase}/v2/episodes/${encodeURIComponent(manifest.episodeId)}/sync-manifest`,
+            { headers: daemonAuth },
+          );
+          if (!again.ok) {
+            result.failed += 1;
+            continue;
+          }
+          manifest = (await again.json()) as SyncManifest;
         }
-        // The merge rebuilt local files — re-read the manifest for fresh md5s.
-        const again = await deps.fetchFn(
-          `${daemonBase}/v2/episodes/${encodeURIComponent(manifest.episodeId)}/sync-manifest`,
-          { headers: daemonAuth },
-        );
-        if (!again.ok) {
-          result.failed += 1;
-          continue;
-        }
-        manifest = (await again.json()) as SyncManifest;
       }
 
       if (!folderCache.has(folderKey)) {
@@ -345,7 +457,19 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
           method: "DELETE",
           headers: daemonAuth,
         });
-        if (del.ok) result.deleted += 1;
+        if (del.ok) {
+          result.deleted += 1;
+        } else if (del.status === 409) {
+          // The daemon declined: a multi-take store (its takes are not in the
+          // cloud), or a capture that started during this cycle. Neither is a
+          // failure — the upload succeeded and the bytes are safe — but the
+          // space cannot be reclaimed, and this repeats every cycle. Count it
+          // so "why isn't my disk shrinking?" is answerable from the status
+          // instead of from the source.
+          result.keptLocal += 1;
+        } else {
+          result.failed += 1;
+        }
       } else {
         result.failed += 1;
       }
@@ -472,6 +596,7 @@ export function startDriveSyncLoop(deps: DriveSyncDeps = tauriDeps()): () => voi
         active: false,
         lastCycleAtMs: now,
         waiting: result.waiting,
+        keptLocal: result.keptLocal,
         note: result.note ?? (result.rateLimited ? "Google rate limit — retrying shortly." : null),
         ...(result.uploaded > 0 || result.deleted > 0 ? { lastUploadedAtMs: now } : {}),
       });

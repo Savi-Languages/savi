@@ -1107,6 +1107,29 @@ mod tests {
     }
 
     #[test]
+    fn the_clamped_builder_carries_metadata_exactly_like_the_strict_one() {
+        // build_sidecar_clamped is the full-audio sibling of build_sidecar, and
+        // the two constructors drift silently: a field added to SidecarMeta for
+        // one of them compiles fine while the other quietly drops it, so a
+        // full-audio episode loses provenance with nothing failing. That is
+        // precisely how captionTrust went missing when YouTube ingest landed.
+        let spans = full_spans(Some(&[(10_000, 25_000)]), Some(30_000));
+        let lines = vec![sub(0, 20_000, 21_000)];
+        let meta = SidecarMeta {
+            title: Some("ep1".into()),
+            source: Some("tone.m4a".into()),
+            lang: Some("es".into()),
+            caption_trust: Some("human".into()),
+        };
+        let sc = build_sidecar_clamped(&lines, &spans, Some(30_000), meta).unwrap();
+
+        assert_eq!(sc.caption_trust.as_deref(), Some("human"));
+        assert_eq!(sc.title.as_deref(), Some("ep1"));
+        assert_eq!(sc.source.as_deref(), Some("tone.m4a"));
+        assert_eq!(sc.lang.as_deref(), Some("es"));
+    }
+
+    #[test]
     fn sidecar_rejects_lines_outside_the_given_spans() {
         let lines = vec![sub(0, 1000, 2000)];
         let err = build_sidecar(&lines, &[], None, SidecarMeta::default()).unwrap_err();

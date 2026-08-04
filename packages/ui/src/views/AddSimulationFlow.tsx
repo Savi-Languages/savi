@@ -18,6 +18,7 @@ import {
   type RunEvent,
   type RunState,
 } from "../lib/addSimFlow";
+import { trackAnalyticsEvent } from "../lib/analytics";
 import { ApiError, describeError } from "../lib/api";
 import { useFakeProgress } from "../lib/fakeProgress";
 import { api } from "../lib/instances";
@@ -195,6 +196,7 @@ export default function AddSimulationFlow({ prefill, onClose, onDone }: Props) {
     runRef.current = initialRun(numbers);
     setRun(runRef.current);
     setSimError(null);
+    trackAnalyticsEvent({ event: "show_simulation_started", properties: { episode_count: numbers.length } });
     setPhase("running");
     void drive();
   };
@@ -233,7 +235,9 @@ export default function AddSimulationFlow({ prefill, onClose, onDone }: Props) {
         })),
       })
       .then((detail) => {
-        if (aliveRef.current) onDone(detail);
+        if (!aliveRef.current) return;
+        trackAnalyticsEvent({ event: "show_simulation_completed", properties: { episode_count: eps.length } });
+        onDone(detail);
       })
       .catch((e) => {
         if (!aliveRef.current) return;
@@ -271,6 +275,7 @@ export default function AddSimulationFlow({ prefill, onClose, onDone }: Props) {
             const q = query.trim();
             if (q === "") return;
             setSearchState("busy");
+            trackAnalyticsEvent({ event: "simulation_search_submitted" });
             api
               .searchShows(q)
               .then((res) => {

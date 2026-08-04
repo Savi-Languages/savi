@@ -7,6 +7,24 @@ pub mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::CoreAudioTapSource;
 
+/// Who an audio-emitting process belongs to.
+///
+/// A bundle id does NOT answer this. Every WKWebView host shares the same
+/// `com.apple.WebKit.GPU` helper bundle id — a normal desktop runs three or
+/// four at once — so Savi's own webview audio (the reviewer's TTS, the
+/// re-listen player) is indistinguishable by name from Safari's. macOS does
+/// know the answer: each XPC helper has a *responsible process*, the app that
+/// owns it, which is also how TCC attributes permissions.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ProcessOwner {
+    /// Responsible-parented to us: our own webview, whatever it calls itself.
+    SelfApp,
+    /// Owned by some other app.
+    Other,
+    /// The platform could not say. Callers must treat this as "might be ours".
+    Unknown,
+}
+
 /// A chunk of captured system audio, attributed to a source app when the
 /// platform supports per-app capture.
 pub struct AudioChunk {

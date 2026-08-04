@@ -1,11 +1,12 @@
 import { useEffect } from "react";
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { AuthGate, App as SaviApp, createAuthClient } from "@savi/ui";
+import { AuthGate, App as SaviApp, createAuthClient, subscribeToAnalyticsEvents } from "@savi/ui";
 import type { Session } from "@savi/ui";
 import { provisionDaemonTrust } from "./daemon-auth";
 import { startDriveSyncLoop } from "./driveSync";
 import { startFragmentMigration } from "./fragmentMigration";
+import posthog, { analyticsOn, markInternalPreRelease } from "./posthog";
 import { startPushLoop } from "./sync";
 
 // Drive OAuth consent must open in the SYSTEM browser (Google rejects embedded
@@ -51,6 +52,23 @@ function SignedIn({ session, onSignOut }: { session: Session; onSignOut: () => v
   useEffect(() => {
     void provisionDaemonTrust(session);
   }, [session]);
+
+  // Analytics: identify, then pipe the app's events out. Both no-ops when
+  // analytics are off, so a dev run costs nothing and needs no keys.
+  const userId = session.user.id;
+  useEffect(() => {
+    if (!analyticsOn) return;
+    posthog.identify(userId);
+    markInternalPreRelease();
+    return () => posthog.reset();
+  }, [userId]);
+  useEffect(() => {
+    if (!analyticsOn) return;
+    return subscribeToAnalyticsEvents(({ event, properties }) =>
+      posthog.capture(event, properties),
+    );
+  }, []);
+
   return <SaviApp onSignOut={onSignOut} openExternal={openExternal} />;
 }
 

@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
-# One-command local dev stack: `scripts/dev-local.sh web|desktop [--db]`
-# (via `pnpm dev:local:web` / `pnpm dev:local:desktop`; pass the flag as `--db`).
+# One-command local dev stack:
+#   `scripts/dev-local.sh web|desktop [--db] [--log <level>]`
+# (via `pnpm dev:local:web` / `pnpm dev:local:desktop`; pass flags through).
+#
+# `--log` sets the spawned cloud's severity floor (SAVI_LOG). It defaults to
+# WARNING here — a dev terminal wants what broke, not a line per request —
+# where the same binary defaults to INFO on Cloud Run.
 #
 # Ensures a LOCAL savi-cloud is serving on :8080, then starts the chosen app
 # wired to it:
@@ -22,18 +27,58 @@ cd "$(dirname "$0")/.."
 
 app=""
 use_db=0
+# The cloud's own log floor for this run. WARNING keeps a dev terminal to the
+# things that are actually wrong — a full fold, a failed save — instead of a
+# line per request competing with Vite's output. `--log <level>` when you want
+# the detail back; the cloud defaults to INFO when it runs on Cloud Run.
+log_level="${SAVI_LOG:-warning}"
+want_log=0
 for arg in "$@"; do
+  if [[ "$want_log" == 1 ]]; then
+    log_level="$arg"
+    want_log=0
+    continue
+  fi
   case "$arg" in
     web|desktop) app="$arg" ;;
     --db) use_db=1 ;;
+    --log) want_log=1 ;;
+    --log=*) log_level="${arg#--log=}" ;;
     *)
-      echo "usage: $0 web|desktop [--db]" >&2
+      echo "usage: $0 web|desktop [--db] [--log debug|info|notice|warning|error]" >&2
       exit 1
       ;;
   esac
 done
+if [[ "$want_log" == 1 ]]; then
+  echo "usage: $0 web|desktop [--db] [--log debug|info|notice|warning|error]" >&2
+  exit 1
+fi
+case "$log_level" in
+  debug|info|notice|warning|warn|error) ;;
+  *)
+    echo "[dev-local] unknown --log level '$log_level' (debug|info|notice|warning|error)" >&2
+    exit 1
+    ;;
+esac
+export SAVI_LOG="$log_level"
+
+# Analytics follow --db, not the backend's address.
+#
+# `--db` is the run that touches the REAL Supabase data, so its events describe
+# real study sessions and are worth having. Every other dev run is someone
+# poking at half-built things against a throwaway in-memory store, and its
+# events would land in the same funnels as the real ones.
+#
+# `dev:remote:*` deliberately does NOT report, even though it talks to the
+# deployed cloud: it is the casual "does this work against prod" run, and its
+# events are indistinguishable from genuine production usage — which is exactly
+# the data they would corrupt.
+if [[ "$use_db" == 1 ]]; then
+  export VITE_POSTHOG_ENABLE_IN_DEV=1
+fi
 if [[ -z "$app" ]]; then
-  echo "usage: $0 web|desktop [--db]" >&2
+  echo "usage: $0 web|desktop [--db] [--log debug|info|notice|warning|error]" >&2
   exit 1
 fi
 

@@ -1,6 +1,7 @@
 import { generatedTile, youtubeThumbnail } from "../lib/showTile";
 import { usePoster } from "../lib/usePoster";
-import { useShowLibrary, type ShowEntry } from "../lib/showLibrary";
+import { useShowLibrary, needsDesktopForRelisten, type ShowEntry } from "../lib/showLibrary";
+import { useAudioSync } from "../lib/audioSyncSettings";
 import PageHeader from "./PageHeader";
 
 interface Props {
@@ -12,6 +13,7 @@ interface Props {
  *  navigable at about two shows. */
 export default function RelistenPage({ onOpenShow }: Props) {
   const { shows, loading, unwired, error } = useShowLibrary();
+  const audioSync = useAudioSync();
 
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-5 p-4 md:p-6">
@@ -24,19 +26,22 @@ export default function RelistenPage({ onOpenShow }: Props) {
         }
       />
 
-      {unwired ? (
-        <Empty>
-          Re-listen episodes live on your computer. Open Savi on the desktop to capture and
-          play them.
-        </Empty>
-      ) : error ? (
+      {/* `unwired` (no daemon — i.e. the web host) is NOT on its own a reason
+          to send the user to the desktop. With Drive audio sync on, the synced
+          half of the library plays here perfectly well: `useShowLibrary` merges
+          it in regardless of the daemon, and `resolveAudioUrl` serves a
+          drive-sourced episode without one. Short-circuiting on `unwired`
+          hid a library the user could already play. EpisodeList has always
+          drawn the line at `unwired && !audioSync.enabled`; this now matches. */}
+      {error ? (
         <Empty>Couldn't reach the library — {error}</Empty>
       ) : loading ? (
         <Empty>Loading…</Empty>
       ) : shows.length === 0 ? (
         <Empty>
-          Nothing captured yet. Watch something with the browser extension and it will
-          appear here.
+          {needsDesktopForRelisten(unwired, audioSync.enabled)
+            ? "Re-listen episodes live on your computer. Open Savi on the desktop to capture and play them — or turn on Google Drive audio sync in settings to play your synced library here."
+            : "Nothing captured yet. Watch something with the browser extension and it will appear here."}
         </Empty>
       ) : (
         /* Wider cards, fewer per row: 16:9 artwork needs the width, and a

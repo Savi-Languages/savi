@@ -14,7 +14,11 @@ COPY . .
 ARG GIT_SHA=""
 ENV SAVI_GIT_SHA=$GIT_SHA
 # Only savi-cloud (+ savi-core); the Tauri desktop crate is never built here.
-RUN cargo build --release -p savi-cloud --features postgres
+# `--bin savi-cloud` explicitly: the crate also ships the offline `train-weights`
+# tool (SV-23), which has no business being compiled into the deploy image.
+# `default-run` would pick the right one anyway, but naming it keeps the image
+# build from paying for a binary it will never copy.
+RUN cargo build --release -p savi-cloud --features postgres --bin savi-cloud
 
 FROM debian:bookworm-slim
 RUN apt-get update \

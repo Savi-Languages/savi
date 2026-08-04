@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildShowLibrary, singleEpisodeId } from "./showLibrary";
+import { buildShowLibrary, needsDesktopForRelisten, singleEpisodeId } from "./showLibrary";
 import type { LibraryEpisode } from "./driveLibrary";
 
 function ep(over: Partial<LibraryEpisode> & { id: string }): LibraryEpisode {
@@ -51,6 +51,26 @@ describe("buildShowLibrary", () => {
     expect(shows).toHaveLength(1);
     expect(shows[0].key).toBe("episode:some-old-flat-capture");
     expect(shows[0].episodeCount).toBe(1);
+  });
+});
+
+describe("needsDesktopForRelisten", () => {
+  it("does NOT send a Drive-synced web user to the desktop", () => {
+    // The regression this exists for: RelistenPage short-circuited on
+    // `unwired` alone, so the web app said "open Savi on the desktop" while
+    // holding a Drive-synced library it could already play — useShowLibrary
+    // merges the synced half in without a daemon, and resolveAudioUrl serves a
+    // drive-sourced episode without one.
+    expect(needsDesktopForRelisten(true, true)).toBe(false);
+  });
+
+  it("sends a web user with no sync to the desktop", () => {
+    expect(needsDesktopForRelisten(true, false)).toBe(true);
+  });
+
+  it("never sends a user WITH a daemon to the desktop they are already on", () => {
+    expect(needsDesktopForRelisten(false, false)).toBe(false);
+    expect(needsDesktopForRelisten(false, true)).toBe(false);
   });
 });
 

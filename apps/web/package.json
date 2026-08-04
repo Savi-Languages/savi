@@ -1,7 +1,7 @@
 {
   "name": "@savi/web",
   "private": true,
-  "version": "0.37.4",
+  "version": "0.44.10",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@savi/ui": "workspace:*",
+    "posthog-js": "^1.409.5",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },

@@ -43,12 +43,13 @@ JSON body (`PlaybackStateBody`):
 | `staleSeq` | bool | True when dropped for `seq <= last`. |
 | `sessionGone` | bool | The daemon no longer knows this session (orphan-sweep auto-finish after ~90 min idle, or a daemon restart). Not an error: the extension clears its bookkeeping and restarts the capture — the new take merges with whatever was already finished. |
 | `audio` | string | `recording` (tap live) \| `idle` (engine thread stopped — watchdog) \| `off` (audio was never armed for this session: disabled/legacy/unavailable). |
+| `openSegment` | string \| null | **0.44.4.** The `segmentId` the recorder actually has open; `null` when nothing is. Absent on the `sessionGone` / `audio: "off"` early returns, and on any daemon older than 0.44.4 — clients MUST treat absent as "no information" rather than as `null`. See below. |
 
 ## Behaviour
 
-Each `segment-start` registers a `<segmentId>.wav` segment in the session manifest (`CaptureManager::begin_local_segment` — the daemon-owned analog of `chunk`'s first-chunk branch; idempotent on `segmentId`) and tells the capture-audio engine to route tap samples into that file; `segment-end` closes it. A `segment-start` implicitly closes any open segment, so a lost `segment-end` self-heals. Samples arriving with no open segment are dropped immediately — pause/seek gaps never enter the audio, and memory stays bounded across multi-hour sessions.
+Each `segment-start` registers a segment in the session manifest (`CaptureManager::begin_local_segment` — the daemon-owned analog of `chunk`'s first-chunk branch; idempotent on `segmentId` **within one run**, see the generation note below) and tells the capture-audio engine to route tap samples into that file; `segment-end` closes it. A `segment-start` implicitly closes any open segment, so a lost `segment-end` self-heals. Samples arriving with no open segment are dropped immediately — pause/seek gaps never enter the audio, and memory stays bounded across multi-hour sessions.
 
-The engine's 10-minute inactivity watchdog stops the tap when nothing is open (user paused and walked away); this route **re-arms** it (seq state preserved) when ops resume. Sessions whose audio was never armed (`audio: false` / legacy / unavailable at start) accept ops as a no-op (`audio: "off"`) so the extension's send loop needs no special-casing.
+The engine's 10-minute inactivity watchdog stops the tap when nothing is open (user paused and walked away); this route **re-arms** it (seq state preserved) when ops resume. Since 0.44.4 the re-arm asks the SESSION, not the engine — `CaptureManager::audio_hint` answers from the audio intent + browser hint persisted in `manifest.json` at [`capture/start`](./post-capture-start.md) — so it also covers a session whose recorder died with a previous daemon process (see below). Sessions whose audio was never armed (`audio: false` / legacy / unavailable at start) accept ops as a no-op (`audio: "off"`) so the extension's send loop needs no special-casing.
 
 The tap hears the browser's (possibly rate-shifted) output in wall-clock time exactly as the old tab-capture MediaRecorder did, so the downstream first-listen-wins stitch and `atempo(1/rate)` tempo correction are unchanged. Wav and legacy webm segments coexist in one session.
 
@@ -122,3 +123,97 @@ open segment at least once, proving it speaks the keepalive protocol. An older
 extension paired with a newer daemon therefore keeps its previous behaviour
 rather than having every capture chopped a minute in — version skew here would
 be worse than the bug.
+
+## A session that outlives the daemon is re-armed (0.44.4)
+
+`CaptureManager::reload()` restores in-flight sessions from
+`.capture/*/manifest.json` at startup, but the `AudioEngine` is in-memory and
+comes back empty. This route then had to tell "audio was never armed for this
+session" from "audio was armed by a daemon that is gone" — and could not, because
+it asked the engine, which only answers for captures it already tracks.
+
+So a resumed session took the never-armed branch and reported `audio: "off"`
+**for the rest of the episode**: `is_active()` was true (so no `sessionGone`, so
+the extension never restarted), the tap was never re-armed, and every later op
+was a silent no-op while the extension went on showing "recording". Everything
+watched after the restart reached no take at all.
+
+The audio intent (`audio: true`) and browser hint are now persisted in the
+session manifest at `capture/start`, and the re-arm consults those. The engine no
+longer keeps a browser hint of its own — one answer to "should this be
+recording, and off what?", in the place that survives a restart.
+
+## A closed segment is never re-opened (0.44.4)
+
+`WavWriter::create` is `File::create`, which **truncates**. When the liveness
+timeout above called a merely-slow client "gone" and its next 5 s keepalive
+re-asserted the same `segmentId`, the engine had nothing open, treated it as a
+fresh start, and wiped every sample the segment had already recorded —
+3.0 MB in the regression test. The segment kept its original `mediaTimeMs`, so
+the take lost the audio *and* mis-timed what survived, with coverage
+(`media_start + audio_ms * rate`) silently under-claiming by the destroyed span.
+
+The engine now retires a segment id on close and refuses any later `Begin` for
+it. The retired set lives on the engine's `Active` record, not in the run loop,
+so it **survives a watchdog re-arm** — a fresh thread that had forgotten which
+segments were closed would re-open (and truncate) them all over again.
+
+## `openSegment`: the client can see what is really being recorded (0.44.4)
+
+Refusing the re-open protects the audio but leaves the client asserting a dead
+segment, with nothing recorded until its next pause or seek. The same is true
+after any close it did not initiate. The client had no way to find out.
+
+The response now names the segment the recorder actually has open. On a
+mismatch the client `recut`s: ends its segment and starts a fresh one, with a
+new id, stamped at the **live playhead** — the one thing that can resume
+recording, and at the right position. Recovery takes one keepalive (~5 s)
+instead of an unbounded wait.
+
+Three things this deliberately does NOT do:
+
+- **`null` ≠ absent.** A daemon that never learned the field omits it. A client
+  reading that as "nothing is open" would re-anchor on every keepalive and shred
+  the capture into fragments — the failure mode the 0.33.0 keepalive nearly
+  caused. `@savi/extension` parses absent → `undefined` and acts on neither
+  that nor `audio !== "recording"`.
+- **Boundary batches are not judged.** The engine consumes commands on its own
+  thread, so this field can lag the batch that opened a segment. The client
+  evaluates it only for keepalives — a segment it asserted seconds ago, whose
+  state is long settled.
+- **Re-anchoring is throttled** to one per re-assert interval, so a persistent
+  mismatch costs one recut per 5 s rather than one per `timeupdate`.
+
+Independently, the extension caps a segment at **5 minutes of media time** and
+re-anchors. That bounds what any *undetected* divergence can cost, and stops
+`media_start + audio_ms * rate` extrapolating across a 40-minute segment.
+
+## Segment ids are namespaced per resume (0.44.6)
+
+The client builds a fresh segmenter on every [`capture/start`](./post-capture-start.md),
+numbering from `s0`. The captureId is deterministic, so re-entering an episode
+**resumes the same session** — and `begin_local_segment` is idempotent on
+`segmentId`, so the new run's `s0` used to *be* the old run's `s0`: same wav
+file (truncated away by `WavWriter::create`) and, worse, the old run's
+`mediaTimeMs`.
+
+Observed on a real 47-minute episode watched in two sittings with a Netflix
+back-out in the middle: 11 minutes of the second sitting were filed under the
+first sitting's timestamps — audio that did not belong there, over minutes
+already covered — and the 15 minutes actually watched (18:42 → 33:42) were
+covered by nothing at all.
+
+The session now carries a `segmentGeneration`, incremented by every `start`
+that resumes rather than creates. `CaptureManager` maps the client's id to
+`g<N>-<segmentId>` (generation 0 is verbatim, so fresh captures and every
+manifest written before this are unchanged). The mapping lives in the manager,
+not the routes, so a caller cannot forget it.
+
+**The reply still speaks the client's numbering.** `openSegment` is translated
+back before it is sent: the client compares it against its own `segmentId`, so
+answering `g1-s0` to a client that said `s0` would read as a permanent
+mismatch — it would re-anchor, mismatch again, and shred the capture into
+fragments. There is a test that fails on exactly that leak.
+
+Applies to [`capture/chunk`](./post-capture-chunk.md) too, which has the same
+collision on its append path.

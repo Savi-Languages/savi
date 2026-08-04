@@ -2,7 +2,13 @@
 // focus progression, hotkeys, payload building) is unit-testable in node
 // (repo habit: views stay thin, logic lives here — like playbackTracker.ts).
 
-import type { ReviewCard, ReviewDirection, ReviewRatePayload } from "./types";
+import type {
+  ReviewCard,
+  ReviewCardContext,
+  ReviewDirection,
+  ReviewRatePayload,
+  ReviewSelection,
+} from "./types";
 
 /** FSRS grades, in hotkey order 1–4. */
 export const GRADES = [
@@ -22,6 +28,10 @@ export interface RatingRecord {
   senseKey: string;
   gloss: string;
   rating: number;
+  /** Carried from the card so the rating records HOW it was chosen (SV-23).
+   *  Without it the log cannot distinguish the unbiased exploration subsample
+   *  from the 90% the scheduler picked using the beliefs under test. */
+  selection: ReviewSelection;
 }
 
 /** How many other presentations a lapsed sense waits behind before it comes
@@ -110,6 +120,54 @@ export function isDone(state: SessionState): boolean {
   return state.pos >= state.queue.length;
 }
 
+/** How many times the current card has ALREADY been presented this sitting —
+ *  the index the example-line rotation advances on.
+ *
+ *  Derived rather than stored. `requeue` only ever inserts at an index past
+ *  `pos` and merges instead of reordering, so this count is stable for as long
+ *  as a card is on screen; and `undo`, which restores `queue` and `pos`
+ *  wholesale, inverts it for free. A stored counter would need its own field
+ *  in `Snapshot` and a second place to keep correct. */
+export function viewOrdinal(state: SessionState): number {
+  const p = state.queue[state.pos];
+  if (!p) return 0;
+  let seen = 0;
+  for (let i = 0; i < state.pos; i++) {
+    if (state.queue[i].cardIndex === p.cardIndex) seen++;
+  }
+  return seen;
+}
+
+/** Every context a card can be prompted with, in server-supplied rotation
+ *  order. Falls back to the legacy single `context` for a cloud built against
+ *  the older contract. */
+export function contextsOf(card: ReviewCard | null): ReviewCardContext[] {
+  if (!card) return [];
+  if (card.contexts?.length) return card.contexts;
+  return card.context ? [card.context] : [];
+}
+
+/** Which context to show on view `view` of this card.
+ *
+ *  Candidates whose source resolved to a line come first: the server cannot
+ *  know that `ambient:Spotify` addresses no subtitle, so preferring the ones
+ *  that DID resolve is the client's job. When none resolve we fall back to the
+ *  unfiltered list — the form is still worth rotating even with no sentence
+ *  under it. Order is preserved throughout, since the server already emitted
+ *  rotation order; `resolved` is a plain set of source strings so this file
+ *  stays free of `encounterLine`/`driveLibrary` imports. */
+export function contextForView(
+  card: ReviewCard | null,
+  view: number,
+  resolved: ReadonlySet<string>,
+): ReviewCardContext | null {
+  const all = contextsOf(card);
+  if (all.length === 0) return null;
+  const usable = all.filter((c) => c.source && resolved.has(c.source));
+  const pool = usable.length > 0 ? usable : all;
+  return pool[((view % pool.length) + pool.length) % pool.length] ?? null;
+}
+
 /** How many presentations remain, including the current one. Relearning makes
  *  this grow mid-session, which is the honest count to show. */
 export function remaining(state: SessionState): number {
@@ -181,6 +239,7 @@ export function rate(
     senseKey: sense.senseKey,
     gloss: sense.gloss,
     rating,
+    selection: card.exploration ? "exploration" : "urgency",
   };
 
   const snapshot: Snapshot = {
@@ -312,6 +371,7 @@ export function buildRatePayload(
       gloss: record.gloss,
       direction: record.direction,
       rating: record.rating,
+      selection: record.selection,
       occurredAtMs: nowMs,
       createdAtMs: nowMs,
     },

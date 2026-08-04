@@ -10,6 +10,8 @@
 // different voice sets, and some have none for a given language. Every entry
 // point degrades to silence rather than throwing — the card still works.
 
+import { holdSelfAudio } from "./selfAudio";
+
 /** The subset of SpeechSynthesisVoice this module needs. Keeping it structural
  *  makes `pickVoice` testable in Node, which has no Web Speech at all. */
 export interface VoiceLike {
@@ -77,17 +79,32 @@ export function primeVoices(): void {
   }
 }
 
+/** Release for the utterance currently sounding, if any. Module-level because
+ *  `speak` cancels whatever came before it: at most one is ever audible. */
+let releaseHold: (() => void) | null = null;
+
+function endHold(): void {
+  releaseHold?.();
+  releaseHold = null;
+}
+
 /**
  * Speak `text` in `lang`. Fire-and-forget; never throws.
  *
  * Cancels anything in flight first: rating a card fast enough to outrun the
  * previous utterance should hear the NEW word, not queue behind the old one.
+ *
+ * Also tells the daemon we are audible, so ambient capture doesn't transcribe
+ * our own voice back in as exposure of the word being reviewed — bracketed by
+ * the utterance's own events, with `error`/`end` covering the cases where it
+ * never sounds at all (no voice, muted, cancelled).
  */
 export function speak(text: string, lang: string): void {
   const s = speech();
   if (!s || !text.trim() || !speechAvailable()) return;
   try {
     s.cancel();
+    endHold(); // the cancel above silenced whatever was sounding
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = lang;
     const voice = pickVoice(s.getVoices() as unknown as VoiceLike[], lang);
@@ -95,9 +112,15 @@ export function speak(text: string, lang: string): void {
       // The picked voice is one of the real objects from getVoices().
       utterance.voice = voice as unknown as SpeechSynthesisVoice;
     }
+    // Held from `speak` rather than from `onstart`: the gap before speech
+    // actually begins is when the tap is listening and we are about to talk.
+    releaseHold = holdSelfAudio();
+    utterance.onend = endHold;
+    utterance.onerror = endHold;
     s.speak(utterance);
   } catch {
     // A webview with a hostile/partial implementation must not break the card.
+    endHold();
   }
 }
 
@@ -107,5 +130,9 @@ export function stopSpeaking(): void {
     speech()?.cancel();
   } catch {
     /* nothing to stop */
+  } finally {
+    // Unconditional: a webview that threw on cancel still owes the release,
+    // and a stuck hold would suppress ambient for its full 15 s.
+    endHold();
   }
 }

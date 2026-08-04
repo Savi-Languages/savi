@@ -93,17 +93,55 @@ export async function readEpisodeAudioMeta(fetchRange: RangeFetcher): Promise<Ep
   };
 }
 
+/** A probe's outcome: the metadata, or why there is none. `meta: null` with no
+ *  `error` means the file genuinely carries no fragment index. */
+export interface EpisodeAudioProbe {
+  meta: EpisodeAudioMeta | null;
+  /** Set only when the probe THREW — a fetch failure, not a fact about the
+   *  file. Carried so the caller can say which happened. */
+  error?: unknown;
+}
+
 /** Per-episode head+index cache. A review session replays lines from a handful
  *  of episodes; without this each clip would re-pay both round trips. */
 export class EpisodeAudioCache {
-  private readonly pending = new Map<string, Promise<EpisodeAudioMeta | null>>();
+  private readonly pending = new Map<string, Promise<EpisodeAudioProbe>>();
 
-  get(key: string, fetchRange: RangeFetcher): Promise<EpisodeAudioMeta | null> {
+  get(key: string, fetchRange: RangeFetcher): Promise<EpisodeAudioProbe> {
     const hit = this.pending.get(key);
     if (hit) return hit;
-    // Failures are cached too: a deleted or unfragmented episode must not be
-    // re-probed once per card.
-    const task = readEpisodeAudioMeta(fetchRange).catch(() => null);
+
+    // Two very different "no meta" cases, which an earlier `.catch(() => null)`
+    // flattened into one — and caching both meant a single bad moment made an
+    // episode silent for the whole session:
+    //
+    //   null  — the file is not fragmented, or carries no index. A permanent
+    //           property of those bytes. Cache it; re-probing once per card
+    //           would cost two round trips each to learn the same thing.
+    //   throw — the fetch failed: the episode was still being condensed, the
+    //           daemon was busy, a Drive token had just expired. Nothing about
+    //           the episode, everything about the moment. Caching it stranded
+    //           the reviewer on synthetic speech for an episode that played
+    //           perfectly in the library a minute later.
+    //
+    // So evict on throw and let the next card retry. The promise itself still
+    // resolves rather than rejecting — callers (including the fire-and-forget
+    // prewarm) want meta-or-nothing, and concurrent callers share this one
+    // in-flight probe, which is what stops a stampede.
+    //
+    // The thrown REASON is kept, though. Collapsing it to a bare null made the
+    // caller report every failure as "not fragmented" — so a CORS-rejected
+    // fetch, which is a wiring bug in a completely different file, read as a
+    // statement about the audio format and sent two rounds of investigation
+    // at the wrong layer. A diagnostic that confidently names the wrong cause
+    // is worse than one that says nothing.
+    const task = readEpisodeAudioMeta(fetchRange).then(
+      (meta) => ({ meta }),
+      (error: unknown) => {
+        this.pending.delete(key);
+        return { meta: null, error };
+      },
+    );
     this.pending.set(key, task);
     return task;
   }
@@ -129,6 +167,63 @@ export async function fetchClip(
   if (!range) return null;
   const { bytes } = await fetchRange(range.start, range.end - 1);
   return { init: meta.init, fragments: bytes, fragmentStartMs: range.fragmentStartMs };
+}
+
+/** How many clips' bytes to keep. A card on screen plus the couple just
+ *  played — enough that re-pressing `o`, or an Again re-queue coming back
+ *  around, is instant, without holding a session's worth of audio (~98 KB
+ *  each) in memory. */
+const CLIP_CACHE_SIZE = 4;
+
+/**
+ * Clip bytes already fetched, keyed by episode + bounds.
+ *
+ * The index probe is cached per episode, but the CLIP itself was fetched fresh
+ * on every press — and on a Drive episode that is the whole cost: ~98 KB over
+ * a 9–112 KB/s link, measured at 1.5–1.8 s with the index already warm. The
+ * bytes are immutable for a given (episode, start, end), so the only reason
+ * to fetch them twice is that nobody kept them.
+ *
+ * Keeping this separate from `EpisodeAudioCache` because the lifetimes differ:
+ * an episode's index is worth holding for the session, a specific clip's bytes
+ * only until the learner has moved a few cards past it.
+ */
+export class ClipBytesCache {
+  private readonly entries = new Map<string, Promise<ClipBytes | null>>();
+
+  /** NUL as the separator, deliberately: an episode id is a library-relative
+   *  PATH ("GO! Vive a tu manera/S01E03 Episodio 3") and may contain any
+   *  printable character a title does, so a visible delimiter could be forged
+   *  by a title and collide two different clips onto one key. */
+  static key(episodeId: string, startMs: number, endMs: number): string {
+    return `${episodeId}\u0000${startMs}\u0000${endMs}`;
+  }
+
+  /** Fetch once per (episode, bounds). Concurrent callers — the prefetch and
+   *  an impatient keypress — share the one request rather than racing. */
+  get(key: string, load: () => Promise<ClipBytes | null>): Promise<ClipBytes | null> {
+    const hit = this.entries.get(key);
+    if (hit) {
+      // Refresh recency: re-inserting moves it to the end of Map order, which
+      // is the eviction order below.
+      this.entries.delete(key);
+      this.entries.set(key, hit);
+      return hit;
+    }
+    const task = load().catch(() => {
+      // A failed fetch must not be remembered as "no clip" — the next press
+      // should try again, exactly as the index probe does.
+      this.entries.delete(key);
+      return null;
+    });
+    this.entries.set(key, task);
+    while (this.entries.size > CLIP_CACHE_SIZE) {
+      const oldest = this.entries.keys().next();
+      if (oldest.done) break;
+      this.entries.delete(oldest.value);
+    }
+    return task;
+  }
 }
 
 function onceEvent(target: EventTarget, name: string): Promise<void> {
@@ -168,6 +263,18 @@ export async function playClip(
     if (stopped) return;
     stopped = true;
     audio.pause();
+    // RELEASE the element, don't just pause it.
+    //
+    // A paused <audio> with a src is still the system's current media target,
+    // so after a review session ended, the play/pause key on the keyboard
+    // resurrected the last clip — audio from a session the learner had
+    // already finished, with no visible source. Detaching the src and
+    // reloading drops it out of the media session entirely.
+    //
+    // Order matters: revoke AFTER load(), or the element briefly reloads a
+    // URL that no longer resolves and logs a media error on the way out.
+    audio.removeAttribute("src");
+    audio.load();
     URL.revokeObjectURL(url);
   };
 
@@ -243,9 +350,19 @@ export async function playClip(
 }
 
 /** Longest we will wait for a clip before giving up and letting the caller
- *  speak instead. Generous for a cold Drive fetch, short enough that a stuck
- *  attempt does not read as "the button is broken". */
-export const CLIP_TIMEOUT_MS = 4_000;
+ *  speak instead.
+ *
+ *  Was 4 s, chosen when a stalled attempt looked identical to a broken button.
+ *  That is no longer the trade: the caller shows the button as loading, so a
+ *  wait is legible and only a HANG needs cutting short. Meanwhile a cold
+ *  episode measured around five seconds in the Tauri webview — comfortably
+ *  over the old limit — so the timeout was converting working-but-slow
+ *  playback into synthetic speech, which is the worse of the two outcomes and
+ *  the one the learner cannot tell from a real failure.
+ *
+ *  Ten seconds is past any legitimate fetch (three range requests, ~170 KB
+ *  total) while still bounding the silent-hang case MSE can produce. */
+export const CLIP_TIMEOUT_MS = 10_000;
 
 /**
  * Everything between "I want to hear this line" and sound, with the guarantee
@@ -262,9 +379,13 @@ export async function playLineClip(
   fetchRange: RangeFetcher,
   startMs: number,
   endMs: number,
+  cached?: Promise<ClipBytes | null>,
 ): Promise<PlayingClip> {
   const attempt = (async () => {
-    const clip = await fetchClip(meta, fetchRange, startMs, endMs);
+    // `cached` is a prefetch already in flight (or finished) for exactly these
+    // bounds. Awaiting it rather than re-fetching is the whole point: on a
+    // Drive episode the byte fetch IS the wait.
+    const clip = await (cached ?? fetchClip(meta, fetchRange, startMs, endMs));
     if (!clip) throw new Error("clip not placeable");
     return playClip(clip, startMs, endMs);
   })();

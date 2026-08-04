@@ -198,9 +198,11 @@ export interface ReviewSense {
   retrievability: number;
 }
 
-/** Where the learner last met a word, in the form this session chose to prompt
- *  with. The server rotates the form between sessions (`mía` today, `míos`
- *  tomorrow) so the card teaches the LEMMA rather than one of its surfaces. */
+/** Where the learner met a word, in one of the forms it can be prompted with.
+ *  The card rotates between them — per VIEW within a sitting (rating Again
+ *  re-queues the card, and the repeat shows a different form and sentence) and
+ *  per day across sittings — so the card teaches the LEMMA rather than one of
+ *  its surfaces. */
 export interface ReviewCardContext {
   /** The form as captured — `llevaba`, where the lemma is `llevar`. */
   surface: string;
@@ -210,14 +212,32 @@ export interface ReviewCardContext {
   atMs: number;
 }
 
+/** Mirror of savi_core::review::Selection — how a card reached the session. */
+export type ReviewSelection = "urgency" | "exploration";
+
 export interface ReviewCard {
   lemma: string;
   direction: ReviewDirection;
   urgency: number;
+  /** SV-23: this card was drawn by the exploration slice, not by urgency —
+   *  10% of each session is sampled uniformly so the log contains ratings that
+   *  were NOT selected by the model being validated. Echoed back on the rating
+   *  as `selection`; nothing else in the UI treats these cards differently. */
+  exploration?: boolean;
   /** 1–3 senses; multi-sense words render side-by-side, rated per sense. */
   senses: ReviewSense[];
-  /** Absent for a word with no encounter behind it (marked known by import). */
+  /** The card's opening context — always `contexts[0]`. Kept for clients built
+   *  against the older contract; prefer `contexts`. */
   context?: ReviewCardContext;
+  /** Every candidate this card can prompt with, ALREADY in rotation order:
+   *  successive entries walk distinct forms first, then second lines of each.
+   *  The client indexes by view; it never needs to know the ordering rule.
+   *
+   *  Both keys are absent for a word with no encounter behind it (marked known
+   *  by import). Which candidates actually resolve to a sentence is the
+   *  client's business — the server cannot know that `ambient:Spotify` names
+   *  no line — so prefer a resolvable one when choosing what to show. */
+  contexts?: ReviewCardContext[];
 }
 
 /** GET /v2/review/{lang}/session */
@@ -243,6 +263,11 @@ export interface ReviewOverviewResponse {
    *  before any reviewing, they don't have one. Absent on an older cloud,
    *  which callers should treat as "unknown", i.e. don't claim a pace. */
   throughputIsDefault?: boolean;
+  /** DISTINCT words graded since the `reviewedSinceMs` the client sent.
+   *  Absent when it sent none, or on an older cloud — absent means "unknown",
+   *  never zero, so a client must not render "0 reviewed" from a missing
+   *  field. */
+  reviewedSince?: number;
   generatedAt: number;
 }
 
@@ -264,6 +289,8 @@ export interface ReviewRatePayload {
     gloss: string;
     direction: ReviewDirection;
     rating: number;
+    /** SV-23: how the reviewer chose this card. */
+    selection: ReviewSelection;
     occurredAtMs: number;
     createdAtMs: number;
   };

@@ -11,9 +11,18 @@ use savi_cloud::store::{PgStore, Store};
 use savi_core::encounter::{LearningAction, TokenEncounter};
 use savi_core::sync::EventBatch;
 
+/// ONE connection per test, not the production pool of five.
+///
+/// `#[tokio::test]` gives every test its own runtime, so a shared pool is not
+/// available (its background tasks would die with the first runtime to finish)
+/// — each test connects for itself. At five apiece, eight tests in parallel ask
+/// for forty clients against the pooler's cap of fifteen, and the ones that
+/// lose fail with errors about whatever they were doing rather than about
+/// connections. That happened the moment this file reached eight tests, and it
+/// reads exactly like three unrelated regressions.
 async fn connect() -> Option<PgStore> {
     let url = std::env::var("DATABASE_URL").ok().filter(|u| !u.is_empty())?;
-    let store = PgStore::connect(&url).await.expect("connect to DATABASE_URL");
+    let store = PgStore::connect_for_tests(&url).await.expect("connect to DATABASE_URL");
     store.migrate().await.expect("apply migrations");
     Some(store)
 }
@@ -195,4 +204,362 @@ async fn session_speech_stats_roundtrip_on_real_postgres() {
     assert_eq!(rows[0].spoken_token_count, Some(200));
     assert_eq!(rows[0].gloss_mode, Some(GlossMode::Glossed));
     assert_eq!((rows[1].speaking_ms, rows[1].gloss_mode), (None, None), "NULL stays NULL");
+}
+
+/// The normalized `lemma_state` round trip, against real Postgres (SV-26).
+///
+/// Migration 0015 decomposes a fold across five tables on write and stitches it
+/// back on read. Nothing else covers that SQL: the in-memory suite stores
+/// `LemmaRow` directly, and the HTTP-level e2e suite additionally needs an
+/// HS256 `SUPABASE_JWT_URL` that this deployment does not configure (it uses
+/// JWKS/ES256), so it always skips. This needs only DATABASE_URL, because the
+/// thing under test is the SQL, not the auth path.
+#[tokio::test]
+async fn lemma_state_round_trips_on_real_postgres() {
+    let Some(store) = connect().await else {
+        eprintln!("DATABASE_URL unset — skipping lemma_state Postgres test");
+        return;
+    };
+    let user = format!("it-lemma-{}", uuid::Uuid::new_v4());
+    let version = savi_cloud::lemma_state::PROJECTION_VERSION;
+
+    // Absent until something is written.
+    assert!(store.lemma_state_load(&user, "es", version).await.unwrap().is_none());
+
+    // A projection exercising every child table: two directions of cards with
+    // distinct senses, several forms, and both day sets.
+    let mut cards = std::collections::HashMap::new();
+    let mut comprehension = savi_core::review::LemmaCards::default();
+    comprehension.senses.insert(
+        "to know".into(),
+        savi_core::review::PairState {
+            stability: 12.5,
+            difficulty: 6.25,
+            anchor_ms: 1_753_189_200_000,
+            reviews: 3,
+        },
+    );
+    comprehension.exposure.insert("to know".into(), 7);
+    comprehension.labels.insert("to know".into(), "to know".into());
+    cards.insert(savi_core::review::Direction::Comprehension, comprehension);
+
+    let mut production = savi_core::review::LemmaCards::default();
+    production.senses.insert(
+        "saber".into(),
+        savi_core::review::PairState {
+            stability: 1.0,
+            difficulty: 5.0,
+            anchor_ms: 1_753_189_300_000,
+            reviews: 0,
+        },
+    );
+    production.exposure.insert("saber".into(), 1);
+    // No label for this sense — the column is nullable on purpose.
+    cards.insert(savi_core::review::Direction::Production, production);
+
+    // Two lines sharing ONE surface — precisely the write the pre-0017 primary
+    // key (user_id, lang, lemma, surface) rejected. Only real Postgres can fail
+    // this: the in-memory store has no such constraint, and in production the
+    // symptom is a swallowed `lemma_state_save` error plus a full fold on every
+    // subsequent read, which looks like slowness rather than breakage.
+    let mut encountered_as = vec![
+        savi_core::review::EncounterRef {
+            surface: "sabía".into(),
+            source: Some("episode:1:line:2".into()),
+            at_ms: 1_753_189_200_000,
+        },
+        savi_core::review::EncounterRef {
+            surface: "sabía".into(),
+            source: Some("episode:1:line:88".into()),
+            at_ms: 1_753_189_100_000,
+        },
+        savi_core::review::EncounterRef {
+            surface: "sabes".into(),
+            source: None, // nullable source
+            at_ms: 1_753_100_000_000,
+        },
+    ];
+    // Past `position` 9, so an ordering that sorted as text rather than as a
+    // number ("10" before "2") could not pass by accident.
+    for i in 0..9i64 {
+        encountered_as.push(savi_core::review::EncounterRef {
+            surface: format!("supiera{i}"),
+            source: Some(format!("episode:2:line:{i}")),
+            at_ms: 1_753_000_000_000 + i,
+        });
+    }
+
+    let row = savi_cloud::lemma_state::LemmaRow {
+        lemma: "saber".into(),
+        cards,
+        surface_upper: 2,
+        surface_total: 9,
+        encountered_as,
+        review_days: vec![20_291, 20_293],
+        agg: savi_core::vocab::LemmaAgg {
+            exposures: 9,
+            exposure_days: [20_290i64, 20_291, 20_295].into_iter().collect(),
+            first_seen_ms: Some(1_753_000_000_000),
+            last_seen_ms: 1_753_189_200_000,
+            latest_known_at: None, // stays absent, not 0
+            latest_box_at: Some(1_753_189_100_000),
+            bucket_since_ms: Some(1_753_189_100_000),
+        },
+        // Mature now, since a specific instant (migration 0016).
+        maturity: Some((true, 1_753_150_000_000)),
+    };
+    let saved = savi_cloud::store::PersistedProjection {
+        rows: vec![row.clone()],
+        folded_through_seq: 4242,
+        folded_rows: 17,
+        max_occurred_at_ms: 1_753_189_200_000,
+    };
+    store.lemma_state_save(&user, "es", &saved, version).await.unwrap();
+
+    let loaded = store.lemma_state_load(&user, "es", version).await.unwrap().expect("saved");
+    assert_eq!(loaded.folded_through_seq, 4242);
+    assert_eq!(loaded.folded_rows, 17);
+    assert_eq!(loaded.max_occurred_at_ms, 1_753_189_200_000);
+    assert_eq!(loaded.rows.len(), 1);
+
+    let got = &loaded.rows[0];
+    assert_eq!(got.lemma, "saber");
+    assert_eq!((got.surface_upper, got.surface_total), (2, 9));
+    // Ref ORDER is meaning, not decoration — it drives prompt rotation, and
+    // `position` is the only thing that carries it (two refs can share both a
+    // surface and an instant).
+    assert_eq!(
+        got.encountered_as, row.encountered_as,
+        "every ref, in order, including the two lines sharing one surface"
+    );
+    assert_eq!(got.encountered_as[2].source, None, "a null source must stay None");
+    assert_eq!(got.review_days, vec![20_291, 20_293]);
+    assert_eq!(got.agg.exposures, 9);
+    assert_eq!(got.agg.exposure_days, row.agg.exposure_days);
+    assert_eq!(got.agg.first_seen_ms, Some(1_753_000_000_000));
+    assert_eq!(got.agg.latest_known_at, None, "absent must not come back as 0");
+    assert_eq!(got.agg.latest_box_at, Some(1_753_189_100_000));
+    // Migration 0016. These are the columns a cold instance cannot re-derive:
+    // a bucket transition is knowable only during the fold that produced it,
+    // so if they do not survive the round trip the Words tab reports zero
+    // progress in every window with nothing in the response to say why.
+    assert_eq!(got.agg.bucket_since_ms, Some(1_753_189_100_000));
+    assert_eq!(got.maturity, Some((true, 1_753_150_000_000)));
+
+    let comp = &got.cards[&savi_core::review::Direction::Comprehension];
+    assert_eq!(comp.senses["to know"].stability, 12.5);
+    assert_eq!(comp.senses["to know"].reviews, 3);
+    assert_eq!(comp.exposure["to know"], 7);
+    assert_eq!(comp.labels["to know"], "to know");
+    let prod = &got.cards[&savi_core::review::Direction::Production];
+    assert!(prod.labels.is_empty(), "a sense with no label must not invent one");
+
+    // A newer rule set must not serve rows folded under the old one.
+    assert!(store.lemma_state_load(&user, "es", version + 1).await.unwrap().is_none());
+
+    // A re-save REPLACES rather than accumulating.
+    store.lemma_state_save(&user, "es", &saved, version).await.unwrap();
+    let again = store.lemma_state_load(&user, "es", version).await.unwrap().unwrap();
+    assert_eq!(again.rows.len(), 1, "a second save must replace, not duplicate");
+
+    store.purge_user_events_and_projection(&user).await.unwrap();
+    assert!(store.lemma_state_load(&user, "es", version).await.unwrap().is_none());
+}
+
+/// The warm read's watermark probe, against real Postgres (SV-26).
+///
+/// Two things here can only fail against the real thing:
+///
+/// 1. **`.persistent(false)`.** This is the one query in the codebase that
+///    deliberately skips `deallocate_all` — the whole point is to cost ONE
+///    round trip, and a slate-clearing trip first would double that. It gets
+///    away with it by using the unnamed prepared statement, which cannot
+///    collide across the pooler's multiplexed backends. If that reasoning is
+///    wrong, it fails as `sqlx_s_N already exists` HERE and nowhere else.
+/// 2. **The SQL itself.** `GREATEST` over three scalar subqueries returns NULL
+///    if any is NULL in some engines' semantics; the in-memory store cannot
+///    show that, and the failure mode is a probe that never matches, so every
+///    warm read silently falls back to the slow path with nothing to say so.
+#[tokio::test]
+async fn the_event_watermark_probe_agrees_with_a_full_fetch_on_real_postgres() {
+    let Some(store) = connect().await else {
+        eprintln!("DATABASE_URL unset — skipping watermark probe Postgres test");
+        return;
+    };
+    let user = format!("it-watermark-{}", uuid::Uuid::new_v4());
+
+    // Empty: no rows at all must read as `None`, not seq 0 — which is a real
+    // row, and would make the probe agree with a watermark nobody set.
+    assert_eq!(store.event_watermark(&user, "es").await.unwrap(), (None, 0));
+
+    let batch = EventBatch {
+        encounters: vec![
+            TokenEncounter::new("es", "perro", None),
+            TokenEncounter::new("es", "nube", None),
+        ],
+        actions: vec![LearningAction::marked_known("es", "saber")],
+        ..Default::default()
+    };
+    store.ingest(&user, batch).await.unwrap();
+    // Another language, to prove the probe is scoped: it must not see these.
+    store
+        .ingest(
+            &user,
+            EventBatch {
+                encounters: vec![TokenEncounter::new("ja", "猫", None)],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    // The probe must agree EXACTLY with what the fetch path would compute —
+    // they are compared against each other in `projections()`, so a discrepancy
+    // is not a slow path, it is a fold that never revalidates.
+    let full = store.streams_since(&user, "es", i64::MIN).await.unwrap();
+    let (max_seq, total_rows) = store.event_watermark(&user, "es").await.unwrap();
+    assert_eq!(total_rows, 3, "three es rows, and the ja row is not one of them");
+    assert_eq!(total_rows, full.total_rows, "probe and fetch must count the same rows");
+    assert_eq!(max_seq, Some(full.max_seq), "probe and fetch must agree on the watermark");
+
+    // Called repeatedly on pooled connections — the prepared-statement case.
+    for _ in 0..5 {
+        assert_eq!(store.event_watermark(&user, "es").await.unwrap(), (max_seq, total_rows));
+    }
+
+    store.purge_user_events_and_projection(&user).await.unwrap();
+}
+
+/// All three maturity states through real Postgres (migration 0016).
+///
+/// The edge is stored as TWO nullable columns — `mature_since_ms` and
+/// `de_matured_at_ms` — which are mutually exclusive, plus the both-NULL case
+/// for a word that has never matured. Three states, three column patterns, and
+/// only real SQL can show that NULL comes back as `None` rather than 0: an
+/// entry instant of 0 reads as "entered at the epoch", which silently means
+/// "never a gain" for every window forever.
+#[tokio::test]
+async fn every_maturity_state_round_trips_on_real_postgres() {
+    let Some(store) = connect().await else {
+        eprintln!("DATABASE_URL unset — skipping maturity-state Postgres test");
+        return;
+    };
+    let user = format!("it-maturity-{}", uuid::Uuid::new_v4());
+    let version = savi_cloud::lemma_state::PROJECTION_VERSION;
+
+    let row = |lemma: &str, maturity, bucket_since| savi_cloud::lemma_state::LemmaRow {
+        lemma: lemma.into(),
+        cards: Default::default(),
+        surface_upper: 0,
+        surface_total: 1,
+        encountered_as: Vec::new(),
+        review_days: Vec::new(),
+        agg: savi_core::vocab::LemmaAgg {
+            exposures: 1,
+            exposure_days: Default::default(),
+            first_seen_ms: Some(1_753_000_000_000),
+            last_seen_ms: 1_753_000_000_000,
+            latest_known_at: None,
+            latest_box_at: None,
+            bucket_since_ms: bucket_since,
+        },
+        maturity,
+    };
+    let saved = savi_cloud::store::PersistedProjection {
+        rows: vec![
+            row("mature", Some((true, 1_753_100_000_000)), Some(1_753_000_000_000)),
+            row("lapsed", Some((false, 1_753_200_000_000)), Some(1_753_000_000_000)),
+            row("never", None, None),
+        ],
+        folded_through_seq: 1,
+        folded_rows: 3,
+        max_occurred_at_ms: 1_753_200_000_000,
+    };
+    store.lemma_state_save(&user, "es", &saved, version).await.unwrap();
+
+    let loaded = store.lemma_state_load(&user, "es", version).await.unwrap().expect("saved");
+    let by_lemma: std::collections::HashMap<_, _> =
+        loaded.rows.iter().map(|r| (r.lemma.as_str(), r)).collect();
+
+    assert_eq!(by_lemma["mature"].maturity, Some((true, 1_753_100_000_000)));
+    assert_eq!(by_lemma["lapsed"].maturity, Some((false, 1_753_200_000_000)));
+    assert_eq!(by_lemma["never"].maturity, None, "never mature is not the same as mature at 0");
+    assert_eq!(
+        by_lemma["never"].agg.bucket_since_ms, None,
+        "an absent entry instant must not decode as the epoch"
+    );
+
+    store.purge_user_events_and_projection(&user).await.unwrap();
+}
+
+/// The engagement stats GROUP BY, against real Postgres (SV-26).
+///
+/// This existed only in `postgres_e2e.rs`, which additionally requires an HS256
+/// `SUPABASE_JWT_URL` that this deployment does not configure — so it always
+/// skipped, and a decode panic reached the founder instead: `SUM(bigint)`
+/// yields NUMERIC in Postgres, and decoding NUMERIC as i64 blows up. A test
+/// gated on more than it needs is a test that does not run.
+#[tokio::test]
+async fn engagement_rollup_decodes_on_real_postgres() {
+    let Some(store) = connect().await else {
+        eprintln!("DATABASE_URL unset — skipping engagement rollup Postgres test");
+        return;
+    };
+    let user = format!("it-eng-{}", uuid::Uuid::new_v4());
+    const T0: i64 = 1_753_189_200_000; // a 15-minute boundary
+    const BUCKET_MS: i64 = 900_000;
+
+    let session = |source: &str, at: i64, engaged: i64, speech: Option<(i64, i64)>| {
+        let mut s = savi_core::engagement::EngagementSession::new(
+            savi_core::engagement::ActivityKind::Watch,
+            "es",
+            engaged,
+            Some(source.to_string()),
+        );
+        s.started_at_ms = at;
+        s.ended_at_ms = at + engaged;
+        if let Some((ms, tokens)) = speech {
+            s.speaking_ms = Some(ms);
+            s.spoken_token_count = Some(tokens);
+        }
+        s
+    };
+
+    store
+        .ingest(
+            &user,
+            EventBatch {
+                sessions: vec![
+                    // Same bucket AND source → must merge.
+                    session("watch:ep1", T0, 60_000, Some((30_000, 90))),
+                    session("watch:ep1", T0 + 120_000, 30_000, Some((20_000, 60))),
+                    // Same bucket, different source → must NOT merge.
+                    session("watch:ep2", T0 + 180_000, 15_000, None),
+                ],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    // The decode itself is the regression: this panicked before the ::bigint casts.
+    let rolled = store
+        .sessions_rolled_up(&user, Some("es"), T0, T0 + BUCKET_MS, BUCKET_MS)
+        .await
+        .unwrap();
+
+    assert_eq!(rolled.len(), 2, "two sources in one bucket stay separable: {rolled:?}");
+    let total: i64 = rolled.iter().map(|s| s.engaged_ms).sum();
+    assert_eq!(total, 105_000, "SUM over the groups must equal the raw total");
+
+    let ep1 = rolled.iter().find(|s| s.source.as_deref() == Some("watch:ep1")).unwrap();
+    assert_eq!(ep1.engaged_ms, 90_000, "the two same-source sessions merged");
+    assert_eq!(ep1.started_at_ms, T0, "floored to the bucket start");
+    assert_eq!(ep1.speaking_ms, Some(50_000), "speech sums across the group");
+    assert_eq!(ep1.spoken_token_count, Some(150));
+
+    let ep2 = rolled.iter().find(|s| s.source.as_deref() == Some("watch:ep2")).unwrap();
+    assert_eq!(ep2.speaking_ms, None, "a group with no speech stays None, never 0");
+
+    store.purge_user_events_and_projection(&user).await.unwrap();
 }

@@ -17,8 +17,9 @@ tauri-build = { version = "2.6.2", features = [] }
 [dependencies]
 # savi-core is reached transitively through savi-daemon (which now owns the
 # tap + stats the shell uses); no direct dependency needed.
-# `whisper` enables ambient transcription (whisper.cpp, Metal) in shipping
-# builds; the daemon's own fast test loop builds without it.
+# `whisper` enables ambient transcription (whisper.cpp) in shipping builds; the
+# daemon's own fast test loop builds without it. GPU decode is added per-target
+# below — Metal is Apple-only, and naming it here would break a non-Apple build.
 savi-daemon = { path = "../../../crates/savi-daemon", features = ["whisper"] }
 tauri = { version = "2.11.2", features = ["tray-icon"] }
 # Webview-CORS-free HTTP: the client's cloud + daemon requests run Rust-side.
@@ -26,9 +27,24 @@ tauri-plugin-http = "2"
 # Open the Google Drive OAuth consent URL in the SYSTEM browser (Google blocks
 # consent inside embedded webviews).
 tauri-plugin-opener = "2"
+# Native error dialogs for capture faults (disk full, library unwritable).
+# Rust-side only — the webview never calls it, so it needs no capability entry:
+# a recording that has stopped must reach the user even if no window is open.
+tauri-plugin-dialog = "2"
 # One-time background fetch of the whisper model (the daemon stays
 # network-silent by design, so this lives in the shell).
 ureq = "2"
 serde = { workspace = true }
 serde_json = { workspace = true }
 base64 = "0.22"
+
+# Metal decode for ambient transcription. Cargo unions features across target
+# sections, so an Apple build gets `whisper-metal` and any other target keeps
+# plain `whisper` — which is what lets this be enabled at all, since Metal
+# would fail to build anywhere else.
+#
+# Without it whisper.cpp is built GGML_METAL=OFF and `small` decodes on the
+# CPU, which on an M3 could not keep up with ambient speech: the gate's queue
+# filled and windows were dropped, losing the exposure they held.
+[target.'cfg(target_os = "macos")'.dependencies]
+savi-daemon = { path = "../../../crates/savi-daemon", features = ["whisper-metal"] }

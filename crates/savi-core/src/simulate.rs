@@ -173,6 +173,10 @@ fn simulate_review_session(
         t_d,
         reviews_per_day.max(0.1),
         day_seed,
+        // No exploration: the simulation MODELS a scheduler rather than
+        // instrumenting one, and its projections should reflect pure urgency
+        // selection.
+        0.0,
         exclude_lemma,
     );
     let picks: Vec<(String, Vec<String>)> = session
@@ -198,6 +202,7 @@ fn simulate_review_session(
                 0.0,
                 t_d,
                 false,
+                weights.passive_seed_stability,
             );
         }
     }

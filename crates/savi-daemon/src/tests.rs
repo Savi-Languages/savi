@@ -85,26 +85,29 @@ fn make_state_with_factory(library_dir: PathBuf, tap_factory: TapFactory) -> Arc
         tap_factory,
         tap_hub: inert_hub(),
         browser_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
+        self_audio_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
+        fault_sink: Default::default(),
     })
 }
 
-fn test_env() -> TestEnv {
-    let library = tempfile::tempdir().unwrap();
-    let state = make_state(library.path().to_path_buf());
-    TestEnv { state, _library: Some(library) }
-}
-
-/// Env for tests that drive `CaptureManager::global()`. That manager is a
-/// process-wide `OnceLock` keyed off the FIRST caller's library root, so if
-/// that root were a per-test `TempDir` a concurrent test dropping its TempDir
-/// could delete the directory mid-flight (→ spurious 500s). We anchor capture
-/// libraries under a single leaked base dir that lives for the whole test
-/// process; each env still gets a unique subdir for store/sidecar isolation.
-fn capture_test_env() -> TestEnv {
-    capture_test_env_with_factory(Box::new(|_| Box::new(crate::tap::FakeCaptureSource::new(3))))
-}
-
-fn capture_test_env_with_factory(tap_factory: TapFactory) -> TestEnv {
+/// A library dir for one test env, under a single leaked base that lives as
+/// long as the process.
+///
+/// EVERY env uses this — not just the capture-specific ones. `CaptureManager`
+/// is a process-wide `OnceLock` keyed off the FIRST caller's library root, and
+/// the first caller is whichever test wins the race, not whichever test looks
+/// like it cares. Any route touching captures or the library (`/v2/episodes`,
+/// `/v2/ingest`, `/v2/episode/transcript`, …) calls `global()`, and 33 tests
+/// that never mention capture reach one of those. If such a test held a
+/// per-test `TempDir`, it could pin the manager root inside a directory that
+/// its own teardown then deletes — pulling the working dirs out from under
+/// every capture still in flight, which surfaces as spurious 500s and
+/// "unable to open database file" far away from the cause.
+///
+/// The cost is that test dirs are not cleaned up. They are small, they are in
+/// the system temp dir, and the alternative is a race that only reproduces
+/// under the parallel suite.
+fn stable_library_dir(prefix: &str) -> PathBuf {
     use std::sync::atomic::{AtomicU64, Ordering};
     static BASE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     static SEQ: AtomicU64 = AtomicU64::new(0);
@@ -112,9 +115,27 @@ fn capture_test_env_with_factory(tap_factory: TapFactory) -> TestEnv {
     // global CaptureManager root survives the whole process.
     let base = BASE.get_or_init(|| tempfile::tempdir().unwrap().keep());
     let n = SEQ.fetch_add(1, Ordering::Relaxed);
-    let library = base.join(format!("cap-env-{n}"));
+    let library = base.join(format!("{prefix}-{n}"));
     std::fs::create_dir_all(&library).unwrap();
-    TestEnv { state: make_state_with_factory(library, tap_factory), _library: None }
+    library
+}
+
+fn test_env() -> TestEnv {
+    TestEnv { state: make_state(stable_library_dir("env")), _library: None }
+}
+
+/// Env for tests that drive `CaptureManager::global()` directly. Identical to
+/// [`test_env`] apart from the tap factory — the root-stability question is
+/// settled for both by [`stable_library_dir`].
+fn capture_test_env() -> TestEnv {
+    capture_test_env_with_factory(Box::new(|_| Box::new(crate::tap::FakeCaptureSource::new(3))))
+}
+
+fn capture_test_env_with_factory(tap_factory: TapFactory) -> TestEnv {
+    TestEnv {
+        state: make_state_with_factory(stable_library_dir("cap-env"), tap_factory),
+        _library: None,
+    }
 }
 
 fn write_sidecar(env: &TestEnv, id: &str, lang: Option<&str>, lines: &[(usize, &str, i64, i64)]) {
@@ -815,6 +836,30 @@ async fn watched_stores_gloss_labels_from_the_sv20_entry_shape() {
 }
 
 #[tokio::test]
+async fn self_audio_route_holds_and_releases_ambient() {
+    // The webview is the only thing that knows the reviewer is speaking (Web
+    // Speech never touches the daemon), so it says so explicitly and keeps
+    // saying so every few seconds while the sound lasts.
+    let env = test_env();
+
+    let (status, _) = send(
+        &env,
+        post_json("/v2/ambient/self-audio", serde_json::json!({ "playing": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(env.state.ambient_should_skip("com.spotify.client", crate::tap::ProcessOwner::Other));
+
+    let (status, _) = send(
+        &env,
+        post_json("/v2/ambient/self-audio", serde_json::json!({ "playing": false })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!env.state.ambient_should_skip("com.spotify.client", crate::tap::ProcessOwner::Other));
+}
+
+#[tokio::test]
 async fn watched_defaults_source_and_occurred_at() {
     let env = test_env();
 
@@ -1097,6 +1142,8 @@ async fn explain_relays_the_owner_jwt_to_the_cloud() {
         tap_factory: Box::new(|_| Box::new(crate::tap::FakeCaptureSource::new(3))),
         tap_hub: inert_hub(),
         browser_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
+        self_audio_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
+        fault_sink: Default::default(),
     });
     state.trust.install(&test_keys::jwks(), "owner-1").unwrap();
     let env = TestEnv { state, _library: Some(library) };
@@ -1790,6 +1837,7 @@ async fn capture_start_focuses_the_hub_and_finish_unfocuses() {
             vec![ProcessHandle {
                 id: 7,
                 bundle_id: "com.google.Chrome.helper".into(),
+                owner: crate::tap::ProcessOwner::Other,
             }]
         }),
     );
@@ -1977,6 +2025,8 @@ async fn playback_state_registers_wav_segments_and_guards_seq() {
     let (_, body) = send(&env, post_json("/v2/capture/playback-state", ops)).await;
     assert_eq!(body["ok"], false);
     assert_eq!(body["staleSeq"], true);
+    // Even a dropped batch reports reality: the ops above ended the segment.
+    assert!(body["openSegment"].is_null(), "body: {body}");
 
     // Unknown capture → 200 with sessionGone: the extension's cue to drop
     // stale bookkeeping and restart (the session may have been auto-finished
@@ -1992,6 +2042,158 @@ async fn playback_state_registers_wav_segments_and_guards_seq() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["ok"], false);
     assert_eq!(body["sessionGone"], true);
+}
+
+/// The response names the segment actually being recorded.
+///
+/// The client re-asserts its open segment every 5 s, and until this field
+/// existed it had no way to learn that the recorder had closed that segment
+/// underneath it (liveness timeout, or a refused re-open). It went on asserting
+/// a dead segment, and nothing was recorded again until its next pause or
+/// seek — potentially many minutes of watching later. Seeing a mismatch, the
+/// client now cuts a fresh segment at the live playhead.
+#[tokio::test]
+async fn playback_state_reports_which_segment_is_open() {
+    let env = capture_test_env();
+    let (_, body) = send(
+        &env,
+        post_json(
+            "/v2/capture/start",
+            serde_json::json!({ "episodeId": "cap-open-seg", "audio": true }),
+        ),
+    )
+    .await;
+    let capture_id = body["captureId"].as_str().unwrap().to_string();
+
+    let batch = |seq: u64, ops: serde_json::Value| {
+        post_json(
+            "/v2/capture/playback-state",
+            serde_json::json!({ "captureId": capture_id, "seq": seq, "ops": ops }),
+        )
+    };
+
+    let (_, body) = send(
+        &env,
+        batch(
+            1,
+            serde_json::json!([
+                {"op": "segment-start", "segment": {"segmentId": "s0", "mediaTimeMs": 0, "rate": 1.0}}
+            ]),
+        ),
+    )
+    .await;
+    assert_eq!(body["audio"], "recording");
+    // The engine consumes commands on its own thread, so the field can lag the
+    // batch that opened the segment by a poll. A keepalive — which is the only
+    // thing the client acts on — always sees a settled answer.
+    let opened = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        for seq in 2.. {
+            let (_, body) = send(&env, batch(seq, serde_json::json!([]))).await;
+            if body["openSegment"] == "s0" {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        false
+    })
+    .await
+    .unwrap_or(false);
+    assert!(opened, "the open segment should be reported as s0");
+
+    // Ending it clears the field — the signal the client acts on.
+    let (_, body) = send(&env, batch(1000, serde_json::json!([{"op": "segment-end"}]))).await;
+    assert_eq!(body["ok"], true, "body: {body}");
+    let cleared = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        for seq in 1001.. {
+            let (_, body) = send(&env, batch(seq, serde_json::json!([]))).await;
+            if body["openSegment"].is_null() {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        false
+    })
+    .await
+    .unwrap_or(false);
+    assert!(cleared, "a closed segment must not still be reported as open");
+}
+
+/// After a resume, segments are namespaced apart — but the client is still
+/// answered in ITS numbering.
+///
+/// The extension renumbers from `s0` on every `capture/start`, so a re-entered
+/// episode's `s0` used to land on the previous run's segment: same wav, and the
+/// previous run's media time. A real 47-minute episode came out with 11 minutes
+/// of the second sitting filed under the first sitting's timestamps, and a
+/// 15-minute hole where that audio belonged.
+///
+/// The reply must NOT leak the namespaced key. The client compares
+/// `openSegment` against its own `segmentId`; answering `g1-s0` to a client
+/// that said `s0` is a permanent mismatch, so it would re-anchor every few
+/// seconds and shred the capture into fragments.
+#[tokio::test]
+async fn a_resumed_capture_namespaces_segments_but_answers_in_client_ids() {
+    let env = capture_test_env();
+    let start = || {
+        post_json(
+            "/v2/capture/start",
+            serde_json::json!({ "episodeId": "netflix:resume-seg", "audio": true }),
+        )
+    };
+    let (_, body) = send(&env, start()).await;
+    let capture_id = body["captureId"].as_str().unwrap().to_string();
+
+    let seg = |seq: u64, media: i64| {
+        post_json(
+            "/v2/capture/playback-state",
+            serde_json::json!({
+                "captureId": capture_id,
+                "seq": seq,
+                "ops": [{"op": "segment-start", "segment": {"segmentId": "s0", "mediaTimeMs": media, "rate": 1.0}}]
+            }),
+        )
+    };
+
+    // First sitting: the opening of the episode.
+    let (status, body) = send(&env, seg(1, 0)).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+
+    // The user backs out and comes straight back in: same episode, so the same
+    // captureId resumes — and the extension's numbering has restarted at s0.
+    let (_, body) = send(&env, start()).await;
+    assert_eq!(body["captureId"], capture_id.as_str());
+    let (status, body) = send(&env, seg(2, 1_122_000)).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+
+    let manifest_path = capture::CaptureManager::global(&env.state.config.library_dir)
+        .root()
+        .join(&capture_id)
+        .join("manifest.json");
+    let manifest: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
+    let segments = manifest["segments"].as_array().unwrap();
+    assert_eq!(segments.len(), 2, "the resumed run gets its own segment: {manifest}");
+    assert_eq!(segments[0]["mediaTimeMs"], 0);
+    assert_eq!(segments[1]["mediaTimeMs"], 1_122_000, "not the first run's time");
+    assert_ne!(segments[0]["file"], segments[1]["file"], "and its own wav");
+
+    // The reply speaks the client's language.
+    let settled = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        for s in 3.. {
+            let (_, body) = send(&env, seg(s, 1_122_000)).await;
+            if body["openSegment"] == "s0" {
+                return true;
+            }
+            if body["openSegment"].is_string() {
+                panic!("leaked the namespaced key to the client: {body}");
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        false
+    })
+    .await
+    .unwrap_or(false);
+    assert!(settled, "the open segment must be reported as the client's `s0`");
 }
 
 #[tokio::test]
@@ -2031,6 +2233,62 @@ async fn playback_state_is_a_noop_when_audio_is_off() {
     let manifest: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
     assert_eq!(manifest["segments"].as_array().unwrap().len(), 0);
+}
+
+/// A session that outlived the daemon must get its tap back.
+///
+/// `CaptureManager::reload()` restores in-flight sessions from
+/// `.capture/*/manifest.json` on startup, but the `AudioEngine` is new and
+/// knows nothing about them. The route then has to tell "audio was never armed
+/// for this session" apart from "audio was armed by a daemon that is gone" —
+/// and it could not: `dormant_hint` only answers for a capture the engine
+/// already tracks, so a resumed session fell through to the never-armed branch
+/// and reported `audio: "off"` forever. Every later op was a silent no-op, the
+/// tap was never re-armed, and the extension went on showing "recording" —
+/// so the rest of the episode landed in no take at all.
+///
+/// A second `AppState` over the same (process-global) CaptureManager is
+/// exactly that restart: the session survives, the engine's memory of it does
+/// not.
+#[tokio::test]
+async fn a_session_resumed_after_a_daemon_restart_gets_its_tap_back() {
+    let before = capture_test_env();
+    let (_, body) = send(
+        &before,
+        post_json(
+            "/v2/capture/start",
+            serde_json::json!({ "episodeId": "cap-restart", "audio": true }),
+        ),
+    )
+    .await;
+    let capture_id = body["captureId"].as_str().unwrap().to_string();
+    assert_eq!(body["audio"]["state"], "recording");
+
+    // The daemon restarts: same sessions on disk, a brand-new AudioEngine.
+    let after = capture_test_env();
+    assert!(
+        capture::CaptureManager::global(&after.state.config.library_dir).is_active(&capture_id),
+        "the reloaded manager still holds the session — this is what makes it not `sessionGone`"
+    );
+
+    let (status, body) = send(
+        &after,
+        post_json(
+            "/v2/capture/playback-state",
+            serde_json::json!({
+                "captureId": capture_id,
+                "seq": 1,
+                "ops": [{"op": "segment-start", "segment": {"segmentId": "s0", "mediaTimeMs": 0, "rate": 1.0}}]
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "playback-state body: {body}");
+    assert_eq!(
+        body["audio"], "recording",
+        "the resumed session must re-arm the tap, not report itself audio-less: {body}"
+    );
+    assert_eq!(body["ok"], true, "body: {body}");
 }
 
 #[tokio::test]
@@ -2520,37 +2778,65 @@ async fn subtitles_route_serves_the_raw_track() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
-/// The sync loop reclaims space by deleting local artifacts after a verified
-/// upload — but the TAKES are not what syncs. The deliverable is. So deleting
-/// a multi-take store discards the only copy of the individual takes and their
-/// coverage, which is everything the takes screen is made of.
+/// A fully-enabled multi-take store IS reclaimed by the sync ack (0.44.8).
 ///
-/// The founder hit this live: opened the takes view for a two-take episode,
-/// reordered, and the rebuild answered 404 because the sync loop had removed
-/// the store underneath them. The capability was gone for good, and the error
-/// said only "HTTP 404".
+/// The deliverable in Drive is rebuilt from the enabled takes, so it already
+/// holds everything audible; what reclaiming costs is the ability to re-cut
+/// later. Refusing instead meant NOTHING was ever reclaimed — every episode in
+/// a real library had drifted past one take, so 500 MB of stores sat forever
+/// beside a fully-synced cloud copy.
+///
+/// A later re-watch is not stranded: the sync loop imports the cloud
+/// deliverable back as a take before uploading, so coverage still only expands.
 #[tokio::test]
-async fn a_multi_take_store_survives_the_sync_ack() {
+async fn the_sync_ack_reclaims_a_fully_enabled_multi_take_store() {
     let env = test_env();
     let _ = seed_synced_episode(&env, "netflix:keep-ep", "keep_cap", "KeepShow", "Ep1");
 
-    // The sync ack does NOT force: it is reclaiming space, not honouring a
-    // user's request for the episode to be gone.
     let (status, body) = send(&env, delete_req("/v2/episodes/KeepShow%2FEp1")).await;
+    assert_eq!(status, StatusCode::OK, "sync ack should reclaim: {body}");
+
+    let lib = env.state.config.library_dir.clone();
+    assert!(!lib.join(".episodes/keep_cap").exists(), "the take store is reclaimed");
+    assert!(!lib.join("KeepShow/Ep1.m4a").exists(), "and so is the deliverable");
+}
+
+/// A DISABLED take still blocks the sync ack.
+///
+/// It is a decision recorded nowhere else: the deliverable is precisely the
+/// version without that take, so the cloud copy cannot say what was excluded,
+/// nor let the user put it back. This is the case 0.32.1 was really protecting.
+#[tokio::test]
+async fn a_disabled_take_still_survives_the_sync_ack() {
+    let env = test_env();
+    let _ = seed_synced_episode(&env, "netflix:off-ep", "off_cap", "OffShow", "Ep1");
+
+    // Flip the flag on disk rather than through `takes/select`: that route
+    // rebuilds the deliverable with ffmpeg, and this fixture's "audio" is a
+    // few literal bytes. The guard under test reads the stored flag.
+    let take_json = env
+        .state
+        .config
+        .library_dir
+        .join(".episodes/off_cap/takes/take-0001/take.json");
+    let mut record: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&take_json).unwrap()).unwrap();
+    record["enabled"] = serde_json::Value::Bool(false);
+    std::fs::write(&take_json, serde_json::to_string_pretty(&record).unwrap()).unwrap();
+
+    let (status, body) = send(&env, delete_req("/v2/episodes/OffShow%2FEp1")).await;
     assert_eq!(status, StatusCode::CONFLICT, "sync ack must be refused: {body}");
     assert!(
-        body["error"].as_str().unwrap_or_default().contains("multiple takes"),
+        body["error"].as_str().unwrap_or_default().contains("disabled take"),
         "the reason must be legible to the client: {body}"
     );
 
-    // And nothing was removed — a refusal that half-deleted would be worse
-    // than either outcome.
+    // Nothing was removed — a refusal that half-deleted would be worse than
+    // either outcome — and the takes API still works.
     let lib = env.state.config.library_dir.clone();
-    assert!(lib.join(".episodes/keep_cap").exists(), "the take store must remain");
-    assert!(lib.join("KeepShow/Ep1.m4a").exists(), "the deliverable must remain");
-
-    // The takes API still works, which is the capability being protected.
-    let (status, _) = send(&env, get("/v2/episodes/KeepShow%2FEp1/takes")).await;
+    assert!(lib.join(".episodes/off_cap").exists(), "the take store must remain");
+    assert!(lib.join("OffShow/Ep1.m4a").exists(), "the deliverable must remain");
+    let (status, _) = send(&env, get("/v2/episodes/OffShow%2FEp1/takes")).await;
     assert_eq!(status, StatusCode::OK);
 }
 
@@ -2944,4 +3230,49 @@ async fn orphan_sweep_releases_an_empty_session() {
     manager.backdate_activity(&capture_id, std::time::Duration::from_secs(7200));
     sweep_orphan_captures(&env.state, std::time::Duration::from_secs(3600)).await;
     assert!(!manager.is_active(&capture_id), "empty session released");
+}
+
+/// One alert per burst, not one per failed write.
+///
+/// A full disk fails EVERY write and the tap delivers audio continuously, so
+/// the unrate-limited fault rate is tens per second — and the desktop sink is a
+/// modal dialog. An alert the user has to dismiss forty times is worse than no
+/// alert at all. The limit lives in the daemon so every producer inherits it
+/// and it can be tested without a UI.
+#[tokio::test]
+async fn capture_faults_are_rate_limited_before_they_reach_the_user() {
+    let env = test_env();
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    {
+        let seen = seen.clone();
+        env.state.set_fault_sink(Arc::new(move |f| seen.lock().unwrap().push(f.title)));
+    }
+
+    for i in 0..40 {
+        env.state.report_fault(crate::CaptureFault {
+            title: format!("disk full #{i}"),
+            detail: "…".into(),
+        });
+    }
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 1, "a burst of failures is one piece of news: {seen:?}");
+    assert_eq!(seen[0], "disk full #0", "and it is the FIRST one — the rest are the same news");
+}
+
+/// Installing a sink is idempotent: the first shell to claim the channel keeps
+/// it, so a second install cannot silently redirect the user's alerts.
+#[tokio::test]
+async fn the_fault_sink_is_installed_once() {
+    let env = test_env();
+    let first: Arc<Mutex<u32>> = Arc::default();
+    let second: Arc<Mutex<u32>> = Arc::default();
+    {
+        let (a, b) = (first.clone(), second.clone());
+        env.state.set_fault_sink(Arc::new(move |_| *a.lock().unwrap() += 1));
+        env.state.set_fault_sink(Arc::new(move |_| *b.lock().unwrap() += 1));
+    }
+    env.state
+        .report_fault(crate::CaptureFault { title: "x".into(), detail: "y".into() });
+    assert_eq!(*first.lock().unwrap(), 1);
+    assert_eq!(*second.lock().unwrap(), 0);
 }

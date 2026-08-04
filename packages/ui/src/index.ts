@@ -22,6 +22,8 @@ export {
   useAudioSync,
 } from "./lib/audioSyncSettings";
 export { setDriveSyncStatus, useDriveSyncStatus } from "./lib/driveSyncStatus";
+export { analyticsEnabled, subscribeToAnalyticsEvents } from "./lib/analytics";
+export type { AnalyticsEnv, SaviAnalyticsEvent } from "./lib/analytics";
 export type * from "./lib/types";
 
 // Auth (cloud clients only — web + future mobile + the desktop's sync setup).

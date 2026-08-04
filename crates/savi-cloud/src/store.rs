@@ -25,6 +25,87 @@ use serde::Serialize;
 /// Raw streams for one user + language, for Level-2 projection.
 pub type Streams = (Vec<TokenEncounter>, Vec<LearningAction>, Vec<ReviewEvent>);
 
+/// Collapse sessions to one synthetic row per `(bucket, kind, source)`, summing
+/// the additive fields. The reference implementation of the grouping the
+/// Postgres store pushes into SQL — and what the in-memory store uses directly,
+/// so the two backends cannot disagree about the shape.
+///
+/// `speaking_ms` / `spoken_token_count` stay both-or-neither: `sanitize` drops
+/// a lone half, and downstream code relies on that. A group contributes speech
+/// only if at least one member had it.
+pub fn roll_up_sessions(sessions: &[EngagementSession], bucket_ms: i64) -> Vec<EngagementSession> {
+    use std::collections::BTreeMap;
+    let mut groups: BTreeMap<(i64, String, Option<String>), EngagementSession> = BTreeMap::new();
+    for s in sessions {
+        let bucket = s.started_at_ms.div_euclid(bucket_ms) * bucket_ms;
+        let key = (bucket, format!("{:?}", s.kind), s.source.clone());
+        match groups.get_mut(&key) {
+            Some(acc) => {
+                acc.engaged_ms += s.engaged_ms;
+                // Keep the widest span the group covers; nothing reads it in
+                // the stats projection, but a truthful row beats a stale one.
+                acc.ended_at_ms = acc.ended_at_ms.max(s.ended_at_ms);
+                if let (Some(ms), Some(tok)) = (s.speaking_ms, s.spoken_token_count) {
+                    acc.speaking_ms = Some(acc.speaking_ms.unwrap_or(0) + ms);
+                    acc.spoken_token_count = Some(acc.spoken_token_count.unwrap_or(0) + tok);
+                }
+            }
+            None => {
+                let mut acc = s.clone();
+                // Pin to the bucket start so `bucket_over` lands it in exactly
+                // the bucket it was grouped under.
+                acc.started_at_ms = bucket;
+                // Fields that do NOT aggregate are cleared rather than
+                // inherited from whichever member happened to be first. A
+                // group can span sessions recorded in different timezones and
+                // gloss modes, so carrying one member's value would be
+                // arbitrary — and the Postgres path, which rebuilds rows from
+                // the grouped columns, cannot carry them at all. Clearing both
+                // keeps the two backends identical instead of accidentally
+                // divergent on a field nothing currently reads.
+                acc.tz_offset_min = 0;
+                acc.gloss_mode = None;
+                groups.insert(key, acc);
+            }
+        }
+    }
+    groups.into_values().collect()
+}
+
+/// A folded Level-2 projection as it crosses the store boundary (SV-26) —
+/// the per-lemma rows plus the watermark that says how far the log they were
+/// folded from extends.
+pub struct PersistedProjection {
+    pub rows: Vec<crate::lemma_state::LemmaRow>,
+    pub folded_through_seq: i64,
+    pub folded_rows: i64,
+    pub max_occurred_at_ms: i64,
+}
+
+/// The tail of a user+language's event log, for the SV-26 delta fold.
+pub struct StreamDelta {
+    /// Only the events above the caller's watermark.
+    pub streams: Streams,
+    /// Highest `seq` among them — the caller's next watermark. Equals the
+    /// requested `after_seq` when nothing is new.
+    pub max_seq: i64,
+    /// TOTAL events for this user+language, all three tables, ignoring the
+    /// watermark.
+    ///
+    /// This is what makes a `seq` watermark safe. `seq` comes from `nextval`
+    /// at INSERT time, but a transaction holding a LOWER seq can COMMIT after
+    /// a higher one — so "everything above the watermark" can miss a row
+    /// permanently, and no amount of re-scanning would ever find it again.
+    /// Gap detection can't help either: `events_seq` is global across users,
+    /// so one user's seqs are legitimately sparse.
+    ///
+    /// Comparing counts catches it regardless of cause: if
+    /// `already_folded + returned != total`, some row was skipped and the
+    /// caller rebuilds from scratch instead of quietly serving a deck that is
+    /// missing events.
+    pub total_rows: i64,
+}
+
 /// One setting as seen by the HTTP layer (the reassembled object + LWW meta).
 /// The wire shape is unchanged; the STORAGE is decomposed into typed scalar rows
 /// (SV-16 chore) — see the `settings` table doc and `flatten`/`reassemble` below.
@@ -273,6 +354,113 @@ pub trait Store: Send + Sync {
     /// Raw encounter + action streams for one user + language.
     async fn streams(&self, user_id: &str, lang: &str) -> anyhow::Result<Streams>;
 
+    /// Events for this user+language ABOVE `after_seq`, for the SV-26 delta
+    /// fold — plus the two numbers that let the caller decide whether a delta
+    /// is safe at all. See [`StreamDelta`].
+    async fn streams_since(
+        &self,
+        user_id: &str,
+        lang: &str,
+        after_seq: i64,
+    ) -> anyhow::Result<StreamDelta>;
+
+    /// "Has anything changed?" asked DIRECTLY: `(highest seq, total rows)` for
+    /// this user+language, in ONE round trip transferring two numbers.
+    ///
+    /// `None` for the seq when the user has no events in this language at all —
+    /// distinct from seq 0, which is a real row.
+    ///
+    /// Exists because that question dominated the warm read path. A cached fold
+    /// still has to be checked against the log — with several Cloud Run
+    /// instances, memory alone cannot know whether a sibling ingested something
+    /// — and [`Self::streams_since`] answered it by fetching every new event
+    /// plus a three-table `COUNT(*)`: five sequential round trips to discover
+    /// that nothing had happened. Measured at ~1.9s on a 299ms-RTT link, all of
+    /// it latency, none of it data.
+    ///
+    /// The common case is "nothing new", so ask that first and fetch only when
+    /// the answer is yes.
+    async fn event_watermark(
+        &self,
+        user_id: &str,
+        lang: &str,
+    ) -> anyhow::Result<(Option<i64>, i64)>;
+
+    /// DISTINCT lemmas this user graded at or after `since_ms`, in one
+    /// language — "words reviewed today", where the caller says when today
+    /// began.
+    ///
+    /// Distinct rather than a row count because relearning re-shows a lapsed
+    /// word later in the same session; counting the rows would tell someone
+    /// they reviewed 40 words when they cleared 25, which is the same
+    /// inflation `Deck::review_day_words` is a SET to avoid.
+    ///
+    /// Answered from the event log rather than the folded deck because the
+    /// deck keeps review days at UTC-day grain, and a local day is a calendar
+    /// fact this server refuses to compute — for a UTC-3 learner a UTC day
+    /// rolls over at 21:00, so an evening session would report tomorrow's
+    /// count. The client sends its own midnight, matching the contract
+    /// `gainsFrom` and `/v2/stats/engagement` already follow.
+    async fn reviewed_lemmas_since(
+        &self,
+        user_id: &str,
+        lang: &str,
+        since_ms: i64,
+    ) -> anyhow::Result<i64>;
+
+    /// The persisted Level-2 projection for `(user, lang)` (SV-26), or `None`
+    /// when absent or stamped with a different `projection_version` — a code
+    /// change to any fold input must re-fold rather than serve stale numbers.
+    async fn lemma_state_load(
+        &self,
+        user_id: &str,
+        lang: &str,
+        projection_version: i32,
+    ) -> anyhow::Result<Option<PersistedProjection>>;
+
+    /// Replace the persisted projection for `(user, lang)`.
+    ///
+    /// A full replace, not a merge: the rows are a snapshot of one fold, and a
+    /// partial write would leave a lemma's state from one fold beside the
+    /// cursor from another — which reads as complete and is not. Cheap because
+    /// this runs on a fold, not per request.
+    async fn lemma_state_save(
+        &self,
+        user_id: &str,
+        lang: &str,
+        projection: &PersistedProjection,
+        projection_version: i32,
+    ) -> anyhow::Result<()>;
+
+    /// Engagement sessions for the stats read, **pre-aggregated to
+    /// `(bucket, kind, source)`** — one synthetic session per group, carrying
+    /// the summed `engaged_ms` / `speaking_ms` / `spoken_token_count` and
+    /// `started_at_ms` pinned to the bucket start.
+    ///
+    /// Measured, not guessed (`crates/savi-core/tests/engagement_scale.rs`):
+    /// folding 200k sessions costs 21ms, so the projection was never the
+    /// bottleneck — moving ~10MB of rows out of Postgres was. Grouping in the
+    /// STORE cuts the transfer while leaving every Level-2 fold untouched.
+    ///
+    /// Returning sessions rather than a new row type is what keeps the
+    /// projection identical: `bucket_over` attributes a session wholly to its
+    /// `started_at_ms` bucket (it never splits one across buckets), and all
+    /// four folds are sums keyed on subsets of this grain — so they cannot
+    /// tell a group from the rows it replaces.
+    ///
+    /// `source` stays in the grain because the stats read re-projects
+    /// `ambient` sessions by app name at READ time (the `deliberateApps`
+    /// setting). Dropping it would bake in a `kind` that is meant to stay
+    /// re-derivable, and silently break that setting on historical data.
+    async fn sessions_rolled_up(
+        &self,
+        user_id: &str,
+        lang: Option<&str>,
+        from_ms: i64,
+        to_ms: i64,
+        bucket_ms: i64,
+    ) -> anyhow::Result<Vec<EngagementSession>>;
+
     /// Engagement sessions started in `[from_ms, to_ms)`, optionally one
     /// language, ordered by `started_at_ms`.
     ///
@@ -406,7 +594,19 @@ pub trait Store: Send + Sync {
 // ── In-memory store ─────────────────────────────────────────────────────────
 
 #[derive(Default)]
+/// One saved fold in the in-memory store — mirrors the two Postgres tables.
+struct SavedProjection {
+    rows: Vec<crate::lemma_state::LemmaRow>,
+    folded_through_seq: i64,
+    folded_rows: i64,
+    max_occurred_at_ms: i64,
+    version: i32,
+}
+
+#[derive(Default)]
 struct Inner {
+    /// (user_id, lang) → the materialised Level-2 projection (SV-26).
+    lemma_state: HashMap<(String, String), SavedProjection>,
     seq: i64,
     encounters: Vec<(String, i64, TokenEncounter)>,
     actions: Vec<(String, i64, LearningAction)>,
@@ -433,6 +633,21 @@ struct Inner {
 #[derive(Default)]
 pub struct InMemoryStore {
     inner: Mutex<Inner>,
+    /// Calls to [`Store::streams_since`], for tests.
+    ///
+    /// The warm read path's whole point is to answer "has anything changed?"
+    /// WITHOUT fetching events, and that is invisible in a response body — a
+    /// correct implementation that fetched everything returns exactly the same
+    /// JSON. Counting the calls is what makes the guarantee observable, the
+    /// same reason `DeckCache` counts folds.
+    streams_since_calls: std::sync::atomic::AtomicU64,
+}
+
+impl InMemoryStore {
+    /// How many times a caller fetched events to bring a fold up to date.
+    pub fn streams_since_calls(&self) -> u64 {
+        self.streams_since_calls.load(std::sync::atomic::Ordering::Relaxed)
+    }
 }
 
 #[async_trait]
@@ -504,6 +719,62 @@ impl Store for InMemoryStore {
         Ok(out)
     }
 
+    async fn sessions_rolled_up(
+        &self,
+        user_id: &str,
+        lang: Option<&str>,
+        from_ms: i64,
+        to_ms: i64,
+        bucket_ms: i64,
+    ) -> anyhow::Result<Vec<EngagementSession>> {
+        // No transfer to save in memory — grouping here anyway so both
+        // backends return the same shape and the tests exercise the real path.
+        let raw = self.sessions(user_id, lang, from_ms, to_ms).await?;
+        Ok(roll_up_sessions(&raw, bucket_ms))
+    }
+
+    async fn lemma_state_load(
+        &self,
+        user_id: &str,
+        lang: &str,
+        projection_version: i32,
+    ) -> anyhow::Result<Option<PersistedProjection>> {
+        let inner = self.inner.lock().unwrap();
+        let Some(saved) = inner.lemma_state.get(&(user_id.to_string(), lang.to_string())) else {
+            return Ok(None);
+        };
+        if saved.version != projection_version {
+            return Ok(None); // a fold input changed meaning — re-fold
+        }
+        Ok(Some(PersistedProjection {
+            rows: saved.rows.clone(),
+            folded_through_seq: saved.folded_through_seq,
+            folded_rows: saved.folded_rows,
+            max_occurred_at_ms: saved.max_occurred_at_ms,
+        }))
+    }
+
+    async fn lemma_state_save(
+        &self,
+        user_id: &str,
+        lang: &str,
+        projection: &PersistedProjection,
+        projection_version: i32,
+    ) -> anyhow::Result<()> {
+        let mut inner = self.inner.lock().unwrap();
+        inner.lemma_state.insert(
+            (user_id.to_string(), lang.to_string()),
+            SavedProjection {
+                rows: projection.rows.clone(),
+                folded_through_seq: projection.folded_through_seq,
+                folded_rows: projection.folded_rows,
+                max_occurred_at_ms: projection.max_occurred_at_ms,
+                version: projection_version,
+            },
+        );
+        Ok(())
+    }
+
     async fn streams(&self, user_id: &str, lang: &str) -> anyhow::Result<Streams> {
         let inner = self.inner.lock().unwrap();
         let encs = inner
@@ -525,6 +796,98 @@ impl Store for InMemoryStore {
             .map(|(_, _, r)| r.clone())
             .collect();
         Ok((encs, acts, revs))
+    }
+
+    async fn streams_since(
+        &self,
+        user_id: &str,
+        lang: &str,
+        after_seq: i64,
+    ) -> anyhow::Result<StreamDelta> {
+        self.streams_since_calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let inner = self.inner.lock().unwrap();
+        let mut max_seq = after_seq;
+        let mut total_rows = 0i64;
+        let mut encs = Vec::new();
+        for (u, seq, e) in inner.encounters.iter() {
+            if u != user_id || e.lang != lang {
+                continue;
+            }
+            total_rows += 1;
+            if *seq > after_seq {
+                max_seq = max_seq.max(*seq);
+                encs.push(e.clone());
+            }
+        }
+        let mut acts = Vec::new();
+        for (u, seq, a) in inner.actions.iter() {
+            if u != user_id || a.lang != lang {
+                continue;
+            }
+            total_rows += 1;
+            if *seq > after_seq {
+                max_seq = max_seq.max(*seq);
+                acts.push(a.clone());
+            }
+        }
+        let mut revs = Vec::new();
+        for (u, seq, r) in inner.reviews.iter() {
+            if u != user_id || r.lang != lang {
+                continue;
+            }
+            total_rows += 1;
+            if *seq > after_seq {
+                max_seq = max_seq.max(*seq);
+                revs.push(r.clone());
+            }
+        }
+        Ok(StreamDelta { streams: (encs, acts, revs), max_seq, total_rows })
+    }
+
+    async fn event_watermark(
+        &self,
+        user_id: &str,
+        lang: &str,
+    ) -> anyhow::Result<(Option<i64>, i64)> {
+        let inner = self.inner.lock().unwrap();
+        let mut max_seq: Option<i64> = None;
+        let mut total_rows = 0i64;
+        let mut note = |seq: i64| {
+            total_rows += 1;
+            max_seq = Some(max_seq.map_or(seq, |m: i64| m.max(seq)));
+        };
+        for (u, seq, e) in inner.encounters.iter() {
+            if u == user_id && e.lang == lang {
+                note(*seq);
+            }
+        }
+        for (u, seq, a) in inner.actions.iter() {
+            if u == user_id && a.lang == lang {
+                note(*seq);
+            }
+        }
+        for (u, seq, r) in inner.reviews.iter() {
+            if u == user_id && r.lang == lang {
+                note(*seq);
+            }
+        }
+        Ok((max_seq, total_rows))
+    }
+
+    async fn reviewed_lemmas_since(
+        &self,
+        user_id: &str,
+        lang: &str,
+        since_ms: i64,
+    ) -> anyhow::Result<i64> {
+        let inner = self.inner.lock().unwrap();
+        let distinct: std::collections::HashSet<&str> = inner
+            .reviews
+            .iter()
+            .filter(|(u, _, r)| u == user_id && r.lang == lang && r.occurred_at_ms >= since_ms)
+            .map(|(_, _, r)| r.lemma.as_str())
+            .collect();
+        Ok(distinct.len() as i64)
     }
 
     async fn settings(&self, user_id: &str) -> anyhow::Result<BTreeMap<String, SettingRow>> {
@@ -814,6 +1177,12 @@ impl Store for InMemoryStore {
 ///
 /// Deliberately one list rather than a sequence of `include_str!` calls inside
 /// `migrate`: a second list would need the same guarding, and two lists drift.
+///
+/// Gated because the only non-test consumer is the postgres store: without
+/// this, a default `cargo check` calls it dead code, and acting on that
+/// warning would silently break the deployed image, which builds
+/// `--features postgres`.
+#[cfg(any(feature = "postgres", test))]
 const MIGRATIONS: &[(&str, &str)] = &[
     ("0001_init.sql", include_str!("../migrations/0001_init.sql")),
     ("0002_drive.sql", include_str!("../migrations/0002_drive.sql")),
@@ -840,6 +1209,34 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0013_drop_simulation_recall_deltas.sql",
         include_str!("../migrations/0013_drop_simulation_recall_deltas.sql"),
     ),
+    // The materialised Level-2 projection (SV-26). A cache: both tables are
+    // derivable from the event log and safe to TRUNCATE.
+    ("0014_lemma_state.sql", include_str!("../migrations/0014_lemma_state.sql")),
+    // Replaces 0014's JSONB columns with real relational structure. Safe to
+    // drop-and-recreate: these tables are a cache, rebuilt from the log.
+    (
+        "0015_lemma_state_normalized.sql",
+        include_str!("../migrations/0015_lemma_state_normalized.sql"),
+    ),
+    // Bucket-ENTRY instants, so "words gained since T" stops needing the whole
+    // event log at four past cutoffs.
+    (
+        "0016_lemma_state_bucket_entries.sql",
+        include_str!("../migrations/0016_lemma_state_bucket_entries.sql"),
+    ),
+    // A form may keep several example lines, so lemma_form's key moves off
+    // `surface` onto `position` (SV-40). No data change — see the file.
+    (
+        "0017_lemma_form_multiple_lines.sql",
+        include_str!("../migrations/0017_lemma_form_multiple_lines.sql"),
+    ),
+    // How a reviewed card was chosen (SV-23): the exploration slice is only
+    // useful if its ratings can be told apart from the ones the scheduler
+    // picked using the beliefs under test.
+    (
+        "0018_review_selection.sql",
+        include_str!("../migrations/0018_review_selection.sql"),
+    ),
 ];
 
 #[cfg(feature = "postgres")]
@@ -848,9 +1245,14 @@ pub use pg::PgStore;
 #[cfg(feature = "postgres")]
 mod pg {
     use super::*;
+    // Imported HERE rather than at file scope: the only call site is inside
+    // this feature-gated module, so a top-level import reads as dead in a
+    // default build and invites exactly the removal that broke the postgres
+    // build once already.
+    use crate::savi_warn;
     use savi_core::encounter::ActionKind;
     use savi_core::engagement::ActivityKind;
-    use sqlx::postgres::{PgConnectOptions, PgPool, PgRow};
+    use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions, PgRow};
     use sqlx::Row;
     use std::str::FromStr;
 
@@ -862,7 +1264,43 @@ mod pg {
     }
 
     impl PgStore {
+        /// A store whose pool holds at most ONE connection — for tests.
+        ///
+        /// The pooler's cap is on TOTAL clients across every process, and
+        /// `#[tokio::test]` gives each test its own runtime, so a shared pool
+        /// is not an option (its background tasks would die with the first
+        /// runtime to finish). Each test therefore connects for itself, and
+        /// `max_connections(5)` × N tests in parallel blows the cap: at eight
+        /// tests that is forty clients against a limit of fifteen, and the
+        /// tests that lose fail with errors about whatever they were doing
+        /// rather than about connections.
+        ///
+        /// One apiece keeps the whole suite under the cap with room for a dev
+        /// server alongside. Tests are sequential inside themselves, so a
+        /// single connection costs them nothing.
+        pub async fn connect_for_tests(database_url: &str) -> anyhow::Result<Self> {
+            Self::connect_with_pool_size(database_url, 1).await
+        }
+
+        /// Supabase's pooler caps TOTAL clients (session mode: `pool_size` 15,
+        /// shared across every process pointing at it). sqlx defaults to 10, so
+        /// one server plus one `cargo test` run is already 20 and the pooler
+        /// starts refusing connections outright:
+        ///
+        ///   `(EMAXCONNSESSION) max clients reached in session mode`
+        ///
+        /// which surfaces as unrelated 500s on whichever request loses the
+        /// race. Five leaves room for a dev server, a test run, and a psql
+        /// session at the same time. Background persists queue behind it rather
+        /// than opening more.
         pub async fn connect(database_url: &str) -> anyhow::Result<Self> {
+            Self::connect_with_pool_size(database_url, 5).await
+        }
+
+        async fn connect_with_pool_size(
+            database_url: &str,
+            max_connections: u32,
+        ) -> anyhow::Result<Self> {
             // Supabase's transaction-mode pooler multiplexes server backends,
             // which breaks sqlx's assumption that a prepared statement persists
             // on "its" connection. `statement_cache_capacity(0)` stops sqlx from
@@ -871,19 +1309,85 @@ mod pg {
             // `DEALLOCATE ALL` (see `deallocate_all`) safe rather than a source
             // of "prepared statement does not exist" cache-staleness errors.
             let opts = PgConnectOptions::from_str(database_url)?.statement_cache_capacity(0);
-            let pool = PgPool::connect_with(opts).await?;
+            let pool =
+                PgPoolOptions::new().max_connections(max_connections).connect_with(opts).await?;
             Ok(Self { pool })
         }
 
-        /// Apply the embedded schema. Idempotent (`IF NOT EXISTS`).
+        /// Apply any migrations this database has not seen.
+        ///
+        /// Previously every migration ran on EVERY startup. That is why each
+        /// file is written idempotently — and it cost 16 DDL round trips per
+        /// instance start, which locally (laptop → Supabase) is ~55 s and made
+        /// the live test suite slow enough that it stopped being run. Three
+        /// bugs reached production through SQL that "had a test".
+        ///
+        /// A ledger makes the steady state a single SELECT. On a database that
+        /// predates the ledger the table is empty, so everything re-runs once —
+        /// harmless, because they are all idempotent — and is recorded.
+        ///
+        /// Concurrency: Cloud Run can start several instances at once, and
+        /// concurrent DDL on the same objects serializes on ACCESS EXCLUSIVE
+        /// locks at best and deadlocks at worst. A session-level advisory lock
+        /// makes one instance migrate while the others wait, then find nothing
+        /// to do. The constant is arbitrary but must never change.
         pub async fn migrate(&self) -> anyhow::Result<()> {
-            for (name, sql) in super::MIGRATIONS {
-                sqlx::raw_sql(sql)
-                    .execute(&self.pool)
-                    .await
-                    .map_err(|e| anyhow::anyhow!("migration {name} failed: {e}"))?;
+            const MIGRATION_LOCK: i64 = 0x5A56_4D49_4752_0001; // "SAVI MIGR" + version
+
+            sqlx::raw_sql(
+                "CREATE TABLE IF NOT EXISTS schema_migrations (
+                     name          TEXT PRIMARY KEY,
+                     applied_at_ms BIGINT NOT NULL
+                 )",
+            )
+            .execute(&self.pool)
+            .await?;
+
+            let mut conn = self.pool.acquire().await?;
+            sqlx::query("SELECT pg_advisory_lock($1)")
+                .bind(MIGRATION_LOCK)
+                .execute(&mut *conn)
+                .await?;
+
+            let result = async {
+                let applied: std::collections::HashSet<String> =
+                    sqlx::query_scalar::<_, String>("SELECT name FROM schema_migrations")
+                        .fetch_all(&mut *conn)
+                        .await?
+                        .into_iter()
+                        .collect();
+
+                for (name, sql) in super::MIGRATIONS {
+                    if applied.contains(*name) {
+                        continue;
+                    }
+                    sqlx::raw_sql(sql)
+                        .execute(&mut *conn)
+                        .await
+                        .map_err(|e| anyhow::anyhow!("migration {name} failed: {e}"))?;
+                    // Recorded only after it succeeded, so a failure part-way
+                    // through leaves it un-recorded and it is retried next
+                    // start rather than silently skipped.
+                    sqlx::query(
+                        "INSERT INTO schema_migrations (name, applied_at_ms) VALUES ($1, $2)
+                         ON CONFLICT (name) DO NOTHING",
+                    )
+                    .bind(*name)
+                    .bind(savi_core::event::now_ms())
+                    .execute(&mut *conn)
+                    .await?;
+                }
+                Ok::<(), anyhow::Error>(())
             }
-            Ok(())
+            .await;
+
+            // Released explicitly rather than on connection drop, so a pooled
+            // connection never carries the lock back into the pool.
+            sqlx::query("SELECT pg_advisory_unlock($1)")
+                .bind(MIGRATION_LOCK)
+                .execute(&mut *conn)
+                .await?;
+            result
         }
 
         /// Drop any prepared statements left on the connection's backend.
@@ -932,6 +1436,13 @@ mod pg {
             )
             .unwrap_or(savi_core::review::Direction::Comprehension),
             rating: row.get::<i16, _>("rating").clamp(1, 4) as u8,
+            // NULL (every row predating SV-23) and any unrecognized value both
+            // read as None — "we do not know how this was chosen", which is
+            // distinct from "urgency" and must not collapse into it.
+            selection: row
+                .get::<Option<String>, _>("selection")
+                .as_deref()
+                .and_then(savi_core::review::Selection::parse),
             occurred_at_ms: row.get("occurred_at_ms"),
             created_at_ms: row.get("created_at_ms"),
         }
@@ -972,6 +1483,200 @@ mod pg {
             occurred_at_ms: row.get("occurred_at_ms"),
             created_at_ms: row.get("created_at_ms"),
         }
+    }
+
+    impl PgStore {
+    /// Measure the link to this database: fixed per-query cost, and row
+    /// throughput on the table the Level-2 fold actually reads.
+    ///
+    /// Not a toy. Every cold Level-2 read transfers the user's whole encounter
+    /// history, so this link's throughput — not the query plan, and not the
+    /// fold — is what decides whether a cold read completes at all. A laptop
+    /// on a bad path to the Supabase pooler has been measured at ~9 KB/s,
+    /// which turns a 4.5 MB history into a seven-minute transfer.
+    ///
+    /// Returns `(fixed_query_cost, rows_fetched, fetch_duration)`.
+    pub async fn measure_link(
+        &self,
+        sample_rows: i64,
+    ) -> anyhow::Result<(std::time::Duration, usize, std::time::Duration)> {
+        use std::time::Instant;
+        // Fixed cost: a trivial query, so the number is round-trip + the
+        // per-operation DEALLOCATE ALL, with no payload.
+        let mut fixed = std::time::Duration::MAX;
+        for _ in 0..3 {
+            self.deallocate_all().await?;
+            let t = Instant::now();
+            sqlx::query_scalar::<_, i32>("SELECT 1").fetch_one(&self.pool).await?;
+            fixed = fixed.min(t.elapsed()); // best of three — worst is noise
+        }
+
+        self.deallocate_all().await?;
+        let t = Instant::now();
+        let rows = sqlx::query(
+            "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss,
+                    occurred_at_ms, created_at_ms
+             FROM token_encounters ORDER BY seq DESC LIMIT $1",
+        )
+        .bind(sample_rows)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok((fixed, rows.len(), t.elapsed()))
+    }
+
+    /// Server-side cost of the delta read's four queries, against the largest
+    /// user in the database, with the wall-clock round trip beside it.
+    ///
+    /// Diagnostic only — it asserts nothing. The point is the SUBTRACTION: a
+    /// query whose `EXPLAIN ANALYZE` execution time is 8ms but whose round trip
+    /// is 5s is a wire problem; one where the two match is a plan problem. The
+    /// two want opposite fixes, and this project has twice spent real time
+    /// guessing which it had.
+    ///
+    /// `seq > (max - 40)` approximates the delta a warm read actually issues —
+    /// a handful of new rows out of tens of thousands, which is the shape where
+    /// a plan that satisfies `ORDER BY occurred_at_ms` from the wrong index
+    /// stops being free.
+    pub async fn explain_delta_read(&self) -> anyhow::Result<String> {
+        use std::fmt::Write as _;
+        use std::time::Instant;
+
+        self.deallocate_all().await?;
+        // The largest user: a plan that is fine on five rows is exactly the
+        // plan that falls over on forty thousand.
+        let Some((user_id, rows)): Option<(String, i64)> = sqlx::query_as(
+            "SELECT user_id, COUNT(*) AS n FROM token_encounters
+             GROUP BY user_id ORDER BY n DESC LIMIT 1",
+        )
+        .persistent(false)
+        .fetch_optional(&self.pool)
+        .await?
+        else {
+            return Ok("  no encounters in this database\n".into());
+        };
+        let lang: String = sqlx::query_scalar(
+            "SELECT lang FROM token_encounters WHERE user_id = $1
+             GROUP BY lang ORDER BY COUNT(*) DESC LIMIT 1",
+        )
+        .bind(&user_id)
+        .persistent(false)
+        .fetch_one(&self.pool)
+        .await?;
+        let max_seq: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(MAX(seq), 0) FROM token_encounters WHERE user_id = $1 AND lang = $2",
+        )
+        .bind(&user_id)
+        .bind(&lang)
+        .persistent(false)
+        .fetch_one(&self.pool)
+        .await?;
+        let after = max_seq - 40;
+
+        let mut out = String::new();
+        let _ = writeln!(out, "  ── delta read plans ──────────────────────────");
+        let _ = writeln!(out, "  user …{} / {lang} / {rows} encounters", &user_id[user_id.len().saturating_sub(6)..]);
+        let _ = writeln!(out, "  simulating a delta from seq > {after}\n");
+
+        let probes: [(&str, &str); 4] = [
+            (
+                "encounters since seq",
+                "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss, occurred_at_ms, created_at_ms, seq
+                 FROM token_encounters WHERE user_id = $1 AND lang = $2 AND seq > $3 ORDER BY occurred_at_ms ASC",
+            ),
+            (
+                "actions since seq",
+                "SELECT id, kind, lang, lemma, pos, source, interval_days, occurred_at_ms, created_at_ms, seq
+                 FROM learning_actions WHERE user_id = $1 AND lang = $2 AND seq > $3 ORDER BY occurred_at_ms ASC",
+            ),
+            (
+                "reviews since seq",
+                "SELECT id, lang, lemma, sense_key, gloss, direction, rating, selection, occurred_at_ms, created_at_ms, seq
+                 FROM review_events WHERE user_id = $1 AND lang = $2 AND seq > $3 ORDER BY occurred_at_ms ASC",
+            ),
+            (
+                "three-table COUNT(*)",
+                // `$3 * 0` only so this shares the three-bind shape of the
+                // others — the count has no seq predicate of its own.
+                "SELECT (SELECT COUNT(*) FROM token_encounters WHERE user_id = $1 AND lang = $2)
+                      + (SELECT COUNT(*) FROM learning_actions  WHERE user_id = $1 AND lang = $2)
+                      + (SELECT COUNT(*) FROM review_events     WHERE user_id = $1 AND lang = $2)
+                   + ($3 * 0)",
+            ),
+        ];
+
+        for (label, sql) in probes {
+            let trip = Instant::now();
+            let plan: Vec<String> = sqlx::query_scalar(&format!("EXPLAIN (ANALYZE, BUFFERS) {sql}"))
+                .bind(&user_id)
+                .bind(&lang)
+                .bind(after)
+                .persistent(false)
+                .fetch_all(&self.pool)
+                .await?;
+            let trip = trip.elapsed();
+            let server: f64 = plan
+                .iter()
+                .find_map(|l| l.trim().strip_prefix("Execution Time:"))
+                .and_then(|l| l.trim().strip_suffix(" ms"))
+                .and_then(|l| l.parse().ok())
+                .unwrap_or(f64::NAN);
+            let _ = writeln!(
+                out,
+                "  {label}\n    round trip {trip:?}, server {server:.1} ms  → wire {:.0} ms",
+                trip.as_secs_f64() * 1000.0 - server
+            );
+            // The scan line is the one that says whether an index was used.
+            for line in plan.iter().filter(|l| {
+                let t = l.trim_start();
+                t.starts_with("->") || t.starts_with("Index") || t.starts_with("Seq")
+                    || t.starts_with("Bitmap") || t.starts_with("Sort")
+            }) {
+                let _ = writeln!(out, "      {}", line.trim());
+            }
+        }
+        let _ = writeln!(out, "  ─────────────────────────────────────────────");
+        Ok(out)
+    }
+
+    /// Delete one user's event log and materialised projection.
+    ///
+    /// Exists for the live e2e suite, which writes to a REAL database and
+    /// must not accumulate rows across runs. Deliberately NOT on the
+    /// `Store` trait: the event log is append-only by product design, and
+    /// a delete belongs to operations, not to the projection path.
+    ///
+    /// **Scope is exactly what the e2e tests create** — the three event
+    /// streams, engagement sessions, and the lemma_state family. This is
+    /// NOT account deletion: settings, drive tokens, API keys and show
+    /// simulations are untouched, and calling it that would be a lie a
+    /// future reader might rely on.
+    ///
+    /// Matches `user_id` by EQUALITY, never a prefix or `LIKE` pattern —
+    /// a wildcard here could reach a real account whose id merely starts
+    /// the same way. The caller passes the exact id it generated.
+    pub async fn purge_user_events_and_projection(&self, user_id: &str) -> anyhow::Result<()> {
+        self.deallocate_all().await?;
+        let mut tx = self.pool.begin().await?;
+        for table in [
+            "token_encounters",
+            "learning_actions",
+            "review_events",
+            "engagement_sessions",
+            "lemma_state",
+            "lemma_sense_state",
+            "lemma_form",
+            "lemma_exposure_day",
+            "lemma_review_day",
+            "lemma_state_cursor",
+        ] {
+            sqlx::query(&format!("DELETE FROM {table} WHERE user_id = $1"))
+                .bind(user_id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
     }
 
     #[async_trait]
@@ -1060,8 +1765,8 @@ mod pg {
             for r in &batch.reviews {
                 let res = sqlx::query(
                     "INSERT INTO review_events
-                       (id, user_id, lang, lemma, sense_key, gloss, direction, rating, occurred_at_ms, created_at_ms)
-                     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+                       (id, user_id, lang, lemma, sense_key, gloss, direction, rating, selection, occurred_at_ms, created_at_ms)
+                     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
                      ON CONFLICT (id) DO NOTHING",
                 )
                 .bind(&r.id)
@@ -1072,6 +1777,7 @@ mod pg {
                 .bind(&r.gloss)
                 .bind(r.direction.as_str())
                 .bind(r.rating as i16)
+                .bind(r.selection.map(|s| s.as_str()))
                 .bind(r.occurred_at_ms)
                 .bind(r.created_at_ms)
                 .execute(&mut *tx)
@@ -1107,7 +1813,7 @@ mod pg {
             .fetch_all(&self.pool)
             .await?;
             let rev_rows = sqlx::query(
-                "SELECT id, lang, lemma, sense_key, gloss, direction, rating, occurred_at_ms, created_at_ms
+                "SELECT id, lang, lemma, sense_key, gloss, direction, rating, selection, occurred_at_ms, created_at_ms
                  FROM review_events WHERE user_id = $1 AND lang = $2 ORDER BY occurred_at_ms ASC",
             )
             .bind(user_id)
@@ -1119,6 +1825,150 @@ mod pg {
                 act_rows.iter().map(row_to_action).collect(),
                 rev_rows.iter().map(row_to_review).collect(),
             ))
+        }
+
+        async fn streams_since(
+            &self,
+            user_id: &str,
+            lang: &str,
+            after_seq: i64,
+        ) -> anyhow::Result<StreamDelta> {
+            // CONCURRENT, not sequential, and with no `deallocate_all` first.
+            //
+            // `EXPLAIN (ANALYZE, BUFFERS)` on the founder's real deck
+            // (`tests/query_plans.rs`) settles what this costs: every one of
+            // these four uses an index, and the server executes them in
+            // 0.0-11.7 ms. The round trips measured 402ms, 402ms, 793ms and
+            // 1000ms. There is no query to optimise — it is ALL wire, and five
+            // sequential trips is simply five times one.
+            //
+            // They are independent, so they go together: four connections for
+            // the length of one round trip. `.persistent(false)` uses the
+            // unnamed prepared statement, which cannot collide across the
+            // pooler's multiplexed backends — so each is self-contained and
+            // needs no shared slate-clearing trip, which is what made
+            // sequencing them necessary before.
+            //
+            // Four of the pool's five connections, briefly. Safe because
+            // `projections()` single-flights per `(user, lang)`, so a deck is
+            // never folded twice at once — but it IS the reason this stays
+            // four queries rather than growing.
+            let (enc_rows, act_rows, rev_rows, total_rows) = tokio::try_join!(
+                sqlx::query(
+                    "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss, occurred_at_ms, created_at_ms, seq
+                     FROM token_encounters WHERE user_id = $1 AND lang = $2 AND seq > $3 ORDER BY occurred_at_ms ASC",
+                )
+                .bind(user_id)
+                .bind(lang)
+                .bind(after_seq)
+                .persistent(false)
+                .fetch_all(&self.pool),
+                sqlx::query(
+                    "SELECT id, kind, lang, lemma, pos, source, interval_days, occurred_at_ms, created_at_ms, seq
+                     FROM learning_actions WHERE user_id = $1 AND lang = $2 AND seq > $3 ORDER BY occurred_at_ms ASC",
+                )
+                .bind(user_id)
+                .bind(lang)
+                .bind(after_seq)
+                .persistent(false)
+                .fetch_all(&self.pool),
+                sqlx::query(
+                    "SELECT id, lang, lemma, sense_key, gloss, direction, rating, selection, occurred_at_ms, created_at_ms, seq
+                     FROM review_events WHERE user_id = $1 AND lang = $2 AND seq > $3 ORDER BY occurred_at_ms ASC",
+                )
+                .bind(user_id)
+                .bind(lang)
+                .bind(after_seq)
+                .persistent(false)
+                .fetch_all(&self.pool),
+                // One aggregate over all three tables, so a skipped row is
+                // caught however it was skipped. Each predicate rides the
+                // existing (user_id, lang, occurred_at_ms) index.
+                sqlx::query_scalar::<_, i64>(
+                    "SELECT (SELECT COUNT(*) FROM token_encounters WHERE user_id = $1 AND lang = $2)
+                          + (SELECT COUNT(*) FROM learning_actions  WHERE user_id = $1 AND lang = $2)
+                          + (SELECT COUNT(*) FROM review_events     WHERE user_id = $1 AND lang = $2)",
+                )
+                .bind(user_id)
+                .bind(lang)
+                .persistent(false)
+                .fetch_one(&self.pool),
+            )?;
+
+            let max_seq = enc_rows
+                .iter()
+                .chain(act_rows.iter())
+                .chain(rev_rows.iter())
+                .map(|r| r.get::<i64, _>("seq"))
+                .max()
+                .unwrap_or(after_seq)
+                .max(after_seq);
+
+            Ok(StreamDelta {
+                streams: (
+                    enc_rows.iter().map(row_to_encounter).collect(),
+                    act_rows.iter().map(row_to_action).collect(),
+                    rev_rows.iter().map(row_to_review).collect(),
+                ),
+                max_seq,
+                total_rows,
+            })
+        }
+
+        async fn event_watermark(
+            &self,
+            user_id: &str,
+            lang: &str,
+        ) -> anyhow::Result<(Option<i64>, i64)> {
+            // ONE round trip, and deliberately NO `deallocate_all` before it.
+            //
+            // That call exists because Supabase's transaction pooler multiplexes
+            // backends and sqlx's NAMED prepared statements collide across them.
+            // `.persistent(false)` uses the unnamed statement instead, which
+            // cannot collide — so this query needs no slate-clearing, and the
+            // warm read path costs exactly one round trip rather than two.
+            //
+            // Both halves come from one statement because the point is the
+            // round trip, not the work: each is an index-only scan the server
+            // does in single-digit milliseconds, while a second trip to ask the
+            // other half would cost a full RTT.
+            let row: (Option<i64>, i64) = sqlx::query_as(
+                "SELECT GREATEST(
+                          (SELECT MAX(seq) FROM token_encounters WHERE user_id = $1 AND lang = $2),
+                          (SELECT MAX(seq) FROM learning_actions  WHERE user_id = $1 AND lang = $2),
+                          (SELECT MAX(seq) FROM review_events     WHERE user_id = $1 AND lang = $2)
+                        ),
+                        (SELECT COUNT(*) FROM token_encounters WHERE user_id = $1 AND lang = $2)
+                      + (SELECT COUNT(*) FROM learning_actions  WHERE user_id = $1 AND lang = $2)
+                      + (SELECT COUNT(*) FROM review_events     WHERE user_id = $1 AND lang = $2)",
+            )
+            .bind(user_id)
+            .bind(lang)
+            .persistent(false)
+            .fetch_one(&self.pool)
+            .await?;
+            Ok(row)
+        }
+
+        async fn reviewed_lemmas_since(
+            &self,
+            user_id: &str,
+            lang: &str,
+            since_ms: i64,
+        ) -> anyhow::Result<i64> {
+            // Rides `idx_rev_user_lang (user_id, lang, occurred_at_ms)` exactly,
+            // and returns ONE number — no rows cross the wire.
+            let n: i64 = sqlx::query_scalar(
+                "SELECT COUNT(DISTINCT lemma) FROM review_events
+                 WHERE user_id = $1 AND lang = $2 AND occurred_at_ms >= $3",
+            )
+            .bind(user_id)
+            .bind(lang)
+            .bind(since_ms)
+            .persistent(false)
+            .fetch_one(&self.pool)
+            .await?;
+            Ok(n)
         }
 
         async fn sessions(
@@ -1145,6 +1995,481 @@ mod pg {
             .fetch_all(&self.pool)
             .await?;
             Ok(rows.iter().map(row_to_session).collect())
+        }
+
+        async fn sessions_rolled_up(
+            &self,
+            user_id: &str,
+            lang: Option<&str>,
+            from_ms: i64,
+            to_ms: i64,
+            bucket_ms: i64,
+        ) -> anyhow::Result<Vec<EngagementSession>> {
+            self.deallocate_all().await?;
+            // The whole point: Postgres returns one row per
+            // (bucket, kind, source) instead of every session. Folding was
+            // never the cost (21ms for 200k rows) — moving them was.
+            //
+            // `lang` is grouped too, so a language-agnostic read still yields
+            // rows whose `lang` is truthful rather than an arbitrary member's.
+            let rows = sqlx::query(
+                // FLOOR division, matching savi-core's `div_euclid` — SQL `/`
+                // truncates toward ZERO, which for a negative instant would
+                // fold the last bucket of 1969 into the first of 1970. The
+                // Rust reference (`roll_up_sessions`) floors, so plain `/`
+                // here made the two backends disagree on exactly the case
+                // savi-core documents twice. Integer-only, so no float
+                // rounding on epoch milliseconds.
+                "SELECT started_at_ms - (((started_at_ms % $5) + $5) % $5) AS bucket_start,
+                        kind, lang, source,
+                        -- ::bigint because SUM(bigint) yields NUMERIC in
+                        -- Postgres (it widens to avoid overflow), and decoding
+                        -- NUMERIC as i64 panics. MAX keeps its argument's type,
+                        -- so ended_at_ms needs no cast.
+                        SUM(engaged_ms)::bigint             AS engaged_ms,
+                        MAX(ended_at_ms)                    AS ended_at_ms,
+                        SUM(speaking_ms)::bigint            AS speaking_ms,
+                        SUM(spoken_token_count)::bigint     AS spoken_token_count
+                 FROM engagement_sessions
+                 WHERE user_id = $1
+                   AND started_at_ms >= $2 AND started_at_ms < $3
+                   AND ($4::text IS NULL OR lang = $4)
+                 GROUP BY bucket_start, kind, lang, source
+                 ORDER BY bucket_start ASC",
+            )
+            .bind(user_id)
+            .bind(from_ms)
+            .bind(to_ms)
+            .bind(lang)
+            .bind(bucket_ms)
+            .fetch_all(&self.pool)
+            .await?;
+
+            Ok(rows
+                .iter()
+                .map(|r| {
+                    let started_at_ms: i64 = r.get("bucket_start");
+                    // An unknown kind (a row written by a newer deploy) degrades
+                    // to the shallowest bucket rather than failing the whole
+                    // stats read — same rule as `row_to_session`.
+                    let kind_str: String = r.get("kind");
+                    let kind =
+                        ActivityKind::parse(&kind_str).unwrap_or(ActivityKind::Ambient);
+                    let mut s = EngagementSession::new(
+                        kind,
+                        r.get("lang"),
+                        r.get::<Option<i64>, _>("engaged_ms").unwrap_or(0),
+                        r.get("source"),
+                    );
+                    s.started_at_ms = started_at_ms;
+                    s.ended_at_ms = r.get::<Option<i64>, _>("ended_at_ms").unwrap_or(started_at_ms);
+                    // Both-or-neither, matching `sanitize`: SUM over a group
+                    // where nobody measured speech is NULL, not 0, so the pair
+                    // stays absent rather than claiming zero WPM.
+                    let speaking_ms: Option<i64> = r.get("speaking_ms");
+                    let tokens: Option<i64> = r.get("spoken_token_count");
+                    if let (Some(ms), Some(t)) = (speaking_ms, tokens) {
+                        s.speaking_ms = Some(ms);
+                        s.spoken_token_count = Some(t);
+                    }
+                    s
+                })
+                .collect())
+        }
+
+        async fn lemma_state_load(
+            &self,
+            user_id: &str,
+            lang: &str,
+            projection_version: i32,
+        ) -> anyhow::Result<Option<PersistedProjection>> {
+            self.deallocate_all().await?;
+            // The cursor gates the read: no cursor means nothing was ever
+            // folded, and a version mismatch means a fold INPUT changed
+            // meaning, so the stored rows are stale by definition.
+            let cursor = sqlx::query(
+                "SELECT folded_through_seq, folded_rows, max_occurred_at_ms
+                 FROM lemma_state_cursor
+                 WHERE user_id = $1 AND lang = $2 AND projection_version = $3",
+            )
+            .bind(user_id)
+            .bind(lang)
+            .bind(projection_version)
+            .fetch_optional(&self.pool)
+            .await?;
+            let Some(cursor) = cursor else { return Ok(None) };
+
+            // One query per table, issued TOGETHER, then stitched by lemma.
+            //
+            // They were sequential, which cost five round trips end to end AND
+            // held the transfer to one TCP stream: on a high-latency path a
+            // single stream is window-limited, which is how a 3,225-lemma
+            // restore measured 13s on a good link and 131s on a bad one. Five
+            // concurrent streams pay one round trip between them and give the
+            // link five windows to fill.
+            //
+            // They are independent — every one is keyed `(user_id, lang)` and
+            // none reads another's output; the stitching below is what joins
+            // them, in memory. `.persistent(false)` keeps each self-contained
+            // across the pooler's multiplexed backends.
+            let (state_rows, sense_rows, form_rows, exposure_rows, review_rows) = tokio::try_join!(
+                sqlx::query(
+                    "SELECT lemma, surface_upper, surface_total, exposures,
+                            first_seen_ms, last_seen_ms, latest_known_at, latest_box_at,
+                            bucket_since_ms, mature_since_ms, de_matured_at_ms
+                     FROM lemma_state WHERE user_id = $1 AND lang = $2",
+                )
+                .bind(user_id)
+                .bind(lang)
+                .persistent(false)
+                .fetch_all(&self.pool),
+                sqlx::query(
+                    "SELECT lemma, direction, sense_key, stability, difficulty,
+                            anchor_ms, reviews, exposure, label
+                     FROM lemma_sense_state WHERE user_id = $1 AND lang = $2",
+                )
+                .bind(user_id)
+                .bind(lang)
+                .persistent(false)
+                .fetch_all(&self.pool),
+                sqlx::query(
+                    "SELECT lemma, surface, source, at_ms FROM lemma_form
+                     WHERE user_id = $1 AND lang = $2 ORDER BY lemma, position ASC",
+                )
+                .bind(user_id)
+                .bind(lang)
+                .persistent(false)
+                .fetch_all(&self.pool),
+                sqlx::query(
+                    "SELECT lemma, day FROM lemma_exposure_day WHERE user_id = $1 AND lang = $2",
+                )
+                .bind(user_id)
+                .bind(lang)
+                .persistent(false)
+                .fetch_all(&self.pool),
+                sqlx::query(
+                    "SELECT lemma, day FROM lemma_review_day WHERE user_id = $1 AND lang = $2",
+                )
+                .bind(user_id)
+                .bind(lang)
+                .persistent(false)
+                .fetch_all(&self.pool),
+            )?;
+
+            let mut rows: std::collections::BTreeMap<String, crate::lemma_state::LemmaRow> =
+                Default::default();
+            for r in &state_rows {
+                let lemma: String = r.get("lemma");
+                // At most one is non-NULL — the two states are exclusive. If
+                // both somehow are, "still mature" wins: it is the state the
+                // maturity edge was last written INTO.
+                let maturity = match (
+                    r.get::<Option<i64>, _>("mature_since_ms"),
+                    r.get::<Option<i64>, _>("de_matured_at_ms"),
+                ) {
+                    (Some(at), _) => Some((true, at)),
+                    (None, Some(at)) => Some((false, at)),
+                    (None, None) => None,
+                };
+                rows.insert(
+                    lemma.clone(),
+                    crate::lemma_state::LemmaRow {
+                        lemma,
+                        cards: Default::default(),
+                        surface_upper: r.get::<i64, _>("surface_upper") as u64,
+                        surface_total: r.get::<i64, _>("surface_total") as u64,
+                        encountered_as: Vec::new(),
+                        review_days: Vec::new(),
+                        agg: savi_core::vocab::LemmaAgg {
+                            exposures: r.get::<i64, _>("exposures") as u64,
+                            exposure_days: Default::default(),
+                            first_seen_ms: r.get("first_seen_ms"),
+                            last_seen_ms: r.get("last_seen_ms"),
+                            latest_known_at: r.get("latest_known_at"),
+                            latest_box_at: r.get("latest_box_at"),
+                            bucket_since_ms: r.get("bucket_since_ms"),
+                        },
+                        maturity,
+                    },
+                );
+            }
+
+            for r in &sense_rows {
+                let Some(row) = rows.get_mut(&r.get::<String, _>("lemma")) else { continue };
+                let dir_raw: String = r.get("direction");
+                let Some(direction) = savi_core::review::Direction::parse(&dir_raw) else {
+                    continue;
+                };
+                let cards = row.cards.entry(direction).or_default();
+                let sense_key: String = r.get("sense_key");
+                cards.senses.insert(
+                    sense_key.clone(),
+                    savi_core::review::PairState {
+                        stability: r.get("stability"),
+                        difficulty: r.get("difficulty"),
+                        anchor_ms: r.get("anchor_ms"),
+                        reviews: r.get::<i32, _>("reviews") as u32,
+                    },
+                );
+                cards.exposure.insert(sense_key.clone(), r.get::<i64, _>("exposure") as u64);
+                if let Some(label) = r.get::<Option<String>, _>("label") {
+                    cards.labels.insert(sense_key, label);
+                }
+            }
+
+            for r in &form_rows {
+                let Some(row) = rows.get_mut(&r.get::<String, _>("lemma")) else { continue };
+                row.encountered_as.push(savi_core::review::EncounterRef {
+                    surface: r.get("surface"),
+                    source: r.get("source"),
+                    at_ms: r.get("at_ms"),
+                });
+            }
+
+            for r in &exposure_rows {
+                if let Some(row) = rows.get_mut(&r.get::<String, _>("lemma")) {
+                    row.agg.exposure_days.insert(r.get("day"));
+                }
+            }
+
+            for r in &review_rows {
+                if let Some(row) = rows.get_mut(&r.get::<String, _>("lemma")) {
+                    row.review_days.push(r.get("day"));
+                }
+            }
+
+            // A cursor claiming folded events while NO lemma rows exist is
+            // torn state, not an empty deck — and serving it would be silently
+            // catastrophic: the delta path would fold only events above that
+            // watermark onto an EMPTY deck, and the completeness guard would
+            // pass (folded_rows + 0 == total), so a near-empty projection would
+            // look authoritative.
+            //
+            // Observed in the wild: migration 0015 originally dropped
+            // `lemma_state` on every startup but never the cursor, leaving
+            // exactly this shape. Re-folding is always correct, so prefer it.
+            let folded_rows: i64 = cursor.get("folded_rows");
+            let rows: Vec<_> = rows.into_values().collect();
+            if rows.is_empty() && folded_rows > 0 {
+                savi_warn!(
+                    "lemma_state cursor claims {folded_rows} folded events but no rows — \
+                     re-folding from the log"
+                );
+                return Ok(None);
+            }
+
+            Ok(Some(PersistedProjection {
+                rows,
+                folded_through_seq: cursor.get("folded_through_seq"),
+                folded_rows,
+                max_occurred_at_ms: cursor.get("max_occurred_at_ms"),
+            }))
+        }
+
+        async fn lemma_state_save(
+            &self,
+            user_id: &str,
+            lang: &str,
+            projection: &PersistedProjection,
+            projection_version: i32,
+        ) -> anyhow::Result<()> {
+            self.deallocate_all().await?;
+            let mut tx = self.pool.begin().await?;
+
+            // Replace wholesale, in ONE transaction: the rows are a snapshot of
+            // a single fold, and a partial write would leave one fold's lemma
+            // state beside another fold's cursor — which reads as complete and
+            // is not. The cursor is written last, so a crash mid-write leaves
+            // no cursor and the next read simply re-folds.
+            for table in [
+                "lemma_state",
+                "lemma_sense_state",
+                "lemma_form",
+                "lemma_exposure_day",
+                "lemma_review_day",
+            ] {
+                sqlx::query(&format!("DELETE FROM {table} WHERE user_id = $1 AND lang = $2"))
+                    .bind(user_id)
+                    .bind(lang)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+
+            // Column-per-vector + UNNEST: one statement per table however many
+            // lemmas there are. Row-at-a-time INSERTs would be thousands of
+            // round trips on a real deck.
+            let mut lemmas = Vec::new();
+            let (mut s_upper, mut s_total, mut exposures) = (Vec::new(), Vec::new(), Vec::new());
+            let (mut first_seen, mut last_seen) = (Vec::new(), Vec::new());
+            let (mut known_at, mut box_at) = (Vec::new(), Vec::new());
+            let (mut bucket_since, mut mature_since, mut de_matured) =
+                (Vec::new(), Vec::new(), Vec::new());
+            for row in &projection.rows {
+                lemmas.push(row.lemma.clone());
+                s_upper.push(row.surface_upper as i64);
+                s_total.push(row.surface_total as i64);
+                exposures.push(row.agg.exposures as i64);
+                first_seen.push(row.agg.first_seen_ms);
+                last_seen.push(row.agg.last_seen_ms);
+                known_at.push(row.agg.latest_known_at);
+                box_at.push(row.agg.latest_box_at);
+                bucket_since.push(row.agg.bucket_since_ms);
+                // Exclusive by construction — the row records which side of
+                // the maturity line the lemma last crossed to.
+                mature_since.push(row.maturity.and_then(|(m, at)| m.then_some(at)));
+                de_matured.push(row.maturity.and_then(|(m, at)| (!m).then_some(at)));
+            }
+            if !lemmas.is_empty() {
+                sqlx::query(
+                    "INSERT INTO lemma_state
+                       (user_id, lang, lemma, surface_upper, surface_total, exposures,
+                        first_seen_ms, last_seen_ms, latest_known_at, latest_box_at,
+                        bucket_since_ms, mature_since_ms, de_matured_at_ms)
+                     SELECT $1, $2, * FROM UNNEST($3::text[], $4::bigint[], $5::bigint[],
+                        $6::bigint[], $7::bigint[], $8::bigint[], $9::bigint[], $10::bigint[],
+                        $11::bigint[], $12::bigint[], $13::bigint[])",
+                )
+                .bind(user_id)
+                .bind(lang)
+                .bind(&lemmas)
+                .bind(&s_upper)
+                .bind(&s_total)
+                .bind(&exposures)
+                .bind(&first_seen)
+                .bind(&last_seen)
+                .bind(&known_at)
+                .bind(&box_at)
+                .bind(&bucket_since)
+                .bind(&mature_since)
+                .bind(&de_matured)
+                .execute(&mut *tx)
+                .await?;
+            }
+
+            let (mut sl, mut sd, mut sk) = (Vec::new(), Vec::new(), Vec::new());
+            let (mut stab, mut diff, mut anchor) = (Vec::new(), Vec::new(), Vec::new());
+            let (mut revs, mut expo, mut labels) = (Vec::new(), Vec::new(), Vec::new());
+            for row in &projection.rows {
+                for (direction, cards) in &row.cards {
+                    for (key, state) in &cards.senses {
+                        sl.push(row.lemma.clone());
+                        sd.push(direction.as_str().to_string());
+                        sk.push(key.clone());
+                        stab.push(state.stability);
+                        diff.push(state.difficulty);
+                        anchor.push(state.anchor_ms);
+                        revs.push(state.reviews as i32);
+                        expo.push(cards.exposure.get(key).copied().unwrap_or(0) as i64);
+                        labels.push(cards.labels.get(key).cloned());
+                    }
+                }
+            }
+            if !sl.is_empty() {
+                sqlx::query(
+                    "INSERT INTO lemma_sense_state
+                       (user_id, lang, lemma, direction, sense_key, stability, difficulty,
+                        anchor_ms, reviews, exposure, label)
+                     SELECT $1, $2, * FROM UNNEST($3::text[], $4::text[], $5::text[],
+                        $6::float8[], $7::float8[], $8::bigint[], $9::int[], $10::bigint[],
+                        $11::text[])",
+                )
+                .bind(user_id)
+                .bind(lang)
+                .bind(&sl)
+                .bind(&sd)
+                .bind(&sk)
+                .bind(&stab)
+                .bind(&diff)
+                .bind(&anchor)
+                .bind(&revs)
+                .bind(&expo)
+                .bind(&labels)
+                .execute(&mut *tx)
+                .await?;
+            }
+
+            let (mut fl, mut fs, mut fp) = (Vec::new(), Vec::new(), Vec::new());
+            let (mut fsrc, mut fat) = (Vec::new(), Vec::new());
+            for row in &projection.rows {
+                for (i, form) in row.encountered_as.iter().enumerate() {
+                    fl.push(row.lemma.clone());
+                    fs.push(form.surface.clone());
+                    fp.push(i as i16);
+                    fsrc.push(form.source.clone());
+                    fat.push(form.at_ms);
+                }
+            }
+            if !fl.is_empty() {
+                sqlx::query(
+                    "INSERT INTO lemma_form (user_id, lang, lemma, surface, position, source, at_ms)
+                     SELECT $1, $2, * FROM UNNEST($3::text[], $4::text[], $5::smallint[],
+                        $6::text[], $7::bigint[])",
+                )
+                .bind(user_id)
+                .bind(lang)
+                .bind(&fl)
+                .bind(&fs)
+                .bind(&fp)
+                .bind(&fsrc)
+                .bind(&fat)
+                .execute(&mut *tx)
+                .await?;
+            }
+
+            for (table, pick) in [
+                ("lemma_exposure_day", true),
+                ("lemma_review_day", false),
+            ] {
+                let (mut dl, mut dd) = (Vec::new(), Vec::new());
+                for row in &projection.rows {
+                    let days: Vec<i64> = if pick {
+                        row.agg.exposure_days.iter().copied().collect()
+                    } else {
+                        row.review_days.clone()
+                    };
+                    for day in days {
+                        dl.push(row.lemma.clone());
+                        dd.push(day);
+                    }
+                }
+                if !dl.is_empty() {
+                    sqlx::query(&format!(
+                        "INSERT INTO {table} (user_id, lang, lemma, day)
+                         SELECT $1, $2, * FROM UNNEST($3::text[], $4::bigint[])"
+                    ))
+                    .bind(user_id)
+                    .bind(lang)
+                    .bind(&dl)
+                    .bind(&dd)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+            }
+
+            sqlx::query(
+                "INSERT INTO lemma_state_cursor
+                   (user_id, lang, folded_through_seq, folded_rows,
+                    max_occurred_at_ms, projection_version, updated_at_ms)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7)
+                 ON CONFLICT (user_id, lang) DO UPDATE SET
+                   folded_through_seq = EXCLUDED.folded_through_seq,
+                   folded_rows        = EXCLUDED.folded_rows,
+                   max_occurred_at_ms = EXCLUDED.max_occurred_at_ms,
+                   projection_version = EXCLUDED.projection_version,
+                   updated_at_ms      = EXCLUDED.updated_at_ms",
+            )
+            .bind(user_id)
+            .bind(lang)
+            .bind(projection.folded_through_seq)
+            .bind(projection.folded_rows)
+            .bind(projection.max_occurred_at_ms)
+            .bind(projection_version)
+            .bind(savi_core::event::now_ms())
+            .execute(&mut *tx)
+            .await?;
+
+            tx.commit().await?;
+            Ok(())
         }
 
         async fn settings(
@@ -1781,6 +3106,28 @@ mod pg {
 mod tests {
     use super::*;
 
+    /// `cargo run -p savi-cloud` must keep meaning "run the server".
+    ///
+    /// SV-23 added a second binary (`train-weights`) and, without
+    /// `default-run`, cargo refuses to guess — which broke
+    /// `scripts/dev-local.sh` and every documented `cargo run -p savi-cloud`
+    /// invocation. Nothing in the build catches that: the crate compiles fine
+    /// and only fails at run time, in a script.
+    #[test]
+    fn cargo_run_has_an_unambiguous_default_binary() {
+        let manifest = include_str!("../Cargo.toml");
+        let bins = manifest.matches("[[bin]]").count();
+        if bins > 0 || manifest.contains("default-run") {
+            assert!(
+                manifest.contains(r#"default-run = "savi-cloud""#),
+                "savi-cloud declares extra binaries, so it MUST set \
+                 `default-run = \"savi-cloud\"` in [package] — otherwise \
+                 `cargo run -p savi-cloud` becomes ambiguous and dev-local.sh \
+                 fails at run time with no compile error to warn you"
+            );
+        }
+    }
+
     #[test]
     fn all_migration_files_are_embedded_in_order() {
         // The deployed container has no migrations/ directory — the SQL is
@@ -2200,5 +3547,139 @@ mod tests {
         let stale = store.put_setting("u1", "audioSync", serde_json::json!({ "enabled": true }), 150).await.unwrap();
         assert_eq!(stale.value, v2, "stale write must not apply");
         assert_eq!(stale.version, 2, "rejected write must not bump the version");
+    }
+}
+
+#[cfg(test)]
+mod rollup_tests {
+    use super::*;
+    use savi_core::engagement::{
+        bucket_over, speech_over, top_sources_over, totals_over, ActivityKind, DEFAULT_BUCKET_MS,
+    };
+
+    const T0: i64 = 1_753_189_200_000; // a 15-minute bucket boundary in UTC
+
+    fn session(
+        kind: ActivityKind,
+        source: &str,
+        at: i64,
+        engaged_ms: i64,
+        speech: Option<(i64, i64)>,
+    ) -> EngagementSession {
+        let mut s = EngagementSession::new(kind, "es", engaged_ms, Some(source.to_string()));
+        s.started_at_ms = T0 + at;
+        s.ended_at_ms = s.started_at_ms + engaged_ms;
+        if let Some((ms, tokens)) = speech {
+            s.speaking_ms = Some(ms);
+            s.spoken_token_count = Some(tokens);
+        }
+        s
+    }
+
+    /// Several sessions sharing a bucket, several sharing a bucket but NOT a
+    /// source, and one in a later bucket — the shapes the grouping has to keep
+    /// apart.
+    fn history() -> Vec<EngagementSession> {
+        vec![
+            session(ActivityKind::Watch, "watch:ep1", 0, 60_000, Some((30_000, 90))),
+            session(ActivityKind::Watch, "watch:ep1", 60_000, 45_000, Some((20_000, 60))),
+            session(ActivityKind::Ambient, "ambient:com.spotify", 120_000, 30_000, None),
+            session(ActivityKind::Watch, "watch:ep2", 180_000, 15_000, Some((5_000, 10))),
+            session(ActivityKind::Relisten, "relisten:ep1", 30 * 60_000, 90_000, None),
+        ]
+    }
+
+    /// The property the whole optimisation rests on: every stats fold must give
+    /// the same answer over grouped rows as over the rows they replace. If this
+    /// drifts, the chart silently changes shape.
+    #[test]
+    fn rolled_up_sessions_fold_identically_to_the_rows_they_replace() {
+        let raw = history();
+        let rolled = roll_up_sessions(&raw, DEFAULT_BUCKET_MS);
+
+        assert!(rolled.len() < raw.len(), "the grouping must actually collapse rows");
+        assert_eq!(bucket_over(&raw, DEFAULT_BUCKET_MS), bucket_over(&rolled, DEFAULT_BUCKET_MS));
+        assert_eq!(totals_over(&raw), totals_over(&rolled));
+        assert_eq!(speech_over(&raw), speech_over(&rolled));
+        assert_eq!(top_sources_over(&raw), top_sources_over(&rolled));
+    }
+
+    /// `source` must stay in the grain. The stats read re-projects `ambient`
+    /// sessions by app name at READ time (the `deliberateApps` setting), so
+    /// collapsing two apps into one row would bake in a `kind` that is meant to
+    /// stay re-derivable — and silently break that setting on history.
+    #[test]
+    fn two_apps_in_one_bucket_stay_separable() {
+        let raw = vec![
+            session(ActivityKind::Ambient, "ambient:com.spotify", 0, 60_000, None),
+            session(ActivityKind::Ambient, "ambient:com.anki", 60_000, 30_000, None),
+        ];
+        let rolled = roll_up_sessions(&raw, DEFAULT_BUCKET_MS);
+
+        assert_eq!(rolled.len(), 2, "same bucket + same kind, different app: must not merge");
+        assert_eq!(top_sources_over(&raw), top_sources_over(&rolled));
+    }
+
+    /// A group where nobody measured speech must stay ABSENT, not become zero —
+    /// `sanitize` drops a lone half and downstream code reads absence as "no
+    /// data", never as 0 WPM.
+    #[test]
+    fn a_group_with_no_speech_data_reports_none_not_zero() {
+        let raw = vec![session(ActivityKind::Ambient, "ambient:com.spotify", 0, 60_000, None)];
+        let rolled = roll_up_sessions(&raw, DEFAULT_BUCKET_MS);
+
+        assert_eq!(rolled[0].speaking_ms, None);
+        assert_eq!(rolled[0].spoken_token_count, None);
+    }
+
+    /// Bucketing must FLOOR, not truncate toward zero.
+    ///
+    /// savi-core says this twice: `/` would fold the last bucket of 1969 into
+    /// the first of 1970. The Rust path uses `div_euclid`; the Postgres path
+    /// shipped with plain `/` and therefore disagreed on exactly that case.
+    /// Pinned here because the SQL half cannot be tested without a database,
+    /// so this is the only guard the default suite can offer.
+    #[test]
+    fn a_pre_epoch_instant_floors_like_savi_core() {
+        let before_epoch = -DEFAULT_BUCKET_MS / 2; // inside the last bucket of 1969
+        let mut s = EngagementSession::new(ActivityKind::Ambient, "es", 1_000, None);
+        s.started_at_ms = before_epoch;
+        s.ended_at_ms = before_epoch + 1_000;
+
+        let rolled = roll_up_sessions(&[s], DEFAULT_BUCKET_MS);
+
+        assert_eq!(
+            rolled[0].started_at_ms,
+            before_epoch.div_euclid(DEFAULT_BUCKET_MS) * DEFAULT_BUCKET_MS,
+            "must floor: truncation toward zero would land it in the 1970 bucket"
+        );
+        assert!(rolled[0].started_at_ms < 0, "a pre-1970 instant stays pre-1970");
+    }
+
+    /// Fields that do not aggregate must be cleared, not inherited from
+    /// whichever session sorted first — a group can span timezones, and the
+    /// Postgres path cannot carry them at all.
+    #[test]
+    fn non_aggregatable_fields_are_cleared_not_inherited() {
+        let mut a = session(ActivityKind::Watch, "watch:ep1", 0, 60_000, None);
+        a.tz_offset_min = -180;
+        let mut b = session(ActivityKind::Watch, "watch:ep1", 1_000, 60_000, None);
+        b.tz_offset_min = 540;
+
+        let rolled = roll_up_sessions(&[a, b], DEFAULT_BUCKET_MS);
+
+        assert_eq!(rolled.len(), 1);
+        assert_eq!(rolled[0].tz_offset_min, 0, "no member's timezone may be presented as the group's");
+    }
+
+    /// Grouping is per bucket width, so a coarser read collapses further while
+    /// still agreeing with the raw fold at that width.
+    #[test]
+    fn the_grain_follows_the_requested_bucket_width() {
+        let raw = history();
+        let hourly = roll_up_sessions(&raw, 3_600_000);
+
+        assert_eq!(bucket_over(&raw, 3_600_000), bucket_over(&hourly, 3_600_000));
+        assert!(hourly.len() <= roll_up_sessions(&raw, DEFAULT_BUCKET_MS).len());
     }
 }

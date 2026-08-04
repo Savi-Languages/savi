@@ -70,6 +70,7 @@ The trap: **`capture/start` takes the platform id `episodeId` but `capture/finis
 | POST | `/v2/episodes/{id}/recap` | Build/rebuild the recap reel `<id>.recap.m4a`. | [post-episodes-id-recap.md](post-episodes-id-recap.md) |
 | GET | `/v2/episodes/{id}/recap/audio` | Stream the recap reel `.recap.m4a` (Range-aware). | [get-episodes-id-recap-audio.md](get-episodes-id-recap-audio.md) |
 | POST | `/v2/audio/fragment` | Remux audio bytes into a fragmented MP4 (the Drive migration's remuxer). | [post-audio-fragment.md](post-audio-fragment.md) |
+| POST | `/v2/ambient/self-audio` | Savi is (or has stopped) making sound — hold ambient off entirely. | [post-ambient-self-audio.md](post-ambient-self-audio.md) |
 | POST | `/v2/events/heard` | Record playback exposure as Level-1 `TokenEncounter`s. | [post-events-heard.md](post-events-heard.md) |
 | POST | `/v2/events/watched` | Record watch-time exposure (raw line text, no stored episode). | [post-events-watched.md](post-events-watched.md) |
 | POST | `/v2/events/session` | Record a block of actively-engaged learning time. | [post-events-session.md](post-events-session.md) |

@@ -14,8 +14,9 @@
 | --- | --- | --- | --- |
 | `lang` (path) | string | Yes | BCP-47-ish code, e.g. `"es"`, `"ja"`. |
 | `mode` (query) | string | No | `"comprehension"` (default) or `"production"`. Anything else → `400`. |
+| `reviewedSinceMs` (query) | number | No | The instant "today" began, epoch ms. Omit and `reviewedSince` is absent from the response. Clamped to `now`. |
 
-Example: `GET /v2/review/es/overview`
+Example: `GET /v2/review/es/overview?reviewedSinceMs=1753488000000`
 
 ## Response
 
@@ -34,11 +35,17 @@ Example: `GET /v2/review/es/overview`
     { "binMin": 0.05, "binMax": 0.10, "count": 18 }
   ],
   "throughputPerDay": 18.5,
+  "reviewedSince": 12,
   "generatedAt": 1753500000000
 }
 ```
 
 - `backlogSize` counts candidate **words** (not senses) whose weakest sense sits below the 0.9 desired-retention line.
+
+  Note what that includes: a word enters the deck from **passive listening alone** — a bare encounter seeds a card whose one "sense" is the `UNKNOWN_SENSE` placeholder — and a card is due once retrievability crosses 0.9, which at the passive seed stability is **about twelve hours** after it was heard. So the backlog counts every content word ever heard and not re-heard since, minus proper nouns. That is deliberate (such cards are reviewable; the session generates a definition for them), but it means `backlogSize` grows with **watching**, not with work owed, and reads as thousands for an active learner. It is context, not a to-do list — the review page shows `reviewedSince` as its headline instead.
+- `reviewedSince` is **distinct words graded** at or after `reviewedSinceMs`. Distinct, because relearning re-shows a lapsed word later in the same session and counting rows would inflate the one number a learner earns. Absent when the client sent no instant — "unknown", never `0`, so a client must not render "0 reviewed" from a missing field.
+
+  **The client names the instant**, because a local day is a calendar fact and this endpoint performs no calendar arithmetic — the same contract [`gainsFrom`](./get-words-lang-distribution.md) and [`/v2/stats/engagement`](./get-stats-engagement.md) follow. A UTC day rolls over at 21:00 for a UTC-3 learner, which would file an evening session as tomorrow's work.
 - `histogram` is **20 equal-width bins over a FIXED `[0, 1]` axis**, and every bin is returned including empty ones. Every tracked candidate word lands in exactly one bin — not just the backlog. Bins are raw counts; smooth client-side.
 - **The x quantity is recall deficit** (`1 - retrievability` of the word's weakest sense): `0` = just reviewed, `1` = fully forgotten. **Not raw urgency**, which the bins used to span from the observed min to max.
 

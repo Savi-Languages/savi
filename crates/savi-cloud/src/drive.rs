@@ -47,6 +47,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::google::{GoogleAuth, GoogleError, OAuthClient};
 use crate::store::OAUTH_STATE_TTL_MS;
 use crate::AppState;
+use crate::{savi_warn};
 
 pub const DRIVE_SCOPE: &str = "https://www.googleapis.com/auth/drive.file";
 const CONSENT_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -205,7 +206,7 @@ pub async fn get_oauth_callback(
         Ok(Ok(t)) => t,
         // GoogleError's Display is already redacted to the OAuth error code.
         Ok(Err(e)) => {
-            eprintln!("drive oauth: code exchange failed: {e}");
+            savi_warn!("drive oauth: code exchange failed: {e}");
             return page(
                 StatusCode::BAD_GATEWAY,
                 "Google Drive connection failed",
@@ -237,7 +238,7 @@ pub async fn get_oauth_callback(
     if let Err(e) =
         state.store.drive_token_put(&row.user_id, sealed, email, &tokens.scope, now_ms()).await
     {
-        eprintln!("drive oauth: storing token failed: {e}");
+        savi_warn!("drive oauth: storing token failed: {e}");
         return page(StatusCode::INTERNAL_SERVER_ERROR, "Internal error", "");
     }
     // Deliberately UNCONFIRMED (and no mint-cache priming): nothing can use

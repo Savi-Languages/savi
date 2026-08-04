@@ -155,13 +155,57 @@ pub struct AppState {
     /// somebody is watching, which makes them a heartbeat without needing a
     /// new endpoint or a new message. See `note_browser_activity`.
     pub browser_busy_until_ms: std::sync::atomic::AtomicI64,
+    /// Epoch ms until which SAVI ITSELF is presumed to be making sound, so
+    /// ambient must record nothing at all. Set by `POST /v2/ambient/self-audio`
+    /// — see `note_self_audio`.
+    pub self_audio_busy_until_ms: std::sync::atomic::AtomicI64,
+    /// Where a capture that CANNOT WRITE gets announced. Installed by the
+    /// desktop shell (see [`AppState::set_fault_sink`]); unset in tests and in
+    /// a headless daemon, where the message only reaches stderr.
+    fault_sink: std::sync::OnceLock<FaultSink>,
 }
+
+/// A capture failure the user has to know about, phrased for them rather than
+/// for a log.
+///
+/// These are the failures that cost recording and cannot be retried into
+/// existence: the disk filled, the library directory went away. A capture that
+/// hits one goes on *looking* like it is recording — the extension shows
+/// "recording", the tap keeps running — while every sample is discarded. The
+/// founder lost an episode to exactly that, and the only trace was one stderr
+/// line per audio chunk in a terminal nobody was watching.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CaptureFault {
+    /// One line, dialog-title length.
+    pub title: String,
+    /// What happened, and what it cost.
+    pub detail: String,
+}
+
+/// Announces a [`CaptureFault`] to the user. The desktop shell shows a native
+/// error dialog and bounces the dock icon.
+pub type FaultSink = Arc<dyn Fn(CaptureFault) + Send + Sync>;
+
+/// A full disk fails EVERY write, and the tap delivers audio continuously — so
+/// the raw fault rate is tens per second. One alert per this window; the rest
+/// are the same news.
+const FAULT_QUIET: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// How long one watched line vouches for the browser. Subtitle lines can be
 /// many seconds apart (a quiet scene, a pause to look a word up), so this is
 /// generous — over-suppressing ambient for a browser costs some Spotify-tab
 /// listening time, while under-suppressing double-counts a whole show.
 pub const BROWSER_BUSY_GRACE_MS: i64 = 90_000;
+
+/// How long one "I am playing audio" report vouches for Savi itself.
+///
+/// Much tighter than [`BROWSER_BUSY_GRACE_MS`], because this hold suppresses
+/// EVERY process rather than one app. The webview sends an explicit release
+/// when the sound stops, so this deadline only matters when that release never
+/// arrives (a crash, a killed tab); the keepalive refreshes it every ~5 s, so
+/// the window tolerates a couple of missed pings without ever wedging ambient
+/// off for longer than this.
+pub const SELF_AUDIO_GRACE_MS: i64 = 15_000;
 
 impl AppState {
     /// Mark the browser as actively watching. Called from the routes the
@@ -173,23 +217,97 @@ impl AppState {
         );
     }
 
-    /// Whether ambient should ignore this bundle right now.
+    /// Report whether Savi itself is making sound (the reviewer speaking a
+    /// card, the re-listen player). `true` refreshes a short hold; `false`
+    /// drops it immediately rather than waiting the hold out, so ambient
+    /// resumes the moment the utterance ends.
     ///
-    /// Two exclusions, both closing a double-count the founder asked about:
+    /// The webview has to tell us: Web Speech synthesis happens entirely
+    /// inside the page and never touches the daemon or the network.
+    /// Install the user-facing alert channel. Idempotent; first call wins.
     ///
-    /// - **Savi itself, always.** The reviewer speaks the target word aloud;
-    ///   the tap would hear it and record an encounter for the very word being
-    ///   reviewed, plus an `ambient` session overlapping the `flashcard` one.
-    ///   The app must not hear itself and call it exposure.
+    /// Rate-limits here rather than in the shell, so every producer gets the
+    /// same protection and it can be tested without a UI: a full disk fails
+    /// every write, so the unlimited rate is a dialog per audio chunk.
+    pub fn set_fault_sink(&self, sink: FaultSink) {
+        let last: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+        let limited: FaultSink = Arc::new(move |fault: CaptureFault| {
+            {
+                let mut last = last.lock().unwrap();
+                if last.is_some_and(|t| t.elapsed() < FAULT_QUIET) {
+                    return;
+                }
+                *last = Some(std::time::Instant::now());
+            }
+            sink(fault);
+        });
+        self.audio_engine.set_fault_sink(limited.clone());
+        let _ = self.fault_sink.set(limited);
+    }
+
+    /// Announce a capture fault. Always logged; shown to the user only when a
+    /// shell has installed a sink.
+    pub fn report_fault(&self, fault: CaptureFault) {
+        eprintln!("savi: CAPTURE FAULT — {}: {}", fault.title, fault.detail);
+        if let Some(sink) = self.fault_sink.get() {
+            sink(fault);
+        }
+    }
+
+    pub fn note_self_audio(&self, playing: bool) {
+        let until =
+            if playing { savi_core::event::now_ms() + SELF_AUDIO_GRACE_MS } else { 0 };
+        self.self_audio_busy_until_ms.store(until, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Whether ambient should ignore this process right now.
+    ///
+    /// Four exclusions, all closing double-counts the founder asked about:
+    ///
+    /// - **Everything, while Savi itself is making sound.** The belt to the
+    ///   ownership rule's suspenders: attribution is per-platform and may not
+    ///   exist at all (Windows), so when we know our own audio is playing,
+    ///   nothing is recorded rather than trusting the tap to tell ours apart.
+    ///
+    /// - **Savi itself, always** — by ownership first, bundle id second. The
+    ///   reviewer speaks the target word aloud; the tap would hear it and
+    ///   record an encounter for the very word being reviewed, plus an
+    ///   `ambient` session overlapping the `flashcard` one. The app must not
+    ///   hear itself and call it exposure.
+    /// - **Webview audio we cannot attribute.** Only when the platform won't
+    ///   name an owner — see the inline comment.
     /// - **A browser, while the extension is reporting watched lines.** That
     ///   path already records the show from subtitles — exactly, with real
     ///   timings — so transcribing the same audio produces a worse duplicate
     ///   of both the words and the time. Capture *recording* was already safe
     ///   (the hub switches to Focused mode), but watching WITHOUT recording is
     ///   the common case, since `saviCaptureEnabled` defaults false.
-    pub fn ambient_should_skip(&self, bundle_id: &str) -> bool {
+    pub fn ambient_should_skip(&self, bundle_id: &str, owner: tap::ProcessOwner) -> bool {
+        // Our own sound is out loud right now: record nothing, from anyone.
+        // The tap hears whatever is in the room, and on a platform that cannot
+        // name the process behind a stream, "ours" is not a decidable
+        // question — so this rule does not ask it.
+        let self_audio_until =
+            self.self_audio_busy_until_ms.load(std::sync::atomic::Ordering::Relaxed);
+        if savi_core::event::now_ms() < self_audio_until {
+            return true;
+        }
+        // Ours by ownership, whatever the process calls itself. Savi's webview
+        // audio (the reviewer's TTS, the re-listen player) comes from a
+        // `com.apple.WebKit.GPU` XPC helper, so no bundle id will ever
+        // identify it — the responsible process is what does.
+        if owner == tap::ProcessOwner::SelfApp {
+            return true;
+        }
         let lower = bundle_id.to_ascii_lowercase();
         if lower.starts_with(SELF_BUNDLE_PREFIX) {
+            return true;
+        }
+        // Unattributable webview audio: every WKWebView host shares this
+        // bundle id, so without an owner we cannot tell our own reviewer from
+        // Safari. Losing Safari's ambient minutes is recoverable; grading the
+        // reviewer's own voice as exposure of the word under review is not.
+        if owner == tap::ProcessOwner::Unknown && lower.starts_with(WEBKIT_HELPER_PREFIX) {
             return true;
         }
         if tap::matches_browser_bundle(bundle_id, tap::BROWSER_BUNDLE_PREFIXES) {
@@ -204,6 +322,10 @@ impl AppState {
 /// `apps/desktop/src-tauri/tauri.conf.json`; a prefix so helper processes
 /// (`dev.leoncao.savi.helper`) are covered too.
 const SELF_BUNDLE_PREFIX: &str = "dev.leoncao.savi";
+
+/// The WebKit XPC helpers (`com.apple.WebKit.GPU` et al.), lowercased. Any
+/// WKWebView's audio — including Savi's own — is emitted under these ids.
+const WEBKIT_HELPER_PREFIX: &str = "com.apple.webkit";
 
 impl AppState {
     /// Production state: opens the store. Language analyzers and the embedded
@@ -237,6 +359,8 @@ impl AppState {
             }),
             tap_hub,
             browser_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
+            self_audio_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
+            fault_sink: Default::default(),
         }))
     }
 
@@ -384,6 +508,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             post(post_audio_fragment)
                 .layer(axum::extract::DefaultBodyLimit::max(96 * 1024 * 1024)),
         )
+        .route("/v2/ambient/self-audio", post(post_self_audio))
         .route("/v2/events/heard", post(post_heard))
         .route("/v2/events/watched", post(post_watched))
         .route("/v2/events/session", post(post_events_session))
@@ -995,23 +1120,27 @@ async fn delete_episode(
         if capture::CaptureManager::global(&state.config.library_dir).is_active(s.capture_id()) {
             return Err(ApiError::conflict(format!("capture in progress for '{id}'")));
         }
-        // A MULTI-TAKE store is not recoverable from the cloud.
+        // A store holding a DISABLED take is not recoverable from the cloud.
         //
-        // What syncs to Drive is the finished deliverable, not the takes. The
-        // individual takes and their coverage ranges — everything the takes
-        // screen shows, and the only way to re-order or disable one — exist
-        // solely here. Deleting the store to reclaim space therefore destroys
-        // a capability, silently and permanently: the founder opened the takes
-        // view for a two-take episode, reordered, and the rebuild answered 404
-        // because the sync loop had removed the store underneath them.
+        // What syncs to Drive is the deliverable, rebuilt from the ENABLED
+        // takes. For a fully-enabled store the deliverable therefore already
+        // contains everything audible, and reclaiming costs only the ability to
+        // re-cut later — a trade the founder took deliberately (0.44.8) to get
+        // the space back, since NOTHING was being reclaimed: every episode in a
+        // real library had drifted past one take.
         //
-        // Single-take stores hold nothing the deliverable does not, so they
-        // are still reclaimed and the space saving survives for the common
-        // case. `?force=true` is the deliberate override, used by an explicit
-        // user delete.
-        if !force && s.takes().map(|t| t.len() > 1).unwrap_or(false) {
+        // A disabled take is different in kind. It is a decision that exists
+        // nowhere else — the deliverable is precisely the version WITHOUT it,
+        // so the cloud cannot answer what was excluded or let the user undo it.
+        // That is the case 0.32.1 was really protecting: the founder opened a
+        // two-take episode's takes view, reordered, and the rebuild answered
+        // 404 because the sync loop had removed the store underneath them.
+        //
+        // `?force=true` remains the deliberate override, used by the user's own
+        // delete button.
+        if !force && s.takes().map(|t| t.iter().any(|k| !k.enabled)).unwrap_or(false) {
             return Err(ApiError::conflict(format!(
-                "'{id}' has multiple takes — deleting would discard them (they are not in the cloud)"
+                "'{id}' has a disabled take — deleting would discard a choice the cloud copy cannot express"
             )));
         }
     }
@@ -1238,6 +1367,26 @@ impl GlossedEntry {
             }
         }
     }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SelfAudioBody {
+    /// Is Savi making sound right now? Sent `true` when an utterance or the
+    /// player starts and re-sent every few seconds while it lasts, `false`
+    /// when it stops.
+    playing: bool,
+}
+
+/// Savi's own audio started or stopped (the reviewer speaking a card, the
+/// re-listen player). While it is playing, ambient records nothing at all —
+/// see [`AppState::ambient_should_skip`].
+async fn post_self_audio(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<SelfAudioBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    state.note_self_audio(body.playing);
+    Ok(Json(serde_json::json!({ "ok": true })))
 }
 
 #[derive(Deserialize)]
@@ -2203,7 +2352,15 @@ async fn post_capture_start(
         return Err(ApiError::bad_request("episodeId is required"));
     }
     let manager = capture::CaptureManager::global(&state.config.library_dir);
-    let capture_id = manager.start(body.episode_id, body.show, body.show_id, body.title, body.lang)?;
+    let capture_id = manager.start(
+        body.episode_id,
+        body.show,
+        body.show_id,
+        body.title,
+        body.lang,
+        body.audio,
+        body.browser.clone(),
+    )?;
 
     // SV-18: arm the daemon's own audio recording when the extension asked
     // for it. The TCC system-audio prompt fires here, at session start.
@@ -2213,7 +2370,7 @@ async fn post_capture_start(
         Some(true) => {
             let source = (state.tap_factory)(body.browser.as_deref());
             let reporter = segment_close_reporter(&state.config.library_dir, capture_id.clone());
-            match state.audio_engine.start(&capture_id, body.browser.clone(), source, reporter) {
+            match state.audio_engine.start(&capture_id, source, reporter) {
                 Ok(()) => {
                     let (_, source_app) = state.audio_engine.status(&capture_id);
                     audio_status_json("recording", None, source_app)
@@ -2311,13 +2468,25 @@ async fn post_capture_playback_state(
     }
     manager.touch(&body.capture_id);
 
-    // Watchdog re-arm: a long pause stopped the tap; playback resuming means
-    // audio matters again. Seq state survives the re-arm.
-    if let Some(hint) = state.audio_engine.dormant_hint(&body.capture_id) {
-        let source = (state.tap_factory)(hint.as_deref());
-        let reporter = segment_close_reporter(&state.config.library_dir, body.capture_id.clone());
-        if let Err(e) = state.audio_engine.start(&body.capture_id, hint, source, reporter) {
-            eprintln!("savi: audio re-arm failed for {}: {e}", body.capture_id);
+    // Re-arm whenever the tap SHOULD be live and isn't. Two ways that happens:
+    // the inactivity watchdog stopped it during a long pause, or the daemon
+    // restarted and the (in-memory) engine lost the session entirely while
+    // `reload()` restored it from disk.
+    //
+    // The second case used to fall through to the "never armed" branch below
+    // and report `audio: "off"` for the rest of the session — every later op a
+    // silent no-op, the tap never re-armed, while the extension went on showing
+    // "recording". Whole stretches of a watched episode reached no take at all.
+    // Asking the SESSION (whose audio intent is persisted) instead of the
+    // engine is what distinguishes the two.
+    if !state.audio_engine.status(&body.capture_id).0 {
+        if let Some(hint) = manager.audio_hint(&body.capture_id) {
+            let source = (state.tap_factory)(hint.as_deref());
+            let reporter =
+                segment_close_reporter(&state.config.library_dir, body.capture_id.clone());
+            if let Err(e) = state.audio_engine.start(&body.capture_id, source, reporter) {
+                eprintln!("savi: audio re-arm failed for {}: {e}", body.capture_id);
+            }
         }
     }
 
@@ -2330,30 +2499,49 @@ async fn post_capture_playback_state(
 
     // Register segment files up front (idempotent on segmentId), so even ops
     // the engine drops as stale never invent unregistered paths.
+    //
+    // Ids are namespaced by the session's resume generation: the client
+    // renumbers from `s0` on every `capture/start`, but the captureId is
+    // deterministic, so without this a re-entered episode's `s0` collides with
+    // the previous run's — same wav (truncated away) and the previous run's
+    // media time, which files the new audio under minutes already covered.
     let mut engine_ops = Vec::with_capacity(body.ops.len());
     for op in &body.ops {
         match op {
             capture_audio::WireSegmentOp::Start { segment } => {
-                let path = manager.begin_local_segment(
+                let (key, path) = manager.begin_local_segment(
                     &body.capture_id,
                     &segment.segment_id,
                     segment.media_time_ms,
                     segment.rate,
                 )?;
-                engine_ops.push(capture_audio::EngineOp::Begin {
-                    segment_id: segment.segment_id.clone(),
-                    path,
-                });
+                engine_ops.push(capture_audio::EngineOp::Begin { segment_id: key, path });
             }
             capture_audio::WireSegmentOp::End => engine_ops.push(capture_audio::EngineOp::End),
         }
     }
 
     let outcome = state.audio_engine.apply_ops(&body.capture_id, body.seq, engine_ops);
+    // What is ACTUALLY being recorded, so the client can notice that a segment
+    // it believes open was closed underneath it (liveness timeout, refused
+    // re-open) and cut a fresh one at the live playhead. Read after applying,
+    // but the engine consumes commands on its own thread — so this can still
+    // lag by a poll for ops in THIS batch. The client only acts on it for
+    // keepalives (a segment it asserted seconds ago), which is never in doubt.
+    //
+    // Reported in the CLIENT's numbering, not the namespaced key: the client
+    // compares this against its own `segmentId`, so answering `g2-s0` to a
+    // client that said `s0` would be a permanent mismatch — it would re-anchor,
+    // mismatch again, and shred the capture into fragments.
+    let open = state
+        .audio_engine
+        .open_segment(&body.capture_id)
+        .map(|key| manager.client_segment_id(&body.capture_id, &key));
     Ok(Json(serde_json::json!({
         "ok": outcome.applied,
         "staleSeq": !outcome.applied,
         "audio": if outcome.recording { "recording" } else { "idle" },
+        "openSegment": open,
     })))
 }
 
@@ -2502,7 +2690,23 @@ async fn finish_capture_session(
                 "totalLines": total_lines,
             }))
         }
-        Err(e) => Err(e.into()),
+        Err(e) => {
+            // The end of a watch session is the worst place to fail quietly:
+            // the recording is over, the episode is not in the library, and the
+            // only signal is a toast in a browser tab the user has probably
+            // already closed. Stitching writes the take and the deliverable, so
+            // a full disk lands here as readily as it does mid-capture.
+            state.report_fault(CaptureFault {
+                title: "Savi couldn't save this episode".into(),
+                detail: format!(
+                    "The recording finished but could not be written to your library ({e}). \
+                     The captured audio is still in Savi's working folder, so freeing space and \
+                     watching the episode again will recover it — but it is not in your library \
+                     yet.",
+                ),
+            });
+            Err(e.into())
+        }
     }
 }
 

@@ -9,17 +9,27 @@
 pub mod ai;
 pub mod auth;
 pub mod crypto;
+pub mod deck_cache;
 pub mod drive;
 pub mod error;
 pub mod frequency;
+pub mod gloss;
 pub mod google;
 pub mod keys;
+pub mod lemma_state;
+// Declared BEFORE its callers so the `#[macro_export]` macros resolve during
+// the same compilation unit; `#[macro_export]` puts them at the crate root.
+pub mod logging;
 pub mod opensubs;
 pub mod posters;
+pub mod read_cache;
 pub mod routes;
 pub mod shows;
 pub mod store;
 pub mod supersense;
+/// SV-23: fitting the review depth weights to observed review outcomes.
+/// Pure math except for `train::extract`, which is `postgres`-gated.
+pub mod train;
 
 use std::sync::Arc;
 
@@ -34,6 +44,15 @@ use crate::store::Store;
 
 pub struct AppState {
     pub store: Arc<dyn Store>,
+    /// Level-2 projections folded once and shared across reads (SV-26).
+    /// Belongs to the instance, not the process: it is only valid for the
+    /// `store` above. Default-constructed — it is a pure cache.
+    pub deck_cache: deck_cache::DeckCache,
+    /// The built `GET /v2/words/{lang}/distribution` response, memoised
+    /// against the fold it was built from (SV-26). Separate from `deck_cache`
+    /// because the expensive half of that endpoint is NOT the fold — it is the
+    /// gains row, which asks about PAST cutoffs. See `read_cache`.
+    pub distribution_cache: read_cache::ReadCache<routes::DistributionResponse>,
     /// Per-language analyzers (Level-2 lemmatization), built lazily on first
     /// use so a non-Japanese user never loads the Japanese dictionary.
     pub analyzers: AnalyzerRegistry,
@@ -55,6 +74,18 @@ pub struct AppState {
     /// credential is per-user (`api_keys` table), so "unconfigured" is a
     /// per-user 412, never a deployment 501.
     pub subs: Arc<dyn opensubs::SubtitleProvider>,
+}
+
+impl AppState {
+    /// Distribution responses BUILT for this user+language since the process
+    /// started, across every set of gain cutoffs.
+    ///
+    /// Exists for tests: whether two requests shared one build is invisible in
+    /// their bodies — a correct uncached implementation returns identical
+    /// bodies — so the guarantee has to be observed at the cache.
+    pub fn distribution_builds(&self, user: &str, lang: &str) -> u64 {
+        self.distribution_cache.builds_with_prefix(&routes::distribution_key_prefix(user, lang))
+    }
 }
 
 pub fn build_router(state: Arc<AppState>) -> Router {
@@ -86,6 +117,11 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/review/{lang}/overview", get(routes::get_review_overview))
         .route("/v2/words/{lang}/proficiency", get(routes::get_words_proficiency))
         .route("/v2/words/{lang}/list", get(routes::get_words_list))
+        // The per-line glossing decision (SV-40): lemmatize server-side, then
+        // decide + translate in one round trip. Replaces the extension's
+        // surface-keyed local filter, which could never match a conjugation
+        // against a lemma-keyed known set.
+        .route("/v2/gloss", post(gloss::post_gloss))
         // Engaged learning time (SV-21). UTC buckets only — day cutoffs are
         // the client's job, where the real timezone lives.
         .route("/v2/stats/engagement", get(routes::get_stats_engagement))

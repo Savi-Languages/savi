@@ -39,6 +39,12 @@ whisper-rs = { version = "0.14", optional = true }
 
 [features]
 whisper = ["dep:whisper-rs"]
+# GPU decode. whisper-rs pulls whisper.cpp with GGML_METAL=OFF by default, so
+# `small` was decoding on CPU (Accelerate) and could not keep up with ambient
+# speech — the gate dropped windows, and the exposure in them was lost.
+# Apple-only, hence a separate feature the desktop enables per target rather
+# than folding into `whisper`.
+whisper-metal = ["whisper", "whisper-rs/metal"]
 
 # macOS system-audio tap (Level-1), absorbed from savi-core (module `tap`).
 [target.'cfg(target_os = "macos")'.dependencies]

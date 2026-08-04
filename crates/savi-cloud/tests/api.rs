@@ -16,8 +16,22 @@ use savi_cloud::store::InMemoryStore;
 use savi_cloud::{build_router, AppState};
 
 fn app() -> axum::Router {
+    app_with_state().0
+}
+
+/// The router plus its state, for tests that assert on the SV-26 projection
+/// cache (which hangs off `AppState`, so it must be reachable to be observed).
+fn app_with_state() -> (axum::Router, Arc<AppState>) {
+    app_sharing(Arc::new(InMemoryStore::default()))
+}
+
+/// A router over a store someone else owns — for simulating a SECOND instance
+/// (a Cloud Run cold start) against the same database: fresh memory, same rows.
+fn app_sharing(store: Arc<InMemoryStore>) -> (axum::Router, Arc<AppState>) {
     let state = Arc::new(AppState {
-        store: Arc::new(InMemoryStore::default()),
+        store,
+        deck_cache: Default::default(),
+        distribution_cache: Default::default(),
         analyzers: AnalyzerRegistry::new(),
         auth: Auth::Dev,
         drive: None,
@@ -26,7 +40,7 @@ fn app() -> axum::Router {
         shows: None,
         subs: std::sync::Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
     });
-    build_router(state)
+    (build_router(state.clone()), state)
 }
 
 async fn send(app: &axum::Router, req: Request<Body>) -> (StatusCode, serde_json::Value) {
@@ -52,9 +66,15 @@ fn post(uri: &str, body: serde_json::Value) -> Request<Body> {
 }
 
 fn get(uri: &str) -> Request<Body> {
+    get_as(uri, "leon")
+}
+
+/// A read as somebody else — for asserting that a cache or projection is
+/// scoped to its user.
+fn get_as(uri: &str, user: &str) -> Request<Body> {
     Request::builder()
         .uri(uri)
-        .header(header::AUTHORIZATION, "Bearer dev:leon")
+        .header(header::AUTHORIZATION, format!("Bearer dev:{user}"))
         .body(Body::empty())
         .unwrap()
 }
@@ -576,6 +596,8 @@ use savi_cloud::posters::{FakePosters, PosterMatch, PosterState};
 fn poster_app(provider: Arc<FakePosters>) -> axum::Router {
     let state = Arc::new(AppState {
         store: Arc::new(InMemoryStore::default()),
+        deck_cache: Default::default(),
+        distribution_cache: Default::default(),
         analyzers: AnalyzerRegistry::new(),
         auth: Auth::Dev,
         drive: None,
@@ -1482,4 +1504,877 @@ async fn gains_accept_several_cutoffs_and_echo_each_one_back() {
 
     let (status, _) = send(&app, get("/v2/words/es/distribution?gainsFrom=notanumber")).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+/// The Words tab's cost, and what SV-26's fold cache never covered.
+///
+/// `deck_cache` caches the FOLD; the distribution's gains row is four bucket
+/// maps at PAST cutoffs, which current state cannot answer — so it refetched
+/// the user's entire event log on EVERY request. Two of them per tab open
+/// (`<React.StrictMode>` mounts `CoverageBands` twice), 41,333 events each,
+/// 22.8s and 27.4s on the founder's link.
+///
+/// Asserted on the BUILD COUNT, not the response bodies: a correct uncached
+/// implementation returns identical bodies, so comparing them proves nothing.
+#[tokio::test]
+async fn repeating_a_distribution_request_reuses_the_first_build() {
+    let (app, state) = app_with_state();
+    const DAY: i64 = 86_400_000;
+    let now = savi_core::event::now_ms();
+
+    let seed = serde_json::json!({
+        "encounters": [{
+            "id":"c1","lang":"es","surface":"perro","reading":null,"pos":null,"source":null,
+            "occurredAtMs": now - 10 * DAY, "createdAtMs": now - 10 * DAY
+        }]
+    });
+    let (status, body) = send(&app, post("/v2/events", seed)).await;
+    assert_eq!(status, StatusCode::OK, "seed failed: {body}");
+
+    let uri = format!("/v2/words/es/distribution?gainsFrom={}", now - 7 * DAY);
+    let (_, first) = send(&app, get(&uri)).await;
+    let (_, second) = send(&app, get(&uri)).await;
+
+    assert_eq!(first, second, "the same request must answer the same thing");
+    assert_eq!(
+        state.distribution_builds("leon", "es"),
+        1,
+        "the second request must reuse the first build, not repeat it"
+    );
+}
+
+/// …but the cache must never outlive the fold underneath it. It is stamped
+/// with `(folded_through_seq, folded_rows)`, so an ingest that moves either
+/// one is a MISS — no TTL, no window in which the Words tab shows numbers the
+/// word list disagrees with.
+#[tokio::test]
+async fn an_ingest_invalidates_the_cached_distribution() {
+    let (app, state) = app_with_state();
+    const DAY: i64 = 86_400_000;
+    let now = savi_core::event::now_ms();
+    let uri = format!("/v2/words/es/distribution?gainsFrom={}", now - 7 * DAY);
+
+    let (_, before) = send(&app, get(&uri)).await;
+    assert_eq!(before["summary"]["tracked"], 0);
+
+    let (status, _) = send(
+        &app,
+        post(
+            "/v2/events",
+            serde_json::json!({
+                "encounters": [{
+                    "id":"c2","lang":"es","surface":"nube","reading":null,"pos":null,
+                    "source":null,"occurredAtMs": now - DAY, "createdAtMs": now - DAY
+                }]
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (_, after) = send(&app, get(&uri)).await;
+    assert_eq!(after["summary"]["tracked"], 1, "a cached response must not outlive its fold");
+    assert_eq!(state.distribution_builds("leon", "es"), 2, "the new fold forces a rebuild");
+}
+
+/// Different cutoffs are different questions. Caching on `(user, lang)` alone
+/// would answer a 90-day request with a 7-day row.
+#[tokio::test]
+async fn different_gain_cutoffs_are_cached_separately() {
+    let (app, _) = app_with_state();
+    const DAY: i64 = 86_400_000;
+    let now = savi_core::event::now_ms();
+
+    let seed = serde_json::json!({
+        "encounters": [{
+            "id":"c3","lang":"es","surface":"nube","reading":null,"pos":null,"source":null,
+            "occurredAtMs": now - 10 * DAY, "createdAtMs": now - 10 * DAY
+        }]
+    });
+    send(&app, post("/v2/events", seed)).await;
+
+    let (_, week) =
+        send(&app, get(&format!("/v2/words/es/distribution?gainsFrom={}", now - 7 * DAY))).await;
+    let (_, quarter) =
+        send(&app, get(&format!("/v2/words/es/distribution?gainsFrom={}", now - 90 * DAY))).await;
+
+    assert_eq!(gain_at(&week["summary"], now - 7 * DAY), (0, 0, 0), "met 10 days ago");
+    assert_eq!(gain_at(&quarter["summary"], now - 90 * DAY), (0, 0, 1), "inside 90 days");
+}
+
+/// The gains row no longer replays the log — it reads WHEN each lemma entered
+/// its bucket, recorded during the fold (SV-26). That makes the delta path's
+/// ordering guard load-bearing for ACTIONS, which it never was before: a
+/// backdated `marked_known` folded in last moves no maximum, so it records no
+/// transition and the word keeps the wrong entry instant.
+///
+/// A device that was offline pushes exactly such a batch.
+#[tokio::test]
+async fn a_backdated_action_forces_a_rebuild_rather_than_a_misdated_entry() {
+    let (app, state) = app_with_state();
+    const DAY: i64 = 86_400_000;
+    let now = savi_core::event::now_ms();
+
+    // Marked known 10 days ago, ingested and folded.
+    let recent = serde_json::json!({
+        "actions": [{
+            "id":"mk-recent","kind":"marked_known","lang":"es","lemma":"perro","pos":null,
+            "source":null,"intervalDays":null,
+            "occurredAtMs": now - 10 * DAY, "createdAtMs": now - 10 * DAY
+        }]
+    });
+    let (status, body) = send(&app, post("/v2/events", recent)).await;
+    assert_eq!(status, StatusCode::OK, "seed failed: {body}");
+    let uri = |from: i64| format!("/v2/words/es/distribution?gainsFrom={from}");
+    let (_, fresh) = send(&app, get(&uri(now - 30 * DAY))).await;
+    assert_eq!(gain_at(&fresh["summary"], now - 30 * DAY), (1, 0, 0), "marked 10 days ago");
+    let folds_before = state.deck_cache.full_folds("leon", "es");
+
+    // Now a device that was offline pushes the SAME word marked known 200 days
+    // ago — backdated well behind everything already folded.
+    let backdated = serde_json::json!({
+        "actions": [{
+            "id":"mk-old","kind":"marked_known","lang":"es","lemma":"perro","pos":null,
+            "source":null,"intervalDays":null,
+            "occurredAtMs": now - 200 * DAY, "createdAtMs": now
+        }]
+    });
+    let (status, _) = send(&app, post("/v2/events", backdated)).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (_, after) = send(&app, get(&uri(now - 30 * DAY))).await;
+    assert!(
+        state.deck_cache.full_folds("leon", "es") > folds_before,
+        "a backdated action must force a full re-fold, not a delta"
+    );
+    assert_eq!(
+        gain_at(&after["summary"], now - 30 * DAY),
+        (0, 0, 0),
+        "the true history has it known for 200 days — no gain inside 30"
+    );
+}
+
+/// A stale-but-unchanged fold must be revalidated WITHOUT fetching events.
+///
+/// The warm read is the commonest read: the 60-second TTL lapses far more often
+/// than the log moves, and an ingest in ANY language marks every language dirty
+/// (invalidation is per-user, because a batch may span languages). Both land
+/// here. Answering "has anything changed?" used to mean calling `streams_since`
+/// — every new event plus a three-table `COUNT(*)`, five sequential round trips
+/// to discover nothing had happened, ~1.9s of pure latency on a 299ms link.
+///
+/// Asserted on store calls, not on the body: a correct implementation that
+/// fetched everything returns exactly the same JSON.
+#[tokio::test]
+async fn revalidating_an_unchanged_fold_fetches_no_events() {
+    let store = Arc::new(InMemoryStore::default());
+    let (app, _) = app_sharing(store.clone());
+    const DAY: i64 = 86_400_000;
+    let now = savi_core::event::now_ms();
+
+    let (status, body) = send(
+        &app,
+        post(
+            "/v2/events",
+            serde_json::json!({
+                "encounters": [{
+                    "id":"w1","lang":"es","surface":"perro","reading":null,"pos":null,
+                    "source":null,"occurredAtMs": now - DAY, "createdAtMs": now - DAY
+                }]
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "seed failed: {body}");
+    send(&app, get("/v2/words/es/report")).await; // folds
+    let fetches = store.streams_since_calls();
+    assert!(fetches > 0, "the first fold must have fetched — else this proves nothing");
+
+    // A JAPANESE ingest. It stores rows, so it invalidates this user — every
+    // language — but nothing about `es` has changed.
+    let (status, _) = send(
+        &app,
+        post(
+            "/v2/events",
+            serde_json::json!({
+                "encounters": [{
+                    "id":"w2","lang":"ja","surface":"猫","reading":null,"pos":null,
+                    "source":null,"occurredAtMs": now, "createdAtMs": now
+                }]
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, after) = send(&app, get("/v2/words/es/report")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        store.streams_since_calls(),
+        fetches,
+        "an unchanged log must be revalidated by the watermark probe alone"
+    );
+    assert_eq!(after["wordBox"].as_array().map(Vec::len), Some(0), "and still answer correctly");
+    assert_eq!(after["new"].as_array().map(Vec::len), Some(1), "perro is still there: {after}");
+}
+
+/// …but a log that HAS moved must still be fetched. The probe is an
+/// optimisation for the unchanged case, never a reason to serve a stale fold.
+#[tokio::test]
+async fn revalidating_a_changed_fold_still_fetches_the_new_events() {
+    let store = Arc::new(InMemoryStore::default());
+    let (app, _) = app_sharing(store.clone());
+    let now = savi_core::event::now_ms();
+
+    let enc = |id: &str, at: i64| {
+        serde_json::json!({
+            "encounters": [{
+                "id": id, "lang":"es","surface":"perro","reading":null,"pos":null,
+                "source":null,"occurredAtMs": at, "createdAtMs": at
+            }]
+        })
+    };
+    send(&app, post("/v2/events", enc("c1", now - 86_400_000))).await;
+    send(&app, get("/v2/words/es/report")).await;
+    let fetches = store.streams_since_calls();
+
+    // A SECOND exposure of the same word: perro must move New → WordBox.
+    send(&app, post("/v2/events", enc("c2", now))).await;
+    let (_, after) = send(&app, get("/v2/words/es/report")).await;
+
+    assert!(store.streams_since_calls() > fetches, "new events must actually be fetched");
+    assert_eq!(after["new"].as_array().map(Vec::len), Some(0), "{after}");
+    assert_eq!(after["wordBox"].as_array().map(Vec::len), Some(1), "{after}");
+}
+
+/// One user's cached response must never be served to another.
+#[tokio::test]
+async fn the_distribution_cache_is_per_user() {
+    let (app, _) = app_with_state();
+    const DAY: i64 = 86_400_000;
+    let now = savi_core::event::now_ms();
+    let uri = format!("/v2/words/es/distribution?gainsFrom={}", now - 7 * DAY);
+
+    // `dev-user` meets a word; `other-user` has met nothing.
+    send(
+        &app,
+        post(
+            "/v2/events",
+            serde_json::json!({
+                "encounters": [{
+                    "id":"c4","lang":"es","surface":"perro","reading":null,"pos":null,
+                    "source":null,"occurredAtMs": now - DAY, "createdAtMs": now - DAY
+                }]
+            }),
+        ),
+    )
+    .await;
+
+    let (_, mine) = send(&app, get(&uri)).await;
+    assert_eq!(mine["summary"]["tracked"], 1);
+
+    let (_, theirs) = send(&app, get_as(&uri, "other-user")).await;
+    assert_eq!(theirs["summary"]["tracked"], 0, "another user's vocabulary is not mine");
+}
+
+// ── SV-40: the gloss decision must survive lemmatization ────────────────────
+
+fn gloss_line(line: &str, words: &[&str]) -> Request<Body> {
+    post(
+        "/v2/gloss",
+        serde_json::json!({ "lang": "es", "glossLang": "en", "line": line, "words": words }),
+    )
+}
+
+/// The bug this endpoint exists to kill. The extension keyed its known-word set
+/// by lowercased SURFACE while the cloud keys proficiency by LEMMA, so every
+/// conjugation missed the lookup and stayed labelled forever: `saber` read 100%
+/// recall on the words page while `sabía` still carried a gloss on screen.
+///
+/// Deciding server-side, where the lemmatizer lives, is the whole fix.
+#[tokio::test]
+async fn a_known_lemma_suppresses_the_gloss_of_its_conjugations() {
+    let app = app();
+    send(&app, post("/v2/words/mark-known", serde_json::json!({"lang":"es","lemma":"saber"})))
+        .await;
+
+    let (status, body) = send(&app, gloss_line("Yo no sabía nada de eso.", &["sabía"])).await;
+
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    let word = &body["words"][0];
+    assert_eq!(word["word"], "sabía", "the surface is echoed back: {body}");
+    assert_eq!(word["lemma"], "saber", "the surface must resolve to its lemma: {body}");
+    assert_eq!(word["skip"], "known", "a known lemma must suppress its conjugation: {body}");
+}
+
+/// The other half of the same surface-vs-lemma gap. savi-core drops a token
+/// whose LEMMA is a function word, so `estuvieron` can never enter review — yet
+/// the extension, seeing only surfaces, labelled it forever. It papered over
+/// this with a hand-generated SPANISH_AUXILIARY_FORMS list that had to be kept
+/// in sync by hand. The server knows the lemma, so it can just say so.
+#[tokio::test]
+async fn a_conjugation_of_a_function_word_is_never_glossed() {
+    let app = app();
+
+    let (status, body) =
+        send(&app, gloss_line("Estuvieron aquí toda la tarde.", &["estuvieron"])).await;
+
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    let word = &body["words"][0];
+    assert_eq!(word["skip"], "function-word", "an auxiliary conjugation is unreviewable: {body}");
+}
+
+/// An unknown content word is NOT skipped — it is the case that must still get
+/// a label. (This test app has no AI provider configured, so no `gloss` text
+/// comes back; the decision must be independent of the translation succeeding,
+/// or a provider outage would silently mark every word known.)
+#[tokio::test]
+async fn an_untracked_content_word_is_not_skipped() {
+    let app = app();
+
+    let (status, body) = send(&app, gloss_line("El pañuelo está sucio.", &["pañuelo"])).await;
+
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    let word = &body["words"][0];
+    assert_eq!(word["lemma"], "pañuelo", "body: {body}");
+    assert!(word["skip"].is_null(), "an untracked word must stay glossable: {body}");
+}
+
+/// **Hearing a word is not knowing it.**
+///
+/// Founder report: `arreglar`, `iglesia`, `pastor`, `cortar` and `metió` all
+/// read as near-100% recall and went unglossed within five minutes of watching
+/// — words he does not know. All five lemmatize correctly, so this is not the
+/// lemma gap; it is what the gloss decision asks.
+///
+/// It asks `proficiency`, which is RETRIEVABILITY at `now` — the model's
+/// estimate that you could recall the word this second. A passive encounter
+/// seeds a card anchored at that instant, so minutes later retrievability is
+/// ~0.999 and every threshold in `(0,1)` is cleared. The word is suppressed
+/// precisely when the learner most needs it, and re-suppressed on every repeat,
+/// which is why a whole episode's new vocabulary can vanish at once.
+///
+/// The distribution chart hit this exact trap and fixed it by asking for
+/// MATURITY (stability ≥ 21 days) instead — durable knowledge rather than a
+/// momentary state. Its docs say so in as many words: *"a word met five minutes
+/// ago read as known."* The gloss path never got the same treatment.
+#[tokio::test]
+async fn a_word_heard_minutes_ago_is_still_glossed() {
+    let app = app();
+    let now = savi_core::event::now_ms();
+
+    // One passive exposure, five minutes ago — the shape of watching an episode.
+    let (status, body) = send(
+        &app,
+        post(
+            "/v2/events",
+            serde_json::json!({
+                "encounters": [{
+                    "id":"heard-1","lang":"es","surface":"iglesia","reading":null,"pos":null,
+                    "source":"episode:1:line:7",
+                    "occurredAtMs": now - 5 * 60_000, "createdAtMs": now - 5 * 60_000
+                }]
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "seed failed: {body}");
+
+    let (status, body) = send(&app, gloss_line("Vamos a la iglesia.", &["iglesia"])).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+
+    let word = &body["words"][0];
+    assert_eq!(word["lemma"], "iglesia", "body: {body}");
+    assert!(
+        word["skip"].is_null(),
+        "hearing a word once, five minutes ago, must not mark it known: {body}"
+    );
+}
+
+/// The same word after ONE exposure a month ago is still not known — the point
+/// is durable evidence, not recency in either direction. Without this, "fix"
+/// the test above by inverting the rule and a word you genuinely learned years
+/// ago starts being glossed forever.
+#[tokio::test]
+async fn a_word_heard_once_long_ago_is_also_still_glossed() {
+    let app = app();
+    let now = savi_core::event::now_ms();
+    const DAY: i64 = 86_400_000;
+
+    send(
+        &app,
+        post(
+            "/v2/events",
+            serde_json::json!({
+                "encounters": [{
+                    "id":"heard-old","lang":"es","surface":"iglesia","reading":null,"pos":null,
+                    "source":null,
+                    "occurredAtMs": now - 30 * DAY, "createdAtMs": now - 30 * DAY
+                }]
+            }),
+        ),
+    )
+    .await;
+
+    let (_, body) = send(&app, gloss_line("Vamos a la iglesia.", &["iglesia"])).await;
+    assert!(word_skip(&body).is_null(), "one exposure is not knowledge, ever: {body}");
+}
+
+/// …and the other direction, which is what stops the fix from being "gloss
+/// everything": a word the learner explicitly marked known stays suppressed.
+#[tokio::test]
+async fn an_explicitly_known_word_stays_suppressed() {
+    let app = app();
+    send(&app, post("/v2/words/mark-known", serde_json::json!({"lang":"es","lemma":"iglesia"})))
+        .await;
+
+    let (_, body) = send(&app, gloss_line("Vamos a la iglesia.", &["iglesia"])).await;
+    assert_eq!(word_skip(&body), "known", "a deliberate mark must still win: {body}");
+}
+
+/// The founder's counter to a maturity gate, pinned: a word learned LAST WEEK
+/// has stability far under 21 days and is still learned.
+///
+/// The first fix for "hearing is not knowing" required maturity, and the
+/// founder rejected it: "I should know a lot of words that are not mature
+/// yet." The replacement gates on the meaning having been PRESENTED — so a
+/// word whose gloss was on screen an hour ago, recall still high, suppresses
+/// today. Under the maturity gate this test fails, which is exactly why it
+/// exists: it blocks that gate from coming back.
+#[tokio::test]
+async fn a_recently_learned_immature_word_is_still_suppressed() {
+    let app = app();
+    let now = savi_core::event::now_ms();
+
+    // The meaning was PRESENTED: a glossed encounter, label on screen, an hour
+    // ago. Stability is the seed (~0.5 days) — nowhere near mature.
+    let (status, body) = send(
+        &app,
+        post(
+            "/v2/events",
+            serde_json::json!({
+                "encounters": [{
+                    "id":"gl-1","lang":"es","surface":"iglesia","reading":null,"pos":null,
+                    "source":"episode:1:line:3","encounterContext":"glossed","gloss":"church",
+                    "occurredAtMs": now - 3_600_000, "createdAtMs": now - 3_600_000
+                }]
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "seed failed: {body}");
+
+    let (_, body) = send(&app, gloss_line("Vamos a la iglesia.", &["iglesia"])).await;
+    assert_eq!(
+        word_skip(&body),
+        "known",
+        "meaning seen an hour ago + recall above threshold must suppress, \
+         however immature the card: {body}"
+    );
+}
+
+/// The reviewer road still suppresses — reviews present the meaning too.
+#[tokio::test]
+async fn a_word_matured_through_reviews_is_suppressed() {
+    let app = app();
+    let now = savi_core::event::now_ms();
+    const DAY: i64 = 86_400_000;
+
+    let analyzer = AnalyzerRegistry::new().get("es").expect("es analyzer");
+    let lemma = analyzer.reportable_lemmas("iglesia").into_iter().next().unwrap().lemma;
+
+    // Spaced successful reviews grow stability past the 21-day maturity line —
+    // the same ladder `words/distribution` uses to call a word Known.
+    for (i, at) in [now - 40 * DAY, now - 20 * DAY, now - 5 * DAY].into_iter().enumerate() {
+        let (status, body) = send(
+            &app,
+            post(
+                "/v2/events",
+                serde_json::json!({
+                    "reviews": [{
+                        "id": format!("rev-{i}"), "lang": "es", "lemma": lemma,
+                        "senseKey": "church", "gloss": "church",
+                        "direction": "comprehension", "rating": 4,
+                        "occurredAtMs": at, "createdAtMs": at
+                    }]
+                }),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "seed failed: {body}");
+    }
+
+    let (_, body) = send(&app, gloss_line("Vamos a la iglesia.", &["iglesia"])).await;
+    assert_eq!(
+        word_skip(&body),
+        "known",
+        "a word earned through spaced review must stay suppressed: {body}"
+    );
+}
+
+fn word_skip(body: &serde_json::Value) -> &serde_json::Value {
+    &body["words"][0]["skip"]
+}
+
+/// The review page's headline number: words CLEARED today, not words owed.
+///
+/// Counted DISTINCT, because relearning re-shows a lapsed word later in the
+/// same session — counting rows would tell someone they reviewed 3 words when
+/// they cleared 2, inflating the one number that is supposed to be earned.
+///
+/// And measured from the instant the CLIENT calls midnight: the server does no
+/// calendar arithmetic, so a UTC-3 learner's evening session is not filed as
+/// tomorrow's work.
+#[tokio::test]
+async fn the_overview_counts_distinct_words_reviewed_since_the_clients_midnight() {
+    let app = app();
+    let now = savi_core::event::now_ms();
+    const HOUR: i64 = 3_600_000;
+    let midnight = now - 9 * HOUR;
+
+    let rate = |id: &str, lemma: &str, at: i64| {
+        serde_json::json!({
+            "reviews": [{
+                "id": id, "lang": "es", "lemma": lemma, "senseKey": "s",
+                "gloss": "g", "direction": "comprehension", "rating": 3,
+                "occurredAtMs": at, "createdAtMs": at
+            }]
+        })
+    };
+    // Yesterday evening — before the client's midnight, so not today's work.
+    send(&app, post("/v2/events", rate("r-old", "perro", now - 12 * HOUR))).await;
+    // Today: two distinct words, one of them graded twice (a lapse re-shown).
+    send(&app, post("/v2/events", rate("r-1", "iglesia", now - 5 * HOUR))).await;
+    send(&app, post("/v2/events", rate("r-2", "iglesia", now - 4 * HOUR))).await;
+    let (status, body) = send(&app, post("/v2/events", rate("r-3", "nube", now - 3 * HOUR))).await;
+    assert_eq!(status, StatusCode::OK, "seed failed: {body}");
+
+    let (status, body) =
+        send(&app, get(&format!("/v2/review/es/overview?reviewedSinceMs={midnight}"))).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(
+        body["reviewedSince"], 2,
+        "two distinct words today; the re-shown lapse counts once and yesterday is excluded: {body}"
+    );
+
+    // No instant, no claim — absent rather than 0, which would read as "you
+    // have done nothing today" to a client that simply didn't ask.
+    let (_, body) = send(&app, get("/v2/review/es/overview")).await;
+    assert!(body.get("reviewedSince").is_none(), "unasked must not answer zero: {body}");
+}
+
+// ── SV-26: the Level-2 projection cache ────────────────────────────────────
+
+/// Every review-flavoured read used to replay the user's ENTIRE encounter
+/// history from scratch. Tolerable at page cadence; fatal for SV-40, which
+/// asks a question per subtitle line — ~900 full folds an episode.
+///
+/// Reads of the same (user, lang) must therefore share one fold.
+#[tokio::test]
+async fn repeated_reads_share_one_projection() {
+    let (app, state) = app_with_state();
+    send(&app, post("/v2/words/mark-known", serde_json::json!({"lang":"es","lemma":"saber"}))).await;
+    let before = state.deck_cache.builds("leon", "es");
+
+    for _ in 0..5 {
+        let (status, _) = send(&app, gloss_line("Yo no sabía nada.", &["sabía"])).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    assert_eq!(
+        state.deck_cache.builds("leon", "es") - before,
+        1,
+        "five reads must fold the history once, not five times"
+    );
+}
+
+/// The cache is a CACHE: new evidence has to be visible, or a word marked
+/// known mid-episode would keep its label until a redeploy. Invalidation keys
+/// off rows ACTUALLY stored — ingest is `ON CONFLICT DO NOTHING`, so a replayed
+/// batch changes nothing and must not force a re-fold.
+#[tokio::test]
+async fn ingesting_new_evidence_refolds_but_a_replay_does_not() {
+    let (app, state) = app_with_state();
+    send(&app, gloss_line("Yo no sabía nada.", &["sabía"])).await; // prime
+    let after_prime = state.deck_cache.builds("leon", "es");
+
+    // New evidence → the next read must see it.
+    let (status, body) =
+        send(&app, post("/v2/words/mark-known", serde_json::json!({"lang":"es","lemma":"saber"})))
+            .await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    let (_, body) = send(&app, gloss_line("Yo no sabía nada.", &["sabía"])).await;
+    assert_eq!(body["words"][0]["skip"], "known", "a fresh mark-known must apply: {body}");
+    let after_evidence = state.deck_cache.builds("leon", "es");
+    assert!(after_evidence > after_prime, "new evidence must invalidate");
+
+    // A replayed batch stores nothing — no re-fold.
+    let replay = serde_json::json!({
+        "encounters": [{"id":"e1","lang":"es","surface":"nube","reading":null,"pos":null,"source":null,"occurredAtMs": T0 + 1000,"createdAtMs": T0 + 1000}],
+        "actions": []
+    });
+    send(&app, post("/v2/events", replay.clone())).await; // first time: stores 1
+    let after_first = state.deck_cache.builds("leon", "es");
+    send(&app, gloss_line("Yo no sabía nada.", &["sabía"])).await;
+    let baseline = state.deck_cache.builds("leon", "es");
+
+    send(&app, post("/v2/events", replay)).await; // identical UUID → stores 0
+    send(&app, gloss_line("Yo no sabía nada.", &["sabía"])).await;
+
+    assert_eq!(
+        state.deck_cache.builds("leon", "es"),
+        baseline,
+        "a replayed batch stores no rows and must not invalidate (after_first={after_first})"
+    );
+}
+
+/// The cache must not let one user read another's deck.
+#[tokio::test]
+async fn the_projection_cache_is_per_user() {
+    let app = app();
+    send(&app, post("/v2/words/mark-known", serde_json::json!({"lang":"es","lemma":"saber"}))).await;
+
+    let other = Request::builder()
+        .method("POST")
+        .uri("/v2/gloss")
+        .header(header::AUTHORIZATION, "Bearer dev:khalifa")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            serde_json::json!({"lang":"es","glossLang":"en","line":"Yo no sabía nada.","words":["sabía"]})
+                .to_string(),
+        ))
+        .unwrap();
+    let (status, body) = send(&app, other).await;
+
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert!(
+        body["words"][0]["skip"].is_null(),
+        "leon's marked-known word must not leak into khalifa's decisions: {body}"
+    );
+}
+
+/// The delta fold: after the first fold, a new batch must be folded ONTO the
+/// existing deck, not trigger another whole-history replay. This is the ~90x
+/// that separates "fewer folds" from "cheap folds".
+#[tokio::test]
+async fn new_events_fold_onto_the_existing_deck_instead_of_replaying() {
+    let (app, state) = app_with_state();
+    send(&app, gloss_line("Yo no sabía nada.", &["sabía"])).await; // cold fold
+    let full_after_prime = state.deck_cache.full_folds("leon", "es");
+
+    for i in 0..3 {
+        let at = T0 + 10_000 + i * 1000;
+        let batch = serde_json::json!({
+            "encounters": [{"id":format!("d{i}"),"lang":"es","surface":"nube","reading":null,"pos":null,"source":null,"occurredAtMs": at,"createdAtMs": at}],
+            "actions": []
+        });
+        let (status, body) = send(&app, post("/v2/events", batch)).await;
+        assert_eq!(status, StatusCode::OK, "body: {body}");
+        send(&app, gloss_line("Yo no sabía nada.", &["sabía"])).await;
+    }
+
+    assert_eq!(
+        state.deck_cache.full_folds("leon", "es"),
+        full_after_prime,
+        "in-order batches must take the delta path, never a whole-history replay"
+    );
+    assert!(
+        state.deck_cache.builds("leon", "es") > 1,
+        "the deck must actually have been refreshed for each batch"
+    );
+}
+
+/// A BACKDATED event breaks the delta path's precondition — FSRS is
+/// path-dependent, so it has to be replayed in its true position. The cache
+/// must notice and rebuild, and the answer must match a fold that never
+/// cached at all.
+///
+/// Real sources: an Anki seed import writes historical events, and a device
+/// that was offline pushes a batch older than what already synced.
+#[tokio::test]
+async fn a_backdated_event_forces_a_rebuild_and_matches_an_uncached_fold() {
+    let (app, state) = app_with_state();
+
+    let recent = serde_json::json!({
+        "encounters": [{"id":"r1","lang":"es","surface":"nube","reading":null,"pos":null,"source":null,"occurredAtMs": T0 + 900_000,"createdAtMs": T0 + 900_000}],
+        "actions": []
+    });
+    send(&app, post("/v2/events", recent.clone())).await;
+    send(&app, gloss_line("Una nube gris.", &["nube"])).await; // fold, watermark set
+    let full_before = state.deck_cache.full_folds("leon", "es");
+
+    // Now a batch stamped EARLIER than what is already folded.
+    let backdated = serde_json::json!({
+        "encounters": [{"id":"b1","lang":"es","surface":"nube","reading":null,"pos":null,"source":null,"occurredAtMs": T0 + 1000,"createdAtMs": T0 + 950_000}],
+        "actions": []
+    });
+    send(&app, post("/v2/events", backdated.clone())).await;
+    let (_, cached) = send(&app, gloss_line("Una nube gris.", &["nube"])).await;
+
+    assert!(
+        state.deck_cache.full_folds("leon", "es") > full_before,
+        "a backdated arrival must force a whole-history replay"
+    );
+
+    // Same events, never cached: the two must agree exactly.
+    let fresh_app = app_with_state().0;
+    send(&fresh_app, post("/v2/events", recent)).await;
+    send(&fresh_app, post("/v2/events", backdated)).await;
+    let (_, uncached) = send(&fresh_app, gloss_line("Una nube gris.", &["nube"])).await;
+
+    // Compared with a tolerance, not exactly: proficiency is retrievability at
+    // the REQUEST's `now`, and these two requests are milliseconds apart, so
+    // the last few float digits legitimately differ. A real fold divergence
+    // (a dropped or double-counted event) moves this far more than 1e-9.
+    let (a, b) = (
+        cached["words"][0]["proficiency"].as_f64().unwrap(),
+        uncached["words"][0]["proficiency"].as_f64().unwrap(),
+    );
+    assert!(
+        (a - b).abs() < 1e-9,
+        "a rebuilt deck must equal one folded from scratch\ncached:   {cached}\nuncached: {uncached}"
+    );
+}
+
+/// Cold start (SV-26): a fresh process — Cloud Run start, deploy, scale-to-zero
+/// — has empty memory. Restoring the persisted fold must give the SAME answers
+/// as the warm instance, without replaying the log.
+#[tokio::test]
+async fn a_cold_start_restores_the_fold_instead_of_replaying_the_log() {
+    let store = std::sync::Arc::new(savi_cloud::store::InMemoryStore::default());
+    let warm = app_sharing(store.clone());
+
+    send(&warm.0, post("/v2/words/mark-known", serde_json::json!({"lang":"es","lemma":"saber"})))
+        .await;
+    let batch = serde_json::json!({
+        "encounters": [{"id":"c1","lang":"es","surface":"nube","reading":null,"pos":null,"source":null,"occurredAtMs": T0 + 1000,"createdAtMs": T0 + 1000}],
+        "actions": []
+    });
+    send(&warm.0, post("/v2/events", batch)).await;
+    let (_, warm_body) = send(&warm.0, gloss_line("Yo no sabía nada.", &["sabía"])).await;
+
+    // Persisting is deliberately OFF the request path (awaiting it made every
+    // cold read wait for the whole write), so it is eventually consistent —
+    // wait for it to land rather than racing it.
+    let mut persisted = false;
+    for _ in 0..200 {
+        if savi_cloud::store::Store::lemma_state_load(
+            store.as_ref(),
+            "leon",
+            "es",
+            savi_cloud::lemma_state::PROJECTION_VERSION,
+        )
+        .await
+        .unwrap()
+        .is_some()
+        {
+            persisted = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(persisted, "the background persist never landed");
+
+    // A NEW instance over the SAME store: empty memory, persisted rows present.
+    let cold = app_sharing(store);
+    let (status, cold_body) = send(&cold.0, gloss_line("Yo no sabía nada.", &["sabía"])).await;
+
+    assert_eq!(status, StatusCode::OK, "body: {cold_body}");
+    assert_eq!(
+        cold_body["words"][0]["skip"], warm_body["words"][0]["skip"],
+        "a restored fold must decide identically\nwarm: {warm_body}\ncold: {cold_body}"
+    );
+    assert_eq!(
+        cold.1.deck_cache.full_folds("leon", "es"),
+        0,
+        "the cold instance must RESTORE, not replay the history"
+    );
+}
+
+/// `projection_version` is what stops a stored fold silently outliving a change
+/// to the rules it was folded under (the analyzer, FSRS weights, stopwords).
+#[tokio::test]
+async fn a_stale_projection_version_is_ignored_rather_than_served() {
+    let store = savi_cloud::store::InMemoryStore::default();
+    let saved = savi_cloud::store::PersistedProjection {
+        rows: Vec::new(),
+        folded_through_seq: 42,
+        folded_rows: 7,
+        max_occurred_at_ms: T0,
+    };
+    let current = savi_cloud::lemma_state::PROJECTION_VERSION;
+    savi_cloud::store::Store::lemma_state_save(&store, "leon", "es", &saved, current - 1)
+        .await
+        .unwrap();
+
+    let loaded = savi_cloud::store::Store::lemma_state_load(&store, "leon", "es", current)
+        .await
+        .unwrap();
+
+    assert!(loaded.is_none(), "a fold stamped with an older rule set must not be served");
+}
+
+/// SV-26: the word screens must SHARE the fold. Each of these used to replay
+/// the user's entire history independently — opening Review then Stats folded
+/// the log four or five times.
+#[tokio::test]
+async fn the_word_endpoints_share_one_fold() {
+    let (app, state) = app_with_state();
+    let batch = serde_json::json!({
+        "encounters": [
+            {"id":"s1","lang":"es","surface":"nube","reading":null,"pos":null,"source":null,"occurredAtMs": T0 + 1000,"createdAtMs": T0 + 1000},
+            {"id":"s2","lang":"es","surface":"nube","reading":null,"pos":null,"source":null,"occurredAtMs": T0 + 2000,"createdAtMs": T0 + 2000}
+        ],
+        "actions": []
+    });
+    send(&app, post("/v2/events", batch)).await;
+
+    // Prime once, then hit every migrated endpoint.
+    send(&app, get("/v2/words/es/report")).await;
+    let baseline = state.deck_cache.full_folds("leon", "es");
+
+    for uri in [
+        "/v2/words/es/report",
+        "/v2/words/es/buckets",
+        "/v2/words/es/list",
+        "/v2/words/es/proficiency",
+    ] {
+        let (status, body) = send(&app, get(uri)).await;
+        assert_eq!(status, StatusCode::OK, "{uri} → {body}");
+    }
+    send(&app, gloss_line("Una nube gris.", &["nube"])).await;
+
+    assert_eq!(
+        state.deck_cache.full_folds("leon", "es"),
+        baseline,
+        "every word screen must read the shared fold, not replay the history"
+    );
+}
+
+/// The migration must not CHANGE any answer — `report_from_aggs` and
+/// `buckets_from_aggs` are extractions, and `report_over`/`buckets_over` now
+/// delegate to them, so the two paths have to agree exactly.
+#[tokio::test]
+async fn the_cached_projections_match_the_uncached_ones() {
+    let (app, _) = app_with_state();
+    let batch = serde_json::json!({
+        "encounters": [
+            {"id":"m1","lang":"es","surface":"nube","reading":null,"pos":null,"source":null,"occurredAtMs": T0 + 1000,"createdAtMs": T0 + 1000},
+            {"id":"m2","lang":"es","surface":"nube","reading":null,"pos":null,"source":null,"occurredAtMs": T0 + 2000,"createdAtMs": T0 + 2000},
+            {"id":"m3","lang":"es","surface":"pañuelo","reading":null,"pos":null,"source":null,"occurredAtMs": T0 + 3000,"createdAtMs": T0 + 3000}
+        ],
+        "actions": [{"id":"m4","kind":"flagged","lang":"es","lemma":"llevar","pos":null,"source":null,"intervalDays":null,"occurredAtMs": T0 + 4000,"createdAtMs": T0 + 4000}]
+    });
+    send(&app, post("/v2/events", batch.clone())).await;
+    let (_, cached_report) = send(&app, get("/v2/words/es/report")).await;
+    let (_, cached_buckets) = send(&app, get("/v2/words/es/buckets")).await;
+
+    // A second instance that has never folded: same store contents, cold cache.
+    let fresh = app_with_state().0;
+    send(&fresh, post("/v2/events", batch)).await;
+    let (_, fresh_report) = send(&fresh, get("/v2/words/es/report")).await;
+    let (_, fresh_buckets) = send(&fresh, get("/v2/words/es/buckets")).await;
+
+    assert_eq!(cached_report, fresh_report, "report must be unchanged by the cache");
+    assert_eq!(cached_buckets, fresh_buckets, "buckets must be unchanged by the cache");
 }

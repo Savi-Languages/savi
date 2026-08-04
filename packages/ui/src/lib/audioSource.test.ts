@@ -1,8 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 
 const getMedia = vi.fn();
+const fetchRaw = vi.fn();
 vi.mock("./instances", () => ({
-  daemonApi: { audioUrl: (id: string) => `http://127.0.0.1:4030/audio/${id}` },
+  daemonApi: {
+    audioUrl: (id: string) => `http://127.0.0.1:4030/audio/${id}`,
+    fetchRaw: (...a: unknown[]) => fetchRaw(...a),
+  },
   drive: {
     getMedia: (...a: unknown[]) => getMedia(...a),
     accessToken: async () => "tok",
@@ -19,6 +23,11 @@ const driveEpisode = {
   drive: { audioFileId: "f1" },
 } as unknown as LibraryEpisode;
 
+const daemonEpisode = {
+  id: "Show/Ep",
+  source: "daemon",
+} as unknown as LibraryEpisode;
+
 function response(body: Uint8Array, status: number, contentRange?: string): Response {
   return {
     ok: status < 400,
@@ -29,6 +38,42 @@ function response(body: Uint8Array, status: number, contentRange?: string): Resp
 }
 
 describe("episodeRangeFetcher", () => {
+  it("reads daemon audio through the client, NEVER the global fetch", async () => {
+    // The bug this pins cost four rounds of investigation.
+    //
+    // The daemon serves no `Access-Control-*` headers, so a webview-origin
+    // `fetch` to it is rejected before a byte is readable:
+    //
+    //   Origin http://localhost:1420 is not allowed by
+    //   Access-Control-Allow-Origin. Status code: 206
+    //
+    // The desktop injects a Tauri HTTP fetch into the client, which issues
+    // from Rust and is exempt. Reaching for the global `fetch` here therefore
+    // broke LOCAL episodes only, while Drive ones kept working — and the
+    // failure surfaced as "not fragmented", a claim about the audio format.
+    // Nothing about the symptom pointed at the transport.
+    const globalFetch = vi.fn(async () => {
+      throw new TypeError("Load failed"); // what a CORS rejection looks like
+    });
+    const prev = globalThis.fetch;
+    globalThis.fetch = globalFetch as unknown as typeof fetch;
+    try {
+      fetchRaw.mockResolvedValueOnce(
+        response(new Uint8Array([1, 2]), 206, "bytes 0-1/900"),
+      );
+      const r = await episodeRangeFetcher(daemonEpisode)(0, 1);
+      expect(r.totalSize).toBe(900);
+      expect(Array.from(r.bytes)).toEqual([1, 2]);
+      expect(fetchRaw).toHaveBeenCalledTimes(1);
+      const [url, init] = fetchRaw.mock.calls[0] as [string, RequestInit];
+      expect(url).toContain("/audio/");
+      expect((init.headers as Record<string, string>).Range).toBe("bytes=0-1");
+      expect(globalFetch).not.toHaveBeenCalled();
+    } finally {
+      globalThis.fetch = prev;
+    }
+  });
+
   it("returns the window and the true total from a 206", async () => {
     const window = new Uint8Array([9, 9, 9, 9]);
     getMedia.mockResolvedValueOnce(response(window, 206, "bytes 100-103/5000"));

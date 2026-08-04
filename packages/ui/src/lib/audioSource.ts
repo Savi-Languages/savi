@@ -87,7 +87,23 @@ export function episodeRangeFetcher(episode: LibraryEpisode): RangeFetcher {
     const range = `bytes=${start}-${end}`;
     const res =
       episode.source === "daemon"
-        ? await fetch(daemonApi.audioUrl(episode.id), { headers: { Range: range } })
+        ? // `daemonApi.fetchRaw`, NOT the global `fetch`. The daemon sends no
+          // `Access-Control-*` headers, so a webview-origin request to it is
+          // rejected before the caller sees a byte:
+          //
+          //   Origin http://localhost:1420 is not allowed by
+          //   Access-Control-Allow-Origin. Status code: 206
+          //
+          // The desktop injects a Tauri HTTP fetch that issues from Rust and
+          // is not bound by that rule — which is why every OTHER daemon call
+          // works, and why this one line made local episodes fall back to
+          // synthetic speech while Drive episodes played perfectly. The
+          // re-listen player hid it: an `<audio src=…>` is a no-cors media
+          // load, so the same file that "plays fine in the library" was
+          // unreadable to the code that needs its bytes.
+          await daemonApi.fetchRaw(daemonApi.audioUrl(episode.id), {
+            headers: { Range: range },
+          })
         : await drive.getMedia(episode.drive!.audioFileId, range);
     if (!res.ok) throw new Error(`episode audio ${res.status}`);
 

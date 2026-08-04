@@ -284,6 +284,37 @@ fn exempt_loopback_from_proxy() {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// Make a capture that has stopped recording impossible to miss.
+///
+/// A disk-full (or an unwritable library) kills recording while everything
+/// else goes on looking normal: the extension still says "recording", the tap
+/// still runs, and the samples go nowhere. The founder lost an episode to that,
+/// and the only evidence was stderr in a terminal.
+///
+/// So: a native error dialog AND a bouncing dock icon. `Critical` keeps
+/// bouncing until the app is activated, which is right here — this is not a
+/// notification you want to miss because you were in another window. Savi is a
+/// menu-bar app people deliberately forget about; a toast inside a webview
+/// nobody has open would be no better than the log line it replaces.
+///
+/// The daemon rate-limits these, so this cannot become a dialog storm.
+fn install_capture_fault_alerts(app: tauri::AppHandle, state: &std::sync::Arc<savi_daemon::AppState>) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+    state.set_fault_sink(std::sync::Arc::new(move |fault: savi_daemon::CaptureFault| {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.request_user_attention(Some(tauri::UserAttentionType::Critical));
+        }
+        // Non-blocking: this runs on the daemon's audio thread, and
+        // `blocking_show` from a non-main thread would park it (taking the
+        // recorder with it) until the user clicked.
+        app.dialog()
+            .message(fault.detail)
+            .kind(MessageDialogKind::Error)
+            .title(fault.title)
+            .show(|_| {});
+    }));
+}
+
 pub fn run() {
     exempt_loopback_from_proxy();
     tauri::Builder::default()
@@ -291,6 +322,9 @@ pub fn run() {
         .plugin(tauri_plugin_http::init())
         // Open external URLs (Drive OAuth consent) in the system browser.
         .plugin(tauri_plugin_opener::init())
+        // Native error dialogs for capture faults (Rust-side; see
+        // `install_capture_fault_alerts`).
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             get_today_stats,
             record_system_audio,
@@ -348,6 +382,7 @@ pub fn run() {
             };
             let state = savi_daemon::AppState::new(server_config)
                 .map_err(|e| format!("daemon state: {e}"))?;
+            install_capture_fault_alerts(app.handle().clone(), &state);
             let addr: std::net::SocketAddr = ([127, 0, 0, 1], port).into();
             let static_dir = settings.static_dir.clone();
             tauri::async_runtime::spawn(async move {

@@ -1,7 +1,15 @@
 name: Deploy savi-cloud (Cloud Run)
 
-# One job, mirroring deploy-web.yml, so it reports a single green check (never
-# "skipped"). The branching is at the STEP level:
+# Two jobs. `check` compiles the crate on every PR that touches Rust; `deploy`
+# mirrors deploy-web.yml, reporting a single green check (never "skipped").
+#
+# `check` exists because building the image is LABEL-gated, so an ordinary PR
+# compiled no Rust at all — a build that only breaks under `--features postgres`
+# (the feature that swaps in the whole Postgres backend) sailed through review
+# and first failed on a developer's machine. Both feature configurations get
+# built, because a clean default build says nothing about the deployed one.
+#
+# The branching in `deploy` is at the STEP level:
 #   • push to main / manual          → build + deploy to production + /v2/health
 #   • PR w/ `backend preview` label   → build + deploy a tagged, NO-TRAFFIC
 #                                        preview revision (pr-N---…run.app)
@@ -46,6 +54,30 @@ env:
   IMAGE_BASE: asia-southeast1-docker.pkg.dev/savi-languages-prod/savi/savi-cloud
 
 jobs:
+  # Compile-only, and deliberately not a dependency of `deploy`: a broken build
+  # fails the image build anyway, and gating would make the PR-closed cleanup
+  # wait several minutes on a Rust compile it does not need.
+  check:
+    name: cargo check (both feature sets)
+    if: github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: check-cloud-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Two configurations share one cache; the key must not collapse them.
+          key: savi-cloud-features
+      # --all-targets covers tests and examples, not just the lib: the import
+      # that broke the postgres build was reported "unused" precisely because
+      # the configuration compiling its only call site was never built.
+      - name: Default features
+        run: cargo check -p savi-cloud --all-targets
+      - name: With postgres (what Cloud Run and `--db` build)
+        run: cargo check -p savi-cloud --features postgres --all-targets
+
   deploy:
     runs-on: ubuntu-latest
     concurrency:

@@ -1,0 +1,28 @@
+{
+  "_comment": "The ACTIVE depth weights (savi_core::review::DepthWeights). Produced by `cargo run -p savi-cloud --bin train-weights` (SV-23) and committed by a human after reading the report. Parameters the fit could not identify keep their DepthWeights::ANCHORED value. Omitted fields fall back to ANCHORED.",
+  "weights": {
+    "bareRead": 0.2,
+    "bareHeard": 0.2,
+    "bareRelisten": 0.2,
+    "reviewAudio": 0.2,
+    "glossed": 0.1,
+    "hoverGlossed": 0.2,
+    "lineIncidental": 0.04,
+    "crossFromComprehension": 0.5,
+    "crossFromProduction": 1.0,
+    "hoverDifficultyStep": 0.25,
+    "passiveSeedStability": 0.02
+  },
+  "provenance": {
+    "source": "fitted",
+    "adoptedAt": "2026-08-01",
+    "lang": "es",
+    "snapshotSeq": 97322,
+    "reviewsInLog": 1114,
+    "examples": 600,
+    "changed": ["passiveSeedStability"],
+    "note": "Only passiveSeedStability moved; every other weight kept its ANCHORED value because the likelihood-ratio test could not identify it (see docs/review-algorithm.md). ANCHORED was 0.4872 = initial_stability(1), i.e. the model asserting that hearing a word once leaves it as strong as failing a review of it. Log-loss on the 421 first ratings this parameter governs: 0.8469 anchored -> 0.6857 fitted; on all 600 kept examples 0.8686 -> 0.7556 (5.2 SE cross-validated, grouped by card).",
+    "whyNotTheOptimum": "examples/seed_sweep.rs shows the loss is FLAT from 0.001 to 0.010 (0.6857 at every point) — the parameter is unidentified below ~0.015, so the optimizer's 0.010 was an artifact of the lower bound. 0.02 is the largest value within one chi2(1)/2 = 1.92 nats of the maximum likelihood (n=421), i.e. the most conservative departure from ANCHORED the data supports. 0.03 IS distinguishable (2.95 nats) and is excluded.",
+    "knownLimitation": "This fixes CALIBRATION, not DISCRIMINATION. At the optimum the model still scores 0.6857 against a 0.6772 first-rating base-rate floor — it now predicts roughly the right average and still cannot say WHICH words the user knows. See the flat exposure-vs-recall table in docs/review-algorithm.md."
+  }
+}

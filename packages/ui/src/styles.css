@@ -1710,3 +1710,56 @@ button {
 .review-replay:hover {
   color: var(--accent);
 }
+/* Fetching the real clip. A cold episode costs three range requests, and a
+   button that looks idle for that long reads as broken — the learner presses
+   it again, which records a second encounter for a sentence they have not
+   heard yet. The ring replaces the glyph rather than sitting beside it, so the
+   button does not resize and the line does not reflow mid-read. */
+.review-replay.is-loading > * {
+  visibility: hidden;
+}
+.review-replay.is-loading::after {
+  content: "";
+  position: absolute;
+  width: 15px;
+  height: 15px;
+  border-radius: 999px;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  animation: review-replay-spin 0.7s linear infinite;
+}
+.review-replay.is-loading {
+  position: relative;
+  color: var(--accent);
+}
+/* DEV builds only (see EncounterLine): why the real clip fell back to speech.
+   A learner is owed the sentence, not the reason — this never ships enabled. */
+.review-clip-error {
+  display: inline-block;
+  margin-left: 0.5em;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 0.72em;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #b45309;
+  background: rgba(180, 83, 9, 0.12);
+  vertical-align: middle;
+}
+@keyframes review-replay-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+/* Respect a reduced-motion preference: still clearly "busy", just not spinning
+   — a pulsing ring carries the same information without the rotation. */
+@media (prefers-reduced-motion: reduce) {
+  .review-replay.is-loading::after {
+    animation: review-replay-pulse 1.2s ease-in-out infinite;
+    border-top-color: currentColor;
+  }
+  @keyframes review-replay-pulse {
+    50% {
+      opacity: 0.25;
+    }
+  }
+}

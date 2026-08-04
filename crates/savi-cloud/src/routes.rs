@@ -14,7 +14,7 @@ use savi_core::engagement::{
 use savi_core::event::now_ms;
 use savi_core::review;
 use savi_core::sync::{EventBatch, PushResponse};
-use savi_core::vocab::{buckets_over, report_over, Bucket, BucketReport};
+use savi_core::vocab::{Bucket, BucketReport};
 use serde::{Deserialize, Serialize};
 
 use crate::auth::AuthUser;
@@ -22,6 +22,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::posters::PosterRow;
 use crate::store::SettingRow;
 use crate::AppState;
+use crate::{savi_info, savi_notice, savi_warn};
 
 pub async fn health() -> &'static str {
     "ok"
@@ -46,7 +47,27 @@ pub async fn post_events(
     AuthUser(user): AuthUser,
     Json(batch): Json<EventBatch>,
 ) -> ApiResult<Json<PushResponse>> {
-    Ok(Json(state.store.ingest(&user, batch).await?))
+    Ok(Json(ingest(&state, &user, batch).await?))
+}
+
+/// Store a batch and drop this user's cached projections IF anything actually
+/// landed (SV-26).
+///
+/// The `stored` check is load-bearing, not an optimisation: ingest is
+/// idempotent on the client UUID (`ON CONFLICT DO NOTHING`), so a replayed
+/// batch — which the push-only sync protocol makes routine — stores zero rows
+/// and changes no projection. Keying invalidation off the request ARRIVING
+/// would re-fold the whole history on every retry.
+pub(crate) async fn ingest(
+    state: &Arc<AppState>,
+    user: &str,
+    batch: EventBatch,
+) -> Result<PushResponse, ApiError> {
+    let response = state.store.ingest(user, batch).await?;
+    if response.stored > 0 {
+        state.deck_cache.invalidate_user(user);
+    }
+    Ok(response)
 }
 
 /// `GET /v2/words/{lang}/report` — the New/WordBox projection, computed in the
@@ -58,14 +79,9 @@ pub async fn get_words_report(
     AuthUser(user): AuthUser,
     Path(lang): Path<String>,
 ) -> ApiResult<Json<BucketReport>> {
-    let (encs, acts, _revs) = state.store.streams(&user, &lang).await?;
-    let report = match state.analyzers.get(&lang) {
-        Some(analyzer) => report_over(&lang, &encs, &acts, |e| {
-            analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
-        }),
-        None => report_over(&lang, &encs, &acts, |_| None),
-    };
-    Ok(Json(report))
+    // SV-26: the shared fold, not a private replay of the whole history.
+    let projections = projections(&state, &user, &lang).await?;
+    Ok(Json(savi_core::vocab::report_from_aggs(&projections.aggs)))
 }
 
 /// The user's deliberate-practice app list, lowercased.
@@ -146,7 +162,21 @@ pub async fn get_stats_engagement(
         return Err(ApiError::bad_request("bucketMs must be positive"));
     }
 
-    let mut sessions = state.store.sessions(&user, q.lang.as_deref(), q.from_ms, q.to_ms).await?;
+    // Pre-aggregated in the STORE to (bucket, kind, source) — Postgres returns
+    // a few hundred rows instead of every session. The folds below are
+    // untouched: `bucket_over` attributes a session wholly to its
+    // `started_at_ms` bucket, and all four are sums keyed on subsets of that
+    // grain, so they cannot tell a group from the rows it replaces.
+    //
+    // Measured first (`savi-core/tests/engagement_scale.rs`): 200k sessions
+    // fold in 21ms, so the projection was never the cost — transferring ~10MB
+    // of rows out of Postgres was. That is also why this is a query change and
+    // not the rollup TABLE originally sketched: there is no CPU to save, and a
+    // materialised table would have bought staleness and a migration for it.
+    let mut sessions = state
+        .store
+        .sessions_rolled_up(&user, q.lang.as_deref(), q.from_ms, q.to_ms, bucket_ms)
+        .await?;
 
     // Per-app reclassification (founder request). The OS tap cannot tell an
     // app that drills you from one playing background music — both are just
@@ -280,7 +310,7 @@ pub async fn get_posters(
             // An upstream failure is NOT a miss — caching it would suppress
             // retries for a week over a transient blip. Answer "no artwork"
             // and leave the cache untouched so the next render tries again.
-            eprintln!("posters: lookup failed for {}: {e}", q.show_key);
+            savi_warn!("posters: lookup failed for {}: {e}", q.show_key);
             return Ok(Json(PosterResponse {
                 poster_url: None,
                 backdrop_url: None,
@@ -322,17 +352,12 @@ pub async fn get_words_buckets(
     AuthUser(user): AuthUser,
     Path(lang): Path<String>,
 ) -> ApiResult<Json<BucketsResponse>> {
-    let (encs, acts, _revs) = state.store.streams(&user, &lang).await?;
-    let buckets = match state.analyzers.get(&lang) {
-        Some(analyzer) => buckets_over(&lang, &encs, &acts, |e| {
-            analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
-        }),
-        None => buckets_over(&lang, &encs, &acts, |_| None),
-    };
-    Ok(Json(BucketsResponse { buckets }))
+    // SV-26: the shared fold, not a private replay of the whole history.
+    let projections = projections(&state, &user, &lang).await?;
+    Ok(Json(BucketsResponse { buckets: savi_core::vocab::buckets_from_aggs(&projections.aggs) }))
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct BandCoverage {
     /// 1-based; band 1 is the commonest 1000 words of the source corpus.
@@ -372,7 +397,7 @@ const MAX_GAIN_WINDOWS: usize = 6;
 /// `word_box` now counts as learning gained, and does not also count as seen
 /// gained. So the three numbers describe movement, and a word contributes to
 /// at most one of them per window.
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct WindowGain {
     /// The instant this window opens — echoed back verbatim so the client can
@@ -405,7 +430,7 @@ pub struct DistributionQuery {
 /// Counted over the user's WHOLE vocabulary, not just the banded part: a word
 /// too rare for the frequency list is still a word you know, and a summary
 /// that silently excluded it would disagree with the word list underneath it.
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct WordsSummary {
     known: u32,
@@ -417,7 +442,7 @@ pub struct WordsSummary {
     gains: Vec<WindowGain>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct DistributionResponse {
     /// Headline counts + the last-30-days rates.
@@ -431,7 +456,7 @@ pub struct DistributionResponse {
     supersenses: Vec<DomainCoverage>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct DomainCoverage {
     /// WordNet's lexicographer file, e.g. `noun.food`.
@@ -459,99 +484,84 @@ pub async fn get_words_distribution(
     Query(q): Query<DistributionQuery>,
 ) -> ApiResult<Json<DistributionResponse>> {
     let lang = base_lang(&lang);
-    let Some(analyzer) = state.analyzers.get(&lang) else {
+    // Both 501s BEFORE any work: a language with no analyzer or no frequency
+    // list can never produce a response, so it must not fold anything first.
+    if state.analyzers.get(&lang).is_none() {
         return Err(ApiError::not_implemented("no analyzer for this language"));
-    };
-    let Some(bands) = crate::frequency::bands_for(&lang, analyzer.as_ref()) else {
+    }
+    if crate::frequency::bands_for(&lang, state.analyzers.get(&lang).unwrap().as_ref()).is_none() {
         return Err(ApiError::not_implemented("no frequency list for this language"));
-    };
-
-    let (encs, acts, reviews) = state.store.streams(&user, &lang).await?;
-    // The SAME projection the words report uses, so the two screens can never
-    // disagree about which bucket a lemma is in.
-    let mut buckets = buckets_over(&lang, &encs, &acts, |e| {
-        analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
-    });
-
-    // Reviews promote too. The founder's report — "I finished a session and
-    // known is still 0" — exposed that buckets classify on EXPLICIT evidence
-    // only (marked_known, mature Anki), so no amount of rating could ever move
-    // this chart.
-    //
-    // "Known" here is Anki's maturity line: every presentable sense at a
-    // stability of at least 21 days (`MATURE_STABILITY_DAYS`), which under
-    // FSRS-4.5 at 0.9 retention is exactly Anki's `interval >= 21d`. That also
-    // makes savi's two roads into Known agree — an imported Anki card counts
-    // as known at the same threshold a word earned here does.
-    //
-    // Not retrievability: that is momentary (true right after any exposure,
-    // false a day later) and answers the backlog's question, not this chart's.
-    // The event log is untouched; this is a read-time projection like every
-    // other Level-2 number.
-    let deck = review::Deck::fold(
-        &lang,
-        &encs,
-        &reviews,
-        review::DepthWeights::default(),
-        |e: &TokenEncounter| {
-            analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
-        },
-    );
-    let known = review::known_lemmas(&deck, review::Direction::Comprehension);
-    for (lemma, bucket) in buckets.iter_mut() {
-        if *bucket != Bucket::Known && known.contains(lemma) {
-            *bucket = Bucket::Known;
-        }
     }
 
-    // ── Headline summary + the per-window gains row ──────────────────────
-    let now = now_ms();
-    let lemmatize = |e: &TokenEncounter| {
-        analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
-    };
+    let cutoffs = gain_cutoffs(&q, now_ms())?;
+    // The fold FIRST — it is already single-flighted and usually a memory hit,
+    // and its identity is what stamps the cached response below.
+    let projections = projections(&state, &user, &lang).await?;
+    let version = (projections.folded_through_seq, projections.folded_rows);
+    let key = distribution_key(&user, &lang, &cutoffs);
 
-    /// The bucket map as it stood at `at_ms`: the SAME projection, replayed
-    /// over the prefix of the log that existed then.
-    ///
-    /// Both sides of every comparison must run the FULL rule (explicit
-    /// evidence ∪ mature), not just the scheduler's half. Comparing today's
-    /// full rule against a mature-only past counted every long-ago
-    /// `marked_known` word as newly known, every window, forever.
-    fn buckets_at(
-        lang: &str,
-        at_ms: i64,
-        encs: &[TokenEncounter],
-        acts: &[LearningAction],
-        reviews: &[savi_core::review::ReviewEvent],
-        lemmatize: impl Fn(&TokenEncounter) -> Option<String> + Copy,
-    ) -> HashMap<String, Bucket> {
-        let encs_before: Vec<TokenEncounter> =
-            encs.iter().filter(|e| e.occurred_at_ms < at_ms).cloned().collect();
-        let acts_before: Vec<LearningAction> =
-            acts.iter().filter(|a| a.occurred_at_ms < at_ms).cloned().collect();
-        let revs_before: Vec<_> =
-            reviews.iter().filter(|r| r.occurred_at_ms < at_ms).cloned().collect();
-        let mut out = buckets_over(lang, &encs_before, &acts_before, lemmatize);
-        let deck = review::Deck::fold(
-            lang,
-            &encs_before,
-            &revs_before,
-            review::DepthWeights::default(),
-            lemmatize,
-        );
-        let mature = review::known_lemmas(&deck, review::Direction::Comprehension);
-        for (lemma, bucket) in out.iter_mut() {
-            if *bucket != Bucket::Known && mature.contains(lemma) {
-                *bucket = Bucket::Known;
-            }
-        }
-        out
+    if let Some(hit) = state.distribution_cache.get(&key, version) {
+        return Ok(Json((*hit).clone()));
+    }
+    // SINGLE-FLIGHT, the half `deck_cache` never covered. The Words tab issues
+    // this request twice concurrently (`<React.StrictMode>` mounts
+    // `CoverageBands` twice), and both used to run the full-log fetch —
+    // 41,333 events each, competing for the link and the 5-connection pool.
+    let build_lock = state.distribution_cache.builder_lock(&key);
+    let _building = build_lock.lock().await;
+    if let Some(hit) = state.distribution_cache.get(&key, version) {
+        return Ok(Json((*hit).clone()));
     }
 
-    // One replay per window. Each is a set DIFFERENCE, not a count delta: a
-    // count delta lets a word that lapsed out cancel one that matured in, and
-    // reports "no progress" to someone who made some.
-    let cutoffs: Vec<i64> = match q.gains_from.as_deref() {
+    let built = build_distribution(&state, &lang, &cutoffs, &projections)?;
+    Ok(Json((*state.distribution_cache.put(key, version, built)).clone()))
+}
+
+/// The cache key's `(user, lang)` prefix — every cutoff set for one user's
+/// language sorts under it. Split out so `AppState::distribution_builds` can
+/// count the family without knowing how cutoffs are encoded.
+///
+/// `\u{1f}` (unit separator) as the delimiter: it cannot occur in a Supabase
+/// user id or a language subtag, so no pair of distinct inputs can collide on
+/// one key — which for a per-user cache would be a data leak, not a bug.
+pub(crate) fn distribution_key_prefix(user: &str, lang: &str) -> String {
+    format!("{user}\u{1f}{lang}\u{1f}")
+}
+
+fn distribution_key(user: &str, lang: &str, cutoffs: &[i64]) -> String {
+    let joined = cutoffs.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+    format!("{}{joined}", distribution_key_prefix(user, lang))
+}
+
+#[cfg(test)]
+mod distribution_key_tests {
+    use super::*;
+
+    /// Every input that changes the answer must change the key. A collision
+    /// here is not a stale number — it is one user's vocabulary served to
+    /// another, or a 90-day gain row labelled 7-day.
+    #[test]
+    fn the_key_separates_users_languages_and_cutoffs() {
+        let base = distribution_key("u", "es", &[1, 2]);
+        assert_ne!(base, distribution_key("v", "es", &[1, 2]), "user");
+        assert_ne!(base, distribution_key("u", "ja", &[1, 2]), "language");
+        assert_ne!(base, distribution_key("u", "es", &[1, 3]), "cutoffs");
+        assert_ne!(base, distribution_key("u", "es", &[1]), "cutoff count");
+        assert_eq!(base, distribution_key("u", "es", &[1, 2]), "same question, same key");
+    }
+
+    /// The separator must not be forgeable out of the fields themselves —
+    /// otherwise a crafted user id could address another user's entry.
+    #[test]
+    fn fields_cannot_run_together_into_another_keys_bytes() {
+        assert_ne!(distribution_key("a\u{1f}es", "x", &[1]), distribution_key("a", "es", &[1]));
+    }
+}
+
+/// The instants to measure gains from: the client's own local midnights, or
+/// rolling multiples when it names none.
+fn gain_cutoffs(q: &DistributionQuery, now: i64) -> Result<Vec<i64>, ApiError> {
+    match q.gains_from.as_deref() {
         Some(raw) if !raw.trim().is_empty() => {
             let mut parsed: Vec<i64> = Vec::new();
             for part in raw.split(',') {
@@ -562,24 +572,65 @@ pub async fn get_words_distribution(
                 parsed.push(at.min(now));
             }
             parsed.truncate(MAX_GAIN_WINDOWS);
-            parsed
+            Ok(parsed)
         }
         // No timezone to work from: rolling multiples, the honest default.
-        _ => GAIN_WINDOWS_DAYS.iter().map(|&d| now - d * 86_400_000).collect(),
-    };
+        // These move every millisecond, so a caller relying on them (curl, an
+        // older client) never hits the response cache. Real clients send
+        // `gainsFrom` — stable local midnights — and do.
+        _ => Ok(GAIN_WINDOWS_DAYS.iter().map(|&d| now - d * 86_400_000).collect()),
+    }
+}
 
+/// Build the distribution response. Called only on a cache miss.
+///
+/// Not `async` any more, and that is the headline: this function used to fetch
+/// the user's entire event log. Everything it needs now is the shared fold it
+/// is handed, plus two static tables (frequency bands, supersenses).
+fn build_distribution(
+    state: &Arc<AppState>,
+    lang: &str,
+    cutoffs: &[i64],
+    projections: &Arc<crate::deck_cache::Projections>,
+) -> Result<DistributionResponse, ApiError> {
+    let lang = lang.to_string();
+    let analyzer =
+        state.analyzers.get(&lang).ok_or_else(|| ApiError::not_implemented("no analyzer"))?;
+    let bands = crate::frequency::bands_for(&lang, analyzer.as_ref())
+        .ok_or_else(|| ApiError::not_implemented("no frequency list for this language"))?;
+
+    // ONE read of the shared fold answers the chart, the summary AND every
+    // gains window (SV-26).
+    //
+    // `bucket_standings` joins the two roads into Known — explicit vocab
+    // evidence (`marked_known`, a mature Anki seed) and FSRS maturity — and
+    // carries WHEN each lemma entered the bucket it is in. That last part is
+    // what retired this endpoint's full-log fetch: "gained since T" used to
+    // mean replaying the whole history at T, once per window, because current
+    // state cannot answer a question about the past. An entry instant can.
+    //
+    // "Known" via maturity is Anki's line: every presentable sense at a
+    // stability of at least 21 days (`MATURE_STABILITY_DAYS`), which under
+    // FSRS-4.5 at 0.9 retention is exactly Anki's `interval >= 21d` — so an
+    // imported Anki card counts as known at the same threshold a word earned
+    // here does. Not retrievability: that is momentary (true right after any
+    // exposure, false a day later) and answers the backlog's question, not
+    // this chart's. The event log is untouched; this is a read-time projection
+    // like every other Level-2 number.
+    let standings = review::bucket_standings(&projections.deck, &projections.aggs);
+
+    // ── Headline summary + the per-window gains row ──────────────────────
+    //
+    // A comparison per lemma per window, over data already in memory. Each
+    // window counts ENTRIES, not membership: a word that settled into the word
+    // box 200 days ago is still there, and reporting it as this week's
+    // progress congratulates the user for standing still.
     let gains = cutoffs
-        .into_iter()
-        .map(|from_ms| {
-            let before = buckets_at(&lang, from_ms, &encs, &acts, &reviews, lemmatize);
+        .iter()
+        .map(|&from_ms| {
             let mut gain = WindowGain { from_ms, known: 0, word_box: 0, new: 0 };
-            for (lemma, bucket) in buckets.iter() {
-                // Entry, not membership: unchanged since the window start
-                // means no movement to report, whatever the bucket.
-                if before.get(lemma) == Some(bucket) {
-                    continue;
-                }
-                match bucket {
+            for standing in standings.values().filter(|s| s.entered_since(from_ms)) {
+                match standing.bucket {
                     Bucket::Known => gain.known += 1,
                     Bucket::WordBox => gain.word_box += 1,
                     Bucket::New => gain.new += 1,
@@ -590,9 +641,9 @@ pub async fn get_words_distribution(
         .collect();
 
     let mut summary =
-        WordsSummary { known: 0, word_box: 0, new: 0, tracked: buckets.len() as u32, gains };
-    for bucket in buckets.values() {
-        match bucket {
+        WordsSummary { known: 0, word_box: 0, new: 0, tracked: standings.len() as u32, gains };
+    for standing in standings.values() {
+        match standing.bucket {
             Bucket::Known => summary.known += 1,
             Bucket::WordBox => summary.word_box += 1,
             Bucket::New => summary.new += 1,
@@ -615,16 +666,13 @@ pub async fn get_words_distribution(
         untracked: 0,
     };
 
-    for (lemma, bucket) in &buckets {
-        let slot = match bands.band_of(lemma) {
-            Some(band) => Some((band - 1) as usize),
-            None => None,
-        };
+    for (lemma, standing) in &standings {
+        let slot = bands.band_of(lemma).map(|band| (band - 1) as usize);
         let (k, w, f) = match slot {
             Some(i) => (&mut known[i], &mut word_box[i], &mut fresh[i]),
             None => (&mut off.known, &mut off.word_box, &mut off.new),
         };
-        match bucket {
+        match standing.bucket {
             Bucket::Known => *k += 1,
             Bucket::WordBox => *w += 1,
             Bucket::New => *f += 1,
@@ -661,10 +709,10 @@ pub async fn get_words_distribution(
     // describe one vocabulary rather than two.
     let mut domains: std::collections::BTreeMap<&'static str, (u32, u32, u32)> = Default::default();
     if let Some(senses) = crate::supersense::supersenses_for(&lang) {
-        for (lemma, bucket) in &buckets {
+        for (lemma, standing) in &standings {
             let Some(domain) = senses.domain_of(lemma) else { continue };
             let slot = domains.entry(domain).or_default();
-            match bucket {
+            match standing.bucket {
                 Bucket::Known => slot.0 += 1,
                 Bucket::WordBox => slot.1 += 1,
                 Bucket::New => slot.2 += 1,
@@ -688,12 +736,7 @@ pub async fn get_words_distribution(
             .then_with(|| a.domain.cmp(&b.domain))
     });
 
-    Ok(Json(DistributionResponse {
-        summary,
-        bands: bands_out,
-        off_list: off,
-        supersenses,
-    }))
+    Ok(DistributionResponse { summary, bands: bands_out, off_list: off, supersenses })
 }
 
 #[derive(Deserialize)]
@@ -728,7 +771,7 @@ pub struct HeardTextBody {
 }
 
 /// Base language subtag ("ja-CC" → "ja"), matching the daemon's normalize.
-fn base_lang(lang: &str) -> String {
+pub(crate) fn base_lang(lang: &str) -> String {
     lang.split(['-', '_']).next().unwrap_or(lang).trim().to_lowercase()
 }
 
@@ -764,7 +807,7 @@ pub async fn post_heard(
         }
     }
     let lemmas = encounters.len();
-    state.store.ingest(&user, EventBatch { encounters, ..Default::default() }).await?;
+    ingest(&state, &user, EventBatch { encounters, ..Default::default() }).await?;
     Ok(Json(serde_json::json!({ "lemmas": lemmas })))
 }
 
@@ -825,10 +868,7 @@ pub async fn post_mark_known(
     Json(body): Json<MarkKnownBody>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let action = LearningAction::marked_known(&body.lang, &body.lemma);
-    state
-        .store
-        .ingest(&user, EventBatch { actions: vec![action], ..Default::default() })
-        .await?;
+    ingest(&state, &user, EventBatch { actions: vec![action], ..Default::default() }).await?;
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
@@ -842,21 +882,350 @@ pub(crate) async fn review_deck(
     state: &Arc<AppState>,
     user: &str,
     lang: &str,
-) -> Result<review::Deck, ApiError> {
-    let (encs, _acts, revs) = state.store.streams(user, lang).await?;
-    let deck = match state.analyzers.get(lang) {
+) -> Result<Arc<crate::deck_cache::Projections>, ApiError> {
+    projections(state, user, lang).await
+}
+
+/// This user+language's Level-2 projections, folded once and shared (SV-26).
+///
+/// Every caller used to fetch the whole history and replay it independently,
+/// so opening Review then Stats folded the log four or five times — and
+/// `POST /v2/gloss` would have folded it once per subtitle line. Now the fold
+/// happens on a miss and is reused until an ingest invalidates it (or the
+/// TTL lapses; see `deck_cache`).
+///
+/// Both projections are built together from ONE `streams()` fetch because the
+/// callers need both and they read the same three streams.
+pub(crate) async fn projections(
+    state: &Arc<AppState>,
+    user: &str,
+    lang: &str,
+) -> Result<Arc<crate::deck_cache::Projections>, ApiError> {
+    let now = now_ms();
+    if let Some(cached) = state.deck_cache.get(user, lang, now) {
+        // Memory hits are SILENT, and deliberately so: `POST /v2/gloss` calls
+        // this once per subtitle line, so logging them would bury everything
+        // else. Silence here means the cache is doing its job — any line below
+        // means a read paid for something.
+        return Ok(cached);
+    }
+    // SINGLE-FLIGHT. The Words tab fires several requests at once and each one
+    // missed the cache independently — two concurrent 209-second folds of the
+    // same 41,608 events, then two persists corrupting each other. Whoever
+    // arrives second waits here and, below, finds the winner's fold already
+    // published.
+    let build_lock = state.deck_cache.builder_lock(user, lang);
+    let _building = build_lock.lock().await;
+
+    // Double-check: the wait may have been exactly long enough for the winner
+    // to publish, in which case there is nothing left to do.
+    let now = now_ms();
+    if let Some(cached) = state.deck_cache.get(user, lang, now) {
+        return Ok(cached);
+    }
+
+    // How a read was served, and what it cost. Answers "why did the Words tab
+    // take 15 seconds?" by looking instead of guessing — the same reason the
+    // gloss path explains itself. One line per non-memory read, so a normal
+    // browsing session is quiet.
+    //
+    // TWO clocks, and the difference matters. `started` is the whole read;
+    // `stage` is reset after each stage that logs, so every line reports the
+    // work that line is about. Sharing one clock is how the restore's cost got
+    // attributed to the delta: on a cold instance the restore takes ~10-12s and
+    // the delta that follows it takes 1.5-1.8s, but both printed
+    // `started.elapsed()`, so the delta line read "11.9s". That gap was then
+    // blamed on the analyzer's 497k-line lemmatization table being built on
+    // first use — which `cargo run --release -p savi-core --example
+    // table_build` measures at ~96ms, two orders of magnitude out. A
+    // misattributed measurement is worse than no measurement: it is a
+    // confident wrong answer, and it queued a build-time precompute that would
+    // have bought a tenth of a second.
+    let started = std::time::Instant::now();
+    let mut stage = started;
+
+    // Cold start: memory is empty (a Cloud Run start, deploy, or scale-to-zero)
+    // but the fold may be on disk. Restoring it turns a full history replay
+    // into a row read — and it lands in the SAME cache slot, so the delta path
+    // below then brings it up to date exactly as if it had been folded here.
+    //
+    // A restore failure is never fatal: this is a cache, so we fall through to
+    // folding from the log, which is always correct.
+    if state.deck_cache.get_stale(user, lang).is_none() {
+        if let Ok(Some(saved)) = state
+            .store
+            .lemma_state_load(user, lang, crate::lemma_state::PROJECTION_VERSION)
+            .await
+        {
+            let restored = saved.rows.len();
+            let (deck, aggs) = crate::lemma_state::assemble(saved.rows);
+            savi_info!(
+                "savi: projections {lang} — restored {restored} lemmas from lemma_state ({:?})",
+                stage.elapsed()
+            );
+            stage = std::time::Instant::now();
+            state.deck_cache.put(
+                user,
+                lang,
+                deck,
+                aggs,
+                saved.folded_through_seq,
+                saved.folded_rows,
+                saved.max_occurred_at_ms,
+                now,
+            );
+            state.deck_cache.mark_dirty(user, lang);
+        }
+    }
+
+    // Delta path: bring the existing fold up to date instead of replaying the
+    // whole history. Two guards decide whether that is SAFE, and either one
+    // failing falls through to a full re-fold rather than serving a deck that
+    // disagrees with the log.
+    if let Some(stale) = state.deck_cache.get_stale(user, lang) {
+        // Ask the cheap question first: has anything changed AT ALL?
+        //
+        // This is the warm read, and it is by far the commonest one — the TTL
+        // lapses far more often than the log moves. Answering it used to mean
+        // calling `streams_since`, which fetches every new event and runs a
+        // three-table `COUNT(*)`: five sequential round trips (a `DEALLOCATE
+        // ALL`, three selects, a count) to establish that nothing had happened.
+        // On a 299ms-RTT link that measured ~1.9s of pure latency moving zero
+        // rows, on every Words tab load past the 60-second TTL.
+        //
+        // A probe failure is NEVER fatal — fall through to the delta path,
+        // which is always correct, just slower.
+        if let Ok((max_seq, total_rows)) = state.store.event_watermark(user, lang).await {
+            // `total_rows` is the load-bearing half: the log is append-only, so
+            // an unchanged count means nothing was added. `max_seq` is checked
+            // too because it is free here, and `None` (no events in this
+            // language at all) must not be compared against a watermark that
+            // was never set.
+            let seq_unchanged = match max_seq {
+                Some(seq) => seq == stale.folded_through_seq,
+                None => true,
+            };
+            if total_rows == stale.folded_rows && seq_unchanged {
+                savi_info!(
+                    "savi: projections {lang} — unchanged at {total_rows} events \
+                     ({:?}, {:?} total)",
+                    stage.elapsed(),
+                    started.elapsed()
+                );
+                return Ok(state.deck_cache.put(
+                    user,
+                    lang,
+                    stale.deck.clone(),
+                    stale.aggs.clone(),
+                    stale.folded_through_seq,
+                    stale.folded_rows,
+                    stale.max_occurred_at_ms,
+                    now,
+                ));
+            }
+        }
+
+        let delta = state.store.streams_since(user, lang, stale.folded_through_seq).await?;
+        let (encs, acts, revs) = &delta.streams;
+        let new_rows = (encs.len() + acts.len() + revs.len()) as i64;
+
+        // Guard 1 — completeness. `seq` is assigned at INSERT time, so a
+        // lower-seq transaction can commit after a higher one and never appear
+        // above the watermark again. Counting rows catches that (and any other
+        // skip) regardless of cause.
+        let complete = stale.folded_rows + new_rows == delta.total_rows;
+
+        // Guard 2 — ordering. `Deck::fold_more` is a replay and FSRS is
+        // path-dependent, so a backdated event must be re-played in its true
+        // position. An Anki seed import or an offline device catching up
+        // produces exactly that.
+        //
+        // ACTIONS are checked too, since SV-26's bucket-entry instants. The
+        // vocab accumulators used to be pure max/min/count/set — order-free by
+        // construction, which is why actions were exempt — but
+        // `bucket_since_ms` records a TRANSITION, and a backdated
+        // `marked_known` replayed last would date the word's arrival in Known
+        // to the wrong instant and misreport every gains window after it.
+        let in_order = encs.iter().all(|e| e.occurred_at_ms >= stale.max_occurred_at_ms)
+            && revs.iter().all(|r| r.occurred_at_ms >= stale.max_occurred_at_ms)
+            && acts.iter().all(|a| a.occurred_at_ms >= stale.max_occurred_at_ms);
+
+        if complete && in_order {
+            if new_rows == 0 {
+                savi_info!(
+                    "savi: projections {lang} — delta: no new events ({:?}, {:?} total)",
+                    stage.elapsed(),
+                    started.elapsed()
+                );
+                // Nothing new — just re-stamp so the TTL recheck backs off.
+                return Ok(state.deck_cache.put(
+                    user,
+                    lang,
+                    stale.deck.clone(),
+                    stale.aggs.clone(),
+                    stale.folded_through_seq,
+                    stale.folded_rows,
+                    stale.max_occurred_at_ms,
+                    now,
+                ));
+            }
+            let mut deck = stale.deck.clone();
+            let mut aggs = stale.aggs.clone();
+            let max_at = latest_instant(encs, acts, revs).max(stale.max_occurred_at_ms);
+            match state.analyzers.get(lang) {
+                Some(analyzer) => {
+                    let lemmatize = |e: &TokenEncounter| {
+                        analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
+                    };
+                    deck.fold_more(lang, encs, revs, review::DepthWeights::default(), &lemmatize);
+                    savi_core::vocab::aggregate_into(&mut aggs, lang, encs, acts, &lemmatize);
+                }
+                None => {
+                    deck.fold_more(lang, encs, revs, review::DepthWeights::default(), |_| None);
+                    savi_core::vocab::aggregate_into(&mut aggs, lang, encs, acts, |_| None);
+                }
+            }
+            savi_info!(
+                "savi: projections {lang} — delta: {new_rows} new events ({:?}, {:?} total)",
+                stage.elapsed(),
+                started.elapsed()
+            );
+            return Ok(state.deck_cache.put(
+                user,
+                lang,
+                deck,
+                aggs,
+                delta.max_seq,
+                delta.total_rows,
+                max_at,
+                now,
+            ));
+        }
+    }
+
+    // Full fold: no cached deck, or a guard rejected the delta.
+    state.deck_cache.note_full_fold(user, lang);
+    // ONE fetch. `streams_since(i64::MIN)` IS the whole history, and it also
+    // returns the watermark and row count — which an earlier version refetched
+    // the entire log a second time to obtain, doubling the slowest thing a cold
+    // read does and hanging the Words tab on a large log.
+    let all = state.store.streams_since(user, lang, i64::MIN).await?;
+    let (encs, acts, revs) = &all.streams;
+    let deck = deck_over(state, lang, encs, revs);
+    let mut aggs = HashMap::new();
+    match state.analyzers.get(lang) {
+        Some(analyzer) => savi_core::vocab::aggregate_into(&mut aggs, lang, encs, acts, |e| {
+            analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
+        }),
+        None => savi_core::vocab::aggregate_into(&mut aggs, lang, encs, acts, |_| None),
+    }
+    // The store's own count, not the fetched lengths — it is what the delta
+    // path's completeness guard compares against, so they must agree.
+    let rows = all.total_rows;
+    let max_at = latest_instant(encs, acts, revs);
+    savi_notice!(
+        "savi: projections {lang} — FULL FOLD of {rows} events ({:?}) — \
+         expected only on a cold start, a rebuild, or an out-of-order batch",
+        started.elapsed()
+    );
+    let projections =
+        state.deck_cache.put(user, lang, deck, aggs, all.max_seq, rows, max_at, now);
+    // Written in the BACKGROUND, never in the request path. Persisting a real
+    // deck is tens of thousands of rows across five tables, and awaiting that
+    // made every cold read wait for the whole write to Supabase before
+    // answering — the Words tab hung for minutes.
+    //
+    // Fire-and-forget is safe precisely because this is a cache: the reader
+    // already has its answer from memory, and if the write is lost the next
+    // cold start just folds from the log again.
+    let (bg_state, bg_user, bg_lang, bg_proj) =
+        (state.clone(), user.to_string(), lang.to_string(), projections.clone());
+    tokio::spawn(async move {
+        persist(&bg_state, &bg_user, &bg_lang, &bg_proj).await;
+    });
+    Ok(projections)
+}
+
+/// Write a fold to `lemma_state` so the next cold start reads rows instead of
+/// replaying the log.
+///
+/// Only on a FULL fold: a delta re-persists the whole projection for a handful
+/// of changed lemmas, which during watching (a drain every ~30 s) would mean
+/// rewriting every row a couple of times a minute. Cold starts are rare, and a
+/// slightly-behind snapshot costs only the delta needed to catch it up — which
+/// the restore path runs anyway.
+///
+/// Failure is logged, never propagated: this is a cache, and a read that
+/// couldn't be saved is still a correct read.
+async fn persist(
+    state: &Arc<AppState>,
+    user: &str,
+    lang: &str,
+    projections: &crate::deck_cache::Projections,
+) {
+    let saved = crate::store::PersistedProjection {
+        rows: crate::lemma_state::slice(&projections.deck, &projections.aggs),
+        folded_through_seq: projections.folded_through_seq,
+        folded_rows: projections.folded_rows,
+        max_occurred_at_ms: projections.max_occurred_at_ms,
+    };
+    let rows = saved.rows.len();
+    let started = std::time::Instant::now();
+    match state
+        .store
+        .lemma_state_save(user, lang, &saved, crate::lemma_state::PROJECTION_VERSION)
+        .await
+    {
+        // Logged on SUCCESS too, not just failure: this write is what turns
+        // the next cold start into a row read instead of a full fold, and it
+        // had never once landed — so "did it persist?" needs an answer that
+        // isn't the absence of an error.
+        Ok(()) => savi_info!(
+            "lemma_state saved {rows} lemmas for {lang} ({:?})",
+            started.elapsed()
+        ),
+        Err(e) => {
+            savi_warn!("lemma_state save failed for {lang} (cache only, read still served): {e}")
+        }
+    }
+}
+
+/// The latest `occurred_at_ms` across all three streams, or `i64::MIN` when
+/// they are empty — the delta path's ordering floor.
+fn latest_instant(
+    encs: &[TokenEncounter],
+    acts: &[LearningAction],
+    revs: &[review::ReviewEvent],
+) -> i64 {
+    encs.iter()
+        .map(|e| e.occurred_at_ms)
+        .chain(acts.iter().map(|a| a.occurred_at_ms))
+        .chain(revs.iter().map(|r| r.occurred_at_ms))
+        .max()
+        .unwrap_or(i64::MIN)
+}
+
+/// The deck fold itself, over streams the caller already holds. Split out of
+/// [`review_deck`] so a handler needing BOTH the deck and the vocab buckets
+/// (`POST /v2/gloss`) pays for one `streams()` fetch instead of two.
+pub(crate) fn deck_over(
+    state: &Arc<AppState>,
+    lang: &str,
+    encs: &[TokenEncounter],
+    revs: &[savi_core::review::ReviewEvent],
+) -> review::Deck {
+    match state.analyzers.get(lang) {
         Some(analyzer) => review::Deck::fold(
             lang,
-            &encs,
-            &revs,
+            encs,
+            revs,
             review::DepthWeights::default(),
             |e: &TokenEncounter| {
                 analyzer.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma)
             },
         ),
-        None => review::Deck::fold(lang, &encs, &revs, review::DepthWeights::default(), |_| None),
-    };
-    Ok(deck)
+        None => review::Deck::fold(lang, encs, revs, review::DepthWeights::default(), |_| None),
+    }
 }
 
 #[derive(Deserialize)]
@@ -868,6 +1237,15 @@ pub struct ReviewSessionQuery {
     /// "comprehension" (default) or "production".
     #[serde(default)]
     mode: Option<String>,
+    /// Overview only: the instant "today" began, epoch ms, for the
+    /// reviewed-today count.
+    ///
+    /// The CLIENT names it, because a local day is a calendar fact and this
+    /// server performs no calendar arithmetic — the same contract `gainsFrom`
+    /// and `/v2/stats/engagement` follow. A UTC day would roll over at 21:00
+    /// for a UTC-3 learner and report an evening session as tomorrow's work.
+    #[serde(default)]
+    reviewed_since_ms: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -885,6 +1263,11 @@ pub struct SessionCardDto {
     lemma: String,
     direction: review::Direction,
     urgency: f64,
+    /// SV-23: drawn by the exploration slice rather than by urgency. The client
+    /// echoes it back as the rating's `selection` so the log records how the
+    /// card was chosen. Serialized always (not skipped when false) — a client
+    /// must be able to tell "urgency" from "field absent, old server".
+    exploration: bool,
     senses: Vec<SessionSenseDto>,
     /// Where the learner last met this word — the FORM they heard and the
     /// line it came from. Absent for a word with no encounter behind it
@@ -897,11 +1280,24 @@ pub struct SessionCardDto {
     /// tier of its own (hard constraint #2) and would only ever cover
     /// encounters recorded after the change. A pointer costs nothing and works
     /// on the whole history.
+    ///
+    /// Kept as `contexts[0]` so a client built against the older contract goes
+    /// on working unchanged; `contexts` is the additive replacement.
     #[serde(skip_serializing_if = "Option::is_none")]
     context: Option<CardContextDto>,
+    /// Every candidate the card could prompt with, already in rotation order
+    /// — the client walks it by view, and never has to know about
+    /// breadth-first ordering or the day seed.
+    ///
+    /// All of them rather than a page: at most 8 per card and 20 cards a
+    /// session, which is ~16 KB before gzip and irrelevant beside the fold
+    /// this response may sit behind. The bound that matters is how many the
+    /// CLIENT resolves to text, since each new episode is a sidecar fetch.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    contexts: Vec<CardContextDto>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct CardContextDto {
     /// The surface as captured: `mía` where the lemma is `mío`.
@@ -925,6 +1321,34 @@ pub struct SessionSenseDto {
     retrievability: f64,
 }
 
+/// Every candidate this card can prompt with, in the order the client should
+/// walk them across successive views.
+///
+/// `offset` selects the starting FORM: one choice per (card, day), stable if
+/// the session is re-fetched, different tomorrow, and independent per card so
+/// a session is not every-word-in-its-first-form. Ordering the whole list
+/// server-side is what keeps the client from having to know about
+/// breadth-first walks or the day seed — it just indexes by view.
+///
+/// The offset MUST come from an avalanching mix, not from `seed ^ hash` as the
+/// first cut had it. `seed` embeds the day number, which increments by one, so
+/// `(day ^ h) % n` is not random across days — it is a low-bit pattern. With 8
+/// forms that is literally `low3(day) ^ low3(h)`, so a card reviewed on an
+/// 8-day interval — an utterly ordinary FSRS interval — opens on the SAME form
+/// every single time, forever, and the learner concludes the rotation does not
+/// work. `mix64` decorrelates the day, so consecutive and regularly-spaced
+/// days pick independently and every form gets an equal share of first views.
+fn card_contexts(variants: &[review::EncounterRef], offset: u64) -> Vec<CardContextDto> {
+    review::rotation_order(variants, offset)
+        .into_iter()
+        .map(|i| CardContextDto {
+            surface: variants[i].surface.clone(),
+            source: variants[i].source.clone(),
+            at_ms: variants[i].at_ms,
+        })
+        .collect()
+}
+
 /// Trailing window for the review-throughput estimate (days).
 const THROUGHPUT_WINDOW_DAYS: i64 = 14;
 /// Cold-start reviews/day before any history exists.
@@ -946,7 +1370,8 @@ pub async fn get_review_session(
         Some("production") => review::Direction::Production,
         Some(other) => return Err(ApiError::bad_request(format!("unknown mode: {other}"))),
     };
-    let deck = review_deck(&state, &user, &lang).await?;
+    let projections = review_deck(&state, &user, &lang).await?;
+    let deck = &projections.deck;
     let now = savi_core::event::now_ms();
     let throughput = deck.throughput_per_day(now, THROUGHPUT_WINDOW_DAYS, DEFAULT_THROUGHPUT);
     // Session identity doubles as the vicinity-shuffle seed: same day + same
@@ -954,9 +1379,21 @@ pub async fn get_review_session(
     let seed = (now.div_euclid(86_400_000) as u64) ^ fxhash(&user);
     let cards = {
         let deck_ref = &deck;
-        review::assemble_session(deck_ref, mode, size, now, throughput, seed, |lemma| {
-            review::is_probable_proper_noun(deck_ref, lemma)
-        })
+        // The exploration slice (SV-23): 10% of the session is drawn uniformly
+        // rather than by urgency, so the log contains a subsample that was NOT
+        // selected by the scheduler's own beliefs. Without it every rating is
+        // conditioned on the model being validated, and no amount of
+        // accumulated data can check whether those beliefs are right.
+        review::assemble_session(
+            deck_ref,
+            mode,
+            size,
+            now,
+            throughput,
+            seed,
+            review::EXPLORATION_SHARE,
+            |lemma| review::is_probable_proper_noun(deck_ref, lemma),
+        )
     };
     let (backlog_size, _) = review::urgency_histogram(&deck, mode, now, throughput, 1, |lemma| {
         review::is_probable_proper_noun(&deck, lemma)
@@ -986,34 +1423,16 @@ pub async fn get_review_session(
         if senses.is_empty() {
             continue; // a word whose only sense had no label and no generator
         }
-        // Rotate which FORM prompts this card: one per card per session,
-        // stable if the session is re-fetched, different tomorrow, and rotating
-        // independently per card so a session is not every-word-in-its-1st-form.
-        //
-        // The index MUST come from an avalanching mix, not from `seed ^ hash`
-        // as the first cut had it. `seed` embeds the day number, which
-        // increments by one, so `(day ^ h) % n` is not random across days — it
-        // is a low-bit pattern. With 8 variants that is literally
-        // `low3(day) ^ low3(h)`, so a card reviewed on an 8-day interval —
-        // an utterly ordinary FSRS interval — lands on the SAME form every
-        // single time, forever. The learner would see one surface and conclude
-        // the rotation does not work. `mix64` decorrelates the day, so
-        // consecutive and regularly-spaced days pick independently and every
-        // form gets an equal share of early reviews.
-        let context = deck.encountered_as.get(&card.lemma).and_then(|variants| {
-            let pick = mix64(seed ^ fxhash(&card.lemma)) as usize % variants.len().max(1);
-            variants.get(pick)
-        }).map(|e| CardContextDto {
-            surface: e.surface.clone(),
-            source: e.source.clone(),
-            at_ms: e.at_ms,
-        });
+        let variants = deck.encountered_as.get(&card.lemma).map(Vec::as_slice).unwrap_or(&[]);
+        let contexts = card_contexts(variants, mix64(seed ^ fxhash(&card.lemma)));
         dtos.push(SessionCardDto {
             lemma: card.lemma,
             direction: card.direction,
             urgency: card.urgency,
+            exploration: card.exploration,
             senses,
-            context,
+            context: contexts.first().cloned(),
+            contexts,
         });
     }
 
@@ -1067,6 +1486,12 @@ pub struct ReviewOverviewResponse {
     /// showing "N days to clear at your current pace" would state a
     /// fabrication with full confidence to someone who has never reviewed.
     throughput_is_default: bool,
+    /// DISTINCT words graded since `reviewedSinceMs`. `None` when the client
+    /// sent no instant — absent rather than 0, because "you reviewed nothing"
+    /// and "you didn't say when today started" are different statements and
+    /// only one of them is about the learner.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reviewed_since: Option<i64>,
     generated_at: i64,
 }
 
@@ -1087,7 +1512,8 @@ pub async fn get_review_overview(
         Some("production") => review::Direction::Production,
         Some(other) => return Err(ApiError::bad_request(format!("unknown mode: {other}"))),
     };
-    let deck = review_deck(&state, &user, &lang).await?;
+    let projections = review_deck(&state, &user, &lang).await?;
+    let deck = &projections.deck;
     let now = savi_core::event::now_ms();
     let measured = deck.measured_throughput_per_day(now, THROUGHPUT_WINDOW_DAYS);
     let throughput = measured.unwrap_or(DEFAULT_THROUGHPUT);
@@ -1095,11 +1521,18 @@ pub async fn get_review_overview(
         review::urgency_histogram(&deck, mode, now, throughput, OVERVIEW_BINS, |lemma| {
             review::is_probable_proper_noun(&deck, lemma)
         });
+    // Clamped to `now`: a future "today" would count nothing and read as "you
+    // have done no work", which is a lie told by a clock skew.
+    let reviewed_since = match q.reviewed_since_ms.map(|at| at.min(now)) {
+        Some(since) => state.store.reviewed_lemmas_since(&user, &lang, since).await.ok(),
+        None => None,
+    };
     Ok(Json(ReviewOverviewResponse {
         backlog_size,
         histogram,
         throughput_per_day: throughput,
         throughput_is_default: measured.is_none(),
+        reviewed_since,
         generated_at: now,
     }))
 }
@@ -1201,6 +1634,7 @@ pub async fn get_words_list(
     Path(lang): Path<String>,
     axum::extract::Query(q): axum::extract::Query<WordListQuery>,
 ) -> ApiResult<Json<WordListResponse>> {
+    let handler_started = std::time::Instant::now();
     let limit = q.limit.unwrap_or(20).clamp(1, 200);
     let offset = q.offset.unwrap_or(0);
     let bucket_filter = match q.bucket.as_deref() {
@@ -1215,24 +1649,21 @@ pub async fn get_words_list(
         return Err(ApiError::bad_request(format!("unknown sort: {sort}")));
     }
 
-    let (encs, acts, reviews) = state.store.streams(&user, &lang).await?;
-    let analyzer = state.analyzers.get(&lang);
-    let lemmatize = |e: &TokenEncounter| match &analyzer {
-        Some(a) => a.reportable_lemmas(&e.surface).into_iter().next().map(|t| t.lemma),
-        None => None,
-    };
+    // SV-26: one shared fold serves BOTH halves this endpoint needs — the
+    // vocab inventory and the FSRS deck — instead of replaying the user's
+    // whole history twice per page load.
+    let projections = projections(&state, &user, &lang).await?;
+    let deck = &projections.deck;
 
-    let mut rows_src = savi_core::vocab::inventory_over(&lang, &encs, &acts, lemmatize);
+    let mut rows_src = savi_core::vocab::inventory_from_aggs(&projections.aggs);
 
     let now = now_ms();
-    let deck =
-        review::Deck::fold(&lang, &encs, &reviews, review::DepthWeights::default(), lemmatize);
     let throughput = deck.throughput_per_day(now, THROUGHPUT_WINDOW_DAYS, DEFAULT_THROUGHPUT);
     let standings =
-        review::word_standings(&deck, review::Direction::Comprehension, now, throughput, |lemma| {
-            review::is_probable_proper_noun(&deck, lemma)
+        review::word_standings(deck, review::Direction::Comprehension, now, throughput, |lemma| {
+            review::is_probable_proper_noun(deck, lemma)
         });
-    let proficiency = review::proficiency_map(&deck, now);
+    let proficiency = review::proficiency_map(deck, now);
     // The same read-time promotion the coverage chart applies, for the same
     // reason: buckets classify on explicit evidence only, so without it a word
     // the scheduler considers finished still reads as "learning" here.
@@ -1299,6 +1730,7 @@ pub async fn get_words_list(
 
     let total = rows.len();
     let words = rows.into_iter().skip(offset).take(limit).collect();
+    savi_info!("words/list {lang} — served in {:?}", handler_started.elapsed());
     Ok(Json(WordListResponse { words, total, offset, limit, generated_at: now }))
 }
 
@@ -1321,7 +1753,8 @@ pub async fn get_words_proficiency(
     AuthUser(user): AuthUser,
     Path(lang): Path<String>,
 ) -> ApiResult<Json<ProficiencyResponse>> {
-    let deck = review_deck(&state, &user, &lang).await?;
+    let projections = review_deck(&state, &user, &lang).await?;
+    let deck = &projections.deck;
     let now = savi_core::event::now_ms();
     Ok(Json(ProficiencyResponse {
         proficiency: review::proficiency_map(&deck, now),
@@ -1333,59 +1766,136 @@ pub async fn get_words_proficiency(
 mod rotation_tests {
     use super::*;
 
+    /// `forms` distinct surfaces, `lines` sentences each — the shape
+    /// `Deck::encountered_as` stores: grouped by surface, newest first.
+    fn variants(forms: usize, lines: usize) -> Vec<review::EncounterRef> {
+        let mut v = Vec::new();
+        for f in 0..forms {
+            for l in 0..lines {
+                v.push(review::EncounterRef {
+                    surface: format!("form{f}"),
+                    source: Some(format!("episode:E:line:{f}-{l}")),
+                    at_ms: 1_700_000_000_000 + (f * 10 + l) as i64,
+                });
+            }
+        }
+        v
+    }
+
+    fn opens_on(vs: &[review::EncounterRef], offset: u64) -> String {
+        card_contexts(vs, offset)[0].surface.clone()
+    }
+
     /// The form a card prompts with must actually vary across the days a card
     /// is REVIEWED on — which are spaced, not consecutive.
     ///
     /// The first implementation used `(seed ^ hash) % n` directly. `seed`
-    /// embeds the day number, so with 8 variants the index was
+    /// embeds the day number, so with 8 forms the index was
     /// `low3(day) ^ low3(hash)` — and a card on an 8-day interval (an entirely
     /// ordinary FSRS interval) drew the SAME form at every single review,
-    /// forever. This test fails loudly on that.
+    /// forever. This test fails loudly on that. Still load-bearing now that
+    /// the offset picks the STARTING form rather than the only one.
     #[test]
     fn form_rotation_does_not_alias_with_regular_review_intervals() {
         let lemma_hash = fxhash("mío");
-        for variants in [2usize, 3, 4, 5, 8] {
+        for forms in [2usize, 3, 4, 5, 8] {
+            let vs = variants(forms, 2);
             for interval in [1i64, 2, 3, 4, 6, 7, 8, 12, 16, 21, 32, 64] {
-                let picks: std::collections::HashSet<usize> = (0..24)
+                let opened: std::collections::HashSet<String> = (0..24)
                     .map(|r| {
                         let day = 20_000 + r * interval;
                         let seed = (day as u64) ^ fxhash("user-abc");
-                        mix64(seed ^ lemma_hash) as usize % variants
+                        opens_on(&vs, mix64(seed ^ lemma_hash))
                     })
                     .collect();
                 assert!(
-                    picks.len() > 1,
-                    "{variants} variants reviewed every {interval}d always drew form {:?}",
-                    picks
+                    opened.len() > 1,
+                    "{forms} forms reviewed every {interval}d always opened on {opened:?}"
                 );
             }
         }
     }
 
-    /// Over many cards the forms must be drawn about equally — no form should
-    /// be systematically favoured with the earlier (and thus more frequent)
+    /// Over many cards the forms must open about equally — no form should be
+    /// systematically favoured with the earlier (and thus more frequent)
     /// reviews.
     #[test]
     fn form_rotation_is_evenly_distributed() {
-        let variants = 4usize;
-        let mut counts = vec![0usize; variants];
+        let vs = variants(4, 3);
+        let mut counts: HashMap<String, usize> = HashMap::new();
         for lemma in 0..4000 {
             let seed = 20_000u64 ^ fxhash("user-abc");
-            counts[mix64(seed ^ fxhash(&format!("lemma{lemma}"))) as usize % variants] += 1;
+            *counts
+                .entry(opens_on(&vs, mix64(seed ^ fxhash(&format!("lemma{lemma}")))))
+                .or_default() += 1;
         }
-        let expected = 4000 / variants;
-        for (i, &c) in counts.iter().enumerate() {
+        assert_eq!(counts.len(), 4, "every form must open some card");
+        let expected = 4000 / 4;
+        for (form, &c) in &counts {
             let drift = (c as i64 - expected as i64).abs();
-            assert!(drift < expected as i64 / 5, "form {i} drew {c}, expected ~{expected}");
+            assert!(drift < expected as i64 / 5, "{form} opened {c}, expected ~{expected}");
         }
     }
 
     /// Re-fetching the same session must not reshuffle the prompt.
     #[test]
     fn form_rotation_is_stable_within_a_session() {
+        let vs = variants(3, 2);
         let seed = 20_000u64 ^ fxhash("user-abc");
-        let once = mix64(seed ^ fxhash("mío")) as usize % 8;
-        assert_eq!(once, mix64(seed ^ fxhash("mío")) as usize % 8);
+        let key = |cs: Vec<CardContextDto>| -> Vec<(String, Option<String>)> {
+            cs.into_iter().map(|c| (c.surface, c.source)).collect()
+        };
+        let once = key(card_contexts(&vs, mix64(seed ^ fxhash("mío"))));
+        let twice = key(card_contexts(&vs, mix64(seed ^ fxhash("mío"))));
+        assert_eq!(once, twice, "the whole rotation is stable, not just its head");
+    }
+
+    /// The point of serving a list: the learner's SECOND view of a card in one
+    /// sitting is a different word shape, not the same shape in another
+    /// sentence.
+    #[test]
+    fn successive_contexts_walk_distinct_forms() {
+        let vs = variants(3, 3);
+        let cs = card_contexts(&vs, 0);
+        assert_eq!(cs.len(), vs.len(), "every candidate reaches the client");
+        let first_three: Vec<_> = cs[..3].iter().map(|c| c.surface.as_str()).collect();
+        let distinct: std::collections::HashSet<_> = first_three.iter().collect();
+        assert_eq!(distinct.len(), 3, "all three forms before any repeat: {first_three:?}");
+    }
+
+    /// `contexts` is additive: `context` stays as its head so a client built
+    /// against the old contract keeps working, and the two can never disagree
+    /// about what the card opens on.
+    #[test]
+    fn the_legacy_context_field_is_the_first_rotation_entry() {
+        let contexts = card_contexts(&variants(3, 2), 5);
+        let card = SessionCardDto {
+            lemma: "mío".into(),
+            direction: review::Direction::Comprehension,
+            urgency: 1.0,
+            exploration: false,
+            senses: Vec::new(),
+            context: contexts.first().cloned(),
+            contexts,
+        };
+        let json = serde_json::to_value(&card).expect("serialize");
+        assert_eq!(json["context"], json["contexts"][0], "old and new clients must agree");
+
+        // A word that reached a card through an import has no encounter behind
+        // it, and must not serialise an empty rotation the client would then
+        // have to distinguish from "no context at all".
+        let bare = SessionCardDto {
+            lemma: "mío".into(),
+            direction: review::Direction::Comprehension,
+            urgency: 1.0,
+            exploration: false,
+            senses: Vec::new(),
+            context: None,
+            contexts: Vec::new(),
+        };
+        let json = serde_json::to_value(&bare).expect("serialize");
+        assert!(json.get("context").is_none(), "no context key when there is none");
+        assert!(json.get("contexts").is_none(), "no contexts key either");
     }
 }
 
