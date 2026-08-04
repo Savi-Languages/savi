@@ -1804,4 +1804,59 @@ mod tests {
         assert_eq!(std::fs::read(&session.segments[0].path).unwrap(), b"today");
         assert_eq!(std::fs::read(&session.segments[1].path).unwrap(), b"tomorrow");
     }
+
+    /// An episode half-recorded by an OLDER daemon resumes safely.
+    ///
+    /// Its `manifest.json` has no `segmentGeneration` (and no `audio` /
+    /// `browser`) at all. Those default to 0 / absent, so the existing segments
+    /// keep their verbatim ids — and the resume still bumps the generation, so
+    /// the second sitting cannot land on top of the first. That is the whole
+    /// point: the users who need this fix are the ones with a half-recorded
+    /// episode already on disk.
+    #[test]
+    fn a_manifest_from_before_generations_resumes_without_colliding() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join(".capture").join("netflix_old");
+        std::fs::create_dir_all(&dir).unwrap();
+        // Exactly what a pre-0.44.4 daemon wrote: no audio, no browser, no
+        // segmentGeneration.
+        std::fs::write(
+            dir.join("manifest.json"),
+            r#"{
+              "episodeId": "netflix:old",
+              "captureId": "netflix_old",
+              "show": "Old Show",
+              "showId": null,
+              "title": "Ep",
+              "lang": "es",
+              "subtitles": null,
+              "segments": [
+                { "segmentId": "s0", "mediaTimeMs": 0, "rate": 1.0, "bytes": 5, "file": "s0.wav" }
+              ]
+            }"#,
+        )
+        .unwrap();
+        std::fs::write(dir.join("s0.wav"), b"first").unwrap();
+
+        let mgr = manager_at(tmp.path());
+        let id = mgr
+            .start("netflix:old".into(), None, None, None, None, Some(true), None)
+            .unwrap();
+
+        // The second sitting's segmenter restarts at s0 — and must not land on
+        // the first sitting's segment.
+        let (key, path) = mgr.begin_local_segment(&id, "s0", 1_122_000, 1.0).unwrap();
+        assert_eq!(key, "g1-s0", "the resume namespaced it");
+        assert_eq!(mgr.client_segment_id(&id, &key), "s0", "…but the client still says s0");
+
+        let session = mgr.take(&id).unwrap();
+        assert_eq!(session.segments.len(), 2);
+        let old = session.segments.iter().find(|s| s.segment_id == "s0").unwrap();
+        assert_eq!(old.media_time_ms, 0, "the old segment kept its stamp");
+        assert_eq!(std::fs::read(&old.path).unwrap(), b"first", "and its audio");
+        let new = session.segments.iter().find(|s| s.segment_id == "g1-s0").unwrap();
+        assert_eq!(new.media_time_ms, 1_122_000);
+        assert_ne!(new.path, old.path);
+        assert_ne!(new.path, path.with_file_name("s0.wav"));
+    }
 }
