@@ -16,6 +16,7 @@ import {
   episodeLabel,
   showGroups,
 } from "../lib/episodeDisplay";
+import { singleEpisodeId } from "../lib/showLibrary";
 import PageHeader from "./PageHeader";
 import { formatDuration } from "../lib/format";
 import { describeError } from "../lib/api";
@@ -80,24 +81,35 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
   const langEpisodes = merged.filter((ep) => ep.lang == null || ep.lang === lang);
 
   // Scope comes from the route: a show key (the shows grid is the navigation
-  // now — the old in-page dropdown duplicated it and is gone), "" for the
-  // loose episodes that belong to no show, or undefined for everything.
-  // Grouping keys on the STABLE platform show id where known (display names
-  // drift with the streaming profile's UI language), with sanitized-folder
-  // fallback + aliasing so pre-showId and Drive copies land together.
+  // now — the old in-page dropdown duplicated it and is gone), an
+  // `episode:<id>` key for a single-episode card (a film or a flat legacy
+  // capture — the grid draws those as cards of their own), "" for the legacy
+  // loose-episodes view, or undefined for everything. Grouping keys on the
+  // STABLE platform show id where known (display names drift with the
+  // streaming profile's UI language), with sanitized-folder fallback +
+  // aliasing so pre-showId and Drive copies land together.
   const groups = showGroups(langEpisodes);
-  const inShow = showKey !== undefined && showKey !== "";
-  const headerTitle = inShow
-    ? (groups.options.find(([key]) => key === showKey)?.[1] ?? "Episodes")
-    : showKey === ""
-      ? "Loose episodes"
-      : "Episodes";
+  const singleId = singleEpisodeId(showKey);
+  const single = singleId !== undefined ? langEpisodes.find((ep) => ep.id === singleId) : undefined;
+  const inShow = showKey !== undefined && showKey !== "" && singleId === undefined;
+  const headerTitle =
+    singleId !== undefined
+      ? single !== undefined
+        ? displayTitle(single)
+        : "Episodes"
+      : inShow
+        ? (groups.options.find(([key]) => key === showKey)?.[1] ?? "Episodes")
+        : showKey === ""
+          ? "Loose episodes"
+          : "Episodes";
   const visibleEpisodes = (
-    inShow
-      ? langEpisodes.filter((ep) => groups.keyFor(ep) === showKey)
-      : showKey === ""
-        ? langEpisodes.filter((ep) => groups.keyFor(ep) === null)
-        : langEpisodes
+    singleId !== undefined
+      ? langEpisodes.filter((ep) => ep.id === singleId)
+      : inShow
+        ? langEpisodes.filter((ep) => groups.keyFor(ep) === showKey)
+        : showKey === ""
+          ? langEpisodes.filter((ep) => groups.keyFor(ep) === null)
+          : langEpisodes
   )
     // "Latest episodes first" (the spec): newest episode number first — see
     // compareEpisodesLatestFirst for why file dates can't be trusted to lead.

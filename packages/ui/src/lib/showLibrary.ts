@@ -13,7 +13,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAppLang } from "./appLang";
 import { useAudioSync } from "./audioSyncSettings";
-import { showGroups } from "./episodeDisplay";
+import { displayTitle, showGroups } from "./episodeDisplay";
 import {
   loadDriveLibrary,
   mergeLibrary,
@@ -37,9 +37,9 @@ export interface ShowEntry {
 }
 
 export interface ShowLibrary {
+  /** Every card the grid draws — multi-episode shows AND single-episode cards
+   *  for films/flat captures. Nothing is "loose": see buildShowLibrary. */
   shows: ShowEntry[];
-  /** Episodes with no show at all (flat/legacy ids). */
-  ungrouped: LibraryEpisode[];
   /** Every episode in the current language, flat — grouped or not. The
    *  reviewer needs this to resolve `episode:<id>:line:<n>` provenance back to
    *  a subtitle line, which is a lookup by id and cares nothing for shows. */
@@ -49,6 +49,69 @@ export interface ShowLibrary {
    *  from "the daemon is down". */
   unwired: boolean;
   error: string | null;
+}
+
+/** The synthetic card key for an episode that belongs to no show — a film, or
+ *  a flat legacy capture. Prefixed so it can never collide with a real group
+ *  key (a platform showId or a show folder). */
+const SINGLE_EPISODE_PREFIX = "episode:";
+
+/** The episode id behind a synthetic single-episode card key, or undefined
+ *  for a real show key (and the legacy ""/undefined loose sentinels). */
+export function singleEpisodeId(showKey: string | undefined): string | undefined {
+  if (showKey === undefined || !showKey.startsWith(SINGLE_EPISODE_PREFIX)) return undefined;
+  const id = showKey.slice(SINGLE_EPISODE_PREFIX.length);
+  return id.length > 0 ? id : undefined;
+}
+
+/**
+ * Group episodes into the cards the shows grid draws. Series group by show as
+ * ever; an episode with NO show — a film (the daemon's "Unknown Show"
+ * placeholder folder) or a flat legacy id — becomes its own single-episode
+ * card titled by the episode, rather than sinking into a loose-episodes
+ * bucket. A film is a first-class thing the user watched; "loose" was a
+ * storage detail, not a fact about it.
+ */
+export function buildShowLibrary(inLang: LibraryEpisode[]): { shows: ShowEntry[] } {
+  const groups = showGroups(inLang);
+
+  const byKey = new Map<string, LibraryEpisode[]>();
+  const ungrouped: LibraryEpisode[] = [];
+  for (const ep of inLang) {
+    const key = groups.keyFor(ep);
+    if (key === null) {
+      ungrouped.push(ep);
+      continue;
+    }
+    const list = byKey.get(key);
+    if (list) list.push(ep);
+    else byKey.set(key, [ep]);
+  }
+
+  const shows: ShowEntry[] = [...byKey.entries()].map(([key, eps]) => {
+    const sorted = [...eps].sort((a, b) =>
+      byNewest({ newestAtMs: a.createdAtMs ?? null }, { newestAtMs: b.createdAtMs ?? null }),
+    );
+    return {
+      key,
+      label: groups.labelFor(sorted[0]) ?? key,
+      episodeCount: eps.length,
+      newestAtMs: sorted[0].createdAtMs ?? null,
+      cover: sorted[0],
+    };
+  });
+  for (const ep of ungrouped) {
+    shows.push({
+      key: `${SINGLE_EPISODE_PREFIX}${ep.id}`,
+      label: displayTitle(ep),
+      episodeCount: 1,
+      newestAtMs: ep.createdAtMs ?? null,
+      cover: ep,
+    });
+  }
+  shows.sort((a, b) => byNewest(a, b) || a.label.localeCompare(b.label));
+
+  return { shows };
 }
 
 /** Newest first, with an undated episode sorting last rather than first — a
@@ -152,39 +215,11 @@ export function useShowLibrary(): ShowLibrary {
     // Episodes with no language yet are shown under every language — they're
     // tagged on first open, and hiding them would make them unreachable.
     const inLang = merged.filter((ep) => ep.lang == null || ep.lang === lang);
-    const groups = showGroups(inLang);
-
-    const byKey = new Map<string, LibraryEpisode[]>();
-    const ungrouped: LibraryEpisode[] = [];
-    for (const ep of inLang) {
-      const key = groups.keyFor(ep);
-      if (key === null) {
-        ungrouped.push(ep);
-        continue;
-      }
-      const list = byKey.get(key);
-      if (list) list.push(ep);
-      else byKey.set(key, [ep]);
-    }
-
-    const shows: ShowEntry[] = [...byKey.entries()].map(([key, eps]) => {
-      const sorted = [...eps].sort((a, b) =>
-        byNewest({ newestAtMs: a.createdAtMs ?? null }, { newestAtMs: b.createdAtMs ?? null }),
-      );
-      return {
-        key,
-        label: groups.labelFor(sorted[0]) ?? key,
-        episodeCount: eps.length,
-        newestAtMs: sorted[0].createdAtMs ?? null,
-        cover: sorted[0],
-      };
-    });
-    shows.sort((a, b) => byNewest(a, b) || a.label.localeCompare(b.label));
+    const { shows } = buildShowLibrary(inLang);
 
     // Both halves must answer before an empty library is believable.
     return {
       shows,
-      ungrouped,
       episodes: inLang,
       loading: local === null || driveEps === null,
       unwired,

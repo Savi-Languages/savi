@@ -55,6 +55,9 @@ pub enum AmbientEvent {
 const CHANNEL_CAP: usize = 256;
 const DEFAULT_POLL: Duration = Duration::from_millis(20);
 const DEFAULT_RESCAN: Duration = Duration::from_secs(3);
+/// How much audio the deepest focused queue may hold before empty laggard
+/// queues are treated as silent — bounds the stall a dead tap can cause.
+const FOCUS_LAGGARD_MS: u64 = 500;
 
 enum Mode {
     Ambient,
@@ -76,6 +79,20 @@ struct HubInner {
     /// the chunk channel was full at focus/unfocus time.
     ambient_ctrl: std::collections::VecDeque<AmbientEvent>,
     focus_tx: Option<SyncSender<AudioChunk>>,
+    /// Per-tap sample queues for the focused MIX (keyed by process id).
+    ///
+    /// Focused mode can legitimately hold several taps at once — two Chrome
+    /// instances are two audio-service processes in the same bundle family,
+    /// and a Chrome that played anything earlier keeps delivering zero
+    /// buffers all day. Forwarding each tap's chunks into one channel
+    /// CONCATENATES the streams: ~100 ms of movie, ~100 ms of the other
+    /// tap's silence, repeating — the comb that shredded a real capture.
+    /// So the focused route sums the family sample-wise (what a mixer does):
+    /// silence contributes zeros, simultaneous audio genuinely mixes.
+    focus_pending: HashMap<u32, std::collections::VecDeque<f32>>,
+    /// Sample rate of the focused mix — first-seen wins; every family tap
+    /// hears the same output device, so rates agree in practice.
+    focus_rate: Option<u32>,
     rescan_now: bool,
     thread_started: bool,
     stopped: bool,
@@ -107,6 +124,8 @@ impl TapHub {
                 ambient_tx: None,
                 ambient_ctrl: std::collections::VecDeque::new(),
                 focus_tx: None,
+                focus_pending: HashMap::new(),
+                focus_rate: None,
                 rescan_now: false,
                 thread_started: false,
                 stopped: false,
@@ -163,6 +182,8 @@ impl TapHub {
             let mut inner = self.inner.lock().unwrap();
             inner.mode = Mode::Focused { prefixes };
             inner.focus_tx = Some(tx);
+            inner.focus_pending.clear();
+            inner.focus_rate = None;
             inner.ambient_ctrl.push_back(AmbientEvent::Paused);
             // Tear down non-matching taps NOW (their audio must not leak into
             // the focused stream), then attach matching processes.
@@ -194,6 +215,8 @@ impl TapHub {
         let mut inner = self.inner.lock().unwrap();
         inner.mode = Mode::Ambient;
         inner.focus_tx = None;
+        inner.focus_pending.clear();
+        inner.focus_rate = None;
         inner.rescan_now = true; // re-attach every emitter promptly
         inner.ambient_ctrl.push_back(AmbientEvent::Resumed);
     }
@@ -320,8 +343,27 @@ impl TapHub {
                 };
                 got = true;
                 if focused {
-                    if let Some(tx) = &inner.focus_tx {
-                        let _ = tx.try_send(chunk); // engine stalled → drop
+                    // Queue for the MIX below — see `focus_pending`. Never
+                    // forward a single tap's chunk directly: with two family
+                    // taps live (two Chrome instances), direct forwarding
+                    // interleaves one tap's silence into the other's audio.
+                    if inner.focus_rate.is_none() {
+                        inner.focus_rate = Some(chunk.sample_rate_hz);
+                    }
+                    if inner.focus_rate == Some(chunk.sample_rate_hz) {
+                        inner
+                            .focus_pending
+                            .entry(tap.handle.id)
+                            .or_default()
+                            .extend(chunk.samples.iter().copied());
+                    } else {
+                        // Rate disagreement should be impossible (every family
+                        // tap hears the same output device); dropping loudly
+                        // beats writing a wav at the wrong rate.
+                        eprintln!(
+                            "savi: tap {} rate {} != mix rate {:?} — chunk dropped",
+                            tap.handle.bundle_id, chunk.sample_rate_hz, inner.focus_rate
+                        );
                     }
                 } else if ambient_gated {
                     // Undelivered ctrl ahead of us — dropping beats reordering.
@@ -336,11 +378,84 @@ impl TapHub {
                 }
             }
         }
+        if focused {
+            Self::emit_focused_mix(inner);
+        }
         if drop_ambient {
             inner.ambient_tx = None;
             inner.ambient_ctrl.clear();
         }
         got
+    }
+
+    /// Sum the queued family-tap samples and send one mixed chunk downstream.
+    ///
+    /// Emits the span every LIVE tap has delivered (the queues' common
+    /// prefix), so streams stay time-aligned. A tap that stops delivering
+    /// (its process died mid-session) would stall that minimum forever, so
+    /// once the deepest queue holds more than [`FOCUS_LAGGARD_MS`] the empty
+    /// laggards are treated as silent and the mix moves on — the rescan
+    /// removes dead taps within a few seconds.
+    fn emit_focused_mix(inner: &mut HubInner) {
+        let Some(rate) = inner.focus_rate else { return };
+
+        // Queues for taps that no longer exist would count toward the minimum
+        // forever; forget them.
+        let live: std::collections::HashSet<u32> = inner.taps.keys().copied().collect();
+        inner.focus_pending.retain(|id, _| live.contains(id));
+        if inner.focus_pending.is_empty() {
+            return;
+        }
+
+        let laggard_samples = (rate as usize * FOCUS_LAGGARD_MS as usize) / 1_000;
+        let min = inner.focus_pending.values().map(|q| q.len()).min().unwrap_or(0);
+        let max = inner.focus_pending.values().map(|q| q.len()).max().unwrap_or(0);
+        let take = if min > 0 {
+            min
+        } else if max >= laggard_samples {
+            // Only non-empty queues participate; the silent laggard is zeros.
+            inner.focus_pending.values().map(|q| q.len()).filter(|&n| n > 0).min().unwrap_or(0)
+        } else {
+            0
+        };
+        if take == 0 {
+            return;
+        }
+
+        let mut mixed = vec![0.0f32; take];
+        // Attribution for the "recording from …" surface: whoever carried the
+        // most energy in this span.
+        let mut loudest: Option<(f32, u32)> = None;
+        for (id, queue) in inner.focus_pending.iter_mut() {
+            if queue.is_empty() {
+                continue;
+            }
+            let mut energy = 0.0f32;
+            for slot in mixed.iter_mut().take(queue.len().min(take)) {
+                // take() bounds the pops; a non-empty queue shorter than
+                // `take` cannot happen when min > 0, and contributes what it
+                // has on the laggard path.
+                if let Some(s) = queue.pop_front() {
+                    *slot += s;
+                    energy += s * s;
+                }
+            }
+            if loudest.is_none_or(|(e, _)| energy > e) {
+                loudest = Some((energy, *id));
+            }
+        }
+
+        let source_app = loudest
+            .and_then(|(_, id)| inner.taps.get(&id))
+            .map(|tap| tap.handle.bundle_id.clone());
+        if let Some(tx) = &inner.focus_tx {
+            let _ = tx.try_send(AudioChunk {
+                samples: mixed,
+                sample_rate_hz: rate,
+                source_app,
+                captured_at_ms: savi_core::event::now_ms(),
+            }); // engine stalled → drop
+        }
     }
 }
 
@@ -589,6 +704,83 @@ mod tests {
         wait_for("chrome to attach via rescan", || focus.try_chunk().is_some());
         drop(focus);
         f.hub.shutdown();
+    }
+
+    #[test]
+    fn focus_mixes_family_taps_instead_of_interleaving_their_streams() {
+        // Two Chrome INSTANCES → two audio-service processes with the same
+        // bundle family. One plays the movie; the other is a silent
+        // registered audio client whose IOProc keeps delivering zero-buffers
+        // (a Chrome that played anything earlier stays registered all day).
+        // Concatenating both streams into the capture channel interleaves
+        // ~100 ms of audio with ~100 ms of silence — the comb that shredded a
+        // real movie capture. Focused capture must MIX the family instead:
+        // sum(movie, zeros) = movie, contiguous.
+        let spawner: TapSpawner = Box::new(move |handle| {
+            let value = if handle.id == 2 { 0.25 } else { 0.0 };
+            Ok(Box::new(ValueTap { value, running: false }))
+        });
+        let enumerator: ProcessEnumerator = Box::new(|| {
+            vec![
+                ProcessHandle { id: 2, bundle_id: "com.google.Chrome.helper".into() },
+                ProcessHandle { id: 3, bundle_id: "com.google.Chrome.helper".into() },
+            ]
+        });
+        let hub = TapHub::new_with_intervals(
+            spawner,
+            enumerator,
+            Duration::from_millis(2),
+            Duration::from_millis(25),
+        );
+
+        let focus = hub.focus(crate::tap::browser_prefixes(None)).unwrap();
+        let mut chunks = 0;
+        let mut samples = 0usize;
+        wait_for("mixed focused audio", || {
+            while let Some(chunk) = focus.try_chunk() {
+                assert!(
+                    chunk.samples.iter().all(|s| (s - 0.25).abs() < 1e-6),
+                    "a silent family tap leaked into the capture stream: {:?}",
+                    &chunk.samples[..4.min(chunk.samples.len())]
+                );
+                chunks += 1;
+                samples += chunk.samples.len();
+            }
+            chunks >= 10
+        });
+        assert!(samples > 0);
+        hub.shutdown();
+    }
+
+    /// Endless source emitting a constant sample value — a stand-in for "the
+    /// movie" (non-zero) vs "a silent registered audio client" (zero).
+    struct ValueTap {
+        value: f32,
+        running: bool,
+    }
+
+    impl CaptureSource for ValueTap {
+        fn name(&self) -> &'static str {
+            "value-tap"
+        }
+        fn start(&mut self) -> Result<(), CaptureError> {
+            self.running = true;
+            Ok(())
+        }
+        fn stop(&mut self) {
+            self.running = false;
+        }
+        fn poll_chunk(&mut self) -> Option<AudioChunk> {
+            if !self.running {
+                return None;
+            }
+            Some(AudioChunk {
+                samples: vec![self.value; 100],
+                sample_rate_hz: 16_000,
+                source_app: Some("com.google.Chrome.helper".into()),
+                captured_at_ms: 0,
+            })
+        }
     }
 
     #[test]

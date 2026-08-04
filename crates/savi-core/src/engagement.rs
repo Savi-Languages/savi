@@ -116,6 +116,44 @@ impl ActivityKind {
     ];
 }
 
+/// The gloss environment a session ran under — the free-choice axis the
+/// [`ActivityKind`] depth ladder can't express (SV-30 follow-up: measured WPM).
+/// Session-level by design: within one glossed watch session individual tokens
+/// still split bare/glossed per the recall threshold, so this records the
+/// *mode*, not any token's outcome. `None` where the axis is meaningless
+/// (ambient, flashcard) and on all history.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GlossMode {
+    /// No automatic gloss labels — subtitles unaided (hover may still occur).
+    Bare,
+    /// Auto-gloss labels were enabled for the session.
+    Glossed,
+    /// Forward-compat: a mode this build doesn't know. Parses without failing
+    /// the batch; [`EngagementSession::sanitize`] normalizes it to `None`, so
+    /// it is never stored.
+    #[serde(other)]
+    Unknown,
+}
+
+impl GlossMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            GlossMode::Bare => "bare",
+            GlossMode::Glossed => "glossed",
+            GlossMode::Unknown => "unknown",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "bare" => GlossMode::Bare,
+            "glossed" => GlossMode::Glossed,
+            _ => return None,
+        })
+    }
+}
+
 /// A contiguous block of actively-engaged learning time.
 ///
 /// `engaged_ms` is *accrued* time, not the wall span — a 5-minute block during
@@ -150,6 +188,21 @@ pub struct EngagementSession {
     /// than failing the whole batch.
     #[serde(default)]
     pub tz_offset_min: i32,
+    /// Overlap-merged milliseconds of actual speech the user was exposed to in
+    /// this session (subtitle-cue merge for watch/listen/relisten, Whisper/VAD
+    /// speech time for ambient). Paired with `spoken_token_count` — measured
+    /// WPM = tokens / minutes of speech. `None` on history and on kinds whose
+    /// emitter can't measure it; [`sanitize`](Self::sanitize) drops a lone
+    /// half, so downstream code may rely on both-or-neither.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaking_ms: Option<i64>,
+    /// Whitespace tokens of the speech behind `speaking_ms` (the same raw-token
+    /// convention the show-simulation WPM uses — function words count).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spoken_token_count: Option<i64>,
+    /// The gloss environment the session ran under; see [`GlossMode`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gloss_mode: Option<GlossMode>,
     pub created_at_ms: i64,
 }
 
@@ -167,6 +220,9 @@ impl EngagementSession {
             started_at_ms: now - engaged_ms.max(0),
             ended_at_ms: now,
             tz_offset_min: 0,
+            speaking_ms: None,
+            spoken_token_count: None,
+            gloss_mode: None,
             created_at_ms: now,
         }
     }
@@ -213,6 +269,19 @@ impl EngagementSession {
 
         // An offset outside ±14:00 is not a real timezone.
         self.tz_offset_min = self.tz_offset_min.clamp(-14 * 60, 14 * 60);
+
+        // Speech stats: a WPM datum needs both halves, and exposure cannot
+        // exceed the credit actually accrued — clamping AFTER the engaged_ms
+        // repairs above so the bound is the final one.
+        self.speaking_ms = self.speaking_ms.filter(|&ms| ms > 0).map(|ms| ms.min(self.engaged_ms));
+        self.spoken_token_count = self.spoken_token_count.filter(|&n| n > 0);
+        if self.speaking_ms.is_none() || self.spoken_token_count.is_none() {
+            self.speaking_ms = None;
+            self.spoken_token_count = None;
+        }
+        if self.gloss_mode == Some(GlossMode::Unknown) {
+            self.gloss_mode = None;
+        }
 
         self.engaged_ms > 0
     }
@@ -303,6 +372,56 @@ pub fn bucket_over(sessions: &[EngagementSession], bucket_ms: i64) -> Vec<Engage
         .collect()
 }
 
+/// One kind's speech-exposure sums; measured WPM = tokens / (ms / 60000).
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpeechTotal {
+    pub speaking_ms: i64,
+    pub spoken_token_count: i64,
+}
+
+/// Speech-exposure totals per activity kind — the measured-WPM report seam.
+/// Explicit fields for the same reason as [`EngagementByKind`]: a sixth kind
+/// becomes a compile error, not a silently-missing zero.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpeechByKind {
+    pub flashcard: SpeechTotal,
+    pub watch: SpeechTotal,
+    pub relisten: SpeechTotal,
+    pub listen: SpeechTotal,
+    pub ambient: SpeechTotal,
+}
+
+impl SpeechByKind {
+    pub fn add(&mut self, kind: ActivityKind, speaking_ms: i64, spoken_token_count: i64) {
+        let slot = match kind {
+            ActivityKind::Flashcard => &mut self.flashcard,
+            ActivityKind::Watch => &mut self.watch,
+            ActivityKind::Relisten => &mut self.relisten,
+            ActivityKind::Listen => &mut self.listen,
+            ActivityKind::Ambient => &mut self.ambient,
+        };
+        slot.speaking_ms += speaking_ms;
+        slot.spoken_token_count += spoken_token_count;
+    }
+}
+
+/// Sum speech exposure by kind. Rows without stats (all history, and kinds
+/// whose emitter can't measure) contribute nothing — the caller must never
+/// treat their absence as "zero WPM".
+pub fn speech_over(sessions: &[EngagementSession]) -> SpeechByKind {
+    let mut by = SpeechByKind::default();
+    for s in sessions {
+        if let (Some(ms), Some(tokens)) = (s.speaking_ms, s.spoken_token_count) {
+            if ms > 0 && tokens > 0 {
+                by.add(s.kind, ms, tokens);
+            }
+        }
+    }
+    by
+}
+
 /// Sum sessions by kind, ignoring time entirely.
 pub fn totals_over(sessions: &[EngagementSession]) -> EngagementByKind {
     let mut by = EngagementByKind::default();
@@ -349,6 +468,9 @@ mod tests {
             started_at_ms,
             ended_at_ms: started_at_ms + engaged_ms,
             tz_offset_min: 0,
+            speaking_ms: None,
+            spoken_token_count: None,
+            gloss_mode: None,
             created_at_ms: started_at_ms,
         }
     }
@@ -614,5 +736,116 @@ mod tests {
         assert!(bucket_over(&[], DEFAULT_BUCKET_MS).is_empty());
         assert_eq!(totals_over(&[]), EngagementByKind::default());
         assert!(top_sources_over(&[]).is_empty());
+    }
+
+    // ── Speech stats (measured WPM) ──────────────────────────────────────────
+
+    #[test]
+    fn speech_fields_default_to_none_when_a_client_omits_them() {
+        // Every pre-speech-stats client and all history: the fields are simply
+        // absent, and the row must parse — never fail the batch.
+        let json = r#"{
+            "id": "s1", "kind": "watch", "lang": "es", "source": null,
+            "engagedMs": 1000, "startedAtMs": 10, "endedAtMs": 1010, "createdAtMs": 1010
+        }"#;
+        let parsed: EngagementSession = serde_json::from_str(json).unwrap();
+        assert_eq!(parsed.speaking_ms, None);
+        assert_eq!(parsed.spoken_token_count, None);
+        assert_eq!(parsed.gloss_mode, None);
+    }
+
+    #[test]
+    fn speech_wire_spelling_round_trips() {
+        let mut s = session(ActivityKind::Watch, 1_700_000_000_000, 90_000);
+        s.speaking_ms = Some(60_000);
+        s.spoken_token_count = Some(140);
+        s.gloss_mode = Some(GlossMode::Glossed);
+        let json = serde_json::to_string(&s).unwrap();
+
+        assert!(json.contains(r#""speakingMs":60000"#), "json: {json}");
+        assert!(json.contains(r#""spokenTokenCount":140"#), "json: {json}");
+        assert!(json.contains(r#""glossMode":"glossed""#), "json: {json}");
+
+        let back: EngagementSession = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, s);
+    }
+
+    #[test]
+    fn an_unrecognized_gloss_mode_survives_parsing_and_sanitizes_to_none() {
+        // A future client shipping a third mode must not wedge today's batch
+        // ingest; the row keeps its credit and only the mode degrades.
+        let json = r#"{
+            "id": "s1", "kind": "watch", "lang": "es", "source": null,
+            "engagedMs": 1000, "startedAtMs": 10, "endedAtMs": 1010, "createdAtMs": 1010,
+            "glossMode": "subliminal"
+        }"#;
+        let mut parsed: EngagementSession = serde_json::from_str(json).unwrap();
+        assert_eq!(parsed.gloss_mode, Some(GlossMode::Unknown));
+        assert!(parsed.sanitize(2_000));
+        assert_eq!(parsed.gloss_mode, None, "unknown modes are never stored");
+    }
+
+    #[test]
+    fn sanitize_clamps_speech_exposure_to_engaged_credit() {
+        // You cannot have heard more speech than the time you were engaged.
+        let now = 1_700_000_000_000;
+        let mut s = session(ActivityKind::Watch, now, 60_000);
+        s.speaking_ms = Some(90_000);
+        s.spoken_token_count = Some(200);
+        assert!(s.sanitize(now + 60_000));
+        assert_eq!(s.speaking_ms, Some(60_000));
+        assert_eq!(s.spoken_token_count, Some(200));
+    }
+
+    #[test]
+    fn sanitize_drops_a_lone_or_non_positive_speech_half() {
+        // A WPM datum needs both halves; half a datum is noise downstream.
+        let now = 1_700_000_000_000;
+
+        let mut tokens_only = session(ActivityKind::Watch, now, 60_000);
+        tokens_only.spoken_token_count = Some(200);
+        assert!(tokens_only.sanitize(now + 60_000));
+        assert_eq!(tokens_only.spoken_token_count, None);
+
+        let mut ms_only = session(ActivityKind::Watch, now, 60_000);
+        ms_only.speaking_ms = Some(30_000);
+        assert!(ms_only.sanitize(now + 60_000));
+        assert_eq!(ms_only.speaking_ms, None);
+
+        let mut zeroed = session(ActivityKind::Ambient, now, 60_000);
+        zeroed.speaking_ms = Some(0);
+        zeroed.spoken_token_count = Some(-5);
+        assert!(zeroed.sanitize(now + 60_000));
+        assert_eq!((zeroed.speaking_ms, zeroed.spoken_token_count), (None, None));
+    }
+
+    #[test]
+    fn gloss_mode_strings_round_trip() {
+        for mode in [GlossMode::Bare, GlossMode::Glossed] {
+            assert_eq!(GlossMode::parse(mode.as_str()), Some(mode));
+        }
+        assert_eq!(GlossMode::parse("subliminal"), None);
+    }
+
+    #[test]
+    fn speech_totals_sum_by_kind_and_skip_rows_without_stats() {
+        let mut watched = session(ActivityKind::Watch, 0, 120_000);
+        watched.speaking_ms = Some(80_000);
+        watched.spoken_token_count = Some(200);
+        let mut watched2 = session(ActivityKind::Watch, 200_000, 60_000);
+        watched2.speaking_ms = Some(40_000);
+        watched2.spoken_token_count = Some(100);
+        let mut ambient = session(ActivityKind::Ambient, 400_000, 60_000);
+        ambient.speaking_ms = Some(10_000);
+        ambient.spoken_token_count = Some(30);
+        // History without stats contributes engaged time but no speech datum.
+        let legacy = session(ActivityKind::Watch, 600_000, 60_000);
+
+        let speech = speech_over(&[watched, watched2, ambient, legacy]);
+        assert_eq!(speech.watch.speaking_ms, 120_000);
+        assert_eq!(speech.watch.spoken_token_count, 300);
+        assert_eq!(speech.ambient.speaking_ms, 10_000);
+        assert_eq!(speech.relisten, SpeechTotal::default());
+        assert_eq!(speech.flashcard, SpeechTotal::default());
     }
 }

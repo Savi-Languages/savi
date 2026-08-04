@@ -29,6 +29,11 @@ impl ApiError {
     pub fn not_implemented(message: impl Into<String>) -> Self {
         Self::new(StatusCode::NOT_IMPLEMENTED, message)
     }
+    /// A third-party upstream failed or misbehaved. Distinct from 500 (our
+    /// bug) — the client may retry.
+    pub fn bad_gateway(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::BAD_GATEWAY, message)
+    }
 }
 
 impl IntoResponse for ApiError {

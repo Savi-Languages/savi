@@ -69,6 +69,11 @@ struct AmbientRun {
     started_at_ms: i64,
     last_end_ms: i64,
     engaged_ms: i64,
+    /// Speech only — the window durations, WITHOUT the thinking gaps that
+    /// `engaged_ms` credits. Measured WPM divides by this (SV-30).
+    speaking_ms: i64,
+    /// Whitespace tokens whisper heard across the run's windows.
+    spoken_tokens: i64,
 }
 
 /// Folds per-app speech windows into engagement sessions. Pure — the engine
@@ -84,16 +89,18 @@ impl AmbientSessionizer {
         Self { open: None, tz_offset_min }
     }
 
-    /// Record one transcribed speech window. Returns any session this window
-    /// CLOSED (by app change, language change, a long gap, or the 5-minute
-    /// chunk cap — sessions are immutable once stored, so long runs must
-    /// arrive as several rows, exactly like the UI clock's chunking).
+    /// Record one transcribed speech window (`spoken_tokens` = whitespace
+    /// tokens whisper heard in it). Returns any session this window CLOSED
+    /// (by app change, language change, a long gap, or the 5-minute chunk
+    /// cap — sessions are immutable once stored, so long runs must arrive as
+    /// several rows, exactly like the UI clock's chunking).
     pub fn push(
         &mut self,
         bundle_id: &str,
         lang: &str,
         window_start_ms: i64,
         window_end_ms: i64,
+        spoken_tokens: i64,
     ) -> Option<savi_core::engagement::EngagementSession> {
         use savi_core::engagement::MAX_SESSION_MS;
         let duration = (window_end_ms - window_start_ms).max(0);
@@ -121,6 +128,8 @@ impl AmbientSessionizer {
                 // check above already bounded the pause at a minute).
                 run.engaged_ms += duration + (window_start_ms - run.last_end_ms).max(0);
                 run.last_end_ms = window_end_ms.max(run.last_end_ms);
+                run.speaking_ms += duration;
+                run.spoken_tokens += spoken_tokens.max(0);
             }
             None => {
                 self.open = Some(AmbientRun {
@@ -129,6 +138,8 @@ impl AmbientSessionizer {
                     started_at_ms: window_start_ms,
                     last_end_ms: window_end_ms,
                     engaged_ms: duration,
+                    speaking_ms: duration,
+                    spoken_tokens: spoken_tokens.max(0),
                 });
             }
         }
@@ -150,6 +161,9 @@ impl AmbientSessionizer {
         if run.engaged_ms <= 0 {
             return None;
         }
+        // Both-or-neither, matching EngagementSession::sanitize — a run whose
+        // windows carried no tokens has no WPM datum to offer.
+        let has_stats = run.speaking_ms > 0 && run.spoken_tokens > 0;
         Some(savi_core::engagement::EngagementSession {
             id: uuid::Uuid::new_v4().to_string(),
             kind: savi_core::engagement::ActivityKind::Ambient,
@@ -159,6 +173,9 @@ impl AmbientSessionizer {
             started_at_ms: run.started_at_ms,
             ended_at_ms: run.last_end_ms,
             tz_offset_min: self.tz_offset_min,
+            speaking_ms: has_stats.then_some(run.speaking_ms),
+            spoken_token_count: has_stats.then_some(run.spoken_tokens),
+            gloss_mode: None,
             created_at_ms: run.last_end_ms,
         })
     }
@@ -445,6 +462,7 @@ pub fn start_ambient_engine(
                         &lang,
                         window.started_at_ms,
                         window.started_at_ms + window_ms,
+                        transcription.text.split_whitespace().count() as i64,
                     ) {
                         store_session(&state, s);
                     }
@@ -539,8 +557,8 @@ mod tests {
         // Two 20s prompts with 30s of thinking between them — Rosetta's shape.
         // The founder's rule: that thinking IS the engagement, same as the
         // flashcard clock counting a paused-but-active card.
-        assert!(s.push("com.rosettastone", "es", 0, 20_000).is_none());
-        assert!(s.push("com.rosettastone", "es", 50_000, 70_000).is_none());
+        assert!(s.push("com.rosettastone", "es", 0, 20_000, 1).is_none());
+        assert!(s.push("com.rosettastone", "es", 50_000, 70_000, 1).is_none());
         let out = s.flush().expect("an open run flushes");
 
         assert_eq!(out.engaged_ms, 70_000, "prompts plus the thinking between them");
@@ -553,11 +571,27 @@ mod tests {
     }
 
     #[test]
+    fn ambient_speech_stats_exclude_the_thinking_gaps() {
+        // Measured WPM must divide by SPEECH time, not engaged time — the
+        // whole point of tracking the two separately. Same Rosetta shape as
+        // above: 20s prompt, 30s thinking, 20s prompt.
+        let mut s = AmbientSessionizer::new(0);
+        assert!(s.push("rosetta", "es", 0, 20_000, 50).is_none());
+        assert!(s.push("rosetta", "es", 50_000, 70_000, 30).is_none());
+        let out = s.flush().expect("an open run flushes");
+
+        assert_eq!(out.engaged_ms, 70_000, "credit spans the gap");
+        assert_eq!(out.speaking_ms, Some(40_000), "speech does not");
+        assert_eq!(out.spoken_token_count, Some(80));
+        assert_eq!(out.gloss_mode, None, "the gloss axis is meaningless here");
+    }
+
+    #[test]
     fn a_long_silence_closes_the_run() {
         let mut s = AmbientSessionizer::new(0);
-        assert!(s.push("app", "es", 0, 10_000).is_none());
+        assert!(s.push("app", "es", 0, 10_000, 1).is_none());
         // 61s past the last END → new run; the old one is emitted.
-        let closed = s.push("app", "es", 10_000 + AMBIENT_RUN_GAP_MS + 1_000, 200_000).unwrap();
+        let closed = s.push("app", "es", 10_000 + AMBIENT_RUN_GAP_MS + 1_000, 200_000, 1).unwrap();
         assert_eq!(closed.engaged_ms, 10_000);
         let second = s.flush().unwrap();
         assert_eq!(second.started_at_ms, 10_000 + AMBIENT_RUN_GAP_MS + 1_000);
@@ -566,11 +600,11 @@ mod tests {
     #[test]
     fn an_app_or_language_change_closes_the_run() {
         let mut s = AmbientSessionizer::new(0);
-        s.push("rosetta", "es", 0, 10_000);
-        let closed = s.push("spotify", "es", 11_000, 20_000).unwrap();
+        s.push("rosetta", "es", 0, 10_000, 1);
+        let closed = s.push("spotify", "es", 11_000, 20_000, 1).unwrap();
         assert_eq!(closed.source.as_deref(), Some("ambient:rosetta"));
 
-        let closed = s.push("spotify", "ja", 21_000, 30_000).unwrap();
+        let closed = s.push("spotify", "ja", 21_000, 30_000, 1).unwrap();
         assert_eq!(closed.lang, "es", "language flip is a different kind of listening");
         assert_eq!(s.flush().unwrap().lang, "ja");
     }
@@ -585,7 +619,7 @@ mod tests {
         let mut emitted = Vec::new();
         for i in 0..30 {
             let start = i * 26_000;
-            if let Some(done) = s.push("rosetta", "es", start, start + 25_000) {
+            if let Some(done) = s.push("rosetta", "es", start, start + 25_000, 1) {
                 emitted.push(done);
             }
         }
@@ -608,7 +642,7 @@ mod tests {
     #[test]
     fn idle_flush_lands_a_finished_run_without_waiting_for_shutdown() {
         let mut s = AmbientSessionizer::new(0);
-        s.push("rosetta", "es", 0, 10_000);
+        s.push("rosetta", "es", 0, 10_000, 1);
         assert!(s.flush_if_idle(10_000 + AMBIENT_RUN_GAP_MS).is_none(), "not idle yet");
         let out = s.flush_if_idle(10_000 + AMBIENT_RUN_GAP_MS + 1).unwrap();
         assert_eq!(out.engaged_ms, 10_000);
@@ -619,7 +653,7 @@ mod tests {
     fn empty_and_degenerate_runs_emit_nothing() {
         let mut s = AmbientSessionizer::new(0);
         assert!(s.flush().is_none());
-        s.push("app", "es", 5_000, 5_000); // zero-length window
+        s.push("app", "es", 5_000, 5_000, 1); // zero-length window
         assert!(s.flush().is_none(), "zero engaged ms is not a session");
     }
 

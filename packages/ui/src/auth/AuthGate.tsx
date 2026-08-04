@@ -1,6 +1,7 @@
 import { useEffect, type ReactNode } from "react";
 import type { Session, SupabaseClient } from "@supabase/supabase-js";
 import { loadAudioSync } from "../lib/audioSyncSettings";
+import { loadCondensedPlayback } from "../lib/condensedPlayback";
 import { loadAppLang } from "../lib/appLang";
 import { api } from "../lib/instances";
 import { useSession } from "./useSession";
@@ -34,6 +35,8 @@ export default function AuthGate({ client, signedIn }: Props) {
       void loadAudioSync(api);
       // The roaming target language, shared with the browser extension (SV-8).
       void loadAppLang(api);
+      // Play-time condensation toggle (skip gaps between dialogue).
+      void loadCondensedPlayback(api);
     }
   }, [session]);
 

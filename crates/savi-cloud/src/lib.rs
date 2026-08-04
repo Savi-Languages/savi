@@ -13,8 +13,11 @@ pub mod drive;
 pub mod error;
 pub mod frequency;
 pub mod google;
+pub mod keys;
+pub mod opensubs;
 pub mod posters;
 pub mod routes;
+pub mod shows;
 pub mod store;
 pub mod supersense;
 
@@ -45,6 +48,13 @@ pub struct AppState {
     /// Show-artwork lookup; `None` when TMDB_READ_TOKEN isn't set, in which
     /// case /v2/posters answers 501 and clients use generated tiles.
     pub posters: Option<Arc<posters::PosterState>>,
+    /// Show metadata (TMDB search/detail/season) for the show selector
+    /// (SV-30); `None` when TMDB_READ_TOKEN isn't set → those routes 501.
+    pub shows: Option<Arc<shows::ShowMetaState>>,
+    /// OpenSubtitles transport for the show selector. Always present — the
+    /// credential is per-user (`api_keys` table), so "unconfigured" is a
+    /// per-user 412, never a deployment 501.
+    pub subs: Arc<dyn opensubs::SubtitleProvider>,
 }
 
 pub fn build_router(state: Arc<AppState>) -> Router {
@@ -86,6 +96,33 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // append-only event model. Roams UI prefs (e.g. audioSync) across devices.
         .route("/v2/settings", get(routes::get_settings))
         .route("/v2/settings/{key}", put(routes::put_setting))
+        // The user's own third-party API keys (SV-30): OpenSubtitles today.
+        // Their credentials, roamed to their own clients — see keys.rs for
+        // why GET returns the raw key and why this is not constraint #4.
+        .route("/v2/api-keys", get(keys::get_api_keys).post(keys::post_api_key))
+        .route("/v2/api-keys/{id}", delete(keys::delete_api_key))
+        // Show selector (SV-30): TMDB metadata for the picker, then the
+        // client-driven staging pipeline — one episode-subtitles call per
+        // episode (or a parse call for uploaded files), payloads held by the
+        // client and posted to /v2/shows/simulate. Nothing cached server-side.
+        .route("/v2/shows/search", get(shows::get_shows_search))
+        .route("/v2/shows/{tmdb_id}/season/{season_number}", get(shows::get_show_season))
+        .route("/v2/shows/episode-subtitles", post(shows::post_episode_subtitles))
+        .route(
+            "/v2/shows/parse-subtitles",
+            post(shows::post_parse_subtitles)
+                .layer(axum::extract::DefaultBodyLimit::max(shows::PARSE_BODY_LIMIT)),
+        )
+        .route(
+            "/v2/shows/simulate",
+            post(shows::post_simulate)
+                .layer(axum::extract::DefaultBodyLimit::max(shows::SIMULATE_BODY_LIMIT)),
+        )
+        .route("/v2/shows/simulations", get(shows::get_simulations))
+        .route(
+            "/v2/shows/simulations/{id}",
+            get(shows::get_simulation).delete(shows::delete_simulation),
+        )
         // AI proxy (SV-16): the cloud holds every LLM/DeepL key and runs the
         // multi-provider fallback chain, so no key lives in any client. `chat`
         // is the daemon's segmentation/enrichment transport; `translate` is the

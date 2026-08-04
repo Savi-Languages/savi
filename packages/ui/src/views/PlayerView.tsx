@@ -7,6 +7,8 @@ import { daemonApi as api, drainSoon, positions, queue } from "../lib/instances"
 import { useAppLang } from "../lib/appLang";
 import { useEngagementClock } from "../lib/useEngagementClock";
 import { PlaybackTracker } from "../lib/playbackTracker";
+import { SpeechAccumulator } from "../lib/speechStats";
+import { skipTarget, useCondensedPlayback } from "../lib/condensedPlayback";
 import { resumePositionMs } from "../lib/playbackPosition";
 import { wordClass } from "../lib/annotation";
 import { findActiveLineIndex, nextLineStart, prevLineStart } from "../lib/sidecarSync";
@@ -72,6 +74,10 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const appLang = useAppLang();
+  // Speech played since the last engagement flush (SV-30 measured WPM). Fed
+  // by the same tracker callback that emits heard-encounters, so "speech the
+  // user heard" means the same thing in both streams.
+  const speechRef = useRef(new SpeechAccumulator());
   // Backgrounding audio is still relistening — unlike video, nothing is
   // lost by not looking at it — so foreground and background agree.
   const engagement = useEngagementClock({
@@ -79,6 +85,10 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     backgroundKind: "relisten",
     lang: episode.lang ?? appLang,
     source: `relisten:${episode.id}`,
+    speechStats: () => speechRef.current.drain(),
+    // Condensed audio has no translation aid — the transcript annotations are
+    // readings/colors, not glosses — so the environment is honestly "bare".
+    glossMode: "bare",
     playing: () => {
       const a = audioRef.current;
       return a !== null && !a.paused && !a.ended && a.readyState >= 2;
@@ -90,6 +100,11 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   });
   const trackerRef = useRef<PlaybackTracker | null>(null);
   const linesRef = useRef<SidecarLine[]>([]);
+  // Play-time condensation toggle; read through a ref so the sample loop
+  // stays a stable callback (same idiom as the engagement clock's optsRef).
+  const condensed = useCondensedPlayback();
+  const condensedRef = useRef(condensed.enabled);
+  condensedRef.current = condensed.enabled;
   const lineElsRef = useRef(new Map<number, HTMLElement>());
   const userScrollAtRef = useRef(0);
   // Resume-at-position bookkeeping: whether we've already restored this mount,
@@ -135,6 +150,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         linesRef.current = s.lines;
         trackerRef.current = new PlaybackTracker(s.lines, (lineIndex, atMs) => {
           const line = s.lines[lineIndex];
+          speechRef.current.addLine(line);
           // Local episode → daemon tokenizes from its sidecar. Drive episode →
           // no daemon here, so send the line TEXT to the cloud to tokenize.
           const enqueued =
@@ -204,6 +220,18 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     // firing. Extra ticks are free — credit comes from the delta, not the count.
     engagement.sample();
     const tMs = audio.currentTime * 1000;
+    // Play-time condensation: jump long non-dialogue stretches when the
+    // toggle is on. Runs off the same sample loop as everything else, so it
+    // also works in a backgrounded tab (timeupdate keeps firing while audio
+    // plays). Guarded on `playing` so scrubbing a paused episode never
+    // fights the user's finger.
+    if (condensedRef.current && !audio.paused && !audio.ended) {
+      const target = skipTarget(linesRef.current, tMs);
+      if (target !== null) {
+        audio.currentTime = target / 1000;
+        return; // next timeupdate re-samples from the landing point
+      }
+    }
     trackerRef.current?.tick(tMs);
     setActiveIndex((prev) => {
       const idx = findActiveLineIndex(linesRef.current, tMs);

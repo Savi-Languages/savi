@@ -22,6 +22,9 @@ JSON body (camelCase):
 | `startedAtMs` | integer | yes | Epoch ms (UTC) of the first accrual. |
 | `endedAtMs` | integer | yes | Epoch ms (UTC) of the last accrual. |
 | `tzOffsetMin` | integer | no (default `0`) | Device UTC offset in **minutes east of UTC** at capture time. Supply it — it cannot be reconstructed later. |
+| `speakingMs` | integer | no | **SV-30 measured WPM.** Overlap-merged ms of actual speech (subtitle cues) played during this block — distinct from `engagedMs`, which also credits pauses. Send both speech fields or neither; a lone half is dropped by `sanitize`. |
+| `spokenTokenCount` | integer | no | Raw whitespace tokens of that speech (the show-simulation WPM convention). |
+| `glossMode` | string | no | `"bare"` \| `"glossed"` — the session's gloss environment. Unknown values degrade to absent (never a `400`, never stored). |
 
 ```json
 {

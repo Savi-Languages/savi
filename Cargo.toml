@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/savi-core", "crates/savi-daemon", "crates/savi-cloud", "apps/desktop/src-tauri"]
 
 [workspace.package]
-version = "0.34.0"
+version = "0.37.3"
 edition = "2021"
 
 [workspace.dependencies]
@@ -13,3 +13,11 @@ axum = "0.8.9"
 tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros"] }
 uuid = { version = "1.23.3", features = ["v4"] }
 thiserror = "2"
+
+# The FSRS fold + show simulation are hot float loops; unoptimized they make
+# the dev-loop cloud (`scripts/dev-local.sh` runs a DEBUG `cargo run`) take
+# ~10s per simulate call at dogfooding scale vs ~2s optimized. Optimizing just
+# savi-core in the dev profile keeps incremental daemon/cloud builds fast
+# while the math runs at release speed.
+[profile.dev.package.savi-core]
+opt-level = 3

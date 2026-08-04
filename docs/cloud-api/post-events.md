@@ -64,6 +64,9 @@ Unknown fields are ignored and every array defaults, so the four streams version
 | `startedAtMs` | integer (i64) | Yes | Epoch ms (UTC) of the first accrual — the attribution anchor. |
 | `endedAtMs` | integer (i64) | Yes | Epoch ms (UTC) of the last accrual. |
 | `tzOffsetMin` | integer (i32) | No (defaults to `0`) | The device's UTC offset in **minutes east of UTC** at capture time (`-new Date().getTimezoneOffset()`; `-180` in Buenos Aires). Lets a client attribute a session to the local day it actually happened on, so relocating never re-buckets history. |
+| `speakingMs` | integer (i64) | No | **SV-30 measured WPM.** Overlap-merged ms of actual speech the user was exposed to in the block (subtitle-cue merge, or Whisper/VAD speech time for ambient). Both-or-neither with `spokenTokenCount` — `sanitize` drops a lone half and clamps to `engagedMs`. |
+| `spokenTokenCount` | integer (i64) | No | Raw whitespace tokens of that speech. Measured WPM = tokens ÷ (`speakingMs`/60000). |
+| `glossMode` | string | No | `"bare"` \| `"glossed"` — the session's gloss environment. Unknown values parse (never fail the batch) and are normalized to absent before storage. |
 
 ### `ReviewEvent` object (`crates/savi-core/src/review.rs`)
 

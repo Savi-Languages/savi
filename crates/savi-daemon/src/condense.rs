@@ -5,7 +5,7 @@
 //! drive everything — no ASR is needed when the source audio is
 //! timeline-true to media time:
 //!
-//! 1. Parse SRT/WebVTT into [`SubtitleLine`]s (hand-rolled, std-only).
+//! 1. Parse SRT/WebVTT/TTML into [`SubtitleLine`]s (savi-core, std-only).
 //! 2. Pad each line by [`PAD_MS`] on both sides, then merge windows whose
 //!    gap is below [`JOIN_GAP_MS`] into keep-[`Span`]s (the
 //!    shuku/subs2cia recipe).
@@ -36,18 +36,9 @@ pub const JOIN_GAP_MS: i64 = 1200;
 /// stitch the batch files with the concat demuxer.
 const SPANS_PER_BATCH: usize = 100;
 
-/// One parsed subtitle cue. `index` is the 0-based position in the parsed,
-/// time-sorted cue list — NOT the SRT counter, which is unreliable in the
-/// wild (missing, duplicated, unordered) and absent from VTT entirely.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SubtitleLine {
-    pub index: usize,
-    pub start_ms: i64,
-    pub end_ms: i64,
-    /// Cue text with inline tags stripped, multi-line cues joined with a
-    /// single space, and whitespace collapsed.
-    pub text: String,
-}
+/// Re-exported from savi-core (SV-30 moved the parser there so the cloud's
+/// show-selector can parse subtitles too); daemon call sites are unchanged.
+pub use savi_core::subtitle::SubtitleLine;
 
 /// A source-timeline region of audio to keep, in milliseconds.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -170,159 +161,20 @@ pub enum CondenseError {
     Json(#[from] serde_json::Error),
 }
 
+impl From<savi_core::subtitle::SubtitleError> for CondenseError {
+    fn from(e: savi_core::subtitle::SubtitleError) -> Self {
+        let savi_core::subtitle::SubtitleError::Parse(msg) = e;
+        CondenseError::Parse(msg)
+    }
+}
+
 // ── Subtitle parsing ─────────────────────────────────────────────────────
 
-/// Parse SRT or WebVTT text into time-sorted, tag-stripped cues.
-///
-/// One tolerant parser covers both formats (real-world files mislabel
-/// extensions and mix decimal separators): a UTF-8 BOM is stripped, CRLF/CR
-/// normalized, `WEBVTT`/`NOTE`/`STYLE`/`REGION` blocks skipped, cue
-/// identifiers and SRT counters ignored (indexes are reassigned
-/// sequentially), timestamps accept `HH:MM:SS,mmm`, `HH:MM:SS.mmm`, and
-/// hour-optional `MM:SS.mmm`, and inline tags (`<i>`, `<c.cls>`, karaoke
-/// `<00:00:01.000>`, `{\an8}`) are stripped. Cues that are empty after
-/// stripping, or have a non-positive duration, are dropped. A timing line
-/// that fails to parse is a loud [`CondenseError::Parse`] — silently losing
-/// lines would corrupt ear-time counting downstream.
+/// Parse SRT or WebVTT text (savi-core's tolerant parser), with the error
+/// mapped into [`CondenseError::Parse`] so existing call sites and matches
+/// are unchanged.
 pub fn parse_subtitles(text: &str) -> Result<Vec<SubtitleLine>, CondenseError> {
-    let normalized = text
-        .strip_prefix('\u{feff}')
-        .unwrap_or(text)
-        .replace("\r\n", "\n")
-        .replace('\r', "\n");
-
-    let mut cues: Vec<(i64, i64, String)> = Vec::new();
-    for block in blocks(&normalized) {
-        if is_metadata_block(block[0]) {
-            continue;
-        }
-        // Lines before the timing line are an SRT counter or VTT cue id —
-        // both ignored. A block with no timing line is skipped (stray
-        // garbage, orphaned counters).
-        let Some(timing_idx) = block.iter().position(|l| l.contains("-->")) else {
-            continue;
-        };
-        let (start_ms, end_ms) = parse_timing_line(block[timing_idx])?;
-        let text = collapse_ws(
-            &block[timing_idx + 1..].iter().map(|l| strip_tags(l)).collect::<Vec<_>>().join(" "),
-        );
-        if text.is_empty() || end_ms <= start_ms {
-            continue;
-        }
-        cues.push((start_ms, end_ms, text));
-    }
-
-    // Sort so span merging and the sidecar remap can rely on time order,
-    // then assign the canonical 0-based indexes.
-    cues.sort_by_key(|c| (c.0, c.1));
-    Ok(cues
-        .into_iter()
-        .enumerate()
-        .map(|(index, (start_ms, end_ms, text))| SubtitleLine { index, start_ms, end_ms, text })
-        .collect())
-}
-
-/// Group non-blank lines into blocks separated by one or more blank lines.
-fn blocks(text: &str) -> Vec<Vec<&str>> {
-    let mut out = Vec::new();
-    let mut current: Vec<&str> = Vec::new();
-    for line in text.lines() {
-        if line.trim().is_empty() {
-            if !current.is_empty() {
-                out.push(std::mem::take(&mut current));
-            }
-        } else {
-            current.push(line);
-        }
-    }
-    if !current.is_empty() {
-        out.push(current);
-    }
-    out
-}
-
-/// VTT header/comment/styling blocks. Keywords must be the whole first word
-/// so a cue id that merely starts with the same letters isn't swallowed.
-fn is_metadata_block(first_line: &str) -> bool {
-    let first = first_line.trim_start();
-    ["WEBVTT", "NOTE", "STYLE", "REGION"].iter().any(|kw| {
-        first
-            .strip_prefix(kw)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t']))
-    })
-}
-
-/// `HH:MM:SS,mmm --> HH:MM:SS.mmm align:start …` → (start_ms, end_ms).
-/// Trailing VTT cue settings after the end timestamp are ignored.
-fn parse_timing_line(line: &str) -> Result<(i64, i64), CondenseError> {
-    let bad = || CondenseError::Parse(format!("bad timing line {line:?}"));
-    let (start_raw, rest) = line.split_once("-->").ok_or_else(bad)?;
-    let end_raw = rest.split_whitespace().next().ok_or_else(bad)?;
-    Ok((parse_timestamp(start_raw.trim(), line)?, parse_timestamp(end_raw, line)?))
-}
-
-/// Accepts `HH:MM:SS.mmm`, `HH:MM:SS,mmm`, and hour-optional `MM:SS.mmm`.
-/// Fractional digits beyond three are truncated; a missing fraction is 0.
-fn parse_timestamp(ts: &str, context: &str) -> Result<i64, CondenseError> {
-    let bad = || CondenseError::Parse(format!("bad timestamp {ts:?} in timing line {context:?}"));
-    let parts: Vec<&str> = ts.split(':').collect();
-    let (hours, minutes, secs_part) = match parts.as_slice() {
-        [h, m, s] => (parse_uint(h).ok_or_else(bad)?, parse_uint(m).ok_or_else(bad)?, *s),
-        [m, s] => (0, parse_uint(m).ok_or_else(bad)?, *s),
-        _ => return Err(bad()),
-    };
-    let (secs_str, millis) = match secs_part.split_once(['.', ',']) {
-        Some((s, frac)) => (s, parse_millis(frac).ok_or_else(bad)?),
-        None => (secs_part, 0),
-    };
-    let seconds = parse_uint(secs_str).ok_or_else(bad)?;
-    Ok(((hours * 60 + minutes) * 60 + seconds) * 1000 + millis)
-}
-
-fn parse_uint(s: &str) -> Option<i64> {
-    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    s.parse().ok()
-}
-
-/// Fractional-seconds digits → milliseconds: "5" → 500, "555" → 555.
-fn parse_millis(frac: &str) -> Option<i64> {
-    if frac.is_empty() || !frac.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let mut digits: String = frac.chars().take(3).collect();
-    while digits.len() < 3 {
-        digits.push('0');
-    }
-    digits.parse().ok()
-}
-
-/// Strip `<…>` runs (`<i>`, `<c.cls>`, `<v Name>`, karaoke `<00:00:01.000>`)
-/// and `{…}` runs (ASS overrides like `{\an8}`). An unclosed bracket is kept
-/// literally rather than eating the rest of the line.
-fn strip_tags(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut rest = s;
-    while let Some(open) = rest.find(['<', '{']) {
-        out.push_str(&rest[..open]);
-        let closer = if rest.as_bytes()[open] == b'<' { '>' } else { '}' };
-        let after_open = &rest[open + 1..];
-        match after_open.find(closer) {
-            Some(rel) => rest = &after_open[rel + 1..],
-            None => {
-                out.push_str(&rest[open..]);
-                rest = "";
-            }
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
-/// Collapse runs of whitespace to single spaces and trim the ends.
-fn collapse_ws(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
+    Ok(savi_core::subtitle::parse_subtitles(text)?)
 }
 
 // ── Span merging ─────────────────────────────────────────────────────────
@@ -485,6 +337,119 @@ pub fn lines_in_ranges(
 /// `lines`, `spans`, and `total_duration_ms` that produced the spans via
 /// [`merge_spans`] — a line that lands outside every span is a contract
 /// violation and returns [`CondenseError::LineOutsideSpans`].
+/// Spans for the FULL-audio deliverable: the audible captured coverage
+/// verbatim, clamped into the real audio — NOT line windows.
+///
+/// Condensing to dialogue-only is a play-time choice now (the player skips
+/// inter-line gaps when the user asks): cutting the connective audio at
+/// capture time destroyed scene/music context that anchors episodic recall,
+/// and — because takes are dropped after the Drive offload — did so
+/// irreversibly. `None` coverage (the manual-ingest path) means the whole
+/// file is the capture.
+pub fn full_spans(audible: Option<&[(i64, i64)]>, total_duration_ms: Option<i64>) -> Vec<Span> {
+    match audible {
+        Some(ranges) => {
+            let mut spans: Vec<Span> = ranges
+                .iter()
+                .map(|&(start, end)| Span {
+                    start_ms: start.max(0),
+                    end_ms: match total_duration_ms {
+                        Some(total) => end.min(total),
+                        None => end,
+                    },
+                })
+                .filter(|s| s.end_ms > s.start_ms)
+                .collect();
+            spans.sort_by_key(|s| s.start_ms);
+            // Merge touching/overlapping neighbours so the cut list is minimal.
+            let mut merged: Vec<Span> = Vec::with_capacity(spans.len());
+            for span in spans {
+                match merged.last_mut() {
+                    Some(last) if span.start_ms <= last.end_ms => {
+                        last.end_ms = last.end_ms.max(span.end_ms);
+                    }
+                    _ => merged.push(span),
+                }
+            }
+            merged
+        }
+        None => match total_duration_ms {
+            Some(total) if total > 0 => vec![Span { start_ms: 0, end_ms: total }],
+            _ => Vec::new(),
+        },
+    }
+}
+
+/// [`build_sidecar`], but a line whose padded window leans over a span edge
+/// is CLAMPED into its best-overlapping span instead of failing the rebuild.
+///
+/// Needed by full-audio spans: `lines_in_ranges` deliberately keeps a line
+/// sitting up to [`PAD_MS`] outside the audible coverage (most of its audio
+/// exists), so its padded window can poke past the span boundary. Under
+/// dialogue-driven spans that was impossible by construction, and the strict
+/// error stays load-bearing there.
+pub fn build_sidecar_clamped(
+    lines: &[SubtitleLine],
+    spans: &[Span],
+    total_duration_ms: Option<i64>,
+    meta: SidecarMeta,
+) -> Result<Sidecar, CondenseError> {
+    let mut condensed_starts = Vec::with_capacity(spans.len());
+    let mut acc = 0i64;
+    for span in spans {
+        condensed_starts.push(acc);
+        acc += span.duration_ms();
+    }
+
+    let mut sidecar_lines = Vec::with_capacity(lines.len());
+    for line in lines {
+        let Some((padded_start, padded_end)) = padded_window(line, total_duration_ms) else {
+            continue;
+        };
+        // Best-overlapping span; a line with no overlap at all was simply not
+        // captured and is dropped from the listing.
+        let best = spans
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (i, (padded_end.min(s.end_ms) - padded_start.max(s.start_ms))))
+            .filter(|&(_, overlap)| overlap > 0)
+            .max_by_key(|&(_, overlap)| overlap);
+        let Some((span_idx, _)) = best else { continue };
+        let span = &spans[span_idx];
+        let condensed_start = condensed_starts[span_idx];
+        let start = padded_start.max(span.start_ms);
+        let end = padded_end.min(span.end_ms);
+        sidecar_lines.push(SidecarLine {
+            index: line.index,
+            text: line.text.clone(),
+            start_ms: condensed_start + (start - span.start_ms),
+            end_ms: condensed_start + (end - span.start_ms),
+            source_start_ms: line.start_ms,
+        });
+    }
+
+    let sidecar_spans = spans
+        .iter()
+        .zip(&condensed_starts)
+        .map(|(span, &condensed_start_ms)| SidecarSpan {
+            source_start_ms: span.start_ms,
+            source_end_ms: span.end_ms,
+            condensed_start_ms,
+        })
+        .collect();
+
+    Ok(Sidecar {
+        title: meta.title,
+        source: meta.source,
+        lang: meta.lang,
+        caption_trust: meta.caption_trust,
+        show: None,
+        show_id: None,
+        spans: sidecar_spans,
+        lines: sidecar_lines,
+    })
+}
+
 pub fn build_sidecar(
     lines: &[SubtitleLine],
     spans: &[Span],
@@ -808,6 +773,7 @@ pub fn condense(
     // un-watched dialogue doesn't pad the output with silence. A capture that
     // covers no dialogue filters to zero lines and falls through to the
     // existing empty-spans (`NoSpans`) error below.
+    let mut audible_coverage: Option<Vec<(i64, i64)>> = None;
     if let Some(ranges) = covered_ranges {
         // COVERAGE MUST MEAN AUDIBLE, NOT MERELY RECORDED.
         //
@@ -833,10 +799,16 @@ pub fn condense(
             Some(silences) => subtract_ranges(ranges, &silences),
         };
         lines = lines_in_ranges(&lines, &audible, PAD_MS);
+        audible_coverage = Some(audible);
     }
 
     let source_duration_ms = probe_duration_ms(audio_path);
-    let spans = merge_spans(&lines, source_duration_ms);
+    // FULL-audio deliverable: everything audibly captured is kept, with the
+    // lines mapped onto it. Dialogue-only condensing moved to play time — the
+    // player skips inter-line gaps on request — because cutting at capture
+    // time destroyed episodic context irreversibly (takes are dropped after
+    // the Drive offload).
+    let spans = full_spans(audible_coverage.as_deref(), source_duration_ms);
     if spans.is_empty() {
         return Err(CondenseError::NoSpans);
     }
@@ -853,7 +825,7 @@ pub fn condense(
         // ingest handler patches this after (as it does title/lang).
         caption_trust: None,
     };
-    let sidecar = build_sidecar(&lines, &spans, source_duration_ms, meta)?;
+    let sidecar = build_sidecar_clamped(&lines, &spans, source_duration_ms, meta)?;
     let sidecar_out = out_dir.join(format!("{episode_id}.sidecar.json"));
     let json = serde_json::to_string_pretty(&sidecar)?;
     fs::write(&sidecar_out, json).map_err(|e| io_err(&sidecar_out, e))?;
@@ -875,79 +847,11 @@ mod tests {
     use std::process::Command;
 
     // ── Subtitle parsing ─────────────────────────────────────────────────
+    // The parser itself lives (and is tested) in savi-core::subtitle; here
+    // only the error mapping into CondenseError is daemon behaviour.
 
     #[test]
-    fn parses_srt_with_crlf_comma_decimals_and_multiline_cues() {
-        let srt = "1\r\n00:00:01,000 --> 00:00:02,500\r\nHola\r\nmundo\r\n\r\n\
-                   2\r\n00:00:05,250 --> 00:00:06,000\r\n¿Qué tal?\r\n";
-        let lines = parse_subtitles(srt).unwrap();
-        assert_eq!(
-            lines,
-            vec![
-                SubtitleLine { index: 0, start_ms: 1000, end_ms: 2500, text: "Hola mundo".into() },
-                SubtitleLine { index: 1, start_ms: 5250, end_ms: 6000, text: "¿Qué tal?".into() },
-            ]
-        );
-    }
-
-    #[test]
-    fn parses_srt_with_bom_and_missing_indexes() {
-        let srt = "\u{feff}00:00:01,000 --> 00:00:02,000\nUno\n\n\
-                   00:00:03,000 --> 00:00:04,000\nDos\n";
-        let lines = parse_subtitles(srt).unwrap();
-        assert_eq!(lines.len(), 2);
-        assert_eq!(lines[0].text, "Uno");
-        assert_eq!(lines[0].index, 0);
-        assert_eq!(lines[1].text, "Dos");
-        assert_eq!(lines[1].index, 1);
-    }
-
-    #[test]
-    fn parses_vtt_header_notes_styles_ids_and_hour_optional_timestamps() {
-        let vtt = "WEBVTT\nKind: captions\nLanguage: es\n\n\
-                   NOTE\nA comment block\nstill the comment\n\n\
-                   STYLE\n::cue { color: yellow }\n\n\
-                   intro\n00:01.000 --> 00:04.500 align:start position:10%\nPrimera línea\n\n\
-                   00:01:00.000 --> 00:01:02.000\nSegunda\n";
-        let lines = parse_subtitles(vtt).unwrap();
-        assert_eq!(
-            lines,
-            vec![
-                SubtitleLine {
-                    index: 0,
-                    start_ms: 1000,
-                    end_ms: 4500,
-                    text: "Primera línea".into()
-                },
-                SubtitleLine { index: 1, start_ms: 60_000, end_ms: 62_000, text: "Segunda".into() },
-            ]
-        );
-    }
-
-    #[test]
-    fn strips_inline_tags_and_drops_cues_left_empty() {
-        let srt = "1\n00:00:01,000 --> 00:00:02,000\n{\\an8}<i>Señor</i>  <b>López</b>\n\n\
-                   2\n00:00:03,000 --> 00:00:04,000\n<c.yellow>¡<00:00:03.500>Vamos!</c>\n\n\
-                   3\n00:00:05,000 --> 00:00:06,000\n<i></i>\n";
-        let lines = parse_subtitles(srt).unwrap();
-        assert_eq!(lines.len(), 2, "the tags-only cue must be dropped");
-        assert_eq!(lines[0].text, "Señor López");
-        assert_eq!(lines[1].text, "¡Vamos!");
-    }
-
-    #[test]
-    fn sorts_out_of_order_cues_and_reassigns_indexes() {
-        let srt = "2\n00:00:05,000 --> 00:00:06,000\nLater\n\n\
-                   1\n00:00:01,000 --> 00:00:02,000\nEarlier\n";
-        let lines = parse_subtitles(srt).unwrap();
-        assert_eq!(lines[0].text, "Earlier");
-        assert_eq!(lines[0].index, 0);
-        assert_eq!(lines[1].text, "Later");
-        assert_eq!(lines[1].index, 1);
-    }
-
-    #[test]
-    fn rejects_malformed_timestamps_loudly() {
+    fn parse_errors_surface_as_condense_parse() {
         let srt = "1\n00:00:oops,000 --> 00:00:02,000\nBad\n";
         let err = parse_subtitles(srt).unwrap_err();
         assert!(matches!(err, CondenseError::Parse(_)), "got: {err:?}");
@@ -969,6 +873,64 @@ mod tests {
     fn merge_clamps_at_total_duration_and_drops_lines_past_the_end() {
         let spans = merge_spans(&[sub(0, 9000, 9900), sub(1, 12_000, 13_000)], Some(10_000));
         assert_eq!(spans, vec![Span { start_ms: 8750, end_ms: 10_000 }]);
+    }
+
+    // ── Full-audio spans (play-time condensation, SV-30 follow-up) ───────
+
+    #[test]
+    fn full_spans_are_the_audible_coverage_not_line_windows() {
+        // The deliverable keeps EVERYTHING that was audibly captured —
+        // condensing to dialogue is a play-time choice now, because cutting
+        // the connective audio harms episodic recall (founder call).
+        let spans = full_spans(Some(&[(10_000, 25_000)]), Some(30_000));
+        assert_eq!(spans, vec![Span { start_ms: 10_000, end_ms: 25_000 }]);
+
+        // Clamped into the real audio; degenerate ranges vanish.
+        let spans = full_spans(Some(&[(-500, 4_000), (6_000, 6_000), (28_000, 99_000)]), Some(30_000));
+        assert_eq!(
+            spans,
+            vec![Span { start_ms: 0, end_ms: 4_000 }, Span { start_ms: 28_000, end_ms: 30_000 }]
+        );
+    }
+
+    #[test]
+    fn full_spans_default_to_the_whole_source_without_coverage_info() {
+        // The manual-ingest path has no coverage ranges: the whole file is
+        // the capture.
+        let spans = full_spans(None, Some(30_000));
+        assert_eq!(spans, vec![Span { start_ms: 0, end_ms: 30_000 }]);
+        assert!(full_spans(None, None).is_empty(), "nothing measurable → no spans");
+    }
+
+    #[test]
+    fn full_sidecar_keeps_lines_in_place_and_clamps_edge_leaners() {
+        // One span covering [10s, 25s]. A fully-inside line keeps its
+        // position; a line leaning over the coverage edge (pulled in by the
+        // lines_in_ranges PAD tolerance) is CLAMPED to the span instead of
+        // failing the whole rebuild.
+        let spans = full_spans(Some(&[(10_000, 25_000)]), Some(30_000));
+        let lines = vec![sub(0, 9_900, 11_000), sub(1, 20_000, 21_000)];
+        let meta = SidecarMeta { title: None, source: None, lang: None, caption_trust: None };
+        let sidecar = build_sidecar_clamped(&lines, &spans, Some(30_000), meta).unwrap();
+
+        assert_eq!(sidecar.lines.len(), 2);
+        // Edge leaner: padded window [9650, 11250] clamps to the span start.
+        assert_eq!(sidecar.lines[0].start_ms, 0);
+        assert_eq!(sidecar.lines[0].end_ms, 1_250);
+        assert_eq!(sidecar.lines[0].source_start_ms, 9_900);
+        // Interior line: padded [19750, 21250] − span start 10_000.
+        assert_eq!(sidecar.lines[1].start_ms, 9_750);
+        assert_eq!(sidecar.lines[1].end_ms, 11_250);
+    }
+
+    #[test]
+    fn full_sidecar_drops_a_line_with_no_covering_span() {
+        let spans = full_spans(Some(&[(10_000, 25_000)]), Some(30_000));
+        let lines = vec![sub(0, 2_000, 3_000), sub(1, 20_000, 21_000)];
+        let meta = SidecarMeta { title: None, source: None, lang: None, caption_trust: None };
+        let sidecar = build_sidecar_clamped(&lines, &spans, Some(30_000), meta).unwrap();
+        assert_eq!(sidecar.lines.len(), 1, "uncaptured dialogue is not listed");
+        assert_eq!(sidecar.lines[0].index, 1);
     }
 
     #[test]
@@ -1416,15 +1378,21 @@ mod tests {
         .unwrap();
 
         let out_dir = dir.join("out");
-        // Full audio (the whole tone) → no covered-range filtering.
+        // No coverage info (manual ingest) → the WHOLE file is the capture.
+        // Dialogue-only condensing is a play-time choice now, so the
+        // deliverable keeps every captured millisecond.
         let out = condense(&srt_path, &tone, &out_dir, "ep1", None).unwrap();
 
         assert_eq!(out.audio_path, out_dir.join("ep1.m4a"));
         assert_eq!(out.sidecar_path, out_dir.join("ep1.sidecar.json"));
-        assert!(out.audio_path.is_file(), "condensed m4a must exist");
+        assert!(out.audio_path.is_file(), "deliverable m4a must exist");
         assert!(out.sidecar_path.is_file(), "sidecar json must exist");
         assert_eq!(out.total_lines, 3);
-        assert_eq!(out.kept_duration_ms, 4500);
+        assert!(
+            (out.kept_duration_ms - 10_000).abs() <= 300,
+            "full audio kept, got {} ms",
+            out.kept_duration_ms
+        );
 
         let source = out.source_duration_ms.expect("ffprobe present → source duration");
         assert!((source - 10_000).abs() <= 300, "source duration was {source} ms");

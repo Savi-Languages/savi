@@ -61,8 +61,13 @@ describe("backTarget", () => {
     });
   });
 
-  it("has no target on the other three pages", () => {
-    for (const route of [{ page: "review" }, { page: "stats" }, { page: "settings" }] as Route[]) {
+  it("has no target on the other four pages", () => {
+    for (const route of [
+      { page: "review" },
+      { page: "shows" },
+      { page: "stats" },
+      { page: "settings" },
+    ] as Route[]) {
       expect(backTarget(route)).toBeNull();
     }
   });

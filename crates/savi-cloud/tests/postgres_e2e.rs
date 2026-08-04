@@ -71,6 +71,8 @@ async fn live_auth_and_postgres_roundtrip() {
         drive: None,
         ai: None,
         posters: None,
+        shows: None,
+        subs: std::sync::Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
     });
     let app = build_router(state);
 

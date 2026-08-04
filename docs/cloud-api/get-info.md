@@ -26,6 +26,8 @@ No parameters.
 
 - `version` is the **global semver** — the Cargo workspace version, synced from the root `package.json` across every component by `pnpm version:set` (`scripts/set-version.mjs`).
 - `gitSha` / `builtAt` are baked in at compile time (`build.rs`). CI and `cloudbuild.yaml` pass the SHA as the `_GIT_SHA` substitution → Docker `GIT_SHA` build arg (the build context has no `.git`); local cargo builds ask git directly. Falls back to `"unknown"`, never empty.
+- **A local `gitSha` may carry a `-dirty` suffix** (`4e77ed0ebefb-dirty`): HEAD's SHA plus uncommitted tracked changes, i.e. the binary holds code that exists nowhere in git. Deployed builds are never dirty (they're built from a clean CI checkout).
+- **The stamp is re-baked whenever local code moves** — a new commit, a branch switch, or an edit under `crates/savi-cloud/src` or `crates/savi-core/src` (`build.rs` watches git HEAD, the current ref, and both source trees). Before SV-30 it emitted only `rerun-if-env-changed`, which *disables* cargo's default package-file tracking, so a dev binary could report a SHA from days earlier — and did, wasting diagnosis time on two field reports. If this endpoint and `git rev-parse HEAD` disagree now, the process really is running an old binary: restart it.
 - `/v2/health` stays a bare `ok` — Cloud Run and CI probe it; keep it cheap and stable.
 
 ## Related

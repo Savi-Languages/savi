@@ -1,0 +1,309 @@
+// The show selector (SV-30): a watchlist of simulated shows — how much
+// vocabulary each would teach, how comprehensible it is, how fast it talks —
+// with sort/filter and an add-simulation flow. Everything reads from the
+// cloud; the daemon plays no part here.
+
+import { useCallback, useEffect, useState } from "react";
+import { useAppLang } from "../lib/appLang";
+import { describeError } from "../lib/api";
+import { api } from "../lib/instances";
+import {
+  allGenres,
+  DEFAULT_WPM_THRESHOLD,
+  NO_FILTERS,
+  sortAndFilter,
+  watchedShows,
+  wpmThreshold,
+  type SimFilters,
+  type SimSort,
+  type SimSortKey,
+  type WpmThreshold,
+} from "../lib/showSim";
+import { useShowLibrary } from "../lib/showLibrary";
+import type { ShowSimulationSummary } from "../lib/types";
+import AddSimulationFlow from "./AddSimulationFlow";
+import PageHeader from "./PageHeader";
+import SimulationRow from "./SimulationRow";
+
+const SORT_LABELS: Record<SimSortKey, string> = {
+  gainPerHour: "Gain per hour",
+  knownRatio: "Known words",
+  wordsPerMinute: "Speaking speed",
+  rating: "Rating",
+};
+
+export default function ShowsPage() {
+  const lang = useAppLang();
+  const library = useShowLibrary();
+  const [sims, setSims] = useState<ShowSimulationSummary[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [sort, setSort] = useState<SimSort>({ key: "gainPerHour", dir: "desc" });
+  const [filters, setFilters] = useState<SimFilters>(NO_FILTERS);
+  const [wpm, setWpm] = useState<WpmThreshold>({
+    thresholdWpm: DEFAULT_WPM_THRESHOLD,
+    isDefault: true,
+    basis: "default",
+  });
+  const [flow, setFlow] = useState<{ open: boolean; prefill: ShowSimulationSummary | null }>({
+    open: false,
+    prefill: null,
+  });
+
+  const load = useCallback(() => {
+    setError(null);
+    api
+      .listSimulations(lang)
+      .then((res) => setSims(res.simulations))
+      .catch((e) => setError(describeError(e)));
+  }, [lang]);
+
+  useEffect(() => {
+    setSims(null);
+    load();
+  }, [load]);
+
+  // The dynamic speech-speed threshold (spec: 120% of the speed the user
+  // demonstrably handles, default 120 WPM until data exists). Best evidence
+  // first: measured watch+relisten speech from the engagement report (SV-30);
+  // else the simulated WPM of watched shows, mapped through the library and
+  // the poster cache's tmdbId. Entirely best-effort: any gap in the chain
+  // just leaves the default in place.
+  useEffect(() => {
+    if (sims === null || sims.length === 0) return;
+    let alive = true;
+    (async () => {
+      try {
+        const now = Date.now();
+        const report = await api.engagementStats({
+          lang,
+          fromMs: now - 60 * 86_400_000,
+          toMs: now,
+        });
+        // The poster round-trips only serve the simulated fallback — skip
+        // them when measured speech will decide anyway.
+        const measured = wpmThreshold(sims, new Set(), report.speech);
+        if (measured.basis === "measured") {
+          if (alive) setWpm(measured);
+          return;
+        }
+        const watched = watchedShows(report.topSources, library.episodes);
+        if (watched.length === 0) return;
+        const tmdbIds = new Set<number>();
+        await Promise.all(
+          watched.slice(0, 12).map(async ({ key, label }) => {
+            try {
+              const poster = await api.showPoster(key, label);
+              if (poster.tmdbId !== null) tmdbIds.add(poster.tmdbId);
+            } catch {
+              /* best-effort */
+            }
+          }),
+        );
+        if (alive) setWpm(wpmThreshold(sims, tmdbIds, report.speech));
+      } catch {
+        /* stays at the default */
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [lang, sims, library.episodes]);
+
+  const genres = sims !== null ? allGenres(sims) : [];
+  const visible = sims !== null ? sortAndFilter(sims, sort, filters) : [];
+  const filtering = filters !== NO_FILTERS && sims !== null && visible.length !== sims.length;
+
+  return (
+    <div className="mx-auto flex max-w-4xl flex-col gap-6 p-4 md:p-6">
+      <PageHeader
+        title="Shows"
+        subtitle="Simulate a season before you commit to it"
+        actions={
+          <button
+            type="button"
+            onClick={() => setFlow({ open: true, prefill: null })}
+            className="rounded-[10px] bg-accent px-3 py-2 text-sm font-medium text-accent-ink transition-opacity hover:opacity-90"
+          >
+            Simulate a show
+          </button>
+        }
+      />
+
+      {flow.open && (
+        <AddSimulationFlow
+          prefill={flow.prefill}
+          onClose={() => setFlow({ open: false, prefill: null })}
+          onDone={() => {
+            setFlow({ open: false, prefill: null });
+            load();
+          }}
+        />
+      )}
+
+      {error !== null && (
+        <div className="rounded-card border border-border bg-surface p-4 text-sm text-danger">
+          Couldn't load your watchlist — {error}
+          <button type="button" onClick={load} className="ml-2 underline">
+            Retry
+          </button>
+        </div>
+      )}
+
+      {sims === null && error === null && <p className="text-sm text-muted">Loading…</p>}
+
+      {sims !== null && sims.length === 0 && !flow.open && (
+        <div className="flex flex-col items-center gap-3 rounded-card border border-dashed border-border bg-surface p-10 text-center">
+          <p className="text-[15px] text-text">Nothing simulated yet.</p>
+          <p className="max-w-md text-sm text-muted">
+            Pick a show and season, and Savi will run your current vocabulary through its
+            subtitles — predicting how much you'd understand, how many words you'd gain per
+            hour, and how fast it talks.
+          </p>
+          <button
+            type="button"
+            onClick={() => setFlow({ open: true, prefill: null })}
+            className="rounded-[10px] bg-accent px-3 py-2 text-sm font-medium text-accent-ink"
+          >
+            Simulate a show
+          </button>
+        </div>
+      )}
+
+      {sims !== null && sims.length > 0 && (
+        <>
+          <SortFilterBar
+            sort={sort}
+            onSort={setSort}
+            filters={filters}
+            onFilters={setFilters}
+            genres={genres}
+          />
+          {filtering && (
+            <p className="-mt-4 text-xs text-muted">
+              Showing {visible.length} of {sims.length}.
+            </p>
+          )}
+          <ul className="flex flex-col gap-3">
+            {visible.map((sim) => (
+              <SimulationRow
+                key={sim.id}
+                sim={sim}
+                wpm={wpm}
+                onDeleted={(id) => setSims((s) => s?.filter((x) => x.id !== id) ?? null)}
+                onRerun={(target) => setFlow({ open: true, prefill: target })}
+              />
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
+
+function SortFilterBar({
+  sort,
+  onSort,
+  filters,
+  onFilters,
+  genres,
+}: {
+  sort: SimSort;
+  onSort(sort: SimSort): void;
+  filters: SimFilters;
+  onFilters(filters: SimFilters): void;
+  genres: string[];
+}) {
+  const numeric = (value: string): number | null => {
+    const parsed = Number(value);
+    return value.trim() === "" || Number.isNaN(parsed) ? null : parsed;
+  };
+
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+      <label className="flex items-center gap-1.5 text-muted">
+        Sort
+        <select
+          value={sort.key}
+          onChange={(e) => onSort({ ...sort, key: e.target.value as SimSortKey })}
+          className="rounded-md border border-border bg-surface px-2 py-1 text-text"
+        >
+          {(Object.keys(SORT_LABELS) as SimSortKey[]).map((key) => (
+            <option key={key} value={key}>
+              {SORT_LABELS[key]}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          onClick={() => onSort({ ...sort, dir: sort.dir === "desc" ? "asc" : "desc" })}
+          title={sort.dir === "desc" ? "Highest first" : "Lowest first"}
+          className="rounded-md border border-border px-2 py-1 text-text"
+        >
+          {sort.dir === "desc" ? "↓" : "↑"}
+        </button>
+      </label>
+
+      {genres.length > 0 && (
+        <label className="flex items-center gap-1.5 text-muted">
+          Genre
+          <select
+            value={filters.genres[0] ?? ""}
+            onChange={(e) =>
+              onFilters({ ...filters, genres: e.target.value === "" ? [] : [e.target.value] })
+            }
+            className="rounded-md border border-border bg-surface px-2 py-1 text-text"
+          >
+            <option value="">any</option>
+            {genres.map((genre) => (
+              <option key={genre} value={genre}>
+                {genre}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+
+      <label className="flex items-center gap-1.5 text-muted">
+        Min known %
+        <input
+          type="number"
+          min={0}
+          max={100}
+          placeholder="—"
+          value={filters.minKnownRatio === null ? "" : Math.round(filters.minKnownRatio * 100)}
+          onChange={(e) => {
+            const pct = numeric(e.target.value);
+            onFilters({ ...filters, minKnownRatio: pct === null ? null : pct / 100 });
+          }}
+          className="w-16 rounded-md border border-border bg-surface px-2 py-1 text-text"
+        />
+      </label>
+
+      <label className="flex items-center gap-1.5 text-muted">
+        Max wpm
+        <input
+          type="number"
+          min={0}
+          placeholder="—"
+          value={filters.maxWpm ?? ""}
+          onChange={(e) => onFilters({ ...filters, maxWpm: numeric(e.target.value) })}
+          className="w-16 rounded-md border border-border bg-surface px-2 py-1 text-text"
+        />
+      </label>
+
+      <label className="flex items-center gap-1.5 text-muted">
+        Min ★
+        <input
+          type="number"
+          min={0}
+          max={10}
+          step={0.5}
+          placeholder="—"
+          value={filters.minRating ?? ""}
+          onChange={(e) => onFilters({ ...filters, minRating: numeric(e.target.value) })}
+          className="w-16 rounded-md border border-border bg-surface px-2 py-1 text-text"
+        />
+      </label>
+    </div>
+  );
+}

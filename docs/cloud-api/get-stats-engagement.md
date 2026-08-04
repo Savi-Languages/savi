@@ -56,7 +56,14 @@ The client computes `fromMs`/`toMs` from its **own local midnights** rather than
   "topSources": [
     { "source": "watch:netflix:80209013", "kind": "watch",  "engagedMs": 210000 },
     { "source": "watch:netflix:80209013", "kind": "listen", "engagedMs": 90000 }
-  ]
+  ],
+  "speech": {
+    "flashcard": { "speakingMs": 0,      "spokenTokenCount": 0 },
+    "watch":     { "speakingMs": 120000, "spokenTokenCount": 300 },
+    "relisten":  { "speakingMs": 0,      "spokenTokenCount": 0 },
+    "listen":    { "speakingMs": 0,      "spokenTokenCount": 0 },
+    "ambient":   { "speakingMs": 0,      "spokenTokenCount": 0 }
+  }
 }
 ```
 
@@ -66,6 +73,7 @@ The client computes `fromMs`/`toMs` from its **own local midnights** rather than
 | `bucketMs` | integer | The width actually used (echoes the request or the default). |
 | `totals` | `EngagementByKind` | Window totals per kind. Explicit fields, not a map, so a sixth kind is a compile error in every consumer rather than a silent zero. |
 | `topSources` | array | Heaviest provenances, engaged-ms descending, capped at 20. Sessions with no `source` are omitted. |
+| `speech` | `SpeechByKind` | **SV-30 measured WPM.** Per-kind sums of `speakingMs`/`spokenTokenCount` over sessions that carry them. Measured WPM for a kind filter = Σ tokens ÷ (Σ ms / 60000). Sessions without stats (all pre-SV-30 history) contribute nothing — **a zero sum means "no data", never 0 WPM**. Summed *after* the per-app reclassification below, so a drilled app's speech lands under `flashcard`, out of watch/relisten averages. |
 
 Note in the example that **one episode appears twice**, as `watch` and as `listen`. That is correct and is the point of the split: the user watched it with the tab focused, then let it play while doing something else. `kind` is the *depth* axis, `source` the *method* axis.
 

@@ -1,6 +1,6 @@
 # `POST /v2/capture/finish`
 
-> Finish a capture: stitch its segments into one media-time-true take, append it to the episode store, and rebuild the condensed deliverable.
+> Finish a capture: stitch its segments into one media-time-true take, append it to the episode store, and rebuild the FULL-audio deliverable (every audibly captured millisecond; dialogue-only condensing is a play-time choice in the player since 0.36.0).
 
 > New here? See the [concepts primer](../README.md).
 
@@ -35,7 +35,7 @@ Normal (audio) finish:
 | `episodeId` | string | The **library id** of the finished episode (`<show>/<episode>`), NOT the platform id sent to `start`. This is what the library API now addresses the episode by. |
 | `segmentsStitched` | integer | Distinct segments that contributed at least one clip to this take. |
 | `totalLines` | integer | Lines kept in the rebuilt sidecar. |
-| `keptDurationMs` | integer | Duration of the condensed deliverable audio. |
+| `keptDurationMs` | integer | Duration of the deliverable audio (since 0.36.0 the full audible capture, not a dialogue-only cut). |
 
 ```json
 { "episodeId": "My Show/Captured", "segmentsStitched": 2, "totalLines": 312, "keptDurationMs": 845000 }

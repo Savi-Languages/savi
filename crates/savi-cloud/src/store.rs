@@ -189,6 +189,81 @@ pub struct OauthStateRow {
 /// OAuth states older than this are dead: expired on take, swept on put.
 pub const OAUTH_STATE_TTL_MS: i64 = 10 * 60 * 1000;
 
+/// One row of `api_keys` — a USER-supplied third-party key (SV-30;
+/// OpenSubtitles today). Stored plaintext by design: it is the user's own
+/// consumer credential, handed back to their own clients verbatim (the
+/// extension's subtitle fallback consumes it) — nothing like Savi's own
+/// provider keys, which are env-only and never leave the server.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ApiKeyRow {
+    pub id: String,
+    /// The extension axis (`"opensubtitles"`, …) — a new integration is a new
+    /// value, not a schema change.
+    pub provider: String,
+    pub key_value: String,
+    pub label: Option<String>,
+    /// 0 = usable; otherwise skip until this UTC instant (quota reset).
+    pub exhausted_until_ms: i64,
+    pub created_at_ms: i64,
+}
+
+/// One row of `subtitle_uploads` — a user-uploaded subtitle file cached under
+/// its episode identity (SV-30 follow-up). Raw content by design: re-runs
+/// re-parse with the current analyzer, so lemmatization improvements
+/// propagate. OpenSubtitles downloads are never cached here.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SubtitleUploadRow {
+    pub lang: String,
+    pub tmdb_id: i64,
+    pub season_number: i32,
+    pub episode_number: i32,
+    pub file_name: Option<String>,
+    pub content: String,
+    pub created_at_ms: i64,
+}
+
+/// One row of `show_simulations` — a persisted show-selector result (SV-30).
+/// Derived, deletable, replaced on re-run; never an event stream.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShowSimulationRow {
+    pub id: String,
+    pub lang: String,
+    pub tmdb_id: i64,
+    pub season_number: i32,
+    pub title: String,
+    pub poster_url: Option<String>,
+    pub rating: Option<f64>,
+    pub episode_count: i32,
+    pub total_runtime_minutes: f64,
+    pub known_ratio: f64,
+    pub gain_per_hour: f64,
+    pub gained_count: i32,
+    /// Corpus lemmas the show introduces (no prior card) — the
+    /// pipeline-entry count beside the matured `gained_count`.
+    pub seeded_count: i32,
+    pub words_per_minute: f64,
+    pub speaking_ms: i64,
+    pub token_count: i64,
+    pub reviews_per_day: f64,
+    pub view_minutes_per_day: f64,
+    /// Whether the simulated watching had inline glossing on — displayed on
+    /// the watchlist row because it changes how `known_ratio` reads.
+    pub watch_glossed: bool,
+    pub sim_days: i32,
+    pub created_at_ms: i64,
+}
+
+/// One gained lemma of a simulation (`show_simulation_gains`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SimGainRow {
+    pub lemma: String,
+    pub end_stability_days: f64,
+    /// Frequency band (1-based, 1000-lemma bands); None = off-list, or a
+    /// language with no frequency data.
+    pub band: Option<i32>,
+    pub supersense: Option<String>,
+}
+
 #[async_trait]
 pub trait Store: Send + Sync {
     /// Ingest a batch for a user. Idempotent on the client UUID; assigns a
@@ -268,6 +343,64 @@ pub trait Store: Send + Sync {
 
     /// Upsert a lookup (a match or a recorded miss).
     async fn poster_put(&self, row: PosterRow) -> anyhow::Result<()>;
+
+    /// The user's stored API keys, optionally one provider, oldest first —
+    /// the rotation order the subtitle fetch path uses.
+    async fn api_keys(&self, user_id: &str, provider: Option<&str>) -> anyhow::Result<Vec<ApiKeyRow>>;
+
+    async fn api_key_put(&self, user_id: &str, row: ApiKeyRow) -> anyhow::Result<()>;
+
+    /// True when a row was deleted (false = unknown id, or another user's).
+    async fn api_key_delete(&self, user_id: &str, id: &str) -> anyhow::Result<bool>;
+
+    /// Quota bookkeeping: skip this key until `until_ms`. A no-op for a
+    /// foreign or unknown id.
+    async fn api_key_mark_exhausted(&self, user_id: &str, id: &str, until_ms: i64) -> anyhow::Result<()>;
+
+    /// REPLACE-upsert one uploaded subtitle file under its episode identity
+    /// (user + lang + tmdb + season + episode) — the simulate flow's upload
+    /// cache.
+    async fn subtitle_upload_put(&self, user_id: &str, row: SubtitleUploadRow) -> anyhow::Result<()>;
+
+    /// The cached upload for one episode, if any.
+    async fn subtitle_upload_get(
+        &self,
+        user_id: &str,
+        lang: &str,
+        tmdb_id: i64,
+        season_number: i32,
+        episode_number: i32,
+    ) -> anyhow::Result<Option<SubtitleUploadRow>>;
+
+    /// REPLACE-upsert one simulation: any existing row for the same
+    /// (user, lang, tmdb_id, season) is deleted first — children cascade —
+    /// then the new row + genres + gains land in one transaction.
+    async fn simulation_put(
+        &self,
+        user_id: &str,
+        row: ShowSimulationRow,
+        genres: &[String],
+        gains: &[SimGainRow],
+    ) -> anyhow::Result<()>;
+
+    /// One user + language's simulations, newest first, each with its genres
+    /// (the watchlist filters on them client-side).
+    async fn simulations(
+        &self,
+        user_id: &str,
+        lang: &str,
+    ) -> anyhow::Result<Vec<(ShowSimulationRow, Vec<String>)>>;
+
+    /// Full detail: row + genres + gains (lemma-sorted). None = absent or
+    /// another user's.
+    async fn simulation_get(
+        &self,
+        user_id: &str,
+        id: &str,
+    ) -> anyhow::Result<Option<(ShowSimulationRow, Vec<String>, Vec<SimGainRow>)>>;
+
+    /// True when a row was deleted (children cascade with it).
+    async fn simulation_delete(&self, user_id: &str, id: &str) -> anyhow::Result<bool>;
 }
 
 // ── In-memory store ─────────────────────────────────────────────────────────
@@ -286,6 +419,12 @@ struct Inner {
     drive_tokens: HashMap<String, DriveTokenRow>,
     oauth_states: HashMap<String, OauthStateRow>,
     posters: HashMap<String, PosterRow>,
+    /// (user_id, row) — SV-30 api keys.
+    api_keys: Vec<(String, ApiKeyRow)>,
+    /// (user_id, row) — cached subtitle uploads, one per episode identity.
+    subtitle_uploads: Vec<(String, SubtitleUploadRow)>,
+    /// (user_id, row, genres, gains) — SV-30 simulation results.
+    simulations: Vec<(String, ShowSimulationRow, Vec<String>, Vec<SimGainRow>)>,
 }
 
 /// In-memory event log — the FakeCloud semantics, production-shaped: monotonic
@@ -528,6 +667,139 @@ impl Store for InMemoryStore {
         self.inner.lock().unwrap().posters.insert(row.show_key.clone(), row);
         Ok(())
     }
+
+    async fn api_keys(&self, user_id: &str, provider: Option<&str>) -> anyhow::Result<Vec<ApiKeyRow>> {
+        let inner = self.inner.lock().unwrap();
+        let mut out: Vec<ApiKeyRow> = inner
+            .api_keys
+            .iter()
+            .filter(|(u, row)| u == user_id && provider.is_none_or(|p| row.provider == p))
+            .map(|(_, row)| row.clone())
+            .collect();
+        // Stable sort: same-instant keys keep insertion order.
+        out.sort_by_key(|row| row.created_at_ms);
+        Ok(out)
+    }
+
+    async fn api_key_put(&self, user_id: &str, row: ApiKeyRow) -> anyhow::Result<()> {
+        self.inner.lock().unwrap().api_keys.push((user_id.to_string(), row));
+        Ok(())
+    }
+
+    async fn api_key_delete(&self, user_id: &str, id: &str) -> anyhow::Result<bool> {
+        let mut inner = self.inner.lock().unwrap();
+        let before = inner.api_keys.len();
+        inner.api_keys.retain(|(u, row)| !(u == user_id && row.id == id));
+        Ok(inner.api_keys.len() < before)
+    }
+
+    async fn api_key_mark_exhausted(&self, user_id: &str, id: &str, until_ms: i64) -> anyhow::Result<()> {
+        let mut inner = self.inner.lock().unwrap();
+        for (u, row) in inner.api_keys.iter_mut() {
+            if u == user_id && row.id == id {
+                row.exhausted_until_ms = until_ms;
+            }
+        }
+        Ok(())
+    }
+
+    async fn subtitle_upload_put(&self, user_id: &str, row: SubtitleUploadRow) -> anyhow::Result<()> {
+        let mut inner = self.inner.lock().unwrap();
+        // Same REPLACE semantics as Pg's composite-PK upsert.
+        inner.subtitle_uploads.retain(|(u, r)| {
+            !(u == user_id
+                && r.lang == row.lang
+                && r.tmdb_id == row.tmdb_id
+                && r.season_number == row.season_number
+                && r.episode_number == row.episode_number)
+        });
+        inner.subtitle_uploads.push((user_id.to_string(), row));
+        Ok(())
+    }
+
+    async fn subtitle_upload_get(
+        &self,
+        user_id: &str,
+        lang: &str,
+        tmdb_id: i64,
+        season_number: i32,
+        episode_number: i32,
+    ) -> anyhow::Result<Option<SubtitleUploadRow>> {
+        let inner = self.inner.lock().unwrap();
+        Ok(inner
+            .subtitle_uploads
+            .iter()
+            .find(|(u, r)| {
+                u == user_id
+                    && r.lang == lang
+                    && r.tmdb_id == tmdb_id
+                    && r.season_number == season_number
+                    && r.episode_number == episode_number
+            })
+            .map(|(_, r)| r.clone()))
+    }
+
+    async fn simulation_put(
+        &self,
+        user_id: &str,
+        row: ShowSimulationRow,
+        genres: &[String],
+        gains: &[SimGainRow],
+    ) -> anyhow::Result<()> {
+        let mut inner = self.inner.lock().unwrap();
+        // Same REPLACE semantics as Pg: the unique
+        // (user, lang, tmdb, season, watch_glossed) tuple evicts the old row
+        // and, with it, its embedded children. Glossing is part of the key —
+        // a glossed and an unglossed run are different simulations, so
+        // re-running one must not disturb the other.
+        inner.simulations.retain(|(u, r, _, _)| {
+            !(u == user_id
+                && r.lang == row.lang
+                && r.tmdb_id == row.tmdb_id
+                && r.season_number == row.season_number
+                && r.watch_glossed == row.watch_glossed)
+        });
+        let mut gains = gains.to_vec();
+        gains.sort_by(|a, b| a.lemma.cmp(&b.lemma));
+        inner.simulations.push((user_id.to_string(), row, genres.to_vec(), gains));
+        Ok(())
+    }
+
+    async fn simulations(
+        &self,
+        user_id: &str,
+        lang: &str,
+    ) -> anyhow::Result<Vec<(ShowSimulationRow, Vec<String>)>> {
+        let inner = self.inner.lock().unwrap();
+        let mut out: Vec<(ShowSimulationRow, Vec<String>)> = inner
+            .simulations
+            .iter()
+            .filter(|(u, r, _, _)| u == user_id && r.lang == lang)
+            .map(|(_, r, genres, _)| (r.clone(), genres.clone()))
+            .collect();
+        out.sort_by(|a, b| b.0.created_at_ms.cmp(&a.0.created_at_ms).then_with(|| a.0.id.cmp(&b.0.id)));
+        Ok(out)
+    }
+
+    async fn simulation_get(
+        &self,
+        user_id: &str,
+        id: &str,
+    ) -> anyhow::Result<Option<(ShowSimulationRow, Vec<String>, Vec<SimGainRow>)>> {
+        let inner = self.inner.lock().unwrap();
+        Ok(inner
+            .simulations
+            .iter()
+            .find(|(u, r, _, _)| u == user_id && r.id == id)
+            .map(|(_, r, genres, gains)| (r.clone(), genres.clone(), gains.clone())))
+    }
+
+    async fn simulation_delete(&self, user_id: &str, id: &str) -> anyhow::Result<bool> {
+        let mut inner = self.inner.lock().unwrap();
+        let before = inner.simulations.len();
+        inner.simulations.retain(|(u, r, _, _)| !(u == user_id && r.id == id));
+        Ok(inner.simulations.len() < before)
+    }
 }
 
 // ── Postgres store (deployment) ─────────────────────────────────────────────
@@ -554,6 +826,20 @@ const MIGRATIONS: &[(&str, &str)] = &[
     // here because these are idempotent and re-applied in full on every boot
     // (there is no applied-version table to confuse).
     ("0007_review.sql", include_str!("../migrations/0007_review.sql")),
+    ("0008_show_selector.sql", include_str!("../migrations/0008_show_selector.sql")),
+    ("0009_simulation_seeded.sql", include_str!("../migrations/0009_simulation_seeded.sql")),
+    (
+        "0010_simulation_glossing_identity.sql",
+        include_str!("../migrations/0010_simulation_glossing_identity.sql"),
+    ),
+    ("0011_engagement_speech.sql", include_str!("../migrations/0011_engagement_speech.sql")),
+    ("0012_subtitle_uploads.sql", include_str!("../migrations/0012_subtitle_uploads.sql")),
+    // Replaces the original 0013, which ADDed these columns (the short-lived
+    // v0.37.0 recall-delta headline) — see the migration file's comment.
+    (
+        "0013_drop_simulation_recall_deltas.sql",
+        include_str!("../migrations/0013_drop_simulation_recall_deltas.sql"),
+    ),
 ];
 
 #[cfg(feature = "postgres")]
@@ -653,6 +939,7 @@ mod pg {
 
     fn row_to_session(row: &PgRow) -> EngagementSession {
         let kind: String = row.get("kind");
+        let gloss: Option<String> = row.get("gloss_mode");
         EngagementSession {
             id: row.get("id"),
             // An unknown kind (a row written by a newer deploy) degrades to the
@@ -664,6 +951,10 @@ mod pg {
             started_at_ms: row.get("started_at_ms"),
             ended_at_ms: row.get("ended_at_ms"),
             tz_offset_min: row.get("tz_offset_min"),
+            speaking_ms: row.get("speaking_ms"),
+            spoken_token_count: row.get("spoken_token_count"),
+            // Same posture as `kind`: an unknown mode degrades, never fails.
+            gloss_mode: gloss.as_deref().and_then(savi_core::engagement::GlossMode::parse),
             created_at_ms: row.get("created_at_ms"),
         }
     }
@@ -744,8 +1035,9 @@ mod pg {
                 }
                 let res = sqlx::query(
                     "INSERT INTO engagement_sessions
-                       (id, user_id, kind, lang, source, engaged_ms, started_at_ms, ended_at_ms, tz_offset_min, created_at_ms)
-                     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+                       (id, user_id, kind, lang, source, engaged_ms, started_at_ms, ended_at_ms, tz_offset_min,
+                        speaking_ms, spoken_token_count, gloss_mode, created_at_ms)
+                     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
                      ON CONFLICT (id) DO NOTHING",
                 )
                 .bind(&s.id)
@@ -757,6 +1049,9 @@ mod pg {
                 .bind(s.started_at_ms)
                 .bind(s.ended_at_ms)
                 .bind(s.tz_offset_min)
+                .bind(s.speaking_ms)
+                .bind(s.spoken_token_count)
+                .bind(s.gloss_mode.map(|m| m.as_str()))
                 .bind(s.created_at_ms)
                 .execute(&mut *tx)
                 .await?;
@@ -835,7 +1130,8 @@ mod pg {
         ) -> anyhow::Result<Vec<EngagementSession>> {
             self.deallocate_all().await?;
             let rows = sqlx::query(
-                "SELECT id, kind, lang, source, engaged_ms, started_at_ms, ended_at_ms, tz_offset_min, created_at_ms
+                "SELECT id, kind, lang, source, engaged_ms, started_at_ms, ended_at_ms, tz_offset_min,
+                        speaking_ms, spoken_token_count, gloss_mode, created_at_ms
                  FROM engagement_sessions
                  WHERE user_id = $1
                    AND started_at_ms >= $2 AND started_at_ms < $3
@@ -1095,6 +1391,367 @@ mod pg {
             .await?;
             Ok(())
         }
+
+        async fn api_keys(
+            &self,
+            user_id: &str,
+            provider: Option<&str>,
+        ) -> anyhow::Result<Vec<ApiKeyRow>> {
+            self.deallocate_all().await?;
+            let rows = sqlx::query(
+                "SELECT id, provider, key_value, label, exhausted_until_ms, created_at_ms
+                 FROM api_keys
+                 WHERE user_id = $1 AND ($2::text IS NULL OR provider = $2)
+                 ORDER BY created_at_ms ASC, id ASC",
+            )
+            .bind(user_id)
+            .bind(provider)
+            .fetch_all(&self.pool)
+            .await?;
+            Ok(rows.iter().map(row_to_api_key).collect())
+        }
+
+        async fn api_key_put(&self, user_id: &str, row: ApiKeyRow) -> anyhow::Result<()> {
+            self.deallocate_all().await?;
+            sqlx::query(
+                "INSERT INTO api_keys
+                   (id, user_id, provider, key_value, label, exhausted_until_ms, created_at_ms)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7)",
+            )
+            .bind(&row.id)
+            .bind(user_id)
+            .bind(&row.provider)
+            .bind(&row.key_value)
+            .bind(&row.label)
+            .bind(row.exhausted_until_ms)
+            .bind(row.created_at_ms)
+            .execute(&self.pool)
+            .await?;
+            Ok(())
+        }
+
+        async fn api_key_delete(&self, user_id: &str, id: &str) -> anyhow::Result<bool> {
+            self.deallocate_all().await?;
+            let res = sqlx::query("DELETE FROM api_keys WHERE user_id = $1 AND id = $2")
+                .bind(user_id)
+                .bind(id)
+                .execute(&self.pool)
+                .await?;
+            Ok(res.rows_affected() > 0)
+        }
+
+        async fn api_key_mark_exhausted(
+            &self,
+            user_id: &str,
+            id: &str,
+            until_ms: i64,
+        ) -> anyhow::Result<()> {
+            self.deallocate_all().await?;
+            sqlx::query(
+                "UPDATE api_keys SET exhausted_until_ms = $3 WHERE user_id = $1 AND id = $2",
+            )
+            .bind(user_id)
+            .bind(id)
+            .bind(until_ms)
+            .execute(&self.pool)
+            .await?;
+            Ok(())
+        }
+
+        async fn subtitle_upload_put(&self, user_id: &str, row: SubtitleUploadRow) -> anyhow::Result<()> {
+            self.deallocate_all().await?;
+            sqlx::query(
+                "INSERT INTO subtitle_uploads
+                   (user_id, lang, tmdb_id, season_number, episode_number,
+                    file_name, content, created_at_ms)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+                 ON CONFLICT (user_id, lang, tmdb_id, season_number, episode_number)
+                 DO UPDATE SET file_name = EXCLUDED.file_name,
+                               content = EXCLUDED.content,
+                               created_at_ms = EXCLUDED.created_at_ms",
+            )
+            .bind(user_id)
+            .bind(&row.lang)
+            .bind(row.tmdb_id)
+            .bind(row.season_number)
+            .bind(row.episode_number)
+            .bind(&row.file_name)
+            .bind(&row.content)
+            .bind(row.created_at_ms)
+            .execute(&self.pool)
+            .await?;
+            Ok(())
+        }
+
+        async fn subtitle_upload_get(
+            &self,
+            user_id: &str,
+            lang: &str,
+            tmdb_id: i64,
+            season_number: i32,
+            episode_number: i32,
+        ) -> anyhow::Result<Option<SubtitleUploadRow>> {
+            self.deallocate_all().await?;
+            let row = sqlx::query(
+                "SELECT lang, tmdb_id, season_number, episode_number,
+                        file_name, content, created_at_ms
+                 FROM subtitle_uploads
+                 WHERE user_id = $1 AND lang = $2 AND tmdb_id = $3
+                   AND season_number = $4 AND episode_number = $5",
+            )
+            .bind(user_id)
+            .bind(lang)
+            .bind(tmdb_id)
+            .bind(season_number)
+            .bind(episode_number)
+            .fetch_optional(&self.pool)
+            .await?;
+            Ok(row.map(|r| SubtitleUploadRow {
+                lang: r.get("lang"),
+                tmdb_id: r.get("tmdb_id"),
+                season_number: r.get("season_number"),
+                episode_number: r.get("episode_number"),
+                file_name: r.get("file_name"),
+                content: r.get("content"),
+                created_at_ms: r.get("created_at_ms"),
+            }))
+        }
+
+        async fn simulation_put(
+            &self,
+            user_id: &str,
+            row: ShowSimulationRow,
+            genres: &[String],
+            gains: &[SimGainRow],
+        ) -> anyhow::Result<()> {
+            self.deallocate_all().await?;
+            let mut tx = self.pool.begin().await?;
+            // REPLACE on the unique tuple: children go with the old row via
+            // ON DELETE CASCADE, then everything new lands atomically.
+            // watch_glossed is part of the identity (migration 0010), so a
+            // glossed re-run leaves the unglossed variant alone.
+            sqlx::query(
+                "DELETE FROM show_simulations
+                 WHERE user_id = $1 AND lang = $2 AND tmdb_id = $3 AND season_number = $4
+                   AND watch_glossed = $5",
+            )
+            .bind(user_id)
+            .bind(&row.lang)
+            .bind(row.tmdb_id)
+            .bind(row.season_number)
+            .bind(row.watch_glossed)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(
+                "INSERT INTO show_simulations
+                   (id, user_id, lang, tmdb_id, season_number, title, poster_url, rating,
+                    episode_count, total_runtime_minutes, known_ratio, gain_per_hour,
+                    gained_count, seeded_count, words_per_minute, speaking_ms, token_count,
+                    reviews_per_day, view_minutes_per_day, watch_glossed, sim_days, created_at_ms)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)",
+            )
+            .bind(&row.id)
+            .bind(user_id)
+            .bind(&row.lang)
+            .bind(row.tmdb_id)
+            .bind(row.season_number)
+            .bind(&row.title)
+            .bind(&row.poster_url)
+            .bind(row.rating)
+            .bind(row.episode_count)
+            .bind(row.total_runtime_minutes)
+            .bind(row.known_ratio)
+            .bind(row.gain_per_hour)
+            .bind(row.gained_count)
+            .bind(row.seeded_count)
+            .bind(row.words_per_minute)
+            .bind(row.speaking_ms)
+            .bind(row.token_count)
+            .bind(row.reviews_per_day)
+            .bind(row.view_minutes_per_day)
+            .bind(row.watch_glossed)
+            .bind(row.sim_days)
+            .bind(row.created_at_ms)
+            .execute(&mut *tx)
+            .await?;
+            // Children land as ONE statement each via UNNEST, not row-by-row.
+            // A season can gain a thousand-plus lemmas, and with the pooler
+            // workaround disabling the statement cache every statement costs a
+            // full network round trip — per-row inserts turned one simulate
+            // call into minutes of transaction (field-reported as a hang, then
+            // a 500 when the transaction died).
+            if !genres.is_empty() {
+                sqlx::query(
+                    "INSERT INTO show_simulation_genres (simulation_id, genre)
+                     SELECT $1, g FROM UNNEST($2::text[]) AS t(g)
+                     ON CONFLICT DO NOTHING",
+                )
+                .bind(&row.id)
+                .bind(genres)
+                .execute(&mut *tx)
+                .await?;
+            }
+            if !gains.is_empty() {
+                let lemmas: Vec<&str> = gains.iter().map(|g| g.lemma.as_str()).collect();
+                let stabilities: Vec<f64> = gains.iter().map(|g| g.end_stability_days).collect();
+                let bands: Vec<Option<i32>> = gains.iter().map(|g| g.band).collect();
+                let supersenses: Vec<Option<&str>> =
+                    gains.iter().map(|g| g.supersense.as_deref()).collect();
+                sqlx::query(
+                    "INSERT INTO show_simulation_gains
+                       (simulation_id, lemma, end_stability_days, band, supersense)
+                     SELECT $1, t.lemma, t.stability, t.band, t.supersense
+                     FROM UNNEST($2::text[], $3::double precision[], $4::int[], $5::text[])
+                       AS t(lemma, stability, band, supersense)
+                     ON CONFLICT DO NOTHING",
+                )
+                .bind(&row.id)
+                .bind(&lemmas)
+                .bind(&stabilities)
+                .bind(&bands)
+                .bind(&supersenses)
+                .execute(&mut *tx)
+                .await?;
+            }
+            tx.commit().await?;
+            Ok(())
+        }
+
+        async fn simulations(
+            &self,
+            user_id: &str,
+            lang: &str,
+        ) -> anyhow::Result<Vec<(ShowSimulationRow, Vec<String>)>> {
+            self.deallocate_all().await?;
+            let rows = sqlx::query(&format!(
+                "SELECT {SIM_COLUMNS} FROM show_simulations
+                 WHERE user_id = $1 AND lang = $2
+                 ORDER BY created_at_ms DESC, id ASC"
+            ))
+            .bind(user_id)
+            .bind(lang)
+            .fetch_all(&self.pool)
+            .await?;
+            let sims: Vec<ShowSimulationRow> = rows.iter().map(row_to_simulation).collect();
+            let ids: Vec<String> = sims.iter().map(|s| s.id.clone()).collect();
+            let genre_rows = sqlx::query(
+                "SELECT simulation_id, genre FROM show_simulation_genres
+                 WHERE simulation_id = ANY($1) ORDER BY genre ASC",
+            )
+            .bind(&ids)
+            .fetch_all(&self.pool)
+            .await?;
+            let mut by_id: HashMap<String, Vec<String>> = HashMap::new();
+            for r in &genre_rows {
+                by_id
+                    .entry(r.get::<String, _>("simulation_id"))
+                    .or_default()
+                    .push(r.get("genre"));
+            }
+            Ok(sims
+                .into_iter()
+                .map(|s| {
+                    let genres = by_id.remove(&s.id).unwrap_or_default();
+                    (s, genres)
+                })
+                .collect())
+        }
+
+        async fn simulation_get(
+            &self,
+            user_id: &str,
+            id: &str,
+        ) -> anyhow::Result<Option<(ShowSimulationRow, Vec<String>, Vec<SimGainRow>)>> {
+            self.deallocate_all().await?;
+            let row = sqlx::query(&format!(
+                "SELECT {SIM_COLUMNS} FROM show_simulations WHERE user_id = $1 AND id = $2"
+            ))
+            .bind(user_id)
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?;
+            let Some(row) = row else { return Ok(None) };
+            let sim = row_to_simulation(&row);
+            let genres: Vec<String> = sqlx::query(
+                "SELECT genre FROM show_simulation_genres WHERE simulation_id = $1 ORDER BY genre ASC",
+            )
+            .bind(id)
+            .fetch_all(&self.pool)
+            .await?
+            .iter()
+            .map(|r| r.get("genre"))
+            .collect();
+            let gains: Vec<SimGainRow> = sqlx::query(
+                "SELECT lemma, end_stability_days, band, supersense
+                 FROM show_simulation_gains WHERE simulation_id = $1 ORDER BY lemma ASC",
+            )
+            .bind(id)
+            .fetch_all(&self.pool)
+            .await?
+            .iter()
+            .map(|r| SimGainRow {
+                lemma: r.get("lemma"),
+                end_stability_days: r.get("end_stability_days"),
+                band: r.get("band"),
+                supersense: r.get("supersense"),
+            })
+            .collect();
+            Ok(Some((sim, genres, gains)))
+        }
+
+        async fn simulation_delete(&self, user_id: &str, id: &str) -> anyhow::Result<bool> {
+            self.deallocate_all().await?;
+            let res = sqlx::query("DELETE FROM show_simulations WHERE user_id = $1 AND id = $2")
+                .bind(user_id)
+                .bind(id)
+                .execute(&self.pool)
+                .await?;
+            Ok(res.rows_affected() > 0)
+        }
+    }
+
+    /// The `show_simulations` column list, shared by the list and get reads so
+    /// the two can't drift.
+    const SIM_COLUMNS: &str = "id, lang, tmdb_id, season_number, title, poster_url, rating, \
+         episode_count, total_runtime_minutes, known_ratio, gain_per_hour, gained_count, \
+         seeded_count, words_per_minute, speaking_ms, token_count, reviews_per_day, \
+         view_minutes_per_day, watch_glossed, sim_days, created_at_ms";
+
+    fn row_to_simulation(row: &PgRow) -> ShowSimulationRow {
+        ShowSimulationRow {
+            id: row.get("id"),
+            lang: row.get("lang"),
+            tmdb_id: row.get("tmdb_id"),
+            season_number: row.get("season_number"),
+            title: row.get("title"),
+            poster_url: row.get("poster_url"),
+            rating: row.get("rating"),
+            episode_count: row.get("episode_count"),
+            total_runtime_minutes: row.get("total_runtime_minutes"),
+            known_ratio: row.get("known_ratio"),
+            gain_per_hour: row.get("gain_per_hour"),
+            gained_count: row.get("gained_count"),
+            seeded_count: row.get("seeded_count"),
+            words_per_minute: row.get("words_per_minute"),
+            speaking_ms: row.get("speaking_ms"),
+            token_count: row.get("token_count"),
+            reviews_per_day: row.get("reviews_per_day"),
+            view_minutes_per_day: row.get("view_minutes_per_day"),
+            watch_glossed: row.get("watch_glossed"),
+            sim_days: row.get("sim_days"),
+            created_at_ms: row.get("created_at_ms"),
+        }
+    }
+
+    fn row_to_api_key(row: &PgRow) -> ApiKeyRow {
+        ApiKeyRow {
+            id: row.get("id"),
+            provider: row.get("provider"),
+            key_value: row.get("key_value"),
+            label: row.get("label"),
+            exhausted_until_ms: row.get("exhausted_until_ms"),
+            created_at_ms: row.get("created_at_ms"),
+        }
     }
 
     /// Decode a `settings` leaf row (`key, value, value_type, version, updated_at_ms`).
@@ -1154,6 +1811,189 @@ mod tests {
         }
     }
 
+    fn sim_row(id: &str, lang: &str, tmdb_id: i64, season: i32, created_at_ms: i64) -> ShowSimulationRow {
+        ShowSimulationRow {
+            id: id.into(),
+            lang: lang.into(),
+            tmdb_id,
+            season_number: season,
+            title: "Dark".into(),
+            poster_url: None,
+            rating: Some(8.4),
+            episode_count: 10,
+            total_runtime_minutes: 510.0,
+            known_ratio: 0.83,
+            gain_per_hour: 6.2,
+            gained_count: 53,
+            seeded_count: 210,
+            words_per_minute: 131.0,
+            speaking_ms: 14_810_000,
+            token_count: 42_310,
+            reviews_per_day: 20.0,
+            view_minutes_per_day: 60.0,
+            watch_glossed: true,
+            sim_days: 9,
+            created_at_ms,
+        }
+    }
+
+    fn gain(lemma: &str) -> SimGainRow {
+        SimGainRow {
+            lemma: lemma.into(),
+            end_stability_days: 25.0,
+            band: Some(1),
+            supersense: Some("noun.food".into()),
+        }
+    }
+
+    /// Glossed vs unglossed are DIFFERENT simulations of the same season, not
+    /// a re-run of one: the two rates describe the user's schedule (fixed
+    /// circumstances), while glossing is a free choice that changes how the
+    /// learning happens — so both must sit on the watchlist to be compared.
+    #[tokio::test]
+    async fn glossing_variants_of_one_season_coexist() {
+        let store = InMemoryStore::default();
+        let glossed = ShowSimulationRow {
+            watch_glossed: true,
+            ..sim_row("glossed", "es", 70523, 1, 1000)
+        };
+        let unglossed = ShowSimulationRow {
+            watch_glossed: false,
+            ..sim_row("unglossed", "es", 70523, 1, 2000)
+        };
+        store.simulation_put("u1", glossed.clone(), &[], &[gain("decir")]).await.unwrap();
+        store.simulation_put("u1", unglossed.clone(), &[], &[gain("casa")]).await.unwrap();
+
+        let sims = store.simulations("u1", "es").await.unwrap();
+        assert_eq!(sims.len(), 2, "both glossing variants stay: {sims:?}");
+        assert!(store.simulation_get("u1", "glossed").await.unwrap().is_some());
+        assert!(store.simulation_get("u1", "unglossed").await.unwrap().is_some());
+
+        // Re-running ONE variant replaces only its own row.
+        let reglossed =
+            ShowSimulationRow { watch_glossed: true, ..sim_row("glossed2", "es", 70523, 1, 3000) };
+        store.simulation_put("u1", reglossed, &[], &[]).await.unwrap();
+        let sims = store.simulations("u1", "es").await.unwrap();
+        assert_eq!(sims.len(), 2, "still two: {sims:?}");
+        assert!(store.simulation_get("u1", "glossed").await.unwrap().is_none(), "old glossed gone");
+        assert!(
+            store.simulation_get("u1", "unglossed").await.unwrap().is_some(),
+            "the unglossed variant is untouched by a glossed re-run"
+        );
+    }
+
+    #[tokio::test]
+    async fn simulation_put_replaces_the_same_show_season() {
+        let store = InMemoryStore::default();
+        store
+            .simulation_put("u1", sim_row("s1", "es", 70523, 1, 1000), &["Drama".into()], &[gain("decir")])
+            .await
+            .unwrap();
+        store
+            .simulation_put("u1", sim_row("s2", "es", 70523, 1, 2000), &["Crime".into()], &[])
+            .await
+            .unwrap();
+
+        let sims = store.simulations("u1", "es").await.unwrap();
+        assert_eq!(sims.len(), 1, "re-run replaces, never accumulates");
+        assert_eq!(sims[0].0.id, "s2");
+        assert_eq!(sims[0].1, vec!["Crime".to_string()]);
+        assert!(
+            store.simulation_get("u1", "s1").await.unwrap().is_none(),
+            "the replaced row (and its children) is gone"
+        );
+
+        // A different season of the same show is its own row.
+        store
+            .simulation_put("u1", sim_row("s3", "es", 70523, 2, 3000), &[], &[])
+            .await
+            .unwrap();
+        assert_eq!(store.simulations("u1", "es").await.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn simulations_list_is_newest_first_and_lang_scoped() {
+        let store = InMemoryStore::default();
+        store.simulation_put("u1", sim_row("old", "es", 1, 1, 1000), &[], &[]).await.unwrap();
+        store.simulation_put("u1", sim_row("new", "es", 2, 1, 2000), &[], &[]).await.unwrap();
+        store.simulation_put("u1", sim_row("ja", "ja", 3, 1, 3000), &[], &[]).await.unwrap();
+
+        let es = store.simulations("u1", "es").await.unwrap();
+        assert_eq!(
+            es.iter().map(|(r, _)| r.id.as_str()).collect::<Vec<_>>(),
+            vec!["new", "old"]
+        );
+    }
+
+    #[tokio::test]
+    async fn simulation_get_delete_cascade_and_user_isolation() {
+        let store = InMemoryStore::default();
+        store
+            .simulation_put("u1", sim_row("s1", "es", 70523, 1, 1000), &["Drama".into()], &[gain("decir"), gain("casa")])
+            .await
+            .unwrap();
+
+        let (_, genres, gains) = store.simulation_get("u1", "s1").await.unwrap().expect("owner sees it");
+        assert_eq!(genres, vec!["Drama".to_string()]);
+        assert_eq!(gains.len(), 2);
+        assert_eq!(gains[0].lemma, "casa", "gains come back lemma-sorted");
+
+        assert!(store.simulation_get("u2", "s1").await.unwrap().is_none(), "foreign row reads as absent");
+        assert!(!store.simulation_delete("u2", "s1").await.unwrap(), "foreign delete is a no-op");
+        assert!(store.simulation_delete("u1", "s1").await.unwrap());
+        assert!(store.simulation_get("u1", "s1").await.unwrap().is_none());
+        assert!(store.simulations("u1", "es").await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn subtitle_upload_replaces_on_identity_and_isolates_users() {
+        let store = InMemoryStore::default();
+        let mk = |content: &str, at: i64| SubtitleUploadRow {
+            lang: "es".into(),
+            tmdb_id: 70523,
+            season_number: 1,
+            episode_number: 3,
+            file_name: Some("ep3.srt".into()),
+            content: content.into(),
+            created_at_ms: at,
+        };
+        store.subtitle_upload_put("u1", mk("v1", 1000)).await.unwrap();
+        store.subtitle_upload_put("u1", mk("v2", 2000)).await.unwrap();
+
+        let hit = store
+            .subtitle_upload_get("u1", "es", 70523, 1, 3)
+            .await
+            .unwrap()
+            .expect("identity hit");
+        assert_eq!(hit.content, "v2", "re-upload replaces, never duplicates");
+
+        // Every identity column scopes the lookup; other users see nothing.
+        assert!(store.subtitle_upload_get("u1", "es", 70523, 1, 4).await.unwrap().is_none());
+        assert!(store.subtitle_upload_get("u1", "es", 70523, 2, 3).await.unwrap().is_none());
+        assert!(store.subtitle_upload_get("u1", "ja", 70523, 1, 3).await.unwrap().is_none());
+        assert!(store.subtitle_upload_get("u2", "es", 70523, 1, 3).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn api_key_mark_exhausted_updates_the_row() {
+        let store = InMemoryStore::default();
+        let row = ApiKeyRow {
+            id: "k1".into(),
+            provider: "opensubtitles".into(),
+            key_value: "abc".into(),
+            label: None,
+            exhausted_until_ms: 0,
+            created_at_ms: 1000,
+        };
+        store.api_key_put("u1", row).await.unwrap();
+        store.api_key_mark_exhausted("u1", "k1", 99_000).await.unwrap();
+        let keys = store.api_keys("u1", Some("opensubtitles")).await.unwrap();
+        assert_eq!(keys[0].exhausted_until_ms, 99_000);
+        // Another user cannot poison the row.
+        store.api_key_mark_exhausted("u2", "k1", 5).await.unwrap();
+        assert_eq!(store.api_keys("u1", None).await.unwrap()[0].exhausted_until_ms, 99_000);
+    }
+
     #[tokio::test]
     async fn sessions_are_idempotent_isolated_and_window_scoped() {
         use savi_core::engagement::{ActivityKind, EngagementSession};
@@ -1169,6 +2009,9 @@ mod tests {
             started_at_ms: user_started,
             ended_at_ms: user_started + 60_000,
             tz_offset_min: -180,
+            speaking_ms: None,
+            spoken_token_count: None,
+            gloss_mode: None,
             created_at_ms: user_started,
         };
 
@@ -1214,6 +2057,9 @@ mod tests {
             started_at_ms: 1_700_000_000_000,
             ended_at_ms: 1_700_000_000_000,
             tz_offset_min: 0,
+            speaking_ms: None,
+            spoken_token_count: None,
+            gloss_mode: None,
             created_at_ms: 1_700_000_000_000,
         };
         let res = store

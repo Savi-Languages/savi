@@ -1349,6 +1349,17 @@ struct SessionBody {
     /// Device UTC offset in minutes east of UTC at capture time.
     #[serde(default)]
     tz_offset_min: i32,
+    /// Speech-exposure stats for measured WPM (SV-30): overlap-merged speech
+    /// ms + raw whitespace tokens of the cues played during this block, and
+    /// the gloss environment. All optional — emitters that can't measure send
+    /// nothing, and `sanitize` drops incoherent halves.
+    #[serde(default)]
+    speaking_ms: Option<i64>,
+    #[serde(default)]
+    spoken_token_count: Option<i64>,
+    /// `"bare"` | `"glossed"`; anything else degrades to absent.
+    #[serde(default)]
+    gloss_mode: Option<String>,
 }
 
 /// Engaged learning time (SV-21): the extension posts one finished block of
@@ -1375,6 +1386,9 @@ async fn post_events_session(
         started_at_ms: body.started_at_ms,
         ended_at_ms: body.ended_at_ms,
         tz_offset_min: body.tz_offset_min,
+        speaking_ms: body.speaking_ms,
+        spoken_token_count: body.spoken_token_count,
+        gloss_mode: body.gloss_mode.as_deref().and_then(savi_core::engagement::GlossMode::parse),
         created_at_ms: savi_core::event::now_ms(),
     };
 

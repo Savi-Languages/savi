@@ -8,8 +8,8 @@ use axum::extract::{Path, Query, State};
 use axum::Json;
 use savi_core::encounter::{LearningAction, TokenEncounter};
 use savi_core::engagement::{
-    bucket_over, top_sources_over, totals_over, ActivityKind, EngagementBucket, EngagementByKind,
-    SourceTotal, DEFAULT_BUCKET_MS,
+    bucket_over, speech_over, top_sources_over, totals_over, ActivityKind, EngagementBucket,
+    EngagementByKind, SourceTotal, SpeechByKind, DEFAULT_BUCKET_MS,
 };
 use savi_core::event::now_ms;
 use savi_core::review;
@@ -111,6 +111,10 @@ pub struct EngagementReport {
     totals: EngagementByKind,
     /// Heaviest provenances in the window (what the time went to).
     top_sources: Vec<SourceTotal>,
+    /// Speech-exposure sums by kind (SV-30 measured WPM). Sessions without
+    /// stats contribute nothing here — a zero sum means "no data", and the
+    /// client must not read it as 0 WPM.
+    speech: SpeechByKind,
 }
 
 /// `GET /v2/stats/engagement` — engaged learning time, in **UTC buckets**.
@@ -171,6 +175,10 @@ pub async fn get_stats_engagement(
         bucket_ms,
         totals: totals_over(&sessions),
         top_sources: top_sources_over(&sessions),
+        // After the deliberate-apps reclassification above, on purpose: a
+        // drilled app's speech lands under flashcard, keeping it out of any
+        // watch/relisten WPM average.
+        speech: speech_over(&sessions),
     }))
 }
 
@@ -196,6 +204,9 @@ pub struct PosterResponse {
     backdrop_url: Option<String>,
     title: Option<String>,
     year: Option<i32>,
+    /// TMDB's id for the match — the join key between a library show and the
+    /// show-selector's simulations (SV-30's dynamic speech-speed threshold).
+    tmdb_id: Option<i64>,
 }
 
 /// TMDB's public image CDN. `w500` is the smallest width that still looks
@@ -275,6 +286,7 @@ pub async fn get_posters(
                 backdrop_url: None,
                 title: None,
                 year: None,
+                tmdb_id: None,
             }));
         }
     };
@@ -289,6 +301,7 @@ fn to_response(row: &PosterRow) -> PosterResponse {
         backdrop_url: row.backdrop_path.as_deref().map(|p| format!("{TMDB_IMAGE_BASE}{p}")),
         title: row.title.clone(),
         year: row.year,
+        tmdb_id: row.tmdb_id,
     }
 }
 
@@ -825,7 +838,7 @@ pub async fn post_mark_known(
 /// streams into the modified-FSRS deck (docs/review-algorithm.md) and build
 /// the lemma-exclusion predicate (ES proper-noun heuristic; grammar words are
 /// already dropped by the analyzer's reportable-lemma filter).
-async fn review_deck(
+pub(crate) async fn review_deck(
     state: &Arc<AppState>,
     user: &str,
     lang: &str,

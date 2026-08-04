@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { LANGS, setAppLang, useAppLang } from "../lib/appLang";
+import { setCondensedPlayback, useCondensedPlayback } from "../lib/condensedPlayback";
 import { api, daemonApi, queue } from "../lib/instances";
+import ApiKeysSection from "./ApiKeysSection";
 import DriveSyncSection from "./DriveSyncSection";
 import PageHeader from "./PageHeader";
 
@@ -32,6 +34,7 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
   const [deliberateApps, setDeliberateApps] = useState("");
   // App-wide language mode — filters words, episodes, everything.
   const lang = useAppLang();
+  const condensedPlayback = useCondensedPlayback();
   // A stored value may predate the fixed list (or be hand-edited) — keep it
   // selectable instead of silently snapping to another language.
   const langOptions = LANGS.includes(lang) ? LANGS : [lang, ...LANGS];
@@ -120,6 +123,26 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
       </section>
 
       <section className="flex flex-col gap-2 rounded-card border border-border bg-surface p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <label htmlFor="savi-condensed-playback" className="text-sm font-medium">
+            Condensed playback
+          </label>
+          <input
+            id="savi-condensed-playback"
+            type="checkbox"
+            checked={condensedPlayback.enabled}
+            onChange={(e) => setCondensedPlayback(api, e.target.checked)}
+            className="h-5 w-5 accent-[var(--color-accent)]"
+          />
+        </div>
+        <p className="text-sm text-muted">
+          Skip the long gaps between dialogue lines while re-listening. Episodes are always
+          captured in full — music and scene context stay in the recording — so this only
+          changes how they play, and you can flip it any time, on any device.
+        </p>
+      </section>
+
+      <section className="flex flex-col gap-2 rounded-card border border-border bg-surface p-4">
         <label htmlFor="savi-deliberate-apps" className="text-sm font-medium">
           Apps that count as deliberate practice
         </label>
@@ -173,6 +196,8 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
         </button>
         {status && <p className="w-full text-sm text-muted">{status}</p>}
       </section>
+
+      <ApiKeysSection />
 
       <section className="rounded-card border border-border bg-surface p-4">
         <DriveSyncSection openExternal={openExternal ?? defaultOpenExternal} />
