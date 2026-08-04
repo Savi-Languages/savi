@@ -137,6 +137,8 @@ interface DaemonScript {
   importResult?: unknown;
   /** Make POST /takes/import fail with a 500. */
   importFails?: boolean;
+  /** Status for the DELETE ack (default 200). 409 = the daemon declined. */
+  deleteStatus?: number;
   /** Real sidecar JSON for GET /sidecar. The merge-back reads it to decide
    *  whether the cloud copy covers anything local doesn't; without it the
    *  default `content-sidecar` bytes are unparseable, which (deliberately)
@@ -176,7 +178,10 @@ function daemonFetch(script: DaemonScript) {
       }
       if (url.endsWith("/subtitles")) return bytesRes(bytesFor("subtitles"));
     }
-    if (method === "DELETE") return res({ ok: true, deleted: [] });
+    if (method === "DELETE") {
+      const st = script.deleteStatus ?? 200;
+      return res(st === 200 ? { ok: true, deleted: [] } : { error: "declined" }, st === 200, st);
+    }
     throw new Error(`unexpected daemon ${method} ${url}`);
   }) as unknown as typeof fetch;
   return { fetchFn, calls, importBodies };
@@ -561,5 +566,30 @@ describe("sidecarSpans", () => {
     expect(sidecarSpans("content-sidecar")).toBeNull();
     expect(sidecarSpans("{}")).toBeNull();
     expect(sidecarSpans('{"spans":"nope"}')).toBeNull();
+  });
+});
+
+describe("driveSyncCycle kept-local accounting", () => {
+  it("counts a 409 refusal as keptLocal, not failed", async () => {
+    // A multi-take episode: fully uploaded and verified, but the daemon will
+    // not discard a store whose takes are not in the cloud. Nothing went
+    // wrong — yet before this the cycle reported 0 deleted, 0 failed, and
+    // retried every minute in silence.
+    const { fetchFn } = daemonFetch({ deleteStatus: 409 });
+    const drive = new FakeDrive();
+    const r = await driveSyncCycle(deps({ drive, fetchFn }));
+
+    expect(r.uploaded).toBeGreaterThan(0);
+    expect(r.keptLocal).toBe(1);
+    expect(r.deleted).toBe(0);
+    expect(r.failed).toBe(0);
+  });
+
+  it("still counts a non-409 delete failure as failed", async () => {
+    const { fetchFn } = daemonFetch({ deleteStatus: 500 });
+    const r = await driveSyncCycle(deps({ drive: new FakeDrive(), fetchFn }));
+    expect(r.failed).toBe(1);
+    expect(r.keptLocal).toBe(0);
+    expect(r.deleted).toBe(0);
   });
 });

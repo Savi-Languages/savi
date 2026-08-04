@@ -37,6 +37,13 @@ function syncStatusText(s: ReturnType<typeof useDriveSyncStatus>): string {
   if (s.waiting > 0) {
     return `${s.waiting} episode${s.waiting === 1 ? "" : "s"} waiting — new recordings sync about 10 minutes after you finish capturing.`;
   }
+  // Uploaded and verified, but the local copies stayed: those episodes have a
+  // DISABLED take, which the cloud deliverable cannot express. Said out loud
+  // because otherwise the cycle reports nothing at all and the disk never
+  // shrinks — the user's only clue would be reading the source.
+  if (s.keptLocal > 0) {
+    return `Library synced to your Drive. ${s.keptLocal} episode${s.keptLocal === 1 ? "" : "s"} kept on this computer too — they have a take switched off, and that choice lives only here. Delete one from the re-listen list to reclaim its space.`;
+  }
   if (s.lastUploadedAtMs) {
     return s.fragmentMigration === "done"
       ? "Library synced to your Drive. Audio upgraded for instant review clips."

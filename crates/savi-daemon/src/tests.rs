@@ -2776,37 +2776,65 @@ async fn subtitles_route_serves_the_raw_track() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
-/// The sync loop reclaims space by deleting local artifacts after a verified
-/// upload — but the TAKES are not what syncs. The deliverable is. So deleting
-/// a multi-take store discards the only copy of the individual takes and their
-/// coverage, which is everything the takes screen is made of.
+/// A fully-enabled multi-take store IS reclaimed by the sync ack (0.44.8).
 ///
-/// The founder hit this live: opened the takes view for a two-take episode,
-/// reordered, and the rebuild answered 404 because the sync loop had removed
-/// the store underneath them. The capability was gone for good, and the error
-/// said only "HTTP 404".
+/// The deliverable in Drive is rebuilt from the enabled takes, so it already
+/// holds everything audible; what reclaiming costs is the ability to re-cut
+/// later. Refusing instead meant NOTHING was ever reclaimed — every episode in
+/// a real library had drifted past one take, so 500 MB of stores sat forever
+/// beside a fully-synced cloud copy.
+///
+/// A later re-watch is not stranded: the sync loop imports the cloud
+/// deliverable back as a take before uploading, so coverage still only expands.
 #[tokio::test]
-async fn a_multi_take_store_survives_the_sync_ack() {
+async fn the_sync_ack_reclaims_a_fully_enabled_multi_take_store() {
     let env = test_env();
     let _ = seed_synced_episode(&env, "netflix:keep-ep", "keep_cap", "KeepShow", "Ep1");
 
-    // The sync ack does NOT force: it is reclaiming space, not honouring a
-    // user's request for the episode to be gone.
     let (status, body) = send(&env, delete_req("/v2/episodes/KeepShow%2FEp1")).await;
+    assert_eq!(status, StatusCode::OK, "sync ack should reclaim: {body}");
+
+    let lib = env.state.config.library_dir.clone();
+    assert!(!lib.join(".episodes/keep_cap").exists(), "the take store is reclaimed");
+    assert!(!lib.join("KeepShow/Ep1.m4a").exists(), "and so is the deliverable");
+}
+
+/// A DISABLED take still blocks the sync ack.
+///
+/// It is a decision recorded nowhere else: the deliverable is precisely the
+/// version without that take, so the cloud copy cannot say what was excluded,
+/// nor let the user put it back. This is the case 0.32.1 was really protecting.
+#[tokio::test]
+async fn a_disabled_take_still_survives_the_sync_ack() {
+    let env = test_env();
+    let _ = seed_synced_episode(&env, "netflix:off-ep", "off_cap", "OffShow", "Ep1");
+
+    // Flip the flag on disk rather than through `takes/select`: that route
+    // rebuilds the deliverable with ffmpeg, and this fixture's "audio" is a
+    // few literal bytes. The guard under test reads the stored flag.
+    let take_json = env
+        .state
+        .config
+        .library_dir
+        .join(".episodes/off_cap/takes/take-0001/take.json");
+    let mut record: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&take_json).unwrap()).unwrap();
+    record["enabled"] = serde_json::Value::Bool(false);
+    std::fs::write(&take_json, serde_json::to_string_pretty(&record).unwrap()).unwrap();
+
+    let (status, body) = send(&env, delete_req("/v2/episodes/OffShow%2FEp1")).await;
     assert_eq!(status, StatusCode::CONFLICT, "sync ack must be refused: {body}");
     assert!(
-        body["error"].as_str().unwrap_or_default().contains("multiple takes"),
+        body["error"].as_str().unwrap_or_default().contains("disabled take"),
         "the reason must be legible to the client: {body}"
     );
 
-    // And nothing was removed — a refusal that half-deleted would be worse
-    // than either outcome.
+    // Nothing was removed — a refusal that half-deleted would be worse than
+    // either outcome — and the takes API still works.
     let lib = env.state.config.library_dir.clone();
-    assert!(lib.join(".episodes/keep_cap").exists(), "the take store must remain");
-    assert!(lib.join("KeepShow/Ep1.m4a").exists(), "the deliverable must remain");
-
-    // The takes API still works, which is the capability being protected.
-    let (status, _) = send(&env, get("/v2/episodes/KeepShow%2FEp1/takes")).await;
+    assert!(lib.join(".episodes/off_cap").exists(), "the take store must remain");
+    assert!(lib.join("OffShow/Ep1.m4a").exists(), "the deliverable must remain");
+    let (status, _) = send(&env, get("/v2/episodes/OffShow%2FEp1/takes")).await;
     assert_eq!(status, StatusCode::OK);
 }
 

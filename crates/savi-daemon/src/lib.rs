@@ -1059,23 +1059,27 @@ async fn delete_episode(
         if capture::CaptureManager::global(&state.config.library_dir).is_active(s.capture_id()) {
             return Err(ApiError::conflict(format!("capture in progress for '{id}'")));
         }
-        // A MULTI-TAKE store is not recoverable from the cloud.
+        // A store holding a DISABLED take is not recoverable from the cloud.
         //
-        // What syncs to Drive is the finished deliverable, not the takes. The
-        // individual takes and their coverage ranges — everything the takes
-        // screen shows, and the only way to re-order or disable one — exist
-        // solely here. Deleting the store to reclaim space therefore destroys
-        // a capability, silently and permanently: the founder opened the takes
-        // view for a two-take episode, reordered, and the rebuild answered 404
-        // because the sync loop had removed the store underneath them.
+        // What syncs to Drive is the deliverable, rebuilt from the ENABLED
+        // takes. For a fully-enabled store the deliverable therefore already
+        // contains everything audible, and reclaiming costs only the ability to
+        // re-cut later — a trade the founder took deliberately (0.44.8) to get
+        // the space back, since NOTHING was being reclaimed: every episode in a
+        // real library had drifted past one take.
         //
-        // Single-take stores hold nothing the deliverable does not, so they
-        // are still reclaimed and the space saving survives for the common
-        // case. `?force=true` is the deliberate override, used by an explicit
-        // user delete.
-        if !force && s.takes().map(|t| t.len() > 1).unwrap_or(false) {
+        // A disabled take is different in kind. It is a decision that exists
+        // nowhere else — the deliverable is precisely the version WITHOUT it,
+        // so the cloud cannot answer what was excluded or let the user undo it.
+        // That is the case 0.32.1 was really protecting: the founder opened a
+        // two-take episode's takes view, reordered, and the rebuild answered
+        // 404 because the sync loop had removed the store underneath them.
+        //
+        // `?force=true` remains the deliberate override, used by the user's own
+        // delete button.
+        if !force && s.takes().map(|t| t.iter().any(|k| !k.enabled)).unwrap_or(false) {
             return Err(ApiError::conflict(format!(
-                "'{id}' has multiple takes — deleting would discard them (they are not in the cloud)"
+                "'{id}' has a disabled take — deleting would discard a choice the cloud copy cannot express"
             )));
         }
     }

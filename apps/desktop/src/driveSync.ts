@@ -120,6 +120,12 @@ export interface DriveSyncResult {
   /** Episodes skipped because a capture session is open right now — they'll
    *  sync on a later cycle. */
   waiting: number;
+  /** Episodes fully uploaded and VERIFIED in Drive whose local copies the
+   *  daemon declined to delete (409) — a multi-take store, whose takes are not
+   *  in the cloud. Counted separately from `failed`: nothing went wrong, the
+   *  space simply cannot be reclaimed without discarding data. Without it the
+   *  cycle reports "0 deleted, 0 failed" and retries forever in silence. */
+  keptLocal: number;
   /** A Google rate limit was hit — the caller should back off. */
   rateLimited: boolean;
   /** Human-readable stop reason (vault trashed, revoked, unreachable…). */
@@ -218,7 +224,7 @@ function indexKey(captureId: string, kind: SyncFileKind): string {
  * daemon) — those return `{ uploaded: 0, … }` so the caller idles quietly.
  */
 export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResult> {
-  const empty: DriveSyncResult = { uploaded: 0, deleted: 0, failed: 0, waiting: 0, rateLimited: false };
+  const empty: DriveSyncResult = { uploaded: 0, deleted: 0, failed: 0, waiting: 0, keptLocal: 0, rateLimited: false };
 
   // ── Gates (all share the offline/opted-out early return) ──────────────────
   if (!deps.cloudToken()) return empty;
@@ -267,7 +273,7 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
 
   // ── Per-episode upload → verify → delete ──────────────────────────────────
   const folderCache = new Map<string, Promise<string>>();
-  const result: DriveSyncResult = { uploaded: 0, deleted: 0, failed: 0, waiting: 0, rateLimited: false };
+  const result: DriveSyncResult = { uploaded: 0, deleted: 0, failed: 0, waiting: 0, keptLocal: 0, rateLimited: false };
 
   for (const episode of episodes) {
     let manifest: SyncManifest;
@@ -451,7 +457,19 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
           method: "DELETE",
           headers: daemonAuth,
         });
-        if (del.ok) result.deleted += 1;
+        if (del.ok) {
+          result.deleted += 1;
+        } else if (del.status === 409) {
+          // The daemon declined: a multi-take store (its takes are not in the
+          // cloud), or a capture that started during this cycle. Neither is a
+          // failure — the upload succeeded and the bytes are safe — but the
+          // space cannot be reclaimed, and this repeats every cycle. Count it
+          // so "why isn't my disk shrinking?" is answerable from the status
+          // instead of from the source.
+          result.keptLocal += 1;
+        } else {
+          result.failed += 1;
+        }
       } else {
         result.failed += 1;
       }
@@ -578,6 +596,7 @@ export function startDriveSyncLoop(deps: DriveSyncDeps = tauriDeps()): () => voi
         active: false,
         lastCycleAtMs: now,
         waiting: result.waiting,
+        keptLocal: result.keptLocal,
         note: result.note ?? (result.rateLimited ? "Google rate limit — retrying shortly." : null),
         ...(result.uploaded > 0 || result.deleted > 0 ? { lastUploadedAtMs: now } : {}),
       });
