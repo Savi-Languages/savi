@@ -89,23 +89,24 @@ fn make_state_with_factory(library_dir: PathBuf, tap_factory: TapFactory) -> Arc
     })
 }
 
-fn test_env() -> TestEnv {
-    let library = tempfile::tempdir().unwrap();
-    let state = make_state(library.path().to_path_buf());
-    TestEnv { state, _library: Some(library) }
-}
-
-/// Env for tests that drive `CaptureManager::global()`. That manager is a
-/// process-wide `OnceLock` keyed off the FIRST caller's library root, so if
-/// that root were a per-test `TempDir` a concurrent test dropping its TempDir
-/// could delete the directory mid-flight (→ spurious 500s). We anchor capture
-/// libraries under a single leaked base dir that lives for the whole test
-/// process; each env still gets a unique subdir for store/sidecar isolation.
-fn capture_test_env() -> TestEnv {
-    capture_test_env_with_factory(Box::new(|_| Box::new(crate::tap::FakeCaptureSource::new(3))))
-}
-
-fn capture_test_env_with_factory(tap_factory: TapFactory) -> TestEnv {
+/// A library dir for one test env, under a single leaked base that lives as
+/// long as the process.
+///
+/// EVERY env uses this — not just the capture-specific ones. `CaptureManager`
+/// is a process-wide `OnceLock` keyed off the FIRST caller's library root, and
+/// the first caller is whichever test wins the race, not whichever test looks
+/// like it cares. Any route touching captures or the library (`/v2/episodes`,
+/// `/v2/ingest`, `/v2/episode/transcript`, …) calls `global()`, and 33 tests
+/// that never mention capture reach one of those. If such a test held a
+/// per-test `TempDir`, it could pin the manager root inside a directory that
+/// its own teardown then deletes — pulling the working dirs out from under
+/// every capture still in flight, which surfaces as spurious 500s and
+/// "unable to open database file" far away from the cause.
+///
+/// The cost is that test dirs are not cleaned up. They are small, they are in
+/// the system temp dir, and the alternative is a race that only reproduces
+/// under the parallel suite.
+fn stable_library_dir(prefix: &str) -> PathBuf {
     use std::sync::atomic::{AtomicU64, Ordering};
     static BASE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     static SEQ: AtomicU64 = AtomicU64::new(0);
@@ -113,9 +114,27 @@ fn capture_test_env_with_factory(tap_factory: TapFactory) -> TestEnv {
     // global CaptureManager root survives the whole process.
     let base = BASE.get_or_init(|| tempfile::tempdir().unwrap().keep());
     let n = SEQ.fetch_add(1, Ordering::Relaxed);
-    let library = base.join(format!("cap-env-{n}"));
+    let library = base.join(format!("{prefix}-{n}"));
     std::fs::create_dir_all(&library).unwrap();
-    TestEnv { state: make_state_with_factory(library, tap_factory), _library: None }
+    library
+}
+
+fn test_env() -> TestEnv {
+    TestEnv { state: make_state(stable_library_dir("env")), _library: None }
+}
+
+/// Env for tests that drive `CaptureManager::global()` directly. Identical to
+/// [`test_env`] apart from the tap factory — the root-stability question is
+/// settled for both by [`stable_library_dir`].
+fn capture_test_env() -> TestEnv {
+    capture_test_env_with_factory(Box::new(|_| Box::new(crate::tap::FakeCaptureSource::new(3))))
+}
+
+fn capture_test_env_with_factory(tap_factory: TapFactory) -> TestEnv {
+    TestEnv {
+        state: make_state_with_factory(stable_library_dir("cap-env"), tap_factory),
+        _library: None,
+    }
 }
 
 fn write_sidecar(env: &TestEnv, id: &str, lang: Option<&str>, lines: &[(usize, &str, i64, i64)]) {
@@ -2184,7 +2203,7 @@ async fn a_session_resumed_after_a_daemon_restart_gets_its_tap_back() {
         ),
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::OK, "playback-state body: {body}");
     assert_eq!(
         body["audio"], "recording",
         "the resumed session must re-arm the tap, not report itself audio-less: {body}"
