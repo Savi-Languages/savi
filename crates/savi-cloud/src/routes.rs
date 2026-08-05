@@ -961,6 +961,12 @@ pub(crate) async fn projections(
     // the WAITER: dropping a JoinHandle detaches its task rather than aborting
     // it, so an abandoned request still leaves a published fold for the next
     // one. Same reasoning as the `persist` spawn at the bottom of the fold.
+    //
+    // The trade this spends: a disconnecting client can no longer shed the
+    // work behind its own request, since the spawned task keeps running
+    // regardless of whether anyone is still waiting on it. Deliberate at this
+    // scale (single-flight per key, two users) — flagged here so a heavier
+    // fold added behind this seam later doesn't inherit it by accident.
     let (bg_state, bg_user, bg_lang) = (state.clone(), user.to_string(), lang.to_string());
     tokio::spawn(async move { build_projections(&bg_state, &bg_user, &bg_lang).await })
         .await

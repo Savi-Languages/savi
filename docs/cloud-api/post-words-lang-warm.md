@@ -12,7 +12,7 @@
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `lang` (path) | string | Yes | BCP-47-ish code, e.g. `"ja"`, `"es"`. Reduced to its primary subtag via `base_lang` (`"ja-CC"` → `"ja"`), matching every other `/v2/words/{lang}/*` route. |
+| `lang` (path) | string | Yes | BCP-47-ish code, e.g. `"ja"`, `"es"`. Reduced to its primary subtag via `base_lang` (`"ja-CC"` → `"ja"`), matching `POST /v2/gloss` — the cache slot this warms. (Not every `/v2/words/{lang}/*` route normalizes the same way today: `/report` and `/buckets` use the raw path value. That's a pre-existing inconsistency, out of scope here — what matters is that warm and gloss agree.) |
 | (query params) | — | — | None |
 | (body) | — | — | None |
 
@@ -29,7 +29,7 @@ Example: `POST /v2/words/es/warm`
 - `ok` — always `true` on a 2xx response.
 - `cached` — whether the projection was **already** warm when this call arrived, probed before the fold runs. `false` on a cold slot (the fold just ran); `true` when a prior call — or any other reader — already folded within the cache TTL. This is the diagnostic that answers "is the cold start actually fixed?" by looking rather than guessing.
 - `lemmas` — count of lemmas in the folded projection (`aggs.len()`), a cheap sanity check that the fold found real data rather than an empty log.
-- `foldedAtMs` — epoch ms the returned projection was stamped at.
+- `foldedAtMs` — epoch ms captured at the START of this fold (before the restore-from-disk and delta/full fold ran), not when it finished. The same instant is stamped onto every `deck_cache.put` this call makes, so it is a lower bound on completion time, not the completion time itself.
 
 ```json
 {
