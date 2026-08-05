@@ -67,9 +67,10 @@ away pays nothing; the next one finds a warm cache.
 
 Two details:
 
-- The builder lock must move **into** the task so it is held by the work, not the
-  request. That means `Arc<Mutex<()>>::lock_owned()` for a `'static` guard rather than
-  the current borrowed `.lock()`.
+- The builder lock moves **into** the task along with the rest of the build, so it
+  is held by the work rather than the request. Because the whole function moves,
+  the lock and its guard stay in one future frame and the existing borrowed
+  `.lock().await` still compiles — no `lock_owned()` needed.
 - `JoinError` (a panic inside the fold) maps to an internal `ApiError` rather than
   silently poisoning the slot.
 
