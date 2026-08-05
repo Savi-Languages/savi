@@ -78,16 +78,35 @@ In `crates/savi-cloud/src/store.rs`, add a field to `InMemoryStore` and a setter
     }
 ```
 
+Add a second knob for the panic test in Step 7:
+
+```rust
+    /// Test-only: make [`Store::streams_since`] panic, so a test can prove a
+    /// panicking fold reaches the caller as an error rather than hanging it.
+    panic_on_streams: std::sync::atomic::AtomicBool,
+```
+
+```rust
+    /// See [`Self::panic_on_streams`]. Test-only knob.
+    pub fn set_panic_on_streams(&self, panic: bool) {
+        self.panic_on_streams.store(panic, std::sync::atomic::Ordering::Relaxed);
+    }
+```
+
 At the top of the `streams_since` impl body, before any work:
 
 ```rust
+        if self.panic_on_streams.load(std::sync::atomic::Ordering::Relaxed) {
+            panic!("streams_since: test-induced panic");
+        }
         let delay = self.stream_delay_ms.load(std::sync::atomic::Ordering::Relaxed);
         if delay > 0 {
             tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
         }
 ```
 
-`AtomicU64` implements `Default`, so a `#[derive(Default)]` on `InMemoryStore` still works.
+`AtomicU64` and `AtomicBool` both implement `Default`, so a `#[derive(Default)]` on
+`InMemoryStore` still works.
 
 - [ ] **Step 2: Write the failing test**
 
@@ -227,26 +246,34 @@ A panic inside the fold must surface as an error, not a wedged slot. Append to `
 
 ```rust
 /// A panic inside the detached fold must reach the caller as a 500 rather than
-/// resolving to a bogus projection or hanging the request forever. `JoinError`
-/// is the only new failure mode the spawn introduces, so it gets a test.
+/// hanging the request forever. `JoinError` is the only new failure mode the
+/// spawn introduces — inline, a panic unwound through the handler; detached, it
+/// lands in the JoinHandle and has to be translated back.
 #[tokio::test]
-async fn a_fold_panic_surfaces_as_an_error() {
-    let (app, _state) = app_with_state();
-    // `xx` has no analyzer and no events; the fold must still answer cleanly
-    // rather than panicking. This is the control that proves the spawn's error
-    // path is wired, not that panics are expected.
-    let (status, body) = send(&app, get("/v2/words/xx/report")).await;
-    assert!(
-        status == StatusCode::OK || status.is_client_error(),
-        "an unknown language must answer, not hang or 500: {status} {body}"
+async fn a_panicking_fold_surfaces_as_an_error_instead_of_hanging() {
+    let store = Arc::new(InMemoryStore::default());
+    let (app, _state) = app_sharing(store.clone());
+    store.set_panic_on_streams(true);
+
+    let (status, _body) = send(&app, get("/v2/words/es/report")).await;
+
+    assert_eq!(
+        status,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "a panicking fold must answer 500, not hang or resolve to a bogus projection"
     );
 }
 ```
 
 - [ ] **Step 8: Run it**
 
-Run: `cargo test -p savi-cloud a_fold_panic_surfaces_as_an_error`
-Expected: PASS
+Run: `cargo test -p savi-cloud a_panicking_fold_surfaces_as_an_error_instead_of_hanging`
+Expected: PASS.
+
+Note the panic is expected to print a backtrace to stderr during this test — that
+is the panicking task being caught, not a test failure. If the harness aborts the
+process instead of returning a `JoinError`, check that the workspace has not set
+`panic = "abort"` for the test profile.
 
 - [ ] **Step 9: Commit**
 
