@@ -909,6 +909,29 @@ pub(crate) async fn projections(
         // means a read paid for something.
         return Ok(cached);
     }
+    // DETACHED, and that is the whole point. Everything below used to run inline
+    // in the request future, so a client that gave up — the extension aborts a
+    // gloss fetch at 8s — dropped the handler mid-fold and `deck_cache.put`
+    // never ran. The next line restarted the same ~20s fold and died the same
+    // way, so a cold cache could never be warmed and glossing stayed broken
+    // until the process was restarted. `tokio::spawn` decouples the WORK from
+    // the WAITER: dropping a JoinHandle detaches its task rather than aborting
+    // it, so an abandoned request still leaves a published fold for the next
+    // one. Same reasoning as the `persist` spawn at the bottom of the fold.
+    let (bg_state, bg_user, bg_lang) = (state.clone(), user.to_string(), lang.to_string());
+    tokio::spawn(async move { build_projections(&bg_state, &bg_user, &bg_lang).await })
+        .await
+        .map_err(|e| ApiError::internal(format!("projection fold panicked: {e}")))?
+}
+
+/// The expensive half of [`projections`], run on its own task so no caller's
+/// lifetime can cancel it. Single-flighted: whoever arrives second waits on the
+/// build lock and then finds the winner's fold already published.
+async fn build_projections(
+    state: &Arc<AppState>,
+    user: &str,
+    lang: &str,
+) -> Result<Arc<crate::deck_cache::Projections>, ApiError> {
     // SINGLE-FLIGHT. The Words tab fires several requests at once and each one
     // missed the cache independently — two concurrent 209-second folds of the
     // same 41,608 events, then two persists corrupting each other. Whoever

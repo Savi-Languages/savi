@@ -641,12 +641,31 @@ pub struct InMemoryStore {
     /// JSON. Counting the calls is what makes the guarantee observable, the
     /// same reason `DeckCache` counts folds.
     streams_since_calls: std::sync::atomic::AtomicU64,
+    /// Test-only: make [`Store::streams_since`] take this long, so a test can
+    /// drop a request while its fold is genuinely still running. Zero (the
+    /// default) keeps every other test instant.
+    stream_delay_ms: std::sync::atomic::AtomicU64,
+    /// Test-only: make [`Store::streams_since`] panic, so a test can prove a
+    /// panicking fold reaches the caller as an error rather than hanging it.
+    panic_on_streams: std::sync::atomic::AtomicBool,
 }
 
 impl InMemoryStore {
     /// How many times a caller fetched events to bring a fold up to date.
     pub fn streams_since_calls(&self) -> u64 {
         self.streams_since_calls.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// See [`Self::stream_delay_ms`]. Test-only knob, like
+    /// [`Self::streams_since_calls`].
+    pub fn set_stream_delay(&self, delay: std::time::Duration) {
+        self.stream_delay_ms
+            .store(delay.as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// See [`Self::panic_on_streams`]. Test-only knob.
+    pub fn set_panic_on_streams(&self, panic: bool) {
+        self.panic_on_streams.store(panic, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -804,6 +823,13 @@ impl Store for InMemoryStore {
         lang: &str,
         after_seq: i64,
     ) -> anyhow::Result<StreamDelta> {
+        if self.panic_on_streams.load(std::sync::atomic::Ordering::Relaxed) {
+            panic!("streams_since: test-induced panic");
+        }
+        let delay = self.stream_delay_ms.load(std::sync::atomic::Ordering::Relaxed);
+        if delay > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+        }
         self.streams_since_calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let inner = self.inner.lock().unwrap();
         let mut max_seq = after_seq;
