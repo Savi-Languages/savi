@@ -23,7 +23,7 @@ Setup & testing:
 ```sh
 pnpm install            # once; run `pnpm approve-builds` if scripts were ignored
 cargo test -p savi-core # fast Rust test loop
-pnpm build:desktop      # build desktop local unsigned bundle
+pnpm build:macos        # build desktop local unsigned bundle (macOS 10.15+)
 pnpm build:web          # build web
 ```
 
