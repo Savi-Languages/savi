@@ -357,6 +357,49 @@ pub async fn get_words_buckets(
     Ok(Json(BucketsResponse { buckets: savi_core::vocab::buckets_from_aggs(&projections.aggs) }))
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WarmResponse {
+    pub ok: bool,
+    /// Whether the projection was ALREADY warm when this call arrived. The
+    /// diagnostic that matters: it answers "is the cold start fixed?" by
+    /// looking rather than guessing.
+    pub cached: bool,
+    /// Lemmas in the folded projection — a cheap sanity check that the fold
+    /// found real data rather than an empty log.
+    pub lemmas: usize,
+    pub folded_at_ms: i64,
+}
+
+/// `POST /v2/words/{lang}/warm` — fold this user+language's Level-2 projection
+/// now, so the next reader doesn't pay for it.
+///
+/// Exists because `POST /v2/gloss` is called once per subtitle line and the
+/// FIRST one used to eat the whole cold fold (~20s against a remote Postgres),
+/// which is longer than the extension's 8s budget. The extension fires this
+/// once per video bind instead. Deliberately returns no projection data: the
+/// caller wants the side effect, not the payload.
+///
+/// In the `words` namespace rather than under `gloss` because the projection it
+/// warms is shared by review, stats and words. POST rather than GET because it
+/// performs work and must not be cached in between.
+pub async fn post_words_warm(
+    State(state): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Path(lang): Path<String>,
+) -> ApiResult<Json<WarmResponse>> {
+    let lang = base_lang(&lang);
+    // Probed BEFORE the fold, or it would always report `true`.
+    let cached = state.deck_cache.get(&user, &lang, now_ms()).is_some();
+    let projections = projections(&state, &user, &lang).await?;
+    Ok(Json(WarmResponse {
+        ok: true,
+        cached,
+        lemmas: projections.aggs.len(),
+        folded_at_ms: projections.folded_at_ms,
+    }))
+}
+
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct BandCoverage {

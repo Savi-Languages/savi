@@ -98,7 +98,7 @@ pub struct Projections {
     /// Latest `occurred_at_ms` folded in. The delta fold is only valid for
     /// events at or after this instant; anything earlier forces a rebuild.
     pub max_occurred_at_ms: i64,
-    folded_at_ms: i64,
+    pub folded_at_ms: i64,
 }
 
 /// Per-app-instance, NOT a process global: it hangs off `AppState` so it is

@@ -2454,3 +2454,38 @@ async fn a_panicking_fold_surfaces_as_an_error_instead_of_hanging() {
         "a panicking fold must answer 500, not hang or resolve to a bogus projection"
     );
 }
+
+/// The warm endpoint exists so the FIRST subtitle line doesn't pay for the
+/// fold. `cached` is what makes "did the cold start actually get fixed?"
+/// answerable by looking rather than guessing.
+#[tokio::test]
+async fn warm_folds_once_and_reports_whether_it_was_already_warm() {
+    let (app, _state) = app_with_state();
+    let now = savi_core::event::now_ms();
+
+    let (status, body) = send(
+        &app,
+        post(
+            "/v2/events",
+            serde_json::json!({
+                "encounters": [{
+                    "id":"warm-2","lang":"es","surface":"perro","reading":null,"pos":null,
+                    "source":null,"occurredAtMs": now, "createdAtMs": now
+                }]
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "seed failed: {body}");
+
+    let (status, cold) = send(&app, post("/v2/words/es/warm", serde_json::json!({}))).await;
+    assert_eq!(status, StatusCode::OK, "body: {cold}");
+    assert_eq!(cold["ok"], true);
+    assert_eq!(cold["cached"], false, "a cold slot must report cached=false: {cold}");
+    assert!(cold["lemmas"].as_i64().unwrap() >= 1, "it folded something: {cold}");
+    assert!(cold["foldedAtMs"].as_i64().unwrap() > 0, "stamped: {cold}");
+
+    let (status, warm) = send(&app, post("/v2/words/es/warm", serde_json::json!({}))).await;
+    assert_eq!(status, StatusCode::OK, "body: {warm}");
+    assert_eq!(warm["cached"], true, "the second call must find it warm: {warm}");
+}
