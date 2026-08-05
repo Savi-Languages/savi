@@ -1121,22 +1121,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "desktop"
-version = "0.44.12"
-dependencies = [
- "base64 0.22.1",
- "savi-daemon",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-http",
- "tauri-plugin-opener",
- "ureq",
-]
-
-[[package]]
 name = "digest"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4338,8 +4322,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "savi"
+version = "0.44.13"
+dependencies = [
+ "base64 0.22.1",
+ "savi-daemon",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-http",
+ "tauri-plugin-opener",
+ "ureq",
+]
+
+[[package]]
 name = "savi-cloud"
-version = "0.44.12"
+version = "0.44.13"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -4365,7 +4365,7 @@ dependencies = [
 
 [[package]]
 name = "savi-core"
-version = "0.44.12"
+version = "0.44.13"
 dependencies = [
  "lindera",
  "serde",
@@ -4376,7 +4376,7 @@ dependencies = [
 
 [[package]]
 name = "savi-daemon"
-version = "0.44.12"
+version = "0.44.13"
 dependencies = [
  "axum",
  "axum-server",

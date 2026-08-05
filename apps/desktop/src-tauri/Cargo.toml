@@ -1,5 +1,8 @@
 [package]
-name = "desktop"
+# The bundled binary is named after this package, and it becomes the app's
+# CFBundleExecutable — the name macOS shows in Activity Monitor and the one the
+# `savi` process answers to. Keep it `savi`, not the directory name.
+name = "savi"
 version.workspace = true
 description = "Savi desktop shell (Tauri)"
 edition.workspace = true
@@ -8,7 +11,7 @@ edition.workspace = true
 # The `_lib` suffix may seem redundant but it is necessary
 # to make the lib name unique and wouldn't conflict with the bin name.
 # This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
-name = "desktop_lib"
+name = "savi_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
