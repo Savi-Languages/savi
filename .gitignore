@@ -13,4 +13,9 @@ node_modules/
 .env
 *.local
 
+# Built by `dev-local.sh --sw` so Vite's dev server can serve a real service
+# worker at /sw.js; removed again when that run exits. The shipped worker is
+# built into dist/ by the second Vite pass and never lives here.
+apps/web/public/sw.js
+
 .DS_Store

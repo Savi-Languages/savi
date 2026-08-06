@@ -1,7 +1,14 @@
 #!/usr/bin/env bash
 # One-command local dev stack:
-#   `scripts/dev-local.sh web|desktop [--db] [--log <level>]`
+#   `scripts/dev-local.sh web|desktop [--db] [--sw] [--log <level>]`
 # (via `pnpm dev:local:web` / `pnpm dev:local:desktop`; pass flags through).
+#
+# `--sw` (web only) builds the service worker into apps/web/public/ and turns on
+# its registration, so a dev session runs the SAME audio path as production.
+# Without it there is no worker, so audioSource takes the drive-blob branch —
+# whole file, one 200, no ranges — and the drive-sw streaming proxy is literally
+# unreachable. A malformed-206 bug shipped because of exactly that gap, so reach
+# for --sw whenever you touch playback, caching, or anything in sw.ts.
 #
 # `--log` sets the spawned cloud's severity floor (SAVI_LOG). It defaults to
 # WARNING here — a dev terminal wants what broke, not a line per request —
@@ -27,6 +34,7 @@ cd "$(dirname "$0")/.."
 
 app=""
 use_db=0
+use_sw=0
 # The cloud's own log floor for this run. WARNING keeps a dev terminal to the
 # things that are actually wrong — a full fold, a failed save — instead of a
 # line per request competing with Vite's output. `--log <level>` when you want
@@ -42,16 +50,17 @@ for arg in "$@"; do
   case "$arg" in
     web|desktop) app="$arg" ;;
     --db) use_db=1 ;;
+    --sw) use_sw=1 ;;
     --log) want_log=1 ;;
     --log=*) log_level="${arg#--log=}" ;;
     *)
-      echo "usage: $0 web|desktop [--db] [--log debug|info|notice|warning|error]" >&2
+      echo "usage: $0 web|desktop [--db] [--sw] [--log debug|info|notice|warning|error]" >&2
       exit 1
       ;;
   esac
 done
 if [[ "$want_log" == 1 ]]; then
-  echo "usage: $0 web|desktop [--db] [--log debug|info|notice|warning|error]" >&2
+  echo "usage: $0 web|desktop [--db] [--sw] [--log debug|info|notice|warning|error]" >&2
   exit 1
 fi
 case "$log_level" in
@@ -78,7 +87,7 @@ if [[ "$use_db" == 1 ]]; then
   export VITE_POSTHOG_ENABLE_IN_DEV=1
 fi
 if [[ -z "$app" ]]; then
-  echo "usage: $0 web|desktop [--db] [--log debug|info|notice|warning|error]" >&2
+  echo "usage: $0 web|desktop [--db] [--sw] [--log debug|info|notice|warning|error]" >&2
   exit 1
 fi
 
@@ -86,14 +95,38 @@ port="${SAVI_CLOUD_PORT:-8080}"
 cloud_url="http://localhost:$port"
 cloud_pid=""
 
+sw_public="apps/web/public/sw.js"
+
 cleanup() {
   if [[ -n "$cloud_pid" ]]; then
     echo "[dev-local] stopping the cloud we started (pid $cloud_pid)"
     pkill -P "$cloud_pid" 2>/dev/null || true # the savi-cloud binary under cargo
     kill "$cloud_pid" 2>/dev/null || true
   fi
+  # Never leave the dev worker on disk: a later run WITHOUT --sw would still
+  # serve it at /sw.js. (The browser-side registration is dropped by main.tsx,
+  # which unregisters any worker when the flag is off.)
+  rm -f "$sw_public"
 }
 trap cleanup EXIT
+
+if [[ "$use_sw" == 1 ]]; then
+  if [[ "$app" != "web" ]]; then
+    echo "[dev-local] note: --sw ignored for desktop — the Tauri webview has no"
+    echo "[dev-local]   service worker; it plays Drive audio via the blob path."
+    use_sw=0
+  else
+    # Build the worker into public/, which Vite's dev server serves at /sw.js.
+    # Without this the drive-sw streaming path (the /drive-audio range proxy) is
+    # unreachable locally and only ever runs in production.
+    echo "[dev-local] building the service worker → $sw_public (--sw)"
+    SW_OUT_DIR=public pnpm --filter @savi/web exec vite build --config vite.sw.config.ts >/dev/null
+    export VITE_SAVI_DEV_SW=1
+    echo "[dev-local] service worker ON: /drive-audio range proxy + episode cache are live."
+    echo "[dev-local]   It controls the origin until unregistered — DevTools →"
+    echo "[dev-local]   Application → Service Workers if a stale one misbehaves."
+  fi
+fi
 
 if curl -fsS --max-time 1 "$cloud_url/v2/health" >/dev/null 2>&1; then
   echo "[dev-local] reusing the cloud already serving at $cloud_url"
