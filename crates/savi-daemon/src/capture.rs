@@ -418,6 +418,13 @@ impl CaptureManager {
     /// `.webm` files are already on disk). Idempotent — re-keys by captureId,
     /// so calling it twice just overwrites with the same data. A working dir
     /// without a readable/parseable manifest is skipped, not fatal.
+    ///
+    /// A dir carrying a [`FINISH_FAILED_MARKER`] is also skipped: its session
+    /// already ran to a finish that FAILED, and reloading it would retry that
+    /// same doomed finish 90 idle minutes after every daemon start, forever —
+    /// one dead placeholder session produced six identical silent takes and six
+    /// "couldn't save this episode" dialogs over four days that way. The files
+    /// stay on disk, and a re-watch resumes them (`start` clears the marker).
     pub fn reload(&self) -> Result<(), CaptureError> {
         let entries = match std::fs::read_dir(&self.root) {
             Ok(e) => e,
@@ -430,6 +437,9 @@ impl CaptureManager {
             let dir = entry.path();
             if !dir.is_dir() {
                 continue;
+            }
+            if dir.join(FINISH_FAILED_MARKER).exists() {
+                continue; // failed terminally before — wait for a re-watch
             }
             let manifest_path = dir.join(Manifest::FILE);
             let raw = match std::fs::read_to_string(&manifest_path) {
@@ -477,6 +487,11 @@ impl CaptureManager {
         // ENOENT ("No such file or directory"). create_dir_all is a no-op when
         // the dir is already present, so true resumes are unaffected.
         std::fs::create_dir_all(&dir)?;
+
+        // A fresh start is new data: whatever made the last finish fail no
+        // longer describes this session, so it earns finishing (and, if it
+        // comes to that, failing loudly) again.
+        let _ = std::fs::remove_file(dir.join(FINISH_FAILED_MARKER));
 
         let mut sessions = self.sessions.lock().unwrap();
 
@@ -698,6 +713,27 @@ impl CaptureManager {
     pub fn is_active(&self, capture_id: &str) -> bool {
         self.sessions.lock().unwrap().contains_key(capture_id)
     }
+}
+
+/// Marker file dropped into a working dir whose finish failed. Its presence
+/// keeps [`CaptureManager::reload`] from resurrecting the session on every
+/// daemon start (each resurrection re-runs the same failing finish and re-shows
+/// the fault dialog); [`CaptureManager::start`] deletes it, so re-watching the
+/// episode — the recovery the fault dialog promises — re-arms finishing.
+/// Human-readable: it holds the failure text, for anyone inspecting the dir.
+pub const FINISH_FAILED_MARKER: &str = "finish-failed.txt";
+
+/// Record a failed finish in the session's working dir (see
+/// [`FINISH_FAILED_MARKER`]). Best-effort — a dir that can't take the marker
+/// (already deleted, disk full) just stays on the old retry-forever behaviour.
+pub fn record_finish_failure(dir: &Path, why: &str) {
+    let note = format!(
+        "This capture could not be written to the library:\n\n{why}\n\n\
+         Savi will not retry on its own — watching the episode again resumes \
+         this folder and tries once more. Deleting the folder is safe if the \
+         recording is not worth keeping.\n",
+    );
+    let _ = std::fs::write(dir.join(FINISH_FAILED_MARKER), note);
 }
 
 /// Delete a finished session's working directory — but ONLY if no live
@@ -1295,6 +1331,65 @@ mod tests {
         assert!(dir.exists(), "resume must recreate the deleted working dir");
         mgr.set_subtitles(&id, "1\n00:00:01,000 --> 00:00:02,000\nx\n".into(), "srt".into())
             .expect("manifest write into the recreated dir must succeed");
+    }
+
+    #[test]
+    fn reload_skips_a_working_dir_whose_finish_failed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join(".capture");
+        let mgr = CaptureManager {
+            sessions: Mutex::new(HashMap::new()),
+            activity: Mutex::new(HashMap::new()),
+            root: root.clone(),
+        };
+        // Two on-disk sessions; one's finish failed. Only the healthy one may
+        // come back — resurrecting the failed one is the retry-forever loop
+        // that produced six identical silent takes from one dead session.
+        let failed = mgr.start("dead-ep".into(), None, None, None, None, None, None).unwrap();
+        let healthy = mgr.start("live-ep".into(), None, None, None, None, None, None).unwrap();
+        record_finish_failure(&root.join(&failed), "condense: nothing audible was captured");
+
+        let reborn = CaptureManager {
+            sessions: Mutex::new(HashMap::new()),
+            activity: Mutex::new(HashMap::new()),
+            root: root.clone(),
+        };
+        reborn.reload().unwrap();
+        assert!(reborn.take(&healthy).is_ok(), "healthy session must be recovered");
+        assert!(reborn.take(&failed).is_err(), "failed session must stay dormant");
+    }
+
+    #[test]
+    fn re_watching_clears_the_finish_failure_and_rearms_recovery() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join(".capture");
+        let mgr = CaptureManager {
+            sessions: Mutex::new(HashMap::new()),
+            activity: Mutex::new(HashMap::new()),
+            root: root.clone(),
+        };
+        let id = mgr.start("ep1".into(), None, None, None, None, None, None).unwrap();
+        let dir = root.join(&id);
+        mgr.take(&id).unwrap(); // a finish consumes the session…
+        record_finish_failure(&dir, "disk full");
+        let marker = dir.join(FINISH_FAILED_MARKER);
+        assert!(marker.exists());
+        assert!(
+            std::fs::read_to_string(&marker).unwrap().contains("disk full"),
+            "the marker should say why, for whoever opens the folder"
+        );
+
+        // …and the promised recovery — watching the episode again — resumes
+        // the same working dir and re-arms both finishing and reload.
+        mgr.start("ep1".into(), None, None, None, None, None, None).unwrap();
+        assert!(!marker.exists(), "a fresh start must clear the failure marker");
+        let reborn = CaptureManager {
+            sessions: Mutex::new(HashMap::new()),
+            activity: Mutex::new(HashMap::new()),
+            root: root.clone(),
+        };
+        reborn.reload().unwrap();
+        assert!(reborn.take(&id).is_ok(), "cleared session must be recoverable again");
     }
 
     #[test]

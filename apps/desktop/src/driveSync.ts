@@ -20,6 +20,7 @@ import {
   bytesToBase64,
   drive as driveSingleton,
   getAudioSync,
+  openEpisodeIds,
   setDriveSyncStatus,
   type SyncFileKind,
   type SyncManifest,
@@ -156,6 +157,12 @@ export interface DriveSyncDeps {
   fetchFn: typeof fetch;
   /** Injectable clock (rate-limit backoff scheduling). */
   now: () => number;
+  /** Episode ids the player currently has on screen (packages/ui
+   *  `openEpisodeIds`). The verified-delete is deferred for these: reclaiming
+   *  the local files under an open player leaves it staring at 404s ("0 lines
+   *  · 0:00", play errors) even though the bytes are safe in Drive. Optional —
+   *  a host that doesn't track this just keeps the old delete-eagerly shape. */
+  openEpisodes?: () => string[];
 }
 
 const MIME: Record<SyncFileKind, string> = {
@@ -452,6 +459,13 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
       }
 
       if (allVerified) {
+        if (deps.openEpisodes?.().includes(manifest.episodeId)) {
+          // The player is sitting on this very episode — deleting now yanks
+          // the files under it. The upload already succeeded, so nothing is
+          // at risk; the cycle after the user navigates away reclaims it.
+          result.keptLocal += 1;
+          continue;
+        }
         // Every artifact is verified in Drive → drop all local copies.
         const del = await deps.fetchFn(`${daemonBase}/v2/episodes/${encodeURIComponent(manifest.episodeId)}`, {
           method: "DELETE",
@@ -563,6 +577,7 @@ function tauriDeps(): DriveSyncDeps {
     cloudToken: () => api.token,
     fetchFn: (input, init) => tauriFetch(input as string | URL | Request, init),
     now: () => Date.now(),
+    openEpisodes: openEpisodeIds,
   };
 }
 

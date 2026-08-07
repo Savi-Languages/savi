@@ -2648,6 +2648,10 @@ async fn finish_capture_session(
     let transcript = session.subtitles.clone();
     let episode_id = session.episode_id.clone();
     let session_dir = session.dir.clone();
+    // What a failure dialog calls this capture. Title over id: the id can be a
+    // platform number ("netflix_80220473") or, on bad days, a placeholder — and
+    // an unnamed fault gets pinned on whatever episode the user touched last.
+    let display_name = session.title.clone().unwrap_or_else(|| episode_id.clone());
 
     let library = state.config.library_dir.clone();
     let result = tokio::task::spawn_blocking(move || capture::finish_session(session, &library))
@@ -2697,12 +2701,18 @@ async fn finish_capture_session(
             // only signal is a toast in a browser tab the user has probably
             // already closed. Stitching writes the take and the deliverable, so
             // a full disk lands here as readily as it does mid-capture.
+            //
+            // The marker keeps this failure from RECURRING: without it, reload
+            // resurrects the session on every daemon start and the orphan
+            // sweeper re-runs this same finish — same failure, same dialog —
+            // 90 idle minutes later, indefinitely.
+            capture::record_finish_failure(&session_dir, &e.to_string());
             state.report_fault(CaptureFault {
-                title: "Savi couldn't save this episode".into(),
+                title: format!("Savi couldn't save \"{display_name}\""),
                 detail: format!(
                     "The recording finished but could not be written to your library ({e}). \
-                     The captured audio is still in Savi's working folder, so freeing space and \
-                     watching the episode again will recover it — but it is not in your library \
+                     The captured audio is still in Savi's working folder; watching the \
+                     episode again resumes it and retries — but it is not in your library \
                      yet.",
                 ),
             });
