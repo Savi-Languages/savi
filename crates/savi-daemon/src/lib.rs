@@ -33,6 +33,7 @@ mod enrichment;
 pub mod episode_store;
 pub mod kanji;
 pub mod recap;
+pub mod silence_watch;
 pub mod stats;
 pub mod store;
 pub mod synthesis;

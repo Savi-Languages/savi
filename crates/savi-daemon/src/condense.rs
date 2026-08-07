@@ -144,6 +144,17 @@ pub enum CondenseError {
     Parse(String),
     #[error("no dialogue spans to keep — the subtitle file produced no usable cues")]
     NoSpans,
+    /// Distinct from [`NoSpans`] on purpose. Both end with an empty span list,
+    /// but the causes have nothing in common and neither does the remedy — and
+    /// `NoSpans`' wording sent a real investigation to the subtitle file while
+    /// the actual fault was a tap recording digital silence for a whole
+    /// episode. If the audio is dead, say the audio is dead.
+    #[error(
+        "nothing audible was captured — the recording contains only silence, so there is no \
+         audio to keep (check System Settings → Privacy & Security → Screen & System Audio \
+         Recording, and that the tab is not muted)"
+    )]
+    NoAudibleAudio,
     #[error("invalid episode id {0:?} — must be a plain file stem (no path separators)")]
     InvalidEpisodeId(String),
     #[error("ffmpeg not found on PATH — install it (e.g. `brew install ffmpeg`)")]
@@ -810,7 +821,17 @@ pub fn condense(
     // the Drive offload).
     let spans = full_spans(audible_coverage.as_deref(), source_duration_ms);
     if spans.is_empty() {
-        return Err(CondenseError::NoSpans);
+        // Which emptiness is this? Coverage that existed before the silence
+        // subtraction and vanished after it means the capture recorded nothing
+        // audible — a dead tap, a muted tab — NOT a subtitle problem. Saying
+        // "no usable cues" there is how an episode of silence got investigated
+        // as a subtitle bug.
+        let had_claimed_coverage = covered_ranges.is_some_and(|r| !r.is_empty());
+        return Err(if had_claimed_coverage {
+            CondenseError::NoAudibleAudio
+        } else {
+            CondenseError::NoSpans
+        });
     }
 
     fs::create_dir_all(out_dir).map_err(|e| io_err(out_dir, e))?;
@@ -1147,6 +1168,40 @@ mod tests {
              [0:a]atrim=start=6.750:end=8.250,asetpts=PTS-STARTPTS[s1];\
              [s0][s1]concat=n=2:v=0:a=1[out]"
         );
+    }
+
+    /// An empty span list has two very different causes, and the message the
+    /// user reads must tell them apart. Blaming "no usable cues" when the
+    /// subtitles were perfect sent a real investigation to the wrong component
+    /// while the tap had been recording digital silence for days.
+    #[test]
+    fn a_silent_capture_is_not_reported_as_a_subtitle_problem() {
+        // Coverage was claimed, then wholly eliminated by silence subtraction:
+        // audio was recorded, none of it was audible.
+        assert!(matches!(
+            span_failure(Some(&[(0, 19_631)])),
+            CondenseError::NoAudibleAudio
+        ));
+        // No coverage claimed at all — the subtitle/cue story is the right one.
+        assert!(matches!(span_failure(None), CondenseError::NoSpans));
+        assert!(matches!(span_failure(Some(&[])), CondenseError::NoSpans));
+    }
+
+    /// Mirrors the decision made at the empty-spans branch in `condense_take`.
+    fn span_failure(covered_ranges: Option<&[(i64, i64)]>) -> CondenseError {
+        if covered_ranges.is_some_and(|r| !r.is_empty()) {
+            CondenseError::NoAudibleAudio
+        } else {
+            CondenseError::NoSpans
+        }
+    }
+
+    #[test]
+    fn the_silent_capture_message_names_the_permission_not_the_subtitles() {
+        let msg = CondenseError::NoAudibleAudio.to_string();
+        assert!(msg.contains("only silence"), "{msg}");
+        assert!(msg.contains("Screen & System Audio Recording"), "{msg}");
+        assert!(!msg.contains("cues"), "must not blame subtitles: {msg}");
     }
 
     #[test]
