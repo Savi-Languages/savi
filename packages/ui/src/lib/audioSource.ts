@@ -72,6 +72,33 @@ export async function resolveSidecar(episode: LibraryEpisode): Promise<Sidecar> 
 }
 
 /**
+ * Fetch one Drive byte range the way the current host can actually READ it.
+ *
+ * Inside a page, a direct googleapis fetch is CORS-filtered: Google's
+ * `Access-Control-Expose-Headers` list omits `Content-Range`, so the 206
+ * arrives with its one load-bearing header invisible and the range reader
+ * below can only throw ("range response without Content-Range") — every clip
+ * "fails" and review cards fall back to TTS, while the SAME request works on
+ * the desktop because Tauri's fetch issues from Rust, exempt from CORS
+ * filtering.
+ *
+ * So when a service worker controls the page, go through its same-origin
+ * `/drive-audio` proxy instead: same bytes, no CORS filter, and the proxy
+ * GUARANTEES a Content-Range on every 206 (driveRange.ts). With no service
+ * worker — the Tauri webview, or SW-less dev (run `--sw` when touching
+ * playback) — the direct request stays.
+ */
+async function driveRangeResponse(fileId: string, range: string): Promise<Response> {
+  if (!hasServiceWorker()) {
+    return drive.getMedia(fileId, range);
+  }
+  await primeServiceWorkerToken();
+  // Deliberately the PAGE fetch: the request must pass through the service
+  // worker to be proxied, which is also why it needs no bearer of its own.
+  return fetch(driveAudioUrl(fileId), { headers: { Range: range } });
+}
+
+/**
  * A byte-range reader for an episode's audio.
  *
  * This is what makes MSE clip playback work on BOTH hosts with one code path:
@@ -104,7 +131,7 @@ export function episodeRangeFetcher(episode: LibraryEpisode): RangeFetcher {
           await daemonApi.fetchRaw(daemonApi.audioUrl(episode.id), {
             headers: { Range: range },
           })
-        : await drive.getMedia(episode.drive!.audioFileId, range);
+        : await driveRangeResponse(episode.drive!.audioFileId, range);
     if (!res.ok) throw new Error(`episode audio ${res.status}`);
 
     const contentRange = res.headers.get("Content-Range");
