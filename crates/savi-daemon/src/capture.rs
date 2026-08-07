@@ -755,7 +755,17 @@ pub fn reclaim_working_dir(manager: &CaptureManager, capture_id: &str, dir: &Pat
     if manager.is_active(capture_id) {
         return;
     }
-    let _ = std::fs::remove_dir_all(dir);
+    if let Err(e) = std::fs::remove_dir_all(dir) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            // A survivor here is a future zombie: reload() resurrects it on
+            // the next daemon start and the sweeper re-finishes it 90 idle
+            // minutes later. For a SUCCEEDED finish that only rebuilds the
+            // same episode — recoverable, but it must not be invisible (a
+            // fully-finished dir survived exactly this way and nothing said
+            // so).
+            eprintln!("savi: could not remove finished capture dir {}: {e}", dir.display());
+        }
+    }
 }
 
 /// A recorded segment paired with its measured wall-clock audio length.
