@@ -34,12 +34,12 @@ pnpm dev:local:web      # run web app
 ```
 Add a trailing `--db` to the above commands to link to the prod Supabase database.
 
-Add `--sw` (web only) to build and register the service worker, so the dev
-session uses production's audio path — the `/drive-audio` range proxy, which
-otherwise never runs locally:
+The web app builds and registers the service worker by default, so a dev
+session uses production's audio path — the `/drive-audio` range proxy. Add
+`--no-sw` to run without it (the desktop-style blob audio path):
 
 ```sh
-pnpm dev:local:web --db --sw
+pnpm dev:local:web --db --no-sw
 ```
 
 Local run with remote (deployed prod) backend:

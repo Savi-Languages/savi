@@ -27,8 +27,8 @@ createRoot(rootEl).render(<App />);
 // powers offline episode playback and the /drive-audio proxy that streams the
 // user's synced Drive audio with the bearer the <audio> element can't set.
 //
-// Production always. In dev only behind `dev-local.sh --sw`, which builds the
-// worker into public/ and sets this flag — because WITHOUT a service worker the
+// Production always. In dev behind dev-local.sh's flag — set by DEFAULT for
+// web since 0.45.4 (`--no-sw` opts out) — because WITHOUT a service worker the
 // player takes audioSource's drive-blob path (whole file, no ranges), so the
 // entire drive-sw streaming path is unreachable locally. A 206 bug lived there
 // undetected precisely because no local run could ever execute it.
@@ -41,10 +41,11 @@ if ("serviceWorker" in navigator && (import.meta.env.PROD || devServiceWorker)) 
     });
   });
 } else if ("serviceWorker" in navigator && import.meta.env.DEV) {
-  // Drop a worker left over from an earlier --sw run. A service worker outlives
-  // the session that registered it and keeps controlling the origin, so without
-  // this a single --sw run would silently haunt every later plain `dev:local:web`
-  // — serving cached shells and proxying /drive-audio against a stale build.
+  // Drop a worker left over from an earlier SW-on run. A service worker
+  // outlives the session that registered it and keeps controlling the origin,
+  // so without this a normal run would silently haunt every later `--no-sw`
+  // one — serving cached shells and proxying /drive-audio against a stale
+  // build.
   void navigator.serviceWorker
     .getRegistrations()
     .then((regs) => Promise.all(regs.map((r) => r.unregister())))
