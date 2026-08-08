@@ -101,6 +101,48 @@ export async function publishSessionToExtension(session: Session): Promise<void>
   }
 }
 
+/** Just the slice of the Supabase client this needs — typed structurally so
+ *  the desktop app doesn't take a direct dependency on supabase-js for it. */
+interface SessionSource {
+  auth: { getSession: () => Promise<{ data: { session: Session | null } }> };
+}
+
+/**
+ * Keep the published token live.
+ *
+ * Publishing only on session change is not enough, and this bit in practice:
+ * supabase-js PAUSES its auto-refresh while the window is hidden, so an app
+ * left in the background for an hour stops refreshing, `onAuthStateChange`
+ * never fires, and the file keeps an expired token — the extension silently
+ * loses access with nothing to indicate why.
+ *
+ * So re-publish on a timer, asking the client for the session each time:
+ * `getSession()` refreshes it when it is close to expiry, which both renews the
+ * app's own token and republishes a live one here.
+ *
+ * Returns its own teardown, for a React effect.
+ */
+export function startSessionPublishing(client: SessionSource): () => void {
+  const publish = async () => {
+    try {
+      const { data } = await client.auth.getSession();
+      if (data.session) {
+        await publishSessionToExtension(data.session);
+      } else {
+        await revokeExtensionSession();
+      }
+    } catch (e) {
+      console.warn("[savi] session republish failed", e);
+    }
+  };
+
+  void publish();
+  // Well inside the ~hour token lifetime, so a missed tick (asleep, throttled)
+  // still leaves several chances before the published token goes stale.
+  const timer = setInterval(() => void publish(), 5 * 60 * 1000);
+  return () => clearInterval(timer);
+}
+
 /** Stop publishing, so the extension reads signed-out on its next ask. */
 export async function revokeExtensionSession(): Promise<void> {
   try {
