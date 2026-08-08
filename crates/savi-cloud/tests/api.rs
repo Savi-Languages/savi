@@ -1061,6 +1061,64 @@ async fn deliberate_apps_reclassify_ambient_time_as_practice() {
 }
 
 #[tokio::test]
+async fn deliberate_apps_get_their_thinking_gaps_credited() {
+    // Drill apps go quiet while the learner thinks; the daemon closes a run
+    // after a minute of silence, so the time BETWEEN runs vanished. Naming the
+    // app bridges gaps up to ten minutes at read time — and only for it.
+    let app = app();
+    let t0 = 1_753_189_200_000i64;
+    let session = |id: &str, source: &str, start: i64, end: i64| {
+        serde_json::json!({
+            "id": id, "kind": "ambient", "lang": "es", "source": source,
+            "engagedMs": end - start, "startedAtMs": start, "endedAtMs": end,
+            "tzOffsetMin": 0, "createdAtMs": end
+        })
+    };
+    send(
+        &app,
+        post(
+            "/v2/events",
+            serde_json::json!({
+                "sessions": [
+                    // Two Rosetta runs with a 4-minute think between…
+                    session("r1", "ambient:com.rosettastone.Learn", t0, t0 + 120_000),
+                    session("r2", "ambient:com.rosettastone.Learn", t0 + 360_000, t0 + 480_000),
+                    // …a third one a full HOUR later (a separate sitting)…
+                    session("r3", "ambient:com.rosettastone.Learn", t0 + 4_080_000, t0 + 4_200_000),
+                    // …and Spotify with the same 4-minute gap, NOT bridged.
+                    session("s1", "ambient:com.spotify.client", t0, t0 + 120_000),
+                    session("s2", "ambient:com.spotify.client", t0 + 360_000, t0 + 480_000),
+                ]
+            }),
+        ),
+    )
+    .await;
+    let (status, _) = send(
+        &app,
+        Request::builder()
+            .method("PUT")
+            .uri("/v2/settings/engagement.deliberateApps")
+            .header(header::AUTHORIZATION, "Bearer dev:leon")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::json!({ "value": "com.rosettastone", "updatedAtMs": t0 }).to_string(),
+            ))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let window = format!("/v2/stats/engagement?fromMs={}&toMs={}", t0 - 1, t0 + 7_200_000);
+    let (_, report) = send(&app, get(&window)).await;
+    // Rosetta: 3 × 2min of audio + the bridged 4-min think = 10 min practice.
+    // The hour to the third run stays uncredited (a separate sitting).
+    assert_eq!(report["totals"]["flashcardMs"], 600_000, "audio + bridged think");
+    // Spotify keeps only its audible 4 minutes — gaps in a playlist are
+    // just the music being off.
+    assert_eq!(report["totals"]["ambientMs"], 240_000);
+}
+
+#[tokio::test]
 async fn a_cached_miss_is_retried_when_the_title_improves() {
     // Show names arrive late: a capture can store a sanitized folder before
     // the extension reads the real display name. A miss cached against the bad

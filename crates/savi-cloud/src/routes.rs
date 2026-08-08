@@ -1,7 +1,7 @@
 //! HTTP handlers. Sync endpoints store/serve raw events; read endpoints fetch
 //! a user's streams and project them through savi-core's Level-2 functions.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use axum::extract::{Path, Query, State};
@@ -9,7 +9,7 @@ use axum::Json;
 use savi_core::encounter::{LearningAction, TokenEncounter};
 use savi_core::engagement::{
     bucket_over, speech_over, top_sources_over, totals_over, ActivityKind, EngagementBucket,
-    EngagementByKind, SourceTotal, SpeechByKind, DEFAULT_BUCKET_MS,
+    EngagementByKind, EngagementSession, SourceTotal, SpeechByKind, DEFAULT_BUCKET_MS,
 };
 use savi_core::event::now_ms;
 use savi_core::review;
@@ -98,6 +98,70 @@ fn is_deliberate_bundle(bundle: &str, deliberate: &[String]) -> bool {
     deliberate
         .iter()
         .any(|app| bundle.starts_with(app.as_str()) || unwrapped.starts_with(app.as_str()))
+}
+
+/// Longest quiet stretch between two audible runs of a deliberate-practice app
+/// that still counts as the same sitting.
+///
+/// The daemon already credits thinking pauses up to a minute inside a run; a
+/// longer think closes the run and the time between rows vanished. Drill apps
+/// are exactly the apps where that loss is systematic — a Rosetta exercise is
+/// a short prompt, a long think, an answer — so for apps the user has NAMED as
+/// practice, the stats read credits inter-run gaps up to this bound. Ten
+/// minutes: long enough for a hard exercise or a sip of coffee, short enough
+/// that walking away reads as walking away.
+const DELIBERATE_GAP_BRIDGE_MS: i64 = 10 * 60_000;
+
+/// Synthesize practice-time rows for the gaps between consecutive ambient runs
+/// of the user's deliberate apps (see [`DELIBERATE_GAP_BRIDGE_MS`]). Read-time
+/// only — the synthetic rows are folded like any others and never stored, so
+/// changing the list (or this rule) reinterprets history rather than rewriting
+/// it. Gap rows carry no speech stats: nothing was heard in them, and measured
+/// WPM must stay a statement about transcribed speech.
+fn bridge_deliberate_gaps(
+    raw: &[EngagementSession],
+    deliberate: &[String],
+) -> Vec<EngagementSession> {
+    let mut by_source: BTreeMap<&str, Vec<&EngagementSession>> = BTreeMap::new();
+    for s in raw {
+        if s.kind != ActivityKind::Ambient {
+            continue;
+        }
+        let Some(src) = s.source.as_deref() else { continue };
+        let Some(bundle) = src.strip_prefix("ambient:") else { continue };
+        if is_deliberate_bundle(&bundle.to_ascii_lowercase(), deliberate) {
+            by_source.entry(src).or_default().push(s);
+        }
+    }
+
+    let mut out = Vec::new();
+    for (src, mut list) in by_source {
+        list.sort_by_key(|s| s.started_at_ms);
+        for pair in list.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            let gap = b.started_at_ms - a.ended_at_ms;
+            if gap <= 0 || gap > DELIBERATE_GAP_BRIDGE_MS {
+                continue;
+            }
+            out.push(EngagementSession {
+                // Synthetic and read-only — the id never reaches storage; it
+                // only has to be distinct within this response.
+                id: format!("bridge:{src}:{}", a.ended_at_ms),
+                kind: ActivityKind::Flashcard,
+                lang: a.lang.clone(),
+                source: Some(src.to_string()),
+                engaged_ms: gap,
+                started_at_ms: a.ended_at_ms,
+                ended_at_ms: b.started_at_ms,
+                tz_offset_min: a.tz_offset_min,
+                speaking_ms: None,
+                spoken_token_count: None,
+                gloss_mode: None,
+                created_at_ms: a.ended_at_ms,
+            });
+        }
+    }
+    out
 }
 
 /// The user's deliberate-practice app list, lowercased.
@@ -214,6 +278,14 @@ pub async fn get_stats_engagement(
                 s.kind = ActivityKind::Flashcard;
             }
         }
+
+        // Thinking-time bridging needs the gaps BETWEEN sessions, which the
+        // rollup above deliberately erased — so this one case re-reads raw
+        // rows. Only when apps are actually named: the un-named path keeps the
+        // rollup's transfer savings untouched.
+        let raw =
+            state.store.sessions(&user, q.lang.as_deref(), q.from_ms, q.to_ms).await?;
+        sessions.extend(bridge_deliberate_gaps(&raw, &deliberate));
     }
 
     Ok(Json(EngagementReport {

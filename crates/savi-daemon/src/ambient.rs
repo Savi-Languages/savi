@@ -146,6 +146,29 @@ impl AmbientSessionizer {
         emitted
     }
 
+    /// Record a voiced BLIP — speech too short to transcribe (a drill prompt,
+    /// a one-word confirmation). It cannot OPEN a run: with no transcription
+    /// there is no detected language to file it under, and the studied-language
+    /// policy gate never ran. But an open run of the same app already proved
+    /// its language, and the blip is exactly the kind of prompt the run's
+    /// thinking-gap credit exists for — so it extends that run under the same
+    /// gap and cap rules. `speaking_ms`/`spoken_tokens` are deliberately NOT
+    /// touched: measured WPM must divide by transcribed speech only.
+    pub fn extend_if_open(&mut self, bundle_id: &str, start_ms: i64, end_ms: i64) {
+        use savi_core::engagement::MAX_SESSION_MS;
+        let Some(run) = &mut self.open else { return };
+        if run.bundle_id != bundle_id {
+            return; // someone else's blip must not stretch this run
+        }
+        let gap = (start_ms - run.last_end_ms).max(0);
+        let duration = (end_ms - start_ms).max(0);
+        if gap > AMBIENT_RUN_GAP_MS || run.engaged_ms + gap + duration > MAX_SESSION_MS {
+            return; // past the gap (idle flush will close it) or the row cap
+        }
+        run.engaged_ms += gap + duration;
+        run.last_end_ms = end_ms.max(run.last_end_ms);
+    }
+
     /// Emit the open run if the world has gone quiet — called from the
     /// engine's idle path so sessions land promptly instead of at shutdown.
     pub fn flush_if_idle(&mut self, now_ms: i64) -> Option<savi_core::engagement::EngagementSession> {
@@ -212,6 +235,23 @@ pub struct SpeechWindow {
     pub started_at_ms: i64,
 }
 
+/// What one closed gate window amounts to.
+///
+/// Sub-[`MIN_SPEECH_SECS`] windows used to be silently dropped — right for
+/// transcription (whisper on a one-second blip is wasted work and garbage
+/// tokens), wrong for engagement: drill-style apps (Rosetta) speak in
+/// sub-2-second prompts with thinking pauses between, so a whole practice
+/// phase produced NO windows, the run closed a minute after the lesson intro,
+/// and a real session recorded as five minutes. A blip now travels as timing
+/// (no samples — nothing will be transcribed) so the sessionizer can keep the
+/// app's open run alive.
+pub enum GateOutput {
+    /// Real speech, bound for transcription.
+    Window(SpeechWindow),
+    /// Voiced but too short to transcribe — engagement evidence only.
+    Blip { started_at_ms: i64, duration_ms: i64 },
+}
+
 /// Per-process energy gate. Leading silence never enters; interior silence
 /// shorter than the gap is kept (natural pauses); a window closes on a long
 /// gap or at [`MAX_WINDOW_SECS`]; closed windows under [`MIN_SPEECH_SECS`]
@@ -239,12 +279,12 @@ impl SpeechGate {
     }
 
     /// Feed a chunk stamped with its arrival wall-clock. Returns a closed
-    /// window when this chunk completed one.
-    pub fn push(&mut self, chunk: &[f32], at_ms: i64) -> Option<SpeechWindow> {
+    /// window (or blip) when this chunk completed one.
+    pub fn push(&mut self, chunk: &[f32], at_ms: i64) -> Option<GateOutput> {
         // Judge speech vs silence in ~100 ms sub-frames so one long chunk
         // containing both speech and a gap still detects the boundary.
         let frame = (self.sample_rate_hz as usize / 10).max(1);
-        let mut closed: Option<SpeechWindow> = None;
+        let mut closed: Option<GateOutput> = None;
 
         for sub in chunk.chunks(frame) {
             let rms = (sub.iter().map(|s| s * s).sum::<f32>() / sub.len() as f32).sqrt();
@@ -275,7 +315,7 @@ impl SpeechGate {
 
     /// Close whatever is in progress (subject to the minimum), e.g. when the
     /// source stream ends.
-    pub fn flush(&mut self) -> Option<SpeechWindow> {
+    pub fn flush(&mut self) -> Option<GateOutput> {
         self.close()
     }
 
@@ -287,7 +327,7 @@ impl SpeechGate {
         self.trailing_silence = 0;
     }
 
-    fn close(&mut self) -> Option<SpeechWindow> {
+    fn close(&mut self) -> Option<GateOutput> {
         let started_at_ms = self.started_at_ms.take()?;
         let mut samples = std::mem::take(&mut self.buf);
         // The trailing silence run carried the window to its close; it adds
@@ -295,14 +335,22 @@ impl SpeechGate {
         samples.truncate(samples.len().saturating_sub(self.trailing_silence));
         self.trailing_silence = 0;
         let speech_len = samples.len();
-        if speech_len < self.secs_to_samples(MIN_SPEECH_SECS) {
-            return None; // a blip — dropped
+        if speech_len == 0 {
+            return None;
         }
-        Some(SpeechWindow {
+        if speech_len < self.secs_to_samples(MIN_SPEECH_SECS) {
+            // Too short to transcribe, still evidence someone is being
+            // spoken to — see [`GateOutput::Blip`].
+            return Some(GateOutput::Blip {
+                started_at_ms,
+                duration_ms: (speech_len as i64 * 1000) / self.sample_rate_hz.max(1) as i64,
+            });
+        }
+        Some(GateOutput::Window(SpeechWindow {
             samples,
             sample_rate_hz: self.sample_rate_hz,
             started_at_ms,
-        })
+        }))
     }
 }
 
@@ -352,7 +400,7 @@ pub fn start_ambient_engine(
     events: Receiver<AmbientEvent>,
 ) -> AmbientHandle {
     let stop = Arc::new(AtomicBool::new(false));
-    let queue: Arc<Mutex<VecDeque<(String, ProcessOwner, SpeechWindow)>>> = Arc::default();
+    let queue: Arc<Mutex<VecDeque<(String, ProcessOwner, GateOutput)>>> = Arc::default();
 
     // Gate thread: chunks → per-process SpeechGates → window queue.
     {
@@ -395,15 +443,21 @@ pub fn start_ambient_engine(
                         let gate = gates
                             .entry(tagged.bundle_id.clone())
                             .or_insert_with(|| SpeechGate::new(rate));
-                        if let Some(window) =
+                        if let Some(output) =
                             gate.push(&tagged.chunk.samples, tagged.chunk.captured_at_ms)
                         {
                             let mut q = queue.lock().unwrap();
                             if q.len() >= QUEUE_CAP {
+                                // A full queue means whisper is behind on REAL
+                                // windows. A blip is engagement bookkeeping —
+                                // never worth evicting speech for.
+                                if matches!(output, GateOutput::Blip { .. }) {
+                                    continue;
+                                }
                                 q.pop_front(); // drop the OLDEST — freshest wins
                                 dropped += 1;
                             }
-                            q.push_back((tagged.bundle_id, tagged.owner, window));
+                            q.push_back((tagged.bundle_id, tagged.owner, output));
                         }
                     }
                     // A capture focus began/ended: partial windows must never
@@ -441,7 +495,7 @@ pub fn start_ambient_engine(
                         return;
                     }
                     let next = queue.lock().unwrap().pop_front();
-                    let Some((bundle_id, owner, window)) = next else {
+                    let Some((bundle_id, owner, output)) = next else {
                         // Quiet: land any finished run now rather than at exit.
                         if let Some(s) = sessions.flush_if_idle(savi_core::event::now_ms()) {
                             store_session(&state, s);
@@ -456,6 +510,22 @@ pub fn start_ambient_engine(
                 if state.ambient_should_skip(&bundle_id, owner) {
                     continue;
                 }
+                let window = match output {
+                    GateOutput::Window(w) => w,
+                    GateOutput::Blip { started_at_ms, duration_ms } => {
+                        // Engagement evidence only: no transcription, so no
+                        // language verdict of its own — it rides (and can only
+                        // ride) an open run whose language already passed the
+                        // policy gate. Queued rather than applied at the gate,
+                        // so it lands between the windows it stands between.
+                        sessions.extend_if_open(
+                            &bundle_id,
+                            started_at_ms,
+                            started_at_ms + duration_ms,
+                        );
+                        continue;
+                    }
+                };
                 let samples = resample_to_16k(&window.samples, window.sample_rate_hz);
                 let transcription = match transcriber.transcribe(&samples) {
                     Ok(t) => t,
@@ -720,6 +790,51 @@ mod tests {
     }
 
     #[test]
+    fn blips_keep_a_run_alive_through_a_drill() {
+        // The Rosetta shape: a transcribable lesson intro, then sub-2s prompts
+        // with long thinks between — none transcribable, all engagement. The
+        // blips extend the run (prompt + preceding think), so the drill phase
+        // stops vanishing from learning time.
+        let mut s = AmbientSessionizer::new(0);
+        assert!(s.push("rosetta", "es", 0, 10_000, 20).is_none());
+        let mut at = 10_000;
+        for _ in 0..4 {
+            at += 50_000; // a 50s think — well inside the run gap
+            s.extend_if_open("rosetta", at, at + 1_000); // a one-second prompt
+            at += 1_000;
+        }
+        let closed = s.flush().expect("the run is still open");
+        assert_eq!(closed.engaged_ms, at, "thinks + prompts all credited");
+        assert_eq!(closed.ended_at_ms, at);
+        assert_eq!(closed.speaking_ms, Some(10_000), "blips add no speaking time (WPM stays honest)");
+    }
+
+    #[test]
+    fn a_blip_alone_opens_no_run() {
+        // No transcription → no language verdict → nothing to file it under.
+        let mut s = AmbientSessionizer::new(0);
+        s.extend_if_open("rosetta", 0, 1_000);
+        assert!(s.flush().is_none());
+    }
+
+    #[test]
+    fn another_apps_blip_does_not_stretch_the_run() {
+        let mut s = AmbientSessionizer::new(0);
+        assert!(s.push("rosetta", "es", 0, 10_000, 1).is_none());
+        s.extend_if_open("spotify", 15_000, 16_000);
+        assert_eq!(s.flush().unwrap().engaged_ms, 10_000);
+    }
+
+    #[test]
+    fn a_blip_past_the_run_gap_does_not_resurrect_the_run() {
+        let mut s = AmbientSessionizer::new(0);
+        assert!(s.push("rosetta", "es", 0, 10_000, 1).is_none());
+        let late = 10_000 + AMBIENT_RUN_GAP_MS + 1;
+        s.extend_if_open("rosetta", late, late + 1_000);
+        assert_eq!(s.flush().unwrap().engaged_ms, 10_000);
+    }
+
+    #[test]
     fn runs_chunk_below_the_server_clamp() {
         use savi_core::engagement::MAX_SESSION_MS;
         // The server clamps engaged_ms at 5 minutes, so the sessionizer must
@@ -790,18 +905,34 @@ mod tests {
         assert_eq!(resample_to_16k(&[0.5; 16_000], 16_000).len(), 16_000);
     }
 
+    /// Unwrap a gate result that must be a full transcription window.
+    fn window(out: Option<GateOutput>) -> SpeechWindow {
+        match out {
+            Some(GateOutput::Window(w)) => w,
+            Some(GateOutput::Blip { .. }) => panic!("expected a window, got a blip"),
+            None => panic!("expected a window, got nothing"),
+        }
+    }
+
     #[test]
-    fn gate_emits_a_window_after_a_silence_gap_and_drops_short_blips() {
+    fn gate_emits_a_window_after_a_silence_gap_and_reports_short_blips() {
         let mut gate = SpeechGate::new(16_000);
         assert!(gate.push(&silence(1.0, 16_000), 0).is_none()); // leading silence discarded
         assert!(gate.push(&tone(3.0, 16_000), 1_000).is_none()); // speech accumulating
-        let w = gate.push(&silence(1.5, 16_000), 4_000).expect("gap closes the window");
+        let w = window(gate.push(&silence(1.5, 16_000), 4_000));
         assert_eq!(w.started_at_ms, 1_000);
         assert!(w.samples.len() >= 3 * 16_000 - 1_600, "kept the speech: {}", w.samples.len());
 
-        // A short blip (< MIN_SPEECH) between gaps yields nothing.
+        // A short voiced blip (< MIN_SPEECH) is not transcribable, but it IS
+        // engagement evidence — a Rosetta drill is made of little else.
         assert!(gate.push(&tone(0.5, 16_000), 10_000).is_none());
-        assert!(gate.push(&silence(1.5, 16_000), 10_500).is_none());
+        match gate.push(&silence(1.5, 16_000), 10_500) {
+            Some(GateOutput::Blip { started_at_ms, duration_ms }) => {
+                assert_eq!(started_at_ms, 10_000);
+                assert!((400..=600).contains(&duration_ms), "blip ms: {duration_ms}");
+            }
+            other => panic!("expected a blip, got {:?}", other.is_some()),
+        }
     }
 
     #[test]
@@ -814,7 +945,7 @@ mod tests {
                 break;
             }
         }
-        let w = cut.expect("continuous speech must cut at MAX_WINDOW");
+        let w = window(cut);
         assert!(
             (24 * 16_000..=26 * 16_000).contains(&w.samples.len()),
             "window len {}",
