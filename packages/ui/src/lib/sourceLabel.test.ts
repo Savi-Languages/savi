@@ -41,6 +41,11 @@ describe("sourceLabel", () => {
     expect(sourceLabel("ambient:com.rosettastone.Learn")).toBe("Rosettastone Learn");
     expect(sourceLabel("ambient:Spotify")).toBe("Spotify");
     expect(sourceLabel("ambient:com.spotify.client")).toBe("Spotify Client");
+    // An iPad app on Apple silicon: the `maccatalyst.` wrapper is plumbing,
+    // and leaving it in made the label read "Com Rosettastone …".
+    expect(sourceLabel("ambient:maccatalyst.com.rosettastone.totale.companionhd")).toBe(
+      "Rosettastone Totale Companionhd",
+    );
   });
 
   it("names a re-listened episode from the library", () => {

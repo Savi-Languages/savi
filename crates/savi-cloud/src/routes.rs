@@ -84,6 +84,22 @@ pub async fn get_words_report(
     Ok(Json(savi_core::vocab::report_from_aggs(&projections.aggs)))
 }
 
+/// Whether an ambient bundle id belongs to one of the user's deliberate apps
+/// (case already folded by the callers).
+///
+/// A prefix match — but against the app's REAL reverse-DNS id. An iPad app
+/// running on Apple silicon carries a `maccatalyst.` wrapper
+/// (`maccatalyst.com.rosettastone.totale.companionhd`), and the stats UI's
+/// pretty-printer happens to hide that wrapper — so the user reads
+/// "…Rosettastone Totale Companionhd", lists `com.rosettastone` exactly as the
+/// settings help suggests, and the raw prefix test silently never matched.
+fn is_deliberate_bundle(bundle: &str, deliberate: &[String]) -> bool {
+    let unwrapped = bundle.strip_prefix("maccatalyst.").unwrap_or(bundle);
+    deliberate
+        .iter()
+        .any(|app| bundle.starts_with(app.as_str()) || unwrapped.starts_with(app.as_str()))
+}
+
 /// The user's deliberate-practice app list, lowercased.
 ///
 /// Stored as a COMMA-SEPARATED STRING, not an array: the SV-16 settings
@@ -194,7 +210,7 @@ pub async fn get_stats_engagement(
                 continue;
             };
             let bundle = bundle.to_ascii_lowercase();
-            if deliberate.iter().any(|app| bundle.starts_with(app.as_str())) {
+            if is_deliberate_bundle(&bundle, &deliberate) {
                 s.kind = ActivityKind::Flashcard;
             }
         }

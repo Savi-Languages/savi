@@ -1012,6 +1012,11 @@ async fn deliberate_apps_reclassify_ambient_time_as_practice() {
                 "sessions": [
                     session("s1", "ambient:com.rosettastone.Learn"),
                     session("s2", "ambient:com.spotify.client"),
+                    // An iPad app on Apple silicon: the OS wraps the real
+                    // reverse-DNS id in a `maccatalyst.` prefix. The stats
+                    // UI hides that wrapper, so the user lists
+                    // `com.rosettastone` — the match must see through it.
+                    session("s3", "ambient:maccatalyst.com.rosettastone.totale.companionhd"),
                 ]
             }),
         ),
@@ -1020,9 +1025,9 @@ async fn deliberate_apps_reclassify_ambient_time_as_practice() {
 
     let window = format!("/v2/stats/engagement?fromMs={}&toMs={}", t0 - 1, t0 + 3_600_000);
 
-    // Without the setting both are ambient.
+    // Without the setting all three are ambient.
     let (_, before) = send(&app, get(&window)).await;
-    assert_eq!(before["totals"]["ambientMs"], 600_000);
+    assert_eq!(before["totals"]["ambientMs"], 900_000);
     assert_eq!(before["totals"]["flashcardMs"], 0);
 
     // Naming the app re-reads the SAME stored events.
@@ -1042,7 +1047,10 @@ async fn deliberate_apps_reclassify_ambient_time_as_practice() {
     assert_eq!(status, StatusCode::OK);
 
     let (_, after) = send(&app, get(&window)).await;
-    assert_eq!(after["totals"]["flashcardMs"], 300_000, "Rosetta reads as practice");
+    assert_eq!(
+        after["totals"]["flashcardMs"], 600_000,
+        "both Rosetta apps read as practice — the Catalyst wrapper included"
+    );
     assert_eq!(after["totals"]["ambientMs"], 300_000, "Spotify stays ambient");
 
     // The bundle-id match is a case-insensitive prefix, so naming the vendor
