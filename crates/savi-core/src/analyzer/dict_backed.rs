@@ -7,7 +7,7 @@
 //! table maps to more than one lemma by asking which candidate accounts for
 //! more of the language.
 //!
-//! Extracted from `mod es` in 0.46.0, when French and German arrived. Nothing
+//! Extracted from `mod es` in 0.47.0, when French and German arrived. Nothing
 //! here is Spanish-specific: what *is* Spanish-specific (voseo, enclitic
 //! pronouns, the acute-stripping that undoes enclisis) stays in `mod es` and
 //! reaches this module only through [`Spec::fallback`].

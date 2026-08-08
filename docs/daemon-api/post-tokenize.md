@@ -45,7 +45,7 @@ JSON body (`TokenizeBody`):
 The extension's live-subtitle hover dictionary tokenizes each on-screen subtitle this way, then maps the word under the cursor to its lemma for a JMdict lookup. Work runs off the request thread (`spawn_blocking`): `annotate_line` over the analyzer, then `dict::merge_compounds` folds over-split compounds (e.g. IPADIC's 理事 + 長 → 理事長) so a hover resolves the whole dictionary word. Read-only — no events written, no disk side effects.
 
 
-**Compound merging is Japanese-only.** `dict::merge_compounds` repairs *IPADIC's* over-segmentation against *JMdict*, so since 0.46.0 it is gated on `lang == "ja"`. French and German (SV-33) reach this route now, and their tokens are returned exactly as the analyzer produced them.
+**Compound merging is Japanese-only.** `dict::merge_compounds` repairs *IPADIC's* over-segmentation against *JMdict*, so since 0.47.0 it is gated on `lang == "ja"`. French and German (SV-33) reach this route now, and their tokens are returned exactly as the analyzer produced them.
 
 ## Related
 

@@ -7,7 +7,7 @@
 - **Surface:** daemon (savi-daemon, localhost)
 - **Auth:** daemon LAN token **or** the pinned owner's Supabase JWT (the standard middleware — no special case)
 - **Handler:** `crates/savi-daemon/src/lib.rs::post_config_ambient_langs`
-- **Since:** 0.46.0 (SV-33)
+- **Since:** 0.47.0 (SV-33)
 
 ## Request
 

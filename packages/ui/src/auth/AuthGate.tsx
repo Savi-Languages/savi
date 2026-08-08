@@ -1,10 +1,12 @@
 import { useEffect, type ReactNode } from "react";
 import type { Session, SupabaseClient } from "@supabase/supabase-js";
 import { loadAudioSync } from "../lib/audioSyncSettings";
+import { loadCaptureConsent, resetCaptureConsent, useConsentState } from "../lib/captureConsent";
 import { loadCondensedPlayback } from "../lib/condensedPlayback";
 import { loadAppLang } from "../lib/appLang";
 import { api } from "../lib/instances";
 import { useSession } from "./useSession";
+import ConsentScreen from "./ConsentScreen";
 import LoginForm from "./LoginForm";
 
 interface Props {
@@ -22,10 +24,16 @@ interface Props {
  */
 export default function AuthGate({ client, signedIn }: Props) {
   const { session, ready } = useSession(client);
+  const consent = useConsentState();
 
   useEffect(() => {
     const token = session?.access_token ?? "";
     api.setToken(token);
+    if (!token) {
+      // Signing out clears the record so the next account is asked on its own
+      // terms rather than inheriting this one's answer.
+      resetCaptureConsent();
+    }
     // Load the user's roaming cloud settings (audio-sync config) HERE, right
     // after the token is set — not in <App>. App is a child, so its effects
     // run BEFORE this parent effect; loading there raced the token and fell
@@ -37,6 +45,8 @@ export default function AuthGate({ client, signedIn }: Props) {
       void loadAppLang(api);
       // Play-time condensation toggle (skip gaps between dialogue).
       void loadCondensedPlayback(api);
+      // Whether this account has been told what Savi listens to (SV-37).
+      void loadCaptureConsent(api);
     }
   }, [session]);
 
@@ -48,5 +58,19 @@ export default function AuthGate({ client, signedIn }: Props) {
     );
   }
   if (!session) return <LoginForm client={client} />;
+  // Consent is loaded by the effect above, which runs AFTER the first render —
+  // so `unknown` is the normal state for a moment on every boot, not an error.
+  // Showing the loading state through it is what stops the disclosure flashing
+  // at somebody who accepted long ago on another device.
+  if (consent.status === "unknown") {
+    return (
+      <div className="auth">
+        <p className="auth-sub">Loading…</p>
+      </div>
+    );
+  }
+  if (consent.status === "needed") {
+    return <ConsentScreen onDecline={() => void client.auth.signOut()} />;
+  }
   return <>{signedIn(session, () => void client.auth.signOut())}</>;
 }

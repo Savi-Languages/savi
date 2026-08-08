@@ -103,7 +103,7 @@ pub struct ServerConfig {
     /// language somebody IS learning would be far worse than keeping one they
     /// are not.
     ///
-    /// Since 0.46.0 this is only the *seed*. The live set is
+    /// Since 0.47.0 this is only the *seed*. The live set is
     /// [`AppState::ambient_langs`], which the desktop webview narrows to the
     /// language the user is actually studying via
     /// `POST /v2/config/ambient-langs` — the daemon holds no cloud credential

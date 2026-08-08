@@ -163,7 +163,7 @@ mod es {
     /// modified or redistributed as a derived database.
     ///
     /// The table loading, ambiguity resolution and tokenization all live in
-    /// [`super::dict_backed`], shared with French and German since 0.46.0.
+    /// [`super::dict_backed`], shared with French and German since 0.47.0.
     /// What remains here is the part that is actually Spanish: the stopword
     /// list, and the Rioplatense forms the dataset lacks.
     pub struct EsAnalyzer;
@@ -453,7 +453,7 @@ mod fr {
         "en", "entre", "es", "est", "et", "eu", "eux", "furent", "fus", "fusse", "fussent",
         "fut", "ici", "il", "ils", "je", "la", "le", "les", "leur", "leurs", "lui", "ma",
         "mais", "me", "mes", "moi", "mon", "ne", "ni", "nos", "notre", "nous", "on",
-        "ont", "os", "ou", "par", "pas", "pour", "qu", "quand", "que", "quel", "quelle",
+        "ont", "ou", "par", "pas", "pour", "qu", "quand", "que", "quel", "quelle",
         "quelles", "quels", "qui", "quoi", "sa", "sans", "se", "sera", "serai",
         "seraient", "serais", "serait", "seras", "serez", "seriez", "serions", "serons",
         "seront", "ses", "si", "soient", "sois", "soit", "sommes", "son", "sont", "sous",

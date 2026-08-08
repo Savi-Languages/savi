@@ -112,7 +112,7 @@ describe("setAppLang", () => {
 describe("language display names", () => {
   it("names every selectable language", () => {
     // A code with no name renders as the bare code, which is what the selector
-    // showed before 0.46.0 — fine as a fallback, wrong as the normal case.
+    // showed before 0.47.0 — fine as a fallback, wrong as the normal case.
     for (const code of LANGS) {
       expect(langName(code)).not.toBe(code);
       expect(langName(code).length).toBeGreaterThan(0);
