@@ -55,3 +55,57 @@ export async function provisionDaemonTrust(session: Session): Promise<void> {
     daemonApi.setToken(info.token);
   }
 }
+
+// ── Browser-extension session handoff (native messaging) ────────────────
+//
+// The extension needs the account for its own direct cloud calls (gloss,
+// words, roaming settings), so daemon-side relay alone can't cover it. Rather
+// than a second sign-in, the app publishes its ACCESS token where a
+// native-messaging host can read it, and the browser hands it to the pinned
+// extension ID only.
+//
+// Deliberately not an endpoint on the daemon: that bearer is a static LAN
+// token which this design shares with the phone player, so serving the account
+// behind it would make sniffing the LAN equivalent to taking the account.
+//
+// Deliberately not the refresh token: GoTrue rotates them, and two clients
+// refreshing one lineage sign each other out at random. The app remains the
+// only refresher and republishes here on every session change.
+
+/** Savi's extension IDs. The manifest `key` pins these, so a dev-loaded build
+ *  and a store build keep stable, known ids — both are allowed so switching
+ *  between them needs no reinstall. */
+const SAVI_EXTENSION_IDS = ["hkledmpjpaehamkiehglnbelcpdflcab"];
+
+let hostInstalled = false;
+
+export async function publishSessionToExtension(session: Session): Promise<void> {
+  try {
+    // Install once per app run; the manifest records an absolute path, so it
+    // is rewritten rather than assumed correct after a rebuild or move.
+    if (!hostInstalled) {
+      await invoke("install_native_messaging_host", { extensionIds: SAVI_EXTENSION_IDS });
+      hostInstalled = true;
+    }
+    await invoke("publish_session", {
+      accessToken: session.access_token,
+      // Supabase gives seconds; fall back to an hour if the field is absent.
+      expiresAt: session.expires_at ?? Math.floor(Date.now() / 1000) + 3600,
+      email: session.user.email ?? "",
+      userId: session.user.id,
+    });
+  } catch (e) {
+    // A failure here costs the extension its auto-sign-in, nothing more — it
+    // still has its own sign-in. Never let it break the app's own session.
+    console.warn("[savi] could not publish the session to the extension", e);
+  }
+}
+
+/** Stop publishing, so the extension reads signed-out on its next ask. */
+export async function revokeExtensionSession(): Promise<void> {
+  try {
+    await invoke("clear_published_session");
+  } catch (e) {
+    console.warn("[savi] could not clear the published session", e);
+  }
+}

@@ -32,6 +32,7 @@ pub mod dict;
 mod enrichment;
 pub mod episode_store;
 pub mod kanji;
+pub mod native_host;
 pub mod recap;
 pub mod stats;
 pub mod store;

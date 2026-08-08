@@ -255,6 +255,104 @@ fn get_server_info(state: tauri::State<ServerInfo>) -> ServerInfo {
     state.inner().clone()
 }
 
+/// Publish the account's ACCESS token for the browser extension to pick up over
+/// native messaging, and install the host manifest that lets it.
+///
+/// Only the access token is written — never the refresh token. The app stays
+/// the sole refresher (GoTrue rotates refresh tokens, so a second refresher
+/// would invalidate this one at random), and republishes on every session
+/// change. Sign-out clears the file, so the extension's access dies with the
+/// token rather than lingering.
+///
+/// The file is 0600: it holds a live credential, unlike the LAN token beside
+/// it, which is deliberately world-readable and shared with the phone.
+#[tauri::command]
+fn publish_session(
+    app: tauri::AppHandle,
+    access_token: String,
+    expires_at: i64,
+    email: String,
+    user_id: String,
+) -> Result<(), String> {
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join("session.json");
+    let payload = savi_daemon::native_host::PublishedSession {
+        access_token,
+        expires_at,
+        email,
+        user_id,
+    };
+    let json = serde_json::to_string(&payload).map_err(|e| e.to_string())?;
+    write_private(&path, json.as_bytes()).map_err(|e| e.to_string())
+}
+
+/// Stop publishing — the extension reads this as signed out on its next ask.
+#[tauri::command]
+fn clear_published_session(app: tauri::AppHandle) -> Result<(), String> {
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    let path = dir.join("session.json");
+    match std::fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Install the native-messaging host manifest into each Chromium browser's
+/// directory. Idempotent — rewritten on every launch so the path stays correct
+/// after the app moves or is rebuilt.
+#[tauri::command]
+fn install_native_messaging_host(extension_ids: Vec<String>) -> Result<Vec<String>, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    // The host ships beside the app binary — in `tauri dev` that is
+    // target/debug/, in a bundle it is the sidecar directory.
+    let host = exe
+        .parent()
+        .ok_or_else(|| "no parent dir for the app binary".to_string())?
+        .join("savi-native-host");
+
+    if !host.exists() {
+        return Err(format!("native host binary not found at {}", host.display()));
+    }
+
+    let ids: Vec<&str> = extension_ids.iter().map(String::as_str).collect();
+    let manifest = savi_daemon::native_host::host_manifest(&host.to_string_lossy(), &ids);
+    let body = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
+    let home = std::path::PathBuf::from(std::env::var("HOME").map_err(|e| e.to_string())?);
+
+    let mut written = Vec::new();
+    for path in savi_daemon::native_host::macos_manifest_paths(&home) {
+        let Some(parent) = path.parent() else { continue };
+        // Only install for browsers that exist: creating a NativeMessagingHosts
+        // tree under a browser the user doesn't have would leave litter behind.
+        if !parent.parent().map(|p| p.exists()).unwrap_or(false) {
+            continue;
+        }
+        if std::fs::create_dir_all(parent).is_err() {
+            continue;
+        }
+        if std::fs::write(&path, &body).is_ok() {
+            written.push(path.display().to_string());
+        }
+    }
+
+    Ok(written)
+}
+
+/// Write a file only the user can read. `session.json` holds a live credential.
+fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut file = std::fs::File::create(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
 /// Loopback destinations appended to any user-set `NO_PROXY` list.
 const NO_PROXY_LOOPBACK: &str = "localhost,127.0.0.1,::1";
 
@@ -328,7 +426,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_today_stats,
             record_system_audio,
-            get_server_info
+            get_server_info,
+            publish_session,
+            clear_published_session,
+            install_native_messaging_host
         ])
         .setup(|app| {
             // ── Daemon: the always-on server the whole design hangs off ──

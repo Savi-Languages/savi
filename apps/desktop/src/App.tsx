@@ -3,7 +3,7 @@ import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { AuthGate, App as SaviApp, createAuthClient, subscribeToAnalyticsEvents } from "@savi/ui";
 import type { Session } from "@savi/ui";
-import { provisionDaemonTrust } from "./daemon-auth";
+import { provisionDaemonTrust, publishSessionToExtension } from "./daemon-auth";
 import { startDriveSyncLoop } from "./driveSync";
 import { startFragmentMigration } from "./fragmentMigration";
 import posthog, { analyticsOn, markInternalPreRelease } from "./posthog";
@@ -51,6 +51,9 @@ function SignedIn({ session, onSignOut }: { session: Session; onSignOut: () => v
   useEffect(() => startFragmentMigration(), []);
   useEffect(() => {
     void provisionDaemonTrust(session);
+    // Same trigger as trust provisioning — boot restore, login, and each
+    // ~hourly refresh — so the extension always reads a live token.
+    void publishSessionToExtension(session);
   }, [session]);
 
   // Analytics: identify, then pipe the app's events out. Both no-ops when
