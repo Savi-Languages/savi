@@ -1067,6 +1067,47 @@ pub struct FinishOutput {
     /// (the new per-show layout). This is what the library API addresses the
     /// episode by, and what `post_capture_finish` reports as `episodeId`.
     pub library_id: String,
+    /// Milliseconds of the episode timeline THIS session's segments covered —
+    /// how much was actually watched-and-taped, before condensing. What
+    /// [`suspicious_condense`] measures the kept audio against.
+    pub covered_ms: i64,
+}
+
+/// The sanity check a 42 KB "episode" sailed straight past: a session that
+/// taped 24 minutes condensed to 3.45 audible seconds (a mid-capture dead
+/// tap), and the pipeline shipped it to the library — and then to the cloud —
+/// without a word. `Some(message)` when the kept audio is absurdly small for
+/// what was watched; the caller logs it loudly and stamps it on the finish
+/// response, but the deliverable still ships (the check must never turn a
+/// partial save into no save).
+pub fn suspicious_condense(
+    covered_ms: i64,
+    kept_ms: i64,
+    total_lines: usize,
+) -> Option<String> {
+    /// Below this much coverage the watch was a taste, not an episode — every
+    /// outcome is plausible and the ratio test would only produce noise.
+    const MIN_COVERED_MS: i64 = 5 * 60_000;
+    /// A real episode keeps roughly a third to two-thirds of its runtime as
+    /// dialogue. One twentieth is not an editorial outcome; it is a capture
+    /// that mostly recorded nothing.
+    const MIN_KEPT_FRACTION: f64 = 0.05;
+
+    if covered_ms < MIN_COVERED_MS {
+        return None;
+    }
+    let fraction = kept_ms as f64 / covered_ms as f64;
+    if total_lines == 0 || fraction < MIN_KEPT_FRACTION {
+        Some(format!(
+            "condensed {:.1}s ({} lines) out of {:.1} minutes watched — the recording was \
+             probably silent for most of the session",
+            kept_ms as f64 / 1000.0,
+            total_lines,
+            covered_ms as f64 / 60_000.0,
+        ))
+    } else {
+        None
+    }
 }
 
 /// Stitch this session into one media-time-true **take**, append it to the
@@ -1113,6 +1154,7 @@ pub fn finish_session(
     let take_audio = session.dir.join("take.m4a");
     stitch_to_wav(&steps, &take_audio)?;
     let covered = merge_ranges(timed.iter().map(|s| (s.media_start(), s.media_end())).collect());
+    let covered_ms: i64 = covered.iter().map(|(start, end)| end - start).sum();
 
     // Append the take to the durable episode store (keyed by the STABLE
     // episode id, so a re-watch resumes the same store), then rebuild the
@@ -1151,6 +1193,7 @@ pub fn finish_session(
         condense: output,
         segments_stitched,
         library_id: store.library_id().to_string(),
+        covered_ms,
     })
 }
 
@@ -1341,6 +1384,36 @@ mod tests {
         assert!(dir.exists(), "resume must recreate the deleted working dir");
         mgr.set_subtitles(&id, "1\n00:00:01,000 --> 00:00:02,000\nx\n".into(), "srt".into())
             .expect("manifest write into the recreated dir must succeed");
+    }
+
+    #[test]
+    fn suspicious_condense_flags_the_s01e09_stub() {
+        // 24 minutes watched, 3.45 seconds kept, zero lines — the real numbers
+        // that shipped to the library without a word.
+        let msg = suspicious_condense(24 * 60_000, 3_450, 0).expect("must flag");
+        assert!(msg.contains("3.5s"), "says what was kept: {msg}");
+        assert!(msg.contains("24.0 minutes"), "says what was watched: {msg}");
+    }
+
+    #[test]
+    fn suspicious_condense_flags_zero_lines_even_with_some_audio() {
+        // Audio survived but no subtitle line did — still not an episode.
+        assert!(suspicious_condense(20 * 60_000, 3 * 60_000, 0).is_some());
+    }
+
+    #[test]
+    fn suspicious_condense_accepts_normal_ratios() {
+        // 40 min watched → 16 min of dialogue kept: a typical condense.
+        assert!(suspicious_condense(40 * 60_000, 16 * 60_000, 512).is_none());
+        // Sparse-dialogue content: 10% kept is fine.
+        assert!(suspicious_condense(40 * 60_000, 4 * 60_000, 80).is_none());
+    }
+
+    #[test]
+    fn suspicious_condense_ignores_short_tastes() {
+        // Two minutes sampled, little kept — every outcome is plausible; the
+        // ratio test would only produce noise.
+        assert!(suspicious_condense(2 * 60_000, 1_000, 0).is_none());
     }
 
     #[test]

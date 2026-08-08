@@ -315,6 +315,23 @@ fn install_capture_fault_alerts(app: tauri::AppHandle, state: &std::sync::Arc<sa
     }));
 }
 
+/// Relay capture WARNINGS (suspicious-but-not-fatal diagnostics, e.g. a
+/// finish that kept 3 seconds of a 24-minute watch) to the webview, which
+/// `console.error`s the human line and forwards code + numbers to analytics.
+/// Deliberately not a dialog: nothing needs the user's hand, it needs their
+/// (and PostHog's) attention.
+fn install_capture_warning_relay(
+    app: tauri::AppHandle,
+    state: &std::sync::Arc<savi_daemon::AppState>,
+) {
+    use tauri::Emitter;
+    state.set_warn_sink(std::sync::Arc::new(move |warning: savi_daemon::CaptureWarning| {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.emit("savi://capture-warning", &warning);
+        }
+    }));
+}
+
 pub fn run() {
     exempt_loopback_from_proxy();
     tauri::Builder::default()
@@ -383,6 +400,7 @@ pub fn run() {
             let state = savi_daemon::AppState::new(server_config)
                 .map_err(|e| format!("daemon state: {e}"))?;
             install_capture_fault_alerts(app.handle().clone(), &state);
+            install_capture_warning_relay(app.handle().clone(), &state);
             let addr: std::net::SocketAddr = ([127, 0, 0, 1], port).into();
             let static_dir = settings.static_dir.clone();
             tauri::async_runtime::spawn(async move {

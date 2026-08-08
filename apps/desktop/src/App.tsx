@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { AuthGate, App as SaviApp, createAuthClient, subscribeToAnalyticsEvents } from "@savi/ui";
@@ -67,6 +68,27 @@ function SignedIn({ session, onSignOut }: { session: Session; onSignOut: () => v
     return subscribeToAnalyticsEvents(({ event, properties }) =>
       posthog.capture(event, properties),
     );
+  }, []);
+
+  // Capture WARNINGS relayed from the daemon (suspicious-but-not-fatal
+  // diagnostics — e.g. a 24-minute watch that condensed to 3 seconds). The
+  // human line goes to the console; only the code + identifier-free numbers
+  // go to PostHog, per the analytics doctrine (console capture is off there
+  // because our console lines carry episode names).
+  useEffect(() => {
+    const unlisten = listen<{
+      code: string;
+      message: string;
+      properties: Record<string, string | number | boolean>;
+    }>("savi://capture-warning", ({ payload }) => {
+      console.error(`savi: capture warning [${payload.code}] — ${payload.message}`);
+      if (analyticsOn) {
+        posthog.capture("capture_warning", { code: payload.code, ...payload.properties });
+      }
+    });
+    return () => {
+      void unlisten.then((un) => un());
+    };
   }, []);
 
   return <SaviApp onSignOut={onSignOut} openExternal={openExternal} />;

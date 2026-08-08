@@ -636,9 +636,16 @@ fn run_loop(
             // A write that SUCCEEDS can still be recording nothing. A tap
             // without the system-audio permission delivers perfectly-formed
             // chunks of zeros, so this is the only place the difference is
-            // visible while the episode can still be saved.
+            // visible while the episode can still be saved. Which fault
+            // depends on history: never-audible is the permission story;
+            // audible-then-dead is a tap that died mid-episode (the S01E09
+            // 42 KB stub), where permission advice would be wrong.
             if silence_watch.observe(&chunk.samples, chunk.sample_rate_hz) {
-                let f = crate::silence_watch::silent_capture_fault();
+                let f = if silence_watch.heard_audio() {
+                    crate::silence_watch::went_silent_fault()
+                } else {
+                    crate::silence_watch::silent_capture_fault()
+                };
                 announce(&f.title.clone(), f.detail);
             }
         }
