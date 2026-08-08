@@ -2,8 +2,16 @@ import { useEffect } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { AuthGate, App as SaviApp, createAuthClient, subscribeToAnalyticsEvents } from "@savi/ui";
+import {
+  AuthGate,
+  App as SaviApp,
+  createAuthClient,
+  getAppLang,
+  subscribeToAnalyticsEvents,
+  subscribeToAppLang,
+} from "@savi/ui";
 import type { Session } from "@savi/ui";
+import { pushAmbientScope } from "./ambientScope";
 import { provisionDaemonTrust } from "./daemon-auth";
 import { startDriveSyncLoop } from "./driveSync";
 import { startFragmentMigration } from "./fragmentMigration";
@@ -53,6 +61,15 @@ function SignedIn({ session, onSignOut }: { session: Session; onSignOut: () => v
   useEffect(() => {
     void provisionDaemonTrust(session);
   }, [session]);
+  // Scope the daemon's ambient capture to the language actually being studied.
+  // The daemon holds no cloud credential, so it cannot read `targetLanguage`
+  // itself — the webview pushes it, on boot and on every change. `loadAppLang`
+  // runs in <AuthGate> and notifies subscribers, so the sign-in load reaches
+  // this too rather than only later edits.
+  useEffect(() => {
+    void pushAmbientScope(getAppLang());
+    return subscribeToAppLang(() => void pushAmbientScope(getAppLang()));
+  }, []);
 
   // Analytics: identify, then pipe the app's events out. Both no-ops when
   // analytics are off, so a dev run costs nothing and needs no keys.

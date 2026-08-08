@@ -88,7 +88,7 @@ pub struct ServerConfig {
     /// pipeline — capture recording is unaffected.
     #[serde(default)]
     pub whisper_model: Option<PathBuf>,
-    /// Languages ambient capture is allowed to record, lowercase.
+    /// The STARTING set of languages ambient capture may record, lowercase.
     ///
     /// Defaults to every language savi can analyze EXCEPT English. An analyzer
     /// exists for English so that English system audio counts as English word
@@ -101,14 +101,20 @@ pub struct ServerConfig {
     /// untagged sidecars and can easily be stale (an install set up for
     /// Japanese while its owner studies Spanish), and silently dropping the
     /// language somebody IS learning would be far worse than keeping one they
-    /// are not. Narrow it explicitly — `"ambient_langs": ["es"]` — to record
-    /// only your own.
+    /// are not.
+    ///
+    /// Since 0.46.0 this is only the *seed*. The live set is
+    /// [`AppState::ambient_langs`], which the desktop webview narrows to the
+    /// language the user is actually studying via
+    /// `POST /v2/config/ambient-langs` — the daemon holds no cloud credential
+    /// and cannot read `targetLanguage` itself. Keeping this default
+    /// permissive is what makes a missed push harmless.
     #[serde(default = "default_ambient_langs")]
     pub ambient_langs: Vec<String>,
 }
 
 pub(crate) fn default_ambient_langs() -> Vec<String> {
-    vec!["es".into(), "ja".into()]
+    vec!["es".into(), "ja".into(), "fr".into(), "de".into()]
 }
 
 /// The same default, for embedders building a `ServerConfig` by hand.
@@ -138,6 +144,20 @@ pub struct AppState {
     /// use so a non-Japanese user never loads the Japanese dictionary.
     pub analyzers: AnalyzerRegistry,
     pub config: ServerConfig,
+    /// Languages ambient capture may record, live.
+    ///
+    /// Seeded from `config.ambient_langs` and narrowed at runtime by
+    /// `POST /v2/config/ambient-langs`, which the desktop webview calls with
+    /// the language the user is actually studying. The daemon holds no cloud
+    /// credential, so it cannot look that up itself — the client has to push
+    /// it, exactly as it pushes JWKS to `POST /v2/auth/trust`.
+    ///
+    /// In-memory only, like trust: the daemon shares the app's process
+    /// lifetime and the webview re-pushes on every boot. If the push never
+    /// arrives (daemon running before sign-in, webview closed), the permissive
+    /// config default stands — keeping a language the user is not studying is
+    /// far cheaper than silently dropping the one they are.
+    pub ambient_langs: std::sync::RwLock<Vec<String>>,
     /// Account-JWT trust (JWKS + pinned owner), provisioned by the desktop
     /// webview via `POST /v2/auth/trust`. Empty until provisioned — the LAN
     /// token is then the only accepted credential.
@@ -240,6 +260,31 @@ pub const BROWSER_BUSY_GRACE_MS: i64 = 90_000;
 pub const SELF_AUDIO_GRACE_MS: i64 = 15_000;
 
 impl AppState {
+    /// Whether ambient capture may record `lang` (already normalized to its
+    /// base subtag).
+    pub fn ambient_lang_allowed(&self, lang: &str) -> bool {
+        self.ambient_langs.read().unwrap().iter().any(|l| l == lang)
+    }
+
+    /// Narrow (or widen) the ambient language set. Entries are trimmed and
+    /// lowercased to their base subtag, so `["fr-CA"]` and `["FR"]` both mean
+    /// French; empties are dropped.
+    ///
+    /// Returns the stored list. An input that normalizes to nothing is
+    /// rejected by the caller rather than silently disabling ambient capture
+    /// entirely — see `post_config_ambient_langs`.
+    pub fn set_ambient_langs(&self, langs: &[String]) -> Vec<String> {
+        let mut normalized: Vec<String> = Vec::new();
+        for lang in langs {
+            let base = normalize_lang(lang);
+            if !base.is_empty() && !normalized.contains(&base) {
+                normalized.push(base);
+            }
+        }
+        *self.ambient_langs.write().unwrap() = normalized.clone();
+        normalized
+    }
+
     /// Mark the browser as actively watching. Called from the routes the
     /// extension hits while a show is playing.
     pub fn note_browser_activity(&self) {
@@ -393,6 +438,9 @@ impl AppState {
         Ok(Arc::new(Self {
             store: Mutex::new(store),
             analyzers: AnalyzerRegistry::new(),
+            // Seeded permissively from config; the webview narrows it to the
+            // studied language once it can (`POST /v2/config/ambient-langs`).
+            ambient_langs: std::sync::RwLock::new(config.ambient_langs.clone()),
             config,
             trust: auth_jwt::TrustState::default(),
             audio_engine: capture_audio::AudioEngine::new(),
@@ -531,6 +579,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             }),
         )
         .route("/v2/auth/trust", post(post_auth_trust))
+        .route("/v2/config/ambient-langs", post(post_config_ambient_langs))
         .route("/v2/episodes", get(list_episodes))
         // DELETE is the audio-sync ack: the client confirmed the upload
         // (checksums matched in Drive), so every local artifact goes.
@@ -800,6 +849,44 @@ async fn post_auth_trust(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let keys = state.trust.install(&body.jwks, &body.owner_sub).map_err(ApiError::bad_request)?;
     Ok(Json(serde_json::json!({ "ok": true, "keys": keys })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AmbientLangsBody {
+    /// The languages ambient capture may record, as BCP-47 codes. Normalized
+    /// to base subtags daemon-side, so `["fr-CA"]` and `["FR"]` both mean `fr`.
+    langs: Vec<String>,
+}
+
+/// Scope ambient capture to the language(s) the user is actually studying.
+///
+/// The target language lives in the cloud (`targetLanguage` in the settings
+/// KV) and the daemon holds no cloud credential, so — exactly like
+/// `POST /v2/auth/trust` — the desktop webview reads it and pushes it here, on
+/// boot and whenever it changes.
+///
+/// In-memory only. If this is never called (daemon running before sign-in, no
+/// webview open), the permissive `ambient_langs` config default stands, which
+/// is the deliberate failure direction: recording a language the user is not
+/// studying costs some rows the language selector hides, while dropping the
+/// one they ARE studying loses data that cannot be recovered.
+///
+/// An empty (or all-blank) list is rejected rather than applied: "record
+/// nothing" is not a language scope, it is ambient capture turned off, and
+/// silently doing that from a client bug would look exactly like the tap
+/// having broken.
+async fn post_config_ambient_langs(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<AmbientLangsBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if body.langs.iter().all(|l| normalize_lang(l).is_empty()) {
+        return Err(ApiError::bad_request(
+            "langs must contain at least one non-empty language code",
+        ));
+    }
+    let langs = state.set_ambient_langs(&body.langs);
+    Ok(Json(serde_json::json!({ "ok": true, "langs": langs })))
 }
 
 // ── Episodes ─────────────────────────────────────────────────────────────
@@ -1806,10 +1893,11 @@ async fn post_tokenize(
     let lang = normalize_lang(&body.lang);
     let analyzer = state.analyzer(&lang)?;
     let text = body.text;
+    let lang_for_task = lang.clone();
     // Merge over-split compounds (e.g. IPADIC's 理事 + 長 → 理事長) so a hover
     // resolves the whole dictionary word, not a bare fragment.
     let tokens = tokio::task::spawn_blocking(move || {
-        crate::dict::merge_compounds(annotate_line(analyzer.as_ref(), &text))
+        crate::dict::merge_compounds(&lang_for_task, annotate_line(analyzer.as_ref(), &text))
     })
     .await
     .map_err(|e| ApiError::internal(format!("tokenize task: {e}")))?;
@@ -1870,7 +1958,8 @@ async fn post_segment(
         ) {
             Some(chunks) => (true, serde_json::to_value(chunks).unwrap_or_default()),
             None => {
-                let toks = crate::dict::merge_compounds(annotate_line(analyzer.as_ref(), &text));
+                let toks =
+                    crate::dict::merge_compounds(&lang_for_task, annotate_line(analyzer.as_ref(), &text));
                 (false, serde_json::to_value(toks).unwrap_or_default())
             }
         }
@@ -1995,7 +2084,7 @@ async fn get_annotated(
         let tokenized: Vec<(usize, Vec<AnnotatedToken>)> = lines
             .into_iter()
             .map(|(idx, text)| {
-                (idx, crate::dict::merge_compounds(annotate_line(analyzer.as_ref(), &text)))
+                (idx, crate::dict::merge_compounds(&lang2, annotate_line(analyzer.as_ref(), &text)))
             })
             .collect();
         let store = state2.store.lock().unwrap();

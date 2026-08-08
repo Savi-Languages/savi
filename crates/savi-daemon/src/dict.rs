@@ -131,7 +131,20 @@ pub fn is_headword(term: &str) -> bool {
 /// text is the exact concatenation — so the surfaces still reproduce the line (the
 /// hover-offset invariant from [`annotate_line`](crate::annotate::annotate_line)
 /// holds) — and its reading is the concatenation of the parts' furigana.
-pub fn merge_compounds(tokens: Vec<AnnotatedToken>) -> Vec<AnnotatedToken> {
+///
+/// **Japanese only**, and `lang` is why this takes an argument at all. The whole
+/// job is repairing *IPADIC's* segmentation against *JMdict*, so for any other
+/// language it is at best wasted lookups and at worst a silent fusion of two
+/// real words. Nothing in JMdict currently collides with French or German
+/// output — space gaps break most runs, and a probe of plausible
+/// punctuation-joined candidates (`l'ami`, `E-Mail`, `peut-etre`) found no
+/// headwords — so this closes a latent trap rather than a live bug. Two
+/// Latin-script languages arriving at these routes (SV-33) is exactly when a
+/// latent trap stops being theoretical.
+pub fn merge_compounds(lang: &str, tokens: Vec<AnnotatedToken>) -> Vec<AnnotatedToken> {
+    if lang != "ja" {
+        return tokens;
+    }
     const MAX_MERGE: usize = 4; // longest compound (in tokens) we'll try to rebuild
     let mut out: Vec<AnnotatedToken> = Vec::with_capacity(tokens.len());
     let mut i = 0;
@@ -415,7 +428,7 @@ mod tests {
             AnnotatedToken { text: "長".into(), reading: Some("ちょう".into()), lemma: Some("長".into()) },
             AnnotatedToken { text: "選".into(), reading: Some("せん".into()), lemma: Some("選".into()) },
         ];
-        let merged = merge_compounds(tokens);
+        let merged = merge_compounds("ja", tokens);
         assert_eq!(merged.len(), 2, "理事+長 merge; 選 stays: {merged:?}");
         assert_eq!(merged[0].text, "理事長");
         assert_eq!(merged[0].reading.as_deref(), Some("りじちょう"));
@@ -431,8 +444,29 @@ mod tests {
             AnnotatedToken { text: "猫".into(), reading: Some("ねこ".into()), lemma: Some("猫".into()) },
             AnnotatedToken { text: "が".into(), reading: None, lemma: None },
         ];
-        let merged = merge_compounds(tokens.clone());
+        let merged = merge_compounds("ja", tokens.clone());
         assert_eq!(merged, tokens, "猫 + が is not a headword; no merge");
+    }
+
+    #[test]
+    fn non_japanese_languages_are_returned_untouched() {
+        // The merger exists to repair IPADIC's segmentation against JMdict.
+        // Running it over French or German is at best wasted index lookups and
+        // at worst a silent fusion of two real words into one "compound" the
+        // learner never met — and since SV-33 those languages actually reach
+        // /v2/tokenize, /v2/segment and the annotated-episode route.
+        //
+        // Built from a punctuation-joined run on purpose: whitespace gaps
+        // already stop a merge, so anything that COULD fuse has to be joined by
+        // something else (`l'ami`, `E-Mail`).
+        let tokens = vec![
+            AnnotatedToken { text: "l".into(), reading: None, lemma: None },
+            AnnotatedToken { text: "'".into(), reading: None, lemma: None },
+            AnnotatedToken { text: "ami".into(), reading: None, lemma: Some("ami".into()) },
+        ];
+        for lang in ["fr", "de", "es", "en", ""] {
+            assert_eq!(merge_compounds(lang, tokens.clone()), tokens, "{lang} must pass through");
+        }
     }
 
     #[test]
