@@ -44,6 +44,8 @@ than an error.
 The lemma keys are OMW's, not our analyzer's, so the two can disagree in
 spelling — unlike `frequency-es.txt`, which is lemmatized at runtime by the
 analyzer itself and therefore cannot mismatch. Measured coverage of the
-commonest 3,000 content words is **88%**, and
+commonest 3,000 content words is **93%** (was 88% before 0.46.0, when
+`family_rank` stopped short-circuiting for citation forms and more surfaces
+began resolving to the noun OMW actually lists), and
 `supersense::tests::supersense_coverage_is_high_enough_to_trust` fails the
-build below 70%.
+build below 88%.

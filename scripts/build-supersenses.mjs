@@ -1,15 +1,21 @@
-// Build `crates/savi-cloud/data/supersense-es.tsv` — lemma → WordNet
-// supersense — by joining Spanish WordNet lemmas against English WordNet's
-// lexicographer-file assignments.
+// Build `crates/savi-cloud/data/supersense-<lang>.tsv` — lemma → WordNet
+// supersense — by joining an Open Multilingual Wordnet language's lemmas
+// against English WordNet's lexicographer-file assignments.
 //
 // Run OFFLINE and commit the output. The two inputs are ~16 MB of raw
 // database that has no business in the repo, and the join never changes
 // unless the inputs do.
 //
 //   node scripts/build-supersenses.mjs <wn30-dict-dir> <wn-data-spa.tab>
+//   node scripts/build-supersenses.mjs <wn30-dict-dir> <wn-data-fra.tab>
 //
-// ⚠️ WordNet 3.0, not 3.1. OMW's Spanish data keys on 3.0 synset offsets, and
-// 3.1 renumbered them — mixing the two produces confident, wrong supersenses
+// The language is derived from the `.tab` filename's ISO 639-3 code, which is
+// also the prefix OMW writes on every field (`spa:lemma`, `fra:lemma`) — so
+// one argument fixes both the field filter and the output path, and they can
+// never disagree.
+//
+// ⚠️ WordNet 3.0, not 3.1. OMW's data keys on 3.0 synset offsets, and 3.1
+// renumbered them — mixing the two produces confident, wrong supersenses
 // rather than an error.
 
 import { createReadStream } from "node:fs";
@@ -57,11 +63,29 @@ async function readLexFileNums(dictDir) {
   return map;
 }
 
-const [dictDir, spaTab] = process.argv.slice(2);
-if (!dictDir || !spaTab) {
-  console.error("usage: node scripts/build-supersenses.mjs <wn30-dict-dir> <wn-data-spa.tab>");
+/** OMW files are named by ISO 639-3; Savi keys languages by BCP-47 primary
+ *  subtag. Only languages we actually ship are listed — an unknown code should
+ *  stop the build rather than silently write a file nothing reads. */
+const OUTPUT_LANG = { spa: "es", fra: "fr", deu: "de", jpn: "ja", eng: "en" };
+
+const [dictDir, omwTab] = process.argv.slice(2);
+if (!dictDir || !omwTab) {
+  console.error("usage: node scripts/build-supersenses.mjs <wn30-dict-dir> <wn-data-XXX.tab>");
   process.exit(1);
 }
+
+const iso3 = path.basename(omwTab).match(/^wn-data-([a-z]{3})\.tab$/)?.[1];
+if (!iso3) {
+  console.error(`expected a file named wn-data-<iso639-3>.tab, got ${path.basename(omwTab)}`);
+  process.exit(1);
+}
+const outLang = OUTPUT_LANG[iso3];
+if (!outLang) {
+  console.error(`no Savi language code mapped for ISO 639-3 "${iso3}" — add one to OUTPUT_LANG`);
+  process.exit(1);
+}
+const lemmaField = `${iso3}:lemma`;
+const outPath = `crates/savi-cloud/data/supersense-${outLang}.tsv`;
 
 const lexOf = await readLexFileNums(dictDir);
 console.error(`synsets with a supersense: ${lexOf.size}`);
@@ -72,11 +96,11 @@ console.error(`synsets with a supersense: ${lexOf.size}`);
 // smeared across five domains.
 const counts = new Map();
 let unmatched = 0;
-const raw = await readFile(spaTab, "utf8");
+const raw = await readFile(omwTab, "utf8");
 for (const line of raw.split("\n")) {
   if (!line || line.startsWith("#")) continue;
   const [synset, field, lemma] = line.split("\t");
-  if (field !== "spa:lemma" || !lemma) continue;
+  if (field !== lemmaField || !lemma) continue;
   const sense = lexOf.get(synset);
   if (!sense) {
     unmatched++;
@@ -109,5 +133,12 @@ for (const [lemma, bySense] of counts) {
 }
 rows.sort();
 
-await writeFile("crates/savi-cloud/data/supersense-es.tsv", rows.join("\n") + "\n");
-console.error(`lemmas: ${rows.length}, synsets with no supersense: ${unmatched}`);
+if (rows.length === 0) {
+  // Almost always a field-prefix mismatch (the file's own rows use a different
+  // ISO code than its name), which would otherwise commit an empty map that
+  // silently disables the domains chart for that language.
+  console.error(`no rows matched "${lemmaField}" in ${path.basename(omwTab)} — refusing to write`);
+  process.exit(1);
+}
+await writeFile(outPath, rows.join("\n") + "\n");
+console.error(`${outPath}: lemmas: ${rows.length}, synsets with no supersense: ${unmatched}`);

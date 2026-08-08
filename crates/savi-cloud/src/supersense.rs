@@ -32,8 +32,9 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 /// lemma → supersense, built offline. See the module docs and the attribution
-/// file next to it.
+/// file next to each.
 const ES_SUPERSENSES: &str = include_str!("../data/supersense-es.tsv");
+const FR_SUPERSENSES: &str = include_str!("../data/supersense-fr.tsv");
 
 pub struct Supersenses {
     by_lemma: HashMap<&'static str, &'static str>,
@@ -68,13 +69,23 @@ impl Supersenses {
     }
 }
 
-static ES: OnceLock<Supersenses> = OnceLock::new();
-
-/// Domains for `lang`, or `None` where no map is shipped (everything but
-/// Spanish so far — Japanese WordNet exists and is a separate import).
+/// Domains for `lang`, or `None` where no map is shipped.
+///
+/// Spanish (MCR) and French (WOLF). Notably **not German**: it has no wordnet
+/// in OMW's `.tab` distribution, and the one open German wordnet — OdeNet — is
+/// WN-LMF XML keyed on the Interlingual Index rather than WordNet 3.0 synset
+/// offsets, so it needs a different parser and a sourced ILI→PWN-3.0 mapping.
+/// Japanese WordNet exists and is a separate import.
+///
+/// `None` is a supported answer all the way to the UI: the domains chart
+/// renders only when the array is non-empty, so a language without a map
+/// simply shows frequency bands and nothing else.
 pub fn supersenses_for(lang: &str) -> Option<&'static Supersenses> {
+    static ES: OnceLock<Supersenses> = OnceLock::new();
+    static FR: OnceLock<Supersenses> = OnceLock::new();
     match lang {
         "es" => Some(ES.get_or_init(|| Supersenses::parse(ES_SUPERSENSES))),
+        "fr" => Some(FR.get_or_init(|| Supersenses::parse(FR_SUPERSENSES))),
         _ => None,
     }
 }
@@ -184,23 +195,19 @@ mod tests {
         }
     }
 
-    #[test]
-    fn supersense_coverage_is_high_enough_to_trust() {
-        // THE test for this module. The map is a committed build artifact, so
-        // unlike the frequency bands nothing forces OMW's lemma spelling and
-        // our analyzer's lemma output to agree — the plan predicted a 10–20%
-        // miss rate. Measure it against real vocabulary instead of guessing,
-        // and fail if a chart built on it would be misleading.
+    /// Measure how much of a language's common vocabulary the shipped map
+    /// actually covers. Returns `(covered, checked)`.
+    fn coverage(lang: &str, list: &str) -> (usize, usize) {
         use savi_core::analyzer::AnalyzerRegistry;
-        let analyzer = AnalyzerRegistry::new().get("es").expect("spanish analyzer");
-        let s = supersenses_for("es").unwrap();
-        let bands = crate::frequency::bands_for("es", analyzer.as_ref()).unwrap();
+        let analyzer = AnalyzerRegistry::new().get(lang).expect("analyzer");
+        let s = supersenses_for(lang).unwrap();
+        let bands = crate::frequency::bands_for(lang, analyzer.as_ref()).unwrap();
 
         // The commonest ~3000 content words: what a learner will actually have
         // met, and therefore what the chart is really drawn from.
         let mut checked = 0usize;
         let mut covered = 0usize;
-        for line in crate::frequency::ES_FREQUENCY_FOR_TEST.lines().take(3000) {
+        for line in list.lines().take(3000) {
             let Some(token) = analyzer.reportable_lemmas(line.trim()).into_iter().next() else {
                 continue;
             };
@@ -212,13 +219,57 @@ mod tests {
                 covered += 1;
             }
         }
+        (covered, checked)
+    }
 
-        assert!(checked > 500, "expected a meaningful sample, got {checked}");
-        let pct = (covered * 100) / checked;
-        assert!(
-            pct >= 70,
-            "supersense coverage of common vocabulary is only {pct}% ({covered}/{checked}) — \
-             a domain chart drawn from this would misrepresent what the user knows"
-        );
+    #[test]
+    fn supersense_coverage_is_high_enough_to_trust() {
+        // THE test for this module. The maps are committed build artifacts, so
+        // unlike the frequency bands nothing forces OMW's lemma spelling and
+        // our analyzer's lemma output to agree — the plan predicted a 10–20%
+        // miss rate. Measure it against real vocabulary instead of guessing,
+        // and fail if a chart built on it would be misleading.
+        //
+        // Measured on the shipped files: Spanish 93%, French 90%. Each floor
+        // sits a few points under its measurement, so a broken rebuild trips it
+        // while ordinary drift does not.
+        //
+        // WOLF is the smaller wordnet — 35,022 lemmas against the MCR's 58,001
+        // — but it is barely behind here, which is the expected shape: a
+        // semi-automatically built wordnet still covers the *frequent* words
+        // well, and this gate only ever looks at the commonest 3,000. Do not
+        // read the two floors as a quality ranking of the maps overall.
+        for (lang, list, floor) in [
+            ("es", crate::frequency::ES_FREQUENCY_FOR_TEST, 88),
+            ("fr", crate::frequency::FR_FREQUENCY_FOR_TEST, 85),
+        ] {
+            let (covered, checked) = coverage(lang, list);
+            assert!(checked > 500, "{lang}: expected a meaningful sample, got {checked}");
+            let pct = (covered * 100) / checked;
+            assert!(
+                pct >= floor,
+                "{lang}: supersense coverage of common vocabulary is only {pct}% \
+                 ({covered}/{checked}) — a domain chart drawn from this would \
+                 misrepresent what the user knows"
+            );
+        }
+    }
+
+    #[test]
+    fn french_words_land_in_recognisable_domains() {
+        let s = supersenses_for("fr").unwrap();
+        assert_eq!(s.domain_of("pain"), Some("noun.food"));
+        assert_eq!(s.domain_of("chien"), Some("noun.animal"));
+        assert_eq!(s.domain_of("courir"), Some("verb.motion"));
+        assert_eq!(s.domain_of("manger"), Some("verb.consumption"));
+    }
+
+    #[test]
+    fn german_ships_no_map_and_that_is_deliberate() {
+        // German has no wordnet in OMW's `.tab` distribution; OdeNet is WN-LMF
+        // XML keyed on the ILI. `None` must stay a clean answer rather than
+        // becoming an empty map, because an empty map would render as a chart
+        // claiming the user's vocabulary has no domains at all.
+        assert!(supersenses_for("de").is_none());
     }
 }
