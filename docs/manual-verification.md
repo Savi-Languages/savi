@@ -401,3 +401,62 @@ nothing obviously wrong.
   watch encounters (transcript-sensitivity tier).
 - Anki-seeded Known words still don't reach the cloud (pre-existing SV-18 gap),
   so a word known only via Anki can still appear as a review candidate.
+
+## 5. Local video files in Chrome (SV-44)
+
+Everything here is browser-side, so none of it is covered by the automated
+suites — the parser is unit-tested, but "does Chrome actually inject into a
+`file://` page" is not something a test can answer.
+
+### Setup — the one step that cannot be automated
+
+Chrome blocks extensions from `file://` pages until you allow it **per
+extension**. While it is off, no content script is injected, so savi does not
+merely fail — it never runs, and there is nothing in the page console to say so.
+
+1. Open `chrome://extensions`, find asbplayer, enable **Allow access to file URLs**.
+2. Savi Settings shows an explanatory block while this is off; confirm it
+   disappears once enabled (the check is `isAllowedFileSchemeAccess`).
+
+### 1. Auto-detection
+
+1. Name a video file like a release: `Some.Show.S01E02.1080p.WEB-DL.x264-GRP.mkv`.
+2. Set a target language, and an OpenSubtitles API key in SAVI Settings.
+3. Drag the file into Chrome.
+
+Expect: subtitles load by themselves. The console shows the parsed query, not
+the raw filename — the title should be `Some Show`, with season/episode passed
+as their own parameters.
+
+Worth trying deliberately: a film named `Some.Film.2019.1080p.mkv` (year split
+off the title), and one whose title collides with release junk — `Dual.2022…`
+or `1917.2019…` — which is what the truncate-not-scrub rule protects.
+
+### 2. Manual search when detection fails
+
+1. Open a file with a name OpenSubtitles cannot match (rename one to gibberish).
+2. The picker should open by itself, rather than the video just playing bare.
+3. Open the online-subtitles dialog, keep the **OpenSubtitles** source, type a
+   real title, search, and pick a result.
+
+Expect: results are filtered to your target language, and the picked file loads
+and starts glossing. Note the relevance guard is intentionally OFF here — a
+manual search must not be second-guessed — so a deliberately wrong term WILL
+load unrelated subtitles. That is correct behaviour, not a bug.
+
+### 3. Per-site off switch
+
+1. On a site where the gate is guessing, press **Don't use Savi on this site**.
+2. Reload, and open a different video on the SAME site.
+
+Expect: savi stays off for both, and Settings → Savi lists the site with a
+delete button that brings it back. Muting a local file lists it as
+"Local files (file://)" — one entry covering every file, since a file has no host.
+
+### 4. It reaches the savi app
+
+Capture a local episode, then check the savi app's stats: the source should read
+`Some Show S01E02 (local file)`, never a raw slug. Identity is the NAME, not the
+path — moving or re-downloading the file to another folder should resume the
+same episode rather than forking a second library entry.
+

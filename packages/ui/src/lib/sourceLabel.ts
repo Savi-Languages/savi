@@ -41,6 +41,24 @@ export function buildSourceNames(episodes: readonly EpisodeSummary[]): SourceNam
   return { shows, episodes: episodeTitles };
 }
 
+/**
+ * "some-show-s01e02" → "Some Show S01E02" (SV-44).
+ *
+ * Local-file episode ids are a slug of the filename-derived title, so the
+ * original spacing and casing are gone by the time this runs. Reversing the
+ * slug is lossy — a title with a real hyphen comes back with a space — but a
+ * readable approximation beats printing the slug, which is the failure this
+ * whole module exists to prevent. Season/episode markers are re-uppercased
+ * because "S01e02" reads as a typo.
+ */
+function unslugify(slug: string): string {
+  const words = slug
+    .split("-")
+    .filter((w) => w.length > 0)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1));
+  return words.join(" ").replace(/\bS(\d{1,3})e(\d{1,4})\b/g, (_m, se, ep) => `S${se}E${ep}`);
+}
+
 /** "com.rosettastone.Learn" → "Rosettastone Learn"; "Spotify" → "Spotify". */
 function prettyBundleId(bundle: string): string {
   // An iPad app on Apple silicon carries a `maccatalyst.` wrapper before its
@@ -93,6 +111,14 @@ export function sourceLabel(source: string, names: SourceNames = EMPTY_SOURCE_NA
     // ("netflix:80220491") — the same key showGroups uses.
     const named = names.shows.get(rest);
     if (named !== undefined) return named;
+
+    // A video played from disk (SV-44). There is no platform to name and no
+    // catalogue id to show — the slug IS the title, so say what it is and where
+    // it came from, rather than "file · some-show-s01e02".
+    if (rest.startsWith("file:")) {
+      const slug = rest.slice("file:".length);
+      return slug.length > 0 ? `${unslugify(slug)} (local file)` : "Local file";
+    }
 
     const platformCut = rest.indexOf(":");
     if (platformCut !== -1) {
