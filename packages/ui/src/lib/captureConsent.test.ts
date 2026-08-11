@@ -24,7 +24,7 @@ class MemoryStorage implements KeyValueStore {
   }
 }
 
-const KEY = "privacy.captureConsent";
+const KEY = "captureConsent";
 
 /** An ApiClient whose GET /v2/settings returns `settings`, and whose PUT
  *  records what it was sent (or fails, when `putFails`). */

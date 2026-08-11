@@ -14,9 +14,17 @@
 // through it, and would leave no answer to "did this user ever agree?".
 //
 // Uses the EXISTING generic settings KV (`PUT /v2/settings/{key}` +
-// `GET /v2/settings`) under the `"<section>.<key>"` convention already used by
-// `review.glossThreshold` and `engagement.deliberateApps` — no new endpoint, no
-// migration.
+// `GET /v2/settings`) — no new endpoint, no migration.
+//
+// The key is FLAT, and that is not a style choice. SV-16 stores a setting value
+// decomposed into one row per scalar leaf, keyed by the dotted path
+// (`audioSync.enabled`), and groups leaves back together by their FIRST dotted
+// segment. A dotted top-level key therefore does not survive the round trip:
+// writing `privacy.captureConsent` produced leaves under the top key `privacy`
+// and read back as `settings.privacy.captureConsent`, so a lookup of
+// `settings["privacy.captureConsent"]` found nothing and the disclosure showed
+// again on every startup (founder report). Every other setting — `audioSync`,
+// `condensedPlayback`, `targetLanguage` — is flat for the same reason.
 //
 // ## Three states, not two
 //
@@ -28,7 +36,7 @@
 import { useSyncExternalStore } from "react";
 import type { ApiClient } from "./api";
 
-const SETTING_KEY = "privacy.captureConsent";
+const SETTING_KEY = "captureConsent";
 
 /** Bumped only when the DISCLOSURE materially changes — a new data category, a
  *  new destination for audio. Re-asking for a copy edit would be noise; not
