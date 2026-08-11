@@ -1,0 +1,181 @@
+name: Release desktop app (macOS + Windows)
+
+# Builds the Tauri desktop app for both supported platforms and publishes them
+# as a GitHub Release.
+#
+# **Only on a merged PR.** Not `push: branches: [main]` like the two deploy
+# workflows: a release is a thing with a version and a changelog, and it should
+# come from a reviewed change, never from someone's direct push. `pull_request:
+# closed` + the `merged` check is the trigger that says exactly that.
+# `workflow_dispatch` is the escape hatch for a build that failed for a reason
+# unrelated to the code (a runner hiccup, a flaky download) — re-running a
+# release should not require re-merging a PR.
+#
+# **Only when the version moved.** The repo bumps its global semver as part of
+# whatever change is notable enough to ship (see CLAUDE.md → Versioning), so
+# "the version in package.json has no tag yet" is precisely "this merge is a
+# release". A merge that did not bump skips the build entirely — no duplicate
+# tags, no wasted 20-minute whisper.cpp compile.
+#
+# **Both artifacts land in ONE release.** Each matrix job uploads into the same
+# DRAFT release (tauri-action finds it by tag); the final job publishes it once
+# both are in. That way nobody ever sees a release that has macOS but not
+# Windows because the other runner is still linking.
+#
+# The builds are UNSIGNED — Developer ID notarization and Authenticode signing
+# are productization tasks (docs/immersion-loop-design.md). The release body
+# tells the user how to get past Gatekeeper and SmartScreen.
+#
+# NOT built here: Linux (no capture adapter — see crates/savi-daemon/src/tap),
+# and Intel macOS (both builders are on Apple Silicon). Adding a universal
+# macOS binary is `args: --target universal-apple-darwin` plus the extra rust
+# target, at the cost of building whisper.cpp twice.
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+  workflow_dispatch: {}
+
+concurrency:
+  group: release-desktop
+  # Never cancel: a half-uploaded release is worse than a queued one.
+  cancel-in-progress: false
+
+permissions:
+  contents: write # create the release, upload the bundles, push the tag
+
+jobs:
+  # Decide whether this merge is a release, and under which tag.
+  gate:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.decide.outputs.version }}
+      tag: ${{ steps.decide.outputs.tag }}
+      release: ${{ steps.decide.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          fetch-depth: 0 # tags — the whole question this job answers
+
+      - name: Has this version already shipped?
+        id: decide
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          # This string becomes a git tag, a release name and a shell argument.
+          # Anything but a plain semver is a malformed package.json (or a
+          # workflow-output injection attempt) and stops the release here.
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::package.json version '$version' is not a plain semver — refusing to tag it."
+            exit 1
+          fi
+          tag="v$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::$tag already exists — this merge did not bump the version, so there is nothing to release."
+          else
+            echo "release=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Releasing $tag."
+          fi
+
+  build:
+    needs: gate
+    if: needs.gate.outputs.release == 'true'
+    strategy:
+      # One platform failing must not throw away the other's 20-minute build;
+      # the draft keeps whatever landed and `publish` will not run.
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            name: macOS (Apple Silicon)
+          - os: windows-latest
+            name: Windows (x64)
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # whisper.cpp dominates the build; without this every release pays for it
+      # twice over (once per platform, every time).
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.os }}
+
+      - run: pnpm install --frozen-lockfile
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Both platforms stamp the SAME sha into `GET /v2/info`. Left to the
+          # build script's own `git rev-parse` they would agree anyway, but
+          # only by coincidence of both checking out the same ref.
+          SAVI_GIT_SHA: ${{ github.event.pull_request.merge_commit_sha || github.sha }}
+          # Public client config — the same repo VARIABLES deploy-web.yml uses.
+          # They are not secrets (the publishable key ships in every bundle),
+          # but .env files are gitignored, so CI must inject them or the app
+          # builds with no Supabase config and cannot log in.
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+          # Desktop-only and REQUIRED: there is no same-origin proxy in a
+          # webview, so the cloud base URL has to be baked in. Our domain, not
+          # the raw Cloud Run host — the capability allowlist in
+          # src-tauri/capabilities/default.json is written against it.
+          VITE_SAVI_API_URL: ${{ vars.VITE_SAVI_API_URL || 'https://savi.tianxiaocao.com' }}
+          # Optional: unset → analytics are simply off (see analyticsEnabled).
+          VITE_POSTHOG_KEY: ${{ vars.VITE_POSTHOG_KEY }}
+          VITE_POSTHOG_HOST: ${{ vars.VITE_POSTHOG_HOST }}
+        with:
+          projectPath: apps/desktop
+          tauriScript: pnpm tauri
+          tagName: ${{ needs.gate.outputs.tag }}
+          releaseName: Savi ${{ needs.gate.outputs.version }}
+          releaseDraft: true
+          prerelease: false
+          releaseBody: |
+            Desktop builds for macOS (Apple Silicon) and Windows (x64).
+
+            **These builds are unsigned**, so both systems will object the
+            first time:
+
+            - **macOS** — right-click the app → **Open** → **Open** (double-clicking
+              only offers "Move to Trash").
+            - **Windows** — SmartScreen → **More info** → **Run anyway**.
+
+            Ambient capture needs the Screen & System Audio Recording permission
+            on macOS 14.4+, and nothing at all on Windows 10 build 20348+
+            (see [docs/windows.md](https://github.com/${{ github.repository }}/blob/${{ needs.gate.outputs.tag }}/docs/windows.md)).
+
+            Speech decoding uses the GPU on macOS (Metal) and the CPU on
+            Windows; `GET /v2/info` on the running daemon reports the exact
+            build this is.
+
+  # Flip the draft to a real release, once — and only once BOTH bundles are in
+  # it. `needs` on the whole matrix is what enforces that.
+  publish:
+    needs: [gate, build]
+    runs-on: ubuntu-latest
+    steps:
+      # No checkout: `gh --repo` needs the token and the name, nothing on disk.
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Through the environment rather than interpolated into the script —
+          # the standard shape for anything derived from repository content.
+          TAG: ${{ needs.gate.outputs.tag }}
+        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest

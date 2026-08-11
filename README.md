@@ -58,6 +58,7 @@ pnpm dev:remote:web      # run web app
 
 - **Cloud** (`savi-cloud`) runs on Google Cloud Run; **web** (`apps/web`) on Firebase Hosting at <https://savi-languages-prod.web.app>, which also proxies `/v2/**` to the cloud (same origin — no CORS).
 - **Merge to `main` auto-deploys** both, via GitHub Actions ([deploy-cloud.yml](.github/workflows/deploy-cloud.yml), [deploy-web.yml](.github/workflows/deploy-web.yml)).
+- **The desktop app ships on merge too** ([release-desktop.yml](.github/workflows/release-desktop.yml)): a merged PR that bumped the global semver builds macOS + Windows bundles into one GitHub Release tagged `v<version>`. Unsigned — the release body says how to get past Gatekeeper and SmartScreen.
 - **PR previews:** every PR gets a Firebase preview channel automatically; add the **`backend preview`** label to a PR to also spin up a no-traffic Cloud Run preview. Setup + details in [docs/ci-cd.md](docs/ci-cd.md).
 
 ## Domains & URLs

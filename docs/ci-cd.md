@@ -1,12 +1,14 @@
 # CI/CD
 
-Two GitHub Actions workflows — one per deploy target — each handle both
-production (merge to `main`) and PR previews:
+Three GitHub Actions workflows. Two deploy the always-on services and handle
+both production (merge to `main`) and PR previews; the third ships the desktop
+app, which is downloaded rather than deployed and so only runs on a merge.
 
 | Workflow | Production (push to `main`) | Preview (PR) |
 |---|---|---|
 | [`deploy-cloud.yml`](../.github/workflows/deploy-cloud.yml) | Cloud Build → image → `gcloud run deploy` → `/health` check (paths: `crates/**`, `Cargo.*`, `cloudbuild.yaml`) | **opt-in:** label a PR `backend preview` → tagged, no-traffic revision (`pr-N---…run.app`); tag removed on close |
 | [`deploy-web.yml`](../.github/workflows/deploy-web.yml) | `pnpm build` → Firebase Hosting live channel (paths: `apps/web/**`, `packages/{ui,shared}/**`, `firebase.json`) | **automatic:** every PR → Firebase preview channel, URL commented |
+| [`release-desktop.yml`](../.github/workflows/release-desktop.yml) | **on a merged PR only**, and only when the version moved: builds the Tauri app for macOS + Windows → one GitHub Release, tagged `v<version>` | none — see [below](#why-no-desktop-build-on-prs) |
 
 Web previews are automatic (a cheap static build); backend previews are
 label-gated (each is a full Rust build) — see below.
@@ -26,6 +28,43 @@ The preview inherits the live service's env vars, so it talks to the **prod
 Supabase** — use a throwaway user. Only same-repo PRs can deploy one (GitHub
 withholds secrets from fork PRs), and the label is a manual gate.
 
+## Desktop releases
+
+Merging a PR into `main` builds the desktop app for **macOS (Apple Silicon)**
+and **Windows (x64)** and publishes both into one GitHub Release tagged
+`v<version>`. Nothing to trigger by hand: bump the global semver as part of the
+change (which [CLAUDE.md](../CLAUDE.md) already asks for) and the merge ships it.
+
+**The version is the gate.** The workflow reads the root `package.json` and
+releases only if `v<version>` has no tag yet. A merge that didn't bump the
+version simply skips the build — which is what keeps docs-only and follow-up
+PRs from each minting a release, and what makes the whole thing idempotent if
+it ever runs twice.
+
+**Both platforms land together.** Each runner uploads into the same *draft*
+release; a final job publishes it once both have finished. Nobody sees a
+release with only half its downloads. If one platform fails, the draft stays a
+draft with whatever landed — fix and re-run the workflow (`Actions` →
+`Release desktop app` → `Run workflow`), which is also the escape hatch for a
+runner hiccup, since re-merging a PR is not an option.
+
+**The builds are unsigned.** Gatekeeper and SmartScreen both object on first
+launch; the release body says how to get past each. Developer ID notarization
+and Authenticode signing are productization tasks.
+
+### Why no desktop build on PRs
+
+A full build is whisper.cpp compiled from source, twice — it is the most
+expensive thing in this repo's CI by a wide margin, and it would run on every
+push to every PR. The tradeoff is real and worth naming: a change that breaks
+*only* the bundling step (an icon, a capability entry, a `tauri.conf.json`
+field) is found at release time rather than at review time. Everything that
+breaks the *code* is still caught earlier by `cargo test` and, for the Windows
+half specifically, by `cargo check --target x86_64-pc-windows-gnu` (see
+[windows.md](windows.md)). If bundle-level breakage ever actually happens,
+adding a `pull_request` trigger with a `paths` filter on `apps/desktop/**` is a
+four-line change.
+
 ## GitHub secrets to create
 
 Repo → Settings → Secrets and variables → Actions → New repository secret:
@@ -35,6 +74,22 @@ Repo → Settings → Secrets and variables → Actions → New repository secre
 | `GCP_WIF_PROVIDER` | `projects/503292349846/locations/global/workloadIdentityPools/github/providers/github` |
 | `GCP_DEPLOY_SA` | `gh-deploy@savi-languages-prod.iam.gserviceaccount.com` |
 | `FIREBASE_SERVICE_ACCOUNT` | contents of the `gh-firebase` key JSON (below) |
+
+## GitHub variables
+
+Same screen, the **Variables** tab. These are *not* secrets — every one of them
+ships inside the client bundle anyway (like a Firebase web config); they live
+here only because `.env` files are gitignored, so CI has to inject them or the
+build produces a config-less app.
+
+| Variable | Used by | Needed? |
+|---|---|---|
+| `VITE_SUPABASE_URL` | web, desktop | **yes** — no login without it |
+| `VITE_SUPABASE_ANON_KEY` | web, desktop | **yes** — no login without it |
+| `SAVI_CLOUD_RUN_HOST` | web previews | only for backend previews (above) |
+| `VITE_SAVI_API_URL` | desktop | optional — defaults to `https://savi.tianxiaocao.com`. Set it only to point releases somewhere else, and update the Tauri HTTP capability allowlist to match |
+| `VITE_POSTHOG_KEY` | web, desktop | optional — unset means analytics are off, not broken |
+| `VITE_POSTHOG_HOST` | web, desktop | optional — as above |
 
 ## One-time GCP setup — Cloud Run (keyless, Workload Identity Federation)
 
