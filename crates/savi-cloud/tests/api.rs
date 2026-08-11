@@ -1896,6 +1896,12 @@ async fn a_conjugation_of_a_function_word_is_never_glossed() {
 /// a running extension — glossed half an episode as all-"untokenized". Seven
 /// ordinary Spanish words "untokenized" told nobody anything; "no-analyzer"
 /// names the one condition that was actually true.
+///
+/// The example language moved from `fr` to `ko` in 0.47.0, when SV-33 gave
+/// French an analyzer and the original premise stopped being true. Korean is
+/// selectable in the app and deliberately un-analyzed, so it is the honest
+/// stand-in — and the scenario is unchanged: a cached language that does not
+/// match the line, which is exactly the shape of the founder's bug.
 #[tokio::test]
 async fn an_unsupported_language_reports_no_analyzer_not_untokenized() {
     let app = app();
@@ -1905,7 +1911,7 @@ async fn an_unsupported_language_reports_no_analyzer_not_untokenized() {
         post(
             "/v2/gloss",
             serde_json::json!({
-                "lang": "fr", "glossLang": "en",
+                "lang": "ko", "glossLang": "en",
                 "line": "No sé qué pasa, Flor.\nSiento que Ramiro se aleja, cada vez más.",
                 "words": ["sé", "pasa", "siento", "aleja", "cada", "vez", "más"],
             }),
@@ -1918,6 +1924,40 @@ async fn an_unsupported_language_reports_no_analyzer_not_untokenized() {
     assert_eq!(words.len(), 7);
     for w in words {
         assert_eq!(w["skip"], "no-analyzer", "every word carries the request-level verdict: {body}");
+    }
+}
+
+/// The other half of the no-analyzer verdict: a language savi DOES analyze must
+/// never report it.
+///
+/// This is the assertion that would have caught the rebase gap. When SV-33
+/// added French and German, the existing no-analyzer test still used `fr` as
+/// its unsupported example — so it failed loudly, but only because something
+/// asserted the negative. Nothing asserted the positive, and a cloud built
+/// without the `fr`/`de` features would have glossed both languages as
+/// all-"no-analyzer" with a fully green suite.
+#[tokio::test]
+async fn french_and_german_have_analyzers() {
+    let app = app();
+
+    for (lang, line, words) in [
+        ("fr", "Je ne sais pas ce qui se passe.", vec!["sais", "passe"]),
+        ("de", "Ich habe das Buch im Haus gelesen.", vec!["buch", "haus", "gelesen"]),
+    ] {
+        let (status, body) = send(
+            &app,
+            post(
+                "/v2/gloss",
+                serde_json::json!({ "lang": lang, "glossLang": "en", "line": line, "words": words }),
+            ),
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::OK, "{lang} body: {body}");
+        for w in body["words"].as_array().unwrap() {
+            assert_ne!(w["skip"], "no-analyzer", "{lang} has an analyzer: {w}");
+            assert!(w["lemma"].is_string(), "{lang} resolved a lemma: {w}");
+        }
     }
 }
 
