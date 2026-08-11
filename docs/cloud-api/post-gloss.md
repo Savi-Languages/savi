@@ -72,7 +72,8 @@ Per-word fields — `word` is echoed verbatim so the client matches without orde
 | --- | --- |
 | `known` | Proficiency ≥ `threshold`, **or** the lemma is in the `known` bucket. |
 | `function-word` | Its lemma is a function word, so savi-core drops it and it can never enter review — labelling it forever would be a dead end. |
-| `untokenized` | No analyzer for this language, or the token isn't a word. |
+| `untokenized` | The token isn't a word of the analyzed `line`. |
+| `no-analyzer` | savi has no analyzer for `lang` — a whole-request condition (unsupported or stale target language), stamped on every word (0.46.1). Formerly folded into `untokenized`, where a stale `fr` target read as per-word noise and cost half an episode of silently bare lines. |
 
 ## Behaviour
 
