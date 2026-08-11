@@ -13,21 +13,29 @@ one file per OS behind the `CaptureSource` trait, exactly as
 
 ## Requirements
 
+Both **x64** and **Arm** (Snapdragon X, Surface Pro 11 and friends) are built
+and released; the Arm build is a native `aarch64-pc-windows-msvc` binary, not
+x64 under emulation. It ships as an `.exe` installer only — the MSI bundler is
+WiX v3, which has no Arm support.
+
 | | Minimum | Why |
 |---|---|---|
 | Windows | 10 version 1809 | WebView2 / Tauri floor |
 | Windows (for ambient + capture audio) | 10 build 20348 (or Windows 11) | per-process WASAPI loopback |
 | WebView2 runtime | any | bundled installer fetches it (`downloadBootstrapper`) |
-| Rust | stable, `x86_64-pc-windows-msvc` | |
-| Build tools | VS Build Tools with the C++ workload | whisper.cpp, rusqlite |
+| Rust | stable; the host triple is enough (`x86_64-` or `aarch64-pc-windows-msvc`) | |
+| Build tools | VS Build Tools, C++ workload — on an Arm PC add the **C++ ARM64 build tools** component | whisper.cpp, rusqlite |
 | CMake | 3.x | whisper.cpp |
 | `ffmpeg`, `ffprobe`, `yt-dlp` | on `PATH` | condensing, YouTube import (`winget install ffmpeg yt-dlp`) |
 | Git for Windows | | ships the `bash` that `pnpm dev:local:*` needs |
 
 ```powershell
 pnpm install
-pnpm build:windows      # target/x86_64-pc-windows-msvc/release/bundle/{nsis,msi}
+pnpm build:windows      # target/<host-triple>/release/bundle/{nsis,msi}
 pnpm dev:local:desktop  # dev loop, local cloud
+
+# On an Arm PC, skip the MSI — WiX v3 cannot produce an Arm installer:
+pnpm build:windows -- --bundles nsis
 ```
 
 **This has to run on Windows.** `tauri build` targets the machine it runs on,

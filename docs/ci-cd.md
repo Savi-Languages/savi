@@ -8,7 +8,7 @@ app, which is downloaded rather than deployed and so only runs on a merge.
 |---|---|---|
 | [`deploy-cloud.yml`](../.github/workflows/deploy-cloud.yml) | Cloud Build → image → `gcloud run deploy` → `/health` check (paths: `crates/**`, `Cargo.*`, `cloudbuild.yaml`) | **opt-in:** label a PR `backend preview` → tagged, no-traffic revision (`pr-N---…run.app`); tag removed on close |
 | [`deploy-web.yml`](../.github/workflows/deploy-web.yml) | `pnpm build` → Firebase Hosting live channel (paths: `apps/web/**`, `packages/{ui,shared}/**`, `firebase.json`) | **automatic:** every PR → Firebase preview channel, URL commented |
-| [`release-desktop.yml`](../.github/workflows/release-desktop.yml) | **on a merged PR only**, and only when the version moved: builds the Tauri app for macOS + Windows → one GitHub Release, tagged `v<version>` | none — see [below](#why-no-desktop-build-on-prs) |
+| [`release-desktop.yml`](../.github/workflows/release-desktop.yml) | **on a merged PR only**, and only when the version moved: builds the Tauri app for macOS + Windows x64 + Windows on Arm → one GitHub Release, tagged `v<version>` | none — see [below](#why-no-desktop-build-on-prs) |
 
 Web previews are automatic (a cheap static build); backend previews are
 label-gated (each is a full Rust build) — see below.
@@ -30,18 +30,39 @@ withholds secrets from fork PRs), and the label is a manual gate.
 
 ## Desktop releases
 
-Merging a PR into `main` builds the desktop app for **macOS (Apple Silicon,
-`aarch64-apple-darwin`)** and **Windows (x64, `x86_64-pc-windows-msvc`)** and
-publishes both into one GitHub Release tagged `v<version>`. Nothing to trigger
+Merging a PR into `main` builds the desktop app for three architectures and
+publishes them into one GitHub Release tagged `v<version>`. Nothing to trigger
 by hand: bump the global semver as part of the change (which
 [CLAUDE.md](../CLAUDE.md) already asks for) and the merge ships it.
 
-Those two triples are named explicitly in the matrix rather than left to the
-runner's default. It changes nothing today — each is its runner's host — but it
-means the shipped architecture is decided by the workflow, not by whatever
-`macos-latest` and `windows-latest` point at next year. No Intel macOS, no
-32-bit x86, no arm64 Windows; this is also the only way to build both platforms
-without owning both machines, since `tauri build` cannot cross-compile.
+| Runner | Target | Bundles | |
+|---|---|---|---|
+| `macos-latest` | `aarch64-apple-darwin` | `.app`, `.dmg` | required |
+| `windows-latest` | `x86_64-pc-windows-msvc` | `.exe` (NSIS), `.msi` | required |
+| `windows-11-arm` | `aarch64-pc-windows-msvc` | `.exe` (NSIS) | tolerated |
+
+Each triple is named explicitly rather than inherited from the runner's
+default. It changes nothing today — each is its runner's host — but it means
+the shipped architecture is decided by this workflow, not by whatever
+`macos-latest` and `windows-latest` point at next year. This is also the only
+way to build every platform without owning every machine, since `tauri build`
+cannot cross-compile.
+
+**Windows on Arm** is built natively, not cross-compiled from the x64 runner:
+whisper.cpp is a C++ build and a native toolchain is one less thing to be
+wrong. `windows-11-arm` became available to private repositories in January
+2026 and its image already carries CMake and VS 2022's ARM64 MSVC tools.
+Two consequences worth knowing:
+
+- **NSIS only.** MSI is produced by WiX v3, which has no ARM64 support, so
+  that leg passes `--bundles nsis`. Leaving MSI in would fail the job at the
+  bundling step, *after* the whole thing had compiled.
+- **Tolerated, not required** (`continue-on-error`). That leg has never run
+  green here; until it does, a failure in it must not stop macOS and Windows
+  x64 from shipping. It is loud in the Actions UI either way. Flip `optional`
+  to `false` in the matrix once it has produced a good build.
+
+Not built: Linux (no capture adapter), Intel macOS, 32-bit x86.
 
 **The version is the gate.** The workflow reads the root `package.json` and
 releases only if `v<version>` has no tag yet. A merge that didn't bump the

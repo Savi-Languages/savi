@@ -17,25 +17,26 @@ name: Release desktop app (macOS + Windows)
 # release". A merge that did not bump skips the build entirely — no duplicate
 # tags, no wasted 20-minute whisper.cpp compile.
 #
-# **Both artifacts land in ONE release.** Each matrix job uploads into the same
+# **Every artifact lands in ONE release.** Each matrix job uploads into the same
 # DRAFT release (tauri-action finds it by tag); the final job publishes it once
-# both are in. That way nobody ever sees a release that has macOS but not
+# they are all in. That way nobody ever sees a release that has macOS but not
 # Windows because the other runner is still linking.
 #
 # The builds are UNSIGNED — Developer ID notarization and Authenticode signing
 # are productization tasks (docs/immersion-loop-design.md). The release body
 # tells the user how to get past Gatekeeper and SmartScreen.
 #
-# Exactly two architectures, both pinned in the matrix below:
+# Three architectures, each pinned in the matrix below rather than inherited
+# from whatever a `-latest` runner happens to be:
 #   • aarch64-apple-darwin    — Apple Silicon
 #   • x86_64-pc-windows-msvc  — Windows x64
+#   • aarch64-pc-windows-msvc — Windows on Arm (Snapdragon X, Surface Pro 11…)
 #
 # NOT built here: Linux (no capture adapter — see crates/savi-daemon/src/tap),
-# Intel macOS, 32-bit x86, and arm64 Windows. Adding a universal macOS binary
-# is `--target universal-apple-darwin` plus the extra rust target, at the cost
-# of building whisper.cpp twice; adding arm64 Windows is another matrix row on
-# a `windows-11-arm` runner. Neither is worth it while both builders are on an
-# Apple Silicon Mac and an x64 PC.
+# Intel macOS, and 32-bit x86. A universal macOS binary is
+# `--target universal-apple-darwin` plus the extra rust target, at the cost of
+# building whisper.cpp twice — not worth it while both builders are on Apple
+# Silicon.
 
 on:
   pull_request:
@@ -100,11 +101,36 @@ jobs:
           - os: macos-latest
             name: macOS (Apple Silicon)
             target: aarch64-apple-darwin
+            bundleArgs: ""
+            optional: false
           - os: windows-latest
             name: Windows (x64)
             target: x86_64-pc-windows-msvc
+            bundleArgs: ""
+            optional: false
+          # Built NATIVELY rather than cross-compiled from the x64 runner:
+          # whisper.cpp is a C++ build, and a native toolchain is one less
+          # thing to be wrong. `windows-11-arm` reached private repos in
+          # January 2026; its image carries CMake and VS 2022's ARM64 MSVC
+          # tools, so nothing has to be installed first.
+          #
+          # NSIS only — MSI is built by WiX v3, which has no ARM64 support, and
+          # leaving it in would fail the job at the bundling step after the
+          # whole thing had already compiled.
+          - os: windows-11-arm
+            name: Windows (arm64)
+            target: aarch64-pc-windows-msvc
+            bundleArgs: "--bundles nsis"
+            # Tolerated, for now. This leg has never run; the other two have
+            # to be able to ship without it. A failure here is loud in the
+            # Actions UI but does not hold back the release. Flip to `false`
+            # once it has produced a good build.
+            optional: true
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    # See the `optional` note in the matrix: an unproven platform must not be
+    # able to block the proven ones from releasing.
+    continue-on-error: ${{ matrix.optional }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -158,13 +184,15 @@ jobs:
           # be. GitHub now offers arm64 Windows runners; the day `-latest`
           # moves, an unpinned build would silently start shipping a different
           # binary under the same filename.
-          args: --target ${{ matrix.target }}
+          args: --target ${{ matrix.target }} ${{ matrix.bundleArgs }}
           tagName: ${{ needs.gate.outputs.tag }}
           releaseName: Savi ${{ needs.gate.outputs.version }}
           releaseDraft: true
           prerelease: false
           releaseBody: |
-            Desktop builds for macOS (Apple Silicon) and Windows (x64).
+            Desktop builds for macOS (Apple Silicon), Windows x64, and Windows
+            on Arm. Windows x64 ships an `.exe` (NSIS) and an `.msi`; the Arm
+            build is `.exe` only, since the MSI bundler has no Arm support.
 
             **These builds are unsigned**, so both systems will object the
             first time:
