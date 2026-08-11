@@ -38,6 +38,7 @@
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+// Still the type in these signatures; the SPAWNS go through `crate::proc`.
 use std::process::Command;
 
 use crate::condense::SubtitleLine;
@@ -458,7 +459,7 @@ fn track_langs(doc: &serde_json::Value, key: &str) -> Vec<String> {
 
 /// `yt-dlp -J --skip-download` for one video.
 pub fn probe(video_id: &str) -> Result<VideoMeta, YoutubeError> {
-    let mut cmd = Command::new("yt-dlp");
+    let mut cmd = crate::proc::tool("yt-dlp");
     cmd.args(["-J", "--skip-download", "--no-playlist", "--no-warnings", "--"])
         .arg(canonical_url(video_id));
     let stdout = run(cmd)?;
@@ -535,7 +536,7 @@ fn sub_flag_for(track: &TrackChoice) -> Result<&'static str, YoutubeError> {
 /// Flags common to every download: one video, one caption track, output named
 /// by video id under `dir`.
 fn base_download_command(sub_flag: &str, lang_tag: &str, dir: &Path) -> Command {
-    let mut cmd = Command::new("yt-dlp");
+    let mut cmd = crate::proc::tool("yt-dlp");
     cmd.args(["--no-playlist", "--no-warnings", "--no-progress"])
         .args([sub_flag, "--sub-format", "vtt/best", "--sub-langs", lang_tag])
         .arg("-o")

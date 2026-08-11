@@ -27,6 +27,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+// Still the type in these signatures; the SPAWNS go through `crate::proc`.
 use std::process::Command;
 
 use crate::condense::{probe_duration_ms, Sidecar};
@@ -241,7 +242,7 @@ fn assemble_in_batches(
 
     // Re-encode (NOT -c copy): batch boundaries fall anywhere in the
     // clip/silence mix, and AAC priming/padding makes copy-concat brittle.
-    let mut cmd = Command::new("ffmpeg");
+    let mut cmd = crate::proc::tool("ffmpeg");
     cmd.args(["-hide_banner", "-nostdin", "-y", "-f", "concat", "-safe", "0", "-i"])
         .arg(&list_path)
         .args(["-c:a", "aac"])
@@ -260,7 +261,7 @@ fn assemble_single_pass(
     segments: &[ReelSegment],
     out_m4a: &Path,
 ) -> Result<(), RecapError> {
-    let mut cmd = Command::new("ffmpeg");
+    let mut cmd = crate::proc::tool("ffmpeg");
     cmd.args(["-hide_banner", "-nostdin", "-y", "-i"])
         .arg(condensed_audio)
         .args(["-filter_complex", &build_reel_filter(segments), "-map", "[out]", "-c:a", "aac"])
@@ -401,7 +402,6 @@ mod tests {
     use crate::condense::{self, SidecarLine};
     use std::fs;
     use std::path::{Path, PathBuf};
-    use std::process::Command;
 
     fn sidecar_with_lines(lines: &[(usize, i64, i64)]) -> Sidecar {
         Sidecar {
@@ -585,7 +585,7 @@ mod tests {
     // ── Integration (gated on ffmpeg/ffprobe on PATH) ────────────────────
 
     fn tool_on_path(tool: &str) -> bool {
-        Command::new(tool)
+        crate::proc::tool(tool)
             .arg("-version")
             .output()
             .map(|o| o.status.success())
@@ -605,7 +605,7 @@ mod tests {
     /// Generate a `secs`-long 440 Hz test tone with ffmpeg.
     fn gen_tone(dir: &Path, secs: u32) -> PathBuf {
         let path = dir.join("tone.m4a");
-        let output = Command::new("ffmpeg")
+        let output = crate::proc::tool("ffmpeg")
             .args(["-hide_banner", "-nostdin", "-y", "-f", "lavfi", "-i"])
             .arg(format!("sine=frequency=440:duration={secs}"))
             .args(["-c:a", "aac"])

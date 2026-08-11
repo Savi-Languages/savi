@@ -904,7 +904,7 @@ mod tests {
     // ── Rebuild (gated on ffmpeg) ────────────────────────────────────────
 
     fn ffmpeg_available() -> bool {
-        std::process::Command::new("ffmpeg")
+        crate::proc::tool("ffmpeg")
             .arg("-version")
             .output()
             .map(|o| o.status.success())
@@ -913,7 +913,7 @@ mod tests {
 
     fn tone(dir: &Path, name: &str, freq: u32, secs: u32) -> PathBuf {
         let p = dir.join(name);
-        let ok = std::process::Command::new("ffmpeg")
+        let ok = crate::proc::tool("ffmpeg")
             .args(["-hide_banner", "-nostdin", "-y", "-f", "lavfi", "-i"])
             .arg(format!("sine=frequency={freq}:duration={secs}"))
             .args(["-c:a", "aac"])
@@ -1006,7 +1006,7 @@ mod tests {
         let take2 = {
             let raw = tone(tmp.path(), "t2raw.m4a", 660, 3);
             let out = tmp.path().join("t2.m4a");
-            let ok = std::process::Command::new("ffmpeg")
+            let ok = crate::proc::tool("ffmpeg")
                 .args(["-hide_banner", "-nostdin", "-y", "-i"])
                 .arg(&raw)
                 .args(["-af", "adelay=3000:all=1", "-c:a", "aac"])

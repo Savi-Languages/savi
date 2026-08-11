@@ -28,48 +28,43 @@ static RECORDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 
 #[tauri::command]
 async fn record_system_audio(seconds: f32) -> Result<RecordedSnippet, String> {
-    #[cfg(target_os = "macos")]
-    {
-        use base64::Engine as _;
-        use std::sync::atomic::Ordering;
+    use base64::Engine as _;
+    use std::sync::atomic::Ordering;
 
-        if !seconds.is_finite() {
-            return Err("seconds must be a finite number".into());
-        }
-        let seconds = seconds.clamp(0.5, 15.0);
-        if RECORDING
-            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-            .is_err()
-        {
-            return Err("a recording is already in progress".into());
-        }
-        let result = tauri::async_runtime::spawn_blocking(move || {
-            let mut source = savi_daemon::tap::CoreAudioTapSource::new();
-            savi_daemon::tap::record_snippet(
-                &mut source,
-                std::time::Duration::from_secs_f32(seconds),
-            )
-        })
-        .await;
-        RECORDING.store(false, Ordering::SeqCst);
-        let snippet = result
-            .map_err(|e| format!("recording task failed: {e}"))?
-            .map_err(|e| e.to_string())?;
-
-        let mut bytes = Vec::with_capacity(snippet.samples.len() * 4);
-        for sample in &snippet.samples {
-            bytes.extend_from_slice(&sample.to_le_bytes());
-        }
-        Ok(RecordedSnippet {
-            sample_rate_hz: snippet.sample_rate_hz,
-            samples_b64: base64::engine::general_purpose::STANDARD.encode(bytes),
-        })
+    if !seconds.is_finite() {
+        return Err("seconds must be a finite number".into());
     }
-    #[cfg(not(target_os = "macos"))]
+    let seconds = seconds.clamp(0.5, 15.0);
+    if RECORDING
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
     {
-        let _ = seconds;
-        Err("system-audio recording is only implemented on macOS so far".into())
+        return Err("a recording is already in progress".into());
     }
+    // Whichever whole-system source this OS has (Core Audio tap on macOS,
+    // WASAPI loopback on Windows); `system_source` is the error on one that
+    // has none, so the shell needs no `cfg` of its own.
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let mut source = savi_daemon::tap::system_source()?;
+        savi_daemon::tap::record_snippet(
+            source.as_mut(),
+            std::time::Duration::from_secs_f32(seconds),
+        )
+    })
+    .await;
+    RECORDING.store(false, Ordering::SeqCst);
+    let snippet = result
+        .map_err(|e| format!("recording task failed: {e}"))?
+        .map_err(|e| e.to_string())?;
+
+    let mut bytes = Vec::with_capacity(snippet.samples.len() * 4);
+    for sample in &snippet.samples {
+        bytes.extend_from_slice(&sample.to_le_bytes());
+    }
+    Ok(RecordedSnippet {
+        sample_rate_hz: snippet.sample_rate_hz,
+        samples_b64: base64::engine::general_purpose::STANDARD.encode(bytes),
+    })
 }
 
 /// Daemon settings persisted in the app config dir. First run generates a
@@ -291,11 +286,19 @@ fn exempt_loopback_from_proxy() {
 /// still runs, and the samples go nowhere. The founder lost an episode to that,
 /// and the only evidence was stderr in a terminal.
 ///
-/// So: a native error dialog AND a bouncing dock icon. `Critical` keeps
-/// bouncing until the app is activated, which is right here — this is not a
-/// notification you want to miss because you were in another window. Savi is a
-/// menu-bar app people deliberately forget about; a toast inside a webview
-/// nobody has open would be no better than the log line it replaces.
+/// So: a native error dialog AND a request for the user's attention. Savi is a
+/// tray app people deliberately forget about; a toast inside a webview nobody
+/// has open would be no better than the log line it replaces.
+///
+/// The attention request is the part that differs by platform, and the dialog
+/// is what makes that difference not matter:
+///
+/// - **macOS** bounces the dock icon, and `Critical` keeps it bouncing until
+///   the app is activated — exactly the semantics wanted here.
+/// - **Windows** flashes the taskbar button instead, which needs a window to
+///   flash: when Savi is closed to the tray there is none, and the request is
+///   a no-op. The dialog covers that case on its own — it is parentless, so it
+///   appears (with its own taskbar entry) whether or not a window is open.
 ///
 /// The daemon rate-limits these, so this cannot become a dialog storm.
 fn install_capture_fault_alerts(app: tauri::AppHandle, state: &std::sync::Arc<savi_daemon::AppState>) {

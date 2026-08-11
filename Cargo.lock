@@ -4323,7 +4323,7 @@ dependencies = [
 
 [[package]]
 name = "savi"
-version = "0.48.4"
+version = "0.49.0"
 dependencies = [
  "base64 0.22.1",
  "savi-daemon",
@@ -4339,7 +4339,7 @@ dependencies = [
 
 [[package]]
 name = "savi-cloud"
-version = "0.48.4"
+version = "0.49.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -4365,7 +4365,7 @@ dependencies = [
 
 [[package]]
 name = "savi-core"
-version = "0.48.4"
+version = "0.49.0"
 dependencies = [
  "lindera",
  "serde",
@@ -4376,7 +4376,7 @@ dependencies = [
 
 [[package]]
 name = "savi-daemon"
-version = "0.48.4"
+version = "0.49.0"
 dependencies = [
  "axum",
  "axum-server",
@@ -4400,6 +4400,8 @@ dependencies = [
  "ureq",
  "uuid",
  "whisper-rs",
+ "windows",
+ "windows-core 0.61.2",
 ]
 
 [[package]]
@@ -6502,6 +6504,7 @@ version = "0.14.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4d2eac0a371f8ae667a5ee15ae4130553ea3004e7572544d1ce546c81ea8874b"
 dependencies = [
+ "libc",
  "whisper-rs-sys",
 ]
 

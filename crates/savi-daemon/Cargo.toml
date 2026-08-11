@@ -45,11 +45,42 @@ whisper = ["dep:whisper-rs"]
 # Apple-only, hence a separate feature the desktop enables per target rather
 # than folding into `whisper`.
 whisper-metal = ["whisper", "whisper-rs/metal"]
+# The Windows counterpart, and deliberately NOT enabled by default there.
+#
+# Metal is part of macOS, so `whisper-metal` costs an Apple build nothing.
+# Vulkan is not part of Windows: building this needs the Vulkan SDK installed
+# and `VULKAN_SDK` set, and a machine without it fails the build outright
+# rather than falling back. Ambient on a desktop CPU is a different proposition
+# from ambient on a laptop's efficiency cores anyway — `small` keeps up with
+# speech on any recent multi-core x86 — so the default Windows build is CPU,
+# and this is here for the machine that wants its GPU back.
+#   pnpm build:windows -- --features savi-daemon/whisper-vulkan
+whisper-vulkan = ["whisper", "whisper-rs/vulkan"]
 
 # macOS system-audio tap (Level-1), absorbed from savi-core (module `tap`).
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10"
 libc = "0.2"
+
+# Windows system-audio tap (Level-1, module `tap::windows`): WASAPI loopback
+# over the render endpoint, plus per-process loopback via
+# ActivateAudioInterfaceAsync. The feature list is deliberately narrow — the
+# `windows` crate is enormous and each feature is compile time we pay forever.
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Media_Audio",                  # WASAPI: clients, sessions, loopback
+    "Win32_Security",                     # SECURITY_ATTRIBUTES, for CreateEventW
+    "Win32_System_Com",                   # CoInitializeEx / CoCreateInstance
+    "Win32_System_Com_StructuredStorage", # PROPVARIANT (activation params)
+    "Win32_System_Diagnostics_ToolHelp",  # process names + parents
+    "Win32_System_Threading",             # events, own pid
+    "Win32_System_Variant",               # VT_BLOB
+] }
+# Named directly because `#[implement]` expands to `windows_core::…` paths —
+# reaching it as `windows::core` is not enough for the generated code. Same
+# crate the `windows` dep already pulls in, so no second copy.
+windows-core = "0.61"
 
 [dev-dependencies]
 http-body-util = "0.1.3"

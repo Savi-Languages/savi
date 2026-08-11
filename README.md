@@ -18,12 +18,18 @@ See [CLAUDE.md](CLAUDE.md) for the full architecture and the cloud-centric restr
 
 Prerequisites: Rust (rustup stable), Node ≥ 20.19, pnpm. If `cargo` isn't found, `source "$HOME/.cargo/env"`.
 
+The desktop app builds on **macOS and Windows** — see
+[docs/windows.md](docs/windows.md) for the Windows toolchain, what the port
+does differently, and what it cannot do.
+
 Setup & testing:
 
 ```sh
 pnpm install            # once; run `pnpm approve-builds` if scripts were ignored
 cargo test -p savi-core # fast Rust test loop
-pnpm build:macos        # build desktop local unsigned bundle (macOS 10.15+)
+pnpm build:desktop      # build the local unsigned bundle for THIS OS
+pnpm build:macos        # the same thing, spelled for macOS (10.15+)
+pnpm build:windows      # the same thing, spelled for Windows (10 1809+)
 pnpm build:web          # build web
 ```
 

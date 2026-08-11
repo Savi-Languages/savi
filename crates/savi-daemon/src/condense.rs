@@ -21,6 +21,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+// Still the type in these signatures; the SPAWNS go through `crate::proc`.
 use std::process::Command;
 
 /// Padding added before and after every subtitle line, so condensed audio
@@ -245,7 +246,7 @@ const SILENCE_MIN_S: f64 = 1.5;
 /// `None` when ffmpeg could not be asked — the caller then keeps whatever
 /// coverage it had, because losing audio is worse than keeping silence.
 pub fn silent_ranges(audio_path: &Path) -> Option<Vec<(i64, i64)>> {
-    let mut cmd = Command::new("ffmpeg");
+    let mut cmd = crate::proc::tool("ffmpeg");
     cmd.args(["-hide_banner", "-nostdin", "-i"])
         .arg(audio_path)
         .args([
@@ -612,7 +613,7 @@ pub fn fragment_audio_bytes(input: &[u8]) -> Result<Vec<u8>, CondenseError> {
         let src = dir.join("in.m4a");
         let dst = dir.join("out.m4a");
         fs::write(&src, input).map_err(|e| io_err(&src, e))?;
-        let mut cmd = Command::new("ffmpeg");
+        let mut cmd = crate::proc::tool("ffmpeg");
         cmd.args(["-hide_banner", "-nostdin", "-y", "-i"])
             .arg(&src)
             .args(["-c", "copy"])
@@ -643,7 +644,7 @@ fn condense_in_batches(
     let list_path = work_dir.join("concat.txt");
     fs::write(&list_path, concat_list).map_err(|e| io_err(&list_path, e))?;
 
-    let mut cmd = Command::new("ffmpeg");
+    let mut cmd = crate::proc::tool("ffmpeg");
     cmd.args(["-hide_banner", "-nostdin", "-y", "-f", "concat", "-safe", "0", "-i"])
         .arg(&list_path)
         .args(["-c", "copy"])
@@ -659,7 +660,7 @@ fn condense_single_pass(
     spans: &[Span],
     out_m4a: &Path,
 ) -> Result<(), CondenseError> {
-    let mut cmd = Command::new("ffmpeg");
+    let mut cmd = crate::proc::tool("ffmpeg");
     cmd.args(["-hide_banner", "-nostdin", "-y", "-i"])
         .arg(input_audio)
         .args(["-filter_complex", &build_filter_complex(spans), "-map", "[out]", "-c:a", "aac"])
@@ -728,7 +729,7 @@ fn format_seconds(ms: i64) -> String {
 /// or fails — duration is an enhancement (end-clamping + reporting), never
 /// a hard requirement.
 pub fn probe_duration_ms(path: &Path) -> Option<i64> {
-    let output = Command::new("ffprobe")
+    let output = crate::proc::tool("ffprobe")
         .args(["-v", "error", "-show_entries", "format=duration"])
         .args(["-of", "default=noprint_wrappers=1:nokey=1"])
         .arg(path)
@@ -865,7 +866,6 @@ mod tests {
     use super::*;
     use std::fs;
     use std::path::{Path, PathBuf};
-    use std::process::Command;
 
     // ── Subtitle parsing ─────────────────────────────────────────────────
     // The parser itself lives (and is tested) in savi-core::subtitle; here
@@ -1233,7 +1233,7 @@ mod tests {
     // ── Integration (gated on ffmpeg/ffprobe on PATH) ────────────────────
 
     fn tool_on_path(tool: &str) -> bool {
-        Command::new(tool)
+        crate::proc::tool(tool)
             .arg("-version")
             .output()
             .map(|o| o.status.success())
@@ -1253,7 +1253,7 @@ mod tests {
     /// Generate a `secs`-long 440 Hz test tone with ffmpeg.
     fn gen_tone(dir: &Path, secs: u32) -> PathBuf {
         let path = dir.join("tone.m4a");
-        let output = Command::new("ffmpeg")
+        let output = crate::proc::tool("ffmpeg")
             .args(["-hide_banner", "-nostdin", "-y", "-f", "lavfi", "-i"])
             .arg(format!("sine=frequency=440:duration={secs}"))
             .args(["-c:a", "aac"])
@@ -1407,7 +1407,7 @@ mod tests {
         let dir = test_scratch_dir("silentcov");
         // 20s master: tone for 0-6s, digital silence 6-14s, tone 14-20s.
         let master = dir.join("master.wav");
-        let ok = Command::new("ffmpeg")
+        let ok = crate::proc::tool("ffmpeg")
             .args(["-hide_banner", "-nostdin", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=6",
                    "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono:d=8",
                    "-f", "lavfi", "-i", "sine=frequency=440:duration=6",

@@ -51,3 +51,9 @@ base64 = "0.22"
 # filled and windows were dropped, losing the exposure they held.
 [target.'cfg(target_os = "macos")'.dependencies]
 savi-daemon = { path = "../../../crates/savi-daemon", features = ["whisper-metal"] }
+
+# Windows has no equivalent line, and that is deliberate: the GPU backend
+# there is Vulkan, which needs an SDK installed to BUILD at all (see
+# `whisper-vulkan` in the daemon's manifest). Enabling it here would mean a
+# fresh Windows checkout could not compile. Opt in per build instead:
+#   pnpm build:windows -- --features savi-daemon/whisper-vulkan

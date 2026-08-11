@@ -32,6 +32,7 @@ pub mod dict;
 mod enrichment;
 pub mod episode_store;
 pub mod kanji;
+mod proc;
 pub mod recap;
 pub mod silence_watch;
 pub mod stats;
@@ -393,14 +394,17 @@ impl AppState {
             return true;
         }
         let lower = bundle_id.to_ascii_lowercase();
-        if lower.starts_with(SELF_BUNDLE_PREFIX) {
+        if SELF_PROCESS_PREFIXES.iter().any(|p| lower.starts_with(p)) {
             return true;
         }
-        // Unattributable webview audio: every WKWebView host shares this
-        // bundle id, so without an owner we cannot tell our own reviewer from
-        // Safari. Losing Safari's ambient minutes is recoverable; grading the
+        // Unattributable webview audio: every WKWebView host shares one bundle
+        // id (and every WebView2 host one executable name), so without an
+        // owner we cannot tell our own reviewer from Safari or Edge. Losing
+        // another browser's ambient minutes is recoverable; grading the
         // reviewer's own voice as exposure of the word under review is not.
-        if owner == tap::ProcessOwner::Unknown && lower.starts_with(WEBKIT_HELPER_PREFIX) {
+        if owner == tap::ProcessOwner::Unknown
+            && WEBVIEW_HELPER_PREFIXES.iter().any(|p| lower.starts_with(p))
+        {
             return true;
         }
         if tap::matches_browser_bundle(bundle_id, tap::BROWSER_BUNDLE_PREFIXES) {
@@ -411,14 +415,23 @@ impl AppState {
     }
 }
 
-/// Savi's own bundle id, lowercased. Matches the Tauri identifier in
-/// `apps/desktop/src-tauri/tauri.conf.json`; a prefix so helper processes
-/// (`dev.leoncao.savi.helper`) are covered too.
-const SELF_BUNDLE_PREFIX: &str = "dev.leoncao.savi";
+/// How Savi's own processes identify themselves, lowercased, per platform
+/// (see `tap`'s module docs on the two identity namespaces):
+///
+/// - macOS: the Tauri identifier from
+///   `apps/desktop/src-tauri/tauri.conf.json`, as a PREFIX so helper
+///   processes (`dev.leoncao.savi.helper`) are covered too;
+/// - Windows: the shipped executable, which is named after the `savi` package
+///   in `apps/desktop/src-tauri/Cargo.toml`.
+const SELF_PROCESS_PREFIXES: &[&str] = &["dev.leoncao.savi", "savi.exe"];
 
-/// The WebKit XPC helpers (`com.apple.WebKit.GPU` et al.), lowercased. Any
-/// WKWebView's audio — including Savi's own — is emitted under these ids.
-const WEBKIT_HELPER_PREFIX: &str = "com.apple.webkit";
+/// The embedded-webview helpers, lowercased. Any webview's audio — including
+/// Savi's own — is emitted under one of these, so a name alone can never
+/// settle whose it is:
+///
+/// - macOS: the WebKit XPC helpers (`com.apple.WebKit.GPU` et al.);
+/// - Windows: the WebView2 host every Edge-based embedder spawns.
+const WEBVIEW_HELPER_PREFIXES: &[&str] = &["com.apple.webkit", "msedgewebview2.exe"];
 
 impl AppState {
     /// Production state: opens the store. Language analyzers and the embedded
@@ -729,8 +742,11 @@ const MODEL_POLL_EVERY: std::time::Duration = std::time::Duration::from_secs(15)
 /// "off" forever at boot. The shell renames the finished file into place
 /// atomically, so seeing the path at all means the download completed.
 fn start_ambient_if_configured(state: &Arc<AppState>) {
-    if !cfg!(target_os = "macos") {
-        return; // no tap on this OS — the hub is inert
+    // Platforms with a real `tap` adapter. Elsewhere the hub is inert (its
+    // enumerator returns nothing), so starting the pipeline would spin a
+    // thread forever over an empty stream.
+    if !cfg!(any(target_os = "macos", target_os = "windows")) {
+        return;
     }
     let Some(model) = state.config.whisper_model.clone() else {
         eprintln!("savi: ambient exposure off (no whisper model configured)");

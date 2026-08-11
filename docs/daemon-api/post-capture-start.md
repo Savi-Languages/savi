@@ -36,7 +36,7 @@ JSON body (`CaptureStartBody`):
 | Field | Type | Notes |
 | --- | --- | --- |
 | `captureId` | string | Deterministic `safe(episodeId)` (path-unsafe chars collapse to `_`). The same `episodeId` always yields the same `captureId`, which is what makes resume work. |
-| `audio.state` | string | `recording` (tap armed) \| `disabled` (`audio: false`) \| `unavailable` (macOS < 14.4, permission denied, another capture holds the tap — see `reason`) \| `legacy` (`audio` absent). |
+| `audio.state` | string | `recording` (tap armed) \| `disabled` (`audio: false`) \| `unavailable` (macOS < 14.4, Windows < 10 build 20348, permission denied, another capture holds the tap — see `reason`) \| `legacy` (`audio` absent). |
 | `audio.reason` | string \| null | Human-readable cause when `unavailable`. |
 | `audio.sourceApp` | string \| null | Bundle id(s) the tap matched, when already known. |
 
@@ -52,7 +52,7 @@ Since 0.44.6 every start that RESUMES (rather than creates) also increments the 
 
 Since 0.44.4 the manifest also persists `audio` and `browser` verbatim (re-recorded on every start, including resumes, so a toggled audio-recording setting takes effect). The `AudioEngine` is in-memory only, so this is what lets [`playback-state`](./post-capture-playback-state.md) re-arm the tap for a session that outlived the daemon — without it, a restart mid-episode silently recorded nothing for the rest of the session.
 
-**SV-18 audio arming.** With `audio: true` the daemon starts its capture-audio engine (`crates/savi-daemon/src/capture_audio.rs`) over the per-process browser tap (`tap::ProcessTapSource`): only browser-family process audio enters the capture, and the macOS system-audio TCC prompt fires here, at session start. One recording at a time — a second session's `audio: true` reports `unavailable` while the first holds the tap. The engine writes nothing until [`playback-state`](./post-capture-playback-state.md) opens a segment.
+**SV-18 audio arming.** With `audio: true` the daemon starts its capture-audio engine (`crates/savi-daemon/src/capture_audio.rs`) over the per-process browser tap (`tap::hub::HubCaptureSource`, which focuses the hub on the browser family): only browser-family process audio enters the capture. On macOS the system-audio TCC prompt fires here, at session start; Windows gates loopback capture behind no prompt at all, so there is nothing to grant. One recording at a time — a second session's `audio: true` reports `unavailable` while the first holds the tap. The engine writes nothing until [`playback-state`](./post-capture-playback-state.md) opens a segment.
 
 ## Related
 

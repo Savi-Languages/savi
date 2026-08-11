@@ -1,20 +1,22 @@
 {
   "name": "savi",
-  "version": "0.48.4",
+  "version": "0.49.0",
   "private": true,
   "packageManager": "pnpm@10.33.0",
   "scripts": {
-    "dev:remote:desktop": "VITE_SAVI_API_URL=https://savi.tianxiaocao.com pnpm --filter @savi/desktop tauri dev",
-    "dev:remote:web": "SAVI_CLOUD_PROXY=https://savi.tianxiaocao.com pnpm --filter @savi/web dev",
-    "dev:local:desktop": "scripts/dev-local.sh desktop",
-    "dev:local:web": "scripts/dev-local.sh web",
-    "build:macos": "pnpm --filter @savi/desktop tauri build",
+    "dev:remote:desktop": "node scripts/with-env.mjs VITE_SAVI_API_URL=https://savi.tianxiaocao.com -- pnpm --filter @savi/desktop tauri dev",
+    "dev:remote:web": "node scripts/with-env.mjs SAVI_CLOUD_PROXY=https://savi.tianxiaocao.com -- pnpm --filter @savi/web dev",
+    "dev:local:desktop": "node scripts/run-sh.mjs scripts/dev-local.sh desktop",
+    "dev:local:web": "node scripts/run-sh.mjs scripts/dev-local.sh web",
+    "build:desktop": "pnpm --filter @savi/desktop tauri build",
+    "build:macos": "pnpm build:desktop",
+    "build:windows": "pnpm build:desktop",
     "build:web": "pnpm --filter @savi/web build",
     "tauri": "pnpm --filter @savi/desktop tauri",
     "test:rust": "cargo test -p savi-core",
     "version:set": "node scripts/set-version.mjs",
     "version:check": "node scripts/set-version.mjs --check",
-    "sync-env": "scripts/sync-worktree-env.sh"
+    "sync-env": "node scripts/run-sh.mjs scripts/sync-worktree-env.sh"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
