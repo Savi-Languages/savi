@@ -30,10 +30,18 @@ withholds secrets from fork PRs), and the label is a manual gate.
 
 ## Desktop releases
 
-Merging a PR into `main` builds the desktop app for **macOS (Apple Silicon)**
-and **Windows (x64)** and publishes both into one GitHub Release tagged
-`v<version>`. Nothing to trigger by hand: bump the global semver as part of the
-change (which [CLAUDE.md](../CLAUDE.md) already asks for) and the merge ships it.
+Merging a PR into `main` builds the desktop app for **macOS (Apple Silicon,
+`aarch64-apple-darwin`)** and **Windows (x64, `x86_64-pc-windows-msvc`)** and
+publishes both into one GitHub Release tagged `v<version>`. Nothing to trigger
+by hand: bump the global semver as part of the change (which
+[CLAUDE.md](../CLAUDE.md) already asks for) and the merge ships it.
+
+Those two triples are named explicitly in the matrix rather than left to the
+runner's default. It changes nothing today — each is its runner's host — but it
+means the shipped architecture is decided by the workflow, not by whatever
+`macos-latest` and `windows-latest` point at next year. No Intel macOS, no
+32-bit x86, no arm64 Windows; this is also the only way to build both platforms
+without owning both machines, since `tauri build` cannot cross-compile.
 
 **The version is the gate.** The workflow reads the root `package.json` and
 releases only if `v<version>` has no tag yet. A merge that didn't bump the

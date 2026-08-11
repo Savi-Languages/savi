@@ -26,10 +26,16 @@ name: Release desktop app (macOS + Windows)
 # are productization tasks (docs/immersion-loop-design.md). The release body
 # tells the user how to get past Gatekeeper and SmartScreen.
 #
+# Exactly two architectures, both pinned in the matrix below:
+#   • aarch64-apple-darwin    — Apple Silicon
+#   • x86_64-pc-windows-msvc  — Windows x64
+#
 # NOT built here: Linux (no capture adapter — see crates/savi-daemon/src/tap),
-# and Intel macOS (both builders are on Apple Silicon). Adding a universal
-# macOS binary is `args: --target universal-apple-darwin` plus the extra rust
-# target, at the cost of building whisper.cpp twice.
+# Intel macOS, 32-bit x86, and arm64 Windows. Adding a universal macOS binary
+# is `--target universal-apple-darwin` plus the extra rust target, at the cost
+# of building whisper.cpp twice; adding arm64 Windows is another matrix row on
+# a `windows-11-arm` runner. Neither is worth it while both builders are on an
+# Apple Silicon Mac and an x64 PC.
 
 on:
   pull_request:
@@ -93,8 +99,10 @@ jobs:
         include:
           - os: macos-latest
             name: macOS (Apple Silicon)
+            target: aarch64-apple-darwin
           - os: windows-latest
             name: Windows (x64)
+            target: x86_64-pc-windows-msvc
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     steps:
@@ -143,6 +151,14 @@ jobs:
         with:
           projectPath: apps/desktop
           tauriScript: pnpm tauri
+          # Each runner's own host triple, named rather than assumed. It is a
+          # no-op today — `tauri build` targets the host anyway — but it makes
+          # the produced architecture a property of THIS file instead of a
+          # property of whatever `macos-latest` / `windows-latest` happen to
+          # be. GitHub now offers arm64 Windows runners; the day `-latest`
+          # moves, an unpinned build would silently start shipping a different
+          # binary under the same filename.
+          args: --target ${{ matrix.target }}
           tagName: ${{ needs.gate.outputs.tag }}
           releaseName: Savi ${{ needs.gate.outputs.version }}
           releaseDraft: true

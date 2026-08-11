@@ -26,9 +26,17 @@ one file per OS behind the `CaptureSource` trait, exactly as
 
 ```powershell
 pnpm install
-pnpm build:windows      # target/release/bundle/{nsis,msi}
+pnpm build:windows      # target/x86_64-pc-windows-msvc/release/bundle/{nsis,msi}
 pnpm dev:local:desktop  # dev loop, local cloud
 ```
+
+**This has to run on Windows.** `tauri build` targets the machine it runs on,
+and there is no cross-compile path worth having: the NSIS and MSI bundlers are
+Windows programs, and whisper.cpp wants the native toolchain. `build:windows`
+therefore checks the host OS and refuses elsewhere, rather than doing what it
+did before that guard existed — quietly handing a Mac user a `.dmg`. If you
+have no Windows machine, merge a PR that bumps the version and take the build
+from the GitHub Release (see [ci-cd.md](ci-cd.md)).
 
 On an older Windows the app still runs; ambient capture reports itself
 unavailable and logs why, which is the same shape as macOS below 14.4.
@@ -131,12 +139,15 @@ falls back to `taskkill` where `pkill` does not exist.
 
 - **Safari.** No Safari on Windows, so the `safari` browser hint has no
   Windows spelling. Every other browser family does.
-- **Cross-compiling from macOS.** `cargo check --target x86_64-pc-windows-gnu`
-  covers the whole workspace *except* `whisper-rs-sys`, whose bindgen step
-  needs the Windows SDK headers. That is a limitation of checking from a Mac,
-  not of the port: the crate builds normally on Windows with MSVC + CMake.
-  Everything else — including the Tauri shell — type-checks cross-target, and
-  that is what verified this port before any Windows machine saw it.
+- **Cross-*building* from macOS — at all.** `tauri build` produces a bundle for
+  its own machine only, so a Windows build needs Windows (a real one, or the
+  CI runner). What *does* work from a Mac is type-checking:
+  `cargo check --target x86_64-pc-windows-gnu` covers the whole workspace
+  *except* `whisper-rs-sys`, whose bindgen step needs the Windows SDK headers.
+  That gap is a limitation of checking from a Mac, not of the port — the crate
+  builds normally on Windows with MSVC + CMake. Everything else, the Tauri
+  shell included, type-checks cross-target, and that is what verified this port
+  before any Windows machine saw it.
 - **Signing.** Unsigned builds trip SmartScreen ("More info" → "Run anyway"),
   the counterpart of Gatekeeper's right-click→Open. Authenticode signing is a
   productization task, alongside macOS notarization.

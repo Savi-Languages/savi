@@ -27,11 +27,17 @@ Setup & testing:
 ```sh
 pnpm install            # once; run `pnpm approve-builds` if scripts were ignored
 cargo test -p savi-core # fast Rust test loop
-pnpm build:desktop      # build the local unsigned bundle for THIS OS
-pnpm build:macos        # the same thing, spelled for macOS (10.15+)
-pnpm build:windows      # the same thing, spelled for Windows (10 1809+)
+pnpm build:desktop      # unsigned bundle for THIS machine
+pnpm build:macos        # .app + .dmg  — only on a Mac (10.15+)
+pnpm build:windows      # .exe + .msi  — only on Windows (10 1809+)
 pnpm build:web          # build web
 ```
+
+`tauri build` always targets the machine it runs on and cannot cross-compile
+(native bundlers, native whisper.cpp toolchain), so `build:macos` and
+`build:windows` refuse to run on the wrong OS rather than quietly building the
+other platform's bundle. To get **both** without two machines, merge a PR that
+bumps the version — CI builds them into a GitHub Release.
 
 Local run with local backend:
 ```sh
