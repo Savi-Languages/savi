@@ -1890,6 +1890,60 @@ async fn a_conjugation_of_a_function_word_is_never_glossed() {
     assert_eq!(word["skip"], "function-word", "an auxiliary conjugation is unreviewable: {body}");
 }
 
+/// A language savi has no analyzer for must say so PER REQUEST, not hide
+/// behind per-word noise. Founder report (2026-08-11): a stale "fr" target
+/// language — switched to FR and back in the app, with the old value cached in
+/// a running extension — glossed half an episode as all-"untokenized". Seven
+/// ordinary Spanish words "untokenized" told nobody anything; "no-analyzer"
+/// names the one condition that was actually true.
+#[tokio::test]
+async fn an_unsupported_language_reports_no_analyzer_not_untokenized() {
+    let app = app();
+
+    let (status, body) = send(
+        &app,
+        post(
+            "/v2/gloss",
+            serde_json::json!({
+                "lang": "fr", "glossLang": "en",
+                "line": "No sé qué pasa, Flor.\nSiento que Ramiro se aleja, cada vez más.",
+                "words": ["sé", "pasa", "siento", "aleja", "cada", "vez", "más"],
+            }),
+        ),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    let words = body["words"].as_array().unwrap();
+    assert_eq!(words.len(), 7);
+    for w in words {
+        assert_eq!(w["skip"], "no-analyzer", "every word carries the request-level verdict: {body}");
+    }
+}
+
+/// The same line in its own language decides normally — the exact cue from the
+/// founder's episode, newline and proper nouns included. Guards the analyzer
+/// and the lookup keying against each word the extension actually sent.
+#[tokio::test]
+async fn the_watched_line_resolves_every_candidate_in_spanish() {
+    let app = app();
+
+    let (status, body) = send(
+        &app,
+        gloss_line(
+            "No sé qué pasa, Flor.\nSiento que Ramiro se aleja, cada vez más.",
+            &["sé", "pasa", "siento", "aleja", "cada", "vez", "más"],
+        ),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    for w in body["words"].as_array().unwrap() {
+        assert_ne!(w["skip"], "untokenized", "every candidate is a token of its own line: {w}");
+        assert_ne!(w["skip"], "no-analyzer", "Spanish has an analyzer: {w}");
+    }
+}
+
 /// An unknown content word is NOT skipped — it is the case that must still get
 /// a label. (This test app has no AI provider configured, so no `gloss` text
 /// comes back; the decision must be independent of the translation succeeding,
