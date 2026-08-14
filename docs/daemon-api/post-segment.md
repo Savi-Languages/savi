@@ -5,7 +5,7 @@
 > New here? See the [concepts primer](../README.md).
 
 - **Surface:** daemon (savi-daemon, localhost)
-- **Auth:** daemon bearer token (`Authorization: Bearer <token>` or `?token=`)
+- **Auth:** daemon bearer token (`Authorization: Bearer <token>` or `?token=`); account identity via `X-Savi-Account` (see [Auth & posture](./README.md#auth--posture))
 - **Handler:** `crates/savi-daemon/src/lib.rs::post_segment`
 
 ## Request
@@ -26,12 +26,12 @@ JSON body (`SegmentBody`):
 
 | Status | Meaning |
 | --- | --- |
-| `200 OK` | Body `{ lang, ai, tokens }` — always renderable. |
+| `200 OK` | Body `{ lang, ai, tokens, unavailable? }` — always renderable. |
 | `400 Bad Request` | No analyzer registered for `lang`. |
 | `401 Unauthorized` | Missing/wrong token. |
 | `500 Internal Server Error` | Segment task join failure. |
 
-`ai` is a boolean: `true` when the LLM segmented the line, `false` on fallback (caller not signed in / cloud unavailable / a hallucinated split that didn't reconcile). The shape of `tokens` depends on `ai`:
+`ai` is a boolean: `true` when the LLM segmented the line, `false` on fallback — and a fallback names its reason in `unavailable`: `noAccount` \| `accountMismatch` \| `accountUnverified` (the request's account state, see [Auth & posture](./README.md#auth--posture)) or `provider` (a verified identity was relayed; the cloud failed, or the split didn't reconcile). The shape of `tokens` depends on `ai`:
 
 - `ai: false` — array of `AnnotatedToken` `{ text, reading?, lemma? }` (identical to `/v2/tokenize`).
 - `ai: true` — array of `SegmentChunk` (`crates/savi-daemon/src/enrichment.rs`): the `AnnotatedToken` triple plus optional context fields.
@@ -50,7 +50,7 @@ JSON body (`SegmentBody`):
 
 ## Behaviour
 
-Runs entirely off the request thread (`spawn_blocking`). When `episodeId` is given, the daemon reads the episode's stored full transcript (`.episodes/<captureId>/subtitles.<fmt>`) and computes/reuses the cached episode gist (`.enrichment` cache). `enrichment::segment_line` then asks the **cloud AI proxy** ([`POST /v2/ai/chat`](../cloud-api/post-ai-chat.md), `fast` profile), validates that the returned surfaces reconcile exactly with the line (offset invariant), and caches the result on disk under `<library>/.segment`. Any failure — caller not signed in, cloud error, parse error, or a non-reconciling split — falls back to `merge_compounds(annotate_line(...))` with `ai:false`. No events written. **The daemon holds no AI key (SV-16):** it relays the caller's Supabase JWT (the same one it verified on this request) to the cloud, which holds the keys and runs the provider chain; a LAN-token-only caller has no JWT to relay, so AI is unavailable and the line falls back.
+Runs entirely off the request thread (`spawn_blocking`). When `episodeId` is given, the daemon reads the episode's stored full transcript (`.episodes/<captureId>/subtitles.<fmt>`) and computes/reuses the cached episode gist (`.enrichment` cache). `enrichment::segment_line` then asks the **cloud AI proxy** ([`POST /v2/ai/chat`](../cloud-api/post-ai-chat.md), `fast` profile), validates that the returned surfaces reconcile exactly with the line (offset invariant), and caches the result on disk under `<library>/.segment`. Any failure — caller not signed in, cloud error, parse error, or a non-reconciling split — falls back to `merge_compounds(annotate_line(...))` with `ai:false`. No events written. **The daemon holds no AI key (SV-16):** it relays the caller's verified Supabase JWT — from the `X-Savi-Account` header (the extension) or the Authorization bearer (the desktop webview) — to the cloud, which holds the keys and runs the provider chain; a caller with no verified identity has no JWT to relay, so AI is unavailable and the line falls back with the typed reason.
 
 ## Related
 

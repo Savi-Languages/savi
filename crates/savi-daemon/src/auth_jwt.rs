@@ -19,10 +19,34 @@
 //! simply fails closed and the LAN token remains the only credential.
 
 use std::collections::HashMap;
-use std::sync::RwLock;
+use std::sync::{Mutex, RwLock};
 
 use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
 use serde::Deserialize;
+
+/// Why a presented account token failed owner verification. The distinction
+/// exists for the UI: `WrongAccount` means a real, validly-signed Savi session
+/// that simply isn't this machine's pinned owner — "sign into the same
+/// account" — while everything in `Other` means the credential couldn't be
+/// verified at all (expired, malformed, or trust not provisioned yet), where
+/// that advice would be wrong.
+#[derive(Debug, PartialEq)]
+pub enum VerifyError {
+    /// Validly signed and current, but `sub` is not the pinned owner.
+    WrongAccount,
+    /// Unverifiable: no trust provisioned, unknown `kid`, bad signature,
+    /// expired, wrong audience, malformed.
+    Other(String),
+}
+
+impl std::fmt::Display for VerifyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            VerifyError::WrongAccount => write!(f, "token is for a different account"),
+            VerifyError::Other(msg) => write!(f, "{msg}"),
+        }
+    }
+}
 
 /// Supabase mints access tokens with this audience; anything else is not a
 /// user session token (e.g. an anon or service-role key) and is rejected.
@@ -44,6 +68,12 @@ struct Trust {
 #[derive(Default)]
 pub struct TrustState {
     inner: RwLock<Option<Trust>>,
+    /// The last rejection reason logged, so a mismatched caller retapping
+    /// words yields one line per state CHANGE, not one per request. Silence
+    /// was the original sin here (a wrong account produced no log at all
+    /// during the 17-hour outage postmortem), but per-request spam would bury
+    /// the next signal just as effectively.
+    last_rejection: Mutex<String>,
 }
 
 impl TrustState {
@@ -75,21 +105,45 @@ impl TrustState {
     /// signature under that key's pinned algorithm, `aud=authenticated`,
     /// unexpired, and `sub` equal to the owner. Fails closed when nothing has
     /// been provisioned yet.
-    pub fn verify_owner(&self, bearer: &str) -> Result<(), String> {
+    pub fn verify_owner(&self, bearer: &str) -> Result<(), VerifyError> {
+        let other = VerifyError::Other;
         let guard = self.inner.read().unwrap();
-        let trust = guard.as_ref().ok_or("no account trust provisioned")?;
-        let header = decode_header(bearer).map_err(|e| format!("bad token header: {e}"))?;
-        let kid = header.kid.ok_or("token has no 'kid'")?;
-        let (key, alg) =
-            trust.keys.get(&kid).ok_or_else(|| format!("no signing key for kid '{kid}'"))?;
+        let trust = guard.as_ref().ok_or_else(|| other("no account trust provisioned".into()))?;
+        let header = decode_header(bearer).map_err(|e| other(format!("bad token header: {e}")))?;
+        let kid = header.kid.ok_or_else(|| other("token has no 'kid'".into()))?;
+        let (key, alg) = trust
+            .keys
+            .get(&kid)
+            .ok_or_else(|| other(format!("no signing key for kid '{kid}'")))?;
         let mut validation = Validation::new(*alg);
         validation.set_audience(&[AUDIENCE]);
-        let data =
-            decode::<Claims>(bearer, key, &validation).map_err(|e| format!("invalid token: {e}"))?;
+        let data = decode::<Claims>(bearer, key, &validation)
+            .map_err(|e| other(format!("invalid token: {e}")))?;
         if data.claims.sub != trust.owner_sub {
-            return Err("token is for a different account".into());
+            return Err(VerifyError::WrongAccount);
         }
         Ok(())
+    }
+
+    /// Log an `X-Savi-Account` rejection, deduplicated against the last one so
+    /// the log reflects state changes rather than request volume.
+    pub fn log_rejection(&self, why: &VerifyError) {
+        let msg = why.to_string();
+        let mut last = self.last_rejection.lock().unwrap();
+        if *last != msg {
+            eprintln!("savi auth: X-Savi-Account rejected — {msg}. AI is off for this caller; local endpoints are unaffected.");
+            *last = msg;
+        }
+    }
+
+    /// A caller's account credential verifies again after rejections — close
+    /// the loop in the log, and re-arm the dedup for the next incident.
+    pub fn log_recovered(&self) {
+        let mut last = self.last_rejection.lock().unwrap();
+        if !last.is_empty() {
+            eprintln!("savi auth: X-Savi-Account verifies again");
+            last.clear();
+        }
     }
 }
 
@@ -185,23 +239,29 @@ mod tests {
 
     #[test]
     fn rejects_a_different_accounts_token() {
+        // Specifically `WrongAccount`, not `Other` — the middleware turns this
+        // variant into the `accountMismatch` reason the extension shows.
         let err = provisioned("user-1").verify_owner(&token("user-2")).unwrap_err();
-        assert!(err.contains("different account"), "{err}");
+        assert_eq!(err, VerifyError::WrongAccount);
     }
 
     #[test]
     fn rejects_everything_before_provisioning() {
         let err = TrustState::default().verify_owner(&token("user-1")).unwrap_err();
-        assert!(err.contains("no account trust"), "{err}");
+        assert!(err.to_string().contains("no account trust"), "{err}");
+        assert_ne!(err, VerifyError::WrongAccount);
     }
 
     #[test]
     fn rejects_a_forged_signature() {
         // Signed by a key whose public half is NOT in the JWKS, claiming the
-        // trusted kid — signature verification must fail.
+        // trusted kid — signature verification must fail. And it must NOT read
+        // as a wrong account: a forgery earns no "sign into the same account"
+        // advice.
         let forged = token_with(WRONG_EC_PK8, KID, "authenticated", "user-1");
         let err = provisioned("user-1").verify_owner(&forged).unwrap_err();
-        assert!(err.contains("invalid token"), "{err}");
+        assert!(err.to_string().contains("invalid token"), "{err}");
+        assert_ne!(err, VerifyError::WrongAccount);
     }
 
     #[test]
@@ -211,6 +271,7 @@ mod tests {
         assert!(t
             .verify_owner(&token_with(EC_PK8, "rotated-away", "authenticated", "user-1"))
             .unwrap_err()
+            .to_string()
             .contains("kid"));
     }
 
