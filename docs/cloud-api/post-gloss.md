@@ -72,7 +72,8 @@ Per-word fields — `word` is echoed verbatim so the client matches without orde
 | --- | --- |
 | `known` | Proficiency ≥ `threshold`, **or** the lemma is in the `known` bucket. |
 | `function-word` | Its lemma is a function word, so savi-core drops it and it can never enter review — labelling it forever would be a dead end. |
-| `untokenized` | No analyzer for this language, or the token isn't a word. |
+| `untokenized` | The token isn't a word of the analyzed `line`. |
+| `no-analyzer` | savi has no analyzer for `lang` — a whole-request condition (unsupported or stale target language), stamped on every word (0.46.1). Formerly folded into `untokenized`, where a stale `fr` target read as per-word noise and cost half an episode of silently bare lines. |
 
 ## Behaviour
 
@@ -83,11 +84,13 @@ Per-word fields — `word` is echoed verbatim so the client matches without orde
 - **Threshold** is the roaming setting `review.glossThreshold` (default **0.8**), echoed in the response so the client no longer needs its own [`GET /v2/settings`](./get-settings.md) round trip. Values outside `(0, 1)` are ignored rather than honoured — a stored `0` would gloss nothing and a `1` would gloss everything, with no visible reason either way.
 - **One call per line, not per word.** Fewer round trips than the design it replaces (one bulk proficiency fetch + one translate per unknown word), and the translator gets the full line as context for free.
 - **Cost per call is a cached lookup, not a fold.** This endpoint is called once per subtitle line — roughly 900 an episode — so it reads the shared Level-2 projection (SV-26, `crates/savi-cloud/src/deck_cache.rs`) rather than replaying the event log. The projection is folded on demand per `(user, lang)`, dropped when an ingest actually stores rows, and expires after 60 s so a sibling Cloud Run instance's writes land. Retrievability is computed per request at that request's `now` — it decays continuously, so only the FSRS state beneath it is cached.
+- **A cold fold survives an abandoned request.** On a cold slot that on-demand fold costs ~20 s against a remote Postgres — longer than the extension's 8 s fetch budget — so the extension's own request aborts before the fold finishes. The fold runs on a detached task rather than inline in the request future, so an abandoned request still leaves a published projection for the next caller instead of restarting the same ~20 s fold from zero. Clients should call [`POST /v2/words/{lang}/warm`](./post-words-lang-warm.md) once per video bind so the first subtitle line never has to absorb it.
 - **Do not fuse this with encounter reporting.** Glossing is requested on *prefetch*, up to 10 s ahead of the playhead; an encounter must be stamped when the line is actually **shown**. Recording exposure from this endpoint would mis-stamp `occurredAtMs` — the failure that previously marked `usar` and `pañuelo` permanently Known.
 
 ## Related
 
 - [`GET /v2/words/{lang}/proficiency`](./get-words-lang-proficiency.md) — the bulk signal this supersedes for glossing
 - [`GET /v2/words/{lang}/buckets`](./get-words-lang-buckets.md) — the Known-inclusive bucket map, the second signal consulted here
+- [`POST /v2/words/{lang}/warm`](./post-words-lang-warm.md) — call this once per bind so the first line here never absorbs the cold fold
 - [`POST /v2/ai/translate`](./post-ai-translate.md) — the translation chain this reuses; still the seam for hover glossing, which deliberately translates words the learner *does* know
 - `asbplayer/extension/src/savi/gloss.ts` — the client seam

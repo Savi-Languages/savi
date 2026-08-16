@@ -43,7 +43,13 @@ export function buildSourceNames(episodes: readonly EpisodeSummary[]): SourceNam
 
 /** "com.rosettastone.Learn" → "Rosettastone Learn"; "Spotify" → "Spotify". */
 function prettyBundleId(bundle: string): string {
-  const parts = bundle.split(".").filter((p) => p.length > 0);
+  // An iPad app on Apple silicon carries a `maccatalyst.` wrapper before its
+  // real reverse-DNS id. Without stripping it, the vendor-segment drop below
+  // eats "maccatalyst" instead of "com" and the label reads
+  // "Com Rosettastone Totale Companionhd" — which also hid the wrapper from
+  // the one person deciding what to type into the deliberate-apps list.
+  const unwrapped = bundle.replace(/^maccatalyst\./i, "");
+  const parts = unwrapped.split(".").filter((p) => p.length > 0);
   // Reverse-DNS: the vendor and product are the tail; "com"/"org"/"io" carry
   // nothing a reader wants.
   const meaningful = parts.length > 2 ? parts.slice(1) : parts;

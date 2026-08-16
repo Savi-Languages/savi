@@ -110,4 +110,43 @@ describe("episodeRangeFetcher", () => {
     getMedia.mockResolvedValueOnce(response(new Uint8Array(), 404));
     await expect(episodeRangeFetcher(driveEpisode)(0, 10)).rejects.toThrow(/404/);
   });
+
+  it("routes Drive ranges through the /drive-audio proxy when a service worker controls the page", async () => {
+    // In a page, a direct googleapis fetch is CORS-filtered: Google's
+    // Access-Control-Expose-Headers omits Content-Range, so every clip's
+    // very first range request threw "range response without Content-Range"
+    // and review cards fell back to TTS — on the deployed web only, because
+    // Tauri's Rust-issued fetch is exempt. The same-origin proxy is exempt
+    // too, and it GUARANTEES a Content-Range on every 206.
+    getMedia.mockClear();
+    const postMessage = vi.fn();
+    vi.stubGlobal("navigator", { serviceWorker: { controller: { postMessage } } });
+    const pageFetch = vi.fn(async () => response(new Uint8Array([7, 8]), 206, "bytes 0-1/900"));
+    vi.stubGlobal("fetch", pageFetch);
+    try {
+      const r = await episodeRangeFetcher(driveEpisode)(0, 1);
+      expect(r.totalSize).toBe(900);
+      expect(Array.from(r.bytes)).toEqual([7, 8]);
+      expect(getMedia).not.toHaveBeenCalled();
+      const [url, init] = pageFetch.mock.calls[0] as unknown as [string, RequestInit];
+      expect(url).toBe("/drive-audio/f1");
+      expect((init.headers as Record<string, string>).Range).toBe("bytes=0-1");
+      // The proxy authenticates with the token the page hands it — which must
+      // arrive BEFORE the request it is meant to authenticate.
+      expect(postMessage).toHaveBeenCalledWith({ type: "DRIVE_TOKEN", token: "tok" });
+      expect(postMessage.mock.invocationCallOrder[0]).toBeLessThan(pageFetch.mock.invocationCallOrder[0]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps the direct Drive request when no service worker is present", async () => {
+    // The Tauri webview has no service worker and needs none — its injected
+    // fetch issues from Rust, exempt from CORS response filtering.
+    getMedia.mockClear();
+    getMedia.mockResolvedValueOnce(response(new Uint8Array([1]), 206, "bytes 5-5/50"));
+    const r = await episodeRangeFetcher(driveEpisode)(5, 5);
+    expect(r.totalSize).toBe(50);
+    expect(getMedia).toHaveBeenCalledWith("f1", "bytes=5-5");
+  });
 });

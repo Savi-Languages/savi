@@ -1,7 +1,16 @@
 #!/usr/bin/env bash
 # One-command local dev stack:
-#   `scripts/dev-local.sh web|desktop [--db] [--log <level>]`
+#   `scripts/dev-local.sh web|desktop [--db] [--no-sw] [--log <level>]`
 # (via `pnpm dev:local:web` / `pnpm dev:local:desktop`; pass flags through).
+#
+# The service worker is ON BY DEFAULT for web (0.45.4): it is how production
+# serves audio (the /drive-audio range proxy), and an SW-less session runs a
+# DIFFERENT audio path than the one that ships — a malformed-206 bug
+# (v0.44.14) and the CORS-hidden Content-Range clip bug (0.45.4) both lived
+# exactly in that gap. `--no-sw` opts out, which is also how to exercise the
+# drive-blob branch (the desktop's path) in a browser. `--sw` is still
+# accepted and now redundant for web; desktop never gets a worker either way
+# (the Tauri webview plays Drive audio via the blob path).
 #
 # `--log` sets the spawned cloud's severity floor (SAVI_LOG). It defaults to
 # WARNING here — a dev terminal wants what broke, not a line per request —
@@ -27,6 +36,9 @@ cd "$(dirname "$0")/.."
 
 app=""
 use_db=0
+# ""=auto (web: on, desktop: off) — the worker is production's audio path, so
+# a plain `dev:local:web` runs it; --no-sw opts out, --sw forces (redundant).
+use_sw=""
 # The cloud's own log floor for this run. WARNING keeps a dev terminal to the
 # things that are actually wrong — a full fold, a failed save — instead of a
 # line per request competing with Vite's output. `--log <level>` when you want
@@ -42,16 +54,18 @@ for arg in "$@"; do
   case "$arg" in
     web|desktop) app="$arg" ;;
     --db) use_db=1 ;;
+    --sw) use_sw=1 ;;
+    --no-sw) use_sw=0 ;;
     --log) want_log=1 ;;
     --log=*) log_level="${arg#--log=}" ;;
     *)
-      echo "usage: $0 web|desktop [--db] [--log debug|info|notice|warning|error]" >&2
+      echo "usage: $0 web|desktop [--db] [--no-sw] [--log debug|info|notice|warning|error]" >&2
       exit 1
       ;;
   esac
 done
 if [[ "$want_log" == 1 ]]; then
-  echo "usage: $0 web|desktop [--db] [--log debug|info|notice|warning|error]" >&2
+  echo "usage: $0 web|desktop [--db] [--no-sw] [--log debug|info|notice|warning|error]" >&2
   exit 1
 fi
 case "$log_level" in
@@ -78,13 +92,21 @@ if [[ "$use_db" == 1 ]]; then
   export VITE_POSTHOG_ENABLE_IN_DEV=1
 fi
 if [[ -z "$app" ]]; then
-  echo "usage: $0 web|desktop [--db] [--log debug|info|notice|warning|error]" >&2
+  echo "usage: $0 web|desktop [--db] [--no-sw] [--log debug|info|notice|warning|error]" >&2
   exit 1
+fi
+
+# Resolve the service-worker default now that the app is known: web mirrors
+# production (worker on), desktop has no worker to mirror.
+if [[ -z "$use_sw" ]]; then
+  if [[ "$app" == "web" ]]; then use_sw=1; else use_sw=0; fi
 fi
 
 port="${SAVI_CLOUD_PORT:-8080}"
 cloud_url="http://localhost:$port"
 cloud_pid=""
+
+sw_public="apps/web/public/sw.js"
 
 cleanup() {
   if [[ -n "$cloud_pid" ]]; then
@@ -92,8 +114,34 @@ cleanup() {
     pkill -P "$cloud_pid" 2>/dev/null || true # the savi-cloud binary under cargo
     kill "$cloud_pid" 2>/dev/null || true
   fi
+  # Never leave the dev worker on disk: a later run WITHOUT --sw would still
+  # serve it at /sw.js. (The browser-side registration is dropped by main.tsx,
+  # which unregisters any worker when the flag is off.)
+  rm -f "$sw_public"
 }
 trap cleanup EXIT
+
+if [[ "$use_sw" == 1 ]]; then
+  if [[ "$app" != "web" ]]; then
+    echo "[dev-local] note: --sw ignored for desktop — the Tauri webview has no"
+    echo "[dev-local]   service worker; it plays Drive audio via the blob path."
+    use_sw=0
+  else
+    # Build the worker into public/, which Vite's dev server serves at /sw.js.
+    # Without this the drive-sw streaming path (the /drive-audio range proxy) is
+    # unreachable locally and only ever runs in production.
+    echo "[dev-local] building the service worker → $sw_public (default; --no-sw to disable)"
+    SW_OUT_DIR=public pnpm --filter @savi/web exec vite build --config vite.sw.config.ts >/dev/null
+    export VITE_SAVI_DEV_SW=1
+    echo "[dev-local] service worker ON: /drive-audio range proxy + episode cache are live."
+    echo "[dev-local]   First page load after registration may need one reload before"
+    echo "[dev-local]   the worker controls the page. DevTools → Application →"
+    echo "[dev-local]   Service Workers if a stale one misbehaves."
+  fi
+elif [[ "$app" == "web" ]]; then
+  echo "[dev-local] service worker OFF (--no-sw): audio runs the drive-blob path,"
+  echo "[dev-local]   NOT production's /drive-audio range proxy."
+fi
 
 if curl -fsS --max-time 1 "$cloud_url/v2/health" >/dev/null 2>&1; then
   echo "[dev-local] reusing the cloud already serving at $cloud_url"

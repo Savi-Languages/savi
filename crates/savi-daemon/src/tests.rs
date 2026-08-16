@@ -87,6 +87,7 @@ fn make_state_with_factory(library_dir: PathBuf, tap_factory: TapFactory) -> Arc
         browser_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
         self_audio_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
         fault_sink: Default::default(),
+        warn_sink: Default::default(),
     })
 }
 
@@ -1144,6 +1145,7 @@ async fn explain_relays_the_owner_jwt_to_the_cloud() {
         browser_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
         self_audio_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
         fault_sink: Default::default(),
+        warn_sink: Default::default(),
     });
     state.trust.install(&test_keys::jwks(), "owner-1").unwrap();
     let env = TestEnv { state, _library: Some(library) };

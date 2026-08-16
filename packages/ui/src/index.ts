@@ -22,6 +22,7 @@ export {
   useAudioSync,
 } from "./lib/audioSyncSettings";
 export { setDriveSyncStatus, useDriveSyncStatus } from "./lib/driveSyncStatus";
+export { markEpisodeOpen, openEpisodeIds } from "./lib/openEpisodes";
 export { analyticsEnabled, subscribeToAnalyticsEvents } from "./lib/analytics";
 export type { AnalyticsEnv, SaviAnalyticsEvent } from "./lib/analytics";
 export type * from "./lib/types";

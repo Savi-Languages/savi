@@ -418,6 +418,13 @@ impl CaptureManager {
     /// `.webm` files are already on disk). Idempotent — re-keys by captureId,
     /// so calling it twice just overwrites with the same data. A working dir
     /// without a readable/parseable manifest is skipped, not fatal.
+    ///
+    /// A dir carrying a [`FINISH_FAILED_MARKER`] is also skipped: its session
+    /// already ran to a finish that FAILED, and reloading it would retry that
+    /// same doomed finish 90 idle minutes after every daemon start, forever —
+    /// one dead placeholder session produced six identical silent takes and six
+    /// "couldn't save this episode" dialogs over four days that way. The files
+    /// stay on disk, and a re-watch resumes them (`start` clears the marker).
     pub fn reload(&self) -> Result<(), CaptureError> {
         let entries = match std::fs::read_dir(&self.root) {
             Ok(e) => e,
@@ -430,6 +437,9 @@ impl CaptureManager {
             let dir = entry.path();
             if !dir.is_dir() {
                 continue;
+            }
+            if dir.join(FINISH_FAILED_MARKER).exists() {
+                continue; // failed terminally before — wait for a re-watch
             }
             let manifest_path = dir.join(Manifest::FILE);
             let raw = match std::fs::read_to_string(&manifest_path) {
@@ -477,6 +487,11 @@ impl CaptureManager {
         // ENOENT ("No such file or directory"). create_dir_all is a no-op when
         // the dir is already present, so true resumes are unaffected.
         std::fs::create_dir_all(&dir)?;
+
+        // A fresh start is new data: whatever made the last finish fail no
+        // longer describes this session, so it earns finishing (and, if it
+        // comes to that, failing loudly) again.
+        let _ = std::fs::remove_file(dir.join(FINISH_FAILED_MARKER));
 
         let mut sessions = self.sessions.lock().unwrap();
 
@@ -700,6 +715,27 @@ impl CaptureManager {
     }
 }
 
+/// Marker file dropped into a working dir whose finish failed. Its presence
+/// keeps [`CaptureManager::reload`] from resurrecting the session on every
+/// daemon start (each resurrection re-runs the same failing finish and re-shows
+/// the fault dialog); [`CaptureManager::start`] deletes it, so re-watching the
+/// episode — the recovery the fault dialog promises — re-arms finishing.
+/// Human-readable: it holds the failure text, for anyone inspecting the dir.
+pub const FINISH_FAILED_MARKER: &str = "finish-failed.txt";
+
+/// Record a failed finish in the session's working dir (see
+/// [`FINISH_FAILED_MARKER`]). Best-effort — a dir that can't take the marker
+/// (already deleted, disk full) just stays on the old retry-forever behaviour.
+pub fn record_finish_failure(dir: &Path, why: &str) {
+    let note = format!(
+        "This capture could not be written to the library:\n\n{why}\n\n\
+         Savi will not retry on its own — watching the episode again resumes \
+         this folder and tries once more. Deleting the folder is safe if the \
+         recording is not worth keeping.\n",
+    );
+    let _ = std::fs::write(dir.join(FINISH_FAILED_MARKER), note);
+}
+
 /// Delete a finished session's working directory — but ONLY if no live
 /// session has reclaimed that capture id in the meantime.
 ///
@@ -719,7 +755,17 @@ pub fn reclaim_working_dir(manager: &CaptureManager, capture_id: &str, dir: &Pat
     if manager.is_active(capture_id) {
         return;
     }
-    let _ = std::fs::remove_dir_all(dir);
+    if let Err(e) = std::fs::remove_dir_all(dir) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            // A survivor here is a future zombie: reload() resurrects it on
+            // the next daemon start and the sweeper re-finishes it 90 idle
+            // minutes later. For a SUCCEEDED finish that only rebuilds the
+            // same episode — recoverable, but it must not be invisible (a
+            // fully-finished dir survived exactly this way and nothing said
+            // so).
+            eprintln!("savi: could not remove finished capture dir {}: {e}", dir.display());
+        }
+    }
 }
 
 /// A recorded segment paired with its measured wall-clock audio length.
@@ -1021,6 +1067,47 @@ pub struct FinishOutput {
     /// (the new per-show layout). This is what the library API addresses the
     /// episode by, and what `post_capture_finish` reports as `episodeId`.
     pub library_id: String,
+    /// Milliseconds of the episode timeline THIS session's segments covered —
+    /// how much was actually watched-and-taped, before condensing. What
+    /// [`suspicious_condense`] measures the kept audio against.
+    pub covered_ms: i64,
+}
+
+/// The sanity check a 42 KB "episode" sailed straight past: a session that
+/// taped 24 minutes condensed to 3.45 audible seconds (a mid-capture dead
+/// tap), and the pipeline shipped it to the library — and then to the cloud —
+/// without a word. `Some(message)` when the kept audio is absurdly small for
+/// what was watched; the caller logs it loudly and stamps it on the finish
+/// response, but the deliverable still ships (the check must never turn a
+/// partial save into no save).
+pub fn suspicious_condense(
+    covered_ms: i64,
+    kept_ms: i64,
+    total_lines: usize,
+) -> Option<String> {
+    /// Below this much coverage the watch was a taste, not an episode — every
+    /// outcome is plausible and the ratio test would only produce noise.
+    const MIN_COVERED_MS: i64 = 5 * 60_000;
+    /// A real episode keeps roughly a third to two-thirds of its runtime as
+    /// dialogue. One twentieth is not an editorial outcome; it is a capture
+    /// that mostly recorded nothing.
+    const MIN_KEPT_FRACTION: f64 = 0.05;
+
+    if covered_ms < MIN_COVERED_MS {
+        return None;
+    }
+    let fraction = kept_ms as f64 / covered_ms as f64;
+    if total_lines == 0 || fraction < MIN_KEPT_FRACTION {
+        Some(format!(
+            "condensed {:.1}s ({} lines) out of {:.1} minutes watched — the recording was \
+             probably silent for most of the session",
+            kept_ms as f64 / 1000.0,
+            total_lines,
+            covered_ms as f64 / 60_000.0,
+        ))
+    } else {
+        None
+    }
 }
 
 /// Stitch this session into one media-time-true **take**, append it to the
@@ -1067,6 +1154,7 @@ pub fn finish_session(
     let take_audio = session.dir.join("take.m4a");
     stitch_to_wav(&steps, &take_audio)?;
     let covered = merge_ranges(timed.iter().map(|s| (s.media_start(), s.media_end())).collect());
+    let covered_ms: i64 = covered.iter().map(|(start, end)| end - start).sum();
 
     // Append the take to the durable episode store (keyed by the STABLE
     // episode id, so a re-watch resumes the same store), then rebuild the
@@ -1105,6 +1193,7 @@ pub fn finish_session(
         condense: output,
         segments_stitched,
         library_id: store.library_id().to_string(),
+        covered_ms,
     })
 }
 
@@ -1295,6 +1384,95 @@ mod tests {
         assert!(dir.exists(), "resume must recreate the deleted working dir");
         mgr.set_subtitles(&id, "1\n00:00:01,000 --> 00:00:02,000\nx\n".into(), "srt".into())
             .expect("manifest write into the recreated dir must succeed");
+    }
+
+    #[test]
+    fn suspicious_condense_flags_the_s01e09_stub() {
+        // 24 minutes watched, 3.45 seconds kept, zero lines — the real numbers
+        // that shipped to the library without a word.
+        let msg = suspicious_condense(24 * 60_000, 3_450, 0).expect("must flag");
+        assert!(msg.contains("3.5s"), "says what was kept: {msg}");
+        assert!(msg.contains("24.0 minutes"), "says what was watched: {msg}");
+    }
+
+    #[test]
+    fn suspicious_condense_flags_zero_lines_even_with_some_audio() {
+        // Audio survived but no subtitle line did — still not an episode.
+        assert!(suspicious_condense(20 * 60_000, 3 * 60_000, 0).is_some());
+    }
+
+    #[test]
+    fn suspicious_condense_accepts_normal_ratios() {
+        // 40 min watched → 16 min of dialogue kept: a typical condense.
+        assert!(suspicious_condense(40 * 60_000, 16 * 60_000, 512).is_none());
+        // Sparse-dialogue content: 10% kept is fine.
+        assert!(suspicious_condense(40 * 60_000, 4 * 60_000, 80).is_none());
+    }
+
+    #[test]
+    fn suspicious_condense_ignores_short_tastes() {
+        // Two minutes sampled, little kept — every outcome is plausible; the
+        // ratio test would only produce noise.
+        assert!(suspicious_condense(2 * 60_000, 1_000, 0).is_none());
+    }
+
+    #[test]
+    fn reload_skips_a_working_dir_whose_finish_failed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join(".capture");
+        let mgr = CaptureManager {
+            sessions: Mutex::new(HashMap::new()),
+            activity: Mutex::new(HashMap::new()),
+            root: root.clone(),
+        };
+        // Two on-disk sessions; one's finish failed. Only the healthy one may
+        // come back — resurrecting the failed one is the retry-forever loop
+        // that produced six identical silent takes from one dead session.
+        let failed = mgr.start("dead-ep".into(), None, None, None, None, None, None).unwrap();
+        let healthy = mgr.start("live-ep".into(), None, None, None, None, None, None).unwrap();
+        record_finish_failure(&root.join(&failed), "condense: nothing audible was captured");
+
+        let reborn = CaptureManager {
+            sessions: Mutex::new(HashMap::new()),
+            activity: Mutex::new(HashMap::new()),
+            root: root.clone(),
+        };
+        reborn.reload().unwrap();
+        assert!(reborn.take(&healthy).is_ok(), "healthy session must be recovered");
+        assert!(reborn.take(&failed).is_err(), "failed session must stay dormant");
+    }
+
+    #[test]
+    fn re_watching_clears_the_finish_failure_and_rearms_recovery() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join(".capture");
+        let mgr = CaptureManager {
+            sessions: Mutex::new(HashMap::new()),
+            activity: Mutex::new(HashMap::new()),
+            root: root.clone(),
+        };
+        let id = mgr.start("ep1".into(), None, None, None, None, None, None).unwrap();
+        let dir = root.join(&id);
+        mgr.take(&id).unwrap(); // a finish consumes the session…
+        record_finish_failure(&dir, "disk full");
+        let marker = dir.join(FINISH_FAILED_MARKER);
+        assert!(marker.exists());
+        assert!(
+            std::fs::read_to_string(&marker).unwrap().contains("disk full"),
+            "the marker should say why, for whoever opens the folder"
+        );
+
+        // …and the promised recovery — watching the episode again — resumes
+        // the same working dir and re-arms both finishing and reload.
+        mgr.start("ep1".into(), None, None, None, None, None, None).unwrap();
+        assert!(!marker.exists(), "a fresh start must clear the failure marker");
+        let reborn = CaptureManager {
+            sessions: Mutex::new(HashMap::new()),
+            activity: Mutex::new(HashMap::new()),
+            root: root.clone(),
+        };
+        reborn.reload().unwrap();
+        assert!(reborn.take(&id).is_ok(), "cleared session must be recoverable again");
     }
 
     #[test]

@@ -12,13 +12,19 @@ import { defineConfig } from "vite";
 // SPA shell) — the SW's real jobs are the /drive-audio proxy + episode cache.
 const swVersion = process.env.SW_VERSION ?? String(Date.now());
 
+// Normally dist/ (the deployed build). `SW_OUT_DIR=public` puts it where Vite's
+// DEV server serves it from the root, which is how `dev-local.sh --sw` gets a
+// real service worker in front of a dev session — the only way to exercise the
+// /drive-audio proxy locally, since that path exists nowhere else.
+const outDir = process.env.SW_OUT_DIR ?? "dist";
+
 export default defineConfig({
   define: {
     __PRECACHE_MANIFEST__: JSON.stringify(["/"]),
     __SW_VERSION__: JSON.stringify(swVersion),
   },
   build: {
-    outDir: "dist",
+    outDir,
     emptyOutDir: false, // the main build already populated dist/ — don't wipe it
     rollupOptions: {
       input: fileURLToPath(new URL("../../packages/ui/src/sw.ts", import.meta.url)),

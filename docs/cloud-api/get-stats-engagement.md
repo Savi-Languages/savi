@@ -93,7 +93,9 @@ Note in the example that **one episode appears twice**, as `watch` and as `liste
 
 Sessions with `kind: "ambient"` whose `source` (`ambient:<bundleId>`) matches the user's `engagement.deliberateApps` setting are reported as **`flashcard`** instead — deliberate practice rather than background listening.
 
-The OS tap hears an app; it cannot tell a drill from a playlist, so the user names the deliberate ones. The setting is a **comma-separated string** (the settings store decomposes values into typed scalar leaves and rejects arrays), matched case-insensitively as a **bundle-id prefix**, so `com.rosettastone` covers every app that vendor ships.
+The OS tap hears an app; it cannot tell a drill from a playlist, so the user names the deliberate ones. The setting is a **comma-separated string** (the settings store decomposes values into typed scalar leaves and rejects arrays), matched case-insensitively as a **bundle-id prefix**, so `com.rosettastone` covers every app that vendor ships. The match also sees through the `maccatalyst.` wrapper an iPad app carries on Apple silicon (`maccatalyst.com.rosettastone.totale.companionhd` matches `com.rosettastone`) — 0.45.6.
+
+**Thinking-gap bridging (0.45.6).** Drill apps go quiet while the learner thinks; the daemon closes an ambient run after a minute of silence, so the time between runs used to vanish. For deliberate apps only, gaps of **up to 10 minutes** between consecutive runs of the same app are credited as practice time — synthesized read-time rows (`kind: flashcard`, same `ambient:` provenance, no speech stats), folded like any others. Longer gaps are a separate sitting and stay uncredited. When the list is empty this path is skipped entirely and the read stays on the pre-aggregated rollup.
 
 This is a read-time projection: stored events are never rewritten, so editing the list re-reads existing history rather than migrating it. `topSources` keeps the original `ambient:` provenance, which is how you can still see *which* app the time came from.
 

@@ -105,6 +105,9 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // (synthesis, word detail, stats) follow the same shape.
         .route("/v2/words/{lang}/report", get(routes::get_words_report))
         .route("/v2/words/{lang}/buckets", get(routes::get_words_buckets))
+        // Fold this user+language's projection now, so the first gloss of a
+        // video doesn't pay ~20s for it. See docs/cloud-api/post-words-lang-warm.md.
+        .route("/v2/words/{lang}/warm", post(routes::post_words_warm))
         // Lexical coverage by frequency band (SV-22). Separate from /report,
         // which is a hot path on every gloss decision.
         .route("/v2/words/{lang}/distribution", get(routes::get_words_distribution))

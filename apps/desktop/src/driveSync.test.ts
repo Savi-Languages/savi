@@ -321,6 +321,28 @@ describe("driveSyncCycle skip rules", () => {
     expect(drive.created).toHaveLength(0);
   });
 
+  it("defers the verified-delete while the player has the episode open", async () => {
+    // Reclaiming under an open player leaves it staring at daemon 404s
+    // ("0 lines · 0:00", play errors). Uploads still run — only the
+    // destructive step waits for the user to navigate away.
+    const drive = new FakeDrive();
+    const { fetchFn, calls } = daemonFetch({});
+    const r = await driveSyncCycle(deps({ drive, fetchFn, openEpisodes: () => ["Show/Ep1"] }));
+    expect(r.uploaded).toBe(4);
+    expect(r.deleted).toBe(0);
+    expect(r.keptLocal).toBe(1);
+    expect(r.failed).toBe(0);
+    expect(calls.find((c) => c.method === "DELETE")).toBeUndefined();
+  });
+
+  it("deletes as usual when the open episode is a different one", async () => {
+    const drive = new FakeDrive();
+    const { fetchFn } = daemonFetch({});
+    const r = await driveSyncCycle(deps({ drive, fetchFn, openEpisodes: () => ["Other/Ep9"] }));
+    expect(r.deleted).toBe(1);
+    expect(r.keptLocal).toBe(0);
+  });
+
   it("syncs a just-finished episode immediately — no quiescence window", async () => {
     // Merge-back made early sync safe: a re-capture pulls the cloud copy back
     // in, so waiting 10 minutes buys nothing anymore.

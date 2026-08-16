@@ -26,11 +26,28 @@ createRoot(rootEl).render(<App />);
 // Register the service worker (built by vite.sw.config.ts → dist/sw.js). It
 // powers offline episode playback and the /drive-audio proxy that streams the
 // user's synced Drive audio with the bearer the <audio> element can't set.
-// Dev has no dist/sw.js, so registration is production-only.
-if ("serviceWorker" in navigator && import.meta.env.PROD) {
+//
+// Production always. In dev behind dev-local.sh's flag — set by DEFAULT for
+// web since 0.45.4 (`--no-sw` opts out) — because WITHOUT a service worker the
+// player takes audioSource's drive-blob path (whole file, no ranges), so the
+// entire drive-sw streaming path is unreachable locally. A 206 bug lived there
+// undetected precisely because no local run could ever execute it.
+const devServiceWorker = import.meta.env.VITE_SAVI_DEV_SW === "1";
+
+if ("serviceWorker" in navigator && (import.meta.env.PROD || devServiceWorker)) {
   window.addEventListener("load", () => {
     void navigator.serviceWorker.register("/sw.js").catch((e) => {
       console.warn("[savi] service worker registration failed", e);
     });
   });
+} else if ("serviceWorker" in navigator && import.meta.env.DEV) {
+  // Drop a worker left over from an earlier SW-on run. A service worker
+  // outlives the session that registered it and keeps controlling the origin,
+  // so without this a normal run would silently haunt every later `--no-sw`
+  // one — serving cached shells and proxying /drive-audio against a stale
+  // build.
+  void navigator.serviceWorker
+    .getRegistrations()
+    .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+    .catch(() => {});
 }

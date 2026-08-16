@@ -492,6 +492,10 @@ fn run_loop(
         }
     };
     let mut open: Option<OpenSegment> = None;
+    // Per-recorder, so it spans every segment of one capture: the silence that
+    // matters is "this session has never recorded anything", not "this segment
+    // opened during a quiet moment".
+    let mut silence_watch = crate::silence_watch::SilenceWatch::new();
     let mut last_activity = Instant::now();
     // Last time the CLIENT said anything about segments. Distinct from
     // `last_activity`, which audio chunks also refresh — the tap keeps
@@ -629,6 +633,21 @@ fn run_loop(
                 write_failed = true;
                 break; // as above — the rest of this drain fails the same way
             }
+            // A write that SUCCEEDS can still be recording nothing. A tap
+            // without the system-audio permission delivers perfectly-formed
+            // chunks of zeros, so this is the only place the difference is
+            // visible while the episode can still be saved. Which fault
+            // depends on history: never-audible is the permission story;
+            // audible-then-dead is a tap that died mid-episode (the S01E09
+            // 42 KB stub), where permission advice would be wrong.
+            if silence_watch.observe(&chunk.samples, chunk.sample_rate_hz) {
+                let f = if silence_watch.heard_audio() {
+                    crate::silence_watch::went_silent_fault()
+                } else {
+                    crate::silence_watch::silent_capture_fault()
+                };
+                announce(&f.title.clone(), f.detail);
+            }
         }
         // A failed write ends the segment. Retrying per chunk cannot help — the
         // condition is the disk, not the write — and continuing to hold it open
@@ -708,6 +727,39 @@ mod tests {
             }
             Some(AudioChunk {
                 samples: vec![0.25; 100],
+                sample_rate_hz: 16_000,
+                source_app: Some("com.google.Chrome.helper".into()),
+                captured_at_ms: 0,
+            })
+        }
+    }
+
+    /// Emits well-formed chunks of DIGITAL SILENCE, forever — a Core Audio tap
+    /// created without the system-audio recording permission. It does not fail;
+    /// it succeeds and hands back zeros, which is what made this failure mode
+    /// invisible until an episode was already lost.
+    struct SilentSource {
+        running: bool,
+    }
+
+    impl CaptureSource for SilentSource {
+        fn name(&self) -> &'static str {
+            "silent"
+        }
+        fn start(&mut self) -> Result<(), CaptureError> {
+            self.running = true;
+            Ok(())
+        }
+        fn stop(&mut self) {
+            self.running = false;
+        }
+        fn poll_chunk(&mut self) -> Option<AudioChunk> {
+            if !self.running {
+                return None;
+            }
+            // A full second per poll, so the 30s grace is reached promptly.
+            Some(AudioChunk {
+                samples: vec![0.0; 16_000],
                 sample_rate_hz: 16_000,
                 source_app: Some("com.google.Chrome.helper".into()),
                 captured_at_ms: 0,
@@ -1189,6 +1241,75 @@ mod tests {
 
         // Another capture's id never sees this one's state.
         assert_eq!(engine.open_segment("other"), None);
+        engine.stop("cap1");
+    }
+
+    /// A capture that records SILENCE tells somebody too.
+    ///
+    /// A tap without the system-audio permission does not error — it delivers
+    /// perfectly-formed chunks of zeros. Writes succeed, the manifest records
+    /// real durations, coverage is claimed in full, and the extension shows
+    /// "recording". An episode of "La casa de las flores" was watched and lost
+    /// that way; the first sign of trouble was a dialog about SUBTITLES, after
+    /// the fact.
+    #[test]
+    fn a_capture_that_records_only_silence_raises_a_fault() {
+        let dir = tempfile::tempdir().unwrap();
+        let faults: Arc<Mutex<Vec<crate::CaptureFault>>> = Arc::default();
+        let engine = AudioEngine::new();
+        {
+            let faults = faults.clone();
+            engine.set_fault_sink(Arc::new(move |f| faults.lock().unwrap().push(f)));
+        }
+        engine
+            .start("cap1", Box::new(SilentSource { running: false }), Arc::new(|_, _| {}))
+            .unwrap();
+        assert!(engine
+            .apply_ops(
+                "cap1",
+                1,
+                [EngineOp::Begin { segment_id: "s0".into(), path: dir.path().join("s0.wav") }],
+            )
+            .applied);
+
+        wait_for("the silent-capture fault", || !faults.lock().unwrap().is_empty());
+        std::thread::sleep(Duration::from_millis(120));
+        assert_eq!(faults.lock().unwrap().len(), 1, "one dead tap, one alert");
+        let f = faults.lock().unwrap()[0].clone();
+        assert!(
+            f.detail.contains("no audio is reaching it"),
+            "must say the recorder is getting nothing: {f:?}"
+        );
+        assert!(
+            f.detail.contains("Screen & System Audio Recording"),
+            "must name the actual remedy, not just the symptom: {f:?}"
+        );
+        engine.stop("cap1");
+    }
+
+    /// Real audio must never raise it — a working capture stays silent.
+    #[test]
+    fn a_capture_with_audio_raises_no_silence_fault() {
+        let dir = tempfile::tempdir().unwrap();
+        let faults: Arc<Mutex<Vec<crate::CaptureFault>>> = Arc::default();
+        let engine = AudioEngine::new();
+        {
+            let faults = faults.clone();
+            engine.set_fault_sink(Arc::new(move |f| faults.lock().unwrap().push(f)));
+        }
+        engine
+            .start("cap1", Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
+            .unwrap();
+        assert!(engine
+            .apply_ops(
+                "cap1",
+                1,
+                [EngineOp::Begin { segment_id: "s0".into(), path: dir.path().join("s0.wav") }],
+            )
+            .applied);
+
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(faults.lock().unwrap().is_empty(), "audible capture must not warn");
         engine.stop("cap1");
     }
 

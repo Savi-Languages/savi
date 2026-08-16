@@ -52,7 +52,7 @@ const cargoVersion = (s) => {
 
 /** Crate names of our own workspace members, read from each member's manifest
  *  rather than hardcoded — the directory and the crate name differ (
- *  apps/desktop/src-tauri is the crate `desktop`), and a new member should not
+ *  apps/desktop/src-tauri is the crate `savi`), and a new member should not
  *  need this script edited. Only members that INHERIT the workspace version are
  *  returned; one pinning its own version is not ours to rewrite. */
 const workspaceCrates = () => {

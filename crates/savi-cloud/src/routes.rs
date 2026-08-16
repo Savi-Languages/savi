@@ -1,7 +1,7 @@
 //! HTTP handlers. Sync endpoints store/serve raw events; read endpoints fetch
 //! a user's streams and project them through savi-core's Level-2 functions.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use axum::extract::{Path, Query, State};
@@ -9,7 +9,7 @@ use axum::Json;
 use savi_core::encounter::{LearningAction, TokenEncounter};
 use savi_core::engagement::{
     bucket_over, speech_over, top_sources_over, totals_over, ActivityKind, EngagementBucket,
-    EngagementByKind, SourceTotal, SpeechByKind, DEFAULT_BUCKET_MS,
+    EngagementByKind, EngagementSession, SourceTotal, SpeechByKind, DEFAULT_BUCKET_MS,
 };
 use savi_core::event::now_ms;
 use savi_core::review;
@@ -82,6 +82,86 @@ pub async fn get_words_report(
     // SV-26: the shared fold, not a private replay of the whole history.
     let projections = projections(&state, &user, &lang).await?;
     Ok(Json(savi_core::vocab::report_from_aggs(&projections.aggs)))
+}
+
+/// Whether an ambient bundle id belongs to one of the user's deliberate apps
+/// (case already folded by the callers).
+///
+/// A prefix match — but against the app's REAL reverse-DNS id. An iPad app
+/// running on Apple silicon carries a `maccatalyst.` wrapper
+/// (`maccatalyst.com.rosettastone.totale.companionhd`), and the stats UI's
+/// pretty-printer happens to hide that wrapper — so the user reads
+/// "…Rosettastone Totale Companionhd", lists `com.rosettastone` exactly as the
+/// settings help suggests, and the raw prefix test silently never matched.
+fn is_deliberate_bundle(bundle: &str, deliberate: &[String]) -> bool {
+    let unwrapped = bundle.strip_prefix("maccatalyst.").unwrap_or(bundle);
+    deliberate
+        .iter()
+        .any(|app| bundle.starts_with(app.as_str()) || unwrapped.starts_with(app.as_str()))
+}
+
+/// Longest quiet stretch between two audible runs of a deliberate-practice app
+/// that still counts as the same sitting.
+///
+/// The daemon already credits thinking pauses up to a minute inside a run; a
+/// longer think closes the run and the time between rows vanished. Drill apps
+/// are exactly the apps where that loss is systematic — a Rosetta exercise is
+/// a short prompt, a long think, an answer — so for apps the user has NAMED as
+/// practice, the stats read credits inter-run gaps up to this bound. Ten
+/// minutes: long enough for a hard exercise or a sip of coffee, short enough
+/// that walking away reads as walking away.
+const DELIBERATE_GAP_BRIDGE_MS: i64 = 10 * 60_000;
+
+/// Synthesize practice-time rows for the gaps between consecutive ambient runs
+/// of the user's deliberate apps (see [`DELIBERATE_GAP_BRIDGE_MS`]). Read-time
+/// only — the synthetic rows are folded like any others and never stored, so
+/// changing the list (or this rule) reinterprets history rather than rewriting
+/// it. Gap rows carry no speech stats: nothing was heard in them, and measured
+/// WPM must stay a statement about transcribed speech.
+fn bridge_deliberate_gaps(
+    raw: &[EngagementSession],
+    deliberate: &[String],
+) -> Vec<EngagementSession> {
+    let mut by_source: BTreeMap<&str, Vec<&EngagementSession>> = BTreeMap::new();
+    for s in raw {
+        if s.kind != ActivityKind::Ambient {
+            continue;
+        }
+        let Some(src) = s.source.as_deref() else { continue };
+        let Some(bundle) = src.strip_prefix("ambient:") else { continue };
+        if is_deliberate_bundle(&bundle.to_ascii_lowercase(), deliberate) {
+            by_source.entry(src).or_default().push(s);
+        }
+    }
+
+    let mut out = Vec::new();
+    for (src, mut list) in by_source {
+        list.sort_by_key(|s| s.started_at_ms);
+        for pair in list.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            let gap = b.started_at_ms - a.ended_at_ms;
+            if gap <= 0 || gap > DELIBERATE_GAP_BRIDGE_MS {
+                continue;
+            }
+            out.push(EngagementSession {
+                // Synthetic and read-only — the id never reaches storage; it
+                // only has to be distinct within this response.
+                id: format!("bridge:{src}:{}", a.ended_at_ms),
+                kind: ActivityKind::Flashcard,
+                lang: a.lang.clone(),
+                source: Some(src.to_string()),
+                engaged_ms: gap,
+                started_at_ms: a.ended_at_ms,
+                ended_at_ms: b.started_at_ms,
+                tz_offset_min: a.tz_offset_min,
+                speaking_ms: None,
+                spoken_token_count: None,
+                gloss_mode: None,
+                created_at_ms: a.ended_at_ms,
+            });
+        }
+    }
+    out
 }
 
 /// The user's deliberate-practice app list, lowercased.
@@ -194,10 +274,18 @@ pub async fn get_stats_engagement(
                 continue;
             };
             let bundle = bundle.to_ascii_lowercase();
-            if deliberate.iter().any(|app| bundle.starts_with(app.as_str())) {
+            if is_deliberate_bundle(&bundle, &deliberate) {
                 s.kind = ActivityKind::Flashcard;
             }
         }
+
+        // Thinking-time bridging needs the gaps BETWEEN sessions, which the
+        // rollup above deliberately erased — so this one case re-reads raw
+        // rows. Only when apps are actually named: the un-named path keeps the
+        // rollup's transfer savings untouched.
+        let raw =
+            state.store.sessions(&user, q.lang.as_deref(), q.from_ms, q.to_ms).await?;
+        sessions.extend(bridge_deliberate_gaps(&raw, &deliberate));
     }
 
     Ok(Json(EngagementReport {
@@ -355,6 +443,49 @@ pub async fn get_words_buckets(
     // SV-26: the shared fold, not a private replay of the whole history.
     let projections = projections(&state, &user, &lang).await?;
     Ok(Json(BucketsResponse { buckets: savi_core::vocab::buckets_from_aggs(&projections.aggs) }))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WarmResponse {
+    pub ok: bool,
+    /// Whether the projection was ALREADY warm when this call arrived. The
+    /// diagnostic that matters: it answers "is the cold start fixed?" by
+    /// looking rather than guessing.
+    pub cached: bool,
+    /// Lemmas in the folded projection — a cheap sanity check that the fold
+    /// found real data rather than an empty log.
+    pub lemmas: usize,
+    pub folded_at_ms: i64,
+}
+
+/// `POST /v2/words/{lang}/warm` — fold this user+language's Level-2 projection
+/// now, so the next reader doesn't pay for it.
+///
+/// Exists because `POST /v2/gloss` is called once per subtitle line and the
+/// FIRST one used to eat the whole cold fold (~20s against a remote Postgres),
+/// which is longer than the extension's 8s budget. The extension fires this
+/// once per video bind instead. Deliberately returns no projection data: the
+/// caller wants the side effect, not the payload.
+///
+/// In the `words` namespace rather than under `gloss` because the projection it
+/// warms is shared by review, stats and words. POST rather than GET because it
+/// performs work and must not be cached in between.
+pub async fn post_words_warm(
+    State(state): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Path(lang): Path<String>,
+) -> ApiResult<Json<WarmResponse>> {
+    let lang = base_lang(&lang);
+    // Probed BEFORE the fold, or it would always report `true`.
+    let cached = state.deck_cache.get(&user, &lang, now_ms()).is_some();
+    let projections = projections(&state, &user, &lang).await?;
+    Ok(Json(WarmResponse {
+        ok: true,
+        cached,
+        lemmas: projections.aggs.len(),
+        folded_at_ms: projections.folded_at_ms,
+    }))
 }
 
 #[derive(Serialize, Clone)]
@@ -909,6 +1040,35 @@ pub(crate) async fn projections(
         // means a read paid for something.
         return Ok(cached);
     }
+    // DETACHED, and that is the whole point. Everything below used to run inline
+    // in the request future, so a client that gave up — the extension aborts a
+    // gloss fetch at 8s — dropped the handler mid-fold and `deck_cache.put`
+    // never ran. The next line restarted the same ~20s fold and died the same
+    // way, so a cold cache could never be warmed and glossing stayed broken
+    // until the process was restarted. `tokio::spawn` decouples the WORK from
+    // the WAITER: dropping a JoinHandle detaches its task rather than aborting
+    // it, so an abandoned request still leaves a published fold for the next
+    // one. Same reasoning as the `persist` spawn at the bottom of the fold.
+    //
+    // The trade this spends: a disconnecting client can no longer shed the
+    // work behind its own request, since the spawned task keeps running
+    // regardless of whether anyone is still waiting on it. Deliberate at this
+    // scale (single-flight per key, two users) — flagged here so a heavier
+    // fold added behind this seam later doesn't inherit it by accident.
+    let (bg_state, bg_user, bg_lang) = (state.clone(), user.to_string(), lang.to_string());
+    tokio::spawn(async move { build_projections(&bg_state, &bg_user, &bg_lang).await })
+        .await
+        .map_err(|e| ApiError::internal(format!("projection fold panicked: {e}")))?
+}
+
+/// The expensive half of [`projections`], run on its own task so no caller's
+/// lifetime can cancel it. Single-flighted: whoever arrives second waits on the
+/// build lock and then finds the winner's fold already published.
+async fn build_projections(
+    state: &Arc<AppState>,
+    user: &str,
+    lang: &str,
+) -> Result<Arc<crate::deck_cache::Projections>, ApiError> {
     // SINGLE-FLIGHT. The Words tab fires several requests at once and each one
     // missed the cache independently — two concurrent 209-second folds of the
     // same 41,608 events, then two persists corrupting each other. Whoever

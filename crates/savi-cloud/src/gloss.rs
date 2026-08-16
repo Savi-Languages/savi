@@ -72,8 +72,15 @@ pub enum GlossSkip {
     /// Its LEMMA is a function word, so savi-core drops it and it can never
     /// enter review. Labelling it forever would be a dead end.
     FunctionWord,
-    /// No analyzer for this language, or the token isn't a word at all.
+    /// The token isn't a word of the analyzed line at all.
     Untokenized,
+    /// savi has no analyzer for the REQUESTED LANGUAGE — nothing on this line
+    /// (or any line) can be decided. Split out of `untokenized` after a stale
+    /// "fr" target language glossed half an episode as all-"untokenized"
+    /// (2026-08-11): a whole-request condition reported per-word looked like
+    /// per-word noise, and the one string that named the real problem was
+    /// never sent.
+    NoAnalyzer,
 }
 
 #[derive(Serialize)]
@@ -151,19 +158,39 @@ pub async fn post_gloss(
     let threshold = gloss_threshold(&state, &user).await;
     let now = savi_core::event::now_ms();
 
+    // No analyzer for the language ⇒ say exactly that, for every word, and
+    // skip the projection fold entirely. This is a whole-request verdict
+    // ("fr" isn't supported, or a stale language setting), not a property of
+    // any word — reporting it as `untokenized` once cost half an episode of
+    // silent unglossed lines before anyone could see why.
+    let Some(analyzer) = state.analyzers.get(&lang) else {
+        return Ok(Json(GlossResponse {
+            words: body
+                .words
+                .iter()
+                .map(|word| GlossWord {
+                    word: word.clone(),
+                    lemma: None,
+                    skip: Some(GlossSkip::NoAnalyzer),
+                    proficiency: None,
+                    gloss: None,
+                })
+                .collect(),
+            threshold,
+            generated_at: now,
+        }));
+    };
+
     // Analyze the LINE, not each word alone: an analyzer that uses context
     // (Japanese) needs it, and it costs one pass instead of N.
-    let analyzed: HashMap<String, (String, bool)> = match state.analyzers.get(&lang) {
-        Some(analyzer) => analyzer
-            .analyze(&body.line)
-            .into_iter()
-            .map(|t| {
-                let reportable = t.is_reportable();
-                (t.surface.to_lowercase(), (t.lemma, reportable))
-            })
-            .collect(),
-        None => HashMap::new(),
-    };
+    let analyzed: HashMap<String, (String, bool)> = analyzer
+        .analyze(&body.line)
+        .into_iter()
+        .map(|t| {
+            let reportable = t.is_reportable();
+            (t.surface.to_lowercase(), (t.lemma, reportable))
+        })
+        .collect();
 
     // Both Level-2 signals, from ONE cached fold (SV-26 — this endpoint is
     // called per subtitle line, so re-folding the history here would be ~900

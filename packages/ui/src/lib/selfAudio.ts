@@ -70,7 +70,16 @@ export class SelfAudioReporter {
 
 /** The app-wide reporter, pointed at the local daemon. */
 export const selfAudio = new SelfAudioReporter({
-  post: (playing) => daemonApi.postJson("/v2/ambient/self-audio", { playing }),
+  // Only when a daemon is actually configured. On the web host there is no
+  // daemon and no ambient capture to suppress — and an unconfigured client
+  // falls back to the PAGE origin, so every ping became a
+  // `POST /v2/ambient/self-audio` 404 against the cloud. Harmless (rejections
+  // are swallowed), but the console spam sat right next to a real playback
+  // bug and got blamed for it.
+  post: (playing) =>
+    daemonApi.hasBaseUrl
+      ? daemonApi.postJson("/v2/ambient/self-audio", { playing })
+      : Promise.resolve(),
 });
 
 /** Declare Savi-produced sound in progress; call the result when it stops. */

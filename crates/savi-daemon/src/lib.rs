@@ -33,6 +33,7 @@ mod enrichment;
 pub mod episode_store;
 pub mod kanji;
 pub mod recap;
+pub mod silence_watch;
 pub mod stats;
 pub mod store;
 pub mod synthesis;
@@ -163,6 +164,11 @@ pub struct AppState {
     /// desktop shell (see [`AppState::set_fault_sink`]); unset in tests and in
     /// a headless daemon, where the message only reaches stderr.
     fault_sink: std::sync::OnceLock<FaultSink>,
+    /// Where suspicious-but-not-fatal capture diagnostics go (see
+    /// [`CaptureWarning`]). Installed by the desktop shell, which relays them
+    /// to the webview for a console.error + an analytics event; unset in tests
+    /// and headless, where stderr is the whole audience.
+    warn_sink: std::sync::OnceLock<WarnSink>,
 }
 
 /// A capture failure the user has to know about, phrased for them rather than
@@ -185,6 +191,32 @@ pub struct CaptureFault {
 /// Announces a [`CaptureFault`] to the user. The desktop shell shows a native
 /// error dialog and bounces the dock icon.
 pub type FaultSink = Arc<dyn Fn(CaptureFault) + Send + Sync>;
+
+/// A suspicious-but-not-fatal capture diagnostic: something completed, and its
+/// result looks wrong enough that it must be VISIBLE — in the console and in
+/// the analytics stream — without interrupting anyone with a dialog. Born from
+/// the 42 KB "episode": a 24-minute watch condensed to 3.45 seconds and
+/// shipped, and the number that proved it (`keptDurationMs: 3450`) was sitting
+/// unread in a response nobody logged.
+///
+/// `message` is for humans and may name the episode; the webview logs it via
+/// `console.error` only. `code` + `properties` are what reach analytics —
+/// codes and numbers, never titles (hard constraint #2; see
+/// packages/ui/src/lib/analytics.ts).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptureWarning {
+    /// Machine code for the analytics event, e.g. `condense_suspicious`.
+    pub code: String,
+    /// The human console line.
+    pub message: String,
+    /// Identifier-free numbers for the analytics event.
+    pub properties: serde_json::Value,
+}
+
+/// Relays a [`CaptureWarning`] toward the analytics stream (the desktop shell
+/// forwards it to the webview as a Tauri event).
+pub type WarnSink = Arc<dyn Fn(CaptureWarning) + Send + Sync>;
 
 /// A full disk fails EVERY write, and the tap delivers audio continuously — so
 /// the raw fault rate is tens per second. One alert per this window; the rest
@@ -251,6 +283,22 @@ impl AppState {
         eprintln!("savi: CAPTURE FAULT — {}: {}", fault.title, fault.detail);
         if let Some(sink) = self.fault_sink.get() {
             sink(fault);
+        }
+    }
+
+    /// Install the diagnostics relay (see [`CaptureWarning`]). Idempotent;
+    /// first call wins. No rate limiting: warnings fire per finished capture,
+    /// not per audio chunk.
+    pub fn set_warn_sink(&self, sink: WarnSink) {
+        let _ = self.warn_sink.set(sink);
+    }
+
+    /// Announce a capture warning. Always logged; relayed toward analytics
+    /// only when a shell has installed a sink.
+    pub fn report_warning(&self, warning: CaptureWarning) {
+        eprintln!("savi: CAPTURE WARNING [{}] — {}", warning.code, warning.message);
+        if let Some(sink) = self.warn_sink.get() {
+            sink(warning);
         }
     }
 
@@ -361,6 +409,7 @@ impl AppState {
             browser_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
             self_audio_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
             fault_sink: Default::default(),
+            warn_sink: Default::default(),
         }))
     }
 
@@ -2647,6 +2696,10 @@ async fn finish_capture_session(
     let transcript = session.subtitles.clone();
     let episode_id = session.episode_id.clone();
     let session_dir = session.dir.clone();
+    // What a failure dialog calls this capture. Title over id: the id can be a
+    // platform number ("netflix_80220473") or, on bad days, a placeholder — and
+    // an unnamed fault gets pinned on whatever episode the user touched last.
+    let display_name = session.title.clone().unwrap_or_else(|| episode_id.clone());
 
     let library = state.config.library_dir.clone();
     let result = tokio::task::spawn_blocking(move || capture::finish_session(session, &library))
@@ -2655,6 +2708,27 @@ async fn finish_capture_session(
     match result {
         Ok(output) => {
             capture::reclaim_working_dir(&manager, capture_id, &session_dir);
+            // The 42 KB-stub check: a finish whose kept audio is absurd for
+            // what was watched succeeded MECHANICALLY while failing the user.
+            // Say so everywhere the numbers travel — stderr, the analytics
+            // relay, and the finish response (so the extension's console names
+            // it in the browser where the user actually is).
+            let suspicious = capture::suspicious_condense(
+                output.covered_ms,
+                output.condense.kept_duration_ms,
+                output.condense.total_lines,
+            );
+            if let Some(why) = &suspicious {
+                state.report_warning(CaptureWarning {
+                    code: "condense_suspicious".into(),
+                    message: format!("\"{display_name}\": {why}"),
+                    properties: serde_json::json!({
+                        "coveredMs": output.covered_ms,
+                        "keptMs": output.condense.kept_duration_ms,
+                        "totalLines": output.condense.total_lines,
+                    }),
+                });
+            }
             Ok(serde_json::json!({
                 // Relative library id `<show>/<episode>` — what the library API
                 // now addresses this episode by (not the flat file stem).
@@ -2662,6 +2736,8 @@ async fn finish_capture_session(
                 "segmentsStitched": output.segments_stitched,
                 "totalLines": output.condense.total_lines,
                 "keptDurationMs": output.condense.kept_duration_ms,
+                "coveredMs": output.covered_ms,
+                "condenseWarning": suspicious,
             }))
         }
         Err(capture::CaptureError::NoSegments) => {
@@ -2696,12 +2772,18 @@ async fn finish_capture_session(
             // only signal is a toast in a browser tab the user has probably
             // already closed. Stitching writes the take and the deliverable, so
             // a full disk lands here as readily as it does mid-capture.
+            //
+            // The marker keeps this failure from RECURRING: without it, reload
+            // resurrects the session on every daemon start and the orphan
+            // sweeper re-runs this same finish — same failure, same dialog —
+            // 90 idle minutes later, indefinitely.
+            capture::record_finish_failure(&session_dir, &e.to_string());
             state.report_fault(CaptureFault {
-                title: "Savi couldn't save this episode".into(),
+                title: format!("Savi couldn't save \"{display_name}\""),
                 detail: format!(
                     "The recording finished but could not be written to your library ({e}). \
-                     The captured audio is still in Savi's working folder, so freeing space and \
-                     watching the episode again will recover it — but it is not in your library \
+                     The captured audio is still in Savi's working folder; watching the \
+                     episode again resumes it and retries — but it is not in your library \
                      yet.",
                 ),
             });

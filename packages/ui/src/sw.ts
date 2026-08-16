@@ -26,6 +26,7 @@
 // hash; activate deletes stale shell caches but NEVER episode caches.
 
 import { driveAudioFileId } from "./lib/driveAudioPath";
+import { driveAudioHeaders, planDriveRange, upstreamRangeHeader } from "./lib/driveRange";
 import { audioPath, episodeCacheName, matchByPathname, sidecarPath } from "./lib/episodeCache";
 import { buildRangeResponse } from "./lib/rangeResponse";
 
@@ -141,27 +142,73 @@ sw.addEventListener("fetch", (event) => {
   event.respondWith(networkFirstShell(request));
 });
 
+/** Drive file sizes, memoized per worker lifetime. Needed because a 206 must
+ *  state the total (`bytes start-end/TOTAL`) and the media response cannot get
+ *  it from upstream — see lib/driveRange.ts. Only successes are cached, so a
+ *  transient metadata failure retries on the next request rather than pinning
+ *  the file to "unknown size" for the life of the worker. */
+const driveSizes = new Map<string, number>();
+
+async function driveFileSize(
+  fileId: string,
+  auth: Record<string, string>,
+): Promise<number | null> {
+  const memo = driveSizes.get(fileId);
+  if (memo !== undefined) return memo;
+  try {
+    const res = await fetch(
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=size`,
+      { headers: auth },
+    );
+    if (!res.ok) return null;
+    const body = (await res.json()) as { size?: unknown };
+    const size = Number(body.size);
+    if (!Number.isFinite(size) || size <= 0) return null;
+    driveSizes.set(fileId, size);
+    return size;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Drive media proxy. The token rides ONLY as an Authorization header here (never
  * a query string — a token in a URL leaks into logs/history); the <audio>
- * element requests the token-free /drive-audio/<id> URL, and this adds the
- * bearer + forwards the Range header, streaming Drive's 200/206 straight
- * through. 401 when the page hasn't primed a token yet (it re-primes + retries).
+ * element requests the token-free /drive-audio/<id> URL. 401 when the page
+ * hasn't primed a token yet (it re-primes + retries).
+ *
+ * The response is built from scratch, NOT cloned from Drive's: `Content-Range`
+ * is invisible on a cross-origin response, so cloning shipped a 206 that had
+ * lost it and <audio> refused the source. See lib/driveRange.ts.
  */
 async function serveDriveAudio(request: Request, fileId: string): Promise<Response> {
   if (!driveToken) {
     return new Response("drive token not primed", { status: 401 });
   }
-  const headers: Record<string, string> = { authorization: `Bearer ${driveToken}` };
-  const range = request.headers.get("range");
+  const auth: Record<string, string> = { authorization: `Bearer ${driveToken}` };
+  const total = await driveFileSize(fileId, auth);
+  const plan = planDriveRange(request.headers.get("range"), total);
+
+  if (plan.kind === "unsatisfiable") {
+    return new Response(null, { status: 416, headers: { "content-range": `bytes */${plan.total}` } });
+  }
+
+  const headers = { ...auth };
+  const range = upstreamRangeHeader(plan);
   if (range) headers.range = range;
   const upstream = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`;
   const res = await fetch(upstream, { headers });
-  // Force the media MIME (Drive may report application/octet-stream, which
-  // WebKit's <audio> rejects); preserve status (200/206) and range headers.
-  const out = new Headers(res.headers);
-  out.set("content-type", "audio/mp4");
-  return new Response(res.body, { status: res.status, statusText: res.statusText, headers: out });
+  if (res.status !== 200 && res.status !== 206) {
+    return new Response(`drive audio ${res.status}`, { status: res.status });
+  }
+
+  // Drive may ignore the Range and answer 200 with the whole file; describe what
+  // actually came back, never what we asked for.
+  const served = plan.kind === "range" && res.status === 206 ? plan : ({ kind: "full" } as const);
+  return new Response(res.body, {
+    status: served.kind === "range" ? 206 : 200,
+    headers: driveAudioHeaders(served, total),
+  });
 }
 
 /**

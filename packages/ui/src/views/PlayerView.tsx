@@ -10,6 +10,7 @@ import { useEngagementClock } from "../lib/useEngagementClock";
 import { PlaybackTracker } from "../lib/playbackTracker";
 import { SpeechAccumulator } from "../lib/speechStats";
 import { holdSelfAudio } from "../lib/selfAudio";
+import { markEpisodeOpen } from "../lib/openEpisodes";
 import { skipTarget, useCondensedPlayback } from "../lib/condensedPlayback";
 import { resumePositionMs } from "../lib/playbackPosition";
 import { wordClass } from "../lib/annotation";
@@ -89,6 +90,11 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     audibleRef.current = null;
   };
   useEffect(() => releaseAudible, []);
+  // Hold the audio-sync reclaim off while this episode is on screen: the
+  // upload loop's verified-delete otherwise removes the local files UNDER the
+  // open player (sidecar refetch 404s, "0 lines · 0:00", play errors). The
+  // next sync cycle after navigating away reclaims the space as usual.
+  useEffect(() => markEpisodeOpen(episode.id), [episode.id]);
   // Speech played since the last engagement flush (SV-30 measured WPM). Fed
   // by the same tracker callback that emits heard-encounters, so "speech the
   // user heard" means the same thing in both streams.
