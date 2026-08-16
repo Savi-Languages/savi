@@ -573,6 +573,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/ingest", post(post_ingest))
         .route("/v2/ingest/youtube", post(post_ingest_youtube))
         .route("/v2/capture/start", post(post_capture_start))
+        .route("/v2/capture/state", get(get_capture_state))
         .route(
             "/v2/capture/chunk",
             post(post_capture_chunk).layer(axum::extract::DefaultBodyLimit::max(32 * 1024 * 1024)),
@@ -2393,6 +2394,26 @@ fn segment_close_reporter(library_dir: &std::path::Path, capture_id: String) -> 
 /// characters `valid_id` rejects. We only reject the trivially empty case;
 /// `safe()` makes it filesystem-safe for the working dir, and the final
 /// library id is derived from the sanitized show/title at finish.
+/// The captures the daemon currently has open.
+///
+/// The daemon is the only authority on this and, until now, the only one that
+/// could not be asked. It ends captures unilaterally — the orphan sweeper reaps
+/// any session nobody is feeding — so a client's own bookkeeping is a guess
+/// that silently rots. The extension's guess rotting is what produced "a savi
+/// capture is already running" for a capture that had been finished hours
+/// earlier, unrecoverable without closing the tab.
+///
+/// Read-only, cheap (a lock and a clone), and safe to poll.
+async fn get_capture_state(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    let manager = capture::CaptureManager::global(&state.config.library_dir);
+    let active: Vec<serde_json::Value> = manager
+        .active_sessions()
+        .into_iter()
+        .map(|(capture_id, episode_id)| serde_json::json!({ "captureId": capture_id, "episodeId": episode_id }))
+        .collect();
+    Json(serde_json::json!({ "active": active }))
+}
+
 async fn post_capture_start(
     State(state): State<Arc<AppState>>,
     Json(body): Json<CaptureStartBody>,
