@@ -1,9 +1,9 @@
 # Third-party data — licences and shipping obligations
 
-Savi vendors four linguistic datasets. **Every one of them requires
+Savi vendors eight linguistic datasets. **Every one of them requires
 attribution**, and none of that attribution is currently visible to a user.
 That is fine while this is a two-person tool and not fine the day a build is
-distributed — hence this page: one checklist, rather than four attribution
+distributed — hence this page: one checklist, rather than eight attribution
 files nobody re-reads.
 
 Each file also carries its own `*-ATTRIBUTION.md` next to it, which stays the
@@ -25,6 +25,16 @@ authoritative record of provenance and of what was changed. This page is the
 | [`crates/savi-core/data/lemmatization-es.txt`](../crates/savi-core/data/LEMMATIZATION-ES-ATTRIBUTION.md) | Spanish analyzer (form → lemma) | **ODbL v1.0** | Attribution; share-alike **only if the database itself is modified and redistributed**. We consume it verbatim, so share-alike is not triggered today. |
 | [`crates/savi-core/data/frequency-es.txt`](../crates/savi-core/data/FREQUENCY-ES-ATTRIBUTION.md) | Coverage-by-frequency-band chart; **Spanish lemma disambiguation** (0.25.0) | **CC BY-SA 4.0** | Attribution **and** share-alike. Our file is an adaptation (top 20k lines, count column dropped), so it carries CC BY-SA 4.0 itself and must be offered under the same terms if redistributed. |
 | [`crates/savi-cloud/data/supersense-es.tsv`](../crates/savi-cloud/data/SUPERSENSE-ES-ATTRIBUTION.md) | "Where your words come from" domains | **CC BY 3.0** (MCR Spanish WordNet, via OMW) + **WordNet 3.0 licence** (Princeton) | Attribution for both. The MCR half states CC BY 3.0 in its own header. The Princeton half is BSD-style and requires its copyright notice be retained. |
+| [`crates/savi-core/data/lemmatization-fr.txt`](../crates/savi-core/data/LEMMATIZATION-FR-ATTRIBUTION.md) | French analyzer (form → lemma), 0.47.0 | **ODbL v1.0** | Same as the Spanish table: attribution; share-alike dormant because we consume it verbatim. |
+| [`crates/savi-core/data/lemmatization-de.txt`](../crates/savi-core/data/LEMMATIZATION-DE-ATTRIBUTION.md) | German analyzer (form → lemma), 0.47.0 | **ODbL v1.0** | Attribution. **The file on disk stays verbatim**; German's noun capitalization is folded in memory at load, not written back — doing it on disk would make ours a *modified* database and trigger share-alike. |
+| [`crates/savi-core/data/frequency-fr.txt`](../crates/savi-core/data/FREQUENCY-FR-ATTRIBUTION.md) | Coverage bands; French lemma disambiguation, 0.47.0 | **CC BY-SA 4.0** | Attribution **and** share-alike — same adaptation as the Spanish list (top 20k lines, count column dropped), so the file carries CC BY-SA 4.0 itself. |
+| [`crates/savi-core/data/frequency-de.txt`](../crates/savi-core/data/FREQUENCY-DE-ATTRIBUTION.md) | Coverage bands; German lemma disambiguation, 0.47.0 | **CC BY-SA 4.0** | As above. |
+| [`crates/savi-cloud/data/supersense-fr.tsv`](../crates/savi-cloud/data/SUPERSENSE-FR-ATTRIBUTION.md) | "Where your words come from" domains (French), 0.47.0 | **CeCILL-C** (WOLF, via OMW) + **WordNet 3.0 licence** (Princeton) | Attribution for both. **CeCILL-C is a new licence family here** — a French copyleft-for-components licence: modified versions of *the database* must stay CeCILL-C, but using it as an input to a separate work does not propagate. We do not modify it. |
+
+There is deliberately **no German supersense map**: German has no wordnet in
+OMW's `.tab` distribution, and the open alternative (OdeNet, CC BY-SA 4.0)
+ships WN-LMF XML keyed on the Interlingual Index rather than WordNet 3.0
+offsets. See `SUPERSENSE-FR-ATTRIBUTION.md`.
 
 ## Draft notice text
 
@@ -52,10 +62,22 @@ Savi includes the following third-party data:
   Modified: joined against WordNet 3.0 lexicographer files to yield one
   semantic domain per lemma.
 
+• WOLF (Wordnet Libre du Français) — © Benoît Sagot, via the Open
+  Multilingual Wordnet
+  http://alpage.inria.fr/~sagot/wolf-en.html — https://github.com/omwn/omw-data
+  CeCILL-C — https://cecill.info/licences/Licence_CeCILL-C_V1-en.html
+  Modified: joined against WordNet 3.0 lexicographer files to yield one
+  semantic domain per lemma.
+
 • WordNet 3.0 — © 2006 Princeton University
   https://wordnet.princeton.edu/
   WordNet 3.0 License (BSD-style)
 ```
+
+The Lemmatization Lists and FrequencyWords entries each cover three languages
+(Spanish, French, German) from the same upstream project under the same
+licence, so one notice per project is enough — but the *modification* statement
+must stay accurate for every file it covers.
 
 ## Notes for whoever ships this
 
@@ -82,6 +104,14 @@ Savi includes the following third-party data:
   runtime is what avoids that — the same reasoning as the bullet above, and the
   reason the disambiguator must not be "optimized" into a build step without a
   licence review.
-- **Adding a language adds obligations.** Japanese will need its own analyzer
-  data and, if the coverage chart follows, its own frequency source. Add a row
-  here in the same commit that vendors the file.
+- **Adding a language adds obligations.** French and German (0.47.0) each added
+  a lemma table and a frequency list; French added a supersense map under a
+  licence family — CeCILL-C — that no other file here uses. Japanese still has
+  no frequency source of its own. Add a row here in the same commit that
+  vendors the file.
+- **Case folding belongs in the loader, not in the file.** German's form→lemma
+  table capitalizes every noun, which the analyzer must fold to look anything
+  up. Folding it on disk would make our copy a modified ODbL database and wake
+  the share-alike obligation; folding it in memory at load costs one allocation
+  and keeps the obligation dormant. The same instinct as the exceptions-map
+  bullet above — transform in code, never in the vendored bytes.

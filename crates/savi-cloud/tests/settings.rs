@@ -148,3 +148,61 @@ async fn rejects_bad_keys_and_oversized_values() {
         send(&app, put("leon", "ok-key", serde_json::json!({"value": big, "updatedAtMs": 1}))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
+
+/// A DOTTED top-level key does not come back under the key it was written with.
+///
+/// SV-16 stores a value as one row per scalar leaf, keyed by dotted path, and
+/// regroups leaves by their FIRST dotted segment. So `privacy.captureConsent`
+/// writes leaves under the top key `privacy` and reads back nested — a client
+/// asking for `settings["privacy.captureConsent"]` finds nothing at all.
+///
+/// That is exactly how the capture-consent disclosure came to reappear on every
+/// startup: the write succeeded, the read looked in a place that never exists,
+/// so the account always read as "never accepted" (founder report). Pinned here
+/// because it is a property of the STORE, and the client-side test that faked
+/// this endpoint could not see it — it asserted the shape its author assumed.
+#[tokio::test]
+async fn a_dotted_top_level_key_reads_back_nested_not_flat() {
+    let app = app();
+    let value = serde_json::json!({"acceptedAtMs": 1_700_000_000_000i64, "version": 1});
+
+    let (status, _) = send(
+        &app,
+        put("leon", "privacy.captureConsent", serde_json::json!({"value": value, "updatedAtMs": 100})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (_, all) = send(&app, get("leon")).await;
+    assert!(
+        all["settings"]["privacy.captureConsent"].is_null(),
+        "the dotted key is NOT a key of the settings map: {all}"
+    );
+    assert_eq!(
+        all["settings"]["privacy"]["value"]["captureConsent"], value,
+        "it landed nested under its first segment instead: {all}"
+    );
+}
+
+/// The flat key the consent record actually uses round-trips intact, including
+/// a millisecond timestamp — which must come back a NUMBER, since the client
+/// rejects the record (and re-asks) if the type changed in the store.
+#[tokio::test]
+async fn the_capture_consent_record_roundtrips_under_a_flat_key() {
+    let app = app();
+    let value = serde_json::json!({"acceptedAtMs": 1_786_000_000_000i64, "version": 1});
+
+    let (status, _) = send(
+        &app,
+        put("leon", "captureConsent", serde_json::json!({"value": value, "updatedAtMs": 100})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (_, all) = send(&app, get("leon")).await;
+    let stored = &all["settings"]["captureConsent"]["value"];
+    assert_eq!(stored, &value, "read back under the key it was written with: {all}");
+    assert!(stored["acceptedAtMs"].is_i64(), "still a number, not text: {stored}");
+    assert_eq!(stored["version"], 1);
+}
+

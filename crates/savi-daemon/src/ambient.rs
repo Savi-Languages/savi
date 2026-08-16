@@ -544,7 +544,7 @@ pub fn start_ambient_engine(
                 // into word rows nobody will ever look at — the language
                 // selector hides them, but they are still stored, and still
                 // transcribed from the user's surroundings.
-                if !state.config.ambient_langs.iter().any(|l| l == &lang) {
+                if !state.ambient_lang_allowed(&lang) {
                     continue;
                 }
                 let Some(analyzer) = state.analyzers.get(&lang) else {
@@ -718,14 +718,16 @@ mod tests {
     }
 
     #[test]
-    fn default_ambient_langs_exclude_english_but_keep_both_dogfood_languages() {
+    fn default_ambient_langs_exclude_english_but_keep_every_supported_language() {
         // English has an analyzer, so without an explicit list every English
         // podcast near the machine became stored word rows. Dropping the
         // language somebody IS studying would be the worse failure, so the
-        // default keeps both es and ja.
+        // default keeps every language savi can analyze except English — and
+        // the webview narrows it to the studied one once it can sign in.
         let langs = crate::default_ambient_langs();
-        assert!(langs.contains(&"es".to_string()));
-        assert!(langs.contains(&"ja".to_string()));
+        for supported in ["es", "ja", "fr", "de"] {
+            assert!(langs.contains(&supported.to_string()), "{supported} missing");
+        }
         assert!(!langs.contains(&"en".to_string()));
     }
 
@@ -986,6 +988,7 @@ mod tests {
         Arc::new(crate::AppState {
             store: Mutex::new(store),
             analyzers: savi_core::analyzer::AnalyzerRegistry::new(),
+            ambient_langs: std::sync::RwLock::new(config.ambient_langs.clone()),
             config,
             trust: crate::auth_jwt::TrustState::default(),
             audio_engine: crate::capture_audio::AudioEngine::new(),

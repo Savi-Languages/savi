@@ -7,7 +7,7 @@ edition.workspace = true
 [dependencies]
 axum = "0.8.9"
 axum-server = { version = "0.8.0", features = ["tls-rustls"] }
-savi-core = { path = "../savi-core", features = ["ja"] }
+savi-core = { path = "../savi-core", features = ["ja", "fr", "de"] }
 # Account-JWT verification (auth_jwt): same crate + major as savi-cloud so the
 # two verifiers behave identically.
 jsonwebtoken = "9"

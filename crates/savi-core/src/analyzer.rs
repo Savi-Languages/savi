@@ -107,9 +107,18 @@ fn build_analyzer(lang: &str) -> Option<Arc<dyn Analyzer>> {
     match lang {
         #[cfg(feature = "ja")]
         "ja" => JaAnalyzer::new().ok().map(|a| Arc::new(a) as Arc<dyn Analyzer>),
-        // Spanish is a first dogfood language (Leon). No feature gate: the
-        // analyzer is a few KB of stopwords, not a 50 MB dictionary.
+        // Spanish is a first dogfood language (Leon). No feature gate, for
+        // historical reasons: it predates the per-language data features and
+        // every consumer enables it anyway.
         "es" => Some(Arc::new(es::EsAnalyzer) as Arc<dyn Analyzer>),
+        // French and German (SV-33). Feature-gated like `ja` because their
+        // vendored tables are ~13 MB of `include_str!` between them, and the
+        // point of the gates is to keep the default `cargo test -p savi-core`
+        // loop light. Both are enabled in savi-daemon and savi-cloud.
+        #[cfg(feature = "fr")]
+        "fr" => Some(Arc::new(fr::FrAnalyzer) as Arc<dyn Analyzer>),
+        #[cfg(feature = "de")]
+        "de" => Some(Arc::new(de::DeAnalyzer) as Arc<dyn Analyzer>),
         // English exists for ambient exposure: system audio whose detected
         // language is English still counts as (English) word exposure.
         "en" => Some(Arc::new(en::EnAnalyzer) as Arc<dyn Analyzer>),
@@ -117,12 +126,19 @@ fn build_analyzer(lang: &str) -> Option<Arc<dyn Analyzer>> {
     }
 }
 
+mod dict_backed;
+
 pub use en::EnAnalyzer;
 pub use es::EsAnalyzer;
+#[cfg(feature = "de")]
+pub use de::DeAnalyzer;
+#[cfg(feature = "fr")]
+pub use fr::FrAnalyzer;
 
 mod es {
+    use super::dict_backed::{self, LemmaTable, Spec};
     use super::{AnalyzedToken, Analyzer};
-    use std::collections::{HashMap, HashSet};
+    use std::collections::HashSet;
     use std::sync::OnceLock;
 
     /// Spanish analyzer with DICTIONARY-BACKED lemmatization: Unicode-letter
@@ -141,266 +157,57 @@ mod es {
     /// (~40 MB resident once loaded; zero-copy slices into the static text).
     ///
     /// The dictionary maps 5,877 forms to MORE THAN ONE lemma and offers no
-    /// ordering. `crate::frequency` breaks those ties (see `disambiguate`) —
-    /// the two files are read together, but stay separately licensed and
-    /// separately attributed, and neither is modified or redistributed as a
-    /// derived database.
+    /// ordering. `crate::frequency` breaks those ties (see
+    /// `dict_backed::disambiguate`) — the two files are read together, but
+    /// stay separately licensed and separately attributed, and neither is
+    /// modified or redistributed as a derived database.
+    ///
+    /// The table loading, ambiguity resolution and tokenization all live in
+    /// [`super::dict_backed`], shared with French and German since 0.47.0.
+    /// What remains here is the part that is actually Spanish: the stopword
+    /// list, and the Rioplatense forms the dataset lacks.
     pub struct EsAnalyzer;
 
-    struct LemmaTable {
-        /// form (lowercase) → lemma. Ambiguous forms — 5,877 of them — are
-        /// resolved by frequency at load time; see `disambiguate`.
-        by_form: HashMap<&'static str, &'static str>,
-        /// Every lemma in the dataset — validates the voseo fallback so it
-        /// can never invent a non-word ("andrés" must not become "andrer").
-        lemmas: HashSet<&'static str>,
+    fn spec() -> &'static Spec {
+        &Spec {
+            lang: "es",
+            data: include_str!("../data/lemmatization-es.txt"),
+            // 5 of 497,560 lines carry an uppercase character. Folding would
+            // change nothing except which lemmas collide, so it stays off.
+            fold_case: false,
+            stopwords,
+            fallback: Some(spanish_fallback),
+        }
     }
 
-    /// Rank of the most common member of a lemma's inflectional family,
-    /// **ignoring `excluding`**.
-    ///
-    /// Estimating how common a lemma is by looking up the lemma STRING is
-    /// wrong: the vendored list ranks surface forms, and a Spanish infinitive
-    /// is written far less often than its own conjugations, so `pasar` scores
-    /// worse than `pasa` and the raisin wins. Scoring the family instead
-    /// measures the lemma.
-    ///
-    /// `excluding` is the ambiguous form being resolved. It belongs to EVERY
-    /// candidate's family by definition, so leaving it in ties every candidate
-    /// at its rank and the comparison decides nothing. Removing it asks the
-    /// question that actually discriminates: *setting this one form aside, how
-    /// much of the language does each candidate account for?* A junk verb like
-    /// `cuartar`, whose entire attested family is the ordinals it shares with
-    /// `cuarto`, scores nothing once the shared form is gone.
-    fn family_rank(
-        family: &HashMap<&'static str, Vec<&'static str>>,
-        lemma: &str,
-        excluding: &str,
-    ) -> u32 {
-        // The citation form is scored by its OWN rank. Excluding it here would
-        // be incoherent: for `mano`, the form under test *is* the lemma, so
-        // dropping it discards the only evidence the candidate has and hands
-        // the word to `manar`.
-        if lemma == excluding {
-            return crate::frequency::es_rank(lemma).unwrap_or(u32::MAX);
-        }
-        let mut best = crate::frequency::es_rank(lemma);
-        for form in family.get(lemma).map(Vec::as_slice).unwrap_or_default() {
-            if *form == excluding {
-                continue;
-            }
-            let rank = crate::frequency::es_rank(form);
-            best = match (best, rank) {
-                (Some(b), Some(r)) => Some(b.min(r)),
-                (b, r) => b.or(r),
-            };
-        }
-        best.unwrap_or(u32::MAX)
-    }
-
-    /// Pick one lemma for a form the dataset maps to several.
-    ///
-    /// The dataset offers no ordering, and the loader used to keep whichever
-    /// line came first. Because the file is sorted by lemma, "first" meant
-    /// "alphabetically earliest" — which is not a rule at all, and landed
-    /// systematically on rare verbs: `mía` became `miar` (to meow) rather than
-    /// `mío`, `amiga` became `amigar`, `era` became `erar`. Those lemmas then
-    /// entered the learner's word list as words they had never met, and FSRS
-    /// happily scheduled reviews for them.
-    ///
-    /// Three rules, in order:
-    ///
-    /// 1. **A form that is itself a citation form is its own lemma**, scored by
-    ///    its own rank. `idea` is a noun before it is "he devises"; `mano` is a
-    ///    hand, not a conjugation of `manar`.
-    /// 2. **Never lemmatize a word to a digit.** The dataset maps ordinals to
-    ///    numerals (`primera` → `1`, `segundo` → `2`), which is defensible for
-    ///    a parser and useless for a learner reading a word list.
-    /// 3. **Prefer a lemma the learner can actually track.** When one reading
-    ///    is a function word and another is not, the function word erases the
-    ///    encounter — `fuimos` resolving to `ser` rather than `ir` means the
-    ///    extension glosses it and nothing reviewable ever exists, the
-    ///    dead-end `glossable_words_are_always_reviewable_words` guards. Same
-    ///    spirit as rule 2: a candidate that cannot be learned loses to one
-    ///    that can. It also happens to fix `sé`, where raw frequency prefers
-    ///    `ser` over the correct `saber`.
-    /// 4. **Otherwise the most frequent family wins** (`family_rank`), then
-    ///    the better-attested lemma, then a deterministic tiebreak.
-    ///
-    /// What it does NOT do is resolve genuine syncretism. `fue` really is both
-    /// `ser` and `ir`; `di` is both `dar` and `decir`. One lemma per form is a
-    /// modelling choice, and no lexical rule recovers the reading — that needs
-    /// the sentence. The goal here is narrower and achievable: never show the
-    /// learner a word that was not one of the plausible readings of what they
-    /// actually heard. Ambiguity that resolves to `ver` instead of `venir` is
-    /// a coverage loss; `miar` was a correctness bug.
-    fn disambiguate(
-        form: &'static str,
-        candidates: &[&'static str],
-        lemmas: &HashSet<&'static str>,
-        family: &HashMap<&'static str, Vec<&'static str>>,
-    ) -> &'static str {
-        let mut pool: Vec<&'static str> = candidates.to_vec();
-        // Rule 1 — the citation form joins the race.
-        if lemmas.contains(form) && !pool.contains(&form) {
-            pool.push(form);
-        }
-        // Rule 2 — digits lose to any real word.
-        if pool.iter().any(|c| !is_numeric(c)) {
-            pool.retain(|c| !is_numeric(c));
-        }
-        // Rule 3 — a trackable lemma beats a function word.
-        let stop = stopwords();
-        if pool.iter().any(|c| !stop.contains(c)) {
-            pool.retain(|c| !stop.contains(c));
-        }
-        // Rule 4 — most frequent family, then the better-attested lemma.
-        //
-        // The second key matters more than it looks: two candidates routinely
-        // tie on family rank because they SHARE the form that earned it —
-        // `miar` conjugates to `mío`, so it inherits the possessive's rank and
-        // ties with `mío` itself. Asking which candidate is attested in its own
-        // right breaks that tie towards the real word. Character count and
-        // alphabetical order come last, purely for determinism (byte length
-        // would be wrong here — `mío` is 3 characters and 4 bytes).
-        pool.into_iter()
-            .min_by_key(|c| {
-                (
-                    family_rank(family, c, form),
-                    crate::frequency::es_rank(c).unwrap_or(u32::MAX),
-                    c.chars().count(),
-                    *c,
-                )
-            })
-            .unwrap_or(candidates[0])
-    }
-
-    fn is_numeric(s: &str) -> bool {
-        !s.is_empty() && s.chars().all(|c| c.is_ascii_digit())
-    }
-
-    fn lemma_table() -> &'static LemmaTable {
+    fn table() -> &'static LemmaTable {
         static TABLE: OnceLock<LemmaTable> = OnceLock::new();
-        TABLE.get_or_init(|| {
-            let raw = include_str!("../data/lemmatization-es.txt");
-            let mut by_form = HashMap::with_capacity(510_000);
-            let mut lemmas = HashSet::with_capacity(90_000);
-            // form → every lemma claiming it. Only populated for forms that
-            // actually collide (~1.2%), so this stays small.
-            let mut ambiguous: HashMap<&'static str, Vec<&'static str>> = HashMap::new();
-            // lemma → its forms. Needed to score a family; built only for the
-            // lemmas that compete for an ambiguous form, in a second pass.
-            let mut family: HashMap<&'static str, Vec<&'static str>> = HashMap::new();
-
-            for line in raw.lines() {
-                let line = line.trim_start_matches('\u{feff}').trim_end_matches('\r');
-                let Some((lemma, form)) = line.split_once('\t') else { continue };
-                if lemma.is_empty() || form.is_empty() {
-                    continue;
-                }
-                lemmas.insert(lemma);
-                match by_form.entry(form) {
-                    std::collections::hash_map::Entry::Vacant(slot) => {
-                        slot.insert(lemma);
-                    }
-                    std::collections::hash_map::Entry::Occupied(slot) => {
-                        let first = *slot.get();
-                        if first == lemma {
-                            continue;
-                        }
-                        let seen = ambiguous.entry(form).or_insert_with(|| vec![first]);
-                        if !seen.contains(&lemma) {
-                            seen.push(lemma);
-                        }
-                    }
-                }
-            }
-
-            // A form that is ALSO a lemma in its own right must compete for
-            // itself, even when nothing else claimed it twice.
-            //
-            // The dataset lists `lemma <TAB> form` and does NOT include identity
-            // pairs for every noun. So `casa` appears exactly once in the whole
-            // file — as a form of `casar` — while the noun `casa` exists only as
-            // the lemma of `casas`. One claimant means no collision, no entry in
-            // `ambiguous`, and `disambiguate` never runs: the 90th commonest
-            // word in Spanish was filed under `casar` (rank 2631). Same for
-            // `discurso` → `discursar` and `llama` → `llamar`.
-            //
-            // The visible damage is a vocabulary split by NUMBER — singular
-            // lands on the verb, plural on the noun, and one word becomes two
-            // entries — plus gloss decisions made against the wrong lemma.
-            //
-            // `disambiguate`'s Rule 1 already handles this ("the citation form
-            // joins the race"); it was simply never reached. Registering these
-            // as contested is all that is needed — the scoring below then picks
-            // `casa` (rank 90) over `casar`'s family (287, via `caso`), and
-            // `discurso` (2195) over `discursar` (absent from the list).
-            for (form, current) in
-                by_form.iter().map(|(f, l)| (*f, *l)).collect::<Vec<(&str, &str)>>()
-            {
-                if current != form && lemmas.contains(form) {
-                    ambiguous.entry(form).or_insert_with(|| vec![current]);
-                }
-            }
-
-            // Second pass: collect the inflectional families of the competing
-            // lemmas only. Scoring needs every form of a candidate, which the
-            // first pass discarded (it keys by form, not by lemma).
-            let contenders: HashSet<&'static str> =
-                ambiguous.values().flat_map(|v| v.iter().copied()).collect();
-            if !contenders.is_empty() {
-                for line in raw.lines() {
-                    let line = line.trim_start_matches('\u{feff}').trim_end_matches('\r');
-                    let Some((lemma, form)) = line.split_once('\t') else { continue };
-                    if contenders.contains(lemma) {
-                        family.entry(lemma).or_default().push(form);
-                    }
-                }
-            }
-
-            for (form, candidates) in &ambiguous {
-                let winner = disambiguate(form, candidates, &lemmas, &family);
-                by_form.insert(form, winner);
-            }
-
-            LemmaTable { by_form, lemmas }
-        })
+        TABLE.get_or_init(|| dict_backed::load(spec()))
     }
 
-    /// The lemma for a lowercased surface: dictionary first; then the
-    /// Rioplatense voseo present tense, which the dataset lacks (hablás →
-    /// hablar, entendés → entender — stem + ar/er/ir, accepted only when
-    /// that infinitive is a known lemma); else the surface itself.
-    fn lemmatize(lower: &str) -> String {
-        let table = lemma_table();
-        if let Some(lemma) = table.by_form.get(lower) {
-            return (*lemma).to_string();
-        }
-        // Rioplatense voseo, PRESENT tense: entendés → entender.
+    /// The Rioplatense shapes the dataset lacks, tried in order once the
+    /// dictionary has missed: the voseo PRESENT tense (hablás → hablar,
+    /// entendés → entender — stem + ar/er/ir), the voseo IMPERATIVE (tomá →
+    /// tomar), and enclitic pronouns (decime → decir, siéntelo → sentir). A
+    /// real Argentine season put dozens of these on the off-list tail as their
+    /// own junk lemmas (SV-30).
+    ///
+    /// Every rule is dictionary-validated — the candidate must already be a
+    /// known lemma — so none of them can invent a non-word. `None` means "no
+    /// Spanish rule applies", and the caller falls back to the surface.
+    fn spanish_fallback(lower: &str) -> Option<String> {
+        let table = table();
         for (suffix, infinitive_ending) in [("ás", "ar"), ("és", "er"), ("ís", "ir")] {
             if let Some(stem) = lower.strip_suffix(suffix) {
                 if stem.chars().count() >= 2 {
                     let candidate = format!("{stem}{infinitive_ending}");
-                    if table.lemmas.contains(candidate.as_str()) {
-                        return candidate;
+                    if table.is_lemma(candidate.as_str()) {
+                        return Some(candidate);
                     }
                 }
             }
         }
-        // Voseo IMPERATIVE (tomá → tomar) and enclitic pronouns (decime →
-        // decir, siéntelo → sentir) — the other Rioplatense shapes the
-        // dataset lacks. A real Argentine season put dozens of these on the
-        // off-list tail as their own junk lemmas (SV-30). Both rules are
-        // dictionary-validated like the present-tense one, so neither can
-        // invent a non-word.
-        if let Some(lemma) = voseo_imperative(lower, false) {
-            return lemma;
-        }
-        if let Some(lemma) = enclitic_stripped(lower) {
-            return lemma;
-        }
-        lower.to_string()
+        voseo_imperative(lower, false).or_else(|| enclitic_stripped(lower))
     }
 
     /// Vos imperative: stem + stressed final vowel (`tomá`, `vendé`, `decí`)
@@ -411,7 +218,7 @@ mod es {
     /// (`decime` → base `deci` → `decir`). A standalone unknown ending in a
     /// plain vowel is usually a name or loanword, not an imperative.
     fn voseo_imperative(lower: &str, bare_vowels: bool) -> Option<String> {
-        let table = lemma_table();
+        let table = table();
         const ACCENTED: [(&str, &str); 3] = [("á", "ar"), ("é", "er"), ("í", "ir")];
         const BARE: [(&str, &str); 3] = [("a", "ar"), ("e", "er"), ("i", "ir")];
         let pairs: &[(&str, &str)] =
@@ -420,7 +227,7 @@ mod es {
             if let Some(stem) = lower.strip_suffix(suffix) {
                 if stem.chars().count() >= 2 {
                     let candidate = format!("{stem}{infinitive_ending}");
-                    if table.lemmas.contains(candidate.as_str()) {
+                    if table.is_lemma(candidate.as_str()) {
                         return Some(candidate);
                     }
                 }
@@ -474,7 +281,7 @@ mod es {
     /// always win over such a coincidence. Anything unresolved falls through
     /// unchanged, so names (`lupe`, `fede`) can never be mangled.
     fn enclitic_stripped(lower: &str) -> Option<String> {
-        let table = lemma_table();
+        let table = table();
         for lemma_pass in [false, true] {
             for suffix in ENCLITICS {
                 let Some(base) = lower.strip_suffix(suffix) else { continue };
@@ -482,12 +289,12 @@ mod es {
                 for candidate in [base, deaccented.as_str()] {
                     if candidate.chars().count() >= 3 {
                         if lemma_pass {
-                            if table.lemmas.contains(candidate) {
+                            if table.is_lemma(candidate) {
                                 return Some(candidate.to_string());
                             }
                         } else {
-                            if let Some(lemma) = table.by_form.get(candidate) {
-                                return Some((*lemma).to_string());
+                            if let Some(lemma) = table.lemma_of(candidate) {
+                                return Some(lemma.to_string());
                             }
                             if let Some(lemma) = voseo_imperative(candidate, true) {
                                 return Some(lemma);
@@ -570,27 +377,216 @@ mod es {
         }
 
         fn analyze(&self, text: &str) -> Vec<AnalyzedToken> {
-            // Words are runs of alphabetic chars (covers á é í ó ú ü ñ).
-            // Digits/punctuation split and are never emitted as tokens.
-            text.split(|c: char| !c.is_alphabetic())
-                .filter(|w| !w.is_empty())
-                .map(|surface| {
-                    let lower = surface.to_lowercase();
-                    let lemma = lemmatize(&lower);
-                    // Noise on surface OR lemma: conjugated forms of function
-                    // words (`fuiste` → `ser`) filter like their lemma does.
-                    let noise = lower.chars().count() < 2
-                        || stopwords().contains(lower.as_str())
-                        || stopwords().contains(lemma.as_str());
-                    AnalyzedToken {
-                        surface: surface.to_string(),
-                        pos: if noise { "function" } else { "content" }.to_string(),
-                        pos_sub: String::new(),
-                        reading: None,
-                        lemma,
-                    }
-                })
-                .collect()
+            dict_backed::analyze(spec(), table(), text)
+        }
+    }
+}
+
+#[cfg(feature = "fr")]
+mod fr {
+    use super::dict_backed::{self, LemmaTable, Spec};
+    use super::{AnalyzedToken, Analyzer};
+    use std::collections::HashSet;
+    use std::sync::OnceLock;
+
+    /// French analyzer (SV-33), the same dictionary-backed shape as
+    /// [`super::es`]: 224,002 form→lemma pairs, ambiguity resolved against the
+    /// vendored frequency list, function-word stoplist on surface AND lemma.
+    ///
+    /// Data: `data/lemmatization-fr.txt` (ODbL) + `data/frequency-fr.txt`
+    /// (CC BY-SA 4.0); see the attribution files next to each.
+    ///
+    /// **No fallback rules.** Spanish needs three (voseo present, voseo
+    /// imperative, enclitic pronouns) because the dataset omits Rioplatense
+    /// forms; French has no comparable gap. Elision is handled by tokenization
+    /// rather than by a rule — see [`STOPWORDS`].
+    pub struct FrAnalyzer;
+
+    fn spec() -> &'static Spec {
+        &Spec {
+            lang: "fr",
+            data: include_str!("../data/lemmatization-fr.txt"),
+            // 49 of 224,002 lines carry an uppercase character (proper nouns).
+            fold_case: false,
+            stopwords,
+            fallback: None,
+        }
+    }
+
+    fn table() -> &'static LemmaTable {
+        static TABLE: OnceLock<LemmaTable> = OnceLock::new();
+        TABLE.get_or_init(|| dict_backed::load(spec()))
+    }
+
+    /// Structural function words: articles and partitives, clitic and
+    /// disjunctive pronouns, prepositions, conjunctions, and the
+    /// être/avoir/faire cores. Lowercase.
+    ///
+    /// **Deliberately NOT a frequency list.** This filter runs at INGEST — a
+    /// dropped token never becomes a `TokenEncounter` at all — so unlike
+    /// lemmatization, which is re-derived at read time, anything excluded here
+    /// is excluded from history permanently and unrecoverably. The bar for
+    /// membership is "glossing this would be noise for every learner forever",
+    /// not "this word is common". Lexical items a beginner must actually learn
+    /// (`très`, `bien`, `aussi`, `beaucoup`, `déjà`, `encore`, `toujours`)
+    /// are deliberately absent, for the same reason Spanish removed `más` —
+    /// they self-resolve once known, because the gloss threshold reads the
+    /// scheduler's proficiency, and a hardcoded list pre-empting that decision
+    /// was the bug.
+    ///
+    /// **`qu` earns its place.** The tokenizer splits on the apostrophe, so
+    /// `qu'il` yields `qu` + `il`. The other elided clitics (`j'`, `l'`, `d'`,
+    /// `n'`, `s'`, `t'`, `c'`, `m'`) are single letters and fall to the
+    /// short-token rule on their own; `qu` is two characters and would
+    /// otherwise be glossed as a word.
+    ///
+    /// Kept in sync with the extension's `FRENCH_STOPWORDS` mirror (asbplayer
+    /// `extension/src/savi/gloss.ts`), which must never gloss a word this list
+    /// makes unreviewable.
+    const STOPWORDS: &[&str] = &[
+        "a", "ai", "aie", "aient", "aies", "ait", "as", "au", "aucun", "aucune", "aura",
+        "aurai", "auraient", "aurais", "aurait", "auras", "aurez", "auriez", "aurions",
+        "aurons", "auront", "aux", "avaient", "avais", "avait", "avec", "avez", "aviez",
+        "avions", "avoir", "avons", "ayant", "ayez", "ayons", "ce", "ceci", "cela",
+        "celle", "celles", "celui", "ces", "cet", "cette", "ceux", "chaque", "chez",
+        "comme", "contre", "dans", "de", "des", "donc", "du", "dont", "elle", "elles",
+        "en", "entre", "es", "est", "et", "eu", "eux", "furent", "fus", "fusse", "fussent",
+        "fut", "ici", "il", "ils", "je", "la", "le", "les", "leur", "leurs", "lui", "ma",
+        "mais", "me", "mes", "moi", "mon", "ne", "ni", "nos", "notre", "nous", "on",
+        "ont", "ou", "par", "pas", "pour", "qu", "quand", "que", "quel", "quelle",
+        "quelles", "quels", "qui", "quoi", "sa", "sans", "se", "sera", "serai",
+        "seraient", "serais", "serait", "seras", "serez", "seriez", "serions", "serons",
+        "seront", "ses", "si", "soient", "sois", "soit", "sommes", "son", "sont", "sous",
+        "soyez", "soyons", "sur", "ta", "te", "tes", "toi", "ton", "tu", "un", "une",
+        "vos", "votre", "vous", "y", "ça", "étaient", "étais", "était", "étant", "été",
+        "étiez", "étions", "être", "êtes", "où",
+    ];
+
+    fn stopwords() -> &'static HashSet<&'static str> {
+        static SET: OnceLock<HashSet<&'static str>> = OnceLock::new();
+        SET.get_or_init(|| STOPWORDS.iter().copied().collect())
+    }
+
+    impl Analyzer for FrAnalyzer {
+        fn lang(&self) -> &'static str {
+            "fr"
+        }
+
+        fn analyze(&self, text: &str) -> Vec<AnalyzedToken> {
+            dict_backed::analyze(spec(), table(), text)
+        }
+    }
+}
+
+#[cfg(feature = "de")]
+mod de {
+    use super::dict_backed::{self, LemmaTable, Spec};
+    use super::{AnalyzedToken, Analyzer};
+    use std::collections::HashSet;
+    use std::sync::OnceLock;
+
+    /// German analyzer (SV-33), the same dictionary-backed shape as
+    /// [`super::es`]: 358,473 form→lemma pairs, ambiguity resolved against the
+    /// vendored frequency list, function-word stoplist on surface AND lemma.
+    ///
+    /// Data: `data/lemmatization-de.txt` (ODbL) + `data/frequency-de.txt`
+    /// (CC BY-SA 4.0); see the attribution files next to each.
+    ///
+    /// ## Case folding is not optional here
+    ///
+    /// German capitalizes every noun, so 80,061 of the table's lines read
+    /// `Aal<TAB>Aale`. The analyzer lowercases a surface before looking it up
+    /// (lemmas are database keys, and a surface arriving from ambient ASR is
+    /// not reliably cased), so the table is folded at load — see
+    /// [`super::dict_backed::Spec::fold_case`] and
+    /// `data/LEMMATIZATION-DE-ATTRIBUTION.md`. Folding merges pairs that were
+    /// distinct upstream (`Sie`/`sie`, `Arm`/`arm`, `Weg`/`weg`); those become
+    /// ordinary ambiguous forms and go through the same frequency-ranked
+    /// disambiguator everything else does.
+    ///
+    /// ## Two things this cannot do
+    ///
+    /// - **Compounds.** `Haustürschlüssel` is not in any word list and never
+    ///   will be — German compounding is productive. Unknown compounds fall
+    ///   through to the lowercased surface as their own lemma. That is honest
+    ///   (the learner did meet that word) but tracks a compound separately
+    ///   from its parts.
+    /// - **Separable verbs.** `macht … auf` cannot be rejoined without a
+    ///   parser: the particle filters out as a function word and the finite
+    ///   verb lemmatizes to `machen`, not `aufmachen`.
+    ///
+    /// Both are accepted limitations of a dictionary-only analyzer, recorded
+    /// so they are not mistaken for bugs. Fixing either needs real morphology
+    /// (German's equivalent of the Japanese path's lindera), not a bigger list.
+    pub struct DeAnalyzer;
+
+    fn spec() -> &'static Spec {
+        &Spec {
+            lang: "de",
+            data: include_str!("../data/lemmatization-de.txt"),
+            fold_case: true,
+            stopwords,
+            fallback: None,
+        }
+    }
+
+    fn table() -> &'static LemmaTable {
+        static TABLE: OnceLock<LemmaTable> = OnceLock::new();
+        TABLE.get_or_init(|| dict_backed::load(spec()))
+    }
+
+    /// Structural function words: articles in every case, pronouns,
+    /// prepositions, conjunctions, and the sein/haben/werden cores. Lowercase
+    /// (the table and the frequency list are both folded to match).
+    ///
+    /// **Deliberately NOT a frequency list**, for the reason spelled out in
+    /// [`super::fr::STOPWORDS`]: this filter runs at INGEST, so an exclusion
+    /// here is permanent and unrecoverable. Lexical adverbs a beginner must
+    /// learn (`sehr`, `gut`, `immer`, `wieder`, `schon`, `auch`, `viel`) are
+    /// deliberately absent.
+    ///
+    /// **`sie` is in the list and `Sie` cannot be told apart from it.** After
+    /// folding, the polite "you", "she" and "they" are one token; all three
+    /// readings are structural, so the entry is correct for every one of them.
+    ///
+    /// Kept in sync with the extension's `GERMAN_STOPWORDS` mirror (asbplayer
+    /// `extension/src/savi/gloss.ts`), which must never gloss a word this list
+    /// makes unreviewable.
+    const STOPWORDS: &[&str] = &[
+        "aber", "alle", "allem", "allen", "aller", "alles", "als", "am", "an", "ander",
+        "andere", "anderem", "anderen", "anderer", "anderes", "auf", "aus", "bei", "bin",
+        "bis", "bist", "da", "damit", "dann", "das", "dass", "dein", "deine", "deinem",
+        "deinen", "deiner", "dem", "den", "denn", "der", "deren", "des", "dessen",
+        "dich", "die", "dies", "diese", "diesem", "diesen", "dieser", "dieses", "dir",
+        "doch", "dort", "du", "durch", "ein", "eine", "einem", "einen", "einer", "eines",
+        "er", "es", "euch", "euer", "eure", "für", "gegen", "gewesen", "hab", "habe",
+        "haben", "hat", "hatte", "hatten", "hattest", "hattet", "hier", "hin", "ich",
+        "ihm", "ihn", "ihnen", "ihr", "ihre", "ihrem", "ihren", "ihrer", "ihres", "im",
+        "in", "ins", "ist", "jede", "jedem", "jeden", "jeder", "jedes", "jene", "jenem",
+        "jenen", "jener", "jenes", "kann", "kein", "keine", "keinem", "keinen", "keiner",
+        "keines", "man", "mein", "meine", "meinem", "meinen", "meiner", "meines", "mich",
+        "mir", "mit", "muss", "nach", "nicht", "nichts", "noch", "nun", "nur", "ob",
+        "oder", "ohne", "sein", "seine", "seinem", "seinen", "seiner", "seines", "seid",
+        "sich", "sie", "sind", "so", "solche", "solchem", "solchen", "solcher", "solches",
+        "soll", "sollen", "sondern", "um", "und", "uns", "unser", "unsere", "unserem",
+        "unseren", "unserer", "unseres", "unter", "vom", "von", "vor", "war", "waren",
+        "warst", "wart", "was", "weg", "weil", "welche", "welchem", "welchen", "welcher",
+        "welches", "wenn", "wer", "werde", "werden", "wie", "wir", "wird", "wirst", "wo",
+        "wurde", "wurden", "während", "über",
+    ];
+
+    fn stopwords() -> &'static HashSet<&'static str> {
+        static SET: OnceLock<HashSet<&'static str>> = OnceLock::new();
+        SET.get_or_init(|| STOPWORDS.iter().copied().collect())
+    }
+
+    impl Analyzer for DeAnalyzer {
+        fn lang(&self) -> &'static str {
+            "de"
+        }
+
+        fn analyze(&self, text: &str) -> Vec<AnalyzedToken> {
+            dict_backed::analyze(spec(), table(), text)
         }
     }
 }
@@ -1198,5 +1194,232 @@ mod ja_tests {
         // 容疑 and 黙秘 are content nouns and must survive; 者 is a suffix.
         assert!(lemmas.contains(&"黙秘".to_string()), "got: {lemmas:?}");
         assert!(!lemmas.contains(&"者".to_string()), "got: {lemmas:?}");
+    }
+}
+
+#[cfg(all(test, feature = "fr"))]
+mod fr_tests {
+    use super::*;
+
+    fn lemmas(text: &str) -> Vec<String> {
+        FrAnalyzer.reportable_lemmas(text).into_iter().map(|t| t.lemma).collect()
+    }
+
+    #[test]
+    fn registry_builds_french_lazily_on_first_get() {
+        let reg = AnalyzerRegistry::new();
+        let fr = reg.get("fr").expect("fr analyzer builds lazily");
+        assert_eq!(fr.lang(), "fr");
+        assert!(reg.get("fr").is_some(), "cached afterwards");
+    }
+
+    #[test]
+    fn conjugations_fold_onto_one_lemma() {
+        // The whole point of a dictionary-backed analyzer over the stopword-only
+        // `en` shape: five surfaces the learner meets as one word become one
+        // row in the word list, not five.
+        for form in ["parle", "parles", "parlons", "parlez", "parlé", "parlait", "parlerai"] {
+            assert_eq!(lemmas(form), vec!["parler"], "{form}");
+        }
+        for form in ["mange", "mangeons", "mangé", "manger"] {
+            assert_eq!(lemmas(form), vec!["manger"], "{form}");
+        }
+    }
+
+    #[test]
+    fn plurals_fold_onto_the_singular() {
+        for (plural, singular) in
+            [("maisons", "maison"), ("femmes", "femme"), ("livres", "livre"), ("enfants", "enfant")]
+        {
+            assert_eq!(lemmas(plural), vec![singular], "{plural}");
+        }
+    }
+
+    #[test]
+    fn elision_never_becomes_a_word() {
+        // The tokenizer splits on the apostrophe, so `qu'il` yields `qu` + `il`
+        // and `l'homme` yields `l` + `homme`. The single letters fall to the
+        // short-token rule; `qu` is two characters and would be glossed as a
+        // word if the stoplist did not carry it. Both are the reason no
+        // French-specific fallback rule exists.
+        assert_eq!(lemmas("qu'il parle"), vec!["parler"]);
+        assert_eq!(lemmas("l'homme"), vec!["homme"]);
+        assert_eq!(lemmas("j'ai vu l'eau"), vec!["voir", "eau"]);
+        assert!(lemmas("qu").is_empty(), "`qu` is an elision fragment, not a word");
+    }
+
+    #[test]
+    fn noise_policy_drops_function_words_and_short_tokens() {
+        // Content words survive AS LEMMAS; articles, clitics, prepositions and
+        // conjunctions are structural; numbers never tokenize.
+        assert_eq!(
+            lemmas("Je ne voulais pas parler avec elle de ça, tu sais ? 123"),
+            vec!["vouloir", "parler", "savoir"]
+        );
+    }
+
+    #[test]
+    fn conjugated_function_words_filter_via_their_lemma() {
+        // "est"/"sont"/"avait" are not in the surface stoplist but lemmatize to
+        // être/avoir, which are — the lemma-level check keeps auxiliary
+        // conjugations out of reports while real verbs survive. `courant` is
+        // the present participle of `courir` and survives AS its infinitive,
+        // which is the same fold the conjugation test asserts.
+        assert_eq!(lemmas("est sont avait courant"), vec!["courir"]);
+    }
+
+    #[test]
+    fn common_lexical_adverbs_are_reportable_not_grammar() {
+        // The same distinction Spanish drew after `más` turned out to be
+        // unglossable AND absent from the word list: these are lexical items on
+        // any A1 list, and the gloss threshold — not a hardcoded stoplist —
+        // decides when the learner has finished with them.
+        for word in ["très", "bien", "aussi", "beaucoup", "déjà", "encore", "toujours"] {
+            assert!(!lemmas(word).is_empty(), "{word} must be trackable and glossable");
+        }
+        // …while the structural glue around them stays filtered.
+        for word in ["le", "la", "les", "de", "des", "que", "et", "à", "en", "pour"] {
+            assert!(lemmas(word).is_empty(), "{word} is structural and must stay filtered");
+        }
+    }
+
+    #[test]
+    fn the_lemmatizer_never_invents_a_word() {
+        // Anything the dictionary misses falls through to the lowercased
+        // surface unchanged — there is no French fallback rule that could
+        // guess. Names must survive as themselves.
+        for word in ["zzquimeur", "brigitte", "marseille"] {
+            assert_eq!(FrAnalyzer.analyze(word)[0].lemma, word, "{word}");
+        }
+    }
+}
+
+#[cfg(all(test, feature = "de"))]
+mod de_tests {
+    use super::*;
+
+    fn lemmas(text: &str) -> Vec<String> {
+        DeAnalyzer.reportable_lemmas(text).into_iter().map(|t| t.lemma).collect()
+    }
+
+    #[test]
+    fn registry_builds_german_lazily_on_first_get() {
+        let reg = AnalyzerRegistry::new();
+        let de = reg.get("de").expect("de analyzer builds lazily");
+        assert_eq!(de.lang(), "de");
+        assert!(reg.get("de").is_some(), "cached afterwards");
+    }
+
+    #[test]
+    fn case_folding_makes_the_table_reachable_at_all() {
+        // 80,061 of the table's 358,473 lines are capitalized, because German
+        // capitalizes every noun. The analyzer lowercases a surface before
+        // looking it up, so without `Spec::fold_case` EVERY German noun would
+        // miss the dictionary and fall through to its own surface — the
+        // analyzer would silently degrade to the stopword-only `en` shape and
+        // no test that only checked verbs would notice.
+        assert_eq!(lemmas("Bücher"), vec!["buch"], "a capitalized plural must resolve");
+        assert_eq!(lemmas("Kinder"), vec!["kind"]);
+        assert_eq!(lemmas("Männer"), vec!["mann"]);
+    }
+
+    #[test]
+    fn a_noun_is_not_absorbed_by_a_rare_verb_that_shares_its_forms() {
+        // German's version of the `casa` → `casar` bug, and the reason
+        // `family_rank` no longer short-circuits for the citation candidate.
+        //
+        // `Hause` (rank 249, from "zu Hause") is listed under BOTH the noun
+        // `Haus` and the rare verb `hausen`. While the citation candidate was
+        // scored by its bare rank and its rival by a whole family, the verb
+        // could claim the noun's own dative and the noun could not: `Haus` →
+        // `hausen` (to dwell), `Häuser` → `haus`. One word, two entries.
+        //
+        // Spanish nouns barely inflect, so its suite could not have caught
+        // this; German nouns decline, so every declining noun was at risk.
+        for form in ["Haus", "Häuser", "Hause", "Hauses"] {
+            assert_eq!(lemmas(form), vec!["haus"], "{form} must land on the noun");
+        }
+        // The property that was actually broken — asserting the singular alone
+        // would pass with the split still there.
+        assert_eq!(lemmas("Haus"), lemmas("Häuser"));
+    }
+
+    #[test]
+    fn verbs_fold_to_the_infinitive() {
+        for form in ["gehe", "gehst", "geht", "gingen", "gegangen"] {
+            assert_eq!(lemmas(form), vec!["gehen"], "{form}");
+        }
+        for form in ["spricht", "sprach", "gesprochen", "sprechen"] {
+            assert_eq!(lemmas(form), vec!["sprechen"], "{form}");
+        }
+        // Suppletive comparatives resolve through the dictionary too.
+        assert_eq!(lemmas("besser"), vec!["gut"]);
+    }
+
+    #[test]
+    fn noise_policy_drops_function_words_and_short_tokens() {
+        assert_eq!(
+            lemmas("Ich wollte nicht mit ihr darüber sprechen, weißt du? 123"),
+            vec!["wollen", "darüber", "sprechen", "wissen"]
+        );
+    }
+
+    #[test]
+    fn conjugated_function_words_filter_via_their_lemma() {
+        // ist/war/wurde lemmatize to sein/werden, which are stopwords, while
+        // the participle `laufend` survives as its infinitive `laufen`.
+        assert_eq!(lemmas("ist war wurde laufend"), vec!["laufen"]);
+    }
+
+    #[test]
+    fn the_folded_sie_is_structural_under_every_reading() {
+        // Folding merges the polite "Sie", "she" and "they" into one token.
+        // All three readings are structural, so filtering it is correct for
+        // each — but the merge is real and worth pinning, because it is the
+        // clearest case where `fold_case` loses a distinction the source had.
+        assert!(lemmas("Sie").is_empty());
+        assert!(lemmas("sie").is_empty());
+    }
+
+    #[test]
+    fn compounds_fall_through_to_the_surface_without_inventing_a_lemma() {
+        // German compounding is productive, so no word list can cover it. An
+        // unknown compound becomes its own lemma: honest (the learner did meet
+        // that word) but tracked separately from its parts. Documented as a
+        // test so it is not mistaken for a bug — fixing it needs real
+        // morphology, not a bigger list.
+        assert_eq!(lemmas("Haustürschlüssel"), vec!["haustürschlüssel"]);
+        // …and it must not be mangled into something that is not a word.
+        assert_eq!(DeAnalyzer.analyze("Haustürschlüssel")[0].lemma, "haustürschlüssel");
+    }
+
+    #[test]
+    fn genuine_syncretism_still_picks_a_real_word() {
+        // `arbeiten` is honestly both the verb infinitive and the plural of
+        // `Arbeit`; frequency hands it to the noun. Like Spanish's `pasa`
+        // (passes / raisin), this is a DELIBERATE non-fix: one lemma per form
+        // cannot be resolved without the sentence. The correctness claim is the
+        // narrower one — the learner is never shown a word that was not a
+        // plausible reading of what they heard.
+        for (form, readings) in
+            [("arbeiten", ["arbeit", "arbeiten"]), ("sein", ["sein", "sein"])]
+        {
+            let got = DeAnalyzer.analyze(form)[0].lemma.clone();
+            assert!(readings.contains(&got.as_str()), "{form} → {got}, not one of {readings:?}");
+        }
+    }
+
+    #[test]
+    fn disambiguation_is_deterministic() {
+        // HashMap iteration order is randomized per process and the resolution
+        // pass walks a HashMap, so an under-determined rule shows up as a lemma
+        // that changes between loads.
+        for word in ["haus", "arbeiten", "sie", "recht", "weg", "arm"] {
+            let first = DeAnalyzer.analyze(word)[0].lemma.clone();
+            for _ in 0..3 {
+                assert_eq!(DeAnalyzer.analyze(word)[0].lemma, first, "{word} resolved unstably");
+            }
+            assert!(!first.is_empty(), "{word} lost its lemma");
+        }
     }
 }

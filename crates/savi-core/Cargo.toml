@@ -15,3 +15,13 @@ lindera = { version = "3.0.7", features = ["embed-ipadic"], optional = true }
 
 [features]
 ja = ["dep:lindera"]
+# French and German are pure DATA, not dependencies: ~4.7 MB and ~8.8 MB of
+# `include_str!` lemma table each. Gated for the same reason as `ja` — the
+# default `cargo test -p savi-core` loop stays light. Enabled by savi-daemon
+# and savi-cloud, which need every language savi supports.
+#
+# (Spanish is deliberately NOT gated: it predates these features and is bigger
+# than either. Gating it now would be churn for no gain — every consumer would
+# turn it on.)
+fr = []
+de = []

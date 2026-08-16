@@ -43,6 +43,24 @@ fn app_sharing(store: Arc<InMemoryStore>) -> (axum::Router, Arc<AppState>) {
     (build_router(state.clone()), state)
 }
 
+/// A router with a scripted AI transport, so the gloss path actually fills in
+/// labels instead of returning decisions only.
+fn app_with_ai(transport: Arc<dyn savi_cloud::ai::LlmTransport>) -> axum::Router {
+    let state = Arc::new(AppState {
+        store: Arc::new(InMemoryStore::default()),
+        deck_cache: Default::default(),
+        distribution_cache: Default::default(),
+        analyzers: AnalyzerRegistry::new(),
+        auth: Auth::Dev,
+        drive: None,
+        ai: Some(savi_cloud::ai::AiState::from_parts(vec![], vec!["k".into()], transport)),
+        posters: None,
+        shows: None,
+        subs: std::sync::Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
+    });
+    build_router(state)
+}
+
 async fn send(app: &axum::Router, req: Request<Body>) -> (StatusCode, serde_json::Value) {
     let res = app.clone().oneshot(req).await.unwrap();
     let status = res.status();
@@ -1896,6 +1914,12 @@ async fn a_conjugation_of_a_function_word_is_never_glossed() {
 /// a running extension — glossed half an episode as all-"untokenized". Seven
 /// ordinary Spanish words "untokenized" told nobody anything; "no-analyzer"
 /// names the one condition that was actually true.
+///
+/// The example language moved from `fr` to `ko` in 0.47.0, when SV-33 gave
+/// French an analyzer and the original premise stopped being true. Korean is
+/// selectable in the app and deliberately un-analyzed, so it is the honest
+/// stand-in — and the scenario is unchanged: a cached language that does not
+/// match the line, which is exactly the shape of the founder's bug.
 #[tokio::test]
 async fn an_unsupported_language_reports_no_analyzer_not_untokenized() {
     let app = app();
@@ -1905,7 +1929,7 @@ async fn an_unsupported_language_reports_no_analyzer_not_untokenized() {
         post(
             "/v2/gloss",
             serde_json::json!({
-                "lang": "fr", "glossLang": "en",
+                "lang": "ko", "glossLang": "en",
                 "line": "No sé qué pasa, Flor.\nSiento que Ramiro se aleja, cada vez más.",
                 "words": ["sé", "pasa", "siento", "aleja", "cada", "vez", "más"],
             }),
@@ -1918,6 +1942,40 @@ async fn an_unsupported_language_reports_no_analyzer_not_untokenized() {
     assert_eq!(words.len(), 7);
     for w in words {
         assert_eq!(w["skip"], "no-analyzer", "every word carries the request-level verdict: {body}");
+    }
+}
+
+/// The other half of the no-analyzer verdict: a language savi DOES analyze must
+/// never report it.
+///
+/// This is the assertion that would have caught the rebase gap. When SV-33
+/// added French and German, the existing no-analyzer test still used `fr` as
+/// its unsupported example — so it failed loudly, but only because something
+/// asserted the negative. Nothing asserted the positive, and a cloud built
+/// without the `fr`/`de` features would have glossed both languages as
+/// all-"no-analyzer" with a fully green suite.
+#[tokio::test]
+async fn french_and_german_have_analyzers() {
+    let app = app();
+
+    for (lang, line, words) in [
+        ("fr", "Je ne sais pas ce qui se passe.", vec!["sais", "passe"]),
+        ("de", "Ich habe das Buch im Haus gelesen.", vec!["buch", "haus", "gelesen"]),
+    ] {
+        let (status, body) = send(
+            &app,
+            post(
+                "/v2/gloss",
+                serde_json::json!({ "lang": lang, "glossLang": "en", "line": line, "words": words }),
+            ),
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::OK, "{lang} body: {body}");
+        for w in body["words"].as_array().unwrap() {
+            assert_ne!(w["skip"], "no-analyzer", "{lang} has an analyzer: {w}");
+            assert!(w["lemma"].is_string(), "{lang} resolved a lemma: {w}");
+        }
     }
 }
 
@@ -2609,3 +2667,96 @@ async fn warm_folds_once_and_reports_whether_it_was_already_warm() {
     assert_eq!(status, StatusCode::OK, "body: {warm}");
     assert_eq!(warm["cached"], true, "the second call must find it warm: {warm}");
 }
+
+/// A transport that records how many translate calls are in flight at once.
+struct ConcurrencyProbe {
+    in_flight: std::sync::atomic::AtomicUsize,
+    max_in_flight: std::sync::atomic::AtomicUsize,
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+impl savi_cloud::ai::LlmTransport for ConcurrencyProbe {
+    fn chat(
+        &self,
+        _p: &savi_cloud::ai::ChatProvider,
+        _m: &[savi_cloud::ai::ChatMessage],
+        _t: u32,
+    ) -> Result<savi_cloud::ai::Completion, savi_cloud::ai::LlmError> {
+        Err(savi_cloud::ai::LlmError::Status(500, "probe".into()))
+    }
+
+    fn translate(
+        &self,
+        _key: &str,
+        _url: &str,
+        text: &str,
+        _target: &str,
+        _source: Option<&str>,
+        _context: Option<&str>,
+        _timeout: std::time::Duration,
+    ) -> Result<savi_cloud::ai::DeeplResult, savi_cloud::ai::LlmError> {
+        use std::sync::atomic::Ordering;
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let now = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+        self.max_in_flight.fetch_max(now, Ordering::SeqCst);
+        // Long enough that serial execution could not overlap by accident.
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        self.in_flight.fetch_sub(1, Ordering::SeqCst);
+        Ok(savi_cloud::ai::DeeplResult { text: format!("<{text}>"), detected_source_lang: None })
+    }
+}
+
+/// A line's words are translated CONCURRENTLY.
+///
+/// The provider call blocks (`ureq`, with retries) and these used to run one
+/// after another. That was survivable only because a practised learner skips
+/// most words — with a full history, two or three survive the known-check.
+///
+/// A NEW language inverts it: nothing is known, so nothing is skipped and every
+/// content word is pending. Ten-plus serial round trips per subtitle line
+/// reliably passed the extension's 8s per-line budget, which aborts the fetch —
+/// so French glossing appeared as an unbroken run of cancelled requests
+/// (founder report, SV-33 dogfooding). Serialisation was the only cause; the
+/// words are independent.
+#[tokio::test]
+async fn a_lines_words_are_translated_concurrently() {
+    use std::sync::atomic::Ordering;
+
+    let probe = Arc::new(ConcurrencyProbe {
+        in_flight: Default::default(),
+        max_in_flight: Default::default(),
+        calls: Default::default(),
+    });
+    let app = app_with_ai(probe.clone());
+
+    // Eight unknown French words: a fresh learner's line, where nothing is
+    // skipped because nothing has ever been encountered.
+    let words = vec!["sais", "passe", "aujourd", "ville", "maison", "livre", "route", "matin"];
+    let (status, body) = send(
+        &app,
+        post(
+            "/v2/gloss",
+            serde_json::json!({
+                "lang": "fr", "glossLang": "en",
+                "line": "Je ne sais pas ce qui se passe aujourd hui en ville maison livre route matin.",
+                "words": words,
+            }),
+        ),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert!(probe.calls.load(Ordering::SeqCst) > 1, "several words needed translating: {body}");
+    assert!(
+        probe.max_in_flight.load(Ordering::SeqCst) > 1,
+        "translations must overlap; saw a peak of {} in flight, i.e. serial",
+        probe.max_in_flight.load(Ordering::SeqCst)
+    );
+    // …but bounded, so a long line cannot open a connection per word.
+    assert!(
+        probe.max_in_flight.load(Ordering::SeqCst) <= 6,
+        "concurrency stays within the cap, saw {}",
+        probe.max_in_flight.load(Ordering::SeqCst)
+    );
+}
+

@@ -37,6 +37,7 @@ export default function ShowsPage() {
   const library = useShowLibrary();
   const [sims, setSims] = useState<ShowSimulationSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [explainerOpen, setExplainerOpen] = useState(false);
   const [sort, setSort] = useState<SimSort>({ key: "gainPerHour", dir: "desc" });
   const [filters, setFilters] = useState<SimFilters>(NO_FILTERS);
   const [wpm, setWpm] = useState<WpmThreshold>({
@@ -119,15 +120,44 @@ export default function ShowsPage() {
         title="Shows"
         subtitle="Simulate a season before you commit to it"
         actions={
-          <button
-            type="button"
-            onClick={() => setFlow({ open: true, prefill: null })}
-            className="rounded-[10px] bg-accent px-3 py-2 text-sm font-medium text-accent-ink transition-opacity hover:opacity-90"
-          >
-            Simulate a show
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={() => setExplainerOpen((open) => !open)}
+              aria-expanded={explainerOpen}
+              aria-controls="shows-explainer"
+              aria-label="What is a simulation?"
+              title="What is a simulation?"
+              className="flex min-h-11 min-w-11 items-center justify-center rounded-[10px] border border-border text-muted transition-colors hover:border-accent hover:text-accent"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={1.8}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                width={18}
+                height={18}
+                aria-hidden="true"
+              >
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 11v5" />
+                <path d="M12 8h.01" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              onClick={() => setFlow({ open: true, prefill: null })}
+              className="rounded-[10px] bg-accent px-3 py-2 text-sm font-medium text-accent-ink transition-opacity hover:opacity-90"
+            >
+              Simulate a show
+            </button>
+          </>
         }
       />
+
+      {explainerOpen && <SimulationExplainer />}
 
       {flow.open && (
         <AddSimulationFlow
@@ -197,6 +227,66 @@ export default function ShowsPage() {
         </>
       )}
     </div>
+  );
+}
+
+/** What "simulate" means, in the user's terms.
+ *
+ *  Inline disclosure rather than a modal or a `title=` tooltip: the house rule
+ *  is no modals (see SimulationRow), a native tooltip is unreachable on touch,
+ *  and this is several sentences of genuine explanation rather than a label.
+ *
+ *  The claims here are the ones docs/show-simulation.md and simulate.rs
+ *  actually support — a day-by-day FSRS run over the season's real subtitles
+ *  against a reviews-only counterfactual. It says "predicts" and names its
+ *  assumptions, because the numbers are a forecast about a deck that is still
+ *  moving, and overselling them is the sort of ease-of-effort claim the brand
+ *  deliberately avoids. */
+function SimulationExplainer() {
+  return (
+    <section
+      id="shows-explainer"
+      className="flex flex-col gap-3 rounded-card border border-border bg-surface p-4 text-sm text-muted"
+    >
+      <p>
+        A simulation answers one question: <span className="text-text">what would this season
+        actually teach me?</span> Savi fetches the season's real subtitles and runs your current
+        vocabulary through them, episode by episode, day by day.
+      </p>
+      <p>
+        It runs the same spaced-repetition model your reviews use, twice — once for watching plus
+        reviewing, once for reviewing alone. Comparing the two is what separates words the show
+        taught you from words you would have learned anyway.
+      </p>
+      <ul className="flex flex-col gap-1.5">
+        <li>
+          <span className="text-text">Words/h gained</span> — words that reach lasting recall
+          within about two months of watching, beyond what your reviews alone would have taught,
+          per hour of screen time.
+        </li>
+        <li>
+          <span className="text-text">% known</span> — how much of the dialogue you would follow
+          today, without help.
+        </li>
+        <li>
+          <span className="text-text">Speaking speed</span> — words per minute, flagged when a
+          season talks faster than you have handled comfortably before.
+        </li>
+        <li>
+          <span className="text-text">Seeded</span> — new words the show would put into your
+          review queue.
+        </li>
+      </ul>
+      <p>
+        It is a <span className="text-text">forecast, not a promise</span>: it assumes the review
+        and viewing minutes you set, and your vocabulary keeps moving underneath it. Re-run a
+        simulation and the numbers will have shifted.
+      </p>
+      <p>
+        Subtitles come from OpenSubtitles, so a season needs an API key in Settings; episodes it
+        does not carry can be uploaded by hand.
+      </p>
+    </section>
   );
 }
 

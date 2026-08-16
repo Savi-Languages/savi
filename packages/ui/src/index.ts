@@ -21,6 +21,9 @@ export {
   updateAudioSync,
   useAudioSync,
 } from "./lib/audioSyncSettings";
+// The roaming target language. Exported so a host can react to it — the
+// desktop scopes its daemon's ambient capture to whatever this says.
+export { getAppLang, subscribeToAppLang, useAppLang, LANGS, LANG_NAMES } from "./lib/appLang";
 export { setDriveSyncStatus, useDriveSyncStatus } from "./lib/driveSyncStatus";
 export { markEpisodeOpen, openEpisodeIds } from "./lib/openEpisodes";
 export { analyticsEnabled, subscribeToAnalyticsEvents } from "./lib/analytics";

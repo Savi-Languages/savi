@@ -17,9 +17,31 @@ const LANG_KEY = "savi.lang";
 // one value (see asbplayer extension/src/savi/cloud-settings.ts).
 const CLOUD_KEY = "targetLanguage";
 
-/** Daemon ships a ja analyzer today; reports/episodes are store-driven, so any
- * language with recorded data works. */
+/** Selectable languages. The first five are ANALYZED end to end — savi-core
+ *  ships a lemmatizer for each, so words fold onto lemmas, coverage bands work,
+ *  and the extension glosses them. `ko` and `zh` have no analyzer: reports and
+ *  episodes are store-driven so recorded data still shows up, but nothing
+ *  lemmatizes and the cloud answers 501 for the distribution chart. */
 export const LANGS = ["ja", "en", "es", "fr", "de", "ko", "zh"];
+
+/** Endonyms — a learner picking French recognizes "Français" faster than "fr",
+ *  and the raw codes were what the selector used to render. Unlisted codes fall
+ *  back to the bare code rather than being hidden, so a value that arrived from
+ *  another device is never silently renamed. */
+export const LANG_NAMES: Record<string, string> = {
+  ja: "日本語",
+  en: "English",
+  es: "Español",
+  fr: "Français",
+  de: "Deutsch",
+  ko: "한국어",
+  zh: "中文",
+};
+
+/** Display label for a language code. */
+export function langName(code: string): string {
+  return LANG_NAMES[code] ?? code;
+}
 
 function readStored(): string {
   try {
@@ -79,6 +101,10 @@ function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
+
+/** Subscribe to language changes outside React. Returns an unsubscribe.
+ *  The desktop host uses this to re-scope its daemon's ambient capture. */
+export const subscribeToAppLang = subscribe;
 
 /** Reactive app language — every subscribed view re-renders on change. */
 export function useAppLang(): string {

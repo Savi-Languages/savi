@@ -34,8 +34,13 @@ fn main() {
     // The frequency rank of both the surface and the lemma it chose, because
     // rank is what `disambiguate` scores candidates by — so a surprising lemma
     // is usually a surprising rank, and printing the lemma alone hides that.
+    //
+    // Lowercased before the lookup, exactly as the analyzer does: the lists are
+    // all-lowercase, so ranking a raw surface would print "—" for every German
+    // noun and misattribute the reason.
     let rank = |w: &str| {
-        savi_core::frequency::es_rank(w).map_or("—".to_string(), |r| r.to_string())
+        savi_core::frequency::rank(&lang, &w.to_lowercase())
+            .map_or("—".to_string(), |r| r.to_string())
     };
 
     println!("\n  surface        → lemma          reportable  rank(surface)  rank(lemma)");

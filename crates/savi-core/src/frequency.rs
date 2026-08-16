@@ -1,65 +1,102 @@
-//! Spanish word-frequency order — the vendored rank list, and nothing else.
+//! Per-language word-frequency order — the vendored rank lists, and nothing else.
 //!
 //! ## Why this lives in savi-core
 //!
 //! It arrived (SV-22) as savi-cloud's private data for Nation-style coverage
 //! bands, which is still its main consumer. It moved here in 0.25.0 because
-//! the **lemmatizer needs it too**: the vendored form→lemma table maps 5,877
-//! Spanish forms to more than one lemma, and frequency is the signal that
-//! picks the right one (`analyzer::es`). Vendoring a second copy next to the
-//! analyzer would let the two drift, and a lemmatizer disagreeing with the
-//! band denominator is exactly the silent mismatch the bands were designed to
-//! avoid — so there is one copy, here, and savi-cloud reads it from us.
+//! the **lemmatizer needs it too**: the vendored form→lemma tables map
+//! thousands of forms to more than one lemma (5,877 in Spanish alone), and
+//! frequency is the signal that picks the right one (`analyzer::dict_backed`).
+//! Vendoring a second copy next to the analyzer would let the two drift, and a
+//! lemmatizer disagreeing with the band denominator is exactly the silent
+//! mismatch the bands were designed to avoid — so there is one copy, here, and
+//! savi-cloud reads it from us.
 //!
 //! ## Ranks, not counts
 //!
 //! One surface form per line, most frequent first; a form's rank is its line
-//! index. Counts were dropped upstream-side (see the attribution file) — every
+//! index. Counts were dropped upstream-side (see the attribution files) — every
 //! consumer so far needs only the order.
 //!
-//! ## This is a list of SURFACE FORMS
+//! ## These are lists of SURFACE FORMS
 //!
 //! Not lemmas. `pasa` (a conjugation) outranks `pasar` (its infinitive),
 //! because people write the conjugation more often. Any caller estimating how
 //! common a *lemma* is must aggregate over that lemma's inflectional family
-//! rather than look up the lemma string — `analyzer::es::family_rank` is the
-//! worked example, and getting this backwards is precisely what made an early
-//! draft of the disambiguator lemmatize `pasa` to the raisin.
+//! rather than look up the lemma string — `analyzer::dict_backed::family_rank`
+//! is the worked example, and getting this backwards is precisely what made an
+//! early draft of the disambiguator lemmatize `pasa` to the raisin.
+//!
+//! ## Lowercase, on every list
+//!
+//! Upstream lowercases before counting. That matters most for German, whose
+//! form→lemma table capitalizes every noun and is therefore case-folded at
+//! load: both sides have to meet on the same keys, or the disambiguator would
+//! score every German noun as off-list. See `data/FREQUENCY-DE-ATTRIBUTION.md`.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-/// Upstream rank order, one surface form per line. CC BY-SA 4.0 — see
-/// `data/FREQUENCY-ES-ATTRIBUTION.md`.
+/// Upstream rank order, one surface form per line. CC BY-SA 4.0 — see the
+/// `data/FREQUENCY-*-ATTRIBUTION.md` file next to each.
 pub const ES_FREQUENCY: &str = include_str!("../data/frequency-es.txt");
+pub const FR_FREQUENCY: &str = include_str!("../data/frequency-fr.txt");
+pub const DE_FREQUENCY: &str = include_str!("../data/frequency-de.txt");
 
-/// How many entries the list holds. Callers that report coverage want this as
-/// a denominator rather than assuming 20,000.
-pub fn es_len() -> usize {
-    es_ranks().len()
+/// The raw rank list for `lang`, or `None` where none is shipped.
+///
+/// Kept separate from [`rank`] because savi-cloud's band builder wants the
+/// whole list to reduce through an analyzer, not individual lookups.
+pub fn list_for(lang: &str) -> Option<&'static str> {
+    match lang {
+        "es" => Some(ES_FREQUENCY),
+        "fr" => Some(FR_FREQUENCY),
+        "de" => Some(DE_FREQUENCY),
+        _ => None,
+    }
 }
 
-/// surface form → rank (0 = most frequent). `None` for anything off-list,
-/// which is the common case: the list is the top ~20k of a subtitle corpus,
-/// so a proper noun, a typo, or a genuinely rare word simply isn't in it.
-pub fn es_rank(word: &str) -> Option<u32> {
-    es_ranks().get(word).copied()
+/// How many entries `lang`'s list holds; `None` where none is shipped. Callers
+/// that report coverage want this as a denominator rather than assuming 20,000.
+pub fn len(lang: &str) -> Option<usize> {
+    ranks(lang).map(HashMap::len)
 }
 
-fn es_ranks() -> &'static HashMap<&'static str, u32> {
-    static RANKS: OnceLock<HashMap<&'static str, u32>> = OnceLock::new();
-    RANKS.get_or_init(|| {
-        let mut map = HashMap::with_capacity(20_000);
-        for (i, line) in ES_FREQUENCY.lines().enumerate() {
-            let word = line.trim_start_matches('\u{feff}').trim_end_matches('\r').trim();
-            if word.is_empty() {
-                continue;
-            }
-            // First wins: a duplicated form keeps its best (earliest) rank.
-            map.entry(word).or_insert(i as u32);
+/// surface form → rank (0 = most frequent). `None` for anything off-list, which
+/// is the common case: each list is the top ~20k of a subtitle corpus, so a
+/// proper noun, a typo, or a genuinely rare word simply isn't in it. Also
+/// `None` for a language with no shipped list at all — callers that need to
+/// tell those two apart should ask [`list_for`] first.
+pub fn rank(lang: &str, word: &str) -> Option<u32> {
+    ranks(lang)?.get(word).copied()
+}
+
+/// Built once per language, on first use — a 20k-line reduction that a
+/// per-token disambiguator would otherwise repeat.
+fn ranks(lang: &str) -> Option<&'static HashMap<&'static str, u32>> {
+    static ES: OnceLock<HashMap<&'static str, u32>> = OnceLock::new();
+    static FR: OnceLock<HashMap<&'static str, u32>> = OnceLock::new();
+    static DE: OnceLock<HashMap<&'static str, u32>> = OnceLock::new();
+    let (cell, text) = match lang {
+        "es" => (&ES, ES_FREQUENCY),
+        "fr" => (&FR, FR_FREQUENCY),
+        "de" => (&DE, DE_FREQUENCY),
+        _ => return None,
+    };
+    Some(cell.get_or_init(|| index(text)))
+}
+
+fn index(text: &'static str) -> HashMap<&'static str, u32> {
+    let mut map = HashMap::with_capacity(20_000);
+    for (i, line) in text.lines().enumerate() {
+        let word = line.trim_start_matches('\u{feff}').trim_end_matches('\r').trim();
+        if word.is_empty() {
+            continue;
         }
-        map
-    })
+        // First wins: a duplicated form keeps its best (earliest) rank.
+        map.entry(word).or_insert(i as u32);
+    }
+    map
 }
 
 #[cfg(test)]
@@ -67,26 +104,46 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_list_is_ordered_most_frequent_first() {
-        // `de` and `que` top every Spanish subtitle corpus; if this ever fails
-        // the vendored file was re-sorted and every rank-derived decision in
-        // the codebase (bands, lemma disambiguation) silently changed meaning.
-        let de = es_rank("de").expect("`de` must be in a Spanish frequency list");
-        let casa = es_rank("casa").expect("`casa` must be in the top 20k");
-        assert!(de < casa, "de ({de}) should outrank casa ({casa})");
-        assert!(de < 20, "de should be in the top 20, was {de}");
+    fn the_lists_are_ordered_most_frequent_first() {
+        // These function words top every subtitle corpus in their language; if
+        // this ever fails a vendored file was re-sorted and every rank-derived
+        // decision in the codebase (bands, lemma disambiguation) silently
+        // changed meaning.
+        for (lang, top, ordinary) in
+            [("es", "de", "casa"), ("fr", "de", "maison"), ("de", "ich", "haus")]
+        {
+            let top_rank = rank(lang, top).unwrap_or_else(|| panic!("`{top}` must be in the {lang} list"));
+            let ordinary_rank =
+                rank(lang, ordinary).unwrap_or_else(|| panic!("`{ordinary}` must be in the {lang} top 20k"));
+            assert!(top_rank < ordinary_rank, "{lang}: {top} ({top_rank}) should outrank {ordinary} ({ordinary_rank})");
+            assert!(top_rank < 20, "{lang}: {top} should be in the top 20, was {top_rank}");
+        }
     }
 
     #[test]
     fn off_list_words_have_no_rank() {
-        assert_eq!(es_rank("zzzznotaword"), None);
-        assert_eq!(es_rank(""), None);
+        for lang in ["es", "fr", "de"] {
+            assert_eq!(rank(lang, "zzzznotaword"), None);
+            assert_eq!(rank(lang, ""), None);
+        }
     }
 
     #[test]
-    fn the_list_is_the_expected_size() {
-        let n = es_len();
-        assert!((19_000..=20_000).contains(&n), "expected ~20k entries, got {n}");
+    fn a_language_without_a_list_has_no_ranks() {
+        // Japanese frequency by surface form is noisy and is deliberately not
+        // shipped; `None` here is what makes the cloud return 501 rather than
+        // an empty-but-confident distribution.
+        assert_eq!(list_for("ja"), None);
+        assert_eq!(rank("ja", "水"), None);
+        assert_eq!(len("ja"), None);
+    }
+
+    #[test]
+    fn the_lists_are_the_expected_size() {
+        for lang in ["es", "fr", "de"] {
+            let n = len(lang).expect("shipped list");
+            assert!((19_000..=20_000).contains(&n), "{lang}: expected ~20k entries, got {n}");
+        }
     }
 
     #[test]
@@ -95,8 +152,21 @@ mod tests {
         // Documented as a test so a future re-vendoring that switches to a
         // lemma list makes the assumption fail loudly instead of quietly
         // changing how ambiguous forms resolve.
-        let pasa = es_rank("pasa").expect("pasa");
-        let pasar = es_rank("pasar").expect("pasar");
+        let pasa = rank("es", "pasa").expect("pasa");
+        let pasar = rank("es", "pasar").expect("pasar");
         assert!(pasa < pasar, "expected the conjugation to outrank the infinitive");
+    }
+
+    #[test]
+    fn the_lists_are_lowercase() {
+        // The German lemma table is case-folded at load to meet these keys. If
+        // a re-vendoring ever shipped cased forms, that fold would stop lining
+        // up and every German noun would score as off-list — silently, since
+        // `rank` returns None for both "rare" and "wrong case".
+        for lang in ["es", "fr", "de"] {
+            let text = list_for(lang).expect("shipped list");
+            let cased = text.lines().find(|w| w.chars().any(char::is_uppercase));
+            assert!(cased.is_none(), "{lang}: expected an all-lowercase list, found {cased:?}");
+        }
     }
 }

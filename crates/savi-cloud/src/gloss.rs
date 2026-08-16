@@ -316,18 +316,60 @@ async fn translate_survivors(
     }
     let (line, gloss_lang, source) =
         (body.line.clone(), body.gloss_lang.clone(), lang.to_string());
-    let translated = tokio::task::spawn_blocking(move || {
-        pending
-            .into_iter()
-            .map(|(i, word)| {
-                let g = crate::ai::translate_in_context(&ai, &word, &gloss_lang, &source, &line);
-                (i, g)
-            })
-            .collect::<Vec<_>>()
-    })
-    .await
-    .unwrap_or_default();
-    for (i, gloss) in translated {
-        out[i].gloss = gloss;
+
+    // CONCURRENT, and the reason is the learner who has just started a
+    // language. The provider call is blocking (`ureq`, with retries), and this
+    // used to run the words of a line one after another. That was tolerable
+    // only because a practised learner skips most words: with a full Spanish
+    // history, two or three survive the known-check and the serial cost is
+    // invisible.
+    //
+    // A NEW language inverts it. Nothing is known, so nothing is skipped and
+    // every content word on every line is pending — ten-plus serial round
+    // trips per subtitle. That reliably passed the extension's 8s per-line
+    // budget, which aborts the fetch, so French glossing showed up as an
+    // endless run of cancelled requests (founder report, SV-33 dogfooding).
+    // The words are independent, so the only thing serialising them was this
+    // loop.
+    //
+    // Bounded rather than a free-for-all: a long line would otherwise open a
+    // dozen simultaneous provider connections, and several lines are in flight
+    // at once (the extension prefetches upcoming cues). Six keeps a typical
+    // line to a couple of rounds while leaving the provider's rate limit
+    // room — the budget this has to fit in is the 8s above, not zero.
+    const MAX_CONCURRENT_TRANSLATIONS: usize = 6;
+
+    let mut queue = pending.into_iter();
+    let mut set = tokio::task::JoinSet::new();
+
+    let spawn_one = |set: &mut tokio::task::JoinSet<(usize, Option<String>)>,
+                         item: (usize, String)| {
+        let (i, word) = item;
+        let (ai, line, gloss_lang, source) =
+            (ai.clone(), line.clone(), gloss_lang.clone(), source.clone());
+        // spawn_blocking, not spawn: `translate_in_context` blocks on network
+        // I/O and would otherwise stall an async worker thread.
+        set.spawn_blocking(move || {
+            (i, crate::ai::translate_in_context(&ai, &word, &gloss_lang, &source, &line))
+        });
+    };
+
+    for _ in 0..MAX_CONCURRENT_TRANSLATIONS {
+        match queue.next() {
+            Some(item) => spawn_one(&mut set, item),
+            None => break,
+        }
+    }
+
+    while let Some(joined) = set.join_next().await {
+        // A panicked translation loses that word's label and nothing else —
+        // the DECISIONS are already correct, and a word with no label renders
+        // as plain text.
+        if let Ok((i, gloss)) = joined {
+            out[i].gloss = gloss;
+        }
+        if let Some(item) = queue.next() {
+            spawn_one(&mut set, item);
+        }
     }
 }

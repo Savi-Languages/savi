@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { LANGS, setAppLang, useAppLang } from "../lib/appLang";
+import { LANGS, langName, setAppLang, useAppLang } from "../lib/appLang";
 import { setCondensedPlayback, useCondensedPlayback } from "../lib/condensedPlayback";
 import { api, daemonApi, queue } from "../lib/instances";
 import ApiKeysSection from "./ApiKeysSection";
@@ -95,10 +95,15 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
         >
           {langOptions.map((code) => (
             <option key={code} value={code}>
-              {code}
+              {langName(code)}
             </option>
           ))}
         </select>
+        <p className="text-sm text-muted">
+          Spanish, French, German, Japanese and English are analyzed in full — words fold onto
+          their dictionary form and the coverage chart works. Korean and Chinese record what you
+          meet, but nothing lemmatizes them yet.
+        </p>
       </section>
 
       <section className="flex flex-col gap-2 rounded-card border border-border bg-surface p-4">

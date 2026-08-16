@@ -4,7 +4,7 @@
 
 import { beforeEach, describe, expect, it } from "vitest";
 import { ApiClient, type KeyValueStore } from "./api";
-import { getAppLang, loadAppLang, setAppLang } from "./appLang";
+import { LANGS, getAppLang, langName, loadAppLang, setAppLang, subscribeToAppLang } from "./appLang";
 
 class MemoryStorage implements KeyValueStore {
   private map = new Map<string, string>();
@@ -106,5 +106,44 @@ describe("setAppLang", () => {
     expect(called).toBe(false);
     // Sanity: the client would have flipped `called` if used.
     void api;
+  });
+});
+
+describe("language display names", () => {
+  it("names every selectable language", () => {
+    // A code with no name renders as the bare code, which is what the selector
+    // showed before 0.47.0 — fine as a fallback, wrong as the normal case.
+    for (const code of LANGS) {
+      expect(langName(code)).not.toBe(code);
+      expect(langName(code).length).toBeGreaterThan(0);
+    }
+  });
+
+  it("falls back to the code for anything unlisted", () => {
+    // A value set on another device (or hand-edited) must stay selectable and
+    // must not be silently renamed to something else.
+    expect(langName("pt-BR")).toBe("pt-BR");
+    expect(langName("")).toBe("");
+  });
+});
+
+describe("subscribeToAppLang", () => {
+  it("notifies on change and stops after unsubscribe", () => {
+    // The desktop host uses this to re-scope its daemon's ambient capture, so
+    // a missed notification means capture keeps recording the old language.
+    setAppLang("es");
+    let seen: string[] = [];
+    const off = subscribeToAppLang(() => seen.push(getAppLang()));
+
+    setAppLang("fr");
+    expect(seen).toEqual(["fr"]);
+
+    // Setting the SAME value must not re-notify — the push is a network call.
+    setAppLang("fr");
+    expect(seen).toEqual(["fr"]);
+
+    off();
+    setAppLang("de");
+    expect(seen).toEqual(["fr"]);
   });
 });

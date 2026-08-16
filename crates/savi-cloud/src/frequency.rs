@@ -33,19 +33,14 @@ use savi_core::analyzer::Analyzer;
 /// Words per band. Band 1 = ranks 1–1000, band 2 = 1001–2000, and so on.
 pub const BAND_SIZE: usize = 1000;
 
-/// Upstream rank order, one surface form per line.
-///
-/// Vendored in **savi-core** since 0.25.0, not here: the Spanish lemmatizer
-/// needs the same ranks to resolve forms the dictionary maps to more than one
-/// lemma. Two copies could drift, and a lemmatizer disagreeing with the band
-/// denominator is the exact mismatch the runtime-lemmatization design (above)
-/// exists to prevent. See `savi_core::frequency` and its attribution file.
-const ES_FREQUENCY: &str = savi_core::frequency::ES_FREQUENCY;
-
 /// The same list, exposed for the supersense coverage gate — that test needs
 /// real vocabulary to measure against, and this is the realest we have.
 #[cfg(test)]
-pub(crate) const ES_FREQUENCY_FOR_TEST: &str = ES_FREQUENCY;
+pub(crate) const ES_FREQUENCY_FOR_TEST: &str = savi_core::frequency::ES_FREQUENCY;
+
+/// The French list, for the French half of that same gate.
+#[cfg(test)]
+pub(crate) const FR_FREQUENCY_FOR_TEST: &str = savi_core::frequency::FR_FREQUENCY;
 
 /// lemma → band (1-based). Built once per language, on first use.
 pub struct FrequencyBands {
@@ -103,18 +98,31 @@ impl FrequencyBands {
     }
 }
 
-static ES_BANDS: OnceLock<FrequencyBands> = OnceLock::new();
-
 /// Bands for `lang`, or `None` where no list is shipped.
 ///
-/// Spanish only for now. Japanese frequency by surface form is noisy — the
-/// useful analogue there is JLPT level, which is a different data source and a
-/// separate design question.
+/// Spanish, French and German — the languages savi vendors a frequency list
+/// for. Japanese frequency by surface form is noisy; the useful analogue there
+/// is JLPT level, which is a different data source and a separate design
+/// question. `None` is what makes the distribution endpoint answer 501 rather
+/// than an empty-but-confident chart.
+///
+/// Built once per language: the reduction lemmatizes ~20k lines through the
+/// analyzer, which is far too expensive to repeat per request.
 pub fn bands_for(lang: &str, analyzer: &dyn Analyzer) -> Option<&'static FrequencyBands> {
-    match lang {
-        "es" => Some(ES_BANDS.get_or_init(|| FrequencyBands::build(ES_FREQUENCY, analyzer))),
-        _ => None,
-    }
+    static ES: OnceLock<FrequencyBands> = OnceLock::new();
+    static FR: OnceLock<FrequencyBands> = OnceLock::new();
+    static DE: OnceLock<FrequencyBands> = OnceLock::new();
+    let cell = match lang {
+        "es" => &ES,
+        "fr" => &FR,
+        "de" => &DE,
+        _ => return None,
+    };
+    // The list and the analyzer must agree on the language, or the bands would
+    // be built by lemmatizing (say) French words with the Spanish analyzer.
+    debug_assert_eq!(analyzer.lang(), lang, "bands_for was handed the wrong analyzer");
+    let words = savi_core::frequency::list_for(lang)?;
+    Some(cell.get_or_init(|| FrequencyBands::build(words, analyzer)))
 }
 
 #[cfg(test)]
@@ -200,6 +208,61 @@ mod tests {
         if let Some(ja) = registry.get("ja") {
             assert!(bands_for("ja", ja.as_ref()).is_none());
         }
+    }
+
+    fn analyzer(lang: &str) -> std::sync::Arc<dyn Analyzer> {
+        AnalyzerRegistry::new().get(lang).unwrap_or_else(|| panic!("{lang} analyzer"))
+    }
+
+    #[test]
+    fn french_and_german_band_like_spanish_does() {
+        // Each new language must reproduce the three properties the Spanish
+        // tests above pin, or its coverage chart is measuring something else:
+        // common words land in early bands, inflections collapse onto their
+        // lemma, and function words never enter a band at all.
+        for (lang, common, inflected, base, stops) in [
+            ("fr", "maison", "maisons", "maison", ["le", "de", "que", "et", "les"]),
+            ("de", "haus", "häuser", "haus", ["der", "die", "und", "nicht", "ist"]),
+        ] {
+            let a = analyzer(lang);
+            let bands = bands_for(lang, a.as_ref()).unwrap_or_else(|| panic!("{lang} bands"));
+
+            let band = bands.band_of(common).unwrap_or_else(|| panic!("{lang}: {common} banded"));
+            assert!(band <= 3, "{lang}: {common} should be very common, got band {band}");
+
+            // The inflected form must reduce to the same key the base does —
+            // the whole reason the list is lemmatized at runtime.
+            let lemma = a
+                .reportable_lemmas(inflected)
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| panic!("{lang}: {inflected} is reportable"))
+                .lemma;
+            assert_eq!(lemma, base, "{lang}: {inflected} must fold onto {base}");
+            assert!(bands.band_of(&lemma).is_some(), "{lang}: {lemma} must be banded");
+
+            for stop in stops {
+                assert_eq!(bands.band_of(stop), None, "{lang}: {stop} must not be banded");
+            }
+
+            // Filtering means band 1 is well under BAND_SIZE; reporting it as
+            // "of 1000" would be a lie.
+            let first = bands.band_sizes()[0];
+            assert!(
+                first > 0 && (first as usize) < BAND_SIZE,
+                "{lang}: band 1 held {first} lemmas"
+            );
+        }
+    }
+
+    #[test]
+    fn each_language_is_memoized_separately() {
+        // One `OnceLock` per language, so asking for French must not hand back
+        // the Spanish reduction (or rebuild anything on every request).
+        let es = bands_for("es", analyzer("es").as_ref()).unwrap();
+        let fr = bands_for("fr", analyzer("fr").as_ref()).unwrap();
+        assert!(!std::ptr::eq(es, fr), "languages must not share a band table");
+        assert!(std::ptr::eq(fr, bands_for("fr", analyzer("fr").as_ref()).unwrap()));
     }
 
     #[test]
