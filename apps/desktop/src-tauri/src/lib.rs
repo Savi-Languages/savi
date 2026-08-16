@@ -351,6 +351,12 @@ pub fn run() {
             // ── Daemon: the always-on server the whole design hangs off ──
             let config_dir = app.path().app_config_dir()?;
             let data_dir = app.path().app_data_dir()?;
+            // Dogfood builds of the retired shared-sign-in branch published the
+            // account's access token to session.json here. That design is gone
+            // (the extension owns its sign-in now), but the file it left behind
+            // is a live credential on disk — delete it on every boot until no
+            // machine can have one.
+            let _ = std::fs::remove_file(config_dir.join("session.json"));
             let settings = DaemonSettings::load_or_create(&config_dir, &data_dir)?;
 
             let tls = match (&settings.tls_cert, &settings.tls_key) {

@@ -732,22 +732,69 @@ fn start_ambient_with_model(state: &Arc<AppState>, model: &std::path::Path) {
     }
 }
 
-/// Auth middleware — two accepted credentials, tried in order:
+/// Auth middleware — the credential split: **capability** and **identity**
+/// travel separately, so failing one never costs the other.
+///
+/// Capability ("may this caller talk to this daemon") — one of:
 ///
 /// 1. **LAN token**: `Authorization: Bearer <token>` or `?token=<token>` (the
-///    `<audio>` element can't set headers). The transition path for existing
-///    clients, the shell↔daemon provisioning secret, and how `/v2/auth/trust`
-///    itself is called. ONLY the LAN token may ride the query — a JWT in a URL
-///    would leak into logs/history.
-/// 2. **Owner JWT** (bearer only): the pinned owner's Supabase access token,
-///    verified against the provisioned JWKS (see [`auth_jwt`]). Fails closed
-///    until `/v2/auth/trust` has provisioned keys + owner.
+///    `<audio>` element can't set headers). The shell↔daemon provisioning
+///    secret, and how `/v2/auth/trust` itself is called. ONLY the LAN token
+///    may ride the query — a JWT in a URL would leak into logs/history.
+/// 2. **Owner JWT as bearer**: the pinned owner's Supabase access token,
+///    verified against the provisioned JWKS (see [`auth_jwt`]). The desktop
+///    webview's path (it switches its bearer over after provisioning trust).
+///    Fails closed until `/v2/auth/trust` has provisioned keys + owner.
+///
+/// Identity ("which cloud account owns this request") — the **`X-Savi-Account`
+/// header**, carrying the caller's Supabase access token. It NEVER grants
+/// access by itself; it only decides what [`OwnerJwt`] gets relayed to the
+/// cloud AI proxy. A header that fails verification degrades to
+/// [`AccountStatus::Mismatch`]/[`AccountStatus::Unverified`] — AI off with a
+/// typed reason, every local endpoint unaffected — instead of the total 401
+/// the old single-bearer scheme produced when identity and capability were the
+/// same string.
 /// The caller's relayable Supabase JWT, stashed by [`auth`] into request
-/// extensions. Empty for a LAN-token-only caller (no signed-in identity) — AI
-/// features then fall back. AI handlers read it via `Extension<OwnerJwt>` and
-/// forward it to the cloud AI proxy (SV-16); the daemon holds no cloud key.
+/// extensions. Empty for a caller with no verified identity — AI features
+/// then fall back, and [`AccountStatus`] says why. AI handlers read it via
+/// `Extension<OwnerJwt>` and forward it to the cloud AI proxy (SV-16); the
+/// daemon holds no cloud key.
 #[derive(Clone)]
 pub struct OwnerJwt(pub String);
+
+/// What the request's account identity amounted to, stashed by [`auth`]
+/// alongside [`OwnerJwt`]. AI handlers turn the non-`Verified` states into the
+/// typed `unavailable` reason in their responses — the honest version of what
+/// used to be a silent `None` (the 17-hour "provider busy" outage was exactly
+/// this state with no way to see it).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum AccountStatus {
+    /// No account credential accompanied the request (a LAN-only caller).
+    Absent,
+    /// A credential verified as the pinned owner; [`OwnerJwt`] is non-empty.
+    Verified,
+    /// `X-Savi-Account` carried a valid session for a DIFFERENT account —
+    /// the caller should sign into the same account as this machine's app.
+    Mismatch,
+    /// `X-Savi-Account` was present but unverifiable: expired token, trust
+    /// not provisioned yet (desktop app not signed in since daemon start), or
+    /// malformed. "Sign into the same account" would be wrong advice here.
+    Unverified,
+}
+
+impl AccountStatus {
+    /// The typed `unavailable` reason AI endpoints report for this status,
+    /// `None` when AI is actually available. Values are part of the extension
+    /// contract (see asbplayer `SaviAiUnavailable`).
+    fn unavailable_reason(self) -> Option<&'static str> {
+        match self {
+            AccountStatus::Verified => None,
+            AccountStatus::Absent => Some("noAccount"),
+            AccountStatus::Mismatch => Some("accountMismatch"),
+            AccountStatus::Unverified => Some("accountUnverified"),
+        }
+    }
+}
 
 async fn auth(
     State(state): State<Arc<AppState>>,
@@ -756,28 +803,59 @@ async fn auth(
     next: Next,
 ) -> Response {
     let expected = state.config.token.as_str();
-    // Own the bearer up front so the immutable header borrow ends before we
-    // insert the extension below.
+    // Own the headers up front so the immutable borrows end before we insert
+    // the extensions below.
     let bearer = req
         .headers()
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
         .map(str::to_string);
+    let account_header = req
+        .headers()
+        .get("x-savi-account")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_string);
     let lan_ok = bearer.as_deref() == Some(expected) || q.token.as_deref() == Some(expected);
-    // A bearer that verifies as the pinned owner's Supabase JWT is the token the
-    // daemon relays to the cloud AI proxy. The LAN token isn't a JWT, so this is
-    // None for LAN-only callers (AI then falls back).
-    let owner_jwt =
+    // A bearer that verifies as the pinned owner's Supabase JWT both grants
+    // access and IS the identity (the desktop webview path).
+    let bearer_owner =
         bearer.as_deref().filter(|b| state.trust.verify_owner(b).is_ok()).map(str::to_string);
 
-    if lan_ok || owner_jwt.is_some() {
-        req.extensions_mut().insert(OwnerJwt(owner_jwt.unwrap_or_default()));
-        next.run(req).await
-    } else {
-        ApiError { status: StatusCode::UNAUTHORIZED, message: "missing or wrong token".into() }
-            .into_response()
+    if !lan_ok && bearer_owner.is_none() {
+        return ApiError {
+            status: StatusCode::UNAUTHORIZED,
+            message: "missing or wrong token".into(),
+        }
+        .into_response();
     }
+
+    let (owner_jwt, account) = if let Some(jwt) = bearer_owner {
+        (jwt, AccountStatus::Verified)
+    } else if let Some(header_jwt) = account_header {
+        match state.trust.verify_owner(&header_jwt) {
+            Ok(()) => {
+                state.trust.log_recovered();
+                (header_jwt, AccountStatus::Verified)
+            }
+            Err(why) => {
+                state.trust.log_rejection(&why);
+                let status = match why {
+                    auth_jwt::VerifyError::WrongAccount => AccountStatus::Mismatch,
+                    auth_jwt::VerifyError::Other(_) => AccountStatus::Unverified,
+                };
+                (String::new(), status)
+            }
+        }
+    } else {
+        (String::new(), AccountStatus::Absent)
+    };
+
+    req.extensions_mut().insert(OwnerJwt(owner_jwt));
+    req.extensions_mut().insert(account);
+    next.run(req).await
 }
 
 #[derive(Deserialize)]
@@ -1839,6 +1917,7 @@ struct SegmentBody {
 async fn post_segment(
     State(state): State<Arc<AppState>>,
     Extension(OwnerJwt(jwt)): Extension<OwnerJwt>,
+    Extension(account): Extension<AccountStatus>,
     Json(body): Json<SegmentBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let lang = normalize_lang(&body.lang);
@@ -1879,7 +1958,16 @@ async fn post_segment(
     .await
     .map_err(|e| ApiError::internal(format!("segment task: {e}")))?;
 
-    Ok(Json(serde_json::json!({ "lang": lang, "ai": ai, "tokens": tokens })))
+    // Same contract as /v2/explain: `ai:false` names its reason. The rule-based
+    // tokens are still returned either way — the fallback is the feature.
+    Ok(Json(if ai {
+        serde_json::json!({ "lang": lang, "ai": ai, "tokens": tokens })
+    } else {
+        serde_json::json!({
+            "lang": lang, "ai": ai, "tokens": tokens,
+            "unavailable": account.unavailable_reason().unwrap_or("provider"),
+        })
+    }))
 }
 
 #[derive(Deserialize)]
@@ -1904,6 +1992,7 @@ struct ExplainBody {
 async fn post_explain(
     State(state): State<Arc<AppState>>,
     Extension(OwnerJwt(jwt)): Extension<OwnerJwt>,
+    Extension(account): Extension<AccountStatus>,
     Json(body): Json<ExplainBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let library_dir = state.config.library_dir.clone();
@@ -1933,7 +2022,17 @@ async fn post_explain(
     .await
     .map_err(|e| ApiError::internal(format!("explain task: {e}")))?;
 
-    Ok(Json(serde_json::json!({ "explanation": explanation })))
+    // A null explanation names its reason: the account state when that's what
+    // gated it, else "provider" — with a verified identity a provider really
+    // was asked and gave nothing. (A cache hit can still answer for a caller
+    // with no account; that's a success, not a reason to complain.)
+    Ok(Json(match explanation {
+        Some(_) => serde_json::json!({ "explanation": explanation }),
+        None => serde_json::json!({
+            "explanation": null,
+            "unavailable": account.unavailable_reason().unwrap_or("provider"),
+        }),
+    }))
 }
 
 // ── Synthesis ────────────────────────────────────────────────────────────
