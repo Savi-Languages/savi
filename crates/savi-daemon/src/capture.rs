@@ -713,6 +713,24 @@ impl CaptureManager {
     pub fn is_active(&self, capture_id: &str) -> bool {
         self.sessions.lock().unwrap().contains_key(capture_id)
     }
+
+    /// Every open session, as `(capture_id, episode_id)`.
+    ///
+    /// The daemon can END a capture on its own — the orphan sweeper reaps
+    /// sessions nobody is feeding — and until now nothing could ask it what
+    /// was still open. The extension therefore kept its own record as the only
+    /// answer, which went stale the moment a sweep fired: it would refuse to
+    /// start a new capture ("a savi capture is already running") for a session
+    /// the daemon had already finished, with no way out but closing the tab.
+    pub fn active_sessions(&self) -> Vec<(String, String)> {
+        let sessions = self.sessions.lock().unwrap();
+        let mut open: Vec<(String, String)> =
+            sessions.values().map(|s| (s.capture_id.clone(), s.episode_id.clone())).collect();
+        // Stable order so the response doesn't reshuffle between polls purely
+        // because of HashMap iteration order.
+        open.sort();
+        open
+    }
 }
 
 /// Marker file dropped into a working dir whose finish failed. Its presence

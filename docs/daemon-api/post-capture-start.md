@@ -18,7 +18,7 @@ JSON body (`CaptureStartBody`):
 | --- | --- | --- | --- |
 | `episodeId` | string | Yes | Platform-stable id the extension derives (e.g. `netflix:81932329`). NOT a library id — it may contain `:` and other characters `valid_id` rejects; only the trivially-empty case is rejected. |
 | `show` | string \| null | No | Scraped page metadata; sets the output `<show>/<episode>` path at finish. |
-| `showId` | string \| null | No | The show's STABLE platform id ("netflix:80209013"), when the site exposes one. Persisted through the episode store to `GET /v2/episodes` for library grouping (display names drift with the profile's UI language). |
+| `showId` | string \| null | No | The show's STABLE platform id, when the site exposes one — always `<platform>:<id>`. Persisted through the episode store to `GET /v2/episodes` for library grouping (display names drift with the profile's UI language). See [forms](#showid-forms) below. |
 | `title` | string \| null | No | Scraped episode title. |
 | `lang` | string \| null | No | Episode language. |
 | `audio` | bool \| null | No | SV-18: `true` = the daemon records audio itself via its per-process browser tap; `false` = subtitles-only session. **Absent = legacy chunk mode** — a pre-SV-18 extension records tab audio and POSTs chunks, so the tap must NOT also start (double audio). |
@@ -51,6 +51,22 @@ Delegates to `CaptureManager::global(...).start(...)` (`crates/savi-daemon/src/c
 Since 0.44.6 every start that RESUMES (rather than creates) also increments the session's `segmentGeneration`, which namespaces incoming segment ids — the client renumbers from `s0` on every start, so without it a re-entered episode's segments collide with the previous run's. See [`playback-state`](./post-capture-playback-state.md#segment-ids-are-namespaced-per-resume-0446).
 
 Since 0.44.4 the manifest also persists `audio` and `browser` verbatim (re-recorded on every start, including resumes, so a toggled audio-recording setting takes effect). The `AudioEngine` is in-memory only, so this is what lets [`playback-state`](./post-capture-playback-state.md) re-arm the tap for a session that outlived the daemon — without it, a restart mid-episode silently recorded nothing for the rest of the session.
+
+### `showId` forms
+
+The daemon stores `showId` verbatim and never parses it — the namespace exists so ids from different platforms can't collide. The extension emits:
+
+| Form | Source | Stability |
+| --- | --- | --- |
+| `netflix:80209013` | the `savi-netflix-show-id` page event | Canonical; never changes. |
+| `youtube:UCabcdefghijklmnopqrstuv` | `/channel/UC…` on the watch page's owner link | Canonical channel id; never changes. |
+| `youtube:@JSI55` | `/@handle`, used when YouTube renders no `/channel/` href (the common case — modern watch pages expose no `meta[itemprop="channelId"]`) | Stable in practice but **user-changeable**: a renamed handle yields a new id, so later captures group separately from earlier ones. |
+
+YouTube groups by **channel** — it has no series/episode structure, so the channel is the show. Don't confuse this with `episodeId`, which is also `youtube:`-namespaced but carries an 11-character video id (`youtube:rgl7VbmYjiU`); the two can't collide, since a show id either starts with `UC` followed by 20+ characters or starts with `@`.
+
+`showId` is metadata only and never becomes a path component — the library path is built from `sanitize(show)`, the display name (`episode_store.rs::assign_library_id`), so a `:` or `@` in the id is safe.
+
+Captures made before an id existed for their platform keep `showId: null` and are NOT backfilled; they stay grouped under their sanitized `show` folder (`Unknown Show` where none was scraped). Regrouping them is a deliberate migration, not a side effect of a later capture.
 
 **SV-18 audio arming.** With `audio: true` the daemon starts its capture-audio engine (`crates/savi-daemon/src/capture_audio.rs`) over the per-process browser tap (`tap::hub::HubCaptureSource`, which focuses the hub on the browser family): only browser-family process audio enters the capture. On macOS the system-audio TCC prompt fires here, at session start; Windows gates loopback capture behind no prompt at all, so there is nothing to grant. One recording at a time — a second session's `audio: true` reports `unavailable` while the first holds the tap. The engine writes nothing until [`playback-state`](./post-capture-playback-state.md) opens a segment.
 

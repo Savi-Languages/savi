@@ -337,6 +337,147 @@ async fn auth_trust_provisions_owner_jwt_auth() {
     assert_eq!(status, StatusCode::OK);
 }
 
+/// A GET carrying the LAN token as the bearer plus an account JWT in
+/// `X-Savi-Account` — the credential split's normal request shape.
+fn get_split(uri: &str, account_jwt: &str) -> Request<Body> {
+    Request::builder()
+        .uri(uri)
+        .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+        .header("x-savi-account", account_jwt)
+        .body(Body::empty())
+        .unwrap()
+}
+
+/// POST variant of [`get_split`].
+fn post_json_split(uri: &str, account_jwt: &str, body: serde_json::Value) -> Request<Body> {
+    Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+        .header("x-savi-account", account_jwt)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap()
+}
+
+/// Provision account trust over the LAN token, as the desktop webview does.
+async fn provision_owner(env: &TestEnv, owner_sub: &str) {
+    let (status, _) = send(
+        env,
+        post_json(
+            "/v2/auth/trust",
+            serde_json::json!({ "jwks": auth_jwt::test_keys::jwks(), "ownerSub": owner_sub }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+/// The credential split's core guarantee: a wrong-account identity degrades AI
+/// to a TYPED reason and costs nothing else. Under the old single-bearer
+/// scheme this exact request shape (one string serving as both capability and
+/// identity) was a total 401 — tokenizer, dictionary, capture all dead over a
+/// credential only AI needs.
+#[tokio::test]
+async fn wrong_account_header_degrades_ai_only() {
+    let env = test_env();
+    provision_owner(&env, "owner-sub").await;
+    let other = auth_jwt::test_keys::token("someone-else");
+
+    // Local endpoints: untouched by the mismatched identity.
+    let (status, body) = send(&env, get_split("/v2/health", &other)).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    let (status, _) = send(&env, get_split("/v2/episodes", &other)).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // AI: off, and it says WHY — the account is real, just not this machine's.
+    let (status, body) = send(
+        &env,
+        post_json_split("/v2/explain", &other, serde_json::json!({ "term": "は", "text": "猫は寝る" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["explanation"], serde_json::Value::Null);
+    assert_eq!(body["unavailable"], "accountMismatch");
+
+    // Same contract on /v2/segment: rule-based tokens still come back.
+    let (status, body) = send(
+        &env,
+        post_json_split("/v2/segment", &other, serde_json::json!({ "lang": "xx", "text": "hola" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["ai"], false);
+    assert_eq!(body["unavailable"], "accountMismatch");
+    assert!(!body["tokens"].as_array().unwrap().is_empty());
+}
+
+/// An identity the daemon can't verify — expired token, or (here) trust never
+/// provisioned because the desktop app hasn't signed in — is NOT a mismatch:
+/// "sign into the same account" would be wrong advice, so it gets its own name.
+#[tokio::test]
+async fn unverifiable_header_reads_as_unverified_not_mismatch() {
+    let env = test_env();
+
+    // No trust provisioned: even the true owner's token can't verify yet.
+    let owner = auth_jwt::test_keys::token("owner-sub");
+    let (status, body) = send(
+        &env,
+        post_json_split("/v2/explain", &owner, serde_json::json!({ "term": "x", "text": "x" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["unavailable"], "accountUnverified");
+
+    // Provisioned, but the header is garbage — still unverified, not mismatch.
+    provision_owner(&env, "owner-sub").await;
+    let (status, body) = send(
+        &env,
+        post_json_split("/v2/explain", "not-a-jwt", serde_json::json!({ "term": "x", "text": "x" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["unavailable"], "accountUnverified");
+}
+
+/// A LAN-token caller sending no identity at all: AI is off with `noAccount` —
+/// the daemon reports the absence it can see, nothing more.
+#[tokio::test]
+async fn lan_only_caller_reads_no_account() {
+    let env = test_env();
+    let (status, body) =
+        send(&env, post_json("/v2/explain", serde_json::json!({ "term": "x", "text": "x" }))).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["explanation"], serde_json::Value::Null);
+    assert_eq!(body["unavailable"], "noAccount");
+}
+
+/// `X-Savi-Account` is identity, never capability: without a valid
+/// Authorization it opens nothing, owner's token or not.
+#[tokio::test]
+async fn account_header_grants_no_access() {
+    let env = test_env();
+    provision_owner(&env, "owner-sub").await;
+    let owner = auth_jwt::test_keys::token("owner-sub");
+
+    let headerless_auth = Request::builder()
+        .uri("/v2/health")
+        .header("x-savi-account", &owner)
+        .body(Body::empty())
+        .unwrap();
+    let (status, _) = send(&env, headerless_auth).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let wrong_bearer = Request::builder()
+        .uri("/v2/health")
+        .header(header::AUTHORIZATION, "Bearer nope")
+        .header("x-savi-account", &owner)
+        .body(Body::empty())
+        .unwrap();
+    let (status, _) = send(&env, wrong_bearer).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
 #[tokio::test]
 async fn auth_trust_requires_a_credential_and_valid_body() {
     let env = test_env();
@@ -1247,6 +1388,67 @@ async fn explain_relays_the_owner_jwt_to_the_cloud() {
     assert_eq!(seen_auth.lock().unwrap().as_deref(), Some(format!("Bearer {jwt}").as_str()));
 }
 
+/// The credential-split shape of the relay: the LAN token is the bearer
+/// (capability), the owner's JWT rides `X-Savi-Account` (identity) — and it is
+/// the HEADER's token the daemon relays to the cloud, exactly as sent.
+#[tokio::test]
+async fn explain_relays_the_account_header_jwt_to_the_cloud() {
+    use crate::auth_jwt::test_keys;
+
+    let seen_auth: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let seen = seen_auth.clone();
+    let cloud_url = crate::test_http::one_shot_json_cloud(move |req| {
+        *seen.lock().unwrap() = req.lines().find_map(|l| {
+            let l = l.trim();
+            l.strip_prefix("authorization: ").or_else(|| l.strip_prefix("Authorization: ")).map(str::to_string)
+        });
+        r#"{"text":"It marks the topic here.","provider":"groq","model":"llama"}"#.to_string()
+    });
+
+    let library = tempfile::tempdir().unwrap();
+    let config = ServerConfig {
+        db_path: library.path().join("savi.db"),
+        library_dir: library.path().to_path_buf(),
+        token: TOKEN.into(),
+        default_lang: "xx".into(),
+        anki_url: "http://127.0.0.1:1".into(),
+        cloud_url,
+        whisper_model: None,
+        ambient_langs: vec!["es".into(), "ja".into()],
+    };
+    let store = EventStore::open(&config.db_path).unwrap();
+    let analyzers = AnalyzerRegistry::new();
+    analyzers.preload("xx", Arc::new(FakeAnalyzer));
+    let state = Arc::new(AppState {
+        store: Mutex::new(store),
+        analyzers,
+        ambient_langs: std::sync::RwLock::new(config.ambient_langs.clone()),
+        config,
+        trust: auth_jwt::TrustState::default(),
+        audio_engine: crate::capture_audio::AudioEngine::new(),
+        tap_factory: Box::new(|_| Box::new(crate::tap::FakeCaptureSource::new(3))),
+        tap_hub: inert_hub(),
+        browser_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
+        self_audio_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
+        fault_sink: Default::default(),
+        warn_sink: Default::default(),
+    });
+    state.trust.install(&test_keys::jwks(), "owner-1").unwrap();
+    let env = TestEnv { state, _library: Some(library) };
+
+    let jwt = test_keys::token("owner-1");
+    let (status, body) = send(
+        &env,
+        post_json_split("/v2/explain", &jwt, serde_json::json!({ "term": "は", "text": "猫は寝る" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["explanation"], "It marks the topic here.");
+    assert!(body.get("unavailable").is_none(), "body: {body}");
+
+    assert_eq!(seen_auth.lock().unwrap().as_deref(), Some(format!("Bearer {jwt}").as_str()));
+}
+
 // ── Ingest (real ffmpeg) ─────────────────────────────────────────────────
 
 fn ffmpeg_available() -> bool {
@@ -1975,6 +2177,82 @@ async fn capture_start_focuses_the_hub_and_finish_unfocuses() {
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
     hub.shutdown();
+}
+
+/// The read side of the capture lifecycle. Without it a client's own record is
+/// the only answer available, and the daemon can invalidate that record at any
+/// time by sweeping an idle session — which is exactly how the extension came
+/// to refuse a new capture because of one finished hours earlier.
+///
+/// The manager is process-global and shared with every other test in this file,
+/// so assert only on THIS episode's presence, never on the size of the list.
+#[tokio::test]
+async fn capture_state_reports_open_sessions_and_forgets_finished_ones() {
+    let env = capture_test_env();
+    let episode = "cap-state-probe";
+
+    let has_episode = |body: &serde_json::Value| -> bool {
+        body["active"]
+            .as_array()
+            .expect("active must always be an array")
+            .iter()
+            .any(|s| s["episodeId"] == episode)
+    };
+
+    // Nothing started yet — the endpoint answers, and answers "not this one".
+    let (status, body) = send(&env, get("/v2/capture/state")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!has_episode(&body), "episode present before start: {body}");
+
+    let (status, started) =
+        send(&env, post_json("/v2/capture/start", serde_json::json!({ "episodeId": episode }))).await;
+    assert_eq!(status, StatusCode::OK);
+    let capture_id = started["captureId"].as_str().unwrap().to_string();
+
+    // Open: reported, and carrying the id the extension would need to reconcile.
+    let (_, body) = send(&env, get("/v2/capture/state")).await;
+    assert!(has_episode(&body), "episode missing while open: {body}");
+    let entry = body["active"].as_array().unwrap().iter().find(|s| s["episodeId"] == episode).unwrap().clone();
+    assert_eq!(entry["captureId"], capture_id);
+
+    // Finishing drops it. This is the transition the extension could not see:
+    // its own record said "capturing" from here on, forever.
+    let (status, _) = send(
+        &env,
+        post_json("/v2/capture/finish", serde_json::json!({ "captureId": capture_id })),
+    )
+    .await;
+    assert!(status.is_success() || status.is_client_error(), "unexpected finish status {status}");
+
+    let (_, body) = send(&env, get("/v2/capture/state")).await;
+    assert!(!has_episode(&body), "episode still reported after finish: {body}");
+}
+
+/// The sweep is the case that actually bit: nobody called finish, the daemon
+/// decided on its own, and every client still believed the capture was live.
+#[tokio::test]
+async fn capture_state_stops_reporting_a_session_the_daemon_swept() {
+    let env = capture_test_env();
+    let episode = "cap-state-swept";
+
+    let (_, started) =
+        send(&env, post_json("/v2/capture/start", serde_json::json!({ "episodeId": episode }))).await;
+    let capture_id = started["captureId"].as_str().unwrap().to_string();
+
+    let manager = crate::capture::CaptureManager::global(&env.state.config.library_dir);
+    assert!(manager.is_active(&capture_id));
+
+    // Age only this session, then reap with a real threshold — a zero threshold
+    // would reap other tests' live sessions out from under them.
+    manager.backdate_activity(&capture_id, std::time::Duration::from_secs(3600));
+    let idle = manager.idle_ids(std::time::Duration::from_secs(600));
+    assert!(idle.contains(&capture_id), "own session not reported idle: {idle:?}");
+    let _ = manager.take(&capture_id);
+
+    let (_, body) = send(&env, get("/v2/capture/state")).await;
+    let still_there =
+        body["active"].as_array().unwrap().iter().any(|s| s["episodeId"] == episode);
+    assert!(!still_there, "swept session still reported as active: {body}");
 }
 
 #[tokio::test]

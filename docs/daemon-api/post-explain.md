@@ -5,7 +5,7 @@
 > New here? See the [concepts primer](../README.md).
 
 - **Surface:** daemon (savi-daemon, localhost)
-- **Auth:** daemon bearer token (`Authorization: Bearer <token>` or `?token=`)
+- **Auth:** daemon bearer token (`Authorization: Bearer <token>` or `?token=`); account identity via `X-Savi-Account` (see [Auth & posture](./README.md#auth--posture))
 - **Handler:** `crates/savi-daemon/src/lib.rs::post_explain`
 
 ## Request
@@ -33,15 +33,20 @@ JSON body (`ExplainBody`):
 
 | Field | Type | Notes |
 | --- | --- | --- |
-| `explanation` | string \| null | The 3–5 sentence explanation, or `null` when the caller isn't signed in or the cloud fails (the panel keeps the dictionary entry it already showed). |
+| `explanation` | string \| null | The 3–5 sentence explanation, or `null` when the caller has no usable account identity or the cloud fails (the panel keeps the dictionary entry it already showed). |
+| `unavailable` | string | Only when `explanation` is `null` — why: `noAccount` \| `accountMismatch` \| `accountUnverified` (the request's account state, see [Auth & posture](./README.md#auth--posture)) or `provider` (a verified identity was relayed and the cloud returned nothing). |
 
 ```json
 { "explanation": "Here 黙秘 marks an active refusal to speak rather than mere quiet…" }
 ```
 
+```json
+{ "explanation": null, "unavailable": "accountMismatch" }
+```
+
 ## Behaviour
 
-Runs off the request thread (`spawn_blocking`). Resolves the episode gist (same `.enrichment` cache as mining) when `episodeId` is set, then calls `enrichment::explain_word`, which asks the **cloud AI proxy** ([`POST /v2/ai/chat`](../cloud-api/post-ai-chat.md), `fast` profile — this fires interactively on a word tap). The result is cached on disk under `<library>/.explain`, keyed by `(term, sentence, prev, next, gist)`. Returns `null` (not an error) when the caller isn't signed in or the cloud fails. No events written. **The daemon holds no AI key (SV-16):** it relays the caller's Supabase JWT to the cloud, which holds the keys.
+Runs off the request thread (`spawn_blocking`). Resolves the episode gist (same `.enrichment` cache as mining) when `episodeId` is set, then calls `enrichment::explain_word`, which asks the **cloud AI proxy** ([`POST /v2/ai/chat`](../cloud-api/post-ai-chat.md), `fast` profile — this fires interactively on a word tap). The result is cached on disk under `<library>/.explain`, keyed by `(term, sentence, prev, next, gist)` — a cache hit can answer even for a caller with no account identity. Returns `null` **plus a typed `unavailable` reason** (not an error) when it has nothing. No events written. **The daemon holds no AI key (SV-16):** it relays the caller's verified Supabase JWT — from the `X-Savi-Account` header (the extension) or the Authorization bearer (the desktop webview) — to the cloud, which holds the keys.
 
 ## Related
 
