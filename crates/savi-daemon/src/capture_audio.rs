@@ -767,7 +767,9 @@ mod tests {
         }
     }
 
-    /// A source whose start() always fails — the non-macOS / no-permission path.
+    /// A source whose start() always fails — an OS with no adapter, a macOS
+    /// older than 14.4, a Windows older than build 20348, or a denied
+    /// permission. All of them arrive here as the same `Unavailable`.
     struct DeadSource;
 
     impl CaptureSource for DeadSource {
@@ -1377,7 +1379,7 @@ mod tests {
     /// measurable by the exact ffmpeg decode `finish_session` uses.
     #[test]
     fn wav_writer_output_is_measurable_by_the_stitch_pipeline() {
-        let available = std::process::Command::new("ffmpeg")
+        let available = crate::proc::tool("ffmpeg")
             .arg("-version")
             .output()
             .map(|o| o.status.success())

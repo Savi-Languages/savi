@@ -5,11 +5,12 @@
 // definition. Ambient capture used to transcribe that back in as "exposure" —
 // the app grading itself on the very word it had just pronounced.
 //
-// The daemon can exclude our own PROCESS (see `tap::ProcessOwner`), but that
-// depends on platform attribution that exists on macOS and may not elsewhere.
-// This is the belt to that pair of suspenders, and it needs the webview's help
-// for a simple reason: Web Speech synthesis happens entirely inside the page.
-// No request, no file, nothing the daemon could observe. So we say so.
+// The daemon can exclude our own PROCESS (see `tap::ProcessOwner`) — macOS by
+// responsible process, Windows by parent-process chain — but that attribution
+// is per-platform and can be unavailable on either. This is the belt to that
+// pair of suspenders, and it needs the webview's help for a simple reason: Web
+// Speech synthesis happens entirely inside the page. No request, no file,
+// nothing the daemon could observe. So we say so.
 //
 // Contract: `true` when a sound starts, repeated every few seconds while it
 // lasts, `false` when it stops. The repeat is what makes a crashed or killed

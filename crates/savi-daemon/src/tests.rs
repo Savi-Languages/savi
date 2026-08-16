@@ -1422,6 +1422,7 @@ async fn explain_relays_the_account_header_jwt_to_the_cloud() {
     let state = Arc::new(AppState {
         store: Mutex::new(store),
         analyzers,
+        ambient_langs: std::sync::RwLock::new(config.ambient_langs.clone()),
         config,
         trust: auth_jwt::TrustState::default(),
         audio_engine: crate::capture_audio::AudioEngine::new(),
@@ -1430,6 +1431,7 @@ async fn explain_relays_the_account_header_jwt_to_the_cloud() {
         browser_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
         self_audio_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
         fault_sink: Default::default(),
+        warn_sink: Default::default(),
     });
     state.trust.install(&test_keys::jwks(), "owner-1").unwrap();
     let env = TestEnv { state, _library: Some(library) };
@@ -1450,7 +1452,7 @@ async fn explain_relays_the_account_header_jwt_to_the_cloud() {
 // ── Ingest (real ffmpeg) ─────────────────────────────────────────────────
 
 fn ffmpeg_available() -> bool {
-    std::process::Command::new("ffmpeg")
+    crate::proc::tool("ffmpeg")
         .arg("-version")
         .output()
         .map(|o| o.status.success())
@@ -1458,7 +1460,7 @@ fn ffmpeg_available() -> bool {
 }
 
 fn yt_dlp_available() -> bool {
-    std::process::Command::new("yt-dlp")
+    crate::proc::tool("yt-dlp")
         .arg("--version")
         .output()
         .map(|o| o.status.success())
@@ -1475,7 +1477,7 @@ async fn ingest_condenses_and_registers_episode() {
     let work = tempfile::tempdir().unwrap();
 
     let audio = work.path().join("source.wav");
-    let status = std::process::Command::new("ffmpeg")
+    let status = crate::proc::tool("ffmpeg")
         .args(["-f", "lavfi", "-i", "sine=frequency=440:duration=10", "-y"])
         .arg(&audio)
         .output()
@@ -1903,7 +1905,7 @@ async fn recap_builds_reel_from_flagged_words_and_serves_it_with_ranges() {
 
     // Ingest a synthetic episode (same fixture as the ingest test).
     let audio = work.path().join("source.wav");
-    let status = std::process::Command::new("ffmpeg")
+    let status = crate::proc::tool("ffmpeg")
         .args(["-f", "lavfi", "-i", "sine=frequency=440:duration=10", "-y"])
         .arg(&audio)
         .output()
@@ -2026,7 +2028,7 @@ async fn capture_session_through_routes_produces_an_episode() {
 
     // One 4s tone segment at media time 0, posted as two chunks.
     let wav = work.path().join("seg.wav");
-    let ok = std::process::Command::new("ffmpeg")
+    let ok = crate::proc::tool("ffmpeg")
         .args(["-f", "lavfi", "-i", "sine=frequency=440:duration=4", "-y"])
         .arg(&wav)
         .output()
@@ -2313,7 +2315,9 @@ async fn capture_start_reports_unavailable_when_the_tap_cannot_start() {
                 "dead"
             }
             fn start(&mut self) -> Result<(), crate::tap::CaptureError> {
-                Err(crate::tap::CaptureError::Unavailable("macOS too old".into()))
+                // Stands for every way a platform can decline: macOS < 14.4,
+                // Windows < build 20348, permission denied, no adapter at all.
+                Err(crate::tap::CaptureError::Unavailable("this OS is too old".into()))
             }
             fn stop(&mut self) {}
             fn poll_chunk(&mut self) -> Option<crate::tap::AudioChunk> {
@@ -2333,7 +2337,7 @@ async fn capture_start_reports_unavailable_when_the_tap_cannot_start() {
     .await;
     assert_eq!(status, StatusCode::OK, "session still starts");
     assert_eq!(body["audio"]["state"], "unavailable");
-    assert!(body["audio"]["reason"].as_str().unwrap().contains("macOS too old"));
+    assert!(body["audio"]["reason"].as_str().unwrap().contains("this OS is too old"));
 }
 
 #[tokio::test]
@@ -2803,7 +2807,7 @@ async fn capture_take(
 
     let work = tempfile::tempdir().unwrap();
     let wav = work.path().join("seg.wav");
-    let ok = std::process::Command::new("ffmpeg")
+    let ok = crate::proc::tool("ffmpeg")
         .args(["-f", "lavfi", "-i", &format!("sine=frequency=440:duration={tone_secs}"), "-y"])
         .arg(&wav)
         .output()
@@ -3372,7 +3376,7 @@ async fn take_import_merges_a_synced_first_half_and_is_idempotent() {
     // span map says it came from source 0..2s — the window holding "uno".
     let work = tempfile::tempdir().unwrap();
     let remote = work.path().join("remote.m4a");
-    let ok = std::process::Command::new("ffmpeg")
+    let ok = crate::proc::tool("ffmpeg")
         .args(["-f", "lavfi", "-i", "sine=frequency=550:duration=2", "-c:a", "aac", "-y"])
         .arg(&remote)
         .output()
@@ -3508,7 +3512,7 @@ async fn orphan_sweep_finishes_idle_sessions_and_ops_report_session_gone() {
 
     let work = tempfile::tempdir().unwrap();
     let wav = work.path().join("seg.wav");
-    let ok = std::process::Command::new("ffmpeg")
+    let ok = crate::proc::tool("ffmpeg")
         .args(["-f", "lavfi", "-i", "sine=frequency=440:duration=2", "-y"])
         .arg(&wav)
         .output()

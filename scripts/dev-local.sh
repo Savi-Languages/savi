@@ -108,11 +108,26 @@ cloud_pid=""
 
 sw_public="apps/web/public/sw.js"
 
+# Kill a process and its children. `cargo run` is a parent: killing it alone
+# leaves the savi-cloud binary holding :8080, and the next run "reuses" a cloud
+# that is no longer anybody's.
+#
+# Two spellings because Git Bash — how this script runs on Windows — has no
+# procps, so no `pkill`. `taskkill /T` is Windows' own tree kill.
+kill_tree() {
+  local pid="$1"
+  if command -v pkill >/dev/null 2>&1; then
+    pkill -P "$pid" 2>/dev/null || true
+  elif command -v taskkill >/dev/null 2>&1; then
+    taskkill //T //F //PID "$pid" >/dev/null 2>&1 || true
+  fi
+  kill "$pid" 2>/dev/null || true
+}
+
 cleanup() {
   if [[ -n "$cloud_pid" ]]; then
     echo "[dev-local] stopping the cloud we started (pid $cloud_pid)"
-    pkill -P "$cloud_pid" 2>/dev/null || true # the savi-cloud binary under cargo
-    kill "$cloud_pid" 2>/dev/null || true
+    kill_tree "$cloud_pid"
   fi
   # Never leave the dev worker on disk: a later run WITHOUT --sw would still
   # serve it at /sw.js. (The browser-side registration is dropped by main.tsx,
@@ -160,7 +175,11 @@ if curl -fsS --max-time 1 "$cloud_url/v2/health" >/dev/null 2>&1; then
     echo "[dev-local] ⚠ that cloud is running $running_sha but this checkout is at $head_sha."
     echo "[dev-local]   It will NOT pick up your local changes. To rebuild:"
     echo "[dev-local]     kill the process on port $port, then re-run this command"
-    echo "[dev-local]   (find it with: lsof -ti tcp:$port)"
+    if command -v lsof >/dev/null 2>&1; then
+      echo "[dev-local]   (find it with: lsof -ti tcp:$port)"
+    else
+      echo "[dev-local]   (find it with: netstat -ano | findstr :$port)"
+    fi
   elif [[ "$running_sha" == *-dirty ]]; then
     echo "[dev-local] note: that cloud was built from uncommitted changes ($running_sha);"
     echo "[dev-local]   restart it if you have edited code since."

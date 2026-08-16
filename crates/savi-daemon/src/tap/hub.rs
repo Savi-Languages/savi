@@ -141,8 +141,9 @@ impl TapHub {
         })
     }
 
-    /// The real system hub: Core Audio process taps on macOS, inert (empty
-    /// enumerator — no taps ever) elsewhere.
+    /// The real system hub: Core Audio process taps on macOS, WASAPI
+    /// per-process loopback on Windows, inert (empty enumerator — no taps
+    /// ever) elsewhere.
     pub fn system() -> Arc<Self> {
         #[cfg(target_os = "macos")]
         {
@@ -151,7 +152,14 @@ impl TapHub {
                 Box::new(super::macos::enumerate_audio_processes),
             )
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
+        {
+            Self::new(
+                Box::new(|handle| super::windows::spawn_single_process_tap(handle)),
+                Box::new(super::windows::enumerate_audio_processes),
+            )
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
             Self::new(
                 Box::new(|_| Err(CaptureError::Unavailable("no tap on this OS".into()))),

@@ -28,8 +28,10 @@ use core_foundation::dictionary::CFDictionary;
 use core_foundation::number::CFNumber;
 use core_foundation::string::{CFString, CFStringRef};
 
-use super::{AudioChunk, CaptureError, CaptureSource, ProcessOwner};
-use savi_core::event::now_ms;
+use super::{
+    downmix_interleaved, downmix_planar, AudioChunk, CaptureError, CaptureSource, ChunkAssembler,
+    ProcessOwner,
+};
 
 mod ffi {
     #![allow(non_snake_case, non_upper_case_globals, clippy::upper_case_acronyms)]
@@ -256,24 +258,6 @@ fn status_desc(status: i32) -> String {
         format!("{} ('{}')", status, String::from_utf8_lossy(&bytes))
     } else {
         status.to_string()
-    }
-}
-
-/// Average interleaved frames down to mono, appending to `out`.
-fn downmix_interleaved(samples: &[f32], channels: usize, out: &mut Vec<f32>) {
-    let channels = channels.max(1);
-    for frame in samples.chunks_exact(channels) {
-        out.push(frame.iter().sum::<f32>() / channels as f32);
-    }
-}
-
-/// Average same-length planes (one channel each) down to mono, appending to
-/// `out`. Truncates to the shortest plane.
-fn downmix_planar(planes: &[Vec<f32>], out: &mut Vec<f32>) {
-    let frames = planes.iter().map(Vec::len).min().unwrap_or(0);
-    for i in 0..frames {
-        let sum: f32 = planes.iter().map(|p| p[i]).sum();
-        out.push(sum / planes.len() as f32);
     }
 }
 
@@ -829,14 +813,14 @@ fn build_running(desc: *mut c_void) -> Result<Running, CaptureError> {
 /// on older systems, missing permission, or no output device.
 pub struct CoreAudioTapSource {
     running: Option<Running>,
-    pending: Vec<f32>,
+    chunks: ChunkAssembler,
 }
 
 impl CoreAudioTapSource {
     pub fn new() -> Self {
         Self {
             running: None,
-            pending: Vec::new(),
+            chunks: ChunkAssembler::new(),
         }
     }
 
@@ -864,34 +848,23 @@ impl CaptureSource for CoreAudioTapSource {
         if self.running.is_some() {
             return Ok(());
         }
-        self.pending.clear();
+        self.chunks.clear();
         self.running = Some(build_running(new_global_tap_description()?)?);
         Ok(())
     }
 
     fn stop(&mut self) {
         self.running = None;
-        self.pending.clear();
+        self.chunks.clear();
     }
 
     fn poll_chunk(&mut self) -> Option<AudioChunk> {
-        let running = self.running.as_ref()?;
-        while let Ok(buf) = running.rx.try_recv() {
-            self.pending.extend_from_slice(&buf);
-        }
-        // Emit once we hold ~100 ms — same granularity the fake source uses.
-        let min_samples = (running.sample_rate_hz as usize / 10).max(1);
-        if self.pending.len() < min_samples {
-            return None;
-        }
-        Some(AudioChunk {
-            samples: std::mem::take(&mut self.pending),
-            sample_rate_hz: running.sample_rate_hz,
-            // Global mixdown has no per-app attribution; a per-process tap
-            // variant can fill this in later.
-            source_app: None,
-            captured_at_ms: now_ms(),
-        })
+        // Destructured so the queue and the assembler are borrowed disjointly.
+        let Self { running, chunks } = self;
+        let running = running.as_ref()?;
+        // Global mixdown has no per-app attribution; the per-process tap below
+        // is what fills `source_app` in.
+        chunks.poll(&running.rx, running.sample_rate_hz, None)
     }
 }
 
@@ -920,7 +893,7 @@ pub(crate) fn spawn_single_process_tap(
         process_id: handle.id,
         bundle_id: handle.bundle_id.clone(),
         running: None,
-        pending: Vec::new(),
+        chunks: ChunkAssembler::new(),
     }))
 }
 
@@ -931,7 +904,7 @@ pub(crate) struct SingleProcessTap {
     process_id: ffi::AudioObjectID,
     bundle_id: String,
     running: Option<Running>,
-    pending: Vec<f32>,
+    chunks: ChunkAssembler,
 }
 
 impl CaptureSource for SingleProcessTap {
@@ -943,31 +916,25 @@ impl CaptureSource for SingleProcessTap {
         if self.running.is_some() {
             return Ok(());
         }
-        self.pending.clear();
+        self.chunks.clear();
         self.running = Some(build_running(new_process_tap_description(&[self.process_id])?)?);
         Ok(())
     }
 
     fn stop(&mut self) {
         self.running = None;
-        self.pending.clear();
+        self.chunks.clear();
     }
 
     fn poll_chunk(&mut self) -> Option<AudioChunk> {
-        let running = self.running.as_ref()?;
-        while let Ok(buf) = running.rx.try_recv() {
-            self.pending.extend_from_slice(&buf);
-        }
-        let min_samples = (running.sample_rate_hz as usize / 10).max(1);
-        if self.pending.len() < min_samples {
-            return None;
-        }
-        Some(AudioChunk {
-            samples: std::mem::take(&mut self.pending),
-            sample_rate_hz: running.sample_rate_hz,
-            source_app: Some(self.bundle_id.clone()),
-            captured_at_ms: now_ms(),
-        })
+        let Self {
+            running,
+            chunks,
+            bundle_id,
+            ..
+        } = self;
+        let running = running.as_ref()?;
+        chunks.poll(&running.rx, running.sample_rate_hz, Some(bundle_id))
     }
 }
 
@@ -1047,41 +1014,6 @@ mod tests {
         // An ordinary app is responsible for itself, which is what makes the
         // comparison in `process_owner` hold for the app the daemon lives in.
         assert_eq!(own_responsible_pid(), responsible_pid(unsafe { libc::getpid() }));
-    }
-
-    #[test]
-    fn downmix_interleaved_stereo_averages_frames() {
-        let mut out = Vec::new();
-        downmix_interleaved(&[1.0, 0.0, 0.5, 0.5, -1.0, 1.0], 2, &mut out);
-        assert_eq!(out, vec![0.5, 0.5, 0.0]);
-    }
-
-    #[test]
-    fn downmix_interleaved_mono_passes_through() {
-        let mut out = Vec::new();
-        downmix_interleaved(&[0.1, 0.2, 0.3], 1, &mut out);
-        assert_eq!(out, vec![0.1, 0.2, 0.3]);
-    }
-
-    #[test]
-    fn downmix_interleaved_zero_channels_treated_as_mono() {
-        let mut out = Vec::new();
-        downmix_interleaved(&[0.25, 0.75], 0, &mut out);
-        assert_eq!(out, vec![0.25, 0.75]);
-    }
-
-    #[test]
-    fn downmix_planar_averages_and_truncates_to_shortest() {
-        let mut out = Vec::new();
-        downmix_planar(&[vec![1.0, 1.0, 1.0], vec![0.0, 0.5]], &mut out);
-        assert_eq!(out, vec![0.5, 0.75]);
-    }
-
-    #[test]
-    fn downmix_planar_empty_input_is_empty() {
-        let mut out = Vec::new();
-        downmix_planar(&[], &mut out);
-        assert!(out.is_empty());
     }
 
     #[test]

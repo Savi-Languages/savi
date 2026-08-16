@@ -815,7 +815,7 @@ impl TimedSegment {
 /// is written before the stream length is known), so we decode to `-f null`
 /// and read the final reported time.
 pub fn measure_audio_ms(path: &Path) -> Result<i64, CaptureError> {
-    let output = std::process::Command::new("ffmpeg")
+    let output = crate::proc::tool("ffmpeg")
         .arg("-i")
         .arg(path)
         .args(["-f", "null", "-"])
@@ -919,7 +919,7 @@ pub fn clip_line_from_live_capture(
 /// ffmpeg: extract `[start_s, start_s + dur_s]` of `src`'s audio as AAC/m4a
 /// (matching the stitched deliverable's codec/container).
 fn clip_audio(src: &Path, start_s: f64, dur_s: f64, out: &Path) -> Result<(), CaptureError> {
-    let output = std::process::Command::new("ffmpeg")
+    let output = crate::proc::tool("ffmpeg")
         .args(["-y", "-ss", &format!("{start_s:.3}"), "-i"])
         .arg(src)
         .args(["-t", &format!("{dur_s:.3}"), "-vn", "-c:a", "aac", "-b:a", "128k"])
@@ -1032,7 +1032,7 @@ pub fn stitch_to_wav(steps: &[StitchStep], out_wav: &Path) -> Result<(), Capture
     if steps.is_empty() {
         return Err(CaptureError::NoSegments);
     }
-    let mut cmd = std::process::Command::new("ffmpeg");
+    let mut cmd = crate::proc::tool("ffmpeg");
     cmd.arg("-y");
     for step in steps {
         cmd.arg("-i").arg(&step.input);
@@ -1528,7 +1528,7 @@ mod tests {
     }
 
     fn ffmpeg_available() -> bool {
-        std::process::Command::new("ffmpeg")
+        crate::proc::tool("ffmpeg")
             .arg("-version")
             .output()
             .map(|o| o.status.success())
@@ -1557,7 +1557,7 @@ mod tests {
             .unwrap();
         for (name, freq, at) in [("a", 440, 0i64), ("b", 660, 6000i64)] {
             let wav = tmp.path().join(format!("{name}.wav"));
-            let ok = std::process::Command::new("ffmpeg")
+            let ok = crate::proc::tool("ffmpeg")
                 .args(["-f", "lavfi", "-i", &format!("sine=frequency={freq}:duration=3"), "-y"])
                 .arg(&wav)
                 .output()
@@ -1616,7 +1616,7 @@ mod tests {
             .start("cap-live".into(), Some("Show".into()), None, Some("Ep".into()), Some("ja".into()), None, None)
             .unwrap();
         let wav = tmp.path().join("a.wav");
-        let ok = std::process::Command::new("ffmpeg")
+        let ok = crate::proc::tool("ffmpeg")
             .args(["-f", "lavfi", "-i", "sine=frequency=440:duration=3", "-y"])
             .arg(&wav)
             .output()
@@ -1670,7 +1670,7 @@ mod tests {
             .unwrap();
         for (name, freq, at) in [("a", 440, 0i64), ("b", 660, 60_000i64)] {
             let wav = tmp.path().join(format!("{name}.wav"));
-            let ok = std::process::Command::new("ffmpeg")
+            let ok = crate::proc::tool("ffmpeg")
                 .args(["-f", "lavfi", "-i", &format!("sine=frequency={freq}:duration=3"), "-y"])
                 .arg(&wav)
                 .output()
@@ -1717,7 +1717,7 @@ mod tests {
         }
         let tmp = tempfile::tempdir().unwrap();
         let f = tmp.path().join("tone.webm");
-        std::process::Command::new("ffmpeg")
+        crate::proc::tool("ffmpeg")
             .args(["-f", "lavfi", "-i", "sine=frequency=440:duration=3", "-y"])
             .arg(&f)
             .output()
@@ -1727,7 +1727,7 @@ mod tests {
     }
 
     fn mean_volume_db(wav: &Path, start_s: f64, end_s: f64) -> Option<f64> {
-        let out = std::process::Command::new("ffmpeg")
+        let out = crate::proc::tool("ffmpeg")
             .arg("-i")
             .arg(wav)
             .args(["-af", &format!("atrim=start={start_s}:end={end_s},volumedetect"), "-f", "null", "-"])
@@ -1749,13 +1749,13 @@ mod tests {
         // A's tone across 2000..4000; the later silent take is dropped (the old
         // last-take-wins behavior would have blanked that region).
         let a = tmp.path().join("A.webm");
-        std::process::Command::new("ffmpeg")
+        crate::proc::tool("ffmpeg")
             .args(["-f", "lavfi", "-i", "sine=frequency=440:duration=6", "-y"])
             .arg(&a)
             .output()
             .unwrap();
         let b = tmp.path().join("B.webm");
-        std::process::Command::new("ffmpeg")
+        crate::proc::tool("ffmpeg")
             .args(["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", "2", "-y"])
             .arg(&b)
             .output()

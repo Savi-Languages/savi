@@ -12,8 +12,9 @@ the show-selector's learning simulation in
 [`show-simulation.md`](show-simulation.md); the vendored linguistic datasets
 and the attribution they oblige us to show before shipping are in
 [`third-party-data.md`](third-party-data.md); how the cloud logs and what the
-clients report is in [`observability.md`](observability.md). This page is the
-orientation;
+clients report is in [`observability.md`](observability.md); what the Windows
+desktop build needs and does differently is in [`windows.md`](windows.md).
+This page is the orientation;
 the per-endpoint and per-table pages are the detail.)
 
 ## Project structure

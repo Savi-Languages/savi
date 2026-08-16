@@ -360,7 +360,7 @@ separately, so its backlog will differ from comprehension — that is correct.
 | **The schedule actually moved** | Rate a session all *Good*, then Start again | Those words **do not reappear** — retrievability jumped to ~1 and urgency collapsed. Words rated *Again* should come back soon. |
 | Proficiency updated | Next session's card backs | A word rated *Good/Easy* shows a **higher** expected-recall % when it next appears; one rated *Again* comes back soon with a **lower** %. |
 | Review time was counted | Stats → Learning time | Total grew by roughly the session length and **Review** appears in the depth mix. (The SV-21 clock — a signal SV-20 had no way to show.) |
-| Ambient time (Rosetta Stone etc.) | Stats → Learning time | With ambient capture running, use Rosetta Stone (or any target-language audio app) for a few minutes → **Ambient** appears in the depth mix, credited for the prompts *and* the thinking pauses between them (silence over a minute ends the run). Requires the OS tap (macOS Screen/Audio Recording permission) and an analyzable detected language. |
+| Ambient time (Rosetta Stone etc.) | Stats → Learning time | With ambient capture running, use Rosetta Stone (or any target-language audio app) for a few minutes → **Ambient** appears in the depth mix, credited for the prompts *and* the thinking pauses between them (silence over a minute ends the run). Requires the OS tap (macOS: the Screen/Audio Recording permission; Windows: build 20348+, no permission prompt) and an analyzable detected language. |
 | Rosetta reads as practice | Settings → deliberate apps, then Stats | Put `com.rosettastone` (confirm the real bundle id) in "Apps that count as deliberate practice" → that time moves from **Ambient** to **Review** in the depth mix, including sessions already recorded. |
 | Glossing follows proficiency | Settings slider, then watch something | Raise the threshold → more labels; lower → fewer. A word at 95% should stop being glossed. |
 
@@ -460,3 +460,37 @@ Capture a local episode, then check the savi app's stats: the source should read
 path — moving or re-downloading the file to another folder should resume the
 same episode rather than forking a second library entry.
 
+
+## 6. Windows desktop (SV-35)
+
+The port was verified by cross-target type-checking the whole workspace and by
+running the shared logic's tests on macOS; the six things below are the ones
+that can only be true or false on a real Windows machine. Build with
+`pnpm build:windows` (or run `pnpm dev:local:desktop`).
+
+1. **It starts, and the tray works.** The app appears in the notification area
+   (the tray's overflow — Windows hides new icons by default; drag it out).
+   Left-click opens the menu; **Show Savi** restores the window, closing the
+   window hides to tray rather than quitting.
+2. **Ambient capture hears another app.** Play a few minutes of target-language
+   audio (Spotify, YouTube in a browser) and check Stats → Learning time for an
+   **Ambient** entry. The source should read `ambient:spotify.exe` /
+   `ambient:chrome.exe` — an executable name, not a bundle id. On Windows older
+   than build 20348 expect no ambient at all, and a log line saying why.
+3. **Ambient does NOT hear Savi.** Review a few cards with the reviewer
+   speaking aloud, then play the re-listen player. Neither should produce an
+   `ambient:msedgewebview2.exe` session overlapping the flashcard one — this is
+   the parent-process ownership rule doing its job, and it is the single most
+   important Windows-specific behaviour to confirm.
+4. **No console windows flash.** Condense an episode and import a YouTube
+   video. ffmpeg and yt-dlp run several times each; not one black window should
+   appear. If they do, a spawn is bypassing `crate::proc::tool`.
+5. **`/v2/info` reports a real build time.** `curl http://localhost:4030/v2/info`
+   — `builtAt` must be a timestamp, not `"unknown"` (the old `date` shell-out
+   silently produced the latter on Windows).
+6. **A capture fault is impossible to miss.** Point the library at a full or
+   read-only volume and record: an error dialog must appear even with the
+   window closed to the tray.
+
+Expect also: SmartScreen warns on first run of an unsigned build ("More info"
+→ "Run anyway"), the counterpart of Gatekeeper's right-click→Open.

@@ -18,14 +18,26 @@ See [CLAUDE.md](CLAUDE.md) for the full architecture and the cloud-centric restr
 
 Prerequisites: Rust (rustup stable), Node ≥ 20.19, pnpm. If `cargo` isn't found, `source "$HOME/.cargo/env"`.
 
+The desktop app builds on **macOS and Windows** — see
+[docs/windows.md](docs/windows.md) for the Windows toolchain, what the port
+does differently, and what it cannot do.
+
 Setup & testing:
 
 ```sh
 pnpm install            # once; run `pnpm approve-builds` if scripts were ignored
 cargo test -p savi-core # fast Rust test loop
-pnpm build:macos        # build desktop local unsigned bundle (macOS 10.15+)
+pnpm build:desktop      # unsigned bundle for THIS machine
+pnpm build:macos        # .app + .dmg  — only on a Mac (10.15+)
+pnpm build:windows      # .exe + .msi  — only on Windows (10 1809+)
 pnpm build:web          # build web
 ```
+
+`tauri build` always targets the machine it runs on and cannot cross-compile
+(native bundlers, native whisper.cpp toolchain), so `build:macos` and
+`build:windows` refuse to run on the wrong OS rather than quietly building the
+other platform's bundle. To get **both** without two machines, merge a PR that
+bumps the version — CI builds them into a GitHub Release.
 
 Local run with local backend:
 ```sh
@@ -52,6 +64,7 @@ pnpm dev:remote:web      # run web app
 
 - **Cloud** (`savi-cloud`) runs on Google Cloud Run; **web** (`apps/web`) on Firebase Hosting at <https://savi-languages-prod.web.app>, which also proxies `/v2/**` to the cloud (same origin — no CORS).
 - **Merge to `main` auto-deploys** both, via GitHub Actions ([deploy-cloud.yml](.github/workflows/deploy-cloud.yml), [deploy-web.yml](.github/workflows/deploy-web.yml)).
+- **The desktop app ships on merge too** ([release-desktop.yml](.github/workflows/release-desktop.yml)): a merged PR that bumped the global semver builds macOS (Apple Silicon), Windows x64, and Windows on Arm into one GitHub Release tagged `v<version>`. Unsigned — the release body says how to get past Gatekeeper and SmartScreen.
 - **PR previews:** every PR gets a Firebase preview channel automatically; add the **`backend preview`** label to a PR to also spin up a no-traffic Cloud Run preview. Setup + details in [docs/ci-cd.md](docs/ci-cd.md).
 
 ## Domains & URLs

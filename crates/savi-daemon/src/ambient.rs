@@ -647,6 +647,41 @@ mod tests {
         assert!(!state.ambient_should_skip("com.spotify.client", ProcessOwner::Unknown));
     }
 
+    /// The Windows halves of the three rules above. Same states, same
+    /// verdicts, different spellings — the identity namespaces are parallel by
+    /// construction (see `tap`'s module docs), and this is what keeps the two
+    /// from drifting apart.
+    #[test]
+    fn the_windows_identities_are_judged_exactly_like_the_macos_ones() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = test_state(tmp.path());
+
+        // Ours by name: the shipped executable, case-insensitively.
+        assert!(state.ambient_should_skip("savi.exe", ProcessOwner::Other));
+        assert!(state.ambient_should_skip("Savi.exe", ProcessOwner::Other));
+
+        // Ours by ownership: our WebView2 host is a child of savi.exe, so the
+        // reviewer's TTS and the re-listen player land here — the same trap
+        // `com.apple.WebKit.GPU` is on macOS.
+        assert!(state.ambient_should_skip("msedgewebview2.exe", ProcessOwner::SelfApp));
+
+        // Someone ELSE's WebView2 host is real exposure, exactly as another
+        // app's WKWebView is.
+        assert!(!state.ambient_should_skip("msedgewebview2.exe", ProcessOwner::Other));
+
+        // Unattributable webview audio is skipped rather than guessed at.
+        assert!(state.ambient_should_skip("msedgewebview2.exe", ProcessOwner::Unknown));
+        assert!(!state.ambient_should_skip("spotify.exe", ProcessOwner::Unknown));
+
+        // Edge the BROWSER is not a webview host: it yields to the extension
+        // while watching, and is recorded otherwise.
+        assert!(!state.ambient_should_skip("msedge.exe", ProcessOwner::Other));
+        state.note_browser_activity();
+        assert!(state.ambient_should_skip("msedge.exe", ProcessOwner::Other));
+        assert!(state.ambient_should_skip("chrome.exe", ProcessOwner::Other));
+        assert!(!state.ambient_should_skip("spotify.exe", ProcessOwner::Other));
+    }
+
     #[test]
     fn nothing_at_all_is_recorded_while_savi_itself_is_playing_audio() {
         // Belt and suspenders over the ownership rule, which is only as good
