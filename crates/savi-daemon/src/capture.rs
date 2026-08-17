@@ -180,6 +180,13 @@ pub enum CaptureError {
     NoSubtitles,
     #[error("capture has no audio segments")]
     NoSegments,
+    /// The session DID record segments — `announced` of them — and not one
+    /// survived to be stitched: every file was missing or unmeasurable. This is
+    /// not `NoSegments` (audio was never on) and must not finish quietly as
+    /// transcript-only the way that case correctly does: the user watched with
+    /// recording on and got nothing, and nothing said so.
+    #[error("all {announced} recorded segments were lost ({missing} missing, {unreadable} unreadable)")]
+    AllSegmentsLost { announced: usize, missing: usize, unreadable: usize },
     #[error("segment rate {0} outside atempo range 0.5-2.0 — timeline-suspect")]
     RateOutOfRange(f32),
     #[error("io: {0}")]
@@ -638,6 +645,25 @@ impl CaptureManager {
             return Ok((key, meta.path.clone()));
         }
         let path = session.dir.join(format!("{key}.wav"));
+        // Create the file NOW, in the same step that records it in the manifest,
+        // so manifest and disk can never disagree about whether this segment
+        // exists. Before this, the entry landed in the manifest here but the
+        // file only appeared when the engine's first audio chunk arrived
+        // (`WavWriter::create`) — a window of seconds during tap warm-up, or
+        // forever if the daemon died first. A restart then resumed the session
+        // from a manifest listing files that were never written, and
+        // `finish_session` tripped over every one (ffmpeg exit 254 = ENOENT —
+        // 419 times in one dogfood log; captures lost ALL their audio and
+        // finished `transcriptOnly` with nothing said). Empty is right: the
+        // engine's `WavWriter::create` truncates and writes the real header on
+        // the first chunk, and an empty file that never got one measures as
+        // nothing — which is what it is. `create_new` so a resumed session
+        // re-announcing a segment that already has audio can't wipe it.
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(CaptureError::Io(e)),
+        }
         session.segments.push(SegmentMeta {
             segment_id: key.clone(),
             media_time_ms,
@@ -1152,18 +1178,51 @@ pub fn finish_session(
     }
 
     // Measure each segment's audio length (needed for last-take-wins overlap
-    // resolution WITHIN this session). A tiny header-only blob that can't be
-    // measured is skipped rather than failing the whole episode.
+    // resolution WITHIN this session). A segment that can't be measured is
+    // skipped rather than failing the whole episode — but the two ways that
+    // happens are told apart, because they mean different things:
+    //
+    //   MISSING — the manifest names a file that isn't on disk. Until
+    //   `begin_local_segment` started creating the file alongside the entry,
+    //   this was the ordinary aftermath of a daemon restart mid-capture:
+    //   segments announced but never written by the tap that died. ffmpeg on a
+    //   nonexistent path is exit 254, and the old message blamed ffmpeg.
+    //
+    //   UNREADABLE — the file exists but ffmpeg can't get a duration from it: a
+    //   header-only stump from a tap killed before its first flush, or a
+    //   zero-length recording. Rare, and genuinely nothing to keep.
     let mut timed = Vec::new();
+    let (mut missing, mut unreadable) = (0usize, 0usize);
     for meta in &session.segments {
+        if !meta.path.exists() {
+            missing += 1;
+            eprintln!(
+                "savi: segment {} is MISSING on disk ({}) — announced but never written; skipping",
+                meta.segment_id,
+                meta.path.display()
+            );
+            continue;
+        }
         match measure_audio_ms(&meta.path) {
             Ok(ms) if ms > 0 => timed.push(TimedSegment { meta: meta.clone(), audio_ms: ms }),
-            Ok(_) => eprintln!("savi: segment {} has zero duration, skipping", meta.segment_id),
-            Err(e) => eprintln!("savi: could not measure segment {}: {e} — skipping", meta.segment_id),
+            Ok(_) => {
+                unreadable += 1;
+                eprintln!("savi: segment {} has zero duration, skipping", meta.segment_id);
+            }
+            Err(e) => {
+                unreadable += 1;
+                eprintln!("savi: could not measure segment {}: {e} — skipping", meta.segment_id);
+            }
         }
     }
     if timed.is_empty() {
-        return Err(CaptureError::NoSegments);
+        // Announced segments, none usable: say so loudly upstream rather than
+        // finishing transcript-only as if recording had been off.
+        return Err(CaptureError::AllSegmentsLost {
+            announced: session.segments.len(),
+            missing,
+            unreadable,
+        });
     }
 
     // Stitch the session (replays deduped via first-listen-wins) into a single
@@ -1360,6 +1419,112 @@ mod tests {
         assert_eq!((seg0.media_time_ms, seg0.rate, seg0.bytes), (0, 1.0, 6));
         assert_eq!(std::fs::read(&seg0.path).unwrap(), b"abcdef");
         assert!(mgr.take(&id).is_err(), "take removes the session");
+    }
+
+    /// The manifest and the disk must agree from the moment a daemon-recorded
+    /// segment is announced. Before this, `begin_local_segment` wrote the
+    /// manifest entry but the file only appeared on the engine's first audio
+    /// chunk — so a daemon that died in between (or during tap warm-up) left a
+    /// manifest naming files that never existed. A restart's `reload` then
+    /// resurrected those ghosts, and finish tripped over each with ffmpeg exit
+    /// 254 (ENOENT): 419 times in one dogfood log; whole captures lost their
+    /// audio and finished transcript-only with nothing said.
+    #[test]
+    fn begin_local_segment_creates_the_file_so_a_restart_reloads_no_ghosts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mgr = CaptureManager {
+            sessions: Mutex::new(HashMap::new()),
+            activity: Mutex::new(HashMap::new()),
+            root: tmp.path().join(".capture"),
+        };
+        let id = mgr.start("ep-ghost".into(), None, None, None, Some("ja".into()), None, None).unwrap();
+
+        // Announce two segments and write audio to NEITHER — the exact state a
+        // daemon dying mid-capture leaves behind.
+        let (_, p0) = mgr.begin_local_segment(&id, "s0", 0, 1.0).unwrap();
+        let (_, p1) = mgr.begin_local_segment(&id, "s1", 5_000, 1.0).unwrap();
+        assert!(p0.exists(), "s0 must exist on disk the moment it's in the manifest");
+        assert!(p1.exists(), "s1 must exist on disk the moment it's in the manifest");
+        assert_eq!(std::fs::metadata(&p0).unwrap().len(), 0, "empty until the engine writes a header");
+
+        // Re-announcing must not truncate a segment that already holds audio.
+        std::fs::write(&p0, b"RIFF....some audio").unwrap();
+        let (_, again) = mgr.begin_local_segment(&id, "s0", 0, 1.0).unwrap();
+        assert_eq!(again, p0);
+        assert_eq!(std::fs::read(&p0).unwrap(), b"RIFF....some audio", "idempotent announce is not a truncate");
+
+        // "Restart": a fresh manager over the same root reloads the manifest —
+        // and every file it names is really there.
+        let mgr2 = CaptureManager {
+            sessions: Mutex::new(HashMap::new()),
+            activity: Mutex::new(HashMap::new()),
+            root: tmp.path().join(".capture"),
+        };
+        mgr2.reload().unwrap();
+        let session = mgr2.take(&id).unwrap();
+        assert_eq!(session.segments.len(), 2);
+        for seg in &session.segments {
+            assert!(seg.path.exists(), "reloaded manifest names a ghost: {}", seg.path.display());
+        }
+    }
+
+    /// Announced-but-lost is a different failure from never-recorded, and finish
+    /// must say which: `NoSegments` (audio was off) finishes transcript-only
+    /// quietly; `AllSegmentsLost` carries the counts so the route can warn the
+    /// user that the audio they recorded is gone.
+    #[test]
+    fn finish_distinguishes_all_segments_lost_from_no_segments() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("sess");
+        std::fs::create_dir_all(&dir).unwrap();
+        let subs = Some(("1\n00:00:00,000 --> 00:00:01,000\nhi\n".to_string(), "srt".to_string()));
+
+        // No segments at all → NoSegments, as before.
+        let empty = CaptureSession {
+            capture_id: "cap-empty".into(),
+            episode_id: "ep".into(),
+            show: None,
+            show_id: None,
+            title: None,
+            lang: Some("ja".into()),
+            dir: dir.clone(),
+            segments: vec![],
+            subtitles: subs.clone(),
+            segment_generation: 0,
+            audio: None,
+            browser: None,
+        };
+        assert!(matches!(finish_session(empty, tmp.path()), Err(CaptureError::NoSegments)));
+
+        // Two announced: one missing on disk, one present but unreadable
+        // (an empty file — the pre-first-chunk state) → AllSegmentsLost with
+        // the counts telling the two apart.
+        let unreadable = dir.join("g0-s1.wav");
+        std::fs::write(&unreadable, b"").unwrap();
+        let lost = CaptureSession {
+            capture_id: "cap-lost".into(),
+            episode_id: "ep".into(),
+            show: None,
+            show_id: None,
+            title: None,
+            lang: Some("ja".into()),
+            dir: dir.clone(),
+            segments: vec![
+                SegmentMeta { segment_id: "g0-s0".into(), media_time_ms: 0, rate: 1.0, path: dir.join("g0-s0.wav"), bytes: 0 },
+                SegmentMeta { segment_id: "g0-s1".into(), media_time_ms: 5_000, rate: 1.0, path: unreadable, bytes: 0 },
+            ],
+            subtitles: subs,
+            segment_generation: 0,
+            audio: None,
+            browser: None,
+        };
+        match finish_session(lost, tmp.path()) {
+            Err(CaptureError::AllSegmentsLost { announced, missing, unreadable }) => {
+                assert_eq!((announced, missing, unreadable), (2, 1, 1));
+            }
+            Err(other) => panic!("expected AllSegmentsLost, got {other:?}"),
+            Ok(_) => panic!("expected AllSegmentsLost, got a stitched episode"),
+        }
     }
 
     #[test]
