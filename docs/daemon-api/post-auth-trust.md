@@ -42,7 +42,7 @@ JSON body (camelCase):
 
 The daemon performs **no outbound I/O** — it never fetches the JWKS itself. The desktop webview (which has network access and the Supabase URL) fetches the JWKS and posts it here on **every app boot and auth-state change** (login, session restore, the ~hourly token refresh). That re-provisioning cadence is also how rotated signing keys reach the daemon: there is no daemon-side refresh or rotation logic.
 
-Trust is **in-memory only** — the daemon shares the app's process lifetime, and the webview re-pins after every restart. Until the first call, JWT auth fails closed and the LAN token is the only accepted credential.
+Trust **persists across restarts** at `<library>/.trust.json` (savi#30). A successful call is written there (atomically — temp file + rename, `0600`), and a starting daemon restores the last provisioning before it serves its first request, so a restarted daemon resumes verifying the same owner. This matters for any daemon the app *doesn't* re-provision — a `savi-dev` under launchd whose port the app's embedded daemon couldn't take. Until the first call ever (or with an absent/unreadable file, which is ignored and logged, never fatal), JWT auth fails closed and the LAN token is the only accepted credential. A rejected call (bad JWKS, empty owner) changes nothing, in memory or on disk.
 
 Once provisioned, the auth middleware accepts — on every route, `GET /v2/health` included (the extension's port discovery probes it with the JWT) — a bearer that is either:
 
