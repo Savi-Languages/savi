@@ -48,6 +48,8 @@ Reads all rows of the [`settings`](../database/settings.md) table for the authen
 | --- | --- | --- |
 | `audioSync` | `{ "enabled": bool, "vaultPath": string, "vaultFolderId": string \| null }` | Google Drive audio sync (settings drawer + the desktop upload loop). |
 | `targetLanguage` | string (BCP-47 code, e.g. `"es"`, `"ja"`) | The learner's target-language mode. One system-wide value shared by the desktop/web UI (`appLang`) and the browser extension's subtitle auto-load. |
+| `nativeLanguage` | string (BCP-47 code) | The language the learner already reads — the extension's second subtitle line. |
+| `mutedSites` | string — **newline-separated** hostnames, e.g. `"youtube.com\nfile://"` | The site blacklist behind the extension's in-page "Don't use Savi on this site" button, roamed so the decision follows the account rather than the browser profile. Removable in the extension's Settings → Savi. `file://` is the shared key for all local files. **Not** an array and **not** an object keyed by hostname: this store [decomposes values into scalar leaves](../database/settings.md), rejects arrays outright, and would flatten a hostname's dots into nested keys (`youtube.com` → `{youtube: {com: …}}`). A hostname can contain no whitespace, so joining on a newline is lossless. An empty string is a real value — the last site was removed — and clears the reading device's list; an absent key means the account has never had one, and the local list stands. |
 
 ## Related
 
