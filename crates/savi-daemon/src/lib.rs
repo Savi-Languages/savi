@@ -446,6 +446,11 @@ impl AppState {
         // lazily on the first capture request) makes startup the recovery
         // point, so a resumed episode is ready before the extension reconnects.
         capture::CaptureManager::global(&config.library_dir);
+        // Same recovery point for account trust: restore the last provisioning
+        // from disk so a restarted daemon — in particular an external one the
+        // app never re-provisions — resumes verifying the owner's JWT instead
+        // of dropping every caller into `accountUnverified` (savi#30).
+        let trust = auth_jwt::TrustState::persisted_at(config.library_dir.join(".trust.json"));
         let tap_hub = tap::hub::TapHub::system();
         let factory_hub = tap_hub.clone();
         Ok(Arc::new(Self {
@@ -455,7 +460,7 @@ impl AppState {
             // studied language once it can (`POST /v2/config/ambient-langs`).
             ambient_langs: std::sync::RwLock::new(config.ambient_langs.clone()),
             config,
-            trust: auth_jwt::TrustState::default(),
+            trust,
             audio_engine: capture_audio::AudioEngine::new(),
             // Capture sessions focus the hub on the browser family; the
             // focus/unfocus lifecycle rides the engine's start/stop of this
@@ -936,8 +941,10 @@ struct TrustBody {
 /// Provision account-JWT trust. The daemon performs no outbound I/O, so the
 /// desktop webview fetches the Supabase JWKS and posts it here (with the
 /// signed-in user's sub) on every app boot + auth change — which is also how
-/// rotated signing keys arrive. In-memory only; until this is called, the LAN
-/// token is the only accepted credential.
+/// rotated signing keys arrive. Persisted to `<library>/.trust.json` and
+/// restored on boot (savi#30), so a restarted daemon the app never
+/// re-provisions keeps verifying the owner; until the first call ever, the
+/// LAN token is the only accepted credential.
 async fn post_auth_trust(
     State(state): State<Arc<AppState>>,
     Json(body): Json<TrustBody>,

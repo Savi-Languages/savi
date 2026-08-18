@@ -12,17 +12,53 @@
 //!
 //! `ownerSub` pins the machine to ONE account: a JWT is accepted only if its
 //! `sub` equals the pinned owner, so a *different* valid Savi account on the
-//! same machine cannot reach the daemon. Trust is held in memory only — the
-//! daemon shares the app's process lifetime and the webview re-provisions on
-//! every boot + login/refresh, which is also how rotated signing keys are
-//! picked up (no daemon-side rotation logic). Until provisioned, JWT auth
-//! simply fails closed and the LAN token remains the only credential.
+//! same machine cannot reach the daemon. Until provisioned, JWT auth simply
+//! fails closed and the LAN token remains the only credential.
+//!
+//! **Trust persists across restarts** (`<library>/.trust.json`). It used to be
+//! in-memory only, on the theory that the daemon shares the app's process
+//! lifetime and the webview re-provisions on every boot. That theory holds
+//! for the embedded daemon and fails for any other: a `savi-dev` under launchd
+//! on 4030 never hears from the app (whose own daemon binds 4350 because 4030
+//! is taken), so every restart dropped the extension into `accountUnverified`
+//! until someone re-provisioned by hand. Persisting closes that: a restart
+//! resumes with the same keys and owner. Re-provisioning still happens on
+//! every app boot + auth change (that's how rotated signing keys arrive), and
+//! simply overwrites the file. What's on disk is public (the project JWKS) plus
+//! a UUID (the owner sub) — no secret — but it's written 0600 anyway.
 
 use std::collections::HashMap;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, RwLock};
 
 use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+
+/// Write the trust file atomically: to a sibling temp file, fsync, rename.
+/// A crash mid-write leaves the previous file intact rather than a torn one
+/// that would silently un-provision the next boot. Owner-only permissions on
+/// Unix as hygiene — the contents are public keys plus a UUID.
+fn persist(path: &Path, jwks: &serde_json::Value, owner_sub: &str) -> std::io::Result<()> {
+    let body = serde_json::to_vec_pretty(&PersistedTrust { jwks: jwks.clone(), owner_sub: owner_sub.into() })
+        .map_err(std::io::Error::other)?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut f = opts.open(&tmp)?;
+    f.write_all(&body)?;
+    f.sync_all()?;
+    drop(f);
+    std::fs::rename(&tmp, path)
+}
 
 /// Why a presented account token failed owner verification. The distinction
 /// exists for the UI: `WrongAccount` means a real, validly-signed Savi session
@@ -64,6 +100,14 @@ struct Trust {
     owner_sub: String,
 }
 
+/// The on-disk form: exactly what `POST /v2/auth/trust` received, so a reload
+/// is a replay of the last provisioning and goes through the same validation.
+#[derive(Debug, Serialize, Deserialize)]
+struct PersistedTrust {
+    jwks: serde_json::Value,
+    owner_sub: String,
+}
+
 /// The provisioned JWKS + pinned owner. One per daemon, inside `AppState`.
 #[derive(Default)]
 pub struct TrustState {
@@ -74,13 +118,58 @@ pub struct TrustState {
     /// during the 17-hour outage postmortem), but per-request spam would bury
     /// the next signal just as effectively.
     last_rejection: Mutex<String>,
+    /// Where `install` persists to and `load` reads from. `None` (the
+    /// default, and every test that doesn't opt in) keeps trust in memory
+    /// only — the pre-persistence behavior.
+    store: Option<PathBuf>,
 }
 
 impl TrustState {
-    /// Install (or replace) the trusted key set and owner. Returns the number
-    /// of usable keys. Errors on a malformed JWKS, a JWKS with no usable keys,
-    /// or an empty owner — in which case the previous trust (if any) is kept.
+    /// A trust state that persists to `path` and reloads from it on boot.
+    /// Loading happens here: a readable, well-formed file provisions trust
+    /// immediately; anything else (absent, torn, stale format) is logged and
+    /// leaves the state unprovisioned — never an error, since "not provisioned
+    /// yet" is a valid state the app resolves on its next boot.
+    pub fn persisted_at(path: PathBuf) -> Self {
+        let state = Self { store: Some(path.clone()), ..Self::default() };
+        match std::fs::read(&path) {
+            Ok(bytes) => match serde_json::from_slice::<PersistedTrust>(&bytes) {
+                Ok(p) => match state.install_in_memory(&p.jwks, &p.owner_sub) {
+                    Ok(n) => eprintln!(
+                        "savi auth: restored account trust from {} ({n} key(s), owner {})",
+                        path.display(),
+                        p.owner_sub
+                    ),
+                    Err(e) => eprintln!("savi auth: ignoring {} — {e}", path.display()),
+                },
+                Err(e) => eprintln!("savi auth: ignoring {} — unreadable: {e}", path.display()),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => eprintln!("savi auth: could not read {}: {e}", path.display()),
+        }
+        state
+    }
+
+    /// Install (or replace) the trusted key set and owner, and persist it if a
+    /// store is configured. Returns the number of usable keys. Errors on a
+    /// malformed JWKS, a JWKS with no usable keys, or an empty owner — in which
+    /// case the previous trust (if any) is kept, in memory AND on disk.
     pub fn install(&self, jwks: &serde_json::Value, owner_sub: &str) -> Result<usize, String> {
+        let n = self.install_in_memory(jwks, owner_sub)?;
+        if let Some(path) = &self.store {
+            // Persist AFTER the in-memory install validated the input, so the
+            // file can never hold something the daemon itself would reject.
+            // A persist failure is logged, not returned: the daemon IS
+            // provisioned for this run — the caller's request succeeded — it
+            // just won't survive a restart, and the next boot says so.
+            if let Err(e) = persist(path, jwks, owner_sub.trim()) {
+                eprintln!("savi auth: trust provisioned but NOT persisted to {}: {e}", path.display());
+            }
+        }
+        Ok(n)
+    }
+
+    fn install_in_memory(&self, jwks: &serde_json::Value, owner_sub: &str) -> Result<usize, String> {
         let owner_sub = owner_sub.trim();
         if owner_sub.is_empty() {
             return Err("ownerSub is required".into());
@@ -291,5 +380,91 @@ mod tests {
         assert!(t.install(&serde_json::json!("not a jwks"), "user-2").is_err());
         // Failed installs must not clobber the working trust.
         assert_eq!(t.verify_owner(&token("user-1")), Ok(()));
+    }
+
+    // ── Persistence (savi#30) ────────────────────────────────────────────
+
+    /// The whole point: trust provisioned in one process is live in the next.
+    /// A `TrustState` built over the same path verifies the owner without any
+    /// `install` — the restart case an external daemon actually hits.
+    #[test]
+    fn persisted_trust_survives_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".trust.json");
+
+        let first = TrustState::persisted_at(path.clone());
+        assert!(first.verify_owner(&token("user-1")).is_err(), "nothing on disk yet → unprovisioned");
+        assert_eq!(first.install(&jwks(), "user-1").unwrap(), 1);
+        assert!(path.exists(), "install persisted");
+        drop(first);
+
+        // "Restart": a fresh state over the same file, no install call.
+        let second = TrustState::persisted_at(path.clone());
+        assert_eq!(second.verify_owner(&token("user-1")), Ok(()));
+        assert_eq!(second.verify_owner(&token("user-2")).unwrap_err(), VerifyError::WrongAccount);
+    }
+
+    /// Re-provisioning (a new owner, rotated keys) overwrites the file, so a
+    /// restart resumes the LATEST trust, not the first.
+    #[test]
+    fn reprovisioning_overwrites_the_persisted_trust() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".trust.json");
+        let t = TrustState::persisted_at(path.clone());
+        t.install(&jwks(), "user-1").unwrap();
+        t.install(&jwks(), "user-2").unwrap();
+        drop(t);
+        let restarted = TrustState::persisted_at(path);
+        assert!(restarted.verify_owner(&token("user-1")).is_err());
+        assert_eq!(restarted.verify_owner(&token("user-2")), Ok(()));
+    }
+
+    /// A rejected install must not touch the file: what's on disk is only ever
+    /// something the daemon itself accepted. Otherwise a bad provisioning
+    /// call could un-provision the NEXT boot while the current one runs fine.
+    #[test]
+    fn failed_install_leaves_the_persisted_trust_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".trust.json");
+        let t = TrustState::persisted_at(path.clone());
+        t.install(&jwks(), "user-1").unwrap();
+        let before = std::fs::read(&path).unwrap();
+        assert!(t.install(&serde_json::json!({ "keys": [] }), "user-9").is_err());
+        assert!(t.install(&jwks(), " ").is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before, "file unchanged by failed installs");
+        drop(t);
+        assert_eq!(TrustState::persisted_at(path).verify_owner(&token("user-1")), Ok(()));
+    }
+
+    /// Absent, torn, or garbage on disk is "not provisioned yet" — never a
+    /// boot failure. The app resolves it on its next provisioning as always.
+    #[test]
+    fn unreadable_persisted_trust_is_ignored_not_fatal() {
+        let dir = tempfile::tempdir().unwrap();
+        // Absent.
+        let t = TrustState::persisted_at(dir.path().join("missing.json"));
+        assert!(t.verify_owner(&token("user-1")).is_err());
+        // Torn / garbage.
+        let torn = dir.path().join("torn.json");
+        std::fs::write(&torn, b"{\"jwks\": {\"keys\": [").unwrap();
+        let t = TrustState::persisted_at(torn.clone());
+        assert!(t.verify_owner(&token("user-1")).is_err());
+        // ...and it still works as a store afterwards: install overwrites the junk.
+        assert_eq!(t.install(&jwks(), "user-1").unwrap(), 1);
+        drop(t);
+        assert_eq!(TrustState::persisted_at(torn).verify_owner(&token("user-1")), Ok(()));
+        // Well-formed JSON but a JWKS the daemon rejects (no usable keys).
+        let empty = dir.path().join("empty.json");
+        std::fs::write(&empty, br#"{"jwks":{"keys":[]},"owner_sub":"user-1"}"#).unwrap();
+        assert!(TrustState::persisted_at(empty).verify_owner(&token("user-1")).is_err());
+    }
+
+    /// The default (in-memory) state writes nothing — every existing test and
+    /// the ambient/test constructors keep the old behavior exactly.
+    #[test]
+    fn default_state_persists_nothing() {
+        let t = TrustState::default();
+        t.install(&jwks(), "user-1").unwrap();
+        assert!(t.store.is_none());
     }
 }
