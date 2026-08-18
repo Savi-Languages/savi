@@ -27,8 +27,9 @@ Setup & testing:
 ```sh
 pnpm install            # once; run `pnpm approve-builds` if scripts were ignored
 cargo test -p savi-core # fast Rust test loop
+pnpm test:scripts       # build/release script arg logic
 pnpm build:desktop      # unsigned bundle for THIS machine
-pnpm build:macos        # .app + .dmg  — only on a Mac (10.15+)
+pnpm build:macos        # .dmg         — only on a Mac (10.15+)
 pnpm build:windows      # .exe + .msi  — only on Windows (10 1809+)
 pnpm build:web          # build web
 ```
@@ -38,6 +39,13 @@ pnpm build:web          # build web
 `build:windows` refuse to run on the wrong OS rather than quietly building the
 other platform's bundle. To get **both** without two machines, merge a PR that
 bumps the version — CI builds them into a GitHub Release.
+
+macOS builds produce the `.dmg` only. Tauri would otherwise also leave
+`target/release/bundle/macos/Savi.app` behind — a ~139MB duplicate of what the
+DMG already contains, since a DMG is just a container wrapping that same
+`.app`. Nothing in the dev loop reads it (`tauri dev` runs the binary from
+`target/debug/` and never bundles). Pass `pnpm build:macos --with-app` to keep
+it, for launching a fresh build without mounting the DMG first.
 
 Local run with local backend:
 ```sh
