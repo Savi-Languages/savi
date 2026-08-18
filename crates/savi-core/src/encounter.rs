@@ -51,6 +51,21 @@ pub struct TokenEncounter {
     /// encounters and all pre-SV-20 history.
     #[serde(default)]
     pub gloss: Option<String>,
+    /// How long the revealed label stayed on screen, in milliseconds — the
+    /// LONGEST single continuous reveal, not the sum of flicks. Only ever set
+    /// for [`EncounterContext::HoverGlossed`].
+    ///
+    /// The clock starts when the real label replaces the placeholder, so
+    /// translation wait time is excluded by construction.
+    ///
+    /// `None` means *no qualifying dwell is claimed*, which covers three
+    /// distinct cases on purpose: pre-2026-08 history, a client too old to
+    /// measure it, and a reveal the user MINED from (collection, not failed
+    /// recall — the mine is recorded separately as [`ActionKind::Mined`]).
+    /// All three land on the pre-2026-08 treatment at Level 2, which is what
+    /// keeps the correction from re-reading the existing log as failures.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hover_dwell_ms: Option<i64>,
     /// When the token was encountered (playback/heard time).
     pub occurred_at_ms: i64,
     pub created_at_ms: i64,
@@ -138,6 +153,7 @@ impl TokenEncounter {
             source,
             encounter_context: EncounterContext::Bare,
             gloss: None,
+            hover_dwell_ms: None,
             occurred_at_ms: now,
             created_at_ms: now,
         }

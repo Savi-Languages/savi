@@ -202,7 +202,14 @@ fn selection_frees_the_parameters_the_generator_actually_used() {
         CHI2_1DF_BONFERRONI,
     );
 
-    for name in ["hoverGlossed", "lineIncidental", "bareRelisten", "reviewAudio", "hoverDifficultyStep"] {
+    for name in [
+        "hoverGlossed",
+        "hoverLapse",
+        "lineIncidental",
+        "bareRelisten",
+        "reviewAudio",
+        "hoverDifficultyStep",
+    ] {
         let v = sel.verdicts.iter().find(|v| v.name == name).unwrap();
         assert!(!v.freed, "{name} has no supporting data and must stay pinned");
         assert_eq!(v.fitted, v.anchored, "{name} must keep its anchored value");

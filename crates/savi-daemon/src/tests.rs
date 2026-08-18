@@ -1057,6 +1057,45 @@ async fn watched_stores_gloss_labels_from_the_sv20_entry_shape() {
 }
 
 #[tokio::test]
+async fn watched_route_stores_the_hover_dwell_it_was_given() {
+    // The dwell is what lets Level 2 tell a deliberate lookup from a cursor
+    // crossing the subtitle on its way elsewhere. An entry that omits it must
+    // stay None rather than defaulting to zero: None means "no qualifying
+    // dwell claimed" (old client, or a reveal the user mined from), and the
+    // projection treats the two cases differently.
+    let env = test_env();
+    let (status, body) = send(
+        &env,
+        post_json(
+            "/v2/events/watched",
+            serde_json::json!({
+                "lang": "xx",
+                "text": "llevar nube keigo",
+                "hoverGlossedWords": [
+                    { "word": "llevar", "gloss": "to carry", "dwellMs": 1500 },
+                    { "word": "nube", "gloss": "cloud", "dwellMs": 300 },
+                    { "word": "keigo", "gloss": "honorifics" }
+                ],
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["hoverGlossed"], 3);
+
+    let store = env.state.store.lock().unwrap();
+    let by_surface: std::collections::HashMap<String, Option<i64>> = store
+        .encounters("xx")
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.surface, e.hover_dwell_ms))
+        .collect();
+    assert_eq!(by_surface.get("llevar"), Some(&Some(1500)));
+    assert_eq!(by_surface.get("nube"), Some(&Some(300)));
+    assert_eq!(by_surface.get("keigo"), Some(&None));
+}
+
+#[tokio::test]
 async fn self_audio_route_holds_and_releases_ambient() {
     // The webview is the only thing that knows the reviewer is speaking (Web
     // Speech never touches the daemon), so it says so explicitly and keeps

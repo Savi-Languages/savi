@@ -86,6 +86,16 @@ export interface TokenEncounter {
    *  (glossed/hover/review contexts). Absent/null for bare encounters and
    *  pre-SV-20 history. */
   gloss?: string | null;
+  /** How long the revealed hover label stayed on screen (ms) — the LONGEST
+   *  single continuous reveal, not the sum of flicks. Only meaningful for
+   *  "hover_glossed". The clock starts when the real label replaces the
+   *  placeholder, so translation wait time is excluded.
+   *
+   *  Absent means no qualifying dwell is claimed: pre-2026-08 history, a
+   *  client too old to measure it, or a reveal the user mined from. Level 2
+   *  reads a dwell past 1000ms as a partial "Again" and leaves everything
+   *  else on the older reinforcement treatment. */
+  hoverDwellMs?: number | null;
   occurredAtMs: number;
   createdAtMs: number;
 }

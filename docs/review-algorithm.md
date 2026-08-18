@@ -45,7 +45,8 @@ with one config vector of weights (`DepthWeights`, `review.rs`):
 | bare, heard in the re-listen player (`episode:`) | `bare_relisten` | **0.20 · R** | partial | unchanged |
 | the card's own word played aloud in a review | `review_audio` | **0.20 · R** | partial | unchanged |
 | inline-gloss encounter | `glossed` | 0.10 | full | unchanged |
-| hover-gloss encounter | `hover_glossed` | 0.20 | full | +25% of the "Again" step (`hover_difficulty_step`) |
+| hover-gloss encounter, **held ≥ 1 s** | `hover_lapse` (λ) | **0.6 — a partial lapse, not growth** | full | +λ of the "Again" step |
+| hover-gloss encounter, brief or unmeasured | `hover_glossed` | 0.20 | full | +25% of the "Again" step (`hover_difficulty_step`) |
 | a word co-occurring in a played example line | `line_incidental` | 0.04 · R | partial | unchanged |
 | comprehension review → production pair | `cross_from_comprehension` | 0.50 | full | unchanged |
 | production review → comprehension pair | `cross_from_production` | 1.00 | full | unchanged |
@@ -60,6 +61,71 @@ The three-way `bare` split routes on the encounter's **source prefix** at Level
 2, so the whole historical log reclassifies without touching an immutable row.
 
 Explicit ratings apply the full FSRS update. Sense attribution: labeled encounters reinforce **their** pair; bare encounters reinforce all pairs of the lemma. Receptive encounters reinforce both directions (documented simplification).
+
+### Why a held hover is a partial "Again" (2026-08-18)
+
+Revealing a gloss on demand is the clearest evidence this log ever carries that
+a word was **not** known — nobody hovers a word they can read. The scheduler
+read it as the opposite for the better part of a year.
+
+`hover_glossed` applied 0.20 *stability growth* plus a quarter of the Again
+difficulty step. The difficulty nudge pointed the right way; the stability term
+dominates and pointed the wrong way. On a card at `S = 10 d`, `D = 5`,
+`R = 0.9`:
+
+| | S | D |
+| --- | --- | --- |
+| old treatment | 10 → **15.0 d** | 5 → 5.45 |
+| `hover_lapse` λ = 0.6 | 10 → **5.5 d** | 5 → 6.08 |
+| a real "Again" | 10 → 2.6 d | 5 → 6.71 |
+
+Admitting you did not know a word made savi ask you about it *five days later*
+than if you had said nothing.
+
+The update is the graded path's own arithmetic, scaled:
+
+```
+S' = S + λ · (lapse_stability(S, D, R) − S)
+D' = D + λ · 2·w6
+anchor = now
+```
+
+so λ = 1 is exactly a rating-1 lapse and λ = 0 is exactly no change. λ is **one**
+number governing both axes on purpose: it *is* "how much of an Again this is".
+It is not 1.0 because a hover is not quite a failed graded review — some hovers
+are confirmation ("I think it's *X*") rather than blank incomprehension, and
+unlike a rating there was no prompt.
+
+`reviews` is deliberately not incremented and no `ReviewEvent` is synthesised. A
+[`ReviewObservation`](#fitting-the-depth-weights) is the trainer's ground truth;
+deriving one from the very signal the depth weights weight would make the fit
+circular.
+
+**What makes flipping the sign safe is the dwell gate.** The reveal fires the
+instant the label renders, so a cursor crossing a subtitle on its way elsewhere
+used to produce the same event as a deliberate lookup. Clients now report
+`hoverDwellMs` — the longest single continuous reveal, measured from when the
+real label replaced the placeholder, so translation latency is excluded — and
+only a reveal past `HOVER_LAPSE_MIN_DWELL_MS` (1000 ms) earns the lapse. The
+threshold lives here, at Level 2, so retuning it is a cloud deploy rather than a
+browser-extension release.
+
+A row with **no** dwell keeps the old treatment, and that covers three cases
+deliberately: all pre-2026-08 history (immutable, and full of accidental
+crossings), clients too old to measure it, and reveals the user **mined** from —
+where the gesture was collection, not failure. So this correction re-reads
+exactly zero existing events.
+
+Two consequences worth stating:
+
+- **Hovers compound, by decision.** There is no once-per-day guard: hovering the
+  same word on three lines applies three lapses (10 → 5.5 → 3.1 → 1.9 d).
+  Hovering a word repeatedly *is* evidence of not knowing it. The accepted cost
+  is that rewinding one line three times while hovering counts as three
+  failures.
+- **A hover now makes a word auto-gloss.** The lapse lowers retrievability, and
+  retrievability is exactly what `POST /v2/gloss` thresholds on — so looking a
+  word up once gets it labelled inline next time it appears.
 
 ### Why bare is scaled by R, and why it can exceed glossed
 

@@ -1587,21 +1587,37 @@ async fn post_heard(
 /// SV-20+ sends `{word, gloss}` so the shown label is persisted on the
 /// encounter (the reviewer keys sense pairs off it). Untagged: both shapes
 /// deserialize from the same field.
+///
+/// `dwellMs` (2026-08-18) is meaningful only on a HOVER entry: how long the
+/// revealed label stayed on screen. Absent means no qualifying dwell is
+/// claimed — an old client, or a reveal the user mined from.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum GlossedEntry {
     Word(String),
-    Labeled { word: String, gloss: String },
+    #[serde(rename_all = "camelCase")]
+    Labeled {
+        word: String,
+        gloss: String,
+        dwell_ms: Option<i64>,
+    },
 }
 
 impl GlossedEntry {
-    /// (lowercased word key, shown label if any)
-    fn pair(&self) -> (String, Option<String>) {
+    /// (lowercased word key, shown label if any, measured hover dwell if any)
+    fn parts(&self) -> (String, Option<String>, Option<i64>) {
         match self {
-            GlossedEntry::Word(w) => (w.to_lowercase(), None),
-            GlossedEntry::Labeled { word, gloss } => {
+            GlossedEntry::Word(w) => (w.to_lowercase(), None, None),
+            GlossedEntry::Labeled { word, gloss, dwell_ms } => {
                 let label = gloss.trim();
-                (word.to_lowercase(), (!label.is_empty()).then(|| label.to_string()))
+                (
+                    word.to_lowercase(),
+                    (!label.is_empty()).then(|| label.to_string()),
+                    // A negative dwell is a clock artifact, not a reading:
+                    // drop it rather than let it read as "no dwell claimed"
+                    // by accident of sign.
+                    dwell_ms.filter(|ms| *ms >= 0),
+                )
             }
         }
     }
@@ -1677,10 +1693,22 @@ async fn post_watched(
 
     let lang = normalize_lang(&body.lang);
     let analyzer = state.analyzer(&lang)?;
-    let glossed_words: std::collections::HashMap<String, Option<String>> =
-        body.glossed_words.iter().map(GlossedEntry::pair).collect();
-    let hover_words: std::collections::HashMap<String, Option<String>> =
-        body.hover_glossed_words.iter().map(GlossedEntry::pair).collect();
+    let glossed_words: std::collections::HashMap<String, Option<String>> = body
+        .glossed_words
+        .iter()
+        .map(|e| {
+            let (word, label, _) = e.parts();
+            (word, label)
+        })
+        .collect();
+    let hover_words: std::collections::HashMap<String, (Option<String>, Option<i64>)> = body
+        .hover_glossed_words
+        .iter()
+        .map(|e| {
+            let (word, label, dwell) = e.parts();
+            (word, (label, dwell))
+        })
+        .collect();
 
     let store = state.store.lock().unwrap();
     let mut n = 0u64;
@@ -1697,9 +1725,10 @@ async fn post_watched(
             glossed_n += 1;
             e.gloss = label.clone();
             EncounterContext::Glossed
-        } else if let Some(label) = hover_words.get(&key) {
+        } else if let Some((label, dwell)) = hover_words.get(&key) {
             hover_n += 1;
             e.gloss = label.clone();
+            e.hover_dwell_ms = *dwell;
             EncounterContext::HoverGlossed
         } else {
             EncounterContext::Bare

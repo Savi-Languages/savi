@@ -23,7 +23,8 @@ use std::collections::HashSet;
 
 use crate::review::{
     apply_expected_review, apply_glossed_exposure, apply_watch_exposure, assemble_session,
-    known_lemmas, recall_probability, Deck, DepthWeights, Direction, DAY_MS, SENSE_CAP,
+    known_lemmas, recall_probability, Deck, DepthWeights, Direction, ImplicitEffect, DAY_MS,
+    SENSE_CAP,
 };
 
 /// One episode's processed subtitle corpus, in season order.
@@ -194,16 +195,7 @@ fn simulate_review_session(
             // An observed comprehension review implicitly reinforces the
             // production direction — the fold's Rev branch, replayed.
             let sibling = deck.cards.entry((lemma.clone(), Direction::Production)).or_default();
-            sibling.touch(
-                Some(key),
-                Some(key),
-                weights.cross_from_comprehension,
-                true,
-                0.0,
-                t_d,
-                false,
-                weights.passive_seed_stability,
-            );
+            sibling.touch(Some(key), Some(key), ImplicitEffect::Reinforce { weight: weights.cross_from_comprehension, full_anchor_reset: true, difficulty_step: 0.0, scale_by_retrievability: false }, t_d, weights.passive_seed_stability,);
         }
     }
 }

@@ -19,10 +19,11 @@ JSON body:
 | `source` | string | no | Provenance, `watch:<episodeId>:<lineStartMs>` by convention (distinct from `heard`'s `episode:<id>:line:<n>`). |
 | `occurredAtMs` | number | no | Client wall-clock at display time. Defaults to the daemon's clock at receipt. |
 | `glossedWords` | (string \| {word, gloss})[] | no | Words of the line DISPLAYED with an inline gloss label (SV-12/13). Matching tokens (case-insensitive) store `encounterContext: "glossed"` — low-effort passive exposure. SV-20 extensions send `{word, gloss}` entries so the shown LABEL TEXT is persisted on the encounter (`gloss` column — the reviewer keys sense pairs off it); bare-string entries (pre-SV-20) still work and store no label. |
-| `hoverGlossedWords` | (string \| {word, gloss})[] | no | Words whose gloss the user REVEALED on demand (hover) while the line showed. Matching tokens store `"hover_glossed"` — an attempted retrieval + lookup. Same two entry shapes as `glossedWords`. The inline label wins when a word is in both lists. Everything else is `"bare"` (unaided — a retrieval opportunity). |
+| `hoverGlossedWords` | (string \| {word, gloss, dwellMs?})[] | no | Words whose gloss the user REVEALED on demand (hover) while the line showed. Matching tokens store `"hover_glossed"` — an attempted retrieval + lookup. Same entry shapes as `glossedWords`, plus an optional `dwellMs`. The inline label wins when a word is in both lists. Everything else is `"bare"` (unaided — a retrieval opportunity). |
+| ↳ `dwellMs` | number | no | How long the revealed label was on screen: the **longest single continuous reveal**, not the sum of flicks. Measured from the moment the real label replaced the placeholder, so translation latency is excluded. Negative values are dropped. **Omit it to claim no qualifying dwell** — that is how the extension reports a reveal the user MINED from, and it is also what every pre-2026-08 client sends. See [Behaviour](#behaviour). |
 
 ```json
-{ "lang": "es", "text": "No quería hablar de eso", "source": "watch:netflix:81234567:84210", "occurredAtMs": 1753189200000, "glossedWords": [{ "word": "quería", "gloss": "wanted" }], "hoverGlossedWords": [{ "word": "hablar", "gloss": "to talk" }] }
+{ "lang": "es", "text": "No quería hablar de eso", "source": "watch:netflix:81234567:84210", "occurredAtMs": 1753189200000, "glossedWords": [{ "word": "quería", "gloss": "wanted" }], "hoverGlossedWords": [{ "word": "hablar", "gloss": "to talk", "dwellMs": 1840 }] }
 ```
 
 ## Response
@@ -43,7 +44,9 @@ JSON body:
 | `glossed` | number | How many stored with `encounterContext: "glossed"`. |
 | `hoverGlossed` | number | How many stored with `"hover_glossed"`. |
 
-Note on timing: the extension finalizes a line's event when the NEXT line starts showing (not at line start), so late-settling inline labels and hover reveals during the end-of-line hover-hold are all captured — neither the passive nor the active bucket is inflated.
+Note on timing: the extension finalizes a line's event when the NEXT line starts showing (not at line start), so late-settling inline labels and hover reveals during the end-of-line hover-hold are all captured — neither the passive nor the active bucket is inflated. A reveal still on screen at finalize has its dwell closed there, which is the *only* way the hover-hold's dwell gets recorded at all: the hold pauses playback precisely so the line can be finished reading, and that reveal has no end event of its own.
+
+**Why the dwell exists (2026-08-18).** Nobody hovers a word they can read, so a deliberate reveal is the strongest evidence the log carries that recall failed — and until this field existed the scheduler read it as *reinforcement*, pushing a hovered card's next review further out. Level 2 now folds a reveal held past `savi_core::review::HOVER_LAPSE_MIN_DWELL_MS` (1000 ms) as a partial "Again". The threshold lives at Level 2, not here: the client reports what it measured and the projection judges it, so retuning the number is a cloud deploy rather than a browser-extension release. An omitted `dwellMs` keeps a row on the pre-2026-08 treatment — which is what lets the correction ship without re-reading every accidental cursor crossing in the existing log as a failure. See [docs/review-algorithm.md](../review-algorithm.md).
 
 ## Behaviour
 
