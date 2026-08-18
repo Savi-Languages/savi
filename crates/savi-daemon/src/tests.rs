@@ -2179,6 +2179,105 @@ async fn capture_start_focuses_the_hub_and_finish_unfocuses() {
     hub.shutdown();
 }
 
+/// A session that ANNOUNCED audio segments and then lost every one must not
+/// finish as if recording had been off. It still keeps the transcript
+/// (`transcriptOnly: true` — the subtitles are real and useful), but the
+/// response names the loss (`audioLost`) and the warning channel fires, so
+/// the extension console and analytics both see it. Before this, a daemon
+/// restart mid-capture routinely produced exactly this — segments in the
+/// manifest, files never written — and the only trace was ffmpeg lines in a
+/// log nobody was reading.
+#[tokio::test]
+async fn finish_names_lost_audio_instead_of_finishing_quietly() {
+    let env = capture_test_env();
+    let (_, body) = send(
+        &env,
+        post_json("/v2/capture/start", serde_json::json!({ "episodeId": "cap-lost-audio", "audio": true })),
+    )
+    .await;
+    let capture_id = body["captureId"].as_str().unwrap().to_string();
+    assert_eq!(body["audio"]["state"], "recording");
+
+    // Announce a segment (the fake tap writes no audio, so the placeholder
+    // stays empty), then delete its file behind the daemon's back — the state
+    // a crashed previous process leaves for a restarted one to resume.
+    let (status, _) = send(
+        &env,
+        post_json(
+            "/v2/capture/playback-state",
+            serde_json::json!({
+                "captureId": capture_id, "seq": 1,
+                "ops": [
+                    {"op": "segment-start", "segment": {"segmentId": "s0", "mediaTimeMs": 0, "rate": 1.0}},
+                    {"op": "segment-end"}
+                ]
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let wav = capture::CaptureManager::global(&env.state.config.library_dir)
+        .root()
+        .join(&capture_id)
+        .join("s0.wav");
+    assert!(wav.exists(), "precondition: announce created the file");
+    std::fs::remove_file(&wav).unwrap();
+
+    let (status, _) = send(
+        &env,
+        post_json(
+            "/v2/capture/subtitles",
+            serde_json::json!({
+                "captureId": capture_id,
+                "content": "1\n00:00:00,500 --> 00:00:02,000\nhola mundo\n",
+                "format": "srt"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, body) =
+        send(&env, post_json("/v2/capture/finish", serde_json::json!({ "captureId": capture_id }))).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    // The transcript is kept...
+    assert_eq!(body["transcriptOnly"], true, "body: {body}");
+    assert_eq!(body["totalLines"], 1);
+    // ...and the loss is NAMED, with the counts.
+    let lost = body["audioLost"].as_str().unwrap_or_else(|| panic!("audioLost missing: {body}"));
+    assert!(lost.contains("recorded 1 audio segment"), "{lost}");
+    assert!(lost.contains("1 missing on disk"), "{lost}");
+    assert!(lost.contains("Audio for this session is lost"), "{lost}");
+}
+
+/// The quiet counterpart: audio was simply never on — no segments announced —
+/// so a transcript-only finish is the expected outcome and says nothing about
+/// loss. Guards against the fix above turning every audio-less finish loud.
+#[tokio::test]
+async fn finish_with_audio_off_stays_quiet() {
+    let env = capture_test_env();
+    let (_, body) = send(
+        &env,
+        post_json("/v2/capture/start", serde_json::json!({ "episodeId": "cap-audio-off", "audio": false })),
+    )
+    .await;
+    let capture_id = body["captureId"].as_str().unwrap().to_string();
+    let (status, _) = send(
+        &env,
+        post_json(
+            "/v2/capture/subtitles",
+            serde_json::json!({ "captureId": capture_id, "content": "1\n00:00:00,500 --> 00:00:02,000\nhi\n", "format": "srt" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) =
+        send(&env, post_json("/v2/capture/finish", serde_json::json!({ "captureId": capture_id }))).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["transcriptOnly"], true);
+    assert!(body["audioLost"].is_null(), "audio was never on — nothing was lost: {body}");
+}
+
 /// The read side of the capture lifecycle. Without it a client's own record is
 /// the only answer available, and the daemon can invalidate that record at any
 /// time by sweeping an idle session — which is exactly how the extension came
@@ -2382,6 +2481,13 @@ async fn playback_state_registers_wav_segments_and_guards_seq() {
     assert_eq!(segments[0]["file"], "s0.wav");
     assert_eq!(segments[0]["mediaTimeMs"], 100);
     assert_eq!(segments[0]["rate"], 1.5);
+    // ...and the file it names exists from this moment — a restart that
+    // reloads this manifest can never find a ghost. (The fake tap yields no
+    // audio, so it stays the empty placeholder `begin_local_segment` created.)
+    assert!(
+        manifest_path.with_file_name("s0.wav").exists(),
+        "manifest names s0.wav but it is not on disk — the restart-ghost bug"
+    );
 
     // A replayed (same-seq) batch is dropped whole.
     let (_, body) = send(&env, post_json("/v2/capture/playback-state", ops)).await;

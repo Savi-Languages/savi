@@ -2545,7 +2545,11 @@ impl From<capture::CaptureError> for ApiError {
             }
             CE::UnknownTake(_) => ApiError::not_found(e.to_string()),
             CE::NoEnabledTakes => ApiError::bad_request(e.to_string()),
-            CE::Io(_) | CE::Ffmpeg { .. } | CE::Condense(_) | CE::Manifest(_) => {
+            // Reaching the generic converter with this means a caller other than
+            // post_capture_finish (which handles it as a transcript-only fallback
+            // plus a warning) hit it — a lost recording is our failure, not the
+            // request's.
+            CE::Io(_) | CE::Ffmpeg { .. } | CE::Condense(_) | CE::Manifest(_) | CE::AllSegmentsLost { .. } => {
                 ApiError::internal(e.to_string())
             }
         }
@@ -2965,7 +2969,36 @@ async fn finish_capture_session(
                 "condenseWarning": suspicious,
             }))
         }
-        Err(capture::CaptureError::NoSegments) => {
+        Err(no_audio @ (capture::CaptureError::NoSegments | capture::CaptureError::AllSegmentsLost { .. })) => {
+            // Two very different reasons to have no audio to stitch, one
+            // outcome: keep the transcript. `NoSegments` is the expected quiet
+            // case (recording off / tap unavailable). `AllSegmentsLost` is the
+            // user having recorded with audio ON and every segment being gone —
+            // the end of a watch session is the worst place to say nothing, so
+            // it goes through the warning channel (stderr + analytics + the
+            // finish response the extension console prints) before we fall
+            // back. Before this, both landed here identically, and several
+            // dogfood captures lost all their audio to a mid-capture daemon
+            // restart with the only trace being ffmpeg lines in a log.
+            let audio_lost = match &no_audio {
+                capture::CaptureError::AllSegmentsLost { announced, missing, unreadable } => {
+                    let why = format!(
+                        "recorded {announced} audio segment(s) and kept none — {missing} missing on disk, {unreadable} unreadable. \
+                         Audio for this session is lost; the transcript was kept."
+                    );
+                    state.report_warning(CaptureWarning {
+                        code: "all_segments_lost".into(),
+                        message: format!("\"{display_name}\": {why}"),
+                        properties: serde_json::json!({
+                            "announced": announced,
+                            "missing": missing,
+                            "unreadable": unreadable,
+                        }),
+                    });
+                    Some(why)
+                }
+                _ => None,
+            };
             let (content, format) = transcript.ok_or_else(|| {
                 ApiError::bad_request("capture has no subtitles and no audio segments")
             })?;
@@ -2989,6 +3022,9 @@ async fn finish_capture_session(
             Ok(serde_json::json!({
                 "transcriptOnly": true,
                 "totalLines": total_lines,
+                // Present only when audio was recorded and lost — the extension
+                // console names it where the user actually is.
+                "audioLost": audio_lost,
             }))
         }
         Err(e) => {
