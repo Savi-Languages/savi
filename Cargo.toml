@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/savi-core", "crates/savi-daemon", "crates/savi-cloud", "apps/desktop/src-tauri"]
 
 [workspace.package]
-version = "0.51.1"
+version = "0.51.2"
 edition = "2021"
 
 [workspace.dependencies]
