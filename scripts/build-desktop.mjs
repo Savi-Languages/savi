@@ -29,8 +29,10 @@
 // no matching target at all. CI never goes through this script — it drives
 // tauri-action with its own bundleArgs (.github/workflows/release-desktop.yml).
 
-import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
+
+import { spawnTool } from "./spawn-tool.mjs";
+import { applyWinArmToolchain } from "./win-arm-toolchain.mjs";
 
 const PLATFORMS = {
   macos: { node: "darwin", label: "macOS", bundles: ".dmg" },
@@ -87,22 +89,6 @@ export function resolveBuildArgs({ requested, forwarded = [], platform }) {
   return { ok: true, args };
 }
 
-// Same `.cmd`-shim handling as scripts/with-env.mjs: npm-installed CLIs are
-// shims on Windows that a bare spawn will not find, and `shell: true` would
-// mangle the forwarded args.
-function run(program, args, { retryBare }) {
-  const child = spawn(program, args, { stdio: "inherit" });
-  child.on("error", (err) => {
-    if (retryBare && err.code === "ENOENT") {
-      run("pnpm", args, { retryBare: false });
-      return;
-    }
-    console.error(`build-desktop: could not run ${program}: ${err.message}`);
-    process.exit(1);
-  });
-  child.on("exit", (code, signal) => process.exit(signal ? 1 : (code ?? 0)));
-}
-
 if (pathToFileURL(process.argv[1] ?? "").href === import.meta.url) {
   const [requested, ...forwarded] = process.argv.slice(2);
   const resolved = resolveBuildArgs({
@@ -114,6 +100,8 @@ if (pathToFileURL(process.argv[1] ?? "").href === import.meta.url) {
     console.error(resolved.message);
     process.exit(resolved.code);
   }
-  const isWindows = process.platform === "win32";
-  run(isWindows ? "pnpm.cmd" : "pnpm", resolved.args, { retryBare: isWindows });
+  // Windows on Arm cannot build whisper.cpp with MSVC; fill the gaps in before
+  // handing over, or the failure lands ten minutes deep in a CMake error.
+  const env = applyWinArmToolchain({ ...process.env }, { label: "build-desktop" });
+  spawnTool("pnpm", resolved.args, { env });
 }

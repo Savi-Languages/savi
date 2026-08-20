@@ -11,7 +11,8 @@
 // hand-written 30 lines rather than a `cross-env` dependency because that is
 // all it needs to be.
 
-import { spawn } from "node:child_process";
+import { spawnTool } from "./spawn-tool.mjs";
+import { WIN_TOOLCHAIN_FLAG, applyWinArmToolchain } from "./win-arm-toolchain.mjs";
 
 const argv = process.argv.slice(2);
 const split = argv.indexOf("--");
@@ -21,7 +22,16 @@ if (split === -1 || split === argv.length - 1) {
 }
 
 const env = { ...process.env };
-for (const assignment of argv.slice(0, split)) {
+
+// `--win-toolchain` asks for the Windows-on-Arm C toolchain to be filled in
+// (a no-op everywhere else). It goes first, before the KEY=VALUE pairs, so an
+// explicit pair on the command line still has the last word.
+const assignments = argv.slice(0, split).filter((arg) => arg !== WIN_TOOLCHAIN_FLAG);
+if (argv.slice(0, split).includes(WIN_TOOLCHAIN_FLAG)) {
+  applyWinArmToolchain(env, { label: "with-env" });
+}
+
+for (const assignment of assignments) {
   const eq = assignment.indexOf("=");
   if (eq <= 0) {
     console.error(`with-env: '${assignment}' is not KEY=VALUE`);
@@ -32,27 +42,6 @@ for (const assignment of argv.slice(0, split)) {
 
 const [command, ...args] = argv.slice(split + 1);
 
-// Deliberately NOT `shell: true`. A shell would resolve `pnpm` to `pnpm.cmd`
-// on Windows for us, but it also concatenates argv into one string and
-// re-splits it, so anything quoted arrives mangled. Naming the `.cmd` shim
-// directly keeps argv intact; if that guess is wrong (a real executable like
-// `node`), the ENOENT retry below uses the bare name.
-const isWindows = process.platform === "win32";
-const shim = isWindows && !/[.\\/]/.test(command) ? `${command}.cmd` : null;
-
-function run(program, { retryBare }) {
-  const child = spawn(program, args, { stdio: "inherit", env });
-  child.on("error", (err) => {
-    if (retryBare && err.code === "ENOENT") {
-      run(command, { retryBare: false });
-      return;
-    }
-    console.error(`with-env: could not run ${program}: ${err.message}`);
-    process.exit(1);
-  });
-  // Forward the child's fate, signals included: Ctrl-C should end the dev
-  // server, not orphan it.
-  child.on("exit", (code, signal) => process.exit(signal ? 1 : (code ?? 0)));
-}
-
-run(shim ?? command, { retryBare: shim !== null });
+// Finding the Windows `.cmd` shim, and running it without cmd.exe eating the
+// quoting, is fiddly enough to live in one place — see spawn-tool.mjs.
+spawnTool(command, args, { env });

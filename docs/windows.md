@@ -58,13 +58,27 @@ each of the four things below fails *after* a long compile, in a place that does
 not name the real cause. Verified on a Snapdragon/Surface-class machine
 (`aarch64-pc-windows-msvc`, VS 2026 / MSVC 14.51, LLVM 22.1.8).
 
+**You do not have to set any of this by hand.** `build:desktop`, `build:windows`
+and `dev:*:desktop` run through [`scripts/win-arm-toolchain.mjs`](../scripts/win-arm-toolchain.mjs),
+which detects Windows-on-Arm, finds clang-cl and Ninja, and fills in `CC`,
+`CXX`, `CMAKE_GENERATOR`, `CFLAGS` and `CXXFLAGS`. It prints one line saying so.
+Anything you set yourself is left alone, and a missing piece is a loud error
+*before* the build rather than a CMake failure inside it. Everywhere other than
+Windows-on-Arm it does nothing at all. The web scripts skip it — they compile no
+Rust.
+
+Two things cannot be discovered reliably and are read from the environment; set
+them once, per machine:
+
+| Variable | What it is for |
+|---|---|
+| `SAVI_LIBCLANG_PATH` | directory holding a **libclang 21 or older** `.dll`, for bindgen — see (3) |
+| `SAVI_CLANG_RESOURCE_DIR` | a `lib/clang/<major>` whose `include/` survived, if your LLVM install lost its own |
+| `SAVI_CLANG_CL`, `SAVI_NINJA` | override the auto-detected tools |
+
 ```powershell
-$env:CC  = "clang-cl"; $env:CXX = "clang-cl"   # ggml refuses MSVC on Arm
-$env:CMAKE_GENERATOR = "Ninja"                 # ...and CC only reaches CMake under Ninja
-$env:LIBCLANG_PATH = "C:\path\to\libclang-19"  # bindgen 0.71 breaks on libclang 22
-$env:CFLAGS = "-Wno-error=incompatible-pointer-types"
-$env:CXXFLAGS = $env:CFLAGS
-pnpm build:windows
+[Environment]::SetEnvironmentVariable('SAVI_LIBCLANG_PATH', 'C:\path\to\libclang-19\bin', 'User')
+pnpm build:windows        # or dev:remote:desktop, dev:local:desktop
 ```
 
 1. **ggml hard-refuses MSVC on Arm** — `MSVC is not supported for ARM, use
@@ -82,7 +96,7 @@ pnpm build:windows
    the real 264-byte layout, so the crate dies at
    `attempt to compute 1_usize - 264_usize, which would overflow`. The header
    itself parses fine under clang 22; only bindgen mis-reads it. Point
-   `LIBCLANG_PATH` at a **libclang 19** DLL. It is needed *only* for bindgen, so
+   `SAVI_LIBCLANG_PATH` at a **libclang 19** DLL. It is needed *only* for bindgen, so
    it can differ from the `clang-cl` doing the compiling — which it must, since
    MSVC 14.51's `yvals_core.h` static-asserts `Clang 20 or newer`. Setting
    `WHISPER_DONT_GENERATE_BINDINGS=1` is not a way out: the crate's shipped

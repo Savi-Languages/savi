@@ -4,9 +4,9 @@
   "private": true,
   "packageManager": "pnpm@10.33.0",
   "scripts": {
-    "dev:remote:desktop": "node scripts/with-env.mjs VITE_SAVI_API_URL=https://savi.tianxiaocao.com -- pnpm --filter @savi/desktop tauri dev",
+    "dev:remote:desktop": "node scripts/with-env.mjs --win-toolchain VITE_SAVI_API_URL=https://savi.tianxiaocao.com -- pnpm --filter @savi/desktop tauri dev",
     "dev:remote:web": "node scripts/with-env.mjs SAVI_CLOUD_PROXY=https://savi.tianxiaocao.com -- pnpm --filter @savi/web dev",
-    "dev:local:desktop": "node scripts/run-sh.mjs scripts/dev-local.sh desktop",
+    "dev:local:desktop": "node scripts/run-sh.mjs --win-toolchain scripts/dev-local.sh desktop",
     "dev:local:web": "node scripts/run-sh.mjs scripts/dev-local.sh web",
     "build:desktop": "node scripts/build-desktop.mjs host",
     "build:macos": "node scripts/build-desktop.mjs macos",
