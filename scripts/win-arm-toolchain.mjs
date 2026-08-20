@@ -93,11 +93,21 @@ export function resolveWinArmToolchain({ platform, arch, env = {}, found = {} })
     const compiler = clangCl.replace(/\\/g, "/");
     additions.CC = compiler;
     additions.CXX = compiler;
-    // An absolute CC is not enough. cc-rs runs a "compiler family detection"
-    // step that invokes plain `clang` BY NAME, so every other cc-rs crate in
-    // the tree — ring, for one — fails with `ToolNotFound: failed to find tool
-    // "clang"` unless the LLVM bin directory is reachable on PATH.
-    pathDirs.push(dirname(clangCl));
+  }
+
+  // An absolute CC is not enough. cc-rs runs a "compiler family detection" step
+  // that invokes plain `clang` BY NAME, so every other cc-rs crate in the tree
+  // — ring, for one — fails with `ToolNotFound: failed to find tool "clang"`
+  // unless the LLVM bin directory is reachable on PATH.
+  //
+  // This sits OUTSIDE the branch above on purpose. The need follows from
+  // clang-cl being the compiler, NOT from us having been the one to choose it:
+  // a developer with CC already exported (or persisted as a Windows user
+  // variable) skips that branch entirely and would otherwise hit exactly the
+  // ring failure this exists to prevent.
+  const compilerInUse = env.CC ?? additions.CC ?? clangCl;
+  if (compilerInUse && /[\\/]/.test(compilerInUse)) {
+    pathDirs.push(dirname(compilerInUse.replace(/\//g, "\\")));
   }
 
   // (2) The generator, without which (1) is silently thrown away.

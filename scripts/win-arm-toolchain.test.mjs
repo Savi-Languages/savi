@@ -98,6 +98,23 @@ test("a developer who sets CC keeps it — this fills gaps, it does not overrule
   assert.equal(env.CMAKE_GENERATOR, "Ninja", "unrelated gaps are still filled");
 });
 
+test("an inherited CC still gets its own directory onto PATH", () => {
+  // The case that bit for real: CC/CXX persisted as Windows *user* variables,
+  // so the compiler branch is skipped — and without this, cc-rs cannot find
+  // plain `clang` and every cc-rs crate dies at ToolNotFound.
+  const { env } = onArm({ CC: "C:/Program Files/LLVM/bin/clang-cl.exe", PATH: "C:\\already" });
+  assert.ok(
+    env.PATH.split(";").includes("C:\\Program Files\\LLVM\\bin"),
+    "clang's directory is reachable even though we did not choose the compiler",
+  );
+});
+
+test("a bare CC name has no directory to contribute, and is not guessed at", () => {
+  const { env } = onArm({ CC: "clang-cl", PATH: "C:\\already" });
+  assert.ok(!/LLVM/.test(env.PATH ?? ""), "nothing invented from a bare name");
+  assert.ok(env.PATH.includes("C:\\ninja"), "the generator backend still lands");
+});
+
 test("an explicit CMAKE_GENERATOR is left alone, and ninja stays off PATH", () => {
   const { env } = onArm({ CMAKE_GENERATOR: "Visual Studio 18 2026", PATH: "C:\\already" });
   assert.equal(env.CMAKE_GENERATOR, undefined);
