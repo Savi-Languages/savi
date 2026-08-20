@@ -112,7 +112,13 @@ jobs:
           # whisper.cpp is a C++ build, and a native toolchain is one less
           # thing to be wrong. `windows-11-arm` reached private repos in
           # January 2026; its image carries CMake and VS 2022's ARM64 MSVC
-          # tools, so nothing has to be installed first.
+          # tools.
+          #
+          # But NOT the MSVC compiler: ggml refuses it outright on ARM
+          # ("MSVC is not supported for ARM, use clang",
+          # ggml/src/ggml-cpu/CMakeLists.txt), which is what failed the v0.49.0
+          # release after a 14-minute compile. The step below points CC/CXX at
+          # clang-cl; see it for why that is safe with an `-msvc` Rust target.
           #
           # NSIS only — MSI is built by WiX v3, which has no ARM64 support, and
           # leaving it in would fail the job at the bundling step after the
@@ -152,6 +158,49 @@ jobs:
           key: release-${{ matrix.os }}
 
       - run: pnpm install --frozen-lockfile
+
+      # ggml (whisper.cpp's compute backend) hard-refuses MSVC on ARM:
+      #
+      #   CMake Error at ggml/src/ggml-cpu/CMakeLists.txt:83 (message):
+      #     MSVC is not supported for ARM, use clang
+      #
+      # CMake otherwise picks up VS 2022's ARM64 MSVC and gets that far only
+      # after building most of the dependency tree, so the failure is both
+      # certain and expensive — v0.49.0 shipped without a Windows-on-Arm bundle
+      # for exactly this reason.
+      #
+      # clang-cl is MSVC-ABI, so this changes only who compiles the C/C++ in
+      # whisper.cpp: the Rust target stays `aarch64-pc-windows-msvc`, and
+      # everything links as before. cmake-rs takes its CMAKE_C_COMPILER /
+      # CMAKE_CXX_COMPILER from the `cc` crate, which reads CC/CXX — so setting
+      # them here is enough to reach ggml's CMake.
+      #
+      # LLVM ships in the runner image (bindgen already links against its
+      # libclang), but its bin directory is not necessarily on PATH, so the
+      # path is resolved explicitly and the job fails LOUDLY and immediately if
+      # it is missing — far better than discovering it in a CMake error after a
+      # quarter-hour of compiling.
+      - name: Build whisper.cpp with clang-cl (ggml rejects MSVC on ARM)
+        if: matrix.target == 'aarch64-pc-windows-msvc'
+        shell: pwsh
+        run: |
+          $candidates = @(
+            "$env:ProgramFiles\LLVM\bin\clang-cl.exe",
+            "${env:ProgramFiles(x86)}\LLVM\bin\clang-cl.exe"
+          )
+          $clang = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $clang) {
+            $clang = (Get-Command clang-cl -ErrorAction SilentlyContinue).Source
+          }
+          if (-not $clang) {
+            throw "clang-cl not found on this runner. ggml cannot be built for ARM with MSVC, so the bundle cannot be produced. Install LLVM in this job before building."
+          }
+          # Forward slashes: this reaches CMake, which treats a backslash in a
+          # cached path as an escape.
+          $clang = $clang -replace '\\', '/'
+          Write-Host "Using $clang for whisper.cpp"
+          "CC=$clang"  | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "CXX=$clang" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - uses: tauri-apps/tauri-action@v0
         env:
@@ -215,6 +264,35 @@ jobs:
     needs: [gate, build]
     runs-on: ubuntu-latest
     steps:
+      # An `optional` matrix leg fails quietly by design — the proven platforms
+      # must be able to ship without it. The cost is that the release simply
+      # comes out short, and the first person to notice is whoever scrolls the
+      # assets list. v0.49.0 shipped with no Windows-on-Arm bundle and nothing
+      # said so.
+      #
+      # This does not gate the release (that would defeat `optional`); it names
+      # what is missing, in the run summary, where the answer to "what
+      # happened?" belongs.
+      - name: Say which bundles did not make it
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.gate.outputs.tag }}
+        run: |
+          assets="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+          echo "Assets in $TAG:"
+          echo "$assets" | sed 's/^/  /'
+          missing=""
+          # Substring, not exact: the version is in every filename.
+          for expected in "aarch64.dmg" "x64-setup.exe" "arm64-setup.exe"; do
+            case "$assets" in
+              *"$expected"*) ;;
+              *) missing="$missing $expected" ;;
+            esac
+          done
+          if [ -n "$missing" ]; then
+            echo "::warning title=Incomplete release::$TAG is missing:$missing — the matrix leg that builds it failed. It is marked optional, so the release still went out."
+          fi
+
       # No checkout: `gh --repo` needs the token and the name, nothing on disk.
       - name: Publish the release
         env:
