@@ -1,0 +1,73 @@
+name: Tests
+
+# Every pull request, whatever it targets.
+#
+# Deliberately NOT `branches: [main]`. Feature work here stacks — a PR onto
+# another PR's branch is normal (see the misc/asbplayer pairing), and a filter
+# on `main` silently skips exactly those, which is the moment the checks are
+# most wanted: the stacked branch is the one nobody has run locally.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+# A force-push should not leave two runs racing over the same branch. Superseding
+# an in-flight run is safe here — unlike the release workflow, nothing is
+# published.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    # macOS, not ubuntu, and not for cost reasons: on Linux BOTH capture
+    # backends are cfg'd out (`tap/hub.rs` falls back to "no tap on this OS"),
+    # so a Linux run would compile strictly less of the code that ships. macOS
+    # compiles the real Core Audio tap and is what both builders develop on.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: tests
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      # Cheap and catches a whole class of merge accident: the lockfile and the
+      # component manifests drifting apart from the root version. A stale entry
+      # dirties the worktree on every cargo run.
+      - name: Versions are in sync
+        run: pnpm version:check
+
+      - run: pnpm test:scripts
+
+      # Per-crate, never `--workspace`: that pulls in apps/desktop, whose
+      # `generate_context!` needs a built frontend at COMPILE time. These three
+      # are the whole Rust surface anyway.
+      - name: savi-core
+        run: cargo test -p savi-core
+
+      # ffmpeg/yt-dlp are absent on the runner; the tests that need them skip
+      # with a printed reason rather than failing, by design.
+      - name: savi-daemon
+        run: cargo test -p savi-daemon
+
+      # `--features postgres` on purpose: without it the Postgres store —
+      # migrations, the encounter SQL — is not even compiled, which is where
+      # schema changes land. The tests needing a live database skip themselves.
+      - name: savi-cloud
+        run: cargo test -p savi-cloud --features postgres
