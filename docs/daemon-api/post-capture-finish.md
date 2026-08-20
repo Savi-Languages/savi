@@ -62,6 +62,13 @@ Transcript-only finish (SV-18 — audio recording off/unavailable, or nothing ca
 
 ## Behaviour
 
+Both outcomes are logged (`savi: capture <id> stored as "<libraryId>" — N
+segment(s)…`, or `stored SUBTITLES ONLY …`, which names it when audio had been
+requested). Until 0.51.4 a finish printed only when it FAILED, so "did the
+episode actually land in the library?" could be answered only by listing
+`.episodes` or re-reading a response the client had already discarded — the
+last question a capture raises, and the only one with no answer in the log.
+
 The capture-audio engine is stopped first (closing and size-reporting any open wav segment), then `CaptureManager::take` removes the session; `capture::finish_session` runs off the request thread (`spawn_blocking`). It measures each segment's true audio length with ffmpeg (`-f null`, since MediaRecorder webm headers lie about duration — wav and webm segments are treated identically), plans the stitch with **first-listen-wins** overlap resolution (replays of a line you paused-and-repeated don't double the audio), and stitches to one media-time-true take encoded to AAC. That take is appended (lowest priority) to the durable per-episode store at `<library>/.episodes/<captureId>/`, then `rebuild_deliverable` re-cuts `<library>/<show>/<episode>.m4a` + `.sidecar.json` from all enabled takes (covered-range filtering drops un-captured lines). The `.capture/<id>` working dir is deleted at the end. No event rows written.
 
 **Transcript-only fallback (SV-18).** When the session has subtitles but zero measurable audio segments (audio recording toggled off, tap unavailable, or nothing arrived), the finish stores the subtitle track at `<library>/.episodes/<safe(episodeId)>/subtitles.<fmt>` — exactly where [`POST /v2/episode/transcript`](./post-episode-transcript.md) writes — so the episode gist and watch-time encounters still work, cleans up the working dir, and returns `{ transcriptOnly, totalLines }` instead of failing with `NoSegments`.

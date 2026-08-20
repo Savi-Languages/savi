@@ -3042,6 +3042,21 @@ async fn finish_capture_session(
     match result {
         Ok(output) => {
             capture::reclaim_working_dir(&manager, capture_id, &session_dir);
+            // The outcome, on the one path that had nothing to say about
+            // itself. Arming the tap and opening each segment are logged; a
+            // finish printed only when it FAILED, so "did the episode actually
+            // land in the library?" could be answered only by listing
+            // `.episodes` or re-reading the response the client already threw
+            // away. It is the last question a capture raises and was the only
+            // one with no answer in the log.
+            eprintln!(
+                "savi: capture {capture_id} stored as \"{}\" — {} segment(s), {} line(s), {:.1} min kept of {:.1} min covered",
+                output.library_id,
+                output.segments_stitched,
+                output.condense.total_lines,
+                output.condense.kept_duration_ms as f64 / 60_000.0,
+                output.covered_ms as f64 / 60_000.0,
+            );
             // The 42 KB-stub check: a finish whose kept audio is absurd for
             // what was watched succeeded MECHANICALLY while failing the user.
             // Say so everywhere the numbers travel — stderr, the analytics
@@ -3124,6 +3139,10 @@ async fn finish_capture_session(
             // Same guard as the audio path: a transcript-only finish must not
             // delete a directory a restarted capture is already recording into.
             capture::reclaim_working_dir(&manager, capture_id, &session_dir);
+            eprintln!(
+                "savi: capture {capture_id} stored SUBTITLES ONLY — {total_lines} line(s), no audio episode{}",
+                if audio_requested { " (audio was requested and none was recorded)" } else { "" }
+            );
             Ok(serde_json::json!({
                 "transcriptOnly": true,
                 "totalLines": total_lines,
