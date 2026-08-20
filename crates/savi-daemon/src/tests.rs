@@ -2320,6 +2320,31 @@ async fn finish_with_audio_off_stays_quiet() {
     assert!(body["audioLost"].is_null(), "audio was never on — nothing was lost: {body}");
 }
 
+/// Which diagnostics are on by default.
+///
+/// The capture path prints one line per capture at each end (armed / stored)
+/// and one per SEGMENT — a few dozen an episode. The per-segment line earns its
+/// keep while you are proving audio works at all and is noise once it does, so
+/// it sits behind an env switch while the once-per-capture bookends stay on.
+///
+/// The parsing is tested rather than the reader: the reader caches in a
+/// `OnceLock`, so a process can only observe one value of the variable.
+#[test]
+fn verbose_diagnostics_are_off_unless_asked_for() {
+    use crate::verbose_from_env;
+
+    assert!(!verbose_from_env(None), "silent by default");
+    assert!(!verbose_from_env(Some("")), "an empty value is not a request");
+    assert!(!verbose_from_env(Some("0")), "0 turns it off, the way a person expects");
+    assert!(!verbose_from_env(Some("false")), "so does false");
+
+    assert!(verbose_from_env(Some("1")));
+    assert!(verbose_from_env(Some("true")));
+    // Anything else truthy: this is a developer switch, not a config schema —
+    // failing closed on an unrecognised value would just look broken.
+    assert!(verbose_from_env(Some("yes")));
+}
+
 /// A tap that always declines, for the "asked for audio, got none" tests.
 fn dead_tap_factory() -> crate::TapFactory {
     Box::new(|_| {

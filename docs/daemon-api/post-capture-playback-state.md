@@ -64,6 +64,13 @@ because its other callers fire once per finished capture. A fresh
 `capture/start` clears the flag, so a later session for the same episode is
 heard again.
 
+Each opened segment is logged only when `SAVI_VERBOSE` is set (any value but
+`0`/`false`/empty) — a few dozen lines an episode, indispensable while proving
+the tap records at all and noise once it does. The once-per-capture lines
+([`capture/start`](./post-capture-start.md) arming, [`capture/finish`](./post-capture-finish.md)
+outcome) are always on, so the default log still answers whether a capture
+worked.
+
 Each `segment-start` registers a segment in the session manifest (`CaptureManager::begin_local_segment` — the daemon-owned analog of `chunk`'s first-chunk branch; idempotent on `segmentId` **within one run**, see the generation note below) and tells the capture-audio engine to route tap samples into that file; `segment-end` closes it. A `segment-start` implicitly closes any open segment, so a lost `segment-end` self-heals. Samples arriving with no open segment are dropped immediately — pause/seek gaps never enter the audio, and memory stays bounded across multi-hour sessions.
 
 The engine's 10-minute inactivity watchdog stops the tap when nothing is open (user paused and walked away); this route **re-arms** it (seq state preserved) when ops resume. Since 0.44.4 the re-arm asks the SESSION, not the engine — `CaptureManager::audio_hint` answers from the audio intent + browser hint persisted in `manifest.json` at [`capture/start`](./post-capture-start.md) — so it also covers a session whose recorder died with a previous daemon process (see below). Sessions whose audio was never armed (`audio: false` / legacy / unavailable at start) accept ops as a no-op (`audio: "off"`) so the extension's send loop needs no special-casing.

@@ -47,10 +47,14 @@ JSON body (`CaptureStartBody`):
 ## Behaviour
 
 Arming the tap is logged (`savi: capture <id> recording audio from <sourceApp>`,
-or `savi: capture <id> has NO audio — <reason>`), as is each segment the daemon
-subsequently opens. Before 0.51.4 the whole capture path printed only on
-failure, so a session that armed and then recorded nothing produced no output
-at all and could only be diagnosed by watching wav files fail to appear.
+or `savi: capture <id> has NO audio — <reason>`). Before 0.51.4 the whole
+capture path printed only on failure, so a session that armed and then recorded
+nothing produced no output at all and could only be diagnosed by watching wav
+files fail to appear.
+
+This line and the finish outcome are always on — one apiece per capture. The
+per-SEGMENT line is behind `SAVI_VERBOSE` (see
+[`capture/playback-state`](./post-capture-playback-state.md)).
 
 Delegates to `CaptureManager::global(...).start(...)` (`crates/savi-daemon/src/capture.rs`). The working dir `<library>/.capture/<captureId>/` is created on every path. If a session for that id is already in memory, or a `manifest.json` exists on disk from a previous daemon process, the session is RESUMED (its existing segments/subtitles kept) rather than recreated — so re-starting the same episode appends. A fresh session writes its initial `manifest.json`. Subsequent `playback-state`/`subtitles`/`finish` calls reference the returned `captureId`. No event rows written.
 

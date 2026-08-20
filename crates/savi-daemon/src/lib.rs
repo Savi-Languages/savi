@@ -198,6 +198,31 @@ pub struct AppState {
     audio_off_warned: Mutex<std::collections::HashSet<String>>,
 }
 
+/// Whether per-event capture diagnostics are on.
+///
+/// The daemon has no log levels — 60-odd `eprintln!`s, all unconditional — and
+/// adding a logging framework to gate one line would be a large change for a
+/// small problem. This is the smallest thing that separates the two kinds of
+/// line the capture path emits: the once-per-capture bookends (tap armed, what
+/// it attached to, what was stored) are always worth having, while the
+/// per-segment line is what you want while proving audio works at all and
+/// noise once it does.
+///
+/// Read once and cached: this is consulted inside the segment loop.
+pub fn verbose_logging() -> bool {
+    static VERBOSE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *VERBOSE.get_or_init(|| verbose_from_env(std::env::var("SAVI_VERBOSE").ok().as_deref()))
+}
+
+/// The parsing half, split out because [`verbose_logging`] caches in a
+/// `OnceLock` and a process can therefore only ever observe one value.
+pub(crate) fn verbose_from_env(value: Option<&str>) -> bool {
+    match value.map(str::trim) {
+        None | Some("") => false,
+        Some(v) => !v.eq_ignore_ascii_case("0") && !v.eq_ignore_ascii_case("false"),
+    }
+}
+
 /// A capture failure the user has to know about, phrased for them rather than
 /// for a log.
 ///
@@ -2887,13 +2912,17 @@ async fn post_capture_playback_state(
                     segment.media_time_ms,
                     segment.rate,
                 )?;
-                // One line per segment opened — a few dozen an episode, and the
-                // difference between "the tap is recording" being observable
-                // and being inferred from `ls` on the working directory.
-                eprintln!(
-                    "savi: capture {} opening segment {key} at {}ms",
-                    body.capture_id, segment.media_time_ms
-                );
+                // One line per segment opened — a few dozen an episode. Behind
+                // SAVI_VERBOSE: indispensable while proving the tap records at
+                // all, noise once it demonstrably does. The once-per-capture
+                // "recording audio from …" and "stored as …" lines stay on, so
+                // the default log still answers whether a capture worked.
+                if verbose_logging() {
+                    eprintln!(
+                        "savi: capture {} opening segment {key} at {}ms",
+                        body.capture_id, segment.media_time_ms
+                    );
+                }
                 engine_ops.push(capture_audio::EngineOp::Begin { segment_id: key, path });
             }
             capture_audio::WireSegmentOp::End => engine_ops.push(capture_audio::EngineOp::End),
