@@ -43,9 +43,26 @@ JSON body (`PlaybackStateBody`):
 | `staleSeq` | bool | True when dropped for `seq <= last`. |
 | `sessionGone` | bool | The daemon no longer knows this session (orphan-sweep auto-finish after ~90 min idle, or a daemon restart). Not an error: the extension clears its bookkeeping and restarts the capture — the new take merges with whatever was already finished. |
 | `audio` | string | `recording` (tap live) \| `idle` (engine thread stopped — watchdog) \| `off` (audio was never armed for this session: disabled/legacy/unavailable). |
+| `audioRequested` | bool | **New.** Whether this session asked to record (`capture/start` with `audio: true`). Only meaningful alongside `audio: "off"`, where it separates the two cases that string cannot: `false` = a subtitles-only session, working as intended; `true` = **the daemon is discarding every segment op while the client believes it is recording**. The daemon also reports that case once per session through the warning channel (`audio_requested_but_off`) — see Behaviour. Absent on daemons older than 0.51.4. |
 | `openSegment` | string \| null | **0.44.4.** The `segmentId` the recorder actually has open; `null` when nothing is. Absent on the `sessionGone` / `audio: "off"` early returns, and on any daemon older than 0.44.4 — clients MUST treat absent as "no information" rather than as `null`. See below. |
 
 ## Behaviour
+
+**When `audio` is `off`.** The ops are accepted as a no-op — deliberately, so
+the extension's send loop needs no special-casing and no phantom segments enter
+the manifest. That is the right outcome for a subtitles-only session and a
+failure for one that asked to record: every segment op for the rest of the
+episode is discarded here while the extension goes on showing "capturing
+episode", and the session finishes with subtitles only. Until 0.51.4 both cases
+returned an identical `{ok: true, audio: "off"}` and said nothing else — a
+whole watched episode could reach no take at all, with the only trace a working
+directory that finished empty. The daemon now answers `audioRequested` and, the
+first time it happens in a session, emits an `audio_requested_but_off` warning
+(stderr + the analytics relay). **Once** per session: this route is posted
+continuously while watching, and `report_warning` is deliberately un-rate-limited
+because its other callers fire once per finished capture. A fresh
+`capture/start` clears the flag, so a later session for the same episode is
+heard again.
 
 Each `segment-start` registers a segment in the session manifest (`CaptureManager::begin_local_segment` — the daemon-owned analog of `chunk`'s first-chunk branch; idempotent on `segmentId` **within one run**, see the generation note below) and tells the capture-audio engine to route tap samples into that file; `segment-end` closes it. A `segment-start` implicitly closes any open segment, so a lost `segment-end` self-heals. Samples arriving with no open segment are dropped immediately — pause/seek gaps never enter the audio, and memory stays bounded across multi-hour sessions.
 

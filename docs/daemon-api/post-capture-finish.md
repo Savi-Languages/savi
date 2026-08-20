@@ -50,9 +50,10 @@ Transcript-only finish (SV-18 — audio recording off/unavailable, or nothing ca
 | `transcriptOnly` | bool | Always `true` on this branch. |
 | `totalLines` | integer | Parsed line count of the stored subtitle track. |
 | `audioLost` | string \| null | Present only when the session **announced** audio segments and none survived — the human line naming what was lost (`recorded N audio segment(s) and kept none — M missing on disk, K unreadable…`). Absent/null when audio was simply never on. |
+| `audioRequested` | bool | **New.** Whether the session asked to record at all (`capture/start` with `audio: true`). This is what separates the branch's two very different meanings: `false` = a subtitles-only session, and the subtitles ARE the deliverable; `true` = **the session recorded nothing it was told to record**, and no episode entered the library. Clients must not announce the second as a save — until 0.51.4 the extension called both "episode saved (subtitles only)", which is how an episode that produced no take at all still reported success. Absent on daemons older than 0.51.4. |
 
 ```json
-{ "transcriptOnly": true, "totalLines": 312 }
+{ "transcriptOnly": true, "totalLines": 312, "audioRequested": false }
 ```
 
 ```json

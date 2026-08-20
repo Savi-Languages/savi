@@ -38,13 +38,19 @@ JSON body (`CaptureStartBody`):
 | `captureId` | string | Deterministic `safe(episodeId)` (path-unsafe chars collapse to `_`). The same `episodeId` always yields the same `captureId`, which is what makes resume work. |
 | `audio.state` | string | `recording` (tap armed) \| `disabled` (`audio: false`) \| `unavailable` (macOS < 14.4, Windows < 10 build 20348, permission denied, another capture holds the tap — see `reason`) \| `legacy` (`audio` absent). |
 | `audio.reason` | string \| null | Human-readable cause when `unavailable`. |
-| `audio.sourceApp` | string \| null | Bundle id(s) the tap matched, when already known. |
+| `audio.sourceApp` | string \| null | Bundle id(s) the tap matched, when already known. Clients should SHOW this: "recording" is otherwise unverifiable without inspecting the daemon's working directory, and "which process is it tapping?" is the first question a capture that records silence raises. |
 
 ```json
 { "captureId": "netflix_81932329", "audio": { "state": "recording", "reason": null, "sourceApp": null } }
 ```
 
 ## Behaviour
+
+Arming the tap is logged (`savi: capture <id> recording audio from <sourceApp>`,
+or `savi: capture <id> has NO audio — <reason>`), as is each segment the daemon
+subsequently opens. Before 0.51.4 the whole capture path printed only on
+failure, so a session that armed and then recorded nothing produced no output
+at all and could only be diagnosed by watching wav files fail to appear.
 
 Delegates to `CaptureManager::global(...).start(...)` (`crates/savi-daemon/src/capture.rs`). The working dir `<library>/.capture/<captureId>/` is created on every path. If a session for that id is already in memory, or a `manifest.json` exists on disk from a previous daemon process, the session is RESUMED (its existing segments/subtitles kept) rather than recreated — so re-starting the same episode appends. A fresh session writes its initial `manifest.json`. Subsequent `playback-state`/`subtitles`/`finish` calls reference the returned `captureId`. No event rows written.
 

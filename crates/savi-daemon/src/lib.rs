@@ -190,6 +190,12 @@ pub struct AppState {
     /// to the webview for a console.error + an analytics event; unset in tests
     /// and headless, where stderr is the whole audience.
     warn_sink: std::sync::OnceLock<WarnSink>,
+    /// Capture ids already warned about recording nothing while the user asked
+    /// them to. `playback-state` is posted continuously while watching, and
+    /// [`AppState::report_warning`] is deliberately un-rate-limited (its other
+    /// callers fire once per finished capture), so without this one dead tap
+    /// would bury every other diagnostic under an episode's worth of noise.
+    audio_off_warned: Mutex<std::collections::HashSet<String>>,
 }
 
 /// A capture failure the user has to know about, phrased for them rather than
@@ -339,6 +345,17 @@ impl AppState {
         let _ = self.warn_sink.set(sink);
     }
 
+    /// True the FIRST time `capture_id` is seen recording nothing it was asked
+    /// to record. Reset by a fresh `capture/start`, so a later session for the
+    /// same episode is heard again.
+    fn note_audio_off_once(&self, capture_id: &str) -> bool {
+        self.audio_off_warned.lock().unwrap().insert(capture_id.to_string())
+    }
+
+    fn clear_audio_off_warning(&self, capture_id: &str) {
+        self.audio_off_warned.lock().unwrap().remove(capture_id);
+    }
+
     /// Announce a capture warning. Always logged; relayed toward analytics
     /// only when a shell has installed a sink.
     pub fn report_warning(&self, warning: CaptureWarning) {
@@ -476,6 +493,7 @@ impl AppState {
             self_audio_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
             fault_sink: Default::default(),
             warn_sink: Default::default(),
+        audio_off_warned: Default::default(),
         }))
     }
 
@@ -2678,6 +2696,9 @@ async fn post_capture_start(
 
     // SV-18: arm the daemon's own audio recording when the extension asked
     // for it. The TCC system-audio prompt fires here, at session start.
+    // A fresh start is a fresh chance to be heard: whatever we already said
+    // about this id recording nothing no longer describes this session.
+    state.clear_audio_off_warning(&capture_id);
     let audio = match body.audio {
         None => audio_status_json("legacy", None, None),
         Some(false) => audio_status_json("disabled", None, None),
@@ -2687,9 +2708,20 @@ async fn post_capture_start(
             match state.audio_engine.start(&capture_id, source, reporter) {
                 Ok(()) => {
                     let (_, source_app) = state.audio_engine.status(&capture_id);
+                    // The happy path printed NOTHING, so "is it recording, and
+                    // off what?" could only be answered by watching wav files
+                    // appear in the working dir. `sourceApp` was already in the
+                    // response and surfaced nowhere.
+                    eprintln!(
+                        "savi: capture {capture_id} recording audio from {}",
+                        source_app.as_deref().unwrap_or("(source not yet known)")
+                    );
                     audio_status_json("recording", None, source_app)
                 }
-                Err(e) => audio_status_json("unavailable", Some(e.to_string()), None),
+                Err(e) => {
+                    eprintln!("savi: capture {capture_id} has NO audio — {e}");
+                    audio_status_json("unavailable", Some(e.to_string()), None)
+                }
             }
         }
     };
@@ -2807,8 +2839,34 @@ async fn post_capture_playback_state(
     // Audio was never armed for this session (disabled / legacy / tap
     // unavailable): accept the ops as a no-op — no phantom segments in the
     // manifest — so the extension's send loop needs no special-casing.
+    //
+    // Accepting them is right; doing it SILENTLY was not. For a subtitles-only
+    // session this is the intended outcome. For a session that asked to record,
+    // it means every segment op for the rest of the episode vanishes here while
+    // the extension goes on showing "capturing episode" — a whole watched
+    // episode reaching no take at all, with the only trace a working dir that
+    // finishes empty. So say which of the two this is: in the response, so the
+    // client can act on it, and once through the warning channel, so it reaches
+    // stderr and analytics without one dead tap flooding either.
     if !state.audio_engine.status(&body.capture_id).0 {
-        return Ok(Json(serde_json::json!({ "ok": true, "staleSeq": false, "audio": "off" })));
+        let requested = manager.audio_hint(&body.capture_id).is_some();
+        if requested && state.note_audio_off_once(&body.capture_id) {
+            state.report_warning(CaptureWarning {
+                code: "audio_requested_but_off".into(),
+                message: format!(
+                    "\"{}\": audio recording was requested but no tap is live — segment ops are being \
+                     discarded and this session will finish with subtitles only.",
+                    body.capture_id
+                ),
+                properties: serde_json::json!({ "captureId": body.capture_id }),
+            });
+        }
+        return Ok(Json(serde_json::json!({
+            "ok": true,
+            "staleSeq": false,
+            "audio": "off",
+            "audioRequested": requested,
+        })));
     }
 
     // Register segment files up front (idempotent on segmentId), so even ops
@@ -2829,6 +2887,13 @@ async fn post_capture_playback_state(
                     segment.media_time_ms,
                     segment.rate,
                 )?;
+                // One line per segment opened — a few dozen an episode, and the
+                // difference between "the tap is recording" being observable
+                // and being inferred from `ls` on the working directory.
+                eprintln!(
+                    "savi: capture {} opening segment {key} at {}ms",
+                    body.capture_id, segment.media_time_ms
+                );
                 engine_ops.push(capture_audio::EngineOp::Begin { segment_id: key, path });
             }
             capture_audio::WireSegmentOp::End => engine_ops.push(capture_audio::EngineOp::End),
@@ -2959,6 +3024,10 @@ async fn finish_capture_session(
     // silent fake episode is created. Keep what the fallback needs — the
     // session itself is consumed by finish_session.
     let transcript = session.subtitles.clone();
+    // Whether this capture was SUPPOSED to record. A transcript-only finish is
+    // the intended outcome for a subtitles-only session and a failure for this
+    // one, and the client called both of them "episode saved".
+    let audio_requested = session.audio == Some(true);
     let episode_id = session.episode_id.clone();
     let session_dir = session.dir.clone();
     // What a failure dialog calls this capture. Title over id: the id can be a
@@ -3061,6 +3130,9 @@ async fn finish_capture_session(
                 // Present only when audio was recorded and lost — the extension
                 // console names it where the user actually is.
                 "audioLost": audio_lost,
+                // Whether audio was asked for at all. `true` here means the
+                // session recorded nothing it was told to record: not a save.
+                "audioRequested": audio_requested,
             }))
         }
         Err(e) => {
