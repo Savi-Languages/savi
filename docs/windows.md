@@ -26,6 +26,8 @@ WiX v3, which has no Arm support.
 | Rust | stable; the host triple is enough (`x86_64-` or `aarch64-pc-windows-msvc`) | |
 | Build tools | VS Build Tools, C++ workload — on an Arm PC add the **C++ ARM64 build tools** component | whisper.cpp, rusqlite |
 | CMake | 3.x | whisper.cpp |
+| LLVM / `clang-cl` | **Arm only**, 20 or newer | ggml refuses MSVC on Arm; MSVC 14.5x's STL in turn refuses clang below 20 |
+| Ninja | **Arm only** | the only generator cmake-rs will hand `clang-cl` to — see below |
 | `ffmpeg`, `ffprobe`, `yt-dlp` | on `PATH` | condensing, YouTube import (`winget install ffmpeg yt-dlp`) |
 | Git for Windows | | ships the `bash` that `pnpm dev:local:*` needs |
 
@@ -48,6 +50,55 @@ from the GitHub Release (see [ci-cd.md](ci-cd.md)).
 
 On an older Windows the app still runs; ambient capture reports itself
 unavailable and logs why, which is the same shape as macOS below 14.4.
+
+### Windows on Arm needs a different C toolchain
+
+On x64 the VS C++ workload plus CMake is the whole story. On Arm it is not, and
+each of the four things below fails *after* a long compile, in a place that does
+not name the real cause. Verified on a Snapdragon/Surface-class machine
+(`aarch64-pc-windows-msvc`, VS 2026 / MSVC 14.51, LLVM 22.1.8).
+
+```powershell
+$env:CC  = "clang-cl"; $env:CXX = "clang-cl"   # ggml refuses MSVC on Arm
+$env:CMAKE_GENERATOR = "Ninja"                 # ...and CC only reaches CMake under Ninja
+$env:LIBCLANG_PATH = "C:\path\to\libclang-19"  # bindgen 0.71 breaks on libclang 22
+$env:CFLAGS = "-Wno-error=incompatible-pointer-types"
+$env:CXXFLAGS = $env:CFLAGS
+pnpm build:windows
+```
+
+1. **ggml hard-refuses MSVC on Arm** — `MSVC is not supported for ARM, use
+   clang` (`ggml/src/ggml-cpu/CMakeLists.txt`). Hence `CC`/`CXX=clang-cl`.
+   clang-cl is MSVC-ABI, so the Rust target stays `-msvc` and linking is
+   unchanged.
+2. **`CC`/`CXX` alone do not reach CMake.** cmake-rs only passes
+   `-DCMAKE_C_COMPILER` when `msvc && is_ninja` (`cmake-0.1.58` `src/lib.rs`);
+   under the default Visual Studio generator it is silently dropped and CMake
+   auto-detects MSVC anyway — *"The C compiler identification is MSVC 19.51"*,
+   straight back into (1). Pinning `CMAKE_GENERATOR=Ninja` is what closes this.
+3. **bindgen 0.71 (pinned by whisper-rs-sys 0.13) miscompiles against
+   libclang 22.** It emits `whisper_full_params` as a forward declaration —
+   `pub struct whisper_full_params { pub _address: u8 }` — while still asserting
+   the real 264-byte layout, so the crate dies at
+   `attempt to compute 1_usize - 264_usize, which would overflow`. The header
+   itself parses fine under clang 22; only bindgen mis-reads it. Point
+   `LIBCLANG_PATH` at a **libclang 19** DLL. It is needed *only* for bindgen, so
+   it can differ from the `clang-cl` doing the compiling — which it must, since
+   MSVC 14.51's `yvals_core.h` static-asserts `Clang 20 or newer`. Setting
+   `WHISPER_DONT_GENERATE_BINDINGS=1` is not a way out: the crate's shipped
+   bindings are LP64 and fail their own layout asserts here (`12 != 16`,
+   `208 != 216`).
+4. **Clang 22 rejects ggml's fp16 pun.** ggml typedefs
+   `ggml_fp16_internal_t` as `uint16_t` whenever `_MSC_VER` is defined — which
+   clang-cl does define — then assigns those pointers to `__fp16 *`. Same size
+   and alignment, benign, and fixed upstream later; Clang 22 makes
+   `-Wincompatible-pointer-types` an error by default. Hence the `-Wno-error`.
+
+**The Arm MSI is mislabelled, not absent.** `pnpm build:windows` does emit
+`Savi_<v>_x64_en-US.msi` and `Savi_<v>_x64-setup.exe` on an Arm host — tauri
+falls back to its `wix\x64` path and stamps `x64` into both names, even though
+the binary inside is `AA64`. Don't ship those; build with
+`--bundles nsis` and an explicit `--target aarch64-pc-windows-msvc`, as CI does.
 
 ## What differs, and why
 

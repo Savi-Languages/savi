@@ -171,15 +171,26 @@ jobs:
       #
       # clang-cl is MSVC-ABI, so this changes only who compiles the C/C++ in
       # whisper.cpp: the Rust target stays `aarch64-pc-windows-msvc`, and
-      # everything links as before. cmake-rs takes its CMAKE_C_COMPILER /
-      # CMAKE_CXX_COMPILER from the `cc` crate, which reads CC/CXX — so setting
-      # them here is enough to reach ggml's CMake.
+      # everything links as before.
+      #
+      # CC/CXX alone do NOT get there, though. cmake-rs derives the compiler
+      # from the `cc` crate (which does read CC/CXX), but it only forwards it
+      # as -DCMAKE_C_COMPILER when the generator is Ninja:
+      #
+      #   (env::consts::FAMILY != "windows" || (msvc && is_ninja))   cmake-0.1.58 src/lib.rs
+      #
+      # With the default Visual Studio generator that condition is false, the
+      # flag is never passed, and CMake auto-detects MSVC regardless of CC —
+      # reproduced locally on a Windows-on-Arm machine, where CMake still
+      # reported "The C compiler identification is MSVC 19.51" with CC set to
+      # clang-cl. So the generator has to be pinned to Ninja as well; that is
+      # what actually carries clang-cl through to ggml.
       #
       # LLVM ships in the runner image (bindgen already links against its
-      # libclang), but its bin directory is not necessarily on PATH, so the
-      # path is resolved explicitly and the job fails LOUDLY and immediately if
-      # it is missing — far better than discovering it in a CMake error after a
-      # quarter-hour of compiling.
+      # libclang) and Ninja ships with the VS C++ workload, but neither bin
+      # directory is necessarily on PATH, so both are resolved explicitly and
+      # the job fails LOUDLY and immediately if either is missing — far better
+      # than discovering it in a CMake error after a quarter-hour of compiling.
       - name: Build whisper.cpp with clang-cl (ggml rejects MSVC on ARM)
         if: matrix.target == 'aarch64-pc-windows-msvc'
         shell: pwsh
@@ -201,6 +212,27 @@ jobs:
           Write-Host "Using $clang for whisper.cpp"
           "CC=$clang"  | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "CXX=$clang" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+          # Ninja: on PATH if the image put it there, otherwise the copy that
+          # ships inside the VS C++ workload, located via vswhere.
+          $ninja = (Get-Command ninja -ErrorAction SilentlyContinue).Source
+          if (-not $ninja) {
+            $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+            if (Test-Path $vswhere) {
+              $vs = & $vswhere -latest -products '*' -property installationPath
+              if ($vs) {
+                $candidate = Join-Path $vs 'Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe'
+                if (Test-Path $candidate) { $ninja = $candidate }
+              }
+            }
+          }
+          if (-not $ninja) {
+            throw "ninja not found on this runner. Without the Ninja generator cmake-rs never passes CMAKE_C_COMPILER, CMake falls back to MSVC, and ggml refuses to build for ARM. Install Ninja in this job before building."
+          }
+          Write-Host "Using $ninja as the CMake generator backend"
+          # Prepended so CMake's own generator lookup finds the same binary.
+          Split-Path $ninja | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          "CMAKE_GENERATOR=Ninja" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - uses: tauri-apps/tauri-action@v0
         env:
