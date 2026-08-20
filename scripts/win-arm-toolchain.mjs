@@ -72,6 +72,7 @@ export function resolveWinArmToolchain({ platform, arch, env = {}, found = {} })
 
   const additions = {};
   const warnings = [];
+  const pathDirs = [];
   const { clangCl, ninjaDir, libclangDir, libclangMajor, resourceDir } = found;
 
   // (1) The compiler.
@@ -92,6 +93,11 @@ export function resolveWinArmToolchain({ platform, arch, env = {}, found = {} })
     const compiler = clangCl.replace(/\\/g, "/");
     additions.CC = compiler;
     additions.CXX = compiler;
+    // An absolute CC is not enough. cc-rs runs a "compiler family detection"
+    // step that invokes plain `clang` BY NAME, so every other cc-rs crate in
+    // the tree — ring, for one — fails with `ToolNotFound: failed to find tool
+    // "clang"` unless the LLVM bin directory is reachable on PATH.
+    pathDirs.push(dirname(clangCl));
   }
 
   // (2) The generator, without which (1) is silently thrown away.
@@ -111,12 +117,20 @@ export function resolveWinArmToolchain({ platform, arch, env = {}, found = {} })
 
     // CMake looks the generator's backend up on PATH, so it has to be there
     // too — not merely known to us.
+    pathDirs.push(ninjaDir);
+  }
+
+  // One PATH edit for both, skipping whatever is already reachable.
+  if (pathDirs.length) {
     const key = pathKeyOf(env);
     const current = env[key] ?? "";
-    const already = current
-      .split(delimiter)
-      .some((entry) => entry.toLowerCase() === ninjaDir.toLowerCase());
-    if (!already) additions[key] = `${ninjaDir}${delimiter}${current}`;
+    const present = new Set(
+      current.split(delimiter).map((entry) => entry.toLowerCase().replace(/[\\/]+$/, "")),
+    );
+    const missing = pathDirs.filter(
+      (dir) => !present.has(dir.toLowerCase().replace(/[\\/]+$/, "")),
+    );
+    if (missing.length) additions[key] = [...missing, current].filter(Boolean).join(delimiter);
   }
 
   // (3) bindgen's libclang, which must be older than the compiler above.

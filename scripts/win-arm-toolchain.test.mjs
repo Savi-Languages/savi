@@ -71,17 +71,23 @@ test("on Arm it sets the compiler, the generator, and the fp16 escape", () => {
 
 test("ninja goes on PATH, because CMake looks the backend up there itself", () => {
   const { env } = onArm({ PATH: "C:\\already" });
-  assert.equal(env.PATH, `C:\\ninja;C:\\already`);
+  assert.equal(env.PATH, "C:\\Program Files\\LLVM\\bin;C:\\ninja;C:\\already");
 });
 
 test("ninja is not prepended twice when it is already on PATH", () => {
   const { env } = onArm({ PATH: "C:\\NINJA;C:\\already" });
-  assert.equal(env.PATH, undefined, "PATH untouched when ninja is already reachable");
+  // Case-insensitively already there, so only the clang directory is added.
+  assert.equal(env.PATH, "C:\\Program Files\\LLVM\\bin;C:\\NINJA;C:\\already");
+});
+
+test("PATH is left entirely alone when both directories are already on it", () => {
+  const { env } = onArm({ PATH: "C:\\Program Files\\LLVM\\bin;C:\\ninja" });
+  assert.equal(env.PATH, undefined);
 });
 
 test("PATH spelled Windows-style is extended in place, not duplicated", () => {
   const { env } = onArm({ Path: "C:\\already" });
-  assert.equal(env.Path, `C:\\ninja;C:\\already`);
+  assert.equal(env.Path, "C:\\Program Files\\LLVM\\bin;C:\\ninja;C:\\already");
   assert.equal(env.PATH, undefined, "no second PATH key in a different case");
 });
 
@@ -92,10 +98,13 @@ test("a developer who sets CC keeps it — this fills gaps, it does not overrule
   assert.equal(env.CMAKE_GENERATOR, "Ninja", "unrelated gaps are still filled");
 });
 
-test("an explicit CMAKE_GENERATOR is left alone, PATH included", () => {
+test("an explicit CMAKE_GENERATOR is left alone, and ninja stays off PATH", () => {
   const { env } = onArm({ CMAKE_GENERATOR: "Visual Studio 18 2026", PATH: "C:\\already" });
   assert.equal(env.CMAKE_GENERATOR, undefined);
-  assert.equal(env.PATH, undefined);
+  assert.ok(!env.PATH.includes("ninja"), "no generator of ours means no backend of ours");
+  // clang still goes on, though: cc-rs needs it by name for every cc-rs crate,
+  // whichever generator CMake ends up using.
+  assert.equal(env.PATH, "C:\\Program Files\\LLVM\\bin;C:\\already");
 });
 
 test("the fp16 flag is not added to CFLAGS twice", () => {
@@ -181,4 +190,21 @@ test("missing resource headers with no override warns before the build starts", 
   assert.equal(warnings.length, 1);
   assert.match(warnings[0], /arm_neon\.h/);
   assert.match(warnings[0], /SAVI_CLANG_RESOURCE_DIR/);
+});
+
+test("clang's own directory goes on PATH, or every other cc-rs crate fails", () => {
+  // cc-rs runs a family-detection step that invokes plain `clang` BY NAME, so
+  // an absolute CC alone left ring at: ToolNotFound: failed to find tool "clang".
+  const { env } = onArm({ PATH: "C:\\already" });
+  const entries = env.PATH.split(";");
+  assert.ok(entries.includes("C:\\Program Files\\LLVM\\bin"), "clang dir is reachable");
+  assert.ok(entries.includes("C:\\ninja"), "and ninja is still there too");
+  assert.equal(entries.at(-1), "C:\\already", "existing PATH is kept, and kept last");
+});
+
+test("a PATH entry already present is not added a second time", () => {
+  // Trailing separator must not defeat the comparison.
+  const { env } = onArm({ PATH: "C:\\Program Files\\LLVM\\bin\\;C:\\already" });
+  assert.equal(env.PATH.split(";").filter((e) => /LLVM/i.test(e)).length, 1);
+  assert.ok(env.PATH.includes("C:\\ninja"), "the genuinely missing one is still added");
 });
