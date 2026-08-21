@@ -14,7 +14,15 @@ import { useAppLang } from "../lib/appLang";
 import { trackAnalyticsEvent } from "../lib/analytics";
 import { api, drainSoon, queue } from "../lib/instances";
 import { useEngagementClock } from "../lib/useEngagementClock";
-import { primeVoices, speak, speechAvailable, stopSpeaking } from "../lib/speech";
+import {
+  onVoicesChanged,
+  primeVoices,
+  speak,
+  speechAvailable,
+  stopSpeaking,
+  voiceStatus,
+  type VoiceStatus,
+} from "../lib/speech";
 import {
   CLIP_MIME,
   ClipBytesCache,
@@ -25,6 +33,7 @@ import {
   type PlayingClip,
 } from "../lib/clipPlayback";
 import { episodeRangeFetcher } from "../lib/audioSource";
+import MissingVoiceNotice from "./MissingVoiceNotice";
 import PageHeader from "./PageHeader";
 import {
   buildRatePayload,
@@ -149,6 +158,13 @@ export default function ReviewView({ onBack, embedded }: Props) {
   // tab is nobody reviewing — interaction recency IS the definition of
   // reviewing, which is exactly the clock's paused-but-active rule.
   const sessionIdRef = useRef<string>(newId());
+  // Whether this machine can pronounce the target language at all. Re-checked
+  // when the platform's voice list arrives, since it is empty on first paint.
+  const [voices, setVoices] = useState<VoiceStatus>(() => voiceStatus(lang));
+  useEffect(() => {
+    setVoices(voiceStatus(lang));
+    return onVoicesChanged(() => setVoices(voiceStatus(lang)));
+  }, [lang]);
   // Voices load asynchronously; priming at mount keeps the FIRST card of a
   // session from being the one that goes silent. Stop on the way out so audio
   // doesn't trail the user to another page.
@@ -671,6 +687,10 @@ export default function ReviewView({ onBack, embedded }: Props) {
 
       {phase.name === "setup" && (
         <main className="review-setup">
+          {/* Before the session, not during it: the learner should know the
+              cards will be silent while they can still act on it, rather than
+              wondering mid-review why nothing is being read aloud. */}
+          {voices === "missing" && speechAvailable() && <MissingVoiceNotice lang={lang} />}
           <div className="review-modes" role="radiogroup" aria-label="Review mode">
             <button
               className={mode === "comprehension" ? "chip on" : "chip"}
