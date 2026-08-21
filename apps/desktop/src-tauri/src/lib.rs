@@ -351,6 +351,29 @@ pub fn run() {
             get_server_info
         ])
         .setup(|app| {
+            // ── Bundled tools: ffmpeg/ffprobe ship WITH the app ──────────
+            //
+            // Without ffprobe the daemon records every audio segment
+            // faithfully and then discards the lot, because measuring a
+            // segment is how it proves the segment is readable — the user
+            // gets "recorded 2 audio segment(s) and kept none" and a
+            // subtitles-only episode. Requiring a system ffmpeg is fine for
+            // a developer and not something to ask of anyone we ship to.
+            //
+            // `externalBin` puts the sidecars next to this executable, so
+            // that directory IS the tools directory. The daemon takes it
+            // from the environment rather than a Tauri call, because it must
+            // not depend on Tauri (it also runs headless) — and it falls back
+            // to PATH when nothing is bundled, which is what keeps
+            // `cargo run` and `brew install ffmpeg` working unchanged.
+            if let Ok(exe) = std::env::current_exe() {
+                if let Some(dir) = exe.parent() {
+                    // SAFETY-adjacent: set before any daemon thread starts, so
+                    // no other thread can be reading the environment yet.
+                    std::env::set_var(savi_daemon::proc::TOOLS_DIR_ENV, dir);
+                }
+            }
+
             // ── Daemon: the always-on server the whole design hangs off ──
             let config_dir = app.path().app_config_dir()?;
             let data_dir = app.path().app_data_dir()?;

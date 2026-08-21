@@ -12,6 +12,7 @@
     "build:macos": "node scripts/build-desktop.mjs macos",
     "build:windows": "node scripts/build-desktop.mjs windows",
     "build:web": "pnpm --filter @savi/web build",
+    "fetch:ffmpeg": "node scripts/fetch-ffmpeg.mjs",
     "tauri": "pnpm --filter @savi/desktop tauri",
     "test:rust": "cargo test -p savi-core",
     "test:scripts": "node --test \"scripts/*.test.mjs\"",

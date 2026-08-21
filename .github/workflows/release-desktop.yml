@@ -234,6 +234,24 @@ jobs:
           Split-Path $ninja | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
           "CMAKE_GENERATOR=Ninja" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
+      # ffmpeg/ffprobe ship INSIDE the Windows bundle (tauri.windows.conf.json's
+      # externalBin). Without them the app records every audio segment and then
+      # throws the lot away — measuring a segment is how the daemon proves it is
+      # readable — so the user gets a subtitles-only episode and a log line
+      # about a program that was never installed. The binaries are ~65MB each
+      # and deliberately NOT committed, so the release has to fetch them; tauri
+      # treats a missing externalBin as a hard error, which is the loud failure
+      # we want if this step is ever removed.
+      #
+      # LGPL builds, chosen so the bundle can ship them without the GPL's terms
+      # applying to what we distribute — see scripts/fetch-ffmpeg.mjs.
+      #
+      # macOS has no configured source yet and its config carries no
+      # externalBin, so it resolves ffmpeg from PATH exactly as before; the
+      # script no-ops rather than failing there.
+      - name: Fetch the bundled ffmpeg/ffprobe
+        run: node scripts/fetch-ffmpeg.mjs --target ${{ matrix.target }}
+
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

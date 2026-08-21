@@ -19,3 +19,7 @@ node_modules/
 apps/web/public/sw.js
 
 .DS_Store
+
+# Bundled ffmpeg/ffprobe sidecars — ~70MB, fetched by scripts/fetch-ffmpeg.mjs
+# (LGPL builds; see that script before changing where they come from).
+apps/desktop/src-tauri/binaries/

@@ -28,7 +28,8 @@ WiX v3, which has no Arm support.
 | CMake | 3.x | whisper.cpp |
 | LLVM / `clang-cl` | **Arm only**, 20 or newer | ggml refuses MSVC on Arm; MSVC 14.5x's STL in turn refuses clang below 20 |
 | Ninja | **Arm only** | the only generator cmake-rs will hand `clang-cl` to — see below |
-| `ffmpeg`, `ffprobe`, `yt-dlp` | on `PATH` | condensing, YouTube import (`winget install ffmpeg yt-dlp`) |
+| `ffmpeg`, `ffprobe` | **bundled** — `pnpm fetch:ffmpeg` (the build does it for you) | condensing; see below |
+| `yt-dlp` | on `PATH` | YouTube import only (`winget install yt-dlp.yt-dlp`) |
 | Git for Windows | | ships the `bash` that `pnpm dev:local:*` needs |
 
 ```powershell
@@ -50,6 +51,45 @@ from the GitHub Release (see [ci-cd.md](ci-cd.md)).
 
 On an older Windows the app still runs; ambient capture reports itself
 unavailable and logs why, which is the same shape as macOS below 14.4.
+
+### ffmpeg ships inside the Windows bundle
+
+The Windows app carries its own `ffmpeg` and `ffprobe` rather than expecting the
+user to have them. Without `ffprobe` nothing looks broken until it is too late:
+the capture records every audio segment faithfully, and then `finish_session`
+discards all of them, because *measuring* a segment is how the daemon proves it
+is readable. What the user sees is a subtitles-only episode and
+
+```
+savi: could not measure segment s0: io: program not found — skipping
+savi: CAPTURE WARNING [all_segments_lost] — recorded 2 audio segment(s) and kept none
+```
+
+[`scripts/fetch-ffmpeg.mjs`](../scripts/fetch-ffmpeg.mjs) downloads them into
+`apps/desktop/src-tauri/binaries/` named `<tool>-<target-triple>.exe`, which is
+the name `externalBin` in
+[`tauri.windows.conf.json`](../apps/desktop/src-tauri/tauri.windows.conf.json)
+looks for. `pnpm build:desktop` fetches them if they are missing, so a first
+build just works; `pnpm fetch:ffmpeg` does it on demand. They are ~65MB each and
+gitignored.
+
+Three things worth knowing:
+
+* **They are LGPL builds, and that is a licensing decision, not a preference.**
+  LGPL lets a closed-source app ship ffmpeg beside it with far lighter
+  obligations than GPL. ffmpeg therefore stays a separate executable invoked as
+  a subprocess — never a linked library — and swapping in a `-gpl` build to pick
+  up a codec changes what Savi may distribute. The chosen build has the native
+  `aac` encoder and `mp4` muxer the condense pipeline needs; the GPL-only
+  encoders (x264/x265/xvid) are absent and unused.
+* **Bundled beats PATH.** `proc::resolve` prefers the shipped binary, so the app
+  runs the ffmpeg its pipeline was tested against rather than whatever version a
+  user happens to have. With no bundle it falls back to the bare name, which is
+  what keeps `cargo run` and a `brew`/`winget` ffmpeg working for development.
+* **macOS is not bundled yet.** No equally maintained LGPL macOS build has been
+  settled on, so its config carries no `externalBin` and it resolves ffmpeg from
+  PATH as before (`brew install ffmpeg`). Adding a row to `TARGETS` in the fetch
+  script is all that is needed once a source is chosen.
 
 ### Windows on Arm needs a different C toolchain
 

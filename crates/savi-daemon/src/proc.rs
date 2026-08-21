@@ -17,12 +17,53 @@
 //! `Command::new("ffmpeg")` added later would silently reintroduce the flash
 //! on Windows only, which is exactly the class of bug nobody catches on a Mac.
 
+/// Where the app keeps the tools it ships with itself.
+///
+/// The shipped desktop app bundles ffmpeg/ffprobe rather than hoping the user
+/// has them: a machine without ffprobe records audio perfectly and then throws
+/// every segment away, because measuring a segment is what proves it is
+/// readable — "could not measure segment s0: program not found" is the whole
+/// distance between a finished episode and a subtitles-only one.
+///
+/// The shell sets this to its sidecar directory at startup. It is an env var
+/// rather than a Tauri call because `savi-daemon` must not depend on Tauri
+/// (it also runs headless), and because it gives a developer a one-variable
+/// override without touching the bundle.
+pub const TOOLS_DIR_ENV: &str = "SAVI_TOOLS_DIR";
+
+/// Resolve `program` to the bundled copy if there is one, else leave it for
+/// PATH to answer.
+///
+/// Bundled WINS over PATH deliberately: the version we ship is the version we
+/// tested the stitch/condense pipeline against, and a user's older ffmpeg on
+/// PATH silently changing the output is worse than not finding one at all.
+/// Falling back to the bare name keeps `brew install ffmpeg` working for a
+/// developer running the daemon outside the bundle.
+pub(crate) fn resolve(program: &str, tools_dir: Option<&std::path::Path>) -> std::ffi::OsString {
+    let Some(dir) = tools_dir else {
+        return program.into();
+    };
+    let exe = if cfg!(windows) {
+        format!("{program}.exe")
+    } else {
+        program.to_string()
+    };
+    let candidate = dir.join(exe);
+    if candidate.is_file() {
+        candidate.into_os_string()
+    } else {
+        program.into()
+    }
+}
+
 /// A `Command` for an external tool, configured not to pop a console window.
 pub(crate) fn tool(program: &str) -> std::process::Command {
+    let tools_dir = std::env::var_os(TOOLS_DIR_ENV).map(std::path::PathBuf::from);
+    let resolved = resolve(program, tools_dir.as_deref());
     // `mut` is load-bearing on Windows only; everywhere else this returns the
     // command untouched, which is the entire point of the abstraction.
     #[cfg_attr(not(target_os = "windows"), allow(unused_mut))]
-    let mut command = std::process::Command::new(program);
+    let mut command = std::process::Command::new(resolved);
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
@@ -59,5 +100,42 @@ mod tests {
         };
         let status = tool(program).args(args).status().expect("spawn");
         assert!(status.success());
+    }
+
+    /// No bundle (a developer running the daemon straight from cargo) means
+    /// the bare name, so PATH answers exactly as it always did.
+    #[test]
+    fn without_a_tools_dir_the_bare_name_is_used() {
+        assert_eq!(resolve("ffmpeg", None), std::ffi::OsString::from("ffmpeg"));
+    }
+
+    /// The shipped app must run the ffmpeg it was tested against, not whatever
+    /// version happens to be on the user's PATH.
+    #[test]
+    fn a_bundled_tool_wins_over_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = if cfg!(windows) { "ffprobe.exe" } else { "ffprobe" };
+        let bundled = dir.path().join(name);
+        std::fs::write(&bundled, b"#!/bin/sh\n").unwrap();
+
+        assert_eq!(resolve("ffprobe", Some(dir.path())), bundled.into_os_string());
+    }
+
+    /// A tools dir that does not hold this particular tool falls back rather
+    /// than handing Command a path that cannot exist: a half-populated bundle
+    /// should still find a working ffmpeg on PATH.
+    #[test]
+    fn a_missing_tool_falls_back_to_path() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(resolve("yt-dlp", Some(dir.path())), std::ffi::OsString::from("yt-dlp"));
+    }
+
+    /// A directory named where the binary should be is not a binary.
+    #[test]
+    fn a_directory_is_not_mistaken_for_the_tool() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
+        std::fs::create_dir(dir.path().join(name)).unwrap();
+        assert_eq!(resolve("ffmpeg", Some(dir.path())), std::ffi::OsString::from("ffmpeg"));
     }
 }

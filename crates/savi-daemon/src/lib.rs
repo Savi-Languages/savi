@@ -32,7 +32,7 @@ pub mod dict;
 mod enrichment;
 pub mod episode_store;
 pub mod kanji;
-mod proc;
+pub mod proc;
 pub mod recap;
 pub mod silence_watch;
 pub mod stats;
