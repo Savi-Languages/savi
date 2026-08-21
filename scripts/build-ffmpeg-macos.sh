@@ -39,7 +39,11 @@ say() { printf 'build-ffmpeg-macos: %s\n' "$1"; }
 mkdir -p "$OUT_DIR"
 FFMPEG_BIN="$OUT_DIR/ffmpeg-$TARGET"
 FFPROBE_BIN="$OUT_DIR/ffprobe-$TARGET"
-if [ -x "$FFMPEG_BIN" ] && [ -x "$FFPROBE_BIN" ]; then
+# `-f`, not `-x`: this script is what sets the mode (install -m 0755), so
+# existence is the question being asked. The executable bit is a property of the
+# filesystem the CI cache was restored onto, and letting it decide whether to
+# rebuild means a ten-minute compile hinging on something unrelated.
+if [ -f "$FFMPEG_BIN" ] && [ -f "$FFPROBE_BIN" ]; then
   say "already built for $TARGET"
   exit 0
 fi
