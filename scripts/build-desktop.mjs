@@ -29,6 +29,7 @@
 // no matching target at all. CI never goes through this script — it drives
 // tauri-action with its own bundleArgs (.github/workflows/release-desktop.yml).
 
+import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 import { spawnTool } from "./spawn-tool.mjs";
@@ -89,6 +90,50 @@ export function resolveBuildArgs({ requested, forwarded = [], platform }) {
   return { ok: true, args };
 }
 
+/**
+ * Is VITE_SAVI_API_URL going to reach the bundle?
+ *
+ * The desktop has no same-origin proxy, so the cloud base URL must be baked in
+ * at build time. Without it `api.setBaseUrl("")` falls back to the webview's
+ * own origin, every cloud call fails, `loadCaptureConsent` leaves consent
+ * `unknown`, and <AuthGate> sits on "Loading…" forever — a bundle that builds
+ * cleanly, installs cleanly, and then never gets past its first screen, with no
+ * devtools in a release build to say why.
+ *
+ * `pnpm dev:*:desktop` never hits this: with-env.mjs supplies the variable, so
+ * only the bundle can be missing it. CI supplies it too (release-desktop.yml),
+ * which is why this check can be fatal without breaking releases.
+ *
+ * Vite reads its own .env chain, so the value being absent from process.env
+ * proves nothing — the files have to be consulted the way Vite would.
+ */
+export function findApiUrl({ env = {}, readFile }) {
+  if (env.VITE_SAVI_API_URL?.trim()) return { found: true, from: "the environment" };
+  // Highest precedence last, matching Vite: .env.local overrides .env.
+  const candidates = ["apps/.env", "apps/desktop/.env", "apps/desktop/.env.local"];
+  for (const file of candidates) {
+    const contents = readFile(file);
+    if (!contents) continue;
+    for (const line of contents.split(/\r?\n/)) {
+      const m = /^\s*VITE_SAVI_API_URL\s*=\s*(.*)$/.exec(line);
+      if (m && m[1].trim().replace(/^["']|["']$/g, "")) return { found: true, from: file };
+    }
+  }
+  return {
+    found: false,
+    message:
+      "build-desktop: VITE_SAVI_API_URL is not set, and the desktop bundle cannot work without it.\n" +
+      "  The app would build and install, then sit on \"Loading…\" forever: with no cloud\n" +
+      "  base URL every request goes to the webview's own origin, so the consent load never\n" +
+      "  resolves and <AuthGate> never advances. A release build has no devtools to show it.\n" +
+      "\n" +
+      "  Fix, per apps/desktop/.env.example:\n" +
+      "    echo VITE_SAVI_API_URL=https://savi.tianxiaocao.com > apps/desktop/.env.local\n" +
+      "\n" +
+      "  (`pnpm dev:*:desktop` is unaffected — with-env.mjs supplies it there.)",
+  };
+}
+
 if (pathToFileURL(process.argv[1] ?? "").href === import.meta.url) {
   const [requested, ...forwarded] = process.argv.slice(2);
   const resolved = resolveBuildArgs({
@@ -100,6 +145,22 @@ if (pathToFileURL(process.argv[1] ?? "").href === import.meta.url) {
     console.error(resolved.message);
     process.exit(resolved.code);
   }
+  // Checked before the toolchain work below, so the cheap failure comes first.
+  const apiUrl = findApiUrl({
+    env: process.env,
+    readFile: (f) => {
+      try {
+        return readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
+      } catch {
+        return null;
+      }
+    },
+  });
+  if (!apiUrl.found) {
+    console.error(apiUrl.message);
+    process.exit(1);
+  }
+  console.log(`build-desktop: cloud URL from ${apiUrl.from}`);
   // Windows on Arm cannot build whisper.cpp with MSVC; fill the gaps in before
   // handing over, or the failure lands ten minutes deep in a CMake error.
   const env = applyWinArmToolchain({ ...process.env }, { label: "build-desktop" });
