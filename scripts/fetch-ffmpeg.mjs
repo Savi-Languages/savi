@@ -42,11 +42,13 @@ export const BIN_DIR = join(repoRoot, "apps", "desktop", "src-tauri", "binaries"
  * files have to carry the triple in their NAME — that is what lets one bundle
  * config serve every platform.
  *
- * macOS is deliberately absent for now: BtbN publishes Windows and Linux only,
- * and no equally maintained LGPL macOS build was settled on. macOS therefore
- * still resolves ffmpeg from PATH (`brew install ffmpeg`), exactly as it did
- * before — degraded, not broken, and the daemon's fallback covers it. Adding a
- * macOS row here is all that is needed once a source is chosen.
+ * Windows DOWNLOADS a prebuilt LGPL binary; macOS BUILDS one. That asymmetry
+ * is not a preference — every maintained macOS prebuilt (evermeet,
+ * martin-riedl, osxexperts) is configured `--enable-gpl`, verified by reading
+ * the configure line embedded in the binaries themselves, and shipping one
+ * would put the GPL's terms on what Savi distributes. Compiling an LGPL ffmpeg
+ * is the only way to get one, so macOS carries a `build` script instead of a
+ * `url`.
  */
 export const TARGETS = {
   "x86_64-pc-windows-msvc": {
@@ -58,6 +60,10 @@ export const TARGETS = {
     url: "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-winarm64-lgpl.zip",
     archive: "zip",
     exeSuffix: ".exe",
+  },
+  "aarch64-apple-darwin": {
+    build: "scripts/build-ffmpeg-macos.sh",
+    exeSuffix: "",
   },
 };
 
@@ -187,6 +193,22 @@ export async function fetchTarget(target, { force }) {
   }));
   if (!force && (await Promise.all(wanted.map((w) => exists(w.dest)))).every(Boolean)) {
     console.log(`fetch-ffmpeg: ${target} already present (--force to replace)`);
+    return;
+  }
+
+  // A target with no prebuilt compiles one instead (macOS — see TARGETS).
+  if (spec.build) {
+    console.log(`fetch-ffmpeg: building ffmpeg for ${target} (no LGPL prebuilt exists)`);
+    await new Promise((ok, fail) => {
+      const child = spawn("bash", [join(repoRoot, spec.build), target, BIN_DIR], {
+        stdio: "inherit",
+        cwd: repoRoot,
+      });
+      child.on("error", fail);
+      child.on("close", (code) =>
+        code === 0 ? ok() : fail(new Error(`${spec.build} exited ${code}`)),
+      );
+    });
     return;
   }
 

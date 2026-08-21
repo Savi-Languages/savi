@@ -34,9 +34,23 @@ test("both Windows architectures have a source, since both are released", () => 
 test("every configured source is an LGPL build, which is a licensing promise", () => {
   // Swapping in a -gpl build to gain a codec would change what we may ship.
   for (const [target, spec] of Object.entries(TARGETS)) {
-    assert.match(spec.url, /-lgpl/, `${target} must come from an LGPL build`);
-    assert.ok(spec.url.startsWith("https://"), `${target} must be fetched over TLS`);
+    if (spec.url) {
+      assert.match(spec.url, /-lgpl/, `${target} must come from an LGPL build`);
+      assert.ok(spec.url.startsWith("https://"), `${target} must be fetched over TLS`);
+    } else {
+      // A target with no LGPL prebuilt compiles one; the script is what
+      // enforces --disable-gpl, and it refuses to emit a GPL build.
+      assert.ok(spec.build, `${target} needs either a url or a build script`);
+    }
   }
+});
+
+test("macOS builds from source, because no LGPL prebuilt exists for it", () => {
+  const mac = TARGETS["aarch64-apple-darwin"];
+  assert.ok(mac, "the only macOS target the release matrix builds");
+  assert.equal(mac.url, undefined, "downloading a prebuilt would mean shipping GPL");
+  assert.match(mac.build, /build-ffmpeg-macos\.sh$/);
+  assert.equal(mac.exeSuffix, "", "no .exe on a Mach-O binary");
 });
 
 test("Windows targets carry the .exe suffix tauri will look for", () => {

@@ -31,7 +31,7 @@ const KEY = "captureConsent";
 function client(settings: Record<string, unknown>, putFails = false) {
   const puts: Array<{ key: string; body: unknown }> = [];
   const api = new ApiClient({
-    baseUrl: "https://cloud.test",
+    defaultOrigin: "https://cloud.test",
     storage: new MemoryStorage(),
     fetchFn: async (input, init) => {
       const url = String(input);
@@ -104,7 +104,7 @@ describe("loadCaptureConsent", () => {
     // Not "needed": a network blip must not re-ask somebody who already agreed.
     // Not "accepted" either — the caller waits rather than opening the app.
     const api = new ApiClient({
-      baseUrl: "https://cloud.test",
+      defaultOrigin: "https://cloud.test",
       storage: new MemoryStorage(),
       fetchFn: async () => {
         throw new Error("offline");

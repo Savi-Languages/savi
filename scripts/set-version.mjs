@@ -70,23 +70,30 @@ const workspaceCrates = () => {
   });
 };
 
+/** The `[[package]]` header for one of our crates, up to its version value.
+ *
+ *  `\r?\n`, not `\n`: a Windows checkout has Cargo.lock in CRLF, and a `\n`-only
+ *  pattern matches NOTHING there. It fails silently in both directions — the
+ *  rewrite quietly changes no lines, and the check reports "absent" rather than
+ *  a mismatch — so `version:set` appeared to succeed while leaving the lock at
+ *  the old version, which is precisely the stale-lock state that dirties the
+ *  worktree on every subsequent cargo run. */
+const packageHead = (name) => `\\[\\[package\\]\\]\\r?\\nname = "${name}"\\r?\\nversion = `;
+
 /** Rewrite the version of each of OUR packages in Cargo.lock, and nothing else.
  *  Matching is anchored to a `[[package]]` block's own name, so a third-party
  *  crate that happens to sit at the same version is never touched. */
 const lockVersions = (lock, crates) =>
   crates.reduce(
     (acc, name) =>
-      acc.replace(
-        new RegExp(`(\\[\\[package\\]\\]\\nname = "${name}"\\nversion = )"[^"]+"`),
-        (_, head) => `${head}"${arg}"`,
-      ),
+      acc.replace(new RegExp(`(${packageHead(name)})"[^"]+"`), (_, head) => `${head}"${arg}"`),
     lock,
   );
 
 /** What Cargo.lock currently claims for each of our packages. */
 const lockVersionsSeen = (lock, crates) =>
   crates.map((name) => {
-    const m = lock.match(new RegExp(`\\[\\[package\\]\\]\\nname = "${name}"\\nversion = "([^"]+)"`));
+    const m = lock.match(new RegExp(`${packageHead(name)}"([^"]+)"`));
     return [`${CARGO_LOCK} (${name})`, m ? m[1] : "absent"];
   });
 

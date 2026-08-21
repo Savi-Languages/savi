@@ -86,10 +86,23 @@ Three things worth knowing:
   runs the ffmpeg its pipeline was tested against rather than whatever version a
   user happens to have. With no bundle it falls back to the bare name, which is
   what keeps `cargo run` and a `brew`/`winget` ffmpeg working for development.
-* **macOS is not bundled yet.** No equally maintained LGPL macOS build has been
-  settled on, so its config carries no `externalBin` and it resolves ffmpeg from
-  PATH as before (`brew install ffmpeg`). Adding a row to `TARGETS` in the fetch
-  script is all that is needed once a source is chosen.
+* **macOS bundles one too, but BUILDS it rather than downloading it.** Every
+  maintained macOS prebuilt — evermeet, martin-riedl, osxexperts — is configured
+  `--enable-gpl` (verified by reading the configure line embedded in the
+  binaries), so shipping one would put the GPL's terms on what Savi
+  distributes. [`scripts/build-ffmpeg-macos.sh`](../scripts/build-ffmpeg-macos.sh)
+  compiles a pinned ffmpeg with `--disable-gpl --disable-nonfree
+  --disable-autodetect` instead: no third-party library is linked at all, which
+  makes the build both LGPL-clean and reproducible regardless of what Homebrew
+  has installed. It refuses to emit a binary whose `config.mak` came out GPL, or
+  one missing the `aac` encoder or `mp4` muxer. CI caches it on the build
+  script's hash, so changing the pinned version or its flags re-builds rather
+  than silently reusing the old binary.
+
+  It deliberately does *not* use `--disable-everything`. Hand-picking the
+  component list is how you ship something that builds, installs, and then fails
+  on the one demuxer nobody enabled; `--disable-autodetect` already delivers the
+  two properties that matter, at a cost of about 13MB.
 
 ### Windows on Arm needs a different C toolchain
 

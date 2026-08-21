@@ -6,7 +6,12 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { describeError } from "../lib/api";
-import { updateAudioSync, useAudioSync, useAudioSyncLoaded } from "../lib/audioSyncSettings";
+import {
+  updateAudioSync,
+  useAudioSync,
+  useAudioSyncLoadFailed,
+  useAudioSyncLoaded,
+} from "../lib/audioSyncSettings";
 import { loadDriveLibrary, type DriveEpisode } from "../lib/driveLibrary";
 import { useDriveSyncStatus } from "../lib/driveSyncStatus";
 import { bumpLibrary } from "../lib/libraryRevision";
@@ -56,6 +61,7 @@ function syncStatusText(s: ReturnType<typeof useDriveSyncStatus>): string {
 export default function DriveSyncSection({ openExternal }: Props) {
   const settings = useAudioSync();
   const settingsLoaded = useAudioSyncLoaded();
+  const settingsLoadFailed = useAudioSyncLoadFailed();
   const syncStatus = useDriveSyncStatus();
   const [status, setStatus] = useState<DriveStatus | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
@@ -120,6 +126,12 @@ export default function DriveSyncSection({ openExternal }: Props) {
   // Savable when there's text AND it's either a first vault or a real change.
   const canSaveVault =
     trimmedDraft.length > 0 && (!settings.vaultFolderId || trimmedDraft !== settings.vaultPath);
+  // Until the cloud row is in hand, `settings` is the DEFAULT — vaultFolderId
+  // null — which looks exactly like "no vault has ever been set". Presenting
+  // the setup form on that is what made the vault appear unconfigured on every
+  // launch: the user obliges, and the confirm writes a fresh last-write-wins
+  // row over the one that was already there. Say "we don't know yet" instead.
+  const vaultUnknown = !settingsLoaded || settingsLoadFailed;
 
   /** Run a mutating op at most once at a time (see `opRef`), routing failures
    *  to the error line and always clearing `busy`. */
@@ -314,7 +326,13 @@ export default function DriveSyncSection({ openExternal }: Props) {
             Connected as <strong>{status?.googleEmail ?? "your Google account"}</strong>
           </p>
 
-          {hasVault && !canSaveVault ? (
+          {vaultUnknown ? (
+            <p className="hint" role="status">
+              {settingsLoadFailed
+                ? "Couldn’t reach the cloud to check your vault folder — it is left alone rather than reset. Reopen Settings once you’re back online."
+                : "Checking your vault folder…"}
+            </p>
+          ) : hasVault && !canSaveVault ? (
             // Saved + unchanged: the clear "it worked / where it's going" state.
             <p className="drive-saved">
               ✓ Syncing to <strong>{settings.vaultPath}</strong> in your Drive.{" "}

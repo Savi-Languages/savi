@@ -234,8 +234,9 @@ jobs:
           Split-Path $ninja | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
           "CMAKE_GENERATOR=Ninja" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-      # ffmpeg/ffprobe ship INSIDE the Windows bundle (tauri.windows.conf.json's
-      # externalBin). Without them the app records every audio segment and then
+      # ffmpeg/ffprobe ship INSIDE the bundle on both platforms (the
+      # externalBin in tauri.windows.conf.json / tauri.macos.conf.json).
+      # Without them the app records every audio segment and then
       # throws the lot away — measuring a segment is how the daemon proves it is
       # readable — so the user gets a subtitles-only episode and a log line
       # about a program that was never installed. The binaries are ~65MB each
@@ -246,9 +247,19 @@ jobs:
       # LGPL builds, chosen so the bundle can ship them without the GPL's terms
       # applying to what we distribute — see scripts/fetch-ffmpeg.mjs.
       #
-      # macOS has no configured source yet and its config carries no
-      # externalBin, so it resolves ffmpeg from PATH exactly as before; the
-      # script no-ops rather than failing there.
+      # Windows downloads a prebuilt; macOS COMPILES one, because every
+      # maintained macOS prebuilt is --enable-gpl and shipping it would put the
+      # GPL's terms on what we distribute. That build is ~10 minutes, hence the
+      # cache — keyed on the build script itself, so changing the pinned ffmpeg
+      # version or its configure flags produces a new key rather than silently
+      # reusing a binary built from the old ones.
+      - name: Cache the built ffmpeg (macOS)
+        if: runner.os == 'macOS'
+        uses: actions/cache@v4
+        with:
+          path: apps/desktop/src-tauri/binaries
+          key: ffmpeg-${{ matrix.target }}-${{ hashFiles('scripts/build-ffmpeg-macos.sh') }}
+
       - name: Fetch the bundled ffmpeg/ffprobe
         run: node scripts/fetch-ffmpeg.mjs --target ${{ matrix.target }}
 

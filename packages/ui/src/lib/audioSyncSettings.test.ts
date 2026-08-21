@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ApiClient, type KeyValueStore } from "./api";
 import {
   getAudioSync,
+  isAudioSyncLoadFailed,
   isAudioSyncLoaded,
   loadAudioSync,
   resetAudioSync,
@@ -90,6 +91,46 @@ describe("loadAudioSync", () => {
       vaultFolderId: null,
       fragmentMigratedAtMs: null,
     });
+  });
+});
+
+describe("a load that FAILED is not a load that found nothing", () => {
+  it("records the failure rather than passing the default off as truth", async () => {
+    // The screen must be able to tell "no vault configured" from "could not
+    // ask" — offering setup on the latter overwrites the real cloud row.
+    const api = client(() => ({ status: 500 }));
+    await loadAudioSync(api);
+    expect(isAudioSyncLoaded()).toBe(true);
+    expect(isAudioSyncLoadFailed()).toBe(true);
+    expect(getAudioSync().vaultFolderId).toBeNull();
+  });
+
+  it("clears the flag once a load succeeds", async () => {
+    const failing = client(() => ({ status: 500 }));
+    await loadAudioSync(failing);
+    expect(isAudioSyncLoadFailed()).toBe(true);
+
+    const ok = client(() => ({
+      json: { settings: { audioSync: { value: { enabled: true, vaultPath: "Savi", vaultFolderId: "f1" }, version: 1, updatedAtMs: 1 } } },
+    }));
+    await loadAudioSync(ok);
+    expect(isAudioSyncLoadFailed()).toBe(false);
+    expect(getAudioSync().vaultFolderId).toBe("f1");
+  });
+
+  it("a row-less but SUCCESSFUL response is not a failure", async () => {
+    // Genuinely nothing configured yet: the setup form should be offered.
+    const api = client(() => ({ json: { settings: {} } }));
+    await loadAudioSync(api);
+    expect(isAudioSyncLoadFailed()).toBe(false);
+    expect(getAudioSync().vaultFolderId).toBeNull();
+  });
+
+  it("reset clears the failure too", async () => {
+    const api = client(() => ({ status: 500 }));
+    await loadAudioSync(api);
+    resetAudioSync();
+    expect(isAudioSyncLoadFailed()).toBe(false);
   });
 });
 
