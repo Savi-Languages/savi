@@ -28,7 +28,7 @@ WiX v3, which has no Arm support.
 | CMake | 3.x | whisper.cpp |
 | LLVM / `clang-cl` | **Arm only**, 20 or newer | ggml refuses MSVC on Arm; MSVC 14.5x's STL in turn refuses clang below 20 |
 | Ninja | **Arm only** | the only generator cmake-rs will hand `clang-cl` to — see below |
-| `ffmpeg`, `ffprobe` | **bundled** — `pnpm fetch:ffmpeg` (the build does it for you) | condensing; see below |
+| `ffmpeg`, `ffprobe` | **bundled** — `pnpm build:*:desktop` and `pnpm dev:*:desktop` fetch them for you | condensing; see below |
 | `yt-dlp` | on `PATH` | YouTube import only (`winget install yt-dlp.yt-dlp`) |
 | Git for Windows | | ships the `bash` that `pnpm dev:local:*` needs |
 
@@ -69,9 +69,22 @@ savi: CAPTURE WARNING [all_segments_lost] — recorded 2 audio segment(s) and ke
 `apps/desktop/src-tauri/binaries/` named `<tool>-<target-triple>.exe`, which is
 the name `externalBin` in
 [`tauri.windows.conf.json`](../apps/desktop/src-tauri/tauri.windows.conf.json)
-looks for. `pnpm build:desktop` fetches them if they are missing, so a first
-build just works; `pnpm fetch:ffmpeg` does it on demand. They are ~65MB each and
-gitignored.
+looks for. Every command that compiles the desktop crate fetches them if they are missing
+— `pnpm build:desktop|macos|windows` and `pnpm dev:remote:desktop|dev:local:desktop`,
+all through [`scripts/ensure-ffmpeg.mjs`](../scripts/ensure-ffmpeg.mjs) — so a
+fresh clone works on the first try either way. `pnpm fetch:ffmpeg` still does it
+on demand, and `--force` replaces what is there.
+
+The check is a no-op (~0.2s) once the files exist, which is what makes it safe
+in front of a dev command. It has to be there at all because tauri validates
+`externalBin` inside its BUILD SCRIPT: a missing sidecar fails every compile of
+the desktop crate, `tauri dev` included, with `resource path
+\`binaries/ffmpeg-…\` doesn't exist` — a file that has never existed on that
+machine, and no mention of the command that creates it.
+
+The web commands deliberately do not fetch: `apps/web` bundles no sidecar, and
+a browser dev run has no reason to spend minutes building ffmpeg. They are
+~65MB each and gitignored.
 
 Three things worth knowing:
 

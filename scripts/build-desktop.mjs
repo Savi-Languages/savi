@@ -32,7 +32,7 @@
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-import { ensureSidecars, hostTarget } from "./fetch-ffmpeg.mjs";
+import { ensureBundledFfmpeg } from "./ensure-ffmpeg.mjs";
 import { spawnTool } from "./spawn-tool.mjs";
 import { applyWinArmToolchain } from "./win-arm-toolchain.mjs";
 
@@ -166,23 +166,17 @@ if (pathToFileURL(process.argv[1] ?? "").href === import.meta.url) {
   // The bundled ffmpeg/ffprobe. Fetched here rather than left to the developer
   // because tauri reports a missing externalBin as an error naming a file that
   // has never existed on their disk, and the remedy is simply a download.
-  const target = await hostTarget();
-  if (target) {
-    const sidecars = await ensureSidecars(target).catch((e) => {
-      console.error(
-        `build-desktop: could not fetch ffmpeg for ${target}: ${e.message}\n` +
-          "  Run `pnpm fetch:ffmpeg` once you have network, or drop the binaries into\n" +
-          "  apps/desktop/src-tauri/binaries/ yourself (see scripts/fetch-ffmpeg.mjs).",
-      );
-      process.exit(1);
-    });
-    if (sidecars.skipped) {
-      // macOS today: no LGPL source settled on, so it keeps resolving ffmpeg
-      // from PATH exactly as before.
-      console.log(`build-desktop: no bundled ffmpeg for ${target} — it will use PATH`);
-    } else if (sidecars.fetched) {
-      console.log("build-desktop: fetched the bundled ffmpeg/ffprobe");
-    }
+  //
+  // AFTER the guards above: this can spend minutes compiling ffmpeg on macOS,
+  // and doing that before telling someone they asked to build Windows on a Mac
+  // would be a long wait for a failure that was knowable immediately.
+  //
+  // Shared with the dev commands (see scripts/ensure-ffmpeg.mjs) so the remedy
+  // is worded in one place.
+  const sidecars = await ensureBundledFfmpeg();
+  if (!sidecars.ok) {
+    console.error(sidecars.message);
+    process.exit(1);
   }
   // Windows on Arm cannot build whisper.cpp with MSVC; fill the gaps in before
   // handing over, or the failure lands ten minutes deep in a CMake error.
