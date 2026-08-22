@@ -3145,11 +3145,31 @@ async fn finish_capture_session(
             // dogfood captures lost all their audio to a mid-capture daemon
             // restart with the only trace being ffmpeg lines in a log.
             let audio_lost = match &no_audio {
-                capture::CaptureError::AllSegmentsLost { announced, missing, unreadable } => {
-                    let why = format!(
-                        "recorded {announced} audio segment(s) and kept none — {missing} missing on disk, {unreadable} unreadable. \
-                         Audio for this session is lost; the transcript was kept."
-                    );
+                capture::CaptureError::AllSegmentsLost {
+                    announced,
+                    missing,
+                    unreadable,
+                    silent,
+                } => {
+                    // `silent` gets its own sentence rather than a count in a
+                    // list, because it points somewhere else entirely: the
+                    // files were fine and empty, so the thing that failed is
+                    // the tap, and "unreadable" sent at least one reader off
+                    // to audit the wav writer instead.
+                    let why = if *silent > 0 && *missing == 0 && *unreadable == 0 {
+                        format!(
+                            "recorded {announced} audio segment(s) and kept none — every one was EMPTY, \
+                             meaning the tap captured no audio at all for this session (not a damaged file). \
+                             Check which source app the tap matched; the capture start line names it. \
+                             The transcript was kept."
+                        )
+                    } else {
+                        format!(
+                            "recorded {announced} audio segment(s) and kept none — {silent} empty (the tap \
+                             captured nothing), {missing} missing on disk, {unreadable} unreadable. \
+                             Audio for this session is lost; the transcript was kept."
+                        )
+                    };
                     state.report_warning(CaptureWarning {
                         code: "all_segments_lost".into(),
                         message: format!("\"{display_name}\": {why}"),
@@ -3157,6 +3177,7 @@ async fn finish_capture_session(
                             "announced": announced,
                             "missing": missing,
                             "unreadable": unreadable,
+                            "silent": silent,
                         }),
                     });
                     Some(why)

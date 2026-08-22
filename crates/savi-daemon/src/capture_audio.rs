@@ -70,7 +70,7 @@ pub struct WireSegmentMeta {
 /// decodable file — the same crash posture the webm append path had.
 const PATCH_EVERY_BYTES: u64 = 480_000;
 
-const WAV_HEADER_BYTES: u64 = 44;
+pub(crate) const WAV_HEADER_BYTES: u64 = 44;
 
 /// Minimal mono 16-bit PCM wav writer with incrementally-patched sizes.
 /// Mono i16 halves disk versus f32 (~345 MB/h at 48 kHz); the working files

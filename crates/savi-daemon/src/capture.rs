@@ -185,8 +185,15 @@ pub enum CaptureError {
     /// not `NoSegments` (audio was never on) and must not finish quietly as
     /// transcript-only the way that case correctly does: the user watched with
     /// recording on and got nothing, and nothing said so.
-    #[error("all {announced} recorded segments were lost ({missing} missing, {unreadable} unreadable)")]
-    AllSegmentsLost { announced: usize, missing: usize, unreadable: usize },
+    /// `silent` is called out separately because it means something completely
+    /// different from the other two: the segments were announced and their
+    /// files reserved, and the TAP never delivered a sample into them. Nothing
+    /// is wrong with the audio pipeline — there was no audio.
+    #[error(
+        "all {announced} recorded segments were lost \
+         ({silent} empty — the tap captured nothing, {missing} missing, {unreadable} unreadable)"
+    )]
+    AllSegmentsLost { announced: usize, missing: usize, unreadable: usize, silent: usize },
     #[error("segment rate {0} outside atempo range 0.5-2.0 — timeline-suspect")]
     RateOutOfRange(f32),
     #[error("io: {0}")]
@@ -1193,7 +1200,32 @@ pub fn finish_session(
     //   zero-length recording. Rare, and genuinely nothing to keep.
     let mut timed = Vec::new();
     let (mut missing, mut unreadable) = (0usize, 0usize);
+    let mut silent = 0usize;
     for meta in &session.segments {
+        // EMPTY is not UNREADABLE, and calling it so costs hours.
+        //
+        // Announcing a segment reserves its path with a zero-byte file (see
+        // `announce_segment`), and the engine only writes a header once the
+        // FIRST audio chunk arrives. So a still-empty file does not mean the
+        // recording was damaged — it means the tap never delivered a sample,
+        // and the question to ask is about the tap, not the file. Asked
+        // anyway, ffmpeg answers "Invalid data found when processing input"
+        // (-1094995529), which reads exactly like corruption and sends the
+        // reader off to audit the wav writer. It happened.
+        //
+        // 44 bytes is the header alone: a writer that was created and never
+        // fed. Same conclusion, same message.
+        let size = std::fs::metadata(&meta.path).map(|m| m.len()).unwrap_or(0);
+        if meta.path.exists() && size <= crate::capture_audio::WAV_HEADER_BYTES {
+            silent += 1;
+            eprintln!(
+                "savi: segment {} is EMPTY ({size} bytes) — the tap delivered no audio for it; \
+                 skipping. This is a CAPTURE problem, not a file problem: check that the tap \
+                 matched the browser (the start line names the source app it found).",
+                meta.segment_id,
+            );
+            continue;
+        }
         if !meta.path.exists() {
             missing += 1;
             eprintln!(
@@ -1222,6 +1254,7 @@ pub fn finish_session(
             announced: session.segments.len(),
             missing,
             unreadable,
+            silent,
         });
     }
 
@@ -1496,11 +1529,17 @@ mod tests {
         };
         assert!(matches!(finish_session(empty, tmp.path()), Err(CaptureError::NoSegments)));
 
-        // Two announced: one missing on disk, one present but unreadable
-        // (an empty file — the pre-first-chunk state) → AllSegmentsLost with
-        // the counts telling the two apart.
-        let unreadable = dir.join("g0-s1.wav");
-        std::fs::write(&unreadable, b"").unwrap();
+        // Three announced, each lost a DIFFERENT way, because the three mean
+        // different things to whoever reads the warning: missing = announced
+        // and never written, empty = the tap delivered no audio into a
+        // reserved file, unreadable = there are bytes and they are not a wav.
+        // Only the last is a damaged recording; conflating the middle one with
+        // it is what sent a real investigation into the wav writer.
+        let silent = dir.join("g0-s1.wav");
+        std::fs::write(&silent, b"").unwrap();
+        let unreadable = dir.join("g0-s2.wav");
+        // Bigger than a header, and not a wav: genuinely undecodable.
+        std::fs::write(&unreadable, vec![0xABu8; 512]).unwrap();
         let lost = CaptureSession {
             capture_id: "cap-lost".into(),
             episode_id: "ep".into(),
@@ -1511,7 +1550,8 @@ mod tests {
             dir: dir.clone(),
             segments: vec![
                 SegmentMeta { segment_id: "g0-s0".into(), media_time_ms: 0, rate: 1.0, path: dir.join("g0-s0.wav"), bytes: 0 },
-                SegmentMeta { segment_id: "g0-s1".into(), media_time_ms: 5_000, rate: 1.0, path: unreadable, bytes: 0 },
+                SegmentMeta { segment_id: "g0-s1".into(), media_time_ms: 5_000, rate: 1.0, path: silent, bytes: 0 },
+                SegmentMeta { segment_id: "g0-s2".into(), media_time_ms: 10_000, rate: 1.0, path: unreadable, bytes: 0 },
             ],
             subtitles: subs,
             segment_generation: 0,
@@ -1519,8 +1559,12 @@ mod tests {
             browser: None,
         };
         match finish_session(lost, tmp.path()) {
-            Err(CaptureError::AllSegmentsLost { announced, missing, unreadable }) => {
-                assert_eq!((announced, missing, unreadable), (2, 1, 1));
+            Err(CaptureError::AllSegmentsLost { announced, missing, unreadable, silent }) => {
+                assert_eq!(
+                    (announced, missing, unreadable, silent),
+                    (3, 1, 1, 1),
+                    "each loss counted as the kind it actually is",
+                );
             }
             Err(other) => panic!("expected AllSegmentsLost, got {other:?}"),
             Ok(_) => panic!("expected AllSegmentsLost, got a stitched episode"),
