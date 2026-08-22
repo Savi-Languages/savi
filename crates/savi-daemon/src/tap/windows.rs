@@ -616,7 +616,24 @@ fn activate_process_loopback_client(pid: u32) -> Result<IAudioClient, CaptureErr
         },
     };
 
-    let mut prop = PROPVARIANT::default();
+    // ManuallyDrop, and it is load-bearing.
+    //
+    // PROPVARIANT owns what it points at: its Drop calls PropVariantClear,
+    // which for VT_BLOB hands pBlobData to CoTaskMemFree. pBlobData here is
+    // `params` — a STACK local we are lending to the activation call, not
+    // something the COM allocator ever handed out. Letting this drop normally
+    // frees a stack address, corrupts the heap, and Windows kills the process
+    // with STATUS_STACK_BUFFER_OVERRUN (0xC0000409) — no panic, no message,
+    // just a dead daemon shortly after the first tap is spawned.
+    //
+    // The struct itself owns no heap memory, so forgoing the clear leaks
+    // nothing. `params` outlives the call because the activation is awaited
+    // below before this function returns.
+    //
+    // This went unseen for as long as it did because enumeration returned an
+    // empty list (the S_FALSE bug), so no tap was ever spawned and this
+    // function was never called.
+    let mut prop = std::mem::ManuallyDrop::new(PROPVARIANT::default());
     unsafe {
         let inner = &mut prop.Anonymous.Anonymous;
         inner.vt = VT_BLOB;
@@ -634,7 +651,7 @@ fn activate_process_loopback_client(pid: u32) -> Result<IAudioClient, CaptureErr
         ActivateAudioInterfaceAsync(
             VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
             &IAudioClient::IID,
-            Some(&prop),
+            Some(&*prop),
             &handler,
         )
     }
@@ -1093,5 +1110,37 @@ mod tests {
         hub.shutdown();
         println!("captured {total_samples} samples");
         assert!(total_samples > 0, "no browser audio captured — is a browser playing?");
+    }
+
+    /// Live ambient check: ANY process playing audio, not just a browser.
+    ///
+    /// This is the path that actually spawns a per-process loopback client, so
+    /// it is the one that exercises `activate_process_loopback_client` — the
+    /// function whose PROPVARIANT once handed a STACK pointer to
+    /// PropVariantClear and took the whole daemon down with
+    /// STATUS_STACK_BUFFER_OVERRUN. Browser-focused capture reaches it too, but
+    /// only when a browser happens to be playing; ambient reaches it with
+    /// anything at all, which is what makes it testable here.
+    ///
+    /// `cargo test -p savi-daemon live_ambient -- --ignored --nocapture`
+    /// with any audio playing (`ffplay -f lavfi -i sine=frequency=440 -nodisp`).
+    #[test]
+    #[ignore = "needs any process playing audio + Windows 10 20348+; run manually"]
+    fn live_ambient_taps_any_playing_process() {
+        let hub = super::super::hub::TapHub::system();
+        let rx = hub.start_ambient();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let (mut samples, mut from) = (0usize, std::collections::BTreeSet::new());
+        while std::time::Instant::now() < deadline {
+            if let Ok(super::super::hub::AmbientEvent::Chunk(tagged)) =
+                rx.recv_timeout(Duration::from_millis(200))
+            {
+                samples += tagged.chunk.samples.len();
+                from.insert(tagged.bundle_id);
+            }
+        }
+        hub.shutdown();
+        println!("captured {samples} samples from {from:?}");
+        assert!(samples > 0, "no audio captured at all — is anything playing?");
     }
 }
