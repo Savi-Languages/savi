@@ -69,6 +69,24 @@ episode actually land in the library?" could be answered only by listing
 `.episodes` or re-reading a response the client had already discarded — the
 last question a capture raises, and the only one with no answer in the log.
 
+**The finish is detached from the request.** Once the session has been taken
+from the manager, the whole remaining job — stitch, condense, store, reclaim the
+working dir, log, report — runs in a spawned task, and the response is whatever
+that task returns. A client that disconnects mid-finish therefore changes
+nothing except who hears the answer.
+
+That is not a theoretical nicety. Before 0.51.14 the work sat after
+`spawn_blocking(...).await` inside the handler: blocking tasks cannot be
+cancelled, so a dropped handler still ran the stitch to completion and wrote its
+`take.m4a`, and then skipped every piece of bookkeeping after the await — no
+reclaim, no log line, no analytics event, no failure marker, no response. The
+session was already gone from the manager, so nothing retried it either. A real
+45-minute capture was found in exactly that state: 76 wav files and 106 MB of
+audio still sitting in `.capture/`, with the app reporting nothing at all. The
+client is an MV3 service worker, which the browser tears down on its own
+schedule — a condense over dozens of segments routinely outlives it, so this was
+what a LONG episode did, not a rare race.
+
 The capture-audio engine is stopped first (closing and size-reporting any open wav segment), then `CaptureManager::take` removes the session; `capture::finish_session` runs off the request thread (`spawn_blocking`). It measures each segment's true audio length with ffmpeg (`-f null`, since MediaRecorder webm headers lie about duration — wav and webm segments are treated identically), plans the stitch with **first-listen-wins** overlap resolution (replays of a line you paused-and-repeated don't double the audio), and stitches to one media-time-true take encoded to AAC. That take is appended (lowest priority) to the durable per-episode store at `<library>/.episodes/<captureId>/`, then `rebuild_deliverable` re-cuts `<library>/<show>/<episode>.m4a` + `.sidecar.json` from all enabled takes (covered-range filtering drops un-captured lines). The `.capture/<id>` working dir is deleted at the end. No event rows written.
 
 **Transcript-only fallback (SV-18).** When the session has subtitles but zero measurable audio segments (audio recording toggled off, tap unavailable, or nothing arrived), the finish stores the subtitle track at `<library>/.episodes/<safe(episodeId)>/subtitles.<fmt>` — exactly where [`POST /v2/episode/transcript`](./post-episode-transcript.md) writes — so the episode gist and watch-time encounters still work, cleans up the working dir, and returns `{ transcriptOnly, totalLines }` instead of failing with `NoSegments`.

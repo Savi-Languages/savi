@@ -2516,6 +2516,65 @@ fn tap_failures_are_classified_rather_than_forwarded() {
     assert_eq!(capture_error_code("permission denied"), "other");
 }
 
+/// A finish must not depend on the client staying connected.
+///
+/// Everything that makes a finish REAL — reclaiming the working dir, logging
+/// the outcome, the analytics event, the failure marker — used to live after
+/// `spawn_blocking(...).await` in the request handler. `spawn_blocking` cannot
+/// be cancelled, so when axum dropped the handler the stitch still ran to
+/// completion and produced its take.m4a; the bookkeeping simply never
+/// happened. The result on disk was a session removed from the manager, a
+/// working directory nobody reclaimed, and not one line of output — the exact
+/// state a real 45-minute capture was found in, 76 wav files and 106 MB of
+/// audio still sitting in `.capture/`.
+///
+/// The client is an MV3 service worker, which the browser tears down on its
+/// own schedule; a condense over dozens of segments outlives it. So this is
+/// not a rare race, it is what a long episode does.
+#[tokio::test]
+async fn a_finish_completes_even_if_the_client_goes_away() {
+    let env = capture_test_env_with_factory(dead_tap_factory());
+    let seen = event_recorder(&env);
+    let capture_id = start_capture_expecting_audio(&env, "netflix:disconnect").await;
+    send_subtitles(&env, &capture_id).await;
+
+    {
+        // Poll the request once so the work starts, then DROP it — what axum
+        // does to a handler whose client has gone.
+        let fut = send(
+            &env,
+            post_json("/v2/capture/finish", serde_json::json!({ "captureId": capture_id })),
+        );
+        tokio::pin!(fut);
+        // ZERO, not a millisecond: the drop has to land while the blocking
+        // task is still queued, which is the whole scenario. A millisecond is
+        // enough for a filesystem-only finish to complete, and the test then
+        // passes against the very bug it exists to catch.
+        let _ = tokio::time::timeout(std::time::Duration::ZERO, &mut fut).await;
+    }
+
+    // The finish still has to land. Poll rather than sleep a fixed time.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        if seen.lock().unwrap().iter().any(|e| e.code.starts_with("capture_stored")) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the finish was abandoned when the client went away: {:?}",
+            codes(&seen.lock().unwrap())
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+
+    // And the working dir must be reclaimed, or the next watch resumes a
+    // session that has already been stored.
+    let dir = capture::CaptureManager::global(&env.state.config.library_dir)
+        .root()
+        .join(&capture_id);
+    assert!(!dir.exists(), "the working directory was left behind: {dir:?}");
+}
+
 /// A tap that always declines, for the "asked for audio, got none" tests.
 fn dead_tap_factory() -> crate::TapFactory {
     Box::new(|_| {
