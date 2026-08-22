@@ -20,6 +20,21 @@ telemetry, and they may name episodes — so they are the one pipe that must
 never be forwarded wholesale. What the desktop reports instead is described
 under [Capture events](#capture-events).
 
+The daemon has no severity levels — the cloud's `SAVI_LOG` floor does not
+apply to it. The one control is **`SAVI_VERBOSE`** (any value but
+`0`/`false`/empty), which adds the per-segment capture lines; the
+once-per-capture ones (armed, stored) are always on:
+
+```sh
+SAVI_VERBOSE=1 /Applications/Savi.app/Contents/MacOS/savi
+```
+
+> Two conventions for one job, and worth reconciling: `savi-cloud` takes
+> `SAVI_LOG=debug|info|notice|warning|error`, the daemon takes a boolean
+> `SAVI_VERBOSE`. Giving the daemon a real level floor means migrating ~66
+> unconditional `eprintln!`s, which is why it has not happened yet — not
+> because the split is intended.
+
 ## Server logs
 
 `savi-cloud` emits **one JSON object per line on stdout**, which Cloud Run
