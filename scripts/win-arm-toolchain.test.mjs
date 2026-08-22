@@ -225,3 +225,23 @@ test("a PATH entry already present is not added a second time", () => {
   assert.equal(env.PATH.split(";").filter((e) => /LLVM/i.test(e)).length, 1);
   assert.ok(env.PATH.includes("C:\\ninja"), "the genuinely missing one is still added");
 });
+
+test("the PATH it builds is Windows-shaped on ANY host, including CI's macOS", () => {
+  // This module reasons about a Windows machine wherever it happens to run.
+  // Using node:path's default export made that untrue off Windows: the
+  // separator became ":" and dirname of a backslashed path became ".", so the
+  // toolchain produced nonsense and `pnpm test:scripts` failed on macos-latest
+  // while passing on the Windows box it was written on.
+  const { env } = onArm({ PATH: String.raw`C:\already` });
+  assert.ok(env.PATH.includes(";"), "joined with ';', not the host separator");
+  assert.ok(!env.PATH.includes(":C:"), "no POSIX ':' ever separates two entries");
+  assert.ok(
+    env.PATH.split(";").includes(String.raw`C:\Program Files\LLVM\bin`),
+    "clang's directory survives Windows dirname rather than collapsing to '.'",
+  );
+});
+
+test("an inherited CC's directory is taken with Windows rules too", () => {
+  const { env } = onArm({ CC: String.raw`C:\LLVM\bin\clang-cl.exe`, PATH: "" });
+  assert.ok(env.PATH.split(";").includes(String.raw`C:\LLVM\bin`));
+});

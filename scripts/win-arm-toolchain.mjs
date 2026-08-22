@@ -28,7 +28,14 @@
 // when absent, loudly and up front, rather than ten minutes into a build.
 
 import { existsSync, readdirSync } from "node:fs";
-import { delimiter, dirname, join } from "node:path";
+// win32 semantics EXPLICITLY, not the host's. Everything here reasons about a
+// Windows machine's PATH, but the tests run wherever CI runs — and on macOS the
+// default export is POSIX, where the separator is ":" and dirname of
+// "C:\...\clang-cl.exe" is "." because backslashes are ordinary characters.
+// That made these functions produce nonsense off Windows, which the tests then
+// failed on.
+import { win32 as winPath } from "node:path";
+const { delimiter, dirname, join } = winPath;
 
 /** Flag the dev/build wrappers consume; never forwarded to the child. */
 export const WIN_TOOLCHAIN_FLAG = "--win-toolchain";

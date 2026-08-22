@@ -1004,8 +1004,13 @@ mod tests {
                 "cap1",
                 Box::new(EndlessSource { running: false }),
                 sink,
-                Duration::from_millis(60),
-                Duration::from_millis(20),
+                // The watchdog must comfortably outlast the time it takes the
+                // engine thread to pick up the Begin below. Too tight and a
+                // loaded CI runner retires the capture BEFORE the segment ever
+                // opens, and then nothing closes and the wait below hangs to
+                // its full timeout — a flake that looks nothing like its cause.
+                Duration::from_secs(2),
+                Duration::from_millis(50),
                 Duration::from_secs(60),
             )
             .unwrap();
@@ -1225,7 +1230,13 @@ mod tests {
                 Box::new(EndlessSource { running: false }),
                 sink,
                 Duration::from_secs(600),
-                Duration::from_millis(50),
+                // 100ms liveness → a 1000ms grace, and the sleep below sits at
+                // 300ms: comfortably PAST the ordinary window (so the assertion
+                // means something) and comfortably SHORT of the grace (so a
+                // descheduled CI runner overshooting its sleep does not close
+                // the segment and fail a test about it staying open). Margins
+                // of ~3x either way; a 2x margin flaked.
+                Duration::from_millis(100),
                 Duration::from_secs(60),
             )
             .unwrap();
@@ -1240,13 +1251,13 @@ mod tests {
 
         // Well past the ordinary liveness window, and still recording: this is
         // the version-skew protection, and it must hold.
-        std::thread::sleep(Duration::from_millis(250));
+        std::thread::sleep(Duration::from_millis(300));
         assert!(
             closed.lock().unwrap().is_empty(),
             "a client that never keepalives must not be chopped at the normal liveness"
         );
 
-        // But not forever. 50ms * 10 = 500ms, so the grace expires and the
+        // But not forever. 100ms * 10 = 1000ms, so the grace expires and the
         // abandoned segment is closed like any other.
         wait_for("the grace period to expire", || !closed.lock().unwrap().is_empty());
         assert_eq!(closed.lock().unwrap().as_slice(), ["s0".to_string()]);

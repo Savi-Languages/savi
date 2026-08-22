@@ -23,7 +23,11 @@
 
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { delimiter, join } from "node:path";
+// win32 semantics explicitly: `resolveTool` walks a WINDOWS PATH whenever its
+// `platform` argument says so, and the host's own separator would be ":" when
+// the tests run on macOS — see the same note in win-arm-toolchain.mjs.
+import { win32 as winPath } from "node:path";
+const { delimiter, join } = winPath;
 
 /**
  * Quote one argument so cmd.exe hands it back to the child unchanged.
