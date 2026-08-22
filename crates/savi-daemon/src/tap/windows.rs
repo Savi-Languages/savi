@@ -40,7 +40,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use windows::core::{implement, Interface, Ref, GUID, HRESULT, PCWSTR};
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, S_FALSE, S_OK};
 use windows::Win32::Media::Audio::{
     eConsole, eRender, ActivateAudioInterfaceAsync, AudioSessionStateExpired,
     IActivateAudioInterfaceAsyncOperation, IActivateAudioInterfaceCompletionHandler,
@@ -284,41 +284,81 @@ fn default_render_device() -> Result<IMMDevice, CaptureError> {
 /// sessions (one per stream), and process loopback captures the process
 /// whole, so tapping it twice would just double its audio into the mix.
 pub(crate) fn enumerate_audio_processes() -> Vec<ProcessHandle> {
-    let Ok(device) = default_render_device() else {
-        return Vec::new();
+    // "Nothing is playing" and "I could not look" are different answers, and
+    // every step below used to give the first when it meant the second: four
+    // `let ... else { return Vec::new() }` arms, each discarding a COM error.
+    // Downstream that becomes a capture which reports itself as recording,
+    // announces segments, and leaves every one of their files at zero bytes —
+    // a chain that took three dogfood sessions to walk back to here. An empty
+    // result is now allowed to say why.
+    let device = match default_render_device() {
+        Ok(d) => d,
+        Err(e) => {
+            enum_problem(format_args!("no default render endpoint: {e}"));
+            return Vec::new();
+        }
     };
     let Some(table) = process_table() else {
+        enum_problem(format_args!("could not snapshot the process table"));
         return Vec::new();
     };
     let own_pid = unsafe { GetCurrentProcessId() };
 
     let mut handles: Vec<ProcessHandle> = Vec::new();
     let mut seen: std::collections::HashSet<u32> = std::collections::HashSet::new();
+    // Why sessions were passed over, so "0 processes" can be told apart from
+    // "8 sessions, all of them skipped for a reason we can name".
+    let (mut total, mut skipped_expired, mut skipped_system, mut skipped_unnamed) = (0, 0, 0, 0);
     unsafe {
-        let Ok(manager) = device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else {
-            return Vec::new();
+        let manager = match device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) {
+            Ok(m) => m,
+            Err(e) => {
+                enum_problem(format_args!("IAudioSessionManager2 unavailable: {e}"));
+                return Vec::new();
+            }
         };
-        let Ok(sessions) = manager.GetSessionEnumerator() else {
-            return Vec::new();
+        let sessions = match manager.GetSessionEnumerator() {
+            Ok(s) => s,
+            Err(e) => {
+                enum_problem(format_args!("GetSessionEnumerator failed: {e}"));
+                return Vec::new();
+            }
         };
         let count = sessions.GetCount().unwrap_or(0);
+        total = count;
         for i in 0..count {
             let Ok(control) = sessions.GetSession(i) else { continue };
             // An expired session's process is gone; tapping it would fail on
             // every rescan for as long as Windows keeps the record around.
             if matches!(control.GetState(), Ok(state) if state == AudioSessionStateExpired) {
+                skipped_expired += 1;
                 continue;
             }
             let Ok(control2) = control.cast::<IAudioSessionControl2>() else { continue };
             // System sounds are the OS's own chirps under pid 0. Not exposure.
-            if control2.IsSystemSoundsSession().is_ok() {
+            //
+            // `== S_OK`, NOT `.is_ok()`. This method answers a QUESTION with an
+            // HRESULT: S_OK means "yes, this is the system-sounds session",
+            // S_FALSE means "no, it is an ordinary app". Both are success
+            // codes, so windows-rs's `HRESULT::is_ok()` (`self.0 >= 0`) is true
+            // for either — and the guard therefore skipped EVERY session on the
+            // endpoint. Enumeration always came back empty, focus matched no
+            // process, and a Windows capture recorded nothing at all while
+            // reporting itself as recording. Verified here: with one app
+            // playing, the endpoint reported 1 session and this line discarded
+            // it as system sounds.
+            if control2.IsSystemSoundsSession() == S_OK {
+                skipped_system += 1;
                 continue;
             }
             let Ok(pid) = control2.GetProcessId() else { continue };
             if pid == 0 || !seen.insert(pid) {
                 continue;
             }
-            let Some(name) = table.names.get(&pid) else { continue };
+            let Some(name) = table.names.get(&pid) else {
+                skipped_unnamed += 1;
+                continue;
+            };
             handles.push(ProcessHandle {
                 id: pid,
                 bundle_id: name.clone(),
@@ -326,7 +366,31 @@ pub(crate) fn enumerate_audio_processes() -> Vec<ProcessHandle> {
             });
         }
     }
+    if handles.is_empty() {
+        enum_problem(format_args!(
+            "the endpoint reported {total} audio session(s) and none produced a process \
+             ({skipped_expired} expired, {skipped_system} system-sounds, {skipped_unnamed} \
+             with no process name)",
+        ));
+    }
     handles
+}
+
+/// Say why the enumeration came back empty — throttled, because the hub
+/// rescans every few seconds and a genuinely idle machine is not news.
+fn enum_problem(what: std::fmt::Arguments<'_>) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    /// Long enough that a quiet machine does not fill the log, short enough
+    /// that the line is present in whatever window a person is watching.
+    const EVERY: u64 = 30_000;
+    static LAST_MS: AtomicU64 = AtomicU64::new(0);
+    let now = savi_core::event::now_ms().max(0) as u64;
+    let last = LAST_MS.load(Ordering::Relaxed);
+    if last != 0 && now.saturating_sub(last) < EVERY {
+        return;
+    }
+    LAST_MS.store(now, Ordering::Relaxed);
+    eprintln!("savi: audio process enumeration found nothing — {what}");
 }
 
 // ── Capture ───────────────────────────────────────────────────────────────
@@ -968,6 +1032,23 @@ mod tests {
             "no audio captured — WASAPI loopback delivers nothing while the \
              system is silent, so play something and re-run"
         );
+    }
+
+    /// The trap that made Windows capture record nothing at all.
+    ///
+    /// `IsSystemSoundsSession` answers a QUESTION with an HRESULT — S_OK for
+    /// yes, S_FALSE for no — and both are success codes. So `.is_ok()`, which
+    /// is `self.0 >= 0`, is true for either answer, and a guard written that
+    /// way skips every session on the endpoint rather than just the OS's own.
+    /// Enumeration then returns empty forever: focus matches no process, the
+    /// capture reports itself recording, and every segment file stays at zero
+    /// bytes. Any windows-rs method whose docs say "returns S_FALSE" has to be
+    /// compared by VALUE; this pins the reason.
+    #[test]
+    fn s_false_is_a_success_code_so_is_ok_cannot_answer_a_question() {
+        assert!(S_OK.is_ok(), "yes");
+        assert!(S_FALSE.is_ok(), "no — and STILL is_ok(), which is the whole trap");
+        assert_ne!(S_OK, S_FALSE, "so the two answers can only be told apart by value");
     }
 
     /// Diagnostic, not an assertion: what the session enumerator sees and who
