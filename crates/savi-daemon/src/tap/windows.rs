@@ -40,7 +40,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use windows::core::{implement, Interface, Ref, GUID, HRESULT, PCWSTR};
-use windows::Win32::Foundation::{CloseHandle, HANDLE, S_FALSE, S_OK};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, S_OK};
 use windows::Win32::Media::Audio::{
     eConsole, eRender, ActivateAudioInterfaceAsync, AudioSessionStateExpired,
     IActivateAudioInterfaceAsyncOperation, IActivateAudioInterfaceCompletionHandler,
@@ -308,7 +308,12 @@ pub(crate) fn enumerate_audio_processes() -> Vec<ProcessHandle> {
     let mut seen: std::collections::HashSet<u32> = std::collections::HashSet::new();
     // Why sessions were passed over, so "0 processes" can be told apart from
     // "8 sessions, all of them skipped for a reason we can name".
-    let (mut total, mut skipped_expired, mut skipped_system, mut skipped_unnamed) = (0, 0, 0, 0);
+    //
+    // `total` is declared without a value: every path that reads it below has
+    // gone through the assignment, and seeding it with a 0 nobody reads is
+    // exactly the dead store the compiler objects to.
+    let total;
+    let (mut skipped_expired, mut skipped_system, mut skipped_unnamed) = (0, 0, 0);
     unsafe {
         let manager = match device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) {
             Ok(m) => m,
@@ -1046,6 +1051,9 @@ mod tests {
     /// compared by VALUE; this pins the reason.
     #[test]
     fn s_false_is_a_success_code_so_is_ok_cannot_answer_a_question() {
+        // Imported HERE, not at the top: the fix compares against S_OK, and a
+        // module-level S_FALSE would be dead weight in every non-test build.
+        use windows::Win32::Foundation::S_FALSE;
         assert!(S_OK.is_ok(), "yes");
         assert!(S_FALSE.is_ok(), "no — and STILL is_ok(), which is the whole trap");
         assert_ne!(S_OK, S_FALSE, "so the two answers can only be told apart by value");
