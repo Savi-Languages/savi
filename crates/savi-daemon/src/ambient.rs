@@ -1037,6 +1037,7 @@ mod tests {
             fault_sink: Default::default(),
             warn_sink: Default::default(),
             audio_off_warned: Default::default(),
+        event_sink: Default::default(),
         })
     }
 

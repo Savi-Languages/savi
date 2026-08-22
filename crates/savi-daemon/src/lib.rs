@@ -196,6 +196,12 @@ pub struct AppState {
     /// callers fire once per finished capture), so without this one dead tap
     /// would bury every other diagnostic under an episode's worth of noise.
     audio_off_warned: Mutex<std::collections::HashSet<String>>,
+    /// Where routine capture-lifecycle facts go (see [`CaptureEvent`]).
+    ///
+    /// An `Arc<OnceLock<_>>` rather than a plain field because the fault relay
+    /// captures it in a closure at `set_fault_sink` time and reads it later —
+    /// so the shell may install the two sinks in either order.
+    event_sink: Arc<std::sync::OnceLock<EventSink>>,
 }
 
 /// Whether per-event capture diagnostics are on.
@@ -234,6 +240,11 @@ pub(crate) fn verbose_from_env(value: Option<&str>) -> bool {
 /// line per audio chunk in a terminal nobody was watching.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CaptureFault {
+    /// Machine code for the analytics event, e.g. `disk_full`. The title and
+    /// detail are for the person: they are prose, they name episodes and
+    /// paths, and they get reworded. This is the part that can be counted
+    /// across users and must never carry either (hard constraint #2).
+    pub code: String,
     /// One line, dialog-title length.
     pub title: String,
     /// What happened, and what it cost.
@@ -269,6 +280,60 @@ pub struct CaptureWarning {
 /// Relays a [`CaptureWarning`] toward the analytics stream (the desktop shell
 /// forwards it to the webview as a Tauri event).
 pub type WarnSink = Arc<dyn Fn(CaptureWarning) + Send + Sync>;
+
+/// Classify a tap failure into a countable code.
+///
+/// `CaptureError`'s text is for a person and carries device names and paths;
+/// these are the buckets worth counting across users. `other` is deliberate —
+/// a growing `other` is the signal to add a bucket, whereas free text would
+/// just be unqueryable.
+/// `CaptureError` has one variant carrying free text, so the buckets have to
+/// come from the message — the same shape as the UI's `clipFailureReason`.
+/// `other` is deliberate: a growing `other` is the signal to add a bucket,
+/// where free text would simply be unqueryable.
+pub(crate) fn capture_error_code(message: &str) -> &'static str {
+    let m = message.to_ascii_lowercase();
+    if m.contains("14.4") || m.contains("no tap on this os") {
+        "unsupported_os"
+    } else if m.contains("no default output device") {
+        "no_output_device"
+    } else if m.contains("did not start within") || m.contains("stopped before it started") {
+        "timeout"
+    } else if m.contains("catapdescription") || m.contains("core audio") {
+        "core_audio"
+    } else if m.contains("audio engine") {
+        "audio_engine"
+    } else {
+        "other"
+    }
+}
+
+/// A routine capture-lifecycle fact, for counting rather than for reading.
+///
+/// The capture path narrates itself to stderr — armed, opening segments,
+/// stored. For anyone who launches Savi by double-clicking it, stderr goes
+/// nowhere, so the questions the product most needs answered in aggregate ("do
+/// captures actually produce episodes? how often does one record nothing?")
+/// had no data behind them at all: only WARNINGS had a path to analytics.
+///
+/// Unlike a [`CaptureWarning`] this carries no human line, because nothing is
+/// wrong and no console needs it. `properties` is **codes and numbers** —
+/// never an episode title, a library id, or a path. The stderr line for the
+/// same moment deliberately DOES name the episode, which is exactly why the
+/// two are separate payloads: forwarding the log line verbatim is the obvious
+/// implementation and the one that leaks.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptureEvent {
+    /// The analytics event name, e.g. `capture_stored`.
+    pub code: String,
+    /// Identifier-free properties.
+    pub properties: serde_json::Value,
+}
+
+/// Relays a [`CaptureEvent`] toward analytics (the desktop shell forwards it
+/// to the webview as a Tauri event, which hands it to PostHog).
+pub type EventSink = Arc<dyn Fn(CaptureEvent) + Send + Sync>;
 
 /// A full disk fails EVERY write, and the tap delivers audio continuously — so
 /// the raw fault rate is tens per second. One alert per this window; the rest
@@ -340,6 +405,13 @@ impl AppState {
     /// every write, so the unlimited rate is a dialog per audio chunk.
     pub fn set_fault_sink(&self, sink: FaultSink) {
         let last: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+        // Faults have TWO emitters — `report_fault` and the audio engine's own
+        // `announce`, which holds a sink and never sees `AppState`. This
+        // wrapper is the one place both converge, so the analytics event is
+        // raised here: it then fires exactly when the user is told, and
+        // inherits the same rate limit. A full disk fails every write, so an
+        // unlimited version would be tens of events a second.
+        let events = self.event_sink.clone();
         let limited: FaultSink = Arc::new(move |fault: CaptureFault| {
             {
                 let mut last = last.lock().unwrap();
@@ -347,6 +419,13 @@ impl AppState {
                     return;
                 }
                 *last = Some(std::time::Instant::now());
+            }
+            if let Some(relay) = events.get() {
+                // The CODE only. Title and detail name episodes and paths.
+                relay(CaptureEvent {
+                    code: "capture_fault".into(),
+                    properties: serde_json::json!({ "reason": fault.code }),
+                });
             }
             sink(fault);
         });
@@ -379,6 +458,21 @@ impl AppState {
 
     fn clear_audio_off_warning(&self, capture_id: &str) {
         self.audio_off_warned.lock().unwrap().remove(capture_id);
+    }
+
+    /// Install the analytics relay (see [`CaptureEvent`]). Idempotent; first
+    /// call wins.
+    pub fn set_event_sink(&self, sink: EventSink) {
+        let _ = self.event_sink.set(sink);
+    }
+
+    /// Report a capture-lifecycle fact. A no-op when no shell has installed a
+    /// sink — headless runs and tests report nothing, which is correct: there
+    /// is no session to attribute it to.
+    pub fn report_event(&self, event: CaptureEvent) {
+        if let Some(sink) = self.event_sink.get() {
+            sink(event);
+        }
     }
 
     /// Announce a capture warning. Always logged; relayed toward analytics
@@ -519,6 +613,7 @@ impl AppState {
             fault_sink: Default::default(),
             warn_sink: Default::default(),
         audio_off_warned: Default::default(),
+        event_sink: Default::default(),
         }))
     }
 
@@ -2747,10 +2842,25 @@ async fn post_capture_start(
                         "savi: capture {capture_id} recording audio from {}",
                         source_app.as_deref().unwrap_or("(source not yet known)")
                     );
+                    // The head of the funnel. `sourceApp` is a process/bundle
+                    // id — WHICH app is being tapped, not WHAT is playing in
+                    // it — so it stays on the codes-and-numbers side of the
+                    // line while answering the first question every silent
+                    // capture raises.
+                    state.report_event(CaptureEvent {
+                        code: "capture_armed".into(),
+                        properties: serde_json::json!({ "sourceApp": source_app }),
+                    });
                     audio_status_json("recording", None, source_app)
                 }
                 Err(e) => {
                     eprintln!("savi: capture {capture_id} has NO audio — {e}");
+                    // A CODE, not `e`: the reason text carries paths and
+                    // device names.
+                    state.report_event(CaptureEvent {
+                        code: "capture_audio_unavailable".into(),
+                        properties: serde_json::json!({ "reason": capture_error_code(&e.to_string()) }),
+                    });
                     audio_status_json("unavailable", Some(e.to_string()), None)
                 }
             }
@@ -3101,6 +3211,17 @@ async fn finish_capture_session(
                 output.condense.kept_duration_ms as f64 / 60_000.0,
                 output.covered_ms as f64 / 60_000.0,
             );
+            // The same moment, counted. Note what is NOT here: `library_id`,
+            // which the line above prints and which is an episode title.
+            state.report_event(CaptureEvent {
+                code: "capture_stored".into(),
+                properties: serde_json::json!({
+                    "segments": output.segments_stitched,
+                    "lines": output.condense.total_lines,
+                    "keptMs": output.condense.kept_duration_ms,
+                    "coveredMs": output.covered_ms,
+                }),
+            });
             // The 42 KB-stub check: a finish whose kept audio is absurd for
             // what was watched succeeded MECHANICALLY while failing the user.
             // Say so everywhere the numbers travel — stderr, the analytics
@@ -3208,6 +3329,17 @@ async fn finish_capture_session(
                 "savi: capture {capture_id} stored SUBTITLES ONLY — {total_lines} line(s), no audio episode{}",
                 if audio_requested { " (audio was requested and none was recorded)" } else { "" }
             );
+            // `audioRequested` is the whole point: false is a mode, true is a
+            // watched episode that produced no take. Without this the two are
+            // one number and the failure is uncountable.
+            state.report_event(CaptureEvent {
+                code: "capture_stored_subtitles_only".into(),
+                properties: serde_json::json!({
+                    "lines": total_lines,
+                    "audioRequested": audio_requested,
+                    "audioLost": audio_lost.is_some(),
+                }),
+            });
             Ok(serde_json::json!({
                 "transcriptOnly": true,
                 "totalLines": total_lines,
@@ -3232,6 +3364,7 @@ async fn finish_capture_session(
             // 90 idle minutes later, indefinitely.
             capture::record_finish_failure(&session_dir, &e.to_string());
             state.report_fault(CaptureFault {
+                code: "finish_failed".into(),
                 title: format!("Savi couldn't save \"{display_name}\""),
                 detail: format!(
                     "The recording finished but could not be written to your library ({e}). \

@@ -108,6 +108,25 @@ function SignedIn({ session, onSignOut }: { session: Session; onSignOut: () => v
     };
   }, []);
 
+  // Capture LIFECYCLE facts relayed from the daemon (armed, stored, stored
+  // with no audio, fault). Codes and numbers only — the daemon's stderr line
+  // for the same moment names the episode and deliberately does not come this
+  // way. No console.error: nothing here is wrong, and the terminal already has
+  // the readable version.
+  useEffect(() => {
+    const unlisten = listen<{
+      code: string;
+      properties: Record<string, string | number | boolean>;
+    }>("savi://capture-event", ({ payload }) => {
+      if (analyticsOn) {
+        posthog.capture(payload.code, payload.properties);
+      }
+    });
+    return () => {
+      void unlisten.then((un) => un());
+    };
+  }, []);
+
   return <SaviApp onSignOut={onSignOut} openExternal={openExternal} />;
 }
 

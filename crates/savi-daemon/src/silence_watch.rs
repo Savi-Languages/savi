@@ -99,6 +99,7 @@ impl SilenceWatch {
 /// the condition cannot drift apart.
 pub fn silent_capture_fault() -> crate::CaptureFault {
     crate::CaptureFault {
+        code: "recording_silence".to_string(),
         title: "Savi is recording silence".to_string(),
         detail: "The recorder is running but no audio is reaching it, so nothing you watch is \
                  being saved. The usual cause is the system-audio recording permission: open \
@@ -113,6 +114,7 @@ pub fn silent_capture_fault() -> crate::CaptureFault {
 /// be wrong — and everything from the moment it went quiet is being lost.
 pub fn went_silent_fault() -> crate::CaptureFault {
     crate::CaptureFault {
+        code: "went_silent".to_string(),
         title: "Savi lost the audio mid-recording".to_string(),
         detail: "The recorder heard this episode fine, then got nothing but silence for over \
                  five minutes — everything since then is not being saved. If the show was \

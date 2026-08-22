@@ -592,8 +592,8 @@ fn run_loop(
     // told once. Before this, a full disk printed one line per audio chunk
     // while the extension went on showing "recording" — an episode was lost
     // that way, and nothing in the app ever said so.
-    let announce = |title: &str, detail: String| {
-        let f = crate::CaptureFault { title: title.to_string(), detail };
+    let announce = |code: &str, title: &str, detail: String| {
+        let f = crate::CaptureFault { code: code.to_string(), title: title.to_string(), detail };
         eprintln!("savi: CAPTURE FAULT — {}: {}", f.title, f.detail);
         if let Some(sink) = &fault {
             sink(f);
@@ -714,6 +714,7 @@ fn run_loop(
                     Ok(writer) => seg.writer.insert(writer),
                     Err(e) => {
                         announce(
+                            "segment_create_failed",
                             "Savi can't record this episode",
                             format!(
                                 "Couldn't create the audio file ({e}). Recording has stopped for \
@@ -732,6 +733,7 @@ fn run_loop(
             };
             if let Err(e) = writer.append(&chunk.samples) {
                 announce(
+                    "segment_write_failed",
                     "Savi stopped recording this episode",
                     format!(
                         "Couldn't write audio ({e}). What was captured up to this point is kept; \
@@ -755,7 +757,7 @@ fn run_loop(
                 } else {
                     crate::silence_watch::silent_capture_fault()
                 };
-                announce(&f.title.clone(), f.detail);
+                announce(&f.code.clone(), &f.title.clone(), f.detail);
             }
         }
         // A failed write ends the segment. Retrying per chunk cannot help — the

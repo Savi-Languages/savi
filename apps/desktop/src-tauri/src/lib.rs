@@ -335,6 +335,28 @@ fn install_capture_warning_relay(
     }));
 }
 
+/// Relay routine capture-lifecycle facts (armed, stored, stored-with-no-audio,
+/// fault) to the webview, which hands them to PostHog.
+///
+/// Same shape as the warning relay and for the same reason: `packages/ui` and
+/// the daemon must not know a vendor exists. Unlike warnings these are NOT
+/// `console.error`ed — nothing is wrong — and unlike the stderr lines they
+/// carry codes and numbers only.
+///
+/// Platform-agnostic on purpose: closing the window HIDES it
+/// (`WindowEvent::CloseRequested` → `hide()` + `prevent_close()`) rather than
+/// destroying it, so the webview is alive to receive these on Windows and
+/// macOS alike, including while Savi sits in the tray — which is when captures
+/// actually happen.
+fn install_capture_event_relay(app: tauri::AppHandle, state: &std::sync::Arc<savi_daemon::AppState>) {
+    use tauri::Emitter;
+    state.set_event_sink(std::sync::Arc::new(move |event: savi_daemon::CaptureEvent| {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.emit("savi://capture-event", &event);
+        }
+    }));
+}
+
 pub fn run() {
     exempt_loopback_from_proxy();
     tauri::Builder::default()
@@ -433,6 +455,11 @@ pub fn run() {
                 .map_err(|e| format!("daemon state: {e}"))?;
             install_capture_fault_alerts(app.handle().clone(), &state);
             install_capture_warning_relay(app.handle().clone(), &state);
+            // AFTER the fault sink: the fault relay captures the event sink to
+            // raise `capture_fault`, and reads it when a fault fires — so the
+            // order here does not matter, but installing analytics last keeps
+            // the reading order the same as the reporting order.
+            install_capture_event_relay(app.handle().clone(), &state);
             let addr: std::net::SocketAddr = ([127, 0, 0, 1], port).into();
             let static_dir = settings.static_dir.clone();
             tauri::async_runtime::spawn(async move {
