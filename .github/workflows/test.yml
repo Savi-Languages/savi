@@ -24,11 +24,32 @@ permissions:
 
 jobs:
   rust:
-    # macOS, not ubuntu, and not for cost reasons: on Linux BOTH capture
-    # backends are cfg'd out (`tap/hub.rs` falls back to "no tap on this OS"),
-    # so a Linux run would compile strictly less of the code that ships. macOS
-    # compiles the real Core Audio tap and is what both builders develop on.
-    runs-on: macos-latest
+    # BOTH shipping platforms, each on its own machine.
+    #
+    # Not ubuntu, and not for cost reasons: on Linux BOTH capture backends are
+    # cfg'd out (`tap/hub.rs` falls back to "no tap on this OS"), so a Linux run
+    # compiles strictly less of the code that ships. macOS compiles the real
+    # Core Audio tap; Windows compiles the WASAPI one in `tap/windows.rs`, which
+    # nothing in CI compiled at all before this matrix existed — along with
+    # `proc::tool`'s CREATE_NO_WINDOW path and every other `cfg(windows)` arm.
+    #
+    # Cheap, because `whisper` is an optional non-default feature: `cargo test`
+    # pulls no whisper.cpp and no bindgen, so the Windows leg needs none of the
+    # clang-cl/Ninja/libclang setup that `release-desktop.yml` has to do.
+    #
+    # Both legs run the SAME steps on purpose. Splitting them per platform —
+    # "Windows tests on Windows" — would have HIDDEN the bug that prompted this:
+    # win-arm-toolchain.mjs asserted Windows-shaped paths and failed on macOS,
+    # and running those tests on the other platform is exactly what caught it.
+    # Host-dependence is only visible from more than one host.
+    strategy:
+      # One platform failing must not cancel the other's result: which platforms
+      # a change breaks IS the information wanted here.
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    name: rust (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
@@ -36,7 +57,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: tests
+          # Per-OS: one shared key would have the two platforms overwriting each
+          # other's cache on every run, so neither would ever get a hit.
+          key: tests-${{ matrix.os }}
 
       - uses: pnpm/action-setup@v4
 
@@ -69,5 +92,11 @@ jobs:
       # `--features postgres` on purpose: without it the Postgres store —
       # migrations, the encounter SQL — is not even compiled, which is where
       # schema changes land. The tests needing a live database skip themselves.
+      #
+      # One platform only. savi-cloud is deployed to Cloud Run and has no
+      # `cfg(windows)` anywhere, so a second platform would re-run identical
+      # code while adding a way for the Windows leg to fail on something the
+      # service will never meet.
       - name: savi-cloud
+        if: runner.os == 'macOS'
         run: cargo test -p savi-cloud --features postgres
