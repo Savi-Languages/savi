@@ -135,6 +135,61 @@ message, which can carry an episode id or a URL. That distinction is not
 theoretical: `transport` vs `no_index` is precisely what took four rounds to
 work out by hand when local episodes silently fell back to speech.
 
+### Every event carries which build it came from
+
+`apps/desktop/src/posthog.ts` registers three super properties at init, so they
+ride on everything — `capture_*`, `$exception`, the lot:
+
+| | |
+|---|---|
+| `app_version` | the release, from `package.json` at build time |
+| `app_platform` | `win32` / `darwin` |
+| `app_arch` | `arm64` / `x64` |
+
+Without these an event says *what* happened and nothing about *where*, and the
+first question asked of any spike has no answer: which release, and which
+platform? A run of Windows-only capture failures was invisible here for exactly
+that reason — `all_segments_lost` fired and nothing separated a broken build
+from one odd machine.
+
+`app_arch` earns its place separately from `app_platform`. PostHog's autocapture
+reads the user agent, which tells Windows from macOS and says nothing whatever
+about arm64 versus x64 — and the costliest bugs in this codebase so far were
+specific to Windows on Arm, a population the UA cannot even name.
+
+The values are build-time constants injected by `vite.config.ts`, taken from the
+BUILD host. That is exact rather than approximate: tauri cannot cross-compile,
+so the machine that built the bundle is the machine it runs on
+(`scripts/build-desktop.mjs` enforces it). The webview's own alternatives are
+worse — a UA string that omits architecture, or an async Chromium-only
+client-hints call WKWebView does not implement.
+
+`apps/web` registers `app_version` the same way and stops there: platform and
+browser are the user agent's to report and PostHog autocaptures them. The
+architecture of a desktop bundle is the part no user agent can see, which is why
+only that host names it.
+
+### A run that ends badly reports itself on the next start
+
+A process that dies cannot file its own report. When the daemon took the whole
+app down with `STATUS_STACK_BUFFER_OVERRUN` — freeing a stack pointer the first
+time it tapped a process — PostHog recorded *silence*: no event, no
+`$exception`, nothing, while capture simply never worked. Analytics said the
+app was fine because the app was gone.
+
+So the shell writes a marker file at startup and removes it on `RunEvent::Exit`.
+A marker still present at the next start means the previous run never got there,
+and the webview reports it once:
+
+```ts
+{ event: "previous_run_unclean_exit", properties: { previous_version: "0.51.9" } }
+```
+
+`previous_version` is the point — the difference between "a crash happened" and
+"0.51.9 crashes". A force-quit trips this too, which is why the event says *did
+not exit cleanly* rather than *crashed*; neither should be common, and both are
+worth knowing about.
+
 ### Capture events
 
 Capture is the one path that runs while nobody is looking at the app, so it is

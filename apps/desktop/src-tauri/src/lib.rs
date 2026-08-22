@@ -11,6 +11,60 @@ fn get_today_stats() -> savi_daemon::stats::TodayStats {
     savi_daemon::stats::fake_today_stats()
 }
 
+// ── Did the last run end on its own terms? ────────────────────────────────
+//
+// A crash reports NOTHING. When the daemon took the whole process down with
+// STATUS_STACK_BUFFER_OVERRUN — freeing a stack pointer the first time it
+// tapped a process — analytics recorded silence: no event, no exception, no
+// trace that anything had gone wrong, while capture simply never worked. A
+// process cannot file its own death certificate, so the next start does it.
+//
+// A marker file written at startup and removed on a clean exit. Finding one
+// still there means the previous run did not get to remove it. That covers a
+// force-quit as well as a crash, which is why the event says "did not exit
+// cleanly" rather than "crashed" — the honest claim, and still the one worth
+// alerting on, because neither should be common.
+const UNCLEAN_MARKER: &str = "running.marker";
+
+/// What the previous run left behind, resolved once at startup so the webview
+/// can report it whenever it is ready (see `take_previous_unclean_exit`).
+#[derive(Default)]
+struct PreviousExit(std::sync::Mutex<Option<String>>);
+
+/// Read + clear any marker, then stake a fresh one for this run.
+fn claim_run_marker(config_dir: &std::path::Path, version: &str) -> Option<String> {
+    let path = config_dir.join(UNCLEAN_MARKER);
+    // Whatever version wrote it, so a crash can be attributed to a release
+    // rather than merely counted.
+    // An empty file is a marker whose write did not finish; it proves a run
+    // happened but names no version, and reporting `previous_version: ""`
+    // would be worse than reporting nothing.
+    let previous = std::fs::read_to_string(&path)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    if let Err(e) = std::fs::write(&path, version) {
+        eprintln!("savi: could not write the run marker ({e}); an unclean exit will go unreported");
+    }
+    previous
+}
+
+fn clear_run_marker(config_dir: &std::path::Path) {
+    let path = config_dir.join(UNCLEAN_MARKER);
+    if let Err(e) = std::fs::remove_file(&path) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            eprintln!("savi: could not clear the run marker ({e}); the next start will report a false unclean exit");
+        }
+    }
+}
+
+/// The version that was running when the previous session ended badly, if it
+/// did. Takes it: reporting is once, not once per webview reload.
+#[tauri::command]
+fn take_previous_unclean_exit(state: tauri::State<PreviousExit>) -> Option<String> {
+    state.0.lock().ok()?.take()
+}
+
 /// Dev capture test: a snippet recorded into memory and handed straight to
 /// the webview for Web Audio playback. Never written to disk and never
 /// synced — raw audio must not outlive this round trip.
@@ -370,7 +424,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_today_stats,
             record_system_audio,
-            get_server_info
+            get_server_info,
+            take_previous_unclean_exit
         ])
         .setup(|app| {
             // ── Bundled tools: ffmpeg/ffprobe ship WITH the app ──────────
@@ -405,6 +460,17 @@ pub fn run() {
             // is a live credential on disk — delete it on every boot until no
             // machine can have one.
             let _ = std::fs::remove_file(config_dir.join("session.json"));
+
+            // Before anything else can crash: stake this run's marker and pick
+            // up whatever the previous one left. Held for the webview to ask
+            // for, rather than emitted now — nothing is listening this early.
+            let previous_unclean = claim_run_marker(&config_dir, env!("CARGO_PKG_VERSION"));
+            if let Some(version) = &previous_unclean {
+                eprintln!(
+                    "savi: the previous run (v{version}) did not exit cleanly — reporting it once"
+                );
+            }
+            app.manage(PreviousExit(std::sync::Mutex::new(previous_unclean)));
             let settings = DaemonSettings::load_or_create(&config_dir, &data_dir)?;
 
             let tls = match (&settings.tls_cert, &settings.tls_key) {
@@ -501,8 +567,68 @@ pub fn run() {
                 api.prevent_close();
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            // The clean-exit half of the marker. Anything that skips this — a
+            // crash, a kill, a power cut — leaves the marker behind, and the
+            // next start reports it once.
+            if matches!(event, tauri::RunEvent::Exit) {
+                if let Ok(dir) = app.path().app_config_dir() {
+                    clear_run_marker(&dir);
+                }
+            }
+        });
+}
+
+#[cfg(test)]
+mod run_marker_tests {
+    use super::{claim_run_marker, clear_run_marker, UNCLEAN_MARKER};
+
+    /// The whole mechanism exists to fire exactly once after a bad exit, so
+    /// both halves are worth pinning: a mechanism that never fires reports the
+    /// same silence it was built to end.
+    #[test]
+    fn a_clean_run_reports_nothing_and_a_dirty_one_reports_its_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(UNCLEAN_MARKER);
+
+        // First ever start: nothing to report, and a marker is staked.
+        assert_eq!(claim_run_marker(dir.path(), "0.51.13"), None);
+        assert!(path.exists(), "this run must leave a marker to be judged by");
+
+        // Exited cleanly, so the next start finds nothing.
+        clear_run_marker(dir.path());
+        assert!(!path.exists());
+        assert_eq!(claim_run_marker(dir.path(), "0.51.14"), None);
+
+        // ...and this one did NOT clear it. The next start says which version
+        // died, which is the difference between a count and a cause.
+        assert_eq!(claim_run_marker(dir.path(), "0.51.15").as_deref(), Some("0.51.14"));
+        // Reported once: the marker now names the CURRENT run, so a restart
+        // after a clean exit is not blamed for the old crash.
+        clear_run_marker(dir.path());
+        assert_eq!(claim_run_marker(dir.path(), "0.51.16"), None);
+    }
+
+    #[test]
+    fn a_marker_with_no_version_in_it_is_not_reported_as_an_empty_version() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(UNCLEAN_MARKER), "  \n").unwrap();
+        assert_eq!(
+            claim_run_marker(dir.path(), "0.51.13"),
+            None,
+            "an unfinished write names no version, and \"\" is not a version",
+        );
+    }
+
+    /// Clearing what is not there is the ordinary case on a first run.
+    #[test]
+    fn clearing_a_marker_that_was_never_written_is_not_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        clear_run_marker(dir.path()); // must not panic
+        assert!(!dir.path().join(UNCLEAN_MARKER).exists());
+    }
 }
 
 #[cfg(test)]
