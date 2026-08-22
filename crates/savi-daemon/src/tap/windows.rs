@@ -313,7 +313,7 @@ pub(crate) fn enumerate_audio_processes() -> Vec<ProcessHandle> {
     // gone through the assignment, and seeding it with a 0 nobody reads is
     // exactly the dead store the compiler objects to.
     let total;
-    let (mut skipped_expired, mut skipped_system, mut skipped_unnamed) = (0, 0, 0);
+    let (mut skipped_expired, mut skipped_system, mut skipped_unnamed): (u32, u32, u32) = (0, 0, 0);
     unsafe {
         let manager = match device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) {
             Ok(m) => m,
@@ -371,7 +371,21 @@ pub(crate) fn enumerate_audio_processes() -> Vec<ProcessHandle> {
             });
         }
     }
-    if handles.is_empty() {
+    // An empty list is USUALLY just an idle machine, and saying so every rescan
+    // is noise: with nothing playing, the endpoint still reports Windows' own
+    // system-sounds session, which is correctly skipped. That is the normal
+    // shape and it stays silent.
+    //
+    // Two shapes are NOT normal and keep their line:
+    //
+    //   * more than one "system-sounds" session, which is a contradiction —
+    //     an endpoint has exactly one. Seeing several means the test that
+    //     identifies it is matching things it should not, which is precisely
+    //     the S_FALSE bug that made every Windows capture record nothing. The
+    //     check that found it therefore survives, minus the false alarms.
+    //   * a session whose process could not be named, which is a real gap
+    //     between the session list and the process table.
+    if handles.is_empty() && !is_ordinary_idle(skipped_system, skipped_unnamed) {
         enum_problem(format_args!(
             "the endpoint reported {total} audio session(s) and none produced a process \
              ({skipped_expired} expired, {skipped_system} system-sounds, {skipped_unnamed} \
@@ -379,6 +393,19 @@ pub(crate) fn enumerate_audio_processes() -> Vec<ProcessHandle> {
         ));
     }
     handles
+}
+
+/// Does an empty enumeration look like an ordinary idle machine?
+///
+/// With nothing playing, the endpoint still reports Windows' own system-sounds
+/// session and nothing else, and that is not worth a line every rescan. The two
+/// exceptions are what keep this useful rather than merely quiet: an endpoint
+/// has exactly ONE system-sounds session, so several means whatever identifies
+/// it is over-matching (the S_FALSE bug, which reported every session as system
+/// sounds and cost three dogfood runs), and a session whose process cannot be
+/// named is a real gap between the session list and the process table.
+fn is_ordinary_idle(skipped_system: u32, skipped_unnamed: u32) -> bool {
+    skipped_unnamed == 0 && skipped_system <= 1
 }
 
 /// Say why the enumeration came back empty — throttled, because the hub
@@ -1054,6 +1081,27 @@ mod tests {
             "no audio captured — WASAPI loopback delivers nothing while the \
              system is silent, so play something and re-run"
         );
+    }
+
+    /// The empty-enumeration line has to stay quiet about an idle machine
+    /// without going quiet about the failure it was written to catch.
+    #[test]
+    fn an_idle_endpoint_is_silent_but_an_impossible_one_is_not() {
+        // Nothing playing: the endpoint still reports Windows' own
+        // system-sounds session, every rescan, forever. Not news.
+        assert!(is_ordinary_idle(1, 0), "one system-sounds session is the idle shape");
+        assert!(is_ordinary_idle(0, 0), "and so is none at all");
+
+        // An endpoint has exactly ONE system-sounds session, so several means
+        // whatever identifies it is over-matching — which is precisely what
+        // `.is_ok()` on IsSystemSoundsSession did, reporting every session as
+        // system sounds and leaving Windows capture recording nothing.
+        assert!(!is_ordinary_idle(2, 0), "two is impossible and must be said out loud");
+        assert!(!is_ordinary_idle(9, 0), "as is nine");
+
+        // A session the process table cannot name is a real gap, at any count.
+        assert!(!is_ordinary_idle(1, 1));
+        assert!(!is_ordinary_idle(0, 1));
     }
 
     /// The trap that made Windows capture record nothing at all.
