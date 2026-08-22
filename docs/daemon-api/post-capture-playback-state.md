@@ -75,6 +75,8 @@ Each `segment-start` registers a segment in the session manifest (`CaptureManage
 
 The engine's 10-minute inactivity watchdog stops the tap when nothing is open (user paused and walked away); this route **re-arms** it (seq state preserved) when ops resume. Since 0.44.4 the re-arm asks the SESSION, not the engine — `CaptureManager::audio_hint` answers from the audio intent + browser hint persisted in `manifest.json` at [`capture/start`](./post-capture-start.md) — so it also covers a session whose recorder died with a previous daemon process (see below). Sessions whose audio was never armed (`audio: false` / legacy / unavailable at start) accept ops as a no-op (`audio: "off"`) so the extension's send loop needs no special-casing.
 
+The re-arm fires only when the tap is genuinely **idle** — not merely when *this* session is not the one recording. The two are different, and conflating them was a bug: `AudioEngine::status(id)` reports "not recording" both when nothing is recording and when a DIFFERENT capture is, so every still-chattering session used to attempt a takeover on every keepalive, several a minute. Whoever spoke first won, which after a daemon restart is usually a tab from the previous session rather than the episode being watched now. Taking the tap is what an explicit [`capture/start`](./post-capture-start.md) is for; a keepalive is not, and a session that finds the tap busy elsewhere reports `audio: "off"` as it would for any other unarmed session.
+
 The tap hears the browser's (possibly rate-shifted) output in wall-clock time exactly as the old tab-capture MediaRecorder did, so the downstream first-listen-wins stitch and `atempo(1/rate)` tempo correction are unchanged. Wav and legacy webm segments coexist in one session.
 
 ## Related

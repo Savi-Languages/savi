@@ -2608,7 +2608,16 @@ async fn capture_start_reports_audio_states() {
     .await;
     assert_eq!(body["audio"]["state"], "recording", "body: {body}");
 
-    // A second session can't record while the first holds the tap.
+    // A second EXPLICIT start TAKES the tap. There is one tap, so something has
+    // to lose, and `capture/start` is a person opening something to watch —
+    // the strongest statement of intent the daemon gets.
+    //
+    // This used to assert "unavailable", and that was the bug: after a daemon
+    // restart the incumbent is typically a session restored from disk whose
+    // extension is still sending ops, so a freshly-opened Netflix page was
+    // refused in favour of a tab nobody was looking at. Losing the tap costs
+    // the displaced session nothing — preemption closes its open segment and
+    // banks the audio.
     let (_, body) = send(
         &env,
         post_json(
@@ -2617,10 +2626,12 @@ async fn capture_start_reports_audio_states() {
         ),
     )
     .await;
-    assert_eq!(body["audio"]["state"], "unavailable");
-    assert!(
-        body["audio"]["reason"].as_str().unwrap().contains("another capture"),
-        "body: {body}"
+    assert_eq!(body["audio"]["state"], "recording", "body: {body}");
+    let second = body["captureId"].as_str().expect("captureId").to_string();
+    assert_eq!(
+        env.state.audio_engine.live_capture_id().as_deref(),
+        Some(second.as_str()),
+        "the newest explicit start is the one holding the tap",
     );
 }
 

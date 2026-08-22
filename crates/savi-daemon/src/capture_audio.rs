@@ -302,6 +302,48 @@ impl AudioEngine {
         self.start_with_timeouts(capture_id, source, on_segment_closed, WATCHDOG, SEGMENT_LIVENESS, PREEMPT_AFTER)
     }
 
+    /// Start, taking the tap from whatever currently holds it.
+    ///
+    /// For an EXPLICIT `capture/start` only. That call means a person just
+    /// opened something to watch, which is the strongest statement of intent
+    /// the daemon ever gets, and it must outrank a background keepalive from a
+    /// tab nobody is looking at. Deciding otherwise is what left a fresh
+    /// Netflix page refused with "another capture is recording audio" while a
+    /// stale session — often from before the daemon restarted — sat on the one
+    /// tap.
+    ///
+    /// Nothing is lost by yielding: preemption sends Stop, which closes the
+    /// displaced session's open segment and banks the audio it had.
+    pub fn start_taking_over(
+        &self,
+        capture_id: &str,
+        source: Box<dyn CaptureSource>,
+        on_segment_closed: SegmentClosed,
+    ) -> Result<(), CaptureError> {
+        self.start_with_timeouts(
+            capture_id,
+            source,
+            on_segment_closed,
+            WATCHDOG,
+            SEGMENT_LIVENESS,
+            Duration::ZERO,
+        )
+    }
+
+    /// Which capture holds the tap right now, if any.
+    ///
+    /// `status(id)` cannot answer this: it filters by id, so it returns "not
+    /// recording" both when nothing is and when SOMETHING ELSE is. A caller
+    /// that re-arms on that answer does not re-arm an idle tap — it tries to
+    /// take a live one away from whoever is using it.
+    pub fn live_capture_id(&self) -> Option<String> {
+        let inner = self.inner.lock().unwrap();
+        inner
+            .as_ref()
+            .filter(|a| a.shared.alive.load(Ordering::Relaxed))
+            .map(|a| a.capture_id.clone())
+    }
+
     #[cfg(test)]
     fn start_with_watchdog(
         &self,
@@ -1031,6 +1073,59 @@ mod tests {
             .start("next", Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
             .expect("the tap is free again");
         engine.stop("next");
+    }
+
+    /// An explicit `capture/start` outranks whatever holds the tap, however
+    /// recently that one spoke.
+    ///
+    /// The reported case: a fresh daemon, a Netflix watch page opened directly,
+    /// and "another capture is recording audio" anyway. The holder was a
+    /// session restored from disk whose extension was still sending
+    /// keepalives — perfectly alive by the silence rule, and still not the
+    /// thing being watched. Waiting PREEMPT_AFTER for a client that keeps
+    /// talking means waiting forever.
+    #[test]
+    fn an_explicit_start_takes_the_tap_from_a_live_capture() {
+        let engine = AudioEngine::new();
+        engine
+            .start("stale", Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
+            .unwrap();
+        assert_eq!(engine.live_capture_id().as_deref(), Some("stale"));
+
+        // The ordinary path still refuses — one tap, and a live capture is not
+        // to be stolen by a background re-arm.
+        assert!(engine
+            .start("episode", Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
+            .is_err());
+
+        // The deliberate one takes it.
+        engine
+            .start_taking_over("episode", Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
+            .expect("an explicit start outranks the incumbent");
+        assert_eq!(engine.live_capture_id().as_deref(), Some("episode"));
+        assert!(!engine.status("stale").0, "the displaced capture is no longer live");
+        engine.stop("episode");
+    }
+
+    /// `status(id)` answers "is THIS one recording"; the re-arm path needs
+    /// "is ANYTHING recording", and conflating the two is what made every
+    /// stale session fight the live one on every keepalive.
+    #[test]
+    fn live_capture_id_distinguishes_idle_from_busy_elsewhere() {
+        let engine = AudioEngine::new();
+        assert_eq!(engine.live_capture_id(), None, "idle");
+
+        engine
+            .start("cap1", Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
+            .unwrap();
+        assert_eq!(engine.live_capture_id().as_deref(), Some("cap1"));
+        // The distinction the routes turn on: cap2 is not recording, but the
+        // tap is NOT free either.
+        assert!(!engine.status("cap2").0);
+        assert!(engine.live_capture_id().is_some());
+
+        engine.stop("cap1");
+        assert_eq!(engine.live_capture_id(), None, "free again once it stops");
     }
 
     /// The user's real episode must not be refused in favour of a corpse — a

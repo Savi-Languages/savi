@@ -2730,7 +2730,13 @@ async fn post_capture_start(
         Some(true) => {
             let source = (state.tap_factory)(body.browser.as_deref());
             let reporter = segment_close_reporter(&state.config.library_dir, capture_id.clone());
-            match state.audio_engine.start(&capture_id, source, reporter) {
+            // Takes the tap from whatever held it: this call is a person
+            // opening something to watch, and it must outrank a keepalive from
+            // a tab they have forgotten about. Without that, a stale session —
+            // typically one restored from disk after a daemon restart, whose
+            // extension is still sending ops — holds the tap and the episode
+            // actually being watched is refused outright.
+            match state.audio_engine.start_taking_over(&capture_id, source, reporter) {
                 Ok(()) => {
                     let (_, source_app) = state.audio_engine.status(&capture_id);
                     // The happy path printed NOTHING, so "is it recording, and
@@ -2850,7 +2856,16 @@ async fn post_capture_playback_state(
     // "recording". Whole stretches of a watched episode reached no take at all.
     // Asking the SESSION (whose audio intent is persisted) instead of the
     // engine is what distinguishes the two.
-    if !state.audio_engine.status(&body.capture_id).0 {
+    //
+    // Only when the tap is genuinely IDLE, though. `status(id)` reports "not
+    // recording" both when nothing is recording and when a DIFFERENT capture
+    // is, so re-arming on it alone meant every still-chattering session tried
+    // to seize the tap from whichever one actually had it — each keepalive a
+    // fresh attempt, several a minute. Whoever spoke first won, and after a
+    // daemon restart that is usually a tab from the last session rather than
+    // the episode being watched now. An explicit `capture/start` is the way to
+    // take the tap (see `start_taking_over`); a keepalive is not.
+    if state.audio_engine.live_capture_id().is_none() {
         if let Some(hint) = manager.audio_hint(&body.capture_id) {
             let source = (state.tap_factory)(hint.as_deref());
             let reporter =
