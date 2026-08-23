@@ -12,3 +12,6 @@ interface ImportMetaEnv {
 interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
+
+// Injected by vite.config.ts `define` — the deploy this bundle came from.
+declare const __SAVI_VERSION__: string;

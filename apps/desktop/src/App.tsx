@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -101,6 +102,51 @@ function SignedIn({ session, onSignOut }: { session: Session; onSignOut: () => v
       console.error(`savi: capture warning [${payload.code}] — ${payload.message}`);
       if (analyticsOn) {
         posthog.capture("capture_warning", { code: payload.code, ...payload.properties });
+      }
+    });
+    return () => {
+      void unlisten.then((un) => un());
+    };
+  }, []);
+
+  // Did the PREVIOUS run end on its own terms?
+  //
+  // A process that dies cannot report its own death, and one that did — the
+  // daemon taking the app down the first time it tapped a process — left
+  // analytics completely silent while capture simply never worked. The next
+  // start files the report instead. Asked for rather than pushed, because the
+  // shell resolves this during setup, long before this listener exists.
+  //
+  // `take_` on the Rust side: once per crash, not once per webview reload.
+  useEffect(() => {
+    if (!analyticsOn) return;
+    void invoke<string | null>("take_previous_unclean_exit")
+      .then((previousVersion) => {
+        if (!previousVersion) return;
+        posthog.capture("previous_run_unclean_exit", {
+          // Which release died, not merely that one did — the difference
+          // between "a crash happened" and "0.51.9 crashes".
+          previous_version: previousVersion,
+        });
+      })
+      .catch(() => {
+        // An older shell without the command. Nothing to report and nothing
+        // to say about it.
+      });
+  }, []);
+
+  // Capture LIFECYCLE facts relayed from the daemon (armed, stored, stored
+  // with no audio, fault). Codes and numbers only — the daemon's stderr line
+  // for the same moment names the episode and deliberately does not come this
+  // way. No console.error: nothing here is wrong, and the terminal already has
+  // the readable version.
+  useEffect(() => {
+    const unlisten = listen<{
+      code: string;
+      properties: Record<string, string | number | boolean>;
+    }>("savi://capture-event", ({ payload }) => {
+      if (analyticsOn) {
+        posthog.capture(payload.code, payload.properties);
       }
     });
     return () => {

@@ -17,6 +17,8 @@ import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { WIN_TOOLCHAIN_FLAG, applyWinArmToolchain } from "./win-arm-toolchain.mjs";
+
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 /** Bash on PATH first; then where Git for Windows puts it. */
@@ -35,14 +37,22 @@ function findBash() {
   return "bash";
 }
 
-const [script, ...args] = process.argv.slice(2);
+// `--win-toolchain` first, if present: fill in the Windows-on-Arm C toolchain
+// so the tauri build inside the shell script can compile whisper.cpp. A no-op
+// on every other platform.
+const forwarded = process.argv.slice(2);
+const wantsToolchain = forwarded[0] === WIN_TOOLCHAIN_FLAG;
+const [script, ...args] = wantsToolchain ? forwarded.slice(1) : forwarded;
 if (!script) {
-  console.error("usage: run-sh.mjs <script.sh> [args...]");
+  console.error(`usage: run-sh.mjs [${WIN_TOOLCHAIN_FLAG}] <script.sh> [args...]`);
   process.exit(2);
 }
 
+const env = { ...process.env };
+if (wantsToolchain) applyWinArmToolchain(env, { label: "run-sh" });
+
 const bash = findBash();
-const child = spawn(bash, [script, ...args], { stdio: "inherit", cwd: repoRoot });
+const child = spawn(bash, [script, ...args], { stdio: "inherit", cwd: repoRoot, env });
 child.on("error", (err) => {
   console.error(`run-sh: could not run '${bash} ${script}': ${err.message}`);
   if (process.platform === "win32") {

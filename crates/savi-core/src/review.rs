@@ -26,6 +26,19 @@ pub(crate) const DAY_MS: i64 = 86_400_000;
 /// deliberate re-listen would sit in.
 pub const PROMPT_AUDIO_WINDOW_MS: i64 = 120_000;
 
+/// How long a revealed hover label must stay on screen before the fold reads
+/// it as a failed retrieval rather than a twitch of the mouse (2026-08-18).
+///
+/// The clock the client reports starts when the real label replaces the
+/// placeholder, so translation latency is already excluded — this is a
+/// threshold on READING time, not on round-trip time.
+///
+/// It lives here, at Level 2, rather than in the extension: the client records
+/// the measured dwell and the projection judges it, so retuning this number is
+/// a cloud deploy instead of a browser-extension release. Same division of
+/// responsibility as [`plausible_instant`].
+pub const HOVER_LAPSE_MIN_DWELL_MS: i64 = 1_000;
+
 /// Earliest instant an event may claim and still be believed: 2020-01-01.
 ///
 /// Not paranoia — a real bug produced 81 of these. The re-listen player sent a
@@ -138,9 +151,34 @@ pub struct DepthWeights {
     /// A production review acting as implicit reinforcement of the
     /// comprehension direction of the same pair (deepest cross signal).
     pub cross_from_production: f64,
-    /// Fraction of the "Again" difficulty step applied on hover-gloss (weak
-    /// evidence of failed retrieval).
+    /// Fraction of the "Again" difficulty step applied on a hover-gloss that
+    /// did NOT clear [`HOVER_LAPSE_MIN_DWELL_MS`] — weak evidence of failed
+    /// retrieval. A qualifying hover uses [`Self::hover_lapse`] instead, which
+    /// scales the same step.
     pub hover_difficulty_step: f64,
+    /// How much of an "Again" a hover held past [`HOVER_LAPSE_MIN_DWELL_MS`]
+    /// is worth — the single knob for the partial-lapse update (2026-08-18).
+    ///
+    /// Nobody hovers a word they can read, so a deliberate reveal is the
+    /// clearest evidence the log carries that recall failed. Until this
+    /// existed the fold read it as *reinforcement*: on a card at `S = 10 d`,
+    /// `D = 5`, `R = 0.9`, looking a word up moved its next review from 10
+    /// days out to 15 — admitting you did not know a word made savi ask you
+    /// about it less often.
+    ///
+    /// It is deliberately ONE number scaling BOTH axes, because λ *is* "how
+    /// much of an Again this is":
+    ///
+    /// ```text
+    /// S' = S + λ · (lapse_stability(S, D, R) − S)
+    /// D' = D + λ · 2·w6
+    /// ```
+    ///
+    /// Not 1.0, because a hover is not quite a failed graded review — some
+    /// are confirmation ("I think it's X") rather than blank incomprehension,
+    /// and unlike a rating there was no prompt. 0.6 is hand-set like every
+    /// other anchored weight; the data can move it.
+    pub hover_lapse: f64,
     /// Stability (DAYS) a card is seeded with the first time it is met
     /// passively — before any grade has ever been observed.
     ///
@@ -185,6 +223,7 @@ impl DepthWeights {
         cross_from_comprehension: 0.5,
         cross_from_production: 1.0,
         hover_difficulty_step: 0.25,
+        hover_lapse: 0.6,
         // = initial_stability(1). The value it was hard-coded to before SV-23
         // made it visible, kept here so ANCHORED reproduces the old behaviour
         // exactly and adopting a fit is a deliberate, reviewable change.
@@ -212,6 +251,7 @@ impl DepthWeights {
         "crossFromComprehension",
         "crossFromProduction",
         "hoverDifficultyStep",
+        "hoverLapse",
         "passiveSeedStability",
     ];
 
@@ -232,6 +272,10 @@ impl DepthWeights {
         (0.0, 1.5),
         (0.0, 1.5),
         (0.0, 1.0),
+        // hoverLapse. Capped at 1.0: a hover may be worth AT MOST a full
+        // Again, never more — beyond that the fold would claim a reveal is
+        // worse evidence than a failed graded review, which it is not.
+        (0.0, 1.0),
         // Days, not a fraction. Floor above zero because a stability of 0 is
         // undefined in the forgetting curve; ceiling at three weeks, which is
         // FSRS's own maturity line — a passively-met word claiming more than
@@ -251,6 +295,7 @@ impl DepthWeights {
             self.cross_from_comprehension,
             self.cross_from_production,
             self.hover_difficulty_step,
+            self.hover_lapse,
             self.passive_seed_stability,
         ]
     }
@@ -267,7 +312,8 @@ impl DepthWeights {
             cross_from_comprehension: a[7],
             cross_from_production: a[8],
             hover_difficulty_step: a[9],
-            passive_seed_stability: a[10],
+            hover_lapse: a[10],
+            passive_seed_stability: a[11],
         }
     }
 
@@ -291,7 +337,7 @@ impl DepthWeights {
 }
 
 /// Number of free parameters in [`DepthWeights`] — the trainer's dimension.
-pub const DEPTH_WEIGHT_COUNT: usize = 11;
+pub const DEPTH_WEIGHT_COUNT: usize = 12;
 
 /// The active weight vector, as shipped in `data/depth_weights.json`.
 ///
@@ -547,6 +593,27 @@ fn lapse_stability(s: f64, d: f64, r: f64) -> f64 {
     sf.clamp(0.1, s.max(0.1))
 }
 
+/// What a non-graded event does to a card's memory state.
+///
+/// Introduced when hover-gloss stopped being reinforcement (2026-08-18): the
+/// two shapes share all of [`LemmaCards::touch`]'s sense routing and none of
+/// its arithmetic, so the fork belongs in the payload rather than in a ninth
+/// boolean argument.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum ImplicitEffect {
+    /// Fractional Good-review growth — the shape every passive encounter had
+    /// before hover-gloss was split out.
+    Reinforce {
+        weight: f64,
+        full_anchor_reset: bool,
+        difficulty_step: f64,
+        scale_by_retrievability: bool,
+    },
+    /// Fraction `lambda` of an "Again". Only a hover held past
+    /// [`HOVER_LAPSE_MIN_DWELL_MS`] earns this.
+    Lapse { lambda: f64 },
+}
+
 impl PairState {
     /// Seed state for a card first met through a passive encounter (no grade
     /// observed): `seed_stability` days, medium difficulty.
@@ -623,6 +690,48 @@ impl PairState {
             // the user actually retrieved the meaning — move the anchor
             // toward now by that fraction.
             self.anchor_ms += ((at_ms - self.anchor_ms) as f64 * r) as i64;
+        }
+    }
+
+    /// A hover held long enough to be a real lookup: `lambda` of an "Again".
+    ///
+    /// Stability moves toward the value an explicit rating-1 would produce —
+    /// the SAME [`lapse_stability`] the graded path uses, so λ = 1 is exactly a
+    /// lapse and λ = 0 is exactly no change — and difficulty rises by the same
+    /// fraction of the Again step. The anchor resets fully: unlike a bare
+    /// encounter there is no doubt the word was processed, since the user
+    /// asked for its meaning.
+    ///
+    /// `reviews` is deliberately NOT incremented. This is an encounter, not a
+    /// graded review: counting it would let a hover masquerade as a rating in
+    /// [`ReviewObservation`], and the trainer would then be fitting the depth
+    /// weights against a label derived from the very signal they weight.
+    fn apply_hover_lapse(&mut self, lambda: f64, at_ms: i64) {
+        if at_ms <= self.anchor_ms {
+            return; // out-of-order or duplicate-instant event
+        }
+        let r = retrievability(self, at_ms);
+        let lapsed = lapse_stability(self.stability, self.difficulty, r);
+        self.stability = (self.stability + lambda * (lapsed - self.stability)).max(0.01);
+        self.difficulty = (self.difficulty + lambda * 2.0 * FSRS_WEIGHTS[6]).clamp(1.0, 10.0);
+        self.anchor_ms = at_ms;
+    }
+
+    fn apply_effect(&mut self, effect: ImplicitEffect, at_ms: i64) {
+        match effect {
+            ImplicitEffect::Reinforce {
+                weight,
+                full_anchor_reset,
+                difficulty_step,
+                scale_by_retrievability,
+            } => self.apply_implicit(
+                weight,
+                full_anchor_reset,
+                difficulty_step,
+                at_ms,
+                scale_by_retrievability,
+            ),
+            ImplicitEffect::Lapse { lambda } => self.apply_hover_lapse(lambda, at_ms),
         }
     }
 }
@@ -1066,9 +1175,9 @@ impl Deck {
                         );
                     }
 
-                    // The trailing flag is "scale this by retrievability" —
-                    // true only for the unaided contexts, where we are
-                    // guessing whether a retrieval happened at all.
+                    // `scale_by_retrievability` is true only for the unaided
+                    // contexts, where we are guessing whether a retrieval
+                    // happened at all.
                     let (weight, full_reset, d_step, sense, scale_by_r) = match e.encounter_context {
                         // SV-23: which unaided weight depends on HOW the word
                         // arrived — read on screen, heard in ambient audio, or
@@ -1103,12 +1212,37 @@ impl Deck {
                         ),
                         _ => unreachable!("review contexts filtered above"),
                     };
+                    // A hover the user HELD is not reinforcement at all — it
+                    // is the clearest evidence in the log that recall failed,
+                    // and it applies a fraction of an "Again" instead
+                    // (2026-08-18).
+                    //
+                    // The dwell gate is what makes flipping the sign safe. A
+                    // reveal with no measured dwell keeps the pre-2026-08
+                    // treatment, and that covers three cases on purpose: the
+                    // entire existing log (immutable, and full of accidental
+                    // cursor crossings), clients too old to measure it, and
+                    // reveals the user mined from — where the gesture was
+                    // collection, not failure.
+                    let effect = if matches!(e.encounter_context, EncounterContext::HoverGlossed)
+                        && e.hover_dwell_ms.is_some_and(|ms| ms >= HOVER_LAPSE_MIN_DWELL_MS)
+                    {
+                        ImplicitEffect::Lapse { lambda: weights.hover_lapse }
+                    } else {
+                        ImplicitEffect::Reinforce {
+                            weight,
+                            full_anchor_reset: full_reset,
+                            difficulty_step: d_step,
+                            scale_by_retrievability: scale_by_r,
+                        }
+                    };
                     // Receptive input reinforces both directions of the pair
                     // (documented simplification; the depth hierarchy is
-                    // unaffected).
+                    // unaffected). A lapse likewise applies to both: failing to
+                    // recognise a word is not evidence you could produce it.
                     for dir in [Direction::Comprehension, Direction::Production] {
                         let cards = deck.cards.entry((lemma.clone(), dir)).or_default();
-                        cards.touch(sense, e.gloss.as_deref(), weight, full_reset, d_step, at, scale_by_r, weights.passive_seed_stability);
+                        cards.touch(sense, e.gloss.as_deref(), effect, at, weights.passive_seed_stability);
                     }
                 }
                 Ev::Rev(r) => {
@@ -1151,7 +1285,18 @@ impl Deck {
                         .or_default();
                     // Cross-direction reinforcement from an EXPLICIT rating:
                     // the retrieval is observed, so no probability discount.
-                    sibling.touch(Some(&r.gloss), Some(&r.gloss), w, true, 0.0, at, false, weights.passive_seed_stability);
+                    sibling.touch(
+                        Some(&r.gloss),
+                        Some(&r.gloss),
+                        ImplicitEffect::Reinforce {
+                            weight: w,
+                            full_anchor_reset: true,
+                            difficulty_step: 0.0,
+                            scale_by_retrievability: false,
+                        },
+                        at,
+                        weights.passive_seed_stability,
+                    );
                 }
             }
             deck.note_maturity(&touched, at);
@@ -1235,16 +1380,12 @@ impl LemmaCards {
     /// contact, seeding new real senses from the UNKNOWN_SENSE placeholder so
     /// pre-gloss word-form familiarity transfers. Crate-visible for the SV-30
     /// simulation, which replays the fold's cross-direction review touch.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn touch(
         &mut self,
         sense: Option<&str>,
         label: Option<&str>,
-        weight: f64,
-        full_reset: bool,
-        d_step: f64,
+        effect: ImplicitEffect,
         at_ms: i64,
-        scale_by_retrievability: bool,
         seed_stability: f64,
     ) {
         match sense {
@@ -1256,7 +1397,7 @@ impl LemmaCards {
                 *self.exposure.entry(key.clone()).or_default() += 1;
                 let seed = self.seed_for(&key, at_ms, seed_stability);
                 let state = self.senses.entry(key).or_insert(seed);
-                state.apply_implicit(weight, full_reset, d_step, at_ms, scale_by_retrievability);
+                state.apply_effect(effect, at_ms);
             }
             None => {
                 // Bare: no sense info — reinforce every known pair, or the
@@ -1269,7 +1410,7 @@ impl LemmaCards {
                 }
                 for (key, state) in self.senses.iter_mut() {
                     *self.exposure.entry(key.clone()).or_default() += 1;
-                    state.apply_implicit(weight, full_reset, d_step, at_ms, scale_by_retrievability);
+                    state.apply_effect(effect, at_ms);
                 }
             }
         }
@@ -1434,7 +1575,7 @@ pub fn apply_watch_exposure(deck: &mut Deck, lemma: &str, at_ms: i64, weights: &
         let cards = deck.cards.entry((lemma.to_string(), dir)).or_default();
         // `bare_read`: the simulation models WATCHING a show, which is the
         // on-screen unaided case.
-        cards.touch(None, None, weights.bare_read, false, 0.0, at_ms, true, weights.passive_seed_stability);
+        cards.touch(None, None, ImplicitEffect::Reinforce { weight: weights.bare_read, full_anchor_reset: false, difficulty_step: 0.0, scale_by_retrievability: true }, at_ms, weights.passive_seed_stability);
     }
 }
 
@@ -1447,7 +1588,7 @@ pub fn apply_watch_exposure(deck: &mut Deck, lemma: &str, at_ms: i64, weights: &
 pub fn apply_glossed_exposure(deck: &mut Deck, lemma: &str, at_ms: i64, weights: &DepthWeights) {
     for dir in [Direction::Comprehension, Direction::Production] {
         let cards = deck.cards.entry((lemma.to_string(), dir)).or_default();
-        cards.touch(None, None, weights.glossed, true, 0.0, at_ms, false, weights.passive_seed_stability);
+        cards.touch(None, None, ImplicitEffect::Reinforce { weight: weights.glossed, full_anchor_reset: true, difficulty_step: 0.0, scale_by_retrievability: false }, at_ms, weights.passive_seed_stability);
     }
 }
 
@@ -2364,6 +2505,115 @@ mod tests {
         let mut glossed = base;
         glossed.apply_implicit(w().glossed, true, 0.0, DAY_MS, false);
         assert_eq!(glossed.difficulty, 5.0);
+    }
+
+    // ---- hover-gloss as a partial "Again" --------------------------------
+    //
+    // Revealing a gloss on demand is the clearest evidence the log ever
+    // carries that a word was NOT known. Until 2026-08-18 the scheduler read
+    // it as reinforcement and pushed the card's next review FURTHER out. These
+    // pin the corrected reading — and, just as importantly, pin that the
+    // correction reaches only rows that carry a qualifying measured dwell.
+
+    fn hover_enc(surface: &str, gloss: Option<&str>, dwell_ms: Option<i64>, at: i64) -> TokenEncounter {
+        let mut e = enc(surface, EncounterContext::HoverGlossed, gloss, at);
+        e.hover_dwell_ms = dwell_ms;
+        e
+    }
+
+    #[test]
+    fn a_held_hover_lowers_stability_where_a_flick_still_raises_it() {
+        let base = PairState { stability: 10.0, difficulty: 5.0, anchor_ms: 0, reviews: 1 };
+        let at = 10 * DAY_MS;
+
+        let mut held = base;
+        held.apply_hover_lapse(w().hover_lapse, at);
+
+        let mut flick = base;
+        flick.apply_implicit(w().hover_glossed, true, w().hover_difficulty_step, at, false);
+
+        assert!(held.stability < base.stability, "a held hover must LOWER stability: {}", held.stability);
+        assert!(flick.stability > base.stability, "today's path still raises it: {}", flick.stability);
+    }
+
+    #[test]
+    fn hover_lapse_scales_between_no_change_and_a_full_again() {
+        let base = PairState { stability: 10.0, difficulty: 5.0, anchor_ms: 0, reviews: 1 };
+        let at = 10 * DAY_MS;
+        let full = lapse_stability(base.stability, base.difficulty, retrievability(&base, at));
+
+        let mut none = base;
+        none.apply_hover_lapse(0.0, at);
+        assert!((none.stability - base.stability).abs() < 1e-9, "lambda 0 leaves stability alone");
+
+        let mut all = base;
+        all.apply_hover_lapse(1.0, at);
+        assert!((all.stability - full).abs() < 1e-9, "lambda 1 IS the Again lapse");
+
+        let mut half = base;
+        half.apply_hover_lapse(0.5, at);
+        assert!((half.stability - (base.stability + 0.5 * (full - base.stability))).abs() < 1e-9);
+    }
+
+    #[test]
+    fn hover_lapse_raises_difficulty_by_lambda_of_the_again_step() {
+        let base = PairState { stability: 10.0, difficulty: 5.0, anchor_ms: 0, reviews: 1 };
+        let mut card = base;
+        card.apply_hover_lapse(0.6, 10 * DAY_MS);
+        assert!((card.difficulty - (5.0 + 0.6 * 2.0 * FSRS_WEIGHTS[6])).abs() < 1e-9);
+    }
+
+    #[test]
+    fn hover_lapse_resets_the_anchor_but_is_not_a_graded_review() {
+        let base = PairState { stability: 10.0, difficulty: 5.0, anchor_ms: 0, reviews: 1 };
+        let at = 10 * DAY_MS;
+        let mut card = base;
+        card.apply_hover_lapse(w().hover_lapse, at);
+        assert_eq!(card.anchor_ms, at, "the meaning WAS shown — full reset");
+        assert_eq!(card.reviews, base.reviews, "an encounter never counts as a graded review");
+    }
+
+    #[test]
+    fn only_a_hover_held_past_the_threshold_lapses() {
+        let stability_after = |dwell_ms: Option<i64>| {
+            let encounters = vec![
+                enc("palabra", EncounterContext::Glossed, Some("word"), 0),
+                hover_enc("palabra", Some("word"), dwell_ms, 30 * DAY_MS),
+            ];
+            let deck = Deck::fold("es", &encounters, &[], w(), identity);
+            deck.cards[&("palabra".to_string(), Direction::Comprehension)]
+                .senses
+                .values()
+                .next()
+                .expect("a sense")
+                .stability
+        };
+
+        let held = stability_after(Some(HOVER_LAPSE_MIN_DWELL_MS));
+        let flick = stability_after(Some(HOVER_LAPSE_MIN_DWELL_MS - 1));
+        let history = stability_after(None);
+
+        assert!(held < flick, "a held hover ({held:.3}) must land below a flick ({flick:.3})");
+        assert!(
+            (flick - history).abs() < 1e-9,
+            "a sub-threshold hover and dwell-less history must be treated identically: {flick} vs {history}"
+        );
+    }
+
+    #[test]
+    fn the_dwell_threshold_is_the_documented_one_second() {
+        // The number the founder specified. It lives at Level 2 so a cloud
+        // deploy can retune it without shipping an extension release.
+        assert_eq!(HOVER_LAPSE_MIN_DWELL_MS, 1_000);
+    }
+
+    #[test]
+    fn depth_weights_round_trip_through_the_trainers_array() {
+        let w = DepthWeights::ANCHORED;
+        assert_eq!(DepthWeights::from_array(w.to_array()), w);
+        assert_eq!(DepthWeights::NAMES.len(), DEPTH_WEIGHT_COUNT);
+        assert_eq!(DepthWeights::BOUNDS.len(), DEPTH_WEIGHT_COUNT);
+        assert_eq!(w.to_array().len(), DEPTH_WEIGHT_COUNT);
     }
 
     // ---- sense keys & fold ----------------------------------------------
@@ -4438,8 +4688,8 @@ mod meaning_presented_tests {
     #[test]
     fn bare_exposure_presents_no_meaning() {
         let mut cards = LemmaCards::default();
-        cards.touch(None, None, 0.05, false, 0.0, AT, true, DepthWeights::ANCHORED.passive_seed_stability);
-        cards.touch(None, None, 0.05, false, 0.0, AT + 60_000, true, DepthWeights::ANCHORED.passive_seed_stability);
+        cards.touch(None, None, ImplicitEffect::Reinforce { weight: 0.05, full_anchor_reset: false, difficulty_step: 0.0, scale_by_retrievability: true }, AT, DepthWeights::ANCHORED.passive_seed_stability);
+        cards.touch(None, None, ImplicitEffect::Reinforce { weight: 0.05, full_anchor_reset: false, difficulty_step: 0.0, scale_by_retrievability: true }, AT + 60_000, DepthWeights::ANCHORED.passive_seed_stability);
 
         assert!(!cards.meaning_presented(), "hearing a form twice taught the form, not the meaning");
     }
@@ -4448,7 +4698,7 @@ mod meaning_presented_tests {
     #[test]
     fn a_glossed_encounter_presents_the_meaning() {
         let mut cards = LemmaCards::default();
-        cards.touch(Some("church"), Some("church"), 0.2, true, 0.0, AT, false, DepthWeights::ANCHORED.passive_seed_stability);
+        cards.touch(Some("church"), Some("church"), ImplicitEffect::Reinforce { weight: 0.2, full_anchor_reset: true, difficulty_step: 0.0, scale_by_retrievability: false }, AT, DepthWeights::ANCHORED.passive_seed_stability);
 
         assert!(cards.meaning_presented());
     }
@@ -4467,8 +4717,8 @@ mod meaning_presented_tests {
     #[test]
     fn later_bare_exposure_does_not_unpresent() {
         let mut cards = LemmaCards::default();
-        cards.touch(Some("church"), Some("church"), 0.2, true, 0.0, AT, false, DepthWeights::ANCHORED.passive_seed_stability);
-        cards.touch(None, None, 0.05, false, 0.0, AT + 60_000, true, DepthWeights::ANCHORED.passive_seed_stability);
+        cards.touch(Some("church"), Some("church"), ImplicitEffect::Reinforce { weight: 0.2, full_anchor_reset: true, difficulty_step: 0.0, scale_by_retrievability: false }, AT, DepthWeights::ANCHORED.passive_seed_stability);
+        cards.touch(None, None, ImplicitEffect::Reinforce { weight: 0.05, full_anchor_reset: false, difficulty_step: 0.0, scale_by_retrievability: true }, AT + 60_000, DepthWeights::ANCHORED.passive_seed_stability);
 
         assert!(cards.meaning_presented());
     }
@@ -4478,7 +4728,7 @@ mod meaning_presented_tests {
     #[test]
     fn an_empty_label_presents_nothing() {
         let mut cards = LemmaCards::default();
-        cards.touch(Some(""), Some(""), 0.2, true, 0.0, AT, false, DepthWeights::ANCHORED.passive_seed_stability);
+        cards.touch(Some(""), Some(""), ImplicitEffect::Reinforce { weight: 0.2, full_anchor_reset: true, difficulty_step: 0.0, scale_by_retrievability: false }, AT, DepthWeights::ANCHORED.passive_seed_stability);
 
         assert!(!cards.meaning_presented(), "a blank label is not a meaning");
     }

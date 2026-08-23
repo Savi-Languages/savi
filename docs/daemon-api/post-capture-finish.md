@@ -50,9 +50,10 @@ Transcript-only finish (SV-18 — audio recording off/unavailable, or nothing ca
 | `transcriptOnly` | bool | Always `true` on this branch. |
 | `totalLines` | integer | Parsed line count of the stored subtitle track. |
 | `audioLost` | string \| null | Present only when the session **announced** audio segments and none survived — the human line naming what was lost (`recorded N audio segment(s) and kept none — M missing on disk, K unreadable…`). Absent/null when audio was simply never on. |
+| `audioRequested` | bool | **New.** Whether the session asked to record at all (`capture/start` with `audio: true`). This is what separates the branch's two very different meanings: `false` = a subtitles-only session, and the subtitles ARE the deliverable; `true` = **the session recorded nothing it was told to record**, and no episode entered the library. Clients must not announce the second as a save — until 0.51.4 the extension called both "episode saved (subtitles only)", which is how an episode that produced no take at all still reported success. Absent on daemons older than 0.51.4. |
 
 ```json
-{ "transcriptOnly": true, "totalLines": 312 }
+{ "transcriptOnly": true, "totalLines": 312, "audioRequested": false }
 ```
 
 ```json
@@ -60,6 +61,31 @@ Transcript-only finish (SV-18 — audio recording off/unavailable, or nothing ca
 ```
 
 ## Behaviour
+
+Both outcomes are logged (`savi: capture <id> stored as "<libraryId>" — N
+segment(s)…`, or `stored SUBTITLES ONLY …`, which names it when audio had been
+requested). Until 0.51.4 a finish printed only when it FAILED, so "did the
+episode actually land in the library?" could be answered only by listing
+`.episodes` or re-reading a response the client had already discarded — the
+last question a capture raises, and the only one with no answer in the log.
+
+**The finish is detached from the request.** Once the session has been taken
+from the manager, the whole remaining job — stitch, condense, store, reclaim the
+working dir, log, report — runs in a spawned task, and the response is whatever
+that task returns. A client that disconnects mid-finish therefore changes
+nothing except who hears the answer.
+
+That is not a theoretical nicety. Before 0.51.14 the work sat after
+`spawn_blocking(...).await` inside the handler: blocking tasks cannot be
+cancelled, so a dropped handler still ran the stitch to completion and wrote its
+`take.m4a`, and then skipped every piece of bookkeeping after the await — no
+reclaim, no log line, no analytics event, no failure marker, no response. The
+session was already gone from the manager, so nothing retried it either. A real
+45-minute capture was found in exactly that state: 76 wav files and 106 MB of
+audio still sitting in `.capture/`, with the app reporting nothing at all. The
+client is an MV3 service worker, which the browser tears down on its own
+schedule — a condense over dozens of segments routinely outlives it, so this was
+what a LONG episode did, not a rare race.
 
 The capture-audio engine is stopped first (closing and size-reporting any open wav segment), then `CaptureManager::take` removes the session; `capture::finish_session` runs off the request thread (`spawn_blocking`). It measures each segment's true audio length with ffmpeg (`-f null`, since MediaRecorder webm headers lie about duration — wav and webm segments are treated identically), plans the stitch with **first-listen-wins** overlap resolution (replays of a line you paused-and-repeated don't double the audio), and stitches to one media-time-true take encoded to AAC. That take is appended (lowest priority) to the durable per-episode store at `<library>/.episodes/<captureId>/`, then `rebuild_deliverable` re-cuts `<library>/<show>/<episode>.m4a` + `.sidecar.json` from all enabled takes (covered-range filtering drops un-captured lines). The `.capture/<id>` working dir is deleted at the end. No event rows written.
 

@@ -35,6 +35,7 @@ Unknown fields are ignored and every array defaults, so the four streams version
 | `source` | string \| null | No | Provenance, e.g. `"ambient:Spotify"` or `"episode:<id>:line:<n>"`. |
 | `encounterContext` | string enum | No (defaults `"bare"`) | `bare` \| `glossed` \| `hover_glossed` \| `review_comprehension` \| `review_production` (snake_case values). |
 | `gloss` | string \| null | No | SV-20: the translation label that was on screen for this token (glossed/hover/review contexts). `null` for bare encounters and pre-SV-20 history. |
+| `hoverDwellMs` | number \| null | No | How long the revealed hover label stayed on screen (ms) — the longest single continuous reveal, not the sum. Only meaningful for `hover_glossed`. Absent/`null` means **no qualifying dwell is claimed**: pre-2026-08 history, a client too old to measure it, or a reveal the user mined from. Level 2 folds a dwell past `HOVER_LAPSE_MIN_DWELL_MS` (1000) as a partial "Again" and leaves everything else on the older reinforcement treatment. |
 | `occurredAtMs` | integer (i64) | Yes | When the token was encountered (playback/heard time). |
 | `createdAtMs` | integer (i64) | Yes | When the event row was created. |
 

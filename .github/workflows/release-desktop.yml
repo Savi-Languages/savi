@@ -112,7 +112,13 @@ jobs:
           # whisper.cpp is a C++ build, and a native toolchain is one less
           # thing to be wrong. `windows-11-arm` reached private repos in
           # January 2026; its image carries CMake and VS 2022's ARM64 MSVC
-          # tools, so nothing has to be installed first.
+          # tools.
+          #
+          # But NOT the MSVC compiler: ggml refuses it outright on ARM
+          # ("MSVC is not supported for ARM, use clang",
+          # ggml/src/ggml-cpu/CMakeLists.txt), which is what failed the v0.49.0
+          # release after a 14-minute compile. The step below points CC/CXX at
+          # clang-cl; see it for why that is safe with an `-msvc` Rust target.
           #
           # NSIS only — MSI is built by WiX v3, which has no ARM64 support, and
           # leaving it in would fail the job at the bundling step after the
@@ -152,6 +158,110 @@ jobs:
           key: release-${{ matrix.os }}
 
       - run: pnpm install --frozen-lockfile
+
+      # ggml (whisper.cpp's compute backend) hard-refuses MSVC on ARM:
+      #
+      #   CMake Error at ggml/src/ggml-cpu/CMakeLists.txt:83 (message):
+      #     MSVC is not supported for ARM, use clang
+      #
+      # CMake otherwise picks up VS 2022's ARM64 MSVC and gets that far only
+      # after building most of the dependency tree, so the failure is both
+      # certain and expensive — v0.49.0 shipped without a Windows-on-Arm bundle
+      # for exactly this reason.
+      #
+      # clang-cl is MSVC-ABI, so this changes only who compiles the C/C++ in
+      # whisper.cpp: the Rust target stays `aarch64-pc-windows-msvc`, and
+      # everything links as before.
+      #
+      # CC/CXX alone do NOT get there, though. cmake-rs derives the compiler
+      # from the `cc` crate (which does read CC/CXX), but it only forwards it
+      # as -DCMAKE_C_COMPILER when the generator is Ninja:
+      #
+      #   (env::consts::FAMILY != "windows" || (msvc && is_ninja))   cmake-0.1.58 src/lib.rs
+      #
+      # With the default Visual Studio generator that condition is false, the
+      # flag is never passed, and CMake auto-detects MSVC regardless of CC —
+      # reproduced locally on a Windows-on-Arm machine, where CMake still
+      # reported "The C compiler identification is MSVC 19.51" with CC set to
+      # clang-cl. So the generator has to be pinned to Ninja as well; that is
+      # what actually carries clang-cl through to ggml.
+      #
+      # LLVM ships in the runner image (bindgen already links against its
+      # libclang) and Ninja ships with the VS C++ workload, but neither bin
+      # directory is necessarily on PATH, so both are resolved explicitly and
+      # the job fails LOUDLY and immediately if either is missing — far better
+      # than discovering it in a CMake error after a quarter-hour of compiling.
+      - name: Build whisper.cpp with clang-cl (ggml rejects MSVC on ARM)
+        if: matrix.target == 'aarch64-pc-windows-msvc'
+        shell: pwsh
+        run: |
+          $candidates = @(
+            "$env:ProgramFiles\LLVM\bin\clang-cl.exe",
+            "${env:ProgramFiles(x86)}\LLVM\bin\clang-cl.exe"
+          )
+          $clang = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $clang) {
+            $clang = (Get-Command clang-cl -ErrorAction SilentlyContinue).Source
+          }
+          if (-not $clang) {
+            throw "clang-cl not found on this runner. ggml cannot be built for ARM with MSVC, so the bundle cannot be produced. Install LLVM in this job before building."
+          }
+          # Forward slashes: this reaches CMake, which treats a backslash in a
+          # cached path as an escape.
+          $clang = $clang -replace '\\', '/'
+          Write-Host "Using $clang for whisper.cpp"
+          "CC=$clang"  | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "CXX=$clang" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+          # Ninja: on PATH if the image put it there, otherwise the copy that
+          # ships inside the VS C++ workload, located via vswhere.
+          $ninja = (Get-Command ninja -ErrorAction SilentlyContinue).Source
+          if (-not $ninja) {
+            $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+            if (Test-Path $vswhere) {
+              $vs = & $vswhere -latest -products '*' -property installationPath
+              if ($vs) {
+                $candidate = Join-Path $vs 'Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe'
+                if (Test-Path $candidate) { $ninja = $candidate }
+              }
+            }
+          }
+          if (-not $ninja) {
+            throw "ninja not found on this runner. Without the Ninja generator cmake-rs never passes CMAKE_C_COMPILER, CMake falls back to MSVC, and ggml refuses to build for ARM. Install Ninja in this job before building."
+          }
+          Write-Host "Using $ninja as the CMake generator backend"
+          # Prepended so CMake's own generator lookup finds the same binary.
+          Split-Path $ninja | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          "CMAKE_GENERATOR=Ninja" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      # ffmpeg/ffprobe ship INSIDE the bundle on both platforms (the
+      # externalBin in tauri.windows.conf.json / tauri.macos.conf.json).
+      # Without them the app records every audio segment and then
+      # throws the lot away — measuring a segment is how the daemon proves it is
+      # readable — so the user gets a subtitles-only episode and a log line
+      # about a program that was never installed. The binaries are ~65MB each
+      # and deliberately NOT committed, so the release has to fetch them; tauri
+      # treats a missing externalBin as a hard error, which is the loud failure
+      # we want if this step is ever removed.
+      #
+      # LGPL builds, chosen so the bundle can ship them without the GPL's terms
+      # applying to what we distribute — see scripts/fetch-ffmpeg.mjs.
+      #
+      # Windows downloads a prebuilt; macOS COMPILES one, because every
+      # maintained macOS prebuilt is --enable-gpl and shipping it would put the
+      # GPL's terms on what we distribute. That build is ~10 minutes, hence the
+      # cache — keyed on the build script itself, so changing the pinned ffmpeg
+      # version or its configure flags produces a new key rather than silently
+      # reusing a binary built from the old ones.
+      - name: Cache the built ffmpeg (macOS)
+        if: runner.os == 'macOS'
+        uses: actions/cache@v4
+        with:
+          path: apps/desktop/src-tauri/binaries
+          key: ffmpeg-${{ matrix.target }}-${{ hashFiles('scripts/build-ffmpeg-macos.sh') }}
+
+      - name: Fetch the bundled ffmpeg/ffprobe
+        run: node scripts/fetch-ffmpeg.mjs --target ${{ matrix.target }}
 
       - uses: tauri-apps/tauri-action@v0
         env:
@@ -215,6 +325,35 @@ jobs:
     needs: [gate, build]
     runs-on: ubuntu-latest
     steps:
+      # An `optional` matrix leg fails quietly by design — the proven platforms
+      # must be able to ship without it. The cost is that the release simply
+      # comes out short, and the first person to notice is whoever scrolls the
+      # assets list. v0.49.0 shipped with no Windows-on-Arm bundle and nothing
+      # said so.
+      #
+      # This does not gate the release (that would defeat `optional`); it names
+      # what is missing, in the run summary, where the answer to "what
+      # happened?" belongs.
+      - name: Say which bundles did not make it
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.gate.outputs.tag }}
+        run: |
+          assets="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+          echo "Assets in $TAG:"
+          echo "$assets" | sed 's/^/  /'
+          missing=""
+          # Substring, not exact: the version is in every filename.
+          for expected in "aarch64.dmg" "x64-setup.exe" "arm64-setup.exe"; do
+            case "$assets" in
+              *"$expected"*) ;;
+              *) missing="$missing $expected" ;;
+            esac
+          done
+          if [ -n "$missing" ]; then
+            echo "::warning title=Incomplete release::$TAG is missing:$missing — the matrix leg that builds it failed. It is marked optional, so the release still went out."
+          fi
+
       # No checkout: `gh --repo` needs the token and the name, nothing on disk.
       - name: Publish the release
         env:

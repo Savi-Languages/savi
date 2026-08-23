@@ -1,6 +1,16 @@
+import { readFileSync } from "node:fs";
+
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+
+// The deploy an event came from. Same reasoning as the desktop host's config:
+// without it, "which build broke this?" has no answer. Only the version here —
+// platform and architecture are the browser's to report, and PostHog's
+// autocapture already does, whereas a desktop bundle's arch it cannot see.
+const appVersion: string = JSON.parse(
+  readFileSync(new URL("./package.json", import.meta.url), "utf8"),
+).version;
 
 // Dev mirrors production's topology: in prod, Firebase Hosting rewrites /v2/**
 // same-origin to Cloud Run; in dev, Vite proxies /v2 the same way — to a LOCAL
@@ -12,6 +22,10 @@ const cloudProxy = process.env.SAVI_CLOUD_PROXY ?? "http://localhost:8080";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+
+  define: {
+    __SAVI_VERSION__: JSON.stringify(appVersion),
+  },
   server: {
     proxy: {
       "/v2": { target: cloudProxy, changeOrigin: true },

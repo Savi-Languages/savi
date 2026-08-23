@@ -233,6 +233,22 @@ impl EventStore {
             }
             conn.execute_batch("PRAGMA user_version = 8;")?;
         }
+        if version < 9 {
+            // How long a revealed hover label was actually READ (2026-08-18).
+            //
+            // Nullable, never backfilled: NULL means "no qualifying dwell
+            // claimed", which is the honest reading of every pre-existing row
+            // — the log mixes deliberate lookups with cursors crossing the
+            // subtitle, and nothing recorded can tell them apart after the
+            // fact. Level 2 keeps NULL rows on their original treatment, so
+            // this migration changes the meaning of exactly zero history.
+            if !column_exists(conn, "token_encounters", "hover_dwell_ms")? {
+                conn.execute_batch(
+                    "ALTER TABLE token_encounters ADD COLUMN hover_dwell_ms INTEGER;",
+                )?;
+            }
+            conn.execute_batch("PRAGMA user_version = 9;")?;
+        }
         Ok(())
     }
 
@@ -313,8 +329,8 @@ impl EventStore {
     pub fn insert_encounter(&self, e: &TokenEncounter) -> rusqlite::Result<()> {
         self.conn.execute(
             "INSERT OR IGNORE INTO token_encounters
-                 (id, lang, surface, reading, pos, source, encounter_context, gloss, occurred_at_ms, created_at_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                 (id, lang, surface, reading, pos, source, encounter_context, gloss, hover_dwell_ms, occurred_at_ms, created_at_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 e.id,
                 e.lang,
@@ -324,6 +340,7 @@ impl EventStore {
                 e.source,
                 e.encounter_context.as_str(),
                 e.gloss,
+                e.hover_dwell_ms,
                 e.occurred_at_ms,
                 e.created_at_ms
             ],
@@ -386,7 +403,7 @@ impl EventStore {
     /// Outbox read: encounters not yet pushed to the cloud, oldest first.
     pub fn pending_encounters(&self, limit: u32) -> rusqlite::Result<Vec<TokenEncounter>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss, occurred_at_ms, created_at_ms
+            "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss, hover_dwell_ms, occurred_at_ms, created_at_ms
              FROM token_encounters
              WHERE sync_status = 'pending'
              ORDER BY created_at_ms ASC
@@ -575,7 +592,8 @@ impl EventStore {
 }
 
 /// Column order: `id, lang, surface, reading, pos, source, encounter_context,
-/// gloss, occurred_at_ms, created_at_ms`. Every encounter SELECT must match.
+/// gloss, hover_dwell_ms, occurred_at_ms, created_at_ms`. Every encounter
+/// SELECT must match.
 fn row_to_encounter(row: &rusqlite::Row) -> rusqlite::Result<TokenEncounter> {
     let context_str: String = row.get(6)?;
     Ok(TokenEncounter {
@@ -590,8 +608,9 @@ fn row_to_encounter(row: &rusqlite::Row) -> rusqlite::Result<TokenEncounter> {
         encounter_context: savi_core::encounter::EncounterContext::parse(&context_str)
             .unwrap_or_default(),
         gloss: row.get(7)?,
-        occurred_at_ms: row.get(8)?,
-        created_at_ms: row.get(9)?,
+        hover_dwell_ms: row.get(8)?,
+        occurred_at_ms: row.get(9)?,
+        created_at_ms: row.get(10)?,
     })
 }
 
@@ -653,7 +672,7 @@ impl savi_core::vocab::EventLog for EventStore {
 
     fn encounters(&self, lang: &str) -> rusqlite::Result<Vec<TokenEncounter>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss, occurred_at_ms, created_at_ms
+            "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss, hover_dwell_ms, occurred_at_ms, created_at_ms
              FROM token_encounters
              WHERE lang = ?1
              ORDER BY occurred_at_ms ASC",
@@ -1137,12 +1156,44 @@ mod tests {
 
         let upgraded = EventStore::open(&path).unwrap();
         let version: i64 = upgraded.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(version, 8);
+        assert_eq!(version, 9);
         assert_eq!(upgraded.pending_encounters(100).unwrap().len(), 1, "history survived");
 
         upgraded.insert_session(&a_session("s1", ActivityKind::Flashcard, 1_000)).unwrap();
         assert_eq!(upgraded.pending_sessions(100).unwrap().len(), 1);
         assert!(column_exists(&upgraded.conn, "token_encounters", "gloss").unwrap());
+        assert!(column_exists(&upgraded.conn, "token_encounters", "hover_dwell_ms").unwrap());
+    }
+
+    #[test]
+    fn a_v8_database_gains_the_hover_dwell_column_without_losing_rows() {
+        // The dwell column is what lets Level 2 tell a deliberate lookup from
+        // a twitch of the mouse. Existing rows must arrive on the far side
+        // with a NULL dwell — NOT a zero — because NULL is what keeps them on
+        // their original scheduling treatment.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.db");
+        {
+            let store = EventStore::open(&path).unwrap();
+            let mut e = TokenEncounter::new("es", "nube", None);
+            e.encounter_context = savi_core::encounter::EncounterContext::HoverGlossed;
+            store.insert_encounter(&e).unwrap();
+            store
+                .conn
+                .execute_batch(
+                    "ALTER TABLE token_encounters DROP COLUMN hover_dwell_ms;
+                     PRAGMA user_version = 8;",
+                )
+                .unwrap();
+        }
+
+        let upgraded = EventStore::open(&path).unwrap();
+        let version: i64 = upgraded.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(version, 9);
+        let encounters =
+            savi_core::vocab::EventLog::encounters(&upgraded, "es").unwrap();
+        assert_eq!(encounters.len(), 1, "history survived");
+        assert_eq!(encounters[0].hover_dwell_ms, None, "history claims no dwell");
     }
 
     #[test]
@@ -1166,7 +1217,7 @@ mod tests {
 
         let upgraded = EventStore::open(&path).unwrap();
         let version: i64 = upgraded.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(version, 8);
+        assert_eq!(version, 9);
         // The table is there despite step 6 having been "already applied"…
         upgraded.insert_session(&a_session("s1", ActivityKind::Watch, 1_000)).unwrap();
         assert_eq!(upgraded.pending_sessions(100).unwrap().len(), 1);
@@ -1219,7 +1270,7 @@ mod tests {
 
         let upgraded = EventStore::open(&path).unwrap();
         let version: i64 = upgraded.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(version, 8);
+        assert_eq!(version, 9);
         let rows = upgraded.pending_sessions(100).unwrap();
         assert_eq!(rows.len(), 1, "history survived");
         assert_eq!(rows[0].speaking_ms, None, "pre-upgrade rows read as stat-less");

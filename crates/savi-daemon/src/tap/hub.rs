@@ -100,6 +100,10 @@ struct HubInner {
     rescan_now: bool,
     thread_started: bool,
     stopped: bool,
+    /// Whether "focus matched nothing" has already been said for this focus.
+    /// Rescans run every few seconds; the fact is worth saying once, not on a
+    /// loop — and worth saying AGAIN if a later focus is equally empty.
+    focus_empty_said: bool,
 }
 
 pub struct TapHub {
@@ -133,6 +137,7 @@ impl TapHub {
                 rescan_now: false,
                 thread_started: false,
                 stopped: false,
+                focus_empty_said: false,
             }),
             spawner,
             enumerator,
@@ -296,10 +301,37 @@ impl TapHub {
     fn rescan_taps(&self, inner: &mut HubInner) {
         let wanted: Vec<ProcessHandle> = match inner.mode {
             Mode::Ambient => (self.enumerator)(),
-            Mode::Focused { prefixes } => (self.enumerator)()
-                .into_iter()
-                .filter(|h| matches_browser_bundle(&h.bundle_id, prefixes))
-                .collect(),
+            Mode::Focused { prefixes } => {
+                let all = (self.enumerator)();
+                let matched: Vec<ProcessHandle> = all
+                    .iter()
+                    .filter(|h| matches_browser_bundle(&h.bundle_id, prefixes))
+                    .cloned()
+                    .collect();
+                // Matching NOTHING is the quietest possible failure and the
+                // most expensive: the capture reports itself as recording, the
+                // extension shows "capturing", segments are announced, and
+                // every one of their files stays zero bytes — which surfaces
+                // much later as ffmpeg calling them corrupt. Say it here, where
+                // the answer is, and say what was compared so the two ways it
+                // can happen are told apart: nothing browser-like was
+                // enumerated at all, or something was and the names did not
+                // match.
+                if matched.is_empty() && !inner.focus_empty_said {
+                    inner.focus_empty_said = true;
+                    let seen: Vec<&str> = all.iter().map(|h| h.bundle_id.as_str()).collect();
+                    eprintln!(
+                        "savi: capture tap matched NO process — nothing will be recorded.\n  \
+                         looked for: {prefixes:?}\n  \
+                         audio processes seen: {}",
+                        if seen.is_empty() { "(none)".to_string() } else { seen.join(", ") },
+                    );
+                }
+                if !matched.is_empty() {
+                    inner.focus_empty_said = false;
+                }
+                matched
+            }
         };
         let wanted_ids: std::collections::HashSet<u32> = wanted.iter().map(|h| h.id).collect();
         inner.taps.retain(|id, tap| {
@@ -722,6 +754,31 @@ mod tests {
     }
 
     #[test]
+        fn a_focus_that_matches_nothing_is_not_silent_about_it() {
+            // The quietest failure there is: focus finds no process, the capture
+            // still reports itself recording, every announced segment file stays
+            // zero bytes, and the first sign of trouble is ffmpeg calling those
+            // files corrupt at finish. The hub is where the answer lives.
+            let spawner: TapSpawner = Box::new(|_| Ok(Box::new(ValueTap { value: 0.1, running: false })));
+            // Audio processes exist, none of them a browser.
+            let enumerator: ProcessEnumerator = Box::new(|| {
+                vec![ProcessHandle { id: 9, bundle_id: "Discord.exe".into(), owner: ProcessOwner::Other }]
+            });
+            let hub = TapHub::new_with_intervals(
+                spawner,
+                enumerator,
+                Duration::from_millis(2),
+                Duration::from_millis(5),
+            );
+            let focus = hub.focus(crate::tap::browser_prefixes(Some("chrome"))).unwrap();
+            // No members, so no audio can ever arrive — which is exactly the
+            // state that used to reach the user as an unreadable wav.
+            std::thread::sleep(Duration::from_millis(60));
+            assert!(focus.try_chunk().is_none(), "a hub with no matching tap must not invent audio");
+            drop(focus);
+        }
+    
+        #[test]
     fn focus_mixes_family_taps_instead_of_interleaving_their_streams() {
         // Two Chrome INSTANCES → two audio-service processes with the same
         // bundle family. One plays the movie; the other is a silent

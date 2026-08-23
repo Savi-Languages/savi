@@ -1036,6 +1036,8 @@ mod tests {
             self_audio_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
             fault_sink: Default::default(),
             warn_sink: Default::default(),
+            audio_off_warned: Default::default(),
+        event_sink: Default::default(),
         })
     }
 

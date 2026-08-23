@@ -64,6 +64,31 @@ export function pickVoice(voices: readonly VoiceLike[], lang: string): VoiceLike
 }
 
 /**
+ * Whether this platform can actually say `lang`.
+ *
+ * `"unknown"` is NOT a synonym for `"missing"`: Chrome and WebView2 populate
+ * the voice list asynchronously and return `[]` until they do, so treating an
+ * empty list as absence would flash "no voice installed" on every boot.
+ */
+export type VoiceStatus = "ready" | "missing" | "unknown";
+
+export function voiceStatus(lang: string): VoiceStatus {
+  const s = speech();
+  if (!s || !speechAvailable() || !(lang ?? "").trim()) return "unknown";
+  const voices = s.getVoices() as unknown as VoiceLike[];
+  if (voices.length === 0) return "unknown";
+  return pickVoice(voices, lang) ? "ready" : "missing";
+}
+
+/** Re-run `cb` when the platform's voice list changes. Returns an unsubscribe. */
+export function onVoicesChanged(cb: () => void): () => void {
+  const s = speech();
+  if (!s || typeof s.addEventListener !== "function") return () => {};
+  s.addEventListener("voiceschanged", cb);
+  return () => s.removeEventListener("voiceschanged", cb);
+}
+
+/**
  * Warm the voice list.
  *
  * Chrome populates voices asynchronously and returns `[]` on the first call,
@@ -105,6 +130,13 @@ export function speak(text: string, lang: string): void {
   try {
     s.cancel();
     endHold(); // the cancel above silenced whatever was sounding
+    // Refuse rather than mispronounce. With no voice for the target language
+    // the platform falls back to its DEFAULT one — on a stock Windows install
+    // that is US English, which then reads Spanish with English phonics. For a
+    // language app that is worse than silence: the learner is being taught the
+    // wrong pronunciation, confidently. `voiceStatus` distinguishes this from a
+    // list that has merely not loaded yet, which must still be attempted.
+    if (voiceStatus(lang) === "missing") return;
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = lang;
     const voice = pickVoice(s.getVoices() as unknown as VoiceLike[], lang);

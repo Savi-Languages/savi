@@ -89,6 +89,8 @@ fn make_state_with_factory(library_dir: PathBuf, tap_factory: TapFactory) -> Arc
         self_audio_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
         fault_sink: Default::default(),
         warn_sink: Default::default(),
+        audio_off_warned: Default::default(),
+        event_sink: Default::default(),
     })
 }
 
@@ -1057,6 +1059,45 @@ async fn watched_stores_gloss_labels_from_the_sv20_entry_shape() {
 }
 
 #[tokio::test]
+async fn watched_route_stores_the_hover_dwell_it_was_given() {
+    // The dwell is what lets Level 2 tell a deliberate lookup from a cursor
+    // crossing the subtitle on its way elsewhere. An entry that omits it must
+    // stay None rather than defaulting to zero: None means "no qualifying
+    // dwell claimed" (old client, or a reveal the user mined from), and the
+    // projection treats the two cases differently.
+    let env = test_env();
+    let (status, body) = send(
+        &env,
+        post_json(
+            "/v2/events/watched",
+            serde_json::json!({
+                "lang": "xx",
+                "text": "llevar nube keigo",
+                "hoverGlossedWords": [
+                    { "word": "llevar", "gloss": "to carry", "dwellMs": 1500 },
+                    { "word": "nube", "gloss": "cloud", "dwellMs": 300 },
+                    { "word": "keigo", "gloss": "honorifics" }
+                ],
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["hoverGlossed"], 3);
+
+    let store = env.state.store.lock().unwrap();
+    let by_surface: std::collections::HashMap<String, Option<i64>> = store
+        .encounters("xx")
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.surface, e.hover_dwell_ms))
+        .collect();
+    assert_eq!(by_surface.get("llevar"), Some(&Some(1500)));
+    assert_eq!(by_surface.get("nube"), Some(&Some(300)));
+    assert_eq!(by_surface.get("keigo"), Some(&None));
+}
+
+#[tokio::test]
 async fn self_audio_route_holds_and_releases_ambient() {
     // The webview is the only thing that knows the reviewer is speaking (Web
     // Speech never touches the daemon), so it says so explicitly and keeps
@@ -1367,6 +1408,8 @@ async fn explain_relays_the_owner_jwt_to_the_cloud() {
         self_audio_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
         fault_sink: Default::default(),
         warn_sink: Default::default(),
+        audio_off_warned: Default::default(),
+        event_sink: Default::default(),
     });
     state.trust.install(&test_keys::jwks(), "owner-1").unwrap();
     let env = TestEnv { state, _library: Some(library) };
@@ -1432,6 +1475,8 @@ async fn explain_relays_the_account_header_jwt_to_the_cloud() {
         self_audio_busy_until_ms: std::sync::atomic::AtomicI64::new(0),
         fault_sink: Default::default(),
         warn_sink: Default::default(),
+        audio_off_warned: Default::default(),
+        event_sink: Default::default(),
     });
     state.trust.install(&test_keys::jwks(), "owner-1").unwrap();
     let env = TestEnv { state, _library: Some(library) };
@@ -2278,6 +2323,410 @@ async fn finish_with_audio_off_stays_quiet() {
     assert!(body["audioLost"].is_null(), "audio was never on — nothing was lost: {body}");
 }
 
+/// Which diagnostics are on by default.
+///
+/// The capture path prints one line per capture at each end (armed / stored)
+/// and one per SEGMENT — a few dozen an episode. The per-segment line earns its
+/// keep while you are proving audio works at all and is noise once it does, so
+/// it sits behind an env switch while the once-per-capture bookends stay on.
+///
+/// The parsing is tested rather than the reader: the reader caches in a
+/// `OnceLock`, so a process can only observe one value of the variable.
+#[test]
+fn verbose_diagnostics_are_off_unless_asked_for() {
+    use crate::verbose_from_env;
+
+    assert!(!verbose_from_env(None), "silent by default");
+    assert!(!verbose_from_env(Some("")), "an empty value is not a request");
+    assert!(!verbose_from_env(Some("0")), "0 turns it off, the way a person expects");
+    assert!(!verbose_from_env(Some("false")), "so does false");
+
+    assert!(verbose_from_env(Some("1")));
+    assert!(verbose_from_env(Some("true")));
+    // Anything else truthy: this is a developer switch, not a config schema —
+    // failing closed on an unrecognised value would just look broken.
+    assert!(verbose_from_env(Some("yes")));
+}
+
+/// Records the analytics events a test provokes.
+fn event_recorder(env: &TestEnv) -> Arc<Mutex<Vec<crate::CaptureEvent>>> {
+    let seen: Arc<Mutex<Vec<crate::CaptureEvent>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    env.state.set_event_sink(Arc::new(move |e| sink.lock().unwrap().push(e)));
+    seen
+}
+
+fn codes(events: &[crate::CaptureEvent]) -> Vec<String> {
+    events.iter().map(|e| e.code.clone()).collect()
+}
+
+/// Start a capture that ASKS for audio, returning its captureId.
+async fn start_capture_expecting_audio(env: &TestEnv, episode_id: &str) -> String {
+    let (status, body) = send(
+        env,
+        post_json(
+            "/v2/capture/start",
+            serde_json::json!({ "episodeId": episode_id, "title": episode_id, "audio": true }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "start: {body}");
+    body["captureId"].as_str().unwrap().to_string()
+}
+
+async fn send_subtitles(env: &TestEnv, capture_id: &str) {
+    let (status, _) = send(
+        env,
+        post_json(
+            "/v2/capture/subtitles",
+            serde_json::json!({
+                "captureId": capture_id,
+                "content": "1\n00:00:00,500 --> 00:00:02,000\nhola mundo\n",
+                "format": "srt"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+/// The capture lifecycle reaches analytics, not just the terminal.
+///
+/// Arming the tap and storing an episode were `eprintln!` and nothing else —
+/// stderr, which for anyone who launches Savi by double-clicking it goes
+/// nowhere at all. Only WARNINGS had a path to PostHog, so the one question
+/// the product most needs answered in aggregate — do captures actually
+/// produce episodes? — had no data behind it.
+#[tokio::test]
+async fn the_capture_lifecycle_reaches_analytics() {
+    let env = capture_test_env();
+    let seen = event_recorder(&env);
+
+    start_capture_expecting_audio(&env, "netflix:1").await;
+
+    assert!(
+        codes(&seen.lock().unwrap()).contains(&"capture_armed".to_string()),
+        "arming the tap is the start of the funnel: {:?}",
+        codes(&seen.lock().unwrap())
+    );
+}
+
+/// A session that recorded nothing it was asked to record is the failure this
+/// whole thread began with. It is now visible in the terminal; it has to be
+/// countable too, or "how often does this happen?" stays unanswerable.
+#[tokio::test]
+async fn a_capture_that_stored_no_audio_reports_it_to_analytics() {
+    let env = capture_test_env_with_factory(dead_tap_factory());
+    let seen = event_recorder(&env);
+
+    let capture_id = start_capture_expecting_audio(&env, "netflix:2").await;
+    send_subtitles(&env, &capture_id).await;
+    let (status, _) = send(&env, post_json("/v2/capture/finish", serde_json::json!({ "captureId": capture_id }))).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let events = seen.lock().unwrap();
+    let stored = events
+        .iter()
+        .find(|e| e.code == "capture_stored_subtitles_only")
+        .unwrap_or_else(|| panic!("expected a subtitles-only event, got {:?}", codes(&events)));
+    assert_eq!(
+        stored.properties.get("audioRequested").and_then(|v| v.as_bool()),
+        Some(true),
+        "and it must say audio was WANTED — that is what makes it a failure rather than a mode"
+    );
+}
+
+/// The privacy boundary, enforced by a test rather than by review.
+///
+/// This pipe leaves the device for a third party, and the doctrine is codes
+/// and numbers only — never episode titles or anything describing what the
+/// learner is studying (hard constraint #2; see packages/ui/src/lib/analytics.ts).
+/// The stderr line for the same moment deliberately DOES name the episode,
+/// which is exactly why the two must not be the same payload: shipping the log
+/// line verbatim is the obvious implementation and the one that leaks.
+#[tokio::test]
+async fn analytics_events_never_carry_what_the_learner_is_watching() {
+    let env = capture_test_env_with_factory(dead_tap_factory());
+    let seen = event_recorder(&env);
+
+    // A title no property could contain by coincidence.
+    let episode = "Sesamstrasse Folge 2718 Zauberwort";
+    let capture_id = start_capture_expecting_audio(&env, episode).await;
+    send_subtitles(&env, &capture_id).await;
+    send(&env, post_json("/v2/capture/finish", serde_json::json!({ "captureId": capture_id }))).await;
+
+    for event in seen.lock().unwrap().iter() {
+        let payload = serde_json::to_string(&event.properties).unwrap();
+        for leaked in ["Sesamstrasse", "Zauberwort", "2718"] {
+            assert!(
+                !payload.contains(leaked),
+                "event {} leaked library content ({leaked}): {payload}",
+                event.code
+            );
+        }
+    }
+}
+
+/// Faults printed `CAPTURE FAULT` and popped a dialog, and reached analytics
+/// not at all — so the most severe thing that can happen to a capture was the
+/// least countable. They carry human text (titles, paths), so what travels is
+/// a CODE.
+#[tokio::test]
+async fn faults_reach_analytics_as_a_code_not_as_their_message() {
+    let env = test_env();
+    let seen = event_recorder(&env);
+    // Faults have two emitters — `report_fault` and the audio engine's own
+    // `announce`, which never sees AppState — and the wrapper installed here
+    // is where both converge. Raising the event there rather than in
+    // `report_fault` is what makes it fire exactly when the USER is told, and
+    // inherit the same rate limit: a full disk fails every write, so the
+    // unlimited version would be tens of events a second.
+    env.state.set_fault_sink(Arc::new(|_| {}));
+
+    env.state.report_fault(crate::CaptureFault {
+        code: "disk_full".into(),
+        title: "Recording stopped".into(),
+        detail: "No space left on /Users/someone/Library/…".into(),
+    });
+
+    let events = seen.lock().unwrap();
+    let fault = events.iter().find(|e| e.code == "capture_fault").expect("faults are countable");
+    assert_eq!(fault.properties.get("reason").and_then(|v| v.as_str()), Some("disk_full"));
+    let payload = serde_json::to_string(&fault.properties).unwrap();
+    assert!(!payload.contains("/Users/"), "never the path: {payload}");
+    assert!(!payload.contains("No space left"), "never the human line: {payload}");
+}
+
+/// The tap's failure text is for a person — it names devices, OS versions and
+/// Core Audio internals — so what travels to analytics is a bucket. Same shape
+/// as the UI's `clipFailureReason`, and for the same reason: `transport` vs
+/// `no_index` is the distinction that took four rounds to work out by hand.
+#[test]
+fn tap_failures_are_classified_rather_than_forwarded() {
+    use crate::capture_error_code;
+
+    assert_eq!(capture_error_code("Core Audio process taps need macOS 14.4+ (symbols not found)"), "unsupported_os");
+    assert_eq!(capture_error_code("no tap on this OS"), "unsupported_os");
+    assert_eq!(capture_error_code("no default output device"), "no_output_device");
+    assert_eq!(capture_error_code("the audio engine did not start within 10s"), "timeout");
+    assert_eq!(capture_error_code("CATapDescription alloc returned nil"), "core_audio");
+    assert_eq!(capture_error_code("the audio engine returned a null mix format"), "audio_engine");
+    // The bucket that earns its keep by GROWING: an unclassified reason is a
+    // prompt to add a bucket, where free text would just be unqueryable.
+    assert_eq!(capture_error_code("permission denied"), "other");
+}
+
+/// A finish must not depend on the client staying connected.
+///
+/// Everything that makes a finish REAL — reclaiming the working dir, logging
+/// the outcome, the analytics event, the failure marker — used to live after
+/// `spawn_blocking(...).await` in the request handler. `spawn_blocking` cannot
+/// be cancelled, so when axum dropped the handler the stitch still ran to
+/// completion and produced its take.m4a; the bookkeeping simply never
+/// happened. The result on disk was a session removed from the manager, a
+/// working directory nobody reclaimed, and not one line of output — the exact
+/// state a real 45-minute capture was found in, 76 wav files and 106 MB of
+/// audio still sitting in `.capture/`.
+///
+/// The client is an MV3 service worker, which the browser tears down on its
+/// own schedule; a condense over dozens of segments outlives it. So this is
+/// not a rare race, it is what a long episode does.
+#[tokio::test]
+async fn a_finish_completes_even_if_the_client_goes_away() {
+    let env = capture_test_env_with_factory(dead_tap_factory());
+    let seen = event_recorder(&env);
+    let capture_id = start_capture_expecting_audio(&env, "netflix:disconnect").await;
+    send_subtitles(&env, &capture_id).await;
+
+    {
+        // Poll the request once so the work starts, then DROP it — what axum
+        // does to a handler whose client has gone.
+        let fut = send(
+            &env,
+            post_json("/v2/capture/finish", serde_json::json!({ "captureId": capture_id })),
+        );
+        tokio::pin!(fut);
+        // ZERO, not a millisecond: the drop has to land while the blocking
+        // task is still queued, which is the whole scenario. A millisecond is
+        // enough for a filesystem-only finish to complete, and the test then
+        // passes against the very bug it exists to catch.
+        let _ = tokio::time::timeout(std::time::Duration::ZERO, &mut fut).await;
+    }
+
+    // The finish still has to land. Poll rather than sleep a fixed time.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        if seen.lock().unwrap().iter().any(|e| e.code.starts_with("capture_stored")) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the finish was abandoned when the client went away: {:?}",
+            codes(&seen.lock().unwrap())
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+
+    // And the working dir must be reclaimed, or the next watch resumes a
+    // session that has already been stored.
+    let dir = capture::CaptureManager::global(&env.state.config.library_dir)
+        .root()
+        .join(&capture_id);
+    assert!(!dir.exists(), "the working directory was left behind: {dir:?}");
+}
+
+/// A tap that always declines, for the "asked for audio, got none" tests.
+fn dead_tap_factory() -> crate::TapFactory {
+    Box::new(|_| {
+        struct Dead;
+        impl crate::tap::CaptureSource for Dead {
+            fn name(&self) -> &'static str {
+                "dead"
+            }
+            fn start(&mut self) -> Result<(), crate::tap::CaptureError> {
+                Err(crate::tap::CaptureError::Unavailable("permission denied".into()))
+            }
+            fn stop(&mut self) {}
+            fn poll_chunk(&mut self) -> Option<crate::tap::AudioChunk> {
+                None
+            }
+        }
+        Box::new(Dead)
+    })
+}
+
+/// Collect every warning the daemon reports, for assertions.
+fn warning_recorder(env: &TestEnv) -> Arc<Mutex<Vec<crate::CaptureWarning>>> {
+    let seen: Arc<Mutex<Vec<crate::CaptureWarning>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    env.state.set_warn_sink(Arc::new(move |w| sink.lock().unwrap().push(w)));
+    seen
+}
+
+/// Segment ops on a session that ASKED for audio and has no live tap were
+/// accepted as `ok: true, audio: "off"` and dropped on the floor — the branch
+/// that reads "no phantom segments in the manifest".
+///
+/// That is right for a subtitles-only session and wrong for this one: the user
+/// asked to record, nothing is recording, and every op vanishes in silence for
+/// the rest of the episode. It is how a whole watched episode reached no take
+/// at all with the extension still showing "capturing episode", and the only
+/// trace on disk was a working dir that finished empty.
+#[tokio::test]
+async fn ops_dropped_because_the_tap_is_dead_are_reported_not_swallowed() {
+    let env = capture_test_env_with_factory(dead_tap_factory());
+    let warnings = warning_recorder(&env);
+
+    let (_, body) = send(
+        &env,
+        post_json("/v2/capture/start", serde_json::json!({ "episodeId": "cap-ops-dropped", "audio": true })),
+    )
+    .await;
+    let capture_id = body["captureId"].as_str().unwrap().to_string();
+    assert_eq!(body["audio"]["state"], "unavailable", "precondition: the tap declined");
+
+    let (status, body) = send(
+        &env,
+        post_json(
+            "/v2/capture/playback-state",
+            serde_json::json!({
+                "captureId": capture_id,
+                "seq": 1,
+                "ops": [{ "op": "segment-start", "segment": { "segmentId": "s0", "mediaTimeMs": 0, "rate": 1.0 } }],
+            }),
+        ),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK, "the client must not be failed mid-episode: {body}");
+    assert_eq!(body["audio"], "off");
+    assert_eq!(
+        body["audioRequested"], true,
+        "the response has to distinguish 'audio was off' from 'audio was asked for and is off': {body}"
+    );
+    let codes: Vec<String> =
+        warnings.lock().unwrap().iter().map(|w| w.code.clone()).collect();
+    assert!(
+        codes.iter().any(|c| c == "audio_requested_but_off"),
+        "a session recording nothing while the user asked it to must say so: {codes:?}"
+    );
+}
+
+/// ...but only once. playback-state is posted continuously while watching, and
+/// `report_warning` is deliberately un-rate-limited (its other callers fire
+/// once per finished capture), so warning per op would bury every other
+/// diagnostic under one episode's worth of noise.
+#[tokio::test]
+async fn the_dropped_ops_warning_fires_once_per_session_not_per_op() {
+    let env = capture_test_env_with_factory(dead_tap_factory());
+    let warnings = warning_recorder(&env);
+
+    let (_, body) = send(
+        &env,
+        post_json("/v2/capture/start", serde_json::json!({ "episodeId": "cap-ops-once", "audio": true })),
+    )
+    .await;
+    let capture_id = body["captureId"].as_str().unwrap().to_string();
+
+    for seq in 1..=5 {
+        let (status, _) = send(
+            &env,
+            post_json(
+                "/v2/capture/playback-state",
+                serde_json::json!({
+                    "captureId": capture_id,
+                    "seq": seq,
+                    "ops": [{ "op": "segment-start", "segment": { "segmentId": format!("s{seq}"), "mediaTimeMs": seq * 1000, "rate": 1.0 } }],
+                }),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    let count = warnings
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|w| w.code == "audio_requested_but_off")
+        .count();
+    assert_eq!(count, 1, "five ops, one warning");
+}
+
+/// A transcript-only finish has to say WHETHER audio was wanted. Without it the
+/// client cannot tell "subtitles-only session, saved as intended" from "you
+/// asked me to record and I recorded nothing" — and it called both of them
+/// "episode saved".
+#[tokio::test]
+async fn transcript_only_finish_says_whether_audio_was_asked_for() {
+    let env = capture_test_env_with_factory(dead_tap_factory());
+    let (_, body) = send(
+        &env,
+        post_json("/v2/capture/start", serde_json::json!({ "episodeId": "cap-wanted-audio", "audio": true })),
+    )
+    .await;
+    let capture_id = body["captureId"].as_str().unwrap().to_string();
+    let (status, _) = send(
+        &env,
+        post_json(
+            "/v2/capture/subtitles",
+            serde_json::json!({ "captureId": capture_id, "content": "1\n00:00:00,500 --> 00:00:02,000\nhi\n", "format": "srt" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, body) =
+        send(&env, post_json("/v2/capture/finish", serde_json::json!({ "captureId": capture_id }))).await;
+
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    assert_eq!(body["transcriptOnly"], true);
+    assert_eq!(
+        body["audioRequested"], true,
+        "audio was requested and none arrived — the client must be able to say so: {body}"
+    );
+}
+
 /// The read side of the capture lifecycle. Without it a client's own record is
 /// the only answer available, and the daemon can invalidate that record at any
 /// time by sweeping an idle session — which is exactly how the extension came
@@ -2389,7 +2838,16 @@ async fn capture_start_reports_audio_states() {
     .await;
     assert_eq!(body["audio"]["state"], "recording", "body: {body}");
 
-    // A second session can't record while the first holds the tap.
+    // A second EXPLICIT start TAKES the tap. There is one tap, so something has
+    // to lose, and `capture/start` is a person opening something to watch —
+    // the strongest statement of intent the daemon gets.
+    //
+    // This used to assert "unavailable", and that was the bug: after a daemon
+    // restart the incumbent is typically a session restored from disk whose
+    // extension is still sending ops, so a freshly-opened Netflix page was
+    // refused in favour of a tab nobody was looking at. Losing the tap costs
+    // the displaced session nothing — preemption closes its open segment and
+    // banks the audio.
     let (_, body) = send(
         &env,
         post_json(
@@ -2398,10 +2856,12 @@ async fn capture_start_reports_audio_states() {
         ),
     )
     .await;
-    assert_eq!(body["audio"]["state"], "unavailable");
-    assert!(
-        body["audio"]["reason"].as_str().unwrap().contains("another capture"),
-        "body: {body}"
+    assert_eq!(body["audio"]["state"], "recording", "body: {body}");
+    let second = body["captureId"].as_str().expect("captureId").to_string();
+    assert_eq!(
+        env.state.audio_engine.live_capture_id().as_deref(),
+        Some(second.as_str()),
+        "the newest explicit start is the one holding the tap",
     );
 }
 
@@ -3718,6 +4178,7 @@ async fn capture_faults_are_rate_limited_before_they_reach_the_user() {
 
     for i in 0..40 {
         env.state.report_fault(crate::CaptureFault {
+            code: "disk_full".into(),
             title: format!("disk full #{i}"),
             detail: "…".into(),
         });
@@ -3740,7 +4201,7 @@ async fn the_fault_sink_is_installed_once() {
         env.state.set_fault_sink(Arc::new(move |_| *b.lock().unwrap() += 1));
     }
     env.state
-        .report_fault(crate::CaptureFault { title: "x".into(), detail: "y".into() });
+        .report_fault(crate::CaptureFault { code: "x".into(), title: "x".into(), detail: "y".into() });
     assert_eq!(*first.lock().unwrap(), 1);
     assert_eq!(*second.lock().unwrap(), 0);
 }

@@ -5,12 +5,35 @@
 Two separate pipes with different jobs, different audiences, and different
 privacy rules. Keep them separate.
 
-| | Server logs | Product analytics |
-| --- | --- | --- |
-| Where | Cloud Logging (GCP) | PostHog |
-| Written by | `savi-cloud` | the clients (`packages/ui` → each host) |
-| Shape | free text + severity | named events + numeric/enum properties |
-| May contain | lemmas, ids, timings | **codes and numbers only** |
+| | Server logs | Desktop logs | Product analytics |
+| --- | --- | --- | --- |
+| Where | Cloud Logging (GCP) | the daemon's stderr | PostHog |
+| Written by | `savi-cloud` | `savi-daemon` | the clients (`packages/ui` → each host) |
+| Shape | free text + severity | free text | named events + numeric/enum properties |
+| May contain | lemmas, ids, timings | episode titles, paths | **codes and numbers only** |
+| Who can read it | us | whoever launched the binary from a terminal | us |
+
+**Desktop logs are not collected anywhere.** `savi-daemon` writes ~66 plain
+`eprintln!`s; in the shipped app they go to a stderr nobody is attached to,
+because the app is double-clicked. They are a live-debugging aid, not
+telemetry, and they may name episodes — so they are the one pipe that must
+never be forwarded wholesale. What the desktop reports instead is described
+under [Capture events](#capture-events).
+
+The daemon has no severity levels — the cloud's `SAVI_LOG` floor does not
+apply to it. The one control is **`SAVI_VERBOSE`** (any value but
+`0`/`false`/empty), which adds the per-segment capture lines; the
+once-per-capture ones (armed, stored) are always on:
+
+```sh
+SAVI_VERBOSE=1 /Applications/Savi.app/Contents/MacOS/savi
+```
+
+> Two conventions for one job, and worth reconciling: `savi-cloud` takes
+> `SAVI_LOG=debug|info|notice|warning|error`, the daemon takes a boolean
+> `SAVI_VERBOSE`. Giving the daemon a real level floor means migrating ~66
+> unconditional `eprintln!`s, which is why it has not happened yet — not
+> because the split is intended.
 
 ## Server logs
 
@@ -111,6 +134,113 @@ The clip diagnostics are the worked example. The console keeps the detail
 message, which can carry an episode id or a URL. That distinction is not
 theoretical: `transport` vs `no_index` is precisely what took four rounds to
 work out by hand when local episodes silently fell back to speech.
+
+### Every event carries which build it came from
+
+`apps/desktop/src/posthog.ts` registers three super properties at init, so they
+ride on everything — `capture_*`, `$exception`, the lot:
+
+| | |
+|---|---|
+| `app_version` | the release, from `package.json` at build time |
+| `app_platform` | `win32` / `darwin` |
+| `app_arch` | `arm64` / `x64` |
+
+Without these an event says *what* happened and nothing about *where*, and the
+first question asked of any spike has no answer: which release, and which
+platform? A run of Windows-only capture failures was invisible here for exactly
+that reason — `all_segments_lost` fired and nothing separated a broken build
+from one odd machine.
+
+`app_arch` earns its place separately from `app_platform`. PostHog's autocapture
+reads the user agent, which tells Windows from macOS and says nothing whatever
+about arm64 versus x64 — and the costliest bugs in this codebase so far were
+specific to Windows on Arm, a population the UA cannot even name.
+
+The values are build-time constants injected by `vite.config.ts`, taken from the
+BUILD host. That is exact rather than approximate: tauri cannot cross-compile,
+so the machine that built the bundle is the machine it runs on
+(`scripts/build-desktop.mjs` enforces it). The webview's own alternatives are
+worse — a UA string that omits architecture, or an async Chromium-only
+client-hints call WKWebView does not implement.
+
+`apps/web` registers `app_version` the same way and stops there: platform and
+browser are the user agent's to report and PostHog autocaptures them. The
+architecture of a desktop bundle is the part no user agent can see, which is why
+only that host names it.
+
+### A run that ends badly reports itself on the next start
+
+A process that dies cannot file its own report. When the daemon took the whole
+app down with `STATUS_STACK_BUFFER_OVERRUN` — freeing a stack pointer the first
+time it tapped a process — PostHog recorded *silence*: no event, no
+`$exception`, nothing, while capture simply never worked. Analytics said the
+app was fine because the app was gone.
+
+So the shell writes a marker file at startup and removes it on `RunEvent::Exit`.
+A marker still present at the next start means the previous run never got there,
+and the webview reports it once:
+
+```ts
+{ event: "previous_run_unclean_exit", properties: { previous_version: "0.51.9" } }
+```
+
+`previous_version` is the point — the difference between "a crash happened" and
+"0.51.9 crashes". A force-quit trips this too, which is why the event says *did
+not exit cleanly* rather than *crashed*; neither should be common, and both are
+worth knowing about.
+
+### Capture events
+
+Capture is the one path that runs while nobody is looking at the app, so it is
+the path whose failures used to be invisible. The daemon raises three kinds of
+thing, and they are NOT the same pipe:
+
+| Daemon type | Goes to | Shown as |
+| --- | --- | --- |
+| `CaptureFault` | dialog + analytics | native error dialog; `capture_fault` |
+| `CaptureWarning` | console + analytics | `console.error`; `capture_warning` |
+| `CaptureEvent` | analytics only | nothing user-facing; the event itself |
+
+`CaptureEvent` is routine lifecycle fact — nothing is wrong, so nothing is
+printed in the webview and no dialog appears. Each is relayed by the desktop
+shell as a Tauri event (`savi://capture-event`) and handed to PostHog by
+`apps/desktop/src/App.tsx`:
+
+| Event | Properties | Answers |
+| --- | --- | --- |
+| `capture_armed` | `sourceApp` | did the tap attach, and to which app |
+| `capture_audio_unavailable` | `reason` | why it could not |
+| `capture_stored` | `segments`, `lines`, `keptMs`, `coveredMs` | did an episode reach the library, and how much of the watch survived |
+| `capture_stored_subtitles_only` | `lines`, `audioRequested`, `audioLost` | **how often a watched episode produces no take** |
+| `capture_fault` | `reason` | the failures that cost recording |
+
+`audioRequested` is the load-bearing one: `false` is a subtitles-only session
+working as intended, `true` is an episode that recorded nothing it was told to.
+Collapsing them into one number is how that failure stayed uncounted.
+
+Every `reason` is a CODE, never the underlying message: `capture_error_code`
+buckets the tap's failure text (which names devices, OS versions and Core Audio
+internals) into `unsupported_os | no_output_device | timeout | core_audio |
+audio_engine | other`, and `CaptureFault` carries its own `code` beside the
+prose title and detail. `other` growing is the signal to add a bucket.
+
+The stderr line for each of these moments deliberately DOES name the episode.
+That is the point of keeping them separate payloads: forwarding the log line
+verbatim is the obvious implementation and the leaking one, so
+`analytics_events_never_carry_what_the_learner_is_watching` asserts it in the
+daemon suite rather than leaving it to review.
+
+**Faults are relayed from the sink wrapper, not from `report_fault`** — faults
+have two emitters (`report_fault` and the audio engine's own `announce`, which
+never sees `AppState`), and the wrapper is where both converge. The event
+therefore fires exactly when the user is told, and inherits the same rate limit:
+a full disk fails every write, so the unlimited version would be tens of events
+a second.
+
+This works identically on Windows and macOS because it is all webview: closing
+the window *hides* it rather than destroying it, so the relay is alive while
+Savi sits in the tray — which is when captures actually happen.
 
 Users are identified by **account id only**. Email is deliberately not sent —
 the id already correlates a person's sessions, and the address is what turns

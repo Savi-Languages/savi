@@ -15,6 +15,7 @@ const SETTING_KEY = "audioSync";
 
 let current: AudioSyncSettings = { ...DEFAULT_AUDIO_SYNC };
 let loaded = false;
+let loadFailed = false;
 const listeners = new Set<() => void>();
 
 function emit(): void {
@@ -34,6 +35,11 @@ export function getAudioSync(): AudioSyncSettings {
  *  The drawer shows a muted "loading" state until this is true. */
 export function isAudioSyncLoaded(): boolean {
   return loaded;
+}
+
+/** Did the last load fail? Stable identity for useSyncExternalStore. */
+export function isAudioSyncLoadFailed(): boolean {
+  return loadFailed;
 }
 
 function normalize(value: unknown): AudioSyncSettings {
@@ -58,8 +64,17 @@ export async function loadAudioSync(api: ApiClient): Promise<void> {
     const res = await api.getSettings();
     const row = res.settings[SETTING_KEY];
     if (row) current = normalize(row.value);
+    loadFailed = false;
   } catch {
     // Unreachable cloud → keep the default (disabled); retried on next load.
+    //
+    // But REMEMBER that it failed. The default is indistinguishable from a
+    // real "nothing is configured", and a screen that cannot tell them apart
+    // invites the user to configure something that already exists — which for
+    // the Drive vault means re-pointing it and writing a new
+    // last-write-wins row over the good one. Callers must be able to say
+    // "we don't know" instead of "there is none".
+    loadFailed = true;
   } finally {
     loaded = true;
     emit();
@@ -86,6 +101,7 @@ export async function updateAudioSync(
 export function resetAudioSync(): void {
   current = { ...DEFAULT_AUDIO_SYNC };
   loaded = false;
+  loadFailed = false;
   emit();
 }
 
@@ -95,4 +111,13 @@ export function useAudioSync(): AudioSyncSettings {
 
 export function useAudioSyncLoaded(): boolean {
   return useSyncExternalStore(subscribe, isAudioSyncLoaded);
+}
+
+/** Whether the last load FAILED, as distinct from finding nothing configured.
+ *
+ *  A screen that offers to set something up must not offer it on this: the
+ *  in-memory value is the DEFAULT, not the truth, and acting on it overwrites
+ *  whatever the cloud actually holds. */
+export function useAudioSyncLoadFailed(): boolean {
+  return useSyncExternalStore(subscribe, isAudioSyncLoadFailed);
 }

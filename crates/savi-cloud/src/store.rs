@@ -1263,6 +1263,13 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0018_review_selection.sql",
         include_str!("../migrations/0018_review_selection.sql"),
     ),
+    // How long a hover label was actually READ (2026-08-18) — the measurement
+    // that lets Level 2 read a held reveal as a partial "Again" without
+    // re-reading every accidental cursor crossing in the existing log as one.
+    (
+        "0019_hover_dwell.sql",
+        include_str!("../migrations/0019_hover_dwell.sql"),
+    ),
 ];
 
 #[cfg(feature = "postgres")]
@@ -1443,6 +1450,7 @@ mod pg {
             )
             .unwrap_or_default(),
             gloss: row.get("gloss"),
+            hover_dwell_ms: row.get("hover_dwell_ms"),
             occurred_at_ms: row.get("occurred_at_ms"),
             created_at_ms: row.get("created_at_ms"),
         }
@@ -1541,7 +1549,7 @@ mod pg {
         let t = Instant::now();
         let rows = sqlx::query(
             "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss,
-                    occurred_at_ms, created_at_ms
+                    hover_dwell_ms, occurred_at_ms, created_at_ms
              FROM token_encounters ORDER BY seq DESC LIMIT $1",
         )
         .bind(sample_rows)
@@ -1606,7 +1614,7 @@ mod pg {
         let probes: [(&str, &str); 4] = [
             (
                 "encounters since seq",
-                "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss, occurred_at_ms, created_at_ms, seq
+                "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss, hover_dwell_ms, occurred_at_ms, created_at_ms, seq
                  FROM token_encounters WHERE user_id = $1 AND lang = $2 AND seq > $3 ORDER BY occurred_at_ms ASC",
             ),
             (
@@ -1714,8 +1722,8 @@ mod pg {
             for e in &batch.encounters {
                 let res = sqlx::query(
                     "INSERT INTO token_encounters
-                       (id, user_id, lang, surface, reading, pos, source, encounter_context, gloss, occurred_at_ms, created_at_ms)
-                     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+                       (id, user_id, lang, surface, reading, pos, source, encounter_context, gloss, hover_dwell_ms, occurred_at_ms, created_at_ms)
+                     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
                      ON CONFLICT (id) DO NOTHING",
                 )
                 .bind(&e.id)
@@ -1727,6 +1735,7 @@ mod pg {
                 .bind(&e.source)
                 .bind(e.encounter_context.as_str())
                 .bind(&e.gloss)
+                .bind(e.hover_dwell_ms)
                 .bind(e.occurred_at_ms)
                 .bind(e.created_at_ms)
                 .execute(&mut *tx)
@@ -1823,7 +1832,7 @@ mod pg {
         async fn streams(&self, user_id: &str, lang: &str) -> anyhow::Result<Streams> {
             self.deallocate_all().await?;
             let enc_rows = sqlx::query(
-                "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss, occurred_at_ms, created_at_ms
+                "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss, hover_dwell_ms, occurred_at_ms, created_at_ms
                  FROM token_encounters WHERE user_id = $1 AND lang = $2 ORDER BY occurred_at_ms ASC",
             )
             .bind(user_id)
@@ -1881,7 +1890,7 @@ mod pg {
             // four queries rather than growing.
             let (enc_rows, act_rows, rev_rows, total_rows) = tokio::try_join!(
                 sqlx::query(
-                    "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss, occurred_at_ms, created_at_ms, seq
+                    "SELECT id, lang, surface, reading, pos, source, encounter_context, gloss, hover_dwell_ms, occurred_at_ms, created_at_ms, seq
                      FROM token_encounters WHERE user_id = $1 AND lang = $2 AND seq > $3 ORDER BY occurred_at_ms ASC",
                 )
                 .bind(user_id)

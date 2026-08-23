@@ -57,3 +57,7 @@ savi-daemon = { path = "../../../crates/savi-daemon", features = ["whisper-metal
 # `whisper-vulkan` in the daemon's manifest). Enabling it here would mean a
 # fresh Windows checkout could not compile. Opt in per build instead:
 #   pnpm build:windows -- --features savi-daemon/whisper-vulkan
+
+[dev-dependencies]
+# Only the run-marker tests, which need a scratch config dir.
+tempfile = "3.27.0"

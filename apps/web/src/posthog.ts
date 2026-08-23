@@ -28,6 +28,12 @@ if (analyticsOn) {
       capture_console_errors: false,
     },
   });
+
+  // Which deploy an event came from, on every event including $exception.
+  // Platform and browser are the UA's to report and PostHog autocaptures them,
+  // so unlike the desktop host this needs only the version — a desktop
+  // bundle's architecture is the part no user agent can see.
+  posthog.register({ app_version: __SAVI_VERSION__ });
 }
 
 // One line at startup saying whether this build reports, and where to.

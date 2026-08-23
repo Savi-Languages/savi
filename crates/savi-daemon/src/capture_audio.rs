@@ -23,8 +23,10 @@
 //! - a `Begin` repeating the segment already open is a NO-OP, so the client
 //!   can re-assert it every few seconds without truncating the wav;
 //! - an open segment whose client has said nothing for [`SEGMENT_LIVENESS`] is
-//!   CLOSED rather than recorded into indefinitely — armed only once a client
-//!   has proven it sends keepalives, so older extensions are unaffected;
+//!   CLOSED rather than recorded into indefinitely — a client that has never
+//!   sent a keepalive gets [`UNPROVEN_LIVENESS_FACTOR`] times as long, but is
+//!   no longer exempt: exempting it made the segment un-closeable and so the
+//!   capture immortal, which wedged the one tap for good;
 //! - a `Begin` for a segment that has already CLOSED is refused, because
 //!   `WavWriter::create` truncates: honouring a late keepalive for a segment
 //!   the liveness timeout just closed would wipe the audio it had banked.
@@ -68,7 +70,7 @@ pub struct WireSegmentMeta {
 /// decodable file — the same crash posture the webm append path had.
 const PATCH_EVERY_BYTES: u64 = 480_000;
 
-const WAV_HEADER_BYTES: u64 = 44;
+pub(crate) const WAV_HEADER_BYTES: u64 = 44;
 
 /// Minimal mono 16-bit PCM wav writer with incrementally-patched sizes.
 /// Mono i16 halves disk versus f32 (~345 MB/h at 48 kHz); the working files
@@ -158,10 +160,35 @@ const WATCHDOG: Duration = Duration::from_secs(600);
 /// then claimed as covered audio.
 ///
 /// Armed ADAPTIVELY: see `keepalive_protocol` in the run loop. A client that
-/// has never sent a keepalive is never subject to this, so an older extension
-/// paired with a newer daemon keeps its old behaviour instead of having every
-/// capture chopped a minute in.
+/// has never sent a keepalive gets [`UNPROVEN_LIVENESS_FACTOR`] times as long
+/// rather than being exempt, so an older extension paired with a newer daemon
+/// is not chopped a minute in — but is not immortal either.
 const SEGMENT_LIVENESS: Duration = Duration::from_secs(60);
+
+/// How much longer a client that has never sent a keepalive may go silent
+/// before its open segment is closed anyway.
+///
+/// This was once "never", and never is a hole: the liveness timeout is the only
+/// thing that can set `open` back to `None`, and the watchdog below only fires
+/// while `open.is_none()`. A capture whose client vanished before it ever
+/// repeated a segment therefore kept an open segment forever, and — since the
+/// tap keeps delivering samples long after the client is gone — refreshed
+/// `last_activity` on every poll, so the watchdog could not fire either. The
+/// result was a recording that never died and, because the engine allows one
+/// live capture at a time, a daemon that refused every later `capture/start`
+/// with "another capture is recording audio" until it was restarted. A Netflix
+/// hover-preview was enough to trigger it.
+const UNPROVEN_LIVENESS_FACTOR: u32 = 10;
+
+/// How long the live capture's client must have been silent before a DIFFERENT
+/// capture is allowed to take the tap from it.
+///
+/// One tap, one recording — so the arrival of a second `capture/start` is a
+/// genuine conflict, and the older claim usually wins. But a client that has
+/// said nothing for a full minute has almost certainly gone (the same
+/// reasoning as [`SEGMENT_LIVENESS`]), and refusing the user's real episode in
+/// favour of a corpse is the worse of the two failures.
+const PREEMPT_AFTER: Duration = Duration::from_secs(60);
 
 const IDLE_POLL: Duration = Duration::from_millis(20);
 
@@ -193,12 +220,26 @@ enum Cmd {
 
 struct Shared {
     alive: AtomicBool,
+    /// When the CLIENT last said anything about segments — published off the
+    /// engine thread so `start_with_timeouts` can tell a live recording from
+    /// an abandoned one without waiting for a timeout to notice.
+    last_client_op: Mutex<Instant>,
     source_app: Mutex<Option<String>>,
     /// The segment the recorder currently has open — published so the routes
     /// can tell the client what is ACTUALLY being recorded. Without it the
     /// client cannot discover that a segment it believes open was closed
     /// underneath it, and goes on re-asserting a dead one.
     open_segment: Mutex<Option<String>>,
+}
+
+impl Shared {
+    fn touch_client(&self) {
+        *self.last_client_op.lock().unwrap() = Instant::now();
+    }
+
+    fn client_silent_for(&self) -> Duration {
+        self.last_client_op.lock().unwrap().elapsed()
+    }
 }
 
 /// Segment ids that have been closed and must never be re-opened.
@@ -208,6 +249,11 @@ struct Active {
     capture_id: String,
     cmd_tx: Sender<Cmd>,
     shared: Arc<Shared>,
+    /// Joined when this capture is preempted, so the old tap has actually let
+    /// go of the device before the replacement opens it. Two WASAPI/Core Audio
+    /// clients briefly sharing one endpoint is exactly the race that makes a
+    /// takeover fail on the platform it was meant to fix.
+    thread: Option<std::thread::JoinHandle<()>>,
     last_seq: u64,
     /// Shared with the engine thread and PRESERVED across a re-arm, like
     /// `last_seq`. A watchdog stop spawns a fresh thread; if the retired set
@@ -253,7 +299,49 @@ impl AudioEngine {
         source: Box<dyn CaptureSource>,
         on_segment_closed: SegmentClosed,
     ) -> Result<(), CaptureError> {
-        self.start_with_timeouts(capture_id, source, on_segment_closed, WATCHDOG, SEGMENT_LIVENESS)
+        self.start_with_timeouts(capture_id, source, on_segment_closed, WATCHDOG, SEGMENT_LIVENESS, PREEMPT_AFTER)
+    }
+
+    /// Start, taking the tap from whatever currently holds it.
+    ///
+    /// For an EXPLICIT `capture/start` only. That call means a person just
+    /// opened something to watch, which is the strongest statement of intent
+    /// the daemon ever gets, and it must outrank a background keepalive from a
+    /// tab nobody is looking at. Deciding otherwise is what left a fresh
+    /// Netflix page refused with "another capture is recording audio" while a
+    /// stale session — often from before the daemon restarted — sat on the one
+    /// tap.
+    ///
+    /// Nothing is lost by yielding: preemption sends Stop, which closes the
+    /// displaced session's open segment and banks the audio it had.
+    pub fn start_taking_over(
+        &self,
+        capture_id: &str,
+        source: Box<dyn CaptureSource>,
+        on_segment_closed: SegmentClosed,
+    ) -> Result<(), CaptureError> {
+        self.start_with_timeouts(
+            capture_id,
+            source,
+            on_segment_closed,
+            WATCHDOG,
+            SEGMENT_LIVENESS,
+            Duration::ZERO,
+        )
+    }
+
+    /// Which capture holds the tap right now, if any.
+    ///
+    /// `status(id)` cannot answer this: it filters by id, so it returns "not
+    /// recording" both when nothing is and when SOMETHING ELSE is. A caller
+    /// that re-arms on that answer does not re-arm an idle tap — it tries to
+    /// take a live one away from whoever is using it.
+    pub fn live_capture_id(&self) -> Option<String> {
+        let inner = self.inner.lock().unwrap();
+        inner
+            .as_ref()
+            .filter(|a| a.shared.alive.load(Ordering::Relaxed))
+            .map(|a| a.capture_id.clone())
     }
 
     #[cfg(test)]
@@ -264,7 +352,7 @@ impl AudioEngine {
         on_segment_closed: SegmentClosed,
         watchdog: Duration,
     ) -> Result<(), CaptureError> {
-        self.start_with_timeouts(capture_id, source, on_segment_closed, watchdog, SEGMENT_LIVENESS)
+        self.start_with_timeouts(capture_id, source, on_segment_closed, watchdog, SEGMENT_LIVENESS, PREEMPT_AFTER)
     }
 
     fn start_with_timeouts(
@@ -274,6 +362,7 @@ impl AudioEngine {
         on_segment_closed: SegmentClosed,
         watchdog: Duration,
         liveness: Duration,
+        preempt_after: Duration,
     ) -> Result<(), CaptureError> {
         let mut inner = self.inner.lock().unwrap();
         if let Some(active) = inner.as_ref() {
@@ -281,9 +370,26 @@ impl AudioEngine {
                 if active.capture_id == capture_id {
                     return Ok(());
                 }
-                return Err(CaptureError::Unavailable(
-                    "another capture is recording audio".into(),
-                ));
+                let silent = active.shared.client_silent_for();
+                if silent < preempt_after {
+                    return Err(CaptureError::Unavailable(
+                        "another capture is recording audio".into(),
+                    ));
+                }
+                // Abandoned, so take the tap rather than refuse the new one.
+                eprintln!(
+                    "savi: capture {} has been silent for {}s — handing the tap to {}",
+                    active.capture_id,
+                    silent.as_secs(),
+                    capture_id,
+                );
+                let active = inner.take().expect("checked above");
+                // Stop closes the open segment, so the audio recorded before
+                // the client vanished is banked rather than discarded.
+                let _ = active.cmd_tx.send(Cmd::Stop);
+                if let Some(handle) = active.thread {
+                    let _ = handle.join();
+                }
             }
         }
         // Both survive a re-arm for the same capture: the seq counter so
@@ -300,13 +406,14 @@ impl AudioEngine {
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
         let shared = Arc::new(Shared {
             alive: AtomicBool::new(true),
+            last_client_op: Mutex::new(Instant::now()),
             source_app: Mutex::new(None),
             open_segment: Mutex::new(None),
         });
         let thread_shared = shared.clone();
         let thread_retired = preserved_retired.clone();
         let thread_fault = self.fault.lock().unwrap().clone();
-        std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name("savi-capture-audio".into())
             .spawn(move || {
                 run_loop(
@@ -326,6 +433,7 @@ impl AudioEngine {
             capture_id: capture_id.to_string(),
             cmd_tx,
             shared,
+            thread: Some(thread),
             last_seq: preserved_seq,
             retired: preserved_retired,
         });
@@ -484,8 +592,8 @@ fn run_loop(
     // told once. Before this, a full disk printed one line per audio chunk
     // while the extension went on showing "recording" — an episode was lost
     // that way, and nothing in the app ever said so.
-    let announce = |title: &str, detail: String| {
-        let f = crate::CaptureFault { title: title.to_string(), detail };
+    let announce = |code: &str, title: &str, detail: String| {
+        let f = crate::CaptureFault { code: code.to_string(), title: title.to_string(), detail };
         eprintln!("savi: CAPTURE FAULT — {}: {}", f.title, f.detail);
         if let Some(sink) = &fault {
             sink(f);
@@ -497,11 +605,12 @@ fn run_loop(
     // opened during a quiet moment".
     let mut silence_watch = crate::silence_watch::SilenceWatch::new();
     let mut last_activity = Instant::now();
-    // Last time the CLIENT said anything about segments. Distinct from
-    // `last_activity`, which audio chunks also refresh — the tap keeps
-    // delivering samples long after the client has gone, so it cannot answer
-    // "is anyone still driving this?".
-    let mut last_client_op = Instant::now();
+    // When the CLIENT last said anything about segments lives on `shared`, not
+    // here: `start_with_timeouts` needs it too, to tell a live recording from
+    // an abandoned one. It is deliberately distinct from `last_activity`, which
+    // audio chunks also refresh — the tap keeps delivering samples long after
+    // the client has gone, so it cannot answer "is anyone still driving this?".
+    shared.touch_client();
     // Set once a client repeats its open segment, proving it speaks the
     // keepalive protocol. Only then can silence be read as absence.
     let mut keepalive_protocol = false;
@@ -519,7 +628,7 @@ fn run_loop(
                     // seconds — turning a safety net into shredded audio.
                     if open.as_ref().is_some_and(|s| s.segment_id == segment_id) {
                         last_activity = Instant::now();
-                        last_client_op = Instant::now();
+                        shared.touch_client();
                         keepalive_protocol = true;
                         continue;
                     }
@@ -545,7 +654,7 @@ fn run_loop(
                             "savi: ignoring re-open of closed segment {segment_id} (its audio is already banked)"
                         );
                         last_activity = Instant::now();
-                        last_client_op = Instant::now();
+                        shared.touch_client();
                         keepalive_protocol = true;
                         continue;
                     }
@@ -559,12 +668,12 @@ fn run_loop(
                         writer: None,
                     });
                     last_activity = Instant::now();
-                    last_client_op = Instant::now();
+                    shared.touch_client();
                 }
                 Ok(Cmd::End) => {
                     close_segment(&mut open, &retired, &shared, &on_closed);
                     last_activity = Instant::now();
-                    last_client_op = Instant::now();
+                    shared.touch_client();
                 }
                 Ok(Cmd::Stop) | Err(TryRecvError::Disconnected) => {
                     close_segment(&mut open, &retired, &shared, &on_closed);
@@ -605,6 +714,7 @@ fn run_loop(
                     Ok(writer) => seg.writer.insert(writer),
                     Err(e) => {
                         announce(
+                            "segment_create_failed",
                             "Savi can't record this episode",
                             format!(
                                 "Couldn't create the audio file ({e}). Recording has stopped for \
@@ -623,6 +733,7 @@ fn run_loop(
             };
             if let Err(e) = writer.append(&chunk.samples) {
                 announce(
+                    "segment_write_failed",
                     "Savi stopped recording this episode",
                     format!(
                         "Couldn't write audio ({e}). What was captured up to this point is kept; \
@@ -646,7 +757,7 @@ fn run_loop(
                 } else {
                     crate::silence_watch::silent_capture_fault()
                 };
-                announce(&f.title.clone(), f.detail);
+                announce(&f.code.clone(), &f.title.clone(), f.detail);
             }
         }
         // A failed write ends the segment. Retrying per chunk cannot help — the
@@ -676,13 +787,20 @@ fn run_loop(
         // finishes — that audio is silence (the tab is gone) and would be
         // claimed as covered, which is how one episode ended up 48% silent.
         //
-        // Only once the client has proven it sends keepalives; an older
-        // extension that never does must keep its old behaviour rather than
-        // have every capture chopped a minute in.
-        if keepalive_protocol && open.is_some() && last_client_op.elapsed() >= liveness {
+        // A client that has proven it sends keepalives is held to `liveness`.
+        // One that never has gets a much longer grace — but IS still subject to
+        // it. Exempting it entirely made the segment un-closeable, and since
+        // the watchdog below only fires while `open.is_none()`, un-closeable
+        // meant the whole capture never died and the tap was never given up.
+        let grace = if keepalive_protocol {
+            liveness
+        } else {
+            liveness * UNPROVEN_LIVENESS_FACTOR
+        };
+        if open.is_some() && shared.client_silent_for() >= grace {
             eprintln!(
                 "savi: no segment ops for {}s — closing the abandoned segment",
-                liveness.as_secs()
+                grace.as_secs()
             );
             close_segment(&mut open, &retired, &shared, &on_closed);
             last_activity = Instant::now();
@@ -910,6 +1028,141 @@ mod tests {
         engine.stop("cap1");
     }
 
+    /// A client that never sent a keepalive must still lose an abandoned
+    /// segment. It used to be exempt, and that exemption was the bug: the
+    /// liveness timeout is the only thing that can set `open` back to `None`,
+    /// the watchdog only fires while `open.is_none()`, and the tap refreshes
+    /// `last_activity` forever — so the capture never died and the single tap
+    /// stayed wedged until the daemon restarted.
+    #[test]
+    fn an_unproven_client_still_loses_its_abandoned_segment() {
+        let dir = tempfile::tempdir().unwrap();
+        let closed: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = {
+            let closed = closed.clone();
+            Arc::new(move |id: &str, _b: u64| closed.lock().unwrap().push(id.to_string()))
+        };
+        let engine = AudioEngine::new();
+        engine
+            .start_with_timeouts(
+                "cap1",
+                Box::new(EndlessSource { running: false }),
+                sink,
+                // The watchdog must comfortably outlast the time it takes the
+                // engine thread to pick up the Begin below. Too tight and a
+                // loaded CI runner retires the capture BEFORE the segment ever
+                // opens, and then nothing closes and the wait below hangs to
+                // its full timeout — a flake that looks nothing like its cause.
+                Duration::from_secs(2),
+                Duration::from_millis(50),
+                Duration::from_secs(60),
+            )
+            .unwrap();
+        // ONE segment-start and then silence — never repeated, so the
+        // keepalive protocol is never proven.
+        engine.apply_ops(
+            "cap1",
+            1,
+            [EngineOp::Begin { segment_id: "s0".into(), path: dir.path().join("s0.wav") }],
+        );
+        wait_for("the abandoned segment to close", || !closed.lock().unwrap().is_empty());
+        // The CONSEQUENCE is the point: with nothing open the watchdog can
+        // finally fire, the tap is released, and the next capture can have it.
+        // Previously this never happened, so one stray preview wedged the
+        // daemon until restart.
+        wait_for("the watchdog to retire the capture", || !engine.status("cap1").0);
+        engine
+            .start("next", Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
+            .expect("the tap is free again");
+        engine.stop("next");
+    }
+
+    /// An explicit `capture/start` outranks whatever holds the tap, however
+    /// recently that one spoke.
+    ///
+    /// The reported case: a fresh daemon, a Netflix watch page opened directly,
+    /// and "another capture is recording audio" anyway. The holder was a
+    /// session restored from disk whose extension was still sending
+    /// keepalives — perfectly alive by the silence rule, and still not the
+    /// thing being watched. Waiting PREEMPT_AFTER for a client that keeps
+    /// talking means waiting forever.
+    #[test]
+    fn an_explicit_start_takes_the_tap_from_a_live_capture() {
+        let engine = AudioEngine::new();
+        engine
+            .start("stale", Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
+            .unwrap();
+        assert_eq!(engine.live_capture_id().as_deref(), Some("stale"));
+
+        // The ordinary path still refuses — one tap, and a live capture is not
+        // to be stolen by a background re-arm.
+        assert!(engine
+            .start("episode", Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
+            .is_err());
+
+        // The deliberate one takes it.
+        engine
+            .start_taking_over("episode", Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
+            .expect("an explicit start outranks the incumbent");
+        assert_eq!(engine.live_capture_id().as_deref(), Some("episode"));
+        assert!(!engine.status("stale").0, "the displaced capture is no longer live");
+        engine.stop("episode");
+    }
+
+    /// `status(id)` answers "is THIS one recording"; the re-arm path needs
+    /// "is ANYTHING recording", and conflating the two is what made every
+    /// stale session fight the live one on every keepalive.
+    #[test]
+    fn live_capture_id_distinguishes_idle_from_busy_elsewhere() {
+        let engine = AudioEngine::new();
+        assert_eq!(engine.live_capture_id(), None, "idle");
+
+        engine
+            .start("cap1", Box::new(EndlessSource { running: false }), Arc::new(|_, _| {}))
+            .unwrap();
+        assert_eq!(engine.live_capture_id().as_deref(), Some("cap1"));
+        // The distinction the routes turn on: cap2 is not recording, but the
+        // tap is NOT free either.
+        assert!(!engine.status("cap2").0);
+        assert!(engine.live_capture_id().is_some());
+
+        engine.stop("cap1");
+        assert_eq!(engine.live_capture_id(), None, "free again once it stops");
+    }
+
+    /// The user's real episode must not be refused in favour of a corpse — a
+    /// Netflix hover-preview that started a capture and vanished.
+    #[test]
+    fn an_abandoned_capture_hands_the_tap_to_the_next_one() {
+        let engine = AudioEngine::new();
+        engine
+            .start_with_timeouts(
+                "preview",
+                Box::new(EndlessSource { running: false }),
+                Arc::new(|_, _| {}),
+                Duration::from_secs(600),
+                Duration::from_secs(60),
+                // Already past the preemption threshold the moment it starts.
+                Duration::ZERO,
+            )
+            .unwrap();
+        assert!(engine.status("preview").0, "the preview holds the tap");
+
+        engine
+            .start_with_timeouts(
+                "episode",
+                Box::new(EndlessSource { running: false }),
+                Arc::new(|_, _| {}),
+                Duration::from_secs(600),
+                Duration::from_secs(60),
+                Duration::ZERO,
+            )
+            .expect("an abandoned capture must yield the tap");
+        assert!(engine.status("episode").0, "the episode is recording");
+        assert!(!engine.status("preview").0, "the preview is no longer the live capture");
+        engine.stop("episode");
+    }
+
     #[test]
     fn one_recording_at_a_time_and_idempotent_restart() {
         let engine = AudioEngine::new();
@@ -1028,6 +1281,7 @@ mod tests {
                 sink,
                 Duration::from_secs(600),
                 Duration::from_millis(80),
+                Duration::from_secs(60),
             )
             .unwrap();
 
@@ -1053,8 +1307,13 @@ mod tests {
     /// Version skew is real: an older extension paired with a newer daemon
     /// would otherwise have every capture chopped a minute in, which is far
     /// worse than the problem being solved.
+    ///
+    /// It is a GRACE PERIOD, though, not an exemption. Exempting such a client
+    /// outright left its segment permanently open, and since the watchdog only
+    /// fires while nothing is open, the capture itself became immortal and held
+    /// the single tap until the daemon restarted.
     #[test]
-    fn a_client_that_never_keepalives_is_not_timed_out() {
+    fn a_client_that_never_keepalives_gets_a_grace_period_not_an_exemption() {
         let dir = tempfile::tempdir().unwrap();
         let closed: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
         let sink = {
@@ -1068,7 +1327,14 @@ mod tests {
                 Box::new(EndlessSource { running: false }),
                 sink,
                 Duration::from_secs(600),
-                Duration::from_millis(50),
+                // 100ms liveness → a 1000ms grace, and the sleep below sits at
+                // 300ms: comfortably PAST the ordinary window (so the assertion
+                // means something) and comfortably SHORT of the grace (so a
+                // descheduled CI runner overshooting its sleep does not close
+                // the segment and fail a test about it staying open). Margins
+                // of ~3x either way; a 2x margin flaked.
+                Duration::from_millis(100),
+                Duration::from_secs(60),
             )
             .unwrap();
         // One start, never repeated — the pre-0.33.0 client shape.
@@ -1080,11 +1346,18 @@ mod tests {
             )
             .applied);
 
-        std::thread::sleep(Duration::from_millis(250)); // well past the liveness window
+        // Well past the ordinary liveness window, and still recording: this is
+        // the version-skew protection, and it must hold.
+        std::thread::sleep(Duration::from_millis(300));
         assert!(
             closed.lock().unwrap().is_empty(),
-            "a client that never keepalives must not be timed out"
+            "a client that never keepalives must not be chopped at the normal liveness"
         );
+
+        // But not forever. 100ms * 10 = 1000ms, so the grace expires and the
+        // abandoned segment is closed like any other.
+        wait_for("the grace period to expire", || !closed.lock().unwrap().is_empty());
+        assert_eq!(closed.lock().unwrap().as_slice(), ["s0".to_string()]);
         engine.stop("cap1");
     }
 
@@ -1114,6 +1387,7 @@ mod tests {
                 sink,
                 Duration::from_secs(600),
                 Duration::from_millis(80),
+                Duration::from_secs(60),
             )
             .unwrap();
 
@@ -1368,8 +1642,19 @@ mod tests {
     /// The disk-full case says so, in words a person can act on.
     #[test]
     fn a_full_disk_is_named_as_a_full_disk() {
-        let enospc = std::io::Error::from_raw_os_error(28);
-        assert!(remedy_for(&enospc).contains("disk is full"), "{}", remedy_for(&enospc));
+        // THIS platform's disk-full code: ENOSPC on unix, ERROR_DISK_FULL on
+        // Windows. Hardcoding 28 asserted the unix answer on both and so failed
+        // on Windows, where 28 is not "no space" at all — which would have made
+        // a genuinely full disk during capture report the generic remedy.
+        let full_code = if cfg!(windows) { 112 } else { 28 };
+        let full = std::io::Error::from_raw_os_error(full_code);
+        assert!(remedy_for(&full).contains("disk is full"), "{}", remedy_for(&full));
+
+        // The OTHER platform's code must NOT be treated as a full disk here —
+        // that is the half of the cfg the single-code version could not check.
+        let other = std::io::Error::from_raw_os_error(if cfg!(windows) { 28 } else { 112 });
+        assert!(remedy_for(&other).contains("library folder"), "{}", remedy_for(&other));
+
         // Anything else gets the generic remedy rather than a wrong diagnosis.
         let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
         assert!(remedy_for(&denied).contains("library folder"), "{}", remedy_for(&denied));

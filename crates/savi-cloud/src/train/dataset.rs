@@ -12,6 +12,7 @@ use savi_core::analyzer::Analyzer;
 use savi_core::encounter::TokenEncounter;
 use savi_core::review::{
     Deck, DepthWeights, Direction, ReviewEvent, ReviewObservation, Selection,
+    HOVER_LAPSE_MIN_DWELL_MS,
 };
 
 /// Gap that ends a review sitting. Anything closer is treated as the same
@@ -362,6 +363,16 @@ fn weight_name_for(e: &TokenEncounter) -> &'static str {
         },
         C::ReviewAudio => "reviewAudio",
         C::Glossed => "glossed",
+        // A hover held past the threshold is folded as a partial "Again", not
+        // as reinforcement, so its support belongs to a different parameter.
+        // Mirroring the split here is what keeps `hoverDifficultyStep`'s
+        // support honest too: that step now applies only to the sub-threshold
+        // rows this arm still counts.
+        C::HoverGlossed
+            if e.hover_dwell_ms.is_some_and(|ms| ms >= HOVER_LAPSE_MIN_DWELL_MS) =>
+        {
+            "hoverLapse"
+        }
         C::HoverGlossed => "hoverGlossed",
         C::LineIncidental => "lineIncidental",
         C::ReviewComprehension | C::ReviewProduction => "(review)",

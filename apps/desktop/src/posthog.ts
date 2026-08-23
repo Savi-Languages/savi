@@ -30,6 +30,28 @@ if (analyticsOn) {
     // row. Navigation here is in-app state, reported as events if at all.
     capture_pageview: false,
   });
+
+  // Attached to EVERY event from here on, including $exception and the
+  // capture_* relays from the daemon.
+  //
+  // Without them an event says what happened and nothing about where, and the
+  // first question asked of any spike has no answer: which release, and which
+  // platform? A run of Windows-only capture failures was invisible here for
+  // exactly that reason — `all_segments_lost` fired and nothing separated a
+  // broken build from one odd machine.
+  //
+  // ARCH earns its place separately from platform. PostHog's autocapture reads
+  // the user agent, which distinguishes Windows from macOS and says nothing at
+  // all about arm64 versus x64 — and the bugs that cost the most here were
+  // specific to Windows on Arm, a population the UA cannot even name.
+  //
+  // Values come from build-time constants (see vite.config.ts), so they are
+  // known before the first event rather than after a round trip to the daemon.
+  posthog.register({
+    app_version: __SAVI_VERSION__,
+    app_platform: __SAVI_PLATFORM__,
+    app_arch: __SAVI_ARCH__,
+  });
 }
 
 // One line at startup saying whether this build reports, and where to.
