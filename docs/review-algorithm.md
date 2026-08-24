@@ -248,6 +248,31 @@ words are reviewed exactly once.
 `assemble_session`. It scores the old rule at **5%**, against production's 6% —
 which is what makes the **88%** the new score reaches credible.
 
+Coming back is not the whole claim, though: the schedule also has to track the
+forgetting curve. Measured in the same run, by review index:
+
+| review # | n | median R when shown | median gap |
+| --- | --- | --- | --- |
+| 1 | 472 | 0.358 | — |
+| 2 | 425 | 0.822 | 3.0 d |
+| 3 | 313 | 0.883 | 4.0 d |
+| 4 | 224 | 0.898 | 6.0 d |
+| 5 | 138 | 0.893 | 5.0 d |
+
+Repeat reviews land on the [`DESIRED_RETENTION`] line, and the interval expands.
+Two things the table says that are worth stating plainly:
+
+- **First reviews cannot land near the line**, and that is the seed's doing, not
+  selection's. At `passive_seed_stability` = 0.02 d a passively-heard word's
+  retrievability collapses within hours, so every first review is late by
+  construction. Raising the seed (Future work) would pull this up.
+- **Intervals expand more slowly than pure FSRS spacing would** — 3 → 4 → 6 days
+  against a textbook 3 → 9 → 27. That is the objective working as specified
+  rather than a defect: a marginal review of a high-`p_w` word is worth more
+  than one of a rare word, so slots go to keeping valuable words sharp instead
+  of pushing every card to its longest interval. The cost is slightly more
+  reviews per word, spent on the words carrying comprehension.
+
 ### Why the value term is not optional
 
 A bare retention objective — the same horizon maths with every word worth 1 —

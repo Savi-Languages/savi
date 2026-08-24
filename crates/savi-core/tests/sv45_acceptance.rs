@@ -17,7 +17,7 @@ use std::collections::{HashMap, HashSet};
 use savi_core::encounter::{EncounterContext, TokenEncounter};
 use savi_core::review::{
     assemble_session, retrievability, Deck, DepthWeights, Direction, ReviewEvent, SessionScoring,
-    EXPLORATION_SHARE, SENSE_CAP,
+    DESIRED_RETENTION, EXPLORATION_SHARE, SENSE_CAP,
 };
 use savi_core::wordvalue::{WordValue, DEFAULT_PRIOR_STRENGTH};
 
@@ -61,6 +61,17 @@ fn rev(lemma: &str, at_ms: i64, rating: u8) -> ReviewEvent {
     r
 }
 
+/// Where in a card's life a review landed, and how ripe the card was.
+struct Timing {
+    /// 1 = the card's first review, 2 = its second, ...
+    index: usize,
+    /// Retrievability at the instant it was shown. 0.9 is the desired-retention
+    /// line, i.e. "exactly due".
+    r_at_review: f64,
+    /// Days since the previous review of the same card (`None` for the first).
+    gap_days: Option<f64>,
+}
+
 struct Outcome {
     /// Of words passed on their first review, the share seen again on a later day.
     pass_return: f64,
@@ -69,6 +80,7 @@ struct Outcome {
     hard_return: f64,
     hard_n: usize,
     introduced: usize,
+    timings: Vec<Timing>,
 }
 
 /// A learner who watches every day and reviews `per_day` cards, exactly the
@@ -95,6 +107,8 @@ fn run(days: i64, tokens_per_day: usize, per_day: usize, vocab: usize) -> Outcom
     let mut reviews: Vec<ReviewEvent> = Vec::new();
     let mut review_days: HashMap<String, Vec<i64>> = HashMap::new();
     let mut first_rating: HashMap<String, u8> = HashMap::new();
+    let mut last_review_at: HashMap<String, i64> = HashMap::new();
+    let mut timings: Vec<Timing> = Vec::new();
 
     for day in 0..days {
         let watch_at = START + day * DAY_MS + 12 * 3_600_000;
@@ -134,7 +148,17 @@ fn run(days: i64, tokens_per_day: usize, per_day: usize, vocab: usize) -> Outcom
             let (_, st) = cards.presentable_senses(SENSE_CAP)[0];
             // A perfectly calibrated learner: recalls with the probability the
             // model assigns. Every rule faces the identical learner.
-            let rating = if rng.unit() < retrievability(st, review_at) { 3 } else { 1 };
+            let r_now = retrievability(st, review_at);
+            let rating = if rng.unit() < r_now { 3 } else { 1 };
+            let index = review_days.get(&card.lemma).map(|d| d.len()).unwrap_or(0) + 1;
+            timings.push(Timing {
+                index,
+                r_at_review: r_now,
+                gap_days: last_review_at
+                    .get(&card.lemma)
+                    .map(|prev| (review_at - prev) as f64 / DAY_MS as f64),
+            });
+            last_review_at.insert(card.lemma.clone(), review_at);
             first_rating.entry(card.lemma.clone()).or_insert(rating);
             reviews.push(rev(&card.lemma, review_at + i as i64 * 20_000, rating));
             review_days.entry(card.lemma.clone()).or_default().push(day);
@@ -171,7 +195,16 @@ fn run(days: i64, tokens_per_day: usize, per_day: usize, vocab: usize) -> Outcom
         hard_return: 100.0 * hb as f64 / hn.max(1) as f64,
         hard_n: hn,
         introduced: review_days.len(),
+        timings,
     }
+}
+
+fn median(mut v: Vec<f64>) -> f64 {
+    if v.is_empty() {
+        return f64::NAN;
+    }
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    v[v.len() / 2]
 }
 
 #[test]
@@ -182,7 +215,52 @@ fn a_word_you_got_right_is_reviewed_again() {
         o.pass_return, o.pass_n, o.hard_return, o.hard_n, o.introduced
     );
 
+    // Does the SCHEDULE match the memory curve, or do words merely come back
+    // eventually? Reported by review index: an expanding gap with the card
+    // still reasonably retrievable when shown is what spaced repetition looks
+    // like; flat 40-day gaps at R near zero would be "returns, far too late".
+    println!("\n  review #   n   median R when shown   median gap since previous");
+    for idx in 1..=5usize {
+        let at: Vec<f64> =
+            o.timings.iter().filter(|t| t.index == idx).map(|t| t.r_at_review).collect();
+        if at.is_empty() {
+            continue;
+        }
+        let gaps: Vec<f64> =
+            o.timings.iter().filter(|t| t.index == idx).filter_map(|t| t.gap_days).collect();
+        let g = if gaps.is_empty() { f64::NAN } else { median(gaps) };
+        println!(
+            "  {:>8}  {:>4}   {:>18.3}   {:>21}",
+            idx,
+            at.len(),
+            median(at),
+            if g.is_nan() { "—".to_string() } else { format!("{g:.1} d") }
+        );
+    }
+    println!("  (0.9 = exactly due at FSRS's desired-retention line)\n");
+
     assert!(o.pass_n >= 100, "too few passed words to conclude anything (n={})", o.pass_n);
+
+    // Coming back is not enough — the schedule has to track the forgetting
+    // curve. Repeat reviews should land NEAR the desired-retention line: much
+    // below and the word was left to rot before being asked about, much above
+    // and the scheduler is churning cards it knows perfectly well.
+    //
+    // First reviews are excluded deliberately. A passively-heard word seeds at
+    // `passive_seed_stability` (0.02 d), so its retrievability collapses within
+    // hours and NO first review can land near the line. That is a property of
+    // the seed, not of selection.
+    let repeats: Vec<f64> =
+        o.timings.iter().filter(|t| t.index >= 2).map(|t| t.r_at_review).collect();
+    assert!(repeats.len() >= 100, "too few repeat reviews to judge timing");
+    let m = median(repeats);
+    assert!(
+        (0.70..=0.97).contains(&m),
+        "repeat reviews land at median retrievability {m:.3}; the desired-retention \
+         line is {DESIRED_RETENTION}. Below the band means words are left to decay \
+         before being asked about, above it means the scheduler is re-showing cards \
+         that were not at risk."
+    );
 
     // Production measured 6% and the pre-SV-45 rule scores 5% here. Anything
     // near that is the bug still present. The objective reached 64% when this
