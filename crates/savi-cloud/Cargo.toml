@@ -56,6 +56,14 @@ path = "src/bin/train_weights.rs"
 # fitting math in `train::` builds without the feature.
 required-features = ["postgres"]
 
+[[bin]]
+name = "train-encounter-model"
+path = "src/bin/train_encounter_model.rs"
+# SV-45's encounter-model fitter. Read-only against Postgres, like its SV-23
+# sibling; the pure fitting maths in `train::encounters` builds without the
+# feature and is unit-tested there.
+required-features = ["postgres"]
+
 [dev-dependencies]
 http-body-util = "0.1.3"
 tower = { version = "0.5.3", features = ["util"] }

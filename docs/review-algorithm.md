@@ -298,6 +298,21 @@ bounds; constant `r` is the conservative one, and the loss is asymmetric —
 under-trusting passive maintenance costs redundant reviews, over-trusting costs
 forgotten words. Revisit once the log passes 90 days.
 
+Refit with:
+
+```sh
+set -a && . crates/savi-cloud/.env && set +a
+cargo run --release -p savi-cloud --features postgres --bin train-encounter-model -- --lang es
+```
+
+Read-only, and it writes nothing: it prints the report and the JSON body, and a
+human commits `data/encounter_model.json`. Deliberately no `--write` — the
+horizon it can be fitted at is shorter than the horizon the objective consumes,
+so adopting a fit is a judgement call. The maths lives in
+`savi-cloud/src/train/encounters.rs` and is unit-tested on synthetic data it
+generated itself (parameter recovery, Poisson-vs-NB discrimination, and that
+the forecast never peeks at future volume).
+
 **`passive_efficacy` = 0.25, and it is a different quantity from the count.**
 The count forecast is roughly accurate (≈0.6 aggregate on the log). The *effect*
 is not: SV-23 measured observed recall **flat** across encounter counts (0–2:
