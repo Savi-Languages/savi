@@ -34,6 +34,7 @@
 
 pub mod cv;
 pub mod dataset;
+pub mod encounters;
 pub mod loss;
 pub mod optim;
 pub mod select;

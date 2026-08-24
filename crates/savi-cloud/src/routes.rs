@@ -1009,6 +1009,41 @@ pub async fn post_mark_known(
 /// streams into the modified-FSRS deck (docs/review-algorithm.md) and build
 /// the lemma-exclusion predicate (ES proper-noun heuristic; grammar words are
 /// already dropped by the analyzer's reportable-lemma filter).
+/// SV-45 scoring inputs, derived from the projections the caller already holds.
+///
+/// The reviewer ranks by expected comprehension gained, which needs two things
+/// the FSRS deck alone does not carry: what each word is WORTH to this learner,
+/// and how much passive exposure it gets anyway. Both come from the vocabulary
+/// aggregates that `projections` already folds beside the deck, so this costs
+/// one pass and no extra query.
+pub(crate) fn word_values(
+    lang: &str,
+    aggs: &std::collections::HashMap<String, savi_core::vocab::LemmaAgg>,
+) -> savi_core::wordvalue::WordValue {
+    savi_core::wordvalue::WordValue::from_aggregates(
+        lang,
+        aggs,
+        savi_core::wordvalue::DEFAULT_PRIOR_STRENGTH,
+    )
+}
+
+/// The learner's token rate — total exposures over the distinct days they have
+/// any. Turns a per-word occurrence RATE into an expected COUNT over the
+/// objective's horizon.
+///
+/// Averaged over days with activity rather than calendar days since signup: a
+/// fortnight away should not read as a permanent collapse in how much the
+/// learner watches, because the counterfactual it feeds ("will this word come
+/// back on its own?") is about their habit, not their last two weeks.
+pub(crate) fn tokens_per_day(
+    aggs: &std::collections::HashMap<String, savi_core::vocab::LemmaAgg>,
+) -> f64 {
+    let total: u64 = aggs.values().map(|a| a.exposures).sum();
+    let days: std::collections::HashSet<i64> =
+        aggs.values().flat_map(|a| a.exposure_days.iter().copied()).collect();
+    (total as f64 / days.len().max(1) as f64).max(1.0)
+}
+
 pub(crate) async fn review_deck(
     state: &Arc<AppState>,
     user: &str,
@@ -1422,7 +1457,13 @@ pub struct ReviewSessionResponse {
 pub struct SessionCardDto {
     lemma: String,
     direction: review::Direction,
+    /// Legacy score (SV-20), retained unchanged for wire compatibility.
+    /// **No longer the ranking key** — see `comprehension_gain`.
     urgency: f64,
+    /// SV-45: expected comprehension gained by reviewing this word now, and
+    /// the key the session is ordered by. Additive, so a client that ignores
+    /// it keeps parsing and simply gets a better-ordered session.
+    comprehension_gain: f64,
     /// SV-23: drawn by the exploration slice rather than by urgency. The client
     /// echoes it back as the rating's `selection` so the log records how the
     /// card was chosen. Serialized always (not skipped when false) — a client
@@ -1477,7 +1518,10 @@ pub struct SessionSenseDto {
     /// True when the label was AI-generated at session time because no stored
     /// label existed (bare-only history). Rating the card persists it.
     generated: bool,
+    /// Legacy score, retained for compatibility. Not the ranking key.
     urgency: f64,
+    /// SV-45: expected comprehension gained by reviewing this sense now.
+    comprehension_gain: f64,
     retrievability: f64,
 }
 
@@ -1537,6 +1581,8 @@ pub async fn get_review_session(
     // Session identity doubles as the vicinity-shuffle seed: same day + same
     // backlog → same session (deterministic), new day → fresh rotation.
     let seed = (now.div_euclid(86_400_000) as u64) ^ fxhash(&user);
+    let values = word_values(&lang, &projections.aggs);
+    let scoring = review::SessionScoring::new(&values, tokens_per_day(&projections.aggs));
     let cards = {
         let deck_ref = &deck;
         // The exploration slice (SV-23): 10% of the session is drawn uniformly
@@ -1552,12 +1598,23 @@ pub async fn get_review_session(
             throughput,
             seed,
             review::EXPLORATION_SHARE,
+            &scoring,
             |lemma| review::is_probable_proper_noun(deck_ref, lemma),
         )
     };
-    let (backlog_size, _) = review::urgency_histogram(&deck, mode, now, throughput, 1, |lemma| {
-        review::is_probable_proper_noun(&deck, lemma)
-    });
+    let (backlog_size, _) = review::urgency_histogram(
+        &deck,
+        mode,
+        now,
+        throughput,
+        1,
+        // `backlogSize` counts everything below the retention line; gating to
+        // due cards here would make it count the session, not the backlog.
+        &review::SessionScoring::new(&values, tokens_per_day(&projections.aggs))
+            .including_not_due(),
+        |lemma| {
+            review::is_probable_proper_noun(&deck, lemma)
+        });
 
     // Fallback gloss generation for senseless (bare-only) words.
     let mut dtos = Vec::with_capacity(cards.len());
@@ -1577,6 +1634,7 @@ pub async fn get_review_session(
                 gloss,
                 generated,
                 urgency: s.urgency,
+                comprehension_gain: s.comprehension_gain,
                 retrievability: s.retrievability,
             });
         }
@@ -1589,6 +1647,7 @@ pub async fn get_review_session(
             lemma: card.lemma,
             direction: card.direction,
             urgency: card.urgency,
+            comprehension_gain: card.comprehension_gain,
             exploration: card.exploration,
             senses,
             context: contexts.first().cloned(),
@@ -1677,8 +1736,13 @@ pub async fn get_review_overview(
     let now = savi_core::event::now_ms();
     let measured = deck.measured_throughput_per_day(now, THROUGHPUT_WINDOW_DAYS);
     let throughput = measured.unwrap_or(DEFAULT_THROUGHPUT);
+    let values = word_values(&lang, &projections.aggs);
+    let scoring = review::SessionScoring::new(&values, tokens_per_day(&projections.aggs));
+    // The histogram describes the whole backlog, so it must not apply the due
+    // gate either — the not-yet-due mass is most of the curve.
+    let scoring = scoring.including_not_due();
     let (backlog_size, histogram) =
-        review::urgency_histogram(&deck, mode, now, throughput, OVERVIEW_BINS, |lemma| {
+        review::urgency_histogram(&deck, mode, now, throughput, OVERVIEW_BINS, &scoring, |lemma| {
             review::is_probable_proper_noun(&deck, lemma)
         });
     // Clamped to `now`: a future "today" would count nothing and read as "you
@@ -1741,6 +1805,9 @@ pub struct WordListRow {
     /// which is why the column is nullable rather than 0 — "not reviewable"
     /// and "not urgent" are different facts.
     urgency: Option<f64>,
+    /// SV-45: expected comprehension gained by reviewing this word now — what
+    /// `sort=urgent` actually orders by. `null` on the same rows `urgency` is.
+    comprehension_gain: Option<f64>,
     /// When the weakest sense decays past the 0.9 retention line. Already past
     /// for a word in the backlog. `null` alongside a null `urgency`.
     due_at_ms: Option<i64>,
@@ -1819,10 +1886,19 @@ pub async fn get_words_list(
 
     let now = now_ms();
     let throughput = deck.throughput_per_day(now, THROUGHPUT_WINDOW_DAYS, DEFAULT_THROUGHPUT);
-    let standings =
-        review::word_standings(deck, review::Direction::Comprehension, now, throughput, |lemma| {
-            review::is_probable_proper_noun(deck, lemma)
-        });
+    let values = word_values(&lang, &projections.aggs);
+    let scoring = review::SessionScoring::new(&values, tokens_per_day(&projections.aggs));
+    // The list describes every tracked word, so it must NOT apply the session's
+    // due gate — a word that is not due still needs a row.
+    let scoring = scoring.including_not_due();
+    let standings = review::word_standings(
+        deck,
+        review::Direction::Comprehension,
+        now,
+        throughput,
+        &scoring,
+        |lemma| review::is_probable_proper_noun(deck, lemma),
+    );
     let proficiency = review::proficiency_map(deck, now);
     // The same read-time promotion the coverage chart applies, for the same
     // reason: buckets classify on explicit evidence only, so without it a word
@@ -1856,6 +1932,7 @@ pub async fn get_words_list(
                 },
                 proficiency: proficiency.get(&e.lemma).copied().unwrap_or(0.0),
                 urgency: standing.map(|s| s.urgency),
+                comprehension_gain: standing.map(|s| s.comprehension_gain),
                 stability: standing.map(|s| s.stability),
                 difficulty: standing.map(|s| s.difficulty),
                 retrievability: standing.map(|s| s.retrievability),
@@ -1876,9 +1953,13 @@ pub async fn get_words_list(
         let primary = match sort {
             // Unreviewable words sort last rather than first: `None` must not
             // masquerade as maximally urgent.
+            //
+            // SV-45: ordered by comprehension gain, the same key the flashcard
+            // queue ranks on. The parameter keeps its name — it means "most
+            // worth reviewing", which is still exactly what it selects.
             "urgent" => cmp_f(
-                a.urgency.unwrap_or(f64::NEG_INFINITY),
-                b.urgency.unwrap_or(f64::NEG_INFINITY),
+                a.comprehension_gain.unwrap_or(f64::NEG_INFINITY),
+                b.comprehension_gain.unwrap_or(f64::NEG_INFINITY),
             ),
             "proficiency" => cmp_f(b.proficiency, a.proficiency), // weakest first
             "recent" => b.last_seen_ms.cmp(&a.last_seen_ms),
@@ -2033,6 +2114,7 @@ mod rotation_tests {
             lemma: "mío".into(),
             direction: review::Direction::Comprehension,
             urgency: 1.0,
+            comprehension_gain: 0.5,
             exploration: false,
             senses: Vec::new(),
             context: contexts.first().cloned(),
@@ -2048,6 +2130,7 @@ mod rotation_tests {
             lemma: "mío".into(),
             direction: review::Direction::Comprehension,
             urgency: 1.0,
+            comprehension_gain: 0.5,
             exploration: false,
             senses: Vec::new(),
             context: None,

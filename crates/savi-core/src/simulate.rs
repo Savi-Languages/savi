@@ -23,9 +23,10 @@ use std::collections::HashSet;
 
 use crate::review::{
     apply_expected_review, apply_glossed_exposure, apply_watch_exposure, assemble_session,
-    known_lemmas, recall_probability, Deck, DepthWeights, Direction, ImplicitEffect, DAY_MS,
-    SENSE_CAP,
+    known_lemmas, recall_probability, Deck, DepthWeights, Direction, ImplicitEffect,
+    SessionScoring, DAY_MS, REVIEW_HORIZON_DAYS, SENSE_CAP,
 };
+use crate::wordvalue::{EncounterModel, WordValue, DEFAULT_PRIOR_STRENGTH};
 
 /// One episode's processed subtitle corpus, in season order.
 #[derive(Debug, Clone, PartialEq)]
@@ -160,6 +161,7 @@ fn watch_days(episodes: &[EpisodeCorpus], view_minutes_per_day: f64) -> Vec<u32>
 /// presentable sense and the fold's cross-direction production touch.
 fn simulate_review_session(
     deck: &mut Deck,
+    lang: &str,
     n: usize,
     t_d: i64,
     reviews_per_day: f64,
@@ -167,6 +169,32 @@ fn simulate_review_session(
     exclude_lemma: &impl Fn(&str) -> bool,
     weights: &DepthWeights,
 ) {
+    // SV-45: the reviewer ranks by expected comprehension gained, which needs
+    // per-word value. The deck stores OCCURRENCE counts, not exposure days, so
+    // this is the coarser of the two inputs `WordValue` accepts — acceptable
+    // here because the simulation models a scheduler rather than serving one,
+    // and noted so the difference from production is not silent.
+    let counts: std::collections::HashMap<String, u64> = deck
+        .cards
+        .iter()
+        .filter(|((_, d), _)| *d == Direction::Comprehension)
+        .map(|((lemma, _), cards)| (lemma.clone(), cards.exposure.values().sum::<u64>()))
+        .collect();
+    let values = WordValue::from_counts(lang, counts, DEFAULT_PRIOR_STRENGTH);
+    let scoring = SessionScoring {
+        values: &values,
+        // The corpus token rate the caller is simulating is not threaded down
+        // here; the trailing default the urgency model uses is close enough
+        // for a projection, and it is the same for every candidate so it
+        // cannot reorder them relative to one another by much.
+        tokens_per_day: reviews_per_day.max(0.1) * 100.0,
+        horizon_days: REVIEW_HORIZON_DAYS,
+        model: EncounterModel::default(),
+        weights: *weights,
+        // The simulation models a real sitting, so it inherits the session's
+        // due gate.
+        require_due: true,
+    };
     let session = assemble_session(
         deck,
         Direction::Comprehension,
@@ -175,9 +203,10 @@ fn simulate_review_session(
         reviews_per_day.max(0.1),
         day_seed,
         // No exploration: the simulation MODELS a scheduler rather than
-        // instrumenting one, and its projections should reflect pure urgency
+        // instrumenting one, and its projections should reflect pure ranked
         // selection.
         0.0,
+        &scoring,
         exclude_lemma,
     );
     let picks: Vec<(String, Vec<String>)> = session
@@ -208,6 +237,10 @@ fn simulate_review_session(
 /// claim credit for teaching character names.
 pub fn simulate_show(
     deck: &Deck,
+    // SV-45: the reviewer's ranking needs the language's frequency list as the
+    // prior on word value, so the simulation has to name it to keep selecting
+    // the way production does.
+    lang: &str,
     episodes: &[EpisodeCorpus],
     params: &SimParams,
     exclude_lemma: impl Fn(&str) -> bool,
@@ -246,6 +279,7 @@ pub fn simulate_show(
             for run in [&mut combined, &mut counterfactual] {
                 simulate_review_session(
                     run,
+                    lang,
                     n,
                     t_d,
                     params.reviews_per_day,
@@ -424,8 +458,8 @@ mod tests {
             ep(1, 45.0, &[("casa", 5), ("perro", 3), ("nuevo", 7)]),
             ep(2, 45.0, &[("casa", 2), ("lejos", 4)]),
         ];
-        let a = simulate_show(&deck, &eps, &params(10.0, 45.0), |_| false);
-        let b = simulate_show(&deck, &eps, &params(10.0, 45.0), |_| false);
+        let a = simulate_show(&deck, "es", &eps, &params(10.0, 45.0), |_| false);
+        let b = simulate_show(&deck, "es", &eps, &params(10.0, 45.0), |_| false);
         assert_eq!(a, b);
     }
 
@@ -437,7 +471,7 @@ mod tests {
         // (and the settle period, having no reviews, changes nothing).
         let deck = deck_with(&[("casi", 20.0, EPOCH - 20 * DAY_MS)]);
         let eps = vec![ep(1, 60.0, &[("casi", 1)])];
-        let out = simulate_show(&deck, &eps, &params(0.0, 60.0), |_| false);
+        let out = simulate_show(&deck, "es", &eps, &params(0.0, 60.0), |_| false);
         assert_eq!(out.gained.len(), 1, "gained: {:?}", out.gained);
         assert_eq!(out.gained[0].lemma, "casi");
         assert!(out.gained[0].end_stability_days >= 21.0);
@@ -453,7 +487,7 @@ mod tests {
         // reviews mature it in the combined run, and the counterfactual never
         // met it at all → a real, attributable gain.
         let eps = vec![ep(1, 45.0, &[("oscuridad", 3)])];
-        let out = simulate_show(&Deck::default(), &eps, &params(5.0, 60.0), |_| false);
+        let out = simulate_show(&Deck::default(), "es", &eps, &params(5.0, 60.0), |_| false);
         assert_eq!(out.sim_days, 1, "the viewing window itself is one day");
         assert_eq!(out.seeded, 1);
         assert_eq!(out.gained.len(), 1, "gained: {:?}", out.gained);
@@ -465,14 +499,14 @@ mod tests {
     fn seeded_counts_only_never_met_corpus_lemmas() {
         let deck = deck_with(&[("casa", 5.0, EPOCH - 2 * DAY_MS)]);
         let eps = vec![ep(1, 45.0, &[("casa", 2), ("nuevo", 1), ("lejos", 1)])];
-        let out = simulate_show(&deck, &eps, &params(0.0, 60.0), |_| false);
+        let out = simulate_show(&deck, "es", &eps, &params(0.0, 60.0), |_| false);
         assert_eq!(out.seeded, 2, "casa was already met; nuevo and lejos are new");
     }
 
     #[test]
     fn excluded_lemmas_do_not_count_as_seeded() {
         let eps = vec![ep(1, 45.0, &[("müller", 4)])];
-        let out = simulate_show(&Deck::default(), &eps, &params(0.0, 60.0), |l| l == "müller");
+        let out = simulate_show(&Deck::default(), "es", &eps, &params(0.0, 60.0), |l| l == "müller");
         assert_eq!(out.seeded, 0);
     }
 
@@ -483,7 +517,7 @@ mod tests {
         // attributable to the show.
         let deck = deck_with(&[("casi", 20.0, EPOCH - 20 * DAY_MS)]);
         let eps = vec![ep(1, 60.0, &[("casi", 1)])];
-        let out = simulate_show(&deck, &eps, &params(5.0, 60.0), |_| false);
+        let out = simulate_show(&deck, "es", &eps, &params(5.0, 60.0), |_| false);
         assert!(out.gained.is_empty(), "gained: {:?}", out.gained);
     }
 
@@ -492,7 +526,7 @@ mod tests {
         // A corpus of one never-met lemma: recall is 0 at watch time even
         // though watching then seeds and strengthens it.
         let eps = vec![ep(1, 30.0, &[("nuevo", 10)])];
-        let out = simulate_show(&Deck::default(), &eps, &params(0.0, 60.0), |_| false);
+        let out = simulate_show(&Deck::default(), "es", &eps, &params(0.0, 60.0), |_| false);
         assert_eq!(out.known_ratio, 0.0);
     }
 
@@ -500,7 +534,7 @@ mod tests {
     fn known_ratio_reflects_current_recall_of_met_words() {
         let deck = deck_with(&[("casa", 100.0, EPOCH - DAY_MS)]);
         let eps = vec![ep(1, 30.0, &[("casa", 10)])];
-        let out = simulate_show(&deck, &eps, &params(0.0, 60.0), |_| false);
+        let out = simulate_show(&deck, "es", &eps, &params(0.0, 60.0), |_| false);
         assert!(out.known_ratio > 0.95, "got {}", out.known_ratio);
     }
 
@@ -510,7 +544,7 @@ mod tests {
         // proper noun must not appear as a vocabulary gain or drag known-%.
         let deck = deck_with(&[("müller", 20.0, EPOCH - 20 * DAY_MS)]);
         let eps = vec![ep(1, 60.0, &[("müller", 1)])];
-        let out = simulate_show(&deck, &eps, &params(0.0, 60.0), |l| l == "müller");
+        let out = simulate_show(&deck, "es", &eps, &params(0.0, 60.0), |l| l == "müller");
         assert!(out.gained.is_empty());
         assert_eq!(out.known_ratio, 0.0, "excluded tokens leave the accumulator empty");
     }
@@ -523,7 +557,7 @@ mod tests {
         let mut e2 = ep(2, 25.0, &[("casa", 1)]);
         e2.token_count = 200;
         e2.speaking_ms = 80_000;
-        let out = simulate_show(&Deck::default(), &[e1, e2], &params(0.0, 60.0), |_| false);
+        let out = simulate_show(&Deck::default(), "es", &[e1, e2], &params(0.0, 60.0), |_| false);
         assert_eq!(out.token_count, 500);
         assert_eq!(out.speaking_ms, 200_000);
         // 500 tokens over 200s of speech = 150 words/min.
@@ -534,7 +568,7 @@ mod tests {
 
     #[test]
     fn empty_corpus_yields_a_zeroed_outcome() {
-        let out = simulate_show(&Deck::default(), &[], &params(10.0, 60.0), |_| false);
+        let out = simulate_show(&Deck::default(), "es", &[], &params(10.0, 60.0), |_| false);
         assert_eq!(out.sim_days, 0);
         assert_eq!(out.known_ratio, 0.0);
         assert!(out.gained.is_empty());
@@ -554,8 +588,8 @@ mod tests {
         let eps = vec![ep(1, 30.0, &[("raro", 1)]), ep(2, 30.0, &[("raro", 1)])];
         let mut glossed_params = params(0.0, 30.0);
         glossed_params.watch_glossed = true;
-        let glossed = simulate_show(&deck, &eps, &glossed_params, |_| false);
-        let bare = simulate_show(&deck, &eps, &params(0.0, 30.0), |_| false);
+        let glossed = simulate_show(&deck, "es", &eps, &glossed_params, |_| false);
+        let bare = simulate_show(&deck, "es", &eps, &params(0.0, 30.0), |_| false);
         assert!(
             glossed.known_ratio > bare.known_ratio,
             "glossed {} vs bare {}",
@@ -572,8 +606,8 @@ mod tests {
         let eps = vec![ep(1, 60.0, &[("casi", 1)])];
         let mut glossed_params = params(0.0, 60.0);
         glossed_params.watch_glossed = true;
-        let glossed = simulate_show(&deck, &eps, &glossed_params, |_| false);
-        let bare = simulate_show(&deck, &eps, &params(0.0, 60.0), |_| false);
+        let glossed = simulate_show(&deck, "es", &eps, &glossed_params, |_| false);
+        let bare = simulate_show(&deck, "es", &eps, &params(0.0, 60.0), |_| false);
         assert_eq!(glossed, bare);
     }
 }

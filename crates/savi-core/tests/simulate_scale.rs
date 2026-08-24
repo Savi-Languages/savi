@@ -94,7 +94,7 @@ fn dogfood_scale_timing() {
         seed: 42,
     };
     let started = Instant::now();
-    let outcome = simulate_show(&deck, &episodes, &params, |_| false);
+    let outcome = simulate_show(&deck, "es", &episodes, &params, |_| false);
     println!(
         "simulate_show: {:?}  (sim_days {}, seeded {}, gained {}, known {:.3})",
         started.elapsed(),
