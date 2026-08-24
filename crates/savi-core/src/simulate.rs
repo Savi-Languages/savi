@@ -191,6 +191,9 @@ fn simulate_review_session(
         horizon_days: REVIEW_HORIZON_DAYS,
         model: EncounterModel::default(),
         weights: *weights,
+        // The simulation models a real sitting, so it inherits the session's
+        // due gate.
+        require_due: true,
     };
     let session = assemble_session(
         deck,

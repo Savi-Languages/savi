@@ -70,6 +70,8 @@ struct Timing {
     r_at_review: f64,
     /// Days since the previous review of the same card (`None` for the first).
     gap_days: Option<f64>,
+    /// Drawn by the exploration slice rather than ranked to the top.
+    exploration: bool,
 }
 
 struct Outcome {
@@ -153,6 +155,7 @@ fn run(days: i64, tokens_per_day: usize, per_day: usize, vocab: usize) -> Outcom
             let index = review_days.get(&card.lemma).map(|d| d.len()).unwrap_or(0) + 1;
             timings.push(Timing {
                 index,
+                exploration: card.exploration,
                 r_at_review: r_now,
                 gap_days: last_review_at
                     .get(&card.lemma)
@@ -239,6 +242,54 @@ fn a_word_you_got_right_is_reviewed_again() {
     }
     println!("  (0.9 = exactly due at FSRS's desired-retention line)\n");
 
+    // Who are the cards the learner would call a waste of time?
+    let total = o.timings.len();
+    let known: Vec<&Timing> =
+        o.timings.iter().filter(|t| t.r_at_review >= DESIRED_RETENTION).collect();
+    let known_expl = known.iter().filter(|t| t.exploration).count();
+    let expl_total = o.timings.iter().filter(|t| t.exploration).count();
+    println!(
+        "  cards shown at R >= 0.9 (already known): {}/{} = {:.1}% of all slots",
+        known.len(),
+        total,
+        100.0 * known.len() as f64 / total as f64
+    );
+    println!(
+        "    of those, drawn by the EXPLORATION slice: {}/{} ({:.0}%)",
+        known_expl,
+        known.len(),
+        100.0 * known_expl as f64 / known.len().max(1) as f64
+    );
+    println!(
+        "    exploration is {:.1}% of all slots; ranked-half known cards: {}",
+        100.0 * expl_total as f64 / total as f64,
+        known.len() - known_expl
+    );
+    let very: Vec<&Timing> = o.timings.iter().filter(|t| t.r_at_review >= 0.99).collect();
+    println!(
+        "  cards shown at R >= 0.99 (near-certain): {} ({:.1}%), {} of them exploration\n",
+        very.len(),
+        100.0 * very.len() as f64 / total as f64,
+        very.iter().filter(|t| t.exploration).count()
+    );
+
+    // The due gate: nothing the RANKED half shows may already be above the
+    // retention line. Exploration is exempt on purpose — SV-23 draws it
+    // uniformly including words the model is confident about, because those
+    // are precisely the beliefs ranked selection would never test.
+    let early: Vec<&Timing> = o
+        .timings
+        .iter()
+        .filter(|t| !t.exploration && t.r_at_review >= DESIRED_RETENTION)
+        .collect();
+    assert!(
+        early.is_empty(),
+        "{} ranked cards were shown while still above the {DESIRED_RETENTION} retention \
+         line — the learner was in no danger of forgetting them, and FSRS grants less \
+         stability the earlier a card is reviewed, so this wastes the slot twice",
+        early.len()
+    );
+
     assert!(o.pass_n >= 100, "too few passed words to conclude anything (n={})", o.pass_n);
 
     // Coming back is not enough — the schedule has to track the forgetting
@@ -284,4 +335,66 @@ fn a_word_you_got_right_is_reviewed_again() {
          hard words to chase cheap gains",
         o.hard_return
     );
+}
+
+/// The due gate's edge case: when nothing is at risk, the session is SHORT.
+///
+/// Worth pinning because the alternative — topping the session back up with
+/// not-yet-due cards to hit the requested size — is the tempting fix and the
+/// wrong one. "Nothing is due" is a true and useful answer, and padding it
+/// would reintroduce exactly the early reviews the gate exists to remove.
+#[test]
+fn a_deck_with_nothing_due_yields_a_short_session_rather_than_filler() {
+    let now = START + 400 * DAY_MS;
+    let mut encounters = Vec::new();
+    let mut reviews = Vec::new();
+    for i in 0..30 {
+        let lemma = format!("w{i:03}");
+        encounters.push(enc(&lemma, now - 300 * DAY_MS + i as i64 * 1000));
+        // Reviewed repeatedly, ending moments ago: every card sits at R ~ 1.
+        for k in 0..4 {
+            reviews.push(rev(&lemma, now - (3 - k) * 60_000 - i as i64 * 1000, 3));
+        }
+    }
+    let deck = Deck::fold("es", &encounters, &reviews, DepthWeights::default(), |e| {
+        Some(e.surface.clone())
+    });
+    let counts: HashMap<String, u64> = deck
+        .cards
+        .iter()
+        .filter(|((_, d), _)| *d == Direction::Comprehension)
+        .map(|((l, _), c)| (l.clone(), c.exposure.values().sum::<u64>().max(1)))
+        .collect();
+    let values = WordValue::from_counts("es", counts, DEFAULT_PRIOR_STRENGTH);
+
+    // Exploration off, so this measures the ranked half alone.
+    let session = assemble_session(
+        &deck,
+        Direction::Comprehension,
+        20,
+        now,
+        20.0,
+        7,
+        0.0,
+        &SessionScoring::new(&values, 200.0),
+        |_| false,
+    );
+    assert!(
+        session.is_empty(),
+        "every card was reviewed seconds ago and is at R ~ 1, so nothing is due; \
+         got {} cards instead",
+        session.len()
+    );
+
+    // And the same deck must still be fully DESCRIBED — the word list shows
+    // every word whether or not it is due.
+    let standings = savi_core::review::word_standings(
+        &deck,
+        Direction::Comprehension,
+        now,
+        20.0,
+        &SessionScoring::new(&values, 200.0).including_not_due(),
+        |_| false,
+    );
+    assert_eq!(standings.len(), 30, "the word list must not inherit the session's due gate");
 }

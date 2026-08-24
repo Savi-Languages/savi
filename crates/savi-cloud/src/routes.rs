@@ -1602,8 +1602,17 @@ pub async fn get_review_session(
             |lemma| review::is_probable_proper_noun(deck_ref, lemma),
         )
     };
-    let (backlog_size, _) =
-        review::urgency_histogram(&deck, mode, now, throughput, 1, &scoring, |lemma| {
+    let (backlog_size, _) = review::urgency_histogram(
+        &deck,
+        mode,
+        now,
+        throughput,
+        1,
+        // `backlogSize` counts everything below the retention line; gating to
+        // due cards here would make it count the session, not the backlog.
+        &review::SessionScoring::new(&values, tokens_per_day(&projections.aggs))
+            .including_not_due(),
+        |lemma| {
             review::is_probable_proper_noun(&deck, lemma)
         });
 
@@ -1729,6 +1738,9 @@ pub async fn get_review_overview(
     let throughput = measured.unwrap_or(DEFAULT_THROUGHPUT);
     let values = word_values(&lang, &projections.aggs);
     let scoring = review::SessionScoring::new(&values, tokens_per_day(&projections.aggs));
+    // The histogram describes the whole backlog, so it must not apply the due
+    // gate either — the not-yet-due mass is most of the curve.
+    let scoring = scoring.including_not_due();
     let (backlog_size, histogram) =
         review::urgency_histogram(&deck, mode, now, throughput, OVERVIEW_BINS, &scoring, |lemma| {
             review::is_probable_proper_noun(&deck, lemma)
@@ -1876,6 +1888,9 @@ pub async fn get_words_list(
     let throughput = deck.throughput_per_day(now, THROUGHPUT_WINDOW_DAYS, DEFAULT_THROUGHPUT);
     let values = word_values(&lang, &projections.aggs);
     let scoring = review::SessionScoring::new(&values, tokens_per_day(&projections.aggs));
+    // The list describes every tracked word, so it must NOT apply the session's
+    // due gate — a word that is not due still needs a row.
+    let scoring = scoring.including_not_due();
     let standings = review::word_standings(
         deck,
         review::Direction::Comprehension,

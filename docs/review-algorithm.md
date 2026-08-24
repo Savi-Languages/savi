@@ -195,6 +195,9 @@ word for having a large gain; multiplication zeroes correctly on both sides.
 - Word score = max over its presentable senses. Selection takes the top-N;
   candidates within ±5% of the cutoff are seed-shuffled (per user+day) so
   near-ties rotate instead of starving.
+- **A due gate sits in front of the ranked half** (`SessionScoring::require_due`,
+  Anki's rule): a word whose every presentable sense is still at or above
+  [`DESIRED_RETENTION`] is not at risk, and does not enter. See below.
 - **`p_w` is a Bayesian posterior** (`wordvalue::WordValue`): a Dirichlet prior
   from the static frequency list, updated by the learner's own **distinct
   exposure days**. `p̂_w = (m·q_w + c_w)/(m + n)`, `m` = 10,000 pseudo-tokens.
@@ -272,6 +275,50 @@ Two things the table says that are worth stating plainly:
   than one of a rare word, so slots go to keeping valuable words sharp instead
   of pushing every card to its longest interval. The cost is slightly more
   reviews per word, spent on the words carrying comprehension.
+
+### Why a due gate as well as the score
+
+The objective already scores a not-yet-due card low — there is little
+retrievability left to gain. What it does not do is score it **zero**: gain is
+multiplied by the word's value, so a very frequent word with a tiny gain can
+still outrank a rare word with a large one. Measured over a 90-day simulation,
+that put **27% of every session** into cards at R ≥ 0.9 — and 432 of those 486
+slots came from the ranked half, not from the exploration slice. Time the
+learner correctly experiences as waste.
+
+A hard gate rather than a scoring tweak, because "not due" is a constraint and
+not a preference: reviewing early also *harms* the schedule, since FSRS grants
+less stability the higher retrievability was when the card was shown. With it:
+
+| | without gate | with gate |
+| --- | --- | --- |
+| slots on cards at R ≥ 0.9 | 27.0% | **3.0%** |
+| …from the ranked half | 432 | **0** |
+| …from the exploration slice | 54 | 54 |
+
+**The exploration slice is deliberately exempt.** SV-23 draws it uniformly
+*including* words the model is confident about, precisely because those are the
+beliefs ranked selection would never test; gating it would restore the closed
+loop it exists to break. So a session still contains the occasional word you
+know well — measured at 3% of slots, all of it exploration — and that is the
+slice working, not the gate failing.
+
+Two consequences worth stating:
+
+- **`word_standings` and `urgency_histogram` must NOT gate**
+  (`SessionScoring::including_not_due`). They describe every candidate rather
+  than choosing between them: the word list needs a row for a word that is not
+  due, and the not-yet-due mass is most of the backlog curve.
+- **When nothing is due the session is SHORT**, not padded. Topping it back up
+  to the requested size is the tempting fix and the wrong one — it would
+  reintroduce exactly the early reviews the gate removes.
+  `a_deck_with_nothing_due_yields_a_short_session_rather_than_filler` pins it.
+
+The cost is real but small: PASS-return moves 88% → 76% (against 5% for the rule
+being replaced), because a card whose stability has grown past the horizon no
+longer returns inside it. Those cards are genuinely not at risk. Intervals also
+expand further once early reviews stop (the 4th-review gap moves 6 → 8 days),
+which is the spacing effect being allowed to work.
 
 ### Why the value term is not optional
 

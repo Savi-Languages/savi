@@ -1638,6 +1638,29 @@ pub struct SessionScoring<'a> {
     pub horizon_days: f64,
     pub model: EncounterModel,
     pub weights: DepthWeights,
+    /// Drop cards that are not yet DUE from the ranked half — Anki's rule,
+    /// `retrievability >= DESIRED_RETENTION` means "not at risk yet".
+    ///
+    /// The objective already scores such a card low, because there is little
+    /// retrievability left to gain. What it does not do is score it ZERO: gain
+    /// is multiplied by the word's value, so a very frequent word with a tiny
+    /// gain can still outrank a rare word with a large one. Measured, that put
+    /// **24% of every session** into cards the learner was in no danger of
+    /// forgetting — time they experience, correctly, as waste.
+    ///
+    /// A hard gate rather than a scoring tweak because "not due" is a
+    /// constraint, not a preference: reviewing early also *harms* the schedule,
+    /// since FSRS grants less stability the higher retrievability was.
+    ///
+    /// **The exploration slice is deliberately exempt** (it is partitioned off
+    /// before this applies). SV-23 draws it uniformly *including* words the
+    /// model is confident about, precisely because those are the beliefs no
+    /// ranked selection would ever test. Gating it would restore the closed
+    /// loop that slice exists to break.
+    ///
+    /// `false` for callers that must describe every candidate rather than
+    /// choose between them — the word list and the backlog histogram.
+    pub require_due: bool,
 }
 
 impl<'a> SessionScoring<'a> {
@@ -1650,7 +1673,16 @@ impl<'a> SessionScoring<'a> {
             horizon_days: REVIEW_HORIZON_DAYS,
             model: EncounterModel::default(),
             weights: DepthWeights::default(),
+            require_due: true,
         }
+    }
+
+    /// Rank every candidate, due or not. For the word list and the backlog
+    /// histogram, which must cover the whole vocabulary rather than pick from
+    /// it. Never for a session.
+    pub fn including_not_due(mut self) -> Self {
+        self.require_due = false;
+        self
     }
 }
 
@@ -1972,6 +2004,16 @@ pub fn assemble_session(
             c.exploration = false;
         }
     }
+    // Anki's due gate, applied to the ranked half ONLY — the exploration slice
+    // was partitioned off above and keeps its full pool by design.
+    //
+    // A word is due when any presentable sense has decayed past
+    // `DESIRED_RETENTION`; a word every sense of which is still above it is not
+    // at risk, and showing it spends a slot to gain almost nothing.
+    if scoring.require_due {
+        candidates.retain(|c| c.senses.iter().any(|s| s.retrievability < DESIRED_RETENTION));
+    }
+
     // The urgency half fills what the exploration slice did not claim.
     let size = size.saturating_sub(explore.len());
 
@@ -2469,7 +2511,15 @@ mod tests {
         exclude: impl Fn(&str) -> bool,
     ) -> HashMap<String, WordStanding> {
         let values = values_for(deck);
-        word_standings(deck, direction, now_ms, throughput, &SessionScoring::new(&values, 200.0), exclude)
+        // Describes every candidate, so no due gate — same as the word list.
+        word_standings(
+            deck,
+            direction,
+            now_ms,
+            throughput,
+            &SessionScoring::new(&values, 200.0).including_not_due(),
+            exclude,
+        )
     }
 
     fn histogram(
@@ -2481,13 +2531,14 @@ mod tests {
         exclude: impl Fn(&str) -> bool,
     ) -> (usize, Vec<UrgencyBin>) {
         let values = values_for(deck);
+        // Describes the whole backlog, so no due gate — same as the overview.
         urgency_histogram(
             deck,
             direction,
             now_ms,
             throughput,
             bins,
-            &SessionScoring::new(&values, 200.0),
+            &SessionScoring::new(&values, 200.0).including_not_due(),
             exclude,
         )
     }
@@ -2994,7 +3045,7 @@ mod tests {
     }
 
     #[test]
-    fn session_selects_top_urgency_and_respects_size() {
+    fn session_selects_the_top_ranked_and_respects_size() {
         let mut encounters = Vec::new();
         // 10 words hovered at staggered ages → distinct urgencies.
         for i in 0..10 {
@@ -3006,7 +3057,12 @@ mod tests {
             ));
         }
         let deck = Deck::fold("es", &encounters, &[], w(), identity);
-        let now = 40 * DAY_MS;
+        // EPOCH-relative: `enc` stamps `EPOCH + at`, so a bare `40 * DAY_MS`
+        // puts "now" decades BEFORE the cards. `retrievability` clamps elapsed
+        // at zero, so every card read as R = 1.0 — perfectly known, nothing
+        // due. Harmless while selection ignored due-ness; the SV-45 due gate
+        // turned it into an empty session.
+        let now = EPOCH + 40 * DAY_MS;
         let session = session(&deck, Direction::Comprehension, 5, now, 20.0, 42, 0.0, |_| false);
         assert_eq!(session.len(), 5);
         // All selected are comprehension cards with 1 sense each.
@@ -3222,9 +3278,12 @@ mod tests {
         let deck = Deck::fold("es", &encounters, &[], w(), identity);
         assert!(is_probable_proper_noun(&deck, "elena"));
         assert!(!is_probable_proper_noun(&deck, "nube"));
-        let session = session(&deck, Direction::Comprehension, 10, 10 * DAY_MS, 20.0, 1, 0.0, |l| {
-            is_probable_proper_noun(&deck, l)
-        });
+        // EPOCH-relative, for the reason spelled out in
+        // `session_selects_the_top_ranked_and_respects_size`.
+        let session =
+            session(&deck, Direction::Comprehension, 10, EPOCH + 10 * DAY_MS, 20.0, 1, 0.0, |l| {
+                is_probable_proper_noun(&deck, l)
+            });
         assert!(session.iter().all(|c| c.lemma != "elena"));
         assert!(session.iter().any(|c| c.lemma == "nube"));
     }
