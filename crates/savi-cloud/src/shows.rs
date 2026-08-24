@@ -1019,9 +1019,12 @@ pub async fn post_simulate(
         .collect();
 
     // CPU-bound double run off the async runtime.
+    // SV-45: the reviewer's ranking needs the language, for the frequency-list
+    // prior on word value.
+    let sim_lang = body.lang.clone();
     let sim_started = std::time::Instant::now();
     let outcome = tokio::task::spawn_blocking(move || {
-        savi_core::simulate::simulate_show(&deck.deck, &episodes, &params, |lemma| {
+        savi_core::simulate::simulate_show(&deck.deck, &sim_lang, &episodes, &params, |lemma| {
             corpus_names.contains(lemma)
                 || savi_core::review::is_probable_proper_noun(&deck.deck, lemma)
         })

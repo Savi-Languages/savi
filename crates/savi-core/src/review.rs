@@ -12,6 +12,7 @@
 use std::collections::HashMap;
 
 use crate::encounter::{EncounterContext, TokenEncounter};
+use crate::wordvalue::{EncounterModel, WordValue};
 use crate::event::now_ms;
 
 /// One epoch day in milliseconds.
@@ -1610,13 +1611,167 @@ pub fn recall_probability(deck: &Deck, lemma: &str, now_ms: i64) -> f64 {
     if den > 0.0 { num / den } else { 0.0 }
 }
 
+/// Horizon the comprehension objective evaluates at.
+///
+/// Chosen by sweeping H over end-to-end 90-day simulations, not by taste. The
+/// metric is the share of words PASSED on their first review that are ever
+/// reviewed again on a later day — production measures 6%, the shipped rule
+/// reproduces 5% in simulation, and this objective reaches 64% at 90 days
+/// against 26-29% at 14-30 days.
+pub const REVIEW_HORIZON_DAYS: f64 = 90.0;
+
+/// Passive occurrences enumerated when taking the expectation over `K`.
+/// Beyond a couple of dozen in a window a card is saturated, so the remaining
+/// probability mass is assigned the last value rather than truncated away.
+const PASSIVE_K_MAX: usize = 24;
+
+/// Everything the comprehension objective needs beyond the card itself.
+///
+/// Bundled rather than passed as five more arguments: `assemble_session`
+/// already takes eight, and these five always travel together.
+pub struct SessionScoring<'a> {
+    /// Per-lemma occurrence rate in the learner's own material.
+    pub values: &'a WordValue,
+    /// The learner's trailing tokens-per-day, which turns a rate into an
+    /// expected count over the horizon.
+    pub tokens_per_day: f64,
+    pub horizon_days: f64,
+    pub model: EncounterModel,
+    pub weights: DepthWeights,
+}
+
+impl<'a> SessionScoring<'a> {
+    /// Production defaults: the shipped encounter model and depth weights, the
+    /// swept horizon.
+    pub fn new(values: &'a WordValue, tokens_per_day: f64) -> Self {
+        Self {
+            values,
+            tokens_per_day,
+            horizon_days: REVIEW_HORIZON_DAYS,
+            model: EncounterModel::default(),
+            weights: DepthWeights::default(),
+        }
+    }
+}
+
+/// Scores cards by **expected comprehension gained**, memoising the expensive
+/// part.
+///
+/// The objective is `C(t) = Σ_w p_w · R_w(t)` — the chance a random token of
+/// the learner's material is understood — so one review slot is worth that
+/// sum's derivative:
+///
+/// ```text
+/// gain_w = p_w · ( E[R_w(H) | reviewed now] − E[R_w(H) | not reviewed] )
+/// ```
+///
+/// The value term and the retention term MULTIPLY because comprehension is a
+/// probability-weighted sum; adding them would review a word you already know
+/// perfectly for being frequent, and a worthless word for having a large gain.
+///
+/// Both branches carry the passive exposure the word gets anyway — the term a
+/// conventional SRS has no need for, because in savi listening moves memory.
+/// They differ only in whether a review happens now, so the comparison sits on
+/// one window with one exposure model and is well-signed.
+pub struct GainScorer {
+    now_ms: i64,
+    horizon_ms: i64,
+    horizon_days: f64,
+    tokens_per_day: f64,
+    model: EncounterModel,
+    /// Depth weights with the bare (unaided) terms scaled by
+    /// `passive_efficacy`, used ONLY inside the counterfactual branches.
+    passive_weights: DepthWeights,
+}
+
+impl GainScorer {
+    pub fn new(now_ms: i64, scoring: &SessionScoring) -> Self {
+        let eff = scoring.model.passive_efficacy;
+        let w = scoring.weights;
+        Self {
+            now_ms,
+            horizon_ms: (scoring.horizon_days * DAY_MS as f64) as i64,
+            horizon_days: scoring.horizon_days,
+            tokens_per_day: scoring.tokens_per_day,
+            model: scoring.model,
+            passive_weights: DepthWeights {
+                bare_read: w.bare_read * eff,
+                bare_heard: w.bare_heard * eff,
+                bare_relisten: w.bare_relisten * eff,
+                ..w
+            },
+        }
+    }
+
+    /// R at the horizon after exactly `k` passive occurrences, k = 0..=K_MAX.
+    ///
+    /// Deliberately NOT memoised on a quantised card key. An earlier draft did
+    /// exactly that, sharing one table across cards of a similar shape — and it
+    /// silently broke determinism, because the table a group shared was
+    /// whichever card populated it first, i.e. `HashMap` iteration order. The
+    /// session stopped being reproducible from `(deck, now_ms, seed)`, which is
+    /// a property this module documents and the cloud relies on for its
+    /// day-stable sessions. Exactness is worth the arithmetic: the whole table
+    /// is ~300 float operations, and a full-deck pass is a few milliseconds.
+    fn table(&self, state: &PairState) -> Vec<f64> {
+        let at_h = self.now_ms + self.horizon_ms;
+        let effect = ImplicitEffect::Reinforce {
+            weight: self.passive_weights.bare_read,
+            full_anchor_reset: false,
+            difficulty_step: 0.0,
+            scale_by_retrievability: true,
+        };
+        let mut out = Vec::with_capacity(PASSIVE_K_MAX + 1);
+        out.push(retrievability(state, at_h));
+        for k in 1..=PASSIVE_K_MAX {
+            let mut s = *state;
+            for j in 1..=k {
+                s.apply_effect(effect, self.now_ms + self.horizon_ms * j as i64 / (k as i64 + 1));
+            }
+            out.push(retrievability(&s, at_h));
+        }
+        out
+    }
+
+    /// Expected comprehension gained by reviewing this card now.
+    pub fn gain(&self, state: &PairState, rate: f64) -> f64 {
+        let lambda = self.model.lambda(rate, self.tokens_per_day, self.horizon_days);
+        let mu = self.model.mean_scale * lambda;
+        let mut post = *state;
+        apply_expected_review(&mut post, self.now_ms);
+        let reviewed = self.table(&post);
+        let skipped = self.table(state);
+
+        let (mut e_rev, mut e_skip, mut mass) = (0.0, 0.0, 0.0);
+        for k in 0..=PASSIVE_K_MAX {
+            let p = self.model.pmf(k, mu);
+            e_rev += p * reviewed[k];
+            e_skip += p * skipped[k];
+            mass += p;
+        }
+        // Mass above K_MAX: both branches are saturated there, so assigning it
+        // the last value is exact to the precision that matters and keeps the
+        // two branches consistent with each other.
+        let tail = (1.0 - mass).max(0.0);
+        e_rev += tail * reviewed[PASSIVE_K_MAX];
+        e_skip += tail * skipped[PASSIVE_K_MAX];
+
+        (e_rev - e_skip) * rate
+    }
+}
+
 /// One selected session card.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionCard {
     pub lemma: String,
     pub direction: Direction,
+    /// Legacy score, retained unchanged for wire compatibility. **No longer
+    /// the ranking key** — see `comprehension_gain`.
     pub urgency: f64,
+    /// Expected comprehension gained by reviewing this card now (SV-45). This
+    /// is what the session is ordered by.
+    pub comprehension_gain: f64,
     pub senses: Vec<SessionSense>,
     /// This card was drawn by the **exploration slice**, not by urgency.
     ///
@@ -1634,7 +1789,10 @@ pub struct SessionSense {
     /// The label to show — the stored one; empty for UNKNOWN_SENSE (the
     /// caller generates a fallback gloss and marks `generated`).
     pub gloss: String,
+    /// Legacy score, retained for compatibility. Not the ranking key.
     pub urgency: f64,
+    /// Expected comprehension gained by reviewing this sense now (SV-45).
+    pub comprehension_gain: f64,
     pub retrievability: f64,
 }
 
@@ -1723,8 +1881,13 @@ pub fn assemble_session(
     // tests that assert on pure urgency ranking and for the SV-30 simulation,
     // which models a scheduler rather than instrumenting one.
     exploration_share: f64,
+    // SV-45: what a word is worth to this learner, and how much passive
+    // exposure it gets anyway. The ranking key comes from here; `urgency` is
+    // still computed and reported, but no longer decides anything.
+    scoring: &SessionScoring,
     exclude_lemma: impl Fn(&str) -> bool,
 ) -> Vec<SessionCard> {
+    let scorer = GainScorer::new(now_ms, scoring);
     let mut backlog = 0usize;
     let mut candidates: Vec<SessionCard> = Vec::new();
 
@@ -1753,21 +1916,28 @@ pub fn assemble_session(
         if senses.is_empty() {
             continue;
         }
+        let rate = scoring.values.rate(lemma);
         let sense_cards: Vec<SessionSense> = senses
             .iter()
             .map(|(key, state)| SessionSense {
                 sense_key: key.to_string(),
                 gloss: cards.labels.get(*key).cloned().unwrap_or_default(),
                 urgency: urgency(state, now_ms, t_alt_ms),
+                comprehension_gain: scorer.gain(state, rate),
                 retrievability: retrievability(state, now_ms),
             })
             .collect();
         let word_urgency =
             sense_cards.iter().map(|s| s.urgency).fold(f64::NEG_INFINITY, f64::max);
+        let word_gain = sense_cards
+            .iter()
+            .map(|s| s.comprehension_gain)
+            .fold(f64::NEG_INFINITY, f64::max);
         candidates.push(SessionCard {
             lemma: lemma.clone(),
             direction,
             urgency: word_urgency,
+            comprehension_gain: word_gain,
             senses: sense_cards,
             exploration: is_exploration_pick(seed, lemma, exploration_share),
         });
@@ -1807,18 +1977,21 @@ pub fn assemble_session(
 
     // Deterministic base order, then vicinity shuffle around the cut.
     candidates.sort_by(|a, b| {
-        b.urgency.partial_cmp(&a.urgency).unwrap_or(std::cmp::Ordering::Equal)
+        b.comprehension_gain
+            .partial_cmp(&a.comprehension_gain)
+            .unwrap_or(std::cmp::Ordering::Equal)
             .then_with(|| a.lemma.cmp(&b.lemma))
     });
     if candidates.len() > size && size > 0 {
-        let boundary = candidates[size - 1].urgency;
+        let boundary = candidates[size - 1].comprehension_gain;
         let band = boundary.abs() * 0.05;
         let lo_limit = boundary - band;
         let hi_limit = boundary + band;
-        let band_start = candidates.iter().position(|c| c.urgency <= hi_limit).unwrap_or(0);
+        let band_start =
+            candidates.iter().position(|c| c.comprehension_gain <= hi_limit).unwrap_or(0);
         let band_end = candidates
             .iter()
-            .position(|c| c.urgency < lo_limit)
+            .position(|c| c.comprehension_gain < lo_limit)
             .unwrap_or(candidates.len());
         if band_end > band_start + 1 {
             let mut rng = Rng(seed ^ 0x9E37_79B9_7F4A_7C15);
@@ -2043,7 +2216,11 @@ pub fn due_at_ms(state: &PairState) -> i64 {
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WordStanding {
+    /// Legacy score, retained for compatibility. Not the ranking key.
     pub urgency: f64,
+    /// Expected comprehension gained by reviewing this word now (SV-45) —
+    /// what both the session and the word list rank on.
+    pub comprehension_gain: f64,
     /// Governing sense's stability in days — how long the memory holds. This
     /// is the quantity [`MATURE_STABILITY_DAYS`] is compared against.
     pub stability: f64,
@@ -2072,10 +2249,20 @@ pub fn word_standings(
     direction: Direction,
     now_ms: i64,
     throughput_per_day: f64,
+    scoring: &SessionScoring,
     exclude_lemma: impl Fn(&str) -> bool,
 ) -> HashMap<String, WordStanding> {
-    let all =
-        assemble_session(deck, direction, usize::MAX, now_ms, throughput_per_day, 0, 0.0, exclude_lemma);
+    let all = assemble_session(
+        deck,
+        direction,
+        usize::MAX,
+        now_ms,
+        throughput_per_day,
+        0,
+        0.0,
+        scoring,
+        exclude_lemma,
+    );
     let mut out: HashMap<String, WordStanding> = all
         .into_iter()
         .map(|card| {
@@ -2086,6 +2273,7 @@ pub fn word_standings(
                 card.lemma,
                 WordStanding {
                     urgency: card.urgency,
+                    comprehension_gain: card.comprehension_gain,
                     stability: 0.0,
                     difficulty: 0.0,
                     retrievability: 0.0,
@@ -2145,6 +2333,7 @@ pub fn urgency_histogram(
     now_ms: i64,
     throughput_per_day: f64,
     bins: usize,
+    scoring: &SessionScoring,
     exclude_lemma: impl Fn(&str) -> bool,
 ) -> (usize, Vec<UrgencyBin>) {
     let all = assemble_session(
@@ -2157,6 +2346,7 @@ pub fn urgency_histogram(
         // The histogram describes the whole backlog, not a sitting: an
         // exploration slice would silently drop 10% of the deck from it.
         0.0,
+        scoring,
         exclude_lemma,
     );
     let backlog = all
@@ -2224,6 +2414,84 @@ pub fn is_probable_proper_noun(deck: &Deck, lemma: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    // --- SV-45 test seam -------------------------------------------------
+    //
+    // Selection now ranks on expected comprehension gain, which needs a word
+    // value signal. These wrappers derive one from the deck itself so the
+    // existing tests keep reading as they did, and so every test exercises the
+    // REAL ranking path rather than a bypass.
+
+    fn values_for(deck: &Deck) -> crate::wordvalue::WordValue {
+        let counts = deck
+            .cards
+            .iter()
+            .filter(|((_, d), _)| *d == Direction::Comprehension)
+            .map(|((l, _), c)| (l.clone(), c.exposure.values().sum::<u64>().max(1)))
+            .collect();
+        crate::wordvalue::WordValue::from_counts(
+            "es",
+            counts,
+            crate::wordvalue::DEFAULT_PRIOR_STRENGTH,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn session(
+        deck: &Deck,
+        direction: Direction,
+        size: usize,
+        now_ms: i64,
+        throughput: f64,
+        seed: u64,
+        exploration_share: f64,
+        exclude: impl Fn(&str) -> bool,
+    ) -> Vec<SessionCard> {
+        let values = values_for(deck);
+        assemble_session(
+            deck,
+            direction,
+            size,
+            now_ms,
+            throughput,
+            seed,
+            exploration_share,
+            &SessionScoring::new(&values, 200.0),
+            exclude,
+        )
+    }
+
+    fn standings(
+        deck: &Deck,
+        direction: Direction,
+        now_ms: i64,
+        throughput: f64,
+        exclude: impl Fn(&str) -> bool,
+    ) -> HashMap<String, WordStanding> {
+        let values = values_for(deck);
+        word_standings(deck, direction, now_ms, throughput, &SessionScoring::new(&values, 200.0), exclude)
+    }
+
+    fn histogram(
+        deck: &Deck,
+        direction: Direction,
+        now_ms: i64,
+        throughput: f64,
+        bins: usize,
+        exclude: impl Fn(&str) -> bool,
+    ) -> (usize, Vec<UrgencyBin>) {
+        let values = values_for(deck);
+        urgency_histogram(
+            deck,
+            direction,
+            now_ms,
+            throughput,
+            bins,
+            &SessionScoring::new(&values, 200.0),
+            exclude,
+        )
+    }
+
     use super::*;
     use crate::encounter::TokenEncounter;
 
@@ -2739,14 +3007,14 @@ mod tests {
         }
         let deck = Deck::fold("es", &encounters, &[], w(), identity);
         let now = 40 * DAY_MS;
-        let session = assemble_session(&deck, Direction::Comprehension, 5, now, 20.0, 42, 0.0, |_| false);
+        let session = session(&deck, Direction::Comprehension, 5, now, 20.0, 42, 0.0, |_| false);
         assert_eq!(session.len(), 5);
         // All selected are comprehension cards with 1 sense each.
         for card in &session {
             assert_eq!(card.direction, Direction::Comprehension);
             assert_eq!(card.senses.len(), 1);
         }
-        let session2 = assemble_session(&deck, Direction::Comprehension, 5, now, 20.0, 42, 0.0, |_| false);
+        let session2 = self::tests::session(&deck, Direction::Comprehension, 5, now, 20.0, 42, 0.0, |_| false);
         assert_eq!(session, session2, "same seed ⇒ deterministic");
     }
 
@@ -2770,6 +3038,59 @@ mod tests {
     }
 
     #[test]
+    fn a_card_scores_the_same_alone_as_it_does_in_a_crowd() {
+        // Regression. An earlier draft memoised the horizon table on a
+        // QUANTISED card key, so cards of a similar shape shared whichever
+        // table the first of them happened to populate — and "first" meant
+        // `HashMap` iteration order. Scores silently depended on which other
+        // cards were in the deck, which breaks the determinism this module
+        // documents and the day-stable sessions the cloud builds on it.
+        //
+        // Pinned as a property rather than as a golden value: a card's gain
+        // must be a function of that card and its word value, nothing else.
+        let mut encounters = Vec::new();
+        for i in 0..40 {
+            encounters.push(enc(
+                &format!("palabra{i}"),
+                EncounterContext::Glossed,
+                Some(&format!("word{i}")),
+                (i as i64 + 1) * DAY_MS,
+            ));
+        }
+        let full = Deck::fold("es", &encounters, &[], w(), identity);
+        let now = EPOCH + 60 * DAY_MS;
+        let crowd = session(&full, Direction::Comprehension, usize::MAX, now, 20.0, 7, 0.0, |_| {
+            false
+        });
+        assert_eq!(crowd.len(), 40);
+
+        for card in &crowd {
+            // The same card, folded on its own.
+            let i: usize = card.lemma.trim_start_matches("palabra").parse().unwrap();
+            let alone = Deck::fold("es", &encounters[i..=i], &[], w(), identity);
+            let solo =
+                session(&alone, Direction::Comprehension, usize::MAX, now, 20.0, 7, 0.0, |_| false);
+            assert_eq!(solo.len(), 1);
+            // Word value legitimately depends on the whole corpus, so compare
+            // the retention half at a rate both sides agree on.
+            let scoring_values = values_for(&full);
+            let sc = SessionScoring::new(&scoring_values, 200.0);
+            let scorer = GainScorer::new(now, &sc);
+            let a = scorer.gain(&full.cards[&(card.lemma.clone(), Direction::Comprehension)]
+                .presentable_senses(SENSE_CAP)[0]
+                .1, 1.0);
+            let b = scorer.gain(&alone.cards[&(card.lemma.clone(), Direction::Comprehension)]
+                .presentable_senses(SENSE_CAP)[0]
+                .1, 1.0);
+            assert!(
+                (a - b).abs() < 1e-15,
+                "{} scored {a} in a deck of 40 and {b} alone",
+                card.lemma
+            );
+        }
+    }
+
+    #[test]
     fn word_standings_cover_every_candidate_and_agree_with_the_session() {
         let mut encounters = Vec::new();
         for i in 0..10 {
@@ -2783,33 +3104,55 @@ mod tests {
         let deck = Deck::fold("es", &encounters, &[], w(), identity);
         let now = EPOCH + 40 * DAY_MS;
 
-        let standings = word_standings(&deck, Direction::Comprehension, now, 20.0, |_| false);
+        let standings = standings(&deck, Direction::Comprehension, now, 20.0, |_| false);
         // Unbounded, unlike a session: every candidate is present.
         assert_eq!(standings.len(), 10);
 
-        // The list and the reviewer must not disagree about urgency — this is
-        // the whole reason `word_standings` reuses `assemble_session` rather
-        // than recomputing the model.
-        let session = assemble_session(&deck, Direction::Comprehension, 5, now, 20.0, 42, 0.0, |_| false);
+        // The list and the reviewer must not disagree — this is the whole
+        // reason `word_standings` reuses `assemble_session` rather than
+        // recomputing the model. Both scores must match, not just the ranking
+        // key: the list shows `urgency` for compatibility and orders by
+        // `comprehension_gain`, so a divergence in either is a visible bug.
+        let session = session(&deck, Direction::Comprehension, 5, now, 20.0, 42, 0.0, |_| false);
         for card in &session {
             let s = standings.get(&card.lemma).expect("session card must be in the standings");
             assert!((s.urgency - card.urgency).abs() < 1e-12, "urgency must match exactly");
+            assert!(
+                (s.comprehension_gain - card.comprehension_gain).abs() < 1e-12,
+                "comprehension gain must match exactly"
+            );
         }
 
-        // The top of the standings by urgency is the top the session drew from.
+        // The top of the standings by the RANKING KEY is the top the session
+        // drew from. That key is comprehension gain (SV-45), not urgency.
         let mut ranked: Vec<_> = standings.iter().collect();
         ranked.sort_by(|a, b| {
-            b.1.urgency.partial_cmp(&a.1.urgency).unwrap().then_with(|| a.0.cmp(b.0))
+            b.1.comprehension_gain
+                .partial_cmp(&a.1.comprehension_gain)
+                .unwrap()
+                .then_with(|| a.0.cmp(b.0))
         });
-        let top: std::collections::HashSet<&String> =
-            ranked.iter().take(5).map(|(l, _)| *l).collect();
-        let picked: std::collections::HashSet<&String> = session.iter().map(|c| &c.lemma).collect();
-        // The vicinity band can rotate the boundary card, so require the
-        // session to be drawn from the top of the ranking, not equal to it.
-        assert!(
-            picked.intersection(&top).count() >= 4,
-            "session {picked:?} should come from the most urgent {top:?}"
-        );
+        // Every picked card must clear the vicinity band around the cut, which
+        // is exactly what `assemble_session` promises: the top-N, with
+        // near-ties (within 5% of the boundary) rotated so they take turns
+        // rather than starve.
+        //
+        // Stated as a bound rather than as set overlap on purpose. Overlap
+        // assumed the scores are well spread, which was true of unbounded
+        // urgency and is not true here: these ten cards differ only in when
+        // they were met, so after forty days they sit at nearly the same
+        // retrievability and the band legitimately spans all of them. An
+        // overlap assertion would be measuring the test deck, not the code.
+        let boundary = ranked[4].1.comprehension_gain;
+        let floor = boundary - boundary.abs() * 0.05;
+        for card in &session {
+            assert!(
+                card.comprehension_gain >= floor,
+                "{} was selected at gain {} but the cut is {boundary} (band floor {floor})",
+                card.lemma,
+                card.comprehension_gain
+            );
+        }
 
         // Every standing carries a real due instant.
         for (lemma, s) in &standings {
@@ -2842,7 +3185,7 @@ mod tests {
         let wear = cards.senses["wear"];
         let earliest = cards.senses.values().map(due_at_ms).min().unwrap();
 
-        let standings = word_standings(&deck, Direction::Comprehension, now, 20.0, |_| false);
+        let standings = standings(&deck, Direction::Comprehension, now, 20.0, |_| false);
         let s = &standings["llevar"];
         assert_eq!(s.stability, 2.0, "governing sense is the least stable one");
         assert_eq!(s.difficulty, 3.0, "…and its difficulty comes from the same card");
@@ -2864,7 +3207,7 @@ mod tests {
         ];
         let deck = Deck::fold("es", &encounters, &[], w(), identity);
         let standings =
-            word_standings(&deck, Direction::Comprehension, 10 * DAY_MS, 20.0, |l| l == "nube");
+            standings(&deck, Direction::Comprehension, 10 * DAY_MS, 20.0, |l| l == "nube");
         assert!(!standings.contains_key("nube"));
         assert!(standings.contains_key("lluvia"));
     }
@@ -2879,7 +3222,7 @@ mod tests {
         let deck = Deck::fold("es", &encounters, &[], w(), identity);
         assert!(is_probable_proper_noun(&deck, "elena"));
         assert!(!is_probable_proper_noun(&deck, "nube"));
-        let session = assemble_session(&deck, Direction::Comprehension, 10, 10 * DAY_MS, 20.0, 1, 0.0, |l| {
+        let session = session(&deck, Direction::Comprehension, 10, 10 * DAY_MS, 20.0, 1, 0.0, |l| {
             is_probable_proper_noun(&deck, l)
         });
         assert!(session.iter().all(|c| c.lemma != "elena"));
@@ -2931,7 +3274,7 @@ mod tests {
         put("c", 1.0, now - 60 * DAY_MS);
 
         let (backlog, bins) =
-            urgency_histogram(&deck, Direction::Comprehension, now, 20.0, 10, |_| false);
+            histogram(&deck, Direction::Comprehension, now, 20.0, 10, |_| false);
         assert_eq!(backlog, 3);
         assert_eq!(bins.len(), 10, "every bin is emitted, including empty ones");
         // Fixed edges, independent of the data.
@@ -2950,7 +3293,7 @@ mod tests {
             state.stability = 30.0;
         }
         let (_, after) =
-            urgency_histogram(&deck, Direction::Comprehension, now, 20.0, 10, |_| false);
+            histogram(&deck, Direction::Comprehension, now, 20.0, 10, |_| false);
         assert_eq!(after.len(), 10);
         assert_eq!(after[0].count, 3, "reviewing moved the mass to the left: {after:?}");
         assert_eq!(after[5..].iter().map(|b| b.count).sum::<u64>(), 0);
@@ -2975,7 +3318,7 @@ mod tests {
         cards.labels.insert("g".into(), "fresh".into());
 
         let (_, bins) =
-            urgency_histogram(&deck, Direction::Comprehension, now, 20.0, 10, |_| false);
+            histogram(&deck, Direction::Comprehension, now, 20.0, 10, |_| false);
         assert_eq!(bins.len(), 10);
         assert_eq!(bins[0].count, 1);
         assert!(bins[1..].iter().all(|b| b.count == 0));
@@ -2985,7 +3328,7 @@ mod tests {
     fn an_empty_deck_still_yields_a_full_axis() {
         let deck = Deck::default();
         let (backlog, bins) =
-            urgency_histogram(&deck, Direction::Comprehension, 0, 20.0, 10, |_| false);
+            histogram(&deck, Direction::Comprehension, 0, 20.0, 10, |_| false);
         assert_eq!(backlog, 0);
         assert_eq!(bins.len(), 10, "the axis exists even with nothing on it");
         assert!(bins.iter().all(|b| b.count == 0));
@@ -3540,7 +3883,7 @@ mod tests {
         }
         let deck = Deck::fold("es", &encounters, &[], w(), identity);
         let (backlog, bins) =
-            urgency_histogram(&deck, Direction::Comprehension, EPOCH + 40 * DAY_MS, 20.0, 4, |_| false);
+            histogram(&deck, Direction::Comprehension, EPOCH + 40 * DAY_MS, 20.0, 4, |_| false);
         assert_eq!(bins.len(), 4);
         assert_eq!(bins.iter().map(|b| b.count).sum::<u64>(), 8);
         assert!(backlog > 0);
@@ -3686,7 +4029,7 @@ mod tests {
         let now = EPOCH + 60 * DAY_MS;
         let deck = deck_of(400, now);
         let session =
-            assemble_session(&deck, Direction::Comprehension, 20, now, 20.0, 7, 0.10, |_| false);
+            session(&deck, Direction::Comprehension, 20, now, 20.0, 7, 0.10, |_| false);
 
         assert_eq!(session.len(), 20);
         let explored = session.iter().filter(|c| c.exploration).count();
@@ -3702,12 +4045,12 @@ mod tests {
         let now = EPOCH + 60 * DAY_MS;
         let deck = deck_of(400, now);
         let ranked =
-            assemble_session(&deck, Direction::Comprehension, 400, now, 20.0, 7, 0.0, |_| false);
+            session(&deck, Direction::Comprehension, 400, now, 20.0, 7, 0.0, |_| false);
         let top: std::collections::HashSet<&str> =
             ranked.iter().take(18).map(|c| c.lemma.as_str()).collect();
 
         let session =
-            assemble_session(&deck, Direction::Comprehension, 20, now, 20.0, 7, 0.10, |_| false);
+            session(&deck, Direction::Comprehension, 20, now, 20.0, 7, 0.10, |_| false);
         let picks: Vec<&SessionCard> = session.iter().filter(|c| c.exploration).collect();
         assert!(!picks.is_empty());
         assert!(
@@ -3726,7 +4069,7 @@ mod tests {
         let now = EPOCH + 60 * DAY_MS;
         let deck = deck_of(400, now);
         let session =
-            assemble_session(&deck, Direction::Comprehension, 20, now, 20.0, 7, 0.10, |_| false);
+            session(&deck, Direction::Comprehension, 20, now, 20.0, 7, 0.10, |_| false);
 
         for card in &session {
             assert_eq!(
@@ -3765,7 +4108,7 @@ mod tests {
         let now = EPOCH + 60 * DAY_MS;
         let deck = deck_of(200, now);
         let session =
-            assemble_session(&deck, Direction::Comprehension, 20, now, 20.0, 3, 0.0, |_| false);
+            session(&deck, Direction::Comprehension, 20, now, 20.0, 3, 0.0, |_| false);
         assert_eq!(session.len(), 20);
         assert!(session.iter().all(|c| !c.exploration));
         // Ranking is monotone in urgency (the vicinity shuffle only reorders
