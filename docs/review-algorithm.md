@@ -319,8 +319,22 @@ is not: SV-23 measured observed recall **flat** across encounter counts (0–2:
 0.422, 3–4: 0.403, 5–7: 0.423 — see below), so the depth weights over-credit
 what a passive encounter does. Collapsing the two into one "trust" scalar was an
 earlier error in this work. Holding all else fixed, efficacy 1.00 → 0.25 moves
-PASS-return 33% → 64%. It is not yet fitted, and is fittable against the same
-ratings ground truth SV-23 used.
+PASS-return 33% → 64%. It is **bounded rather than guessed**. Re-running SV-23's depth-weight fitter on
+the current log (2026-08-24; 4,945 ratings, 2,885 usable — 4.7× the data behind
+the 0.02 seed) now *identifies* every passive-reinforcement weight and drives
+them to essentially nothing: `bareRead` 0.200 → 0.000 (χ² 26.1), `bareHeard` →
+0.000 (61.2), `glossed` 0.100 → 0.007 (51.3), against a bar of 7.88. That is an
+independent estimate of the same physics from different ground truth — review
+outcomes rather than the encounter stream — so the honest range is **[0, 0.25]**
+and 0.25 is its conservative end. Every value inside it makes the fix stronger,
+so the error is in the safe direction.
+
+It is deliberately not moved to the fitted value. Even fitted, that model still
+loses to a constant predictor (0.758 nats against 0.689); it is one user; and
+`bare_read = 0` would be a product claim rather than a tuning change — watching
+would never advance a word toward Known, and proficiency, hence glossing, would
+collapse to reviews-plus-seed. Revisit when the memory model can beat a base
+rate.
 
 ## Modification 4 — relearning within the session
 
@@ -518,7 +532,9 @@ says so, loudly, in its dataset section.
 1. **Exact urgency EV.** `benefit(E[T_alt])` ≠ `E[benefit(T_alt)]` (Jensen's inequality — benefit is nonlinear in T). The exact version integrates benefit over the uniform wait distribution (0, B/throughput]; the point estimate at B/(2·throughput) is the accepted v1 simplification. **Moot for selection since SV-45** — the score no longer uses `T_alt` — but still applies to the legacy `urgency()` that endpoints keep reporting. (Linear: backlog issue.)
 2. **Selection is greedy one-step.** The SV-45 score models no future review at all: its counterfactual is "not reviewed", so it over-values the present review for a card that would have been reviewed again anyway. Full multi-step optimisation is a restless-bandit problem and is not tractable per request — Anki and FSRS are greedy for the same reason — and every figure quoted for the new score comes from running the *policy* forward for 90 simulated days, so the myopia is already priced into the measured outcomes. Revisit only with a cheap approximation in hand.
 3. **The horizon is a point mass.** `E_T[R(T)] = ∫ R(t)·f(t) dt`; the endpoint measure is `f` = a point mass at `H`, an integral over the window is `f` = uniform. The point mass is the claim that the learner cares about knowing the word at a definite horizon rather than about comprehension accumulated along the way. If that ever softens it is a change to `f`, not a redesign.
-4. **Fit `passive_efficacy`.** Hand-set at 0.25 and doing real work (see *The encounter model*). It is fittable against the same ratings ground truth SV-23 used, and until it is, it is the largest unjustified number in the scheduler.
-5. **Refit the encounter model at the horizon it is used at.** `K` is fitted at 14 days and consumed at 90; the log was 32 days deep. Once it passes 90, refit and re-check the constant-dispersion assumption directly.
-6. **Context-aware per-pair glossing.** If the exposure-weighted proficiency aggregate misbehaves (e.g. a dominant sense masks a weak one that the current context actually uses), switch the glossing decision to: translate every candidate word at gloss time, match the context's translation to its sense pair, and gloss on **that pair's** proficiency. (Linear: backlog issue.)
-7. **Context-aware fallback gloss generation.** Session-time generated glosses are context-free (the cloud stores no line text for watch encounters — transcript snippets are sensitivity-tiered). A future enhancement could source context from the daemon's episode sidecars on desktop.
+4. **Recalibrate retrievability.** The 2026-08-24 refit showed the memory model is badly over-confident and monotone: in the four largest calibration buckets it predicts 0.652 / 0.745 / 0.849 / 0.954 where observed recall is 0.401 / 0.482 / 0.502 / 0.570. The ORDERING is real and usable — which is what scheduling consumes — but the probabilities are not, and `review.glossThreshold` thresholds one of them, so words recalled half the time are being treated as known and left unglossed. A monotone recalibration (Platt/isotonic) fitted on that table would fix glossing without touching the fold, the ordering, or the event log. Probably the largest user-visible win available here.
+5. **Refit `passive_seed_stability`.** Shipped at 0.02, adopted from 421 observations where the likelihood was flat below ~0.015. The 2026-08-24 run puts it at 0.166 with χ² 1094 — the single most identifiable parameter in the model. NOT adoptable as a one-line change: that value comes from a joint fit in which the bare weights were simultaneously driven to zero, so taking the seed alone (while encounters still add 0.20 each) yields a combination nobody has evaluated.
+6. **A possible trainer bug.** In the same run `crossFromProduction` was reported FREED — 1.000 → 0.048, χ² 10.54 — on a **support of 0**. A parameter no example informs should not be identifiable; either the support accounting is wrong or the likelihood is picking up a degeneracy. Worth resolving before that row is trusted.
+7. **Refit the encounter model at the horizon it is used at.** `K` is fitted at 14 days and consumed at 90; the log was 32 days deep. Once it passes 90, refit and re-check the constant-dispersion assumption directly.
+8. **Context-aware per-pair glossing.** If the exposure-weighted proficiency aggregate misbehaves (e.g. a dominant sense masks a weak one that the current context actually uses), switch the glossing decision to: translate every candidate word at gloss time, match the context's translation to its sense pair, and gloss on **that pair's** proficiency. (Linear: backlog issue.)
+9. **Context-aware fallback gloss generation.** Session-time generated glosses are context-free (the cloud stores no line text for watch encounters — transcript snippets are sensitivity-tiered). A future enhancement could source context from the daemon's episode sidecars on desktop.
