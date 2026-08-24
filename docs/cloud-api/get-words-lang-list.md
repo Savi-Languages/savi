@@ -15,7 +15,7 @@
 | `lang` (path) | string | Yes | BCP-47-ish code, e.g. `"es"`, `"ja"`. |
 | `q` | string | No | Case- and accent-insensitive **substring** match on the lemma. `voy` matches `vóy`; `ir` matches `Ir`. Blank/whitespace = no filter. |
 | `bucket` | string | No | One of `new` \| `word_box` \| `known`. Absent (or `all`) returns every bucket. Unknown value → `400`. |
-| `sort` | string | No | `urgent` (default) \| `proficiency` \| `recent` \| `alpha` \| `exposures`. Unknown value → `400`. |
+| `sort` | string | No | `urgent` (default) \| `proficiency` \| `recent` \| `alpha` \| `exposures`. Unknown value → `400`. Since SV-45 `urgent` orders by `comprehensionGain`, not by `urgency` — the name still means "most worth reviewing", which is what it selects. |
 | `limit` | integer | No | Default `20`, clamped to `[1, 200]`. |
 | `offset` | integer | No | Default `0`. |
 
@@ -44,6 +44,7 @@ Example: `GET /v2/words/es/list?q=voy&sort=urgent&limit=20&offset=0`
       "difficulty": 6.1,
       "retrievability": 0.38,
       "urgency": 0.87,
+      "comprehensionGain": 0.0042,
       "dueAtMs": 1753500000000
     }
   ],

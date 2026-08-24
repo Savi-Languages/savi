@@ -194,7 +194,14 @@ export interface ReviewSense {
   gloss: string;
   /** True when AI-generated at session time (no stored label yet). */
   generated: boolean;
+  /** Legacy score, retained for compatibility. **No longer the ranking key** —
+   *  see `comprehensionGain`. Absent on a cloud older than SV-45. */
   urgency: number;
+  /** SV-45: expected comprehension gained by reviewing this sense now —
+   *  `p̂(word) × (E[recall at the horizon | reviewed] − E[… | not reviewed])`.
+   *  This is what the session is ordered by. Optional because a pre-SV-45
+   *  cloud does not send it; do not render "0" from a missing field. */
+  comprehensionGain?: number;
   retrievability: number;
 }
 
@@ -218,7 +225,11 @@ export type ReviewSelection = "urgency" | "exploration";
 export interface ReviewCard {
   lemma: string;
   direction: ReviewDirection;
+  /** Legacy score, retained for compatibility. Not the ranking key. */
   urgency: number;
+  /** SV-45: expected comprehension gained by reviewing this word now — the
+   *  key the session is ordered by. Absent on a pre-SV-45 cloud. */
+  comprehensionGain?: number;
   /** SV-23: this card was drawn by the exploration slice, not by urgency —
    *  10% of each session is sampled uniformly so the log contains ratings that
    *  were NOT selected by the model being validated. Echoed back on the rating
@@ -778,8 +789,15 @@ export interface WordListRow {
    *  `proficiency` is a mean across senses. */
   retrievability: number | null;
   /** `null` for a word the scheduler has no card for — "not reviewable" and
-   *  "not urgent" are different facts, so this is nullable, not 0. */
+   *  "not urgent" are different facts, so this is nullable, not 0.
+   *
+   *  Legacy score, retained for compatibility; `sort=urgent` now orders by
+   *  `comprehensionGain`. */
   urgency: number | null;
+  /** SV-45: expected comprehension gained by reviewing this word now, and what
+   *  `sort=urgent` actually ranks on. `null` on the same rows `urgency` is
+   *  null; absent entirely on a pre-SV-45 cloud. */
+  comprehensionGain?: number | null;
   /** When the weakest sense decays past the 0.9 line; already past for a word
    *  in the backlog. `null` alongside a null `urgency`. */
   dueAtMs: number | null;

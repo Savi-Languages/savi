@@ -1,6 +1,6 @@
 # The Savi review algorithm (SV-20): modified FSRS
 
-> Implementation: `crates/savi-core/src/review.rs`. Serving: `crates/savi-cloud/src/routes.rs` (`/v2/review/*`, `/v2/words/{lang}/proficiency`). Confirmed with the founder 2026-07-25/26.
+> Implementation: `crates/savi-core/src/review.rs` and `crates/savi-core/src/wordvalue.rs`. Serving: `crates/savi-cloud/src/routes.rs` (`/v2/review/*`, `/v2/words/{lang}/proficiency`). Confirmed with the founder 2026-07-25/26; selection replaced 2026-08-24 (SV-45).
 
 Savi's reviewer schedules flashcards with **FSRS-4.5** (Jarrett Ye 2022, Anki's current default scheduler), modified to fit savi's defining property: the event log is dominated by **irregular passive encounters** (watching with/without glosses), not scheduled reviews. Everything below is a **pure recomputable fold** over the append-only event streams — no schedule state is ever stored (hard constraint #3; `docs/database/README.md`).
 
@@ -175,20 +175,137 @@ work (see below).
 
 Every rating also lands in `token_encounters` with `encounter_context` `review_comprehension` / `review_production` (deepest contexts), so exposure counting and future projections see reviewer activity. The FSRS fold **ignores** those encounters — the paired `ReviewEvent` carries the update — preventing double-counting.
 
-## Modification 3 — urgency-based session selection
+## Modification 3 — selection by expected comprehension (SV-45)
 
-With a capped session, "due" matters less than "what loses the most if skipped":
+With a capped session, "due" matters less than "what is worth the slot". The
+score is the derivative of **expected comprehension** — the chance a random
+token of the learner's material is understood:
 
 ```
-benefit(t)  = R(t)·S_success(S,D,R(t)) + (1−R(t))·S_lapse(S,D,R(t))   // expected post-review stability
-urgency     = benefit(now) − benefit(T_alt)
-T_alt       = now + backlog / (throughput · 2)
+C(t)     = Σ_w  p_w · R_w(t)
+score_w  = p_w · ( E[R_w(H) | reviewed now] − E[R_w(H) | not reviewed] )
 ```
 
-- `T_alt` is the **expected** wait under random selection without replacement (uniform position in a backlog of B → E[wait] = B/(2·throughput); founder-verified). It deliberately breaks the circularity of "urgency depends on selection depends on urgency" — one shared T_alt keeps the *ranking* consistent, which is all selection needs.
-- `backlog` = candidate words whose weakest sense has R < 0.9; `throughput` = trailing 14-day reviews/day, cold-start **20**.
-- Word urgency = max over its senses. Selection takes the top-N; candidates within ±5% of the cutoff urgency are seed-shuffled (per user+day) so near-ties rotate instead of starving.
-- This reproduces the issue's motivating example: hover-glossed-yesterday (low S, R falling fast, huge stability gain available now) outranks seen-two-weeks-ago-reinforced-4× (high S, nearly flat benefit curve). Verified by `issue_example_fresh_hover_beats_old_reinforced` in `review.rs`.
+with `H` = `REVIEW_HORIZON_DAYS` (90). The value term and the retention term
+**multiply** because comprehension is a probability-weighted sum: the chance you
+meet the word, times the chance you know it when you do. Adding them would
+review a word you already know perfectly for being frequent, and a worthless
+word for having a large gain; multiplication zeroes correctly on both sides.
+
+- Word score = max over its presentable senses. Selection takes the top-N;
+  candidates within ±5% of the cutoff are seed-shuffled (per user+day) so
+  near-ties rotate instead of starving.
+- **`p_w` is a Bayesian posterior** (`wordvalue::WordValue`): a Dirichlet prior
+  from the static frequency list, updated by the learner's own **distinct
+  exposure days**. `p̂_w = (m·q_w + c_w)/(m + n)`, `m` = 10,000 pseudo-tokens.
+  Counting days rather than occurrences is the standard document-frequency
+  correction — one episode saying a character's name forty times is one day of
+  evidence. A language with no list passes a flat `q` and the formula degenerates
+  to a Lidstone-smoothed empirical rate, so Japanese needs no special case.
+- **Both branches carry the passive exposure the word gets anyway.** This is the
+  term a conventional SRS has no need for: here, listening moves memory, so
+  skipping a review is not "no reinforcement". The branches differ only in
+  whether a review happens now.
+- **Occurrences are a distribution, not a mean** (`wordvalue::EncounterModel`):
+  negative binomial, fitted on the real log. Using the mean would be a Jensen
+  error — see *The encounter model* below.
+
+`urgency()` — the SV-20 score, `benefit(now) − benefit(T_alt)` — is **retained
+unchanged** and still reported on every card and word row for wire
+compatibility. It no longer decides anything.
+
+### Why the urgency score had to be replaced
+
+Measured on the production log (4,843 ratings, 2,425 cards, 32 days), counting
+only reviews on a **later day** — same-session relearning is Modification 4, not
+re-selection:
+
+| first grade | n | reviewed on 2+ days | 3+ days |
+| --- | --- | --- | --- |
+| FAIL (Again) | 979 | 270 (28%) | 35 (4%) |
+| PASS | 767 | **44 (6%)** | 11 (1%) |
+
+94% of words the learner got **right** were never reviewed again. The cause is
+structural, not a tuning error. `urgency` is measured in *days of stability*, so
+its magnitude scales with the card's stability; and `benefit` **increases** with
+wait time across the whole practical range, because that is FSRS's spacing
+effect. So every graded card scores negative, and the ranking degenerates into
+"whose urgency is least negative" — which is simply "whose stability is
+smallest". Passively-heard, never-graded cards sit at ~0 and win at every
+`T_alt`, and watching refills that pool indefinitely:
+
+| card (all exactly due, R = 0.9) | S | urgency @ T_alt=30d | @70d |
+| --- | --- | --- | --- |
+| heard once, never reviewed | 0.02 d | **+0.09** | **+0.13** |
+| reviewed 1× | 3.7 d | −20.96 | −23.49 |
+| reviewed 3× | 47.6 d | −36.53 | −73.70 |
+
+Being thirty days overdue does not rescue a graded card. Note also that the
+SV-23 seed fit (0.4872 → 0.02) *mitigated* this: with `ANCHORED` weights 96% of
+words are reviewed exactly once.
+
+`tests/sv45_acceptance.rs` measures the same quantity through the real
+`assemble_session`. It scores the old rule at **5%**, against production's 6% —
+which is what makes the **88%** the new score reaches credible.
+
+### Why the value term is not optional
+
+A bare retention objective — the same horizon maths with every word worth 1 —
+fixes the headline number and **regresses the thing that matters most**. Of
+words FAILED on their first review, the share ever reviewed again:
+
+| rule | hard words returning |
+| --- | --- |
+| urgency (the rule being replaced) | 83% |
+| bare horizon, no value term | **77%** |
+| with the value term | 94% |
+
+Rescuing a difficult, low-stability card buys less retrievability per slot than
+introducing an easy one, so an objective that counts words makes it *rational to
+give up on anything hard*. That is the proxy-gaming failure in its clearest
+form, and the value term is what prevents it. `sv45_acceptance` asserts against
+it directly.
+
+### The encounter model
+
+How a word's rate becomes a count over the horizon, fitted on the real Spanish
+log (4,789 words, 14-day window; `data/encounter_model.json`).
+
+**Occurrences are over-dispersed, not Poisson.** Dispersion `r = 0.706`;
+log-likelihood −9,158 against −13,410 for Poisson. Watching is bursty — words
+arrive clumped by episode and topic — and the consequence is zero-inflation
+exactly where it matters:
+
+| predicted occurrences | words | ratio actual/predicted | **got NOTHING** |
+| --- | --- | --- | --- |
+| 0.5 – 2 | 2,306 | 0.57 | **81%** |
+| 2 – 10 | 1,524 | 0.56 | 39% |
+| 10 – 50 | 728 | 0.56 | 6% |
+| 50+ | 231 | 0.68 | 0% |
+
+The ratio is flat; the zero-inflation is not. For the mid-frequency band the
+reviewer actually competes over, the mean says "this will be maintained" and
+81% of the time nothing arrives. Hence the expectation over `K` rather than
+`R` at the mean.
+
+**Dispersion is not scaled by the horizon.** Aggregating independent windows
+would add the size parameter (`r_H = r₁₄·(H/14)`), but watching is correlated
+week to week — one show for a fortnight — so that scaling understates the zeros
+at long horizons in a known direction. Measured end-to-end it collapses the fix
+entirely (PASS-return 5%, i.e. no better than the rule being replaced) while
+holding `r` fixed gives 64%. Thirty-two days of log cannot distinguish the two
+bounds; constant `r` is the conservative one, and the loss is asymmetric —
+under-trusting passive maintenance costs redundant reviews, over-trusting costs
+forgotten words. Revisit once the log passes 90 days.
+
+**`passive_efficacy` = 0.25, and it is a different quantity from the count.**
+The count forecast is roughly accurate (≈0.6 aggregate on the log). The *effect*
+is not: SV-23 measured observed recall **flat** across encounter counts (0–2:
+0.422, 3–4: 0.403, 5–7: 0.423 — see below), so the depth weights over-credit
+what a passive encounter does. Collapsing the two into one "trust" scalar was an
+earlier error in this work. Holding all else fixed, efficacy 1.00 → 0.25 moves
+PASS-return 33% → 64%. It is not yet fitted, and is fittable against the same
+ratings ground truth SV-23 used.
 
 ## Modification 4 — relearning within the session
 
@@ -241,7 +358,7 @@ Per-lemma **proficiency** = exposure-weighted mean retrievability of the compreh
 
 ## Determinism
 
-`Deck::fold` + `assemble_session` are pure: callers pass `now_ms` and the shuffle seed. The cloud seeds with `user-hash ⊕ epoch-day`, so a session is stable within a day and rotates across days.
+`Deck::fold` + `assemble_session` are pure: callers pass `now_ms` and the shuffle seed. A card's score depends on that card and its word value alone — never on which other cards share the deck. That is not free: SV-45's first draft memoised the horizon table on a quantised card key, so a group of similar cards shared whichever table `HashMap` iteration order populated first, and sessions stopped being reproducible. `a_card_scores_the_same_alone_as_it_does_in_a_crowd` pins it. The cloud seeds with `user-hash ⊕ epoch-day`, so a session is stable within a day and rotates across days.
 
 ## Fitting the depth weights (SV-23)
 
@@ -383,6 +500,10 @@ says so, loudly, in its dataset section.
 
 ## Future work
 
-1. **Exact urgency EV.** `benefit(E[T_alt])` ≠ `E[benefit(T_alt)]` (Jensen's inequality — benefit is nonlinear in T). The exact version integrates benefit over the uniform wait distribution (0, B/throughput]; the point estimate at B/(2·throughput) is the accepted v1 simplification. (Linear: backlog issue.)
-2. **Context-aware per-pair glossing.** If the exposure-weighted proficiency aggregate misbehaves (e.g. a dominant sense masks a weak one that the current context actually uses), switch the glossing decision to: translate every candidate word at gloss time, match the context's translation to its sense pair, and gloss on **that pair's** proficiency. (Linear: backlog issue.)
-3. **Context-aware fallback gloss generation.** Session-time generated glosses are context-free (the cloud stores no line text for watch encounters — transcript snippets are sensitivity-tiered). A future enhancement could source context from the daemon's episode sidecars on desktop.
+1. **Exact urgency EV.** `benefit(E[T_alt])` ≠ `E[benefit(T_alt)]` (Jensen's inequality — benefit is nonlinear in T). The exact version integrates benefit over the uniform wait distribution (0, B/throughput]; the point estimate at B/(2·throughput) is the accepted v1 simplification. **Moot for selection since SV-45** — the score no longer uses `T_alt` — but still applies to the legacy `urgency()` that endpoints keep reporting. (Linear: backlog issue.)
+2. **Selection is greedy one-step.** The SV-45 score models no future review at all: its counterfactual is "not reviewed", so it over-values the present review for a card that would have been reviewed again anyway. Full multi-step optimisation is a restless-bandit problem and is not tractable per request — Anki and FSRS are greedy for the same reason — and every figure quoted for the new score comes from running the *policy* forward for 90 simulated days, so the myopia is already priced into the measured outcomes. Revisit only with a cheap approximation in hand.
+3. **The horizon is a point mass.** `E_T[R(T)] = ∫ R(t)·f(t) dt`; the endpoint measure is `f` = a point mass at `H`, an integral over the window is `f` = uniform. The point mass is the claim that the learner cares about knowing the word at a definite horizon rather than about comprehension accumulated along the way. If that ever softens it is a change to `f`, not a redesign.
+4. **Fit `passive_efficacy`.** Hand-set at 0.25 and doing real work (see *The encounter model*). It is fittable against the same ratings ground truth SV-23 used, and until it is, it is the largest unjustified number in the scheduler.
+5. **Refit the encounter model at the horizon it is used at.** `K` is fitted at 14 days and consumed at 90; the log was 32 days deep. Once it passes 90, refit and re-check the constant-dispersion assumption directly.
+6. **Context-aware per-pair glossing.** If the exposure-weighted proficiency aggregate misbehaves (e.g. a dominant sense masks a weak one that the current context actually uses), switch the glossing decision to: translate every candidate word at gloss time, match the context's translation to its sense pair, and gloss on **that pair's** proficiency. (Linear: backlog issue.)
+7. **Context-aware fallback gloss generation.** Session-time generated glosses are context-free (the cloud stores no line text for watch encounters — transcript snippets are sensitivity-tiered). A future enhancement could source context from the daemon's episode sidecars on desktop.

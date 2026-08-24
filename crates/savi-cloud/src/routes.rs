@@ -1457,7 +1457,13 @@ pub struct ReviewSessionResponse {
 pub struct SessionCardDto {
     lemma: String,
     direction: review::Direction,
+    /// Legacy score (SV-20), retained unchanged for wire compatibility.
+    /// **No longer the ranking key** — see `comprehension_gain`.
     urgency: f64,
+    /// SV-45: expected comprehension gained by reviewing this word now, and
+    /// the key the session is ordered by. Additive, so a client that ignores
+    /// it keeps parsing and simply gets a better-ordered session.
+    comprehension_gain: f64,
     /// SV-23: drawn by the exploration slice rather than by urgency. The client
     /// echoes it back as the rating's `selection` so the log records how the
     /// card was chosen. Serialized always (not skipped when false) — a client
@@ -1512,7 +1518,10 @@ pub struct SessionSenseDto {
     /// True when the label was AI-generated at session time because no stored
     /// label existed (bare-only history). Rating the card persists it.
     generated: bool,
+    /// Legacy score, retained for compatibility. Not the ranking key.
     urgency: f64,
+    /// SV-45: expected comprehension gained by reviewing this sense now.
+    comprehension_gain: f64,
     retrievability: f64,
 }
 
@@ -1616,6 +1625,7 @@ pub async fn get_review_session(
                 gloss,
                 generated,
                 urgency: s.urgency,
+                comprehension_gain: s.comprehension_gain,
                 retrievability: s.retrievability,
             });
         }
@@ -1628,6 +1638,7 @@ pub async fn get_review_session(
             lemma: card.lemma,
             direction: card.direction,
             urgency: card.urgency,
+            comprehension_gain: card.comprehension_gain,
             exploration: card.exploration,
             senses,
             context: contexts.first().cloned(),
@@ -1782,6 +1793,9 @@ pub struct WordListRow {
     /// which is why the column is nullable rather than 0 — "not reviewable"
     /// and "not urgent" are different facts.
     urgency: Option<f64>,
+    /// SV-45: expected comprehension gained by reviewing this word now — what
+    /// `sort=urgent` actually orders by. `null` on the same rows `urgency` is.
+    comprehension_gain: Option<f64>,
     /// When the weakest sense decays past the 0.9 retention line. Already past
     /// for a word in the backlog. `null` alongside a null `urgency`.
     due_at_ms: Option<i64>,
@@ -1903,6 +1917,7 @@ pub async fn get_words_list(
                 },
                 proficiency: proficiency.get(&e.lemma).copied().unwrap_or(0.0),
                 urgency: standing.map(|s| s.urgency),
+                comprehension_gain: standing.map(|s| s.comprehension_gain),
                 stability: standing.map(|s| s.stability),
                 difficulty: standing.map(|s| s.difficulty),
                 retrievability: standing.map(|s| s.retrievability),
@@ -1923,9 +1938,13 @@ pub async fn get_words_list(
         let primary = match sort {
             // Unreviewable words sort last rather than first: `None` must not
             // masquerade as maximally urgent.
+            //
+            // SV-45: ordered by comprehension gain, the same key the flashcard
+            // queue ranks on. The parameter keeps its name — it means "most
+            // worth reviewing", which is still exactly what it selects.
             "urgent" => cmp_f(
-                a.urgency.unwrap_or(f64::NEG_INFINITY),
-                b.urgency.unwrap_or(f64::NEG_INFINITY),
+                a.comprehension_gain.unwrap_or(f64::NEG_INFINITY),
+                b.comprehension_gain.unwrap_or(f64::NEG_INFINITY),
             ),
             "proficiency" => cmp_f(b.proficiency, a.proficiency), // weakest first
             "recent" => b.last_seen_ms.cmp(&a.last_seen_ms),
@@ -2080,6 +2099,7 @@ mod rotation_tests {
             lemma: "mío".into(),
             direction: review::Direction::Comprehension,
             urgency: 1.0,
+            comprehension_gain: 0.5,
             exploration: false,
             senses: Vec::new(),
             context: contexts.first().cloned(),
@@ -2095,6 +2115,7 @@ mod rotation_tests {
             lemma: "mío".into(),
             direction: review::Direction::Comprehension,
             urgency: 1.0,
+            comprehension_gain: 0.5,
             exploration: false,
             senses: Vec::new(),
             context: None,
