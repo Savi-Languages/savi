@@ -14,6 +14,7 @@
 //   invisible to readers, which require audio+sidecar.
 
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import {
   api,
@@ -624,6 +625,14 @@ export function startDriveSyncLoop(deps: DriveSyncDeps = tauriDeps()): () => voi
   }
 
   const timer = window.setInterval(() => void tick(), POLL_MS);
+  // The SHELL's clock too (savi#40): this interval suspends with the hidden
+  // window — a tray app's resting state — but the shell's sync loop emits a
+  // wake on its own tokio timer, and event delivery still runs in a hidden
+  // webview. The interval stays as a fallback for hosts without the emitter;
+  // `running` + the backoff gate dedupe any overlap.
+  const shellWake: Promise<() => void> = listen("savi://drive-tick", () => void tick()).catch(
+    () => () => {}, // non-Tauri host (tests) — no shell to listen to
+  );
   const onWake = (): void => {
     if (!document.hidden) void tick();
   };
@@ -634,6 +643,7 @@ export function startDriveSyncLoop(deps: DriveSyncDeps = tauriDeps()): () => voi
   return () => {
     stopped = true;
     window.clearInterval(timer);
+    void shellWake.then((un) => un());
     window.removeEventListener("focus", onWake);
     document.removeEventListener("visibilitychange", onWake);
   };

@@ -1,3 +1,5 @@
+mod cloud_sync;
+
 use std::path::PathBuf;
 
 use tauri::{
@@ -304,6 +306,34 @@ fn get_server_info(state: tauri::State<ServerInfo>) -> ServerInfo {
     state.inner().clone()
 }
 
+// ── Cloud sync session hand-over (savi#40) ─────────────────────────────────
+//
+// The outbox drain runs on a SHELL-side tokio loop (cloud_sync.rs) because the
+// webview's timers suspend whenever the window hides — which, for a tray app,
+// is most of its life. The webview still owns the Supabase session; these two
+// commands are how each fresh token reaches the loop (on sign-in and on every
+// ~hourly refresh), and how sign-out stops it. Memory only — the shell never
+// writes the token anywhere.
+
+#[tauri::command]
+fn sync_set_session(
+    state: tauri::State<std::sync::Arc<cloud_sync::SyncState>>,
+    access_token: String,
+    expires_at: Option<i64>,
+    cloud_base: String,
+) {
+    state.set(cloud_sync::CloudSession {
+        access_token,
+        expires_at_epoch_s: expires_at,
+        cloud_base,
+    });
+}
+
+#[tauri::command]
+fn sync_clear_session(state: tauri::State<std::sync::Arc<cloud_sync::SyncState>>) {
+    state.clear();
+}
+
 /// Loopback destinations appended to any user-set `NO_PROXY` list.
 const NO_PROXY_LOOPBACK: &str = "localhost,127.0.0.1,::1";
 
@@ -425,7 +455,9 @@ pub fn run() {
             get_today_stats,
             record_system_audio,
             get_server_info,
-            take_previous_unclean_exit
+            take_previous_unclean_exit,
+            sync_set_session,
+            sync_clear_session
         ])
         .setup(|app| {
             // ── Bundled tools: ffmpeg/ffprobe ship WITH the app ──────────
@@ -484,6 +516,10 @@ pub fn run() {
                 token: settings.token.clone(),
                 tls: tls.is_some(),
             };
+            // The sync loop talks to the daemon over the same URL + LAN token
+            // the webview gets — keep the copies before `info` is managed.
+            let daemon_base = info.url.clone();
+            let daemon_token = info.token.clone();
             app.manage(info);
 
             // SAVI_CLOUD_URL overrides the stored setting (e.g. dev:local:desktop
@@ -533,9 +569,16 @@ pub fn run() {
                     eprintln!("[savi] daemon exited: {e}");
                 }
             });
+            // The cloud-sync status line (savi#40's "surface the queue"): a
+            // disabled, read-only row the sync loop rewrites, so "N events
+            // waiting" is one tray click away instead of invisible. The wedge
+            // this answers sat unnoticed for three weeks precisely because an
+            // idle courier and a healthy one looked identical.
+            let sync_status_i =
+                MenuItem::with_id(app, "sync-status", "Cloud sync: starting…", false, None::<&str>)?;
             let show_i = MenuItem::with_id(app, "show", "Show Savi", true, None::<&str>)?;
             let quit_i = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show_i, &quit_i])?;
+            let menu = Menu::with_items(app, &[&sync_status_i, &show_i, &quit_i])?;
             TrayIconBuilder::with_id("savi-tray")
                 .icon(app.default_window_icon().unwrap().clone())
                 .menu(&menu)
@@ -552,6 +595,20 @@ pub fn run() {
                     _ => {}
                 })
                 .build(app)?;
+
+            // ── Cloud sync: the shell's loop, not the webview's (savi#40) ──
+            // Runs for the life of the process; drains once the webview hands
+            // a session over (`sync_set_session`), and keeps draining with the
+            // window hidden — which is when a tray app actually lives.
+            let sync_state = std::sync::Arc::new(cloud_sync::SyncState::default());
+            app.manage(sync_state.clone());
+            cloud_sync::spawn_loop(
+                app.handle().clone(),
+                daemon_base,
+                daemon_token,
+                sync_state,
+                sync_status_i,
+            );
 
             // Menu-bar-app posture: removes the dock icon and Cmd-Tab presence.
             // Deliberately off during development — enable for release builds.
