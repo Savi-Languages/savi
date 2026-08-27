@@ -259,8 +259,15 @@ fn emit_to_main(app: &AppHandle, event: &str) {
 
 /// The tray's one-glance answer to "is my data reaching the cloud?" — the
 /// wedge this replaces was invisible precisely because nothing anywhere said
-/// "N events waiting".
-fn set_status(status: &MenuItem<Wry>, text: &str) {
+/// "N events waiting". State TRANSITIONS also go to stderr (one line per
+/// change, never per tick), so the dev terminal narrates "signed out → up to
+/// date → retrying…" without scrolling 2 880 heartbeat lines a day.
+fn set_status(status: &MenuItem<Wry>, last: &mut String, text: &str) {
+    if *last != text {
+        let prev = if last.is_empty() { "starting" } else { last.as_str() };
+        eprintln!("[savi] cloud sync: {prev} → {text}");
+        *last = text.to_string();
+    }
     let _ = status.set_text(format!("Cloud sync: {text}"));
 }
 
@@ -271,6 +278,7 @@ async fn tick(
     daemon_token: &str,
     state: &SyncState,
     status: &MenuItem<Wry>,
+    last_status: &mut String,
 ) {
     let Some(session) = state.snapshot() else {
         // Signed out (or the webview hasn't restored a session yet). Still
@@ -278,20 +286,20 @@ async fn tick(
         // tray instead of discoverable only by API archaeology.
         match fetch_outbox(client, daemon_base, daemon_token).await {
             Ok(batch) => match batch.moved() {
-                0 => set_status(status, "signed out"),
+                0 => set_status(status, last_status, "signed out"),
                 n if n as u32 >= OUTBOX_LIMIT => {
-                    set_status(status, &format!("{n}+ events waiting for sign-in"))
+                    set_status(status, last_status, &format!("{n}+ events waiting for sign-in"))
                 }
-                n => set_status(status, &format!("{n} events waiting for sign-in")),
+                n => set_status(status, last_status, &format!("{n} events waiting for sign-in")),
             },
-            Err(_) => set_status(status, "signed out"),
+            Err(_) => set_status(status, last_status, "signed out"),
         }
         return;
     };
 
     if session.is_stale(now_epoch_s()) {
         emit_to_main(app, "savi://cloud-token-stale");
-        set_status(status, "waiting for a fresh sign-in token");
+        set_status(status, last_status, "waiting for a fresh sign-in token");
         return;
     }
 
@@ -310,7 +318,7 @@ async fn tick(
                 if total > 0 {
                     eprintln!("[savi] cloud sync: pushed {total} event(s)");
                 }
-                set_status(status, "up to date");
+                set_status(status, last_status, "up to date");
                 return;
             }
             Ok(n) => total += n,
@@ -318,12 +326,12 @@ async fn tick(
                 // The token died before its expiry said it would (revocation,
                 // clock skew). Same recovery as staleness: ask the webview.
                 emit_to_main(app, "savi://cloud-token-stale");
-                set_status(status, "waiting for a fresh sign-in token");
+                set_status(status, last_status, "waiting for a fresh sign-in token");
                 return;
             }
             Err(e) => {
                 eprintln!("[savi] cloud sync: {e} — events stay queued; retrying next tick");
-                set_status(status, "retrying…");
+                set_status(status, last_status, "retrying…");
                 return;
             }
         }
@@ -349,8 +357,10 @@ pub fn spawn_loop(
             .build()
             .expect("reqwest client");
         let mut ticks: u64 = 0;
+        let mut last_status = String::new();
         loop {
-            tick(&client, &app, &daemon_base, &daemon_token, &state, &status).await;
+            tick(&client, &app, &daemon_base, &daemon_token, &state, &status, &mut last_status)
+                .await;
             // Wake the webview's Drive upload loop on the shell's clock too —
             // its own interval suspends with the hidden window just like the
             // old drain did. Harmless when nothing is listening yet.
