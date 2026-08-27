@@ -75,7 +75,7 @@ export async function drainCycle(deps: DrainDeps): Promise<number> {
   });
   if (!pushRes.ok) throw new Error(`cloud push failed: HTTP ${pushRes.status}`);
 
-  await deps.fetchFn(`${daemon}/v2/outbox/ack`, {
+  const ackRes = await deps.fetchFn(`${daemon}/v2/outbox/ack`, {
     method: "POST",
     headers: { ...daemonAuth, "content-type": "application/json" },
     body: JSON.stringify({
@@ -84,6 +84,13 @@ export async function drainCycle(deps: DrainDeps): Promise<number> {
       sessionIds: sessions.map((s) => s.id),
     }),
   });
+  // A failed ack has to be LOUD: the rows are safely in the cloud (idempotent
+  // push), but returning `moved` past a rejected ack reports progress that
+  // never happened — the same batch re-pushes every cycle and the outbox reads
+  // as wedged with all three legs "working". The backlog incident wore exactly
+  // that face (the failing leg was a client timeout on a slow push, but this
+  // unchecked response was the other way for it to hide).
+  if (!ackRes.ok) throw new Error(`outbox ack failed: HTTP ${ackRes.status}`);
   return moved;
 }
 

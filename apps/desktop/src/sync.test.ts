@@ -142,4 +142,29 @@ describe("drainCycle", () => {
     await expect(drainCycle(deps({ fetchFn }))).rejects.toThrow(/push failed/);
     expect(seen.some((u) => u.endsWith("/v2/outbox/ack"))).toBe(false);
   });
+
+it("throws when the daemon rejects the ack — silent 'progress' is how a wedged outbox hides", async () => {
+  const calls: string[] = [];
+  const fetchFn = (async (input: unknown) => {
+    const u = String(input);
+    calls.push(u);
+    if (u.includes("/v2/outbox?")) return res({ encounters: [{ id: "e1" }], actions: [], sessions: [] });
+    if (u.includes("/v2/events")) return res({ stored: 1 });
+    if (u.endsWith("/v2/outbox/ack")) return { ok: false, status: 500, json: async () => ({}) };
+    throw new Error(`unexpected fetch: ${u}`);
+  }) as unknown as typeof fetch;
+
+  await expect(
+    drainCycle({
+      getDaemon: async () => ({ url: "http://localhost:4670", token: "lan" }),
+      cloudBase: () => "https://cloud.example",
+      cloudToken: () => "jwt",
+      fetchFn,
+    })
+  ).rejects.toThrow(/ack failed: HTTP 500/);
+  // The push DID happen (the rows are cloud-side; the retry is harmless) —
+  // only the reported progress is withheld.
+  expect(calls.some((u) => u.includes("/v2/events"))).toBe(true);
+});
+
 });
