@@ -2,27 +2,18 @@
 
 > New here? See the [concepts primer](../README.md).
 
-> One simulation's full detail (SV-30): the summary fields plus the gained-lemma distribution — same shape [`POST /v2/shows/simulate`](./post-shows-simulate.md) answers.
+> **Legacy alias (SV-30, kept for shipped desktop builds — SV-48).** Byte-identical to `GET /v2/media/simulations/{id}` — same handler (`crates/savi-cloud/src/shows.rs::get_simulation`). New callers should use [`GET /v2/media/simulations/{id}`](./get-media-simulations-id.md). Removal tracked separately (see the [alias table](./README.md#legacy-v2shows-aliases-sv-48)).
 
 - **Surface:** cloud (savi-cloud)
 - **Auth:** Supabase JWT as `Authorization: Bearer <jwt>`
 - **Handler:** `crates/savi-cloud/src/shows.rs::get_simulation`
 
-## Request
+## Request / Response
 
-| Path | Notes |
-| --- | --- |
-| `id` | From the [watchlist](./get-shows-simulations.md) or a simulate response. |
-
-## Response
-
-| Status | Meaning |
-| --- | --- |
-| `200 OK` | The detail body — see [post-shows-simulate.md](./post-shows-simulate.md)'s response. |
-| `401 Unauthorized` | Missing/invalid JWT. |
-| `404 Not Found` | Unknown id — or another user's (indistinguishable on purpose). |
+Unchanged path shape. Full response body, incl. the SV-48 `mediaType`/`seasonNumber` fields: [`GET /v2/media/simulations/{id}`](./get-media-simulations-id.md).
 
 ## Related
 
+- [`GET /v2/media/simulations/{id}`](./get-media-simulations-id.md) — the canonical route
 - [`POST /v2/shows/simulate`](./post-shows-simulate.md), [`GET /v2/shows/simulations`](./get-shows-simulations.md)
-- [`show_simulation_gains`](../database/show_simulation_gains.md) — where `gainBands`/`gainSupersenses` come from
+- [`show_simulation_gains`](../database/show_simulation_gains.md)

@@ -122,10 +122,6 @@ impl MediaMetaState {
         self.provider.search_tv(&self.token, query)
     }
 
-    // SV-48: no caller yet — the `/v2/media/movie/*` routes that call these
-    // are a later task's HTTP surface. Exercised directly by this module's
-    // tests in the meantime.
-    #[allow(dead_code)]
     fn search_movie(&self, query: &str) -> Result<Vec<ShowHit>, MetaError> {
         self.provider.search_movie(&self.token, query)
     }
@@ -134,7 +130,6 @@ impl MediaMetaState {
         self.provider.show_detail(&self.token, tmdb_id)
     }
 
-    #[allow(dead_code)]
     fn movie_detail(&self, tmdb_id: i64) -> Result<MovieDetail, MetaError> {
         self.provider.movie_detail(&self.token, tmdb_id)
     }
@@ -402,23 +397,60 @@ pub struct ShowHitDto {
 }
 
 /// `GET /v2/shows/search?query=` — TMDB TV search for the simulation picker.
-/// TV-only: a season selector has no meaning for films.
+/// TV-only: a season selector has no meaning for films. Kept byte-identical
+/// for shipped desktop builds (SV-48); delegates to the shared core below.
 pub async fn get_shows_search(
     State(state): State<Arc<AppState>>,
     AuthUser(_user): AuthUser,
     Query(q): Query<SearchQuery>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    let Some(shows) = state.media.clone() else {
+    media_search(&state, &q.query, "tv").await
+}
+
+#[derive(Deserialize)]
+pub struct MediaSearchQuery {
+    q: String,
+    #[serde(rename = "type")]
+    media_type: String,
+}
+
+/// `GET /v2/media/search?q=&type=tv|movie` — TMDB search over either media
+/// type (SV-48). `type` is required: unlike the legacy TV-only route, there
+/// is no default worth guessing.
+pub async fn get_media_search(
+    State(state): State<Arc<AppState>>,
+    AuthUser(_user): AuthUser,
+    Query(q): Query<MediaSearchQuery>,
+) -> ApiResult<Json<serde_json::Value>> {
+    media_search(&state, &q.q, &q.media_type).await
+}
+
+/// Shared search core: TMDB TV or movie search, capped and CDN-joined. Both
+/// `get_shows_search` (fixed `"tv"`) and `get_media_search` (`type` from the
+/// query string) go through this so the lookup + shaping logic exists once.
+async fn media_search(
+    state: &Arc<AppState>,
+    query: &str,
+    media_type: &str,
+) -> ApiResult<Json<serde_json::Value>> {
+    let Some(media) = state.media.clone() else {
         return Err(ApiError::not_implemented("show search is not configured"));
     };
-    let query = q.query.trim().to_string();
+    let query = query.trim().to_string();
     if query.is_empty() {
         return Err(ApiError::bad_request("query is required"));
     }
-    let hits = tokio::task::spawn_blocking(move || shows.search_tv(&query))
-        .await
-        .map_err(|e| ApiError::internal(format!("show search task: {e}")))?
-        .map_err(meta_error)?;
+    let is_movie = match media_type {
+        "tv" => false,
+        "movie" => true,
+        other => return Err(ApiError::bad_request(format!("unknown type {other:?}"))),
+    };
+    let hits = tokio::task::spawn_blocking(move || {
+        if is_movie { media.search_movie(&query) } else { media.search_tv(&query) }
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("show search task: {e}")))?
+    .map_err(meta_error)?;
     let results: Vec<ShowHitDto> = hits
         .into_iter()
         .take(SEARCH_CAP)
@@ -507,6 +539,45 @@ pub async fn get_show_season(
                 })
                 .collect(),
         },
+    }))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MovieDto {
+    tmdb_id: i64,
+    title: String,
+    year: Option<i32>,
+    poster_url: Option<String>,
+    rating: Option<f64>,
+    genres: Vec<String>,
+    runtime_minutes: Option<f64>,
+}
+
+/// `GET /v2/media/movie/{tmdbId}` — a film's full detail (SV-48): the movie
+/// counterpart to `GET /v2/shows/{tmdbId}/season/{n}`. One TMDB call — movie
+/// search carries neither runtime nor genre names, so detail always needs
+/// this round trip before a movie can be simulated.
+pub async fn get_media_movie(
+    State(state): State<Arc<AppState>>,
+    AuthUser(_user): AuthUser,
+    Path(tmdb_id): Path<i64>,
+) -> ApiResult<Json<MovieDto>> {
+    let Some(media) = state.media.clone() else {
+        return Err(ApiError::not_implemented("show metadata is not configured"));
+    };
+    let detail = tokio::task::spawn_blocking(move || media.movie_detail(tmdb_id))
+        .await
+        .map_err(|e| ApiError::internal(format!("movie detail task: {e}")))?
+        .map_err(meta_error)?;
+    Ok(Json(MovieDto {
+        tmdb_id: detail.tmdb_id,
+        title: detail.title,
+        year: detail.year,
+        poster_url: cdn_url(detail.poster_path.as_deref()),
+        rating: detail.rating,
+        genres: detail.genres,
+        runtime_minutes: detail.runtime_minutes,
     }))
 }
 
@@ -681,7 +752,8 @@ pub struct EpisodeSubtitlesBody {
 /// `POST /v2/shows/episode-subtitles` — fetch + process ONE episode's
 /// subtitles from OpenSubtitles under the user's own keys, rotating past
 /// quota-exhausted ones. Nothing is persisted; the payload goes back to the
-/// client (the staged pipeline's progress unit).
+/// client (the staged pipeline's progress unit). Kept byte-identical for
+/// shipped desktop builds (SV-48); delegates to `fetch_subtitles` below.
 ///
 /// Status vocabulary (the UI branches on these BEFORE its generic error
 /// copy): 412 = no key stored → settings prompt; 404 = no subtitles → upload
@@ -692,32 +764,99 @@ pub async fn post_episode_subtitles(
     AuthUser(user): AuthUser,
     Json(body): Json<EpisodeSubtitlesBody>,
 ) -> ApiResult<Json<EpisodePayload>> {
+    let query = SubtitleQuery::Episode {
+        lang: body.lang,
+        tmdb_id: body.tmdb_id,
+        season_number: body.season_number,
+        episode_number: body.episode_number,
+    };
+    fetch_subtitles(&state, &user, query).await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaSubtitlesBody {
+    lang: String,
+    #[serde(default = "default_media_type")]
+    media_type: String,
+    tmdb_id: i64,
+    #[serde(default)]
+    season_number: Option<i32>,
+    #[serde(default)]
+    episode_number: Option<i32>,
+}
+
+/// `POST /v2/media/subtitles` — the media-type-neutral fetch route (SV-48):
+/// same pipeline as `/v2/shows/episode-subtitles`, but the query can name a
+/// whole film instead of one episode. A `"tv"` request still needs
+/// `seasonNumber` + `episodeNumber`; a `"movie"` one needs neither — TMDB
+/// films have no season/episode concept, and OpenSubtitles' own `Movie` arm
+/// omits those params entirely rather than sending zeros (see opensubs.rs).
+pub async fn post_media_subtitles(
+    State(state): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Json(body): Json<MediaSubtitlesBody>,
+) -> ApiResult<Json<EpisodePayload>> {
+    let query = match body.media_type.as_str() {
+        "tv" => {
+            let (Some(season_number), Some(episode_number)) =
+                (body.season_number, body.episode_number)
+            else {
+                return Err(ApiError::bad_request(
+                    "seasonNumber and episodeNumber are required for a series",
+                ));
+            };
+            SubtitleQuery::Episode {
+                lang: body.lang,
+                tmdb_id: body.tmdb_id,
+                season_number,
+                episode_number,
+            }
+        }
+        "movie" => SubtitleQuery::Movie { lang: body.lang, tmdb_id: body.tmdb_id },
+        other => return Err(ApiError::bad_request(format!("unknown mediaType {other:?}"))),
+    };
+    fetch_subtitles(&state, &user, query).await
+}
+
+/// Shared subtitle fetch/process pipeline (SV-48): analyzer check, then the
+/// user's own cached upload (Episode arm only — there is no per-user file
+/// cache keyed on a film's identity yet, out of scope per the design doc),
+/// then key rotation across OpenSubtitles. A film's payload always reports
+/// `episodeNumber: 1` — the same "one element" convention `post_simulate`
+/// uses for a movie's `episodes` array.
+async fn fetch_subtitles(
+    state: &Arc<AppState>,
+    user: &str,
+    query: SubtitleQuery,
+) -> ApiResult<Json<EpisodePayload>> {
+    let lang = query.lang().to_string();
     // Analyzer check first: a missing language must not consume quota.
-    if state.analyzers.get(&body.lang).is_none() {
-        return Err(ApiError::not_implemented(format!("no analyzer for language {:?}", body.lang)));
+    if state.analyzers.get(&lang).is_none() {
+        return Err(ApiError::not_implemented(format!("no analyzer for language {lang:?}")));
     }
+
     // The user's own cached upload outranks OpenSubtitles: it is exactly the
     // file they chose, costs no quota, and answers even with no key stored —
     // so key checks come after. (Content was validated at upload time; a
     // parse failure here would mean a served-format regression, worth a 500.)
-    if let Some(upload) = state
-        .store
-        .subtitle_upload_get(&user, &body.lang, body.tmdb_id, body.season_number, body.episode_number)
-        .await?
-    {
+    let (episode_number, upload) = match &query {
+        SubtitleQuery::Episode { tmdb_id, season_number, episode_number, .. } => {
+            let upload = state
+                .store
+                .subtitle_upload_get(user, &lang, *tmdb_id, *season_number, *episode_number)
+                .await?;
+            (*episode_number, upload)
+        }
+        SubtitleQuery::Movie { .. } => (1, None),
+    };
+    if let Some(upload) = upload {
         let lines = parse_subtitles(&upload.content)
             .map_err(|e| ApiError::internal(format!("cached upload no longer parses: {e}")))?;
-        return process_lines(
-            &state,
-            &body.lang,
-            body.episode_number,
-            &lines,
-            upload.file_name,
-            SOURCE_UPLOAD,
-        )
-        .map(Json);
+        return process_lines(state, &lang, episode_number, &lines, upload.file_name, SOURCE_UPLOAD)
+            .map(Json);
     }
-    let keys = state.store.api_keys(&user, Some("opensubtitles")).await?;
+    let keys = state.store.api_keys(user, Some("opensubtitles")).await?;
     if keys.is_empty() {
         return Err(ApiError::new(
             StatusCode::PRECONDITION_FAILED,
@@ -730,12 +869,6 @@ pub async fn post_episode_subtitles(
         return Err(all_keys_exhausted(&keys));
     }
 
-    let query = SubtitleQuery::Episode {
-        lang: body.lang.clone(),
-        tmdb_id: body.tmdb_id,
-        season_number: body.season_number,
-        episode_number: body.episode_number,
-    };
     for key in usable {
         let subs = state.subs.clone();
         let api_key = key.key_value.clone();
@@ -752,9 +885,9 @@ pub async fn post_episode_subtitles(
                     return Err(ApiError::bad_gateway("OpenSubtitles file held no usable cues"));
                 }
                 return process_lines(
-                    &state,
-                    &body.lang,
-                    body.episode_number,
+                    state,
+                    &lang,
+                    episode_number,
                     &lines,
                     Some(download.file_name),
                     SOURCE_OPENSUBTITLES,
@@ -769,10 +902,7 @@ pub async fn post_episode_subtitles(
             }
             Err(FetchError::Quota) => {
                 // Park the key until the provider's reset, try the next one.
-                state
-                    .store
-                    .api_key_mark_exhausted(&user, &key.id, next_utc_midnight_ms(now))
-                    .await?;
+                state.store.api_key_mark_exhausted(user, &key.id, next_utc_midnight_ms(now)).await?;
                 continue;
             }
             Err(FetchError::Upstream(message)) => {
@@ -780,7 +910,7 @@ pub async fn post_episode_subtitles(
             }
         }
     }
-    let keys = state.store.api_keys(&user, Some("opensubtitles")).await?;
+    let keys = state.store.api_keys(user, Some("opensubtitles")).await?;
     Err(all_keys_exhausted(&keys))
 }
 
@@ -868,7 +998,15 @@ pub const SIMULATE_BODY_LIMIT: usize = 8 * 1024 * 1024;
 pub struct SimulateShowBody {
     lang: String,
     tmdb_id: i64,
-    season_number: i32,
+    /// `"tv"` or `"movie"` (SV-48). Omitted = `"tv"`, so every pre-SV-48
+    /// client (which never sends this field) keeps simulating a series.
+    #[serde(default = "default_media_type")]
+    media_type: String,
+    /// Required for `"tv"`, absent for `"movie"` — validated in
+    /// `post_simulate`, not here: the store column is nullable, so nothing
+    /// downstream catches a missing season on its own.
+    #[serde(default)]
+    season_number: Option<i32>,
     title: String,
     #[serde(default)]
     poster_url: Option<String>,
@@ -891,6 +1029,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_media_type() -> String {
+    "tv".to_string()
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SimEpisodeIn {
@@ -908,7 +1050,10 @@ pub struct SimulationSummary {
     id: String,
     lang: String,
     tmdb_id: i64,
-    season_number: i32,
+    /// `"tv"` or `"movie"` (SV-48).
+    media_type: String,
+    /// `None` for a film, which has no season.
+    season_number: Option<i32>,
     title: String,
     poster_url: Option<String>,
     rating: Option<f64>,
@@ -971,10 +1116,8 @@ fn summary_dto(row: crate::store::ShowSimulationRow, genres: Vec<String>) -> Sim
         id: row.id,
         lang: row.lang,
         tmdb_id: row.tmdb_id,
-        // SV-48: the store's `season_number` is nullable for a film, but
-        // this route only ever creates `"tv"` rows (movie simulation is a
-        // later task's HTTP surface), so `unwrap_or(0)` is unreachable here.
-        season_number: row.season_number.unwrap_or(0),
+        media_type: row.media_type,
+        season_number: row.season_number,
         title: row.title,
         poster_url: row.poster_url,
         rating: row.rating,
@@ -1081,6 +1224,24 @@ pub async fn post_simulate(
     if title.is_empty() {
         return Err(ApiError::bad_request("title is required"));
     }
+    // SV-48: pair mediaType with what it implies. The store's season column
+    // is nullable now, so nothing below this catches a "tv" request that
+    // forgot seasonNumber on its own.
+    match body.media_type.as_str() {
+        "tv" => {
+            if body.season_number.is_none() {
+                return Err(ApiError::bad_request("seasonNumber is required for a series"));
+            }
+        }
+        "movie" => {
+            if body.episodes.len() != 1 {
+                return Err(ApiError::bad_request("a movie simulates exactly one episode"));
+            }
+        }
+        other => {
+            return Err(ApiError::bad_request(format!("unknown mediaType {other:?}")));
+        }
+    }
     let Some(analyzer) = state.analyzers.get(&body.lang) else {
         return Err(ApiError::not_implemented(format!("no analyzer for language {:?}", body.lang)));
     };
@@ -1166,10 +1327,8 @@ pub async fn post_simulate(
         id: uuid::Uuid::new_v4().to_string(),
         lang: body.lang.clone(),
         tmdb_id: body.tmdb_id,
-        // This route only simulates series today — movie simulation is a
-        // later task's HTTP surface (SV-48 added the store-layer support).
-        media_type: "tv".into(),
-        season_number: Some(body.season_number),
+        media_type: body.media_type.clone(),
+        season_number: body.season_number,
         title,
         poster_url: body.poster_url.clone(),
         rating: body.rating,
@@ -1217,8 +1376,10 @@ pub async fn post_simulate(
 /// Deterministic per-user-per-show seed, so a same-day re-run over unchanged
 /// word data reproduces its result exactly (std's SipHash keys are fixed for
 /// `DefaultHasher::new`, so this is stable across processes and builds of
-/// the same std).
-fn sim_seed(user: &str, tmdb_id: i64, season_number: i32) -> u64 {
+/// the same std). `season_number` is `None` for a film (SV-48) — that hashes
+/// distinctly from any real TV season, so a movie never shares a seed with a
+/// series of the same `tmdb_id`.
+fn sim_seed(user: &str, tmdb_id: i64, season_number: Option<i32>) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     (user, tmdb_id, season_number).hash(&mut hasher);

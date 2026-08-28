@@ -53,6 +53,6 @@
 
 ## Related
 
-- [`POST /v2/shows/simulate`](../cloud-api/post-shows-simulate.md) — the only writer
-- [`GET /v2/shows/simulations`](../cloud-api/get-shows-simulations.md), [`GET /v2/shows/simulations/{id}`](../cloud-api/get-shows-simulations-id.md), [`DELETE /v2/shows/simulations/{id}`](../cloud-api/delete-shows-simulations-id.md)
+- [`POST /v2/media/simulate`](../cloud-api/post-media-simulate.md) — the only writer (`/v2/shows/simulate` is the same handler, kept as a legacy alias — see [the alias table](../cloud-api/README.md#legacy-v2shows-aliases-sv-48))
+- [`GET /v2/media/simulations`](../cloud-api/get-media-simulations.md), [`GET /v2/media/simulations/{id}`](../cloud-api/get-media-simulations-id.md), [`DELETE /v2/media/simulations/{id}`](../cloud-api/delete-media-simulations-id.md)
 - [`../show-simulation.md`](../show-simulation.md) — the algorithm

@@ -2,41 +2,18 @@
 
 > New here? See the [concepts primer](../README.md).
 
-> The watchlist (SV-30): every persisted simulation for one language, newest first — summary rows without the distribution arrays (those load on row expand via [the detail read](./get-shows-simulations-id.md)).
+> **Legacy alias (SV-30, kept for shipped desktop builds — SV-48).** Byte-identical to `GET /v2/media/simulations` — same handler (`crates/savi-cloud/src/shows.rs::get_simulations`), rows now also carry `mediaType`/`seasonNumber` for both. New callers should use [`GET /v2/media/simulations`](./get-media-simulations.md). Removal tracked separately (see the [alias table](./README.md#legacy-v2shows-aliases-sv-48)).
 
 - **Surface:** cloud (savi-cloud)
 - **Auth:** Supabase JWT as `Authorization: Bearer <jwt>`
 - **Handler:** `crates/savi-cloud/src/shows.rs::get_simulations`
 
-## Request
+## Request / Response
 
-| Query | Type | Required | Notes |
-| --- | --- | --- | --- |
-| `lang` | string | **yes** | The watchlist is language-scoped (same show under `es` and `ja` is two rows). |
-
-## Response
-
-`200 OK`:
-
-```json
-{
-  "simulations": [
-    { "id": "6f0b…", "lang": "es", "tmdbId": 70523, "seasonNumber": 1,
-      "title": "Dark", "posterUrl": "…", "rating": 8.4, "genres": ["Drama"],
-      "episodeCount": 10, "totalRuntimeMinutes": 510.0,
-      "knownRatio": 0.831, "gainPerHour": 6.2, "gainedCount": 53,
-      "wordsPerMinute": 131.4, "speakingMs": 14810000, "tokenCount": 42310,
-      "reviewsPerDay": 20.0, "viewMinutesPerDay": 60.0, "watchGlossed": true,
-      "simDays": 9, "createdAtMs": 1785312000000 }
-  ]
-}
-```
-
-`watchGlossed` is deliberately on the summary: the list must label glossed vs unglossed rows directly, because it changes how `knownRatio` reads (see [post-shows-simulate.md](./post-shows-simulate.md)).
-
-Sorting and filtering (gain rate, known %, speed, genre, rating) are client-side — a personal watchlist is dozens of rows, not thousands.
+Unchanged path/query shape. Full response body, incl. the SV-48 `mediaType`/`seasonNumber` fields: [`GET /v2/media/simulations`](./get-media-simulations.md).
 
 ## Related
 
+- [`GET /v2/media/simulations`](./get-media-simulations.md) — the canonical route
 - [`POST /v2/shows/simulate`](./post-shows-simulate.md), [`GET /v2/shows/simulations/{id}`](./get-shows-simulations-id.md), [`DELETE /v2/shows/simulations/{id}`](./delete-shows-simulations-id.md)
 - [`show_simulations`](../database/show_simulations.md)

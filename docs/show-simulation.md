@@ -5,8 +5,10 @@
 > This page specifies the algorithm implemented in
 > `crates/savi-core/src/simulate.rs` (`simulate_show`) and the helpers it adds
 > to `review.rs`. The serving endpoint is
-> [`POST /v2/shows/simulate`](cloud-api/post-shows-simulate.md); the scheduling
-> model it builds on is [`review-algorithm.md`](review-algorithm.md).
+> [`POST /v2/media/simulate`](cloud-api/post-media-simulate.md) (SV-48 widened
+> it to films; `/v2/shows/simulate` is the same handler, kept as a legacy
+> alias); the scheduling model it builds on is
+> [`review-algorithm.md`](review-algorithm.md).
 
 ## Inputs
 

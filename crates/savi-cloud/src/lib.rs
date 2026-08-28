@@ -141,10 +141,40 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // why GET returns the raw key and why this is not constraint #4.
         .route("/v2/api-keys", get(keys::get_api_keys).post(keys::post_api_key))
         .route("/v2/api-keys/{id}", delete(keys::delete_api_key))
-        // Show selector (SV-30): TMDB metadata for the picker, then the
-        // client-driven staging pipeline — one episode-subtitles call per
-        // episode (or a parse call for uploaded files), payloads held by the
-        // client and posted to /v2/shows/simulate. Nothing cached server-side.
+        // Media selector (SV-30, widened to films SV-48): TMDB metadata for
+        // the picker, then the client-driven staging pipeline — one
+        // subtitles call per episode/film (or a parse call for uploaded
+        // files), payloads held by the client and posted to
+        // /v2/media/simulate. Nothing cached server-side (subtitle text).
+        .route("/v2/media/search", get(shows::get_media_search))
+        .route("/v2/media/tv/{tmdb_id}/season/{season_number}", get(shows::get_show_season))
+        .route("/v2/media/movie/{tmdb_id}", get(shows::get_media_movie))
+        .route("/v2/media/subtitles", post(shows::post_media_subtitles))
+        .route(
+            "/v2/media/parse-subtitles",
+            post(shows::post_parse_subtitles)
+                .layer(axum::extract::DefaultBodyLimit::max(shows::PARSE_BODY_LIMIT)),
+        )
+        .route(
+            "/v2/media/simulate",
+            post(shows::post_simulate)
+                .layer(axum::extract::DefaultBodyLimit::max(shows::SIMULATE_BODY_LIMIT)),
+        )
+        .route("/v2/media/simulations", get(shows::get_simulations))
+        .route(
+            "/v2/media/simulations/{id}",
+            get(shows::get_simulation).delete(shows::delete_simulation),
+        )
+        // Legacy `/v2/shows/*` aliases (SV-30, pre-SV-48 shape). Shipped
+        // desktop builds call these and must keep working byte-identically —
+        // same handlers as their /v2/media/* equivalents (season/parse/
+        // simulate/simulations/delete are UNCHANGED shape, so they share the
+        // exact same handler function; search/subtitles differ in request
+        // shape — TV-only, no `mediaType` — so they get their own thin
+        // handlers that build the same query and delegate). Remove only once
+        // every such build is ≥ 0.53 (tracked separately, see
+        // docs/superpowers/specs/2026-08-29-media-simulation-design.md's
+        // Risks section).
         .route("/v2/shows/search", get(shows::get_shows_search))
         .route("/v2/shows/{tmdb_id}/season/{season_number}", get(shows::get_show_season))
         .route("/v2/shows/episode-subtitles", post(shows::post_episode_subtitles))

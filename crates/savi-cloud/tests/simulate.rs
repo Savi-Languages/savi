@@ -15,6 +15,7 @@ use savi_core::analyzer::AnalyzerRegistry;
 
 use savi_cloud::auth::Auth;
 use savi_cloud::opensubs::{FakeOpenSubtitles, SubtitleProvider};
+use savi_cloud::shows::{FakeShowMeta, MediaMetaState};
 use savi_cloud::store::InMemoryStore;
 use savi_cloud::{build_router, AppState};
 
@@ -32,6 +33,30 @@ fn app() -> axum::Router {
         ai: None,
         posters: None,
         media: None,
+        subs,
+    });
+    build_router(state)
+}
+
+/// Same as `app()`, plus a configured `MediaMetaState` — for tests that
+/// exercise `/v2/media/*` alongside the existing `/v2/shows/*` alias
+/// (SV-48). The simulate/simulations routes don't call TMDB themselves
+/// (their payloads arrive pre-processed from the client), but having media
+/// configured keeps this app usable for the whole `/v2/media/*` surface
+/// without a second builder.
+fn app_with_meta() -> axum::Router {
+    let subs: Arc<dyn SubtitleProvider> = Arc::new(FakeOpenSubtitles::new());
+    let media = MediaMetaState::from_parts("tok", Arc::new(FakeShowMeta::new()));
+    let state = Arc::new(AppState {
+        store: Arc::new(InMemoryStore::default()),
+        deck_cache: Default::default(),
+        distribution_cache: Default::default(),
+        analyzers: AnalyzerRegistry::new(),
+        auth: Auth::Dev,
+        drive: None,
+        ai: None,
+        posters: None,
+        media: Some(media),
         subs,
     });
     build_router(state)
@@ -99,6 +124,103 @@ fn simulate_body(reviews_per_day: f64) -> serde_json::Value {
             "lemmaCounts": [{ "lemma": "casa", "count": 1 }]
         }]
     })
+}
+
+/// A small realistic lemma-count array for a movie's one-element `episodes`
+/// (SV-48) — content doesn't matter to these tests, only that it's non-empty.
+fn lemma_counts() -> serde_json::Value {
+    json!([
+        { "lemma": "castillo", "count": 5 },
+        { "lemma": "hablar", "count": 3 },
+        { "lemma": "oscuridad", "count": 2 }
+    ])
+}
+
+#[tokio::test]
+async fn a_movie_simulation_persists_and_is_served() {
+    let app = app_with_meta();
+    let mut body = simulate_body(0.0);
+    body["mediaType"] = "movie".into();
+    body["episodes"] = serde_json::json!([{
+        "episodeNumber": 1, "runtimeMinutes": 118.0,
+        "tokenCount": 9000, "speakingMs": 4_000_000, "lemmaCounts": lemma_counts()
+    }]);
+    body.as_object_mut().unwrap().remove("seasonNumber");
+
+    let (status, detail) =
+        send(&app, req("POST", "/v2/media/simulate", "leon", Some(body))).await;
+    assert_eq!(status, StatusCode::OK, "body: {detail}");
+    assert_eq!(detail["mediaType"], "movie");
+    assert!(detail["seasonNumber"].is_null(), "a film has no season: {detail}");
+    assert_eq!(detail["episodeCount"], 1);
+
+    let (status, list) = send(&app, req("GET", "/v2/media/simulations?lang=es", "leon", None)).await;
+    assert_eq!(status, StatusCode::OK, "body: {list}");
+    assert_eq!(list["simulations"][0]["mediaType"], "movie");
+}
+
+#[tokio::test]
+async fn a_tv_media_simulate_request_without_a_season_is_rejected() {
+    // The store's season column is nullable now (SV-48) — nothing below the
+    // route catches a "tv" request that forgot seasonNumber on its own, so
+    // this must be an explicit validation, not an accident of the schema.
+    let app = app_with_meta();
+    let mut body = simulate_body(0.0);
+    body.as_object_mut().unwrap().remove("seasonNumber");
+    let (status, res) =
+        send(&app, req("POST", "/v2/media/simulate", "leon", Some(body))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "body: {res}");
+}
+
+#[tokio::test]
+async fn a_movie_media_simulate_request_with_more_than_one_episode_is_rejected() {
+    let app = app_with_meta();
+    let mut body = simulate_body(0.0);
+    body["mediaType"] = "movie".into();
+    body.as_object_mut().unwrap().remove("seasonNumber");
+    body["episodes"] = serde_json::json!([
+        { "episodeNumber": 1, "runtimeMinutes": 60.0, "tokenCount": 100, "speakingMs": 60000,
+          "lemmaCounts": lemma_counts() },
+        { "episodeNumber": 2, "runtimeMinutes": 58.0, "tokenCount": 100, "speakingMs": 60000,
+          "lemmaCounts": lemma_counts() },
+    ]);
+    let (status, res) =
+        send(&app, req("POST", "/v2/media/simulate", "leon", Some(body))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "body: {res}");
+}
+
+#[tokio::test]
+async fn an_unknown_media_type_is_rejected() {
+    let app = app_with_meta();
+    let mut body = simulate_body(0.0);
+    body["mediaType"] = "documentary".into();
+    let (status, res) =
+        send(&app, req("POST", "/v2/media/simulate", "leon", Some(body))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "body: {res}");
+}
+
+#[tokio::test]
+async fn the_legacy_shows_routes_still_behave_exactly_as_before() {
+    let app = app_with_meta();
+    let (status, detail) =
+        send(&app, req("POST", "/v2/shows/simulate", "leon", Some(simulate_body(0.0)))).await;
+    assert_eq!(status, StatusCode::OK, "body: {detail}");
+    assert_eq!(detail["mediaType"], "tv", "the alias must default the media type");
+    assert_eq!(detail["seasonNumber"], 1);
+
+    let (status, list) = send(&app, req("GET", "/v2/shows/simulations?lang=es", "leon", None)).await;
+    assert_eq!(status, StatusCode::OK, "body: {list}");
+    assert_eq!(list["simulations"][0]["mediaType"], "tv");
+
+    let id = detail["id"].as_str().unwrap().to_string();
+    let (status, fetched) =
+        send(&app, req("GET", &format!("/v2/shows/simulations/{id}"), "leon", None)).await;
+    assert_eq!(status, StatusCode::OK, "body: {fetched}");
+    assert_eq!(fetched["mediaType"], "tv");
+
+    let (status, ok) =
+        send(&app, req("DELETE", &format!("/v2/shows/simulations/{id}"), "leon", None)).await;
+    assert_eq!(status, StatusCode::OK, "body: {ok}");
 }
 
 #[tokio::test]

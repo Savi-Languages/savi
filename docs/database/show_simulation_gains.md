@@ -29,4 +29,4 @@ PRIMARY KEY `(simulation_id, lemma)`.
 ## Related
 
 - [`show_simulations`](./show_simulations.md) — parent
-- [`GET /v2/shows/simulations/{id}`](../cloud-api/get-shows-simulations-id.md) — serves these as `gainBands` / `gainSupersenses`
+- [`GET /v2/media/simulations/{id}`](../cloud-api/get-media-simulations-id.md) — serves these as `gainBands` / `gainSupersenses`
