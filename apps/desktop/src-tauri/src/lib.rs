@@ -334,6 +334,21 @@ fn sync_clear_session(state: tauri::State<std::sync::Arc<cloud_sync::SyncState>>
     state.clear();
 }
 
+/// Drive-cycle outcomes from the webview's upload loop, surfaced on stderr.
+/// The loop's failures were completely invisible (a cycle that fails 33
+/// uploads reports nothing anywhere — the status drawer shows only notes and
+/// waiting/kept counts), which is how "Drive sync has never uploaded a single
+/// file" went unnoticed since Aug 8. The webview only calls this for cycles
+/// where something happened or failed, so this stays quiet in the steady state.
+#[tauri::command]
+fn log_drive_cycle(line: String) {
+    // Sanitized by the caller (counts + error class, no episode names), but
+    // cap it anyway — this goes to a shared terminal.
+    let mut line = line;
+    line.truncate(500);
+    eprintln!("[savi] drive sync: {line}");
+}
+
 /// Loopback destinations appended to any user-set `NO_PROXY` list.
 const NO_PROXY_LOOPBACK: &str = "localhost,127.0.0.1,::1";
 
@@ -457,7 +472,8 @@ pub fn run() {
             get_server_info,
             take_previous_unclean_exit,
             sync_set_session,
-            sync_clear_session
+            sync_clear_session,
+            log_drive_cycle
         ])
         .setup(|app| {
             // ── Bundled tools: ffmpeg/ffprobe ship WITH the app ──────────

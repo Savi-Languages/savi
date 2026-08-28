@@ -132,6 +132,11 @@ export interface DriveSyncResult {
   rateLimited: boolean;
   /** Human-readable stop reason (vault trashed, revoked, unreachable…). */
   note?: string;
+  /** The FIRST error a cycle swallowed (per-episode failures and the
+   *  rate-limit break are otherwise invisible — "failed: 33" with no message
+   *  is how a never-worked sync hides). Error class + HTTP status only, no
+   *  episode names. */
+  firstError?: string;
 }
 
 /** Injected so the loop is unit-testable without Tauri or a real Drive. */
@@ -489,6 +494,10 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
         result.failed += 1;
       }
     } catch (e) {
+      // Record the REAL error before the rate-limit mapping eats it: any 403
+      // maps to `rateLimited`, so a permanent 403 looks like backoff-worthy
+      // throttling and the cycle aborts in silence forever.
+      if (!result.firstError) result.firstError = String(e);
       if (isRateLimit(e)) {
         result.rateLimited = true;
         break; // abort the cycle; resume next tick after backoff
@@ -592,6 +601,24 @@ export function startDriveSyncLoop(deps: DriveSyncDeps = tauriDeps()): () => voi
   let running = false;
   let backoffMs = 0;
   let nextAllowedAt = 0;
+  let lastLogged = "";
+
+  // One line per CHANGE in what the cycle is doing (including which early
+  // gate is holding it shut) — a loop early-returning on a disabled toggle
+  // for weeks is otherwise indistinguishable from one uploading happily.
+  function logCycle(line: string): void {
+    if (line === lastLogged) return;
+    lastLogged = line;
+    void invoke("log_drive_cycle", { line }).catch(() => {});
+  }
+
+  function gateReason(): string {
+    if (!deps.cloudToken()) return "idle: signed out";
+    const cfg = deps.settings();
+    if (!cfg.enabled) return "idle: sync toggle is OFF";
+    if (!cfg.vaultFolderId) return "idle: no vault folder chosen";
+    return "idle: nothing to do";
+  }
 
   async function tick(): Promise<void> {
     if (running || stopped) return;
@@ -600,6 +627,22 @@ export function startDriveSyncLoop(deps: DriveSyncDeps = tauriDeps()): () => voi
     setDriveSyncStatus({ active: true });
     try {
       const result = await driveSyncCycle(deps);
+      // Surface non-idle cycles on the shell's stderr (savi's terminal). The
+      // drawer shows notes and waiting/kept counts but NOT failures — a cycle
+      // that fails every upload otherwise reports nothing anywhere.
+      if (
+        result.uploaded || result.deleted || result.failed ||
+        result.rateLimited || result.note || result.firstError
+      ) {
+        logCycle(
+          `uploaded ${result.uploaded}, deleted ${result.deleted}, failed ${result.failed}` +
+            (result.rateLimited ? ", rate-limited" : "") +
+            (result.note ? ` — ${result.note}` : "") +
+            (result.firstError ? ` — first error: ${result.firstError}` : ""),
+        );
+      } else {
+        logCycle(gateReason());
+      }
       if (result.rateLimited) {
         backoffMs = backoffMs === 0 ? 1000 : Math.min(backoffMs * 2, 64_000);
         nextAllowedAt = deps.now() + backoffMs;
