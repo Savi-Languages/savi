@@ -863,7 +863,10 @@ fn summary_dto(row: crate::store::ShowSimulationRow, genres: Vec<String>) -> Sim
         id: row.id,
         lang: row.lang,
         tmdb_id: row.tmdb_id,
-        season_number: row.season_number,
+        // SV-48: the store's `season_number` is nullable for a film, but
+        // this route only ever creates `"tv"` rows (movie simulation is a
+        // later task's HTTP surface), so `unwrap_or(0)` is unreachable here.
+        season_number: row.season_number.unwrap_or(0),
         title: row.title,
         poster_url: row.poster_url,
         rating: row.rating,
@@ -1055,7 +1058,10 @@ pub async fn post_simulate(
         id: uuid::Uuid::new_v4().to_string(),
         lang: body.lang.clone(),
         tmdb_id: body.tmdb_id,
-        season_number: body.season_number,
+        // This route only simulates series today — movie simulation is a
+        // later task's HTTP surface (SV-48 added the store-layer support).
+        media_type: "tv".into(),
+        season_number: Some(body.season_number),
         title,
         poster_url: body.poster_url.clone(),
         rating: body.rating,

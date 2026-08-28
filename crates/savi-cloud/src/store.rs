@@ -310,7 +310,12 @@ pub struct ShowSimulationRow {
     pub id: String,
     pub lang: String,
     pub tmdb_id: i64,
-    pub season_number: i32,
+    /// `"tv"` or `"movie"` (SV-48). Part of the identity: a film and a
+    /// series can share a TMDB id without colliding.
+    pub media_type: String,
+    /// `None` for a film, which has no season. `Some` for every row
+    /// simulated before SV-48 (all `"tv"`, backfilled by migration 0020).
+    pub season_number: Option<i32>,
     pub title: String,
     pub poster_url: Option<String>,
     pub rating: Option<f64>,
@@ -561,8 +566,11 @@ pub trait Store: Send + Sync {
     ) -> anyhow::Result<Option<SubtitleUploadRow>>;
 
     /// REPLACE-upsert one simulation: any existing row for the same
-    /// (user, lang, tmdb_id, season) is deleted first — children cascade —
-    /// then the new row + genres + gains land in one transaction.
+    /// (user, lang, tmdb_id, media_type, season, watch_glossed) is deleted
+    /// first — children cascade — then the new row + genres + gains land in
+    /// one transaction. A film's season is `None`; two films collapse onto
+    /// the same identity via `COALESCE(season_number, -1)` (SV-48), so a
+    /// film and a series sharing a `tmdb_id` never collide.
     async fn simulation_put(
         &self,
         user_id: &str,
@@ -1137,15 +1145,19 @@ impl Store for InMemoryStore {
     ) -> anyhow::Result<()> {
         let mut inner = self.inner.lock().unwrap();
         // Same REPLACE semantics as Pg: the unique
-        // (user, lang, tmdb, season, watch_glossed) tuple evicts the old row
-        // and, with it, its embedded children. Glossing is part of the key —
-        // a glossed and an unglossed run are different simulations, so
-        // re-running one must not disturb the other.
+        // (user, lang, tmdb, media_type, season, watch_glossed) tuple evicts
+        // the old row and, with it, its embedded children. Glossing is part
+        // of the key — a glossed and an unglossed run are different
+        // simulations, so re-running one must not disturb the other.
+        // `unwrap_or(-1)` mirrors the Postgres index's
+        // `COALESCE(season_number, -1)` (SV-48) — two films (both `None`)
+        // must collide on rerun the same way two runs of the same season do.
         inner.simulations.retain(|(u, r, _, _)| {
             !(u == user_id
                 && r.lang == row.lang
                 && r.tmdb_id == row.tmdb_id
-                && r.season_number == row.season_number
+                && r.media_type == row.media_type
+                && r.season_number.unwrap_or(-1) == row.season_number.unwrap_or(-1)
                 && r.watch_glossed == row.watch_glossed)
         });
         let mut gains = gains.to_vec();
@@ -3009,32 +3021,38 @@ mod pg {
             let mut tx = self.pool.begin().await?;
             // REPLACE on the unique tuple: children go with the old row via
             // ON DELETE CASCADE, then everything new lands atomically.
-            // watch_glossed is part of the identity (migration 0010), so a
-            // glossed re-run leaves the unglossed variant alone.
+            // watch_glossed is part of the identity (migration 0010), and
+            // media_type joins it in 0020 so a film and a series sharing a
+            // tmdb_id never collide. season_number is compared through
+            // COALESCE(-1) — same as the backing index — so two films (both
+            // NULL) still replace one another the way two runs of a season do.
             sqlx::query(
                 "DELETE FROM show_simulations
-                 WHERE user_id = $1 AND lang = $2 AND tmdb_id = $3 AND season_number = $4
-                   AND watch_glossed = $5",
+                 WHERE user_id = $1 AND lang = $2 AND tmdb_id = $3 AND media_type = $4
+                   AND COALESCE(season_number, -1) = COALESCE($5::int, -1)
+                   AND watch_glossed = $6",
             )
             .bind(user_id)
             .bind(&row.lang)
             .bind(row.tmdb_id)
+            .bind(&row.media_type)
             .bind(row.season_number)
             .bind(row.watch_glossed)
             .execute(&mut *tx)
             .await?;
             sqlx::query(
                 "INSERT INTO show_simulations
-                   (id, user_id, lang, tmdb_id, season_number, title, poster_url, rating,
-                    episode_count, total_runtime_minutes, known_ratio, gain_per_hour,
+                   (id, user_id, lang, tmdb_id, media_type, season_number, title, poster_url,
+                    rating, episode_count, total_runtime_minutes, known_ratio, gain_per_hour,
                     gained_count, seeded_count, words_per_minute, speaking_ms, token_count,
                     reviews_per_day, view_minutes_per_day, watch_glossed, sim_days, created_at_ms)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)",
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)",
             )
             .bind(&row.id)
             .bind(user_id)
             .bind(&row.lang)
             .bind(row.tmdb_id)
+            .bind(&row.media_type)
             .bind(row.season_number)
             .bind(&row.title)
             .bind(&row.poster_url)
@@ -3193,8 +3211,8 @@ mod pg {
 
     /// The `show_simulations` column list, shared by the list and get reads so
     /// the two can't drift.
-    const SIM_COLUMNS: &str = "id, lang, tmdb_id, season_number, title, poster_url, rating, \
-         episode_count, total_runtime_minutes, known_ratio, gain_per_hour, gained_count, \
+    const SIM_COLUMNS: &str = "id, lang, tmdb_id, media_type, season_number, title, poster_url, \
+         rating, episode_count, total_runtime_minutes, known_ratio, gain_per_hour, gained_count, \
          seeded_count, words_per_minute, speaking_ms, token_count, reviews_per_day, \
          view_minutes_per_day, watch_glossed, sim_days, created_at_ms";
 
@@ -3203,6 +3221,7 @@ mod pg {
             id: row.get("id"),
             lang: row.get("lang"),
             tmdb_id: row.get("tmdb_id"),
+            media_type: row.get("media_type"),
             season_number: row.get("season_number"),
             title: row.get("title"),
             poster_url: row.get("poster_url"),
@@ -3319,7 +3338,8 @@ mod tests {
             id: id.into(),
             lang: lang.into(),
             tmdb_id,
-            season_number: season,
+            media_type: "tv".into(),
+            season_number: Some(season),
             title: "Dark".into(),
             poster_url: None,
             rating: Some(8.4),
@@ -3338,6 +3358,23 @@ mod tests {
             sim_days: 9,
             created_at_ms,
         }
+    }
+
+    /// A film simulation (SV-48): no season, `media_type` "movie". Two calls
+    /// share `tmdb_id` 550 so they collide on the same identity — the point
+    /// of `simulation_put_replaces_the_same_movie` below.
+    fn movie_row(id: &str) -> ShowSimulationRow {
+        ShowSimulationRow {
+            media_type: "movie".into(),
+            season_number: None,
+            ..sim_row(id, "es", 550, 1, 1000)
+        }
+    }
+
+    /// A series simulation sharing `tmdb_id` 550 with `movie_row` — exercises
+    /// that `media_type` alone (not `tmdb_id`) tells a film and a series apart.
+    fn tv_row(id: &str, season: i32) -> ShowSimulationRow {
+        sim_row(id, "es", 550, season, 1000)
     }
 
     fn gain(lemma: &str) -> SimGainRow {
@@ -3412,6 +3449,32 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(store.simulations("u1", "es").await.unwrap().len(), 2);
+    }
+
+    /// SV-48: a film has no season, so two runs of the same movie must still
+    /// replace on rerun — the `season_number.unwrap_or(-1)` identity, not a
+    /// real season number, is what makes the two collide.
+    #[tokio::test]
+    async fn simulation_put_replaces_the_same_movie() {
+        let store = InMemoryStore::default();
+        let first = movie_row("a");
+        let second = movie_row("b"); // same user/lang/tmdb/media_type, no season
+        store.simulation_put("u", first, &[], &[]).await.unwrap();
+        store.simulation_put("u", second, &[], &[]).await.unwrap();
+        let rows = store.simulations("u", "es").await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0.id, "b");
+        assert_eq!(rows[0].0.season_number, None);
+    }
+
+    /// `media_type` is part of the identity (SV-48): a film and a series can
+    /// share a `tmdb_id` without colliding.
+    #[tokio::test]
+    async fn a_film_and_a_series_with_one_tmdb_id_are_two_rows() {
+        let store = InMemoryStore::default();
+        store.simulation_put("u", movie_row("m"), &[], &[]).await.unwrap();
+        store.simulation_put("u", tv_row("t", 1), &[], &[]).await.unwrap();
+        assert_eq!(store.simulations("u", "es").await.unwrap().len(), 2);
     }
 
     #[tokio::test]

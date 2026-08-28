@@ -125,7 +125,8 @@ async fn simulation_put_batches_a_thousand_gains_on_real_postgres() {
         id: uuid::Uuid::new_v4().to_string(),
         lang: "es".into(),
         tmdb_id: 999_001,
-        season_number: 1,
+        media_type: "tv".into(),
+        season_number: Some(1),
         title: "Prueba".into(),
         poster_url: None,
         rating: Some(7.5),
@@ -171,6 +172,79 @@ async fn simulation_put_batches_a_thousand_gains_on_real_postgres() {
 
     // Leave the shared DB tidy.
     store.simulation_delete(&user, &rerun.id).await.unwrap();
+}
+
+/// Migration 0020 (SV-48): `media_type` backfills `'tv'` on rows written the
+/// old way, and a film's `season_number` is NULL — collapsed onto one
+/// identity via `COALESCE(season_number, -1)` in the unique index, mirrored
+/// in-memory by `unwrap_or(-1)` in `store.rs`'s `simulation_put`. Only real
+/// Postgres can show the index actually enforces this: the in-memory suite's
+/// `Vec`-scan identity check can express the same rule but can't prove NULL
+/// comparison in SQL behaves as COALESCE expects.
+#[tokio::test]
+async fn migration_0020_backfills_tv_and_keys_movies_without_a_season() {
+    use savi_cloud::store::ShowSimulationRow;
+
+    let Some(store) = connect().await else {
+        eprintln!("DATABASE_URL unset — skipping migration 0020 Postgres test");
+        return;
+    };
+    let user = format!("it-media-{}", uuid::Uuid::new_v4());
+    const TMDB_ID: i64 = 999_048;
+
+    let sim_row = |id: &str, season: Option<i32>, media_type: &str| ShowSimulationRow {
+        id: id.into(),
+        lang: "es".into(),
+        tmdb_id: TMDB_ID,
+        media_type: media_type.into(),
+        season_number: season,
+        title: "Prueba SV-48".into(),
+        poster_url: None,
+        rating: Some(7.0),
+        episode_count: 1,
+        total_runtime_minutes: 100.0,
+        known_ratio: 0.8,
+        gain_per_hour: 1.0,
+        gained_count: 1,
+        seeded_count: 1,
+        words_per_minute: 150.0,
+        speaking_ms: 60_000,
+        token_count: 200,
+        reviews_per_day: 20.0,
+        view_minutes_per_day: 30.0,
+        watch_glossed: true,
+        sim_days: 5,
+        created_at_ms: 1_785_000_000_000,
+    };
+
+    // A row written as a series reads back as 'tv'.
+    let tv = sim_row("tv-id", Some(1), "tv");
+    store.simulation_put(&user, tv, &[], &[]).await.unwrap();
+    let got = store.simulation_get(&user, "tv-id").await.unwrap().unwrap();
+    assert_eq!(got.0.media_type, "tv");
+    assert_eq!(got.0.season_number, Some(1));
+
+    // Two runs of the same FILM collapse to one row — the COALESCE index.
+    let m1 = sim_row("movie-1", None, "movie");
+    let m2 = sim_row("movie-2", None, "movie"); // same user/lang/tmdb/glossed
+    store.simulation_put(&user, m1, &[], &[]).await.unwrap();
+    store.simulation_put(&user, m2, &[], &[]).await.unwrap();
+    let all = store.simulations(&user, "es").await.unwrap();
+    let films: Vec<_> = all.iter().filter(|(r, _)| r.media_type == "movie").collect();
+    assert_eq!(films.len(), 1, "re-running a film must REPLACE, not duplicate");
+    assert_eq!(films[0].0.id, "movie-2");
+
+    // A film and a series sharing a tmdb_id do NOT collide, but a series
+    // sharing the FULL tuple with `tv-id` above still replaces it.
+    let same_id_tv = sim_row("tv-same", Some(1), "tv");
+    store.simulation_put(&user, same_id_tv, &[], &[]).await.unwrap();
+    let all = store.simulations(&user, "es").await.unwrap();
+    assert_eq!(all.len(), 2, "media_type is part of the identity");
+
+    // Leave the shared DB tidy.
+    for (row, _) in all {
+        store.simulation_delete(&user, &row.id).await.unwrap();
+    }
 }
 
 #[tokio::test]
