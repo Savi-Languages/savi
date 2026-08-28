@@ -1270,6 +1270,14 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0019_hover_dwell.sql",
         include_str!("../migrations/0019_hover_dwell.sql"),
     ),
+    // Films join the watchlist (SV-48): a `media_type` discriminator joins
+    // the identity, and `season_number` — meaningless for a film — becomes
+    // nullable. See the file for why the identity moves from a UNIQUE
+    // constraint to a COALESCE-backed index.
+    (
+        "0020_media_simulations.sql",
+        include_str!("../migrations/0020_media_simulations.sql"),
+    ),
 ];
 
 #[cfg(feature = "postgres")]
