@@ -1737,14 +1737,33 @@ impl GainScorer {
 
     /// R at the horizon after exactly `k` passive occurrences, k = 0..=K_MAX.
     ///
-    /// Deliberately NOT memoised on a quantised card key. An earlier draft did
-    /// exactly that, sharing one table across cards of a similar shape — and it
-    /// silently broke determinism, because the table a group shared was
-    /// whichever card populated it first, i.e. `HashMap` iteration order. The
-    /// session stopped being reproducible from `(deck, now_ms, seed)`, which is
-    /// a property this module documents and the cloud relies on for its
-    /// day-stable sessions. Exactness is worth the arithmetic: the whole table
-    /// is ~300 float operations, and a full-deck pass is a few milliseconds.
+    /// Occurrences land on a **fixed cadence** `H·i/(K_MAX+1)`, so entry `k` is
+    /// entry `k−1` plus one more effect and the whole table costs `K_MAX`
+    /// updates instead of `ΣK`. This is a deliberate change of model, made in
+    /// SV-48 and worth stating plainly:
+    ///
+    /// The previous scheme placed `k` occurrences at `H·j/(k+1)`, j = 1..=k —
+    /// the mean order statistics of `k` uniforms, i.e. the *correct* placement
+    /// for a Poisson process conditioned on exactly `k` arrivals. It is the
+    /// better model. It is also `O(k)` per entry and so `O(K²)` per table,
+    /// which is what made a show simulation cost 4.3e9 FSRS updates and blew
+    /// through Firebase's 60s proxy cap (SV-48). A deterministic cadence is
+    /// the price paid for `O(K)`.
+    ///
+    /// What actually changes: the two schemes agree at `k = K_MAX` (both fill
+    /// the horizon) and diverge most at small `k`, where an occurrence now
+    /// arrives early in the horizon rather than in the middle of it. Gains
+    /// shift accordingly, so sessions select differently than they did before
+    /// SV-48. That was signed off as a modelling decision, not slipped in as
+    /// an optimisation.
+    ///
+    /// Still deliberately NOT memoised on a quantised card key. An earlier
+    /// draft did exactly that, sharing one table across cards of a similar
+    /// shape — and it silently broke determinism, because the table a group
+    /// shared was whichever card populated it first, i.e. `HashMap` iteration
+    /// order. The session stopped being reproducible from
+    /// `(deck, now_ms, seed)`, which is a property this module documents and
+    /// the cloud relies on for its day-stable sessions.
     fn table(&self, state: &PairState) -> Vec<f64> {
         let at_h = self.now_ms + self.horizon_ms;
         let effect = ImplicitEffect::Reinforce {
@@ -1755,11 +1774,12 @@ impl GainScorer {
         };
         let mut out = Vec::with_capacity(PASSIVE_K_MAX + 1);
         out.push(retrievability(state, at_h));
+        let mut s = *state;
         for k in 1..=PASSIVE_K_MAX {
-            let mut s = *state;
-            for j in 1..=k {
-                s.apply_effect(effect, self.now_ms + self.horizon_ms * j as i64 / (k as i64 + 1));
-            }
+            s.apply_effect(
+                effect,
+                self.now_ms + self.horizon_ms * k as i64 / (PASSIVE_K_MAX as i64 + 1),
+            );
             out.push(retrievability(&s, at_h));
         }
         out
@@ -2476,6 +2496,61 @@ mod tests {
             counts,
             crate::wordvalue::DEFAULT_PRIOR_STRENGTH,
         )
+    }
+
+    /// SV-48: `table` must build entry `k` from entry `k−1` with ONE more
+    /// effect, at the fixed cadence `H·k/(K_MAX+1)`. The scheme this replaced
+    /// re-spread `k` occurrences at `H·j/(k+1)` for every `k` — `O(K²)`, which
+    /// cost a show simulation 9× its runtime and pushed it past Firebase's 60s
+    /// proxy cap. Pin the placement here so a revert fails in this test rather
+    /// than as a 502 in the founder's browser.
+    #[test]
+    fn passive_occurrences_land_on_a_fixed_cadence() {
+        let values = crate::wordvalue::WordValue::from_counts(
+            "es",
+            Default::default(),
+            crate::wordvalue::DEFAULT_PRIOR_STRENGTH,
+        );
+        let scoring = SessionScoring::new(&values, 1_000.0);
+        let now = 1_700_000_000_000i64;
+        let scorer = GainScorer::new(now, &scoring);
+        let state = PairState {
+            stability: 5.0,
+            difficulty: 5.0,
+            anchor_ms: now - 3 * DAY_MS,
+            reviews: 2,
+        };
+
+        let got = scorer.table(&state);
+        assert_eq!(got.len(), PASSIVE_K_MAX + 1);
+
+        // Rebuild independently at the fixed cadence.
+        let horizon_ms = (scoring.horizon_days * DAY_MS as f64) as i64;
+        let at_h = now + horizon_ms;
+        let effect = ImplicitEffect::Reinforce {
+            weight: scorer.passive_weights.bare_read,
+            full_anchor_reset: false,
+            difficulty_step: 0.0,
+            scale_by_retrievability: true,
+        };
+        let mut s = state;
+        let mut want = vec![retrievability(&state, at_h)];
+        for k in 1..=PASSIVE_K_MAX {
+            s.apply_effect(effect, now + horizon_ms * k as i64 / (PASSIVE_K_MAX as i64 + 1));
+            want.push(retrievability(&s, at_h));
+        }
+        assert_eq!(got, want, "each entry must extend the previous by one occurrence");
+
+        // The property that distinguishes the two schemes: entry 1's
+        // occurrence sits EARLY in the horizon, not at its midpoint, so it has
+        // longer to decay before the horizon than the old placement did.
+        let mut mid = state;
+        mid.apply_effect(effect, now + horizon_ms / 2);
+        assert!(
+            got[1] < retrievability(&mid, at_h),
+            "k=1 must sit at H/{}, not the old H/2 midpoint",
+            PASSIVE_K_MAX + 1
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
