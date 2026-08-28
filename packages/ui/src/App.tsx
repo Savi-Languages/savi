@@ -4,11 +4,11 @@ import { drainSoon, drive } from "./lib/instances";
 import { goBack, isEpisodeView, navigate, resetRoute, useRoute } from "./lib/navigation";
 import AppShell from "./views/AppShell";
 import EpisodeList from "./views/EpisodeList";
+import MediaPage from "./views/MediaPage";
 import PlayerView from "./views/PlayerView";
 import RelistenPage from "./views/RelistenPage";
 import ReviewPage from "./views/ReviewPage";
 import SettingsPage from "./views/SettingsPage";
-import ShowsPage from "./views/ShowsPage";
 import StatsPage from "./views/StatsPage";
 import SynthesisView from "./views/SynthesisView";
 import TakesView from "./views/TakesView";
@@ -91,7 +91,7 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
         ))}
 
       {route.page === "review" && <ReviewPage />}
-      {route.page === "shows" && <ShowsPage />}
+      {route.page === "media" && <MediaPage tab={route.tab ?? "shows"} />}
       {route.page === "stats" && <StatsPage tab={route.tab ?? "time"} browse={route.browse} />}
       {route.page === "settings" && (
         <SettingsPage onSignOut={onSignOut} openExternal={openExternal} />

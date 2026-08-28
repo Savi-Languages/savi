@@ -46,7 +46,7 @@ function PageIcon({ page }: { page: PageId }): ReactNode {
           <path d="M17 3h4v4" />
         </svg>
       );
-    case "shows":
+    case "media":
       return (
         <svg {...common}>
           <rect x="2" y="4" width="20" height="13" rx="2" />

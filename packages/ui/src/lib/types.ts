@@ -644,12 +644,16 @@ export interface SimulateShowRequest {
   episodes: SimulateEpisodeIn[];
 }
 
-/** One watchlist row (`GET /v2/shows/simulations`). */
+/** One watchlist row (`GET /v2/shows/simulations`, also served at
+ *  `GET /v2/media/simulations` — same handler, same shape). */
 export interface ShowSimulationSummary {
   id: string;
   lang: string;
   tmdbId: number;
-  seasonNumber: number;
+  /** SV-48: "tv" or "movie". */
+  mediaType: "tv" | "movie";
+  /** `null` for a film, which has no season. */
+  seasonNumber: number | null;
   title: string;
   posterUrl: string | null;
   rating: number | null;

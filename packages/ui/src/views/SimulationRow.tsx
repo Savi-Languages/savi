@@ -26,6 +26,14 @@ export function knownPctClass(knownRatio: number): string {
   return knownRatio < KNOWN_RED_BELOW ? "text-danger" : "text-text";
 }
 
+/** The season/film chip text (SV-48): `"S<n>"` for a TV season, `"Film"`
+ *  when there is no season — a movie simulation has `seasonNumber: null`,
+ *  and rendering that unconditionally as `S${sim.seasonNumber}` produced a
+ *  bare "Snull" chip. */
+export function seasonLabel(seasonNumber: number | null): string {
+  return seasonNumber !== null ? `S${seasonNumber}` : "Film";
+}
+
 function wpmClass(wordsPerMinute: number, wpm: WpmThreshold): string {
   return wordsPerMinute > wpm.thresholdWpm ? "text-danger" : "text-text";
 }
@@ -81,7 +89,7 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
         <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-baseline gap-x-2">
             <span className="truncate text-[15px] font-medium text-text">{sim.title}</span>
-            <span className="text-sm text-muted">S{sim.seasonNumber}</span>
+            <span className="text-sm text-muted">{seasonLabel(sim.seasonNumber)}</span>
             {/* Part of the row's IDENTITY, not a metric: a season can appear
                 twice, once per glossing choice, and the two answer different
                 questions. It also changes what the known-% means — glossed

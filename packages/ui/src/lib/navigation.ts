@@ -15,7 +15,7 @@ import { useSyncExternalStore } from "react";
 import type { LibraryEpisode } from "./driveLibrary";
 
 /** The five sidebar destinations. */
-export type PageId = "relisten" | "review" | "shows" | "stats" | "settings";
+export type PageId = "relisten" | "review" | "media" | "stats" | "settings";
 
 /** Which drill-down of an episode is open. These render OUTSIDE the shell —
  *  they are full-bleed and own their own back affordance. */
@@ -29,20 +29,24 @@ export type Route =
   /** An episode drill-down. */
   | { page: "relisten"; episode: LibraryEpisode; view: EpisodeView; showKey?: string }
   | { page: "review" }
-  /** The show selector (SV-30): watchlist + simulation setup live in-page. */
-  | { page: "shows" }
+  /** The media selector (SV-30, split into Shows/Movies sub-tabs at SV-48):
+   *  watchlist + simulation setup live in-page. */
+  | { page: "media"; tab?: MediaTab }
   /** `browse` opens the word list, a drill-down of the Words tab's charts. */
   | { page: "stats"; tab?: StatsTab; browse?: boolean }
   | { page: "settings" };
 
 export type StatsTab = "time" | "words";
 
-export const PAGES: readonly PageId[] = ["relisten", "review", "shows", "stats", "settings"];
+/** The Media page's two sub-tabs (SV-48). */
+export type MediaTab = "shows" | "movies";
+
+export const PAGES: readonly PageId[] = ["relisten", "review", "media", "stats", "settings"];
 
 export const PAGE_LABELS: Record<PageId, string> = {
   relisten: "Re-listen",
   review: "Review",
-  shows: "Shows",
+  media: "Media",
   stats: "Stats",
   settings: "Settings",
 };
