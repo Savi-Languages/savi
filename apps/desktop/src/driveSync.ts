@@ -21,6 +21,8 @@ import {
   bytesToBase64,
   drive as driveSingleton,
   getAudioSync,
+  isAudioSyncLoaded,
+  isAudioSyncLoadFailed,
   openEpisodeIds,
   setDriveSyncStatus,
   type SyncFileKind,
@@ -220,15 +222,70 @@ function bytesPath(id: string, kind: SyncFileKind): string {
   }
 }
 
-function truncate(s: string, maxBytes: number): string {
-  // appProperties values are byte-capped; keep it simple (chars ≈ bytes for the
-  // Latin metadata we stamp, and Drive tolerates a little slack).
-  return s.length > maxBytes ? s.slice(0, maxBytes) : s;
+// ── appProperties fitting ───────────────────────────────────────────────────
+//
+// Drive rejects any custom property whose KEY + VALUE exceed 124 bytes of
+// UTF-8 — as a 403 `propertyLengthLimitExceeded` at upload finalize, which the
+// rate-limit backoff then retried forever. The old truncation counted CHARS
+// ("chars ≈ bytes for the Latin metadata we stamp"), so every Japanese-named
+// episode blew the cap threefold and Drive sync never uploaded a single file
+// (Aug 8 → 27: one empty show folder was the entire vault).
+
+const PROP_BYTE_CAP = 124;
+const utf8 = new TextEncoder();
+
+function byteLen(s: string): number {
+  return utf8.encode(s).length;
 }
 
-/** One index key per (episode identity, artifact kind). */
-function indexKey(captureId: string, kind: SyncFileKind): string {
-  return `${captureId}::${kind}`;
+/** Longest prefix of `s` that fits `maxBytes` of UTF-8, cut on a code-point
+ *  boundary (never mid-character). */
+function utf8Prefix(s: string, maxBytes: number): string {
+  let bytes = 0;
+  let out = "";
+  for (const ch of s) {
+    const b = byteLen(ch);
+    if (bytes + b > maxBytes) break;
+    out += ch;
+    bytes += b;
+  }
+  return out;
+}
+
+/** Fit a DISPLAY value (title, show name) into the property budget. */
+export function fitProp(key: string, value: string): string {
+  const budget = PROP_BYTE_CAP - byteLen(key);
+  return byteLen(value) <= budget ? value : utf8Prefix(value, budget);
+}
+
+/** FNV-1a over UTF-16 units — 8 hex chars, deterministic across devices. */
+function fnv1a(s: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
+
+/** Fit an IDENTITY value (captureId, episodeId, showId). Unlike display text,
+ *  a plain prefix is dangerous here: these values are JOIN KEYS (the remote
+ *  index matches stamped `saviCaptureId` against the local manifest), and two
+ *  long ids sharing a prefix would collide. A hash of the FULL id rides in the
+ *  last 9 bytes, so distinct ids stay distinct. Values that already fit pass
+ *  through untouched — every pre-existing Latin-named upload keeps its stamp. */
+export function fitId(key: string, value: string): string {
+  const budget = PROP_BYTE_CAP - byteLen(key);
+  if (byteLen(value) <= budget) return value;
+  return `${utf8Prefix(value, budget - 9)}~${fnv1a(value)}`;
+}
+
+/** One index key per (episode identity, artifact kind). `captureKey` must be
+ *  the FITTED capture id (`fitId("saviCaptureId", …)`) — the same form that
+ *  gets stamped into appProperties — or remote lookups miss and every cycle
+ *  re-uploads what is already there. */
+function indexKey(captureKey: string, kind: SyncFileKind): string {
+  return `${captureKey}::${kind}`;
 }
 
 /**
@@ -312,6 +369,9 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
     if (!kinds.has("audio") || !kinds.has("sidecar")) continue;
 
     const captureId = manifest.captureId ?? `ingest:${manifest.episodeId}`;
+    // The FITTED id — what actually gets stamped remotely, so it is also what
+    // every remote-index lookup must use.
+    const captureKey = fitId("saviCaptureId", captureId);
     const lang = baseLang(manifest.lang);
     const { show, ep } = splitLibraryId(manifest.episodeId);
     const folderPath = show ? `${lang}/${show}` : lang;
@@ -327,8 +387,8 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
       // merge failure, never upload past it: that would clobber cloud audio
       // this device doesn't have.
       const localAudio = manifest.files.find((f) => f.kind === "audio");
-      const cloudAudio = index.get(indexKey(captureId, "audio"));
-      const cloudSidecar = index.get(indexKey(captureId, "sidecar"));
+      const cloudAudio = index.get(indexKey(captureKey, "audio"));
+      const cloudSidecar = index.get(indexKey(captureKey, "sidecar"));
       const checksumsDiffer =
         manifest.captureId !== undefined &&
         localAudio !== undefined &&
@@ -415,12 +475,12 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
       for (const kind of UPLOAD_ORDER) {
         const entry = manifest.files.find((f) => f.kind === kind);
         if (!entry) continue;
-        const existing = index.get(indexKey(captureId, kind));
+        const existing = index.get(indexKey(captureKey, kind));
         if (existing && existing.md5Checksum === entry.md5) {
           // Content already synced. Backfill/refresh the show identity in
           // appProperties (added after older uploads; drifts on a show
           // rename) so Drive-sourced rows group and label correctly.
-          const desired = appProps(kind, captureId, manifest, episode, lang);
+          const desired = appProps(kind, captureKey, manifest, episode, lang);
           const have = existing.appProperties;
           if (
             (desired.saviShowId && have?.saviShowId !== desired.saviShowId) ||
@@ -432,7 +492,7 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
         }
 
         const bytes = await fetchBytes(deps, daemonBase, daemonAuth, manifest.episodeId, kind);
-        const props = appProps(kind, captureId, manifest, episode, lang);
+        const props = appProps(kind, captureKey, manifest, episode, lang);
         const name = fileName(ep, kind, manifest.subtitlesFormat);
 
         let stored: DriveFile;
@@ -444,7 +504,7 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
             parents: [parentId],
             appProperties: props,
           });
-          index.set(indexKey(captureId, kind), stored);
+          index.set(indexKey(captureKey, kind), stored);
         }
 
         if (stored.md5Checksum !== entry.md5 || (stored.size != null && stored.size !== entry.size)) {
@@ -457,7 +517,7 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
             } catch {
               /* best-effort */
             }
-            index.delete(indexKey(captureId, kind));
+            index.delete(indexKey(captureKey, kind));
           }
           break;
         }
@@ -526,7 +586,9 @@ function buildIndex(files: DriveFile[]): Map<string, DriveFile> {
 
 function appProps(
   kind: SyncFileKind,
-  captureId: string,
+  /** Already fitted via `fitId("saviCaptureId", …)` — the caller's index key
+   *  and this stamp must be the same string, so it is fitted exactly once. */
+  captureKey: string,
   manifest: SyncManifest,
   episode: EpisodeSummary,
   lang: string,
@@ -534,20 +596,20 @@ function appProps(
   const props: SaviAppProperties = {
     saviV: "1",
     saviType: kind,
-    saviCaptureId: truncate(captureId, 120),
-    saviEpisodeId: truncate(manifest.episodeId, 120),
+    saviCaptureId: captureKey,
+    saviEpisodeId: fitId("saviEpisodeId", manifest.episodeId),
     saviLang: lang,
   };
   const title = manifest.title ?? episode.title;
-  if (title) props.saviTitle = truncate(title, 100);
+  if (title) props.saviTitle = fitProp("saviTitle", title);
   if (kind === "subtitles" && manifest.subtitlesFormat) props.saviFmt = manifest.subtitlesFormat;
   if (kind === "audio") {
     props.saviDurationMs = String(episode.durationMs);
     props.saviLineCount = String(episode.lineCount);
     // Show identity (audio is the file the library listing reads): keeps
     // Drive rows grouped with their show across display-language renames.
-    if (episode.show) props.saviShow = truncate(episode.show, 100);
-    if (episode.showId) props.saviShowId = truncate(episode.showId, 120);
+    if (episode.show) props.saviShow = fitProp("saviShow", episode.show);
+    if (episode.showId) props.saviShowId = fitId("saviShowId", episode.showId);
   }
   return props;
 }
@@ -614,6 +676,12 @@ export function startDriveSyncLoop(deps: DriveSyncDeps = tauriDeps()): () => voi
 
   function gateReason(): string {
     if (!deps.cloudToken()) return "idle: signed out";
+    // The DEFAULT settings are indistinguishable from a real "sync off" —
+    // and the default is what a failed or still-pending cloud load leaves in
+    // place. Say which it is: "toggle is OFF" pointed a night's debugging at
+    // a checkbox when the row simply hadn't loaded yet.
+    if (isAudioSyncLoadFailed()) return "idle: settings load FAILED — cloud unreachable, sync defaults off";
+    if (!isAudioSyncLoaded()) return "idle: settings still loading from the cloud";
     const cfg = deps.settings();
     if (!cfg.enabled) return "idle: sync toggle is OFF";
     if (!cfg.vaultFolderId) return "idle: no vault folder chosen";

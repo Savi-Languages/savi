@@ -654,13 +654,28 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
-            // The clean-exit half of the marker. Anything that skips this — a
-            // crash, a kill, a power cut — leaves the marker behind, and the
-            // next start reports it once.
-            if matches!(event, tauri::RunEvent::Exit) {
-                if let Ok(dir) = app.path().app_config_dir() {
-                    clear_run_marker(&dir);
+            match event {
+                // The clean-exit half of the marker. Anything that skips this —
+                // a crash, a kill, a power cut — leaves the marker behind, and
+                // the next start reports it once.
+                tauri::RunEvent::Exit => {
+                    if let Ok(dir) = app.path().app_config_dir() {
+                        clear_run_marker(&dir);
+                    }
                 }
+                // macOS Dock click while no window is visible. Closing the
+                // window HIDES it (see CloseRequested above), and a hidden
+                // NSWindow does not come back on app activation by itself —
+                // without this, the Dock icon is a dead button and the tray
+                // menu is the only way back in.
+                tauri::RunEvent::Reopen { .. } => {
+                    if let Some(w) = app.get_webview_window("main") {
+                        let _ = w.unminimize();
+                        let _ = w.show();
+                        let _ = w.set_focus();
+                    }
+                }
+                _ => {}
             }
         });
 }
