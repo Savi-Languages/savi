@@ -26,7 +26,7 @@ use savi_core::subtitle::{parse_subtitles, speaking_time_ms, SubtitleLine};
 
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
-use crate::opensubs::{next_utc_midnight_ms, EpisodeQuery, FetchError};
+use crate::opensubs::{next_utc_midnight_ms, FetchError, SubtitleQuery};
 use crate::AppState;
 use crate::{savi_info, savi_notice};
 
@@ -730,7 +730,7 @@ pub async fn post_episode_subtitles(
         return Err(all_keys_exhausted(&keys));
     }
 
-    let query = EpisodeQuery {
+    let query = SubtitleQuery::Episode {
         lang: body.lang.clone(),
         tmdb_id: body.tmdb_id,
         season_number: body.season_number,
