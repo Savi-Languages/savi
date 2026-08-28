@@ -190,6 +190,65 @@ async fn a_movie_media_simulate_request_with_more_than_one_episode_is_rejected()
 }
 
 #[tokio::test]
+async fn a_movie_media_simulate_request_with_a_season_number_is_rejected() {
+    // A `"movie"` mustn't accept `seasonNumber` at all: if it did, the value
+    // would flow unchecked into the stored identity
+    // (`ShowSimulationRow.season_number`) and the sim seed, so the SAME film
+    // posted once with a season and once without would land as TWO
+    // watchlist rows instead of one replacing the other — exactly the
+    // fork migration 0020's `COALESCE(season_number, -1)` identity index
+    // exists to prevent.
+    let app = app_with_meta();
+    let mut body = simulate_body(0.0);
+    body["mediaType"] = "movie".into();
+    body["episodes"] = serde_json::json!([{
+        "episodeNumber": 1, "runtimeMinutes": 118.0,
+        "tokenCount": 9000, "speakingMs": 4_000_000, "lemmaCounts": lemma_counts()
+    }]);
+    // seasonNumber is left at simulate_body's default (1) — deliberately not
+    // removed, since this test is exactly about a movie request that still
+    // carries one.
+    let (status, res) =
+        send(&app, req("POST", "/v2/media/simulate", "leon", Some(body))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "body: {res}");
+}
+
+#[tokio::test]
+async fn a_movie_simulation_rerun_replaces_the_previous_row_not_forks_it() {
+    let app = app_with_meta();
+    let movie_body = |reviews_per_day: f64| {
+        let mut body = simulate_body(reviews_per_day);
+        body["mediaType"] = "movie".into();
+        body.as_object_mut().unwrap().remove("seasonNumber");
+        body["episodes"] = serde_json::json!([{
+            "episodeNumber": 1, "runtimeMinutes": 118.0,
+            "tokenCount": 9000, "speakingMs": 4_000_000, "lemmaCounts": lemma_counts()
+        }]);
+        body
+    };
+    let (status, first) =
+        send(&app, req("POST", "/v2/media/simulate", "leon", Some(movie_body(0.0)))).await;
+    assert_eq!(status, StatusCode::OK, "body: {first}");
+    let first_id = first["id"].as_str().unwrap().to_string();
+
+    let (status, second) =
+        send(&app, req("POST", "/v2/media/simulate", "leon", Some(movie_body(20.0)))).await;
+    assert_eq!(status, StatusCode::OK, "body: {second}");
+    let second_id = second["id"].as_str().unwrap().to_string();
+    assert_ne!(first_id, second_id, "a re-run mints a new id");
+
+    let (status, list) = send(&app, req("GET", "/v2/media/simulations?lang=es", "leon", None)).await;
+    assert_eq!(status, StatusCode::OK, "body: {list}");
+    let sims = list["simulations"].as_array().unwrap();
+    assert_eq!(sims.len(), 1, "replaced, not forked into a second row: {list}");
+    assert_eq!(sims[0]["id"].as_str().unwrap(), second_id);
+
+    let (status, _) =
+        send(&app, req("GET", &format!("/v2/media/simulations/{first_id}"), "leon", None)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "the replaced row is gone");
+}
+
+#[tokio::test]
 async fn an_unknown_media_type_is_rejected() {
     let app = app_with_meta();
     let mut body = simulate_body(0.0);

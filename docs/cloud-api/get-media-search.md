@@ -20,9 +20,8 @@
 | Status | Meaning |
 | --- | --- |
 | `200 OK` | Body below; `results` may be empty. |
-| `400 Bad Request` | Blank `q`, or `type` is neither `"tv"` nor `"movie"`. |
+| `400 Bad Request` | Blank `q`; `type` is neither `"tv"` nor `"movie"`; or `q`/`type` is missing from the query string entirely (axum's own `Query` extractor rejection, not app-level validation — same status, plain-text body instead of JSON). |
 | `401 Unauthorized` | Missing/invalid JWT. |
-| `422 Unprocessable Entity` | `type` (or `q`) missing entirely from the query string — axum's own query-deserialization rejection, not app-level validation. |
 | `501 Not Implemented` | No `TMDB_READ_TOKEN` on this deployment. |
 | `502 Bad Gateway` | TMDB failed; retryable. |
 

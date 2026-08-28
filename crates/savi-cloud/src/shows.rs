@@ -1237,6 +1237,9 @@ pub async fn post_simulate(
             if body.episodes.len() != 1 {
                 return Err(ApiError::bad_request("a movie simulates exactly one episode"));
             }
+            if body.season_number.is_some() {
+                return Err(ApiError::bad_request("seasonNumber must be absent for a movie"));
+            }
         }
         other => {
             return Err(ApiError::bad_request(format!("unknown mediaType {other:?}")));
@@ -1376,13 +1379,20 @@ pub async fn post_simulate(
 /// Deterministic per-user-per-show seed, so a same-day re-run over unchanged
 /// word data reproduces its result exactly (std's SipHash keys are fixed for
 /// `DefaultHasher::new`, so this is stable across processes and builds of
-/// the same std). `season_number` is `None` for a film (SV-48) — that hashes
-/// distinctly from any real TV season, so a movie never shares a seed with a
-/// series of the same `tmdb_id`.
+/// the same std). `season_number` is `None` for a film (SV-48) — folded to
+/// the plain `i32` sentinel `-1` (the same `COALESCE(season_number, -1)` the
+/// store's identity index uses, 0020) rather than hashed as `Option<i32>`
+/// directly: `Option::hash` writes a discriminant byte before the value, so
+/// hashing the `Option` would have shifted the seed for every TV season
+/// simulated before this change, breaking "a same-day re-run is
+/// byte-identical" across the upgrade. Hashing the unwrapped sentinel
+/// reproduces the exact pre-SV-48 seed for every `"tv"` row, and a movie
+/// (`-1`) never collides with a real season (TMDB seasons are never
+/// negative).
 fn sim_seed(user: &str, tmdb_id: i64, season_number: Option<i32>) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    (user, tmdb_id, season_number).hash(&mut hasher);
+    (user, tmdb_id, season_number.unwrap_or(-1)).hash(&mut hasher);
     hasher.finish()
 }
 
@@ -1590,5 +1600,39 @@ mod tests {
             state.search_tv("pan").unwrap().is_empty(),
             "movie search results must not leak into TV search"
         );
+    }
+
+    // ── sim_seed (SV-48 regression: Option<i32> vs. plain i32) ─────────────
+
+    #[test]
+    fn sim_seed_matches_the_pre_sv48_seed_for_a_tv_season() {
+        // Before SV-48, sim_seed hashed a plain `i32` season_number
+        // directly. If it now hashed `Option<i32>` as-is instead of the
+        // unwrapped sentinel, every TV simulation from before this change
+        // would get a DIFFERENT seed on its next re-run — Option::hash
+        // writes a discriminant byte ahead of the value, so `Some(1).hash()`
+        // != `1.hash()`. That would silently break "a same-day re-run over
+        // unchanged data is byte-identical" for every pre-existing season.
+        fn old_seed(user: &str, tmdb_id: i64, season_number: i32) -> u64 {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            (user, tmdb_id, season_number).hash(&mut hasher);
+            hasher.finish()
+        }
+        assert_eq!(sim_seed("leon", 70523, Some(1)), old_seed("leon", 70523, 1));
+        assert_eq!(sim_seed("leon", 70523, Some(0)), old_seed("leon", 70523, 0));
+    }
+
+    #[test]
+    fn sim_seed_for_a_movie_never_collides_with_a_real_tv_season() {
+        // A movie's `None` folds to the sentinel `-1` — the same
+        // `COALESCE(season_number, -1)` the store's identity index uses
+        // (0020) — which is safe because TMDB season numbers are never
+        // negative, so it can't collide with any real season's seed for the
+        // same (user, tmdbId).
+        let movie_seed = sim_seed("leon", 1417, None);
+        for season in [0, 1, 2, 3, 10] {
+            assert_ne!(movie_seed, sim_seed("leon", 1417, Some(season)));
+        }
     }
 }

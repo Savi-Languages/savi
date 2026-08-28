@@ -2,7 +2,7 @@
 
 > New here? See the [concepts primer](../README.md).
 
-> The staged pipeline's final compute call, widened to films (SV-48): run the FSRS learning simulation — combined watch+reviews AND a reviews-only counterfactual — over the posted per-episode (or per-film) payloads against the user's current deck; persist and answer the watchlist detail. The algorithm is specified in [`../show-simulation.md`](../show-simulation.md). **This route and [`POST /v2/shows/simulate`](./post-shows-simulate.md) are the same handler** — the legacy path just defaults `mediaType` to `"tv"`; see the [alias table](./README.md#legacy-v2shows-aliases-sv-48).
+> The staged pipeline's final compute call, widened to films (SV-48): run the FSRS learning simulation — combined watch+reviews AND a reviews-only counterfactual — over the posted per-episode (or per-film) payloads against the user's current deck; persist and answer the watchlist detail. The algorithm is specified in [`../show-simulation.md`](../show-simulation.md). **This route and [`POST /v2/shows/simulate`](./post-shows-simulate.md) are the exact same handler, registered at two paths** — a body with no `mediaType` field defaults to `"tv"` (so every pre-SV-48 client, which never sends the field, keeps working untouched), but a body posted to EITHER path that explicitly sets `mediaType: "movie"` is simulated as a film; the path itself carries no special-casing. See the [alias table](./README.md#legacy-v2shows-aliases-sv-48).
 
 - **Surface:** cloud (savi-cloud)
 - **Auth:** Supabase JWT as `Authorization: Bearer <jwt>`
@@ -57,7 +57,7 @@ A film — `seasonNumber` absent, `episodes` carries exactly one element with `e
 | Status | Meaning |
 | --- | --- |
 | `200 OK` | Body below — persisted and returned. |
-| `400 Bad Request` | Empty episodes, non-positive view rate or runtime, blank title, an unknown `mediaType`, a `"tv"` request with no `seasonNumber`, or a `"movie"` request with `episodes.length != 1`. |
+| `400 Bad Request` | Empty episodes, non-positive view rate or runtime, blank title, an unknown `mediaType`, a `"tv"` request with no `seasonNumber`, or a `"movie"` request with `episodes.length != 1` **or a `seasonNumber` present**. |
 | `401 Unauthorized` | Missing/invalid JWT. |
 | `501 Not Implemented` | No analyzer for `lang`. |
 
@@ -90,7 +90,7 @@ For a film, `mediaType` is `"movie"` and `seasonNumber` is `null`; every other f
 
 ## Behaviour
 
-- **`mediaType`/`seasonNumber` pairing is validated explicitly**, immediately after the title check: `"tv"` requires `seasonNumber`; `"movie"` requires `episodes.len() == 1`; anything else is a `400`. This exists because the store's `season_number` column is nullable for every row now (0020) — nothing downstream would otherwise reject a malformed `"tv"` request with no season.
+- **`mediaType`/`seasonNumber` pairing is validated explicitly**, immediately after the title check: `"tv"` requires `seasonNumber`; `"movie"` requires `episodes.len() == 1` AND rejects a `seasonNumber` if one is present; anything else is a `400`. This exists because the store's `season_number` column is nullable for every row now (0020) — nothing downstream would otherwise reject a malformed `"tv"` request with no season, or a `"movie"` request smuggling a season number into its stored identity (which would fork the same film's watchlist row: `(user, lang, tmdbId, "movie", seasonNumber)` differs by `seasonNumber`, defeating the replace-on-rerun identity below).
 - **savi-core needs no change for a film.** A movie is a one-element `episodes` slice; `simulate_show` computes everything per-minute, not per-episode, so a 118-minute film at 60 min/day is simply two simulated days.
 - **Replace-on-rerun**: one row per (user, lang, tmdbId, **mediaType**, seasonNumber, **watchGlossed**) — see [`show_simulations`](../database/show_simulations.md). A re-run mints a new id and the old one 404s, but only for the SAME media type + glossing choice: a film and a series sharing a `tmdbId` never collide, and flipping `watchGlossed` creates a second, independent row rather than overwriting the first.
 - The deck is folded from the user's real event streams; the review sets each simulated day are selected by the real urgency ranking; the seed is per-user-per-title (`Option<i32>` season folded into the hash, so a movie's `None` never collides with a real season number), so a same-day re-run over unchanged data is byte-identical.
@@ -99,6 +99,6 @@ For a film, `mediaType` is `"movie"` and `seasonNumber` is `null`; every other f
 
 ## Related
 
-- [`POST /v2/shows/simulate`](./post-shows-simulate.md) — the legacy alias (`mediaType: "tv"` implied)
+- [`POST /v2/shows/simulate`](./post-shows-simulate.md) — the legacy alias (same handler; `mediaType` defaults to `"tv"` when omitted, but an explicit value is honored)
 - [`GET /v2/media/simulations`](./get-media-simulations.md), [`GET /v2/media/simulations/{id}`](./get-media-simulations-id.md), [`DELETE /v2/media/simulations/{id}`](./delete-media-simulations-id.md)
 - [`../show-simulation.md`](../show-simulation.md) — the algorithm

@@ -41,7 +41,7 @@ Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API
 | `GET` | `/v2/shows/{tmdbId}/season/{n}` | **Legacy alias** of `/v2/media/tv/{tmdbId}/season/{n}` — same handler. | [get-shows-season.md](./get-shows-season.md) |
 | `POST` | `/v2/shows/episode-subtitles` | **Legacy alias** (TV-only) of `/v2/media/subtitles`. | [post-shows-episode-subtitles.md](./post-shows-episode-subtitles.md) |
 | `POST` | `/v2/shows/parse-subtitles` | **Legacy alias** of `/v2/media/parse-subtitles` — same handler, unchanged shape. | [post-shows-parse-subtitles.md](./post-shows-parse-subtitles.md) |
-| `POST` | `/v2/shows/simulate` | **Legacy alias** (`mediaType: "tv"` implied) of `/v2/media/simulate` — same handler. | [post-shows-simulate.md](./post-shows-simulate.md) |
+| `POST` | `/v2/shows/simulate` | **Legacy alias** of `/v2/media/simulate` — same handler; `mediaType` defaults to `"tv"` when omitted. | [post-shows-simulate.md](./post-shows-simulate.md) |
 | `GET` | `/v2/shows/simulations` | **Legacy alias** of `/v2/media/simulations` — same handler. | [get-shows-simulations.md](./get-shows-simulations.md) |
 | `GET` | `/v2/shows/simulations/{id}` | **Legacy alias** of `/v2/media/simulations/{id}` — same handler. | [get-shows-simulations-id.md](./get-shows-simulations-id.md) |
 | `DELETE` | `/v2/shows/simulations/{id}` | **Legacy alias** of `/v2/media/simulations/{id}` — same handler. | [delete-shows-simulations-id.md](./delete-shows-simulations-id.md) |
@@ -76,7 +76,7 @@ The media selector was originally TV-only (`/v2/shows/*`, SV-30). SV-48 widened 
 | `GET /v2/shows/{id}/season/{n}` | `GET /v2/media/tv/{id}/season/{n}` | **yes** |
 | `POST /v2/shows/episode-subtitles` | `POST /v2/media/subtitles` (`mediaType: "tv"`, `Episode` arm) | no — different body shape |
 | `POST /v2/shows/parse-subtitles` | `POST /v2/media/parse-subtitles` | **yes** — shape never changed |
-| `POST /v2/shows/simulate` | `POST /v2/media/simulate` (`mediaType: "tv"` implied) | **yes** — the legacy body just omits `mediaType` |
+| `POST /v2/shows/simulate` | `POST /v2/media/simulate` | **yes** — literally the same handler at both paths; `mediaType` defaults to `"tv"` when the body omits it (every shipped client), but an explicit `mediaType: "movie"` posted to this path is honored too |
 | `GET /v2/shows/simulations[/{id}]` | `GET /v2/media/simulations[/{id}]` | **yes** |
 | `DELETE /v2/shows/simulations/{id}` | `DELETE /v2/media/simulations/{id}` | **yes** |
 
