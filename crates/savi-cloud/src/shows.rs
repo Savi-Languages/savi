@@ -68,6 +68,23 @@ pub struct EpisodeMeta {
     pub runtime_minutes: Option<f64>,
 }
 
+/// A film's full detail — the movie counterpart to `ShowDetail`. TMDB's
+/// `/search/movie` carries neither `runtime` nor genre NAMES (only ids), so
+/// (mirroring why `show_detail` is a separate call from `search_tv`) a movie
+/// pick needs its own `/movie/{id}` round trip before it can be simulated.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MovieDetail {
+    pub tmdb_id: i64,
+    pub title: String,
+    pub year: Option<i32>,
+    pub poster_path: Option<String>,
+    pub rating: Option<f64>,
+    pub genres: Vec<String>,
+    /// TMDB `runtime` — whole-film minutes, frequently null (same "let the
+    /// client substitute an editable default" posture as `EpisodeMeta`).
+    pub runtime_minutes: Option<f64>,
+}
+
 #[derive(Debug)]
 pub enum MetaError {
     NotFound,
@@ -76,7 +93,9 @@ pub enum MetaError {
 
 pub trait MediaMetaProvider: Send + Sync {
     fn search_tv(&self, token: &str, query: &str) -> Result<Vec<ShowHit>, MetaError>;
+    fn search_movie(&self, token: &str, query: &str) -> Result<Vec<ShowHit>, MetaError>;
     fn show_detail(&self, token: &str, tmdb_id: i64) -> Result<ShowDetail, MetaError>;
+    fn movie_detail(&self, token: &str, tmdb_id: i64) -> Result<MovieDetail, MetaError>;
     fn season(&self, token: &str, tmdb_id: i64, season_number: i32) -> Result<Vec<EpisodeMeta>, MetaError>;
 }
 
@@ -103,8 +122,21 @@ impl MediaMetaState {
         self.provider.search_tv(&self.token, query)
     }
 
+    // SV-48: no caller yet — the `/v2/media/movie/*` routes that call these
+    // are a later task's HTTP surface. Exercised directly by this module's
+    // tests in the meantime.
+    #[allow(dead_code)]
+    fn search_movie(&self, query: &str) -> Result<Vec<ShowHit>, MetaError> {
+        self.provider.search_movie(&self.token, query)
+    }
+
     fn show_detail(&self, tmdb_id: i64) -> Result<ShowDetail, MetaError> {
         self.provider.show_detail(&self.token, tmdb_id)
+    }
+
+    #[allow(dead_code)]
+    fn movie_detail(&self, tmdb_id: i64) -> Result<MovieDetail, MetaError> {
+        self.provider.movie_detail(&self.token, tmdb_id)
     }
 
     fn season(&self, tmdb_id: i64, season_number: i32) -> Result<Vec<EpisodeMeta>, MetaError> {
@@ -124,9 +156,22 @@ impl MediaMetaProvider for UreqMediaMeta {
         Ok(parse_search(&tmdb_get(token, &url)?))
     }
 
+    fn search_movie(&self, token: &str, query: &str) -> Result<Vec<ShowHit>, MetaError> {
+        let url = format!(
+            "{TMDB_BASE}/search/movie?query={}&include_adult=false&page=1",
+            urlencode(query)
+        );
+        Ok(parse_movie_search(&tmdb_get(token, &url)?))
+    }
+
     fn show_detail(&self, token: &str, tmdb_id: i64) -> Result<ShowDetail, MetaError> {
         let body = tmdb_get(token, &format!("{TMDB_BASE}/tv/{tmdb_id}"))?;
         parse_detail(&body).ok_or(MetaError::NotFound)
+    }
+
+    fn movie_detail(&self, token: &str, tmdb_id: i64) -> Result<MovieDetail, MetaError> {
+        let body = tmdb_get(token, &format!("{TMDB_BASE}/movie/{tmdb_id}"))?;
+        parse_movie_detail(&body).ok_or(MetaError::NotFound)
     }
 
     fn season(&self, token: &str, tmdb_id: i64, season_number: i32) -> Result<Vec<EpisodeMeta>, MetaError> {
@@ -166,6 +211,23 @@ pub fn parse_search(body: &serde_json::Value) -> Vec<ShowHit> {
         .collect()
 }
 
+/// TMDB movie search payload → hits (movie field names: `title` /
+/// `release_date`, vs. TV's `name` / `first_air_date`).
+pub fn parse_movie_search(body: &serde_json::Value) -> Vec<ShowHit> {
+    let Some(results) = body.get("results").and_then(|v| v.as_array()) else { return Vec::new() };
+    results
+        .iter()
+        .filter_map(|r| {
+            Some(ShowHit {
+                tmdb_id: r.get("id").and_then(|v| v.as_i64())?,
+                title: r.get("title").and_then(|v| v.as_str())?.to_string(),
+                year: year_of(r.get("release_date")),
+                poster_path: r.get("poster_path").and_then(|v| v.as_str()).map(str::to_string),
+            })
+        })
+        .collect()
+}
+
 /// TMDB `/tv/{id}` payload → detail (genre NAMES live here; search only has
 /// ids, which is why the season endpoint owns genres + rating).
 pub fn parse_detail(body: &serde_json::Value) -> Option<ShowDetail> {
@@ -187,6 +249,32 @@ pub fn parse_detail(body: &serde_json::Value) -> Option<ShowDetail> {
             })
             .unwrap_or_default(),
         season_count: body.get("number_of_seasons").and_then(|v| v.as_i64()).unwrap_or(0) as i32,
+    })
+}
+
+/// TMDB `/movie/{id}` payload → detail (movie field names: `title` /
+/// `release_date` / `runtime`, vs. TV's `name` / `first_air_date` / a season
+/// list). `runtime` is minutes and frequently null, same posture as an
+/// episode's runtime.
+pub fn parse_movie_detail(body: &serde_json::Value) -> Option<MovieDetail> {
+    Some(MovieDetail {
+        tmdb_id: body.get("id").and_then(|v| v.as_i64())?,
+        title: body.get("title").and_then(|v| v.as_str())?.to_string(),
+        year: year_of(body.get("release_date")),
+        poster_path: body.get("poster_path").and_then(|v| v.as_str()).map(str::to_string),
+        rating: body.get("vote_average").and_then(|v| v.as_f64()).filter(|r| *r > 0.0),
+        genres: body
+            .get("genres")
+            .and_then(|v| v.as_array())
+            .map(|genres| {
+                genres
+                    .iter()
+                    .filter_map(|g| g.get("name").and_then(|v| v.as_str()))
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default(),
+        runtime_minutes: body.get("runtime").and_then(|v| v.as_f64()).filter(|r| *r > 0.0),
     })
 }
 
@@ -233,6 +321,8 @@ pub struct FakeShowMeta {
     hits: HashMap<String, Vec<ShowHit>>,
     shows: HashMap<i64, ShowDetail>,
     seasons: HashMap<(i64, i32), Vec<EpisodeMeta>>,
+    movie_hits: HashMap<String, Vec<ShowHit>>,
+    movies: HashMap<i64, MovieDetail>,
 }
 
 impl FakeShowMeta {
@@ -254,6 +344,16 @@ impl FakeShowMeta {
         self.seasons.insert((tmdb_id, season_number), episodes);
         self
     }
+
+    pub fn with_movie_hits(mut self, query: &str, hits: Vec<ShowHit>) -> Self {
+        self.movie_hits.insert(query.to_string(), hits);
+        self
+    }
+
+    pub fn with_movie(mut self, detail: MovieDetail) -> Self {
+        self.movies.insert(detail.tmdb_id, detail);
+        self
+    }
 }
 
 impl MediaMetaProvider for FakeShowMeta {
@@ -261,8 +361,16 @@ impl MediaMetaProvider for FakeShowMeta {
         Ok(self.hits.get(query).cloned().unwrap_or_default())
     }
 
+    fn search_movie(&self, _token: &str, query: &str) -> Result<Vec<ShowHit>, MetaError> {
+        Ok(self.movie_hits.get(query).cloned().unwrap_or_default())
+    }
+
     fn show_detail(&self, _token: &str, tmdb_id: i64) -> Result<ShowDetail, MetaError> {
         self.shows.get(&tmdb_id).cloned().ok_or(MetaError::NotFound)
+    }
+
+    fn movie_detail(&self, _token: &str, tmdb_id: i64) -> Result<MovieDetail, MetaError> {
+        self.movies.get(&tmdb_id).cloned().ok_or(MetaError::NotFound)
     }
 
     fn season(&self, _token: &str, tmdb_id: i64, season_number: i32) -> Result<Vec<EpisodeMeta>, MetaError> {
@@ -1215,5 +1323,111 @@ mod tests {
         assert_eq!(eps.len(), 2);
         assert_eq!(eps[0].runtime_minutes, Some(51.0));
         assert_eq!(eps[1].runtime_minutes, None);
+    }
+
+    // ── movies (SV-48) ────────────────────────────────────────────────────
+
+    #[test]
+    fn parses_a_tmdb_movie_search_payload() {
+        // Movie field names differ from TV: `title` not `name`,
+        // `release_date` not `first_air_date`.
+        let body = serde_json::json!({
+            "results": [
+                { "id": 1417, "title": "Pan's Labyrinth", "release_date": "2006-05-27",
+                  "poster_path": "/pan.jpg" },
+                { "title": "no id, skipped" }
+            ]
+        });
+        let hits = parse_movie_search(&body);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].tmdb_id, 1417);
+        assert_eq!(hits[0].title, "Pan's Labyrinth");
+        assert_eq!(hits[0].year, Some(2006));
+        assert_eq!(hits[0].poster_path, Some("/pan.jpg".to_string()));
+    }
+
+    #[test]
+    fn parses_a_tmdb_movie_detail() {
+        let body = serde_json::json!({
+            "id": 1417, "title": "Pan's Labyrinth", "release_date": "2006-05-27",
+            "poster_path": "/pan.jpg", "vote_average": 7.7, "runtime": 118,
+            "genres": [
+                { "id": 18, "name": "Drama" },
+                { "id": 14, "name": "Fantasy" },
+                { "id": 10752, "name": "War" }
+            ]
+        });
+        let detail = parse_movie_detail(&body).unwrap();
+        assert_eq!(detail.tmdb_id, 1417);
+        assert_eq!(detail.title, "Pan's Labyrinth");
+        assert_eq!(detail.year, Some(2006));
+        assert_eq!(detail.poster_path, Some("/pan.jpg".to_string()));
+        assert_eq!(detail.rating, Some(7.7));
+        assert_eq!(
+            detail.genres,
+            vec!["Drama".to_string(), "Fantasy".to_string(), "War".to_string()]
+        );
+        assert_eq!(detail.runtime_minutes, Some(118.0));
+    }
+
+    #[test]
+    fn parses_a_tmdb_movie_detail_with_missing_runtime_and_poster() {
+        // TMDB frequently omits both for less-cataloged films — the client,
+        // not the server, substitutes an editable runtime default (same
+        // posture as a missing episode runtime).
+        let body = serde_json::json!({
+            "id": 999, "title": "Obscure Film", "release_date": "2020-01-01",
+            "vote_average": 0.0, "runtime": null,
+            "genres": []
+        });
+        let detail = parse_movie_detail(&body).unwrap();
+        assert_eq!(detail.runtime_minutes, None);
+        assert_eq!(detail.poster_path, None);
+        assert_eq!(detail.rating, None, "a zero vote_average means unrated, not rated 0");
+        assert!(detail.genres.is_empty());
+    }
+
+    #[test]
+    fn media_meta_state_forwards_movie_search_and_detail_to_the_provider() {
+        let fake = FakeShowMeta::new()
+            .with_movie_hits(
+                "pan",
+                vec![ShowHit {
+                    tmdb_id: 1417,
+                    title: "Pan's Labyrinth".into(),
+                    year: Some(2006),
+                    poster_path: Some("/pan.jpg".into()),
+                }],
+            )
+            .with_movie(MovieDetail {
+                tmdb_id: 1417,
+                title: "Pan's Labyrinth".into(),
+                year: Some(2006),
+                poster_path: Some("/pan.jpg".into()),
+                rating: Some(7.7),
+                genres: vec!["Drama".into(), "Fantasy".into()],
+                runtime_minutes: Some(118.0),
+            });
+        let state = MediaMetaState::from_parts("tok", Arc::new(fake));
+
+        let hits = state.search_movie("pan").unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].tmdb_id, 1417);
+        assert_eq!(hits[0].title, "Pan's Labyrinth");
+
+        let detail = state.movie_detail(1417).unwrap();
+        assert_eq!(detail.title, "Pan's Labyrinth");
+        assert_eq!(detail.runtime_minutes, Some(118.0));
+
+        // An un-scripted id is a clean NotFound, not a panic — same contract
+        // as show_detail/season.
+        assert!(matches!(state.movie_detail(999), Err(MetaError::NotFound)));
+
+        // Movie hits are stored separately from TV hits under the same query
+        // string — no cross-contamination between the two searches.
+        assert!(
+            state.search_tv("pan").unwrap().is_empty(),
+            "movie search results must not leak into TV search"
+        );
     }
 }
