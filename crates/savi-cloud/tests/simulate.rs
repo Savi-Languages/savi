@@ -31,7 +31,7 @@ fn app() -> axum::Router {
         drive: None,
         ai: None,
         posters: None,
-        shows: None,
+        media: None,
         subs,
     });
     build_router(state)

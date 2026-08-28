@@ -27,7 +27,7 @@ fn app(ai: Option<Arc<AiState>>) -> axum::Router {
         drive: None,
         ai,
         posters: None,
-        shows: None,
+        media: None,
         subs: std::sync::Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
     });
     build_router(state)

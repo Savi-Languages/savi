@@ -74,7 +74,7 @@ pub enum MetaError {
     Upstream(String),
 }
 
-pub trait ShowMetaProvider: Send + Sync {
+pub trait MediaMetaProvider: Send + Sync {
     fn search_tv(&self, token: &str, query: &str) -> Result<Vec<ShowHit>, MetaError>;
     fn show_detail(&self, token: &str, tmdb_id: i64) -> Result<ShowDetail, MetaError>;
     fn season(&self, token: &str, tmdb_id: i64, season_number: i32) -> Result<Vec<EpisodeMeta>, MetaError>;
@@ -82,20 +82,20 @@ pub trait ShowMetaProvider: Send + Sync {
 
 /// Configured metadata lookup; `None` on `AppState` → the two `/v2/shows`
 /// metadata routes answer 501 (same degradation as posters).
-pub struct ShowMetaState {
+pub struct MediaMetaState {
     token: String,
-    provider: Arc<dyn ShowMetaProvider>,
+    provider: Arc<dyn MediaMetaProvider>,
 }
 
-impl ShowMetaState {
+impl MediaMetaState {
     pub fn from_env() -> Option<Arc<Self>> {
         let token = std::env::var("TMDB_READ_TOKEN").ok().filter(|t| !t.trim().is_empty())?;
         savi_notice!("shows: TMDB metadata configured");
-        Some(Arc::new(Self { token, provider: Arc::new(UreqShowMeta) }))
+        Some(Arc::new(Self { token, provider: Arc::new(UreqMediaMeta) }))
     }
 
     /// Assemble from parts — the test seam.
-    pub fn from_parts(token: &str, provider: Arc<dyn ShowMetaProvider>) -> Arc<Self> {
+    pub fn from_parts(token: &str, provider: Arc<dyn MediaMetaProvider>) -> Arc<Self> {
         Arc::new(Self { token: token.to_string(), provider })
     }
 
@@ -113,9 +113,9 @@ impl ShowMetaState {
 }
 
 /// The real transport (blocking ureq; handlers wrap in `spawn_blocking`).
-pub struct UreqShowMeta;
+pub struct UreqMediaMeta;
 
-impl ShowMetaProvider for UreqShowMeta {
+impl MediaMetaProvider for UreqMediaMeta {
     fn search_tv(&self, token: &str, query: &str) -> Result<Vec<ShowHit>, MetaError> {
         let url = format!(
             "{TMDB_BASE}/search/tv?query={}&include_adult=false&page=1",
@@ -256,7 +256,7 @@ impl FakeShowMeta {
     }
 }
 
-impl ShowMetaProvider for FakeShowMeta {
+impl MediaMetaProvider for FakeShowMeta {
     fn search_tv(&self, _token: &str, query: &str) -> Result<Vec<ShowHit>, MetaError> {
         Ok(self.hits.get(query).cloned().unwrap_or_default())
     }
@@ -300,7 +300,7 @@ pub async fn get_shows_search(
     AuthUser(_user): AuthUser,
     Query(q): Query<SearchQuery>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    let Some(shows) = state.shows.clone() else {
+    let Some(shows) = state.media.clone() else {
         return Err(ApiError::not_implemented("show search is not configured"));
     };
     let query = q.query.trim().to_string();
@@ -366,7 +366,7 @@ pub async fn get_show_season(
     AuthUser(_user): AuthUser,
     Path((tmdb_id, season_number)): Path<(i64, i32)>,
 ) -> ApiResult<Json<SeasonResponse>> {
-    let Some(shows) = state.shows.clone() else {
+    let Some(shows) = state.media.clone() else {
         return Err(ApiError::not_implemented("show metadata is not configured"));
     };
     let (detail, episodes) = tokio::task::spawn_blocking(move || {

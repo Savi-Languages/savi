@@ -15,12 +15,12 @@ use savi_core::analyzer::AnalyzerRegistry;
 use savi_cloud::auth::Auth;
 use savi_cloud::opensubs::{FakeOpenSubtitles, FakeOutcome, SubtitleProvider};
 use savi_cloud::posters::{FakePosters, PosterMatch, PosterState};
-use savi_cloud::shows::{EpisodeMeta, FakeShowMeta, ShowDetail, ShowHit, ShowMetaState};
+use savi_cloud::shows::{EpisodeMeta, FakeShowMeta, MediaMetaState, ShowDetail, ShowHit};
 use savi_cloud::store::InMemoryStore;
 use savi_cloud::{build_router, AppState};
 
 fn app_full(
-    shows: Option<Arc<ShowMetaState>>,
+    media: Option<Arc<MediaMetaState>>,
     subs: Arc<dyn SubtitleProvider>,
     posters: Option<Arc<PosterState>>,
 ) -> axum::Router {
@@ -33,7 +33,7 @@ fn app_full(
         drive: None,
         ai: None,
         posters,
-        shows,
+        media,
         subs,
     });
     build_router(state)
@@ -94,7 +94,7 @@ fn dark_detail() -> ShowDetail {
     }
 }
 
-fn meta_with_dark() -> Arc<ShowMetaState> {
+fn meta_with_dark() -> Arc<MediaMetaState> {
     let fake = FakeShowMeta::new()
         .with_hits("dark", vec![hit(70523, "Dark", 2017, Some("/dark.jpg"))])
         .with_show(dark_detail())
@@ -106,7 +106,7 @@ fn meta_with_dark() -> Arc<ShowMetaState> {
                 EpisodeMeta { episode_number: 2, name: Some("Lies".into()), runtime_minutes: None },
             ],
         );
-    ShowMetaState::from_parts("tok", Arc::new(fake))
+    MediaMetaState::from_parts("tok", Arc::new(fake))
 }
 
 const SRT: &str = "1\n00:00:01,000 --> 00:00:03,000\nHablamos del castillo\n\n\
@@ -143,7 +143,7 @@ async fn search_returns_capped_hits_with_cdn_poster_urls() {
             v.extend(many);
             v
         });
-    let app = app_full(Some(ShowMetaState::from_parts("tok", Arc::new(fake))), inert_subs(), None);
+    let app = app_full(Some(MediaMetaState::from_parts("tok", Arc::new(fake))), inert_subs(), None);
 
     let (status, body) = send(&app, get("/v2/shows/search?query=dark")).await;
     assert_eq!(status, StatusCode::OK, "body: {body}");

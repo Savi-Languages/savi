@@ -90,7 +90,7 @@ async fn main() -> anyhow::Result<()> {
     // Show selector (SV-30): metadata shares TMDB_READ_TOKEN with posters;
     // the OpenSubtitles transport is credential-free here — user keys come
     // from the api_keys table per request.
-    let shows = savi_cloud::shows::ShowMetaState::from_env();
+    let media = savi_cloud::shows::MediaMetaState::from_env();
     let subs: Arc<dyn savi_cloud::opensubs::SubtitleProvider> =
         Arc::new(savi_cloud::opensubs::UreqOpenSubtitles);
     let state = Arc::new(AppState {
@@ -102,7 +102,7 @@ async fn main() -> anyhow::Result<()> {
         drive,
         ai,
         posters,
-        shows,
+        media,
         subs,
     });
 

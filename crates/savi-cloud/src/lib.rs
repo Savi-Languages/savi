@@ -67,9 +67,10 @@ pub struct AppState {
     /// Show-artwork lookup; `None` when TMDB_READ_TOKEN isn't set, in which
     /// case /v2/posters answers 501 and clients use generated tiles.
     pub posters: Option<Arc<posters::PosterState>>,
-    /// Show metadata (TMDB search/detail/season) for the show selector
-    /// (SV-30); `None` when TMDB_READ_TOKEN isn't set → those routes 501.
-    pub shows: Option<Arc<shows::ShowMetaState>>,
+    /// Media metadata (TMDB search/detail/season for TV, search/detail for
+    /// movies) for the show/movie selectors (SV-30, widened SV-48); `None`
+    /// when TMDB_READ_TOKEN isn't set → those routes 501.
+    pub media: Option<Arc<shows::MediaMetaState>>,
     /// OpenSubtitles transport for the show selector. Always present — the
     /// credential is per-user (`api_keys` table), so "unconfigured" is a
     /// per-user 412, never a deployment 501.

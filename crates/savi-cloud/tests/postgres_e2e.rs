@@ -73,7 +73,7 @@ async fn live_auth_and_postgres_roundtrip() {
         drive: None,
         ai: None,
         posters: None,
-        shows: None,
+        media: None,
         subs: std::sync::Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
     });
     let app = build_router(state);
@@ -186,7 +186,7 @@ async fn live_engagement_grouping_preserves_totals() {
         drive: None,
         ai: None,
         posters: None,
-        shows: None,
+        media: None,
         subs: std::sync::Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
     });
     let app = build_router(state);
@@ -305,7 +305,7 @@ async fn live_lemma_state_round_trips_through_postgres() {
             drive: None,
             ai: None,
             posters: None,
-            shows: None,
+            media: None,
             subs: std::sync::Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
         });
         (build_router(state.clone()), state)

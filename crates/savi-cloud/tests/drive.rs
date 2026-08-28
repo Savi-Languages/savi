@@ -53,7 +53,7 @@ fn harness() -> Harness {
         drive: Some(Arc::new(drive)),
         ai: None,
         posters: None,
-        shows: None,
+        media: None,
         subs: std::sync::Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
     });
     Harness { app: build_router(state), store, google }
@@ -69,7 +69,7 @@ fn unconfigured_app() -> axum::Router {
         drive: None,
         ai: None,
         posters: None,
-        shows: None,
+        media: None,
         subs: std::sync::Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
     });
     build_router(state)
