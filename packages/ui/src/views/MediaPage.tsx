@@ -125,8 +125,9 @@ export default function MediaPage({ tab }: Props) {
   // — speaking speed is a property of what the user watches generally, not
   // of whichever tab happens to be open. Only the visible list, its
   // sort/filter controls, and the empty state are scoped to the active tab.
-  const tabMediaType = tab === "movies" ? "movie" : "tv";
+  const tabMediaType: "tv" | "movie" = tab === "movies" ? "movie" : "tv";
   const tabSims = sims !== null ? sims.filter((s) => s.mediaType === tabMediaType) : null;
+  const simulateLabel = tabMediaType === "movie" ? "Simulate a film" : "Simulate a show";
 
   const genres = tabSims !== null ? allGenres(tabSims) : [];
   const visible = tabSims !== null ? sortAndFilter(tabSims, sort, filters) : [];
@@ -136,7 +137,11 @@ export default function MediaPage({ tab }: Props) {
     <div className="mx-auto flex max-w-4xl flex-col gap-6 p-4 md:p-6">
       <PageHeader
         title="Media"
-        subtitle="Simulate a season before you commit to it"
+        subtitle={
+          tabMediaType === "movie"
+            ? "Simulate a film before you commit to it"
+            : "Simulate a season before you commit to it"
+        }
         actions={
           <>
             <button
@@ -169,7 +174,7 @@ export default function MediaPage({ tab }: Props) {
               onClick={() => setFlow({ open: true, prefill: null })}
               className="rounded-[10px] bg-accent px-3 py-2 text-sm font-medium text-accent-ink transition-opacity hover:opacity-90"
             >
-              Simulate a show
+              {simulateLabel}
             </button>
           </>
         }
@@ -199,6 +204,7 @@ export default function MediaPage({ tab }: Props) {
 
       {flow.open && (
         <AddSimulationFlow
+          mediaType={tabMediaType}
           prefill={flow.prefill}
           onClose={() => setFlow({ open: false, prefill: null })}
           onDone={() => {
@@ -223,16 +229,16 @@ export default function MediaPage({ tab }: Props) {
         <div className="flex flex-col items-center gap-3 rounded-card border border-dashed border-border bg-surface p-10 text-center">
           <p className="text-[15px] text-text">Nothing simulated yet.</p>
           <p className="max-w-md text-sm text-muted">
-            Pick a show and season, and Savi will run your current vocabulary through its
-            subtitles — predicting how much you'd understand, how many words you'd gain per
-            hour, and how fast it talks.
+            {tabMediaType === "movie"
+              ? "Pick a film, and Savi will run your current vocabulary through its subtitles — predicting how much you'd understand, how many words you'd gain per hour, and how fast it talks."
+              : "Pick a show and season, and Savi will run your current vocabulary through its subtitles — predicting how much you'd understand, how many words you'd gain per hour, and how fast it talks."}
           </p>
           <button
             type="button"
             onClick={() => setFlow({ open: true, prefill: null })}
             className="rounded-[10px] bg-accent px-3 py-2 text-sm font-medium text-accent-ink"
           >
-            Simulate a show
+            {simulateLabel}
           </button>
         </div>
       )}

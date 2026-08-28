@@ -42,10 +42,11 @@ import type {
   WordListQuery,
   WordListResponse,
   EpisodeSubtitlesPayload,
+  MediaMovieDetail,
   ShowSearchResponse,
   ShowSeasonResponse,
   ShowSimulationDetail,
-  SimulateShowRequest,
+  SimulateMediaRequest,
   SimulationsResponse,
   UserApiKey,
   UserApiKeysResponse,
@@ -443,36 +444,49 @@ export class ApiClient {
     return this.postJson<MarkKnownResponse>("/v2/words/mark-known", payload);
   }
 
-  // ── Show selector (SV-30) ──────────────────────────────────────────────
+  // ── Media selector (SV-30, widened to films SV-48) ─────────────────────
 
-  /** TMDB TV search for the simulation picker. 501 when the deployment has
-   *  no TMDB token — render as "not configured here", not an error. */
-  searchShows(query: string): Promise<ShowSearchResponse> {
-    const q = new URLSearchParams({ query });
-    return this.getJson<ShowSearchResponse>(`/v2/shows/search?${q.toString()}`);
+  /** TMDB search for the simulation picker, over either media type. 501
+   *  when the deployment has no TMDB token — render as "not configured
+   *  here", not an error. */
+  mediaSearch(query: string, mediaType: "tv" | "movie"): Promise<ShowSearchResponse> {
+    const q = new URLSearchParams({ q: query, type: mediaType });
+    return this.getJson<ShowSearchResponse>(`/v2/media/search?${q.toString()}`);
   }
 
   /** Show detail (genres, rating) + one season's episodes with runtimes. */
-  showSeason(tmdbId: number, seasonNumber: number): Promise<ShowSeasonResponse> {
-    return this.getJson<ShowSeasonResponse>(`/v2/shows/${tmdbId}/season/${seasonNumber}`);
+  mediaSeason(tmdbId: number, seasonNumber: number): Promise<ShowSeasonResponse> {
+    return this.getJson<ShowSeasonResponse>(`/v2/media/tv/${tmdbId}/season/${seasonNumber}`);
   }
 
-  /** Fetch + process ONE episode's subtitles from OpenSubtitles under the
-   *  user's own keys. The staged pipeline's progress unit; callers branch on
-   *  404 (no subtitles → upload), 412 (no key → settings) and 429 (quota)
-   *  BEFORE falling back to describeError. */
-  fetchEpisodeSubtitles(body: {
+  /** A film's full detail — the movie counterpart to `mediaSeason`. TMDB's
+   *  movie search carries neither runtime nor genre names, so this round
+   *  trip always precedes a simulation. */
+  movieDetail(tmdbId: number): Promise<MediaMovieDetail> {
+    return this.getJson<MediaMovieDetail>(`/v2/media/movie/${tmdbId}`);
+  }
+
+  /** Fetch + process ONE episode's (or a film's) subtitles from
+   *  OpenSubtitles under the user's own keys. The staged pipeline's
+   *  progress unit; callers branch on 404 (no subtitles → upload), 412 (no
+   *  key → settings) and 429 (quota) BEFORE falling back to describeError.
+   *  `seasonNumber`/`episodeNumber` are required for `"tv"` and must be
+   *  omitted for `"movie"` — a film's payload always reports
+   *  `episodeNumber: 1`. */
+  fetchMediaSubtitles(body: {
     lang: string;
+    mediaType: "tv" | "movie";
     tmdbId: number;
-    seasonNumber: number;
-    episodeNumber: number;
+    seasonNumber?: number;
+    episodeNumber?: number;
   }): Promise<EpisodeSubtitlesPayload> {
-    return this.postJson<EpisodeSubtitlesPayload>("/v2/shows/episode-subtitles", body);
+    return this.postJson<EpisodeSubtitlesPayload>("/v2/media/subtitles", body);
   }
 
   /** The upload fallback: same payload shape from a user-supplied SRT/VTT.
    *  With tmdbId + seasonNumber the file is also cached server-side under its
-   *  episode identity, so re-runs fetch it instead of re-prompting. */
+   *  episode identity, so re-runs fetch it instead of re-prompting (episodes
+   *  only — there is no per-user cache keyed on a film's identity yet). */
   parseSubtitles(body: {
     lang: string;
     episodeNumber: number;
@@ -481,30 +495,30 @@ export class ApiClient {
     tmdbId?: number;
     seasonNumber?: number;
   }): Promise<EpisodeSubtitlesPayload> {
-    return this.postJson<EpisodeSubtitlesPayload>("/v2/shows/parse-subtitles", body);
+    return this.postJson<EpisodeSubtitlesPayload>("/v2/media/parse-subtitles", body);
   }
 
   /** The staged pipeline's final compute call — runs the FSRS simulation,
    *  persists (replace-on-rerun), answers the full detail. */
-  simulateShow(body: SimulateShowRequest): Promise<ShowSimulationDetail> {
-    return this.postJson<ShowSimulationDetail>("/v2/shows/simulate", body);
+  simulateMedia(body: SimulateMediaRequest): Promise<ShowSimulationDetail> {
+    return this.postJson<ShowSimulationDetail>("/v2/media/simulate", body);
   }
 
   /** The watchlist: summaries for one language, newest first. */
   listSimulations(lang: string): Promise<SimulationsResponse> {
     const q = new URLSearchParams({ lang });
-    return this.getJson<SimulationsResponse>(`/v2/shows/simulations?${q.toString()}`);
+    return this.getJson<SimulationsResponse>(`/v2/media/simulations?${q.toString()}`);
   }
 
   /** Full detail incl. the gained-lemma distribution (fetched on expand). */
   getSimulation(id: string): Promise<ShowSimulationDetail> {
     return this.getJson<ShowSimulationDetail>(
-      `/v2/shows/simulations/${encodeURIComponent(id)}`,
+      `/v2/media/simulations/${encodeURIComponent(id)}`,
     );
   }
 
   deleteSimulation(id: string): Promise<{ ok: boolean }> {
-    return this.deleteJson<{ ok: boolean }>(`/v2/shows/simulations/${encodeURIComponent(id)}`);
+    return this.deleteJson<{ ok: boolean }>(`/v2/media/simulations/${encodeURIComponent(id)}`);
   }
 
   /** The user's own third-party API keys (OpenSubtitles), oldest first. */
