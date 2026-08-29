@@ -4,6 +4,7 @@ import { LANGS, langName, setAppLang, useAppLang } from "../lib/appLang";
 import { setCondensedPlayback, useCondensedPlayback } from "../lib/condensedPlayback";
 import { api, daemonApi, queue } from "../lib/instances";
 import NetflixImportSection from "./NetflixImportSection";
+import AiProvidersSection from "./AiProvidersSection";
 import ApiKeysSection from "./ApiKeysSection";
 import DriveSyncSection from "./DriveSyncSection";
 import PageHeader from "./PageHeader";
@@ -206,6 +207,8 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
       </section>
 
       <TargetSettingsSection />
+      <AiProvidersSection />
+
       <ApiKeysSection />
 
       <section className="rounded-card border border-border bg-surface p-4">

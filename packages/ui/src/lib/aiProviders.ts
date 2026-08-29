@@ -1,0 +1,119 @@
+// The LLM providers a user may supply their own key for (SV-10).
+//
+// This list MIRRORS `crates/savi-cloud/src/keys.rs::SEALED_PROVIDERS`, and the
+// ids must match `ai.rs`'s provider names character for character — that
+// string is the join between a stored row and a chain entry, so a typo here
+// stores a key the chain will never look at. `providerIds()` exists so a test
+// can assert the mirror rather than trusting it.
+
+import type { UserApiKey } from "./types";
+
+export interface AiProviderSpec {
+  /** Wire id — must match savi-cloud's provider name exactly. */
+  id: string;
+  /** What to call it in the UI. */
+  name: string;
+  /** What savi spends when the user names no model. Shown so the choice is
+   *  informed rather than a blank box. */
+  defaultModel: string;
+  /** Example model ids, for the placeholder. */
+  modelHint: string;
+  /** Where to get a key. */
+  keysUrl: string;
+  /** DeepL translates; it never serves a chat completion. Kept in the same
+   *  list because it is the same row, the same route and the same sealing. */
+  kind: "chat" | "translate";
+}
+
+export const AI_PROVIDERS: AiProviderSpec[] = [
+  {
+    id: "anthropic",
+    name: "Anthropic",
+    defaultModel: "claude-haiku-4-5-20251001",
+    modelHint: "claude-opus-5, claude-sonnet-5",
+    keysUrl: "console.anthropic.com",
+    kind: "chat",
+  },
+  {
+    id: "openai",
+    name: "OpenAI",
+    defaultModel: "gpt-4o-mini",
+    modelHint: "gpt-4o, gpt-4o-mini",
+    keysUrl: "platform.openai.com",
+    kind: "chat",
+  },
+  {
+    id: "openrouter",
+    name: "OpenRouter",
+    defaultModel: "qwen/qwen-2.5-72b-instruct",
+    modelHint: "vendor/model",
+    keysUrl: "openrouter.ai",
+    kind: "chat",
+  },
+  {
+    id: "gemini",
+    name: "Google Gemini",
+    defaultModel: "gemini-2.5-flash",
+    modelHint: "gemini-2.5-flash, gemini-2.5-pro",
+    keysUrl: "aistudio.google.com",
+    kind: "chat",
+  },
+  {
+    id: "groq",
+    name: "Groq",
+    defaultModel: "llama-3.3-70b-versatile",
+    modelHint: "llama-3.3-70b-versatile",
+    keysUrl: "console.groq.com",
+    kind: "chat",
+  },
+  {
+    id: "cerebras",
+    name: "Cerebras",
+    defaultModel: "llama-3.3-70b",
+    modelHint: "llama-3.3-70b",
+    keysUrl: "cloud.cerebras.ai",
+    kind: "chat",
+  },
+  {
+    id: "deepl",
+    name: "DeepL",
+    defaultModel: "—",
+    modelHint: "",
+    keysUrl: "deepl.com/pro-api",
+    kind: "translate",
+  },
+];
+
+export function providerIds(): string[] {
+  return AI_PROVIDERS.map((p) => p.id);
+}
+
+export function findProvider(id: string): AiProviderSpec | undefined {
+  return AI_PROVIDERS.find((p) => p.id === id);
+}
+
+/** Display name, falling back to the raw id so an id this build doesn't know
+ *  (a newer cloud, an older client) still renders as something. */
+export function providerName(id: string): string {
+  return findProvider(id)?.name ?? id;
+}
+
+/** Whether this row belongs in the AI section rather than the OpenSubtitles one. */
+export function isAiProvider(id: string): boolean {
+  return AI_PROVIDERS.some((p) => p.id === id);
+}
+
+/** What model a stored key will actually be spent on: the user's choice, or
+ *  savi's default for that provider. Never blank — "unset" is a real answer
+ *  the user should be able to read. */
+export function effectiveModel(key: Pick<UserApiKey, "provider" | "model">): string {
+  const chosen = key.model?.trim();
+  if (chosen) return chosen;
+  return findProvider(key.provider)?.defaultModel ?? "default";
+}
+
+/** Whether `model` is worth sending. A translate-only provider has no model,
+ *  and the server rejects one for `opensubtitles`. */
+export function acceptsModel(id: string): boolean {
+  return findProvider(id)?.kind === "chat";
+}

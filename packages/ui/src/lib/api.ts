@@ -536,7 +536,16 @@ export class ApiClient {
     return this.getJson<UserApiKeysResponse>(`/v2/api-keys${q}`);
   }
 
-  addApiKey(body: { provider: string; key: string; label?: string }): Promise<UserApiKey> {
+  /** Store one of the user's own third-party keys. `model` applies only to
+   *  the LLM providers (SV-10) and 400s for `opensubtitles`; a deployment with
+   *  no sealing secret answers 501 for an LLM provider rather than storing a
+   *  billing credential in the clear. */
+  addApiKey(body: {
+    provider: string;
+    key: string;
+    label?: string;
+    model?: string;
+  }): Promise<UserApiKey> {
     return this.postJson<UserApiKey>("/v2/api-keys", body);
   }
 
