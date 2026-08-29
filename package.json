@@ -16,6 +16,8 @@
     "tauri": "pnpm --filter @savi/desktop tauri",
     "test:rust": "cargo test -p savi-core",
     "test:scripts": "node --test \"scripts/*.test.mjs\"",
+    "test:ts": "pnpm -r --if-present test",
+    "typecheck": "pnpm -r --if-present typecheck",
     "version:set": "node scripts/set-version.mjs",
     "version:check": "node scripts/set-version.mjs --check",
     "sync-env": "node scripts/run-sh.mjs scripts/sync-worktree-env.sh"
