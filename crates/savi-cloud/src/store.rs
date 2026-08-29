@@ -3582,7 +3582,7 @@ mod pg {
                    (id, user_id, lang, title, goal, target_lemmas, covered_lemmas,
                     turn_count, outcome, object_key, started_at_ms, ended_at_ms, updated_at_ms)
                  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
-                 ON CONFLICT (id) DO UPDATE SET
+                 ON CONFLICT (user_id, id) DO UPDATE SET
                    title = EXCLUDED.title,
                    goal = EXCLUDED.goal,
                    target_lemmas = EXCLUDED.target_lemmas,
@@ -3590,8 +3590,7 @@ mod pg {
                    turn_count = EXCLUDED.turn_count,
                    outcome = EXCLUDED.outcome,
                    ended_at_ms = EXCLUDED.ended_at_ms,
-                   updated_at_ms = EXCLUDED.updated_at_ms
-                 WHERE chat_sessions.user_id = EXCLUDED.user_id",
+                   updated_at_ms = EXCLUDED.updated_at_ms",
             )
             .bind(&row.id)
             .bind(user_id)

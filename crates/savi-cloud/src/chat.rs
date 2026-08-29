@@ -37,8 +37,32 @@ use crate::AppState;
 /// megabyte is a bug or an abuse, and either way the answer is no.
 pub const MAX_TRANSCRIPT_BYTES: usize = 1024 * 1024;
 
-fn object_key(user_id: &str, session_id: &str) -> String {
-    format!("chat/{user_id}/{session_id}.json")
+/// Characters allowed in an id that becomes part of an object path.
+///
+/// Both halves of the key are checked, not just the client-supplied one. The
+/// user id comes from a verified JWT and is a UUID in practice, but "in
+/// practice" is not what a path separator check should rest on.
+fn is_safe_key_segment(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 64
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// Where a scene's transcript lives.
+///
+/// **The id is part of a path, so it is validated before it gets here** — see
+/// [`is_safe_key_segment`]. Interpolating an unchecked client string into this
+/// is a cross-tenant write: `id = "../<other-user>/scene"` resolves out of the
+/// caller's prefix and overwrites somebody else's transcript. The validation
+/// is the fix; this assertion is the seatbelt, because a future caller that
+/// forgets is the likely way it comes back.
+fn object_key(user_id: &str, session_id: &str) -> Result<String, ApiError> {
+    if !is_safe_key_segment(user_id) || !is_safe_key_segment(session_id) {
+        return Err(ApiError::bad_request(
+            "id must be 1–64 characters of letters, digits, '-' or '_'",
+        ));
+    }
+    Ok(format!("chat/{user_id}/{session_id}.json"))
 }
 
 fn store(state: &AppState) -> Result<Arc<dyn crate::objects::ObjectStore>, ApiError> {
@@ -134,9 +158,11 @@ pub async fn post_session(
     Json(body): Json<SaveSessionBody>,
 ) -> ApiResult<Json<ChatSessionDto>> {
     let objects = store(&state)?;
-    if body.id.trim().is_empty() || body.lang.trim().is_empty() {
-        return Err(ApiError::bad_request("id and lang are required"));
+    if body.lang.trim().is_empty() {
+        return Err(ApiError::bad_request("lang is required"));
     }
+    // Validated BEFORE anything is written, because it becomes a path segment.
+    let key = object_key(&user, &body.id)?;
 
     let bytes = serde_json::to_vec(&body.transcript)
         .map_err(|e| ApiError::bad_request(format!("transcript is not serializable: {e}")))?;
@@ -144,7 +170,6 @@ pub async fn post_session(
         return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "transcript too large"));
     }
 
-    let key = object_key(&user, &body.id);
     // Object BEFORE row, deliberately. A row pointing at nothing is a scene
     // that lists but will not open; an object with no row is invisible and
     // harmless. Fail in the direction that leaves nothing broken on screen.

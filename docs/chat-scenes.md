@@ -1,0 +1,129 @@
+# Scene practice (SV-10)
+
+> A roleplay conversation in the target language, built from the words you owe review on.
+
+Roadmap stage 3 is "close the production gap". Savi measures what you hear and read, and drills recognition with flashcards; a scene is the surface where you **produce** language. The issue's own caveat is the design constraint that matters — *"despite what this looks like, it might not be a simple LLM wrapper"* — and everything below is what that means in practice.
+
+## The shape of it
+
+```
+due words ──► planner ──► scene brief ──► turn loop ──► debrief
+  (SRS)       (1 call)   goal, cast,     (per turn)    (counted +
+                         beats, words     ▲     │        1 call)
+                                          └──◄──┘
+                                       coverage steers
+```
+
+A chat box wired to `/v2/ai/chat` would take a week and teach nothing reliably: the words you need would appear by luck, the character would talk like a novel, and nothing would flow back into your word data. The value is in four mechanisms.
+
+## 1. The scene is planned before it is played
+
+One planner call commits to a setting, a goal, a cast and a **per-beat word plan** — *then* the turn loop runs against that commitment. That is what lets coverage be steered rather than hoped for.
+
+The candidate pool is deliberately far larger than one scene can use (300 due words, both directions, ~3–4k prompt tokens) and there is **no quota**: a scene that uses eleven words well beats one that jams in thirty and reads like a drill. Words ranked by the *production* direction are marked "aim to elicit" — those are the ones you should be pushed to say, rather than merely understand.
+
+- `lib/chat/prompt/planner.ts`, `lib/chat/scene.ts`
+
+## 2. Characters know only what they heard
+
+Straight from the aviation-sim pattern, and the thing most likely to fail. Each speaking character is a **separate LLM call** briefed with its persona sheet and its own verbatim transcript — nothing else. A model holding every character's lines in one context has no way to *unknow* them, so prose discipline ("remember, Maria wasn't there") is exactly what leaks.
+
+`cast.appendToChannel` is the **only** function in the codebase that writes a transcript, and it computes recipients from the channel rather than trusting a caller to remember who was present. A restored scene rebuilds its channels by replaying through the same writer, so there is no second path that could disagree.
+
+- `lib/chat/cast.ts`, `lib/chat/prompt/character.ts`
+
+## 3. Brevity and difficulty are enforced in code
+
+**Brevity** has four ordered defences, and the prompt rule is the *last* of them:
+
+1. `maxTokens ≈ 400` on the character call makes a monologue physically impossible;
+2. `brevity.measure()` rejects an over-budget reply and retries once, stricter;
+3. `truncateAtSentence` guarantees the budget on a sentence boundary regardless;
+4. the prompt asks nicely.
+
+Budget is ≤2 sentences and ≤50 words — or ≤100 characters for Japanese/Chinese/Korean, which have no inter-word spaces and would otherwise wave any length through.
+
+**Difficulty** is measured, not assumed. Every character line goes through [`POST /v2/gloss`](./cloud-api/post-gloss.md), which returns per-word `lemma`, `proficiency` and a `skip` reason off the cached projection. One call does three jobs: the labels a tap reveals, the unknown-word ratio that triggers a simpler line, and which planned lemmas actually surfaced. Function words and untokenized tokens are excluded from the ratio's denominator — otherwise "¿Señor García?" reads as 100% unknown and loops forever.
+
+- `lib/chat/brevity.ts`, `lib/chat/difficulty.ts`, `lib/chat/coverage.ts`
+
+## 4. It feeds the same word data as everything else
+
+All write-back goes through the existing [`POST /v2/events/heard`](./cloud-api/post-events-heard.md). No new endpoint and **no new Level-1 encounter context** — the modality rides on the source string, which savi-core's `bare_for_source` routes to a depth weight:
+
+| Moment | Source | Weight |
+| --- | --- | --- |
+| A line shown as text | `chat:read:<sceneId>` | `chat_read` |
+| The same line spoken aloud | `chat:heard:<sceneId>` | `chat_heard` |
+| You produced a word, unaided | `chat:spoken:<sceneId>` | `chat_spoken` |
+| You produced a word that was on screen | `chat:echo:<sceneId>` | `chat_echo` |
+| You tapped a word | `chat:read:` + `focusContext: hover_glossed` | `hover_glossed` |
+
+Shown and spoken are **two separate encounters**: reading a sentence and hearing it are different retrievals, and for a listening-first product the difference is the product.
+
+The **echo split** exists because a scene deliberately feeds you its target words. Reaching for one and copying one off the screen are very different evidence, and the client is the only place that knows which happened — it knows exactly what it rendered and when (a one-minute window). Nothing is ever dropped: production counts whether or not it was correct and whether or not it was cued. Only the weight changes.
+
+- `lib/chat/events.ts`, `lib/chat/echo.ts`, `crates/savi-core/src/review.rs`
+
+## Latency, given that nothing streams
+
+`/v2/ai/chat` is not a streaming endpoint and nothing in this codebase streams, so a turn cannot be made to feel fast by dribbling tokens. It is made fast by spending as few *sequential* calls as the situation needs, and rendering each beat as it lands:
+
+| Turn | Sequential model calls |
+| --- | --- |
+| Speech, one character present (the common case) | **1** — narrator and character do not depend on each other, so they fire together |
+| A non-verbal action | **2** — the action must be adjudicated before anyone reacts to the result |
+| Three characters reacting | still **2** — they run concurrently, never in sequence |
+| A brevity or difficulty retry | **+1**, only when it fires |
+
+`lib/chat/latency.ts` states that plan separately from the code that executes it, so "a normal exchange is one round trip" is a test rather than a hope.
+
+## Two ways to act
+
+**Say** something (target language — the exercise, and the only thing worth transcribing) or **do** something (native language, text only). A non-verbal action run through speech-to-text would turn "hand over the passport" into garbled dialogue, so the microphone is offered for speech alone. Switching is one tap: a scene stalls the moment acting in it feels like paperwork.
+
+## Difficulty controls
+
+**Global** (Settings → Scene practice) — the standing pitch: narration language, whether character speech comes with its text, type or speak, read aloud or not. Plus an **Advanced** group: the recall threshold below which a word counts as unknown, the unknown-word ratio that asks for a simpler line, and whether to label unknown words unprompted.
+
+**On-demand** (in a scene) — tap a word for a gloss, reveal a hidden line, ask "how do I say…?". Deliberately **not** persisted: needing one now says nothing about wanting it always.
+
+## Feedback
+
+In-fiction during the scene: say the wrong thing and the clerk misunderstands, the officer repeats himself. No character ever corrects you — that is stated in the prompt rules and enforced structurally, since correction is a *separate* call the character does not know exists.
+
+Afterwards, a debrief in your own language. The word lists there are **counted**, not generated: a model asked "which words did they use" will confidently list words nobody said, and `/v2/gloss` already knows, lemmatized. The model writes only the prose a count cannot — at most three notes, and only where something genuinely mattered.
+
+## Ending, and refusing to end
+
+A scene ends when the goal resolves — **won or lost**, both are endings — or when every planned word has surfaced. The turn ceiling is deliberately *not* an ending: it is a hint injected into the narrator's prompt, because cutting an exchange off at turn 20 would be the most arbitrary thing in the feature.
+
+"Keep going" runs a fresh planning pass over the same scene rather than degrading into open chat: the extension gets its own goal and word plan, already-used words are fed back so the planner reaches elsewhere, and a character still standing there keeps their memory.
+
+## Privacy
+
+Two things here differ from the rest of Savi, and both are disclosed before the first scene (`chatConsent`):
+
+- **Transcripts are stored in the cloud** — metadata in Postgres, the conversation in object storage — so a scene can be reopened. Deleting a scene deletes both.
+- **Speaking sends audio to a transcription provider.** This is a scoped exception to hard constraint #1, which is about audio Savi *overhears*; this is audio you *perform*, on purpose, for the one feature that requires it. The audio is never written anywhere, and `stt.rs` is structurally incapable of writing it — see [`POST /v2/ai/transcribe`](./cloud-api/post-ai-transcribe.md).
+
+Ambient capture is unchanged: still transcribed on-device, still never uploaded.
+
+## Where the code is
+
+| Concern | Module |
+| --- | --- |
+| Domain types | `packages/ui/src/lib/chat/types.ts` |
+| I/O ports (the only way out) | `chat/llm.ts`, `chat/gloss.ts` |
+| Character isolation | `chat/cast.ts` |
+| One turn | `chat/beat.ts`, `chat/latency.ts` |
+| Scene arc | `chat/scene.ts` |
+| Prompts | `chat/prompt/{rules,planner,character,narrator,correction,debrief}.ts` |
+| Write-back | `chat/events.ts`, `chat/echo.ts` |
+| Settings / consent | `chat/settings.ts`, `chat/chatConsent.ts` |
+| Persistence | `chat/persistence.ts` |
+| Views | `packages/ui/src/views/chat/` |
+| Cloud | `crates/savi-cloud/src/{stt,chat,objects}.rs` |
+| Model | `crates/savi-core/src/review.rs` (`chat_*` weights), `engagement.rs` (`ActivityKind::Chat`) |
+
+Everything under `lib/chat/` except `useChatScene.ts` is pure and node-testable: nothing calls `fetch`, every I/O crosses an injected port, and a whole scene can be played in a unit test against a scripted model (`chat/testing/fakeLlm.ts`).

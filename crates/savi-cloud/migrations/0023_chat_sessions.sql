@@ -11,7 +11,7 @@
 -- LEARNING events a scene produces are `token_encounters` written through
 -- POST /v2/events/heard, and those remain append-only and immutable.
 CREATE TABLE IF NOT EXISTS chat_sessions (
-    id             TEXT PRIMARY KEY,
+    id             TEXT NOT NULL,
     user_id        TEXT NOT NULL,
     lang           TEXT NOT NULL,
     title          TEXT NOT NULL,
@@ -26,7 +26,13 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
     object_key     TEXT NOT NULL,
     started_at_ms  BIGINT NOT NULL,
     ended_at_ms    BIGINT,
-    updated_at_ms  BIGINT NOT NULL
+    updated_at_ms  BIGINT NOT NULL,
+    -- Composite, not `id` alone. Ids are client-generated, so a global key
+    -- lets one account squat another's: the upsert's user_id guard would turn
+    -- the colliding save into a silent no-op that still answered 200, leaving
+    -- the writer with a scene they cannot reopen. Scoping identity to the
+    -- owner makes two users' ids simply unrelated.
+    PRIMARY KEY (user_id, id)
 );
 
 -- The resume list: this user's scenes in this language, newest first.

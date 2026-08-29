@@ -236,3 +236,81 @@ async fn a_transcript_is_stored_under_its_owner() {
     send(&app, req("POST", "/v2/chat/sessions", "leon", Some(scene("s1")))).await;
     assert_eq!(objects.keys(), vec!["chat/leon/s1.json"]);
 }
+
+// ── Path traversal / tenant isolation ────────────────────────────────────────
+
+#[tokio::test]
+async fn a_scene_id_cannot_escape_its_owners_prefix() {
+    // The id becomes part of the object path. Without validation, an id of
+    // "../<victim>/scene" resolves out of the caller's prefix and OVERWRITES
+    // somebody else's transcript — a cross-tenant write, not a malformed key.
+    let (app, objects) = app();
+
+    // Leon saves a scene normally.
+    send(&app, req("POST", "/v2/chat/sessions", "leon", Some(scene("s1")))).await;
+    assert_eq!(objects.keys(), vec!["chat/leon/s1.json"]);
+
+    // Khalifa tries to write into leon's prefix.
+    let attack = scene("../leon/s1");
+    let (status, body) = send(&app, req("POST", "/v2/chat/sessions", "khalifa", Some(attack))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    // Nothing new was written, and leon's transcript is untouched.
+    assert_eq!(objects.keys(), vec!["chat/leon/s1.json"]);
+    let (_, detail) = send(&app, req("GET", "/v2/chat/sessions/s1", "leon", None)).await;
+    assert_eq!(detail["transcript"]["beats"][0]["say"], "¿Su pasaporte?");
+}
+
+#[tokio::test]
+async fn ids_outside_the_safe_character_set_are_rejected() {
+    let (app, objects) = app();
+    for bad in [
+        "../evil",
+        "a/b",
+        "..",
+        "with space",
+        "sc%2fene",
+        "",
+        // Over the 64-character cap.
+        "x".repeat(65).as_str(),
+    ] {
+        let (status, body) = send(&app, req("POST", "/v2/chat/sessions", "leon", Some(scene(bad)))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "accepted id {bad:?}: {body}");
+    }
+    assert!(objects.keys().is_empty(), "nothing should have been written");
+}
+
+#[tokio::test]
+async fn ordinary_uuids_are_still_accepted() {
+    // The validation must not be so strict it rejects what the client sends.
+    let (app, _) = app();
+    let (status, body) = send(
+        &app,
+        req("POST", "/v2/chat/sessions", "leon", Some(scene("9f2c1a84-3b7e-4d21-91cc-0a5e6f7b8c90"))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn two_users_may_hold_the_same_scene_id() {
+    // Ids are client-generated, so a globally-unique key would let one account
+    // squat another's: the colliding save becomes a silent no-op that still
+    // answers 200, leaving the writer with a scene they cannot reopen.
+    let (app, objects) = app();
+
+    send(&app, req("POST", "/v2/chat/sessions", "leon", Some(scene("shared")))).await;
+
+    let mut theirs = scene("shared");
+    theirs["title"] = json!("Khalifa's scene");
+    theirs["transcript"] = json!({ "beats": [{ "speaker": "agent", "say": "こんにちは" }] });
+    let (status, _) = send(&app, req("POST", "/v2/chat/sessions", "khalifa", Some(theirs))).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Both exist, in their own prefixes, with their own contents.
+    assert_eq!(objects.keys(), vec!["chat/khalifa/shared.json", "chat/leon/shared.json"]);
+    let (_, mine) = send(&app, req("GET", "/v2/chat/sessions/shared", "leon", None)).await;
+    assert_eq!(mine["title"], "Check-in");
+    let (_, theirs) = send(&app, req("GET", "/v2/chat/sessions/shared", "khalifa", None)).await;
+    assert_eq!(theirs["title"], "Khalifa's scene");
+}

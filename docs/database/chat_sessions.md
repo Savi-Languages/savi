@@ -1,0 +1,48 @@
+# Table: `chat_sessions`
+
+> New here? See the [concepts primer](../README.md).
+
+> Saved situation-practice scenes (SV-10) — **metadata only**. The transcript itself lives in object storage under `object_key`.
+
+- **Lives in:** cloud Postgres only (savi-cloud)
+- **Defined in:** `crates/savi-cloud/migrations/0023_chat_sessions.sql`
+- **Status:** active
+- **Append-only / mutable:** **mutable** — a scene is saved repeatedly as it is played. See Semantics for why that does not conflict with hard constraint #3.
+
+## Columns
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `id` | TEXT | no | Client-generated UUID. Part of the composite PRIMARY KEY; re-saving the same id replaces the row. |
+| `user_id` | TEXT | no | Owner, from the verified JWT. Every read and write is user-scoped. Part of the composite PRIMARY KEY. |
+| `lang` | TEXT | no | The learning language. |
+| `title` | TEXT | no | From the scene brief, for the resume list. |
+| `goal` | TEXT | no | What the learner was trying to achieve. |
+| `target_lemmas` | TEXT | no (default `''`) | Comma-joined. A scene plans a dozen lemmas at most, nothing joins on them, and the list only shows a count — an array type would buy nothing. |
+| `covered_lemmas` | TEXT | no (default `''`) | Comma-joined; which of the planned words actually surfaced. |
+| `turn_count` | INTEGER | no (default `0`) | Completed learner turns. |
+| `outcome` | TEXT | yes | `succeeded` \| `failed` \| `abandoned`. `NULL` while the scene is still in play. |
+| `object_key` | TEXT | no | Where the transcript lives: `chat/<user_id>/<id>.json`. |
+| `started_at_ms` | BIGINT | no | When the scene opened. The resume list's sort key. |
+| `ended_at_ms` | BIGINT | yes | `NULL` until it ends. |
+| `updated_at_ms` | BIGINT | no | Server-stamped on every save. |
+
+## Indexes
+
+- `chat_sessions_pkey (user_id, id)` — composite deliberately. Ids are client-generated, so a global key would let one account squat another's: the colliding save becomes a silent no-op that still answers 200, leaving the writer with a scene they cannot reopen. Scoping identity to the owner makes two users' ids simply unrelated.
+- `chat_sessions_user_lang_idx (user_id, lang, started_at_ms DESC)` — the resume list's exact query: this user's scenes in this language, newest first.
+
+## Semantics
+
+- **Not an event table, and the distinction is load-bearing.** Hard constraint #3 governs the append-only *event log*: encounters, actions, reviews, engagement. A live transcript grows every turn and is mutable by nature — it is a derived artifact of a session, like [`show_simulations`](./show_simulations.md). The **learning** events a scene produces are `token_encounters` written through [`POST /v2/events/heard`](../cloud-api/post-events-heard.md), and those remain append-only and immutable.
+- **Why the transcript is not a column.** It is a few kilobytes of JSON that nothing queries or aggregates, and it grows with every turn. In a column it would ride along on every listing; as an object with a pointer, a hundred-scene list stays a hundred small rows. See [`objects.rs`](../../crates/savi-cloud/src/objects.rs) for the storage seam.
+- **Delete removes both.** [`DELETE /v2/chat/sessions/{id}`](../cloud-api/delete-chat-sessions-id.md) deletes the object first and the row second, so a failure leaves a retryable row rather than an orphaned conversation. Deleting a scene does **not** remove the encounters it produced — the disclosure promises the transcript is deletable, not that vocabulary progress is undone.
+- **A row can outlive its object** (a failed write, a manual cleanup). Reads answer `transcript: null` rather than 500, and the client reports the scene as unopenable.
+- **The id is a path segment, so it is validated.** `object_key` builds `chat/<user_id>/<id>.json`, and both halves must be 1–64 characters of `[A-Za-z0-9_-]`. Without that check an id of `../<other-user>/scene` resolves out of the caller's prefix and overwrites somebody else's transcript — a cross-tenant write, not merely a malformed key.
+- **Privacy tier.** Scene transcripts are text the learner deliberately produced, stored in the cloud by design, disclosed before the first scene (`chatConsent` setting) and user-deletable. This is the second scoped exception to constraint #2's default posture, alongside the re-listen library.
+
+## Related
+
+- [`POST /v2/chat/sessions`](../cloud-api/post-chat-sessions.md) — the writer
+- [`GET /v2/chat/sessions`](../cloud-api/get-chat-sessions.md), [`GET /v2/chat/sessions/{id}`](../cloud-api/get-chat-sessions-id.md), [`DELETE /v2/chat/sessions/{id}`](../cloud-api/delete-chat-sessions-id.md)
+- [Scene practice](../chat-scenes.md) — the feature
