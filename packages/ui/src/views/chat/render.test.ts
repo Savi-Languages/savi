@@ -1,0 +1,151 @@
+// Render smoke tests for the scene views.
+//
+// `packages/ui` vitest is node-env and only collects `*.test.ts`, so a `.tsx`
+// component is never otherwise exercised — the pure logic is tested to death
+// and the views are not tested at all. These server-render each view with
+// realistic props and assert the things a screenshot would: that the character
+// is named, that the target-language line and its gloss are on screen, that
+// the disclosure actually says what it promises to say.
+//
+// `renderToString` rather than jsdom: effects do not run, which is the point —
+// this checks the RENDER path, where a crash takes the whole page down, and
+// needs no DOM environment to do it. React is imported via createElement so
+// the file can stay `.ts` and be collected.
+
+import { createElement as h } from "react";
+import { renderToString } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import type { GlossWord } from "../../lib/types";
+import type { SceneState, TranscriptLine } from "../../lib/chat/types";
+import ChatDisclosure from "./ChatDisclosure";
+import SceneTranscript from "./SceneTranscript";
+
+const scene = {
+  id: "s1",
+  lang: "es",
+  brief: {
+    title: "Check-in",
+    setting: "A counter.",
+    goal: "Check the bag.",
+    opening: "You reach the counter.",
+    cast: [{ id: "agent", name: "Lucía", role: "agent", voice: "brisk", knows: "k", wants: "w" }],
+    beats: [],
+    targets: ["maleta"],
+  },
+  cast: { personas: {}, channels: {} },
+  transcript: [],
+  coverage: { planned: ["maleta"], surfaced: {} },
+  turn: 1,
+  outcome: null,
+  startedAtMs: 0,
+} as unknown as SceneState;
+
+const beats: TranscriptLine[] = [
+  { id: "n1", speaker: "narrator", say: "", did: "You reach the counter.", atMs: 0 },
+  { id: "a1", speaker: "agent", say: "¿Tiene una maleta?", did: "she looks up", atMs: 1 },
+  { id: "p1", speaker: "player", say: "Sí, una maleta grande", did: "", atMs: 2 },
+];
+
+const glossed: Record<string, GlossWord[]> = {
+  a1: [{ word: "maleta", lemma: "maleta", gloss: "suitcase" }],
+};
+
+/** The text a reader would see. Each line is rendered as one element per word
+ *  so any of them can be tapped, so the raw HTML never contains a contiguous
+ *  sentence — which is exactly what a reader does see. */
+function text(html: string): string {
+  return html.replace(/<[^>]*>/g, "");
+}
+
+function transcript(over: { hideSpeech?: boolean; autoGloss?: boolean } = {}): string {
+  return renderToString(
+    h(SceneTranscript, {
+      scene,
+      beats,
+      glossed,
+      hideSpeech: over.hideSpeech ?? false,
+      autoGloss: over.autoGloss ?? false,
+      onReplay: () => {},
+      onReveal: () => {},
+    }),
+  );
+}
+
+describe("SceneTranscript", () => {
+  it("renders each kind of beat", () => {
+    const seen = text(transcript());
+    expect(seen).toContain("Lucía");
+    expect(seen).toContain("¿Tiene una maleta?");
+    expect(seen).toContain("You reach the counter.");
+    expect(seen).toContain("Sí, una maleta grande");
+    // The stage direction rides with its line.
+    expect(seen).toContain("she looks up");
+  });
+
+  it("reproduces the line exactly, despite rendering it word by word", () => {
+    // Every word is its own element so it can be tapped; a reconstruction that
+    // dropped the ¿ or the ? would read as a typo in the target language.
+    expect(text(transcript())).toContain("¿Tiene una maleta?");
+  });
+
+  it("hides speech in audio-only mode, and offers to show it", () => {
+    const html = transcript({ hideSpeech: true });
+    const seen = text(html);
+    expect(seen).not.toContain("¿Tiene una maleta?");
+    expect(seen).toContain("Show what they said");
+    // The learner's own words are never hidden — they wrote them.
+    expect(seen).toContain("Sí, una maleta grande");
+    // Narration is not speech practice, so it stays visible.
+    expect(seen).toContain("You reach the counter.");
+  });
+
+  it("shows a label unprompted only when auto-gloss is on", () => {
+    expect(text(transcript({ autoGloss: false }))).not.toContain("suitcase");
+    expect(text(transcript({ autoGloss: true }))).toContain("suitcase");
+  });
+
+  it("renders an auto-gloss as ruby, so the line still reads as a line", () => {
+    expect(transcript({ autoGloss: true })).toContain("<ruby>");
+  });
+
+  it("survives a line it has no gloss data for", () => {
+    // The gloss call is allowed to fail; a scene must not go down with it.
+    const html = renderToString(
+      h(SceneTranscript, {
+        scene,
+        beats,
+        glossed: {},
+        hideSpeech: false,
+        autoGloss: true,
+        onReplay: () => {},
+        onReveal: () => {},
+      }),
+    );
+    expect(text(html)).toContain("¿Tiene una maleta?");
+  });
+});
+
+describe("ChatDisclosure", () => {
+  const html = text(renderToString(h(ChatDisclosure, { onAccepted: () => {} })));
+
+  it("says what is stored and where", () => {
+    expect(html).toContain("stored in your Savi account");
+    expect(html).toMatch(/delete/i);
+  });
+
+  it("says that speaking sends audio to a third party", () => {
+    // Reassurance-by-omission is the trap here: naming the second party is the
+    // whole reason this screen exists.
+    expect(html).toContain("speech-to-text provider");
+    expect(html).toMatch(/not saved/i);
+  });
+
+  it("reaffirms that ambient capture is unchanged", () => {
+    expect(html).toMatch(/transcribed on this device/i);
+    expect(html).toMatch(/never leaves it/i);
+  });
+
+  it("offers a way forward", () => {
+    expect(html).toMatch(/start a scene/i);
+  });
+});
