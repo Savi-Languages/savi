@@ -48,13 +48,15 @@ function ports(llm: FakeLlm): ScenePorts {
   let n = 0;
   return {
     llm,
-    gloss: new FakeGloss() as unknown as ScenePorts["gloss"],
+    // Everything known, so no line ever trips the difficulty gate — the
+    // steering path has its own tests.
+    gloss: new FakeGloss({}, {}, 0) as unknown as ScenePorts["gloss"],
     now: () => 1000,
     id: () => `line-${++n}`,
   };
 }
 
-const settings = { targetLangName: "Spanish", narrationLangName: "English" };
+const settings = { targetLangName: "Spanish", narrationLangName: "English", glossLang: "en" };
 
 function input(llm: FakeLlm, state: SceneState, text: string, mode: "speech" | "action" = "speech"): TurnInput {
   return { state, act: { mode, text } as TurnInput["act"], settings, ports: ports(llm) };
@@ -181,6 +183,91 @@ describe("resolveTurn", () => {
     const llm = new FakeLlm().on("narrator", narratorOk).on("character", JSON.stringify({ say: "Sí.", do: "" }));
     const r = await resolveTurn(input(llm, scene([persona("agent", "L")]), "Hola"));
     expect(r.state.turn).toBe(1);
+  });
+});
+
+describe("difficulty steering", () => {
+  /** Ports whose gloss knows NOTHING, so every content word reads as unknown. */
+  function hardPorts(llm: FakeLlm): ScenePorts {
+    let n = 0;
+    return {
+      llm,
+      gloss: new FakeGloss({}, {}, 0.8) as unknown as ScenePorts["gloss"],
+      now: () => 1000,
+      id: () => `line-${++n}`,
+    };
+  }
+
+  it("asks for a simpler line when one lands over the learner's head", async () => {
+    const hard = JSON.stringify({ say: "Deberá abonar el excedente de equipaje.", do: "" });
+    const easy = JSON.stringify({ say: "Cuesta más.", do: "" });
+    const llm = new FakeLlm().on("narrator", narratorOk).on("character", hard, easy);
+
+    const st = scene([persona("agent", "L")]);
+    const r = await resolveTurn({
+      state: st,
+      act: { mode: "speech", text: "Hola" },
+      settings,
+      // The simpler line is two content words — below MIN_WORDS_TO_JUDGE, so
+      // it is not judged at all and is kept.
+      ports: hardPorts(llm),
+    });
+    expect(llm.labels()).toContain("character:agent:simplify");
+    expect(r.beats.find((b) => b.speaker === "agent")?.say).toBe("Cuesta más.");
+  });
+
+  it("keeps the original when the 'simpler' line is no easier", async () => {
+    // A wasted round trip is not a reason to discard a line that at least
+    // said what the character meant.
+    const hard = JSON.stringify({ say: "Deberá abonar el excedente de equipaje.", do: "" });
+    const alsoHard = JSON.stringify({ say: "Tendrá que abonar el excedente igualmente.", do: "" });
+    const llm = new FakeLlm().on("narrator", narratorOk).on("character", hard, alsoHard);
+    const r = await resolveTurn({
+      state: scene([persona("agent", "L")]),
+      act: { mode: "speech", text: "Hola" },
+      settings,
+      ports: hardPorts(llm),
+    });
+    expect(r.beats.find((b) => b.speaker === "agent")?.say).toBe(
+      "Deberá abonar el excedente de equipaje.",
+    );
+  });
+
+  it("returns the gloss for every line, so nothing downstream asks twice", async () => {
+    const llm = new FakeLlm()
+      .on("narrator", narratorOk)
+      .on("character", JSON.stringify({ say: "Su pasaporte.", do: "" }));
+    const r = await resolveTurn(input(llm, scene([persona("agent", "L")]), "Quiero facturar"));
+    const agentLine = r.beats.find((b) => b.speaker === "agent")!;
+    expect(r.glossed[agentLine.id].map((w) => w.word)).toEqual(["Su", "pasaporte"]);
+    // The learner's own speech is glossed too — that is what turns "they typed
+    // something" into "they produced `facturar`".
+    expect(r.glossed[r.beats[0].id].map((w) => w.word)).toEqual(["Quiero", "facturar"]);
+  });
+
+  it("does not gloss a non-verbal action as target-language production", async () => {
+    const llm = new FakeLlm()
+      .on("narrator", JSON.stringify({ narration: "", speakers: [], goal: "open" }))
+      .on("character", JSON.stringify({ say: "Sí.", do: "" }));
+    const r = await resolveTurn(input(llm, scene([persona("agent", "L")]), "hand over the passport", "action"));
+    expect(r.glossed[r.beats[0].id]).toEqual([]);
+  });
+
+  it("survives a gloss outage — a scene must not stop for a missing label", async () => {
+    const llm = new FakeLlm().on("narrator", narratorOk).on("character", JSON.stringify({ say: "Sí.", do: "" }));
+    let n = 0;
+    const r = await resolveTurn({
+      state: scene([persona("agent", "L")]),
+      act: { mode: "speech", text: "Hola" },
+      settings,
+      ports: {
+        llm,
+        gloss: { line: () => Promise.reject(new Error("502")) },
+        now: () => 0,
+        id: () => `l-${++n}`,
+      },
+    });
+    expect(r.beats.find((b) => b.speaker === "agent")?.say).toBe("Sí.");
   });
 });
 

@@ -11,7 +11,10 @@
 
 import { truncateAtSentence, withinBudget } from "./brevity";
 import { appendToChannel, spawnBriefFor } from "./cast";
+import type { DifficultyThresholds } from "./difficulty";
+import { DEFAULT_THRESHOLDS, tooHard } from "./difficulty";
 import type { GlossPort } from "./gloss";
+import { wordsOf } from "./gloss";
 import type { LlmPort } from "./llm";
 import { planTurnCalls } from "./latency";
 import {
@@ -20,6 +23,7 @@ import {
   withStricterRetry,
 } from "./prompt/character";
 import { buildNarratorPrompt, parseNarratorReply } from "./prompt/narrator";
+import type { GlossWord } from "../types";
 import type {
   CharacterId,
   LearnerAct,
@@ -38,6 +42,9 @@ export interface ScenePorts {
 export interface TurnSettings {
   targetLangName: string;
   narrationLangName: string;
+  /** The language to gloss INTO — the learner's own. */
+  glossLang: string;
+  thresholds?: DifficultyThresholds;
 }
 
 export interface TurnInput {
@@ -53,6 +60,13 @@ export interface TurnResult {
   beats: TranscriptLine[];
   /** Whether the narrator called the goal this turn. */
   goal: "open" | "succeeded" | "failed";
+  /** Per-line gloss results, keyed by line id.
+   *
+   *  One `/v2/gloss` call per line serves three purposes at once — the labels
+   *  a tap reveals, the unknown-word ratio that drives steering, and which
+   *  planned lemmas actually surfaced. Returning it means nothing downstream
+   *  has to ask again. */
+  glossed: Record<string, GlossWord[]>;
 }
 
 function line(
@@ -76,7 +90,7 @@ async function speak(
   heard: string,
   intent: string | null,
   steer: string[],
-): Promise<TranscriptLine | null> {
+): Promise<{ line: TranscriptLine; gloss: GlossWord[] } | null> {
   const spawn = spawnBriefFor(input.state.cast, id);
   if (!spawn) return null;
 
@@ -104,8 +118,62 @@ async function speak(
     }
   }
 
-  const cut = truncateAtSentence(parsed.say, input.state.lang);
-  return line(input.ports, id, cut.text, parsed.did);
+  let say = truncateAtSentence(parsed.say, input.state.lang).text;
+
+  // The gloss call is on the critical path for an NPC line, and deliberately:
+  // it is a cached-projection lookup, not a model call, and it is the only way
+  // to know a line is over the learner's head BEFORE showing it to them. The
+  // same response then serves the labels and coverage, so it is one call doing
+  // three jobs rather than one call's worth of latency for one job.
+  let gloss = await glossLine(input, say);
+  const thresholds = input.settings.thresholds ?? DEFAULT_THRESHOLDS;
+  if (tooHard(gloss, thresholds)) {
+    const simpler = await input.ports.llm.complete({
+      ...req,
+      label: `${req.label}:simplify`,
+      messages: [
+        ...req.messages,
+        { role: "assistant", content: reply.text },
+        {
+          role: "user",
+          content: `That used words this person does not know yet. Say the same thing far more simply, in the most ordinary words you would use with someone still learning. Same JSON shape.`,
+        },
+      ],
+    });
+    const easier = parseCharacterReply(simpler.text);
+    if (easier && easier.say !== "") {
+      const easierSay = truncateAtSentence(easier.say, input.state.lang).text;
+      const easierGloss = await glossLine(input, easierSay);
+      // Keep it only if it actually got easier. A "simpler" line that is just
+      // as hard is a wasted round trip, not a reason to discard the original.
+      if (!tooHard(easierGloss, thresholds)) {
+        say = easierSay;
+        gloss = easierGloss;
+        parsed = easier;
+      }
+    }
+  }
+
+  return { line: line(input.ports, id, say, parsed.did), gloss };
+}
+
+/** One gloss call for one line. Never throws: glossing is an aid, and a scene
+ *  that stops because a label could not be fetched would be a worse failure
+ *  than a line with no labels. */
+async function glossLine(input: TurnInput, text: string): Promise<GlossWord[]> {
+  const words = wordsOf(text);
+  if (words.length === 0) return [];
+  try {
+    const res = await input.ports.gloss.line({
+      lang: input.state.lang,
+      glossLang: input.settings.glossLang,
+      line: text,
+      words,
+    });
+    return res.words;
+  } catch {
+    return [];
+  }
 }
 
 /** Resolve one learner turn. */
@@ -115,6 +183,7 @@ export async function resolveTurn(
 ): Promise<TurnResult> {
   const { act, ports } = input;
   const beats: TranscriptLine[] = [];
+  const glossed: Record<string, GlossWord[]> = {};
   let state = input.state;
 
   const emit = (l: TranscriptLine, toScene = true) => {
@@ -133,6 +202,14 @@ export async function resolveTurn(
   const actLine =
     act.mode === "speech" ? line(ports, PLAYER, act.text, "") : line(ports, PLAYER, "", act.text);
   emit(actLine);
+
+  // Glossing the learner's own words is what turns "they typed something" into
+  // "they produced `facturar`" — lemmatized, so a conjugation counts. Only
+  // speech: a non-verbal action is written in the narration language and is
+  // not target-language production. Fired now and awaited at the end, so it
+  // costs nothing on the critical path.
+  const playerGloss =
+    act.mode === "speech" ? glossLine(input, act.text) : Promise.resolve<GlossWord[]>([]);
 
   const remaining = input.state.coverage.planned.filter(
     (l) => !(l in input.state.coverage.surfaced),
@@ -172,7 +249,10 @@ export async function resolveTurn(
     const parsed = parseNarratorReply(narratorReply.text, known);
     narration = parsed?.narration ?? "";
     goal = parsed?.goal ?? "open";
-    fastLine = spoken;
+    if (spoken) {
+      fastLine = spoken.line;
+      glossed[spoken.line.id] = spoken.gloss;
+    }
   } else {
     const narratorReply = await ports.llm.complete(narratorReq);
     const parsed = parseNarratorReply(narratorReply.text, known);
@@ -189,12 +269,19 @@ export async function resolveTurn(
     const spoken = await Promise.all(
       speakers.map((id) => speak({ ...input, state }, id, heard, intent, steer)),
     );
-    for (const l of spoken) if (l) emit(l);
+    for (const s of spoken) {
+      if (!s) continue;
+      glossed[s.line.id] = s.gloss;
+      emit(s.line);
+    }
   }
+
+  glossed[actLine.id] = await playerGloss;
 
   return {
     state: { ...state, turn: state.turn + 1, outcome: goal === "open" ? null : goal },
     beats,
     goal,
+    glossed,
   };
 }
