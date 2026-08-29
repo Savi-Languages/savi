@@ -1,0 +1,132 @@
+// What a scene writes back into the learning log.
+//
+// Everything goes through the existing `POST /v2/events/heard`: the cloud
+// tokenizes the text with the same savi-core analyzer the daemon runs, so the
+// client never needs a lemmatizer. No new endpoint, and no new Level-1
+// encounter context — the modality rides on the SOURCE
+// (`chat:<modality>:<sceneId>`), which savi-core's `bare_for_source` routes to
+// the right depth weight.
+//
+// The rules encoded here, all founder decisions:
+//   - A line SHOWN and the same line SPOKEN are two separate encounters.
+//     Reading a sentence and hearing it are different retrievals, and for a
+//     listening-first product the difference is the product.
+//   - Learner production counts whenever the word is uttered, not only when
+//     it was used correctly. Correctness is not something this layer judges.
+//   - A word the learner copied off the screen is still recorded, but as
+//     `echo` (see echo.ts), because being cued is weaker evidence.
+//
+// This module builds payload DESCRIPTIONS. It performs no I/O — the caller
+// hands them to the offline queue, which is what keeps a scene playable in a
+// test with no network.
+
+import type { GlossWord, HeardTextPayload } from "../types";
+import { splitProduction } from "./echo";
+import type { VisibleWord } from "./echo";
+import type { TranscriptLine } from "./types";
+
+export type ChatModality = "read" | "heard" | "spoken" | "echo";
+
+/** `chat:<modality>:<sceneId>` — the string savi-core routes on. */
+export function chatSource(modality: ChatModality, sceneId: string): string {
+  return `chat:${modality}:${sceneId}`;
+}
+
+/** An NPC or narrator line the learner was SHOWN. */
+export function npcReadPayload(
+  lang: string,
+  sceneId: string,
+  line: TranscriptLine,
+): HeardTextPayload | null {
+  if (line.say.trim() === "") return null;
+  return {
+    lang,
+    text: line.say,
+    source: chatSource("read", sceneId),
+    occurredAtMs: line.atMs,
+  };
+}
+
+/** The same line, SPOKEN aloud by the app. A second, separate encounter.
+ *
+ *  `atMs` is when it was played, not when it was written: in audio-first mode
+ *  the two can be far apart, and the encounter should record when the learner
+ *  actually heard it. */
+export function npcHeardPayload(
+  lang: string,
+  sceneId: string,
+  line: TranscriptLine,
+  playedAtMs: number,
+): HeardTextPayload | null {
+  if (line.say.trim() === "") return null;
+  return {
+    lang,
+    text: line.say,
+    source: chatSource("heard", sceneId),
+    occurredAtMs: playedAtMs,
+  };
+}
+
+/** The learner's own speech, split into recalled and copied.
+ *
+ *  Two payloads at most, because `/v2/events/heard` applies one context and
+ *  one source to a whole line. Each carries only the words of its own
+ *  modality, joined back into a string for the analyzer — which is why they
+ *  are separate posts rather than one annotated line. */
+export function playerSpokenPayloads(
+  lang: string,
+  sceneId: string,
+  words: GlossWord[],
+  visible: VisibleWord[],
+  atMs: number,
+): HeardTextPayload[] {
+  const split = splitProduction(words, visible, atMs);
+  const out: HeardTextPayload[] = [];
+  for (const modality of ["spoken", "echo"] as const) {
+    const text = split[modality].map((w) => w.word).join(" ");
+    if (text.trim() === "") continue;
+    out.push({ lang, text, source: chatSource(modality, sceneId), occurredAtMs: atMs });
+  }
+  return out;
+}
+
+/** A word the learner tapped to reveal — an attempted retrieval that failed.
+ *
+ *  The line is posted with the tapped word named as the focus, exactly as the
+ *  reviewer does for a card's own word. No `hoverDwellMs`: a tap has no
+ *  measured dwell, and per savi-core's contract an absent dwell keeps the
+ *  pre-2026-08 treatment, so `hover_lapse` cannot fire on a gesture we never
+ *  timed. */
+export function tapGlossPayload(
+  lang: string,
+  sceneId: string,
+  line: TranscriptLine,
+  word: string,
+): HeardTextPayload {
+  return {
+    lang,
+    text: line.say,
+    source: chatSource("read", sceneId),
+    occurredAtMs: line.atMs,
+    focusSurface: word,
+    focusContext: "hover_glossed",
+  };
+}
+
+/** A label the app showed unprompted, because the learner asked for
+ *  auto-glossing below their threshold. Passive restudy, not a retrieval. */
+export function autoGlossPayload(
+  lang: string,
+  sceneId: string,
+  line: TranscriptLine,
+  word: string,
+): HeardTextPayload {
+  return {
+    lang,
+    text: line.say,
+    source: chatSource("read", sceneId),
+    occurredAtMs: line.atMs,
+    focusSurface: word,
+    focusContext: "glossed",
+  };
+}

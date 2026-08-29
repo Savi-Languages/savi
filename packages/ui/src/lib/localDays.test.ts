@@ -210,7 +210,7 @@ describe("foldToLocalDays", () => {
 describe("currentStreak", () => {
   const day = (d: string, ms: number) => ({
     day: d,
-    byKind: { flashcardMs: 0, watchMs: ms, relistenMs: 0, listenMs: 0, ambientMs: 0 },
+    byKind: { flashcardMs: 0, chatMs: 0, watchMs: ms, relistenMs: 0, listenMs: 0, ambientMs: 0 },
     totalMs: ms,
   });
 
@@ -239,8 +239,10 @@ describe("currentStreak", () => {
 describe("totalOf", () => {
   it("sums every kind", () => {
     expect(
-      totalOf({ flashcardMs: 1, watchMs: 2, relistenMs: 4, listenMs: 8, ambientMs: 16 }),
-    ).toBe(31);
+      // Powers of two, so a kind the sum forgets is identifiable from the
+      // number rather than just wrong.
+      totalOf({ flashcardMs: 1, chatMs: 32, watchMs: 2, relistenMs: 4, listenMs: 8, ambientMs: 16 }),
+    ).toBe(63);
   });
 });
 

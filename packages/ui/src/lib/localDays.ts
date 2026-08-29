@@ -24,6 +24,7 @@ export interface EngagementBucket {
 /** Engaged milliseconds per kind. Mirrors savi-core's `EngagementByKind`. */
 export interface EngagementByKind {
   flashcardMs: number;
+  chatMs: number;
   watchMs: number;
   relistenMs: number;
   listenMs: number;
@@ -73,6 +74,7 @@ export interface LocalDay {
 
 export const ZERO_BY_KIND: Readonly<EngagementByKind> = Object.freeze({
   flashcardMs: 0,
+  chatMs: 0,
   watchMs: 0,
   relistenMs: 0,
   listenMs: 0,
@@ -80,9 +82,10 @@ export const ZERO_BY_KIND: Readonly<EngagementByKind> = Object.freeze({
 });
 
 /** Kind → the `EngagementByKind` field it accumulates into. Explicit rather
- *  than templated, so adding a sixth kind is a TypeScript error here. */
+ *  than templated, so adding another kind is a TypeScript error here. */
 const FIELD: Record<ActivityKind, keyof EngagementByKind> = {
   flashcard: "flashcardMs",
+  chat: "chatMs",
   watch: "watchMs",
   relisten: "relistenMs",
   listen: "listenMs",
@@ -93,6 +96,7 @@ const FIELD: Record<ActivityKind, keyof EngagementByKind> = {
  *  chart or reading a legend. */
 export const KIND_ORDER: readonly ActivityKind[] = [
   "flashcard",
+  "chat",
   "watch",
   "relisten",
   "listen",
@@ -315,7 +319,12 @@ export function localDaysBetween(fromMs: number, toMs: number, timeZone: string)
 
 export function totalOf(byKind: EngagementByKind): number {
   return (
-    byKind.flashcardMs + byKind.watchMs + byKind.relistenMs + byKind.listenMs + byKind.ambientMs
+    byKind.flashcardMs +
+    byKind.chatMs +
+    byKind.watchMs +
+    byKind.relistenMs +
+    byKind.listenMs +
+    byKind.ambientMs
   );
 }
 

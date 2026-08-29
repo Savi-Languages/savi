@@ -52,6 +52,7 @@
    * — deepest first — so a stacked chart reads top-to-bottom as deep-to-shallow
    * and the legend order carries meaning rather than being arbitrary. */
   --color-kind-flashcard: #a78bfa;
+  --color-kind-chat: #f472b6;
   --color-kind-watch: #4cc2ff;
   --color-kind-relisten: #34d399;
   --color-kind-listen: #fbbf24;

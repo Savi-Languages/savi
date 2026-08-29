@@ -98,6 +98,12 @@ export function sourceLabel(source: string, names: SourceNames = EMPTY_SOURCE_NA
     return "Flashcard session";
   }
 
+  if (kind === "chat") {
+    // `chat:<sceneId>` — the id is a UUID and means nothing on screen; the
+    // scene's own title lives with the saved scene, not in the engagement log.
+    return "Scene practice";
+  }
+
   if (kind === "ambient") {
     return rest.length > 0 ? prettyBundleId(rest) : "Ambient audio";
   }

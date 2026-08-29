@@ -15,7 +15,7 @@
 
 /** What the user is doing, and so how deeply they are processing the language.
  *  Mirrors savi-core's `ActivityKind` (snake_case canon). */
-export type ActivityKind = "flashcard" | "watch" | "relisten" | "listen" | "ambient";
+export type ActivityKind = "flashcard" | "chat" | "watch" | "relisten" | "listen" | "ambient";
 
 /** A sample of the world at one instant. */
 export interface ClockInputs {

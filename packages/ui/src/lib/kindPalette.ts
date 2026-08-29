@@ -15,6 +15,7 @@ import type { EngagementByKind } from "./localDays";
 /** Fallbacks for a non-DOM context (tests, SSR) — kept equal to theme.css. */
 const FALLBACK: Record<ActivityKind, string> = {
   flashcard: "#a78bfa",
+  chat: "#f472b6",
   watch: "#4cc2ff",
   relisten: "#34d399",
   listen: "#fbbf24",
@@ -25,6 +26,7 @@ const FALLBACK: Record<ActivityKind, string> = {
  *  the point of the whole taxonomy: these are depths, not just categories. */
 export const KIND_META: Record<ActivityKind, { label: string; hint: string }> = {
   flashcard: { label: "Review", hint: "deliberate retrieval" },
+  chat: { label: "Scenes", hint: "speaking in a situation" },
   watch: { label: "Watching", hint: "subtitles on screen" },
   relisten: { label: "Re-listening", hint: "condensed audio" },
   listen: { label: "Listening", hint: "audio only, in the background" },
@@ -34,6 +36,7 @@ export const KIND_META: Record<ActivityKind, { label: string; hint: string }> = 
 /** The `EngagementByKind` field each kind accumulates into. */
 export const KIND_FIELD: Record<ActivityKind, keyof EngagementByKind> = {
   flashcard: "flashcardMs",
+  chat: "chatMs",
   watch: "watchMs",
   relisten: "relistenMs",
   listen: "listenMs",
