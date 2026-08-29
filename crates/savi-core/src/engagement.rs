@@ -68,6 +68,12 @@ pub enum ActivityKind {
     /// Deliberate retrieval practice — an SRS card session. Lowest immersion,
     /// deepest processing.
     Flashcard,
+    /// A situation-simulation scene (SV-10): deliberate practice, but with
+    /// PRODUCTION and a real conversational partner. Sits below the flashcard
+    /// on the depth ladder because a scene is not a graded retrieval — it is
+    /// cued, forgiving, and half of it is comprehension — and above watching,
+    /// because the learner has to answer.
+    Chat,
     /// Subtitled video with the tab visible AND focused: audio, text, and
     /// picture together, with the user demonstrably present. Also covers a
     /// PAUSED video the user is actively working on (hovering a word for a
@@ -87,6 +93,7 @@ impl ActivityKind {
     pub fn as_str(&self) -> &'static str {
         match self {
             ActivityKind::Flashcard => "flashcard",
+            ActivityKind::Chat => "chat",
             ActivityKind::Watch => "watch",
             ActivityKind::Relisten => "relisten",
             ActivityKind::Listen => "listen",
@@ -97,6 +104,7 @@ impl ActivityKind {
     pub fn parse(s: &str) -> Option<Self> {
         Some(match s {
             "flashcard" => ActivityKind::Flashcard,
+            "chat" => ActivityKind::Chat,
             "watch" => ActivityKind::Watch,
             "relisten" => ActivityKind::Relisten,
             "listen" => ActivityKind::Listen,
@@ -107,8 +115,9 @@ impl ActivityKind {
 
     /// Every variant, in depth-ladder order. Keeps report scaffolding and the
     /// UI palette from drifting out of sync with the enum.
-    pub const ALL: [ActivityKind; 5] = [
+    pub const ALL: [ActivityKind; 6] = [
         ActivityKind::Flashcard,
+        ActivityKind::Chat,
         ActivityKind::Watch,
         ActivityKind::Relisten,
         ActivityKind::Listen,
@@ -309,6 +318,7 @@ pub struct EngagementBucket {
 #[serde(rename_all = "camelCase")]
 pub struct EngagementByKind {
     pub flashcard_ms: i64,
+    pub chat_ms: i64,
     pub watch_ms: i64,
     pub relisten_ms: i64,
     pub listen_ms: i64,
@@ -319,6 +329,7 @@ impl EngagementByKind {
     pub fn add(&mut self, kind: ActivityKind, ms: i64) {
         match kind {
             ActivityKind::Flashcard => self.flashcard_ms += ms,
+            ActivityKind::Chat => self.chat_ms += ms,
             ActivityKind::Watch => self.watch_ms += ms,
             ActivityKind::Relisten => self.relisten_ms += ms,
             ActivityKind::Listen => self.listen_ms += ms,
@@ -327,7 +338,12 @@ impl EngagementByKind {
     }
 
     pub fn total_ms(&self) -> i64 {
-        self.flashcard_ms + self.watch_ms + self.relisten_ms + self.listen_ms + self.ambient_ms
+        self.flashcard_ms
+            + self.chat_ms
+            + self.watch_ms
+            + self.relisten_ms
+            + self.listen_ms
+            + self.ambient_ms
     }
 }
 
@@ -387,6 +403,7 @@ pub struct SpeechTotal {
 #[serde(rename_all = "camelCase")]
 pub struct SpeechByKind {
     pub flashcard: SpeechTotal,
+    pub chat: SpeechTotal,
     pub watch: SpeechTotal,
     pub relisten: SpeechTotal,
     pub listen: SpeechTotal,
@@ -397,6 +414,7 @@ impl SpeechByKind {
     pub fn add(&mut self, kind: ActivityKind, speaking_ms: i64, spoken_token_count: i64) {
         let slot = match kind {
             ActivityKind::Flashcard => &mut self.flashcard,
+            ActivityKind::Chat => &mut self.chat,
             ActivityKind::Watch => &mut self.watch,
             ActivityKind::Relisten => &mut self.relisten,
             ActivityKind::Listen => &mut self.listen,

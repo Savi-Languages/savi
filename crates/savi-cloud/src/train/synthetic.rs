@@ -32,6 +32,22 @@ const DAY: i64 = 86_400_000;
 /// identifiable if the data contains *contrast* — if every word had the same
 /// history, every θ that produced the same average R would fit equally well.
 fn generate(truth: DepthWeights, n_words: usize, seed: u64) -> (Vec<TokenEncounter>, Vec<ReviewEvent>) {
+    generate_with(truth, n_words, seed, false)
+}
+
+/// As [`generate`], optionally emitting SV-10 scene encounters.
+///
+/// Opt-in rather than always-on. The passive mix here is calibrated — the
+/// recovery tests depend on `bare_read` and `glossed` being identifiable from
+/// it — and folding four more encounter kinds into every word dilutes that
+/// signal enough to break them. Adding data to prove an unrelated point is not
+/// worth detuning a fixture that took measurement to get right.
+fn generate_with(
+    truth: DepthWeights,
+    n_words: usize,
+    seed: u64,
+    chat: bool,
+) -> (Vec<TokenEncounter>, Vec<ReviewEvent>) {
     let mut rng = StdRng::seed_from_u64(seed);
     let mut encounters = Vec::new();
     let mut reviews = Vec::new();
@@ -73,6 +89,28 @@ fn generate(truth: DepthWeights, n_words: usize, seed: u64) -> (Vec<TokenEncount
         for _ in 0..n_gloss {
             t += rng.gen_range(1..6) * DAY / 2;
             push(EncounterContext::Glossed, "watch:ep1:line:2", Some("meaning"), t);
+        }
+
+        // Scene practice (SV-10), when asked for. The generator is what
+        // decides which parameters the fitter can even see, so a weight with
+        // no synthetic support would stay pinned forever and nobody would
+        // notice the plumbing was never wired. Real logs carry none of these
+        // yet; this is how the path is proven before they do.
+        for _ in 0..(if chat { rng.gen_range(0..4) } else { 0 }) {
+            t += rng.gen_range(1..6) * DAY / 2;
+            push(EncounterContext::Bare, "chat:read:s1", None, t);
+        }
+        for _ in 0..(if chat { rng.gen_range(0..4) } else { 0 }) {
+            t += rng.gen_range(1..6) * DAY / 2;
+            push(EncounterContext::Bare, "chat:heard:s1", None, t);
+        }
+        for _ in 0..(if chat { rng.gen_range(0..3) } else { 0 }) {
+            t += rng.gen_range(1..6) * DAY / 2;
+            push(EncounterContext::Bare, "chat:spoken:s1", None, t);
+        }
+        for _ in 0..(if chat { rng.gen_range(0..3) } else { 0 }) {
+            t += rng.gen_range(1..6) * DAY / 2;
+            push(EncounterContext::Bare, "chat:echo:s1", None, t);
         }
 
         // One or two reviews, spaced well past the session gap.
@@ -185,9 +223,11 @@ fn the_fitter_recovers_weights_from_data_those_weights_generated() {
 
 #[test]
 fn selection_frees_the_parameters_the_generator_actually_used() {
-    // The generator emits no hover, no line-incidental, no re-listen and no
-    // review-audio encounters, and never rates the production direction. Those
-    // six weights have zero supporting evidence and MUST stay pinned.
+    // The generator emits no hover, no line-incidental, no re-listen, no
+    // review-audio and no scene encounters, and never rates the production
+    // direction. Those weights have zero supporting evidence and MUST stay
+    // pinned — a fitter that "improves" a parameter it cannot see is fitting
+    // noise.
     let mut truth = DepthWeights::ANCHORED;
     truth.bare_read = 0.60;
     truth.glossed = 0.01;
@@ -209,6 +249,13 @@ fn selection_frees_the_parameters_the_generator_actually_used() {
         "bareRelisten",
         "reviewAudio",
         "hoverDifficultyStep",
+        // SV-10: no scene has ever been played, so these have no evidence
+        // either. Listed explicitly so the day a real log carries chat
+        // sources, this test is what notices.
+        "chatRead",
+        "chatHeard",
+        "chatSpoken",
+        "chatEcho",
     ] {
         let v = sel.verdicts.iter().find(|v| v.name == name).unwrap();
         assert!(!v.freed, "{name} has no supporting data and must stay pinned");
@@ -320,6 +367,77 @@ fn every_weight_index_maps_to_the_field_it_names() {
             json.get(name).and_then(|v| v.as_f64()),
             Some(0.777),
             "index {i} should be {name}"
+        );
+    }
+}
+
+#[test]
+fn scene_encounters_make_the_chat_weights_identifiable() {
+    // The four SV-10 weights are pinned today because no log contains a scene.
+    // That is correct, and indistinguishable from the failure where the source
+    // routing was never wired up and the fitter could not see them either.
+    // Feeding the generator scene encounters separates the two.
+    // Reviews included on purpose: `support` counts encounters that PRECEDE a
+    // rated review, because that is the only place the fit gets a signal.
+    let (encs, revs) = generate_with(DepthWeights::ANCHORED, 300, 5150, true);
+    let ds = dataset_from(encs.clone(), revs);
+    let support = ds.support();
+
+    for name in ["chatRead", "chatHeard", "chatSpoken", "chatEcho"] {
+        assert!(
+            support.get(name).copied().unwrap_or(0) > 0,
+            "{name} has no support from a log full of scene encounters"
+        );
+    }
+
+    // And the routing actually distinguishes them: every modality is present.
+    for modality in ["chat:read:", "chat:heard:", "chat:spoken:", "chat:echo:"] {
+        assert!(
+            encs.iter().any(|e| e.source.as_deref().is_some_and(|s| s.starts_with(modality))),
+            "generator emitted no {modality} encounters"
+        );
+    }
+}
+
+#[test]
+fn chat_routing_matches_the_fold() {
+    // Two copies of one routing rule: `DepthWeights::bare_for_source` decides
+    // the WEIGHT, `dataset::weight_name_for` decides which weight gets the
+    // SUPPORT. They must agree, or a parameter is fitted from data attributed
+    // to a different one. Pinned by construction: give each weight a unique
+    // value, then check the name the trainer picks resolves back to it.
+    use savi_core::encounter::TokenEncounter;
+
+    let mut w = DepthWeights::ANCHORED;
+    w.bare_read = 0.01;
+    w.bare_heard = 0.02;
+    w.bare_relisten = 0.03;
+    w.chat_read = 0.04;
+    w.chat_heard = 0.05;
+    w.chat_spoken = 0.06;
+    w.chat_echo = 0.07;
+
+    let by_name = |name: &str| -> f64 {
+        let i = DepthWeights::NAMES.iter().position(|n| *n == name).unwrap();
+        w.to_array()[i]
+    };
+
+    for source in [
+        "watch:ep1:line:1",
+        "ambient:Podcast",
+        "episode:Show/Ep1:line:3",
+        "chat:read:s1",
+        "chat:heard:s1",
+        "chat:spoken:s1",
+        "chat:echo:s1",
+        "chat:bogus:s1",
+    ] {
+        let e = TokenEncounter::new("xx", "w", Some(source.to_string()));
+        let name = crate::train::dataset::weight_name_for_test(&e);
+        assert_eq!(
+            by_name(name),
+            w.bare_for_source(Some(source)),
+            "{source}: trainer credits {name}, but the fold uses a different weight"
         );
     }
 }

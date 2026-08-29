@@ -353,14 +353,34 @@ impl Dataset {
 
 /// Which weight an encounter's credit is drawn from — the same routing
 /// `Deck::fold` performs, mirrored here for the support diagnostic.
+/// Test seam for `synthetic::chat_routing_matches_the_fold`, which pins this
+/// against `DepthWeights::bare_for_source`.
+#[cfg(test)]
+pub(crate) fn weight_name_for_test(e: &TokenEncounter) -> &'static str {
+    weight_name_for(e)
+}
+
 fn weight_name_for(e: &TokenEncounter) -> &'static str {
     use savi_core::encounter::EncounterContext as C;
     match e.encounter_context {
-        C::Bare => match e.source.as_deref().and_then(|s| s.split(':').next()) {
-            Some("ambient") => "bareHeard",
-            Some("episode") => "bareRelisten",
-            _ => "bareRead",
-        },
+        // MIRRORS `DepthWeights::bare_for_source`. Two copies of one routing
+        // rule is a drift hazard, and it has already bitten once: SV-10 added
+        // the chat modalities to the fold and this arm silently kept counting
+        // them as `bareRead`, which would have reported four weights as
+        // unsupported forever. `chat_routing_matches_the_fold` pins the pair.
+        C::Bare => {
+            let mut parts = e.source.as_deref().unwrap_or("").split(':');
+            match (parts.next(), parts.next()) {
+                (Some("ambient"), _) => "bareHeard",
+                (Some("episode"), _) => "bareRelisten",
+                (Some("chat"), Some("read")) => "chatRead",
+                (Some("chat"), Some("heard")) => "chatHeard",
+                (Some("chat"), Some("spoken")) => "chatSpoken",
+                (Some("chat"), Some("echo")) => "chatEcho",
+                (Some("chat"), _) => "chatRead",
+                _ => "bareRead",
+            }
+        }
         C::ReviewAudio => "reviewAudio",
         C::Glossed => "glossed",
         // A hover held past the threshold is folded as a partial "Again", not

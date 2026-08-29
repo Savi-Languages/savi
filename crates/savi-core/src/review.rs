@@ -180,6 +180,36 @@ pub struct DepthWeights {
     /// and unlike a rating there was no prompt. 0.6 is hand-set like every
     /// other anchored weight; the data can move it.
     pub hover_lapse: f64,
+    /// A scene line SHOWN as text (SV-10, `chat:read:` sources).
+    ///
+    /// Above [`Self::bare_read`] because the situations differ in the one way
+    /// that matters: a subtitle can be skimmed while the video runs on, but a
+    /// line in a scene is one the learner has to answer. The response
+    /// obligation is the evidence that they read it.
+    pub chat_read: f64,
+    /// The same scene line HEARD, spoken by the app (`chat:heard:`).
+    ///
+    /// A separate event from the shown one, deliberately: the founder's rule
+    /// is that a sentence both displayed and voiced is two encounters, because
+    /// reading it and hearing it are different retrievals. Same weight as
+    /// reading it for now — unaided under the same obligation — and the
+    /// trainer can separate them once there is data.
+    pub chat_heard: f64,
+    /// The learner PRODUCED the word in a scene, unaided (`chat:spoken:`).
+    ///
+    /// The deepest signal the passive log carries. Recall + articulation with
+    /// nothing on screen to copy from is close to a production review, and the
+    /// anchored value sits well above every receptive weight but below a
+    /// graded 1.0: the learner was not asked, and nobody marked it right.
+    pub chat_spoken: f64,
+    /// The learner produced it, but it was ON SCREEN (`chat:echo:`).
+    ///
+    /// The echo hazard, priced. A scene feeds the learner its target words, so
+    /// repeating one that is visible is copying rather than retrieval. Still a
+    /// real encounter — the founder's rule is that production counts whether
+    /// or not it was correct — but weighted like being handed the meaning,
+    /// which is what happened.
+    pub chat_echo: f64,
     /// Stability (DAYS) a card is seeded with the first time it is met
     /// passively — before any grade has ever been observed.
     ///
@@ -225,6 +255,16 @@ impl DepthWeights {
         cross_from_production: 1.0,
         hover_difficulty_step: 0.25,
         hover_lapse: 0.6,
+        // A scene line carries a response obligation a subtitle does not, so
+        // both receptive chat weights sit just above `bare_read`'s 0.20.
+        chat_read: 0.25,
+        chat_heard: 0.25,
+        // Unaided production: the deepest passive signal, below a graded
+        // review because nobody asked and nobody marked it.
+        chat_spoken: 0.40,
+        // Copying a visible word. Level with `glossed` — the meaning was, in
+        // effect, handed over.
+        chat_echo: 0.10,
         // = initial_stability(1). The value it was hard-coded to before SV-23
         // made it visible, kept here so ANCHORED reproduces the old behaviour
         // exactly and adopting a fit is a deliberate, reviewable change.
@@ -253,6 +293,10 @@ impl DepthWeights {
         "crossFromProduction",
         "hoverDifficultyStep",
         "hoverLapse",
+        "chatRead",
+        "chatHeard",
+        "chatSpoken",
+        "chatEcho",
         "passiveSeedStability",
     ];
 
@@ -277,6 +321,12 @@ impl DepthWeights {
         // Again, never more — beyond that the fold would claim a reveal is
         // worse evidence than a failed graded review, which it is not.
         (0.0, 1.0),
+        // The four chat weights. Bounded like the other implicit weights: a
+        // scene encounter may be worth at most a full review, never more.
+        (0.0, 1.0),
+        (0.0, 1.0),
+        (0.0, 1.0),
+        (0.0, 1.0),
         // Days, not a fraction. Floor above zero because a stability of 0 is
         // undefined in the forgetting curve; ceiling at three weeks, which is
         // FSRS's own maturity line — a passively-met word claiming more than
@@ -297,6 +347,10 @@ impl DepthWeights {
             self.cross_from_production,
             self.hover_difficulty_step,
             self.hover_lapse,
+            self.chat_read,
+            self.chat_heard,
+            self.chat_spoken,
+            self.chat_echo,
             self.passive_seed_stability,
         ]
     }
@@ -314,7 +368,11 @@ impl DepthWeights {
             cross_from_production: a[8],
             hover_difficulty_step: a[9],
             hover_lapse: a[10],
-            passive_seed_stability: a[11],
+            chat_read: a[11],
+            chat_heard: a[12],
+            chat_spoken: a[13],
+            chat_echo: a[14],
+            passive_seed_stability: a[15],
         }
     }
 
@@ -328,17 +386,35 @@ impl DepthWeights {
     ///
     /// Unknown or missing provenance falls back to `bare_read`, the
     /// on-screen reading case that produced the original hand-set number.
+    /// Which unaided weight a `Bare` encounter earns, by source provenance.
+    ///
+    /// SV-10 goes one segment deeper for `chat:`, because one prefix has to
+    /// carry four different acts — a line read, the same line heard, a word
+    /// produced unaided, and a word copied off the screen. Routing on the
+    /// source keeps the alternative (four new Level-1 `EncounterContext`
+    /// variants) off the table: contexts are written into immutable rows and
+    /// would reclassify nothing retroactively, while this reclassifies the
+    /// whole log for free and lets the echo split be re-tuned later without
+    /// touching a single stored event.
     pub fn bare_for_source(&self, source: Option<&str>) -> f64 {
-        match source.and_then(|s| s.split(':').next()) {
-            Some("ambient") => self.bare_heard,
-            Some("episode") => self.bare_relisten,
+        let mut parts = source.unwrap_or("").split(':');
+        match (parts.next(), parts.next()) {
+            (Some("ambient"), _) => self.bare_heard,
+            (Some("episode"), _) => self.bare_relisten,
+            (Some("chat"), Some("read")) => self.chat_read,
+            (Some("chat"), Some("heard")) => self.chat_heard,
+            (Some("chat"), Some("spoken")) => self.chat_spoken,
+            (Some("chat"), Some("echo")) => self.chat_echo,
+            // An unrecognised chat modality is still a chat encounter, and
+            // reading is the one that cannot be wrong on a text-first surface.
+            (Some("chat"), _) => self.chat_read,
             _ => self.bare_read,
         }
     }
 }
 
 /// Number of free parameters in [`DepthWeights`] — the trainer's dimension.
-pub const DEPTH_WEIGHT_COUNT: usize = 12;
+pub const DEPTH_WEIGHT_COUNT: usize = 16;
 
 /// The active weight vector, as shipped in `data/depth_weights.json`.
 ///
@@ -1156,10 +1232,19 @@ impl Deck {
                     // the bare lemma and no sentence. They are still real
                     // contact, so only the prompt bookkeeping skips them —
                     // exposure, stability and `surface_case` are untouched.
-                    if !matches!(
-                        e.encounter_context,
-                        EncounterContext::ReviewAudio | EncounterContext::LineIncidental
-                    ) {
+                    // Scene lines are excluded for a different reason than the
+                    // reviewer's own playback: they are GENERATED. A flashcard's
+                    // example sentence is a quality-sensitive surface, and a
+                    // model's improvisation is not the same evidence as a line
+                    // the learner actually met in the wild. Revisit once the
+                    // generated text has earned that trust.
+                    let generated = e.source.as_deref().is_some_and(|s| s.starts_with("chat:"));
+                    if !generated
+                        && !matches!(
+                            e.encounter_context,
+                            EncounterContext::ReviewAudio | EncounterContext::LineIncidental
+                        )
+                    {
                         // The timeline is sorted, so "newest first" needs no
                         // timestamp comparison — the freshest is whatever
                         // arrived last. Caps are re-applied on every event,
@@ -4256,6 +4341,101 @@ mod tests {
         let mut e = enc(surface, EncounterContext::Bare, None, at);
         e.source = Some(source.to_string());
         e
+    }
+
+    #[test]
+    fn bare_for_source_routes_every_chat_modality() {
+        let w = DepthWeights::ANCHORED;
+        // The contract most likely to regress invisibly: a typo in a source
+        // string silently reclassifies an encounter to `bare_read`.
+        assert_eq!(w.bare_for_source(Some("chat:read:scene-1")), w.chat_read);
+        assert_eq!(w.bare_for_source(Some("chat:heard:scene-1")), w.chat_heard);
+        assert_eq!(w.bare_for_source(Some("chat:spoken:scene-1")), w.chat_spoken);
+        assert_eq!(w.bare_for_source(Some("chat:echo:scene-1")), w.chat_echo);
+
+        // An unrecognised modality still reads as a chat encounter, not as a
+        // subtitle — reading is the one that cannot be wrong here.
+        assert_eq!(w.bare_for_source(Some("chat:bogus:x")), w.chat_read);
+        assert_eq!(w.bare_for_source(Some("chat")), w.chat_read);
+
+        // Everything that routed before SV-10 still routes the same way.
+        assert_eq!(w.bare_for_source(Some("ambient:com.apple.Music")), w.bare_heard);
+        assert_eq!(w.bare_for_source(Some("episode:Show/Ep1:line:3")), w.bare_relisten);
+        assert_eq!(w.bare_for_source(Some("watch:netflix:1200")), w.bare_read);
+        assert_eq!(w.bare_for_source(None), w.bare_read);
+    }
+
+    #[test]
+    fn unaided_production_outweighs_copying_a_visible_word() {
+        // The echo hazard, priced: the app feeds the learner its target words,
+        // so repeating a visible one must not earn what recalling it does.
+        let w = DepthWeights::ANCHORED;
+        assert!(w.chat_spoken > w.chat_read, "producing beats reading");
+        assert!(w.chat_echo < w.chat_read, "copying is shallower than reading");
+        assert!(w.chat_spoken < 1.0, "nobody asked and nobody marked it right");
+    }
+
+    #[test]
+    fn a_scene_line_moves_stability_more_when_produced_than_when_echoed() {
+        // The weights are only real if the fold uses them.
+        //
+        // Two encounters, a month apart. The FIRST only seeds the card at
+        // `passive_seed_stability` whatever its weight (SV-23's finding: for
+        // most passively-met cards the stability never leaves that seed), so
+        // the weights are indistinguishable until a second encounter lands on
+        // an existing card with retrievability below 1.
+        let spoken = Deck::fold(
+            "es",
+            &[
+                enc_from("maleta", "chat:spoken:s1", 0),
+                enc_from("maleta", "chat:spoken:s1", 30 * DAY_MS),
+            ],
+            &[],
+            DepthWeights::ANCHORED,
+            identity,
+        );
+        let echoed = Deck::fold(
+            "es",
+            &[
+                enc_from("maleta", "chat:echo:s1", 0),
+                enc_from("maleta", "chat:echo:s1", 30 * DAY_MS),
+            ],
+            &[],
+            DepthWeights::ANCHORED,
+            identity,
+        );
+        let s = |d: &Deck| {
+            d.cards[&("maleta".to_string(), Direction::Comprehension)]
+                .senses
+                .values()
+                .next()
+                .unwrap()
+                .stability
+        };
+        assert!(s(&spoken) > s(&echoed), "{} !> {}", s(&spoken), s(&echoed));
+    }
+
+    #[test]
+    fn generated_scene_lines_never_become_flashcard_example_sentences() {
+        // A model's improvisation is not the same evidence as a line the
+        // learner met in the wild, and example sentences are a
+        // quality-sensitive surface.
+        let deck = Deck::fold(
+            "es",
+            &[
+                enc_from("maleta", "chat:read:s1", 0),
+                enc_from("maleta", "watch:netflix:1200", DAY_MS),
+            ],
+            &[],
+            DepthWeights::ANCHORED,
+            identity,
+        );
+        let refs = deck.encountered_as.get("maleta").expect("the wild line is kept");
+        assert_eq!(refs.len(), 1);
+        assert_eq!(refs[0].source.as_deref(), Some("watch:netflix:1200"));
+
+        // But the exposure itself still counts — it was real contact.
+        assert!(deck.cards.contains_key(&("maleta".to_string(), Direction::Comprehension)));
     }
 
     #[test]
