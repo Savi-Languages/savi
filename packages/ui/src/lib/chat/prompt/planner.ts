@@ -1,0 +1,190 @@
+// The planner: one call that turns a pile of due vocabulary into a scene.
+//
+// This is the part that makes SV-10 not a chat wrapper. Left to itself a model
+// asked to "use these words" either ignores most of them or writes a stilted
+// vocabulary drill. Committing FIRST to a setting, a goal, a cast and a
+// per-beat word plan — and only then running the turn loop against that
+// commitment — is what lets coverage be steered rather than hoped for.
+//
+// The pool handed over is deliberately much larger than one scene can use, so
+// the planner can pick words that cohere naturally instead of forcing a scene
+// to contain both "customs officer" and "aubergine". Nothing is quota'd: a
+// scene that uses eleven words well beats one that jams in thirty.
+
+import { asArray, asRecord, asText, parseLlmJson } from "../../llmJson";
+import type { LlmRequest } from "../llm";
+import type { PersonaSheet, PlannedBeat, SceneBrief, TargetWord } from "../types";
+import {
+  HONEST_CONSEQUENCES_RULE,
+  JSON_ONLY_RULE,
+  NEVER_WRITE_PLAYER_RULE,
+  NO_COACHING_RULE,
+  languageRule,
+  rules,
+} from "./rules";
+
+/** How many NPCs a scene should aim for. Encouraged, not enforced: a market
+ *  haggle wants one person and an airport counter might want three, and a hard
+ *  cap would make the planner cut a character the scene needs. */
+export const SOFT_NPC_CAP = 5;
+
+/** Completion budget for a brief. Generous next to a beat (which is ~400) —
+ *  the brief is written once and everything downstream depends on it. */
+export const PLANNER_MAX_TOKENS = 2500;
+
+export interface PlannerInput {
+  targetLangName: string;
+  narrationLangName: string;
+  /** The candidate pool — far more than one scene can use. */
+  pool: TargetWord[];
+  /** A steer from the learner ("something at a pharmacy"), or null. */
+  request?: string | null;
+  /** For a continuation: what has already happened. */
+  previous?: {
+    brief: SceneBrief;
+    recentTranscript: string;
+    covered: string[];
+  } | null;
+}
+
+function poolLines(pool: TargetWord[]): string {
+  return pool
+    .map((w) => `- ${w.lemma} (${w.gloss})${w.direction === "production" ? " [aim to elicit]" : ""}`)
+    .join("\n");
+}
+
+export function buildPlannerPrompt(input: PlannerInput, mode: "new" | "continue" = "new"): LlmRequest {
+  const system = rules(
+    `You are the designer of a short, playable roleplay scene for someone learning ${input.targetLangName}. You design it; you do not act it out.`,
+    languageRule(input.targetLangName, input.narrationLangName),
+    NEVER_WRITE_PLAYER_RULE,
+    NO_COACHING_RULE,
+    HONEST_CONSEQUENCES_RULE,
+    `The scene must be an ordinary situation a real person actually ends up in — a counter, a queue, a doorway, a phone call. Everyday friction, not adventure.`,
+    `Aim for at most ${SOFT_NPC_CAP} characters, fewer if the situation only needs one. Only include a character the scene genuinely needs.`,
+    JSON_ONLY_RULE,
+  );
+
+  const shape = `{
+  "title": "<short name, ${input.narrationLangName}>",
+  "setting": "<one sentence, ${input.narrationLangName}>",
+  "goal": "<what the PLAYER is trying to achieve — concrete enough to say plainly whether it happened>",
+  "opening": "<the situation the player finds themselves in, ${input.narrationLangName}, 2 sentences max>",
+  "cast": [
+    {
+      "id": "<lowercase-slug>",
+      "name": "<name>",
+      "role": "<what they are in this scene>",
+      "voice": "<how they speak, a few words>",
+      "knows": "<what they know at the start, one sentence>",
+      "wants": "<what they want, one sentence>"
+    }
+  ],
+  "beats": [
+    { "intent": "<what happens in this beat, one line>", "pull": ["<lemma>", "..."] }
+  ],
+  "targets": ["<every lemma you actually committed to across the beats>"]
+}`;
+
+  const vocab = `Words this learner owes review on. Choose the ones that fit ONE coherent situation and can appear naturally; ignore the rest. There is no quota and no minimum — a scene that uses eleven of them well is better than one that forces in thirty. Words marked [aim to elicit] are ones the learner should be pushed to SAY; the others they mainly need to understand.
+
+${poolLines(input.pool)}`;
+
+  const task =
+    mode === "continue" && input.previous
+      ? `The player wants this scene to keep going rather than end. Extend it: same setting and cast unless the story has genuinely moved, a NEW goal that follows from what just happened, and fresh beats. Do not repeat beats they have already played.
+
+Scene so far — "${input.previous.brief.title}": ${input.previous.brief.setting}
+Goal that was in play: ${input.previous.brief.goal}
+Recent transcript:
+${input.previous.recentTranscript}
+
+Already used, so prefer other words: ${input.previous.covered.join(", ") || "(none yet)"}`
+      : input.request?.trim()
+        ? `The player asked for: ${input.request.trim()}`
+        : `Pick the situation yourself, from the vocabulary.`;
+
+  return {
+    label: "planner",
+    profile: "quality",
+    maxTokens: PLANNER_MAX_TOKENS,
+    messages: [
+      { role: "system", content: system },
+      { role: "user", content: `${vocab}\n\n${task}\n\nReply with exactly this shape:\n${shape}` },
+    ],
+  };
+}
+
+function asPersona(v: unknown): PersonaSheet | null {
+  const o = asRecord(v);
+  if (!o) return null;
+  const id = asText(o.id);
+  const name = asText(o.name);
+  if (!id || !name) return null;
+  return {
+    // Slugify: the id becomes a record key and appears in prompts, so a stray
+    // space or capital would make two spellings of the same character.
+    id: id.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""),
+    name,
+    role: asText(o.role) ?? "",
+    voice: asText(o.voice) ?? "",
+    knows: asText(o.knows) ?? "",
+    wants: asText(o.wants) ?? "",
+  };
+}
+
+function asBeat(v: unknown): PlannedBeat | null {
+  const o = asRecord(v);
+  if (!o) return null;
+  const intent = asText(o.intent);
+  if (!intent) return null;
+  const pull = asArray(o.pull)
+    .map(asText)
+    .filter((s): s is string => s !== null);
+  return { intent, pull };
+}
+
+/** Validate a planner reply into a brief, or `null` to retry.
+ *
+ *  A brief is not salvageable the way a stray dialogue line is: everything
+ *  downstream reads it, so a half-parsed one would produce a scene with no
+ *  goal or no cast. Fail and let the caller ask again. */
+export function parseSceneBrief(value: unknown): SceneBrief | null {
+  const o = asRecord(value);
+  if (!o) return null;
+
+  const cast = asArray(o.cast)
+    .map(asPersona)
+    .filter((p): p is PersonaSheet => p !== null);
+  const beats = asArray(o.beats)
+    .map(asBeat)
+    .filter((b): b is PlannedBeat => b !== null);
+  const goal = asText(o.goal);
+  const opening = asText(o.opening);
+
+  // A scene with nobody in it, no goal, or no opening is not a scene.
+  if (cast.length === 0 || !goal || !opening) return null;
+
+  // Trust the beats over the `targets` list: a model that names a word in
+  // `targets` but never plans a beat for it has not actually committed to it,
+  // and coverage would then permanently report it missing.
+  const planned = new Set<string>();
+  for (const b of beats) for (const p of b.pull) planned.add(p.toLowerCase());
+  for (const t of asArray(o.targets).map(asText)) {
+    if (t && planned.has(t.toLowerCase())) planned.add(t.toLowerCase());
+  }
+
+  return {
+    title: asText(o.title) ?? "Scene",
+    setting: asText(o.setting) ?? "",
+    goal,
+    opening,
+    cast,
+    beats,
+    targets: [...planned],
+  };
+}
+
+export function parsePlannerReply(text: string): SceneBrief | null {
+  return parseLlmJson(text, parseSceneBrief);
+}

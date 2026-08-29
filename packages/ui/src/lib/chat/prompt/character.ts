@@ -1,0 +1,137 @@
+// One character, spawned fresh for one beat.
+//
+// The character has no memory between calls, so everything that makes them
+// *them* is re-sent every time: the persona sheet verbatim, then the transcript
+// of what THIS character has personally witnessed, then the new input. Nothing
+// else. If it is not in this prompt, the character does not know it — which is
+// the point, and why `cast.spawnBriefFor` is the only source of the transcript.
+//
+// The reply is JSON rather than a bare line so `say` (target language,
+// brevity-budgeted) can be measured separately from `do` (a stage direction,
+// which renders in the narration language and has no word budget worth
+// enforcing).
+
+import { asRecord, asText, parseLlmJson } from "../../llmJson";
+import type { CharacterSpawn } from "../cast";
+import type { LlmRequest } from "../llm";
+import type { TranscriptLine } from "../types";
+import { PLAYER } from "../types";
+import {
+  BREVITY_RULE,
+  JSON_ONLY_RULE,
+  KNOWLEDGE_RULE,
+  NEVER_WRITE_PLAYER_RULE,
+  NO_COACHING_RULE,
+  ONE_BEAT_RULE,
+  STRICTER_RETRY_INSTRUCTION,
+  languageRule,
+  rules,
+} from "./rules";
+
+/** Completion budget for one beat.
+ *
+ *  Sized for ~50 words of dialogue plus a short stage direction and the JSON
+ *  wrapper. This is defence layer 1 from brevity.ts: at this ceiling a
+ *  monologue is not something the model can emit even if it wants to. */
+export const BEAT_MAX_TOKENS = 400;
+
+export interface CharacterPromptInput {
+  spawn: CharacterSpawn;
+  targetLangName: string;
+  narrationLangName: string;
+  /** What just happened, as this character heard it. */
+  input: string;
+  /** What the scene wants from this beat, from the planner. Never shown to
+   *  the learner and never phrased as a vocabulary instruction to the
+   *  character — "she asks about the suitcase", not "use the word maleta". */
+  intent?: string | null;
+  /** Words the scene still owes. Offered as a nudge, never a requirement:
+   *  a character forced to say a word it has no reason to say is exactly the
+   *  stilted vocabulary drill this design exists to avoid. */
+  steer?: string[];
+}
+
+export function renderTranscript(lines: TranscriptLine[], selfId: string): string {
+  if (lines.length === 0) return "(nothing yet)";
+  return lines
+    .map((l) => {
+      const who = l.speaker === selfId ? "YOU" : l.speaker === PLAYER ? "THE PLAYER" : l.speaker.toUpperCase();
+      const parts = [l.say && `"${l.say}"`, l.did && `(${l.did})`].filter(Boolean);
+      return `${who}: ${parts.join(" ")}`;
+    })
+    .join("\n");
+}
+
+export function buildCharacterPrompt(input: CharacterPromptInput): LlmRequest {
+  const { persona, transcript } = input.spawn;
+
+  const system = rules(
+    `You are ${persona.name}, ${persona.role}. You speak: ${persona.voice}. You know: ${persona.knows}. You want: ${persona.wants}.`,
+    `You are a real person in a real moment, not a language teacher and not a narrator.`,
+    languageRule(input.targetLangName, input.narrationLangName),
+    ONE_BEAT_RULE,
+    BREVITY_RULE,
+    NEVER_WRITE_PLAYER_RULE,
+    NO_COACHING_RULE,
+    KNOWLEDGE_RULE,
+    JSON_ONLY_RULE,
+  );
+
+  const steer =
+    input.steer && input.steer.length > 0
+      ? `\n\nIf — and only if — it fits naturally, these words would be useful here: ${input.steer.join(", ")}. Never force one in; a line that sounds like a vocabulary exercise is worse than one that skips them all.`
+      : "";
+
+  const user = `What you have seen and heard:
+${renderTranscript(transcript, persona.id)}
+
+Just now: ${input.input}${input.intent ? `\n\nWhat this moment is about: ${input.intent}` : ""}${steer}
+
+Reply as JSON: {"say": "<what you say in ${input.targetLangName}, or empty>", "do": "<what you physically do, in ${input.narrationLangName}, or empty>"}`;
+
+  return {
+    label: `character:${persona.id}`,
+    profile: "fast",
+    maxTokens: BEAT_MAX_TOKENS,
+    messages: [
+      { role: "system", content: system },
+      { role: "user", content: user },
+    ],
+  };
+}
+
+/** The stricter second attempt, after the brevity gate rejected the first. */
+export function withStricterRetry(req: LlmRequest, previous: string): LlmRequest {
+  return {
+    ...req,
+    label: `${req.label}:retry`,
+    messages: [
+      ...req.messages,
+      { role: "assistant", content: previous },
+      { role: "user", content: `${STRICTER_RETRY_INSTRUCTION} Reply as the same JSON shape.` },
+    ],
+  };
+}
+
+export interface CharacterReply {
+  say: string;
+  did: string;
+}
+
+export function parseCharacterReply(text: string): CharacterReply | null {
+  const parsed = parseLlmJson<CharacterReply>(text, (v) => {
+    const o = asRecord(v);
+    if (!o) return null;
+    const say = asText(o.say) ?? "";
+    const did = asText(o.do) ?? asText(o.did) ?? "";
+    return say === "" && did === "" ? null : { say, did };
+  });
+  if (parsed) return parsed;
+
+  // Deliberate asymmetry with the scene brief, which fails hard: a roleplay
+  // line that came back as prose instead of JSON is still a usable line, and
+  // throwing the scene's momentum away over punctuation would be worse than
+  // taking the model at its word.
+  const prose = text.replace(/^```(?:json)?/i, "").replace(/```$/, "").trim();
+  return prose === "" ? null : { say: prose, did: "" };
+}

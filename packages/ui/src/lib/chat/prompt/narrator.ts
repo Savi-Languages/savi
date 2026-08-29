@@ -1,0 +1,124 @@
+// The narrator: the world's referee for one turn.
+//
+// Split from the characters on purpose. The narrator holds scene-level truth
+// (the goal, who is present, whether an action worked) which no character is
+// allowed to know in full; and separating them gives each its own token
+// budget, so neither can monologue on the other's behalf.
+//
+// It resolves a non-verbal ACTION, decides who reacts, and reports whether the
+// goal has landed. It does not speak for anybody.
+
+import { asArray, asRecord, asText, parseLlmJson } from "../../llmJson";
+import type { LlmRequest } from "../llm";
+import type { CharacterId, SceneBrief, TranscriptLine } from "../types";
+import { PLAYER } from "../types";
+import {
+  HONEST_CONSEQUENCES_RULE,
+  JSON_ONLY_RULE,
+  NEVER_WRITE_PLAYER_RULE,
+  NO_COACHING_RULE,
+  ONE_BEAT_RULE,
+  languageRule,
+  rules,
+} from "./rules";
+
+export const NARRATOR_MAX_TOKENS = 300;
+
+/** A hint injected into the prompt, not a hard stop.
+ *
+ *  A scene that has run this long should be looking for its ending, but
+ *  cutting one off mid-exchange because a counter hit 20 would be the most
+ *  arbitrary thing in the feature. */
+export const SOFT_TURN_CEILING = 20;
+
+export interface NarratorPromptInput {
+  brief: SceneBrief;
+  targetLangName: string;
+  narrationLangName: string;
+  /** The scene-level transcript (what everyone present witnessed). */
+  transcript: TranscriptLine[];
+  act: { mode: "speech" | "action"; text: string };
+  turn: number;
+  /** Planner beat intent for this point in the scene, if any. */
+  intent?: string | null;
+  /** Target lemmas not yet surfaced. */
+  remaining: string[];
+}
+
+function renderScene(lines: TranscriptLine[]): string {
+  if (lines.length === 0) return "(the scene has just opened)";
+  return lines
+    .map((l) => {
+      const who = l.speaker === PLAYER ? "PLAYER" : l.speaker.toUpperCase();
+      const parts = [l.say && `"${l.say}"`, l.did && `(${l.did})`].filter(Boolean);
+      return `${who}: ${parts.join(" ")}`;
+    })
+    .join("\n");
+}
+
+export function buildNarratorPrompt(input: NarratorPromptInput): LlmRequest {
+  const cast = input.brief.cast.map((c) => `${c.id} — ${c.name}, ${c.role}`).join("\n");
+
+  const system = rules(
+    `You are the referee of a roleplay scene for someone learning ${input.targetLangName}. You describe what the world does; you never speak for a character and never speak for the player.`,
+    languageRule(input.targetLangName, input.narrationLangName),
+    ONE_BEAT_RULE,
+    NEVER_WRITE_PLAYER_RULE,
+    NO_COACHING_RULE,
+    HONEST_CONSEQUENCES_RULE,
+    `Narration is at most one short sentence, and often none at all — when someone simply replies, the answer IS the beat and narration would only pad it.`,
+    JSON_ONLY_RULE,
+  );
+
+  const pacing =
+    input.turn >= SOFT_TURN_CEILING
+      ? `\n\nThis scene has run long. Look for its natural ending — but do not cut off an exchange mid-flow to get there.`
+      : "";
+
+  const user = `Scene: ${input.brief.title} — ${input.brief.setting}
+The player's goal: ${input.brief.goal}
+Characters present:
+${cast}
+
+What has happened:
+${renderScene(input.transcript)}
+
+The player ${input.act.mode === "speech" ? "says" : "does"}: ${input.act.text}${input.intent ? `\n\nPlanned for this moment: ${input.intent}` : ""}${input.remaining.length > 0 ? `\n\nStill worth working in naturally: ${input.remaining.join(", ")}` : ""}${pacing}
+
+Decide: what the world does in response, which characters (if any) react now, and whether the player's goal has been reached or definitively lost.
+
+Reply as JSON: {"narration": "<one short sentence in ${input.narrationLangName}, or empty>", "speakers": ["<character id>", "..."], "goal": "open" | "succeeded" | "failed"}`;
+
+  return {
+    label: "narrator",
+    profile: "fast",
+    maxTokens: NARRATOR_MAX_TOKENS,
+    messages: [
+      { role: "system", content: system },
+      { role: "user", content: user },
+    ],
+  };
+}
+
+export interface NarratorReply {
+  narration: string;
+  speakers: CharacterId[];
+  goal: "open" | "succeeded" | "failed";
+}
+
+export function parseNarratorReply(text: string, known: CharacterId[]): NarratorReply | null {
+  return parseLlmJson<NarratorReply>(text, (v) => {
+    const o = asRecord(v);
+    if (!o) return null;
+    const goalRaw = asText(o.goal);
+    const goal: NarratorReply["goal"] =
+      goalRaw === "succeeded" || goalRaw === "failed" ? goalRaw : "open";
+    const speakers = asArray(o.speakers)
+      .map(asText)
+      .filter((s): s is string => s !== null)
+      // A hallucinated character has no persona and no channel, so it could
+      // only ever produce an unscripted spawn. Drop it rather than invent one.
+      .filter((s) => known.includes(s));
+    return { narration: asText(o.narration) ?? "", speakers, goal };
+  });
+}

@@ -1,0 +1,132 @@
+import { describe, expect, it } from "vitest";
+import type { TargetWord } from "../types";
+import { buildPlannerPrompt, parsePlannerReply, parseSceneBrief, SOFT_NPC_CAP } from "./planner";
+
+const pool: TargetWord[] = [
+  { lemma: "maleta", gloss: "suitcase", direction: "comprehension" },
+  { lemma: "facturar", gloss: "to check in", direction: "production" },
+  { lemma: "berenjena", gloss: "aubergine", direction: "comprehension" },
+];
+
+const input = { targetLangName: "Spanish", narrationLangName: "English", pool };
+
+const brief = {
+  title: "Check-in",
+  setting: "An airline counter at Ezeiza.",
+  goal: "Check the suitcase through to Madrid.",
+  opening: "You reach the counter. The agent looks up.",
+  cast: [{ id: "agent", name: "Lucía", role: "check-in agent", voice: "brisk", knows: "the flight is full", wants: "to clear the queue" }],
+  beats: [
+    { intent: "She asks for your passport", pull: ["maleta"] },
+    { intent: "The bag is overweight", pull: ["facturar"] },
+  ],
+  targets: ["maleta", "facturar"],
+};
+
+describe("buildPlannerPrompt", () => {
+  it("puts the whole candidate pool in the prompt", () => {
+    const req = buildPlannerPrompt(input);
+    const text = req.messages.map((m) => m.content).join("\n");
+    for (const w of pool) expect(text).toContain(w.lemma);
+  });
+
+  it("marks production-direction words as ones to elicit", () => {
+    const text = buildPlannerPrompt(input).messages.map((m) => m.content).join("\n");
+    expect(text).toMatch(/facturar.*\[aim to elicit\]/);
+    expect(text).not.toMatch(/maleta.*\[aim to elicit\]/);
+  });
+
+  it("states no quota — a coherent scene beats a full one", () => {
+    const text = buildPlannerPrompt(input).messages.map((m) => m.content).join("\n");
+    expect(text).toMatch(/no quota/i);
+  });
+
+  it("names the soft cast cap without making it a hard rule", () => {
+    const text = buildPlannerPrompt(input).messages.map((m) => m.content).join("\n");
+    expect(text).toContain(`at most ${SOFT_NPC_CAP} characters`);
+    expect(text).toMatch(/fewer if/i);
+  });
+
+  it("carries the learner's own request when they gave one", () => {
+    const text = buildPlannerPrompt({ ...input, request: "something at a pharmacy" })
+      .messages.map((m) => m.content)
+      .join("\n");
+    expect(text).toContain("something at a pharmacy");
+  });
+
+  it("uses the quality profile and a brief-sized budget", () => {
+    const req = buildPlannerPrompt(input);
+    expect(req.profile).toBe("quality");
+    expect(req.maxTokens).toBeGreaterThan(1000);
+    expect(req.label).toBe("planner");
+  });
+
+  it("in continue mode carries the prior scene and steers off used words", () => {
+    const req = buildPlannerPrompt(
+      {
+        ...input,
+        previous: { brief, recentTranscript: "AGENT: ¿Su pasaporte?", covered: ["maleta"] },
+      },
+      "continue",
+    );
+    const text = req.messages.map((m) => m.content).join("\n");
+    expect(text).toContain("Check-in");
+    expect(text).toContain("¿Su pasaporte?");
+    expect(text).toMatch(/prefer other words: maleta/);
+    expect(text).toMatch(/keep going rather than end/i);
+  });
+});
+
+describe("parseSceneBrief", () => {
+  it("accepts a well-formed brief", () => {
+    const out = parseSceneBrief(brief);
+    expect(out?.title).toBe("Check-in");
+    expect(out?.cast[0].id).toBe("agent");
+    expect(out?.targets.sort()).toEqual(["facturar", "maleta"]);
+  });
+
+  it("rejects a brief with no cast, goal, or opening", () => {
+    // Not salvageable the way a stray dialogue line is: everything downstream
+    // reads the brief, so a half-parsed one yields a scene with no goal.
+    expect(parseSceneBrief({ ...brief, cast: [] })).toBeNull();
+    expect(parseSceneBrief({ ...brief, goal: "  " })).toBeNull();
+    expect(parseSceneBrief({ ...brief, opening: undefined })).toBeNull();
+    expect(parseSceneBrief("not an object")).toBeNull();
+  });
+
+  it("slugifies character ids so one character has one spelling", () => {
+    const out = parseSceneBrief({
+      ...brief,
+      cast: [{ ...brief.cast[0], id: "Check-In Agent!" }],
+    });
+    expect(out?.cast[0].id).toBe("check-in-agent");
+  });
+
+  it("drops a target the planner never actually planned a beat for", () => {
+    // Naming a word in `targets` without committing a beat to it is not a
+    // commitment — and coverage would otherwise report it missing forever.
+    const out = parseSceneBrief({ ...brief, targets: ["maleta", "facturar", "berenjena"] });
+    expect(out?.targets.sort()).toEqual(["facturar", "maleta"]);
+  });
+
+  it("survives a cast member with missing optional fields", () => {
+    const out = parseSceneBrief({ ...brief, cast: [{ id: "x", name: "X" }] });
+    expect(out?.cast[0]).toEqual({ id: "x", name: "X", role: "", voice: "", knows: "", wants: "" });
+  });
+
+  it("drops a malformed beat without failing the brief", () => {
+    const out = parseSceneBrief({ ...brief, beats: [...brief.beats, { pull: ["x"] }] });
+    expect(out?.beats).toHaveLength(2);
+  });
+});
+
+describe("parsePlannerReply", () => {
+  it("reads a fenced reply wrapped in prose", () => {
+    const raw = "Here's a scene:\n```json\n" + JSON.stringify(brief) + "\n```\nHope that works!";
+    expect(parsePlannerReply(raw)?.goal).toBe(brief.goal);
+  });
+
+  it("returns null for a truncated brief so the caller retries", () => {
+    expect(parsePlannerReply('{"title":"Check-in","cast":[{"id":"a"')).toBeNull();
+  });
+});
