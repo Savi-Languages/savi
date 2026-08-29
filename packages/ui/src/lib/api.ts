@@ -5,6 +5,9 @@
 // - fetch + storage are injectable for tests (vitest runs in node).
 
 import type {
+  AiChatMessage,
+  AiChatResponse,
+  GlossResponse,
   AnnotatedResponse,
   DictResponse,
   DriveStatus,
@@ -540,6 +543,37 @@ export class ApiClient {
    *  the LLM providers (SV-10) and 400s for `opensubtitles`; a deployment with
    *  no sealing secret answers 501 for an LLM provider rather than storing a
    *  billing credential in the clear. */
+  /** Run a chat completion through the cloud's provider chain. The client
+   *  holds no key (hard constraint #4); the user's OWN stored keys, if any,
+   *  are spent ahead of savi's. Non-streaming — nothing in this codebase
+   *  streams — so callers render progressively across CALLS, not tokens.
+   *
+   *  `501` = no AI configured on this deployment; `502` = every provider
+   *  failed. */
+  aiChat(body: {
+    messages: AiChatMessage[];
+    maxTokens?: number;
+    profile?: "fast" | "quality";
+  }): Promise<AiChatResponse> {
+    return this.postJson<AiChatResponse>("/v2/ai/chat", body);
+  }
+
+  /** The per-line glossing decision (SV-40): lemmatize a line server-side,
+   *  decide each word against what this learner knows, and translate the
+   *  survivors — one round trip per line.
+   *
+   *  SV-10 leans on it for three things at once: the labels, the unknown-word
+   *  ratio that drives difficulty steering, and which target lemmas actually
+   *  surfaced (`lemma` resolves a conjugation the client could not). */
+  gloss(body: {
+    lang: string;
+    glossLang: string;
+    line: string;
+    words: string[];
+  }): Promise<GlossResponse> {
+    return this.postJson<GlossResponse>("/v2/gloss", body);
+  }
+
   addApiKey(body: {
     provider: string;
     key: string;

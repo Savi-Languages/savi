@@ -389,6 +389,46 @@ export interface DictResponse {
 
 // ── AI translation (POST /v2/ai/translate) — cloud AI proxy (SV-16) ──────
 
+// ── AI proxy + per-line glossing (SV-10 consumers) ───────────────────────
+
+/** One message in a chat completion. `role` is `system` | `user` |
+ *  `assistant`; the cloud passes it through, and the Anthropic path hoists
+ *  system messages into its own top-level field. */
+export interface AiChatMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
+}
+
+export interface AiChatResponse {
+  text: string;
+  /** Which provider served it — a user's own key shows up here too. */
+  provider: string;
+  model: string;
+  /** Stopped at `maxTokens` rather than finishing. Never cache one. */
+  truncated: boolean;
+}
+
+/** Why a word gets no gloss label. **Absent means gloss it.** */
+export type GlossSkip = "known" | "function-word" | "untokenized" | "no-analyzer";
+
+export interface GlossWord {
+  /** Echoed verbatim, so the caller matches without ordering assumptions. */
+  word: string;
+  /** The dictionary form the surface resolved to; absent if unanalyzable. */
+  lemma?: string;
+  skip?: GlossSkip;
+  /** Recall probability of the lemma in [0,1]; 0 for an untracked word. */
+  proficiency?: number;
+  gloss?: string;
+}
+
+export interface GlossResponse {
+  words: GlossWord[];
+  /** The `review.glossThreshold` in force, echoed so no second round trip. */
+  threshold: number;
+  generatedAt: number;
+}
+
 export interface TranslateResponse {
   /** The translated text. */
   text: string;
