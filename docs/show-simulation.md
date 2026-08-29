@@ -141,6 +141,15 @@ seeded vicinity shuffle, and the gain list is sorted before returning. This is
 what makes "Re-do simulation" meaningful — a changed result reflects changed
 word data or algorithms, never noise.
 
+**"Changed algorithms" includes 0.53.0's occurrence-placement change** (see
+[`review-algorithm.md`'s Occurrence placement within the
+horizon](review-algorithm.md#occurrence-placement-within-the-horizon-sv-48)):
+`GainScorer::table` moved from Poisson order-statistic placement to a fixed
+cadence, which shifts gains at small `k`. Watchlist rows persisted before
+0.53.0 carry `gainPerHour`/`gainedCount` computed under the old placement and
+are **not directly comparable** with rows computed after — re-run them ("Re-do
+simulation") rather than reading old and new rows side by side.
+
 ## Cost
 
 Per day: one `assemble_session` per run (O(|deck| log |deck|)) plus the day's

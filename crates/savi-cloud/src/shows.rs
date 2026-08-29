@@ -820,11 +820,13 @@ pub async fn post_media_subtitles(
 }
 
 /// Shared subtitle fetch/process pipeline (SV-48): analyzer check, then the
-/// user's own cached upload (Episode arm only — there is no per-user file
-/// cache keyed on a film's identity yet, out of scope per the design doc),
-/// then key rotation across OpenSubtitles. A film's payload always reports
-/// `episodeNumber: 1` — the same "one element" convention `post_simulate`
-/// uses for a movie's `episodes` array.
+/// user's own cached upload (Episode arm only — `subtitle_uploads`' primary
+/// key is `(user_id, lang, tmdb_id, season_number, episode_number)` with
+/// `season_number`/`episode_number` both `NOT NULL`, so a film — which has
+/// neither — has nowhere to cache to without a schema change; deferred, not
+/// declined), then key rotation across OpenSubtitles. A film's payload
+/// always reports `episodeNumber: 1` — the same "one element" convention
+/// `post_simulate` uses for a movie's `episodes` array.
 async fn fetch_subtitles(
     state: &Arc<AppState>,
     user: &str,
@@ -895,9 +897,13 @@ async fn fetch_subtitles(
                 .map(Json);
             }
             Err(FetchError::NotFound) => {
+                let noun = match &query {
+                    SubtitleQuery::Movie { .. } => "film",
+                    SubtitleQuery::Episode { .. } => "episode",
+                };
                 return Err(ApiError::new(
                     StatusCode::NOT_FOUND,
-                    "no subtitles on OpenSubtitles for this episode — upload a file instead",
+                    format!("no subtitles on OpenSubtitles for this {noun} — upload a file instead"),
                 ));
             }
             Err(FetchError::Quota) => {

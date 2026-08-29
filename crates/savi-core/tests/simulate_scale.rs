@@ -122,4 +122,18 @@ fn dogfood_scale_timing() {
         "simulate_show took {elapsed:?} at dogfooding scale — the serving path \
          dies at 60s (Firebase Hosting rewrite cap). See SV-48."
     );
+
+    // A debug build's timing says nothing about the 60s production ceiling —
+    // debug is far slower than release and the assertion above compiles out
+    // entirely under `debug_assertions`. Running `cargo test --test
+    // simulate_scale -- --ignored` without `--release` looks like it covers
+    // this guard and silently proves nothing: fail loudly instead of passing
+    // green. Re-run with `--release` (see this file's header, or
+    // `.github/workflows/test.yml`, for the real invocation).
+    #[cfg(debug_assertions)]
+    panic!(
+        "dogfood_scale_timing ran in a DEBUG build ({elapsed:?} elapsed) — this proves \
+         nothing about the 60s production ceiling (see SV-48). Re-run with: \
+         cargo test -p savi-core --release --test simulate_scale -- --ignored --nocapture"
+    );
 }

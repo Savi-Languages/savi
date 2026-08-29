@@ -522,6 +522,14 @@ function SetupStep(props: {
   if (setup !== null) {
     if (isTv) {
       metaParts.push(`${setup.episodes.length} episode${setup.episodes.length === 1 ? "" : "s"}`);
+    } else {
+      // The design doc's own motivating comparison ("one film at 118
+      // minutes") — a film's length belongs on the setup screen, where the
+      // decision to simulate it gets made, not just on the finished
+      // watchlist row. Falls back to the same editable default the missing-
+      // runtime notice below offers, so the two never disagree.
+      const runtime = setup.episodes[0]?.runtimeMinutes ?? props.defaultRuntime;
+      metaParts.push(`${Math.round(runtime)} min`);
     }
     if (setup.rating !== null) metaParts.push(`★ ${setup.rating.toFixed(1)}`);
     if (setup.genres.length > 0) metaParts.push(setup.genres.join(", "));
@@ -820,7 +828,9 @@ function RunningStep({
                 : fromYourFiles.length === total
                   ? `All ${total} episodes use subtitles you uploaded.`
                   : `Episodes ${fromYourFiles.join(", ")} use subtitles you uploaded.`}{" "}
-            Wrong file? Replace it above — Savi remembers the last one you gave it.
+            {isTv
+              ? "Wrong file? Replace it above — Savi remembers the last one you gave it."
+              : "Wrong file? Replace it above."}
           </span>
           <button
             type="button"

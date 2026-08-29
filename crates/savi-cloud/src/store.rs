@@ -1230,8 +1230,9 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0006_show_posters.sql", include_str!("../migrations/0006_show_posters.sql")),
     // SV-20 authored this as 0005, colliding with SV-21's engagement_sessions —
     // the two branches never saw each other. Renumbered on merge, which is safe
-    // here because these are idempotent and re-applied in full on every boot
-    // (there is no applied-version table to confuse).
+    // because every migration here is idempotent — a rename before a database
+    // has recorded the old name under the `schema_migrations` ledger (see
+    // `migrate`, below) just applies it once under the new one instead.
     ("0007_review.sql", include_str!("../migrations/0007_review.sql")),
     ("0008_show_selector.sql", include_str!("../migrations/0008_show_selector.sql")),
     ("0009_simulation_seeded.sql", include_str!("../migrations/0009_simulation_seeded.sql")),

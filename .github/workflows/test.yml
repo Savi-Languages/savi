@@ -84,6 +84,15 @@ jobs:
       - name: savi-core
         run: cargo test -p savi-core
 
+      # The SV-48 perf regression guard (crates/savi-core/tests/simulate_scale.rs)
+      # is #[ignore]d AND its assertion is #[cfg(not(debug_assertions))] — the
+      # test above never runs it, and a plain `--ignored` run without
+      # `--release` would silently compile the assertion away and pass green
+      # (it now panics loudly in that case instead). This is the only step
+      # that actually exercises the 60s ceiling this branch exists to guard.
+      - name: savi-core perf guard (simulate_scale, release)
+        run: cargo test -p savi-core --release --test simulate_scale -- --ignored
+
       # ffmpeg/yt-dlp are absent on the runner; the tests that need them skip
       # with a printed reason rather than failing, by design.
       - name: savi-daemon

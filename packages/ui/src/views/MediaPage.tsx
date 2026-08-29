@@ -200,7 +200,7 @@ export default function MediaPage({ tab }: Props) {
         ))}
       </nav>
 
-      {explainerOpen && <SimulationExplainer />}
+      {explainerOpen && <SimulationExplainer mediaType={tabMediaType} />}
 
       {flow.open && (
         <AddSimulationFlow
@@ -286,21 +286,31 @@ export default function MediaPage({ tab }: Props) {
  *  assumptions, because the numbers are a forecast about a deck that is still
  *  moving, and overselling them is the sort of ease-of-effort claim the brand
  *  deliberately avoids. */
-function SimulationExplainer() {
+// Exported for direct render-testing (SV-48) — MediaPage itself needs
+// several network mocks (listSimulations, engagementStats, the poster
+// round-trip) just to reach the point where this renders, and the copy fix
+// under test doesn't depend on any of that.
+export function SimulationExplainer({ mediaType }: { mediaType: "tv" | "movie" }) {
+  const isMovie = mediaType === "movie";
+  const unit = isMovie ? "film" : "season";
+  const sourceWord = isMovie ? "the film's" : "the season's";
+  const taughtBy = isMovie ? "words the film taught you" : "words the show taught you";
+  const segmentPhrase = isMovie ? "scene by scene" : "episode by episode";
   return (
     <section
       id="media-explainer"
       className="flex flex-col gap-3 rounded-card border border-border bg-surface p-4 text-sm text-muted"
     >
       <p>
-        A simulation answers one question: <span className="text-text">what would this season
-        actually teach me?</span> Savi fetches the season's real subtitles and runs your current
-        vocabulary through them, episode by episode, day by day.
+        A simulation answers one question:{" "}
+        <span className="text-text">what would this {unit} actually teach me?</span> Savi fetches{" "}
+        {sourceWord} real subtitles and runs your current vocabulary through them, {segmentPhrase},
+        day by day.
       </p>
       <p>
         It runs the same spaced-repetition model your reviews use, twice — once for watching plus
-        reviewing, once for reviewing alone. Comparing the two is what separates words the show
-        taught you from words you would have learned anyway.
+        reviewing, once for reviewing alone. Comparing the two is what separates {taughtBy} from
+        words you would have learned anyway.
       </p>
       <ul className="flex flex-col gap-1.5">
         <li>
@@ -313,11 +323,12 @@ function SimulationExplainer() {
           today, without help.
         </li>
         <li>
-          <span className="text-text">Speaking speed</span> — words per minute, flagged when a
-          season talks faster than you have handled comfortably before.
+          <span className="text-text">Speaking speed</span> — words per minute, flagged when a{" "}
+          {unit} talks faster than you have handled comfortably before.
         </li>
         <li>
-          <span className="text-text">Seeded</span> — new words the show would put into your
+          <span className="text-text">Seeded</span> —{" "}
+          {isMovie ? "new words the film would put" : "new words the show would put"} into your
           review queue.
         </li>
       </ul>
@@ -327,8 +338,9 @@ function SimulationExplainer() {
         simulation and the numbers will have shifted.
       </p>
       <p>
-        Subtitles come from OpenSubtitles, so a season needs an API key in Settings; episodes it
-        does not carry can be uploaded by hand.
+        Subtitles come from OpenSubtitles, so a {unit} needs an API key in Settings;{" "}
+        {isMovie ? "a film it does not carry" : "episodes it does not carry"} can be uploaded by
+        hand.
       </p>
     </section>
   );

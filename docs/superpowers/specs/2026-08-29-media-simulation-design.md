@@ -24,7 +24,7 @@ routes kept alive as delegating aliases.
 
 Out: multi-film franchises as a unit, movie-specific learning heuristics,
 and removal of the legacy `/v2/shows/*` routes (a later change, once shipped
-desktop builds are all ≥ 0.53).
+desktop builds are all ≥ 0.54).
 
 ## 1. Data model
 
@@ -50,7 +50,13 @@ so two runs of the same film would both insert instead of the second replacing
 the first, silently breaking the re-run semantics 0010 established.
 `COALESCE(season_number, -1)` restores them. The old
 `show_simulations_identity_key` is dropped in the same idempotent `DO $$`
-block 0010 uses, for the same reason: migrations re-run on every boot.
+block 0010 uses, for the same reason 0010 needed it: `migrate` tracks applied
+migrations in a `schema_migrations` ledger and runs each file exactly once
+(behind a `pg_advisory_lock` so concurrent Cloud Run instances don't race the
+same DDL), but a database that predates the ledger has an empty table and so
+replays every migration once — idempotent `DO $$` guards are what makes that
+replay, and any future re-application by hand, safe rather than a hard
+failure on the second `ADD COLUMN`/`DROP CONSTRAINT`.
 
 `episode_count` stays `NOT NULL` and is `1` for a film.
 
@@ -89,7 +95,7 @@ Every `/v2/shows/*` route stays, as a thin handler that delegates to its
 
 Note the rename in the subtitle route: `episode-subtitles` becomes
 `subtitles`, because it now serves films too. Shipped desktop builds keep
-working untouched; the aliases are removed in a later change once 0.53 is the
+working untouched; the aliases are removed in a later change once 0.54 is the
 floor. `/v2` itself does not move — this is additive, not a breaking contract
 change.
 

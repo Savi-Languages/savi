@@ -172,7 +172,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // exact same handler function; search/subtitles differ in request
         // shape — TV-only, no `mediaType` — so they get their own thin
         // handlers that build the same query and delegate). Remove only once
-        // every such build is ≥ 0.53 (tracked separately, see
+        // every such build is ≥ 0.54 (tracked separately, see
         // docs/superpowers/specs/2026-08-29-media-simulation-design.md's
         // Risks section).
         .route("/v2/shows/search", get(shows::get_shows_search))

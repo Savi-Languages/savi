@@ -123,8 +123,14 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
           </span>
           <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted">
             <span>{formatRuntime(sim.totalRuntimeMinutes)}</span>
-            <span aria-hidden>·</span>
-            <span>{sim.episodeCount} episodes</span>
+            {sim.mediaType === "tv" && (
+              <>
+                <span aria-hidden>·</span>
+                <span>
+                  {sim.episodeCount} {sim.episodeCount === 1 ? "episode" : "episodes"}
+                </span>
+              </>
+            )}
             {sim.genres.slice(0, 3).map((genre) => (
               <span key={genre} className="rounded-full border border-border px-1.5 py-px">
                 {genre}

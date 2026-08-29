@@ -408,6 +408,33 @@ would never advance a word toward Known, and proficiency, hence glossing, would
 collapse to reviews-plus-seed. Revisit when the memory model can beat a base
 rate.
 
+### Occurrence placement within the horizon (SV-48)
+
+`GainScorer::table` needs, for each `k = 0..=K_MAX`, the retrievability at the
+horizon if exactly `k` passive occurrences land between now and then — it does
+not need to know *when* within the horizon they land, except that placement
+changes the answer (an occurrence early in the horizon has decayed further by
+the time `R(H)` is measured than one late in the horizon).
+
+Shipped in **0.53.0**: occurrences land on a **fixed cadence**,
+`H·i/(K_MAX+1)` for `i = 1..=k` — entry `k` reuses entry `k−1` plus one more
+effect, so the whole table costs `O(K_MAX)` updates.
+
+Replaced the previous **Poisson order-statistic placement**: `k` occurrences
+at `H·j/(k+1)`, `j = 1..=k` — the mean order statistics of `k` uniforms, which
+is the *correct* placement for a Poisson process conditioned on exactly `k`
+arrivals. It was also `O(k)` per table entry, hence `O(K²)` per table, which is
+what made a show simulation cost 4.3e9 FSRS updates and blew through Firebase's
+60s proxy cap (see `docs/show-simulation.md`'s SV-48 section). The fixed
+cadence is the `O(K)` replacement.
+
+The two schemes agree at `k = K_MAX` (both fill the horizon) and diverge most
+at small `k`, where an occurrence now arrives early in the horizon rather than
+in the middle of it — so gains, and therefore session selection, shift versus
+pre-0.53.0 runs. That was a signed-off modelling decision, not an
+optimization slipped in unannounced. See the comment on `GainScorer::table` in
+`crates/savi-core/src/review.rs` for the full derivation.
+
 ## Modification 4 — relearning within the session
 
 Rating a sense **Again** re-queues it to reappear later in the same session,

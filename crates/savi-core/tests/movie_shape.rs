@@ -114,6 +114,14 @@ fn a_single_long_episode_spreads_over_days_and_reports_per_minute_metrics() {
     // the film's runtime were incorrectly split.
     assert_eq!(out.sim_days, 2, "a 118-minute film at 60 min/day spans two days");
     assert!(out.total_runtime_minutes == 118.0);
-    assert!(out.words_per_minute > 0.0);
+    // Deterministic from the fixture: 9,000 tokens over 4,000,000ms speaking
+    // (66.667 min) of merged cue time = 135.0 wpm exactly — a units
+    // regression (e.g. dividing by runtime_minutes instead of speaking
+    // minutes, or forgetting the ms→min conversion) would still be `> 0.0`.
+    assert!(
+        (out.words_per_minute - 135.0).abs() < 1e-9,
+        "got {}",
+        out.words_per_minute
+    );
     assert!(out.known_ratio > 0.0 && out.known_ratio <= 1.0);
 }

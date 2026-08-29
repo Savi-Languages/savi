@@ -124,6 +124,12 @@ describe("AddSimulationFlow — SV-48 movie path", () => {
     expect(flow.queryByTestId("season-picker")).toBeNull();
     expect(flow.queryByTestId("episode-list")).toBeNull();
     expect(api.movieDetail).toHaveBeenCalledWith(1417);
+    // SV-48: the setup screen is where the decision to simulate gets made —
+    // a film's runtime (the design doc's own "one film at 118 minutes"
+    // comparison) must be visible there, not just on the finished watchlist
+    // row. `metaParts` used to push the episode count only for TV, leaving a
+    // film's setup screen with rating and genres but no length at all.
+    expect(flow.queryByText(/118 min/)).toBeTruthy();
 
     // Never resolves — pins the running step's copy at "fetching", where the
     // show-only "N/M episodes" and per-item "E1" chip used to leak through.

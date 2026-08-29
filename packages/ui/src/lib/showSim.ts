@@ -123,10 +123,16 @@ export function wpmThreshold(
   // One entry per SHOW, not per simulation: speaking speed is a property of
   // the show, so the glossed and unglossed variants of a season carry the
   // same number and averaging both would double-weight that show.
-  const perShow = new Map<number, number>();
+  //
+  // Keyed on `${mediaType}:${tmdbId}`, not `tmdbId` alone (SV-48): TMDB movie
+  // ids and TV ids are independent sequences, so a movie and a watched series
+  // can legitimately share a numeric id. Keying on the bare number let an
+  // unrelated movie's speaking speed feed the watched series' bucket.
+  const perShow = new Map<string, number>();
   for (const s of sims) {
-    if (watchedTmdbIds.has(s.tmdbId) && s.wordsPerMinute > 0 && !perShow.has(s.tmdbId)) {
-      perShow.set(s.tmdbId, s.wordsPerMinute);
+    const key = `${s.mediaType}:${s.tmdbId}`;
+    if (watchedTmdbIds.has(s.tmdbId) && s.wordsPerMinute > 0 && !perShow.has(key)) {
+      perShow.set(key, s.wordsPerMinute);
     }
   }
   if (perShow.size === 0) {
