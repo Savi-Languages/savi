@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - **Branch:** `sv-48`. Do not merge; the founder merges.
-- **Version:** ships as `0.54.0` via `pnpm version:set 0.54.0`. Never hand-edit a component version. The asbplayer fork's `extension/wxt.config.ts` needs the same number by hand.
+- **Version:** ships as `0.53.0` via `pnpm version:set 0.53.0`. Never hand-edit a component version. The asbplayer fork's `extension/wxt.config.ts` needs the same number by hand.
 - **API + schema docs are not optional:** every route change updates its page under `docs/cloud-api/`, every table change updates `docs/database/`, **in the same commit** (CLAUDE.md).
 - **Migrations re-run on every boot** — every statement must be idempotent (`IF NOT EXISTS`, or a `DO $$` guard). Never edit an existing migration file; add a new one.
 - **`/v2` does not move.** This change is additive; `/v2/shows/*` keeps working.
@@ -678,12 +678,12 @@ git commit -m "SV-48: simulate a film from the Movies tab"
 ### Task 9: Version bump and final verification
 
 **Files:**
-- Modify: every version file, via `pnpm version:set 0.54.0`
+- Modify: every version file, via `pnpm version:set 0.53.0`
 
 - [ ] **Step 1: Bump**
 
-Run: `pnpm version:set 0.54.0 && pnpm version:check`
-Expected: `all components at 0.54.0`.
+Run: `pnpm version:set 0.53.0 && pnpm version:check`
+Expected: `all components at 0.53.0`.
 
 - [ ] **Step 2: Full test sweep**
 
@@ -705,10 +705,10 @@ Expected: well under 60s (~19s), proving the media work did not reintroduce SV-4
 
 ```bash
 git add -A
-git commit -m "SV-48: bump to 0.54.0"
+git commit -m "SV-48: bump to 0.53.0"
 git push
 ```
 
 - [ ] **Step 5: Hand back**
 
-Tell the founder: the asbplayer fork's `extension/wxt.config.ts` needs `0.54.0` by hand, and merging with no `v0.54.0` tag is what ships the desktop bundles.
+Tell the founder: the asbplayer fork's `extension/wxt.config.ts` needs `0.53.0` by hand, and merging with no `v0.53.0` tag is what ships the desktop bundles.

@@ -139,8 +139,8 @@ export default function MediaPage({ tab }: Props) {
         title="Media"
         subtitle={
           tabMediaType === "movie"
-            ? "Simulate a film before you commit to it"
-            : "Simulate a season before you commit to it"
+            ? "Simulate a film's gain before you commit to it"
+            : "Simulate a TV show's gain before you commit to it"
         }
         actions={
           <>

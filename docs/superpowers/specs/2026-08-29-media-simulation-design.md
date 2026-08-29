@@ -24,7 +24,7 @@ routes kept alive as delegating aliases.
 
 Out: multi-film franchises as a unit, movie-specific learning heuristics,
 and removal of the legacy `/v2/shows/*` routes (a later change, once shipped
-desktop builds are all ≥ 0.54).
+desktop builds are all ≥ 0.53).
 
 ## 1. Data model
 
@@ -95,7 +95,7 @@ Every `/v2/shows/*` route stays, as a thin handler that delegates to its
 
 Note the rename in the subtitle route: `episode-subtitles` becomes
 `subtitles`, because it now serves films too. Shipped desktop builds keep
-working untouched; the aliases are removed in a later change once 0.54 is the
+working untouched; the aliases are removed in a later change once 0.53 is the
 floor. `/v2` itself does not move — this is additive, not a breaking contract
 change.
 
@@ -168,10 +168,18 @@ Blackbox, per CLAUDE.md.
 
 ## 7. Versioning
 
-`0.53.0` is spent on the SV-48 performance fix. Media simulation ships as
-**`0.54.0`** — a feature, so minor. The asbplayer fork's
-`extension/wxt.config.ts` needs the same number by hand; `set-version.mjs`
-cannot reach it.
+The performance fix and media simulation ship together as **`0.53.0`** — one
+release, one merge. An earlier draft of this plan gave them separate versions
+(0.53.0 for the fix, 0.54.0 for the feature), but they land on one branch and
+0.53.0 was never tagged or released, so the split described a release that
+never existed; `0.54.0` is reserved for the PR merging on top of this one.
+
+This is why the alias-removal floor above is **≥ 0.53**: 0.53.0 is the first
+shipped build whose clients call `/v2/media/*`, so it is the first that no
+longer needs the `/v2/shows/*` aliases.
+
+The asbplayer fork's `extension/wxt.config.ts` needs the same number by hand;
+`set-version.mjs` cannot reach it.
 
 ## Risks
 

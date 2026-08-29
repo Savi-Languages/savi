@@ -80,7 +80,7 @@ The media selector was originally TV-only (`/v2/shows/*`, SV-30). SV-48 widened 
 | `GET /v2/shows/simulations[/{id}]` | `GET /v2/media/simulations[/{id}]` | **yes** |
 | `DELETE /v2/shows/simulations/{id}` | `DELETE /v2/media/simulations/{id}` | **yes** |
 
-Removal is tracked as its own issue, not left to memory (see `docs/superpowers/specs/2026-08-29-media-simulation-design.md`'s Risks section) — only once every shipped desktop build is ≥ 0.54.
+Removal is tracked as its own issue, not left to memory (see `docs/superpowers/specs/2026-08-29-media-simulation-design.md`'s Risks section) — only once every shipped desktop build is ≥ 0.53 — the release that introduced `/v2/media/*`, and so the first whose clients no longer need these aliases.
 
 ## Caching
 
