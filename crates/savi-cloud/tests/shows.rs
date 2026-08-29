@@ -36,6 +36,7 @@ fn app_full(
         posters,
         media,
         subs,
+        stt: None,
         seal_key: None,
     });
     build_router(state)

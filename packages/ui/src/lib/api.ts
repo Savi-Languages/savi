@@ -6,6 +6,7 @@
 
 import type {
   AiChatMessage,
+  TranscribeResponse,
   AiChatResponse,
   GlossResponse,
   AnnotatedResponse,
@@ -556,6 +557,38 @@ export class ApiClient {
     profile?: "fast" | "quality";
   }): Promise<AiChatResponse> {
     return this.postJson<AiChatResponse>("/v2/ai/chat", body);
+  }
+
+  /** Transcribe a push-to-talk clip (SV-10).
+   *
+   *  Posts the `MediaRecorder` Blob as a RAW body rather than as multipart:
+   *  the client has exactly one blob, and `request()` JSON-stringifies
+   *  everything, so this takes its own path. `501` = no speech provider on
+   *  this deployment, and the composer stays on typing.
+   *
+   *  An empty `text` is a real answer — a clip with no speech in it — not an
+   *  error. */
+  async transcribe(audio: Blob, lang?: string): Promise<TranscribeResponse> {
+    const q = lang ? `?${new URLSearchParams({ lang }).toString()}` : "";
+    const res = await this.fetchRaw(`${this.baseUrl}/v2/ai/transcribe${q}`, {
+      method: "POST",
+      headers: {
+        ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
+        "content-type": audio.type || "audio/webm",
+      },
+      body: audio,
+    });
+    if (!res.ok) {
+      let message = `HTTP ${res.status}`;
+      try {
+        const body = (await res.json()) as { error?: string };
+        if (body.error) message = body.error;
+      } catch {
+        // A non-JSON error body is not worth a second failure mode.
+      }
+      throw new ApiError(res.status, message, "/v2/ai/transcribe");
+    }
+    return (await res.json()) as TranscribeResponse;
   }
 
   /** The per-line glossing decision (SV-40): lemmatize a line server-side,

@@ -26,6 +26,7 @@ pub mod read_cache;
 pub mod routes;
 pub mod shows;
 pub mod store;
+pub mod stt;
 pub mod supersense;
 /// SV-23: fitting the review depth weights to observed review outcomes.
 /// Pure math except for `train::extract`, which is `postgres`-gated.
@@ -83,6 +84,10 @@ pub struct AppState {
     /// credential is per-user (`api_keys` table), so "unconfigured" is a
     /// per-user 412, never a deployment 501.
     pub subs: Arc<dyn opensubs::SubtitleProvider>,
+    /// Speech-to-text for scene practice (SV-10); `None` when no provider key
+    /// is configured, in which case `/v2/ai/transcribe` answers 501 and the
+    /// UI falls back to typing.
+    pub stt: Option<Arc<stt::SttState>>,
     /// At-rest sealing secret for the user's OWN LLM provider keys (SV-10),
     /// from `SAVI_KEY_SEAL_SECRET`. `None` → storing one answers 501, and the
     /// user simply falls back to savi's env-configured chain. Separate from
@@ -232,6 +237,9 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/ai/chat", post(ai::chat))
         .route("/v2/ai/research", post(ai::research))
         .route("/v2/ai/translate", post(ai::translate))
+        // Push-to-talk speech for scene practice (SV-10). Raw audio body; see
+        // stt.rs for why this is a scoped exception to hard constraint #1.
+        .route("/v2/ai/transcribe", post(stt::transcribe))
         // Google Drive token broker (audio sync). The callback is the second
         // UNauthenticated route: it is Google redirecting the user's browser,
         // authenticated by its single-use `state` row instead of a JWT.

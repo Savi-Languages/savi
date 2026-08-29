@@ -408,6 +408,13 @@ export interface AiChatResponse {
   truncated: boolean;
 }
 
+export interface TranscribeResponse {
+  /** The words heard. Empty when the clip held no speech — a real answer. */
+  text: string;
+  provider: string;
+  model: string;
+}
+
 /** Why a word gets no gloss label. **Absent means gloss it.** */
 export type GlossSkip = "known" | "function-word" | "untokenized" | "no-analyzer";
 

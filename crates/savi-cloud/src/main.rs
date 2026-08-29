@@ -96,6 +96,9 @@ async fn main() -> anyhow::Result<()> {
     // SV-10: sealing secret for the user's OWN LLM provider keys. Absent is a
     // supported deployment — storing one 501s and everybody uses savi's chain.
     let seal_key = savi_cloud::keys::seal_key_from_env();
+    // SV-10: push-to-talk speech for scene practice. Absent is supported —
+    // the route 501s and the UI falls back to typing.
+    let stt = savi_cloud::stt::SttState::from_env();
     let state = Arc::new(AppState {
         store,
         deck_cache: Default::default(),
@@ -108,6 +111,7 @@ async fn main() -> anyhow::Result<()> {
         posters,
         media,
         subs,
+        stt,
         seal_key,
     });
 
