@@ -19,6 +19,7 @@
 | `provider` | string | **yes** | Must be in the whitelist (`keys.rs::PROVIDERS`): `opensubtitles`, or an LLM provider — `openrouter`, `gemini`, `groq`, `cerebras`, `openai`, `anthropic`, `deepl`. The LLM names match `ai.rs`'s provider names exactly; that string is the join between a stored row and a chain entry. |
 | `key` | string | **yes** | 1–200 chars after trimming. |
 | `label` | string | no | ≤ 64 chars; a display nickname ("personal", "imported from asbplayer"). |
+| `model` | string | no | ≤ 128 chars. Which model to spend this key on (`claude-opus-5`, `gpt-5`, …). Omitted = savi's default for that provider. **400** if given for `opensubtitles`, where it is meaningless. |
 
 ## Response
 

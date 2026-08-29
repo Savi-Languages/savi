@@ -288,7 +288,7 @@ pub async fn post_gloss(
         });
     }
 
-    translate_survivors(&state, &body, &lang, &mut out).await;
+    translate_survivors(&state, &user, &body, &lang, &mut out).await;
 
     Ok(Json(GlossResponse { words: out, threshold, generated_at: now }))
 }
@@ -300,11 +300,16 @@ pub async fn post_gloss(
 /// no label.
 async fn translate_survivors(
     state: &Arc<AppState>,
+    user: &str,
     body: &GlossBody,
     lang: &str,
     out: &mut [GlossWord],
 ) {
     let Some(ai) = state.ai.clone() else { return };
+    // The learner's own provider keys, ahead of savi's (SV-10). Resolved once
+    // per line, not once per word — it is cached, but six concurrent tasks
+    // racing the same cache miss would be six pointless SELECTs.
+    let user_ai = Arc::new(crate::ai::user_ai(state, user).await);
     let pending: Vec<(usize, String)> = out
         .iter()
         .enumerate()
@@ -345,12 +350,12 @@ async fn translate_survivors(
     let spawn_one = |set: &mut tokio::task::JoinSet<(usize, Option<String>)>,
                          item: (usize, String)| {
         let (i, word) = item;
-        let (ai, line, gloss_lang, source) =
-            (ai.clone(), line.clone(), gloss_lang.clone(), source.clone());
+        let (ai, user_ai, line, gloss_lang, source) =
+            (ai.clone(), user_ai.clone(), line.clone(), gloss_lang.clone(), source.clone());
         // spawn_blocking, not spawn: `translate_in_context` blocks on network
         // I/O and would otherwise stall an async worker thread.
         set.spawn_blocking(move || {
-            (i, crate::ai::translate_in_context(&ai, &word, &gloss_lang, &source, &line))
+            (i, crate::ai::translate_in_context(&ai, &user_ai, &word, &gloss_lang, &source, &line))
         });
     };
 

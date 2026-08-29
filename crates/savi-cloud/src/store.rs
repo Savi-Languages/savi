@@ -343,6 +343,11 @@ pub struct ApiKeyRow {
     /// 0 = usable; otherwise skip until this UTC instant (quota reset).
     pub exhausted_until_ms: i64,
     pub created_at_ms: i64,
+    /// Which model to spend this key on; `None` = savi's default for the
+    /// provider (SV-10). On the row, not in settings: it is a property of the
+    /// key, and the chain is built on the `/v2/gloss` hot path where a second
+    /// table lookup would double the per-call cost.
+    pub model: Option<String>,
     /// `key_value` is ciphertext, not the key (SV-10). True for LLM providers,
     /// whose value only the cloud ever needs — it calls the provider itself, so
     /// nothing is served by handing the raw key back to a client. Sealed with
@@ -1642,6 +1647,12 @@ const MIGRATIONS: &[(&str, &str)] = &[
     (
         "0026_api_keys_sealed.sql",
         include_str!("../migrations/0026_api_keys_sealed.sql"),
+    ),
+    // Which model a user's own provider key is spent on (SV-10). Nullable, so
+    // "my billing, savi's model choice" is the default posture.
+    (
+        "0022_api_keys_model.sql",
+        include_str!("../migrations/0022_api_keys_model.sql"),
     ),
 ];
 
@@ -3451,7 +3462,7 @@ mod pg {
         ) -> anyhow::Result<Vec<ApiKeyRow>> {
             self.deallocate_all().await?;
             let rows = sqlx::query(
-                "SELECT id, provider, key_value, label, exhausted_until_ms, created_at_ms, sealed
+                "SELECT id, provider, key_value, label, exhausted_until_ms, created_at_ms, sealed, model
                  FROM api_keys
                  WHERE user_id = $1 AND ($2::text IS NULL OR provider = $2)
                  ORDER BY created_at_ms ASC, id ASC",
@@ -3467,8 +3478,8 @@ mod pg {
             self.deallocate_all().await?;
             sqlx::query(
                 "INSERT INTO api_keys
-                   (id, user_id, provider, key_value, label, exhausted_until_ms, created_at_ms, sealed)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
+                   (id, user_id, provider, key_value, label, exhausted_until_ms, created_at_ms, sealed, model)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
             )
             .bind(&row.id)
             .bind(user_id)
@@ -3478,6 +3489,7 @@ mod pg {
             .bind(row.exhausted_until_ms)
             .bind(row.created_at_ms)
             .bind(row.sealed)
+            .bind(&row.model)
             .execute(&self.pool)
             .await?;
             Ok(())
@@ -3812,6 +3824,7 @@ mod pg {
             exhausted_until_ms: row.get("exhausted_until_ms"),
             created_at_ms: row.get("created_at_ms"),
             sealed: row.get("sealed"),
+            model: row.get("model"),
         }
     }
 
@@ -4120,6 +4133,7 @@ mod tests {
             exhausted_until_ms: 0,
             created_at_ms: 1000,
             sealed: false,
+            model: None,
         };
         store.api_key_put("u1", row).await.unwrap();
         store.api_key_mark_exhausted("u1", "k1", 99_000).await.unwrap();

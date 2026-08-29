@@ -37,6 +37,16 @@ Path params: None. Query params: None. JSON body:
 - Fallback chain **OpenRouter → Gemini → Groq → Cerebras → OpenAI → Anthropic**, each enabled only when its key (env var / Secret Manager) is present. A transient error (429/5xx) is retried once before falling through to the next provider.
 - Keys never leave the cloud. The daemon reaches this endpoint by **relaying the caller's Supabase JWT** (it verified that same token on the inbound `/v2/segment` · `/v2/explain` · `/v2/anki/mine` request); the daemon holds no key of its own.
 
+### The user's own keys come first (SV-10)
+
+A user may store their own provider keys via [`POST /v2/api-keys`](./post-api-keys.md). When they have, those providers are prepended to the chain — **their credentials are spent before savi's, on every AI path**, including the LLM fallback inside [`POST /v2/ai/translate`](./post-ai-translate.md) and the per-word glossing chain.
+
+- **Order within a tier, never across it.** `profile: "fast"` still pulls Groq/Cerebras forward, but only among the user's own providers and then among savi's. A fast request spends the user's Anthropic key before savi's Groq one: "my keys first" is the promise, latency is only a preference.
+- **Their order is the order they were added** (oldest first), and each key carries its own `model` — so choosing a model is per key, not per account.
+- **A user's keys make a deployment configured.** A cloud with no provider keys of its own answers `502` normally, but serves a user who brought their own. `501` still means the deployment has no `AiState` at all.
+- **Assembled per user and cached for 60 s**, because `/v2/gloss` calls this chain roughly 900 times an episode. Adding or deleting a key invalidates that user's entry immediately, so an edit takes effect on the next request rather than within a minute.
+- **A key that will not decrypt is skipped, not fatal.** The chain falls through to savi's, and the warning names the provider and row id — never the value.
+
 ### `truncated` — the completion hit `maxTokens`
 
 `true` when the serving provider stopped because it ran out of budget rather than because it finished: OpenAI-compatible `finish_reason: "length"`, Anthropic `stop_reason: "max_tokens"`. An absent or unrecognized stop reason reads as **finished** — a false positive (never caching anything) costs far more than a false negative (one uncached answer).
@@ -50,4 +60,5 @@ The same reasoning covers the **empty** truncated case, which is how a tight cei
 ## Related
 
 - [`POST /v2/ai/translate`](./post-ai-translate.md) — DeepL-first translation over the same chain
+- [`POST /v2/api-keys`](./post-api-keys.md) — where a user stores their own provider key
 - Daemon consumers of the chat proxy: `/v2/segment`, `/v2/explain`, `/v2/anki/mine` (see `../daemon-api/`)

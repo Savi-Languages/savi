@@ -124,6 +124,8 @@ pub struct ApiKeyDto {
     /// offers replace-by-entering-a-new-one rather than an editable field.
     pub masked: bool,
     pub label: Option<String>,
+    /// Which model this key is spent on; `null` = savi's default.
+    pub model: Option<String>,
     /// 0 = usable; otherwise skip until this UTC instant (quota reset).
     pub exhausted_until_ms: i64,
     pub created_at_ms: i64,
@@ -142,6 +144,7 @@ impl ApiKeyDto {
             key,
             masked,
             label: row.label,
+            model: row.model,
             exhausted_until_ms: row.exhausted_until_ms,
             created_at_ms: row.created_at_ms,
         }
@@ -172,6 +175,10 @@ pub struct AddKeyBody {
     key: String,
     #[serde(default)]
     label: Option<String>,
+    /// Which model to spend this key on. Omitted = savi's default for the
+    /// provider, so "my billing, your model choice" needs no decision.
+    #[serde(default)]
+    model: Option<String>,
 }
 
 /// `POST /v2/api-keys` — store one key; answers the created row (masked for a
@@ -194,6 +201,13 @@ pub async fn post_api_key(
     let label = body.label.as_deref().map(str::trim).filter(|l| !l.is_empty());
     if label.is_some_and(|l| l.len() > 64) {
         return Err(ApiError::bad_request("label too long (64 max)"));
+    }
+    let model = body.model.as_deref().map(str::trim).filter(|m| !m.is_empty());
+    if model.is_some_and(|m| m.len() > 128) {
+        return Err(ApiError::bad_request("model too long (128 max)"));
+    }
+    if model.is_some() && !is_sealed_provider(&body.provider) {
+        return Err(ApiError::bad_request("model is only meaningful for an LLM provider"));
     }
 
     let id = uuid::Uuid::new_v4().to_string();
@@ -221,8 +235,14 @@ pub async fn post_api_key(
         exhausted_until_ms: 0,
         created_at_ms: now_ms(),
         sealed,
+        model: model.map(str::to_string),
     };
     state.store.api_key_put(&user, row.clone()).await?;
+    // Without this the new key would sit unused for up to USER_CHAIN_TTL —
+    // long enough for the user to conclude it didn't work.
+    if let Some(ai) = state.ai.as_ref() {
+        ai.invalidate_user(&user);
+    }
     Ok(Json(ApiKeyDto::from_row(row)))
 }
 
@@ -234,6 +254,11 @@ pub async fn delete_api_key(
     Path(id): Path<String>,
 ) -> ApiResult<Json<serde_json::Value>> {
     if state.store.api_key_delete(&user, &id).await? {
+        // Deleting matters more than adding: a revoked key must stop being
+        // spent now, not within a minute.
+        if let Some(ai) = state.ai.as_ref() {
+            ai.invalidate_user(&user);
+        }
         Ok(Json(serde_json::json!({ "ok": true })))
     } else {
         Err(ApiError::new(StatusCode::NOT_FOUND, "no such key"))
@@ -257,6 +282,7 @@ mod tests {
             exhausted_until_ms: 0,
             created_at_ms: 0,
             sealed,
+            model: None,
         }
     }
 

@@ -5,7 +5,7 @@
 > The user's own keys for third-party services — OpenSubtitles (SV-30) and, since SV-10, their own LLM provider keys. Provider-typed rows, NOT the settings KV: multiple keys per provider with per-key quota state, which a key-value pair couldn't express.
 
 - **Lives in:** cloud Postgres only (savi-cloud)
-- **Defined in:** `crates/savi-cloud/migrations/0008_show_selector.sql` (+ `0021_api_keys_sealed.sql`)
+- **Defined in:** `crates/savi-cloud/migrations/0008_show_selector.sql` (+ `0021_api_keys_sealed.sql`, `0022_api_keys_model.sql`)
 - **Status:** active
 - **Append-only / mutable:** **mutable** — user-managed credentials (add/delete), plus one server-written field (`exhausted_until_ms`, quota bookkeeping). Not an event stream; hard constraint #3 doesn't apply.
 
@@ -21,6 +21,7 @@
 | `exhausted_until_ms` | BIGINT | no (default `0`) | `0` = usable. Set to the provider's quota-reset instant (OpenSubtitles: next UTC midnight) when a download hits the quota; the fetch path skips the key until then. |
 | `created_at_ms` | BIGINT | no | Server-stamped. Rotation order is oldest-first. |
 | `sealed` | BOOLEAN | no (default `false`) | `key_value` is ciphertext, not the key (SV-10). True for every LLM provider. Added additively with a DEFAULT, so an older cloud reads a migrated database unchanged. |
+| `model` | TEXT | yes | Which model to spend this key on (SV-10). `NULL` = savi's default for the provider, so "my billing, savi's model choice" needs no decision. On the row rather than in the settings KV because it is a property of the key — two OpenAI keys can target different models — and because the chain is assembled on the `/v2/gloss` hot path, where a second table lookup would double the per-call cost. |
 
 ## Indexes
 

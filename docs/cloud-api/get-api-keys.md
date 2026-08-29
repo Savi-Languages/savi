@@ -39,6 +39,7 @@
       "key": "••••3f9a",
       "masked": true,
       "label": "personal",
+      "model": "claude-opus-5",
       "exhaustedUntilMs": 0,
       "createdAtMs": 1785398400000
     }
@@ -50,6 +51,7 @@
 | --- | --- |
 | `key` | The raw key when `masked` is false; a hint like `••••3f9a` when true. |
 | `masked` | `true` for LLM providers, whose value the cloud spends and never returns. The hint is derived from the **ciphertext**, so it is stable per row and tells two keys apart without being part of either. |
+| `model` | Which model this key is spent on; `null` = savi's default for the provider. |
 | `exhaustedUntilMs` | `0` = usable. Otherwise the key hit its provider quota and the subtitle fetch path skips it until this UTC instant (OpenSubtitles resets at UTC midnight). |
 
 ## Behaviour

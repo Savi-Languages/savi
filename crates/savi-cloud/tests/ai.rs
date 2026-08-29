@@ -1,7 +1,8 @@
 //! HTTP tests for the AI proxy (`POST /v2/ai/chat`, `POST /v2/ai/translate`)
 //! over the in-memory store + a `FakeLlm` transport (no network): auth, the
 //! unconfigured 501, provider fallback, the 502 when all fail, and the
-//! DeepL→LLM translation fallback.
+//! DeepL→LLM translation fallback — plus SV-10's bring-your-own-key: a user's
+//! own provider credentials are tried BEFORE savi's on every AI path.
 
 use std::sync::Arc;
 
@@ -42,6 +43,41 @@ fn ai_with(fake: FakeLlm) -> Option<Arc<AiState>> {
         vec!["k1".into()],
         Arc::new(fake),
     ))
+}
+
+/// An app whose deployment has BOTH an `AiState` and a sealing secret, so a
+/// user can store their own keys through the real endpoint and then spend them
+/// through the real chain. Returns the router and the shared `FakeLlm`, since
+/// the assertions are about which credential the transport saw.
+fn app_byok(fake: Arc<FakeLlm>, savi_chat: Vec<ChatProvider>, savi_deepl: Vec<String>) -> axum::Router {
+    use base64::Engine as _;
+    let secret = base64::engine::general_purpose::STANDARD.encode([11u8; 32]);
+    let state = Arc::new(AppState {
+        store: Arc::new(InMemoryStore::default()),
+        deck_cache: Default::default(),
+        distribution_cache: Default::default(),
+        analyzers: AnalyzerRegistry::new(),
+        auth: Auth::Dev,
+        drive: None,
+        ai: Some(AiState::from_parts(savi_chat, savi_deepl, fake)),
+        posters: None,
+        media: None,
+        subs: std::sync::Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
+        seal_key: Some(Arc::new(
+            savi_cloud::crypto::TokenKey::from_base64_named(&secret, "SAVI_KEY_SEAL_SECRET").unwrap(),
+        )),
+    });
+    build_router(state)
+}
+
+/// Store one of the user's own keys through the real endpoint.
+async fn add_user_key(app: &axum::Router, provider: &str, key: &str, model: Option<&str>) {
+    let mut body = serde_json::json!({ "provider": provider, "key": key });
+    if let Some(m) = model {
+        body["model"] = serde_json::Value::String(m.into());
+    }
+    let (status, res) = send(app, post("/v2/api-keys", body)).await;
+    assert_eq!(status, StatusCode::OK, "could not store {provider} key: {res}");
 }
 
 async fn send(app: &axum::Router, req: Request<Body>) -> (StatusCode, serde_json::Value) {
@@ -185,4 +221,176 @@ async fn research_preserves_sources_and_rejects_oversized_input() {
     assert_eq!(body["sources"][0]["url"], "https://example.com/guide");
     let (status, _) = send(&app, post("/v2/ai/research",serde_json::json!({"messages":[{"role":"user","content":"x".repeat(60001)}]}))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+
+// ── SV-10: the user's own keys come first ────────────────────────────────────
+
+fn chat_body() -> serde_json::Value {
+    serde_json::json!({ "messages": [{ "role": "user", "content": "hola" }] })
+}
+
+#[tokio::test]
+async fn a_users_own_key_is_spent_before_savis() {
+    // Both providers would succeed, so the ONLY thing deciding the outcome is
+    // the order — which is the promise under test.
+    let fake = Arc::new(
+        FakeLlm::new().with_chat("anthropic", Ok("from anthropic")).with_chat("groq", Ok("from groq")),
+    );
+    let app = app_byok(fake.clone(), vec![ChatProvider::new("groq", false, "llama")], vec![]);
+    add_user_key(&app, "anthropic", "sk-ant-users-own", None).await;
+
+    let (status, body) = send(&app, post("/v2/ai/chat", chat_body())).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["provider"], "anthropic");
+    assert_eq!(fake.chat_calls(), vec!["anthropic"], "savi's chain must not be reached");
+
+    let (_, key, _) = fake.chat_specs()[0].clone();
+    assert_eq!(key, "sk-ant-users-own", "the user's OWN credential must be the one spent");
+}
+
+#[tokio::test]
+async fn without_a_user_key_the_chain_is_exactly_what_it_was() {
+    let fake = Arc::new(FakeLlm::new().with_chat("groq", Ok("from groq")));
+    let app = app_byok(fake.clone(), vec![ChatProvider::new("groq", false, "llama")], vec![]);
+
+    let (status, body) = send(&app, post("/v2/ai/chat", chat_body())).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(fake.chat_calls(), vec!["groq"]);
+}
+
+#[tokio::test]
+async fn a_user_key_serves_a_deployment_that_configured_none() {
+    // The self-hoster case: savi has no provider keys at all, so before SV-10
+    // this was a 502. The user's own key is now sufficient.
+    let fake = Arc::new(FakeLlm::new().with_chat("openai", Ok("from openai")));
+    let app = app_byok(fake.clone(), vec![], vec![]);
+
+    let (status, _) = send(&app, post("/v2/ai/chat", chat_body())).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "no keys anywhere is still a 502");
+
+    add_user_key(&app, "openai", "sk-openai-mine", None).await;
+    let (status, body) = send(&app, post("/v2/ai/chat", chat_body())).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["provider"], "openai");
+}
+
+#[tokio::test]
+async fn the_users_model_choice_is_honoured_and_defaults_when_omitted() {
+    let fake = Arc::new(FakeLlm::new().with_chat("anthropic", Ok("ok")));
+    let app = app_byok(fake.clone(), vec![], vec![]);
+    add_user_key(&app, "anthropic", "sk-ant-1", Some("claude-opus-5")).await;
+
+    send(&app, post("/v2/ai/chat", chat_body())).await;
+    assert_eq!(fake.chat_specs()[0].2, "claude-opus-5");
+
+    // A second key with no model falls back to savi's default for the provider.
+    let fake2 = Arc::new(FakeLlm::new().with_chat("anthropic", Ok("ok")));
+    let app2 = app_byok(fake2.clone(), vec![], vec![]);
+    add_user_key(&app2, "anthropic", "sk-ant-2", None).await;
+    send(&app2, post("/v2/ai/chat", chat_body())).await;
+    assert!(fake2.chat_specs()[0].2.starts_with("claude-"), "got {}", fake2.chat_specs()[0].2);
+}
+
+#[tokio::test]
+async fn user_keys_are_ordered_before_savis_even_on_the_fast_profile() {
+    // `fast` pulls Groq forward WITHIN a tier, never across one: spending
+    // savi's key because it is quicker would break the promise.
+    let fake = Arc::new(
+        FakeLlm::new().with_chat("anthropic", Ok("mine")).with_chat("groq", Ok("savi's")),
+    );
+    let app = app_byok(fake.clone(), vec![ChatProvider::new("groq", false, "llama")], vec![]);
+    add_user_key(&app, "anthropic", "sk-ant-1", None).await;
+
+    let body = serde_json::json!({
+        "messages": [{ "role": "user", "content": "hola" }],
+        "profile": "fast"
+    });
+    let (status, res) = send(&app, post("/v2/ai/chat", body)).await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+    assert_eq!(fake.chat_calls(), vec!["anthropic"]);
+}
+
+#[tokio::test]
+async fn a_users_deepl_key_is_tried_before_savis() {
+    let fake = Arc::new(
+        FakeLlm::new()
+            .with_deepl("user-deepl", Ok(("mine", None)))
+            .with_deepl("savi-deepl", Ok(("savi's", None))),
+    );
+    let app = app_byok(fake.clone(), vec![], vec!["savi-deepl".into()]);
+    add_user_key(&app, "deepl", "user-deepl", None).await;
+
+    let body = serde_json::json!({ "text": "hola", "targetLang": "en" });
+    let (status, res) = send(&app, post("/v2/ai/translate", body)).await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+    assert_eq!(res["text"], "mine");
+    assert_eq!(fake.deepl_calls(), vec!["user-deepl"]);
+}
+
+#[tokio::test]
+async fn a_user_key_reaches_the_translate_llm_fallback() {
+    // Every DeepL key fails, so translation falls through to the chat chain —
+    // the path the founder called out explicitly.
+    let fake = Arc::new(
+        FakeLlm::new()
+            .with_deepl("savi-deepl", Err(456))
+            .with_chat("anthropic", Ok("translated by mine")),
+    );
+    let app = app_byok(fake.clone(), vec![], vec!["savi-deepl".into()]);
+    add_user_key(&app, "anthropic", "sk-ant-1", None).await;
+
+    let body = serde_json::json!({ "text": "hola", "targetLang": "en" });
+    let (status, res) = send(&app, post("/v2/ai/translate", body)).await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+    assert_eq!(res["provider"], "llm:anthropic");
+    assert_eq!(fake.chat_specs()[0].1, "sk-ant-1");
+}
+
+#[tokio::test]
+async fn deleting_a_key_stops_it_being_spent_immediately() {
+    // The cache has a 60s TTL; a revoked key must not survive it.
+    let fake = Arc::new(
+        FakeLlm::new().with_chat("anthropic", Ok("mine")).with_chat("groq", Ok("savi's")),
+    );
+    let app = app_byok(fake.clone(), vec![ChatProvider::new("groq", false, "llama")], vec![]);
+
+    let (_, created) = send(
+        &app,
+        post("/v2/api-keys", serde_json::json!({ "provider": "anthropic", "key": "sk-ant-1" })),
+    )
+    .await;
+    send(&app, post("/v2/ai/chat", chat_body())).await;
+    assert_eq!(fake.chat_calls(), vec!["anthropic"]);
+
+    let id = created["id"].as_str().unwrap();
+    let req = Request::builder()
+        .method("DELETE")
+        .uri(format!("/v2/api-keys/{id}"))
+        .header(header::AUTHORIZATION, "Bearer dev:leon")
+        .body(Body::empty())
+        .unwrap();
+    let (status, _) = send(&app, req).await;
+    assert_eq!(status, StatusCode::OK);
+
+    send(&app, post("/v2/ai/chat", chat_body())).await;
+    assert_eq!(fake.chat_calls(), vec!["anthropic", "groq"], "the deleted key must not be reused");
+}
+
+#[tokio::test]
+async fn one_users_key_is_never_spent_for_another() {
+    let fake = Arc::new(
+        FakeLlm::new().with_chat("anthropic", Ok("mine")).with_chat("groq", Ok("savi's")),
+    );
+    let app = app_byok(fake.clone(), vec![ChatProvider::new("groq", false, "llama")], vec![]);
+    add_user_key(&app, "anthropic", "sk-ant-leons", None).await;
+
+    let req = Request::builder()
+        .method("POST")
+        .uri("/v2/ai/chat")
+        .header(header::AUTHORIZATION, "Bearer dev:khalifa")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(chat_body().to_string()))
+        .unwrap();
+    let (status, body) = send(&app, req).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(fake.chat_calls(), vec!["groq"], "khalifa must fall to savi's chain, not leon's key");
 }

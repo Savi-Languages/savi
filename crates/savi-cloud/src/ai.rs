@@ -21,7 +21,8 @@
 //! [`FakeLlm`] and no network. The real [`UreqLlm`] uses blocking `ureq`, run
 //! inside `tokio::task::spawn_blocking` like the rest of the crate.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::extract::State;
@@ -64,6 +65,17 @@ const MAX_TOKENS_CAP: u32 = 4096;
 /// cheap AND stops a chatty model from rambling a paragraph of senses instead of
 /// answering with the translation (SV-12/13).
 const TRANSLATE_MAX_TOKENS: u32 = 64;
+
+/// How long a user's assembled chain is reused before it is rebuilt from the
+/// `api_keys` table.
+///
+/// `/v2/gloss` runs roughly 900 times an episode, so rebuilding per call would
+/// add that many SELECTs (plus a decrypt each) to the hot path for a value
+/// that changes when the user edits a settings page. Adding or deleting a key
+/// invalidates this user's entry immediately, so the TTL only bounds staleness
+/// from a SIBLING Cloud Run instance's write — the same reasoning, and the
+/// same window, as `deck_cache`.
+const USER_CHAIN_TTL: Duration = Duration::from_secs(60);
 
 const DEEPL_FREE_URL: &str = "https://api-free.deepl.com/v2/translate";
 const DEEPL_PRO_URL: &str = "https://api.deepl.com/v2/translate";
@@ -405,6 +417,27 @@ fn snippet(who: &str, resp: &serde_json::Value) -> String {
 
 // ── State ─────────────────────────────────────────────────────────────────────
 
+/// One user's OWN provider credentials, assembled from the `api_keys` table.
+///
+/// Always tried BEFORE savi's env-configured chain (SV-10): if a user has gone
+/// to the trouble of supplying a key, spending savi's first would be both
+/// surprising and, for them, worse — their key is the one they chose the model
+/// for. Empty for the overwhelmingly common user who has supplied none, which
+/// is why every call site degrades to exactly the pre-SV-10 behaviour.
+#[derive(Debug, Clone, Default)]
+pub struct UserAi {
+    /// Chat providers in the order the user added them (oldest first).
+    pub chat: Vec<ChatProvider>,
+    /// DeepL keys, tried ahead of savi's for the same reason.
+    pub deepl: Vec<String>,
+}
+
+impl UserAi {
+    pub fn is_empty(&self) -> bool {
+        self.chat.is_empty() && self.deepl.is_empty()
+    }
+}
+
 /// The AI proxy config, present only when at least one provider is configured
 /// (`AppState.ai = None` → every /v2/ai route answers 501).
 pub struct AiState {
@@ -413,6 +446,10 @@ pub struct AiState {
     /// DeepL keys in order; a quota-exhausted key falls through to the next.
     deepl_keys: Vec<String>,
     transport: Arc<dyn LlmTransport>,
+    /// Per-user assembled chains, rebuilt after [`USER_CHAIN_TTL`]. Holds
+    /// decrypted keys in memory, which is no wider than the request that is
+    /// about to spend them.
+    user_chains: Mutex<HashMap<String, (Instant, UserAi)>>,
 }
 
 impl AiState {
@@ -432,7 +469,12 @@ impl AiState {
             names.join(", "),
             deepl_keys.len()
         );
-        Some(Arc::new(Self { chat_providers, deepl_keys, transport: Arc::new(UreqLlm) }))
+        Some(Arc::new(Self {
+            chat_providers,
+            deepl_keys,
+            transport: Arc::new(UreqLlm),
+            user_chains: Mutex::new(HashMap::new()),
+        }))
     }
 
     /// Assemble from explicit parts — the seam for tests (inject a `FakeLlm`).
@@ -441,18 +483,115 @@ impl AiState {
         deepl_keys: Vec<String>,
         transport: Arc<dyn LlmTransport>,
     ) -> Arc<Self> {
-        Arc::new(Self { chat_providers, deepl_keys, transport })
+        Arc::new(Self { chat_providers, deepl_keys, transport, user_chains: Mutex::new(HashMap::new()) })
     }
 
     /// The provider list ordered for a profile (fast → Groq/Cerebras first).
     fn ordered(&self, profile: Profile) -> Vec<ChatProvider> {
-        let mut v = self.chat_providers.clone();
+        Self::for_profile(self.chat_providers.clone(), profile)
+    }
+
+    /// The effective chain: the user's own providers first, then savi's.
+    ///
+    /// The profile sort applies WITHIN each tier, never across it — a `fast`
+    /// request still spends the user's Anthropic key before savi's Groq one,
+    /// because "my keys first" is the promise and latency is the preference.
+    fn ordered_with(&self, user: &UserAi, profile: Profile) -> Vec<ChatProvider> {
+        let mut v = Self::for_profile(user.chat.clone(), profile);
+        v.extend(self.ordered(profile));
+        v
+    }
+
+    fn for_profile(mut v: Vec<ChatProvider>, profile: Profile) -> Vec<ChatProvider> {
         if profile == Profile::Fast {
             // Stable sort keeps each group's configured priority.
             v.sort_by_key(|p| if p.name == "groq" || p.name == "cerebras" { 0 } else { 1 });
         }
         v
     }
+
+    /// Drop this user's cached chain — called when they add or delete a key,
+    /// so an edit takes effect on the next request instead of within a minute.
+    pub fn invalidate_user(&self, user: &str) {
+        if let Ok(mut m) = self.user_chains.lock() {
+            m.remove(user);
+        }
+    }
+
+    fn cached_user_chain(&self, user: &str) -> Option<UserAi> {
+        let m = self.user_chains.lock().ok()?;
+        let (at, chain) = m.get(user)?;
+        (at.elapsed() < USER_CHAIN_TTL).then(|| chain.clone())
+    }
+
+    fn store_user_chain(&self, user: &str, chain: &UserAi) {
+        if let Ok(mut m) = self.user_chains.lock() {
+            m.insert(user.to_string(), (Instant::now(), chain.clone()));
+        }
+    }
+}
+
+/// Build a chain entry from one of the user's stored keys.
+///
+/// `None` for a provider that is not a CHAT provider (DeepL), which the caller
+/// routes to [`UserAi::deepl`] instead.
+fn user_chat_provider(name: &str, key: String, model: Option<String>) -> Option<ChatProvider> {
+    let (anthropic, url, default_model, timeout) = match name {
+        "openrouter" => (false, OPENROUTER_URL, DEFAULT_OPENROUTER_MODELS[0], OPENROUTER_TIMEOUT),
+        "gemini" => (false, GEMINI_URL, DEFAULT_GEMINI_MODEL, TIMEOUT),
+        "groq" => (false, GROQ_URL, DEFAULT_GROQ_MODEL, TIMEOUT),
+        "cerebras" => (false, CEREBRAS_URL, DEFAULT_CEREBRAS_MODEL, TIMEOUT),
+        "openai" => (false, OPENAI_URL, DEFAULT_OPENAI_MODEL, TIMEOUT),
+        "anthropic" => (true, ANTHROPIC_URL, DEFAULT_ANTHROPIC_MODEL, TIMEOUT),
+        _ => return None,
+    };
+    Some(ChatProvider {
+        name: name.into(),
+        anthropic,
+        url: url.into(),
+        key,
+        model: model.filter(|m| !m.trim().is_empty()).unwrap_or_else(|| default_model.to_string()),
+        timeout,
+    })
+}
+
+/// This user's own providers, from `api_keys`, cached for [`USER_CHAIN_TTL`].
+///
+/// Never an error: a deployment with no sealing secret, a row that fails to
+/// open, or a store hiccup all mean "this user has no keys of their own", and
+/// the caller falls back to savi's chain. Refusing the whole request because a
+/// stale row won't decrypt would be a worse trade than quietly spending savi's
+/// key — and the failure is logged either way.
+pub async fn user_ai(state: &AppState, user: &str) -> UserAi {
+    let Some(ai) = state.ai.as_ref() else { return UserAi::default() };
+    if let Some(hit) = ai.cached_user_chain(user) {
+        return hit;
+    }
+    let mut out = UserAi::default();
+    if let Some(seal) = state.seal_key.as_ref() {
+        match state.store.api_keys(user, None).await {
+            Ok(rows) => {
+                for row in rows.iter().filter(|r| r.sealed) {
+                    let key = match crate::keys::open_value(seal, user, row) {
+                        Ok(k) => k,
+                        Err(e) => {
+                            // Named by provider + id only — never the value.
+                            savi_warn!("ai: user key {} ({}) will not open: {e}", row.id, row.provider);
+                            continue;
+                        }
+                    };
+                    if row.provider == "deepl" {
+                        out.deepl.push(key);
+                    } else if let Some(p) = user_chat_provider(&row.provider, key, row.model.clone()) {
+                        out.chat.push(p);
+                    }
+                }
+            }
+            Err(e) => savi_warn!("ai: could not read user keys: {e}"),
+        }
+    }
+    ai.store_user_chain(user, &out);
+    out
 }
 
 fn env_val(name: &str) -> Option<String> {
@@ -593,10 +732,12 @@ fn run_chat(
 
 /// Run the translate chain: DeepL keys in order (quota/hard-fail → next key),
 /// then the LLM chain as a final fallback.
-fn run_translate(ai: &AiState, req: &TranslateRequest) -> Option<TranslateResponse> {
+fn run_translate(ai: &AiState, req: &TranslateRequest, user: &UserAi) -> Option<TranslateResponse> {
     let target = deepl_target(&req.target_lang);
     let source = req.source_lang.as_deref().map(deepl_source);
-    for key in &ai.deepl_keys {
+    // The user's own DeepL keys first, then savi's — same promise as the chat
+    // chain, and the quota-fallthrough loop is identical either way.
+    for key in user.deepl.iter().chain(ai.deepl_keys.iter()) {
         let url = deepl_url(key);
         let out = with_retry(|| {
             ai.transport.translate(
@@ -620,7 +761,8 @@ fn run_translate(ai: &AiState, req: &TranslateRequest) -> Option<TranslateRespon
     // LLM fallback — translation is short + interactive, so prefer fast providers.
     let messages =
         translate_messages(&req.text, &req.target_lang, req.source_lang.as_deref(), req.context.as_deref());
-    let chat = run_chat(ai.transport.as_ref(), &ai.ordered(Profile::Fast), &messages, TRANSLATE_MAX_TOKENS)?;
+    let chat =
+        run_chat(ai.transport.as_ref(), &ai.ordered_with(user, Profile::Fast), &messages, TRANSLATE_MAX_TOKENS)?;
     Some(TranslateResponse {
         text: chat.text,
         provider: format!("llm:{}", chat.provider),
@@ -633,14 +775,14 @@ fn run_translate(ai: &AiState, req: &TranslateRequest) -> Option<TranslateRespon
 /// stored in the cloud; see docs/review-algorithm.md → Future work). Runs the
 /// same DeepL-first chain as `/v2/ai/translate`. Blocking — call from
 /// `spawn_blocking`.
-pub fn gloss_word(ai: &AiState, source_lang: &str, word: &str) -> Option<String> {
+pub fn gloss_word(ai: &AiState, user: &UserAi, source_lang: &str, word: &str) -> Option<String> {
     let req = TranslateRequest {
         text: word.to_string(),
         target_lang: "en".to_string(),
         source_lang: Some(source_lang.to_string()),
         context: None,
     };
-    run_translate(ai, &req).map(|r| r.text.trim().to_string()).filter(|t| !t.is_empty())
+    run_translate(ai, &req, user).map(|r| r.text.trim().to_string()).filter(|t| !t.is_empty())
 }
 
 fn translate_messages(
@@ -711,14 +853,17 @@ fn configured(state: &AppState) -> Result<Arc<AiState>, ApiError> {
 /// `POST /v2/ai/chat` — proxy an LLM completion through the provider chain.
 pub async fn chat(
     State(state): State<Arc<AppState>>,
-    AuthUser(_user): AuthUser,
+    AuthUser(user): AuthUser,
     Json(req): Json<ChatRequest>,
 ) -> ApiResult<Json<ChatResponse>> {
     let ai = configured(&state)?;
     if req.messages.is_empty() {
         return Err(ApiError::bad_request("messages must not be empty"));
     }
-    if ai.chat_providers.is_empty() {
+    let user_ai = user_ai(&state, &user).await;
+    // The user's own keys count towards "configured": a deployment with none
+    // of its own still serves someone who brought their own (SV-10).
+    if ai.chat_providers.is_empty() && user_ai.chat.is_empty() {
         return Err(ApiError::new(StatusCode::BAD_GATEWAY, "no chat provider is configured"));
     }
     let out = tokio::task::spawn_blocking(move || {
@@ -726,7 +871,7 @@ pub async fn chat(
         if req.profile == Profile::Learning {
             strong_learning_chat(&ai, &req.messages, max_tokens, "learning-card")
         } else {
-            run_chat(ai.transport.as_ref(), &ai.ordered(req.profile), &req.messages, max_tokens)
+            run_chat(ai.transport.as_ref(), &ai.ordered_with(&user_ai, req.profile), &req.messages, max_tokens)
         }
     })
     .await
@@ -798,7 +943,7 @@ pub async fn research(State(state): State<Arc<AppState>>, AuthUser(_user): AuthU
 /// `POST /v2/ai/translate` — DeepL-first translation with LLM fallback.
 pub async fn translate(
     State(state): State<Arc<AppState>>,
-    AuthUser(_user): AuthUser,
+    AuthUser(user): AuthUser,
     Json(req): Json<TranslateRequest>,
 ) -> ApiResult<Json<TranslateResponse>> {
     let ai = configured(&state)?;
@@ -808,10 +953,11 @@ pub async fn translate(
     if req.target_lang.trim().is_empty() {
         return Err(ApiError::bad_request("targetLang is required"));
     }
-    if ai.deepl_keys.is_empty() && ai.chat_providers.is_empty() {
+    let user_ai = user_ai(&state, &user).await;
+    if ai.deepl_keys.is_empty() && ai.chat_providers.is_empty() && user_ai.is_empty() {
         return Err(ApiError::new(StatusCode::BAD_GATEWAY, "no translation provider is configured"));
     }
-    let out = tokio::task::spawn_blocking(move || run_translate(&ai, &req))
+    let out = tokio::task::spawn_blocking(move || run_translate(&ai, &req, &user_ai))
         .await
         .map_err(|e| ApiError::internal(format!("ai translate task: {e}")))?;
     out.map(Json)
@@ -823,6 +969,7 @@ pub async fn translate(
 /// fails, so one dead label never fails the whole line.
 pub fn translate_in_context(
     ai: &AiState,
+    user: &UserAi,
     text: &str,
     target_lang: &str,
     source_lang: &str,
@@ -836,6 +983,7 @@ pub fn translate_in_context(
             source_lang: Some(source_lang.to_string()),
             context: Some(context.to_string()),
         },
+        user,
     )
     .map(|r| r.text)
 }
@@ -857,6 +1005,10 @@ pub struct FakeLlm {
     /// The `context` argument of each `translate` call, in order (proves the
     /// request's context reaches DeepL).
     deepl_contexts: std::sync::Mutex<Vec<Option<String>>>,
+    /// `(provider, key, model)` of each chat call, in order. Names alone
+    /// cannot tell the user's own Anthropic key from savi's (SV-10) — the
+    /// credential actually spent is the thing worth asserting.
+    chat_specs: std::sync::Mutex<Vec<(String, String, String)>>,
 }
 
 impl FakeLlm {
@@ -892,6 +1044,12 @@ impl FakeLlm {
 
     pub fn chat_inputs(&self) -> Vec<Vec<ChatMessage>> { self.chat_inputs.lock().unwrap().clone() }
 
+    /// `(provider, key, model)` per chat call, in order — proves WHOSE key was
+    /// spent and on which model, which `chat_calls` cannot.
+    pub fn chat_specs(&self) -> Vec<(String, String, String)> {
+        self.chat_specs.lock().unwrap().clone()
+    }
+
     /// DeepL keys in the order `translate` was called.
     pub fn deepl_calls(&self) -> Vec<String> {
         self.deepl_log.lock().unwrap().clone()
@@ -907,6 +1065,7 @@ impl LlmTransport for FakeLlm {
     fn chat(&self, p: &ChatProvider, messages: &[ChatMessage], _max_tokens: u32) -> Result<Completion, LlmError> {
         self.chat_log.lock().unwrap().push(p.name.clone());
         self.chat_inputs.lock().unwrap().push(messages.to_vec());
+        self.chat_specs.lock().unwrap().push((p.name.clone(), p.key.clone(), p.model.clone()));
         match self.chat.get(&p.name) {
             Some(Ok(t)) => Ok(Completion {
                 text: t.clone(),
@@ -1159,7 +1318,7 @@ mod tests {
             source_lang: None,
             context: None,
         };
-        let out = run_translate(&ai, &req).unwrap();
+        let out = run_translate(&ai, &req, &UserAi::default()).unwrap();
         assert_eq!(out.text, "hola");
         assert_eq!(out.provider, "deepl");
         assert_eq!(out.detected_source_lang.as_deref(), Some("EN"));
@@ -1175,7 +1334,7 @@ mod tests {
             source_lang: None,
             context: Some("I sat on the bank of the river.".into()),
         };
-        let out = run_translate(&ai, &req).unwrap();
+        let out = run_translate(&ai, &req, &UserAi::default()).unwrap();
         assert_eq!(out.text, "banco");
         // The whole-sentence context reached the DeepL transport verbatim.
         assert_eq!(fake.deepl_contexts(), vec![Some("I sat on the bank of the river.".to_string())]);
@@ -1207,7 +1366,7 @@ mod tests {
             source_lang: None,
             context: None,
         };
-        let out = run_translate(&ai, &req).unwrap();
+        let out = run_translate(&ai, &req, &UserAi::default()).unwrap();
         assert_eq!(out.text, "hola (llm)");
         assert_eq!(out.provider, "llm:groq");
         assert_eq!(out.detected_source_lang, None);
@@ -1229,7 +1388,7 @@ mod tests {
             source_lang: None,
             context: None,
         };
-        let out = run_translate(&ai, &req).unwrap();
+        let out = run_translate(&ai, &req, &UserAi::default()).unwrap();
         assert_eq!(out.text, "hola");
         assert_eq!(out.provider, "deepl");
         // k1 hit twice (429 is transient → one retry), then k2 once.

@@ -1770,7 +1770,7 @@ pub async fn get_review_session(
         let mut senses = Vec::with_capacity(card.senses.len());
         for s in card.senses {
             let (gloss, generated) = if s.gloss.trim().is_empty() {
-                match generate_gloss(&state, &lang, &card.lemma).await {
+                match generate_gloss(&state, &user, &lang, &card.lemma).await {
                     Some(g) => (g, true),
                     None => continue, // no provider configured — skip the sense
                 }
@@ -1811,11 +1811,12 @@ pub async fn get_review_session(
     }))
 }
 
-async fn generate_gloss(state: &Arc<AppState>, lang: &str, lemma: &str) -> Option<String> {
+async fn generate_gloss(state: &Arc<AppState>, user: &str, lang: &str, lemma: &str) -> Option<String> {
     let ai = state.ai.clone()?;
+    let user_ai = crate::ai::user_ai(state, user).await;
     let lang = lang.to_string();
     let lemma = lemma.to_string();
-    tokio::task::spawn_blocking(move || crate::ai::gloss_word(&ai, &lang, &lemma))
+    tokio::task::spawn_blocking(move || crate::ai::gloss_word(&ai, &user_ai, &lang, &lemma))
         .await
         .ok()
         .flatten()
