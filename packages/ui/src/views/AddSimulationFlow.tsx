@@ -314,6 +314,7 @@ export default function AddSimulationFlow({ mediaType, prefill, onClose, onDone 
 
       {phase === "search" && (
         <SearchStep
+          mediaType={mediaType}
           query={query}
           setQuery={setQuery}
           results={results}
@@ -371,6 +372,7 @@ export default function AddSimulationFlow({ mediaType, prefill, onClose, onDone 
 
       {phase === "running" && run !== null && (
         <RunningStep
+          mediaType={mediaType}
           run={run}
           lang={lang}
           simulating={simulating}
@@ -415,6 +417,7 @@ export default function AddSimulationFlow({ mediaType, prefill, onClose, onDone 
 }
 
 function SearchStep({
+  mediaType,
   query,
   setQuery,
   results,
@@ -423,6 +426,7 @@ function SearchStep({
   onSearch,
   onPick,
 }: {
+  mediaType: "tv" | "movie";
   query: string;
   setQuery(q: string): void;
   results: ShowSearchResult[] | null;
@@ -431,6 +435,7 @@ function SearchStep({
   onSearch(): void;
   onPick(hit: ShowSearchResult): void;
 }) {
+  const isTv = mediaType === "tv";
   return (
     <div className="flex flex-col gap-3">
       <form
@@ -443,7 +448,7 @@ function SearchStep({
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Show name…"
+          placeholder={isTv ? "Show name…" : "Film name…"}
           autoFocus
           className="min-w-0 flex-1 rounded-md border border-border bg-bg px-3 py-2 text-sm text-text"
         />
@@ -457,7 +462,9 @@ function SearchStep({
       </form>
 
       {state === "unavailable" && (
-        <p className="text-sm text-muted">Show search isn't configured on this server.</p>
+        <p className="text-sm text-muted">
+          {isTv ? "Show" : "Movie"} search isn't configured on this server.
+        </p>
       )}
       {state === "error" && <p className="text-sm text-danger">Search failed — {error}</p>}
       {results !== null && results.length === 0 && state === "idle" && (
@@ -654,6 +661,7 @@ function SetupStep(props: {
 }
 
 function RunningStep({
+  mediaType,
   run,
   lang,
   simulating,
@@ -664,6 +672,7 @@ function RunningStep({
   onResume,
   onConfirmUploads,
 }: {
+  mediaType: "tv" | "movie";
   run: RunState;
   lang: string;
   simulating: boolean;
@@ -674,6 +683,7 @@ function RunningStep({
   onResume(): void;
   onConfirmUploads(): void;
 }) {
+  const isTv = mediaType === "tv";
   const done = doneCount(run);
   const total = run.order.length;
   const remaining = total - done;
@@ -687,7 +697,9 @@ function RunningStep({
         <>
           <div className="flex items-center justify-between text-sm text-muted">
             <span>
-              Fetching subtitles — {done}/{total} episodes
+              {isTv
+                ? `Fetching subtitles — ${done}/${total} episode${total === 1 ? "" : "s"}`
+                : "Fetching the film's subtitles"}
             </span>
             {eta !== null && remaining > 0 && run.halt === null && (
               <span>~{Math.max(1, Math.round(eta / 1000))}s left</span>
@@ -732,7 +744,7 @@ function RunningStep({
           const ep = run.episodes[n];
           return (
             <li key={n} className="flex flex-wrap items-center gap-2">
-              <span className="w-12 shrink-0 text-muted">E{n}</span>
+              <span className="w-12 shrink-0 text-muted">{isTv ? `E${n}` : ""}</span>
               {ep.status === "pending" && <span className="text-muted">queued</span>}
               {ep.status === "fetching" && <span className="text-text">fetching…</span>}
               {ep.status === "done" && (
@@ -801,11 +813,13 @@ function RunningStep({
       {awaitingConfirm && (
         <div className="flex flex-wrap items-center gap-3 rounded-md border border-border bg-bg p-3 text-sm">
           <span className="text-muted">
-            {fromYourFiles.length === 1
-              ? `Episode ${fromYourFiles[0]} uses subtitles you uploaded.`
-              : fromYourFiles.length === total
-                ? `All ${total} episodes use subtitles you uploaded.`
-                : `Episodes ${fromYourFiles.join(", ")} use subtitles you uploaded.`}{" "}
+            {!isTv
+              ? "This film uses subtitles you uploaded."
+              : fromYourFiles.length === 1
+                ? `Episode ${fromYourFiles[0]} uses subtitles you uploaded.`
+                : fromYourFiles.length === total
+                  ? `All ${total} episodes use subtitles you uploaded.`
+                  : `Episodes ${fromYourFiles.join(", ")} use subtitles you uploaded.`}{" "}
             Wrong file? Replace it above — Savi remembers the last one you gave it.
           </span>
           <button

@@ -52,10 +52,11 @@ function renderFlow({ mediaType }: { mediaType: "tv" | "movie" }) {
   );
   const root = () => screen.getByTestId("add-simulation-flow");
   return {
+    // Scoped to a role rather than a hardcoded placeholder string — the
+    // placeholder text itself is media-aware and under test below, so the
+    // driver can't assume its value the way it could when it was constant.
     async search(query: string) {
-      fireEvent.change(screen.getByPlaceholderText("Show name…"), {
-        target: { value: query },
-      });
+      fireEvent.change(screen.getByRole("textbox"), { target: { value: query } });
       fireEvent.click(screen.getByRole("button", { name: "Search" }));
       await waitFor(() => expect(api.mediaSearch).toHaveBeenCalledWith(query, mediaType));
     },
@@ -67,8 +68,21 @@ function renderFlow({ mediaType }: { mediaType: "tv" | "movie" }) {
       // just mean "hasn't loaded yet" rather than "movies never render one".
       await waitFor(() => expect(within(root()).queryByText(/Loading/)).toBeNull());
     },
+    async startRun() {
+      fireEvent.click(screen.getByRole("button", { name: "Fetch subtitles & simulate" }));
+      await waitFor(() => expect(root().getAttribute("data-phase")).toBe("running"));
+    },
     phase(): string | null {
       return root().getAttribute("data-phase");
+    },
+    header(): string {
+      return within(root()).getByRole("heading", { level: 2 }).textContent ?? "";
+    },
+    placeholder(): string | null {
+      return screen.getByRole("textbox").getAttribute("placeholder");
+    },
+    queryByText(text: string | RegExp) {
+      return within(root()).queryByText(text);
     },
     queryByTestId(id: string) {
       return within(root()).queryByTestId(id);
@@ -97,6 +111,12 @@ describe("AddSimulationFlow — SV-48 movie path", () => {
     vi.spyOn(api, "movieDetail").mockResolvedValue(movieDetail);
 
     const flow = renderFlow({ mediaType: "movie" });
+    // The search screen itself must read as a film picker, not a show
+    // picker — this is the copy the render test originally missed, since
+    // it only asserted on the season-picker testid past this point.
+    expect(flow.header()).toBe("Simulate a film");
+    expect(flow.placeholder()).toBe("Film name…");
+
     await flow.search("pan's labyrinth");
     await flow.pick({ tmdbId: 1417, title: "Pan's Labyrinth" });
 
@@ -104,6 +124,14 @@ describe("AddSimulationFlow — SV-48 movie path", () => {
     expect(flow.queryByTestId("season-picker")).toBeNull();
     expect(flow.queryByTestId("episode-list")).toBeNull();
     expect(api.movieDetail).toHaveBeenCalledWith(1417);
+
+    // Never resolves — pins the running step's copy at "fetching", where the
+    // show-only "N/M episodes" and per-item "E1" chip used to leak through.
+    vi.spyOn(api, "fetchMediaSubtitles").mockReturnValue(new Promise(() => {}));
+    await flow.startRun();
+    expect(flow.queryByText("Fetching the film's subtitles")).toBeTruthy();
+    expect(flow.queryByText(/\d+\/\d+ episodes?/)).toBeNull();
+    expect(flow.queryByText("E1")).toBeNull();
   });
 
   it("a series still stops at the season picker", async () => {
@@ -129,10 +157,25 @@ describe("AddSimulationFlow — SV-48 movie path", () => {
     vi.spyOn(api, "mediaSeason").mockResolvedValue(season);
 
     const flow = renderFlow({ mediaType: "tv" });
+    // Symmetry check for the copy fixed above — TV must keep its own
+    // wording exactly as it was, not just "not say film".
+    expect(flow.header()).toBe("Simulate a show");
+    expect(flow.placeholder()).toBe("Show name…");
+
     await flow.search("go! live your way");
     await flow.pick({ tmdbId: 90953, title: "Go! Live Your Way" });
 
     expect(flow.getByTestId("season-picker")).toBeTruthy();
     expect(api.mediaSeason).toHaveBeenCalledWith(90953, 1);
+
+    // The season fixture above has exactly one episode, so this pins the
+    // singular "1/1 episode" (no trailing "s") and the "E1" chip — both of
+    // which must survive unchanged now that the same JSX is media-aware.
+    vi.spyOn(api, "fetchMediaSubtitles").mockReturnValue(new Promise(() => {}));
+    await flow.startRun();
+    // done stays 0 while the mocked fetch never resolves — still enough to
+    // pin the singular "episode" (no trailing "s") and the "E1" chip.
+    expect(flow.queryByText("Fetching subtitles — 0/1 episode")).toBeTruthy();
+    expect(flow.queryByText("E1")).toBeTruthy();
   });
 });
