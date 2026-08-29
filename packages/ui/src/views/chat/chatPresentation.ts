@@ -1,0 +1,80 @@
+// Presentation helpers for the scene views.
+//
+// Pulled out of the .tsx because `packages/ui`'s vitest only collects
+// `*.test.ts` — a component file is never tested, so anything with a decision
+// in it has to live here. (sv-48's MediaPage.test.ts established the pattern.)
+
+import type { GlossWord } from "../../lib/types";
+import type { SceneState, TranscriptLine } from "../../lib/chat/types";
+import { NARRATOR, PLAYER } from "../../lib/chat/types";
+
+/** Who a line should be attributed to on screen. */
+export function speakerName(scene: SceneState | null, line: TranscriptLine): string {
+  if (line.speaker === PLAYER) return "You";
+  if (line.speaker === NARRATOR) return "";
+  return scene?.brief.cast.find((c) => c.id === line.speaker)?.name ?? line.speaker;
+}
+
+export type LineTone = "player" | "narration" | "speech";
+
+export function toneOf(line: TranscriptLine): LineTone {
+  if (line.speaker === PLAYER) return "player";
+  if (line.speaker === NARRATOR || line.say.trim() === "") return "narration";
+  return "speech";
+}
+
+/** Split a line into tappable words and the punctuation between them.
+ *
+ *  Kept as one pass so the rendered text is exactly the original — a
+ *  reconstruction that drops a comma reads as a typo in the target language,
+ *  which is the last place to introduce one. */
+export interface Token {
+  text: string;
+  word: boolean;
+}
+
+export function tokenize(line: string): Token[] {
+  const out: Token[] = [];
+  const re = /[\p{L}\p{N}'’-]+/gu;
+  let last = 0;
+  for (const m of line.matchAll(re)) {
+    if (m.index > last) out.push({ text: line.slice(last, m.index), word: false });
+    out.push({ text: m[0], word: true });
+    last = m.index + m[0].length;
+  }
+  if (last < line.length) out.push({ text: line.slice(last), word: false });
+  return out;
+}
+
+/** The gloss for one surface in a line, if the server offered one.
+ *
+ *  Matched case-insensitively on the echoed `word`, which is why /v2/gloss
+ *  echoes it verbatim — no ordering assumptions. */
+export function glossFor(words: GlossWord[] | undefined, surface: string): GlossWord | undefined {
+  const want = surface.toLowerCase();
+  return words?.find((w) => w.word.toLowerCase() === want);
+}
+
+/** Should this word carry a visible label without being asked?
+ *
+ *  Only when the learner turned auto-glossing on AND the server actually
+ *  returned a label AND it did not decide the word was known. */
+export function autoGlossed(word: GlossWord | undefined, autoGloss: boolean): boolean {
+  return autoGloss && !!word?.gloss && word.skip === undefined;
+}
+
+/** Progress through the scene's word plan, for a quiet indicator. */
+export function coverageLabel(scene: SceneState | null): string {
+  if (!scene || scene.coverage.planned.length === 0) return "";
+  const done = Object.keys(scene.coverage.surfaced).length;
+  return `${done}/${scene.coverage.planned.length} words`;
+}
+
+/** Whether the composer should offer to speak rather than type.
+ *
+ *  Speech only. A non-verbal action is written in the narration language and
+ *  is not target-language production, so transcribing it would garble
+ *  "I hand over my passport" into dialogue. */
+export function canSpeak(mode: "speech" | "action", sttAvailable: boolean): boolean {
+  return mode === "speech" && sttAvailable;
+}

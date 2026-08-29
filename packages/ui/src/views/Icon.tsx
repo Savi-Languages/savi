@@ -125,6 +125,10 @@ const ICONS = {
       <rect x="4" y="4" width="2.5" height="16" rx="1" fill="currentColor" stroke="none" />
     </>
   ),
+  /** Situation practice (SV-10): a speech bubble. */
+  speech: (
+    <path d="M21 12a8 8 0 0 1-11.6 7.1L4 21l1.9-5.4A8 8 0 1 1 21 12z" />
+  ),
   "skip-forward": (
     <>
       <path d="M5 5v14a.5.5 0 0 0 .8.4L16 12.4a.5.5 0 0 0 0-.8l-10.2-7a.5.5 0 0 0-.8.4z" fill="currentColor" stroke="none" />

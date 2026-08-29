@@ -124,7 +124,21 @@ function endHold(): void {
  * the utterance's own events, with `error`/`end` covering the cases where it
  * never sounds at all (no voice, muted, cancelled).
  */
-export function speak(text: string, lang: string): void {
+/** Per-utterance voice shaping (SV-10).
+ *
+ *  A scene can have several characters, and on most platforms there is exactly
+ *  one voice for a given language — so telling them apart has to come from
+ *  pitch and rate. Optional and additive: every existing caller is unchanged. */
+export interface SpeakOptions {
+  /** Prefer this specific voice by name, when the platform has it. */
+  voiceName?: string;
+  /** 0–2, default 1. */
+  pitch?: number;
+  /** 0.1–10, default 1. */
+  rate?: number;
+}
+
+export function speak(text: string, lang: string, options?: SpeakOptions): void {
   const s = speech();
   if (!s || !text.trim() || !speechAvailable()) return;
   try {
@@ -139,10 +153,22 @@ export function speak(text: string, lang: string): void {
     if (voiceStatus(lang) === "missing") return;
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = lang;
-    const voice = pickVoice(s.getVoices() as unknown as VoiceLike[], lang);
+    const available = s.getVoices() as unknown as VoiceLike[];
+    const named = options?.voiceName
+      ? available.find((v) => v.name === options.voiceName)
+      : undefined;
+    const voice = named ?? pickVoice(available, lang);
     if (voice) {
       // The picked voice is one of the real objects from getVoices().
       utterance.voice = voice as unknown as SpeechSynthesisVoice;
+    }
+    // Clamped rather than trusted: a rate of 0 is silence and the spec throws
+    // outside its range, which would take the whole beat down with it.
+    if (options?.pitch !== undefined) {
+      utterance.pitch = Math.min(2, Math.max(0, options.pitch));
+    }
+    if (options?.rate !== undefined) {
+      utterance.rate = Math.min(4, Math.max(0.5, options.rate));
     }
     // Held from `speak` rather than from `onstart`: the gap before speech
     // actually begins is when the tap is listening and we are about to talk.

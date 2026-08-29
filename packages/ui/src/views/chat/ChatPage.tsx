@@ -1,0 +1,216 @@
+// Situation practice (SV-10) — the route host.
+//
+// Thin by design: the scene loop is a pure function over injected ports
+// (`lib/chat/`), and this only decides which of four screens is showing —
+// disclosure, setup, the scene, or the debrief.
+
+import { useEffect, useState } from "react";
+import PageHeader from "../PageHeader";
+import { describeError } from "../../lib/api";
+import { api } from "../../lib/instances";
+import { loadChatConsent, useChatConsent } from "../../lib/chat/chatConsent";
+import { useChatSettings } from "../../lib/chat/settings";
+import { useChatScene } from "../../lib/chat/useChatScene";
+import { cloudLlm } from "../../lib/chat/llm";
+import { buildCorrectionPrompt, parseCorrection } from "../../lib/chat/prompt/correction";
+import type { Correction } from "../../lib/chat/prompt/correction";
+import type { TargetWord } from "../../lib/chat/types";
+import { coverageLabel } from "./chatPresentation";
+import ChatComposer from "./ChatComposer";
+import ChatDisclosure from "./ChatDisclosure";
+import SceneDebrief from "./SceneDebrief";
+import SceneSetup from "./SceneSetup";
+import SceneTranscript from "./SceneTranscript";
+
+/** How many due words the planner gets to choose from.
+ *
+ *  Far more than one scene can use, so it can pick words that cohere into a
+ *  situation rather than forcing a scene to contain both "customs officer" and
+ *  "aubergine". ~300 lemma+gloss pairs is 3–4k prompt tokens: comfortably
+ *  inside the smallest context in the provider chain, and prompts are not
+ *  what `maxTokens` caps. */
+const POOL_SIZE = 300;
+
+function languageName(code: string): string {
+  try {
+    return new Intl.DisplayNames(["en"], { type: "language" }).of(code) ?? code;
+  } catch {
+    return code;
+  }
+}
+
+export default function ChatPage({ lang, onBack }: { lang: string; onBack(): void }) {
+  const consent = useChatConsent();
+  const { settings, nativeLanguage } = useChatSettings(api);
+  const [pool, setPool] = useState<TargetWord[] | null>(null);
+  const [poolError, setPoolError] = useState<string | null>(null);
+  const [correction, setCorrection] = useState<Correction | null>(null);
+  const [sttAvailable, setSttAvailable] = useState(true);
+
+  const langNames = {
+    targetLangName: languageName(lang),
+    narrationLangName: settings.narrationInTarget
+      ? languageName(lang)
+      : languageName(nativeLanguage),
+    glossLang: nativeLanguage,
+  };
+
+  const chat = useChatScene(settings, langNames);
+
+  useEffect(() => {
+    void loadChatConsent(api);
+  }, []);
+
+  // Warm the projection while the learner reads the setup screen, so the first
+  // gloss of the first beat never absorbs a cold fold.
+  useEffect(() => {
+    if (consent.status !== "accepted" || !lang) return;
+    void api.warmWords(lang).catch(() => {});
+  }, [consent.status, lang]);
+
+  useEffect(() => {
+    if (consent.status !== "accepted" || !lang) return;
+    let alive = true;
+    // Both directions: the planner wants to know which words the learner needs
+    // to UNDERSTAND and which to be pushed to SAY.
+    Promise.all([
+      api.getReviewSession(lang, POOL_SIZE, "production"),
+      api.getReviewSession(lang, POOL_SIZE, "comprehension"),
+    ])
+      .then(([production, comprehension]) => {
+        if (!alive) return;
+        const seen = new Set<string>();
+        const words: TargetWord[] = [];
+        for (const [session, direction] of [
+          [production, "production"],
+          [comprehension, "comprehension"],
+        ] as const) {
+          for (const card of session.cards) {
+            if (seen.has(card.lemma)) continue;
+            seen.add(card.lemma);
+            words.push({
+              lemma: card.lemma,
+              gloss: card.senses[0]?.gloss ?? "",
+              direction,
+            });
+          }
+        }
+        setPool(words);
+      })
+      .catch((e) => alive && setPoolError(describeError(e)));
+    return () => {
+      alive = false;
+    };
+  }, [consent.status, lang]);
+
+  if (consent.status === "unknown") {
+    return <div className="p-6 text-sm text-muted">Loading…</div>;
+  }
+  if (consent.status === "needed") {
+    return <ChatDisclosure onAccepted={() => void loadChatConsent(api)} />;
+  }
+
+  const askHow = (intent: string) => {
+    if (!chat.scene || intent === "") return;
+    setCorrection(null);
+    cloudLlm(api)
+      .complete(
+        buildCorrectionPrompt({
+          intent,
+          transcript: chat.scene.transcript,
+          targetLangName: langNames.targetLangName,
+          narrationLangName: langNames.narrationLangName,
+        }),
+      )
+      .then((reply) => setCorrection(parseCorrection(reply.text)))
+      .catch(() => {});
+  };
+
+  const plannerInput = {
+    targetLangName: langNames.targetLangName,
+    narrationLangName: langNames.narrationLangName,
+    pool: pool ?? [],
+  };
+
+  if (!chat.scene) {
+    return (
+      <SceneSetup
+        poolSize={pool?.length ?? null}
+        busy={chat.busy}
+        error={chat.error ?? poolError}
+        onBack={onBack}
+        onStart={(request) => void chat.start({ ...plannerInput, request }, lang)}
+      />
+    );
+  }
+
+  return (
+    <div className="mx-auto flex h-full max-w-2xl flex-col gap-4 p-4 md:p-6">
+      <PageHeader
+        title={chat.scene.brief.title}
+        subtitle={chat.scene.brief.goal}
+        onBack={() => {
+          chat.reset();
+          onBack();
+        }}
+        actions={<span className="text-xs tabular-nums text-muted">{coverageLabel(chat.scene)}</span>}
+      />
+
+      {chat.ending ? (
+        <SceneDebrief
+          scene={chat.scene}
+          ending={chat.ending}
+          targetLangName={langNames.targetLangName}
+          narrationLangName={langNames.narrationLangName}
+          busy={chat.busy}
+          onKeepGoing={() => void chat.keepGoing(plannerInput)}
+          onNewScene={chat.reset}
+        />
+      ) : (
+        <>
+          <div className="flex-1 overflow-y-auto">
+            <SceneTranscript
+              scene={chat.scene}
+              beats={chat.beats}
+              glossed={chat.glossed}
+              hideSpeech={!settings.npcTextWithAudio}
+              autoGloss={settings.thresholds.autoGloss}
+              onReplay={chat.say}
+              onReveal={(line, word, gloss) => chat.reveal(line, word, gloss)}
+            />
+            {chat.busy && <p className="mt-3 px-1 text-sm text-muted">…</p>}
+          </div>
+
+          {correction && (
+            <div className="rounded-card border border-accent/40 bg-accent-dim px-3 py-2 text-sm">
+              <p className="text-text">{correction.say}</p>
+              {correction.why !== "" && <p className="mt-0.5 text-xs text-muted">{correction.why}</p>}
+              <button
+                type="button"
+                onClick={() => setCorrection(null)}
+                className="mt-1 text-xs text-muted hover:text-accent"
+              >
+                dismiss
+              </button>
+            </div>
+          )}
+
+          {chat.error !== null && <p className="text-sm text-danger">{chat.error}</p>}
+
+          <ChatComposer
+            lang={lang}
+            busy={chat.busy}
+            sttAvailable={sttAvailable}
+            speakByDefault={settings.speakByDefault}
+            onAct={(act) => {
+              setCorrection(null);
+              void chat.act(act);
+            }}
+            onAskHow={askHow}
+            onSttUnavailable={() => setSttAvailable(false)}
+          />
+        </>
+      )}
+    </div>
+  );
+}

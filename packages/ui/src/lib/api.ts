@@ -559,6 +559,13 @@ export class ApiClient {
     return this.postJson<AiChatResponse>("/v2/ai/chat", body);
   }
 
+  /** Fold this user+language's Level-2 projection now, so the first gloss of
+   *  a scene (or a video) does not pay ~20s for a cold fold. Fire and forget;
+   *  a failure only means the first call is slow. */
+  warmWords(lang: string): Promise<{ ok: boolean }> {
+    return this.postJson<{ ok: boolean }>(`/v2/words/${encodeURIComponent(lang)}/warm`, {});
+  }
+
   /** Transcribe a push-to-talk clip (SV-10).
    *
    *  Posts the `MediaRecorder` Blob as a RAW body rather than as multipart:

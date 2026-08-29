@@ -3,16 +3,18 @@ import { useAppLang } from "../lib/appLang";
 import PageHeader from "./PageHeader";
 import ImmersionStudio from "./ImmersionStudio";
 import WatchingReview from "./WatchingReview";
+import ChatPage from "./chat/ChatPage";
 import ReviewView from "./ReviewView";
 import UrgencyCurve from "./UrgencyCurve";
 import Icon, { type IconName } from "./Icon";
 
-type ReviewOptionId = "watching" | "words" | "immersion";
+type ReviewOptionId = "watching" | "words" | "immersion" | "chat";
 
 const OPTION_ICONS: Record<ReviewOptionId, IconName> = {
   watching: "captions",
   words: "cards",
   immersion: "waveform",
+  chat: "speech",
 };
 
 /** One card style for every review option: icon, title + description, and a
@@ -61,8 +63,13 @@ export default function ReviewPage() {
   if (open === "watching")
     return <WatchingReview onBack={() => setOpen("menu")} />;
 
+  if (open === "chat") return <ChatPage lang={lang} onBack={() => setOpen("menu")} />;
+
   if (open === "words") {
     return <ReviewView embedded onBack={() => setOpen("menu")} />;
+  }
+  if (open === "chat") {
+    return <ChatPage lang={lang} onBack={() => setOpen("menu")} />;
   }
 
   return (
@@ -89,6 +96,12 @@ export default function ReviewPage() {
           title="Keep the language close"
           description="Familiar audio, scene search, connected watching, and optional speaking practice."
           onClick={() => setOpen("immersion")}
+        />
+        <ReviewOption
+          option="chat"
+          title="Situation practice"
+          description="Talk your way through a scene built from the words you owe review on."
+          onClick={() => setOpen("chat")}
         />
       </ul>
     </div>

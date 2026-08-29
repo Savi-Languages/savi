@@ -5,6 +5,7 @@ import { setCondensedPlayback, useCondensedPlayback } from "../lib/condensedPlay
 import { api, daemonApi, queue } from "../lib/instances";
 import NetflixImportSection from "./NetflixImportSection";
 import AiProvidersSection from "./AiProvidersSection";
+import ScenePracticeSection from "./ScenePracticeSection";
 import ApiKeysSection from "./ApiKeysSection";
 import DriveSyncSection from "./DriveSyncSection";
 import PageHeader from "./PageHeader";
@@ -207,6 +208,8 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
       </section>
 
       <TargetSettingsSection />
+      <ScenePracticeSection />
+
       <AiProvidersSection />
 
       <ApiKeysSection />
