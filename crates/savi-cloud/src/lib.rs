@@ -8,6 +8,7 @@
 
 pub mod ai;
 pub mod auth;
+pub mod chat;
 pub mod crypto;
 pub mod deck_cache;
 pub mod drive;
@@ -20,6 +21,7 @@ pub mod lemma_state;
 // Declared BEFORE its callers so the `#[macro_export]` macros resolve during
 // the same compilation unit; `#[macro_export]` puts them at the crate root.
 pub mod logging;
+pub mod objects;
 pub mod opensubs;
 pub mod posters;
 pub mod read_cache;
@@ -84,6 +86,10 @@ pub struct AppState {
     /// credential is per-user (`api_keys` table), so "unconfigured" is a
     /// per-user 412, never a deployment 501.
     pub subs: Arc<dyn opensubs::SubtitleProvider>,
+    /// Object storage for scene transcripts (SV-10); `None` when unconfigured,
+    /// in which case `/v2/chat/sessions` answers 501 and scenes are playable
+    /// but not saved.
+    pub objects: Option<Arc<dyn objects::ObjectStore>>,
     /// Speech-to-text for scene practice (SV-10); `None` when no provider key
     /// is configured, in which case `/v2/ai/transcribe` answers 501 and the
     /// UI falls back to typing.
@@ -240,6 +246,13 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // Push-to-talk speech for scene practice (SV-10). Raw audio body; see
         // stt.rs for why this is a scoped exception to hard constraint #1.
         .route("/v2/ai/transcribe", post(stt::transcribe))
+        // Saved scenes (SV-10): metadata in Postgres, transcript in object
+        // storage. See chat.rs for why the two are split.
+        .route("/v2/chat/sessions", post(chat::post_session).get(chat::get_sessions))
+        .route(
+            "/v2/chat/sessions/{id}",
+            get(chat::get_session).delete(chat::delete_session),
+        )
         // Google Drive token broker (audio sync). The callback is the second
         // UNauthenticated route: it is Google redirecting the user's browser,
         // authenticated by its single-use `state` row instead of a JWT.

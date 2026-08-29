@@ -356,6 +356,30 @@ pub struct ApiKeyRow {
     pub sealed: bool,
 }
 
+/// One row of `chat_sessions` — a saved scene's metadata (SV-10).
+///
+/// The transcript is NOT here: it lives in object storage under
+/// [`Self::object_key`]. This row is what the resume list reads, so it holds
+/// only what a list shows plus enough to reopen the scene.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChatSessionRow {
+    pub id: String,
+    pub lang: String,
+    pub title: String,
+    pub goal: String,
+    /// Comma-joined lemmas the scene planned for.
+    pub target_lemmas: String,
+    /// Comma-joined lemmas that actually surfaced.
+    pub covered_lemmas: String,
+    pub turn_count: i32,
+    /// `None` while the scene is still in play.
+    pub outcome: Option<String>,
+    pub object_key: String,
+    pub started_at_ms: i64,
+    pub ended_at_ms: Option<i64>,
+    pub updated_at_ms: i64,
+}
+
 /// One row of `subtitle_uploads` — a user-uploaded subtitle file cached under
 /// its episode identity (SV-30 follow-up). Raw content by design: re-runs
 /// re-parse with the current analyzer, so lemmatization improvements
@@ -711,6 +735,18 @@ pub trait Store: Send + Sync {
     /// foreign or unknown id.
     async fn api_key_mark_exhausted(&self, user_id: &str, id: &str, until_ms: i64) -> anyhow::Result<()>;
 
+    /// Upsert one saved scene (SV-10). A scene is saved repeatedly as it is
+    /// played, so this replaces rather than inserts.
+    async fn chat_session_put(&self, user_id: &str, row: ChatSessionRow) -> anyhow::Result<()>;
+
+    /// This user's scenes, newest first. `lang` filters when given.
+    async fn chat_sessions(&self, user_id: &str, lang: Option<&str>) -> anyhow::Result<Vec<ChatSessionRow>>;
+
+    async fn chat_session(&self, user_id: &str, id: &str) -> anyhow::Result<Option<ChatSessionRow>>;
+
+    /// `true` when a row was removed. The caller deletes the object too.
+    async fn chat_session_delete(&self, user_id: &str, id: &str) -> anyhow::Result<bool>;
+
     /// REPLACE-upsert one uploaded subtitle file under its episode identity
     /// (user + lang + tmdb + season + episode) — the simulate flow's upload
     /// cache.
@@ -797,6 +833,7 @@ struct Inner {
     posters: HashMap<String, PosterRow>,
     /// (user_id, row) — SV-30 api keys.
     api_keys: Vec<(String, ApiKeyRow)>,
+    chat_sessions: Vec<(String, ChatSessionRow)>,
     /// (user_id, row) — cached subtitle uploads, one per episode identity.
     subtitle_uploads: Vec<(String, SubtitleUploadRow)>,
     /// (user_id, row, genres, gains) — SV-30 simulation results.
@@ -1433,6 +1470,41 @@ impl Store for InMemoryStore {
         Ok(inner.api_keys.len() < before)
     }
 
+    async fn chat_session_put(&self, user_id: &str, row: ChatSessionRow) -> anyhow::Result<()> {
+        let mut inner = self.inner.lock().unwrap();
+        inner.chat_sessions.retain(|(u, r)| !(u == user_id && r.id == row.id));
+        inner.chat_sessions.push((user_id.to_string(), row));
+        Ok(())
+    }
+
+    async fn chat_sessions(&self, user_id: &str, lang: Option<&str>) -> anyhow::Result<Vec<ChatSessionRow>> {
+        let inner = self.inner.lock().unwrap();
+        let mut out: Vec<ChatSessionRow> = inner
+            .chat_sessions
+            .iter()
+            .filter(|(u, r)| u == user_id && lang.is_none_or(|l| r.lang == l))
+            .map(|(_, r)| r.clone())
+            .collect();
+        out.sort_by(|a, b| b.started_at_ms.cmp(&a.started_at_ms).then(a.id.cmp(&b.id)));
+        Ok(out)
+    }
+
+    async fn chat_session(&self, user_id: &str, id: &str) -> anyhow::Result<Option<ChatSessionRow>> {
+        let inner = self.inner.lock().unwrap();
+        Ok(inner
+            .chat_sessions
+            .iter()
+            .find(|(u, r)| u == user_id && r.id == id)
+            .map(|(_, r)| r.clone()))
+    }
+
+    async fn chat_session_delete(&self, user_id: &str, id: &str) -> anyhow::Result<bool> {
+        let mut inner = self.inner.lock().unwrap();
+        let before = inner.chat_sessions.len();
+        inner.chat_sessions.retain(|(u, r)| !(u == user_id && r.id == id));
+        Ok(inner.chat_sessions.len() < before)
+    }
+
     async fn api_key_mark_exhausted(&self, user_id: &str, id: &str, until_ms: i64) -> anyhow::Result<()> {
         let mut inner = self.inner.lock().unwrap();
         for (u, row) in inner.api_keys.iter_mut() {
@@ -1653,6 +1725,12 @@ const MIGRATIONS: &[(&str, &str)] = &[
     (
         "0022_api_keys_model.sql",
         include_str!("../migrations/0022_api_keys_model.sql"),
+    ),
+    // Saved situation-practice scenes (SV-10). Metadata only — the transcript
+    // lives in object storage; see the file for why this is not an event table.
+    (
+        "0023_chat_sessions.sql",
+        include_str!("../migrations/0023_chat_sessions.sql"),
     ),
 ];
 
@@ -3495,6 +3573,92 @@ mod pg {
             Ok(())
         }
 
+        async fn chat_session_put(&self, user_id: &str, row: ChatSessionRow) -> anyhow::Result<()> {
+            self.deallocate_all().await?;
+            // Upsert: a scene is saved repeatedly as it is played, so every
+            // save after the first would otherwise collide on the primary key.
+            sqlx::query(
+                "INSERT INTO chat_sessions
+                   (id, user_id, lang, title, goal, target_lemmas, covered_lemmas,
+                    turn_count, outcome, object_key, started_at_ms, ended_at_ms, updated_at_ms)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+                 ON CONFLICT (id) DO UPDATE SET
+                   title = EXCLUDED.title,
+                   goal = EXCLUDED.goal,
+                   target_lemmas = EXCLUDED.target_lemmas,
+                   covered_lemmas = EXCLUDED.covered_lemmas,
+                   turn_count = EXCLUDED.turn_count,
+                   outcome = EXCLUDED.outcome,
+                   ended_at_ms = EXCLUDED.ended_at_ms,
+                   updated_at_ms = EXCLUDED.updated_at_ms
+                 WHERE chat_sessions.user_id = EXCLUDED.user_id",
+            )
+            .bind(&row.id)
+            .bind(user_id)
+            .bind(&row.lang)
+            .bind(&row.title)
+            .bind(&row.goal)
+            .bind(&row.target_lemmas)
+            .bind(&row.covered_lemmas)
+            .bind(row.turn_count)
+            .bind(&row.outcome)
+            .bind(&row.object_key)
+            .bind(row.started_at_ms)
+            .bind(row.ended_at_ms)
+            .bind(row.updated_at_ms)
+            .execute(&self.pool)
+            .await?;
+            Ok(())
+        }
+
+        async fn chat_sessions(
+            &self,
+            user_id: &str,
+            lang: Option<&str>,
+        ) -> anyhow::Result<Vec<ChatSessionRow>> {
+            self.deallocate_all().await?;
+            let rows = sqlx::query(
+                "SELECT id, lang, title, goal, target_lemmas, covered_lemmas, turn_count,
+                        outcome, object_key, started_at_ms, ended_at_ms, updated_at_ms
+                 FROM chat_sessions
+                 WHERE user_id = $1 AND ($2::text IS NULL OR lang = $2)
+                 ORDER BY started_at_ms DESC, id ASC",
+            )
+            .bind(user_id)
+            .bind(lang)
+            .fetch_all(&self.pool)
+            .await?;
+            Ok(rows.iter().map(row_to_chat_session).collect())
+        }
+
+        async fn chat_session(
+            &self,
+            user_id: &str,
+            id: &str,
+        ) -> anyhow::Result<Option<ChatSessionRow>> {
+            self.deallocate_all().await?;
+            let row = sqlx::query(
+                "SELECT id, lang, title, goal, target_lemmas, covered_lemmas, turn_count,
+                        outcome, object_key, started_at_ms, ended_at_ms, updated_at_ms
+                 FROM chat_sessions WHERE user_id = $1 AND id = $2",
+            )
+            .bind(user_id)
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?;
+            Ok(row.as_ref().map(row_to_chat_session))
+        }
+
+        async fn chat_session_delete(&self, user_id: &str, id: &str) -> anyhow::Result<bool> {
+            self.deallocate_all().await?;
+            let res = sqlx::query("DELETE FROM chat_sessions WHERE user_id = $1 AND id = $2")
+                .bind(user_id)
+                .bind(id)
+                .execute(&self.pool)
+                .await?;
+            Ok(res.rows_affected() > 0)
+        }
+
         async fn api_key_delete(&self, user_id: &str, id: &str) -> anyhow::Result<bool> {
             self.deallocate_all().await?;
             let res = sqlx::query("DELETE FROM api_keys WHERE user_id = $1 AND id = $2")
@@ -3812,6 +3976,23 @@ mod pg {
             watch_glossed: row.get("watch_glossed"),
             sim_days: row.get("sim_days"),
             created_at_ms: row.get("created_at_ms"),
+        }
+    }
+
+    fn row_to_chat_session(row: &PgRow) -> ChatSessionRow {
+        ChatSessionRow {
+            id: row.get("id"),
+            lang: row.get("lang"),
+            title: row.get("title"),
+            goal: row.get("goal"),
+            target_lemmas: row.get("target_lemmas"),
+            covered_lemmas: row.get("covered_lemmas"),
+            turn_count: row.get("turn_count"),
+            outcome: row.get("outcome"),
+            object_key: row.get("object_key"),
+            started_at_ms: row.get("started_at_ms"),
+            ended_at_ms: row.get("ended_at_ms"),
+            updated_at_ms: row.get("updated_at_ms"),
         }
     }
 

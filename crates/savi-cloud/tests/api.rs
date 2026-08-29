@@ -40,6 +40,7 @@ fn app_sharing(store: Arc<InMemoryStore>) -> (axum::Router, Arc<AppState>) {
         posters: None,
         media: None,
         subs: std::sync::Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
+        objects: None,
         stt: None,
         seal_key: None,
     });
@@ -61,6 +62,7 @@ fn app_with_ai(transport: Arc<dyn savi_cloud::ai::LlmTransport>) -> axum::Router
         posters: None,
         media: None,
         subs: std::sync::Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
+        objects: None,
         stt: None,
         seal_key: None,
     });
@@ -630,6 +632,7 @@ fn poster_app(provider: Arc<FakePosters>) -> axum::Router {
         posters: Some(PosterState::from_parts("test-token", provider)),
         media: None,
         subs: std::sync::Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
+        objects: None,
         stt: None,
         seal_key: None,
     });

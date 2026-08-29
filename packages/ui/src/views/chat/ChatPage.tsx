@@ -135,11 +135,13 @@ export default function ChatPage({ lang, onBack }: { lang: string; onBack(): voi
   if (!chat.scene) {
     return (
       <SceneSetup
+        lang={lang}
         poolSize={pool?.length ?? null}
         busy={chat.busy}
         error={chat.error ?? poolError}
         onBack={onBack}
         onStart={(request) => void chat.start({ ...plannerInput, request }, lang)}
+        onResume={(id) => void chat.resume(id)}
       />
     );
   }

@@ -6,19 +6,45 @@
 // one of the three SDT levers the roadmap is explicit about, so the box is
 // there for the day you want a pharmacy.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import PageHeader from "../PageHeader";
+import { api } from "../../lib/instances";
+import type { ChatSessionSummary } from "../../lib/types";
 
 interface Props {
+  lang: string;
   poolSize: number | null;
   busy: boolean;
   error: string | null;
   onStart(request: string | null): void;
+  onResume(id: string): void;
   onBack(): void;
 }
 
-export default function SceneSetup({ poolSize, busy, error, onStart, onBack }: Props) {
+export default function SceneSetup({
+  lang,
+  poolSize,
+  busy,
+  error,
+  onStart,
+  onResume,
+  onBack,
+}: Props) {
   const [request, setRequest] = useState("");
+  const [recent, setRecent] = useState<ChatSessionSummary[] | null>(null);
+
+  // A missing list is not worth reporting: scenes are still startable, and a
+  // deployment with no object store answers 501 here by design.
+  useEffect(() => {
+    let alive = true;
+    api
+      .listChatSessions(lang)
+      .then((res) => alive && setRecent(res.sessions.slice(0, 5)))
+      .catch(() => alive && setRecent([]));
+    return () => {
+      alive = false;
+    };
+  }, [lang]);
 
   return (
     <div className="mx-auto flex max-w-2xl flex-col gap-6 p-4 md:p-6">
@@ -70,6 +96,73 @@ export default function SceneSetup({ poolSize, busy, error, onStart, onBack }: P
           {busy ? "Setting the scene…" : "Begin"}
         </button>
       </form>
+
+      {recent !== null && recent.length > 0 && (
+        <section className="flex flex-col gap-2">
+          <h2 className="text-sm font-medium text-text">Earlier scenes</h2>
+          <ul className="flex flex-col gap-1.5">
+            {recent.map((session) => (
+              <li key={session.id} className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onResume(session.id)}
+                  disabled={busy}
+                  className="flex min-w-0 flex-1 items-baseline gap-2 rounded-card border border-border bg-surface px-3 py-2 text-left text-sm transition-colors hover:border-accent disabled:opacity-50"
+                >
+                  <span className="truncate text-text">{session.title}</span>
+                  <span className="ml-auto shrink-0 text-xs tabular-nums text-muted">
+                    {session.coveredLemmas.length}/{session.targetLemmas.length} ·{" "}
+                    {session.outcome ?? "unfinished"}
+                  </span>
+                </button>
+                <DeleteSceneButton
+                  id={session.id}
+                  onDeleted={() => setRecent((prev) => prev?.filter((s) => s.id !== session.id) ?? null)}
+                />
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </div>
+  );
+}
+
+/** Two-click delete, the house idiom — no modals. */
+function DeleteSceneButton({ id, onDeleted }: { id: string; onDeleted(): void }) {
+  const [armed, setArmed] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!armed) return;
+    const t = window.setTimeout(() => setArmed(false), 4000);
+    return () => window.clearTimeout(t);
+  }, [armed]);
+
+  return (
+    <button
+      type="button"
+      disabled={busy}
+      onClick={() => {
+        if (!armed) {
+          setArmed(true);
+          return;
+        }
+        setBusy(true);
+        api
+          .deleteChatSession(id)
+          .then(onDeleted)
+          .catch(() => setBusy(false));
+      }}
+      title="Delete this scene and its transcript"
+      className={
+        "shrink-0 rounded-md border px-2 py-1 text-xs transition-colors " +
+        (armed
+          ? "border-danger bg-danger/10 text-danger"
+          : "border-border text-muted hover:border-danger hover:text-danger")
+      }
+    >
+      {busy ? "…" : armed ? "really?" : "remove"}
+    </button>
   );
 }

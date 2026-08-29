@@ -99,6 +99,10 @@ async fn main() -> anyhow::Result<()> {
     // SV-10: push-to-talk speech for scene practice. Absent is supported —
     // the route 501s and the UI falls back to typing.
     let stt = savi_cloud::stt::SttState::from_env();
+    // SV-10 scene transcripts. Absent is supported: scenes are playable, just
+    // not saved, and /v2/chat/sessions answers 501.
+    let objects = savi_cloud::objects::SupabaseObjectStore::from_env()
+        .map(|s| std::sync::Arc::new(s) as std::sync::Arc<dyn savi_cloud::objects::ObjectStore>);
     let state = Arc::new(AppState {
         store,
         deck_cache: Default::default(),
@@ -111,6 +115,7 @@ async fn main() -> anyhow::Result<()> {
         posters,
         media,
         subs,
+        objects,
         stt,
         seal_key,
     });

@@ -36,6 +36,7 @@ fn app_full(
         posters,
         media,
         subs,
+        objects: None,
         stt: None,
         seal_key: None,
     });

@@ -6,6 +6,8 @@
 
 import type {
   AiChatMessage,
+  ChatSessionDetail,
+  ChatSessionSummary,
   TranscribeResponse,
   AiChatResponse,
   GlossResponse,
@@ -557,6 +559,29 @@ export class ApiClient {
     profile?: "fast" | "quality";
   }): Promise<AiChatResponse> {
     return this.postJson<AiChatResponse>("/v2/ai/chat", body);
+  }
+
+  /** Save (or replace) one scene. Metadata lands in Postgres; the transcript
+   *  goes to object storage. `501` when the deployment has no object store —
+   *  scenes are still playable, just not saved. */
+  saveChatSession(body: Record<string, unknown>): Promise<ChatSessionSummary> {
+    return this.postJson<ChatSessionSummary>("/v2/chat/sessions", body);
+  }
+
+  /** The resume list — metadata only, newest first. */
+  listChatSessions(lang?: string): Promise<{ sessions: ChatSessionSummary[] }> {
+    const q = lang ? `?${new URLSearchParams({ lang }).toString()}` : "";
+    return this.getJson<{ sessions: ChatSessionSummary[] }>(`/v2/chat/sessions${q}`);
+  }
+
+  /** One scene with its transcript, for reopening it. */
+  getChatSession(id: string): Promise<ChatSessionDetail> {
+    return this.getJson<ChatSessionDetail>(`/v2/chat/sessions/${encodeURIComponent(id)}`);
+  }
+
+  /** Remove a scene AND its transcript. */
+  deleteChatSession(id: string): Promise<{ ok: boolean }> {
+    return this.deleteJson<{ ok: boolean }>(`/v2/chat/sessions/${encodeURIComponent(id)}`);
   }
 
   /** Fold this user+language's Level-2 projection now, so the first gloss of

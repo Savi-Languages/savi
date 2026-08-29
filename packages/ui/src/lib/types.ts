@@ -408,6 +408,26 @@ export interface AiChatResponse {
   truncated: boolean;
 }
 
+/** A saved scene's metadata (SV-10) — no transcript; see `getChatSession`. */
+export interface ChatSessionSummary {
+  id: string;
+  lang: string;
+  title: string;
+  goal: string;
+  targetLemmas: string[];
+  coveredLemmas: string[];
+  turnCount: number;
+  outcome: "succeeded" | "failed" | "abandoned" | null;
+  startedAtMs: number;
+  endedAtMs: number | null;
+  updatedAtMs: number;
+}
+
+export interface ChatSessionDetail extends ChatSessionSummary {
+  /** `null` when the stored transcript is missing — a row can outlive it. */
+  transcript: unknown | null;
+}
+
 export interface TranscribeResponse {
   /** The words heard. Empty when the clip held no speech — a real answer. */
   text: string;

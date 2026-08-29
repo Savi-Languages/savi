@@ -15,6 +15,7 @@ import { cloudGloss } from "./gloss";
 import { cloudLlm } from "./llm";
 import { npcHeardPayload, npcReadPayload, playerSpokenPayloads, tapGlossPayload } from "./events";
 import { visibleLemmas } from "./echo";
+import { fromSaveBody, shouldSave, toSaveBody } from "./persistence";
 import type { PlannerInput } from "./prompt/planner";
 import { applyTurn, continueScene, planScene, steer } from "./scene";
 import type { Ending } from "./scene";
@@ -33,6 +34,7 @@ export interface UseChatScene {
   start(input: PlannerInput, lang: string): Promise<void>;
   act(act: LearnerAct): Promise<void>;
   keepGoing(input: Omit<PlannerInput, "previous">): Promise<void>;
+  resume(id: string): Promise<void>;
   say(line: TranscriptLine): void;
   reveal(line: TranscriptLine, word: string, gloss: string): void;
   reset(): void;
@@ -109,6 +111,24 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
     [settings.npcTextWithAudio, settings.voiceOut, voices],
   );
 
+  /** Write the scene back.
+   *
+   *  Never awaited by the caller and never surfaced as an error: a scene that
+   *  refuses to continue because a save failed would be a worse outcome than
+   *  losing the save, and a deployment with no object store answers 501 here
+   *  by design. */
+  const save = useCallback(
+    (state: SceneState, glosses: Record<string, GlossWord[]>, ended: boolean) => {
+      if (!shouldSave(state.turn, ended)) return;
+      void api
+        .saveChatSession(
+          toSaveBody(state, glosses, ended ? Date.now() : null) as unknown as Record<string, unknown>,
+        )
+        .catch(() => {});
+    },
+    [],
+  );
+
   const start = useCallback(
     async (input: PlannerInput, lang: string) => {
       setBusy(true);
@@ -124,13 +144,17 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
         setScene(next);
         setBeats(next.transcript);
         setGlossed({});
+        // Saved at turn 0 so an abandoned scene still appears in the list —
+        // "I started something and walked away" is worth being able to
+        // return to.
+        save(next, {}, false);
       } catch (e) {
         setError(describeError(e));
       } finally {
         setBusy(false);
       }
     },
-    [ports],
+    [ports, save],
   );
 
   const act = useCallback(
@@ -169,13 +193,15 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
             queue.enqueue("heardText", payload);
           }
         }
+        const merged = { ...glossed, ...result.glossed };
+        save(result.state, merged, result.ending !== null);
       } catch (e) {
         setError(describeError(e));
       } finally {
         setBusy(false);
       }
     },
-    [scene, busy, turnSettings, ports, land, glossed],
+    [scene, busy, turnSettings, ports, land, glossed, save],
   );
 
   const keepGoing = useCallback(
@@ -211,6 +237,28 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
     [scene],
   );
 
+  const resume = useCallback(async (id: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const detail = await api.getChatSession(id);
+      const restored = fromSaveBody(detail.transcript as Parameters<typeof fromSaveBody>[0]);
+      if (!restored) {
+        setError("That scene can't be reopened — its transcript is missing.");
+        return;
+      }
+      setScene(restored.scene);
+      setBeats(restored.scene.transcript);
+      setGlossed(restored.glossed);
+      setEnding(null);
+      revealed.current = [];
+    } catch (e) {
+      setError(describeError(e));
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
   const reset = useCallback(() => {
     stopSpeaking();
     setScene(null);
@@ -221,7 +269,21 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
     revealed.current = [];
   }, []);
 
-  return { scene, beats, glossed, busy, error, ending, start, act, keepGoing, say, reveal, reset };
+  return {
+    scene,
+    beats,
+    glossed,
+    busy,
+    error,
+    ending,
+    start,
+    act,
+    keepGoing,
+    resume,
+    say,
+    reveal,
+    reset,
+  };
 }
 
 /** Words the scene still wants — surfaced for the UI's own steering hints. */

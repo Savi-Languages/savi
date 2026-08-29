@@ -31,6 +31,7 @@ fn app(ai: Option<Arc<AiState>>) -> axum::Router {
         posters: None,
         media: None,
         subs: std::sync::Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
+        objects: None,
         stt: None,
         seal_key: None,
     });
@@ -64,6 +65,7 @@ fn app_byok(fake: Arc<FakeLlm>, savi_chat: Vec<ChatProvider>, savi_deepl: Vec<St
         posters: None,
         media: None,
         subs: std::sync::Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
+        objects: None,
         stt: None,
         seal_key: Some(Arc::new(
             savi_cloud::crypto::TokenKey::from_base64_named(&secret, "SAVI_KEY_SEAL_SECRET").unwrap(),
