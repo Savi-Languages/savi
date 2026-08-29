@@ -56,6 +56,7 @@ fn harness() -> Harness {
         posters: None,
         media: None,
         subs: std::sync::Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
+        seal_key: None,
     });
     Harness { app: build_router(state), store, google }
 }
@@ -73,6 +74,7 @@ fn unconfigured_app() -> axum::Router {
         posters: None,
         media: None,
         subs: std::sync::Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
+        seal_key: None,
     });
     build_router(state)
 }

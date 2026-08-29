@@ -1,8 +1,11 @@
 //! `/v2/api-keys` CRUD over the in-memory store (SV-30).
 //!
-//! These are the USER'S own third-party keys (OpenSubtitles today) — raw key
+//! These are the USER'S own third-party keys. For OpenSubtitles, raw key
 //! readback to the owner is deliberate (the extension's subtitle fallback
 //! consumes it), unlike Savi's own provider keys which never leave the server.
+//! For LLM providers (SV-10's bring-your-own-key) the opposite holds: the
+//! CLOUD spends them, so they are sealed at rest and only ever read back
+//! masked. Both classes share this table and these routes.
 
 use std::sync::Arc;
 
@@ -31,6 +34,30 @@ fn app() -> axum::Router {
         posters: None,
         media: None,
         subs: std::sync::Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
+        seal_key: None,
+    });
+    build_router(state)
+}
+
+/// As [`app`], but with `SAVI_KEY_SEAL_SECRET` configured — the deployment
+/// shape where a user may store their own LLM provider keys.
+fn app_with_seal() -> axum::Router {
+    use base64::Engine as _;
+    let secret = base64::engine::general_purpose::STANDARD.encode([5u8; 32]);
+    let state = Arc::new(AppState {
+        store: Arc::new(InMemoryStore::default()),
+        deck_cache: Default::default(),
+        distribution_cache: Default::default(),
+        analyzers: AnalyzerRegistry::new(),
+        auth: Auth::Dev,
+        drive: None,
+        ai: None,
+        posters: None,
+        media: None,
+        subs: std::sync::Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
+        seal_key: Some(Arc::new(
+            savi_cloud::crypto::TokenKey::from_base64_named(&secret, "SAVI_KEY_SEAL_SECRET").unwrap(),
+        )),
     });
     build_router(state)
 }
@@ -169,4 +196,69 @@ async fn add_validates_provider_key_and_label() {
 async fn delete_of_unknown_key_is_404() {
     let (status, _) = send(&app(), req("DELETE", "/v2/api-keys/nope", "leon", None)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+// ── SV-10: the user's own LLM provider keys ──────────────────────────────────
+
+#[tokio::test]
+async fn llm_provider_key_is_never_readable_after_storing() {
+    let app = app_with_seal();
+    const RAW: &str = "sk-ant-api03-supersecret-value";
+
+    let (status, created) = send(&app, req("POST", "/v2/api-keys", "leon", Some(add_key("anthropic", RAW, "personal")))).await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    assert_eq!(created["masked"], true);
+    assert_ne!(created["key"], RAW, "POST must not echo the raw key back");
+
+    let (status, listed) = send(&app, req("GET", "/v2/api-keys", "leon", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    let body = listed.to_string();
+    assert!(!body.contains(RAW), "the raw key must never appear in a response: {body}");
+    assert!(!body.contains("supersecret"), "not even a fragment of it: {body}");
+    assert_eq!(listed["keys"][0]["masked"], true);
+    assert_eq!(listed["keys"][0]["provider"], "anthropic");
+    assert_eq!(listed["keys"][0]["label"], "personal");
+}
+
+#[tokio::test]
+async fn opensubtitles_keys_still_read_back_raw() {
+    // The whole point of the split: the client spends this one, so masking it
+    // would break the extension's subtitle fallback.
+    let app = app_with_seal();
+    let (_, created) = send(&app, req("POST", "/v2/api-keys", "leon", Some(add_key("opensubtitles", "os-raw-123456", "x")))).await;
+    assert_eq!(created["key"], "os-raw-123456");
+    assert_eq!(created["masked"], false);
+
+    let (_, listed) = send(&app, req("GET", "/v2/api-keys?provider=opensubtitles", "leon", None)).await;
+    assert_eq!(listed["keys"][0]["key"], "os-raw-123456");
+}
+
+#[tokio::test]
+async fn storing_an_llm_key_without_a_sealing_secret_is_501_not_plaintext() {
+    // `app()` has no seal_key. Refusing is the only safe answer — a silent
+    // plaintext fallback would put a billing credential in the clear.
+    let (status, body) = send(&app(), req("POST", "/v2/api-keys", "leon", Some(add_key("openai", "sk-openai-abc123", "x")))).await;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{body}");
+
+    let (_, listed) = send(&app(), req("GET", "/v2/api-keys", "leon", None)).await;
+    assert_eq!(listed["keys"].as_array().map(Vec::len), Some(0), "nothing may be stored");
+}
+
+#[tokio::test]
+async fn every_llm_provider_in_the_chain_is_accepted() {
+    let app = app_with_seal();
+    for provider in ["openrouter", "gemini", "groq", "cerebras", "openai", "anthropic", "deepl"] {
+        let (status, body) =
+            send(&app, req("POST", "/v2/api-keys", "leon", Some(add_key(provider, "some-key-value-123", "x")))).await;
+        assert_eq!(status, StatusCode::OK, "{provider} rejected: {body}");
+        assert_eq!(body["masked"], true, "{provider} must be sealed");
+    }
+}
+
+#[tokio::test]
+async fn sealed_keys_stay_user_isolated() {
+    let app = app_with_seal();
+    send(&app, req("POST", "/v2/api-keys", "leon", Some(add_key("anthropic", "sk-ant-leon-key", "x")))).await;
+    let (_, listed) = send(&app, req("GET", "/v2/api-keys", "khalifa", None)).await;
+    assert_eq!(listed["keys"].as_array().map(Vec::len), Some(0));
 }

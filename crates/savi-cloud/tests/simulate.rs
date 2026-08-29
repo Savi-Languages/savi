@@ -39,6 +39,7 @@ fn app_with_store(store: Arc<InMemoryStore>) -> axum::Router {
         posters: None,
         media: None,
         subs,
+        seal_key: None,
     });
     build_router(state)
 }
@@ -64,6 +65,7 @@ fn app_with_meta() -> axum::Router {
         posters: None,
         media: Some(media),
         subs,
+        seal_key: None,
     });
     build_router(state)
 }

@@ -2,7 +2,7 @@
 
 > New here? See the [concepts primer](../README.md).
 
-> The user's own third-party API keys (SV-30) — OpenSubtitles today. Returns the **raw keys**: they are the user's own credentials, roamed to the user's own clients (the extension's subtitle fallback consumes one client-side).
+> The user's own third-party API keys — OpenSubtitles (SV-30) and their own LLM provider keys (SV-10). OpenSubtitles keys come back **raw**, because the client is what spends them; LLM keys come back **masked**, because the cloud is.
 
 - **Surface:** cloud (savi-cloud)
 - **Auth:** Supabase JWT as `Authorization: Bearer <jwt>`
@@ -12,7 +12,7 @@
 
 | Query | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `provider` | string | no | Filter to one provider (`opensubtitles`). Omitted = all. |
+| `provider` | string | no | Filter to one provider (`opensubtitles`, `anthropic`, `openai`, `openrouter`, `gemini`, `groq`, `cerebras`, `deepl`). Omitted = all. |
 
 ## Response
 
@@ -28,9 +28,19 @@
       "id": "0d9b2f68-…",
       "provider": "opensubtitles",
       "key": "abcd1234efgh",
+      "masked": false,
       "label": "personal",
       "exhaustedUntilMs": 0,
       "createdAtMs": 1785312000000
+    },
+    {
+      "id": "7c41ab90-…",
+      "provider": "anthropic",
+      "key": "••••3f9a",
+      "masked": true,
+      "label": "personal",
+      "exhaustedUntilMs": 0,
+      "createdAtMs": 1785398400000
     }
   ]
 }
@@ -38,14 +48,15 @@
 
 | Field | Notes |
 | --- | --- |
-| `key` | The raw key, verbatim. Deliberate — see Behaviour. |
+| `key` | The raw key when `masked` is false; a hint like `••••3f9a` when true. |
+| `masked` | `true` for LLM providers, whose value the cloud spends and never returns. The hint is derived from the **ciphertext**, so it is stable per row and tells two keys apart without being part of either. |
 | `exhaustedUntilMs` | `0` = usable. Otherwise the key hit its provider quota and the subtitle fetch path skips it until this UTC instant (OpenSubtitles resets at UTC midnight). |
 
 ## Behaviour
 
 - **Oldest first** — the same order the subtitle fetch path rotates through, so the list reads as "which key is tried first".
 - **Raw key readback is not a hard-constraint-#4 violation.** That rule covers SAVI'S provider keys (LLM/DeepL/TMDB — env-only, never leave the server). These are keys the *user* holds with a third-party service, stored so their own clients can use them — the exact posture the old `openSubtitlesApiKey` roaming setting had, now with multiple keys and quota state per key.
-- The UI masks keys in the settings list; masking is presentation, not protection.
+- **Who spends the key decides whether it comes back.** OpenSubtitles is spent *client-side* (the extension's subtitle fallback), so masking it would break the feature — there, masking is presentation, not protection. An LLM key is spent *server-side*: the cloud runs the provider chain, so returning the value would widen its blast radius for nothing. Those are sealed at rest and only ever answered masked, and there is no endpoint anywhere that reveals one after it is stored. Replacing a key means adding a new one and deleting the old.
 
 ## Related
 

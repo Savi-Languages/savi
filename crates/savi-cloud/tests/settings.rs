@@ -28,6 +28,7 @@ fn app() -> axum::Router {
         posters: None,
         media: None,
         subs: std::sync::Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
+        seal_key: None,
     });
     build_router(state)
 }

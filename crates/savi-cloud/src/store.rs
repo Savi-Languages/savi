@@ -323,21 +323,32 @@ pub struct OauthStateRow {
 pub const OAUTH_STATE_TTL_MS: i64 = 10 * 60 * 1000;
 
 /// One row of `api_keys` — a USER-supplied third-party key (SV-30;
-/// OpenSubtitles today). Stored plaintext by design: it is the user's own
-/// consumer credential, handed back to their own clients verbatim (the
-/// extension's subtitle fallback consumes it) — nothing like Savi's own
-/// provider keys, which are env-only and never leave the server.
+/// OpenSubtitles and, since SV-10, the user's own LLM provider keys).
+///
+/// OpenSubtitles rows are stored plaintext by design: the key is the user's own
+/// consumer credential and is handed back to their own clients verbatim (the
+/// extension's subtitle fallback consumes it). LLM rows are NOT — see
+/// [`Self::sealed`]. Neither is anything like Savi's own provider keys, which
+/// are env-only and never leave the server.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ApiKeyRow {
     pub id: String,
-    /// The extension axis (`"opensubtitles"`, …) — a new integration is a new
-    /// value, not a schema change.
+    /// The integration axis (`"opensubtitles"`, `"anthropic"`, …) — a new
+    /// integration is a new value, not a schema change.
     pub provider: String,
+    /// The credential. Raw when [`Self::sealed`] is false; base64 of an
+    /// AES-256-GCM blob when it is true.
     pub key_value: String,
     pub label: Option<String>,
     /// 0 = usable; otherwise skip until this UTC instant (quota reset).
     pub exhausted_until_ms: i64,
     pub created_at_ms: i64,
+    /// `key_value` is ciphertext, not the key (SV-10). True for LLM providers,
+    /// whose value only the cloud ever needs — it calls the provider itself, so
+    /// nothing is served by handing the raw key back to a client. Sealed with
+    /// `crypto::seal_with_aad` under `SAVI_KEY_SEAL_SECRET`, AAD-bound to
+    /// `user_id|provider|id` so a blob cannot be relocated to another row.
+    pub sealed: bool,
 }
 
 /// One row of `subtitle_uploads` — a user-uploaded subtitle file cached under
@@ -1625,6 +1636,13 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0025_watch_review_known.sql", include_str!("../migrations/0025_watch_review_known.sql")),
     // Per-episode resume points (SV-59 follow-up): mutable LWW, not events.
     ("0026_playback_positions.sql", include_str!("../migrations/0026_playback_positions.sql")),
+    // Bring-your-own LLM keys (SV-10): a marker for rows whose `key_value` is
+    // ciphertext. Additive with a DEFAULT, so an older cloud reads a migrated
+    // database unchanged.
+    (
+        "0026_api_keys_sealed.sql",
+        include_str!("../migrations/0026_api_keys_sealed.sql"),
+    ),
 ];
 
 #[cfg(feature = "postgres")]
@@ -3433,7 +3451,7 @@ mod pg {
         ) -> anyhow::Result<Vec<ApiKeyRow>> {
             self.deallocate_all().await?;
             let rows = sqlx::query(
-                "SELECT id, provider, key_value, label, exhausted_until_ms, created_at_ms
+                "SELECT id, provider, key_value, label, exhausted_until_ms, created_at_ms, sealed
                  FROM api_keys
                  WHERE user_id = $1 AND ($2::text IS NULL OR provider = $2)
                  ORDER BY created_at_ms ASC, id ASC",
@@ -3449,8 +3467,8 @@ mod pg {
             self.deallocate_all().await?;
             sqlx::query(
                 "INSERT INTO api_keys
-                   (id, user_id, provider, key_value, label, exhausted_until_ms, created_at_ms)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7)",
+                   (id, user_id, provider, key_value, label, exhausted_until_ms, created_at_ms, sealed)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
             )
             .bind(&row.id)
             .bind(user_id)
@@ -3459,6 +3477,7 @@ mod pg {
             .bind(&row.label)
             .bind(row.exhausted_until_ms)
             .bind(row.created_at_ms)
+            .bind(row.sealed)
             .execute(&self.pool)
             .await?;
             Ok(())
@@ -3792,6 +3811,7 @@ mod pg {
             label: row.get("label"),
             exhausted_until_ms: row.get("exhausted_until_ms"),
             created_at_ms: row.get("created_at_ms"),
+            sealed: row.get("sealed"),
         }
     }
 
@@ -4099,6 +4119,7 @@ mod tests {
             label: None,
             exhausted_until_ms: 0,
             created_at_ms: 1000,
+            sealed: false,
         };
         store.api_key_put("u1", row).await.unwrap();
         store.api_key_mark_exhausted("u1", "k1", 99_000).await.unwrap();

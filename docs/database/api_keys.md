@@ -2,10 +2,10 @@
 
 > New here? See the [concepts primer](../README.md).
 
-> The user's own keys for third-party services (SV-30) — OpenSubtitles today. Provider-typed rows, NOT the settings KV: multiple keys per provider with per-key quota state, which a key-value pair couldn't express.
+> The user's own keys for third-party services — OpenSubtitles (SV-30) and, since SV-10, their own LLM provider keys. Provider-typed rows, NOT the settings KV: multiple keys per provider with per-key quota state, which a key-value pair couldn't express.
 
 - **Lives in:** cloud Postgres only (savi-cloud)
-- **Defined in:** `crates/savi-cloud/migrations/0008_show_selector.sql`
+- **Defined in:** `crates/savi-cloud/migrations/0008_show_selector.sql` (+ `0021_api_keys_sealed.sql`)
 - **Status:** active
 - **Append-only / mutable:** **mutable** — user-managed credentials (add/delete), plus one server-written field (`exhausted_until_ms`, quota bookkeeping). Not an event stream; hard constraint #3 doesn't apply.
 
@@ -15,11 +15,12 @@
 |---|---|---|---|
 | `id` | TEXT | no | PRIMARY KEY. Server-assigned UUID. |
 | `user_id` | TEXT | no | Owner. Every read/write is user-scoped. |
-| `provider` | TEXT | no | The extension axis: `opensubtitles` today; a future integration is a new value (whitelisted in `keys.rs::PROVIDERS`), not a schema change. |
-| `key_value` | TEXT | no | The key, **plaintext** — see Semantics. |
+| `provider` | TEXT | no | The integration axis: `opensubtitles`, plus the LLM providers `openrouter` / `gemini` / `groq` / `cerebras` / `openai` / `anthropic` / `deepl`. A future integration is a new value (whitelisted in `keys.rs::PROVIDERS`), not a schema change. |
+| `key_value` | TEXT | no | The credential. **Plaintext** when `sealed` is false; base64 of an AES-256-GCM blob when true — see Semantics. |
 | `label` | TEXT | yes | Display nickname (≤ 64 chars). |
 | `exhausted_until_ms` | BIGINT | no (default `0`) | `0` = usable. Set to the provider's quota-reset instant (OpenSubtitles: next UTC midnight) when a download hits the quota; the fetch path skips the key until then. |
 | `created_at_ms` | BIGINT | no | Server-stamped. Rotation order is oldest-first. |
+| `sealed` | BOOLEAN | no (default `false`) | `key_value` is ciphertext, not the key (SV-10). True for every LLM provider. Added additively with a DEFAULT, so an older cloud reads a migrated database unchanged. |
 
 ## Indexes
 
@@ -28,7 +29,11 @@
 
 ## Semantics
 
-- **Plaintext by decision (SV-30 plan, founder-approved).** These are low-sensitivity, user-replaceable consumer keys that must be handed BACK to the user's clients in plaintext anyway (the extension's OpenSubtitles fallback consumes one). Sealing them the way `drive_tokens` seals refresh tokens would couple this feature to `DRIVE_TOKEN_KEY` (or mint a second seal key) and buy nothing — the threat model is the database itself, which already holds the user's transcripts. Revisit if a genuinely sensitive provider ever lands here.
+- **Two classes of key, discriminated by `sealed`.** OpenSubtitles rows stay **plaintext by decision** (SV-30 plan, founder-approved): low-sensitivity, user-replaceable consumer keys that must be handed BACK to the user's clients in plaintext anyway, since the extension's OpenSubtitles fallback is what spends them. That entry ended "revisit if a genuinely sensitive provider ever lands here" — SV-10 is that revisit.
+- **LLM provider rows are sealed at rest.** A provider key is a *billing* credential, and nothing outside the cloud ever needs its value: the cloud runs the chain itself, so no client is served by reading it back. Those rows are sealed with AES-256-GCM (`savi-cloud::crypto`) and read back masked. Two specifics matter:
+  - **Its own secret, `SAVI_KEY_SEAL_SECRET`** — not `DRIVE_TOKEN_KEY`, so rotating one credential class does not invalidate the other. Unset (or malformed) means storing an LLM key answers **501**; there is deliberately no plaintext fallback.
+  - **AAD-bound to `user_id|provider|id`.** The blob alone is self-contained, so without this anyone with DB *write* access could relocate a sealed value to another row — onto another user, or from a cheap provider onto an expensive one. With it, a moved blob fails its GCM tag check instead of opening.
+- **This is encryption at rest, not E2EE.** A stolen database dump is useless without the env secret; anyone who can read the deployed service's environment can still decrypt. That is the standing project position (see CLAUDE.md's "no E2EE for now"), and the honest description of what the sealing buys.
 - **Not Savi's keys.** Hard constraint #4 (no API keys in the desktop binary; LLM keys env-only) is about SAVI'S provider credentials. This table is the user's own — the successor of the `openSubtitlesApiKey` roaming *setting*, promoted to typed rows for multi-key rotation.
 - **Quota rotation** lives in the subtitle-fetch path: try keys oldest-first, skip `exhausted_until_ms > now`, mark on a quota response (406/429 from OpenSubtitles), answer 429 only when every key is exhausted. Transport failures never mark a key.
 

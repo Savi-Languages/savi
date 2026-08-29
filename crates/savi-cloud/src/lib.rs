@@ -83,6 +83,11 @@ pub struct AppState {
     /// credential is per-user (`api_keys` table), so "unconfigured" is a
     /// per-user 412, never a deployment 501.
     pub subs: Arc<dyn opensubs::SubtitleProvider>,
+    /// At-rest sealing secret for the user's OWN LLM provider keys (SV-10),
+    /// from `SAVI_KEY_SEAL_SECRET`. `None` → storing one answers 501, and the
+    /// user simply falls back to savi's env-configured chain. Separate from
+    /// the Drive key so rotating one class doesn't invalidate the other.
+    pub seal_key: Option<Arc<crypto::TokenKey>>,
 }
 
 impl AppState {

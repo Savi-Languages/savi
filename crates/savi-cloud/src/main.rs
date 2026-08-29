@@ -93,6 +93,9 @@ async fn main() -> anyhow::Result<()> {
     let media = savi_cloud::shows::MediaMetaState::from_env();
     let subs: Arc<dyn savi_cloud::opensubs::SubtitleProvider> =
         Arc::new(savi_cloud::opensubs::UreqOpenSubtitles);
+    // SV-10: sealing secret for the user's OWN LLM provider keys. Absent is a
+    // supported deployment — storing one 501s and everybody uses savi's chain.
+    let seal_key = savi_cloud::keys::seal_key_from_env();
     let state = Arc::new(AppState {
         store,
         deck_cache: Default::default(),
@@ -105,6 +108,7 @@ async fn main() -> anyhow::Result<()> {
         posters,
         media,
         subs,
+        seal_key,
     });
 
     let warm_state = state.clone();
