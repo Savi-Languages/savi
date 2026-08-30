@@ -69,9 +69,9 @@ export function buildPlannerPrompt(input: PlannerInput, mode: "new" | "continue"
     // REAL, not COMMON: a burst pipe and a lost passport are things people
     // genuinely deal with, they are far more interesting to play, and the
     // language they demand is not the language of a ticket window.
-    `The scene must be a situation a real person genuinely ends up in — but not necessarily a common one. A counter or a phone call is fine; so is a burst pipe, a lost passport, a minor accident, a hospital waiting room, a misunderstanding with a neighbour, a job that has gone wrong. Rare and urgent is welcome, and often better. What is out of bounds is the unreal: no adventure, no fantasy, no thriller — nothing the learner could not plausibly walk into next month.`,
+    `The scene must be a situation a real person genuinely ends up in — but not necessarily a common one. A counter or a phone call is fine; so is a burst pipe, a lost passport, a minor accident, a hospital waiting room, a misunderstanding with a neighbour, a job that has gone wrong. The above examples are not exhaustive, and you are encouraged to brainstorm creative options. Rare and urgent is welcome, and often better. What is out of bounds is the unreal: no adventure, no fantasy, no thriller — nothing the learner could not plausibly walk into next month.`,
     `Vary. If you have set a scene at a service counter, set the next one somewhere else entirely.`,
-    `Aim for at most ${SOFT_NPC_CAP} characters, fewer if the situation only needs one. Only include a character the scene genuinely needs.`,
+    `Aim for at most ${SOFT_NPC_CAP} characters, fewer if the situation doesn't need as many. Only include a character the scene genuinely needs.`,
     JSON_ONLY_RULE,
   );
 
