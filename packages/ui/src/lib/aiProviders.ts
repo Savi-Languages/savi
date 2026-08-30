@@ -14,9 +14,15 @@ export interface AiProviderSpec {
   /** What to call it in the UI. */
   name: string;
   /** What savi spends when the user names no model. Shown so the choice is
-   *  informed rather than a blank box. */
+   *  informed rather than a blank box — which makes it a user-facing CLAIM
+   *  about what runs, so it must equal `ai.rs`'s `DEFAULT_*_MODEL`. A test
+   *  reads the Rust file and asserts exactly that. */
   defaultModel: string;
-  /** Example model ids, for the placeholder. */
+  /** Example model ids, for the placeholder. Name ONLY ids that have been
+   *  verified with a real completion — a model listed by a provider's
+   *  `/models` endpoint is not proof it can be called, and suggesting a dead
+   *  id here hands the user the exact 404 that broke the chain on
+   *  2026-08-30. */
   modelHint: string;
   /** Where to get a key. */
   keysUrl: string;
@@ -53,24 +59,24 @@ export const AI_PROVIDERS: AiProviderSpec[] = [
   {
     id: "gemini",
     name: "Google Gemini",
-    defaultModel: "gemini-2.5-flash",
-    modelHint: "gemini-2.5-flash, gemini-2.5-pro",
+    defaultModel: "gemini-flash-latest",
+    modelHint: "gemini-flash-latest",
     keysUrl: "aistudio.google.com",
     kind: "chat",
   },
   {
     id: "groq",
     name: "Groq",
-    defaultModel: "llama-3.3-70b-versatile",
-    modelHint: "llama-3.3-70b-versatile",
+    defaultModel: "openai/gpt-oss-120b",
+    modelHint: "openai/gpt-oss-120b",
     keysUrl: "console.groq.com",
     kind: "chat",
   },
   {
     id: "cerebras",
     name: "Cerebras",
-    defaultModel: "llama-3.3-70b",
-    modelHint: "llama-3.3-70b",
+    defaultModel: "gpt-oss-120b",
+    modelHint: "gpt-oss-120b",
     keysUrl: "cloud.cerebras.ai",
     kind: "chat",
   },
