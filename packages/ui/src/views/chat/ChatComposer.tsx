@@ -95,22 +95,25 @@ export default function ChatComposer({
 
   const stopMic = async () => {
     setRecording(false);
-    let blob: Blob | null;
+    let out;
     try {
-      blob = await ptt.current.release();
+      out = await ptt.current.release();
     } catch (e) {
       setMicError(e instanceof MicError ? e.message : describeError(e));
       return;
     }
-    if (!blob) {
-      // Nothing worth sending: too brief to capture, or released before the
-      // microphone opened. Say which, rather than sending an empty file and
-      // reporting the provider's 400 as "all speech providers failed".
+    // Nothing outstanding — the second of the mouseup/mouseleave pair that a
+    // single press fires. Silence is the only correct response: complaining
+    // here put "Didn't catch that" after every SUCCESSFUL recording.
+    if (out.kind === "idle") return;
+    if (out.kind === "too_short") {
+      // Better than sending an empty file and reporting the provider's 400 as
+      // "all speech providers failed".
       setMicError("Didn't catch that — hold the button down while you speak.");
       return;
     }
     try {
-      const res = await api.transcribe(blob, lang);
+      const res = await api.transcribe(out.blob, lang);
       // Into the box, not straight out. An STT slip the learner cannot fix
       // before sending is worse than typing the sentence themselves.
       setSpeechValue(speechValue ? `${speechValue} ${res.text}` : res.text);

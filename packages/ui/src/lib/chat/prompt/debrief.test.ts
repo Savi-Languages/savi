@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Coverage, TranscriptLine } from "../types";
 import { PLAYER } from "../types";
-import { buildDebriefPrompt, parseDebrief, wordReport } from "./debrief";
+import { buildDebriefPrompt, MAX_NOTES, parseDebrief, wordReport } from "./debrief";
 import { buildCorrectionPrompt, parseCorrection } from "./correction";
 
 const coverage: Coverage = {
@@ -19,7 +19,9 @@ const brief = {
   setting: "A counter.",
   goal: "Check the bag.",
   opening: "o",
-  cast: [],
+  cast: [
+    { id: "agent", name: "Lucía", role: "agent", voice: "brisk", knows: "k", wants: "w" },
+  ],
   beats: [],
   targets: coverage.planned,
 };
@@ -54,10 +56,25 @@ describe("buildDebriefPrompt", () => {
     narrationLangName: "English",
   };
 
-  it("shows the model only what the LEARNER said", () => {
+  it("shows the WHOLE conversation, not just the learner's half", () => {
+    // This test used to assert the opposite, and the opposite was the bug: a
+    // coach given "fui a recoger mi pasaporte" with the clerk's turns removed
+    // explained it as a good way to say you went to DROP OFF your passport.
+    // A line out of its conversation is not evidence about the line.
     const text = buildDebriefPrompt(input).messages.map((m) => m.content).join("\n");
     expect(text).toContain("Aquí tiene mi maleta");
-    expect(text).not.toContain("¿Su pasaporte?");
+    expect(text).toContain("¿Su pasaporte?");
+  });
+
+  it("marks which turns are the learner's, since only those are correctable", () => {
+    const text = buildDebriefPrompt(input).messages.map((m) => m.content).join("\n");
+    expect(text).toMatch(/LEARNER: "Aquí tiene mi maleta"/);
+    expect(text).toMatch(/only\s+ones you may correct/i);
+  });
+
+  it("gives the scene's own goal, so a line can be judged against it", () => {
+    const text = buildDebriefPrompt(input).messages.map((m) => m.content).join("\n");
+    expect(text).toContain("Check the bag.");
   });
 
   it("forbids the model from listing vocabulary", () => {
@@ -65,16 +82,30 @@ describe("buildDebriefPrompt", () => {
     expect(text).toMatch(/Never list which vocabulary/i);
   });
 
-  it("caps the notes so a debrief is not a red-pen exercise", () => {
+  it("bounds the notes by relevance rather than by arithmetic", () => {
     const text = buildDebriefPrompt(input).messages.map((m) => m.content).join("\n");
-    expect(text).toMatch(/At most three notes/i);
+    expect(text).toMatch(/only what genuinely mattered/i);
+    expect(text).toContain(`Up to ${MAX_NOTES}`);
   });
 
-  it("says so plainly when the learner never spoke", () => {
+  it("does not cap the summary at a sentence count", () => {
+    // A two-sentence ceiling stopped the coach mid-thought on a scene that
+    // had plenty to say. Length is judgement; padding is what the prompt
+    // forbids instead.
+    const text = buildDebriefPrompt(input).messages.map((m) => m.content).join("\n");
+    // The reply spec no longer states a count. "a clean run needs two
+    // sentences" survives elsewhere and should: that is guidance about
+    // padding, not a ceiling on what a messy scene may say.
+    expect(text).toMatch(/"summary": "<how it went[^"]*"/);
+    expect(text).not.toMatch(/<2-3 sentences/);
+    expect(text).toMatch(/a messy one needs more/i);
+  });
+
+  it("says so plainly when nothing was said", () => {
     const text = buildDebriefPrompt({ ...input, transcript: [] })
       .messages.map((m) => m.content)
       .join("\n");
-    expect(text).toContain("(they never spoke)");
+    expect(text).toContain("(nothing was said)");
   });
 });
 
@@ -96,9 +127,9 @@ describe("parseDebrief", () => {
     expect(out?.notes).toHaveLength(1);
   });
 
-  it("caps at three notes even when the model sends more", () => {
-    const notes = Array.from({ length: 6 }, (_, i) => ({ said: `a${i}`, better: `b${i}` }));
-    expect(parseDebrief(JSON.stringify({ summary: "s", notes }))?.notes).toHaveLength(3);
+  it("caps the notes even when the model sends more", () => {
+    const notes = Array.from({ length: MAX_NOTES + 4 }, (_, i) => ({ said: `a${i}`, better: `b${i}` }));
+    expect(parseDebrief(JSON.stringify({ summary: "s", notes }))?.notes).toHaveLength(MAX_NOTES);
   });
 
   it("returns null when there is nothing to show", () => {

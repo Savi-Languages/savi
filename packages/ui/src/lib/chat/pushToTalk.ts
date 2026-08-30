@@ -35,17 +35,29 @@ import type { Recording } from "./mic";
  */
 export const MIN_CLIP_BYTES = 1200;
 
+/**
+ * What a release amounted to.
+ *
+ * Three outcomes, not two, and the third is why this is a union rather than
+ * `Blob | null`. `mouseup` and `mouseleave` both call release, so the second
+ * call of an ordinary successful press has nothing outstanding — and folding
+ * that into the same `null` as "too short to hear" made every successful
+ * recording end with "Didn't catch that". Idle is not a failure; it is the
+ * absence of one.
+ */
+export type ReleaseResult =
+  /** A clip worth sending. */
+  | { kind: "clip"; blob: Blob }
+  /** A press too brief to capture speech. Worth telling the learner. */
+  | { kind: "too_short" }
+  /** Nothing was outstanding. Say nothing. */
+  | { kind: "idle" };
+
 export interface PushToTalk {
   /** The button went down. Safe to call twice; the second is ignored. */
   press(start: () => Promise<Recording>): void;
-  /**
-   * The button came up (or the pointer left it).
-   *
-   * Resolves the clip, or `null` when there is nothing worth sending: no
-   * press outstanding, a press that was released before the microphone
-   * opened, or a clip too short to hold speech.
-   */
-  release(): Promise<Blob | null>;
+  /** The button came up (or the pointer left it). */
+  release(): Promise<ReleaseResult>;
   /** Whether a press is outstanding — what the button renders from. */
   held(): boolean;
 }
@@ -86,7 +98,7 @@ export function createPushToTalk(): PushToTalk {
       );
     },
 
-    async release() {
+    async release(): Promise<ReleaseResult> {
       // Checked before `held`, which the failure itself cleared.
       if (failure !== null) {
         const e = failure;
@@ -94,16 +106,18 @@ export function createPushToTalk(): PushToTalk {
         opening = null;
         throw e;
       }
-      if (!held) return null;
+      if (!held) return { kind: "idle" };
       held = false;
       const pending = opening;
       opening = null;
-      if (!pending) return null;
+      if (!pending) return { kind: "idle" };
 
       const rec = await pending;
-      if (!rec) return null;
+      // Aborted because the release beat the device open: the press was too
+      // brief to have captured anything, which is worth saying.
+      if (!rec) return { kind: "too_short" };
       const blob = await rec.stop();
-      return blob.size >= MIN_CLIP_BYTES ? blob : null;
+      return blob.size >= MIN_CLIP_BYTES ? { kind: "clip", blob } : { kind: "too_short" };
     },
   };
 }

@@ -240,7 +240,26 @@ export default function ChatPage({ lang, onBack }: { lang: string; onBack(): voi
               >
                 See how it went
               </button>
-              <span className="text-xs text-muted">Take your time — the transcript stays.</span>
+              {/* The same two the debrief offers. Reading the feedback is not
+                  a toll you pay to start another scene. */}
+              <button
+                type="button"
+                onClick={() => void chat.keepGoing(plannerInput)}
+                disabled={chat.busy}
+                className="min-h-11 rounded-[10px] border border-border px-3 text-[15px] text-text transition-colors hover:border-accent hover:text-accent disabled:opacity-50"
+              >
+                Keep going
+              </button>
+              <button
+                type="button"
+                onClick={chat.reset}
+                className="min-h-11 rounded-[10px] border border-border px-3 text-[15px] text-muted transition-colors hover:border-accent hover:text-accent"
+              >
+                New scene
+              </button>
+              <span className="w-full text-xs text-muted">
+                Take your time — the transcript stays.
+              </span>
             </div>
           ) : (
           <ChatComposer

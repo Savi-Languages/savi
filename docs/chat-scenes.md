@@ -135,6 +135,10 @@ In-fiction during the scene: say the wrong thing and the clerk misunderstands, t
 
 Afterwards, a debrief in your own language — but **not until the scene has stopped speaking**. The closing line is usually the one that says whether it worked, and replacing the transcript the instant the turn resolves cut it off mid-sentence. The wait is bounded (`chat/pacing.ts`): Web Speech does not reliably report the end of an utterance across webviews, and a debrief that never arrives would be a worse bug than one that arrives early.
 
+It is given the **whole conversation**, not just the learner's lines. Extracting their half and sending it alone is how a coach came to explain that *"fui a recoger mi pasaporte"* was a natural way to say you went to *drop off* your passport — with the clerk's turns removed, nothing said what the sentence was answering. A line out of its conversation is not evidence about the line. The learner's turns are marked, because they are the only ones that may be corrected.
+
+Its length is **not capped by sentence count**. A two-sentence ceiling stopped it mid-thought on scenes that had plenty to say; the prompt forbids padding instead, which is the instruction that belongs there. Notes are bounded by relevance ("only what genuinely mattered") with an arithmetic backstop of `MAX_NOTES`.
+
 The word lists there are **counted**, not generated: a model asked "which words did they use" will confidently list words nobody said, and `/v2/gloss` already knows, lemmatized. The model writes only the prose a count cannot — at most three notes, and only where something genuinely mattered.
 
 ## What a scene counts as review
@@ -145,7 +149,7 @@ The two halves are different kinds of thing on the wire — reviews carry lemmas
 
 ## Ending, and refusing to end
 
-**The debrief is offered, not dropped in.** It replaces the transcript, and the last exchange is often still being read when the scene resolves — so the ending shows a line and a button, and the learner opens the debrief when they are ready. The transcript stays until they do.
+**The debrief is offered, not dropped in.** It replaces the transcript, and the last exchange is often still being read when the scene resolves — so the ending shows a line and three buttons (*see how it went*, *keep going*, *new scene*), and the transcript stays until one is pressed. Reading the feedback is not a toll you pay to start another scene.
 
 A scene ends when the goal resolves — **won or lost**, both are endings — or when every planned word has surfaced. The turn ceiling is deliberately *not* an ending: it is a hint injected into the narrator's prompt, because cutting an exchange off at turn 20 would be the most arbitrary thing in the feature.
 

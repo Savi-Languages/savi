@@ -30,9 +30,10 @@ describe("createPushToTalk", () => {
     ptt.press(async () => rec);
     expect(ptt.held()).toBe(true);
     await opened();
-    const blob = await ptt.release();
+    const out = await ptt.release();
     expect(stop).toHaveBeenCalledOnce();
-    expect(blob?.size).toBe(MIN_CLIP_BYTES);
+    expect(out).toMatchObject({ kind: "clip" });
+    expect(out.kind === "clip" && out.blob.size).toBe(MIN_CLIP_BYTES);
     expect(ptt.held()).toBe(false);
   });
 
@@ -47,7 +48,7 @@ describe("createPushToTalk", () => {
     const released = ptt.release();
     d.open(rec);
 
-    expect(await released).toBeNull();
+    expect(await released).toEqual({ kind: "too_short" });
     expect(abort).toHaveBeenCalledOnce();
     expect(stop).not.toHaveBeenCalled();
     expect(ptt.held()).toBe(false);
@@ -58,8 +59,10 @@ describe("createPushToTalk", () => {
     const { rec, stop } = fakeRecording();
     ptt.press(async () => rec);
     await opened();
-    expect(await ptt.release()).not.toBeNull();
-    expect(await ptt.release()).toBeNull();
+    expect((await ptt.release()).kind).toBe("clip");
+    // IDLE, not "too short". Folding these together made every successful
+    // recording end with "Didn't catch that" as the pointer left the button.
+    expect(await ptt.release()).toEqual({ kind: "idle" });
     expect(stop).toHaveBeenCalledOnce();
   });
 
@@ -82,12 +85,12 @@ describe("createPushToTalk", () => {
     const ptt = createPushToTalk();
     const { rec, abort } = fakeRecording();
     ptt.press(async () => rec);
-    expect(await ptt.release()).toBeNull();
+    expect(await ptt.release()).toEqual({ kind: "too_short" });
     expect(abort).toHaveBeenCalledOnce();
   });
 
   it("releases with nothing when there was no press", async () => {
-    expect(await createPushToTalk().release()).toBeNull();
+    expect(await createPushToTalk().release()).toEqual({ kind: "idle" });
   });
 
   it("refuses a clip too small to hold speech", async () => {
@@ -98,7 +101,7 @@ describe("createPushToTalk", () => {
     const { rec } = fakeRecording(200);
     ptt.press(async () => rec);
     await opened();
-    expect(await ptt.release()).toBeNull();
+    expect(await ptt.release()).toEqual({ kind: "too_short" });
   });
 
   it("lets a failed open surface, and stops being held", async () => {

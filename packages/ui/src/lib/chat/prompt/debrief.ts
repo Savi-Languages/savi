@@ -13,10 +13,18 @@
 import { asArray, asRecord, asText, parseLlmJson } from "../../llmJson";
 import type { LlmRequest } from "../llm";
 import type { Coverage, SceneBrief, TranscriptLine } from "../types";
-import { PLAYER } from "../types";
+import { NARRATOR, PLAYER } from "../types";
 import { JSON_ONLY_RULE, rules } from "./rules";
 
-export const DEBRIEF_MAX_TOKENS = 700;
+export const DEBRIEF_MAX_TOKENS = 1400;
+
+/** How many correction notes a debrief may carry.
+ *
+ *  Raised from three (founder, 2026-08-31). Three was arbitrary and it is the
+ *  notes that carry the value; the guard against a wall of feedback is the
+ *  "only what genuinely mattered" rule, which is about relevance rather than
+ *  arithmetic. */
+export const MAX_NOTES = 6;
 
 export interface DebriefInput {
   brief: SceneBrief;
@@ -28,34 +36,73 @@ export interface DebriefInput {
 }
 
 export interface Debrief {
-  /** Two or three sentences on how it went. */
+  /** How it went, in the learner's own language. Deliberately unbounded:
+   *  a two-sentence cap made the coach stop mid-thought on a scene that had
+   *  plenty to say about it. Length is the model's judgement; padding is
+   *  discouraged in the prompt, where an instruction belongs. */
   summary: string;
-  /** Concrete things worth fixing — at most a handful. */
+  /** Concrete things worth fixing. */
   notes: { said: string; better: string; why: string }[];
 }
 
+/** The scene as it happened, in order, with who did what.
+ *
+ *  The learner's lines used to be extracted and sent ALONE, which is how a
+ *  coach came to explain that "fui a recoger mi pasaporte" was a good way to
+ *  say you went to DROP OFF your passport: with the clerk's half of the
+ *  exchange removed, there was nothing left to say what the sentence was
+ *  answering. A line out of its conversation is not evidence about the line.
+ *
+ *  The learner's turns are marked, because they are the only ones that can be
+ *  corrected — everything else is context. */
+function conversation(transcript: TranscriptLine[], cast: SceneBrief["cast"]): string {
+  const nameOf = (id: string) => cast.find((c) => c.id === id)?.name ?? id;
+  const lines = transcript
+    .map((l) => {
+      const who =
+        l.speaker === PLAYER ? "LEARNER" : l.speaker === NARRATOR ? "" : nameOf(l.speaker);
+      const parts = [l.say && `"${l.say}"`, l.did && `(${l.did})`].filter(Boolean);
+      const body = (l.didFirst ? [l.did && `(${l.did})`, l.say && `"${l.say}"`] : parts)
+        .filter(Boolean)
+        .join(" ");
+      if (!body) return null;
+      return who === "" ? `[${l.did || l.say}]` : `${who}: ${body}`;
+    })
+    .filter((l): l is string => l !== null);
+  return lines.join("\n");
+}
+
 export function buildDebriefPrompt(input: DebriefInput): LlmRequest {
-  const said = input.transcript
-    .filter((l) => l.speaker === PLAYER && l.say.trim() !== "")
-    .map((l) => `- "${l.say}"`)
-    .join("\n");
+  const said = conversation(input.transcript, input.brief.cast);
 
   const system = rules(
     `You are a warm, specific language coach writing a short debrief in ${input.narrationLangName}, after a roleplay scene the learner has just finished. The scene is over, so you may now talk about the language directly.`,
     `Be concrete and kind. Name what actually happened, not generic encouragement. Never invent a line the learner did not say.`,
-    `At most three notes, and only for things that genuinely mattered — a real misunderstanding, a wrong word, a form that would sound odd. Do not list every small slip, and do not correct something that was fine.`,
+    `Write as much as the scene earned and no more: a clean run needs two sentences, a messy one needs more. Never pad, never repeat the summary in the notes, and never invent something to say.`,
+    `Note only what genuinely mattered — a real misunderstanding, a wrong word, a form that would sound odd. Do not list every small slip, and do not correct something that was fine. Up to ${MAX_NOTES}, but fewer is normal and none is a fine answer for a scene that went well.`,
     `Never list which vocabulary they used; that is counted separately and you would get it wrong.`,
     JSON_ONLY_RULE,
   );
 
-  const user = `Scene: ${input.brief.title} — ${input.brief.setting}
-Their goal: ${input.brief.goal}
+  const user = `<scene>
+${input.brief.title} — ${input.brief.setting}
+How it opened: ${input.brief.opening}
+What the learner was trying to do: ${input.brief.goal}
 How it ended: ${input.outcome}
+</scene>
 
-What they said, in ${input.targetLangName}:
-${said || "(they never spoke)"}
+<conversation>
+${said || "(nothing was said)"}
+</conversation>
 
-Reply as JSON: {"summary": "<2-3 sentences in ${input.narrationLangName}>", "notes": [{"said": "<their words, verbatim>", "better": "<a natural alternative in ${input.targetLangName}>", "why": "<one short sentence in ${input.narrationLangName}>"}]}`;
+<instructions>
+Lines marked LEARNER are theirs, in ${input.targetLangName}, and are the only
+ones you may correct. Everything else is what they were answering — read it
+before you judge a line, because the same sentence is right or wrong depending
+on what it replied to.
+</instructions>
+
+Reply as JSON: {"summary": "<how it went, in ${input.narrationLangName}>", "notes": [{"said": "<their words, verbatim>", "better": "<a natural alternative in ${input.targetLangName}>", "why": "<why, in ${input.narrationLangName}>"}]}`;
 
   return {
     label: "debrief",
@@ -81,7 +128,7 @@ export function parseDebrief(text: string): Debrief | null {
         return said && better ? { said, better, why: (r && asText(r.why)) ?? "" } : null;
       })
       .filter((n): n is Debrief["notes"][number] => n !== null)
-      .slice(0, 3);
+      .slice(0, MAX_NOTES);
     // A debrief with neither prose nor notes has nothing to say; showing an
     // empty panel would be worse than showing the counted words alone.
     return summary || notes.length > 0 ? { summary: summary ?? "", notes } : null;
