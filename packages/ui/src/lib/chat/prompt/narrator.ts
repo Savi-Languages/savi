@@ -10,11 +10,12 @@
 
 import { asArray, asRecord, asText, parseLlmJson } from "../../llmJson";
 import type { LlmRequest } from "../llm";
-import type { CharacterId, SceneBrief, TranscriptLine } from "../types";
+import type { CharacterId, LearnerAct, SceneBrief, TranscriptLine } from "../types";
 import { PLAYER } from "../types";
 import {
   HONEST_CONSEQUENCES_RULE,
   JSON_ONLY_RULE,
+  describeAct,
   NEVER_WRITE_PLAYER_RULE,
   NO_COACHING_RULE,
   ONE_BEAT_RULE,
@@ -40,7 +41,7 @@ export interface NarratorPromptInput {
   narrationLangName: string;
   /** The scene-level transcript (what everyone present witnessed). */
   transcript: TranscriptLine[];
-  act: { mode: "speech" | "action"; text: string };
+  act: LearnerAct;
   turn: number;
   /** Planner beat intent for this point in the scene, if any. */
   intent?: string | null;
@@ -86,7 +87,7 @@ ${cast}
 What has happened:
 ${renderScene(input.transcript)}
 
-The player ${input.act.mode === "speech" ? "says" : "does"}: ${input.act.text}${input.intent ? `\n\nPlanned for this moment: ${input.intent}` : ""}${input.remaining.length > 0 ? `\n\nStill worth working in naturally: ${input.remaining.join(", ")}` : ""}${pacing}
+The player ${describeAct(input.act)}${input.intent ? `\n\nPlanned for this moment: ${input.intent}` : ""}${input.remaining.length > 0 ? `\n\nStill worth working in naturally: ${input.remaining.join(", ")}` : ""}${pacing}
 
 Decide: what the world does in response, which characters (if any) react now, and whether the player's goal has been reached or definitively lost.
 

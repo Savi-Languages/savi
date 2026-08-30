@@ -136,11 +136,32 @@ export interface SpeakOptions {
   pitch?: number;
   /** 0.1–10, default 1. */
   rate?: number;
+  /**
+   * Called once when this utterance stops mattering — it finished, it errored,
+   * it was cancelled, or it never sounded at all (no voice, no Web Speech, a
+   * webview that threw). SV-10 gates the end-of-scene debrief on it, so
+   * "never called" is not a tolerable outcome: it would strand the learner in
+   * a finished scene. Every exit path below signals, and it fires at most once.
+   */
+  onDone?(): void;
 }
 
 export function speak(text: string, lang: string, options?: SpeakOptions): void {
+  // At most once, from whichever path gets there first: `end` after `error`
+  // is a real sequence in some engines, and a caller waiting on this must not
+  // be told twice.
+  let signalled = false;
+  const done = () => {
+    if (signalled) return;
+    signalled = true;
+    options?.onDone?.();
+  };
+
   const s = speech();
-  if (!s || !text.trim() || !speechAvailable()) return;
+  if (!s || !text.trim() || !speechAvailable()) {
+    done();
+    return;
+  }
   try {
     s.cancel();
     endHold(); // the cancel above silenced whatever was sounding
@@ -150,7 +171,10 @@ export function speak(text: string, lang: string, options?: SpeakOptions): void 
     // language app that is worse than silence: the learner is being taught the
     // wrong pronunciation, confidently. `voiceStatus` distinguishes this from a
     // list that has merely not loaded yet, which must still be attempted.
-    if (voiceStatus(lang) === "missing") return;
+    if (voiceStatus(lang) === "missing") {
+      done();
+      return;
+    }
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = lang;
     const available = s.getVoices() as unknown as VoiceLike[];
@@ -173,12 +197,19 @@ export function speak(text: string, lang: string, options?: SpeakOptions): void 
     // Held from `speak` rather than from `onstart`: the gap before speech
     // actually begins is when the tap is listening and we are about to talk.
     releaseHold = holdSelfAudio();
-    utterance.onend = endHold;
-    utterance.onerror = endHold;
+    utterance.onend = () => {
+      endHold();
+      done();
+    };
+    utterance.onerror = () => {
+      endHold();
+      done();
+    };
     s.speak(utterance);
   } catch {
     // A webview with a hostile/partial implementation must not break the card.
     endHold();
+    done();
   }
 }
 

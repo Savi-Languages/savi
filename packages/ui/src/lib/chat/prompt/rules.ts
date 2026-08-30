@@ -10,6 +10,7 @@
 // emphatic sentence is not a mechanism.
 
 import { BEAT_BUDGET } from "../brevity";
+import type { LearnerAct } from "../types";
 
 export const ONE_BEAT_RULE = `Give ONE beat and then stop: a short line, an action, or both. Never continue past it, never play out several exchanges at once.`;
 
@@ -40,4 +41,18 @@ export const JSON_ONLY_RULE = `Reply with a single JSON object and nothing else:
 /** Compose rules into a system message body. */
 export function rules(...lines: string[]): string {
   return lines.filter((l) => l.trim() !== "").join("\n\n");
+}
+
+/** How one learner act is described TO a model.
+ *
+ *  Shared by the narrator and character prompts so a combined say-and-do beat
+ *  reads the same to both — a character that heard only the speech would react
+ *  to half of what happened. Quoted deliberately: it delimits the learner's
+ *  words from the frame around them, which matters most when what they said is
+ *  itself a fragment. */
+export function describeAct(act: LearnerAct): string {
+  if (act.mode === "action") return `does: ${act.text}`;
+  const said = `says: "${act.text}"`;
+  const did = act.did?.trim() ?? "";
+  return did === "" ? said : `${said}, and at the same time does: ${did}`;
 }

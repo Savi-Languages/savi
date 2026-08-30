@@ -74,6 +74,7 @@ The **echo split** exists because a scene deliberately feeds you its target word
 | --- | --- |
 | Speech, one character present (the common case) | **1** — narrator and character do not depend on each other, so they fire together |
 | A non-verbal action | **2** — the action must be adjudicated before anyone reacts to the result |
+| Speech *with* an action ("wave and greet") | **2** — same reason: there is something to resolve again |
 | Three characters reacting | still **2** — they run concurrently, never in sequence |
 | A brevity or difficulty retry | **+1**, only when it fires |
 
@@ -82,6 +83,10 @@ The **echo split** exists because a scene deliberately feeds you its target word
 ## Two ways to act
 
 **Say** something (target language — the exercise, and the only thing worth transcribing) or **do** something (native language, text only). A non-verbal action run through speech-to-text would turn "hand over the passport" into garbled dialogue, so the microphone is offered for speech alone. Switching is one tap: a scene stalls the moment acting in it feels like paperwork.
+
+They are modes, not walls. A beat often does both at once — waving *while* greeting someone — so Say mode carries an optional second line (`+ and do`) and the pair arrives as **one** turn. Sent separately, the character answered the greeting before the wave existed, which is not how either one happened. Only the spoken half is target-language production: `did` is never glossed, never counted as an encounter, and never sent through speech-to-text.
+
+**Order matters on the character's side too.** A character reply carries `when: "before" | "after"`, and the transcript renders the stage direction on that side of the line. A clerk who checks the schedule and *then* quotes a time is doing something different from one who quotes a time and then checks; rendering every action underneath made only the second reading available. Absent or unrecognised reads as *after* — what every reply rendered as before the field existed.
 
 ## Difficulty controls
 
@@ -93,7 +98,9 @@ The **echo split** exists because a scene deliberately feeds you its target word
 
 In-fiction during the scene: say the wrong thing and the clerk misunderstands, the officer repeats himself. No character ever corrects you — that is stated in the prompt rules and enforced structurally, since correction is a *separate* call the character does not know exists.
 
-Afterwards, a debrief in your own language. The word lists there are **counted**, not generated: a model asked "which words did they use" will confidently list words nobody said, and `/v2/gloss` already knows, lemmatized. The model writes only the prose a count cannot — at most three notes, and only where something genuinely mattered.
+Afterwards, a debrief in your own language — but **not until the scene has stopped speaking**. The closing line is usually the one that says whether it worked, and replacing the transcript the instant the turn resolves cut it off mid-sentence. The wait is bounded (`chat/pacing.ts`): Web Speech does not reliably report the end of an utterance across webviews, and a debrief that never arrives would be a worse bug than one that arrives early.
+
+The word lists there are **counted**, not generated: a model asked "which words did they use" will confidently list words nobody said, and `/v2/gloss` already knows, lemmatized. The model writes only the prose a count cannot — at most three notes, and only where something genuinely mattered.
 
 ## Ending, and refusing to end
 
@@ -105,7 +112,7 @@ A scene ends when the goal resolves — **won or lost**, both are endings — or
 
 Two things here differ from the rest of Savi, and both are disclosed before the first scene (`chatConsent`):
 
-- **Transcripts are stored in the cloud** — metadata in Postgres, the conversation in object storage — so a scene can be reopened. Deleting a scene deletes both.
+- **Transcripts are stored in the cloud** — metadata in Postgres, the conversation in object storage — so a scene can be reopened. Deleting a scene deletes both. The object is written once per turn and read only on **resume**, never per turn: a live scene already holds its own transcript in memory, so re-fetching it would be paying egress for something the client just wrote.
 - **Speaking sends audio to a transcription provider.** This is a scoped exception to hard constraint #1, which is about audio Savi *overhears*; this is audio you *perform*, on purpose, for the one feature that requires it. The audio is never written anywhere, and `stt.rs` is structurally incapable of writing it — see [`POST /v2/ai/transcribe`](./cloud-api/post-ai-transcribe.md).
 
 Ambient capture is unchanged: still transcribed on-device, still never uploaded.
@@ -123,6 +130,7 @@ Ambient capture is unchanged: still transcribed on-device, still never uploaded.
 | Write-back | `chat/events.ts`, `chat/echo.ts` |
 | Settings / consent | `chat/settings.ts`, `chat/chatConsent.ts` |
 | Persistence | `chat/persistence.ts` |
+| Scroll-following, debrief pacing | `chat/autoscroll.ts`, `chat/pacing.ts` |
 | Views | `packages/ui/src/views/chat/` |
 | Cloud | `crates/savi-cloud/src/{stt,chat,objects}.rs` |
 | Model | `crates/savi-core/src/review.rs` (`chat_*` weights), `engagement.rs` (`ActivityKind::Chat`) |

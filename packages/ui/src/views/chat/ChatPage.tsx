@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import PageHeader from "../PageHeader";
 import { describeError } from "../../lib/api";
 import { api } from "../../lib/instances";
+import { useStickToBottom } from "../../lib/chat/autoscroll";
 import { loadChatConsent, useChatConsent } from "../../lib/chat/chatConsent";
 import { useChatSettings } from "../../lib/chat/settings";
 import { useChatScene } from "../../lib/chat/useChatScene";
@@ -56,6 +57,11 @@ export default function ChatPage({ lang, onBack }: { lang: string; onBack(): voi
   };
 
   const chat = useChatScene(settings, langNames);
+  // Follows the newest beat, but only for a reader who is already at the
+  // bottom — see autoscroll.ts. `busy` is in the signal because the thinking
+  // indicator is content too, and a turn that pushes it off-screen looks like
+  // nothing happened.
+  const scroller = useStickToBottom<HTMLDivElement>(`${chat.beats.length}:${chat.busy}`);
 
   useEffect(() => {
     void loadChatConsent(api);
@@ -170,7 +176,7 @@ export default function ChatPage({ lang, onBack }: { lang: string; onBack(): voi
         />
       ) : (
         <>
-          <div className="flex-1 overflow-y-auto">
+          <div ref={scroller} className="flex-1 overflow-y-auto">
             <SceneTranscript
               scene={chat.scene}
               beats={chat.beats}

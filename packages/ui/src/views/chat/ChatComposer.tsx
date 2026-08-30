@@ -6,6 +6,11 @@
 // language and is text-only, because running it through speech-to-text would
 // turn a stage direction into garbled dialogue. Switching between them is one
 // tap, because a scene stalls the moment acting in it feels like paperwork.
+//
+// They are modes, not walls: real beats often do both at once — waving while
+// you greet someone. Say mode carries an optional second line for that, so
+// the pair arrives as ONE turn. Sending them separately made the NPC answer
+// the greeting before the wave existed, which is not how it happened.
 
 import { useRef, useState } from "react";
 import { describeError } from "../../lib/api";
@@ -37,6 +42,8 @@ export default function ChatComposer({
 }: Props) {
   const [mode, setMode] = useState<"speech" | "action">("speech");
   const [text, setText] = useState("");
+  const [did, setDid] = useState("");
+  const [alsoDoing, setAlsoDoing] = useState(false);
   const [recording, setRecording] = useState(false);
   const [micError, setMicError] = useState<string | null>(null);
   const active = useRef<Recording | null>(null);
@@ -44,8 +51,15 @@ export default function ChatComposer({
   const submit = () => {
     const value = text.trim();
     if (value === "" || busy) return;
-    onAct({ mode, text: value } as LearnerAct);
+    const alongside = mode === "speech" ? did.trim() : "";
+    onAct(
+      (alongside === ""
+        ? { mode, text: value }
+        : { mode: "speech", text: value, did: alongside }) as LearnerAct,
+    );
     setText("");
+    setDid("");
+    setAlsoDoing(false);
   };
 
   const startMic = async () => {
@@ -97,6 +111,15 @@ export default function ChatComposer({
         <ModeTab active={mode === "action"} onClick={() => setMode("action")}>
           Do
         </ModeTab>
+        {mode === "speech" && !alsoDoing && (
+          <button
+            type="button"
+            onClick={() => setAlsoDoing(true)}
+            className="min-h-9 rounded-[10px] px-2 text-sm text-muted transition-colors hover:text-accent"
+          >
+            + and do
+          </button>
+        )}
         {mode === "speech" && (
           <button
             type="button"
@@ -110,6 +133,35 @@ export default function ChatComposer({
       </div>
 
       {micError !== null && <p className="text-sm text-danger">{micError}</p>}
+
+      {mode === "speech" && alsoDoing && (
+        <div className="flex items-center gap-2">
+          <input
+            value={did}
+            onChange={(e) => setDid(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                submit();
+              }
+            }}
+            placeholder="…while you — wave, hand over the ticket…"
+            disabled={busy}
+            className="min-h-11 flex-1 rounded-md border border-border bg-surface px-3 py-2 text-sm italic text-text placeholder:text-muted disabled:opacity-50"
+          />
+          <button
+            type="button"
+            onClick={() => {
+              setAlsoDoing(false);
+              setDid("");
+            }}
+            aria-label="Drop the action"
+            className="min-h-9 rounded-[10px] px-2 text-sm text-muted transition-colors hover:text-danger"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       <form
         className="flex items-end gap-2"

@@ -46,6 +46,23 @@ const beats: TranscriptLine[] = [
   { id: "p1", speaker: "player", say: "Sí, una maleta grande", did: "", atMs: 2 },
 ];
 
+/** Render an arbitrary set of beats through the same component. */
+function render(lines: TranscriptLine[]): string {
+  return text(
+    renderToString(
+      h(SceneTranscript, {
+        scene,
+        beats: lines,
+        glossed,
+        hideSpeech: false,
+        autoGloss: false,
+        onReplay: () => {},
+        onReveal: () => {},
+      }),
+    ),
+  );
+}
+
 const glossed: Record<string, GlossWord[]> = {
   a1: [{ word: "maleta", lemma: "maleta", gloss: "suitcase" }],
 };
@@ -106,6 +123,33 @@ describe("SceneTranscript", () => {
 
   it("renders an auto-gloss as ruby, so the line still reads as a line", () => {
     expect(transcript({ autoGloss: true })).toContain("<ruby>");
+  });
+
+  it("puts a stage direction on the side of the line it happened on", () => {
+    const line = { speaker: "agent", say: "El próximo tren es a las 12:30.", atMs: 1 };
+    const after = render([{ ...line, id: "x1", did: "looks at the schedule" }]);
+    const before = render([{ ...line, id: "x2", did: "looks at the schedule", didFirst: true }]);
+
+    // Present in BOTH, first: `indexOf` returns -1 for a direction that never
+    // rendered at all, and -1 satisfies "comes first" without being on screen.
+    for (const seen of [after, before]) {
+      expect(seen).toContain("looks at the schedule");
+      expect(seen).toContain("12:30");
+    }
+    // Order is meaning here: checking the schedule and THEN quoting a time is
+    // a different beat from quoting a time and then checking.
+    expect(after.indexOf("looks at the schedule")).toBeGreaterThan(after.indexOf("12:30"));
+    expect(before.indexOf("looks at the schedule")).toBeLessThan(before.indexOf("12:30"));
+  });
+
+  it("renders a said-and-done turn as one turn", () => {
+    // The learner waved AND spoke in the same beat; two entries would read as
+    // two turns, which is the thing the composer exists to avoid.
+    const seen = render([
+      { id: "p2", speaker: "player", say: "Disculpe", did: "I wave at the clerk", atMs: 3 },
+    ]);
+    expect(seen).toContain("Disculpe");
+    expect(seen).toContain("I wave at the clerk");
   });
 
   it("survives a line it has no gloss data for", () => {

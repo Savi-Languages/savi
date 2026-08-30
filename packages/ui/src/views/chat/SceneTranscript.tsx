@@ -1,9 +1,13 @@
 // The scene itself: a transcript of beats, each word tappable.
 //
-// Two deliberate absences. There is no "correct/incorrect" marking — feedback
-// during a scene is the character's reaction, and the debrief comes after. And
-// there is no auto-scroll override: the learner may well be re-reading a line
-// above while the next one lands.
+// One deliberate absence: there is no "correct/incorrect" marking — feedback
+// during a scene is the character's reaction, and the debrief comes after.
+//
+// Stage directions render on the side of the line they happened on, which is
+// `didFirst`'s whole reason to exist: "looks at the schedule" printed under a
+// quoted departure time reads as an afterthought rather than as the checking
+// that produced the answer. Scroll-following lives in `chat/autoscroll.ts`,
+// and follows only a reader who is already at the bottom.
 
 import { useState } from "react";
 import { autoGlossed, glossFor, speakerName, tokenize, toneOf } from "./chatPresentation";
@@ -79,14 +83,22 @@ function Beat({
   }
 
   if (tone === "player") {
+    // Said and done in the same beat is one act, so it renders as one turn —
+    // the bubble plus what accompanied it, not two entries.
     return (
       <li className="flex flex-col items-end gap-0.5">
         <span className="max-w-[85%] rounded-card rounded-br-sm bg-accent-dim px-3 py-2 text-[15px] text-text">
           {line.say || <span className="italic text-muted">{line.did}</span>}
         </span>
+        {line.say !== "" && line.did !== "" && (
+          <p className="px-1 text-sm italic text-muted">{line.did}</p>
+        )}
       </li>
     );
   }
+
+  const stageDirection =
+    line.did !== "" ? <p className="px-1 text-sm italic text-muted">{line.did}</p> : null;
 
   return (
     <li className="flex flex-col gap-1">
@@ -101,6 +113,8 @@ function Beat({
           🔊
         </button>
       </div>
+      
+      {line.didFirst && stageDirection}
       {hidden ? (
         <button
           type="button"
@@ -126,7 +140,7 @@ function Beat({
           )}
         </p>
       )}
-      {line.did !== "" && <p className="px-1 text-sm italic text-muted">{line.did}</p>}
+      {!line.didFirst && stageDirection}
     </li>
   );
 }

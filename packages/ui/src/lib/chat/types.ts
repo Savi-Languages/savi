@@ -73,6 +73,14 @@ export interface TranscriptLine {
   /** Stage direction — what was done, or what the narrator reports. Rendered
    *  in the native language unless the learner turned that off. */
   did: string;
+  /** Whether `did` happened BEFORE `say` rather than after it.
+   *
+   *  Order is not decoration: a clerk who checks the schedule and then quotes
+   *  a time is doing something different from one who quotes a time and then
+   *  checks. Rendering every action underneath made the second reading the
+   *  only one available. Optional so transcripts saved before this defaulted
+   *  to what they already showed. */
+  didFirst?: boolean;
   atMs: number;
 }
 
@@ -80,9 +88,16 @@ export interface TranscriptLine {
  *
  *  Speech is the language practice and may be spoken or typed; a non-verbal
  *  action is *not* target-language production and is typed only, so an STT
- *  pass never garbles "I hand over my passport" into dialogue. */
+ *  pass never garbles "I hand over my passport" into dialogue.
+ *
+ *  A speech act may carry `did` — something done in the SAME beat, waving
+ *  while greeting. Without it, saying and doing cost two turns and the NPC
+ *  answers the first half before the second arrives, which is not how either
+ *  one happened. It stays optional and separate from `text` because only
+ *  `text` is target-language production: `did` is never glossed, never
+ *  counted, and never sent through speech-to-text. */
 export type LearnerAct =
-  | { mode: "speech"; text: string }
+  | { mode: "speech"; text: string; did?: string }
   | { mode: "action"; text: string };
 
 export type Outcome = "succeeded" | "failed" | "abandoned";

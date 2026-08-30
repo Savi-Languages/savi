@@ -74,6 +74,62 @@ describe("resolveTurn", () => {
     expect(r.beats[0].say).toBe("Hola");
   });
 
+  it("carries a said-and-done act as ONE beat", async () => {
+    // Waving while you greet someone is one act. Sent as two turns, the NPC
+    // answered the greeting before the wave existed.
+    const llm = new FakeLlm()
+      .on("narrator", JSON.stringify({ narration: "", speakers: ["agent"], goal: "open" }))
+      .on("character", JSON.stringify({ say: "¿Sí?", do: "" }));
+    const r = await resolveTurn({
+      state: scene([persona("agent", "Lucía")]),
+      act: { mode: "speech", text: "Disculpe", did: "I wave at the clerk" },
+      settings,
+      ports: ports(llm),
+    });
+    const player = r.beats.filter((b) => b.speaker === PLAYER);
+    expect(player).toHaveLength(1);
+    expect(player[0].say).toBe("Disculpe");
+    expect(player[0].did).toBe("I wave at the clerk");
+  });
+
+  it("tells the character about BOTH halves of a said-and-done act", async () => {
+    // A character that heard only the speech reacts to half of what happened.
+    const llm = new FakeLlm()
+      .on("narrator", JSON.stringify({ narration: "", speakers: ["agent"], goal: "open" }))
+      .on("character", JSON.stringify({ say: "¿Sí?", do: "" }));
+    await resolveTurn({
+      state: scene([persona("agent", "Lucía")]),
+      act: { mode: "speech", text: "Disculpe", did: "I wave at the clerk" },
+      settings,
+      ports: ports(llm),
+    });
+    const prompt = llm.promptsFor("character").join("\n");
+    expect(prompt).toContain("Disculpe");
+    expect(prompt).toContain("I wave at the clerk");
+  });
+
+  it("keeps a stage direction's position in the transcript", async () => {
+    const llm = new FakeLlm()
+      .on("narrator", narratorOk)
+      .on(
+        "character",
+        JSON.stringify({ say: "El próximo es a las 12:30.", do: "looks at the schedule", when: "before" }),
+      );
+    const r = await resolveTurn(input(llm, scene([persona("agent", "Lucía")]), "¿Y el próximo?"));
+    const spoken = r.beats.find((b) => b.speaker === "agent");
+    expect(spoken?.didFirst).toBe(true);
+  });
+
+  it("defaults a stage direction to after the line", async () => {
+    // What every reply rendered as before `when` existed, and the commoner
+    // order — so a model that omits the field changes nothing.
+    const llm = new FakeLlm()
+      .on("narrator", narratorOk)
+      .on("character", JSON.stringify({ say: "Claro.", do: "she nods" }));
+    const r = await resolveTurn(input(llm, scene([persona("agent", "Lucía")]), "Gracias"));
+    expect(r.beats.find((b) => b.speaker === "agent")?.didFirst).toBe(false);
+  });
+
   it("delivers the learner's line BEFORE spawning the character", async () => {
     // A character that cannot see what was just said to it answers the
     // previous turn — the most disorienting possible bug.
@@ -100,6 +156,13 @@ describe("resolveTurn", () => {
       .on("character", JSON.stringify({ say: "Pesa demasiado.", do: "" }));
     const st = scene([persona("agent", "Lucía")]);
     expect(sequentialHops(planTurnCalls(st, { mode: "action", text: "lift the bag" }))).toBe(2);
+    // Speech that comes WITH a non-verbal act has something to adjudicate
+    // again, so it loses the fast path too.
+    expect(
+      sequentialHops(planTurnCalls(st, { mode: "speech", text: "Hola", did: "I wave" })),
+    ).toBe(2);
+    // An empty one is not an act.
+    expect(sequentialHops(planTurnCalls(st, { mode: "speech", text: "Hola", did: "  " }))).toBe(1);
 
     const r = await resolveTurn(input(llm, st, "lift the bag onto the scale", "action"));
     expect(llm.labels()).toEqual(["narrator", "character:agent"]);

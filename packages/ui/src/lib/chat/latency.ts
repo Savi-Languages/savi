@@ -39,6 +39,8 @@ export function npcIds(state: SceneState): CharacterId[] {
  * - **Speech at a single character** — the overwhelmingly common turn. The
  *   character is answering the player directly, and the narrator is only
  *   observing, so neither depends on the other: one stage, one round trip.
+ *   Speech that comes WITH a non-verbal act does not qualify: there is
+ *   something to adjudicate again.
  * - **Anything else** — a non-verbal action has to be adjudicated before
  *   anyone can react to its outcome, and with several characters present the
  *   narrator is what decides who speaks. Two stages. The characters still run
@@ -46,13 +48,18 @@ export function npcIds(state: SceneState): CharacterId[] {
  */
 export function planTurnCalls(state: SceneState, act: LearnerAct): TurnPlan {
   const npcs = npcIds(state);
-  if (act.mode === "speech" && npcs.length === 1) {
+  // `did` disqualifies the fast path: a beat that contains a non-verbal act
+  // has something to resolve before anyone can react to the result of it,
+  // which is the same reason a pure action takes two stages. Costs one extra
+  // round trip on the minority of turns that do both at once.
+  const alsoDid = act.mode === "speech" && (act.did?.trim() ?? "") !== "";
+  if (act.mode === "speech" && !alsoDid && npcs.length === 1) {
     return {
       stages: [{ kind: "narrator+character", id: npcs[0] }],
       reason: "speech at the only character present — nothing to adjudicate first",
     };
   }
-  if (act.mode === "action") {
+  if (act.mode === "action" || alsoDid) {
     return {
       stages: [{ kind: "narrator" }, { kind: "characters" }],
       reason: "an action must be resolved before anyone can react to the result",

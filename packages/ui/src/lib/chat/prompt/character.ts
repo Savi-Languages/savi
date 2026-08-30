@@ -63,7 +63,11 @@ export function renderTranscript(lines: TranscriptLine[], selfId: string): strin
   return lines
     .map((l) => {
       const who = l.speaker === selfId ? "YOU" : l.speaker === PLAYER ? "THE PLAYER" : l.speaker.toUpperCase();
-      const parts = [l.say && `"${l.say}"`, l.did && `(${l.did})`].filter(Boolean);
+      // In the order it happened, so a character reading the transcript back
+      // sees the same sequence the learner saw.
+      const said = l.say && `"${l.say}"`;
+      const done = l.did && `(${l.did})`;
+      const parts = (l.didFirst ? [done, said] : [said, done]).filter(Boolean);
       return `${who}: ${parts.join(" ")}`;
     })
     .join("\n");
@@ -94,7 +98,9 @@ ${renderTranscript(transcript, persona.id)}
 
 Just now: ${input.input}${input.intent ? `\n\nWhat this moment is about: ${input.intent}` : ""}${steer}
 
-Reply as JSON: {"say": "<what you say in ${input.targetLangName}, or empty>", "do": "<what you physically do, in ${input.narrationLangName}, or empty>"}`;
+Reply as JSON: {"say": "<what you say in ${input.targetLangName}, or empty>", "do": "<what you physically do, in ${input.narrationLangName}, or empty>", "when": "before" | "after"}
+
+"when" is when you do it relative to speaking. Checking something before you answer is "before"; gesturing as you finish is "after".`;
 
   return {
     label: `character:${persona.id}`,
@@ -123,6 +129,8 @@ export function withStricterRetry(req: LlmRequest, previous: string): LlmRequest
 export interface CharacterReply {
   say: string;
   did: string;
+  /** `do` happened before `say`. */
+  didFirst: boolean;
 }
 
 export function parseCharacterReply(text: string): CharacterReply | null {
@@ -131,7 +139,10 @@ export function parseCharacterReply(text: string): CharacterReply | null {
     if (!o) return null;
     const say = asText(o.say) ?? "";
     const did = asText(o.do) ?? asText(o.did) ?? "";
-    return say === "" && did === "" ? null : { say, did };
+    // Anything that is not recognisably "before" reads as after — the order
+    // this rendered in before the field existed, and the commoner one.
+    const didFirst = (asText(o.when) ?? "").trim().toLowerCase().startsWith("before");
+    return say === "" && did === "" ? null : { say, did, didFirst };
   });
   if (parsed) return parsed;
 
@@ -140,5 +151,5 @@ export function parseCharacterReply(text: string): CharacterReply | null {
   // throwing the scene's momentum away over punctuation would be worse than
   // taking the model at its word.
   const prose = text.replace(/^```(?:json)?/i, "").replace(/```$/, "").trim();
-  return prose === "" ? null : { say: prose, did: "" };
+  return prose === "" ? null : { say: prose, did: "", didFirst: false };
 }

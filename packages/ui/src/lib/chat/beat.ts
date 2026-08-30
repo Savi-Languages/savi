@@ -23,6 +23,7 @@ import {
   withStricterRetry,
 } from "./prompt/character";
 import { buildNarratorPrompt, parseNarratorReply } from "./prompt/narrator";
+import { describeAct } from "./prompt/rules";
 import type { GlossWord } from "../types";
 import type {
   CharacterId,
@@ -74,8 +75,9 @@ function line(
   speaker: CharacterId,
   say: string,
   did: string,
+  didFirst = false,
 ): TranscriptLine {
-  return { id: ports.id(), speaker, say, did, atMs: ports.now() };
+  return { id: ports.id(), speaker, say, did, didFirst, atMs: ports.now() };
 }
 
 /** Ask one character for a beat, enforcing the budget in code.
@@ -154,7 +156,7 @@ async function speak(
     }
   }
 
-  return { line: line(input.ports, id, say, parsed.did), gloss };
+  return { line: line(input.ports, id, say, parsed.did, parsed.didFirst), gloss };
 }
 
 /** One gloss call for one line. Never throws: glossing is an aid, and a scene
@@ -200,7 +202,9 @@ export async function resolveTurn(
   // BEFORE anyone is spawned — a character that cannot see what was just said
   // to it would answer the previous turn.
   const actLine =
-    act.mode === "speech" ? line(ports, PLAYER, act.text, "") : line(ports, PLAYER, "", act.text);
+    act.mode === "speech"
+      ? line(ports, PLAYER, act.text, act.did?.trim() ?? "")
+      : line(ports, PLAYER, "", act.text);
   emit(actLine);
 
   // Glossing the learner's own words is what turns "they typed something" into
@@ -216,8 +220,7 @@ export async function resolveTurn(
   );
   const intent = input.state.brief.beats[input.state.turn]?.intent ?? null;
   const steer = input.state.brief.beats[input.state.turn]?.pull ?? [];
-  const heard =
-    act.mode === "speech" ? `the player says: "${act.text}"` : `the player ${act.text}`;
+  const heard = `the player ${describeAct(act)}`;
 
   const narratorReq = buildNarratorPrompt({
     brief: state.brief,

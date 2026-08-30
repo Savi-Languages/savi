@@ -15,12 +15,13 @@ import { cloudGloss } from "./gloss";
 import { cloudLlm } from "./llm";
 import { npcHeardPayload, npcReadPayload, playerSpokenPayloads, tapGlossPayload } from "./events";
 import { visibleLemmas } from "./echo";
+import { settledWithin, SPEECH_GRACE_MS } from "./pacing";
 import { fromSaveBody, shouldSave, toSaveBody } from "./persistence";
 import type { PlannerInput } from "./prompt/planner";
 import { applyTurn, continueScene, planScene, steer } from "./scene";
 import type { Ending } from "./scene";
 import type { ChatSettings } from "./settings";
-import type { LearnerAct, SceneState, TranscriptLine } from "./types";
+import type { CharacterId, LearnerAct, SceneState, TranscriptLine } from "./types";
 import { NARRATOR, PLAYER } from "./types";
 import { assignVoices } from "./voices";
 
@@ -47,7 +48,17 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [ending, setEnding] = useState<Ending | null>(null);
+  /** True between "the scene is over" and "the debrief is on screen" — the
+   *  closing line is still being spoken. Folded into `busy` so the composer is
+   *  not accepting a turn for a scene that has already ended. */
+  const [settling, setSettling] = useState(false);
   const revealed = useRef<string[]>([]);
+  /** Bumped whenever the scene the hook is showing changes. A deferred
+   *  debrief checks it before landing, so leaving a scene mid-utterance cannot
+   *  pop its debrief over the next one. */
+  const sceneToken = useRef(0);
+  /** Resolves when the last thing we asked the platform to say has stopped. */
+  const speechSettled = useRef<Promise<void>>(Promise.resolve());
 
   const ports: ScenePorts = useMemo(
     () => ({
@@ -78,6 +89,20 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
     [scene],
   );
 
+  /** Speak, and remember when it stops.
+   *
+   *  Every utterance in a scene goes through here: `speak` cancels whatever
+   *  came before it, so the latest call is always the one that is audible, and
+   *  its completion is the moment the scene actually falls silent. */
+  const voice = useCallback(
+    (text: string, lang: string, speaker: CharacterId) => {
+      speechSettled.current = new Promise<void>((resolve) => {
+        speak(text, lang, { ...voices[speaker], onDone: resolve });
+      });
+    },
+    [voices],
+  );
+
   /** Speak one line, and record the HEARING as its own encounter.
    *
    *  Separate from the read encounter on purpose (the founder's rule): a
@@ -86,11 +111,11 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
   const say = useCallback(
     (line: TranscriptLine) => {
       if (!scene || line.say.trim() === "" || line.speaker === PLAYER) return;
-      speak(line.say, scene.lang, voices[line.speaker]);
+      voice(line.say, scene.lang, line.speaker);
       const payload = npcHeardPayload(scene.lang, scene.id, line, Date.now());
       if (payload) queue.enqueue("heardText", payload);
     },
-    [scene, voices],
+    [scene, voice],
   );
 
   /** Record what a beat means for the learning log, and voice it if asked. */
@@ -103,12 +128,12 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
       // the signal the mode exists to avoid.
       if (read && settings.npcTextWithAudio) queue.enqueue("heardText", read);
       if (auto && settings.voiceOut) {
-        speak(line.say, state.lang, voices[line.speaker]);
+        voice(line.say, state.lang, line.speaker);
         const heard = npcHeardPayload(state.lang, state.id, line, Date.now());
         if (heard) queue.enqueue("heardText", heard);
       }
     },
-    [settings.npcTextWithAudio, settings.voiceOut, voices],
+    [settings.npcTextWithAudio, settings.voiceOut, voice],
   );
 
   /** Write the scene back.
@@ -135,6 +160,8 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
       setError(null);
       setEnding(null);
       revealed.current = [];
+      sceneToken.current += 1;
+      setSettling(false);
       try {
         const next = await planScene(input, ports, lang);
         if (!next) {
@@ -173,9 +200,22 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
 
         setScene(result.state);
         setGlossed((prev) => ({ ...prev, ...result.glossed }));
-        setEnding(result.ending);
 
         for (const line of result.beats) land(result.state, line, true);
+
+        if (result.ending === null) {
+          setEnding(null);
+        } else {
+          // The scene's last line is usually the one that says whether it
+          // worked, and it is still being spoken right now. Replacing the
+          // transcript with the debrief here would cut it off mid-sentence.
+          const token = sceneToken.current;
+          setSettling(true);
+          void settledWithin(speechSettled.current, SPEECH_GRACE_MS).then(() => {
+            setSettling(false);
+            if (sceneToken.current === token) setEnding(result.ending);
+          });
+        }
 
         // The learner's own production, split into recalled and copied by what
         // was on screen when they said it.
@@ -218,6 +258,8 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
         setScene(next);
         setBeats(next.transcript);
         setEnding(null);
+        sceneToken.current += 1;
+        setSettling(false);
       } catch (e) {
         setError(describeError(e));
       } finally {
@@ -252,6 +294,8 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
       setGlossed(restored.glossed);
       setEnding(null);
       revealed.current = [];
+      sceneToken.current += 1;
+      setSettling(false);
     } catch (e) {
       setError(describeError(e));
     } finally {
@@ -266,14 +310,16 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
     setGlossed({});
     setEnding(null);
     setError(null);
+    setSettling(false);
     revealed.current = [];
+    sceneToken.current += 1;
   }, []);
 
   return {
     scene,
     beats,
     glossed,
-    busy,
+    busy: busy || settling,
     error,
     ending,
     start,
