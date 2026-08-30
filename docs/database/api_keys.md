@@ -26,7 +26,7 @@
 ## Indexes
 
 - `api_keys_pkey (id)`
-- `idx_api_keys_user_provider (user_id, provider, created_at_ms)` — the fetch path's "this user's usable keys for provider X, oldest first".
+- `idx_api_keys_user_provider (user_id, provider, created_at_ms)` — the fetch path's "this user's usable keys for provider X, oldest first". The LLM chain reads the same rows in the reverse direction (newest key first, SV-10); the index serves both.
 
 ## Semantics
 

@@ -56,7 +56,8 @@
 
 ## Behaviour
 
-- **Oldest first** — the same order the subtitle fetch path rotates through, so the list reads as "which key is tried first".
+- **Oldest first** — the same order the subtitle fetch path rotates through, so for OpenSubtitles the list reads as "which key is tried first".
+- **LLM keys are spent in the OPPOSITE order.** The provider chain takes the user's rows newest-first, because adding a key is how they say "use this one" (SV-10 — see [`POST /v2/ai/chat`](./post-ai-chat.md)). This response is not re-sorted for them, since one endpoint serves both classes; a client listing LLM keys should reverse by `createdAtMs` so the screen agrees with the chain. `packages/ui`'s `inPrecedenceOrder()` is that reversal.
 - **Raw key readback is not a hard-constraint-#4 violation.** That rule covers SAVI'S provider keys (LLM/DeepL/TMDB — env-only, never leave the server). These are keys the *user* holds with a third-party service, stored so their own clients can use them — the exact posture the old `openSubtitlesApiKey` roaming setting had, now with multiple keys and quota state per key.
 - **Who spends the key decides whether it comes back.** OpenSubtitles is spent *client-side* (the extension's subtitle fallback), so masking it would break the feature — there, masking is presentation, not protection. An LLM key is spent *server-side*: the cloud runs the provider chain, so returning the value would widen its blast radius for nothing. Those are sealed at rest and only ever answered masked, and there is no endpoint anywhere that reveals one after it is stored. Replacing a key means adding a new one and deleting the old.
 

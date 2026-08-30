@@ -15,8 +15,9 @@ export interface AiProviderSpec {
   name: string;
   /** What savi spends when the user names no model. Shown so the choice is
    *  informed rather than a blank box — which makes it a user-facing CLAIM
-   *  about what runs, so it must equal `ai.rs`'s `DEFAULT_*_MODEL`. A test
-   *  reads the Rust file and asserts exactly that. */
+   *  about what runs, so it must equal `ai.rs`'s `DEFAULT_*_MODEL`. A
+   *  savi-cloud test reads THIS file and asserts exactly that (it lives on
+   *  the Rust side because that is where the constants are). */
   defaultModel: string;
   /** Example model ids, for the placeholder. Name ONLY ids that have been
    *  verified with a real completion — a model listed by a provider's
@@ -116,6 +117,17 @@ export function effectiveModel(key: Pick<UserApiKey, "provider" | "model">): str
   const chosen = key.model?.trim();
   if (chosen) return chosen;
   return findProvider(key.provider)?.defaultModel ?? "default";
+}
+
+/** The user's keys in the order the cloud will actually spend them: most
+ *  recently added first, matching `user_ai`'s `rows.iter().rev()`.
+ *
+ *  Sorted here rather than trusting the response order, because the endpoint
+ *  serves the OpenSubtitles section too and that one wants oldest-first (its
+ *  quota loop burns through keys in age order). Listing these in any other
+ *  order would make the screen quietly disagree with the chain. */
+export function inPrecedenceOrder<T extends Pick<UserApiKey, "createdAtMs">>(keys: T[]): T[] {
+  return [...keys].sort((a, b) => b.createdAtMs - a.createdAtMs);
 }
 
 /** Whether `model` is worth sending. A translate-only provider has no model,

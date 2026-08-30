@@ -618,7 +618,14 @@ pub async fn user_ai(state: &AppState, user: &str) -> UserAi {
     if let Some(seal) = state.seal_key.as_ref() {
         match state.store.api_keys(user, None).await {
             Ok(rows) => {
-                for row in rows.iter().filter(|r| r.sealed) {
+                // NEWEST FIRST. The store hands these back oldest-first —
+                // right for the OpenSubtitles quota loop, wrong here. Adding a
+                // key is how you say "use this one": nobody pastes a second
+                // Anthropic key hoping the first still wins, and with no
+                // reorder control in settings the alternative is delete-and-
+                // re-add every other key to promote one. `rev()` rather than a
+                // re-sort so it stays exactly the store's order, inverted.
+                for row in rows.iter().rev().filter(|r| r.sealed) {
                     let key = match crate::keys::open_value(seal, user, row) {
                         Ok(k) => k,
                         Err(e) => {
@@ -1440,6 +1447,36 @@ mod tests {
         let fake = FakeLlm::new().with_chat("openrouter", Ok("a whole answer"));
         let out = run_chat(&fake, &chain(), &msgs(), 100).unwrap();
         assert!(!out.truncated);
+    }
+
+    #[test]
+    fn the_settings_screen_names_the_models_this_file_actually_calls() {
+        // `AI_PROVIDERS[].defaultModel` renders as "model (default X)" in the
+        // BYO-key form and beside every stored key, so it is a promise about
+        // what the cloud will call. It drifted once: three ids there outlived
+        // the models, and every chain entry 404'd. Checked from Rust because
+        // the constants live here — packages/ui would have to re-parse them.
+        let ts = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../packages/ui/src/lib/aiProviders.ts");
+        let Ok(src) = std::fs::read_to_string(&ts) else {
+            // A crates-only checkout is a different tree, not a failure.
+            eprintln!("skipping: {} not present", ts.display());
+            return;
+        };
+        // `id: "groq",` … `defaultModel: "openai/gpt-oss-120b",`
+        let claimed = |id: &str| -> String {
+            let at = src.find(&format!("id: \"{id}\",")).unwrap_or_else(|| panic!("{id} is not listed in aiProviders.ts"));
+            let key = "defaultModel: \"";
+            let start = src[at..].find(key).expect("no defaultModel after the id") + at + key.len();
+            let end = src[start..].find('"').expect("unterminated defaultModel") + start;
+            src[start..end].to_string()
+        };
+        assert_eq!(claimed("openrouter"), DEFAULT_OPENROUTER_MODELS[0]);
+        assert_eq!(claimed("gemini"), DEFAULT_GEMINI_MODEL);
+        assert_eq!(claimed("groq"), DEFAULT_GROQ_MODEL);
+        assert_eq!(claimed("cerebras"), DEFAULT_CEREBRAS_MODEL);
+        assert_eq!(claimed("openai"), DEFAULT_OPENAI_MODEL);
+        assert_eq!(claimed("anthropic"), DEFAULT_ANTHROPIC_MODEL);
     }
 
     #[test]

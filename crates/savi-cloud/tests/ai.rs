@@ -252,6 +252,43 @@ async fn a_users_own_key_is_spent_before_savis() {
 }
 
 #[tokio::test]
+async fn the_most_recently_added_key_is_the_one_spent_first() {
+    // Both would answer, so order is the whole assertion. Adding a key is how
+    // the user says "use this one" — there is no reorder control in settings,
+    // so if the OLDEST won, promoting a provider would mean deleting and
+    // re-pasting every other key.
+    let fake = Arc::new(
+        FakeLlm::new().with_chat("openai", Ok("from openai")).with_chat("anthropic", Ok("from anthropic")),
+    );
+    let app = app_byok(fake.clone(), vec![], vec![]);
+    add_user_key(&app, "openai", "sk-openai-older", None).await;
+    add_user_key(&app, "anthropic", "sk-ant-newer", None).await;
+
+    let (status, body) = send(&app, post("/v2/ai/chat", chat_body())).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["provider"], "anthropic", "the key added last must win");
+    assert_eq!(fake.chat_specs()[0].1, "sk-ant-newer");
+}
+
+#[tokio::test]
+async fn an_older_key_still_backs_up_the_newest_one() {
+    // Newest-first is a preference, not an exclusion: the rest of the user's
+    // tier still stands behind it, and savi's chain behind that.
+    let fake = Arc::new(
+        FakeLlm::new()
+            .with_chat("anthropic", Err(503))
+            .with_chat("openai", Ok("from openai")),
+    );
+    let app = app_byok(fake.clone(), vec![], vec![]);
+    add_user_key(&app, "openai", "sk-openai-older", None).await;
+    add_user_key(&app, "anthropic", "sk-ant-newer", None).await;
+
+    let (status, body) = send(&app, post("/v2/ai/chat", chat_body())).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["provider"], "openai", "the older key must still be tried");
+}
+
+#[tokio::test]
 async fn without_a_user_key_the_chain_is_exactly_what_it_was() {
     let fake = Arc::new(FakeLlm::new().with_chat("groq", Ok("from groq")));
     let app = app_byok(fake.clone(), vec![ChatProvider::new("groq", false, "llama")], vec![]);

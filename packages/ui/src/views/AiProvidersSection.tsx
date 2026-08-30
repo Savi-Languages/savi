@@ -7,7 +7,15 @@
 // needs the value. Everything worth testing lives in ../lib/aiProviders.
 
 import { useEffect, useState } from "react";
-import { AI_PROVIDERS, acceptsModel, effectiveModel, findProvider, isAiProvider, providerName } from "../lib/aiProviders";
+import {
+  AI_PROVIDERS,
+  acceptsModel,
+  effectiveModel,
+  findProvider,
+  inPrecedenceOrder,
+  isAiProvider,
+  providerName,
+} from "../lib/aiProviders";
 import { describeError } from "../lib/api";
 import { api } from "../lib/instances";
 import type { UserApiKey } from "../lib/types";
@@ -25,7 +33,7 @@ export default function AiProvidersSection() {
   const load = () => {
     api
       .listApiKeys()
-      .then((res) => setKeys(res.keys.filter((k) => isAiProvider(k.provider))))
+      .then((res) => setKeys(inPrecedenceOrder(res.keys.filter((k) => isAiProvider(k.provider)))))
       .catch((e) => setError(describeError(e)));
   };
   useEffect(load, []);
@@ -58,7 +66,8 @@ export default function AiProvidersSection() {
         <p className="text-sm text-muted">
           Optional. Add a key and Savi spends yours before its own — for scene practice,
           glossing, translation and card enrichment alike. Useful if you want a stronger model
-          than the default, or your own billing.
+          than the default, or your own billing. The most recently added key goes first; the
+          others back it up if it fails.
         </p>
       </div>
 
@@ -66,8 +75,11 @@ export default function AiProvidersSection() {
 
       {keys !== null && keys.length > 0 && (
         <ul className="flex flex-col gap-1.5">
-          {keys.map((key) => (
+          {keys.map((key, i) => (
             <li key={key.id} className="flex flex-wrap items-center gap-2 text-sm">
+              {/* Listed in the order they are spent, so the badge names a fact
+                  about the chain rather than about this list's sorting. */}
+              <span className="w-14 shrink-0 text-xs text-muted">{i === 0 ? "first" : `${i + 1}.`}</span>
               <span className="font-medium text-text">{providerName(key.provider)}</span>
               <code className="rounded bg-surface-2 px-1.5 py-0.5 text-muted">{key.key}</code>
               {acceptsModel(key.provider) && (
