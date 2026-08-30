@@ -106,6 +106,21 @@ describe("reportsSpeech", () => {
     }
   });
 
+  it("keeps a hand doing paperwork", () => {
+    // The noun bank had the verb list's own mistake one level down: `name`,
+    // `address`, `price`, `number`, `details` can be uttered and are just as
+    // often WRITTEN. Paired with "adds", each deleted a hand filling a form.
+    for (const paperwork of [
+      "adds the number to the form",
+      "adds the price to the total",
+      "adds her name to the list",
+      "adds the details to the record",
+      "writes the address and adds a stamp",
+    ]) {
+      expect(reportsSpeech(paperwork), paperwork).toBe(false);
+    }
+  });
+
   it("needs BOTH signals — the noun alone is not speech either", () => {
     // "the instruction" appears here with no verb of speaking; a body can
     // point at an instruction without uttering it.

@@ -90,10 +90,26 @@ const REPORTING_CLAUSE =
 /** Or an object that is ITSELF an utterance.
  *
  *  "repeats the INSTRUCTION" reports speech; "repeats the GESTURE" does not,
- *  and the only thing separating them is the noun. Kept short and concrete:
- *  every entry is a thing made of words. */
+ *  and the only thing separating them is the noun.
+ *
+ *  Every entry is a thing that exists ONLY as speech. That bar is the whole
+ *  point, and the first version of this list missed it — it held `name`,
+ *  `address`, `price`, `number`, `details`, which is the verb list's own
+ *  mistake one level down: things that CAN be uttered and are just as often
+ *  written on a form. Paired with `adds`, each one deleted a hand doing
+ *  paperwork:
+ *
+ *    adds the number to the form · adds the price to the total · adds her
+ *    name to the list · adds the details to the record
+ *
+ *  `answer` and `offer` went the same way — an answer can be written in a
+ *  box. Two "can be speech" signals multiplied together are still not proof;
+ *  what makes the pair work is that each half is certain on its own. */
 const SPEECH_OBJECT =
-  /\b(instruction|instructions|question|questions|answer|reply|request|explanation|warning|apology|greeting|offer|name|address|price|number|words?|sentence|phrase|point|story|details?)\b/i;
+  /\b(instruction|instructions|question|questions|explanation|warning|apology|greeting|remark|remarks|comment|comments|announcement|words|sentence|phrase)\b/i;
+
+/** Where one clause of a stage direction ends and the next begins. */
+const CLAUSE = /,\s*(?![^(]*\))|\s+and\s+/;
 
 /**
  * Does this clause REPORT speech, rather than merely contain a verb that
@@ -105,13 +121,11 @@ const SPEECH_OBJECT =
  * his hand-pointing" — the verb is identical and the noun is the whole
  * difference.
  *
- * Still English-only, and still a word list; what changed is that it now
- * needs two independent signals instead of one, because the cost of a false
+ * Still English-only, and still word lists; what changed is that it now
+ * needs two independent signals instead of one, and that each list holds only
+ * members that are certain on their own — because the cost of a false
  * positive here is a deleted clause the learner never sees.
  */
-/** Where one clause of a stage direction ends and the next begins. */
-const CLAUSE = /,\s*(?![^(]*\))|\s+and\s+/;
-
 export function reportsSpeech(clause: string): boolean {
   if (!SPEECH_VERB.test(clause)) return false;
   return REPORTING_CLAUSE.test(clause) || SPEECH_OBJECT.test(clause);
