@@ -12,6 +12,7 @@ import { asArray, asRecord, asText, parseLlmJson } from "../../llmJson";
 import type { LlmRequest } from "../llm";
 import type { CharacterId, LearnerAct, SceneBrief, TranscriptLine } from "../types";
 import { PLAYER } from "../types";
+import { SECOND_PERSON_RULE, toSecondPerson } from "./person";
 import {
   HONEST_CONSEQUENCES_RULE,
   JSON_ONLY_RULE,
@@ -72,6 +73,7 @@ export function buildNarratorPrompt(input: NarratorPromptInput): LlmRequest {
     `You also never report what a character says or is ABOUT to say. Not "she asks if you need a card", not "he explains the price". Their words are theirs to deliver, in their own turn, in ${input.targetLangName} — you would be saying them first, in ${input.narrationLangName}. Describe bodies and the world: who moves, what changes, what the room does.`,
     languageRule(input.targetLangName, input.narrationLangName),
     ONE_BEAT_RULE,
+    SECOND_PERSON_RULE,
     NEVER_WRITE_PLAYER_RULE,
     NO_COACHING_RULE,
     HONEST_CONSEQUENCES_RULE,
@@ -128,6 +130,9 @@ export function parseNarratorReply(text: string, known: CharacterId[]): Narrator
       // A hallucinated character has no persona and no channel, so it could
       // only ever produce an unscripted spawn. Drop it rather than invent one.
       .filter((s) => known.includes(s));
-    return { narration: asText(o.narration) ?? "", speakers, goal };
+    // Narration is read by the learner, so it is addressed to them. Fixed
+    // here rather than retried: it is cosmetic, and a substitution costs
+    // nothing where a round trip would be paid on every turn.
+    return { narration: toSecondPerson(asText(o.narration) ?? ""), speakers, goal };
   });
 }

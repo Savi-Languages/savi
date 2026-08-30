@@ -44,6 +44,11 @@ A beat is a **contract**, and the prompt rule is the *last* line of defence for 
 
 `say` is spoken words in the target language; `do` is what the character physically does, in the narration language. Models mostly comply and, when they do not, they do it in recognisable ways — each one a defect the learner sees, because speech filed under `do` is never spoken, never glossed, never counted as an encounter, and renders in the wrong language.
 
+### Two more, on everything the learner reads
+
+- **The learner is "you", never "the player".** A scene is something you are *in*; "The player must complete the paperwork" describes someone else playing a game. Stated in the planner and narrator prompts and **fixed anyway** in what comes back — no retry, because it is cosmetic and a substitution costs nothing where a round trip would be paid every turn. The substitution is the easy half: `toSecondPerson` also fixes the agreement the old subject left behind ("The player needs" → "You need", not "You needs"), and only ever touches the word directly attached to the subject it replaced. English only, deliberately — a French narration would say "le joueur", and catching that is a phrase list per language, the same trap this file refuses for speech verbs.
+- **Title, goal and opening are in the narration language.** They are chrome: they sit in the page header and the scene list, outside the fiction. That means the learner's own language unless they have turned on target-language narration, in which case they asked for this too. Prompt-only — asserting a language is exactly the check `shape.ts` explains it cannot make.
+
 One thing the checker cannot see is **reported speech**: "she asks if you need a library card" has no structural signature the way a quotation mark does. That one is genuinely a prompt fix (`NO_REPORTED_SPEECH_RULE`, and a matching rule keeping the narrator from previewing a line the character is about to deliver), stated as a concrete rewrite rather than a "don't paraphrase" that models agree with and then ignore.
 
 | Detected | Repaired by |
@@ -155,6 +160,7 @@ Ambient capture is unchanged: still transcribed on-device, still never uploaded.
 | Scene arc | `chat/scene.ts` |
 | Prompts | `chat/prompt/{rules,planner,character,narrator,correction,debrief}.ts` |
 | The beat contract | `chat/prompt/shape.ts` |
+| Second person, scaffolding language | `chat/prompt/person.ts` |
 | Write-back | `chat/events.ts`, `chat/echo.ts` |
 | Settings / consent | `chat/settings.ts`, `chat/chatConsent.ts` |
 | Persistence | `chat/persistence.ts` |

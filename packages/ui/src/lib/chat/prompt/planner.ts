@@ -13,6 +13,7 @@
 
 import { asArray, asRecord, asText, parseLlmJson } from "../../llmJson";
 import type { LlmRequest } from "../llm";
+import { SECOND_PERSON_RULE, scaffoldLanguageRule, toSecondPerson } from "./person";
 import type { PersonaSheet, PlannedBeat, SceneBrief, TargetWord } from "../types";
 import { NARRATOR, PLAYER } from "../types";
 import {
@@ -61,16 +62,18 @@ export function buildPlannerPrompt(input: PlannerInput, mode: "new" | "continue"
     NEVER_WRITE_PLAYER_RULE,
     NO_COACHING_RULE,
     HONEST_CONSEQUENCES_RULE,
+    SECOND_PERSON_RULE,
+    scaffoldLanguageRule(input.narrationLangName),
     `The scene must be an ordinary situation a real person actually ends up in — a counter, a queue, a doorway, a phone call. Everyday friction, not adventure.`,
     `Aim for at most ${SOFT_NPC_CAP} characters, fewer if the situation only needs one. Only include a character the scene genuinely needs.`,
     JSON_ONLY_RULE,
   );
 
   const shape = `{
-  "title": "<short name, ${input.narrationLangName}>",
+  "title": "<short name for the scene, in ${input.narrationLangName}>",
   "setting": "<one sentence, ${input.narrationLangName}>",
-  "goal": "<what the PLAYER is trying to achieve — concrete enough to say plainly whether it happened>",
-  "opening": "<the situation the player finds themselves in, ${input.narrationLangName}, 2 sentences max>",
+  "goal": "<what YOU — addressing the learner — are trying to achieve, ${input.narrationLangName}, concrete enough to say plainly whether it happened>",
+  "opening": "<the situation you find yourself in, addressed to the learner as \"you\", ${input.narrationLangName}, 2 sentences max>",
   "cast": [
     {
       "id": "<lowercase-slug>",
@@ -183,11 +186,15 @@ export function parseSceneBrief(value: unknown): SceneBrief | null {
     if (t && planned.has(t.toLowerCase())) planned.add(t.toLowerCase());
   }
 
+  // Every string the learner reads is addressed TO them. The prompt asks for
+  // this and the planner still writes "The player must…" often enough to be
+  // the first thing you notice about a scene — so it is fixed here as well,
+  // where a substitution costs nothing and no round trip.
   return {
-    title: asText(o.title) ?? "Scene",
-    setting: asText(o.setting) ?? "",
-    goal,
-    opening,
+    title: toSecondPerson(asText(o.title) ?? "Scene"),
+    setting: toSecondPerson(asText(o.setting) ?? ""),
+    goal: toSecondPerson(goal),
+    opening: toSecondPerson(opening),
     cast,
     beats,
     targets: [...planned],
