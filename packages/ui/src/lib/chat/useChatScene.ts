@@ -32,6 +32,8 @@ export interface UseChatScene {
   glossed: Record<string, GlossWord[]>;
   busy: boolean;
   error: string | null;
+  /** Set when the scene is playable but NOT being saved. */
+  saveError: string | null;
   ending: Ending | null;
   start(input: PlannerInput, lang: string): Promise<void>;
   act(act: LearnerAct): Promise<void>;
@@ -61,6 +63,13 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
   const sceneToken = useRef(0);
   /** Resolves when the last thing we asked the platform to say has stopped. */
   const speechSettled = useRef<Promise<void>>(Promise.resolve());
+  /** The in-flight (or last) head write — `false` when it failed. An append
+   *  waits on it, because the server refuses a turn for an unknown scene. */
+  const headWrite = useRef<Promise<boolean>>(Promise.resolve(true));
+  /** Why the scene is not being stored, if it is not. Shown quietly: it does
+   *  not stop the scene, and it must not be discovered by finding an empty
+   *  history weeks later. */
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const ports: ScenePorts = useMemo(
     () => ({
@@ -141,15 +150,25 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
   /** Write the scene's HEAD — brief, opening lines, metadata.
    *
    *  Once at scene start, and again only when the scene is re-planned. Never
-   *  awaited and never surfaced as an error: a scene that refuses to continue
-   *  because a save failed would be a worse outcome than losing the save, and
-   *  a deployment with no object store answers 501 here by design. */
+   *  awaited: a scene that refuses to continue because a save failed would be
+   *  a worse outcome than losing the save.
+   *
+   *  But never silent either. Swallowing this meant a deployment whose object
+   *  store was unset or misconfigured looked exactly like one that was
+   *  working — scenes played, nothing was stored, and the resume list read
+   *  "no earlier scenes yet" as though that were a fact about the learner.
+   *  The promise is kept in `headWrite` so an append cannot outrun it. */
   const saveHead = useCallback((state: SceneState, glosses: Record<string, GlossWord[]>) => {
-    void api
-      .saveChatSession(
-        toSaveBody(state, glosses, null) as unknown as Record<string, unknown>,
-      )
-      .catch(() => {});
+    headWrite.current = api
+      .saveChatSession(toSaveBody(state, glosses, null) as unknown as Record<string, unknown>)
+      .then(() => {
+        setSaveError(null);
+        return true;
+      })
+      .catch((e) => {
+        setSaveError(describeError(e));
+        return false;
+      });
   }, []);
 
   /** Append ONE turn.
@@ -158,7 +177,7 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
    *  stored in parts at all. `seq` is the turn index before it resolved, so a
    *  retried save replaces its turn rather than adding one. */
   const saveTurn = useCallback(
-    (
+    async (
       state: SceneState,
       seq: number,
       lines: TranscriptLine[],
@@ -166,17 +185,38 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
       ended: boolean,
     ) => {
       if (!shouldSave(state.turn, ended)) return;
-      void api
-        .appendChatTurn(
-          state.id,
-          toTurnBody(state, seq, lines, glosses, ended ? Date.now() : null) as unknown as Record<
-            string,
-            unknown
-          >,
-        )
-        .catch(() => {});
+      const body = () =>
+        toTurnBody(state, seq, lines, glosses, ended ? Date.now() : null) as unknown as Record<
+          string,
+          unknown
+        >;
+      // The head is written fire-and-forget at scene start, and the server
+      // refuses a turn for a scene it has never seen. On a slow link the
+      // first turn can otherwise outrun it and 404 — and then so can every
+      // turn after it, because nothing ever goes back to write the head.
+      if ((await headWrite.current) === false) return;
+      try {
+        await api.appendChatTurn(state.id, body());
+        setSaveError(null);
+      } catch (e) {
+        // A 404 means the head is missing, not that the turn was bad. Write
+        // it and try once more, so one lost save does not cost the scene.
+        if ((e as { status?: number })?.status === 404) {
+          saveHead(state, glosses);
+          if ((await headWrite.current) === false) return;
+          try {
+            await api.appendChatTurn(state.id, body());
+            setSaveError(null);
+            return;
+          } catch (again) {
+            setSaveError(describeError(again));
+            return;
+          }
+        }
+        setSaveError(describeError(e));
+      }
     },
-    [],
+    [saveHead],
   );
 
   const start = useCallback(
@@ -187,6 +227,8 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
       revealed.current = [];
       sceneToken.current += 1;
       setSettling(false);
+      setSaveError(null);
+      headWrite.current = Promise.resolve(true);
       try {
         const next = await planScene(input, ports, lang);
         if (!next) {
@@ -261,7 +303,7 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
         }
         // Only THIS turn's lines and labels — that is what "append" means,
         // and sending the whole conversation again is what this replaced.
-        saveTurn(result.state, scene.turn, result.beats, result.glossed, result.ending !== null);
+        void saveTurn(result.state, scene.turn, result.beats, result.glossed, result.ending !== null);
       } catch (e) {
         setError(describeError(e));
       } finally {
@@ -378,6 +420,7 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
     glossed,
     busy: busy || settling,
     error,
+    saveError,
     ending,
     start,
     act,

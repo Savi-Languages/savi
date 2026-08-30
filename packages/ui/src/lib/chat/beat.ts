@@ -300,21 +300,32 @@ export async function resolveTurn(
   if (narration !== "") emit(line(ports, NARRATOR, "", narration));
   if (fastLine) emit(fastLine);
 
-  // A question nobody answers is a dead scene.
+  // A turn that produces nothing is a dead scene.
   //
-  // On the two-stage path the narrator picks who reacts, and it can name
-  // nobody — or only characters that do not exist, which `parseNarratorReply`
-  // then drops. Either way the turn produced no beat and the transcript simply
-  // stopped, with no error to explain it. Reliably reproducible on the FIRST
-  // turn of a say-and-do beat, where the narrator has an empty transcript to
-  // judge from and no fast path to fall back on.
+  // On the two-stage path the narrator decides both what the world does and
+  // who reacts, and it can answer with neither — an empty narration and no
+  // speakers, or only characters that do not exist, which
+  // `parseNarratorReply` drops. A reply that fails to PARSE lands in exactly
+  // the same place, since narration and speakers both fall back to empty.
+  // The turn then rendered no beat at all and the transcript simply stopped,
+  // with nothing to explain it.
   //
-  // Only when the learner SPOKE: an unanswered line is the dead end. A purely
-  // physical act that nobody reacts to is a legitimate beat.
+  // Two ways that is unacceptable, and it took two goes to state both:
+  //
+  //   1. The learner SPOKE and nobody answered. An unanswered line is a dead
+  //      end whatever else happened, so this holds even when the narrator did
+  //      describe something.
+  //   2. NOTHING was produced. First written as "speech only, because a
+  //      physical act nobody reacts to is a legitimate beat" — true, but only
+  //      when the narrator narrated the act. With an empty narration too, a
+  //      lone "do" on the first turn stalled exactly like the say-and-do beat
+  //      this was meant to fix.
+  //
   // `!fastLine` matters: on the single-character fast path somebody has
   // already answered, and firing this there would spawn them a second time —
   // two calls and two replies for one turn.
-  if (!fastLine && speakers.length === 0 && act.mode === "speech" && act.text.trim() !== "") {
+  const unanswered = act.mode === "speech" && act.text.trim() !== "";
+  if (!fastLine && speakers.length === 0 && (unanswered || narration === "")) {
     const fallback = defaultResponder(state);
     if (fallback) speakers = [fallback];
   }

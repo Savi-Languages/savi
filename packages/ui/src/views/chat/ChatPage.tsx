@@ -206,6 +206,15 @@ export default function ChatPage({ lang, onBack }: { lang: string; onBack(): voi
 
           {chat.error !== null && <p className="text-sm text-danger">{chat.error}</p>}
 
+          {chat.saveError !== null && (
+            // Quiet, not alarming: the scene is fine, it is the STORING that
+            // is not. Silence here is what let an empty history read as "you
+            // have no earlier scenes".
+            <p className="text-xs text-muted">
+              This scene isn't being saved — {chat.saveError}
+            </p>
+          )}
+
           <ChatComposer
             lang={lang}
             busy={chat.busy}

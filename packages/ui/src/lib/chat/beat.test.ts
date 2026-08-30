@@ -228,8 +228,9 @@ describe("resolveTurn", () => {
     expect(answered.map((b) => b.speaker)).toEqual(["officer"]);
   });
 
-  it("leaves a purely physical act unanswered if nobody reacts", async () => {
-    // Not every action needs a reply — the dead end is an unanswered LINE.
+  it("leaves a NARRATED physical act unanswered if nobody reacts", async () => {
+    // Not every action needs a reply — as long as something happened. Here
+    // the narrator described it, so the beat stands on its own.
     const llm = new FakeLlm()
       .on("narrator", JSON.stringify({ narration: "You pick up the pen.", speakers: [], goal: "open" }))
       .on("character", JSON.stringify({ say: "no", do: "" }));
@@ -238,6 +239,31 @@ describe("resolveTurn", () => {
     );
     expect(r.beats.some((b) => b.speaker === "agent")).toBe(false);
     expect(r.beats.some((b) => b.speaker === NARRATOR)).toBe(true);
+  });
+
+  it("never lets a turn produce nothing at all", async () => {
+    // The second stall: a lone "do" on the first turn, narrator answering
+    // with neither narration nor speakers. "An action nobody reacts to is a
+    // legitimate beat" is only true when the narrator NARRATED it.
+    const llm = new FakeLlm()
+      .on("narrator", JSON.stringify({ narration: "", speakers: [], goal: "open" }))
+      .on("character", JSON.stringify({ say: "¿Sí?", do: "" }));
+    const r = await resolveTurn(
+      input(llm, scene([persona("agent", "Lucía")]), "hand over the form", "action"),
+    );
+    expect(r.beats.filter((b) => b.speaker !== PLAYER)).not.toHaveLength(0);
+  });
+
+  it("survives a narrator reply it cannot parse", async () => {
+    // A failed parse lands in the same place as an empty answer — narration
+    // and speakers both default to nothing — so it stalled identically.
+    const llm = new FakeLlm()
+      .on("narrator", "sorry, I can't help with that")
+      .on("character", JSON.stringify({ say: "¿Sí?", do: "" }));
+    const r = await resolveTurn(
+      input(llm, scene([persona("agent", "Lucía")]), "hand over the form", "action"),
+    );
+    expect(r.beats.filter((b) => b.speaker !== PLAYER)).not.toHaveLength(0);
   });
 
   it("keeps a said-and-done beat in the order it was typed", async () => {

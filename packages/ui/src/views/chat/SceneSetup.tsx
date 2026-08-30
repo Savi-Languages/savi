@@ -12,6 +12,7 @@
 
 import { useEffect, useState } from "react";
 import PageHeader from "../PageHeader";
+import { describeError } from "../../lib/api";
 import { api } from "../../lib/instances";
 import type { ChatSessionSummary } from "../../lib/types";
 
@@ -36,15 +37,25 @@ export default function SceneSetup({
 }: Props) {
   const [request, setRequest] = useState("");
   const [recent, setRecent] = useState<ChatSessionSummary[] | null>(null);
+  const [recentError, setRecentError] = useState<string | null>(null);
 
-  // A missing list is not worth reporting: scenes are still startable, and a
-  // deployment with no object store answers 501 here by design.
+  // A list that could not be read is NOT an empty list. Collapsing the two
+  // was how a broken store came to state, in the app's own voice, that the
+  // learner had never played a scene.
   useEffect(() => {
     let alive = true;
     api
       .listChatSessions(lang)
-      .then((res) => alive && setRecent(res.sessions))
-      .catch(() => alive && setRecent([]));
+      .then((res) => {
+        if (!alive) return;
+        setRecent(res.sessions);
+        setRecentError(null);
+      })
+      .catch((e) => {
+        if (!alive) return;
+        setRecent([]);
+        setRecentError(describeError(e));
+      });
     return () => {
       alive = false;
     };
@@ -137,7 +148,10 @@ export default function SceneSetup({
           </ul>
         </section>
       )}
-      {recent !== null && recent.length === 0 && (
+      {recentError !== null && (
+        <p className="text-sm text-danger">Couldn't load earlier scenes — {recentError}</p>
+      )}
+      {recentError === null && recent !== null && recent.length === 0 && (
         <p className="text-sm text-muted">
           No earlier scenes yet — finished and abandoned ones both show up here, and you can pick
           any of them up again.
