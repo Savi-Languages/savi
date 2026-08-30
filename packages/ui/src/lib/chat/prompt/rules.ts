@@ -33,6 +33,14 @@ export const NO_COACHING_RULE = `Never teach, correct, hint, or offer options. Y
 
 export const HONEST_CONSEQUENCES_RULE = `Consequences are honest. The right thing said gets the right result; the wrong thing gets the wrong one. Do not rescue the player from a mistake, and do not manufacture obstacles they did not earn.`;
 
+/** Against the conversational reset.
+ *
+ *  `KNOWLEDGE_RULE` says what you know; this says what to do with it. A
+ *  character can hold the whole transcript and still open with "is everything
+ *  all right?" — knowing something and acting as though you know it are
+ *  different instructions, and only the first was ever given. */
+export const MOVE_FORWARD_RULE = `The conversation has already happened. Never re-greet, never ask what you have already been told, and never re-offer help the player has already accepted. Take what they just said as given and move it ON: the next thing this person would actually do about it.`;
+
 export const KNOWLEDGE_RULE = `You know only what you have personally seen or been told in the transcript below, plus your own background. If you were not there for something, you do not know it. Never reveal information you were not given.`;
 
 /** How the two languages divide up.

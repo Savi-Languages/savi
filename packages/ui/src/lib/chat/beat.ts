@@ -24,7 +24,7 @@ import {
 } from "./prompt/character";
 import type { CharacterReply } from "./prompt/character";
 import { problems as shapeProblems, repair as repairShape, repairAsk } from "./prompt/shape";
-import { buildNarratorPrompt, parseNarratorReply } from "./prompt/narrator";
+import { buildNarratorPrompt, parseNarratorReply, withNarratorNudge } from "./prompt/narrator";
 import { describeAct } from "./prompt/rules";
 import type { GlossWord } from "../types";
 import type {
@@ -70,6 +70,14 @@ export interface TurnResult {
    *  planned lemmas actually surfaced. Returning it means nothing downstream
    *  has to ask again. */
   glossed: Record<string, GlossWord[]>;
+  /** A gloss call failed this turn.
+   *
+   *  Glossing is an aid and a beat must not die with it — but it is ALSO
+   *  where coverage comes from, and where the difficulty gate comes from. A
+   *  swallowed failure therefore reads as "the scene used none of its words"
+   *  and "every line was easy", both stated with total confidence. The turn
+   *  still returns; the caller gets to say so. */
+  glossFailed: boolean;
 }
 
 function line(
@@ -98,8 +106,8 @@ async function speak(
   input: TurnInput,
   id: CharacterId,
   heard: string,
-  intent: string | null,
   steer: string[],
+  failures: { failed: boolean },
 ): Promise<{ line: TranscriptLine; gloss: GlossWord[] } | null> {
   const spawn = spawnBriefFor(input.state.cast, id);
   if (!spawn) return null;
@@ -109,7 +117,6 @@ async function speak(
     targetLangName: input.settings.targetLangName,
     narrationLangName: input.settings.narrationLangName,
     input: heard,
-    intent,
     steer,
   });
 
@@ -144,7 +151,7 @@ async function speak(
   // to know a line is over the learner's head BEFORE showing it to them. The
   // same response then serves the labels and coverage, so it is one call doing
   // three jobs rather than one call's worth of latency for one job.
-  let gloss = await glossLine(input, say);
+  let gloss = await glossLine(input, say, failures);
   const thresholds = input.settings.thresholds ?? DEFAULT_THRESHOLDS;
   if (tooHard(gloss, thresholds)) {
     const simpler = await input.ports.llm.complete({
@@ -162,7 +169,7 @@ async function speak(
     const easier = parseCharacterReply(simpler.text);
     if (easier && easier.say !== "") {
       const easierSay = truncateAtSentence(easier.say, input.state.lang).text;
-      const easierGloss = await glossLine(input, easierSay);
+      const easierGloss = await glossLine(input, easierSay, failures);
       // Keep it only if it actually got easier. A "simpler" line that is just
       // as hard is a wasted round trip, not a reason to discard the original.
       if (!tooHard(easierGloss, thresholds)) {
@@ -179,7 +186,11 @@ async function speak(
 /** One gloss call for one line. Never throws: glossing is an aid, and a scene
  *  that stops because a label could not be fetched would be a worse failure
  *  than a line with no labels. */
-async function glossLine(input: TurnInput, text: string): Promise<GlossWord[]> {
+async function glossLine(
+  input: TurnInput,
+  text: string,
+  failures?: { failed: boolean },
+): Promise<GlossWord[]> {
   const words = wordsOf(text);
   if (words.length === 0) return [];
   try {
@@ -191,6 +202,9 @@ async function glossLine(input: TurnInput, text: string): Promise<GlossWord[]> {
     });
     return res.words;
   } catch {
+    // Recorded, not just swallowed. The beat survives either way; what must
+    // not survive is a coverage count of zero presented as a fact.
+    if (failures) failures.failed = true;
     return [];
   }
 }
@@ -219,6 +233,7 @@ export async function resolveTurn(
   const { act, ports } = input;
   const beats: TranscriptLine[] = [];
   const glossed: Record<string, GlossWord[]> = {};
+  const failures = { failed: false };
   let state = input.state;
 
   const emit = (l: TranscriptLine, toScene = true) => {
@@ -246,11 +261,17 @@ export async function resolveTurn(
   // not target-language production. Fired now and awaited at the end, so it
   // costs nothing on the critical path.
   const playerGloss =
-    act.mode === "speech" ? glossLine(input, act.text) : Promise.resolve<GlossWord[]>([]);
+    act.mode === "speech"
+      ? glossLine(input, act.text, failures)
+      : Promise.resolve<GlossWord[]>([]);
 
   const remaining = input.state.coverage.planned.filter(
     (l) => !(l in input.state.coverage.surfaced),
   );
+  // The narrator's, and ONLY the narrator's. It is a plan indexed by turn
+  // number, so it lags a learner who moves faster than it — the narrator can
+  // weigh that against what actually happened; a character handed it just
+  // performs the beat, however stale.
   const intent = input.state.brief.beats[input.state.turn]?.intent ?? null;
   const steer = input.state.brief.beats[input.state.turn]?.pull ?? [];
   const heard = `the player ${describeAct(act)}`;
@@ -280,7 +301,7 @@ export async function resolveTurn(
     const only = plan.stages[0].id;
     const [narratorReply, spoken] = await Promise.all([
       ports.llm.complete(narratorReq),
-      speak({ ...input, state }, only, heard, intent, steer),
+      speak({ ...input, state }, only, heard, steer, failures),
     ]);
     const parsed = parseNarratorReply(narratorReply.text, known);
     narration = parsed?.narration ?? "";
@@ -297,55 +318,49 @@ export async function resolveTurn(
     speakers = parsed?.speakers ?? [];
   }
 
-  if (narration !== "") emit(line(ports, NARRATOR, "", narration));
-  if (fastLine) emit(fastLine);
-
-  // A turn that produces nothing is a dead scene.
+  // A turn that produces nothing is a dead scene — but the cure depends on
+  // WHY nothing came back, and the first version of this got that wrong.
   //
-  // On the two-stage path the narrator decides both what the world does and
-  // who reacts, and it can answer with neither — an empty narration and no
-  // speakers, or only characters that do not exist, which
-  // `parseNarratorReply` drops. A reply that fails to PARSE lands in exactly
-  // the same place, since narration and speakers both fall back to empty.
-  // The turn then rendered no beat at all and the transcript simply stopped,
-  // with nothing to explain it.
-  //
-  // Two ways that is unacceptable, and it took two goes to state both:
-  //
-  //   1. The learner SPOKE and nobody answered. An unanswered line is a dead
-  //      end whatever else happened, so this holds even when the narrator did
-  //      describe something.
-  //   2. NOTHING was produced. First written as "speech only, because a
-  //      physical act nobody reacts to is a legitimate beat" — true, but only
-  //      when the narrator narrated the act. With an empty narration too, a
-  //      lone "do" on the first turn stalled exactly like the say-and-do beat
-  //      this was meant to fix.
-  //
-  // `!fastLine` matters: on the single-character fast path somebody has
-  // already answered, and firing this there would spawn them a second time —
-  // two calls and two replies for one turn.
-  const unanswered = act.mode === "speech" && act.text.trim() !== "";
-  let improvised = false;
-  if (!fastLine && speakers.length === 0 && (unanswered || narration === "")) {
-    const fallback = defaultResponder(state);
-    if (fallback) {
-      speakers = [fallback];
-      improvised = true;
+  // Some acts are addressed to nobody. Checking your own passport, reading a
+  // sign, counting your change: a real moment with no audience, where the
+  // right answer is a line of narration and silence from everyone else.
+  // Conscripting a character there invents someone looking over the
+  // learner's shoulder. So an empty reply is treated as the narrator
+  // FAILING to answer — including the case where it failed to parse, which
+  // lands identically — and the narrator is asked again before anyone else
+  // is asked to cover for it.
+  if (!fastLine && speakers.length === 0 && narration === "") {
+    const retry = await ports.llm.complete(withNarratorNudge(narratorReq));
+    const parsed = parseNarratorReply(retry.text, known);
+    if (parsed) {
+      narration = parsed.narration;
+      goal = parsed.goal;
+      speakers = parsed.speakers;
     }
   }
 
+  // Only now, with the narrator given its second chance and its instruction,
+  // does anyone get conscripted — and the ordering is the point. A solo act
+  // that the narrator DESCRIBED needs nobody, and that is the normal path for
+  // "I check my own passport". This covers what is left: a spoken turn nobody
+  // answered, which is a dead end however well narrated, and a turn that
+  // still has nothing on screen at all, which is the stall.
+  //
+  // `!fastLine` matters — on the single-character fast path somebody has
+  // already answered, and firing this there would spawn them twice.
+  const unanswered = act.mode === "speech" && act.text.trim() !== "";
+  if (!fastLine && speakers.length === 0 && (unanswered || narration === "")) {
+    const fallback = defaultResponder(state);
+    if (fallback) speakers = [fallback];
+  }
+
+  if (narration !== "") emit(line(ports, NARRATOR, "", narration));
+  if (fastLine) emit(fastLine);
+
   if (speakers.length > 0) {
-    // The planned intent is withheld from an IMPROVISED responder. It reads
-    // "what happens in this beat", which is often the player's half of it —
-    // "the traveller explains their suitcase is missing" — and a character
-    // handed that with no narrator to frame it will simply perform it. That is
-    // how a lost-luggage clerk came to say "my luggage isn't here". Here the
-    // scene has gone off the plan anyway; what the character owes is a
-    // reaction to what the player just did.
-    const beatIntent = improvised ? null : intent;
     // Concurrently: three characters reacting is one wait, not three.
     const spoken = await Promise.all(
-      speakers.map((id) => speak({ ...input, state }, id, heard, beatIntent, steer)),
+      speakers.map((id) => speak({ ...input, state }, id, heard, steer, failures)),
     );
     for (const s of spoken) {
       if (!s) continue;
@@ -361,5 +376,6 @@ export async function resolveTurn(
     beats,
     goal,
     glossed,
+    glossFailed: failures.failed,
   };
 }

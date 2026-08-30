@@ -83,9 +83,13 @@ describe("coverage", () => {
     expect(coverageComplete(cov)).toBe(false); // nothing planned, nothing to finish
   });
 
-  it("steers toward this beat's own words first", () => {
+  it("steers toward this beat's own words first, then tops up", () => {
+    // The beat's own pull leads; the remainder fills the slots left. Three of
+    // them, not two — a scene plays fewer beats than a plan writes, so at two
+    // a turn the words in later beats were never reachable at all.
     const cov = startCoverage(brief);
-    expect(steerFor(cov, 1, brief)).toEqual(["facturar", "mostrador"]);
+    expect(steerFor(cov, 1, brief)).toEqual(["facturar", "mostrador", "maleta"]);
+    expect(steerFor(cov, 1, brief).length).toBe(STEER_LIMIT);
   });
 
   it("tops up from other outstanding words when the beat has none left", () => {

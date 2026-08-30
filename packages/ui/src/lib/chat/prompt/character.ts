@@ -20,6 +20,7 @@ import {
   BREVITY_RULE,
   JSON_ONLY_RULE,
   KNOWLEDGE_RULE,
+  MOVE_FORWARD_RULE,
   NEVER_WRITE_PLAYER_RULE,
   NO_COACHING_RULE,
   NO_REPORTED_SPEECH_RULE,
@@ -48,19 +49,44 @@ export interface CharacterPromptInput {
   narrationLangName: string;
   /** What just happened, as this character heard it. */
   input: string;
-  /** What the scene wants from this beat, from the planner. Never shown to
-   *  the learner and never phrased as a vocabulary instruction to the
-   *  character — "she asks about the suitcase", not "use the word maleta". */
-  intent?: string | null;
+  /** DEPRECATED and no longer sent. Kept so the field's absence is a
+   *  decision on the record rather than a deletion nobody can find.
+   *
+   *  The planner writes one intent per beat and the loop reads
+   *  `beats[turn].intent` — a script indexed by turn NUMBER, not by what has
+   *  actually happened. When the learner moves faster than the plan, the plan
+   *  is behind, and a character told "where this moment is going" performs a
+   *  beat the conversation already passed. That is what produced an official
+   *  who asked "¿Necesita ayuda?", was told the passport was missing, and
+   *  answered "¿Todo bien? ¿Necesita asistencia para reportar la pérdida?" —
+   *  beat two, delivered on schedule, to someone who had already answered it.
+   *
+   *  The plan still shapes the scene: the NARRATOR holds it, and the narrator
+   *  is the one deciding who speaks and what the world does. A character's
+   *  job is smaller and more human — react to what was just said. */
+  intent?: never;
   /** Words the scene still owes. Offered as a nudge, never a requirement:
    *  a character forced to say a word it has no reason to say is exactly the
    *  stilted vocabulary drill this design exists to avoid. */
   steer?: string[];
 }
 
-export function renderTranscript(lines: TranscriptLine[], selfId: string): string {
-  if (lines.length === 0) return "(nothing yet)";
-  return lines
+/**
+ * What this character has witnessed, as prose.
+ *
+ * `upTo` excludes the turn being reported in `<just_now>`: the act is already
+ * the last line of the channel, and printing it in both places offers a model
+ * two utterances where there was one. "Is everything all right?" is a
+ * perfectly sensible reply to hearing the same sentence twice.
+ */
+export function renderTranscript(
+  lines: TranscriptLine[],
+  selfId: string,
+  upTo = lines.length,
+): string {
+  const shown = lines.slice(0, Math.max(0, upTo));
+  if (shown.length === 0) return "(nothing yet)";
+  return shown
     .map((l) => {
       const who = l.speaker === selfId ? "YOU" : l.speaker === PLAYER ? "THE PLAYER" : l.speaker.toUpperCase();
       // In the order it happened, so a character reading the transcript back
@@ -169,6 +195,7 @@ export function buildCharacterPrompt(input: CharacterPromptInput): LlmRequest {
     BREVITY_RULE,
     NEVER_WRITE_PLAYER_RULE,
     NO_COACHING_RULE,
+    MOVE_FORWARD_RULE,
     // "do" is a body, not a narrator: what you say goes in "say", once.
     NO_REPORTED_SPEECH_RULE,
     KNOWLEDGE_RULE,
@@ -181,12 +208,12 @@ export function buildCharacterPrompt(input: CharacterPromptInput): LlmRequest {
       : "";
 
   const user = `<transcript>
-${renderTranscript(transcript, persona.id)}
+${renderTranscript(transcript, persona.id, transcript.length - 1)}
 </transcript>
 
 <just_now>
 ${input.input}
-</just_now>${input.intent ? `\n\n<designer_note>\n${input.intent}\n\nThis is the scene designer's note on where this moment is going. It describes the WHOLE beat, so it may well describe what the player does — if it does, that part is theirs. Wait for it. React to what they actually did, and never say it for them.\n</designer_note>` : ""}${steer}
+</just_now>${steer}
 
 ${outputFormat(input.targetLangName, input.narrationLangName)}
 

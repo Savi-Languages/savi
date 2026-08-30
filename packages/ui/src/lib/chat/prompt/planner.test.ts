@@ -41,10 +41,15 @@ describe("buildPlannerPrompt", () => {
     expect(text).toMatch(/no quota/i);
   });
 
-  it("names the soft cast cap without making it a hard rule", () => {
+  it("names the cast cap as a ceiling, and does not minimise towards it", () => {
+    // The cap was never the problem. "Fewer if the situation doesn't need as
+    // many. Only include a character the scene genuinely needs" is two
+    // sentences of minimising against one number, and it produced a cast of
+    // one nearly every time — an airport with a single official in it.
     const text = buildPlannerPrompt(input).messages.map((m) => m.content).join("\n");
-    expect(text).toContain(`at most ${SOFT_NPC_CAP} characters`);
-    expect(text).toMatch(/fewer if/i);
+    expect(text).toContain(`${SOFT_NPC_CAP} is the ceiling`);
+    expect(text).toMatch(/Two or three characters is normal/);
+    expect(text).not.toMatch(/only include a character the scene genuinely needs/i);
   });
 
   it("carries the learner's own request when they gave one", () => {

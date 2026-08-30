@@ -32,6 +32,8 @@ export type ShapeCode =
   | "narration_in_speech"
   /** More than one character's turn in a single beat. */
   | "multiple_turns"
+  /** A stage direction that REPORTS speech instead of describing a body. */
+  | "reported_speech"
   /** Longer than the beat budget (folded in so one retry fixes everything). */
   | "too_long";
 
@@ -58,6 +60,25 @@ const QUOTED = /["“”«»「」]/u;
 /** `*action*` or a parenthetical aside. Both are stage directions wearing
  *  speech, and both have a field of their own to go in. */
 const STAGE_IN_SPEECH = /\*[^*]+\*|\([^)]{2,}\)/u;
+
+/** Verbs of speaking, in a stage direction that is supposed to describe a body.
+ *
+ *  "The official repeats the instruction more slowly, emphasizing that you
+ *  should place the passport in your bag" is speech twice over: it arrives
+ *  before the line does, in the wrong language, and spoils it. Unlike a
+ *  quotation mark this has no punctuation to catch it, so it needs the one
+ *  thing this file otherwise refuses — a word list.
+ *
+ *  **English only, and bounded by that.** The stage direction is written in
+ *  the NARRATION language, which is the learner's own; for both builders that
+ *  is English today. A Spanish narration says "dice" and will not match, and
+ *  the honest answer is that the prompt rule carries those — the same posture
+ *  `person.ts` takes. A list per language is six lists that drift.
+ *
+ *  Deliberately narrow: only verbs whose object IS an utterance. "Points to
+ *  the sign" and "shows the form" describe bodies and stay. */
+const SPEECH_VERB =
+  /\b(say|says|said|saying|ask|asks|asked|asking|tell|tells|told|telling|explain|explains|explained|explaining|repeat|repeats|repeated|repeating|reply|replies|replied|replying|answer|answers|answered|answering|mention|mentions|mentioned|mentioning|add|adds|added|adding|state|states|stated|stating|greet|greets|greeted|greeting|apologise|apologises|apologize|apologizes|insist|insists|insisted|insisting|emphasise|emphasises|emphasize|emphasizes|emphasizing|emphasising)\b/i;
 
 export interface ShapeOptions {
   /** Whether the line is within the brevity budget. Passed in rather than
@@ -108,6 +129,13 @@ export function problems(reply: CharacterReply, opts: ShapeOptions = {}): ShapeP
         "You wrote more than one turn. Give ONE line from ONE character and stop, so the player can answer.",
     });
   }
+  if (SPEECH_VERB.test(did)) {
+    out.push({
+      code: "reported_speech",
+      instruction:
+        'Your "do" field described what is said — "repeats the instruction", "explains the price", "asks if…". That is speech, and it belongs in "say", once. Describe only what the body does: hands something over, looks up, points, frowns. If a clause contains a verb of speaking, delete the whole clause.',
+    });
+  }
   if (opts.withinBudget === false) {
     out.push({
       code: "too_long",
@@ -155,7 +183,7 @@ function extractQuoted(text: string): { quoted: string[]; rest: string } {
  *  a sentence with a hole in it, so the dangling speech verb goes too. Only
  *  punctuation is language-independent; that is deliberate, because a
  *  per-language list of speech verbs would be six lists that drift. */
-function tidy(text: string): string {
+function tidy(text: string, dropShort = true): string {
   const cleaned = text
     .replace(/\s+/g, " ")
     .replace(/\s+([,.;:!?])/g, "$1")
@@ -167,6 +195,11 @@ function tidy(text: string): string {
   // lifted out of: in that position a one- or two-word remainder is the speech
   // verb it was attached to, in every language, where a real direction ("she
   // looks up from the screen") is a clause.
+  // The word-count guard belongs ONLY to quotation-lifting, where a one- or
+  // two-word remainder is the speech verb the quote hung off. Applied to
+  // reported-speech filtering it deleted "turns away" — a real direction, and
+  // the whole of what was left after the reported clause went.
+  if (!dropShort) return cleaned;
   return cleaned.split(/\s+/).filter(Boolean).length < 3 ? "" : cleaned;
 }
 
@@ -200,7 +233,18 @@ export function repair(reply: CharacterReply): CharacterReply {
   //    is greedier than the check would eat the first clause of a good line.
   say = say.replace(/^\s*\p{Lu}[\p{L}.'-]{0,15}(?: \p{L}[\p{L}.'-]{0,15})?:\s*/u, "").trim();
 
-  // 3. Stage directions wearing speech. Moved, not deleted.
+  // 3. Reported speech in the direction. DELETED, not moved: there is
+  //    nowhere for it to go — the utterance itself is in `say`, and this is a
+  //    second-hand copy of it. The clause goes; the rest of the direction,
+  //    which usually does describe a body, stays.
+  if (did.trim() !== "" && SPEECH_VERB.test(did)) {
+    const kept = did
+      .split(/,\s*(?![^(]*\))|\s+and\s+/)
+      .filter((clause) => clause.trim() !== "" && !SPEECH_VERB.test(clause));
+    did = tidy(kept.join(", "), false);
+  }
+
+  // 4. Stage directions wearing speech. Moved, not deleted.
   const lifted: string[] = [];
   say = say
     .replace(/\*([^*]+)\*/g, (_m, inner: string) => {

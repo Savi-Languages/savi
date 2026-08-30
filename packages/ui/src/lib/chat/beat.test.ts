@@ -225,16 +225,22 @@ describe("resolveTurn", () => {
     expect(prompt).not.toContain("<designer_note>");
   });
 
-  it("still gives the intent to a character the narrator DID name", async () => {
-    // On the planned path the note is useful steering — it is only the
-    // improvised path where it misleads.
+  it("never hands a character the beat plan, named or improvised", async () => {
+    // The plan is indexed by TURN NUMBER, so it lags a learner who moves
+    // faster than it — and a character handed a stale beat performs it. That
+    // is the official who was told the passport was missing and answered
+    // "¿Todo bien? ¿Necesita asistencia para reportar la pérdida?": beat two,
+    // on schedule, to someone who had already answered it. The narrator keeps
+    // the plan; it can weigh a beat against what actually happened.
     const llm = new FakeLlm()
       .on("narrator", JSON.stringify({ narration: "", speakers: ["agent"], goal: "open" }))
       .on("character", JSON.stringify({ say: "Su pasaporte.", do: "" }));
     await resolveTurn(
       input(llm, scene([persona("agent", "Lucía")]), "hand over the bag", "action"),
     );
-    expect(llm.promptsFor("character").join("\n")).toContain("She asks for your passport");
+    expect(llm.promptsFor("character").join("\n")).not.toContain("She asks for your passport");
+    // The narrator still gets it.
+    expect(llm.promptsFor("narrator").join("\n")).toContain("She asks for your passport");
   });
 
   it("answers as the character last spoken to, not as everybody", async () => {

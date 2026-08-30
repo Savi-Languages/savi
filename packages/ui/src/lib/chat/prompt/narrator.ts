@@ -78,6 +78,8 @@ export function buildNarratorPrompt(input: NarratorPromptInput): LlmRequest {
     NO_COACHING_RULE,
     HONEST_CONSEQUENCES_RULE,
     `Narration is at most one short sentence, and often none at all — when someone simply replies, the answer IS the beat and narration would only pad it.`,
+    // Answers "is a private action considered?" — it is, here.
+    `Some acts are addressed to nobody: checking their own passport, reading a sign, counting their change. Those need NO speakers. Say what they find, leave "speakers" empty, and do not have someone comment on it — a person looking in their own bag is not being watched.`,
     JSON_ONLY_RULE,
   );
 
@@ -115,6 +117,27 @@ export interface NarratorReply {
   narration: string;
   speakers: CharacterId[];
   goal: "open" | "succeeded" | "failed";
+}
+
+/** Ask again, after a reply that said nothing at all.
+ *
+ *  An empty narration with no speakers is indistinguishable from a reply that
+ *  failed to parse, and both leave the turn with no beat in it. Rather than
+ *  conscript a character to cover — which invents an audience for an act that
+ *  may have had none — the narrator is told what it did and asked for the one
+ *  thing only it can give. */
+export function withNarratorNudge(req: LlmRequest): LlmRequest {
+  return {
+    ...req,
+    label: `${req.label}:retry`,
+    messages: [
+      ...req.messages,
+      {
+        role: "user",
+        content: `You returned no narration and no speakers, which leaves the player with no idea whether anything happened. Answer again. If they acted alone — checking their own bag, reading a sign, looking at a document — that is fine and needs no character: leave "speakers" empty and say in one short sentence what they find or what changes. Same JSON shape.`,
+      },
+    ],
+  };
 }
 
 export function parseNarratorReply(text: string, known: CharacterId[]): NarratorReply | null {

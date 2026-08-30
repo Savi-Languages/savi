@@ -24,6 +24,14 @@ The candidate pool is deliberately far larger than one scene can use (300 due wo
 
 - `lib/chat/prompt/planner.ts`, `lib/chat/scene.ts`
 
+### The plan is the narrator's, not the cast's
+
+A brief's `beats[].intent` is read as `beats[turn].intent` — a script indexed by turn NUMBER. When the learner moves faster than the plan (they explain the problem in their opening line), the plan is behind, and a character handed "where this moment is going" performs a beat the conversation has already passed. That is an official who asks *"¿Necesita ayuda?"*, is told the passport is missing, and answers *"¿Todo bien? ¿Necesita asistencia para reportar la pérdida?"* — beat two, on schedule, to someone who had already answered it.
+
+So the intent goes to the **narrator only**. It can weigh a stale beat against what actually happened; a character just plays it. A character gets the transcript, what just happened, and at most three words worth working in — and `MOVE_FORWARD_RULE`, because `KNOWLEDGE_RULE` says what you know and says nothing about acting as though you know it.
+
+The just-spoken line is also no longer printed twice. It was the last line of the transcript *and* the whole of `<just_now>`, and "is everything all right?" is a sensible reply to hearing the same sentence twice.
+
 ## 2. Characters know only what they heard
 
 Straight from the aviation-sim pattern, and the thing most likely to fail. Each speaking character is a **separate LLM call** briefed with its persona sheet and its own verbatim transcript — nothing else. A model holding every character's lines in one context has no way to *unknow* them, so prose discipline ("remember, Maria wasn't there") is exactly what leaks.
@@ -57,7 +65,7 @@ The character prompt is therefore sectioned (`<transcript>`, `<just_now>`, `<out
 
 The examples are **schematic on purpose**. The language pair varies per learner, so a Spanish example in front of a Japanese scene would plant the very drift it was meant to prevent — and what an example has to teach here is not vocabulary (the transcript above it is full of real target-language text) but which field takes which kind of content, which is language-independent. Three correct, two wrong; both wrong ones are failures seen in real scenes, each with its reason attached, because a rejected example with no explanation teaches the shape without the rule.
 
-One thing the checker cannot see is **reported speech**: "she asks if you need a library card" has no structural signature the way a quotation mark does. That one is genuinely a prompt fix (`NO_REPORTED_SPEECH_RULE`, and a matching rule keeping the narrator from previewing a line the character is about to deliver), stated as a concrete rewrite rather than a "don't paraphrase" that models agree with and then ignore.
+**Reported speech** has no punctuation to catch it the way a quotation mark does, so it needs the one thing this file otherwise refuses: a word list of speech verbs. That list is **English only**, because the stage direction is written in the NARRATION language — the learner's own — and a per-language list is six lists that drift. It is narrow by design: "points to the sign" and "shows the form" describe bodies and stay; only verbs whose object *is* an utterance are filtered. Other narration languages fall back to `NO_REPORTED_SPEECH_RULE` and the matching narrator rule, stated as concrete rewrites rather than a "don't paraphrase" that models agree with and then ignore.
 
 | Detected | Repaired by |
 | --- | --- |
@@ -65,6 +73,7 @@ One thing the checker cannot see is **reported speech**: "she asks if you need a
 | `attribution_in_speech` — `say` opens `"María: …"`, a script rather than a spoken line | stripping the prefix |
 | `narration_in_speech` — `*se encoge de hombros*` or `(she smiles)` inside speech | **moving** it to `do`, not deleting it — it is real information in the wrong field |
 | `multiple_turns` — an exchange played out in one reply | the retry; there is no safe way to split it after the fact |
+| `reported_speech` — `do` describing what is said ("repeats the instruction", "explains the price") | deleting the clause; the utterance is already in `say`, and this is a second-hand copy that arrives first, in the wrong language |
 | `too_long` | `truncateAtSentence` |
 
 Every rule is deliberately conservative — each matches a pattern that is *never* legitimate in the field it was found in. A false positive costs a wasted round trip **and** teaches the model to mangle a line that was fine, so `"Te digo una cosa: no puedo"` must not read as an attribution (which is why that check is bounded to two words, not to a character count). `repair` is idempotent, and a test asserts that what it returns no longer violates the contract.
@@ -110,6 +119,8 @@ The **echo split** exists because a scene deliberately feeds you its target word
 `lib/chat/latency.ts` states that plan separately from the code that executes it, so "a normal exchange is one round trip" is a test rather than a hope.
 
 **An improvised responder is told less, not more.** A beat's `intent` reads "what happens in this beat", which is often the *player's* half of it — "the traveller explains their suitcase is missing". Handed to a character with no narrator framing it, they perform it, and a lost-luggage clerk says "my luggage isn't here". So the planned intent goes to a character the narrator actually named, and is withheld from one this loop improvised: the scene is off the plan already, and what that character owes is a reaction to what the player just did. The prompt also frames the note as the designer's, explicitly warns that part of it may be the player's to speak, and pins "never the player's line" to the `say` field itself.
+
+**Some acts are addressed to nobody**, and the loop now says so. Checking your own passport, reading a sign, counting your change: a real moment with no audience, where the right answer is narration and silence from everyone else. When the narrator returns nothing at all, it is asked AGAIN — with an explicit note that a solo act needs no speakers — before anyone is conscripted to cover for it. Conscripting a character there invents someone looking over the learner's shoulder.
 
 **A spoken turn is never left unanswered.** On the two-stage path the narrator picks who reacts, and it can name nobody — or only characters that do not exist, which the parser then drops. The turn then produced no beat at all and the transcript simply stopped, with no error: reliably reproducible on the FIRST turn of a say-and-do beat, where the narrator judges from an empty transcript and there is no fast path to fall back on. When the learner spoke and nobody was named, the character last spoken to answers. A purely physical act that nobody reacts to stays a legitimate beat.
 

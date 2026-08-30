@@ -71,7 +71,13 @@ export function buildPlannerPrompt(input: PlannerInput, mode: "new" | "continue"
     // language they demand is not the language of a ticket window.
     `The scene must be a situation a real person genuinely ends up in — but not necessarily a common one. A counter or a phone call is fine; so is a burst pipe, a lost passport, a minor accident, a hospital waiting room, a misunderstanding with a neighbour, a job that has gone wrong. The above examples are not exhaustive, and you are encouraged to brainstorm creative options. Rare and urgent is welcome, and often better. What is out of bounds is the unreal: no adventure, no fantasy, no thriller — nothing the learner could not plausibly walk into next month.`,
     `Vary. If you have set a scene at a service counter, set the next one somewhere else entirely.`,
-    `Aim for at most ${SOFT_NPC_CAP} characters, fewer if the situation doesn't need as many. Only include a character the scene genuinely needs.`,
+    // Was "fewer if the situation doesn't need as many. Only include a
+    // character the scene genuinely needs" — two sentences of minimising
+    // against one number, and it produced a cast of one nearly every time. An
+    // airport with a single official in it is not a plausible airport, and a
+    // one-NPC scene cannot do the thing this design rests on: being sent to
+    // somebody else, and having to explain yourself twice.
+    `Populate the place. A real airport, clinic or town hall has several people in it: whoever you first speak to, whoever they send you on to, someone else waiting. Two or three characters is normal, ${SOFT_NPC_CAP} is the ceiling, and one is right only when the situation genuinely contains one person — a phone call, a doorstep.`,
     JSON_ONLY_RULE,
   );
 
@@ -97,6 +103,8 @@ export function buildPlannerPrompt(input: PlannerInput, mode: "new" | "continue"
 }`;
 
   const vocab = `Words this learner owes review on. Choose the ones that fit ONE coherent situation and can appear naturally; ignore the rest. There is no quota and no minimum — a scene that uses eleven of them well is better than one that forces in thirty. Words marked [aim to elicit] are ones the learner should be pushed to SAY; the others they mainly need to understand.
+
+Commit only to words the scene will actually REACH. Every lemma you put in a beat's "pull" is counted against the scene, and a scene ends when its goal resolves — often several beats before your last one. Put the words you care about in the EARLY beats, and do not spread a long list across beats the scene may never play: a scene that plants six words and lands all six is worth more than one that plans thirteen and reaches four.
 
 ${poolLines(input.pool)}`;
 

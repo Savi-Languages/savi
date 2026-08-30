@@ -47,6 +47,15 @@ describe("problems", () => {
     expect(codes(reply({ say: "Claro. (she smiles)" }))).toContain("narration_in_speech");
   });
 
+  it("catches speech reported in the action field", () => {
+    expect(codes(reply({ did: "repeats the instruction more slowly" }))).toContain(
+      "reported_speech",
+    );
+    expect(codes(reply({ did: "explains that the desk is closed" }))).toContain("reported_speech");
+    // A body is a body.
+    expect(codes(reply({ did: "points to the sign and hands over a form" }))).toEqual([]);
+  });
+
   it("catches an exchange played out in one beat", () => {
     expect(
       codes(reply({ say: 'María: "¿Sí?"\nCliente: "Nada."' })),
@@ -89,7 +98,30 @@ describe("repair", () => {
       reply({ say: "Vale, un momento.", did: 'she says "Vale, un momento." and turns away' }),
     );
     expect(out.say).toBe("Vale, un momento.");
-    expect(out.did).toBe("she says and turns away");
+    // "she says" goes too — it reports speech, which is a fault of its own.
+    // What is left is the half that describes a body.
+    expect(out.did).toBe("turns away");
+  });
+
+  it("deletes reported speech, keeping the rest of the direction", () => {
+    // Observed: "furrows his brow, points to the sign, and repeats the
+    // instruction more slowly, emphasizing that you should place the passport
+    // in your bag" — the line arrives before it is spoken, in the wrong
+    // language, and the reply lands with nothing left to say.
+    const out = repair(
+      reply({
+        say: "Póngalo en su bolso.",
+        did: "furrows his brow, points to the boarding gate sign, and repeats the instruction more slowly",
+      }),
+    );
+    expect(out.did).toBe("furrows his brow, points to the boarding gate sign");
+  });
+
+  it("keeps a direction whose verbs are about a body, not a mouth", () => {
+    // Narrow on purpose: "points to the sign" and "shows the form" describe
+    // bodies. Only verbs whose object IS an utterance are filtered.
+    const r = reply({ say: "Aquí.", did: "points to the sign and shows the form" });
+    expect(repair(r).did).toBe("points to the sign and shows the form");
   });
 
   it("strips a script attribution", () => {

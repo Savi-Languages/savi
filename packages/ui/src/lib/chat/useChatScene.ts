@@ -268,6 +268,12 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
 
         setScene(result.state);
         setGlossed((prev) => ({ ...prev, ...result.glossed }));
+        // Coverage and the difficulty gate both come from the gloss. When it
+        // fails, the honest reading of "0/13 words" is "we could not tell",
+        // not "the scene used none of them".
+        if (result.glossFailed) {
+          setSaveError((prev) => prev ?? "Word tracking is unavailable — the count below may be wrong.");
+        }
 
         for (const line of result.beats) land(result.state, line, true);
 

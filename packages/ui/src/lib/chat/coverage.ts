@@ -49,10 +49,18 @@ export function coverageRatio(cov: Coverage): number {
 /** How many still-missing words to dangle in front of the next beat.
  *
  *  Small on purpose. A character handed eight words to work in writes a
- *  vocabulary list with quotation marks around it; handed two, it writes a
- *  line. The beat's own planned pull comes first, since that is what the scene
- *  was designed around, topped up from whatever else is still outstanding. */
-export const STEER_LIMIT = 2;
+ *  vocabulary list with quotation marks around it; handed two or three, it
+ *  writes a line. The beat's own planned pull comes first, since that is what
+ *  the scene was designed around, topped up from whatever else is still
+ *  outstanding.
+ *
+ *  Raised 2 → 3 (2026-08-31): scenes were ending at 3/10, and the arithmetic
+ *  is most of that. A plan commits words across every beat it writes, a scene
+ *  plays fewer beats than were planned, and each beat could nudge two — so
+ *  the words in later beats were never reachable. Three is as far as this can
+ *  go before the line starts to read as an exercise; the rest of the fix is
+ *  the planner committing to fewer words in the first place. */
+export const STEER_LIMIT = 3;
 
 export function steerFor(cov: Coverage, beatIndex: number, brief: SceneBrief): string[] {
   const missing = new Set(remaining(cov));
