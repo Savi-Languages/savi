@@ -32,13 +32,27 @@ Straight from the aviation-sim pattern, and the thing most likely to fail. Each 
 
 - `lib/chat/cast.ts`, `lib/chat/prompt/character.ts`
 
-## 3. Brevity and difficulty are enforced in code
+## 3. The beat's shape and length are enforced in code
 
-**Brevity** has three ordered defences, and the prompt rule is the *last* of them:
+A beat is a **contract**, and the prompt rule is the *last* line of defence for both halves of it. The same three layers apply to each:
 
-1. `brevity.measure()` rejects an over-budget reply and retries once, stricter;
-2. `truncateAtSentence` guarantees the budget on a sentence boundary regardless;
-3. the prompt asks nicely.
+1. **measure** — `shape.problems()` for the beat's shape, `brevity.measure()` for its length;
+2. **retry once**, naming every violation found (`shape.repairAsk`) rather than restating the rules — the rules were already in the prompt the model just broke. Shape and length share the one retry, because two round trips to fix one bad reply is a round trip wasted;
+3. **repair regardless** — `shape.repair()` and `truncateAtSentence()` run on whatever came back, retried or not. This is the layer a learner is actually protected by: a second model call is a chance, not a guarantee.
+
+### What "shape" means
+
+`say` is spoken words in the target language; `do` is what the character physically does, in the narration language. Models mostly comply and, when they do not, they do it in recognisable ways — each one a defect the learner sees, because speech filed under `do` is never spoken, never glossed, never counted as an encounter, and renders in the wrong language.
+
+| Detected | Repaired by |
+| --- | --- |
+| `dialogue_in_action` — the whole beat narrated into `do`, dialogue quoted inside it | lifting the quotation into `say` (or dropping it as a duplicate) and closing the seam |
+| `attribution_in_speech` — `say` opens `"María: …"`, a script rather than a spoken line | stripping the prefix |
+| `narration_in_speech` — `*se encoge de hombros*` or `(she smiles)` inside speech | **moving** it to `do`, not deleting it — it is real information in the wrong field |
+| `multiple_turns` — an exchange played out in one reply | the retry; there is no safe way to split it after the fact |
+| `too_long` | `truncateAtSentence` |
+
+Every rule is deliberately conservative — each matches a pattern that is *never* legitimate in the field it was found in. A false positive costs a wasted round trip **and** teaches the model to mangle a line that was fine, so `"Te digo una cosa: no puedo"` must not read as an attribution (which is why that check is bounded to two words, not to a character count). `repair` is idempotent, and a test asserts that what it returns no longer violates the contract.
 
 There used to be a defence above these — a tight `maxTokens` that made a monologue "physically impossible" — and it is gone, because that was never true of a **reasoning** model. `max_tokens` bounds thinking *and* answer, so a tight ceiling does not shorten a reply; it deletes it outright whenever the model happens to think for longer than usual. Measured on Groq's `gpt-oss-120b`: reasoning for one identical narrator prompt ranged 372–1318 characters, and at a 300-token ceiling it returned nothing about **one turn in five**. The budgets are now cost bounds with headroom, `reasoning_effort: "low"` is sent where the provider supports it (which also made the call ~4× cheaper), and brevity is enforced only by the layers that MEASURE the reply — the model-independent ones.
 
@@ -46,7 +60,7 @@ Budget is ≤2 sentences and ≤50 words — or ≤100 characters for Japanese/C
 
 **Difficulty** is measured, not assumed. Every character line goes through [`POST /v2/gloss`](./cloud-api/post-gloss.md), which returns per-word `lemma`, `proficiency` and a `skip` reason off the cached projection. One call does three jobs: the labels a tap reveals, the unknown-word ratio that triggers a simpler line, and which planned lemmas actually surfaced. Function words and untokenized tokens are excluded from the ratio's denominator — otherwise "¿Señor García?" reads as 100% unknown and loops forever.
 
-- `lib/chat/brevity.ts`, `lib/chat/difficulty.ts`, `lib/chat/coverage.ts`
+- `lib/chat/prompt/shape.ts`, `lib/chat/brevity.ts`, `lib/chat/difficulty.ts`, `lib/chat/coverage.ts`
 
 ## 4. It feeds the same word data as everything else
 
@@ -133,6 +147,7 @@ Ambient capture is unchanged: still transcribed on-device, still never uploaded.
 | One turn | `chat/beat.ts`, `chat/latency.ts` |
 | Scene arc | `chat/scene.ts` |
 | Prompts | `chat/prompt/{rules,planner,character,narrator,correction,debrief}.ts` |
+| The beat contract | `chat/prompt/shape.ts` |
 | Write-back | `chat/events.ts`, `chat/echo.ts` |
 | Settings / consent | `chat/settings.ts`, `chat/chatConsent.ts` |
 | Persistence | `chat/persistence.ts` |

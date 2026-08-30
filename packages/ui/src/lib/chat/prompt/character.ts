@@ -23,7 +23,6 @@ import {
   NEVER_WRITE_PLAYER_RULE,
   NO_COACHING_RULE,
   ONE_BEAT_RULE,
-  STRICTER_RETRY_INSTRUCTION,
   languageRule,
   rules,
 } from "./rules";
@@ -113,15 +112,21 @@ Reply as JSON: {"say": "<what you say in ${input.targetLangName}, or empty>", "d
   };
 }
 
-/** The stricter second attempt, after the brevity gate rejected the first. */
-export function withStricterRetry(req: LlmRequest, previous: string): LlmRequest {
+/** The second attempt, after the contract rejected the first.
+ *
+ *  `ask` names what was actually wrong (see `prompt/shape.ts`) rather than
+ *  restating the rules: the rules were already in the prompt the model just
+ *  broke, so repeating them louder is not a mechanism. The rejected reply is
+ *  included as the assistant turn, because "that one" is what the correction
+ *  refers to. */
+export function withRepairAsk(req: LlmRequest, previous: string, ask: string): LlmRequest {
   return {
     ...req,
     label: `${req.label}:retry`,
     messages: [
       ...req.messages,
       { role: "assistant", content: previous },
-      { role: "user", content: `${STRICTER_RETRY_INSTRUCTION} Reply as the same JSON shape.` },
+      { role: "user", content: ask },
     ],
   };
 }
@@ -133,80 +138,10 @@ export interface CharacterReply {
   didFirst: boolean;
 }
 
-/** Quote pairs a model actually uses for dialogue. Apostrophes are absent on
- *  purpose: `l'avion` and `d'accord` would turn half a French sentence into a
- *  quotation. */
-const QUOTE_PAIRS: Array<[string, string]> = [
-  ['"', '"'],
-  ["\u201c", "\u201d"],
-  ["\u00ab", "\u00bb"],
-  ["\u300c", "\u300d"],
-];
-
-/** Quoted spans in `text`, and the text with them removed. */
-function extractQuoted(text: string): { quoted: string[]; rest: string } {
-  const quoted: string[] = [];
-  let rest = text;
-  for (const [open, close] of QUOTE_PAIRS) {
-    // Non-greedy, so two quotations in one line stay two.
-    const pattern = new RegExp(`${escapeRe(open)}([^${escapeRe(close)}]+)${escapeRe(close)}`, "g");
-    rest = rest.replace(pattern, (_m, inner: string) => {
-      quoted.push(inner.trim());
-      return " ";
-    });
-  }
-  return { quoted, rest };
-}
-
-function escapeRe(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-/** Tidy what is left of a stage direction after a quotation is lifted out.
- *
- *  "María frunce el ceño y dice,  mientras coloca el folleto." still reads as
- *  a sentence with a hole in it, so the dangling speech verb goes too. Only
- *  the punctuation is language-independent; that is deliberate, because a
- *  language-specific cleanup list would be six lists that drift. */
-function tidyDirection(text: string): string {
-  const cleaned = text
-    .replace(/\s+/g, " ")
-    .replace(/\s+([,.;:!?])/g, "$1")
-    // A comma or colon now butting against another separator, or ending the
-    // line, is the seam the quotation was lifted from.
-    .replace(/[,;:]\s*(?=[,.;:])/g, "")
-    .replace(/[\s,;:]+$/g, "")
-    .replace(/^[\s,;:.]+/g, "")
-    .trim();
-  // What is left of "and says," is not a stage direction. Measured in words
-  // rather than characters, and only ever applied to a residue a quotation
-  // was just lifted out of: in that position a one- or two-word remainder is
-  // the speech verb it was attached to, in every language, where a real
-  // direction ("she looks up from the screen") is a clause.
-  return cleaned.split(/\s+/).filter(Boolean).length < 3 ? "" : cleaned;
-}
-
-/**
- * Put a reply back into its own shape, structurally.
- *
- * Models put whole narrated lines in `do` — dialogue, quotation marks and
- * all: *María frunce el ceño y dice, "¿Podría repetir?" mientras coloca el
- * folleto.* Rendered as written, that speech is never spoken, never glossed,
- * never counted as an encounter, and shows up in the stage-direction slot in
- * the wrong language. A prompt rule does not fix it, because the rule is
- * already there and this is what the model did anyway.
- *
- * A quotation mark inside `do` is an unambiguous structural signal, so:
- * lift the quoted text into `say` when `say` is empty, drop it as duplicate
- * when `say` already has it, and tidy the seam either way.
- */
-export function normalizeCharacterReply(reply: CharacterReply): CharacterReply {
-  if (reply.did.trim() === "") return reply;
-  const { quoted, rest } = extractQuoted(reply.did);
-  if (quoted.length === 0) return reply;
-  const say = reply.say.trim() === "" ? quoted.join(" ") : reply.say;
-  return { ...reply, say, did: tidyDirection(rest) };
-}
+// Parsing does NOT repair the reply's SHAPE — `prompt/shape.ts` checks it and
+// `beat.ts` retries on a violation before repairing. A parser that quietly
+// tidied its input would leave that check nothing to see, and the model would
+// never be asked to do better.
 
 export function parseCharacterReply(text: string): CharacterReply | null {
   const parsed = parseLlmJson<CharacterReply>(text, (v) => {
@@ -217,7 +152,7 @@ export function parseCharacterReply(text: string): CharacterReply | null {
     // Anything that is not recognisably "before" reads as after — the order
     // this rendered in before the field existed, and the commoner one.
     const didFirst = (asText(o.when) ?? "").trim().toLowerCase().startsWith("before");
-    return say === "" && did === "" ? null : normalizeCharacterReply({ say, did, didFirst });
+    return say === "" && did === "" ? null : { say, did, didFirst };
   });
   if (parsed) return parsed;
 
@@ -226,5 +161,14 @@ export function parseCharacterReply(text: string): CharacterReply | null {
   // throwing the scene's momentum away over punctuation would be worse than
   // taking the model at its word.
   const prose = text.replace(/^```(?:json)?/i, "").replace(/```$/, "").trim();
-  return prose === "" ? null : { say: prose, did: "", didFirst: false };
+  if (prose === "") return null;
+  // ...but only PROSE. A reply that is valid JSON and simply had nothing in
+  // it has already failed on its own terms; treating it as a line would put
+  // `{"say":"","do":""}` on screen as dialogue and speak it aloud.
+  try {
+    JSON.parse(prose);
+    return null;
+  } catch {
+    return { say: prose, did: "", didFirst: false };
+  }
 }

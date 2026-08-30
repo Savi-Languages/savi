@@ -1,0 +1,139 @@
+// The beat contract: what is detected, what is asked for, what is repaired.
+
+import { describe, expect, it } from "vitest";
+import { problems, repair, repairAsk } from "./shape";
+import type { CharacterReply } from "./character";
+
+const reply = (over: Partial<CharacterReply> = {}): CharacterReply => ({
+  say: "¿Tiene equipaje?",
+  did: "she looks up from the screen",
+  didFirst: false,
+  ...over,
+});
+
+const codes = (r: CharacterReply, withinBudget = true) =>
+  problems(r, { withinBudget }).map((p) => p.code);
+
+describe("problems", () => {
+  it("passes a well-formed beat", () => {
+    expect(codes(reply())).toEqual([]);
+    // And a pure action beat, which is legitimate: a character can just act.
+    expect(codes(reply({ say: "", did: "she shakes her head" }))).toEqual([]);
+  });
+
+  it("catches the whole beat narrated into the action field", () => {
+    // The one seen in the field: the line was never spoken, never glossed,
+    // never counted, and rendered in the wrong language.
+    expect(
+      codes(reply({ say: "", did: 'María frunce el ceño y dice, "¿Podría repetir?"' })),
+    ).toContain("dialogue_in_action");
+  });
+
+  it("catches a script attribution in speech", () => {
+    expect(codes(reply({ say: "María: Buenos días." }))).toContain("attribution_in_speech");
+  });
+
+  it("does not mistake an ordinary colon for an attribution", () => {
+    // "I'll tell you one thing: I can't." A false positive costs a round trip
+    // AND teaches the model to mangle a line that was fine.
+    expect(codes(reply({ say: "Te digo una cosa: no puedo hacerlo." }))).toEqual([]);
+    expect(codes(reply({ say: "Son las 10:15." }))).toEqual([]);
+  });
+
+  it("catches a stage direction wearing speech", () => {
+    expect(codes(reply({ say: "*se encoge de hombros* No sé." }))).toContain(
+      "narration_in_speech",
+    );
+    expect(codes(reply({ say: "Claro. (she smiles)" }))).toContain("narration_in_speech");
+  });
+
+  it("catches an exchange played out in one beat", () => {
+    expect(
+      codes(reply({ say: 'María: "¿Sí?"\nCliente: "Nada."' })),
+    ).toContain("multiple_turns");
+  });
+
+  it("folds length in, so one retry fixes everything at once", () => {
+    const found = codes(reply({ say: "María: hola" }), false);
+    expect(found).toContain("attribution_in_speech");
+    expect(found).toContain("too_long");
+  });
+
+  it("names each fault in the retry, without restating the rules", () => {
+    // The rules were already in the prompt the model just broke; repeating
+    // them louder is not a mechanism.
+    const ask = repairAsk(problems(reply({ say: "", did: '"¿Qué?"' })));
+    expect(ask).toContain("quotation marks");
+    expect(ask).toMatch(/same JSON object/i);
+  });
+});
+
+describe("repair", () => {
+  it("lifts dialogue out of the action field and closes the seam", () => {
+    const out = repair(
+      reply({ say: "", did: 'María frunce el ceño y dice, "¿Podría repetir, por favor?"' }),
+    );
+    expect(out.say).toBe("¿Podría repetir, por favor?");
+    expect(out.did).toBe("María frunce el ceño y dice");
+  });
+
+  it("drops a direction that was only a speech verb", () => {
+    expect(repair(reply({ say: "", did: 'says, "Vale."' }))).toMatchObject({
+      say: "Vale.",
+      did: "",
+    });
+  });
+
+  it("removes dialogue duplicated into the direction, keeping the real line", () => {
+    const out = repair(
+      reply({ say: "Vale, un momento.", did: 'she says "Vale, un momento." and turns away' }),
+    );
+    expect(out.say).toBe("Vale, un momento.");
+    expect(out.did).toBe("she says and turns away");
+  });
+
+  it("strips a script attribution", () => {
+    expect(repair(reply({ say: "María: Buenos días." })).say).toBe("Buenos días.");
+  });
+
+  it("MOVES an action out of speech rather than deleting it", () => {
+    // It is real information in the wrong field. Deleting it would lose the
+    // beat's only physical detail.
+    const out = repair(reply({ say: "*se encoge de hombros* No sé.", did: "" }));
+    expect(out.say).toBe("No sé.");
+    expect(out.did).toBe("se encoge de hombros");
+  });
+
+  it("appends a lifted action to a direction that already exists", () => {
+    const out = repair(reply({ say: "Claro. (she smiles)", did: "she looks up" }));
+    expect(out.say).toBe("Claro.");
+    expect(out.did).toBe("she looks up; she smiles");
+  });
+
+  it("leaves an honest beat exactly as it was", () => {
+    const r = reply();
+    expect(repair(r)).toEqual(r);
+  });
+
+  it("leaves an apostrophe alone", () => {
+    // `l'avion` is not a quotation.
+    const r = reply({ say: "", did: "il attend près de l'avion" });
+    expect(repair(r)).toEqual(r);
+  });
+
+  it("is idempotent — repairing a repaired beat changes nothing", () => {
+    const once = repair(reply({ say: "María: *asiente* Sí.", did: "" }));
+    expect(repair(once)).toEqual(once);
+  });
+
+  it("leaves nothing the contract would still reject", () => {
+    // The point of layer 3: whatever the model sent, what renders is clean.
+    for (const bad of [
+      reply({ say: "", did: 'ella dice, "Son treinta euros."' }),
+      reply({ say: "María: *asiente* Sí, claro.", did: "" }),
+      reply({ say: "Vale. (she nods)", did: "she waits" }),
+    ]) {
+      expect(problems(repair(bad), { withinBudget: true })).toEqual([]);
+    }
+  });
+});

@@ -16,8 +16,6 @@ export const ONE_BEAT_RULE = `Give ONE beat and then stop: a short line, an acti
 
 export const BREVITY_RULE = `Keep speech to at most ${BEAT_BUDGET.maxSentences} sentences and roughly ${BEAT_BUDGET.maxWords} words. Real people say a few words and wait. A paragraph is always wrong here.`;
 
-export const STRICTER_RETRY_INSTRUCTION = `That was too long. Say the same thing in ONE short sentence.`;
-
 export const NEVER_WRITE_PLAYER_RULE = `Never write the player's words, decisions or actions. Never narrate what they do next. Stop and let them answer.`;
 
 export const NO_COACHING_RULE = `Never teach, correct, hint, or offer options. You are not a tutor and there is no menu. If the player says something odd, wrong, or incomprehensible, react as this person really would — confusion, impatience, a repeated question — and let the consequence stand.`;

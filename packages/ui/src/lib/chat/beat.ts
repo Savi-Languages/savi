@@ -20,8 +20,10 @@ import { planTurnCalls } from "./latency";
 import {
   buildCharacterPrompt,
   parseCharacterReply,
-  withStricterRetry,
+  withRepairAsk,
 } from "./prompt/character";
+import type { CharacterReply } from "./prompt/character";
+import { problems as shapeProblems, repair as repairShape, repairAsk } from "./prompt/shape";
 import { buildNarratorPrompt, parseNarratorReply } from "./prompt/narrator";
 import { describeAct } from "./prompt/rules";
 import type { GlossWord } from "../types";
@@ -80,12 +82,18 @@ function line(
   return { id: ports.id(), speaker, say, did, didFirst, atMs: ports.now() };
 }
 
-/** Ask one character for a beat, enforcing the budget in code.
+/** Ask one character for a beat, enforcing the contract in code.
  *
- *  Layer 2 and 3 of brevity.ts: measure, retry once with a stricter
- *  instruction, then truncate on a sentence boundary regardless. The retry is
- *  worth the round trip because a re-asked line is a real line, where a
- *  truncated one has lost whatever it was building to. */
+ *  Two things are checked and neither is left to the prompt: the beat's SHAPE
+ *  (`prompt/shape.ts` — dialogue in the right field, one turn, no script
+ *  attributions) and its LENGTH (`brevity.ts`). Both feed ONE retry that names
+ *  every violation at once, because two separate retries would be two round
+ *  trips to fix one bad reply.
+ *
+ *  Then the repair runs regardless of what came back. A retry is a chance, not
+ *  a guarantee — the model can fail the contract twice, and the beat still has
+ *  to render. That is the layer the learner is actually protected by; the
+ *  retry only makes the common case a real line rather than a salvaged one. */
 async function speak(
   input: TurnInput,
   id: CharacterId,
@@ -109,16 +117,25 @@ async function speak(
   let parsed = parseCharacterReply(reply.text);
   if (!parsed) return null;
 
-  if (!withinBudget(parsed.say, input.state.lang)) {
-    const retry = await input.ports.llm.complete(withStricterRetry(req, reply.text));
+  const faults = (r: CharacterReply) =>
+    shapeProblems(r, { withinBudget: withinBudget(r.say, input.state.lang) });
+
+  const found = faults(parsed);
+  if (found.length > 0) {
+    const retry = await input.ports.llm.complete(withRepairAsk(req, reply.text, repairAsk(found)));
     const second = parseCharacterReply(retry.text);
-    // Keep the retry only if it actually helped — a stricter ask that came
-    // back longer is not an improvement, and we still have the first line.
-    if (second && withinBudget(second.say, input.state.lang)) {
+    // Keep the retry only if it is strictly better. A "corrected" beat that
+    // broke the contract in a new way is not an improvement, and the first
+    // reply is still a real line — repair can salvage either.
+    if (second && faults(second).length < found.length) {
       reply = retry;
       parsed = second;
     }
   }
+
+  // Unconditional, whatever the retry did or did not achieve.
+  parsed = repairShape(parsed);
+  if (parsed.say.trim() === "" && parsed.did.trim() === "") return null;
 
   let say = truncateAtSentence(parsed.say, input.state.lang).text;
 

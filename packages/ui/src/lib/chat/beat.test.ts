@@ -130,6 +130,69 @@ describe("resolveTurn", () => {
     expect(r.beats.find((b) => b.speaker === "agent")?.didFirst).toBe(false);
   });
 
+  it("retries ONCE when the beat breaks its shape, and keeps the fix", async () => {
+    // The whole beat narrated into `do`, dialogue and all — the failure seen
+    // in the field. The line would otherwise never be spoken, never glossed,
+    // never counted, and would render in the wrong language.
+    const llm = new FakeLlm()
+      .on("narrator", narratorOk)
+      .on(
+        "character",
+        JSON.stringify({ say: "", do: 'María frunce el ceño y dice, "¿Podría repetir?"' }),
+        JSON.stringify({ say: "¿Podría repetir?", do: "frunce el ceño" }),
+      );
+    const r = await resolveTurn(input(llm, scene([persona("agent", "Lucía")]), "Hola"));
+
+    const retries = llm.labels().filter((l) => l.endsWith(":retry"));
+    expect(retries).toHaveLength(1);
+    const spoken = r.beats.find((b) => b.speaker === "agent");
+    expect(spoken?.say).toBe("¿Podría repetir?");
+    expect(spoken?.did).toBe("frunce el ceño");
+  });
+
+  it("tells the model what was actually wrong, not the rules again", async () => {
+    // The rules were already in the prompt it just broke.
+    const llm = new FakeLlm()
+      .on("narrator", narratorOk)
+      .on("character", JSON.stringify({ say: "María: Hola.", do: "" }), JSON.stringify({ say: "Hola.", do: "" }));
+    await resolveTurn(input(llm, scene([persona("agent", "Lucía")]), "Hola"));
+    const ask = llm.promptsFor("character:agent:retry").join("\n");
+    expect(ask).toMatch(/name and a colon/i);
+  });
+
+  it("spends no retry on a well-formed beat", async () => {
+    const llm = new FakeLlm()
+      .on("narrator", narratorOk)
+      .on("character", JSON.stringify({ say: "¿Tiene equipaje?", do: "she looks up" }));
+    await resolveTurn(input(llm, scene([persona("agent", "Lucía")]), "Hola"));
+    expect(llm.labels().filter((l) => l.endsWith(":retry"))).toHaveLength(0);
+  });
+
+  it("repairs anyway when the retry breaks the contract too", async () => {
+    // A retry is a chance, not a guarantee. Layer 3 is what the learner is
+    // actually protected by — and it must not turn into a retry loop.
+    const bad = JSON.stringify({ say: "", do: 'ella dice, "Son treinta euros."' });
+    const alsoBad = JSON.stringify({ say: "Lucía: *asiente* Son treinta.", do: "" });
+    const llm = new FakeLlm().on("narrator", narratorOk).on("character", bad, alsoBad);
+    const r = await resolveTurn(input(llm, scene([persona("agent", "Lucía")]), "¿Cuánto?"));
+
+    expect(llm.labels().filter((l) => l.endsWith(":retry"))).toHaveLength(1);
+    const spoken = r.beats.find((b) => b.speaker === "agent");
+    // The first reply is kept (the retry was not better) and repaired.
+    expect(spoken?.say).toBe("Son treinta euros.");
+    expect(spoken?.say).not.toContain('"');
+  });
+
+  it("does not render a JSON object as if it were a line", async () => {
+    // A reply that is valid JSON and simply empty has failed on its own terms.
+    // Taking it as prose would put {"say":"","do":""} on screen and speak it.
+    const llm = new FakeLlm()
+      .on("narrator", narratorOk)
+      .on("character", JSON.stringify({ say: "", do: "" }), JSON.stringify({ say: "", do: "" }));
+    const r = await resolveTurn(input(llm, scene([persona("agent", "Lucía")]), "Hola"));
+    expect(r.beats.find((b) => b.speaker === "agent")).toBeUndefined();
+  });
+
   it("delivers the learner's line BEFORE spawning the character", async () => {
     // A character that cannot see what was just said to it answers the
     // previous turn — the most disorienting possible bug.
