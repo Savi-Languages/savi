@@ -518,3 +518,43 @@ async fn an_empty_reply_is_reported_rather_than_silently_skipped() {
     assert_eq!(status, StatusCode::BAD_GATEWAY);
     assert!(body["error"].as_str().unwrap_or_default().contains("empty reply"), "{body}");
 }
+
+#[tokio::test]
+async fn a_failure_says_which_call_died() {
+    // "every provider failed" is identical whether the SCENE could not be
+    // planned or one character could not answer, and those send you looking in
+    // completely different places.
+    let fake = Arc::new(FakeLlm::new().with_chat("groq", Err(404)));
+    let app = app_byok(fake, vec![ChatProvider::new("groq", false, "gone")], vec![]);
+
+    let body = serde_json::json!({
+        "messages": [{ "role": "user", "content": "hola" }],
+        "label": "narrator"
+    });
+    let (status, res) = send(&app, post("/v2/ai/chat", body)).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert!(res["error"].as_str().unwrap_or_default().starts_with("narrator: "), "{res}");
+}
+
+#[tokio::test]
+async fn an_absurd_label_cannot_run_away_with_the_error_message() {
+    // Client-supplied free text lands in an error string; cap it.
+    let fake = Arc::new(FakeLlm::new().with_chat("groq", Err(404)));
+    let app = app_byok(fake, vec![ChatProvider::new("groq", false, "gone")], vec![]);
+    let body = serde_json::json!({
+        "messages": [{ "role": "user", "content": "hola" }],
+        "label": "x".repeat(5000)
+    });
+    let (_, res) = send(&app, post("/v2/ai/chat", body)).await;
+    let message = res["error"].as_str().unwrap_or_default();
+    assert!(message.len() < 500, "label was not truncated: {} chars", message.len());
+}
+
+#[tokio::test]
+async fn a_call_without_a_label_still_reads_cleanly() {
+    let fake = Arc::new(FakeLlm::new().with_chat("groq", Err(404)));
+    let app = app_byok(fake, vec![ChatProvider::new("groq", false, "gone")], vec![]);
+    let (_, res) = send(&app, post("/v2/ai/chat", chat_body())).await;
+    let message = res["error"].as_str().unwrap_or_default();
+    assert!(message.starts_with("no configured model"), "{message}");
+}

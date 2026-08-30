@@ -47,13 +47,24 @@ A user may store their own provider keys via [`POST /v2/api-keys`](./post-api-ke
 - **Assembled per user and cached for 60 s**, because `/v2/gloss` calls this chain roughly 900 times an episode. Adding or deleting a key invalidates that user's entry immediately, so an edit takes effect on the next request rather than within a minute.
 - **A key that will not decrypt is skipped, not fatal.** The chain falls through to savi's, and the warning names the provider and row id — never the value.
 
+### When the whole chain fails, the 502 says why
+
+A failure names every provider, the model it was asked for, and what it said — because a bare "all AI providers failed" is unactionable, and the model id is usually the thing that has to change. When **every** provider rejected the model rather than failing to serve it, the message says so explicitly: that is a configuration fault, not an outage, and the two send an operator to completely different places.
+
+### Reasoning models and `maxTokens`
+
+`max_tokens` bounds **thinking plus answer**, so on a reasoning model a tight ceiling does not shorten the reply — it deletes it, at random, whenever the model thinks for longer than usual. Two consequences:
+
+- `reasoning_effort: "low"` is sent to providers where it has been measured (Groq today). It is opt-in per provider, because it is a real parameter on some APIs and an unknown field on others, and an unknown field is a `400` on the strict ones.
+- An **empty and truncated** reply now falls through to the next provider. It used to abort the chain, on the argument that "the ceiling is ours, so every provider would hit it" — but whether the ceiling is hit depends on how much the *model* thinks, and the next provider may not be a reasoning model at all.
+
 ### `truncated` — the completion hit `maxTokens`
 
 `true` when the serving provider stopped because it ran out of budget rather than because it finished: OpenAI-compatible `finish_reason: "length"`, Anthropic `stop_reason: "max_tokens"`. An absent or unrecognized stop reason reads as **finished** — a false positive (never caching anything) costs far more than a false negative (one uncached answer).
 
 A truncated reply that produced text is still returned, and the chain does **not** fall through to the next provider: the ceiling is the caller's `maxTokens`, so every provider would hit it — retrying would just burn quota to produce another fragment.
 
-The same reasoning covers the **empty** truncated case, which is how a tight ceiling most often bites: a thinking model can spend the whole budget on reasoning tokens and emit no answer at all. That also stops the chain, but there is nothing to return, so the endpoint responds `502` and the caller falls back — rather than burning every remaining provider on a budget none of them can fit.
+The **empty** truncated case is different, and used to be handled the same way by mistake — see "Reasoning models and `maxTokens`" above. There is nothing to return, so the chain continues to the next provider instead of stopping.
 
 **Callers that persist a completion must not cache a truncated one.** These caches have no TTL and no invalidation, so writing a fragment makes a transient budget overrun permanent. The daemon's `explain_word` shows a truncated explanation but skips the cache write, so the next tap retries. Clients written against a cloud build predating this field see it absent, which correctly reads as finished.
 

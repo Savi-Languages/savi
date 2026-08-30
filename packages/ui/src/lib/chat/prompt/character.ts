@@ -30,10 +30,17 @@ import {
 
 /** Completion budget for one beat.
  *
- *  Sized for ~50 words of dialogue plus a short stage direction and the JSON
- *  wrapper. This is defence layer 1 from brevity.ts: at this ceiling a
- *  monologue is not something the model can emit even if it wants to. */
-export const BEAT_MAX_TOKENS = 400;
+ *  NOT a brevity mechanism, despite how it reads. On a reasoning model
+ *  `max_tokens` bounds thinking AND answer, so a tight ceiling does not
+ *  shorten the reply — it deletes it, at random, whenever the model happens to
+ *  think for longer than usual. Measured on Groq's gpt-oss-120b: reasoning for
+ *  one identical prompt ranged 372–1318 characters, and the long tail spent
+ *  the entire 400-token budget before emitting a single character of answer.
+ *
+ *  So this is a COST bound with enough headroom that thinking cannot starve
+ *  the answer. Brevity is enforced where it can actually be enforced: by
+ *  measuring the reply (see brevity.ts), which no model can talk its way past. */
+export const BEAT_MAX_TOKENS = 900;
 
 export interface CharacterPromptInput {
   spawn: CharacterSpawn;

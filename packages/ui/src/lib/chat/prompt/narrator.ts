@@ -22,7 +22,10 @@ import {
   rules,
 } from "./rules";
 
-export const NARRATOR_MAX_TOKENS = 300;
+/** As `BEAT_MAX_TOKENS`: headroom so reasoning cannot starve the answer, not
+ *  a brevity device. This was the budget that actually failed in the field —
+ *  at 300 the narrator returned nothing about one turn in five. */
+export const NARRATOR_MAX_TOKENS = 700;
 
 /** A hint injected into the prompt, not a hard stop.
  *

@@ -34,12 +34,13 @@ Straight from the aviation-sim pattern, and the thing most likely to fail. Each 
 
 ## 3. Brevity and difficulty are enforced in code
 
-**Brevity** has four ordered defences, and the prompt rule is the *last* of them:
+**Brevity** has three ordered defences, and the prompt rule is the *last* of them:
 
-1. `maxTokens ≈ 400` on the character call makes a monologue physically impossible;
-2. `brevity.measure()` rejects an over-budget reply and retries once, stricter;
-3. `truncateAtSentence` guarantees the budget on a sentence boundary regardless;
-4. the prompt asks nicely.
+1. `brevity.measure()` rejects an over-budget reply and retries once, stricter;
+2. `truncateAtSentence` guarantees the budget on a sentence boundary regardless;
+3. the prompt asks nicely.
+
+There used to be a defence above these — a tight `maxTokens` that made a monologue "physically impossible" — and it is gone, because that was never true of a **reasoning** model. `max_tokens` bounds thinking *and* answer, so a tight ceiling does not shorten a reply; it deletes it outright whenever the model happens to think for longer than usual. Measured on Groq's `gpt-oss-120b`: reasoning for one identical narrator prompt ranged 372–1318 characters, and at a 300-token ceiling it returned nothing about **one turn in five**. The budgets are now cost bounds with headroom, `reasoning_effort: "low"` is sent where the provider supports it (which also made the call ~4× cheaper), and brevity is enforced only by the layers that MEASURE the reply — the model-independent ones.
 
 Budget is ≤2 sentences and ≤50 words — or ≤100 characters for Japanese/Chinese/Korean, which have no inter-word spaces and would otherwise wave any length through.
 

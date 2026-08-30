@@ -123,6 +123,15 @@ pub struct ChatRequest {
     max_tokens: Option<u32>,
     #[serde(default)]
     profile: Profile,
+    /// What this call is FOR ("planner", "narrator", "character:agent").
+    ///
+    /// Never sent to a provider — it exists so a failure can say which call
+    /// died. Without it, "every provider failed" is identical whether the
+    /// scene could not be planned or one character could not answer, and those
+    /// are very different problems. Free text from the client, so it is
+    /// truncated and never trusted for anything but the message.
+    #[serde(default)]
+    label: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -203,6 +212,12 @@ pub struct ChatProvider {
     pub key: String,
     pub model: String,
     pub timeout: Duration,
+    /// Send `reasoning_effort: "low"` on this provider (SV-10, 2026-08-30).
+    ///
+    /// Opt-in per provider rather than universal, because it is a real
+    /// parameter on some APIs and an unknown field on others — and an unknown
+    /// field is a 400 on the strict ones. Only set where it has been measured.
+    pub low_reasoning: bool,
 }
 
 impl ChatProvider {
@@ -215,6 +230,7 @@ impl ChatProvider {
             key: "test-key".into(),
             model: model.into(),
             timeout: Duration::from_secs(1),
+            low_reasoning: false,
         }
     }
 }
@@ -330,17 +346,32 @@ impl LlmTransport for UreqLlm {
     }
 }
 
+/// The OpenAI-wire request body. Split out so the one field that is not
+/// obvious — `reasoning_effort` — is assertable without a network call.
+fn openai_body(p: &ChatProvider, msgs: Vec<serde_json::Value>, max_tokens: u32) -> serde_json::Value {
+    let mut body = serde_json::json!({ "model": p.model, "max_tokens": max_tokens, "messages": msgs });
+    if p.low_reasoning {
+        // `max_tokens` bounds reasoning AND answer on a thinking model, so a
+        // tight ceiling does not shorten the reply — it randomly deletes it.
+        // Capping the thinking is the part that actually helps, and a beat in
+        // a roleplay scene needs a short line in character, not deliberation.
+        body["reasoning_effort"] = serde_json::json!("low");
+    }
+    // Watch-review providers (SV-49) want a JSON object and moderate reasoning.
+    if p.name.starts_with("watch-review-") {
+        body["response_format"] = serde_json::json!({ "type": "json_object" });
+        body["reasoning_effort"] = serde_json::json!("medium");
+    }
+    body
+}
+
 /// OpenAI `chat/completions` wire (OpenRouter, Gemini-compat, Groq, Cerebras, OpenAI).
 fn call_openai(p: &ChatProvider, messages: &[ChatMessage], max_tokens: u32) -> Result<Completion, LlmError> {
     let msgs: Vec<_> = messages
         .iter()
         .map(|m| serde_json::json!({ "role": m.role, "content": m.content }))
         .collect();
-    let mut body = serde_json::json!({ "model": p.model, "max_tokens": max_tokens, "messages": msgs });
-    if p.name.starts_with("watch-review-") {
-        body["response_format"]=serde_json::json!({"type":"json_object"});
-        body["reasoning_effort"]=serde_json::json!("medium");
-    }
+    let body = openai_body(p, msgs, max_tokens);
     let req = ureq::post(&p.url)
         .timeout(p.timeout)
         .set("authorization", &format!("Bearer {}", p.key))
@@ -565,6 +596,9 @@ fn user_chat_provider(name: &str, key: String, model: Option<String>) -> Option<
         key,
         model: model.filter(|m| !m.trim().is_empty()).unwrap_or_else(|| default_model.to_string()),
         timeout,
+        // Same measurement as the env chain: Groq's models reason, and an
+        // unbounded thinking budget is what starves the answer.
+        low_reasoning: name == "groq",
     })
 }
 
@@ -627,6 +661,7 @@ fn chat_providers_from_env() -> Vec<ChatProvider> {
                 key: key.clone(),
                 model,
                 timeout: OPENROUTER_TIMEOUT,
+                low_reasoning: false,
             });
         }
     }
@@ -641,6 +676,11 @@ fn chat_providers_from_env() -> Vec<ChatProvider> {
                 key,
                 model,
                 timeout: TIMEOUT,
+                // Measured on Groq's gpt-oss-120b: default reasoning ran
+                // 372–1318 characters for the SAME prompt, and the long tail
+                // ate the whole budget before any answer appeared. At `low`
+                // it is ~110 characters and ~50 completion tokens, every time.
+                low_reasoning: name == "groq",
             });
         }
     };
@@ -784,19 +824,23 @@ fn run_chat(
                 });
             }
             if completion.truncated {
-                // Empty AND truncated: the whole budget went to reasoning tokens
-                // before any answer was emitted (a thinking model like
-                // gemini-2.5-flash on a tight ceiling — the most likely way a
-                // low `max_tokens` actually bites). The ceiling is still ours, so
-                // the next provider has nothing better to offer; falling through
-                // here would burn the entire chain for exactly the reason the
-                // branch above refuses to. Stop and let the caller fall back.
+                // Empty AND truncated: the whole budget went to reasoning
+                // tokens before any answer was emitted.
+                //
+                // This used to abort the chain, on the reasoning that "the
+                // ceiling is ours, so the next provider has nothing better to
+                // offer". That was wrong, and 2026-08-30 showed why: whether
+                // the budget is enough depends on how much the MODEL thinks,
+                // not on the ceiling alone. The next provider may not be a
+                // reasoning model at all and will answer inside the same
+                // budget. Falling through costs one more call in the bad case
+                // and rescues the turn in the good one.
                 failure.attempts.push((
                     p.name.clone(),
                     p.model.clone(),
                     "spent the whole token budget on reasoning and emitted no answer".into(),
                 ));
-                return Err(failure);
+                continue;
             }
             // Empty but NOT truncated: the provider answered with nothing at
             // all. Worth recording as its own reason — it is a different fault
@@ -948,6 +992,9 @@ pub async fn chat(
     if ai.chat_providers.is_empty() && user_ai.chat.is_empty() {
         return Err(ApiError::new(StatusCode::BAD_GATEWAY, "no chat provider is configured"));
     }
+    // Taken before `req` moves into the blocking task. Truncated because it is
+    // client-supplied free text that ends up in an error message.
+    let label = req.label.clone().map(|l| l.chars().take(48).collect::<String>());
     let out = tokio::task::spawn_blocking(move || {
         let max_tokens = req.max_tokens.unwrap_or(DEFAULT_CHAT_MAX_TOKENS).min(MAX_TOKENS_CAP);
         if req.profile == Profile::Learning {
@@ -959,6 +1006,7 @@ pub async fn chat(
     .await
     .map_err(|e| ApiError::internal(format!("ai chat task: {e}")))?;
     out.map(Json).map_err(|failure| {
+        let what = label.map(|l| format!("{l}: ")).unwrap_or_default();
         // 502 with the reasons attached. The alternative — a bare "all AI
         // providers failed" — is what turned three stale model ids into an
         // afternoon of reading server warnings.
@@ -966,12 +1014,12 @@ pub async fn chat(
             ApiError::new(
                 StatusCode::BAD_GATEWAY,
                 format!(
-                    "no configured model is available — this is a configuration fault, not an outage: {}",
+                    "{what}no configured model is available — this is a configuration fault, not an outage: {}",
                     failure.summary()
                 ),
             )
         } else {
-            ApiError::new(StatusCode::BAD_GATEWAY, failure.summary())
+            ApiError::new(StatusCode::BAD_GATEWAY, format!("{what}{}", failure.summary()))
         }
     })
 }
@@ -1349,17 +1397,27 @@ mod tests {
     }
 
     #[test]
-    fn run_chat_does_not_burn_the_chain_when_truncation_ate_the_whole_budget() {
-        // A thinking model can spend the entire ceiling on reasoning tokens and
-        // emit NO text. That is still "the ceiling is ours", so the chain must
-        // stop — the `!text.is_empty()` guard alone would let it fall through
-        // and burn every remaining provider for precisely the reason the
-        // non-empty branch refuses to.
+    fn run_chat_falls_through_when_reasoning_ate_the_whole_budget() {
+        // REVERSED 2026-08-30, and the reversal is the interesting part.
+        //
+        // This test used to assert the opposite, on the argument that "the
+        // ceiling is ours, so every provider would hit it". The field
+        // disagreed: whether the ceiling is hit depends on how much the MODEL
+        // thinks, not on the ceiling alone. Groq's gpt-oss-120b spent
+        // 372–1318 reasoning characters on one identical prompt and returned
+        // nothing about one turn in five, while a non-reasoning model answers
+        // the same prompt inside the same budget comfortably.
+        //
+        // Falling through costs one extra call in the bad case and rescues the
+        // turn in the good one. The sibling test above still holds for a
+        // truncated but NON-empty reply — there we have a fragment, and a
+        // cut-off answer really does beat spending the chain to get another.
         let fake = FakeLlm::new()
             .with_truncated_chat("openrouter", "")
             .with_chat("groq", Ok("complete answer"));
-        assert!(run_chat(&fake, &chain(), &msgs(), 100).is_err());
-        assert_eq!(fake.chat_calls(), vec!["openrouter"], "must not try the next provider");
+        let out = run_chat(&fake, &chain(), &msgs(), 100).expect("the next provider answers");
+        assert_eq!(out.provider, "groq");
+        assert_eq!(fake.chat_calls(), vec!["openrouter", "groq"]);
     }
 
     #[test]
@@ -1489,6 +1547,30 @@ mod tests {
         assert_eq!(out.provider, "deepl");
         // k1 hit twice (429 is transient → one retry), then k2 once.
         assert_eq!(fake.deepl_calls(), vec!["k1", "k1", "k2"]);
+    }
+
+    #[test]
+    fn reasoning_effort_is_sent_only_where_it_was_measured() {
+        // Opt-in per provider: `reasoning_effort` is a real parameter on some
+        // APIs and an unknown field on others, and an unknown field is a 400
+        // on the strict ones.
+        let mut groq = ChatProvider::new("groq", false, "openai/gpt-oss-120b");
+        groq.low_reasoning = true;
+        let body = openai_body(&groq, vec![], 700);
+        assert_eq!(body["reasoning_effort"], "low");
+
+        let other = ChatProvider::new("openrouter", false, "qwen");
+        assert!(openai_body(&other, vec![], 700).get("reasoning_effort").is_none());
+    }
+
+    #[test]
+    fn a_chain_that_only_ever_thinks_reports_that_as_the_reason() {
+        let fake = FakeLlm::new().with_truncated_chat("groq", "");
+        let providers = vec![ChatProvider::new("groq", false, "thinky")];
+        let failure = run_chat(&fake, &providers, &msgs(), 300).expect_err("nothing to return");
+        assert!(failure.summary().contains("reasoning"), "{}", failure.summary());
+        // NOT a configuration fault: the model exists, it just thought too long.
+        assert!(!failure.all_model_errors());
     }
 
     #[test]

@@ -5,14 +5,20 @@
 // ~40 words, cut it"). Asking is not a mechanism: it drifts long over a
 // session, exactly when the learner is most tired of reading.
 //
-// So brevity is enforced in four ordered layers, and the prompt rule is the
+// So brevity is enforced in three ordered layers, and the prompt rule is the
 // LAST of them:
-//   1. `maxTokens` on the character call makes a monologue physically
-//      impossible;
-//   2. `measure` rejects an over-budget reply and the caller retries once with
+//   1. `measure` rejects an over-budget reply and the caller retries once with
 //      a stricter instruction;
-//   3. `truncateAtSentence` guarantees the budget regardless;
-//   4. the prompt asks nicely.
+//   2. `truncateAtSentence` guarantees the budget regardless;
+//   3. the prompt asks nicely.
+//
+// There used to be a layer above these — a tight `maxTokens` that made a
+// monologue "physically impossible". It is gone, because it never worked the
+// way that claim assumed. On a reasoning model `max_tokens` bounds thinking
+// AND answer, so a tight ceiling does not shorten a reply; it deletes it
+// outright whenever the model thinks for longer than usual (measured in the
+// field: an empty answer about one turn in five). Only the layers that
+// MEASURE the reply are model-independent, and they are the ones that hold.
 
 const CJK_LANGS = new Set(["ja", "zh", "ko", "yue"]);
 

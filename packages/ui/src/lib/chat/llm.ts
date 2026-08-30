@@ -38,6 +38,10 @@ export function cloudLlm(client: ApiClient): LlmPort {
         messages: req.messages,
         maxTokens: req.maxTokens,
         profile: req.profile ?? "fast",
+        // Echoed back in a failure message, so a 502 says whether the SCENE
+        // could not be planned or one character could not answer. Those look
+        // identical otherwise, and they are very different problems.
+        label: req.label,
       });
     },
   };
