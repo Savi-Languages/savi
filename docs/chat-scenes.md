@@ -109,6 +109,8 @@ The **echo split** exists because a scene deliberately feeds you its target word
 
 `lib/chat/latency.ts` states that plan separately from the code that executes it, so "a normal exchange is one round trip" is a test rather than a hope.
 
+**An improvised responder is told less, not more.** A beat's `intent` reads "what happens in this beat", which is often the *player's* half of it — "the traveller explains their suitcase is missing". Handed to a character with no narrator framing it, they perform it, and a lost-luggage clerk says "my luggage isn't here". So the planned intent goes to a character the narrator actually named, and is withheld from one this loop improvised: the scene is off the plan already, and what that character owes is a reaction to what the player just did. The prompt also frames the note as the designer's, explicitly warns that part of it may be the player's to speak, and pins "never the player's line" to the `say` field itself.
+
 **A spoken turn is never left unanswered.** On the two-stage path the narrator picks who reacts, and it can name nobody — or only characters that do not exist, which the parser then drops. The turn then produced no beat at all and the transcript simply stopped, with no error: reliably reproducible on the FIRST turn of a say-and-do beat, where the narrator judges from an empty transcript and there is no fast path to fall back on. When the learner spoke and nobody was named, the character last spoken to answers. A purely physical act that nobody reacts to stays a legitimate beat.
 
 ## Two ways to act

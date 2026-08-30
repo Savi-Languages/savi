@@ -91,7 +91,7 @@ export function buildPlannerPrompt(input: PlannerInput, mode: "new" | "continue"
     }
   ],
   "beats": [
-    { "intent": "<what happens in this beat, one line>", "pull": ["<lemma>", "..."] }
+    { "intent": "<what happens in this beat, one line, written from the SCENE\'s side — what a character does or what the world does, never the player\'s line>", "pull": ["<lemma>", "..."] }
   ],
   "targets": ["<every lemma you actually committed to across the beats>"]
 }`;

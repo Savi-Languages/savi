@@ -81,9 +81,11 @@ describe("buildCharacterPrompt", () => {
   it("shows worked examples, including the failures seen in real scenes", () => {
     const p = prompt();
     expect(p).toContain("<examples>");
-    // Both wrong examples carry their reason. A rejected example with no
+    // Every wrong example carries its reason. A rejected example with no
     // explanation teaches the shape without the rule.
-    expect((p.match(/Why this is wrong/g) ?? []).length).toBe(2);
+    const wrong = (p.match(/note="WRONG/g) ?? []).length;
+    expect(wrong).toBeGreaterThanOrEqual(3);
+    expect((p.match(/Why this is wrong/g) ?? []).length).toBe(wrong);
   });
 
   it("keeps the examples free of target-language text", () => {

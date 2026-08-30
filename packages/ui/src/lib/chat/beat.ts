@@ -325,15 +325,27 @@ export async function resolveTurn(
   // already answered, and firing this there would spawn them a second time —
   // two calls and two replies for one turn.
   const unanswered = act.mode === "speech" && act.text.trim() !== "";
+  let improvised = false;
   if (!fastLine && speakers.length === 0 && (unanswered || narration === "")) {
     const fallback = defaultResponder(state);
-    if (fallback) speakers = [fallback];
+    if (fallback) {
+      speakers = [fallback];
+      improvised = true;
+    }
   }
 
   if (speakers.length > 0) {
+    // The planned intent is withheld from an IMPROVISED responder. It reads
+    // "what happens in this beat", which is often the player's half of it —
+    // "the traveller explains their suitcase is missing" — and a character
+    // handed that with no narrator to frame it will simply perform it. That is
+    // how a lost-luggage clerk came to say "my luggage isn't here". Here the
+    // scene has gone off the plan anyway; what the character owes is a
+    // reaction to what the player just did.
+    const beatIntent = improvised ? null : intent;
     // Concurrently: three characters reacting is one wait, not three.
     const spoken = await Promise.all(
-      speakers.map((id) => speak({ ...input, state }, id, heard, intent, steer)),
+      speakers.map((id) => speak({ ...input, state }, id, heard, beatIntent, steer)),
     );
     for (const s of spoken) {
       if (!s) continue;

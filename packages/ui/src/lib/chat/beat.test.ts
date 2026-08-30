@@ -209,6 +209,34 @@ describe("resolveTurn", () => {
     expect(r.beats.some((b) => b.speaker === "agent")).toBe(true);
   });
 
+  it("withholds the planned intent from an improvised responder", async () => {
+    // The beat intent reads "what happens in this beat", which is often the
+    // player's half of it. Handed to a character with no narrator framing it,
+    // they perform it — which is how a lost-luggage clerk came to say "my
+    // luggage isn't here".
+    const llm = new FakeLlm()
+      .on("narrator", JSON.stringify({ narration: "", speakers: [], goal: "open" }))
+      .on("character", JSON.stringify({ say: "¿Sí, dígame?", do: "" }));
+    await resolveTurn(
+      input(llm, scene([persona("agent", "Lucía")]), "look at the counter", "action"),
+    );
+    const prompt = llm.promptsFor("character").join("\n");
+    expect(prompt).not.toContain("She asks for your passport");
+    expect(prompt).not.toContain("<designer_note>");
+  });
+
+  it("still gives the intent to a character the narrator DID name", async () => {
+    // On the planned path the note is useful steering — it is only the
+    // improvised path where it misleads.
+    const llm = new FakeLlm()
+      .on("narrator", JSON.stringify({ narration: "", speakers: ["agent"], goal: "open" }))
+      .on("character", JSON.stringify({ say: "Su pasaporte.", do: "" }));
+    await resolveTurn(
+      input(llm, scene([persona("agent", "Lucía")]), "hand over the bag", "action"),
+    );
+    expect(llm.promptsFor("character").join("\n")).toContain("She asks for your passport");
+  });
+
   it("answers as the character last spoken to, not as everybody", async () => {
     const st = scene([persona("agent", "Lucía"), persona("officer", "Ruiz")]);
     st.transcript = [

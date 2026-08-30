@@ -93,10 +93,12 @@ Reply with ONE JSON object and nothing else:
 
 {"say": "…", "do": "…", "when": "before" | "after"}
 
-  "say"  — the words you speak out loud.
+  "say"  — the words YOU speak out loud, as this character.
            Written in ${targetLangName}. ONLY ${targetLangName}.
            Never ${narrationLangName}. Never a name and a colon in front of it.
            Never an action in asterisks or brackets.
+           Never the player's line. You are the person they are talking TO:
+           if a sentence would make sense coming from them, it is not yours.
 
   "do"   — what your body does: hands something over, looks up, frowns, points.
            Written in ${narrationLangName}, and never ${targetLangName} —
@@ -143,6 +145,12 @@ never labelled for the learner, and printed in the wrong language. The line
 goes in "say", unquoted, and "do" keeps only "frowns".
 </example>
 
+<example note="WRONG — you said the player's line">
+{"say": "<a request only the player would make, e.g. asking for the help YOU are there to give>", "do": ""}
+Why this is wrong: you are the person they came to. Their half of the
+exchange is theirs to speak, even when the designer's note describes it.
+</example>
+
 <example note="WRONG — \"do\" written in the language you speak">
 {"say": "<one short line>", "do": "<a stage direction, in the language you speak>"}
 Why this is wrong: "do" is scaffolding for the learner and is always in the
@@ -178,7 +186,7 @@ ${renderTranscript(transcript, persona.id)}
 
 <just_now>
 ${input.input}
-</just_now>${input.intent ? `\n\n<moment>\n${input.intent}\n</moment>` : ""}${steer}
+</just_now>${input.intent ? `\n\n<designer_note>\n${input.intent}\n\nThis is the scene designer's note on where this moment is going. It describes the WHOLE beat, so it may well describe what the player does — if it does, that part is theirs. Wait for it. React to what they actually did, and never say it for them.\n</designer_note>` : ""}${steer}
 
 ${outputFormat(input.targetLangName, input.narrationLangName)}
 
