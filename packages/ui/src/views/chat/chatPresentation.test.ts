@@ -5,6 +5,7 @@ import { NARRATOR, PLAYER } from "../../lib/chat/types";
 import {
   autoGlossed,
   canSpeak,
+  composeAct,
   coverageLabel,
   glossFor,
   speakerName,
@@ -109,5 +110,42 @@ describe("canSpeak", () => {
     expect(canSpeak("speech", true)).toBe(true);
     expect(canSpeak("action", true)).toBe(false);
     expect(canSpeak("speech", false)).toBe(false);
+  });
+});
+
+describe("composeAct", () => {
+  it("sends speech alone", () => {
+    expect(composeAct("speech", "Hola", "")).toEqual({ mode: "speech", text: "Hola" });
+  });
+
+  it("sends an action alone", () => {
+    expect(composeAct("action", "hand over the ticket", "")).toEqual({
+      mode: "action",
+      text: "hand over the ticket",
+    });
+  });
+
+  it("keeps `text` as the SPOKEN half whichever box it was typed in", () => {
+    // The crossing this function exists to prevent. In Do mode the primary
+    // field is the action, so it must land in `did` — put it in `text` and
+    // the stage direction would be glossed and counted as production.
+    expect(composeAct("action", "I wave at the clerk", "Disculpe")).toEqual({
+      mode: "speech",
+      text: "Disculpe",
+      did: "I wave at the clerk",
+    });
+    expect(composeAct("speech", "Disculpe", "I wave at the clerk")).toEqual({
+      mode: "speech",
+      text: "Disculpe",
+      did: "I wave at the clerk",
+    });
+  });
+
+  it("treats a blank added line as absent", () => {
+    expect(composeAct("speech", "Hola", "   ")).toEqual({ mode: "speech", text: "Hola" });
+  });
+
+  it("refuses an empty primary field", () => {
+    expect(composeAct("speech", "  ", "I wave")).toBeNull();
   });
 });

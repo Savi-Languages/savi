@@ -249,6 +249,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // Saved scenes (SV-10): metadata in Postgres, transcript in object
         // storage. See chat.rs for why the two are split.
         .route("/v2/chat/sessions", post(chat::post_session).get(chat::get_sessions))
+        .route("/v2/chat/sessions/{id}/turns", post(chat::post_turn))
         .route(
             "/v2/chat/sessions/{id}",
             get(chat::get_session).delete(chat::delete_session),

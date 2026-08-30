@@ -16,7 +16,8 @@ import { cloudLlm } from "./llm";
 import { npcHeardPayload, npcReadPayload, playerSpokenPayloads, tapGlossPayload } from "./events";
 import { visibleLemmas } from "./echo";
 import { settledWithin, SPEECH_GRACE_MS } from "./pacing";
-import { fromSaveBody, shouldSave, toSaveBody } from "./persistence";
+import { fromSaveBody, shouldSave, toSaveBody, toTurnBody } from "./persistence";
+import type { TranscriptPart } from "./persistence";
 import type { PlannerInput } from "./prompt/planner";
 import { applyTurn, continueScene, planScene, steer } from "./scene";
 import type { Ending } from "./scene";
@@ -136,18 +137,41 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
     [settings.npcTextWithAudio, settings.voiceOut, voice],
   );
 
-  /** Write the scene back.
+  /** Write the scene's HEAD — brief, opening lines, metadata.
    *
-   *  Never awaited by the caller and never surfaced as an error: a scene that
-   *  refuses to continue because a save failed would be a worse outcome than
-   *  losing the save, and a deployment with no object store answers 501 here
-   *  by design. */
-  const save = useCallback(
-    (state: SceneState, glosses: Record<string, GlossWord[]>, ended: boolean) => {
+   *  Once at scene start, and again only when the scene is re-planned. Never
+   *  awaited and never surfaced as an error: a scene that refuses to continue
+   *  because a save failed would be a worse outcome than losing the save, and
+   *  a deployment with no object store answers 501 here by design. */
+  const saveHead = useCallback((state: SceneState, glosses: Record<string, GlossWord[]>) => {
+    void api
+      .saveChatSession(
+        toSaveBody(state, glosses, null) as unknown as Record<string, unknown>,
+      )
+      .catch(() => {});
+  }, []);
+
+  /** Append ONE turn.
+   *
+   *  Constant-size whatever the scene's length — the reason the transcript is
+   *  stored in parts at all. `seq` is the turn index before it resolved, so a
+   *  retried save replaces its turn rather than adding one. */
+  const saveTurn = useCallback(
+    (
+      state: SceneState,
+      seq: number,
+      lines: TranscriptLine[],
+      glosses: Record<string, GlossWord[]>,
+      ended: boolean,
+    ) => {
       if (!shouldSave(state.turn, ended)) return;
       void api
-        .saveChatSession(
-          toSaveBody(state, glosses, ended ? Date.now() : null) as unknown as Record<string, unknown>,
+        .appendChatTurn(
+          state.id,
+          toTurnBody(state, seq, lines, glosses, ended ? Date.now() : null) as unknown as Record<
+            string,
+            unknown
+          >,
         )
         .catch(() => {});
     },
@@ -173,15 +197,16 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
         setGlossed({});
         // Saved at turn 0 so an abandoned scene still appears in the list —
         // "I started something and walked away" is worth being able to
-        // return to.
-        save(next, {}, false);
+        // return to. It is also what every later turn appends ONTO: the
+        // server refuses a turn for a scene it has never seen.
+        saveHead(next, {});
       } catch (e) {
         setError(describeError(e));
       } finally {
         setBusy(false);
       }
     },
-    [ports, save],
+    [ports, saveHead],
   );
 
   const act = useCallback(
@@ -233,15 +258,16 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
             queue.enqueue("heardText", payload);
           }
         }
-        const merged = { ...glossed, ...result.glossed };
-        save(result.state, merged, result.ending !== null);
+        // Only THIS turn's lines and labels — that is what "append" means,
+        // and sending the whole conversation again is what this replaced.
+        saveTurn(result.state, scene.turn, result.beats, result.glossed, result.ending !== null);
       } catch (e) {
         setError(describeError(e));
       } finally {
         setBusy(false);
       }
     },
-    [scene, busy, turnSettings, ports, land, glossed, save],
+    [scene, busy, turnSettings, ports, land, glossed, saveTurn],
   );
 
   const keepGoing = useCallback(
@@ -260,13 +286,17 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
         setEnding(null);
         sceneToken.current += 1;
         setSettling(false);
+        // A re-plan replaces the brief, so the head is written again. The
+        // turns already appended are untouched — the row's part_count never
+        // goes down.
+        saveHead(next, glossed);
       } catch (e) {
         setError(describeError(e));
       } finally {
         setBusy(false);
       }
     },
-    [scene, ports],
+    [scene, ports, saveHead, glossed],
   );
 
   /** A tapped word: show the label, and record the failed retrieval. */
@@ -284,7 +314,10 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
     setError(null);
     try {
       const detail = await api.getChatSession(id);
-      const restored = fromSaveBody(detail.transcript as Parameters<typeof fromSaveBody>[0]);
+      const restored = fromSaveBody(
+        detail.transcript as Parameters<typeof fromSaveBody>[0],
+        detail.parts as (TranscriptPart | null)[] | undefined,
+      );
       if (!restored) {
         setError("That scene can't be reopened — its transcript is missing.");
         return;

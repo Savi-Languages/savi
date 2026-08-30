@@ -21,6 +21,7 @@
 
 - **The object is deleted FIRST, then the row.** Dropping the row first would orphan the conversation in the bucket with nothing left pointing at it — precisely the failure a delete button exists to prevent. If the object delete fails, the row survives and the delete can be retried.
 - Deleting is the only way a stored transcript goes away, and it is the promise the first-use disclosure makes. There is no soft delete and no tombstone.
+- **Every part goes, not just the head.** A scene is a head object plus `part_count` turn objects; the parts are deleted first and the head last, because `part_count` lives on the row — losing the head while the row survives is recoverable, where a head deleted before its parts leaves objects nothing points at.
 - **Learning events are unaffected.** The encounters a scene produced are append-only history in `token_encounters`; deleting the scene removes the conversation, not the fact that you met those words. That asymmetry is deliberate — hard constraint #3 forbids editing the event log, and the disclosure promises the *transcript* is deletable, not the vocabulary progress.
 
 ## Related

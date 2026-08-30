@@ -21,9 +21,10 @@ Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API
 | `GET` | `/v2/words/{lang}/list` | Browsable word list — searched, filtered, sorted, paged. | [get-words-lang-list.md](./get-words-lang-list.md) |
 | `GET` | `/v2/history/sessions` | Account-scoped history for import deduplication, at most 31 days per request. | [get-history-sessions.md](./get-history-sessions.md) |
 | `POST` | `/v2/ai/transcribe` | Speech to text for scene practice; audio is never stored. | [post-ai-transcribe.md](./post-ai-transcribe.md) |
-| `POST` | `/v2/chat/sessions` | Save (or replace) one situation-practice scene. | [post-chat-sessions.md](./post-chat-sessions.md) |
+| `POST` | `/v2/chat/sessions` | Save (or replace) a situation-practice scene's head. | [post-chat-sessions.md](./post-chat-sessions.md) |
+| `POST` | `/v2/chat/sessions/{id}/turns` | Append one turn to a saved scene. | [post-chat-sessions-id-turns.md](./post-chat-sessions-id-turns.md) |
 | `GET` | `/v2/chat/sessions` | The resume list — scene metadata, newest first. | [get-chat-sessions.md](./get-chat-sessions.md) |
-| `GET` | `/v2/chat/sessions/{id}` | One scene with its transcript, for reopening it. | [get-chat-sessions-id.md](./get-chat-sessions-id.md) |
+| `GET` | `/v2/chat/sessions/{id}` | One scene: its head and every turn, for reopening it. | [get-chat-sessions-id.md](./get-chat-sessions-id.md) |
 | `DELETE` | `/v2/chat/sessions/{id}` | Remove a scene and its transcript. | [delete-chat-sessions-id.md](./delete-chat-sessions-id.md) |
 | `GET` | `/v2/stats/engagement` | Engaged learning time in UTC buckets, by activity kind. | [get-stats-engagement.md](./get-stats-engagement.md) |
 | `GET` | `/v2/posters` | Cached show artwork (TMDB) for the Re-listen grid. | [get-posters.md](./get-posters.md) |

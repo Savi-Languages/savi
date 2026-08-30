@@ -1863,6 +1863,43 @@ pub struct ReviewOverviewResponse {
     generated_at: i64,
 }
 
+/// DISTINCT words the learner worked on since `since_ms` — graded reviews and
+/// scene production together (SV-10).
+///
+/// A scene is retrieval: reaching for `facturar` and saying it out loud is at
+/// least what a flashcard asks for. Counting only `review_events` told someone
+/// who had spent an afternoon in scenes that they had reviewed nothing, which
+/// is both wrong and exactly the wrong thing to tell them.
+///
+/// Unioned before counting, so a word both drilled and used counts once. The
+/// scene half arrives as SURFACES (Level-1 stores what was said) and is
+/// lemmatized here with the same analyzer the fold uses — without that the two
+/// halves would not be the same kind of thing, and `facturé` would count
+/// separately from `facturar`.
+async fn words_practised_since(
+    state: &Arc<AppState>,
+    user: &str,
+    lang: &str,
+    since: i64,
+) -> anyhow::Result<i64> {
+    let mut words: std::collections::HashSet<String> =
+        state.store.reviewed_lemmas_since(user, lang, since).await?.into_iter().collect();
+    let surfaces = state.store.scene_practice_surfaces_since(user, lang, since).await?;
+    match state.analyzers.get(lang) {
+        Some(analyzer) => {
+            for surface in &surfaces {
+                if let Some(t) = analyzer.reportable_lemmas(surface).into_iter().next() {
+                    words.insert(t.lemma);
+                }
+            }
+        }
+        // No analyzer for this language: the surface IS the best lemma
+        // available, which is the same fallback the fold makes.
+        None => words.extend(surfaces),
+    }
+    Ok(words.len() as i64)
+}
+
 /// Histogram bin count for the SV-22 urgency-distribution graph.
 const OVERVIEW_BINS: usize = 20;
 
@@ -1897,7 +1934,7 @@ pub async fn get_review_overview(
     // Clamped to `now`: a future "today" would count nothing and read as "you
     // have done no work", which is a lie told by a clock skew.
     let reviewed_since = match q.reviewed_since_ms.map(|at| at.min(now)) {
-        Some(since) => state.store.reviewed_lemmas_since(&user, &lang, since).await.ok(),
+        Some(since) => words_practised_since(&state, &user, &lang, since).await.ok(),
         None => None,
     };
     Ok(Json(ReviewOverviewResponse {

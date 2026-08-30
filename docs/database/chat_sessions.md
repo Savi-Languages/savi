@@ -22,7 +22,8 @@
 | `covered_lemmas` | TEXT | no (default `''`) | Comma-joined; which of the planned words actually surfaced. |
 | `turn_count` | INTEGER | no (default `0`) | Completed learner turns. |
 | `outcome` | TEXT | yes | `succeeded` \| `failed` \| `abandoned`. `NULL` while the scene is still in play. |
-| `object_key` | TEXT | no | Where the transcript lives: `chat/<user_id>/<id>.json`. |
+| `object_key` | TEXT | no | Where the scene's HEAD lives: `chat/<user_id>/<id>/head.json`. Rows written before the transcript was split point at a single whole-transcript object (`chat/<user_id>/<id>.json`) and carry `part_count = 0`, so the same read path serves both. |
+| `part_count` | INTEGER | no (default `0`) | How many per-turn objects sit beside the head under the scene's prefix (`t0.json`, `t1.json`, …). Added by `0024_chat_session_parts.sql`. |
 | `started_at_ms` | BIGINT | no | When the scene opened. The resume list's sort key. |
 | `ended_at_ms` | BIGINT | yes | `NULL` until it ends. |
 | `updated_at_ms` | BIGINT | no | Server-stamped on every save. |
@@ -35,6 +36,7 @@
 ## Semantics
 
 - **Not an event table, and the distinction is load-bearing.** Hard constraint #3 governs the append-only *event log*: encounters, actions, reviews, engagement. A live transcript grows every turn and is mutable by nature — it is a derived artifact of a session, like [`show_simulations`](./show_simulations.md). The **learning** events a scene produces are `token_encounters` written through [`POST /v2/events/heard`](../cloud-api/post-events-heard.md), and those remain append-only and immutable.
+- **Appended, not rewritten.** The transcript is a head object plus one object per turn, so a save is constant-size however long the scene runs — re-uploading the whole conversation each turn cost O(turns²) bytes and lost the whole scene when one save failed. `part_count` is the ONLY record of how many parts exist (`ObjectStore` deliberately has no listing), which is why it is never lowered: a re-plan rewrites the head, and resetting the count would leave every appended turn unreadable and undeletable. Enforced with `GREATEST` in the upsert, mirrored in the in-memory store.
 - **Why the transcript is not a column.** It is a few kilobytes of JSON that nothing queries or aggregates, and it grows with every turn. In a column it would ride along on every listing; as an object with a pointer, a hundred-scene list stays a hundred small rows. See [`objects.rs`](../../crates/savi-cloud/src/objects.rs) for the storage seam.
 - **Delete removes both.** [`DELETE /v2/chat/sessions/{id}`](../cloud-api/delete-chat-sessions-id.md) deletes the object first and the row second, so a failure leaves a retryable row rather than an orphaned conversation. Deleting a scene does **not** remove the encounters it produced — the disclosure promises the transcript is deletable, not that vocabulary progress is undone.
 - **A row can outlive its object** (a failed write, a manual cleanup). Reads answer `transcript: null` rather than 500, and the client reports the scene as unopenable.

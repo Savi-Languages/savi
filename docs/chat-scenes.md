@@ -102,6 +102,12 @@ Afterwards, a debrief in your own language — but **not until the scene has sto
 
 The word lists there are **counted**, not generated: a model asked "which words did they use" will confidently list words nobody said, and `/v2/gloss` already knows, lemmatized. The model writes only the prose a count cannot — at most three notes, and only where something genuinely mattered.
 
+## What a scene counts as review
+
+"Words reviewed today" counts what you **produced** in a scene alongside what you graded in flashcards, unioned so a word met both ways counts once. Reading a word an NPC said is exposure, not retrieval, so it does not count — a scene where the learner said nothing is not a day's work. Echoes do count: the rule is that production counts whenever the word is uttered, and the [echo split](#4-it-feeds-the-same-word-data-as-everything-else) prices it lower rather than erasing it.
+
+The two halves are different kinds of thing on the wire — reviews carry lemmas, encounters carry surfaces — so the scene half is lemmatized server-side with the same analyzer the fold uses. Without that, `facturé` would count separately from `facturar`.
+
 ## Ending, and refusing to end
 
 A scene ends when the goal resolves — **won or lost**, both are endings — or when every planned word has surfaced. The turn ceiling is deliberately *not* an ending: it is a hint injected into the narrator's prompt, because cutting an exchange off at turn 20 would be the most arbitrary thing in the feature.
@@ -112,7 +118,7 @@ A scene ends when the goal resolves — **won or lost**, both are endings — or
 
 Two things here differ from the rest of Savi, and both are disclosed before the first scene (`chatConsent`):
 
-- **Transcripts are stored in the cloud** — metadata in Postgres, the conversation in object storage — so a scene can be reopened. Deleting a scene deletes both. The object is written once per turn and read only on **resume**, never per turn: a live scene already holds its own transcript in memory, so re-fetching it would be paying egress for something the client just wrote.
+- **Transcripts are stored in the cloud** — metadata in Postgres, the conversation in object storage — so a scene can be reopened. Deleting a scene deletes both. The transcript is **appended a turn at a time** (a head object plus one object per turn), so a save is constant-size however long the scene runs and a failed one loses a turn rather than the scene. Nothing is read back until you reopen it: a live scene already holds its own transcript in memory.
 - **Speaking sends audio to a transcription provider.** This is a scoped exception to hard constraint #1, which is about audio Savi *overhears*; this is audio you *perform*, on purpose, for the one feature that requires it. The audio is never written anywhere, and `stt.rs` is structurally incapable of writing it — see [`POST /v2/ai/transcribe`](./cloud-api/post-ai-transcribe.md).
 
 Ambient capture is unchanged: still transcribed on-device, still never uploaded.
@@ -130,6 +136,7 @@ Ambient capture is unchanged: still transcribed on-device, still never uploaded.
 | Write-back | `chat/events.ts`, `chat/echo.ts` |
 | Settings / consent | `chat/settings.ts`, `chat/chatConsent.ts` |
 | Persistence | `chat/persistence.ts` |
+| Scene list / resume | `views/chat/SceneSetup.tsx` |
 | Scroll-following, debrief pacing | `chat/autoscroll.ts`, `chat/pacing.ts` |
 | Views | `packages/ui/src/views/chat/` |
 | Cloud | `crates/savi-cloud/src/{stt,chat,objects}.rs` |

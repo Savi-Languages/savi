@@ -15,6 +15,25 @@ import { appendToChannel, createCast } from "./cast";
 import type { GlossWord } from "../types";
 import type { Outcome, SceneBrief, SceneState, TranscriptLine } from "./types";
 
+/** The part of a scene that is written once and rewritten only on a re-plan. */
+export interface TranscriptHead {
+  brief: SceneBrief;
+  /** The scene's OPENING lines. Everything after turn 0 lives in a part. */
+  lines: TranscriptLine[];
+  surfaced: Record<string, "npc" | "player">;
+  /** Kept so a resumed scene can still show its labels without re-glossing
+   *  every line — and re-glossing would also re-bill it. */
+  glossed: Record<string, GlossWord[]>;
+}
+
+/** One turn, as appended. Same shape as the head minus the brief, so the
+ *  merge is a concatenation rather than a special case. */
+export interface TranscriptPart {
+  lines: TranscriptLine[];
+  surfaced: Record<string, "npc" | "player">;
+  glossed: Record<string, GlossWord[]>;
+}
+
 export interface SaveBody {
   id: string;
   lang: string;
@@ -26,16 +45,24 @@ export interface SaveBody {
   outcome: Outcome | null;
   startedAtMs: number;
   endedAtMs: number | null;
-  transcript: {
-    brief: SceneBrief;
-    lines: TranscriptLine[];
-    surfaced: Record<string, "npc" | "player">;
-    /** Kept so a resumed scene can still show its labels without re-glossing
-     *  every line — and re-glossing would also re-bill it. */
-    glossed: Record<string, GlossWord[]>;
-  };
+  transcript: TranscriptHead;
 }
 
+export interface TurnBody {
+  /** Turn index, from zero — the scene's `turn` BEFORE the turn resolved. */
+  seq: number;
+  part: TranscriptPart;
+  coveredLemmas: string[];
+  turnCount: number;
+  outcome: Outcome | null;
+  endedAtMs: number | null;
+}
+
+/** The head: everything a scene is before anyone has taken a turn.
+ *
+ *  Written at scene start and again only when the scene is re-planned. `lines`
+ *  is whatever the transcript holds at that moment — the opening beats — and
+ *  the turns that follow are appended, never folded back in here. */
 export function toSaveBody(
   scene: SceneState,
   glossed: Record<string, GlossWord[]>,
@@ -61,18 +88,66 @@ export function toSaveBody(
   };
 }
 
+/** One turn's worth of transcript, to append.
+ *
+ *  `lines` and `glossed` are THIS turn's only — the whole point is that a save
+ *  does not grow with the scene. `surfaced` is the running map rather than a
+ *  delta, because it is a dozen entries at most and the alternative is a merge
+ *  order that has to be got right on every read. */
+export function toTurnBody(
+  scene: SceneState,
+  seq: number,
+  lines: TranscriptLine[],
+  glossed: Record<string, GlossWord[]>,
+  endedAtMs: number | null,
+): TurnBody {
+  return {
+    seq,
+    part: { lines, surfaced: scene.coverage.surfaced, glossed },
+    coveredLemmas: Object.keys(scene.coverage.surfaced),
+    turnCount: scene.turn,
+    outcome: scene.outcome,
+    endedAtMs,
+  };
+}
+
 export interface Restored {
   scene: SceneState;
   glossed: Record<string, GlossWord[]>;
 }
 
-/** Rebuild a scene from a saved body. `null` when the transcript is missing or
- *  unusable — a row can outlive its object, and half a scene is worse than an
- *  honest "this one can't be reopened". */
-export function fromSaveBody(body: SaveBody | null | undefined): Restored | null {
+/** Rebuild a scene from a saved head and its appended turns.
+ *
+ *  `null` when the head is missing or unusable — a row can outlive its object,
+ *  and half a scene is worse than an honest "this one can't be reopened".
+ *
+ *  A missing PART is different: the rest of the conversation is still real, so
+ *  it is skipped and the scene opens without it. The server sends `null` in
+ *  place for exactly this reason — a dropped part would renumber the turns
+ *  after it and silently rewrite what was said. */
+export function fromSaveBody(
+  body: SaveBody | null | undefined,
+  parts?: readonly (TranscriptPart | null | undefined)[],
+): Restored | null {
   if (!body?.transcript?.brief) return null;
-  const { brief, lines, surfaced, glossed } = body.transcript;
-  if (!Array.isArray(lines) || !Array.isArray(brief.cast)) return null;
+  const { brief, surfaced, glossed } = body.transcript;
+  const head = body.transcript.lines;
+  if (!Array.isArray(head) || !Array.isArray(brief.cast)) return null;
+
+  const usable = (parts ?? []).filter(
+    (p): p is TranscriptPart => !!p && Array.isArray(p.lines),
+  );
+  const lines = [...head, ...usable.flatMap((p) => p.lines)];
+  // Later turns win: `surfaced` is the running map as of that turn, and
+  // `glossed` is keyed by line id, so nothing collides that should not.
+  const mergedSurfaced = usable.reduce(
+    (acc, p) => ({ ...acc, ...(p.surfaced ?? {}) }),
+    surfaced ?? {},
+  );
+  const mergedGlossed = usable.reduce(
+    (acc, p) => ({ ...acc, ...(p.glossed ?? {}) }),
+    glossed ?? {},
+  );
 
   // Replay through the ONE transcript writer, so a restored scene's isolation
   // is built by the same code as a live one's.
@@ -88,12 +163,12 @@ export function fromSaveBody(body: SaveBody | null | undefined): Restored | null
       brief,
       cast,
       transcript: lines,
-      coverage: { planned: body.targetLemmas ?? [], surfaced: surfaced ?? {} },
+      coverage: { planned: body.targetLemmas ?? [], surfaced: mergedSurfaced },
       turn: body.turnCount ?? 0,
       outcome: body.outcome ?? null,
       startedAtMs: body.startedAtMs ?? 0,
     },
-    glossed: glossed ?? {},
+    glossed: mergedGlossed,
   };
 }
 
@@ -101,7 +176,9 @@ export function fromSaveBody(body: SaveBody | null | undefined): Restored | null
  *
  *  Per TURN, not per keystroke: a turn is the unit a learner would be annoyed
  *  to lose, and it is already a network round trip's worth of work, so one
- *  more is not felt. */
+ *  more is not felt. Since SV-10's append change a save is one small object
+ *  rather than the whole conversation, so there is nothing to save by saving
+ *  less often. */
 export const SAVE_EVERY_TURNS = 1;
 
 export function shouldSave(turn: number, ended: boolean): boolean {

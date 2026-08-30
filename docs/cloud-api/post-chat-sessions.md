@@ -2,7 +2,7 @@
 
 > New here? See the [concepts primer](../README.md).
 
-> Save (or replace) one situation-practice scene (SV-10). Metadata to Postgres, transcript to object storage.
+> Save (or replace) a situation-practice scene's HEAD (SV-10). Metadata to Postgres, the brief to object storage. Turns are appended separately.
 
 - **Surface:** cloud (savi-cloud)
 - **Auth:** Supabase JWT as `Authorization: Bearer <jwt>`
@@ -34,7 +34,7 @@
 | `targetLemmas` / `coveredLemmas` | string[] | no | The word plan and what surfaced. Stored comma-joined: a scene plans a dozen lemmas at most, nothing joins on them, and the list only shows a count. |
 | `turnCount` | integer | no | Completed learner turns. |
 | `outcome` | string \| null | no | `succeeded` \| `failed` \| `abandoned`; `null` while still in play. |
-| `transcript` | object | **yes** | Opaque to the server — stored verbatim as an object and never read into. |
+| `transcript` | object | **yes** | The scene's **head**: its brief and opening lines. Opaque to the server — stored verbatim at `chat/<user_id>/<id>/head.json` and never read into. Everything after turn 0 is appended by [`POST /v2/chat/sessions/{id}/turns`](./post-chat-sessions-id-turns.md), not resent here. |
 
 ## Response
 
@@ -42,6 +42,10 @@
 | --- | --- |
 | `200 OK` | The saved metadata row (same shape as one element of [`GET /v2/chat/sessions`](./get-chat-sessions.md)). |
 | `400 Bad Request` | Missing `lang`, an `id` outside the allowed character set, or an unserializable transcript. |
+
+## Re-planning a scene
+
+"Keep going" replans a scene, which rewrites the brief — so this route is called again for an existing scene. The row's `part_count` is **never lowered** by that write (`GREATEST` in SQL, mirrored in the in-memory store): resetting it would leave every turn already appended unreadable *and* undeletable, since `part_count` is the only record of how many objects exist.
 | `401 Unauthorized` | Missing/invalid JWT. |
 | `413 Payload Too Large` | Transcript above 1 MB. A long scene is a few tens of KB. |
 | `501 Not Implemented` | No object store configured. Scenes are still playable — just not saved. |

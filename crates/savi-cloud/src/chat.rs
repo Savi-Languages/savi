@@ -1,11 +1,29 @@
 //! `/v2/chat/sessions` — saved situation-practice scenes (SV-10).
 //!
 //! A scene is two things stored two ways: a small metadata row (title, goal,
-//! word plan, outcome, timestamps) in Postgres, and the transcript itself as a
-//! JSON object in object storage. That split is the point — the row is what a
+//! word plan, outcome, timestamps) in Postgres, and the transcript itself as
+//! JSON objects in object storage. That split is the point — the row is what a
 //! resume list reads, and it stays small enough to list a hundred of; the
 //! transcript is a few kilobytes nobody queries, and putting it in a column
 //! would make every listing carry every conversation.
+//!
+//! ## Append, don't rewrite
+//!
+//! The transcript is stored as a HEAD object (the brief and its opening lines)
+//! plus one object per turn. A save is then constant-size however long the
+//! scene runs, where re-uploading the whole conversation every turn cost
+//! O(turns²) bytes over a scene and put a growing request on the critical path
+//! of a learner on a slow connection. It also means a failed save loses one
+//! turn rather than the scene.
+//!
+//! The reassembly is the CLIENT's: this service returns the head and the parts
+//! and never looks inside either. That is worth a little duplication — the
+//! transcript's shape stays entirely the client's business, and a cloud that
+//! cannot read a conversation cannot leak one it did not mean to.
+//!
+//! Rows written before this change point at a single object holding the whole
+//! transcript and carry `part_count = 0`, so they read back through the same
+//! path with no backfill.
 //!
 //! ## Privacy posture
 //!
@@ -56,13 +74,24 @@ fn is_safe_key_segment(s: &str) -> bool {
 /// caller's prefix and overwrites somebody else's transcript. The validation
 /// is the fix; this assertion is the seatbelt, because a future caller that
 /// forgets is the likely way it comes back.
-fn object_key(user_id: &str, session_id: &str) -> Result<String, ApiError> {
+fn scene_prefix(user_id: &str, session_id: &str) -> Result<String, ApiError> {
     if !is_safe_key_segment(user_id) || !is_safe_key_segment(session_id) {
         return Err(ApiError::bad_request(
             "id must be 1–64 characters of letters, digits, '-' or '_'",
         ));
     }
-    Ok(format!("chat/{user_id}/{session_id}.json"))
+    Ok(format!("chat/{user_id}/{session_id}"))
+}
+
+/// The head object: the brief and the scene's opening lines.
+fn head_key(user_id: &str, session_id: &str) -> Result<String, ApiError> {
+    Ok(format!("{}/head.json", scene_prefix(user_id, session_id)?))
+}
+
+/// One turn's object. `seq` is the turn index, so re-posting a turn replaces
+/// it rather than duplicating it — the same idempotence the event log has.
+fn part_key(user_id: &str, session_id: &str, seq: i32) -> Result<String, ApiError> {
+    Ok(format!("{}/t{seq}.json", scene_prefix(user_id, session_id)?))
 }
 
 fn store(state: &AppState) -> Result<Arc<dyn crate::objects::ObjectStore>, ApiError> {
@@ -134,6 +163,29 @@ pub struct SaveSessionBody {
     pub transcript: serde_json::Value,
 }
 
+/// One appended turn.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppendTurnBody {
+    /// Turn index, from zero. Re-posting one replaces it.
+    pub seq: i32,
+    /// The turn itself — opaque here, exactly like the head.
+    pub part: serde_json::Value,
+    #[serde(default)]
+    pub covered_lemmas: Vec<String>,
+    #[serde(default)]
+    pub turn_count: i32,
+    #[serde(default)]
+    pub outcome: Option<String>,
+    #[serde(default)]
+    pub ended_at_ms: Option<i64>,
+}
+
+/// A scene cannot have more turns than this. Well above the soft ceiling the
+/// narrator is nudged with, and it exists so a client bug cannot write an
+/// unbounded number of objects that only `part_count` knows how to delete.
+pub const MAX_PARTS: i32 = 500;
+
 #[derive(Debug, Deserialize)]
 pub struct SessionsQuery {
     pub lang: Option<String>,
@@ -144,9 +196,14 @@ pub struct SessionsQuery {
 pub struct SessionDetail {
     #[serde(flatten)]
     pub session: ChatSessionDto,
-    /// `null` when the object is missing — a row can outlive its object, and
-    /// saying "this scene has no transcript" beats a 500.
+    /// The head object: the brief and the scene's opening lines. `null` when
+    /// it is missing — a row can outlive its object, and saying "this scene
+    /// has no transcript" beats a 500.
     pub transcript: Option<serde_json::Value>,
+    /// The turns, in order. A part that will not read comes back as `null` in
+    /// place rather than shifting everything after it, so the client can tell
+    /// "turn 3 is gone" from "the scene is three turns long".
+    pub parts: Vec<Option<serde_json::Value>>,
 }
 
 // ── Handlers ─────────────────────────────────────────────────────────────────
@@ -162,7 +219,7 @@ pub async fn post_session(
         return Err(ApiError::bad_request("lang is required"));
     }
     // Validated BEFORE anything is written, because it becomes a path segment.
-    let key = object_key(&user, &body.id)?;
+    let key = head_key(&user, &body.id)?;
 
     let bytes = serde_json::to_vec(&body.transcript)
         .map_err(|e| ApiError::bad_request(format!("transcript is not serializable: {e}")))?;
@@ -189,12 +246,63 @@ pub async fn post_session(
         turn_count: body.turn_count,
         outcome: body.outcome,
         object_key: key,
+        // The store takes the GREATEST of this and what is already there, so
+        // re-planning a scene rewrites the head without stranding its turns.
+        part_count: 0,
         started_at_ms: body.started_at_ms,
         ended_at_ms: body.ended_at_ms,
         updated_at_ms: now_ms(),
     };
     state.store.chat_session_put(&user, row.clone()).await?;
     Ok(Json(row.into()))
+}
+
+/// `POST /v2/chat/sessions/{id}/turns` — append one turn to a saved scene.
+///
+/// The scene must already exist: a turn with no head is a transcript with no
+/// beginning, and creating one implicitly would hide a client that never saved
+/// the scene at all.
+pub async fn post_turn(
+    State(state): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Path(id): Path<String>,
+    Json(body): Json<AppendTurnBody>,
+) -> ApiResult<Json<ChatSessionDto>> {
+    let objects = store(&state)?;
+    if body.seq < 0 || body.seq >= MAX_PARTS {
+        return Err(ApiError::bad_request(format!("seq must be within 0..{MAX_PARTS}")));
+    }
+    let key = part_key(&user, &id, body.seq)?;
+
+    let Some(row) = state.store.chat_session(&user, &id).await? else {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "no such scene"));
+    };
+
+    let bytes = serde_json::to_vec(&body.part)
+        .map_err(|e| ApiError::bad_request(format!("turn is not serializable: {e}")))?;
+    if bytes.len() > MAX_TRANSCRIPT_BYTES {
+        return Err(ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "turn too large"));
+    }
+
+    // Object before row, as everywhere here: a `part_count` that outruns the
+    // objects it counts would make the whole scene unreadable, where an object
+    // the count has not reached yet is simply not read.
+    tokio::task::spawn_blocking(move || objects.put(&key, bytes, "application/json"))
+        .await
+        .map_err(|e| ApiError::internal(format!("object task: {e}")))?
+        .map_err(|e| ApiError::internal(format!("could not store the turn: {e}")))?;
+
+    let updated = ChatSessionRow {
+        covered_lemmas: body.covered_lemmas.join(","),
+        turn_count: body.turn_count,
+        outcome: body.outcome,
+        part_count: body.seq + 1,
+        ended_at_ms: body.ended_at_ms,
+        updated_at_ms: now_ms(),
+        ..row
+    };
+    state.store.chat_session_put(&user, updated.clone()).await?;
+    Ok(Json(updated.into()))
 }
 
 /// `GET /v2/chat/sessions[?lang=]` — metadata only, newest first.
@@ -221,14 +329,33 @@ pub async fn get_session(
         .await?
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "no such scene"))?;
 
-    let key = row.object_key.clone();
-    let bytes = tokio::task::spawn_blocking(move || objects.get(&key))
-        .await
-        .map_err(|e| ApiError::internal(format!("object task: {e}")))?
-        .map_err(|e| ApiError::internal(format!("could not read the transcript: {e}")))?;
+    // Every object for this scene in one blocking hop: the store is a
+    // same-region HTTP call, so N small reads is N fast reads, and doing them
+    // on the async runtime would block it.
+    let head = row.object_key.clone();
+    let parts: Vec<String> = (0..row.part_count.max(0))
+        .map(|seq| part_key(&user, &id, seq))
+        .collect::<Result<_, _>>()?;
+    let read = tokio::task::spawn_blocking(move || {
+        let head = objects.get(&head);
+        let parts: Vec<_> = parts.iter().map(|k| objects.get(k)).collect();
+        (head, parts)
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("object task: {e}")))?;
 
-    let transcript = bytes.and_then(|b| serde_json::from_slice(&b).ok());
-    Ok(Json(SessionDetail { session: row.into(), transcript }))
+    let transcript = read
+        .0
+        .map_err(|e| ApiError::internal(format!("could not read the transcript: {e}")))?
+        .and_then(|b| serde_json::from_slice(&b).ok());
+    // A part that will not read is `null` IN PLACE. Dropping it would shift
+    // every later turn up and silently rewrite the conversation.
+    let parts = read
+        .1
+        .into_iter()
+        .map(|r| r.ok().flatten().and_then(|b| serde_json::from_slice(&b).ok()))
+        .collect();
+    Ok(Json(SessionDetail { session: row.into(), transcript, parts }))
 }
 
 /// `DELETE /v2/chat/sessions/{id}` — remove the row AND the transcript.
@@ -246,11 +373,22 @@ pub async fn delete_session(
     // retried. Dropping the row first would orphan the conversation in the
     // bucket with nothing left pointing at it — precisely what a delete button
     // is for.
-    let key = row.object_key.clone();
-    tokio::task::spawn_blocking(move || objects.delete(&key))
-        .await
-        .map_err(|e| ApiError::internal(format!("object task: {e}")))?
-        .map_err(|e| ApiError::internal(format!("could not delete the transcript: {e}")))?;
+    let head = row.object_key.clone();
+    let parts: Vec<String> = (0..row.part_count.max(0))
+        .map(|seq| part_key(&user, &id, seq))
+        .collect::<Result<_, _>>()?;
+    tokio::task::spawn_blocking(move || {
+        // Parts first, head last. `part_count` lives on the row, so the head
+        // going while the row survives is recoverable; a head deleted before
+        // its parts would leave objects nothing points at.
+        for key in &parts {
+            objects.delete(key)?;
+        }
+        objects.delete(&head)
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("object task: {e}")))?
+    .map_err(|e| ApiError::internal(format!("could not delete the transcript: {e}")))?;
 
     state.store.chat_session_delete(&user, &id).await?;
     Ok(Json(serde_json::json!({ "ok": true })))

@@ -374,7 +374,19 @@ pub struct ChatSessionRow {
     pub turn_count: i32,
     /// `None` while the scene is still in play.
     pub outcome: Option<String>,
+    /// Where the scene's HEAD object lives (the brief and its opening lines).
+    ///
+    /// Rows written before SV-10's append change point at a single object
+    /// holding the whole transcript, and carry `part_count = 0` — so the same
+    /// read path serves both without a backfill.
     pub object_key: String,
+    /// How many per-turn objects sit beside the head under the scene's prefix.
+    ///
+    /// The transcript is appended a turn at a time rather than rewritten, so a
+    /// save is constant-size however long the scene runs. This is the only
+    /// thing that says how many parts to read back; there is deliberately no
+    /// listing in `ObjectStore`.
+    pub part_count: i32,
     pub started_at_ms: i64,
     pub ended_at_ms: Option<i64>,
     pub updated_at_ms: i64,
@@ -443,6 +455,14 @@ pub struct SimGainRow {
     pub supersense: Option<String>,
 }
 
+/// Sources that mean "the learner said this themselves in a scene" (SV-10).
+///
+/// One definition, used by the in-memory store and mirrored by the SQL
+/// `LIKE`s, so the two backends cannot drift on what counts as practice.
+pub fn is_scene_production(source: &str) -> bool {
+    source.starts_with("chat:spoken:") || source.starts_with("chat:echo:")
+}
+
 #[async_trait]
 pub trait Store: Send + Sync {
     async fn watch_context_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>>;
@@ -500,9 +520,9 @@ pub trait Store: Send + Sync {
         lang: &str,
     ) -> anyhow::Result<(Option<i64>, i64)>;
 
-    /// DISTINCT lemmas this user graded at or after `since_ms`, in one
-    /// language — "words reviewed today", where the caller says when today
-    /// began.
+    /// The DISTINCT lemmas this user graded at or after `since_ms`, in one
+    /// language — half of "words reviewed today", where the caller says when
+    /// today began.
     ///
     /// Distinct rather than a row count because relearning re-shows a lapsed
     /// word later in the same session; counting the rows would tell someone
@@ -515,12 +535,37 @@ pub trait Store: Send + Sync {
     /// rolls over at 21:00, so an evening session would report tomorrow's
     /// count. The client sends its own midnight, matching the contract
     /// `gainsFrom` and `/v2/stats/engagement` already follow.
+    ///
+    /// Returns the lemmas rather than a count (SV-10) so the caller can UNION
+    /// them with the words practised in a scene before counting. A day's
+    /// distinct reviews is a few hundred strings at most, and a count on each
+    /// side separately would double-count every word that was both drilled
+    /// and used.
     async fn reviewed_lemmas_since(
         &self,
         user_id: &str,
         lang: &str,
         since_ms: i64,
-    ) -> anyhow::Result<i64>;
+    ) -> anyhow::Result<Vec<String>>;
+
+    /// The DISTINCT surfaces this user PRODUCED in a scene at or after
+    /// `since_ms` — the other half of "words reviewed today" (SV-10).
+    ///
+    /// Surfaces, not lemmas: `token_encounters` is Level-1 and stores what was
+    /// actually said. The caller lemmatizes with the same analyzer the fold
+    /// uses, which is the only way the two halves can be compared at all.
+    ///
+    /// Production only (`chat:spoken:` and `chat:echo:`). Reading a word an
+    /// NPC said is exposure, not retrieval, and counting it would make a
+    /// scene where the learner said nothing report a day's work. Echoes count
+    /// because the founder's rule is that production counts whenever the word
+    /// is uttered — the echo split prices it lower, it does not erase it.
+    async fn scene_practice_surfaces_since(
+        &self,
+        user_id: &str,
+        lang: &str,
+        since_ms: i64,
+    ) -> anyhow::Result<Vec<String>>;
 
     /// The persisted Level-2 projection for `(user, lang)` (SV-26), or `None`
     /// when absent or stamped with a different `projection_version` — a code
@@ -1267,15 +1312,36 @@ impl Store for InMemoryStore {
         user_id: &str,
         lang: &str,
         since_ms: i64,
-    ) -> anyhow::Result<i64> {
+    ) -> anyhow::Result<Vec<String>> {
         let inner = self.inner.lock().unwrap();
-        let distinct: std::collections::HashSet<&str> = inner
+        let distinct: std::collections::BTreeSet<String> = inner
             .reviews
             .iter()
             .filter(|(u, _, r)| u == user_id && r.lang == lang && r.occurred_at_ms >= since_ms)
-            .map(|(_, _, r)| r.lemma.as_str())
+            .map(|(_, _, r)| r.lemma.clone())
             .collect();
-        Ok(distinct.len() as i64)
+        Ok(distinct.into_iter().collect())
+    }
+
+    async fn scene_practice_surfaces_since(
+        &self,
+        user_id: &str,
+        lang: &str,
+        since_ms: i64,
+    ) -> anyhow::Result<Vec<String>> {
+        let inner = self.inner.lock().unwrap();
+        let distinct: std::collections::BTreeSet<String> = inner
+            .encounters
+            .iter()
+            .filter(|(u, _, e)| {
+                u == user_id
+                    && e.lang == lang
+                    && e.occurred_at_ms >= since_ms
+                    && e.source.as_deref().is_some_and(is_scene_production)
+            })
+            .map(|(_, _, e)| e.surface.clone())
+            .collect();
+        Ok(distinct.into_iter().collect())
     }
 
     async fn settings(&self, user_id: &str) -> anyhow::Result<BTreeMap<String, SettingRow>> {
@@ -1470,8 +1536,14 @@ impl Store for InMemoryStore {
         Ok(inner.api_keys.len() < before)
     }
 
-    async fn chat_session_put(&self, user_id: &str, row: ChatSessionRow) -> anyhow::Result<()> {
+    async fn chat_session_put(&self, user_id: &str, mut row: ChatSessionRow) -> anyhow::Result<()> {
         let mut inner = self.inner.lock().unwrap();
+        // Mirrors the Postgres `GREATEST`: part_count never goes down, so a
+        // re-plan that rewrites the head cannot strand the turns already
+        // appended.
+        if let Some((_, existing)) = inner.chat_sessions.iter().find(|(u, r)| u == user_id && r.id == row.id) {
+            row.part_count = row.part_count.max(existing.part_count);
+        }
         inner.chat_sessions.retain(|(u, r)| !(u == user_id && r.id == row.id));
         inner.chat_sessions.push((user_id.to_string(), row));
         Ok(())
@@ -1731,6 +1803,11 @@ const MIGRATIONS: &[(&str, &str)] = &[
     (
         "0023_chat_sessions.sql",
         include_str!("../migrations/0023_chat_sessions.sql"),
+    ),
+    // Per-turn transcript objects (SV-10).
+    (
+        "0024_chat_session_parts.sql",
+        include_str!("../migrations/0024_chat_session_parts.sql"),
     ),
 ];
 
@@ -2726,20 +2803,45 @@ mod pg {
             user_id: &str,
             lang: &str,
             since_ms: i64,
-        ) -> anyhow::Result<i64> {
-            // Rides `idx_rev_user_lang (user_id, lang, occurred_at_ms)` exactly,
-            // and returns ONE number — no rows cross the wire.
-            let n: i64 = sqlx::query_scalar(
-                "SELECT COUNT(DISTINCT lemma) FROM review_events
+        ) -> anyhow::Result<Vec<String>> {
+            // Rides `idx_rev_user_lang (user_id, lang, occurred_at_ms)` exactly.
+            // DISTINCT rather than COUNT(DISTINCT) since SV-10: the caller
+            // unions these with the words practised in a scene, and two counts
+            // cannot be unioned. A day of reviews is a few hundred short rows.
+            let rows: Vec<String> = sqlx::query_scalar(
+                "SELECT DISTINCT lemma FROM review_events
                  WHERE user_id = $1 AND lang = $2 AND occurred_at_ms >= $3",
             )
             .bind(user_id)
             .bind(lang)
             .bind(since_ms)
             .persistent(false)
-            .fetch_one(&self.pool)
+            .fetch_all(&self.pool)
             .await?;
-            Ok(n)
+            Ok(rows)
+        }
+
+        async fn scene_practice_surfaces_since(
+            &self,
+            user_id: &str,
+            lang: &str,
+            since_ms: i64,
+        ) -> anyhow::Result<Vec<String>> {
+            // Rides `idx_enc_user_lang (user_id, lang, occurred_at_ms)`; the
+            // source filter is a scan of one day's encounters, not of the log.
+            // The two LIKEs mirror `is_scene_production` — keep them together.
+            let rows: Vec<String> = sqlx::query_scalar(
+                "SELECT DISTINCT surface FROM token_encounters
+                 WHERE user_id = $1 AND lang = $2 AND occurred_at_ms >= $3
+                   AND (source LIKE 'chat:spoken:%' OR source LIKE 'chat:echo:%')",
+            )
+            .bind(user_id)
+            .bind(lang)
+            .bind(since_ms)
+            .persistent(false)
+            .fetch_all(&self.pool)
+            .await?;
+            Ok(rows)
         }
 
         async fn sessions(
@@ -3580,8 +3682,9 @@ mod pg {
             sqlx::query(
                 "INSERT INTO chat_sessions
                    (id, user_id, lang, title, goal, target_lemmas, covered_lemmas,
-                    turn_count, outcome, object_key, started_at_ms, ended_at_ms, updated_at_ms)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+                    turn_count, outcome, object_key, part_count, started_at_ms,
+                    ended_at_ms, updated_at_ms)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
                  ON CONFLICT (user_id, id) DO UPDATE SET
                    title = EXCLUDED.title,
                    goal = EXCLUDED.goal,
@@ -3589,6 +3692,10 @@ mod pg {
                    covered_lemmas = EXCLUDED.covered_lemmas,
                    turn_count = EXCLUDED.turn_count,
                    outcome = EXCLUDED.outcome,
+                   -- Never DOWN. Re-planning a scene rewrites the head and
+                   -- calls this again; taking the incoming value would strand
+                   -- every turn already appended, unreadable and undeletable.
+                   part_count = GREATEST(chat_sessions.part_count, EXCLUDED.part_count),
                    ended_at_ms = EXCLUDED.ended_at_ms,
                    updated_at_ms = EXCLUDED.updated_at_ms",
             )
@@ -3602,6 +3709,7 @@ mod pg {
             .bind(row.turn_count)
             .bind(&row.outcome)
             .bind(&row.object_key)
+            .bind(row.part_count)
             .bind(row.started_at_ms)
             .bind(row.ended_at_ms)
             .bind(row.updated_at_ms)
@@ -3618,7 +3726,7 @@ mod pg {
             self.deallocate_all().await?;
             let rows = sqlx::query(
                 "SELECT id, lang, title, goal, target_lemmas, covered_lemmas, turn_count,
-                        outcome, object_key, started_at_ms, ended_at_ms, updated_at_ms
+                        outcome, object_key, part_count, started_at_ms, ended_at_ms, updated_at_ms
                  FROM chat_sessions
                  WHERE user_id = $1 AND ($2::text IS NULL OR lang = $2)
                  ORDER BY started_at_ms DESC, id ASC",
@@ -3638,7 +3746,7 @@ mod pg {
             self.deallocate_all().await?;
             let row = sqlx::query(
                 "SELECT id, lang, title, goal, target_lemmas, covered_lemmas, turn_count,
-                        outcome, object_key, started_at_ms, ended_at_ms, updated_at_ms
+                        outcome, object_key, part_count, started_at_ms, ended_at_ms, updated_at_ms
                  FROM chat_sessions WHERE user_id = $1 AND id = $2",
             )
             .bind(user_id)
@@ -3989,6 +4097,7 @@ mod pg {
             turn_count: row.get("turn_count"),
             outcome: row.get("outcome"),
             object_key: row.get("object_key"),
+            part_count: row.get("part_count"),
             started_at_ms: row.get("started_at_ms"),
             ended_at_ms: row.get("ended_at_ms"),
             updated_at_ms: row.get("updated_at_ms"),

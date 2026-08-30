@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createCast } from "./cast";
-import { fromSaveBody, shouldSave, toSaveBody } from "./persistence";
+import { fromSaveBody, shouldSave, toSaveBody, toTurnBody } from "./persistence";
 import type { SceneBrief, SceneState } from "./types";
 import { PLAYER } from "./types";
 
@@ -101,5 +101,49 @@ describe("shouldSave", () => {
     expect(shouldSave(1, false)).toBe(true);
     expect(shouldSave(0, false)).toBe(false);
     expect(shouldSave(0, true)).toBe(true);
+  });
+});
+
+describe("appending turns", () => {
+  const turn = (n: number) => ({
+    lines: [{ id: `t${n}`, speaker: PLAYER, say: `line ${n}`, did: "", atMs: 100 + n }],
+    surfaced: { [`w${n}`]: "player" as const },
+    glossed: { [`t${n}`]: [{ word: `w${n}`, lemma: `w${n}`, gloss: `g${n}` }] },
+  });
+
+  it("sends only the turn, never the conversation", () => {
+    // The whole reason the transcript is stored in parts: a save must not grow
+    // with the scene.
+    const body = toTurnBody(scene, 3, turn(1).lines, turn(1).glossed, null);
+    expect(body.seq).toBe(3);
+    expect(body.part.lines).toHaveLength(1);
+    expect(JSON.stringify(body)).not.toContain("¿Su pasaporte?");
+  });
+
+  it("rebuilds head-then-turns in order", () => {
+    const head = toSaveBody(scene, glossed, null);
+    const restored = fromSaveBody(head, [turn(1), turn(2)]);
+    expect(restored?.scene.transcript.map((l) => l.id)).toEqual(["l1", "l2", "t1", "t2"]);
+    expect(restored?.glossed.t2?.[0].gloss).toBe("g2");
+    expect(restored?.scene.coverage.surfaced).toEqual({
+      maleta: "player",
+      w1: "player",
+      w2: "player",
+    });
+  });
+
+  it("reads a scene saved before the split, with no parts at all", () => {
+    // Rows written before the append change hold the whole transcript in the
+    // head and carry part_count 0. They must still open.
+    const restored = fromSaveBody(toSaveBody(scene, glossed, null));
+    expect(restored?.scene.transcript.map((l) => l.id)).toEqual(["l1", "l2"]);
+  });
+
+  it("skips a turn whose object is gone, keeping the rest in order", () => {
+    // The server sends null IN PLACE. Dropping it silently would renumber
+    // every later turn; refusing the whole scene would lose a real
+    // conversation over one missing object.
+    const restored = fromSaveBody(toSaveBody(scene, glossed, null), [turn(1), null, turn(3)]);
+    expect(restored?.scene.transcript.map((l) => l.id)).toEqual(["l1", "l2", "t1", "t3"]);
   });
 });

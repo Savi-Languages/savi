@@ -5,7 +5,7 @@
 // in it has to live here. (sv-48's MediaPage.test.ts established the pattern.)
 
 import type { GlossWord } from "../../lib/types";
-import type { SceneState, TranscriptLine } from "../../lib/chat/types";
+import type { LearnerAct, SceneState, TranscriptLine } from "../../lib/chat/types";
 import { NARRATOR, PLAYER } from "../../lib/chat/types";
 
 /** Who a line should be attributed to on screen. */
@@ -77,4 +77,33 @@ export function coverageLabel(scene: SceneState | null): string {
  *  "I hand over my passport" into dialogue. */
 export function canSpeak(mode: "speech" | "action", sttAvailable: boolean): boolean {
   return mode === "speech" && sttAvailable;
+}
+
+/** Build the act from the two composer fields.
+ *
+ *  The mapping is worth stating away from the component, because it is the
+ *  one place the two fields can be crossed: `text` on a `LearnerAct` is
+ *  ALWAYS the spoken half and `did` always the non-verbal one, regardless of
+ *  which box each was typed in. In Do mode with an added line, that means the
+ *  primary field becomes `did` and the added one becomes `text` — the
+ *  opposite of Say mode, and a silent way to gloss stage directions as
+ *  production if it were ever the other way round.
+ *
+ *  `null` when there is nothing to send. */
+export function composeAct(
+  mode: "speech" | "action",
+  primary: string,
+  secondary: string,
+): LearnerAct | null {
+  const first = primary.trim();
+  const second = secondary.trim();
+  if (first === "") return null;
+  if (mode === "speech") {
+    return second === ""
+      ? { mode: "speech", text: first }
+      : { mode: "speech", text: first, did: second };
+  }
+  return second === ""
+    ? { mode: "action", text: first }
+    : { mode: "speech", text: second, did: first };
 }

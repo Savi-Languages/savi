@@ -424,8 +424,13 @@ export interface ChatSessionSummary {
 }
 
 export interface ChatSessionDetail extends ChatSessionSummary {
-  /** `null` when the stored transcript is missing — a row can outlive it. */
+  /** The scene's HEAD — brief and opening lines. `null` when the stored
+   *  object is missing; a row can outlive it. */
   transcript: unknown | null;
+  /** One entry per turn, in order (SV-10). A turn whose object is missing is
+   *  `null` IN PLACE rather than dropped, so a gap cannot silently rewrite the
+   *  conversation. Absent on a scene saved before the transcript was split. */
+  parts?: (unknown | null)[];
 }
 
 export interface TranscribeResponse {

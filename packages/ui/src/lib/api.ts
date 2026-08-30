@@ -582,11 +582,24 @@ export class ApiClient {
     return this.postJson<AiChatResponse>("/v2/ai/chat", body);
   }
 
-  /** Save (or replace) one scene. Metadata lands in Postgres; the transcript
-   *  goes to object storage. `501` when the deployment has no object store —
-   *  scenes are still playable, just not saved. */
+  /** Save (or replace) a scene's HEAD — its metadata and brief. Metadata
+   *  lands in Postgres; the brief goes to object storage. `501` when the
+   *  deployment has no object store — scenes are still playable, just not
+   *  saved. Turns are appended separately; see `appendChatTurn`. */
   saveChatSession(body: Record<string, unknown>): Promise<ChatSessionSummary> {
     return this.postJson<ChatSessionSummary>("/v2/chat/sessions", body);
+  }
+
+  /** Append one turn to a saved scene (SV-10).
+   *
+   *  Constant-size whatever the scene's length, where re-sending the whole
+   *  transcript every turn grew with it. Idempotent on `seq`: re-posting a
+   *  turn replaces it. */
+  appendChatTurn(id: string, body: Record<string, unknown>): Promise<ChatSessionSummary> {
+    return this.postJson<ChatSessionSummary>(
+      `/v2/chat/sessions/${encodeURIComponent(id)}/turns`,
+      body,
+    );
   }
 
   /** The resume list — metadata only, newest first. */

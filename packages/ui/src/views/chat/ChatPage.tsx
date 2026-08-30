@@ -157,6 +157,7 @@ export default function ChatPage({ lang, onBack }: { lang: string; onBack(): voi
       <PageHeader
         title={chat.scene.brief.title}
         subtitle={chat.scene.brief.goal}
+        wrapSubtitle
         onBack={() => {
           chat.reset();
           onBack();

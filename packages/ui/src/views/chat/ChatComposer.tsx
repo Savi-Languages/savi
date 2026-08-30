@@ -17,7 +17,7 @@ import { describeError } from "../../lib/api";
 import { api } from "../../lib/instances";
 import { startRecording, MicError } from "../../lib/chat/mic";
 import type { Recording } from "../../lib/chat/mic";
-import { canSpeak } from "./chatPresentation";
+import { canSpeak, composeAct } from "./chatPresentation";
 import type { LearnerAct } from "../../lib/chat/types";
 
 interface Props {
@@ -41,25 +41,39 @@ export default function ChatComposer({
   onSttUnavailable,
 }: Props) {
   const [mode, setMode] = useState<"speech" | "action">("speech");
+  /** The field for the mode you are in. */
   const [text, setText] = useState("");
-  const [did, setDid] = useState("");
-  const [alsoDoing, setAlsoDoing] = useState(false);
+  /** The other kind, added below it. `null` = not offered yet. */
+  const [extra, setExtra] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
   const [micError, setMicError] = useState<string | null>(null);
   const active = useRef<Recording | null>(null);
 
+  /** Where the spoken half is typed — the primary field in Say mode, the
+   *  added one in Do mode. The microphone follows it, because speech is the
+   *  only half worth transcribing. */
+  const speechValue = mode === "speech" ? text : (extra ?? "");
+  const setSpeechValue = (next: string) =>
+    mode === "speech" ? setText(next) : setExtra(next);
+
   const submit = () => {
-    const value = text.trim();
-    if (value === "" || busy) return;
-    const alongside = mode === "speech" ? did.trim() : "";
-    onAct(
-      (alongside === ""
-        ? { mode, text: value }
-        : { mode: "speech", text: value, did: alongside }) as LearnerAct,
-    );
+    if (busy) return;
+    const act = composeAct(mode, text, extra ?? "");
+    if (!act) return;
+    onAct(act);
     setText("");
-    setDid("");
-    setAlsoDoing(false);
+    setExtra(null);
+  };
+
+  /** Tab: switch modes while the box is empty, add the other half once it is
+   *  not. One key for "the other kind of thing", which is how it reads in use. */
+  const toggle = () => {
+    if (text.trim() === "") {
+      setMode(mode === "speech" ? "action" : "speech");
+      setExtra(null);
+      return;
+    }
+    setExtra((prev) => (prev === null ? "" : prev));
   };
 
   const startMic = async () => {
@@ -86,7 +100,7 @@ export default function ChatComposer({
       const res = await api.transcribe(blob, lang);
       // Into the box, not straight out. An STT slip the learner cannot fix
       // before sending is worse than typing the sentence themselves.
-      setText((prev) => (prev ? `${prev} ${res.text}` : res.text));
+      setSpeechValue(speechValue ? `${speechValue} ${res.text}` : res.text);
     } catch (e) {
       // 501 is not a transient failure: this deployment has no speech
       // provider, so hide the microphone rather than let it fail again.
@@ -99,31 +113,76 @@ export default function ChatComposer({
     }
   };
 
-  const placeholder =
-    mode === "speech" ? "Say something…" : "Describe what you do — hand over your passport…";
+  const onKeys = (e: React.KeyboardEvent) => {
+    if (e.key === "Tab" && !e.shiftKey) {
+      // Shift+Tab is left alone, so there is always a way to leave the
+      // composer by keyboard.
+      e.preventDefault();
+      toggle();
+      return;
+    }
+    // Enter sends, shift+enter breaks the line — the convention everywhere
+    // else a person types a sentence at somebody.
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      submit();
+    }
+  };
+
+  const labels = {
+    speech: { own: "Say", add: "+ say", placeholder: "Say something…" },
+    action: { own: "Do", add: "+ do", placeholder: "Describe what you do — hand over your passport…" },
+  };
+  const other = mode === "speech" ? "action" : "speech";
+  // Two controls, always. The second one switches modes while the box is
+  // empty and ADDS the other half once it is not — which is the moment the
+  // learner stops choosing between saying and doing and starts wanting both.
+  const adding = text.trim() !== "";
+  const otherLabel = adding ? labels[other].add : labels[other].own;
+
+  const micButton = canSpeak("speech", sttAvailable) && (
+    <button
+      type="button"
+      onMouseDown={startMic}
+      onMouseUp={stopMic}
+      onMouseLeave={() => recording && stopMic()}
+      onTouchStart={(e) => {
+        e.preventDefault();
+        startMic();
+      }}
+      onTouchEnd={(e) => {
+        e.preventDefault();
+        stopMic();
+      }}
+      aria-label={recording ? "Release to send" : "Hold to speak"}
+      className={
+        "min-h-11 rounded-[10px] border px-3 text-[15px] transition-colors " +
+        (recording
+          ? "border-danger bg-danger/10 text-danger"
+          : "border-border text-muted hover:border-accent hover:text-accent")
+      }
+    >
+      {recording ? "● Listening" : "🎤"}
+    </button>
+  );
 
   return (
     <div className="flex flex-col gap-2 border-t border-border bg-bg pt-3">
       <div className="flex items-center gap-1 text-sm">
-        <ModeTab active={mode === "speech"} onClick={() => setMode("speech")}>
-          Say
+        <ModeTab active title={`You are ${mode === "speech" ? "speaking" : "acting"}`}>
+          {labels[mode].own}
         </ModeTab>
-        <ModeTab active={mode === "action"} onClick={() => setMode("action")}>
-          Do
+        <ModeTab
+          active={false}
+          onClick={toggle}
+          title={adding ? `Add something to ${other === "speech" ? "say" : "do"} — Tab` : "Tab"}
+        >
+          {otherLabel}
         </ModeTab>
-        {mode === "speech" && !alsoDoing && (
+        {(mode === "speech" || extra !== null) && (
           <button
             type="button"
-            onClick={() => setAlsoDoing(true)}
-            className="min-h-9 rounded-[10px] px-2 text-sm text-muted transition-colors hover:text-accent"
-          >
-            + and do
-          </button>
-        )}
-        {mode === "speech" && (
-          <button
-            type="button"
-            onClick={() => onAskHow(text.trim())}
+            onClick={() => onAskHow(speechValue.trim())}
             disabled={busy}
             className="ml-auto text-xs text-muted transition-colors hover:text-accent disabled:opacity-50"
           >
@@ -134,87 +193,60 @@ export default function ChatComposer({
 
       {micError !== null && <p className="text-sm text-danger">{micError}</p>}
 
-      {mode === "speech" && alsoDoing && (
-        <div className="flex items-center gap-2">
-          <input
-            value={did}
-            onChange={(e) => setDid(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                submit();
-              }
-            }}
-            placeholder="…while you — wave, hand over the ticket…"
-            disabled={busy}
-            className="min-h-11 flex-1 rounded-md border border-border bg-surface px-3 py-2 text-sm italic text-text placeholder:text-muted disabled:opacity-50"
-          />
-          <button
-            type="button"
-            onClick={() => {
-              setAlsoDoing(false);
-              setDid("");
-            }}
-            aria-label="Drop the action"
-            className="min-h-9 rounded-[10px] px-2 text-sm text-muted transition-colors hover:text-danger"
-          >
-            ✕
-          </button>
-        </div>
-      )}
-
       <form
-        className="flex items-end gap-2"
+        className="flex flex-col gap-2"
         onSubmit={(e) => {
           e.preventDefault();
           submit();
         }}
       >
-        <textarea
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            // Enter sends, shift+enter breaks the line — the convention
-            // everywhere else a person types a sentence at somebody.
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault();
-              submit();
-            }
-          }}
-          rows={2}
-          placeholder={placeholder}
-          disabled={busy}
-          className="min-h-11 flex-1 resize-none rounded-md border border-border bg-surface px-3 py-2 text-[15px] text-text placeholder:text-muted disabled:opacity-50"
-        />
-        {canSpeak(mode, sttAvailable) && (
-          <button
-            type="button"
-            onMouseDown={startMic}
-            onMouseUp={stopMic}
-            onMouseLeave={() => recording && stopMic()}
-            onTouchStart={(e) => {
-              e.preventDefault();
-              startMic();
-            }}
-            onTouchEnd={(e) => {
-              e.preventDefault();
-              stopMic();
-            }}
-            aria-label={recording ? "Release to send" : "Hold to speak"}
-            className={
-              "min-h-11 rounded-[10px] border px-3 text-[15px] transition-colors " +
-              (recording
-                ? "border-danger bg-danger/10 text-danger"
-                : "border-border text-muted hover:border-accent hover:text-accent")
-            }
-          >
-            {recording ? "● Listening" : "🎤"}
-          </button>
+        <div className="flex items-end gap-2">
+          <textarea
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={onKeys}
+            rows={2}
+            placeholder={labels[mode].placeholder}
+            disabled={busy}
+            className="min-h-11 flex-1 resize-none rounded-md border border-border bg-surface px-3 py-2 text-[15px] text-text placeholder:text-muted disabled:opacity-50"
+          />
+          {mode === "speech" && micButton}
+        </div>
+
+        {/* The added half sits BELOW what was already typed, in the order the
+            beat reads. */}
+        {extra !== null && (
+          <div className="flex items-end gap-2">
+            <input
+              value={extra}
+              onChange={(e) => setExtra(e.target.value)}
+              onKeyDown={onKeys}
+              autoFocus
+              placeholder={
+                other === "speech" ? "…and you say…" : "…while you — wave, hand over the ticket…"
+              }
+              disabled={busy}
+              className={
+                "min-h-11 flex-1 rounded-md border border-border bg-surface px-3 py-2 text-[15px] text-text placeholder:text-muted disabled:opacity-50 " +
+                (other === "action" ? "italic text-sm" : "")
+              }
+            />
+            {other === "speech" && micButton}
+            <button
+              type="button"
+              onClick={() => setExtra(null)}
+              aria-label="Drop it"
+              className="min-h-11 rounded-[10px] px-2 text-sm text-muted transition-colors hover:text-danger"
+            >
+              ✕
+            </button>
+          </div>
         )}
+
         <button
           type="submit"
           disabled={busy || text.trim() === ""}
-          className="min-h-11 rounded-[10px] bg-accent px-4 text-[15px] font-medium text-accent-ink transition-opacity hover:opacity-90 disabled:opacity-50"
+          className="min-h-11 self-end rounded-[10px] bg-accent px-4 text-[15px] font-medium text-accent-ink transition-opacity hover:opacity-90 disabled:opacity-50"
         >
           {busy ? "…" : "Send"}
         </button>
@@ -229,16 +261,19 @@ export default function ChatComposer({
 function ModeTab({
   active,
   onClick,
+  title,
   children,
 }: {
   active: boolean;
-  onClick(): void;
+  onClick?(): void;
+  title?: string;
   children: React.ReactNode;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
+      title={title}
       className={
         "min-h-9 rounded-[10px] px-3 text-sm transition-colors " +
         (active ? "bg-surface-2 text-text" : "text-muted hover:text-text")
