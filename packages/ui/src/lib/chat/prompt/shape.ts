@@ -61,24 +61,61 @@ const QUOTED = /["“”«»「」]/u;
  *  speech, and both have a field of their own to go in. */
 const STAGE_IN_SPEECH = /\*[^*]+\*|\([^)]{2,}\)/u;
 
-/** Verbs of speaking, in a stage direction that is supposed to describe a body.
+/** Verbs that CAN report speech. Necessary evidence, never sufficient.
  *
- *  "The official repeats the instruction more slowly, emphasizing that you
- *  should place the passport in your bag" is speech twice over: it arrives
- *  before the line does, in the wrong language, and spoils it. Unlike a
- *  quotation mark this has no punctuation to catch it, so it needs the one
- *  thing this file otherwise refuses — a word list.
+ *  An earlier version treated a hit here as proof and deleted the clause,
+ *  on a comment claiming these were "only verbs whose object IS an
+ *  utterance". That was simply false — they are verbs that *can* take one —
+ *  and it destroyed five legitimate directions out of five:
  *
- *  **English only, and bounded by that.** The stage direction is written in
- *  the NARRATION language, which is the learner's own; for both builders that
- *  is English today. A Spanish narration says "dice" and will not match, and
- *  the honest answer is that the prompt rule carries those — the same posture
- *  `person.ts` takes. A list per language is six lists that drift.
+ *    repeats his hand-pointing · answers with a nod · adds a stamp to the
+ *    form · states the form on the counter · repeats the gesture
  *
- *  Deliberately narrow: only verbs whose object IS an utterance. "Points to
- *  the sign" and "shows the form" describe bodies and stay. */
+ *  Every one of those is a body doing something. See [`reportsSpeech`]. */
 const SPEECH_VERB =
-  /\b(say|says|said|saying|ask|asks|asked|asking|tell|tells|told|telling|explain|explains|explained|explaining|repeat|repeats|repeated|repeating|reply|replies|replied|replying|answer|answers|answered|answering|mention|mentions|mentioned|mentioning|add|adds|added|adding|state|states|stated|stating|greet|greets|greeted|greeting|apologise|apologises|apologize|apologizes|insist|insists|insisted|insisting|emphasise|emphasises|emphasize|emphasizes|emphasizing|emphasising)\b/i;
+  /\b(say|says|said|saying|ask|asks|asked|asking|tell|tells|told|telling|explain|explains|explained|explaining|repeat|repeats|repeated|repeating|reply|replies|replied|replying|answer|answers|answered|answering|mention|mentions|mentioned|mentioning|add|adds|added|adding|state|states|stated|stating|insist|insists|insisted|insisting|emphasise|emphasises|emphasize|emphasizes|emphasizing|emphasising)\b/i;
+
+/** What turns a speech verb into reported speech: a clause it introduces.
+ *
+ *  "explains THAT you should…", "asks IF you need…", "tells him TO wait".
+ *  This is the grammar of reporting an utterance, and a body cannot do it —
+ *  you cannot point that something, or nod whether.
+ *
+ *  The `to` arm excludes determiners, or it swallows every prepositional
+ *  phrase in the language: "adds a stamp TO THE form" is a hand doing
+ *  something, and reading it as an infinitive deleted it. */
+const REPORTING_CLAUSE =
+  /\b(that|if|whether)\b|\bto\s+(?!the|a|an|his|her|their|its|my|your|our|one|another|each|both)\p{Ll}+\b/u;
+
+/** Or an object that is ITSELF an utterance.
+ *
+ *  "repeats the INSTRUCTION" reports speech; "repeats the GESTURE" does not,
+ *  and the only thing separating them is the noun. Kept short and concrete:
+ *  every entry is a thing made of words. */
+const SPEECH_OBJECT =
+  /\b(instruction|instructions|question|questions|answer|reply|request|explanation|warning|apology|greeting|offer|name|address|price|number|words?|sentence|phrase|point|story|details?)\b/i;
+
+/**
+ * Does this clause REPORT speech, rather than merely contain a verb that
+ * sometimes does?
+ *
+ * Both halves are required: a verb of speaking, AND either the grammar of
+ * reporting (a `that`/`if`/`whether`/`to`-clause) or an object that is made
+ * of words. That is what separates "repeats the instruction" from "repeats
+ * his hand-pointing" — the verb is identical and the noun is the whole
+ * difference.
+ *
+ * Still English-only, and still a word list; what changed is that it now
+ * needs two independent signals instead of one, because the cost of a false
+ * positive here is a deleted clause the learner never sees.
+ */
+/** Where one clause of a stage direction ends and the next begins. */
+const CLAUSE = /,\s*(?![^(]*\))|\s+and\s+/;
+
+export function reportsSpeech(clause: string): boolean {
+  if (!SPEECH_VERB.test(clause)) return false;
+  return REPORTING_CLAUSE.test(clause) || SPEECH_OBJECT.test(clause);
+}
 
 export interface ShapeOptions {
   /** Whether the line is within the brevity budget. Passed in rather than
@@ -129,7 +166,7 @@ export function problems(reply: CharacterReply, opts: ShapeOptions = {}): ShapeP
         "You wrote more than one turn. Give ONE line from ONE character and stop, so the player can answer.",
     });
   }
-  if (SPEECH_VERB.test(did)) {
+  if (reportsSpeech(did)) {
     out.push({
       code: "reported_speech",
       instruction:
@@ -177,13 +214,14 @@ function extractQuoted(text: string): { quoted: string[]; rest: string } {
   return { quoted, rest };
 }
 
-/** Tidy what is left of a stage direction after something is lifted out of it.
+/** Close the seam left by a clause that was lifted out.
  *
- *  "María frunce el ceño y dice,  mientras coloca el folleto." still reads as
- *  a sentence with a hole in it, so the dangling speech verb goes too. Only
- *  punctuation is language-independent; that is deliberate, because a
- *  per-language list of speech verbs would be six lists that drift. */
-function tidy(text: string, dropShort = true): string {
+ *  Punctuation only. This used to also drop a result under three words, as a
+ *  proxy for "what is left is just the speech verb" — but a proxy is what it
+ *  was, and it deleted "turns away" along with the stub it was aiming at.
+ *  Both callers now remove that stub by CLAUSE, which is the thing itself
+ *  rather than a guess at its length, so the guard is gone. */
+function tidy(text: string): string {
   const cleaned = text
     .replace(/\s+/g, " ")
     .replace(/\s+([,.;:!?])/g, "$1")
@@ -195,12 +233,7 @@ function tidy(text: string, dropShort = true): string {
   // lifted out of: in that position a one- or two-word remainder is the speech
   // verb it was attached to, in every language, where a real direction ("she
   // looks up from the screen") is a clause.
-  // The word-count guard belongs ONLY to quotation-lifting, where a one- or
-  // two-word remainder is the speech verb the quote hung off. Applied to
-  // reported-speech filtering it deleted "turns away" — a real direction, and
-  // the whole of what was left after the reported clause went.
-  if (!dropShort) return cleaned;
-  return cleaned.split(/\s+/).filter(Boolean).length < 3 ? "" : cleaned;
+  return cleaned;
 }
 
 /**
@@ -225,7 +258,21 @@ export function repair(reply: CharacterReply): CharacterReply {
     const { quoted, rest } = extractQuoted(did);
     if (quoted.length > 0) {
       if (say.trim() === "") say = quoted.join(" ");
-      did = tidy(rest);
+      // "she says \"X\" and turns away" leaves "she says and turns away" — a
+      // speech verb with nothing left to report, because what it reported has
+      // just been lifted out. Dropped at CLAUSE level so the rest of the
+      // direction survives; bounded to three words so it can only ever be the
+      // stub, never a real clause that happens to contain the verb.
+      const kept = rest
+        .split(CLAUSE)
+        .filter((c) => {
+          const words = c.trim().split(/\s+/).filter(Boolean);
+          return words.length > 0 && !(words.length <= 3 && SPEECH_VERB.test(c));
+        });
+      // No word-count guard: the clause filter above already removed the stub
+      // it existed for, and applied on top it deleted "turns away" — the
+      // surviving half of the direction.
+      did = tidy(kept.join(", "));
     }
   }
 
@@ -237,11 +284,11 @@ export function repair(reply: CharacterReply): CharacterReply {
   //    nowhere for it to go — the utterance itself is in `say`, and this is a
   //    second-hand copy of it. The clause goes; the rest of the direction,
   //    which usually does describe a body, stays.
-  if (did.trim() !== "" && SPEECH_VERB.test(did)) {
+  if (did.trim() !== "" && reportsSpeech(did)) {
     const kept = did
-      .split(/,\s*(?![^(]*\))|\s+and\s+/)
-      .filter((clause) => clause.trim() !== "" && !SPEECH_VERB.test(clause));
-    did = tidy(kept.join(", "), false);
+      .split(CLAUSE)
+      .filter((clause) => clause.trim() !== "" && !reportsSpeech(clause));
+    did = tidy(kept.join(", "));
   }
 
   // 4. Stage directions wearing speech. Moved, not deleted.

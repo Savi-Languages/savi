@@ -65,7 +65,13 @@ The character prompt is therefore sectioned (`<transcript>`, `<just_now>`, `<out
 
 The examples are **schematic on purpose**. The language pair varies per learner, so a Spanish example in front of a Japanese scene would plant the very drift it was meant to prevent — and what an example has to teach here is not vocabulary (the transcript above it is full of real target-language text) but which field takes which kind of content, which is language-independent. Three correct, two wrong; both wrong ones are failures seen in real scenes, each with its reason attached, because a rejected example with no explanation teaches the shape without the rule.
 
-**Reported speech** has no punctuation to catch it the way a quotation mark does, so it needs the one thing this file otherwise refuses: a word list of speech verbs. That list is **English only**, because the stage direction is written in the NARRATION language — the learner's own — and a per-language list is six lists that drift. It is narrow by design: "points to the sign" and "shows the form" describe bodies and stay; only verbs whose object *is* an utterance are filtered. Other narration languages fall back to `NO_REPORTED_SPEECH_RULE` and the matching narrator rule, stated as concrete rewrites rather than a "don't paraphrase" that models agree with and then ignore.
+**Reported speech** has no punctuation to catch it the way a quotation mark does, so it needs the one thing this file otherwise refuses: a word list. It takes **two independent signals**, and the reason is instructive — the first version took one, a speech verb, on a comment claiming those were "only verbs whose object *is* an utterance". They are not; they are verbs that *can* take one, and it deleted five real directions out of five:
+
+> repeats his hand-pointing · answers with a nod · adds a stamp to the form · states the form on the counter · repeats the gesture
+
+`reportsSpeech` now needs a speech verb **and** either the grammar of reporting (a `that` / `if` / `whether` / infinitive clause) or an object that is itself made of words. *"Repeats the instruction"* reports speech; *"repeats the gesture"* does not, and the noun is the entire difference. The bar is higher for this check than for the punctuation-based ones because its repair **deletes a clause the learner never sees** — a false positive here costs content, where a missed one costs only a sentence the prompt rule was already aiming at.
+
+Still **English only**: the direction is written in the NARRATION language — the learner's own — and a per-language list is six lists that drift. Other narration languages fall back to `NO_REPORTED_SPEECH_RULE` and the matching narrator rule.
 
 | Detected | Repaired by |
 | --- | --- |

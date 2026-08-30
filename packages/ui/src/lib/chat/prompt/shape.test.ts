@@ -1,7 +1,7 @@
 // The beat contract: what is detected, what is asked for, what is repaired.
 
 import { describe, expect, it } from "vitest";
-import { problems, repair, repairAsk } from "./shape";
+import { problems, repair, repairAsk, reportsSpeech } from "./shape";
 import type { CharacterReply } from "./character";
 
 const reply = (over: Partial<CharacterReply> = {}): CharacterReply => ({
@@ -77,6 +77,42 @@ describe("problems", () => {
   });
 });
 
+describe("reportsSpeech", () => {
+  it("keeps a body doing something, even with a speech verb in it", () => {
+    // The founder's example, and its family. A speech verb is necessary
+    // evidence and never sufficient: these are verbs that CAN report speech,
+    // and treating a hit as proof deleted five real directions out of five.
+    for (const body of [
+      "repeats his hand-pointing",
+      "answers with a nod",
+      "adds a stamp to the form",
+      "states the form on the counter",
+      "repeats the gesture",
+      "points to the sign and shows the form",
+    ]) {
+      expect(reportsSpeech(body), body).toBe(false);
+    }
+  });
+
+  it("catches speech that is actually being reported", () => {
+    for (const speech of [
+      "explains that you should place the passport in your bag",
+      "asks if you need a library card",
+      "repeats the instruction more slowly",
+      "tells him to wait",
+      "answers the question",
+    ]) {
+      expect(reportsSpeech(speech), speech).toBe(true);
+    }
+  });
+
+  it("needs BOTH signals — the noun alone is not speech either", () => {
+    // "the instruction" appears here with no verb of speaking; a body can
+    // point at an instruction without uttering it.
+    expect(reportsSpeech("points at the instruction on the screen")).toBe(false);
+  });
+});
+
 describe("repair", () => {
   it("lifts dialogue out of the action field and closes the seam", () => {
     const out = repair(
@@ -118,10 +154,16 @@ describe("repair", () => {
   });
 
   it("keeps a direction whose verbs are about a body, not a mouth", () => {
-    // Narrow on purpose: "points to the sign" and "shows the form" describe
-    // bodies. Only verbs whose object IS an utterance are filtered.
     const r = reply({ say: "Aquí.", did: "points to the sign and shows the form" });
     expect(repair(r).did).toBe("points to the sign and shows the form");
+  });
+
+  it("does not delete a repeated GESTURE", () => {
+    // Same verb as "repeats the instruction"; the noun is the whole
+    // difference, and getting it wrong silently destroys the beat's only
+    // physical detail.
+    const r = reply({ say: "Por allí.", did: "repeats his hand-pointing" });
+    expect(repair(r).did).toBe("repeats his hand-pointing");
   });
 
   it("strips a script attribution", () => {
