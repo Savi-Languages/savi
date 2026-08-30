@@ -16,7 +16,7 @@ import { useRef, useState } from "react";
 import { describeError } from "../../lib/api";
 import { api } from "../../lib/instances";
 import { startRecording, MicError } from "../../lib/chat/mic";
-import type { Recording } from "../../lib/chat/mic";
+import { createPushToTalk } from "../../lib/chat/pushToTalk";
 import { canSpeak, composeAct } from "./chatPresentation";
 import type { LearnerAct } from "../../lib/chat/types";
 
@@ -47,7 +47,10 @@ export default function ChatComposer({
   const [extra, setExtra] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
   const [micError, setMicError] = useState<string | null>(null);
-  const active = useRef<Recording | null>(null);
+  // The press and the release talk through this rather than through whatever
+  // the recorder happens to be doing — see pushToTalk.ts for the race it
+  // exists to close.
+  const ptt = useRef(createPushToTalk());
 
   /** Where the spoken half is typed — the primary field in Say mode, the
    *  added one in Do mode. The microphone follows it, because speech is the
@@ -76,27 +79,37 @@ export default function ChatComposer({
     setExtra((prev) => (prev === null ? "" : prev));
   };
 
-  const startMic = async () => {
+  const startMic = () => {
     setMicError(null);
-    try {
-      active.current = await startRecording({
+    // Synchronous: the button lights on the PRESS, not when the device
+    // finishes opening. The gap between those two was the whole bug.
+    setRecording(true);
+    ptt.current.press(() =>
+      startRecording({
         getUserMedia: (c) => navigator.mediaDevices.getUserMedia(c),
         Recorder: MediaRecorder,
         isTypeSupported: (t) => MediaRecorder.isTypeSupported(t),
-      });
-      setRecording(true);
-    } catch (e) {
-      setMicError(e instanceof MicError ? e.message : describeError(e));
-    }
+      }),
+    );
   };
 
   const stopMic = async () => {
-    const rec = active.current;
-    active.current = null;
     setRecording(false);
-    if (!rec) return;
+    let blob: Blob | null;
     try {
-      const blob = await rec.stop();
+      blob = await ptt.current.release();
+    } catch (e) {
+      setMicError(e instanceof MicError ? e.message : describeError(e));
+      return;
+    }
+    if (!blob) {
+      // Nothing worth sending: too brief to capture, or released before the
+      // microphone opened. Say which, rather than sending an empty file and
+      // reporting the provider's 400 as "all speech providers failed".
+      setMicError("Didn't catch that — hold the button down while you speak.");
+      return;
+    }
+    try {
       const res = await api.transcribe(blob, lang);
       // Into the box, not straight out. An STT slip the learner cannot fix
       // before sending is worse than typing the sentence themselves.
@@ -144,8 +157,8 @@ export default function ChatComposer({
     <button
       type="button"
       onMouseDown={startMic}
-      onMouseUp={stopMic}
-      onMouseLeave={() => recording && stopMic()}
+      onMouseUp={() => void stopMic()}
+      onMouseLeave={() => void stopMic()}
       onTouchStart={(e) => {
         e.preventDefault();
         startMic();

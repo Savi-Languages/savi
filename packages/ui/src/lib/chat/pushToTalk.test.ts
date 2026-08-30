@@ -1,0 +1,115 @@
+import { describe, expect, it, vi } from "vitest";
+import { createPushToTalk, MIN_CLIP_BYTES } from "./pushToTalk";
+import type { Recording } from "./mic";
+
+/** A recording whose open, stop and abort are all observable. */
+function fakeRecording(bytes = MIN_CLIP_BYTES) {
+  const abort = vi.fn();
+  const stop = vi.fn(async () => new Blob([new Uint8Array(bytes)]));
+  return { rec: { stop, abort } as unknown as Recording, abort, stop };
+}
+
+/** Let pending microtasks run — a press and a release never land in the same
+ *  tick in a browser, and pretending they do tests a case that cannot happen
+ *  while missing the one that does. */
+const opened = () => new Promise<void>((r) => setTimeout(r, 0));
+
+/** A start that resolves only when `open()` is called. */
+function deferred() {
+  let open!: (r: Recording) => void;
+  const promise = new Promise<Recording>((resolve) => {
+    open = resolve;
+  });
+  return { start: () => promise, open };
+}
+
+describe("createPushToTalk", () => {
+  it("returns the clip for an ordinary press and release", async () => {
+    const ptt = createPushToTalk();
+    const { rec, stop } = fakeRecording();
+    ptt.press(async () => rec);
+    expect(ptt.held()).toBe(true);
+    await opened();
+    const blob = await ptt.release();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(blob?.size).toBe(MIN_CLIP_BYTES);
+    expect(ptt.held()).toBe(false);
+  });
+
+  it("aborts a recording released before the microphone opened", async () => {
+    // THE BUG. `getUserMedia` is async, and a release that beat it left the
+    // recorder running with nobody holding it — microphone lit until the cap,
+    // chunks never collected, and the next release resolving an empty blob.
+    const ptt = createPushToTalk();
+    const { rec, abort, stop } = fakeRecording();
+    const d = deferred();
+    ptt.press(d.start);
+    const released = ptt.release();
+    d.open(rec);
+
+    expect(await released).toBeNull();
+    expect(abort).toHaveBeenCalledOnce();
+    expect(stop).not.toHaveBeenCalled();
+    expect(ptt.held()).toBe(false);
+  });
+
+  it("is idempotent on release, because mouseup and mouseleave both fire", async () => {
+    const ptt = createPushToTalk();
+    const { rec, stop } = fakeRecording();
+    ptt.press(async () => rec);
+    await opened();
+    expect(await ptt.release()).not.toBeNull();
+    expect(await ptt.release()).toBeNull();
+    expect(stop).toHaveBeenCalledOnce();
+  });
+
+  it("ignores a second press while one is held", async () => {
+    const ptt = createPushToTalk();
+    const first = fakeRecording();
+    const second = fakeRecording();
+    ptt.press(async () => first.rec);
+    ptt.press(async () => second.rec);
+    await opened();
+    await ptt.release();
+    expect(first.stop).toHaveBeenCalledOnce();
+    expect(second.stop).not.toHaveBeenCalled();
+  });
+
+  it("aborts a press released in the same tick it started", async () => {
+    // Not reachable from a real button, but it is the same code path as a
+    // release that beats the device open — and the safe outcome for a press
+    // that captured nothing is to let go of the microphone.
+    const ptt = createPushToTalk();
+    const { rec, abort } = fakeRecording();
+    ptt.press(async () => rec);
+    expect(await ptt.release()).toBeNull();
+    expect(abort).toHaveBeenCalledOnce();
+  });
+
+  it("releases with nothing when there was no press", async () => {
+    expect(await createPushToTalk().release()).toBeNull();
+  });
+
+  it("refuses a clip too small to hold speech", async () => {
+    // A container header with no audio is a few hundred bytes, and Whisper
+    // answers it with a 400 that reaches the learner as "all speech providers
+    // failed" — a frightening sentence for a button pressed too briefly.
+    const ptt = createPushToTalk();
+    const { rec } = fakeRecording(200);
+    ptt.press(async () => rec);
+    await opened();
+    expect(await ptt.release()).toBeNull();
+  });
+
+  it("lets a failed open surface, and stops being held", async () => {
+    const ptt = createPushToTalk();
+    ptt.press(async () => {
+      throw new Error("denied");
+    });
+    await opened();
+    // The rejection is the caller's to report; what matters here is that a
+    // failed open does not leave the button stuck down.
+    await expect(ptt.release()).rejects.toThrow("denied");
+    expect(ptt.held()).toBe(false);
+  });
+});

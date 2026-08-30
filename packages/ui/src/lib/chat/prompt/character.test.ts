@@ -2,7 +2,8 @@
 // checked and fixed one layer up (prompt/shape.ts), after a retry.
 
 import { describe, expect, it } from "vitest";
-import { parseCharacterReply } from "./character";
+import { buildCharacterPrompt, parseCharacterReply } from "./character";
+import type { CharacterSpawn } from "../cast";
 
 describe("parseCharacterReply", () => {
   it("reads the fields it asked for", () => {
@@ -37,5 +38,65 @@ describe("parseCharacterReply", () => {
   it("is null only when there is nothing at all", () => {
     expect(parseCharacterReply("")).toBeNull();
     expect(parseCharacterReply(JSON.stringify({ say: "", do: "" }))).toBeNull();
+  });
+});
+
+describe("buildCharacterPrompt", () => {
+  const spawn = {
+    persona: {
+      id: "agent",
+      name: "Lucía",
+      role: "agent",
+      voice: "brisk",
+      knows: "the flight is full",
+      wants: "to clear the queue",
+    },
+    transcript: [],
+  } as unknown as CharacterSpawn;
+
+  const prompt = () =>
+    buildCharacterPrompt({
+      spawn,
+      targetLangName: "Spanish",
+      narrationLangName: "English",
+      input: 'the player says: "Hola"',
+    })
+      .messages.map((m) => m.content)
+      .join("\n");
+
+  it("names each field's language ON the field", () => {
+    // Language drift in structured output is systematic: a constraint stated
+    // once at the top is a paragraph away by the time `do` is being filled in.
+    const p = prompt();
+    // Whitespace-normalised: the prompt is wrapped for reading, and a
+    // constraint split across two lines is still on the field.
+    const flat = p.replace(/\s+/g, " ");
+    const doField = flat.slice(flat.indexOf('"do" —'));
+    expect(doField).toContain("Written in English, and never Spanish");
+    const sayField = flat.slice(flat.indexOf('"say" —'), flat.indexOf('"do" —'));
+    expect(sayField).toContain("ONLY Spanish");
+    expect(sayField).toContain("Never English");
+  });
+
+  it("shows worked examples, including the failures seen in real scenes", () => {
+    const p = prompt();
+    expect(p).toContain("<examples>");
+    // Both wrong examples carry their reason. A rejected example with no
+    // explanation teaches the shape without the rule.
+    expect((p.match(/Why this is wrong/g) ?? []).length).toBe(2);
+  });
+
+  it("keeps the examples free of target-language text", () => {
+    // The pair of languages varies per learner, so a Spanish example in front
+    // of a Japanese scene would plant the drift it was meant to prevent.
+    const examples = prompt().split("<examples>")[1] ?? "";
+    expect(examples).not.toMatch(/Hola|Buenos días|¿/);
+  });
+
+  it("separates the kinds of content it mixes", () => {
+    const p = prompt();
+    for (const tag of ["<transcript>", "<just_now>", "<output_format>", "<examples>"]) {
+      expect(p, `missing ${tag}`).toContain(tag);
+    }
   });
 });

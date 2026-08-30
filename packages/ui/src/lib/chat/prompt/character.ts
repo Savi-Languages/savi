@@ -73,6 +73,83 @@ export function renderTranscript(lines: TranscriptLine[], selfId: string): strin
     .join("\n");
 }
 
+/**
+ * The reply spec, with each field's LANGUAGE stated on the field itself.
+ *
+ * Language drift in structured output is a documented, systematic failure —
+ * a model that has been told "narration is in English" at the top of a prompt
+ * will still write a Spanish stage direction, because by the time it is
+ * filling in `do` the constraint is a paragraph away and the field is not
+ * labelled with it. Anthropic's prompting guidance is to separate kinds of
+ * content with XML tags and to pin format with examples; this is the first
+ * half of that, and [`EXAMPLES`] is the second.
+ *
+ * Stated per field, twice, positively and negatively: what the field IS, and
+ * what it must never contain.
+ */
+function outputFormat(targetLangName: string, narrationLangName: string): string {
+  return `<output_format>
+Reply with ONE JSON object and nothing else:
+
+{"say": "…", "do": "…", "when": "before" | "after"}
+
+  "say"  — the words you speak out loud.
+           Written in ${targetLangName}. ONLY ${targetLangName}.
+           Never ${narrationLangName}. Never a name and a colon in front of it.
+           Never an action in asterisks or brackets.
+
+  "do"   — what your body does: hands something over, looks up, frowns, points.
+           Written in ${narrationLangName}, and never ${targetLangName} —
+           not one word of it, not even a word you just said.
+           A body, not a narrator: no dialogue, no quotation marks, and no
+           describing or summarising what is said. Empty is fine and common.
+
+  "when"  — "before" if you do it before speaking, "after" if after.
+</output_format>`;
+}
+
+/**
+ * Worked examples, which the guidance calls the most reliable format lever.
+ *
+ * Deliberately SCHEMATIC rather than written out in a language. The pair of
+ * languages varies per learner, so a Spanish example in front of a Japanese
+ * scene would plant exactly the drift it was meant to prevent. What an example
+ * has to teach here is not vocabulary — the transcript above is full of real
+ * target-language text — it is which field takes which kind of content, and
+ * that is language-independent.
+ *
+ * Three correct and two wrong, per "cover edge cases and vary enough that
+ * Claude doesn't pick up unintended patterns". Both wrong ones are failures
+ * observed in real scenes, each with the reason attached: a rejected example
+ * with no explanation teaches the shape without the rule.
+ */
+const EXAMPLES = `<examples>
+<example note="ordinary reply, with a small action after it">
+{"say": "<one short line, in the language you speak>", "do": "<what your body does, in the narration language>", "when": "after"}
+</example>
+
+<example note="you check something first, then answer">
+{"say": "<your answer, in the language you speak>", "do": "<what you check or pick up, in the narration language>", "when": "before"}
+</example>
+
+<example note="you only speak — no action at all">
+{"say": "<one short line, in the language you speak>", "do": "", "when": "after"}
+</example>
+
+<example note="WRONG — the line was narrated into \"do\"">
+{"say": "", "do": "<name> frowns and says, \"<a line, in the language you speak>\""}
+Why this is wrong: the spoken line is in "do", so it is never spoken aloud,
+never labelled for the learner, and printed in the wrong language. The line
+goes in "say", unquoted, and "do" keeps only "frowns".
+</example>
+
+<example note="WRONG — \"do\" written in the language you speak">
+{"say": "<one short line>", "do": "<a stage direction, in the language you speak>"}
+Why this is wrong: "do" is scaffolding for the learner and is always in the
+narration language. Speaking is the exercise; narration is not.
+</example>
+</examples>`;
+
 export function buildCharacterPrompt(input: CharacterPromptInput): LlmRequest {
   const { persona, transcript } = input.spawn;
 
@@ -92,17 +169,20 @@ export function buildCharacterPrompt(input: CharacterPromptInput): LlmRequest {
 
   const steer =
     input.steer && input.steer.length > 0
-      ? `\n\nIf — and only if — it fits naturally, these words would be useful here: ${input.steer.join(", ")}. Never force one in; a line that sounds like a vocabulary exercise is worse than one that skips them all.`
+      ? `\n\n<useful_words>\nIf — and only if — they fit naturally: ${input.steer.join(", ")}. Never force one in; a line that sounds like a vocabulary exercise is worse than one that skips them all.\n</useful_words>`
       : "";
 
-  const user = `What you have seen and heard:
+  const user = `<transcript>
 ${renderTranscript(transcript, persona.id)}
+</transcript>
 
-Just now: ${input.input}${input.intent ? `\n\nWhat this moment is about: ${input.intent}` : ""}${steer}
+<just_now>
+${input.input}
+</just_now>${input.intent ? `\n\n<moment>\n${input.intent}\n</moment>` : ""}${steer}
 
-Reply as JSON: {"say": "<what you say in ${input.targetLangName}, or empty>", "do": "<what you physically DO — a body, never speech and never a description of speech — in ${input.narrationLangName}, or empty>", "when": "before" | "after"}
+${outputFormat(input.targetLangName, input.narrationLangName)}
 
-"when" is when you do it relative to speaking. Checking something before you answer is "before"; gesturing as you finish is "after".`;
+${EXAMPLES}`;
 
   return {
     label: `character:${persona.id}`,

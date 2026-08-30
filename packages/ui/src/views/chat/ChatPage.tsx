@@ -47,6 +47,10 @@ export default function ChatPage({ lang, onBack }: { lang: string; onBack(): voi
   const [poolError, setPoolError] = useState<string | null>(null);
   const [correction, setCorrection] = useState<Correction | null>(null);
   const [sttAvailable, setSttAvailable] = useState(true);
+  /** The debrief REPLACES the transcript, so it is not something to be
+   *  dropped into: the last exchange is often still being read when the scene
+   *  resolves. The scene ending offers it; the learner opens it. */
+  const [showDebrief, setShowDebrief] = useState(false);
 
   const langNames = {
     targetLangName: languageName(lang),
@@ -66,6 +70,11 @@ export default function ChatPage({ lang, onBack }: { lang: string; onBack(): voi
   useEffect(() => {
     void loadChatConsent(api);
   }, []);
+
+  // A new scene, or one that was extended, is not over any more.
+  useEffect(() => {
+    if (chat.ending === null) setShowDebrief(false);
+  }, [chat.ending]);
 
   // Warm the projection while the learner reads the setup screen, so the first
   // gloss of the first beat never absorbs a cold fold.
@@ -165,7 +174,7 @@ export default function ChatPage({ lang, onBack }: { lang: string; onBack(): voi
         actions={<span className="text-xs tabular-nums text-muted">{coverageLabel(chat.scene)}</span>}
       />
 
-      {chat.ending ? (
+      {chat.ending && showDebrief ? (
         <SceneDebrief
           scene={chat.scene}
           ending={chat.ending}
@@ -215,6 +224,25 @@ export default function ChatPage({ lang, onBack }: { lang: string; onBack(): voi
             </p>
           )}
 
+          {chat.ending !== null ? (
+            <div className="flex flex-wrap items-center gap-3 border-t border-border bg-bg pt-3">
+              <p className="text-sm text-text">
+                {chat.ending.outcome === "succeeded"
+                  ? "You got what you came for."
+                  : chat.ending.outcome === "failed"
+                    ? "That one didn't work out."
+                    : "The scene is over."}
+              </p>
+              <button
+                type="button"
+                onClick={() => setShowDebrief(true)}
+                className="min-h-11 rounded-[10px] bg-accent px-4 text-[15px] font-medium text-accent-ink transition-opacity hover:opacity-90"
+              >
+                See how it went
+              </button>
+              <span className="text-xs text-muted">Take your time — the transcript stays.</span>
+            </div>
+          ) : (
           <ChatComposer
             lang={lang}
             busy={chat.busy}
@@ -227,6 +255,7 @@ export default function ChatPage({ lang, onBack }: { lang: string; onBack(): voi
             onAskHow={askHow}
             onSttUnavailable={() => setSttAvailable(false)}
           />
+          )}
         </>
       )}
     </div>

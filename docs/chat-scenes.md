@@ -49,6 +49,14 @@ A beat is a **contract**, and the prompt rule is the *last* line of defence for 
 - **The learner is "you", never "the player".** A scene is something you are *in*; "The player must complete the paperwork" describes someone else playing a game. Stated in the planner and narrator prompts and **fixed anyway** in what comes back — no retry, because it is cosmetic and a substitution costs nothing where a round trip would be paid every turn. The substitution is the easy half: `toSecondPerson` also fixes the agreement the old subject left behind ("The player needs" → "You need", not "You needs"), and only ever touches the word directly attached to the subject it replaced. English only, deliberately — a French narration would say "le joueur", and catching that is a phrase list per language, the same trap this file refuses for speech verbs.
 - **Title, goal and opening are in the narration language.** They are chrome: they sit in the page header and the scene list, outside the fiction. That means the learner's own language unless they have turned on target-language narration, in which case they asked for this too. Prompt-only — asserting a language is exactly the check `shape.ts` explains it cannot make.
 
+### Where the prompt is the mechanism
+
+Two constraints have no structural signature, so they are carried by the prompt's *shape* rather than by a checker — built on [Anthropic's prompting guidance](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices): separate kinds of content with XML tags, and pin format with worked examples.
+
+The character prompt is therefore sectioned (`<transcript>`, `<just_now>`, `<output_format>`, `<examples>`) and **each field names its own language, on the field**. Language drift in structured output is a documented systematic failure: a model told "narration is in English" at the top of a prompt will still write a Spanish stage direction, because by the time it is filling in `do` that constraint is a paragraph away and the field is not labelled with it.
+
+The examples are **schematic on purpose**. The language pair varies per learner, so a Spanish example in front of a Japanese scene would plant the very drift it was meant to prevent — and what an example has to teach here is not vocabulary (the transcript above it is full of real target-language text) but which field takes which kind of content, which is language-independent. Three correct, two wrong; both wrong ones are failures seen in real scenes, each with its reason attached, because a rejected example with no explanation teaches the shape without the rule.
+
 One thing the checker cannot see is **reported speech**: "she asks if you need a library card" has no structural signature the way a quotation mark does. That one is genuinely a prompt fix (`NO_REPORTED_SPEECH_RULE`, and a matching rule keeping the narrator from previewing a line the character is about to deliver), stated as a concrete rewrite rather than a "don't paraphrase" that models agree with and then ignore.
 
 | Detected | Repaired by |
@@ -135,6 +143,8 @@ The two halves are different kinds of thing on the wire — reviews carry lemmas
 
 ## Ending, and refusing to end
 
+**The debrief is offered, not dropped in.** It replaces the transcript, and the last exchange is often still being read when the scene resolves — so the ending shows a line and a button, and the learner opens the debrief when they are ready. The transcript stays until they do.
+
 A scene ends when the goal resolves — **won or lost**, both are endings — or when every planned word has surfaced. The turn ceiling is deliberately *not* an ending: it is a hint injected into the narrator's prompt, because cutting an exchange off at turn 20 would be the most arbitrary thing in the feature.
 
 "Keep going" runs a fresh planning pass over the same scene rather than degrading into open chat: the extension gets its own goal and word plan, already-used words are fed back so the planner reaches elsewhere, and a character still standing there keeps their memory.
@@ -166,6 +176,7 @@ Ambient capture is unchanged: still transcribed on-device, still never uploaded.
 | Persistence | `chat/persistence.ts` |
 | Scene list / resume | `views/chat/SceneSetup.tsx` |
 | Scroll-following, debrief pacing | `chat/autoscroll.ts`, `chat/pacing.ts` |
+| Push-to-talk, and the race it closes | `chat/pushToTalk.ts`, `chat/mic.ts` |
 | Views | `packages/ui/src/views/chat/` |
 | Cloud | `crates/savi-cloud/src/{stt,chat,objects}.rs` |
 | Model | `crates/savi-core/src/review.rs` (`chat_*` weights), `engagement.rs` (`ActivityKind::Chat`) |

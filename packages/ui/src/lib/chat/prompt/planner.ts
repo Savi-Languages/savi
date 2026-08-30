@@ -64,7 +64,13 @@ export function buildPlannerPrompt(input: PlannerInput, mode: "new" | "continue"
     HONEST_CONSEQUENCES_RULE,
     SECOND_PERSON_RULE,
     scaffoldLanguageRule(input.narrationLangName),
-    `The scene must be an ordinary situation a real person actually ends up in — a counter, a queue, a doorway, a phone call. Everyday friction, not adventure.`,
+    // Was "ordinary… everyday friction", which produced counters and queues
+    // and then more counters and more queues. The bound that matters is
+    // REAL, not COMMON: a burst pipe and a lost passport are things people
+    // genuinely deal with, they are far more interesting to play, and the
+    // language they demand is not the language of a ticket window.
+    `The scene must be a situation a real person genuinely ends up in — but not necessarily a common one. A counter or a phone call is fine; so is a burst pipe, a lost passport, a minor accident, a hospital waiting room, a misunderstanding with a neighbour, a job that has gone wrong. Rare and urgent is welcome, and often better. What is out of bounds is the unreal: no adventure, no fantasy, no thriller — nothing the learner could not plausibly walk into next month.`,
+    `Vary. If you have set a scene at a service counter, set the next one somewhere else entirely.`,
     `Aim for at most ${SOFT_NPC_CAP} characters, fewer if the situation only needs one. Only include a character the scene genuinely needs.`,
     JSON_ONLY_RULE,
   );
