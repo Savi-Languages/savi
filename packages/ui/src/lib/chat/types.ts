@@ -97,7 +97,16 @@ export interface TranscriptLine {
  *  `text` is target-language production: `did` is never glossed, never
  *  counted, and never sent through speech-to-text. */
 export type LearnerAct =
-  | { mode: "speech"; text: string; did?: string }
+  | {
+      mode: "speech";
+      text: string;
+      did?: string;
+      /** The action came first — the learner typed it in the primary box and
+       *  added speech under it. Rendered in that order, same as an NPC's
+       *  `didFirst`: waving and then speaking is not speaking and then
+       *  waving. */
+      didFirst?: boolean;
+    }
   | { mode: "action"; text: string };
 
 export type Outcome = "succeeded" | "failed" | "abandoned";

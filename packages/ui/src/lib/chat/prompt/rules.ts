@@ -18,6 +18,17 @@ export const BREVITY_RULE = `Keep speech to at most ${BEAT_BUDGET.maxSentences} 
 
 export const NEVER_WRITE_PLAYER_RULE = `Never write the player's words, decisions or actions. Never narrate what they do next. Stop and let them answer.`;
 
+/** Speech belongs in one field and only one field.
+ *
+ *  `shape.ts` catches a QUOTED line in the wrong place structurally, because a
+ *  quotation mark is unambiguous. Reported speech has no such signature —
+ *  "asks if you need a library card" is a perfectly ordinary sentence — so
+ *  this is one of the few places where the prompt is genuinely the mechanism
+ *  and not merely the fourth line of defence. Stated as a concrete rewrite
+ *  because "don't paraphrase" is the kind of instruction models agree with and
+ *  then ignore. */
+export const NO_REPORTED_SPEECH_RULE = `Never describe, quote, summarise or preview what is said. Not "she asks if you need a card", not "he explains the price", not "and then says hello" — those are speech, and speech has its own field. Describe only what a body does: hands something over, looks up, frowns, points. If you find yourself writing a verb of speaking, delete the whole clause.`;
+
 export const NO_COACHING_RULE = `Never teach, correct, hint, or offer options. You are not a tutor and there is no menu. If the player says something odd, wrong, or incomprehensible, react as this person really would — confusion, impatience, a repeated question — and let the consequence stand.`;
 
 export const HONEST_CONSEQUENCES_RULE = `Consequences are honest. The right thing said gets the right result; the wrong thing gets the wrong one. Do not rescue the player from a mistake, and do not manufacture obstacles they did not earn.`;
@@ -52,5 +63,9 @@ export function describeAct(act: LearnerAct): string {
   if (act.mode === "action") return `does: ${act.text}`;
   const said = `says: "${act.text}"`;
   const did = act.did?.trim() ?? "";
-  return did === "" ? said : `${said}, and at the same time does: ${did}`;
+  if (did === "") return said;
+  // In the order it happened. A character told "does X, and says Y" reacts to
+  // a different beat from one told "says Y, and does X" — which is the whole
+  // reason the composer records which box was filled first.
+  return act.didFirst ? `does: ${did}, and at the same time ${said}` : `${said}, and at the same time does: ${did}`;
 }

@@ -57,7 +57,7 @@ function render(lines: TranscriptLine[]): string {
         hideSpeech: false,
         autoGloss: false,
         onReplay: () => {},
-        onReveal: () => {},
+        onReveal: async () => null,
       }),
     ),
   );
@@ -83,7 +83,7 @@ function transcript(over: { hideSpeech?: boolean; autoGloss?: boolean } = {}): s
       hideSpeech: over.hideSpeech ?? false,
       autoGloss: over.autoGloss ?? false,
       onReplay: () => {},
-      onReveal: () => {},
+      onReveal: async () => null,
     }),
   );
 }
@@ -152,6 +152,26 @@ describe("SceneTranscript", () => {
     expect(seen).toContain("I wave at the clerk");
   });
 
+  it("offers a tap on EVERY word, not only the labelled ones", () => {
+    // The gloss pass skips words it believes the learner knows. That is a
+    // belief; the tap is the learner saying otherwise, and a word rendered as
+    // dead text cannot say it.
+    const html = renderToString(
+      h(SceneTranscript, {
+        scene,
+        beats: [{ id: "a2", speaker: "agent", say: "Hola maleta", did: "", atMs: 1 }],
+        // Only one of the two words has a stored label.
+        glossed: { a2: [{ word: "maleta", lemma: "maleta", gloss: "suitcase" }] },
+        hideSpeech: false,
+        autoGloss: false,
+        onReplay: () => {},
+        onReveal: async () => null,
+      }),
+    );
+    expect(html.match(/<button/g)?.length ?? 0).toBeGreaterThanOrEqual(3);
+    expect(text(html)).toContain("Hola");
+  });
+
   it("survives a line it has no gloss data for", () => {
     // The gloss call is allowed to fail; a scene must not go down with it.
     const html = renderToString(
@@ -162,7 +182,7 @@ describe("SceneTranscript", () => {
         hideSpeech: false,
         autoGloss: true,
         onReplay: () => {},
-        onReveal: () => {},
+        onReveal: async () => null,
       }),
     );
     expect(text(html)).toContain("¿Tiene una maleta?");

@@ -22,7 +22,8 @@ interface Props {
   hideSpeech: boolean;
   autoGloss: boolean;
   onReplay(line: TranscriptLine): void;
-  onReveal(line: TranscriptLine, word: string, gloss: string): void;
+  /** Label one tapped word. Resolves `null` when none could be got. */
+  onReveal(line: TranscriptLine, word: string): Promise<string | null>;
 }
 
 export default function SceneTranscript({
@@ -67,7 +68,7 @@ function Beat({
   hideSpeech: boolean;
   autoGloss: boolean;
   onReplay(line: TranscriptLine): void;
-  onReveal(line: TranscriptLine, word: string, gloss: string): void;
+  onReveal(line: TranscriptLine, word: string): Promise<string | null>;
 }) {
   const tone = toneOf(line);
   const name = speakerName(scene, line);
@@ -84,15 +85,20 @@ function Beat({
 
   if (tone === "player") {
     // Said and done in the same beat is one act, so it renders as one turn —
-    // the bubble plus what accompanied it, not two entries.
+    // the bubble plus what accompanied it, not two entries. `didFirst` puts
+    // them in the order the learner typed them: an action added under a line
+    // reads below it, an action the line was added TO reads above.
+    const accompanying =
+      line.say !== "" && line.did !== "" ? (
+        <p className="px-1 text-sm italic text-muted">{line.did}</p>
+      ) : null;
     return (
       <li className="flex flex-col items-end gap-0.5">
+        {line.didFirst && accompanying}
         <span className="max-w-[85%] rounded-card rounded-br-sm bg-accent-dim px-3 py-2 text-[15px] text-text">
           {line.say || <span className="italic text-muted">{line.did}</span>}
         </span>
-        {line.say !== "" && line.did !== "" && (
-          <p className="px-1 text-sm italic text-muted">{line.did}</p>
-        )}
+        {!line.didFirst && accompanying}
       </li>
     );
   }
@@ -132,7 +138,7 @@ function Beat({
                 surface={token.text}
                 info={glossFor(words, token.text)}
                 autoGloss={autoGloss}
-                onReveal={(gloss) => onReveal(line, token.text, gloss)}
+                onReveal={() => onReveal(line, token.text)}
               />
             ) : (
               <span key={i}>{token.text}</span>
@@ -154,31 +160,39 @@ function Word({
   surface: string;
   info: GlossWord | undefined;
   autoGloss: boolean;
-  onReveal(gloss: string): void;
+  onReveal(): Promise<string | null>;
 }) {
-  const [shown, setShown] = useState(false);
-  const label = info?.gloss;
-  const visible = shown || autoGlossed(info, autoGloss);
-
-  // A word with no label to give is plain text, not a dead button — offering a
-  // tap that does nothing is worse than not offering one.
-  if (!label) return <span>{surface}</span>;
+  // EVERY word is tappable, including the ones the gloss pass skipped as
+  // already known. That skip is a belief about the learner, and the tap is
+  // the learner saying otherwise — so a word with no stored label is looked
+  // up on demand rather than rendered as dead text.
+  const [fetched, setFetched] = useState<string | null>(null);
+  const [state, setState] = useState<"idle" | "loading" | "shown" | "empty">("idle");
+  const label = fetched ?? info?.gloss;
+  const visible = state === "shown" || autoGlossed(info, autoGloss);
 
   return (
     <button
       type="button"
       onClick={() => {
-        if (!shown) {
-          setShown(true);
-          onReveal(label);
-        }
+        if (state === "shown" || state === "loading") return;
+        setState("loading");
+        void onReveal().then((got) => {
+          if (got) setFetched(got);
+          setState(got || info?.gloss ? "shown" : "empty");
+        });
       }}
       className="relative cursor-help rounded-sm px-0.5 transition-colors hover:bg-surface-2"
     >
-      {visible ? (
+      {visible && label ? (
         <ruby>
           {surface}
           <rt className="text-[10px] text-accent">{label}</rt>
+        </ruby>
+      ) : state === "loading" ? (
+        <ruby>
+          {surface}
+          <rt className="text-[10px] text-muted">…</rt>
         </ruby>
       ) : (
         surface

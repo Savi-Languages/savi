@@ -195,6 +195,22 @@ async function glossLine(input: TurnInput, text: string): Promise<GlossWord[]> {
   }
 }
 
+/** Who answers when the narrator names nobody.
+ *
+ *  The character who spoke most recently — the one the learner is plainly
+ *  talking to — falling back to the first in the cast. Not "everyone": a
+ *  silent scene is the bug, and three characters all answering at once is a
+ *  different one. */
+function defaultResponder(state: SceneState): CharacterId | null {
+  const cast = state.brief.cast.map((c) => c.id);
+  if (cast.length === 0) return null;
+  for (let i = state.transcript.length - 1; i >= 0; i -= 1) {
+    const speaker = state.transcript[i].speaker;
+    if (cast.includes(speaker)) return speaker;
+  }
+  return cast[0];
+}
+
 /** Resolve one learner turn. */
 export async function resolveTurn(
   input: TurnInput,
@@ -220,7 +236,7 @@ export async function resolveTurn(
   // to it would answer the previous turn.
   const actLine =
     act.mode === "speech"
-      ? line(ports, PLAYER, act.text, act.did?.trim() ?? "")
+      ? line(ports, PLAYER, act.text, act.did?.trim() ?? "", act.didFirst ?? false)
       : line(ports, PLAYER, "", act.text);
   emit(actLine);
 
@@ -283,6 +299,25 @@ export async function resolveTurn(
 
   if (narration !== "") emit(line(ports, NARRATOR, "", narration));
   if (fastLine) emit(fastLine);
+
+  // A question nobody answers is a dead scene.
+  //
+  // On the two-stage path the narrator picks who reacts, and it can name
+  // nobody — or only characters that do not exist, which `parseNarratorReply`
+  // then drops. Either way the turn produced no beat and the transcript simply
+  // stopped, with no error to explain it. Reliably reproducible on the FIRST
+  // turn of a say-and-do beat, where the narrator has an empty transcript to
+  // judge from and no fast path to fall back on.
+  //
+  // Only when the learner SPOKE: an unanswered line is the dead end. A purely
+  // physical act that nobody reacts to is a legitimate beat.
+  // `!fastLine` matters: on the single-character fast path somebody has
+  // already answered, and firing this there would spawn them a second time —
+  // two calls and two replies for one turn.
+  if (!fastLine && speakers.length === 0 && act.mode === "speech" && act.text.trim() !== "") {
+    const fallback = defaultResponder(state);
+    if (fallback) speakers = [fallback];
+  }
 
   if (speakers.length > 0) {
     // Concurrently: three characters reacting is one wait, not three.

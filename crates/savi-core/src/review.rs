@@ -1018,6 +1018,24 @@ fn trim_to_budget(variants: &mut Vec<EncounterRef>) {
     }
 }
 
+/// Sources where a reveal is a TAP, and therefore deliberate by construction
+/// (SV-10).
+///
+/// The dwell gate above exists to separate a held hover from a cursor that
+/// crossed a word by accident — a distinction a pointing device forces on us
+/// and a tap does not have. In a scene the learner reaches for a specific word
+/// and asks what it means; there is no accidental variant of that gesture, so
+/// there is nothing for a dwell threshold to decide. Requiring one would mean
+/// either dropping the clearest failure signal in the log or having the client
+/// invent a measurement it never took.
+///
+/// Routed on the source string for the same reason [`DepthWeights::
+/// bare_for_source`] is: it reclassifies an immutable log for free, with no
+/// new Level-1 context for an older reader to reject.
+fn is_deliberate_reveal(source: Option<&str>) -> bool {
+    source.is_some_and(|s| s.starts_with("chat:"))
+}
+
 /// The replayed deck for one (lang, direction-agnostic) event history.
 #[derive(Debug, Clone, Default)]
 pub struct Deck {
@@ -1311,7 +1329,8 @@ impl Deck {
                     // reveals the user mined from — where the gesture was
                     // collection, not failure.
                     let effect = if matches!(e.encounter_context, EncounterContext::HoverGlossed)
-                        && e.hover_dwell_ms.is_some_and(|ms| ms >= HOVER_LAPSE_MIN_DWELL_MS)
+                        && (e.hover_dwell_ms.is_some_and(|ms| ms >= HOVER_LAPSE_MIN_DWELL_MS)
+                            || is_deliberate_reveal(e.source.as_deref()))
                     {
                         ImplicitEffect::Lapse { lambda: weights.hover_lapse }
                     } else {
@@ -3077,6 +3096,45 @@ mod tests {
             (flick - history).abs() < 1e-9,
             "a sub-threshold hover and dwell-less history must be treated identically: {flick} vs {history}"
         );
+    }
+
+    #[test]
+    fn a_tap_in_a_scene_lapses_without_a_dwell() {
+        // A tap has no accidental variant, so there is nothing for a dwell
+        // threshold to decide. Requiring one would mean either dropping the
+        // clearest failure signal in the log or having the client invent a
+        // measurement it never took.
+        let stability_after = |source: Option<&str>| {
+            let mut tap = hover_enc("palabra", Some("word"), None, 30 * DAY_MS);
+            tap.source = source.map(str::to_string);
+            let encounters =
+                vec![enc("palabra", EncounterContext::Glossed, Some("word"), 0), tap];
+            let deck = Deck::fold("es", &encounters, &[], w(), identity);
+            deck.cards[&("palabra".to_string(), Direction::Comprehension)]
+                .senses
+                .values()
+                .next()
+                .expect("a sense")
+                .stability
+        };
+
+        let tapped = stability_after(Some("chat:read:scene-1"));
+        let hovered = stability_after(Some("episode:e1"));
+        assert!(
+            tapped < hovered,
+            "a scene tap ({tapped:.3}) must lapse where a dwell-less hover ({hovered:.3}) does not"
+        );
+    }
+
+    #[test]
+    fn only_a_scene_source_makes_a_dwell_less_reveal_a_lapse() {
+        // The rest of the log is unchanged: ambient, episode and untagged
+        // reveals keep the pre-SV-10 treatment, which is what the immutable
+        // history was written under.
+        assert!(is_deliberate_reveal(Some("chat:read:s1")));
+        assert!(!is_deliberate_reveal(Some("episode:e1")));
+        assert!(!is_deliberate_reveal(Some("ambient:com.apple.Music")));
+        assert!(!is_deliberate_reveal(None));
     }
 
     #[test]

@@ -129,10 +129,14 @@ describe("composeAct", () => {
     // The crossing this function exists to prevent. In Do mode the primary
     // field is the action, so it must land in `did` — put it in `text` and
     // the stage direction would be glossed and counted as production.
+    // ...and `didFirst`, because it was the action that was typed first: the
+    // transcript renders it above the line, and the character is told it in
+    // that order.
     expect(composeAct("action", "I wave at the clerk", "Disculpe")).toEqual({
       mode: "speech",
       text: "Disculpe",
       did: "I wave at the clerk",
+      didFirst: true,
     });
     expect(composeAct("speech", "Disculpe", "I wave at the clerk")).toEqual({
       mode: "speech",

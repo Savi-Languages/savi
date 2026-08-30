@@ -44,6 +44,8 @@ A beat is a **contract**, and the prompt rule is the *last* line of defence for 
 
 `say` is spoken words in the target language; `do` is what the character physically does, in the narration language. Models mostly comply and, when they do not, they do it in recognisable ways — each one a defect the learner sees, because speech filed under `do` is never spoken, never glossed, never counted as an encounter, and renders in the wrong language.
 
+One thing the checker cannot see is **reported speech**: "she asks if you need a library card" has no structural signature the way a quotation mark does. That one is genuinely a prompt fix (`NO_REPORTED_SPEECH_RULE`, and a matching rule keeping the narrator from previewing a line the character is about to deliver), stated as a concrete rewrite rather than a "don't paraphrase" that models agree with and then ignore.
+
 | Detected | Repaired by |
 | --- | --- |
 | `dialogue_in_action` — the whole beat narrated into `do`, dialogue quoted inside it | lifting the quotation into `say` (or dropping it as a duplicate) and closing the seam |
@@ -94,6 +96,8 @@ The **echo split** exists because a scene deliberately feeds you its target word
 
 `lib/chat/latency.ts` states that plan separately from the code that executes it, so "a normal exchange is one round trip" is a test rather than a hope.
 
+**A spoken turn is never left unanswered.** On the two-stage path the narrator picks who reacts, and it can name nobody — or only characters that do not exist, which the parser then drops. The turn then produced no beat at all and the transcript simply stopped, with no error: reliably reproducible on the FIRST turn of a say-and-do beat, where the narrator judges from an empty transcript and there is no fast path to fall back on. When the learner spoke and nobody was named, the character last spoken to answers. A purely physical act that nobody reacts to stays a legitimate beat.
+
 ## Two ways to act
 
 **Say** something (target language — the exercise, and the only thing worth transcribing) or **do** something (native language, text only). A non-verbal action run through speech-to-text would turn "hand over the passport" into garbled dialogue, so the microphone is offered for speech alone. Switching is one tap: a scene stalls the moment acting in it feels like paperwork.
@@ -107,6 +111,8 @@ They are modes, not walls. A beat often does both at once — waving *while* gre
 **Global** (Settings → Scene practice) — the standing pitch: narration language, whether character speech comes with its text, type or speak, read aloud or not. Plus an **Advanced** group: the recall threshold below which a word counts as unknown, the unknown-word ratio that asks for a simpler line, and whether to label unknown words unprompted.
 
 **On-demand** (in a scene) — tap a word for a gloss, reveal a hidden line, ask "how do I say…?". Deliberately **not** persisted: needing one now says nothing about wanting it always.
+
+**Every word is tappable**, including the ones the gloss pass skipped as already known. That skip is a *belief about the learner*, and the tap is the learner saying otherwise — so a word with no stored label is translated on demand, with its own line as context. And the tap **counts as a lapse**: a held hover needs a dwell threshold to tell it from a cursor crossing a word by accident, but a tap has no accidental variant, so `is_deliberate_reveal` routes on the `chat:` source instead of asking the client to invent a measurement it never took. Tapping a word you actually knew therefore costs you a little scheduling — which is the honest reading of the gesture.
 
 ## Feedback
 

@@ -185,7 +185,7 @@ export default function ChatPage({ lang, onBack }: { lang: string; onBack(): voi
               hideSpeech={!settings.npcTextWithAudio}
               autoGloss={settings.thresholds.autoGloss}
               onReplay={chat.say}
-              onReveal={(line, word, gloss) => chat.reveal(line, word, gloss)}
+              onReveal={(line, word) => chat.lookUp(line, word)}
             />
             {chat.busy && <p className="mt-3 px-1 text-sm text-muted">…</p>}
           </div>

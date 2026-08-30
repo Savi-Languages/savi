@@ -7,7 +7,7 @@ import { createCast } from "./cast";
 import { planTurnCalls, sequentialHops } from "./latency";
 import { FakeGloss, FakeLlm } from "./testing/fakeLlm";
 import type { PersonaSheet, SceneBrief, SceneState, TranscriptLine } from "./types";
-import { PLAYER } from "./types";
+import { NARRATOR, PLAYER } from "./types";
 
 const persona = (id: string, name: string): PersonaSheet => ({
   id,
@@ -191,6 +191,69 @@ describe("resolveTurn", () => {
       .on("character", JSON.stringify({ say: "", do: "" }), JSON.stringify({ say: "", do: "" }));
     const r = await resolveTurn(input(llm, scene([persona("agent", "Lucía")]), "Hola"));
     expect(r.beats.find((b) => b.speaker === "agent")).toBeUndefined();
+  });
+
+  it("answers a spoken turn even when the narrator names nobody", async () => {
+    // The reliably-reproducible hang: first turn of a say-and-do beat, two
+    // stages, narrator returns no speakers — and the scene simply stopped,
+    // with no error and no beat to explain it.
+    const llm = new FakeLlm()
+      .on("narrator", JSON.stringify({ narration: "", speakers: [], goal: "open" }))
+      .on("character", JSON.stringify({ say: "¿Sí, dígame?", do: "" }));
+    const r = await resolveTurn({
+      state: scene([persona("agent", "Lucía")]),
+      act: { mode: "speech", text: "Buenos días", did: "I smile" },
+      settings,
+      ports: ports(llm),
+    });
+    expect(r.beats.some((b) => b.speaker === "agent")).toBe(true);
+  });
+
+  it("answers as the character last spoken to, not as everybody", async () => {
+    const st = scene([persona("agent", "Lucía"), persona("officer", "Ruiz")]);
+    st.transcript = [
+      { id: "x", speaker: "agent", say: "Hola.", did: "", atMs: 1 },
+      { id: "y", speaker: "officer", say: "Su pasaporte.", did: "", atMs: 2 },
+    ];
+    const llm = new FakeLlm()
+      .on("narrator", JSON.stringify({ narration: "", speakers: [], goal: "open" }))
+      .on("character", JSON.stringify({ say: "Aquí.", do: "" }));
+    const r = await resolveTurn({
+      state: st,
+      act: { mode: "speech", text: "Sí, claro" },
+      settings,
+      ports: ports(llm),
+    });
+    const answered = r.beats.filter((b) => b.speaker !== PLAYER && b.speaker !== "narrator");
+    expect(answered.map((b) => b.speaker)).toEqual(["officer"]);
+  });
+
+  it("leaves a purely physical act unanswered if nobody reacts", async () => {
+    // Not every action needs a reply — the dead end is an unanswered LINE.
+    const llm = new FakeLlm()
+      .on("narrator", JSON.stringify({ narration: "You pick up the pen.", speakers: [], goal: "open" }))
+      .on("character", JSON.stringify({ say: "no", do: "" }));
+    const r = await resolveTurn(
+      input(llm, scene([persona("agent", "Lucía")]), "pick up the pen", "action"),
+    );
+    expect(r.beats.some((b) => b.speaker === "agent")).toBe(false);
+    expect(r.beats.some((b) => b.speaker === NARRATOR)).toBe(true);
+  });
+
+  it("keeps a said-and-done beat in the order it was typed", async () => {
+    const llm = new FakeLlm()
+      .on("narrator", narratorOk)
+      .on("character", JSON.stringify({ say: "¿Sí?", do: "" }));
+    const r = await resolveTurn({
+      state: scene([persona("agent", "Lucía")]),
+      act: { mode: "speech", text: "Buenos días", did: "I wave", didFirst: true },
+      settings,
+      ports: ports(llm),
+    });
+    expect(r.beats[0].didFirst).toBe(true);
+    // And the character is told it that way round.
+    const prompt = llm.promptsFor("character").join("\n");
+    expect(prompt.indexOf("I wave")).toBeLessThan(prompt.indexOf("Buenos días"));
   });
 
   it("delivers the learner's line BEFORE spawning the character", async () => {

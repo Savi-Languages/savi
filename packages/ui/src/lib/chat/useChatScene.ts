@@ -38,7 +38,8 @@ export interface UseChatScene {
   keepGoing(input: Omit<PlannerInput, "previous">): Promise<void>;
   resume(id: string): Promise<void>;
   say(line: TranscriptLine): void;
-  reveal(line: TranscriptLine, word: string, gloss: string): void;
+  /** Label one tapped word, fetching it if the gloss pass skipped it. */
+  lookUp(line: TranscriptLine, word: string): Promise<string | null>;
   reset(): void;
 }
 
@@ -299,14 +300,37 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
     [scene, ports, saveHead, glossed],
   );
 
-  /** A tapped word: show the label, and record the failed retrieval. */
-  const reveal = useCallback(
-    (line: TranscriptLine, word: string, gloss: string) => {
-      if (!scene) return;
-      revealed.current = [...revealed.current, gloss ? word.toLowerCase() : word.toLowerCase()];
+  /** A tapped word: get a label for it, and record the failed retrieval.
+   *
+   *  EVERY word is tappable, not only the ones the gloss pass labelled. It
+   *  skips words it believes the learner knows — which is a belief, and the
+   *  tap is the learner saying otherwise. When there is no stored label this
+   *  translates the one word with its line as context, which is the same
+   *  single-word path the reader uses.
+   *
+   *  The encounter is recorded either way, and recorded FIRST: it is a fact
+   *  about what the learner did, and it should not depend on whether a
+   *  translation happened to come back. */
+  const lookUp = useCallback(
+    async (line: TranscriptLine, word: string): Promise<string | null> => {
+      if (!scene) return null;
+      revealed.current = [...revealed.current, word.toLowerCase()];
       queue.enqueue("heardText", tapGlossPayload(scene.lang, scene.id, line, word));
+
+      const known = (glossed[line.id] ?? []).find(
+        (w) => w.word.toLowerCase() === word.toLowerCase(),
+      )?.gloss;
+      if (known) return known;
+      try {
+        const res = await api.translate(word, langNames.glossLang, scene.lang, line.say);
+        return res.text.trim() || null;
+      } catch {
+        // A label that will not load is a label the learner does not get.
+        // It is not a reason to lose the tap, which is already recorded.
+        return null;
+      }
     },
-    [scene],
+    [scene, glossed, langNames.glossLang],
   );
 
   const resume = useCallback(async (id: string) => {
@@ -360,7 +384,7 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
     keepGoing,
     resume,
     say,
-    reveal,
+    lookUp,
     reset,
   };
 }

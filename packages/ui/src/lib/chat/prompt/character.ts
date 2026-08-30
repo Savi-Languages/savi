@@ -22,6 +22,7 @@ import {
   KNOWLEDGE_RULE,
   NEVER_WRITE_PLAYER_RULE,
   NO_COACHING_RULE,
+  NO_REPORTED_SPEECH_RULE,
   ONE_BEAT_RULE,
   languageRule,
   rules,
@@ -83,6 +84,8 @@ export function buildCharacterPrompt(input: CharacterPromptInput): LlmRequest {
     BREVITY_RULE,
     NEVER_WRITE_PLAYER_RULE,
     NO_COACHING_RULE,
+    // "do" is a body, not a narrator: what you say goes in "say", once.
+    NO_REPORTED_SPEECH_RULE,
     KNOWLEDGE_RULE,
     JSON_ONLY_RULE,
   );
@@ -97,7 +100,7 @@ ${renderTranscript(transcript, persona.id)}
 
 Just now: ${input.input}${input.intent ? `\n\nWhat this moment is about: ${input.intent}` : ""}${steer}
 
-Reply as JSON: {"say": "<what you say in ${input.targetLangName}, or empty>", "do": "<what you physically do, in ${input.narrationLangName}, or empty>", "when": "before" | "after"}
+Reply as JSON: {"say": "<what you say in ${input.targetLangName}, or empty>", "do": "<what you physically DO — a body, never speech and never a description of speech — in ${input.narrationLangName}, or empty>", "when": "before" | "after"}
 
 "when" is when you do it relative to speaking. Checking something before you answer is "before"; gesturing as you finish is "after".`;
 

@@ -105,5 +105,7 @@ export function composeAct(
   }
   return second === ""
     ? { mode: "action", text: first }
-    : { mode: "speech", text: second, did: first };
+    // Typed in Do mode, so the action happened first — the transcript renders
+    // it above the line rather than under it.
+    : { mode: "speech", text: second, did: first, didFirst: true };
 }

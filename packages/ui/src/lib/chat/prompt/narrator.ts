@@ -65,6 +65,11 @@ export function buildNarratorPrompt(input: NarratorPromptInput): LlmRequest {
 
   const system = rules(
     `You are the referee of a roleplay scene for someone learning ${input.targetLangName}. You describe what the world does; you never speak for a character and never speak for the player.`,
+    // The observed failure: the narrator announced the beat — "Laura smiles,
+    // pulls a book from the shelf, and asks if you need a library card" — and
+    // then Laura said it. The line arrives twice, once as narration in the
+    // wrong language, and the surprise of the reply is gone before it lands.
+    `You also never report what a character says or is ABOUT to say. Not "she asks if you need a card", not "he explains the price". Their words are theirs to deliver, in their own turn, in ${input.targetLangName} — you would be saying them first, in ${input.narrationLangName}. Describe bodies and the world: who moves, what changes, what the room does.`,
     languageRule(input.targetLangName, input.narrationLangName),
     ONE_BEAT_RULE,
     NEVER_WRITE_PLAYER_RULE,
