@@ -437,3 +437,37 @@ describe("describeError", () => {
     expect(describeError("nope")).toBe("nope");
   });
 });
+
+// A 5xx the server explained is not a mystery (2026-08-30). Three stale model
+// ids once surfaced in the UI as a bare "server error 502" while the server
+// was already saying exactly which models were gone.
+describe("describeError on an explained 5xx", () => {
+  it("shows the server's own explanation instead of the status", () => {
+    const e = new ApiError(
+      502,
+      "HTTP 502 from localhost:8080/v2/ai/chat — no configured model is available",
+      "http://localhost:8080/v2/ai/chat",
+      "no configured model is available",
+    );
+    const described = describeError(e);
+    expect(described).toContain("no configured model is available");
+    expect(described).toContain("localhost:8080");
+    expect(described).not.toBe("server error 502 (localhost:8080)");
+  });
+
+  it("falls back to the status when the server said nothing", () => {
+    const e = new ApiError(500, "HTTP 500", "http://localhost:8080/v2/ai/chat");
+    expect(describeError(e)).toBe("server error 500 (localhost:8080)");
+  });
+
+  it("captures the detail off the wire", async () => {
+    const { client } = makeClient(() => ({
+      status: 502,
+      json: { error: "every provider failed — groq (gone): http 404" },
+    }));
+    await expect(client.aiChat({ messages: [{ role: "user", content: "hi" }] })).rejects.toMatchObject({
+      status: 502,
+      detail: "every provider failed — groq (gone): http 404",
+    });
+  });
+});

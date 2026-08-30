@@ -126,7 +126,8 @@ describe("SceneTranscript", () => {
 });
 
 describe("ChatDisclosure", () => {
-  const html = text(renderToString(h(ChatDisclosure, { onAccepted: () => {} })));
+  const raw = renderToString(h(ChatDisclosure, { onAccepted: () => {} }));
+  const html = text(raw);
 
   it("says what is stored and where", () => {
     expect(html).toContain("stored in your Savi account");
@@ -146,6 +147,10 @@ describe("ChatDisclosure", () => {
   });
 
   it("offers a way forward", () => {
-    expect(html).toMatch(/start a scene/i);
+    // Structure, not copy. The wording here is product voice and gets edited;
+    // pinning the exact sentence just makes an honest copy change look like a
+    // regression. What must not change is that there IS an accept control.
+    expect(raw).toContain("<button");
+    expect(html).toMatch(/only see this once/i);
   });
 });

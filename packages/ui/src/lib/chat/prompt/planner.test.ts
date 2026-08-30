@@ -109,6 +109,34 @@ describe("parseSceneBrief", () => {
     expect(out?.targets.sort()).toEqual(["facturar", "maleta"]);
   });
 
+  it("drops a cast member claiming a reserved id", () => {
+    // Observed live (2026-08-30): asked for the cast, gpt-oss-120b listed
+    // `player` among them — reading "who is in this scene" rather than "who do
+    // you voice". Left in, that persona takes over the learner's own channel,
+    // and the narrator naming it as a speaker spawns a call that writes the
+    // player's lines.
+    const out = parseSceneBrief({
+      ...brief,
+      cast: [
+        { id: "player", name: "You", role: "traveller", voice: "", knows: "", wants: "" },
+        { id: "narrator", name: "Narrator", role: "", voice: "", knows: "", wants: "" },
+        brief.cast[0],
+      ],
+    });
+    expect(out?.cast.map((c) => c.id)).toEqual(["agent"]);
+  });
+
+  it("rejects a brief whose whole cast was reserved ids", () => {
+    // Nothing left to voice — better to retry than to run a scene with no one
+    // in it.
+    expect(
+      parseSceneBrief({
+        ...brief,
+        cast: [{ id: "player", name: "You", role: "", voice: "", knows: "", wants: "" }],
+      }),
+    ).toBeNull();
+  });
+
   it("survives a cast member with missing optional fields", () => {
     const out = parseSceneBrief({ ...brief, cast: [{ id: "x", name: "X" }] });
     expect(out?.cast[0]).toEqual({ id: "x", name: "X", role: "", voice: "", knows: "", wants: "" });

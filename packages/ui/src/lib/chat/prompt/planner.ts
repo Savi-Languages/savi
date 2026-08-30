@@ -14,6 +14,7 @@
 import { asArray, asRecord, asText, parseLlmJson } from "../../llmJson";
 import type { LlmRequest } from "../llm";
 import type { PersonaSheet, PlannedBeat, SceneBrief, TargetWord } from "../types";
+import { NARRATOR, PLAYER } from "../types";
 import {
   HONEST_CONSEQUENCES_RULE,
   JSON_ONLY_RULE,
@@ -155,7 +156,15 @@ export function parseSceneBrief(value: unknown): SceneBrief | null {
 
   const cast = asArray(o.cast)
     .map(asPersona)
-    .filter((p): p is PersonaSheet => p !== null);
+    .filter((p): p is PersonaSheet => p !== null)
+    // Drop any character claiming a RESERVED id. Observed live: asked for the
+    // cast, a model listed `player` among them — reading "who is in this
+    // scene" rather than "who do you voice". Left in, that persona would take
+    // over the learner's own transcript channel, and the narrator naming it as
+    // a speaker would spawn a call that writes the player's lines — the one
+    // thing every prompt in this feature forbids. Structurally impossible is
+    // better than forbidden.
+    .filter((p) => p.id !== PLAYER && p.id !== NARRATOR);
   const beats = asArray(o.beats)
     .map(asBeat)
     .filter((b): b is PlannedBeat => b !== null);

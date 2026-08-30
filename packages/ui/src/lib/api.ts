@@ -80,6 +80,14 @@ export class ApiError extends Error {
     message: string,
     /** The requested URL, so callers can tell WHICH backend failed. */
     public readonly url?: string,
+    /** The server's own explanation, when it sent one — the `error` field of
+     *  the response body, without the surrounding status line.
+     *
+     *  Kept separately rather than only inside `message` so `describeError`
+     *  can show it without parsing its own format back out. It exists because
+     *  a 502 reading "server error 502 (localhost:8080)" is unactionable when
+     *  the server had already said "no configured model is available". */
+    public readonly detail?: string,
   ) {
     super(message);
     this.name = "ApiError";
@@ -110,7 +118,12 @@ export function describeError(e: unknown): string {
     if (e.unreachable) return `couldn't reach the server${where} — is it running?`;
     if (e.status === 401 || e.status === 403) return `not authorized${where} — try signing in again`;
     if (e.status === 404) return `not found${where} — that endpoint isn't there`;
-    if (e.status >= 500) return `server error ${e.status}${where}`;
+    // A 5xx the server explained is not a mystery, so do not present it as
+    // one. Three stale model ids once surfaced as a bare "server error 502"
+    // while the server was already saying exactly which models were gone.
+    if (e.status >= 500) {
+      return e.detail ? `${e.detail}${where}` : `server error ${e.status}${where}`;
+    }
     return `request failed (${e.status})${where}`;
   }
   return e instanceof Error ? e.message : String(e);
@@ -287,7 +300,12 @@ export class ApiClient {
       } catch {
         /* not JSON; the status alone will have to do */
       }
-      throw new ApiError(res.status, `HTTP ${res.status} from ${hostOf(url)}${path}${detail}`, url);
+      throw new ApiError(
+        res.status,
+        `HTTP ${res.status} from ${hostOf(url)}${path}${detail}`,
+        url,
+        detail === "" ? undefined : detail.replace(/^ — /, ""),
+      );
     }
     return (await res.json()) as T;
   }
@@ -618,7 +636,12 @@ export class ApiClient {
       } catch {
         // A non-JSON error body is not worth a second failure mode.
       }
-      throw new ApiError(res.status, message, "/v2/ai/transcribe");
+      throw new ApiError(
+        res.status,
+        message,
+        "/v2/ai/transcribe",
+        message.startsWith("HTTP ") ? undefined : message,
+      );
     }
     return (await res.json()) as TranscribeResponse;
   }

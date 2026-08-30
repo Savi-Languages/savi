@@ -44,10 +44,23 @@ const CEREBRAS_URL: &str = "https://api.cerebras.ai/v1/chat/completions";
 const OPENAI_URL: &str = "https://api.openai.com/v1/chat/completions";
 const ANTHROPIC_URL: &str = "https://api.anthropic.com/v1/messages";
 
+// Model ids ROT. Providers retire them, and a retired id is a hard 404 that no
+// amount of falling through recovers from — when several go stale at once the
+// whole chain dies and the only clue is four warnings scrolling past. That is
+// exactly what happened on 2026-08-30, so two rules now apply here:
+//
+//   1. **Prefer a floating alias** where the provider publishes one
+//      (`gemini-flash-latest`), because a pinned id is a dated id.
+//   2. **Verify against the provider before changing one.** A model appearing
+//      in `GET /v1/models` is NOT proof it can be called: `gemini-2.5-flash`
+//      was still listed while returning "no longer available to new users".
+//      Only a real completion counts.
 const DEFAULT_OPENROUTER_MODELS: &[&str] = &["qwen/qwen-2.5-72b-instruct"];
-const DEFAULT_GEMINI_MODEL: &str = "gemini-2.5-flash";
-const DEFAULT_GROQ_MODEL: &str = "llama-3.3-70b-versatile";
-const DEFAULT_CEREBRAS_MODEL: &str = "llama-3.3-70b";
+/// The published alias, so this one stops going stale. Pinned ids here have
+/// now rotted twice.
+const DEFAULT_GEMINI_MODEL: &str = "gemini-flash-latest";
+const DEFAULT_GROQ_MODEL: &str = "openai/gpt-oss-120b";
+const DEFAULT_CEREBRAS_MODEL: &str = "gpt-oss-120b";
 const DEFAULT_OPENAI_MODEL: &str = "gpt-4o-mini";
 const DEFAULT_ANTHROPIC_MODEL: &str = "claude-haiku-4-5-20251001";
 
@@ -675,22 +688,69 @@ fn deepl_keys_from_env() -> Vec<String> {
 
 // ── Fallback core (transport-agnostic — the tested logic) ────────────────────
 
-/// Try `f` once, retrying a single time on a transient error (429/5xx). `None`
-/// means "give up on this provider, fall through to the next."
-fn with_retry<T>(f: impl Fn() -> Result<T, LlmError>) -> Option<T> {
+/// Try `f` once, retrying a single time on a transient error (429/5xx).
+/// `Err` means "give up on this provider" — and carries WHY, so the caller can
+/// report it rather than reducing four different failures to one silence.
+fn with_retry<T>(f: impl Fn() -> Result<T, LlmError>) -> Result<T, LlmError> {
+    let mut last = LlmError::Other("no attempt made".into());
     for attempt in 0..2 {
         match f() {
-            Ok(v) => return Some(v),
+            Ok(v) => return Ok(v),
             Err(e) => {
                 savi_warn!("ai: {e}");
-                if attempt == 0 && e.is_transient() {
+                let transient = e.is_transient();
+                last = e;
+                if attempt == 0 && transient {
                     continue;
                 }
-                return None;
+                break;
             }
         }
     }
-    None
+    Err(last)
+}
+
+/// Why the whole chain failed — one line per provider.
+///
+/// Exists because the alternative is what shipped first: every failure
+/// collapsed into `None`, the handler answered a bare "all AI providers
+/// failed", and the actual cause (three stale model ids, one depleted account)
+/// was only visible by reading server warnings. An operator reading a 502
+/// should not have to go and correlate logs to learn that a model id rotted.
+#[derive(Debug, Default)]
+pub struct ChainFailure {
+    /// `(provider, model, reason)`, in the order they were tried.
+    pub attempts: Vec<(String, String, String)>,
+}
+
+impl ChainFailure {
+    /// A single line naming every provider and what it said.
+    ///
+    /// Reasons come from provider error bodies, which are already truncated to
+    /// 200 characters upstream and never contain our key — the key travels in
+    /// a header, and no provider echoes it back.
+    pub fn summary(&self) -> String {
+        if self.attempts.is_empty() {
+            return "no chat provider is configured".into();
+        }
+        let parts: Vec<String> = self
+            .attempts
+            .iter()
+            .map(|(provider, model, reason)| format!("{provider} ({model}): {reason}"))
+            .collect();
+        format!("every provider failed — {}", parts.join("; "))
+    }
+
+    /// True when EVERY provider rejected the model itself rather than failing
+    /// to serve it. That is a configuration fault, not an outage, and it is
+    /// worth saying so in as many words: the fix is a model id, not a retry.
+    pub fn all_model_errors(&self) -> bool {
+        !self.attempts.is_empty()
+            && self.attempts.iter().all(|(_, _, reason)| {
+                let r = reason.to_ascii_lowercase();
+                r.contains("http 404") || r.contains("model_not_found") || r.contains("no longer available")
+            })
+    }
 }
 
 /// Run the chat chain: first provider that returns non-empty text wins.
@@ -699,16 +759,24 @@ fn run_chat(
     providers: &[ChatProvider],
     messages: &[ChatMessage],
     max_tokens: u32,
-) -> Option<ChatResponse> {
+) -> Result<ChatResponse, ChainFailure> {
+    let mut failure = ChainFailure::default();
     for p in providers {
-        if let Some(completion) = with_retry(|| transport.chat(p, messages, max_tokens)) {
+        let completion = match with_retry(|| transport.chat(p, messages, max_tokens)) {
+            Ok(c) => c,
+            Err(e) => {
+                failure.attempts.push((p.name.clone(), p.model.clone(), e.to_string()));
+                continue;
+            }
+        };
+        {
             let text = completion.text.trim().to_string();
             if !text.is_empty() {
                 // A truncated reply is still returned — a cut-off answer beats
                 // none — but the flag rides along so callers can decline to
                 // cache it. Falling through to the next provider instead would
                 // be wrong: the ceiling is ours, so every provider would hit it.
-                return Some(ChatResponse {
+                return Ok(ChatResponse {
                     text,
                     provider: p.name.clone(),
                     model: p.model.clone(),
@@ -723,11 +791,21 @@ fn run_chat(
                 // the next provider has nothing better to offer; falling through
                 // here would burn the entire chain for exactly the reason the
                 // branch above refuses to. Stop and let the caller fall back.
-                return None;
+                failure.attempts.push((
+                    p.name.clone(),
+                    p.model.clone(),
+                    "spent the whole token budget on reasoning and emitted no answer".into(),
+                ));
+                return Err(failure);
             }
+            // Empty but NOT truncated: the provider answered with nothing at
+            // all. Worth recording as its own reason — it is a different fault
+            // from a refusal, and silently trying the next one is what made
+            // the original failure so hard to read.
+            failure.attempts.push((p.name.clone(), p.model.clone(), "returned an empty reply".into()));
         }
     }
-    None
+    Err(failure)
 }
 
 /// Run the translate chain: DeepL keys in order (quota/hard-fail → next key),
@@ -750,7 +828,7 @@ fn run_translate(ai: &AiState, req: &TranslateRequest, user: &UserAi) -> Option<
                 DEEPL_TIMEOUT,
             )
         });
-        if let Some(r) = out {
+        if let Ok(r) = out {
             return Some(TranslateResponse {
                 text: r.text,
                 provider: "deepl".into(),
@@ -762,7 +840,11 @@ fn run_translate(ai: &AiState, req: &TranslateRequest, user: &UserAi) -> Option<
     let messages =
         translate_messages(&req.text, &req.target_lang, req.source_lang.as_deref(), req.context.as_deref());
     let chat =
-        run_chat(ai.transport.as_ref(), &ai.ordered_with(user, Profile::Fast), &messages, TRANSLATE_MAX_TOKENS)?;
+        run_chat(ai.transport.as_ref(), &ai.ordered_with(user, Profile::Fast), &messages, TRANSLATE_MAX_TOKENS)
+            // A translation that cannot be produced is a missing LABEL, never
+            // an error — the gloss decision still stands and the word renders
+            // plain. The chain's reasons are already in the log.
+            .ok()?;
     Some(TranslateResponse {
         text: chat.text,
         provider: format!("llm:{}", chat.provider),
@@ -876,8 +958,22 @@ pub async fn chat(
     })
     .await
     .map_err(|e| ApiError::internal(format!("ai chat task: {e}")))?;
-    out.map(Json)
-        .ok_or_else(|| ApiError::new(StatusCode::BAD_GATEWAY, "all AI providers failed"))
+    out.map(Json).map_err(|failure| {
+        // 502 with the reasons attached. The alternative — a bare "all AI
+        // providers failed" — is what turned three stale model ids into an
+        // afternoon of reading server warnings.
+        if failure.all_model_errors() {
+            ApiError::new(
+                StatusCode::BAD_GATEWAY,
+                format!(
+                    "no configured model is available — this is a configuration fault, not an outage: {}",
+                    failure.summary()
+                ),
+            )
+        } else {
+            ApiError::new(StatusCode::BAD_GATEWAY, failure.summary())
+        }
+    })
 }
 
 /// Research sources come from the provider's search annotations, not model-written URLs.
@@ -1186,7 +1282,7 @@ mod tests {
             .with_chat("openrouter", Err(500))
             .with_chat("groq", Err(500))
             .with_chat("openai", Err(500));
-        assert!(run_chat(&fake, &chain(), &msgs(), 100).is_none());
+        assert!(run_chat(&fake, &chain(), &msgs(), 100).is_err());
     }
 
     // ── Truncation detection ─────────────────────────────────────────────
@@ -1262,7 +1358,7 @@ mod tests {
         let fake = FakeLlm::new()
             .with_truncated_chat("openrouter", "")
             .with_chat("groq", Ok("complete answer"));
-        assert!(run_chat(&fake, &chain(), &msgs(), 100).is_none());
+        assert!(run_chat(&fake, &chain(), &msgs(), 100).is_err());
         assert_eq!(fake.chat_calls(), vec!["openrouter"], "must not try the next provider");
     }
 
