@@ -71,15 +71,14 @@ export default function SceneSetup({
 
       <section className="flex flex-col gap-3 rounded-card border border-border bg-surface p-4">
         <p className="text-sm text-muted">
-          You'll be dropped into an everyday situation with someone who wants something from you.
-          Speak or type — only in the language you're learning. They'll react like a real person
-          would, which includes not understanding you.
+          You'll be dropped into a situation you might encounter in real life.
+          Imagine your self in the situation and take actions.
         </p>
         {poolSize !== null && (
           <p className="text-sm text-muted">
             {poolSize > 0
               ? `Drawing from ${poolSize} words that are due.`
-              : "Nothing is due right now — the scene will use whatever it can."}
+              : "Nothing is due right now. The scene will use whatever it can."}
           </p>
         )}
       </section>
@@ -96,7 +95,7 @@ export default function SceneSetup({
           <input
             value={request}
             onChange={(e) => setRequest(e.target.value)}
-            placeholder="a pharmacy · something to do with flying · a scene that goes well…"
+            placeholder="at a pharmacy / something to do with flying / a scene that goes well…"
             className="min-h-11 rounded-md border border-border bg-surface px-3 text-[15px] text-text placeholder:text-muted"
           />
         </label>
