@@ -77,7 +77,7 @@ export function buildPlannerPrompt(input: PlannerInput, mode: "new" | "continue"
     // airport with a single official in it is not a plausible airport, and a
     // one-NPC scene cannot do the thing this design rests on: being sent to
     // somebody else, and having to explain yourself twice.
-    `Populate the place. A real airport, clinic or town hall has several people in it: whoever you first speak to, whoever they send you on to, someone else waiting. Two or three characters is normal, ${SOFT_NPC_CAP} is the ceiling, and one is right only when the situation genuinely contains one person — a phone call, a doorstep.`,
+    `Populate the place for realism. A real airport, clinic or town hall has several people in it: whoever you first speak to, whoever they send you on to, someone else waiting. Two or three characters is normal, ${SOFT_NPC_CAP} is the ceiling, and one is right only when the situation genuinely contains one person — a phone call, a doorstep.`,
     JSON_ONLY_RULE,
   );
 
