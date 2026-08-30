@@ -31,17 +31,17 @@ export default function ChatDisclosure({ onAccepted }: { onAccepted(): void }) {
       <div>
         <h1 className="text-xl font-medium text-text">Before your first scene</h1>
         <p className="mt-1 text-sm text-muted">
-          Scene practice works differently from the rest of Savi. Worth thirty seconds.
+          Scene practice works differently from the rest of Savi.
         </p>
       </div>
 
       <section className="flex flex-col gap-4 rounded-card border border-border bg-surface p-4 text-sm">
         <div>
-          <h2 className="font-medium text-text">Your conversations are saved</h2>
+          <h2 className="font-medium text-text">Your conversations are saved in the cloud</h2>
           <p className="mt-1 text-muted">
-            What you and the characters say is stored in your Savi account, so you can pick a scene
-            back up and read what happened. You can delete any scene, and deleting it removes the
-            text too.
+            What you and the characters say is stored in your Savi account, so you can continue a scene
+            on a different device. You can delete any scene, and deleting it removes the
+            transcript too.
           </p>
         </div>
 
@@ -74,7 +74,7 @@ export default function ChatDisclosure({ onAccepted }: { onAccepted(): void }) {
           disabled={busy}
           className="min-h-11 rounded-[10px] bg-accent px-4 text-[15px] font-medium text-accent-ink transition-opacity hover:opacity-90 disabled:opacity-50"
         >
-          {busy ? "Saving…" : "Got it — start a scene"}
+          {busy ? "Saving…" : "Got it"}
         </button>
         <span className="text-xs text-muted">You'll only see this once.</span>
       </div>
