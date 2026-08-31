@@ -53,12 +53,30 @@ function storedBool(key: string, fallback: boolean): boolean {
 
 interface Props {
   episode: LibraryEpisode;
+  /** Render as the fixed bottom MINI BAR instead of the full screen. The
+   *  <audio> element and every tracking hook (playback tracker, engagement
+   *  clock, heard-event stream, drive-reclaim guard, media session) stay
+   *  mounted either way — that persistence is the whole feature: leaving the
+   *  player no longer stops the audio, it shrinks it. */
+  minimized?: boolean;
   onBack(): void;
+  /** Mini bar tap → reopen the full player view. */
+  onExpand?(): void;
+  /** Mini bar ✕ → unload the player entirely (pauses via unmount cleanup). */
+  onDismiss?(): void;
   onSynthesis(): void;
   onTakes?(): void;
 }
 
-export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Props) {
+export default function PlayerView({
+  episode,
+  minimized = false,
+  onBack,
+  onExpand,
+  onDismiss,
+  onSynthesis,
+  onTakes,
+}: Props) {
   const [targetWords, setTargetWords] = useState<TargetWord[]>([]);
   const targetLemmas = new Set(targetWords.map(word => word.lemma));
   const [sidecar, setSidecar] = useState<Sidecar | null>(null);
@@ -432,7 +450,10 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   };
 
   // ── Keyboard navigation (desktop dev convenience) ──────────────────────
+  // Full view only: a minimized player quietly seeking under someone's arrow
+  // keys while they browse Stats would be a haunting, not a convenience.
   useEffect(() => {
+    if (minimized) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement) return;
       if (e.key === "ArrowLeft") {
@@ -448,7 +469,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [goPrev, goNext, togglePlay]);
+  }, [goPrev, goNext, togglePlay, minimized]);
 
   // ── Lock-screen / earbud controls ──────────────────────────────────────
   useEffect(() => {
@@ -494,6 +515,18 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     if (Date.now() - userScrollAtRef.current < USER_SCROLL_HOLD_MS) return;
     lineElsRef.current.get(activeIndex)?.scrollIntoView({ block: "center", behavior: "smooth" });
   }, [activeIndex]);
+
+  // Re-expanding from the mini bar re-renders the transcript from the top;
+  // jump straight to the line that is playing (after the paint that creates
+  // the line elements).
+  useEffect(() => {
+    if (minimized || activeIndex < 0) return;
+    const raf = requestAnimationFrame(() => {
+      lineElsRef.current.get(activeIndex)?.scrollIntoView({ block: "center" });
+    });
+    return () => cancelAnimationFrame(raf);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- expand-only jump
+  }, [minimized]);
 
   const markUserScroll = () => {
     userScrollAtRef.current = Date.now();
@@ -554,8 +587,136 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   };
 
   // ── Render ─────────────────────────────────────────────────────────────
+  // One <audio> element for both shapes: it must never remount when the
+  // player toggles between full-bleed and mini, or playback would restart.
+  const audioEl = (
+      <audio
+        ref={audioRef}
+        src={audioSrc ?? undefined}
+        preload="metadata"
+        onError={() => {
+          // MediaError codes: 1 aborted, 2 network (auth/unreachable),
+          // 3 decode, 4 src-not-supported (load refused). Name the code so a
+          // playback bug report is diagnosable.
+          const me = audioRef.current?.error;
+          const names = ["", "aborted", "network error", "decode error", "source not supported"];
+          setError(
+            `Audio failed to load — ${me ? (names[me.code] ?? `code ${me.code}`) : "unknown"}${
+              me?.message ? ` (${me.message})` : ""
+            }`,
+          );
+        }}
+        onTimeUpdate={handleTimeUpdate}
+        onPlay={() => {
+          setPlaying(true);
+          startClock();
+          holdAudible();
+          if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing";
+        }}
+        onPause={() => {
+          setPlaying(false);
+          stopClock();
+          releaseAudible();
+          sample(); // capture the exact stop position
+          if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
+          const audio = audioRef.current;
+          if (audio && !audio.ended) positions.save(episode.id, audio.currentTime * 1000);
+        }}
+        onEnded={() => {
+          setPlaying(false);
+          stopClock();
+          releaseAudible();
+          if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "none";
+          trackerRef.current?.flush();
+          trackAnalyticsEvent({ event: "episode_playback_completed", properties: { source: episode.source } });
+          // Finished — next open should start fresh, not resume at the credits.
+          positions.clear(episode.id);
+        }}
+        onLoadedMetadata={(e) => {
+          const audio = e.currentTarget;
+          const durMs = audio.duration * 1000;
+          setDurationMs(durMs);
+          // Some browsers reset the rate on load() — reapply (ondoku gotcha).
+          audio.playbackRate = speed;
+          if (pendingSeekRef.current !== null) {
+            // A user seek that arrived before metadata was ready — apply it now.
+            audio.currentTime = pendingSeekRef.current / 1000;
+            pendingSeekRef.current = null;
+          } else if (!restoredRef.current) {
+            // Otherwise resume where this episode was left off (once per mount).
+            restoredRef.current = true;
+            const target = resumePositionMs(positions.load(episode.id), durMs);
+            if (target > 0) {
+              audio.currentTime = target / 1000;
+              setCurrentMs(target);
+            }
+          }
+          updatePositionState();
+        }}
+        onDurationChange={(e) => {
+          if (Number.isFinite(e.currentTarget.duration)) {
+            setDurationMs(e.currentTarget.duration * 1000);
+            updatePositionState();
+          }
+        }}
+      />
+  );
+
+  if (minimized) {
+    return (
+      <>
+        {audioEl}
+        <div className="fixed inset-x-2 bottom-[calc(64px+env(safe-area-inset-bottom))] z-40 md:bottom-3 md:left-[15rem] md:right-3">
+        <div className="relative flex items-center gap-2 overflow-hidden rounded-card border border-border bg-surface/95 px-3 py-2 shadow-lg backdrop-blur">
+          <button
+            type="button"
+            onClick={onExpand}
+            className="flex min-w-0 flex-1 flex-col text-left"
+            aria-label="Open the player"
+          >
+            <span className="truncate text-sm font-medium">{sidecar?.title ?? episode.title}</span>
+            <span className="text-xs tabular-nums text-muted">
+              {formatDuration(currentMs)} / {formatDuration(durationMs)}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={togglePlay}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent text-sm text-accent-ink"
+            aria-label={playing ? "Pause" : "Play"}
+          >
+            {playing ? "❚❚" : "▶"}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              // Pause BEFORE unloading: unmount cleanup saves the position,
+              // but the pause is what stops the sound this same instant.
+              audioRef.current?.pause();
+              onDismiss?.();
+            }}
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted hover:bg-surface-2"
+            aria-label="Close the player"
+          >
+            ✕
+          </button>
+          <span
+            aria-hidden
+            className="absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-accent"
+            style={{
+              width: durationMs > 0 ? `${Math.min(100, (currentMs / durationMs) * 100)}%` : 0,
+            }}
+          />
+          </div>
+        </div>
+      </>
+    );
+  }
+
   return (
-    <div className="screen">
+    <>
+      {audioEl}
+      <div className="screen">
       <header className="topbar">
         <button className="icon-btn" aria-label="Back" onClick={onBack}>
           ‹
@@ -709,76 +870,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         </div>
       </footer>
 
-      <audio
-        ref={audioRef}
-        src={audioSrc ?? undefined}
-        preload="metadata"
-        onError={() => {
-          // MediaError codes: 1 aborted, 2 network (auth/unreachable),
-          // 3 decode, 4 src-not-supported (load refused). Name the code so a
-          // playback bug report is diagnosable.
-          const me = audioRef.current?.error;
-          const names = ["", "aborted", "network error", "decode error", "source not supported"];
-          setError(
-            `Audio failed to load — ${me ? (names[me.code] ?? `code ${me.code}`) : "unknown"}${
-              me?.message ? ` (${me.message})` : ""
-            }`,
-          );
-        }}
-        onTimeUpdate={handleTimeUpdate}
-        onPlay={() => {
-          setPlaying(true);
-          startClock();
-          holdAudible();
-          if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing";
-        }}
-        onPause={() => {
-          setPlaying(false);
-          stopClock();
-          releaseAudible();
-          sample(); // capture the exact stop position
-          if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
-          const audio = audioRef.current;
-          if (audio && !audio.ended) positions.save(episode.id, audio.currentTime * 1000);
-        }}
-        onEnded={() => {
-          setPlaying(false);
-          stopClock();
-          releaseAudible();
-          if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "none";
-          trackerRef.current?.flush();
-          trackAnalyticsEvent({ event: "episode_playback_completed", properties: { source: episode.source } });
-          // Finished — next open should start fresh, not resume at the credits.
-          positions.clear(episode.id);
-        }}
-        onLoadedMetadata={(e) => {
-          const audio = e.currentTarget;
-          const durMs = audio.duration * 1000;
-          setDurationMs(durMs);
-          // Some browsers reset the rate on load() — reapply (ondoku gotcha).
-          audio.playbackRate = speed;
-          if (pendingSeekRef.current !== null) {
-            // A user seek that arrived before metadata was ready — apply it now.
-            audio.currentTime = pendingSeekRef.current / 1000;
-            pendingSeekRef.current = null;
-          } else if (!restoredRef.current) {
-            // Otherwise resume where this episode was left off (once per mount).
-            restoredRef.current = true;
-            const target = resumePositionMs(positions.load(episode.id), durMs);
-            if (target > 0) {
-              audio.currentTime = target / 1000;
-              setCurrentMs(target);
-            }
-          }
-          updatePositionState();
-        }}
-        onDurationChange={(e) => {
-          if (Number.isFinite(e.currentTarget.duration)) {
-            setDurationMs(e.currentTarget.duration * 1000);
-            updatePositionState();
-          }
-        }}
-      />
-    </div>
+      </div>
+    </>
   );
 }

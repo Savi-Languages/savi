@@ -7,6 +7,7 @@ import { useAppLang } from "./lib/appLang";
 import { resetAudioSync } from "./lib/audioSyncSettings";
 import { drainSoon, drive } from "./lib/instances";
 import { goBack, isEpisodeView, navigate, resetRoute, useRoute } from "./lib/navigation";
+import { clearNowPlaying, setNowPlaying, useNowPlaying } from "./lib/nowPlaying";
 import AppShell from "./views/AppShell";
 import EpisodeList from "./views/EpisodeList";
 import MediaPage from "./views/MediaPage";
@@ -30,6 +31,7 @@ interface Props {
 export default function App({ onSignOut, openExternal }: Props = {}) {
   const route = useRoute();
   const lang = useAppLang();
+  const playing = useNowPlaying();
 
   // Drain anything queued from a previous offline session, and again
   // whenever connectivity returns.
@@ -48,47 +50,107 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
   // The roaming audio-sync setting is loaded by <AuthGate> right after it sets
   // the auth token (loading here would race the token — see AuthGate). On
   // unmount (sign-out) drop the in-memory Drive token, reset the cached
-  // setting, and return to the landing route so the next user doesn't open
-  // inside the previous one's episode. The cloud row survives, so signing back
-  // in restores the setting.
+  // setting, unload the persistent player (its unmount pauses the audio), and
+  // return to the landing route so the next user doesn't open inside the
+  // previous one's episode. The cloud row survives, so signing back in
+  // restores the setting.
   useEffect(() => {
     return () => {
       drive.clearToken();
       resetAnkiKnowledgeStatus();
       resetAudioSync();
+      clearNowPlaying();
       resetRoute();
     };
   }, []);
 
-  // Episode drill-downs are full-bleed: they own the viewport, their own back
-  // affordance, and (for the player) a media session. Rendering them outside
-  // the shell is what lets these pre-SV-22 views stay untouched.
-  if (isEpisodeView(route)) {
-    const { episode, view, showKey } = route;
-    return (
-      <div className="app">
-        {/* The player stays mounted underneath the synthesis overlay so audio
-            keeps playing while the report is open. */}
-        {(view === "player" || view === "synthesis") && (
-          <PlayerView
-            key={episode.id}
-            episode={episode}
-            onBack={goBack}
-            onSynthesis={() => navigate({ page: "relisten", episode, view: "synthesis", showKey })}
-            onTakes={() => navigate({ page: "relisten", episode, view: "takes", showKey })}
-          />
-        )}
-        {view === "synthesis" && <SynthesisView episode={episode} onBack={goBack} />}
-        {view === "takes" && <TakesView episode={episode} onBack={goBack} />}
-      </div>
-    );
-  }
+  // Whatever navigates a player (or its synthesis overlay) into view loads
+  // that episode into the persistent player. Derived from the route rather
+  // than threaded through every call site, so a future "jump to episode" link
+  // from Stats can never forget to. Takes is deliberately excluded — it is an
+  // episode view that does not imply playback.
+  const routeEpisode = isEpisodeView(route) ? route : null;
+  const routeWantsPlayer =
+    routeEpisode !== null &&
+    (routeEpisode.view === "player" || routeEpisode.view === "synthesis");
+  useEffect(() => {
+    if (routeEpisode && routeWantsPlayer) {
+      setNowPlaying(routeEpisode.episode, routeEpisode.showKey);
+    }
+  }, [routeEpisode, routeWantsPlayer]);
 
+  // The persistent player (audio keeps playing when you leave — the move the
+  // synthesis overlay always made, generalized to every route): mounted while
+  // an episode is loaded, full-bleed on its own view, a mini bar everywhere
+  // else. Keyed on the episode so loading a DIFFERENT one remounts — which is
+  // exactly what stops the old audio and starts the new.
+  const playerIsFullBleed =
+    playing !== null &&
+    routeEpisode !== null &&
+    routeWantsPlayer &&
+    routeEpisode.episode.id === playing.episode.id;
+  const player = playing !== null && (
+    <PlayerView
+      key={playing.episode.id}
+      episode={playing.episode}
+      minimized={!playerIsFullBleed}
+      onBack={goBack}
+      onExpand={() =>
+        navigate({
+          page: "relisten",
+          episode: playing.episode,
+          view: "player",
+          showKey: playing.showKey,
+        })
+      }
+      onDismiss={clearNowPlaying}
+      onSynthesis={() =>
+        navigate({
+          page: "relisten",
+          episode: playing.episode,
+          view: "synthesis",
+          showKey: playing.showKey,
+        })
+      }
+      onTakes={() =>
+        navigate({
+          page: "relisten",
+          episode: playing.episode,
+          view: "takes",
+          showKey: playing.showKey,
+        })
+      }
+    />
+  );
+
+  // ONE stable return for every route. The wrapper div and the player's
+  // child position in it never change, which is what keeps <PlayerView> — and
+  // its <audio> element — MOUNTED across navigation. Two returns with the
+  // player in different positions looked equivalent and wasn't: React tore
+  // the player down at the route boundary, audio died on "back", and the
+  // resume-position restore made it look almost right. The wrapper is `.app`
+  // (the sizing context .screen needs) on episode views and display:contents
+  // under the shell, where AppShell sizes itself.
+  //
+  // Episode drill-downs stay full-bleed with their own back affordance; the
+  // player is outside <AppShell>'s ErrorBoundary on purpose — a page crash
+  // must never unmount it mid-listen.
   return (
-    // Remount the shell when its top-level destination changes. WKWebView can
-    // otherwise retain the previous button's painted selected state while the
-    // destination content has already changed.
-    <AppShell key={route.page} route={route}>
+    <div
+      className={routeEpisode ? "app" : undefined}
+      style={routeEpisode ? undefined : { display: "contents" }}
+    >
+      {player}
+      {routeEpisode?.view === "synthesis" && (
+        <SynthesisView episode={routeEpisode.episode} onBack={goBack} />
+      )}
+      {routeEpisode?.view === "takes" && (
+        <TakesView episode={routeEpisode.episode} onBack={goBack} />
+      )}
+      {routeEpisode === null && (
+        // Remount the shell on a tab change to clear WKWebView's stale selected
+        // state, while keeping the persistent player mounted outside it.
+        <AppShell key={route.page} route={route}>
       {route.page === "relisten" &&
         ("showKey" in route ? (
           <EpisodeList
@@ -111,6 +173,8 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
       {route.page === "settings" && (
         <SettingsPage onSignOut={onSignOut} openExternal={openExternal} />
       )}
-    </AppShell>
+        </AppShell>
+      )}
+    </div>
   );
 }
