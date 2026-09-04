@@ -54,6 +54,17 @@ Add to the corpus what selection needs and the simulation does not:
 - **POS** from the analyzer — interjections, onomatopoeia and fillers are
   filtered before scoring (the proper-noun seam already handles names).
 
+**Where it is built — the decision.** The deck lives in the cloud; a
+captured episode's subtitles live on the daemon and never reach the cloud
+(transcript tier). Either the daemon builds the profile and posts an
+aggregate (counts are harmless; *example cues* are transcript snippets, so
+they ride the snippet toggle), or the cloud fetches the episode's subtitles
+from OpenSubtitles by `(tmdb_id, season, episode)` — the path the simulation
+already takes. **v1 takes the OpenSubtitles path**: nothing new crosses the
+boundary, and it covers episodes never captured. Episodes with no TMDB
+resolution or no OpenSubtitles file get no targets in v1; captured-track
+profiles are a follow-up gated on the snippet toggle.
+
 This is the expensive part, and it is shared: a thousand learners of one show
 cost one profile. Privacy: a lemma-count table is an aggregate with no
 sentences in it; the example cue is a single subtitle line of a published
@@ -91,6 +102,11 @@ score(L, E) = benefit(L, E) · usefulness(L) · imminence(L)
   decays by how many episodes away the next occurrence is (a word that is
   in tonight's and tomorrow's episode is worth more than one in the finale).
 
+**Defaults** (constants to tune, not magic): `usefulness` by frequency band
+1 → 1.0, 2 → 0.9, 3 → 0.8, 4 → 0.7, 5 → 0.6, off-list → 0.4;
+`imminence(L) = 0.7^k` with `k` = episodes until the next occurrence (0 for
+this episode; 1 everywhere in M1); candidates 40; list 12 (min 8, max 15).
+
 Exclusions are the simulation's exactly: proper nouns (both seams), and the
 analyzer's non-reportable tokens. `known_lemmas` uses the same
 `MATURE_STABILITY_DAYS` line the rest of savi calls Known.
@@ -113,9 +129,11 @@ coverage — "knows 640 of the 900 commonest") and the show's genre:
 > a one-line reason, a gloss *in this episode's sense*, and a reading.
 
 Output is JSON, validated, and **cached** under
-`(user, episode profile hash, deck version)`. The deck version is the
-`lemma_state` fold version, so a review session invalidates the list only
-when knowledge actually changed. Rules-only fallback (top-12 by score with
+`(user, episode profile hash, deck version)`, where
+`deck version = "{PROJECTION_VERSION}:{max_seq}"` — `lemma_state.rs`'s
+existing code-version constant plus the user's ingest cursor (what
+`POST /v2/events` returns). Any new event invalidates the pick; a code
+change invalidates every pick. Rules-only fallback (top-12 by score with
 dictionary glosses) when the AI is unavailable — the same `unavailable`
 posture the hover popup and study panel already use, and the same
 "never cache a failure" rule.
@@ -132,10 +150,14 @@ watchlist, never on the hover path. Nothing per word, nothing per hover.
   can be dismissed ("I know this" / "not this one" — both are events, below).
   Lives in the extension (a card over the player before playback, opt-in
   per show) and in the re-listen episode view.
-- **During** — target words get their own highlight in the subtitle overlay
-  (the transcript already colours by known-status; targets are a fourth
-  class). Noticing is the mechanism: when the word is spoken, the learner is
-  primed to catch it, and the hover popup already gives the meaning.
+- **During** — target words get their own highlight in the subtitle overlay.
+  Note the overlay renders cues as plain text today (the hover box is drawn
+  on demand from a caret hit-test), so this is a **decoration pass** —
+  tokenize the cue through the already-cached tokenizer and wrap target
+  tokens — not a CSS class; the re-listen transcript, which does colour by
+  status, gets the class. Noticing is the mechanism: when the word is spoken,
+  the learner is primed to catch it, and the hover popup already gives the
+  meaning.
 - **After** — targets the learner actually **heard** (a heard encounter
   exists for the line) are mined automatically through `savi-mine-line`,
   with that line, its audio and screenshot — the card writes itself. Targets
@@ -156,6 +178,10 @@ appended, client-UUID and idempotent like everything else:
   `known` is a strong signal and applies the same treatment as a manual
   mark-known; `not-this` suppresses the lemma for this show only.
 
+Both ride the existing **`actions` stream** as new `ActionKind`s
+(`target_accepted`, `target_dismissed_known`, `target_dismissed_not_this`)
+with `source = "episode:{tmdb_id}:S{s}E{e}"` — a new *kind* touches nothing
+in the outbox, the drain, or ingest; a new *stream* would touch all three.
 Both feed the fold: a dismissal-as-known adjusts the deck (and therefore every
 later score), a `not-this` is a per-show suppression list read at selection.
 No in-place mutation anywhere.
@@ -163,7 +189,8 @@ No in-place mutation anywhere.
 ### API sketch
 
 ```text
-GET  /v2/episodes/{id}/targets?lang=ja            → { profileHash, deckVersion,
+GET  /v2/episodes/{tmdb_id}/{season}/{episode}/targets?lang=ja
+                                                   → { profileHash, deckVersion,
                                                       targets: [{ lemma, reading, gloss,
                                                       reason, count, firstAtMs, exampleCue,
                                                       band, supersense, score }],
@@ -173,6 +200,8 @@ GET  /v2/shows/{tmdb_id}/season/{n}/targets         → per-episode lists with
                                                       imminence across the season
 ```
 
+Episode identity is the TMDB triple in v1 (captured platform ids resolve to
+it through the watched-show mapping the show selector already keeps).
 The daemon relays `GET …/targets` for the extension exactly as it relays the
 other cloud reads (it holds no cloud credential; the account JWT rides the
 `X-Savi-Account` header per the auth decision doc).
