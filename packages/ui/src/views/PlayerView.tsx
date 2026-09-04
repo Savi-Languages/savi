@@ -784,8 +784,13 @@ export default function PlayerView({
         {audioEl}
         <div
           className={
-            "fixed inset-x-2 bottom-[calc(64px+env(safe-area-inset-bottom))] z-40 md:bottom-3 md:right-3 " +
-            (withSidebar ? "md:left-[15rem]" : "md:left-2")
+            // Under the shell the bar clears the bottom tab bar; on the
+            // sidebar-less episode views there is no tab bar, so it hugs the
+            // bottom edge instead of floating over the preview's controls.
+            "fixed inset-x-2 z-40 md:bottom-3 md:right-3 " +
+            (withSidebar
+              ? "bottom-[calc(64px+env(safe-area-inset-bottom))] md:left-[15rem]"
+              : "bottom-[calc(8px+env(safe-area-inset-bottom))] md:left-2")
           }
         >
         <div className="relative flex items-center gap-2 overflow-hidden rounded-card border border-border bg-surface/95 px-3 py-2 shadow-lg backdrop-blur">
@@ -964,7 +969,7 @@ export default function PlayerView({
 
       <footer
         className="controls"
-        style={footerInset ? { marginBottom: "calc(64px + env(safe-area-inset-bottom))" } : undefined}
+        style={footerInset ? { marginBottom: "calc(72px + env(safe-area-inset-bottom))" } : undefined}
       >
         <div className="seek-row">
           <span>{formatDuration(currentMs)}</span>
