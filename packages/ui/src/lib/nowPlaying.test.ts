@@ -51,3 +51,21 @@ describe("nowPlaying store", () => {
     un();
   });
 });
+
+describe("takeover autoplay flag", () => {
+  it("a takeover carries autoplay; re-loading the same episode without it drops the flag", () => {
+    const listener = vi.fn();
+    const un = subscribeNowPlaying(listener);
+    setNowPlaying(ep("a"), "s", { autoplay: true });
+    expect(getNowPlaying()?.autoplay).toBe(true);
+    // Plain re-load of the same episode (a route re-run) is a real change
+    // here — the flag clears — so it emits exactly once.
+    setNowPlaying(ep("a"), "s");
+    expect(getNowPlaying()?.autoplay).toBe(false);
+    expect(listener).toHaveBeenCalledTimes(2);
+    // And an identical re-load stays silent.
+    setNowPlaying(ep("a"), "s");
+    expect(listener).toHaveBeenCalledTimes(2);
+    un();
+  });
+});

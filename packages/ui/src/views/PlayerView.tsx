@@ -92,6 +92,23 @@ interface Props {
   /** The show-grid key this episode was opened under (`nowPlaying.showKey`) —
    *  lets the lock screen reuse the SAME poster cache the grid populated. */
   showKey?: string;
+  /** PREVIEW: render the transcript and controls but claim NO audio — no
+   *  source is resolved, nothing is persisted, and the media session is left
+   *  to whoever is actually playing. ▶ calls `onPlayRequest` instead, which
+   *  is how a different episode takes playback over: opening one to read it
+   *  must never stop the one you are listening to. */
+  preview?: boolean;
+  /** Preview only: the user pressed ▶ — hand ownership over. */
+  onPlayRequest?(): void;
+  /** Start playing as soon as the audio can (a takeover from preview — the
+   *  press already happened, don't ask for another). */
+  autoplay?: boolean;
+  /** Leave room under the controls for another episode's mini bar (a preview
+   *  rendered while the owner plays). */
+  footerInset?: boolean;
+  /** The mini bar sits beside the shell's sidebar on wide viewports; on the
+   *  sidebar-less episode views it spans the width instead. */
+  withSidebar?: boolean;
   onBack(): void;
   /** Mini bar tap → reopen the full player view. */
   onExpand?(): void;
@@ -106,6 +123,11 @@ export default function PlayerView({
   minimized = false,
   reviewActive = false,
   showKey,
+  preview = false,
+  onPlayRequest,
+  autoplay = false,
+  footerInset = false,
+  withSidebar = false,
   onBack,
   onExpand,
   onDismiss,
@@ -207,6 +229,7 @@ export default function PlayerView({
   // URL, or (no SW) a blob URL that must be revoked on unmount.
   const [audioSrc, setAudioSrc] = useState<string | null>(null);
   useEffect(() => {
+    if (preview) return; // no audio claimed — and no download for nothing
     let revoke: (() => void) | undefined;
     let cancelled = false;
     resolveAudioUrl(episode)
@@ -225,7 +248,7 @@ export default function PlayerView({
       cancelled = true;
       revoke?.();
     };
-  }, [episode]);
+  }, [episode, preview]);
 
   // ── Sidecar + playback tracker ─────────────────────────────────────────
   useEffect(() => {
@@ -414,6 +437,7 @@ export default function PlayerView({
   // run on a hard browser refresh — exactly the case to cover — hence the
   // pagehide + visibilitychange listeners.
   useEffect(() => {
+    if (preview) return; // nothing played, nothing to remember
     const persist = () => {
       const audio = audioRef.current;
       if (audio && !audio.ended) positions.save(episode.id, audio.currentTime * 1000);
@@ -428,7 +452,7 @@ export default function PlayerView({
       window.removeEventListener("pagehide", persist);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [episode.id]);
+  }, [episode.id, preview]);
 
   // ── Controls ───────────────────────────────────────────────────────────
   const seekToMs = useCallback(
@@ -461,6 +485,10 @@ export default function PlayerView({
   }, [seekToMs]);
 
   const togglePlay = useCallback(() => {
+    if (preview) {
+      onPlayRequest?.();
+      return;
+    }
     const audio = audioRef.current;
     if (!audio) return;
     if (audio.paused)
@@ -472,7 +500,18 @@ export default function PlayerView({
         setError(`Playback failed — ${detail}`);
       });
     else audio.pause();
-  }, []);
+  }, [preview, onPlayRequest]);
+
+  // Autoplay (a takeover from preview): the element usually isn't loaded yet
+  // when the flag arrives, so onLoadedMetadata does the real start; this
+  // covers the flag flipping on an already-loaded element.
+  useEffect(() => {
+    if (!autoplay) return;
+    const audio = audioRef.current;
+    if (audio && audio.readyState >= 1 && audio.paused) {
+      void audio.play().catch(() => {});
+    }
+  }, [autoplay]);
 
   const cycleSpeed = () =>
     setSpeed((s) => SPEEDS[(SPEEDS.indexOf(s) + 1) % SPEEDS.length]);
@@ -529,7 +568,7 @@ export default function PlayerView({
 
   // ── Lock-screen / earbud controls ──────────────────────────────────────
   useEffect(() => {
-    if (!("mediaSession" in navigator)) return;
+    if (preview || !("mediaSession" in navigator)) return;
     navigator.mediaSession.metadata = new MediaMetadata(
       nowPlayingMeta({
         episodeTitle: episode.title,
@@ -724,6 +763,11 @@ export default function PlayerView({
             }
           }
           updatePositionState();
+          if (autoplay && audio.paused) {
+            // The takeover's ▶ press is the user gesture; a failure here is
+            // the platform's autoplay policy, and the ▶ button still works.
+            void audio.play().catch(() => {});
+          }
         }}
         onDurationChange={(e) => {
           if (Number.isFinite(e.currentTarget.duration)) {
@@ -738,7 +782,12 @@ export default function PlayerView({
     return (
       <>
         {audioEl}
-        <div className="fixed inset-x-2 bottom-[calc(64px+env(safe-area-inset-bottom))] z-40 md:bottom-3 md:left-[15rem] md:right-3">
+        <div
+          className={
+            "fixed inset-x-2 bottom-[calc(64px+env(safe-area-inset-bottom))] z-40 md:bottom-3 md:right-3 " +
+            (withSidebar ? "md:left-[15rem]" : "md:left-2")
+          }
+        >
         <div className="relative flex items-center gap-2 overflow-hidden rounded-card border border-border bg-surface/95 px-3 py-2 shadow-lg backdrop-blur">
           <button
             type="button"
@@ -913,7 +962,10 @@ export default function PlayerView({
         </div>
       )}
 
-      <footer className="controls">
+      <footer
+        className="controls"
+        style={footerInset ? { marginBottom: "calc(64px + env(safe-area-inset-bottom))" } : undefined}
+      >
         <div className="seek-row">
           <span>{formatDuration(currentMs)}</span>
           <input

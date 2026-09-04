@@ -64,62 +64,115 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
     };
   }, []);
 
-  // Whatever navigates a player (or its synthesis overlay) into view loads
-  // that episode into the persistent player. Derived from the route rather
-  // than threaded through every call site, so a future "jump to episode" link
-  // from Stats can never forget to. Takes is deliberately excluded — it is an
-  // episode view that does not imply playback.
+  // The episode ON SCREEN and the episode that OWNS THE AUDIO are different
+  // things. Navigating a player (or its synthesis overlay) into view only
+  // loads that episode into the persistent player when nothing is loaded yet;
+  // while something else is playing, the newly opened episode is a PREVIEW
+  // (transcript + controls, no audio claimed) and ownership transfers only
+  // when ▶ is pressed on it. Opening an episode to read it must never stop
+  // what you were listening to. Takes is excluded outright — an episode view
+  // that does not imply playback.
   const routeEpisode = isEpisodeView(route) ? route : null;
   const routeWantsPlayer =
     routeEpisode !== null &&
     (routeEpisode.view === "player" || routeEpisode.view === "synthesis");
   useEffect(() => {
-    if (routeEpisode && routeWantsPlayer) {
+    if (playing === null && routeEpisode && routeWantsPlayer) {
       setNowPlaying(routeEpisode.episode, routeEpisode.showKey);
     }
-  }, [routeEpisode, routeWantsPlayer]);
+  }, [playing, routeEpisode, routeWantsPlayer]);
+
+  // The owner as rendered THIS frame: the store's, or — for the one render
+  // before the effect above lands — the route's episode itself, so the first
+  // open mounts the real player at once (keyed on the same id, so the store
+  // catching up is not a remount) instead of flashing a preview first.
+  const owner =
+    playing ??
+    (routeEpisode && routeWantsPlayer
+      ? { episode: routeEpisode.episode, showKey: routeEpisode.showKey }
+      : null);
+  const ownerOnScreen =
+    owner !== null &&
+    routeEpisode !== null &&
+    routeWantsPlayer &&
+    routeEpisode.episode.id === owner.episode.id;
+  // A different episode's player view while the owner plays: preview it.
+  const previewEpisode =
+    owner !== null && routeEpisode !== null && routeWantsPlayer && !ownerOnScreen
+      ? routeEpisode
+      : null;
 
   // The persistent player (audio keeps playing when you leave — the move the
   // synthesis overlay always made, generalized to every route): mounted while
   // an episode is loaded, full-bleed on its own view, a mini bar everywhere
-  // else. Keyed on the episode so loading a DIFFERENT one remounts — which is
-  // exactly what stops the old audio and starts the new.
-  const playerIsFullBleed =
-    playing !== null &&
-    routeEpisode !== null &&
-    routeWantsPlayer &&
-    routeEpisode.episode.id === playing.episode.id;
-  const player = playing !== null && (
+  // else. Keyed on the episode so a takeover remounts — which is exactly what
+  // stops the old audio and starts the new.
+  const player = owner !== null && (
     <PlayerView
-      key={playing.episode.id}
-      episode={playing.episode}
-      showKey={playing.showKey}
-      minimized={!playerIsFullBleed}
+      key={owner.episode.id}
+      episode={owner.episode}
+      showKey={owner.showKey}
+      minimized={!ownerOnScreen}
+      autoplay={owner.autoplay === true}
+      withSidebar={routeEpisode === null}
       reviewActive={route.page === "review"}
       onBack={goBack}
       onExpand={() =>
         navigate({
           page: "relisten",
-          episode: playing.episode,
+          episode: owner.episode,
           view: "player",
-          showKey: playing.showKey,
+          showKey: owner.showKey,
         })
       }
       onDismiss={clearNowPlaying}
       onSynthesis={() =>
         navigate({
           page: "relisten",
-          episode: playing.episode,
+          episode: owner.episode,
           view: "synthesis",
-          showKey: playing.showKey,
+          showKey: owner.showKey,
         })
       }
       onTakes={() =>
         navigate({
           page: "relisten",
-          episode: playing.episode,
+          episode: owner.episode,
           view: "takes",
-          showKey: playing.showKey,
+          showKey: owner.showKey,
+        })
+      }
+    />
+  );
+
+  // The preview: a second PlayerView with no audio of its own. Its ▶ hands
+  // ownership over (with autoplay, so the press it just got is honoured),
+  // at which point this instance unmounts and the owner remounts as it.
+  const preview = previewEpisode !== null && (
+    <PlayerView
+      key={`preview:${previewEpisode.episode.id}`}
+      episode={previewEpisode.episode}
+      showKey={previewEpisode.showKey}
+      preview
+      footerInset
+      onPlayRequest={() =>
+        setNowPlaying(previewEpisode.episode, previewEpisode.showKey, { autoplay: true })
+      }
+      onBack={goBack}
+      onSynthesis={() =>
+        navigate({
+          page: "relisten",
+          episode: previewEpisode.episode,
+          view: "synthesis",
+          showKey: previewEpisode.showKey,
+        })
+      }
+      onTakes={() =>
+        navigate({
+          page: "relisten",
+          episode: previewEpisode.episode,
+          view: "takes",
+          showKey: previewEpisode.showKey,
         })
       }
     />
@@ -143,6 +196,7 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
       style={routeEpisode ? undefined : { display: "contents" }}
     >
       {player}
+      {preview}
       {routeEpisode?.view === "synthesis" && (
         <SynthesisView episode={routeEpisode.episode} onBack={goBack} />
       )}
