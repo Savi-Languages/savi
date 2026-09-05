@@ -1,17 +1,20 @@
 import { useMemo, useState } from 'react';
+import NetflixAiReview, { type NetflixAiReviewProps } from './NetflixAiReview';
 import { groupNetflixRows, type NetflixPreviewRow } from '../lib/netflixPreview';
 import type { ImportStatus } from '../lib/netflixImport';
 
 const labels: Record<ImportStatus, string> = { ready: 'Ready', queued: 'Queued for sync', 'future-date': 'Future viewing date', 'needs-match': 'Needs a match', 'needs-runtime': 'Needs runtime', 'already-imported': 'Already imported', 'already-captured': 'Already captured', 'needs-capture-match': 'Possible captured watch' };
 interface Props {
   rows: NetflixPreviewRow[]; busy: boolean;
+  onSuggest?: NetflixAiReviewProps['onSuggest'];
+  onApplySuggestions?: NetflixAiReviewProps['onApply'];
   onMatch: (index: number) => void;
   onRuntime: (index: number, minutes: number) => void;
   onRuntimeBatch: (indices: number[], minutes: number) => void;
   onSkip: (index: number, skip: boolean) => void;
   onOverrideCapture: (index: number, override: boolean) => void;
 }
-export default function NetflixImportPreview({ rows, busy, onMatch, onRuntime, onRuntimeBatch, onSkip, onOverrideCapture }: Props) {
+export default function NetflixImportPreview({ rows, busy, onMatch, onRuntime, onRuntimeBatch, onSkip, onOverrideCapture, onSuggest, onApplySuggestions }: Props) {
   const groups = useMemo(() => groupNetflixRows(rows), [rows]);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [filter, setFilter] = useState('');
@@ -36,6 +39,9 @@ export default function NetflixImportPreview({ rows, busy, onMatch, onRuntime, o
           <span className="min-w-0 flex-1"><span className="block font-medium">{group.title}</span><span className="block text-xs text-muted">{group.entries.length} viewing record{group.entries.length === 1 ? '' : 's'}{group.mediaType === 'movie' ? ' · Film' : ''}</span></span>
           <span className="flex flex-wrap justify-end gap-x-3 gap-y-1 text-xs">{group.needsReview > 0 && <span className="text-accent">{group.needsReview} need review</span>}{group.ready > 0 && <span>{group.ready} ready</span>}{group.imported > 0 && <span className="text-muted">{group.imported} imported</span>}{group.skipped > 0 && <span className="text-muted">{group.skipped} skipped</span>}</span>
         </button>
+        {open && onSuggest && onApplySuggestions && group.entries.some(e => !e.value.skip && e.value.status === 'needs-match') && <NetflixAiReview
+          key={JSON.stringify(group.entries.map(e => [e.index, e.value.status, e.value.skip, e.value.identity]))}
+          group={group} busy={busy} onSuggest={onSuggest} onApply={onApplySuggestions} />}
         {open && missingRuntime.length > 1 && <div className="flex flex-col gap-2 border-t border-border p-3 text-sm">
           <p className="text-muted">Use one estimate for the missing runtimes if these episodes are approximately the same length. Existing runtimes are kept.</p>
           <div className="flex flex-wrap items-end gap-3"><label className="flex flex-col gap-1">Estimate per episode (minutes)<input type="number" min={1} max={1440} disabled={busy} className={`${input} w-32`} value={estimates[group.key] ?? ''} onChange={e => setEstimates(prev => ({ ...prev, [group.key]: e.target.value }))} /></label>

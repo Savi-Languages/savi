@@ -1,3 +1,4 @@
+import { createNetflixAi } from "../lib/netflixAi";
 import NetflixImportPreview from "./NetflixImportPreview";
 import type { NetflixPreviewRow as PreviewRow } from "../lib/netflixPreview";
 import { createNetflixResolver } from "../lib/netflixResolver";
@@ -28,12 +29,14 @@ export default function NetflixImportSection() {
   const [status, setStatus] = useState("");
   const [matching, setMatching] = useState<number | null>(null);
   const revision = useRef(0);
-  const reset = () => { revision.current++; setRows([]); setOptions(null); setMatching(null); setStatus(""); setErrors([]); };
+  const ai = useRef<ReturnType<typeof createNetflixAi> | null>(null);
+  const reset = () => { revision.current++; ai.current = null; setRows([]); setOptions(null); setMatching(null); setStatus(""); setErrors([]); };
   const input = "min-h-11 rounded-[10px] border border-border bg-surface-2 px-3 text-text";
   const optionsNow = (): ImportOptions => ({ account: importAccount(api.token), profile, lang, timeZone: zone, now: Date.now() });
 
   const preview = async () => {
     const generation = ++revision.current;
+    ai.current = null;
     setBusy(true); setErrors([]); setStatus("Checking viewing history…"); setRows([]);
     try {
       const opts = optionsNow();
@@ -62,7 +65,7 @@ export default function NetflixImportSection() {
       const cache = new Map<string, Promise<unknown>>();
       const cachedApi = { getJson<T,>(path: string): Promise<T> {
         if (generation !== revision.current) return Promise.reject(new Error("Preview changed"));
-        if (!cache.has(path)) cache.set(path, api.getJson(path));
+        if (!cache.has(path)) cache.set(path, api.getJson(path).catch(error => { cache.delete(path); throw error; }));
         return cache.get(path) as Promise<T>;
       } };
       if (daemonApi.hasBaseUrl) {
@@ -94,6 +97,11 @@ export default function NetflixImportSection() {
       }
       if (generation !== revision.current) return;
       if (importAccount(api.token) !== opts.account) throw new Error("Account changed. Preview the file again.");
+      const ensureCurrent = () => { if (generation !== revision.current || importAccount(api.token) !== opts.account) throw new Error("Account or file changed. Preview the file again."); };
+      ai.current = createNetflixAi({
+        getJson: async <T,>(path: string) => { ensureCurrent(); const result = await cachedApi.getJson<T>(path); ensureCurrent(); return result; },
+        postJson: async <T,>(path: string, body: unknown) => { ensureCurrent(); const result = await api.postJson<T>(path, body); ensureCurrent(); return result; },
+      });
       setRows(result); setHistory(events); setCaptureMap(map); setOptions(opts);
       setErrors(parsed.errors.map(e => `Row ${e.line}: ${e.message}`));
       setStatus(`${result.length} viewing records checked. Review matches and runtime estimates before importing.${unavailable ? ` Metadata was unavailable for ${unavailable} records; preview again to retry those lookups.` : ""}`);
@@ -153,7 +161,14 @@ export default function NetflixImportSection() {
     </fieldset>
     {status && <p role="status" className="text-sm text-muted">{status}</p>}
     {errors.length > 0 && <div role="alert" className="text-sm text-muted">{errors.slice(0, 10).map((e, i) => <p key={i}>{e}</p>)}{errors.length > 10 && <p>{errors.length - 10} more invalid rows</p>}</div>}
-    {rows.length > 0 && <><NetflixImportPreview rows={rows} busy={busy} onMatch={setMatching}
+    {rows.length > 0 && <><NetflixImportPreview key={revision.current} rows={rows} busy={busy} onMatch={setMatching}
+      onSuggest={async group => {
+        const generation = revision.current;
+        const ensureCurrent = () => { if (!options || generation !== revision.current || importAccount(api.token) !== options.account) throw new Error("Account or file changed. Preview the file again."); };
+        ensureCurrent(); if (!ai.current) throw new Error("Preview the file again.");
+        const result = await ai.current(group); ensureCurrent(); return result;
+      }}
+      onApplySuggestions={suggestions => updateIdentities(suggestions.filter(s => rows[s.index]?.status === 'needs-match' && !rows[s.index]?.skip))}
       onRuntime={(index, minutes) => { const identity = rows[index].identity; if (identity) void updateIdentity(index, { ...identity, runtimeMinutes: minutes }); }}
       onRuntimeBatch={(indices, minutes) => { void updateIdentities(indices.flatMap(index => {
         const r = rows[index];

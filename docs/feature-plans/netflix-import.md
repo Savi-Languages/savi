@@ -73,3 +73,25 @@ recover which remake or audio language was watched from Title/Date alone.
 Use catalog/broadcaster data for runtime or an explicitly labeled estimate,
 not an invented AI duration. AI-assisted matching is a proposed follow-up, not
 part of this UI change.
+
+
+## AI-assisted catalog review (2026-09-05)
+
+User approved the follow-up. Reuse authenticated POST `/v2/ai/chat` with the
+existing server provider keys and quality profile. No route, schema, or key
+storage changes. Query at most five catalog titles and eight seasons per title;
+limit each show request to 100 unmatched rows, 400 candidates, 60 KB of input,
+and 4,000 output tokens. Send titles and catalog candidates, excluding account,
+profile, viewing dates, and already-resolved records. Apply viewing-date filters
+locally. Successful requests are cached for the current preview; failures retry.
+
+The model may propose only supplied catalog identities. Runtime is read from the
+catalog. Invalid IDs, unknown/repeated row indexes, conflicting repeated-title
+choices, truncated answers, and ambiguous numbered episodes are rejected.
+Suggestions show episode evidence and checkboxes in each expanded show. Applying
+selected matches saves normal identity settings; importing remains a separate
+action. Account/file changes invalidate requests; row edits discard stale panels.
+
+Verification covers response validation, request caching/retry, review before
+apply, busy controls, and changes while a request is in flight. Desktop testing
+uses the existing local test backend, preserving its imported viewing history.

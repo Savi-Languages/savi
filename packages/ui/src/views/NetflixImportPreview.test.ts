@@ -39,3 +39,17 @@ it('applies a runtime estimate only to missing-runtime episodes in the expanded 
   fireEvent.click(screen.getByRole('button', { name: 'Apply estimate to 2 episodes' }));
   expect(onRuntimeBatch).toHaveBeenCalledWith([1, 2], 20);
 });
+it('discards AI suggestions when a row is skipped while the request is running', async () => {
+  let resolve: (value: any) => void = () => {};
+  const onSuggest = vi.fn(() => new Promise<any>(r => { resolve = r; }));
+  const onApplySuggestions = vi.fn();
+  const p = { ...props(), rows: [{ ...rows[0], identity: null, status: 'needs-match' as const }], onSuggest, onApplySuggestions };
+  const view = render(createElement(NetflixImportPreview, p));
+  fireEvent.click(screen.getByRole('button', { name: /Show.*1 viewing record/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Suggest matches with AI' }));
+  view.rerender(createElement(NetflixImportPreview, { ...p, rows: [{ ...p.rows[0], skip: true }] }));
+  const { act } = await import('@testing-library/react');
+  await act(async () => resolve({ suggestions: [{ index: 0, identity: rows[0].identity, reason: 'stale' }], candidates: 1, unresolved: 0 }));
+  expect(screen.queryByText('stale')).toBeNull();
+  expect(onApplySuggestions).not.toHaveBeenCalled();
+});

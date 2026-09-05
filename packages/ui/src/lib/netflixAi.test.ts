@@ -1,0 +1,41 @@
+import { expect, it, vi } from 'vitest';
+import { createNetflixAi, validateNetflixSuggestions, type NetflixCandidate } from './netflixAi';
+import type { NetflixShowGroup } from './netflixPreview';
+const group: NetflixShowGroup = { key:'tv:1', title:'Sample', mediaType:'tv', ready:0, imported:0, skipped:0, needsReview:1, entries:[{index:7,value:{row:{title:'Sample: Season 2: Hometown',date:'2025-01-01',ordinal:0,line:2},identity:null,status:'needs-match'}}] };
+const candidate: NetflixCandidate = { key:'tv:1:S2E1', identity:{mediaType:'tv',tmdbId:1,title:'Sample',season:2,episode:1,runtimeMinutes:24}, episodeTitle:'Home', airDate:'2024-01-01' };
+it('validates catalog identities and takes runtimes only from the catalog', () => {
+ const result=validateNetflixSuggestions({matches:[{record:7,candidate:candidate.key,reason:'Equivalent translated episode name',runtimeMinutes:999}]},group,[candidate]);
+ expect(result[0]).toMatchObject({index:7,identity:{runtimeMinutes:24},reason:'Equivalent translated episode name'});
+});
+it.each([
+ {matches:[{record:7,candidate:'invented',reason:'Guess'}]},
+ {matches:[{record:999,candidate:candidate.key,reason:'Wrong row'}]},
+ {matches:[{record:7,candidate:candidate.key,reason:'x'},{record:7,candidate:candidate.key,reason:'x'}]},
+ {matches:'bad'},
+])('rejects invalid model output', value=>expect(()=>validateNetflixSuggestions(value,group,[candidate])).toThrow());
+it('rejects an episode that aired after the viewing date',()=>expect(()=>validateNetflixSuggestions({matches:[{record:7,candidate:candidate.key,reason:'x'}]},group,[{...candidate,airDate:'2026-01-01'}])).toThrow());
+it('permits an explicit unknown result',()=>expect(validateNetflixSuggestions({matches:[{record:7,candidate:null,reason:'Not enough evidence'}]},group,[candidate])).toEqual([]));
+it('blocks guesses between versions for a numbered episode',()=>{
+ const numbered={...group,entries:[{...group.entries[0],value:{...group.entries[0].value,row:{...group.entries[0].value.row,title:'Sample: Episode 1'}}}]};
+ expect(()=>validateNetflixSuggestions({matches:[{record:7,candidate:candidate.key,reason:'Likely'}]},numbered,[candidate,{...candidate,key:'tv:2:S1E1',identity:{...candidate.identity,tmdbId:2,season:1}}])).toThrow();
+});
+it('caches successful suggestions and does not transmit the profile or viewing date',async()=>{
+ const postJson=vi.fn(async(_path,body)=>{
+  expect(JSON.stringify(body)).not.toContain('2025-01-01');
+  return {text:JSON.stringify({matches:[{record:7,candidate:candidate.key,reason:'Translated title'}]}),truncated:false,provider:'test',model:'test'};
+ });
+ const api={postJson,getJson:vi.fn(async(path:string)=>path.includes('search')?{results:[{tmdbId:1,title:'Sample'}]}:{show:{title:'Sample',seasons:[{seasonNumber:2}]},season:{episodes:[{episodeNumber:1,name:'Home',runtimeMinutes:24,airDate:'2024-01-01'}]}})};
+ const suggest=createNetflixAi(api as any);
+ expect((await suggest(group)).suggestions).toHaveLength(1);
+ await suggest(group); expect(postJson).toHaveBeenCalledTimes(1);
+});
+it('never caches truncated responses and allows retry after failure',async()=>{
+ const postJson=vi.fn().mockResolvedValueOnce({text:'{}',truncated:true}).mockResolvedValue({text:'{"matches":[]}',truncated:false});
+ const api={postJson,getJson:async(path:string)=>path.includes('search')?{results:[{tmdbId:1,title:'Sample'}]}:{show:{title:'Sample',seasons:[{seasonNumber:2}]},season:{episodes:[{episodeNumber:1,name:'Home',runtimeMinutes:24}]}}};
+ const suggest=createNetflixAi(api as any); await expect(suggest(group)).rejects.toThrow(/incomplete/i); await suggest(group); expect(postJson).toHaveBeenCalledTimes(2);
+});
+it('rejects inconsistent choices for repeated instances of the same title',()=>{
+ const repeated={...group,entries:[...group.entries,{...group.entries[0],index:8}]};
+ const other={...candidate,key:'tv:1:S2E2',identity:{...candidate.identity,episode:2}};
+ expect(()=>validateNetflixSuggestions({matches:[{record:7,candidate:candidate.key,reason:'x'},{record:8,candidate:other.key,reason:'x'}]},repeated,[candidate,other])).toThrow(/conflicting/);
+});
