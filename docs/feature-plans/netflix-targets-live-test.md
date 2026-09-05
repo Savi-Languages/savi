@@ -94,3 +94,37 @@ To use it: Settings → Import Netflix history → expand a show → Suggest mat
 with AI → review its checked suggestions → Apply selected matches → Import.
 Suggestions are temporary for this preview; accepted mappings use the existing
 roaming identity settings. The local test backend processes must remain running.
+
+## Numbering research verification
+
+The current desktop bundle adds web research for numbered records through
+`POST /v2/ai/research`, using the existing OpenRouter key and a bounded search
+plugin. It considers other catalog seasons and specials, shows the research and
+provider citation links, and leaves proposed numbering changes unchecked. Apply
+and Import remain separate actions. Ambiguous remakes remain unresolved.
+
+The temporary proxy on 8083 now forwards catalog GETs and this research POST to
+the updated, JWT-authenticated backend on 8084. All other traffic still reaches
+8080, preserving its 423 imported records and settings. Do not restart 8080:
+its test storage is in memory. The older metadata process on 8082 is no longer
+required. These helpers and credentials remain untracked.
+
+Verification: 608 integration UI tests, 338 importer cloud tests, 41 focused
+integration cloud tests, type checking, and the desktop bundle build passed.
+A real provider transport smoke test initially returned unexecuted tool-call
+markup. A new regression reproduced this; the parser now rejects that response,
+and both research parser tests pass. A retry through the actual transport
+returned an untruncated report with five provider-supplied citation links.
+
+The live 99.9 report did not establish a one-to-one mapping to either catalog
+special. It is AI-generated research, not a verified crosswalk: source URLs do
+not guarantee that every sentence is supported. In particular, its attribution
+of a 119-minute runtime to the TBS page was not supported by the page inspected
+during review. No suggestion or runtime was applied and no history was imported
+by this verification. Supporting a whole record spanning multiple catalog parts
+would require additional identity/import design.
+
+The updated desktop launched, but computer-use accessibility calls timed out
+after choosing the CSV. Consequently, this revision's complete desktop flow and
+visual research panel were not verified live; component tests cover rendering,
+source links, and the unchecked numbering-change selection.
