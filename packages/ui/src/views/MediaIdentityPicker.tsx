@@ -6,7 +6,7 @@ import { identitySeason, parseMediaTitle, searchIdentity, type MediaHit, type Me
 export default function MediaIdentityPicker({ initialTitle, onChoose, onCancel }: { initialTitle: string; onChoose(identity: MediaIdentity): void; onCancel(): void }) {
   const parsed = parseMediaTitle(initialTitle);
   const [query, setQuery] = useState(parsed.title);
-  const [mediaType, setMediaType] = useState<"tv" | "movie">(parsed.season === undefined ? "movie" : "tv");
+  const [mediaType, setMediaType] = useState<"tv" | "movie">(parsed.season === undefined && parsed.episode === undefined ? "movie" : "tv");
   const [season, setSeason] = useState(parsed.season ?? 1);
   const [hits, setHits] = useState<MediaHit[]>([]);
   const [selected, setSelected] = useState<MediaHit | null>(null);
