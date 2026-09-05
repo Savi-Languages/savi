@@ -55,7 +55,11 @@ export function createNetflixAi(api: Pick<ApiClient, 'getJson' | 'postJson'>) {
     const candidates: NetflixCandidate[] = [];
     const hasEpisode = rows.some(e => { const p = parseMediaTitle(e.value.row.title); return p.season !== undefined || p.episode !== undefined; });
     const type = group.mediaType ?? (hasEpisode ? 'tv' : 'movie');
-    const hits = (await searchIdentity(cached, group.title, type)).results.slice(0, 5);
+    let hits = (await searchIdentity(cached, group.title, type)).results.slice(0, 5);
+    // A catalog may omit the subtitle from a film or series name. This broadens
+    // retrieval only; shortened text is never evidence for accepting a match.
+    const prefix = group.title.split(/:\s+|\s+[-–—]\s+/)[0].trim();
+    if (!hits.length && prefix && prefix !== group.title) hits = (await searchIdentity(cached, prefix, type)).results.slice(0, 5);
     // Known matches help retrieve renamed catalog shows but do not disambiguate new rows.
     for (const e of group.entries) if (e.value.identity?.mediaType === type && !hits.some(h => h.tmdbId === e.value.identity!.tmdbId)) {
       hits.unshift({ tmdbId: e.value.identity.tmdbId, title: e.value.identity.title });
