@@ -51,3 +51,17 @@ Repeat-import verification completed through the desktop UI across all 19 pages:
 413 records were `Already imported`, 0 were ready, 52 still needed a match, and
 10 needed runtime. The import button was disabled at `Import 0 viewing records`.
 The app was left on this verified preview with no queued events remaining.
+
+## Grouped review verification
+
+The desktop now groups the same 475 records into 56 expandable show/film groups.
+Verified the title search field, review-only filtering (18 groups), expansion of
+Cinderella Closet, numeric episode order 1–10, and the shared runtime estimate
+control. The preview still has 413 imported records, 52 needing a match, and 10
+needing runtime, with zero ready records; grouping did not alter import data.
+
+The test app is left with Needs review only enabled and Cinderella Closet open.
+Its group estimate is prefilled with 20 minutes, verified against TMDB's current
+`episode_run_time` metadata. It has not been applied or imported; this is a typical
+series estimate rather than ten verified individual runtimes. All 585 integration
+UI tests pass and the desktop app bundle builds successfully.
