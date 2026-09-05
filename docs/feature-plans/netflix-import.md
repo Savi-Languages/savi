@@ -95,3 +95,32 @@ action. Account/file changes invalidate requests; row edits discard stale panels
 Verification covers response validation, request caching/retry, review before
 apply, busy controls, and changes while a request is in flight. Desktop testing
 uses the existing local test backend, preserving its imported viewing history.
+
+
+## Evidence for numbering changes (2026-09-05)
+
+The initial AI shortlist discarded numbered records before the model could examine
+alternate ordering. Broaden numbered-record retrieval to all catalog seasons
+(with the existing eight-season limit) and add nullable episode descriptions to
+the existing season response. Add authenticated `/v2/ai/research` using the existing
+OpenRouter key and its bounded web plugin; return provider citations, not generated
+URLs. No database or import event changes. Keys remain on the server.
+
+Investigations are cached per preview and supplied to the existing matching call.
+Across-numbering proposals need citations present in research results and one
+unambiguous candidate series. Remake ambiguity and missing season ambiguity remain
+blocked. UI shows research even if no single catalog match can be established,
+labels numbering changes, and leaves them unchecked. Applying/importing remain
+separate. Research failure must not silently become a model-memory guess.
+
+Real evidence: the 99.9 catalog contains two unnamed specials (66 and 52 minutes),
+while the CSV has one S3E1 record. Broadcaster information confirms a 2021 special
+but does not by itself prove which catalog part covers that complete CSV record.
+Do not hardcode a mapping or silently import just one part. The research must
+explain this uncertainty if a full-record match cannot be established.
+
+Tests cover sourced proposals, missing/invented citations, ambiguous remakes,
+retaining split-special research, default-unchecked review, authenticated research,
+input limits, upstream citation parsing, and nullable description serialization.
+Claude CLI advisory review remains unavailable from the earlier expired OAuth
+session; local review and regression tests are the verification path.

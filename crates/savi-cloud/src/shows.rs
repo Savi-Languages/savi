@@ -74,6 +74,7 @@ pub struct SeasonMeta {
 pub struct EpisodeMeta {
     pub episode_number: i32,
     pub air_date: Option<String>,
+    pub overview: Option<String>,
     pub name: Option<String>,
     /// TMDB frequently omits runtimes; the client substitutes an editable
     /// default rather than the server guessing.
@@ -305,6 +306,7 @@ pub fn parse_season(body: &serde_json::Value) -> Vec<EpisodeMeta> {
             Some(EpisodeMeta {
                 episode_number: e.get("episode_number").and_then(|v| v.as_i64())? as i32,
                 air_date: e.get("air_date").and_then(|v| v.as_str()).map(str::to_string),
+                overview: e.get("overview").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()).map(str::to_string),
                 name: e.get("name").and_then(|v| v.as_str()).map(str::to_string),
                 runtime_minutes: e.get("runtime").and_then(|v| v.as_f64()).filter(|r| *r > 0.0),
             })
@@ -521,6 +523,7 @@ pub struct SeasonDto {
 pub struct EpisodeDto {
     episode_number: i32,
     air_date: Option<String>,
+    overview: Option<String>,
     name: Option<String>,
     runtime_minutes: Option<f64>,
 }
@@ -564,6 +567,7 @@ pub async fn get_show_season(
                 .map(|e| EpisodeDto {
                     episode_number: e.episode_number,
                     air_date: e.air_date,
+                    overview: e.overview,
                     name: e.name,
                     runtime_minutes: e.runtime_minutes,
                 })

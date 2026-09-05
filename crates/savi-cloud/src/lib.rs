@@ -208,6 +208,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // is the daemon's segmentation/enrichment transport; `translate` is the
         // DeepL-first path for glossing/single-word translation.
         .route("/v2/ai/chat", post(ai::chat))
+        .route("/v2/ai/research", post(ai::research))
         .route("/v2/ai/translate", post(ai::translate))
         // Google Drive token broker (audio sync). The callback is the second
         // UNauthenticated route: it is Google redirecting the user's browser,
