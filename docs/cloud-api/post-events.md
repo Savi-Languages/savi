@@ -171,3 +171,5 @@ rather than derived.
 - [`POST /v2/words/mark-known`](./post-words-mark-known.md) — a thin write that ingests one `marked_known` action through this same path
 - [`GET /v2/review/{lang}/session`](./get-review-lang-session.md) — the read side of the `reviews` stream
 - `../database/token_encounters.md`, `../database/learning_actions.md`, `../database/review_events.md` — table docs
+
+Target feedback uses the existing `actions` array: `target_accepted`, `target_dismissed_known`, `target_dismissed_not_this`. See [learning_actions](../database/learning_actions.md#target-feedback-52). No extra sync stream or mutation is involved.

@@ -29,6 +29,7 @@ Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API
 | `GET` | `/v2/api-keys` | The user's own third-party API keys (OpenSubtitles), raw, oldest first. | [get-api-keys.md](./get-api-keys.md) |
 | `POST` | `/v2/api-keys` | Store one user key (multiple per provider = quota rotation). | [post-api-keys.md](./post-api-keys.md) |
 | `DELETE` | `/v2/api-keys/{id}` | Remove one stored key. | [delete-api-keys-id.md](./delete-api-keys-id.md) |
+| `GET` | `/v2/shows/{tmdb}/season/{season}/targets` | Rules-only cached season targets and five watchlist words. | [get-season-targets.md](./get-season-targets.md) |
 | `GET` | `/v2/shows/search` | TMDB TV search for the show-selector picker (SV-30). | [get-shows-search.md](./get-shows-search.md) |
 | `GET` | `/v2/shows/{tmdbId}/season/{n}` | Show detail (genres, rating) + one season's episodes/runtimes. | [get-shows-season.md](./get-shows-season.md) |
 | `POST` | `/v2/shows/episode-subtitles` | Fetch + process one episode's OpenSubtitles subtitles (key rotation; nothing persisted). | [post-shows-episode-subtitles.md](./post-shows-episode-subtitles.md) |

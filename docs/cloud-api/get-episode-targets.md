@@ -13,3 +13,5 @@ Known words are excluded using the combined explicit-known/Anki evidence and FSR
 `episode_profiles` persists public profiles. `episode_targets` keeps one current response per user/language/episode, including a content hash and a version containing the projection code version, sequence AND event row count, scoring version, and UTC evaluation day. Successful AI responses survive restarts. In-process generation is single-flight through a bounded striped lock set; different service instances may race provider generation, but stale versions are never served as current. Target reads revalidate the projection against the store, so explicit-known changes propagate across instances.
 
 The pre-watch UI pins its current list during playback and disables replacement until paused. No target read appends learning events or exports Anki cards.
+
+Selection excludes both explicit known evidence (including target dismiss-as-known) and show-scoped `target_dismissed_not_this` actions. Accepting a target does not change vocabulary knowledge.

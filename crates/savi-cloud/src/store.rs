@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;
 
 use async_trait::async_trait;
-use savi_core::encounter::{LearningAction, TokenEncounter};
+use savi_core::encounter::{ActionKind, LearningAction, TokenEncounter};
 use savi_core::engagement::EngagementSession;
 use savi_core::event::now_ms;
 use savi_core::review::ReviewEvent;
@@ -348,6 +348,9 @@ pub struct SimGainRow {
 #[async_trait]
 pub trait Store: Send + Sync {
     /// Rebuildable public-provider profile and per-account target snapshot caches.
+    /// Show-scoped attention decisions, ordered by event time then UUID.
+    async fn target_feedback(&self, user: &str, lang: &str, tmdb: i64) -> anyhow::Result<Vec<LearningAction>>;
+    async fn target_season_profiles(&self, prefix: &str) -> anyhow::Result<Vec<(String, String)>>;
     async fn target_profile_get(&self, key: &str) -> anyhow::Result<Option<String>>;
     async fn target_profile_put(&self, key: &str, payload: &str) -> anyhow::Result<()>;
     async fn target_pick_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>>;
@@ -681,6 +684,18 @@ impl InMemoryStore {
 impl Store for InMemoryStore {
     async fn target_profile_get(&self, key: &str) -> anyhow::Result<Option<String>> { Ok(self.inner.lock().unwrap().target_profiles.get(key).cloned()) }
     async fn target_profile_put(&self, key: &str, payload: &str) -> anyhow::Result<()> { self.inner.lock().unwrap().target_profiles.insert(key.into(),payload.into()); Ok(()) }
+    async fn target_season_profiles(&self, prefix: &str) -> anyhow::Result<Vec<(String, String)>> {
+        Ok(self.inner.lock().unwrap().target_profiles.iter().filter(|(key,_)| key.starts_with(prefix)).map(|(k,v)|(k.clone(),v.clone())).collect())
+    }
+    async fn target_feedback(&self, user: &str, lang: &str, tmdb: i64) -> anyhow::Result<Vec<LearningAction>> {
+        let prefix = format!("episode:{tmdb}:S");
+        let mut actions: Vec<_> = self.inner.lock().unwrap().actions.iter()
+            .filter(|(u, _, a)| u == user && a.lang == lang && a.source.as_deref().is_some_and(|s| s.starts_with(&prefix))
+                && a.kind == ActionKind::TargetDismissedNotThis)
+            .map(|(_, _, a)| a.clone()).collect();
+        actions.sort_by(|a,b| (a.occurred_at_ms, &a.id).cmp(&(b.occurred_at_ms, &b.id)));
+        Ok(actions)
+    }
     async fn target_pick_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>> { Ok(self.inner.lock().unwrap().target_picks.get(&(user.into(),key.into())).cloned()) }
     async fn target_pick_put(&self, user: &str, key: &str, payload: &str) -> anyhow::Result<()> { self.inner.lock().unwrap().target_picks.insert((user.into(),key.into()),payload.into()); Ok(()) }
 
@@ -1735,6 +1750,15 @@ mod pg {
         async fn target_profile_put(&self, key: &str, payload: &str) -> anyhow::Result<()> {
             sqlx::query("INSERT INTO episode_profiles(profile_key,payload) VALUES($1,$2::jsonb) ON CONFLICT(profile_key) DO UPDATE SET payload=EXCLUDED.payload")
                 .bind(key).bind(payload).persistent(false).execute(&self.pool).await?; Ok(())
+        }
+        async fn target_season_profiles(&self, prefix: &str) -> anyhow::Result<Vec<(String, String)>> {
+            Ok(sqlx::query_as("SELECT profile_key, payload::text FROM episode_profiles WHERE starts_with(profile_key, $1) ORDER BY profile_key LIMIT 1000").bind(prefix).persistent(false).fetch_all(&self.pool).await?)
+        }
+        async fn target_feedback(&self, user: &str, lang: &str, tmdb: i64) -> anyhow::Result<Vec<LearningAction>> {
+            let rows = sqlx::query("SELECT id, kind, lang, lemma, pos, source, interval_days, occurred_at_ms, created_at_ms FROM learning_actions WHERE user_id = $1 AND lang = $2 AND source LIKE $3 AND kind = 'target_dismissed_not_this' ORDER BY occurred_at_ms, id")
+                .bind(user).bind(lang).bind(format!("episode:{tmdb}:S%"))
+                .persistent(false).fetch_all(&self.pool).await?;
+            Ok(rows.iter().map(row_to_action).collect())
         }
         async fn target_pick_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>> {
             Ok(sqlx::query_scalar("SELECT payload::text FROM episode_targets WHERE user_id=$1 AND episode_key=$2").bind(user).bind(key).persistent(false).fetch_optional(&self.pool).await?)

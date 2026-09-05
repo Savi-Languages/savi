@@ -244,3 +244,112 @@ async fn japanese_rules_have_dictionary_glosses_without_a_frequency_list() {
     assert!(word["reading"].as_str().is_some_and(|s| !s.is_empty()));
     assert!(word["band"].is_null());
 }
+
+#[tokio::test]
+async fn target_feedback_is_replayed_and_suppression_is_show_and_account_scoped() {
+    let store = Arc::new(InMemoryStore::default());
+    seed(&store).await;
+    let profile = store
+        .target_profile_get("targets-profile-1:es:1:1:1")
+        .await
+        .unwrap()
+        .unwrap();
+    store
+        .target_profile_put("targets-profile-1:es:2:1:1", &profile)
+        .await
+        .unwrap();
+    let app = build_router(state(store.clone()));
+    get(&app, "Bearer dev:leon", PATH).await;
+    for (lemma, kind) in [
+        ("casa", "target_dismissed_not_this"),
+        ("grande", "target_dismissed_known"),
+    ] {
+        let action = serde_json::from_value(serde_json::json!({
+            "id": uuid::Uuid::new_v4().to_string(), "lang": "es", "lemma": lemma,
+            "kind": kind, "source": "episode:1:S1E1", "occurredAtMs": 1000, "createdAtMs": 1000
+        }))
+        .unwrap();
+        store
+            .ingest(
+                "leon",
+                savi_core::sync::EventBatch {
+                    actions: vec![action],
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+    }
+    let (_, after) = get(&app, "Bearer dev:leon", PATH).await;
+    assert!(after["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|t| t["lemma"] != "casa" && t["lemma"] != "grande"));
+    let (_, other_show) = get(
+        &app,
+        "Bearer dev:leon",
+        "/v2/episodes/2/1/1/targets?lang=es",
+    )
+    .await;
+    assert!(other_show["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["lemma"] == "casa"));
+    assert!(other_show["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|t| t["lemma"] != "grande"));
+    let (_, other_user) = get(&app, "Bearer dev:other", PATH).await;
+    assert!(other_user["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["lemma"] == "casa"));
+    let (_, restarted) = get(&build_router(state(store)), "Bearer dev:leon", PATH).await;
+    assert_eq!(after, restarted);
+}
+
+#[tokio::test]
+async fn season_targets_use_only_cached_profiles_and_discount_future_words() {
+    let store = Arc::new(InMemoryStore::default());
+    let analyzer = AnalyzerRegistry::new().get("es").unwrap();
+    for (episode, text) in [
+        (1, "casa casa casa casa casa"),
+        (2, "casa casa casa casa casa"),
+        (6, "gato gato gato gato gato gato gato gato gato gato"),
+    ] {
+        let profile = build_profile(
+            analyzer.as_ref(),
+            &parse_subtitles(&format!("1\n00:00:01,000 --> 00:00:03,000\n{text}\n")).unwrap(),
+        );
+        store
+            .target_profile_put(
+                &format!("targets-profile-1:es:1:1:{episode}"),
+                &serde_json::to_string(&profile).unwrap(),
+            )
+            .await
+            .unwrap();
+    }
+    let app = build_router(state(store));
+    let path = "/v2/shows/1/season/1/targets?lang=es";
+    assert_eq!(get(&app, "", path).await.0, StatusCode::UNAUTHORIZED);
+    let (status, data) = get(&app, "Bearer dev:leon", path).await;
+    assert_eq!(status, StatusCode::OK, "{data}");
+    let first = data["episodes"][0]["targets"].as_array().unwrap();
+    let p = first.iter().find(|t| t["lemma"] == "casa").unwrap();
+    let q = first.iter().find(|t| t["lemma"] == "gato").unwrap();
+    assert!(p["score"].as_f64().unwrap() > q["score"].as_f64().unwrap());
+    assert_eq!(q["episodesAway"], 5);
+    assert!(!data["topWords"].as_array().unwrap().is_empty());
+    let (status, empty) = get(
+        &app,
+        "Bearer dev:leon",
+        "/v2/shows/2/season/1/targets?lang=es",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(empty["episodes"], serde_json::json!([]));
+}

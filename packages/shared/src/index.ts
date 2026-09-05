@@ -110,7 +110,7 @@ export type EncounterContext =
   | "review_audio"
   | "line_incidental";
 
-export type ActionKind = "mined" | "flagged" | "anki_seed" | "marked_known";
+export type ActionKind = "mined" | "flagged" | "anki_seed" | "marked_known" | "target_accepted" | "target_dismissed_known" | "target_dismissed_not_this";
 
 /** Deliberate or imported, already lemma-resolved word-level evidence. */
 export interface LearningAction {

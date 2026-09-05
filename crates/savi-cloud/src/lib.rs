@@ -99,6 +99,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // daemon's `/v2/health`).
         .route("/v2/health", get(routes::health))
         .route("/v2/episodes/{tmdb}/{season}/{episode}/targets", get(targets::get_episode_targets))
+        .route("/v2/shows/{tmdb}/season/{season}/targets", get(targets::get_season_targets))
         .route("/v2/info", get(routes::info))
         // Sync: idempotent batch ingest (push-only — clients never pull).
         .route("/v2/events", post(routes::post_events))

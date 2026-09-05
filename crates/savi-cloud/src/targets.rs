@@ -206,13 +206,21 @@ pub async fn get_episode_targets(
         .filter(|(_, s)| s.bucket == Bucket::Known)
         .map(|(lemma, _)| lemma)
         .collect();
+    let mut suppressed = HashSet::new();
+    for action in state.store.target_feedback(&user, lang, tmdb).await? {
+        if action.kind == savi_core::encounter::ActionKind::TargetDismissedNotThis {
+            suppressed.insert(action.lemma);
+        } else {
+            suppressed.remove(&action.lemma);
+        }
+    }
     let analyzer = state.analyzers.get(lang).unwrap();
     let bands = crate::frequency::bands_for(lang, analyzer.as_ref());
     let mut shortlist = score_profiles(
         &[(0, &profile)],
         &projections.deck,
         &known,
-        &HashSet::new(),
+        &suppressed,
         now,
         &|lemma| bands.and_then(|b| b.band_of(lemma)),
         bands.is_some(),
@@ -272,4 +280,106 @@ pub async fn get_episode_targets(
         )
         .await?;
     Ok(Json(response))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SeasonEpisodeTargets {
+    episode: i32,
+    targets: Vec<TargetWord>,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SeasonTargets {
+    episodes: Vec<SeasonEpisodeTargets>,
+    top_words: Vec<TargetWord>,
+    source: &'static str,
+}
+/// Rules only, reading already cached PUBLIC profiles. An empty cache is an
+/// ordinary empty result, never an implicit provider download on the watchlist.
+pub async fn get_season_targets(
+    State(state): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Path((tmdb, season)): Path<(i64, i32)>,
+    Query(query): Query<TargetQuery>,
+) -> ApiResult<Json<SeasonTargets>> {
+    let lang = &query.lang;
+    validate(tmdb, season, 1, lang)?;
+    let analyzer = state
+        .analyzers
+        .get(lang)
+        .ok_or_else(|| ApiError::not_implemented("No analyzer for this language"))?;
+    let prefix = format!("{PROFILE_VERSION}:{lang}:{tmdb}:{season}:");
+    let mut profiles: Vec<(i32, EpisodeProfile)> = state
+        .store
+        .target_season_profiles(&prefix)
+        .await?
+        .into_iter()
+        .filter_map(|(key, raw)| {
+            let episode = key.strip_prefix(&prefix)?.parse::<i32>().ok()?;
+            let profile: EpisodeProfile = serde_json::from_str(&raw).ok()?;
+            ((1..=1000).contains(&episode)
+                && profile.lang == *lang
+                && profile.analyzer_version == PROFILE_VERSION)
+                .then_some((episode, profile))
+        })
+        .collect();
+    profiles.sort_by_key(|(n, _)| *n);
+    if profiles.is_empty() {
+        return Ok(Json(SeasonTargets {
+            episodes: vec![],
+            top_words: vec![],
+            source: "rules",
+        }));
+    }
+    state.deck_cache.invalidate_user(&user);
+    let p = crate::routes::projections(&state, &user, lang).await?;
+    let known = review::bucket_standings(&p.deck, &p.aggs)
+        .into_iter()
+        .filter(|(_, s)| s.bucket == Bucket::Known)
+        .map(|(l, _)| l)
+        .collect();
+    let suppressed = state
+        .store
+        .target_feedback(&user, lang, tmdb)
+        .await?
+        .into_iter()
+        .map(|a| a.lemma)
+        .collect();
+    let bands = crate::frequency::bands_for(lang, analyzer.as_ref());
+    let now = now_ms();
+    let rank = |profiles: &[(u32, &EpisodeProfile)], limit: usize| {
+        let mut targets = score_profiles(
+            profiles,
+            &p.deck,
+            &known,
+            &suppressed,
+            now,
+            &|l| bands.and_then(|b| b.band_of(l)),
+            bands.is_some(),
+        );
+        targets.truncate(limit);
+        targets
+    };
+    // Watchlist usefulness sums the season without privileging a starting episode.
+    let top_words = rank(&profiles.iter().map(|(_, p)| (0, p)).collect::<Vec<_>>(), 5);
+    let episodes = profiles
+        .iter()
+        .map(|(episode, _)| {
+            let future = profiles
+                .iter()
+                .filter(|(n, _)| n >= episode)
+                .map(|(n, p)| ((n - episode) as u32, p))
+                .collect::<Vec<_>>();
+            SeasonEpisodeTargets {
+                episode: *episode,
+                targets: rank(&future, TARGET_LIMIT),
+            }
+        })
+        .collect();
+    Ok(Json(SeasonTargets {
+        episodes,
+        top_words,
+        source: "rules",
+    }))
 }

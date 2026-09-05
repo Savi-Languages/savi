@@ -56,7 +56,11 @@ function stubPoster(failWhen: (rec: PostedRecord) => boolean = () => false) {
   return { poster, posted };
 }
 
-const heard = (lineId: number): HeardPayload => ({ episodeId: "ep1", lineId, mediaTimeMs: lineId * 1000 });
+const heard = (lineId: number): HeardPayload => ({
+  episodeId: "ep1",
+  lineId,
+  mediaTimeMs: lineId * 1000,
+});
 const flag = (lineId: number): FlagPayload => ({ episodeId: "ep1", lineId });
 const known: MarkKnownPayload = { lang: "ja", lemma: "屋根裏" };
 const rate: ReviewRatePayload = {
@@ -132,7 +136,11 @@ describe("OfflineQueue.drain", () => {
   it("routes each kind to the right backend (heardText + markKnown + review → cloud)", async () => {
     const queue = new OfflineQueue(new MemoryQueueStore());
     await queue.enqueue("heard", heard(0), { id: "a", ts: 1 });
-    await queue.enqueue("heardText", { lang: "ja", text: "黙秘", source: "episode:S/E:line:3" }, { id: "b", ts: 2 });
+    await queue.enqueue(
+      "heardText",
+      { lang: "ja", text: "黙秘", source: "episode:S/E:line:3" },
+      { id: "b", ts: 2 },
+    );
     await queue.enqueue("flag", flag(4), { id: "c", ts: 3 });
     await queue.enqueue("markKnown", known, { id: "d", ts: 4 });
     await queue.enqueue("review", rate, { id: "e", ts: 5 });
@@ -142,10 +150,16 @@ describe("OfflineQueue.drain", () => {
     await queue.drain(cloud.poster, daemon.poster);
 
     expect(daemon.posted.map((p) => p.kind).sort()).toEqual(["flag", "heard"]);
-    expect(cloud.posted.map((p) => p.kind).sort()).toEqual(["heardText", "markKnown", "review"]);
+    expect(cloud.posted.map((p) => p.kind).sort()).toEqual([
+      "heardText",
+      "markKnown",
+      "review",
+    ]);
     // The rate payload arrives intact — the cloud call is what carries the
     // client-generated UUIDs that make retries idempotent.
-    expect(cloud.posted.find((p) => p.kind === "review")?.payload).toEqual(rate);
+    expect(cloud.posted.find((p) => p.kind === "review")?.payload).toEqual(
+      rate,
+    );
   });
 
   it("stops on the first network failure and keeps the failed + later events", async () => {
@@ -163,7 +177,10 @@ describe("OfflineQueue.drain", () => {
 
     // Recovery: a later drain with a healthy poster flushes the rest, in order.
     const retry = stubPoster();
-    expect(await queue.drain(retry.poster, retry.poster)).toEqual({ posted: 2, remaining: 0 });
+    expect(await queue.drain(retry.poster, retry.poster)).toEqual({
+      posted: 2,
+      remaining: 0,
+    });
     expect(retry.posted.map((p) => p.kind)).toEqual(["flag", "heard"]);
   });
 
@@ -200,7 +217,10 @@ describe("OfflineQueue.drain", () => {
   it("drains an empty queue as a no-op", async () => {
     const queue = new OfflineQueue(new MemoryQueueStore());
     const { poster, posted } = stubPoster();
-    expect(await queue.drain(poster, poster)).toEqual({ posted: 0, remaining: 0 });
+    expect(await queue.drain(poster, poster)).toEqual({
+      posted: 0,
+      remaining: 0,
+    });
     expect(posted).toHaveLength(0);
   });
 });
@@ -238,7 +258,9 @@ describe("engagement sessions route to the cloud", () => {
     expect(result).toEqual({ posted: 1, remaining: 0 });
     expect(cloud.posted.map((p) => p.kind)).toEqual(["session"]);
     expect(daemon.posted).toEqual([]);
-    expect((cloud.posted[0].payload as EventBatchPayload).sessions).toEqual([session("s1")]);
+    expect((cloud.posted[0].payload as EventBatchPayload).sessions).toEqual([
+      session("s1"),
+    ]);
   });
 
   it("keeps the session queued when the push fails", async () => {
@@ -251,4 +273,72 @@ describe("engagement sessions route to the cloud", () => {
     expect(result.posted).toBe(0);
     expect(result.remaining).toBe(1);
   });
+});
+
+it("keeps target feedback attached to its account across retries and account changes", async () => {
+  const store = new MemoryQueueStore();
+  const queue = new OfflineQueue(store);
+  const alice = stubPoster();
+  const bob = stubPoster();
+  Object.assign(alice.poster, { token: "dev:alice" });
+  Object.assign(bob.poster, { token: "dev:bob" });
+  const actions = [
+    {
+      id: "feedback-id",
+      kind: "target_dismissed_known",
+      lang: "es",
+      lemma: "casa",
+      source: "episode:1:S1E1",
+      pos: null,
+      intervalDays: null,
+      occurredAtMs: 1,
+      createdAtMs: 1,
+    },
+  ];
+  await queue.enqueue("targetFeedback", { account: "alice", actions });
+  await queue.drain(bob.poster, bob.poster);
+  expect(bob.posted).toHaveLength(0);
+  expect(await queue.count()).toBe(1);
+  await queue.drain(alice.poster, alice.poster);
+  expect(alice.posted[0].payload).toEqual({ actions });
+  expect(await queue.count()).toBe(0);
+});
+
+it("overlays only this account's known and show-scoped queued dismissals", async () => {
+  const queue = new OfflineQueue(new MemoryQueueStore());
+  await queue.enqueue("targetFeedback", {
+    account: "alice",
+    actions: [
+      {
+        kind: "target_dismissed_known",
+        lang: "es",
+        lemma: "casa",
+        source: "episode:2:S1E1",
+      },
+      {
+        kind: "target_dismissed_not_this",
+        lang: "es",
+        lemma: "gato",
+        source: "episode:1:S1E1",
+      },
+      {
+        kind: "target_dismissed_not_this",
+        lang: "es",
+        lemma: "perro",
+        source: "episode:10:S1E1",
+      },
+      {
+        kind: "target_accepted",
+        lang: "es",
+        lemma: "mesa",
+        source: "episode:1:S1E1",
+      },
+    ],
+  });
+  expect(await queue.pendingTargetDismissals("alice", "es", 1)).toEqual(
+    new Set(["casa", "gato"]),
+  );
+  expect(await queue.pendingTargetDismissals("bob", "es", 1)).toEqual(
+    new Set(),
+  );
 });

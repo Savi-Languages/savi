@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api } from "../lib/instances";
+import { api, queue, drainSoon } from "../lib/instances";
 import { describeError } from "../lib/api";
 import {
   readIdentity,
@@ -12,6 +12,8 @@ import {
   type TargetResponse,
   type TargetWord,
 } from "../lib/targets";
+import { accountSubject } from "../lib/accountSubject";
+import { targetAction, type TargetDecision } from "../lib/targets";
 import MediaIdentityPicker from "./MediaIdentityPicker";
 
 interface Props {
@@ -30,6 +32,10 @@ export default function TargetWordsPanel({
 }: Props) {
   const [identity, setIdentity] = useState<MediaIdentity | null>(null);
   const [result, setResult] = useState<TargetResponse | null>(null);
+  const [accepted, setAccepted] = useState<Set<string>>(new Set());
+  const deciding = useRef(false);
+  const [decisionBusy, setDecisionBusy] = useState(false);
+  const resultAccount = useRef<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [matching, setMatching] = useState(false);
@@ -43,6 +49,8 @@ export default function TargetWordsPanel({
     setBusy(false);
     setIdentity(null);
     setResult(null);
+    setAccepted(new Set());
+    resultAccount.current = null;
     setError("");
     setMatching(false);
     callback.current?.([]);
@@ -98,11 +106,29 @@ export default function TargetWordsPanel({
       if (stale()) return;
       setIdentity(media);
       setMatching(false);
+      const pendingBefore = await queue.pendingTargetDismissals(
+        accountSubject(accountToken),
+        lang,
+        media.tmdbId,
+      );
+      if (stale()) return;
       const response = await guardedApi.getJson<TargetResponse>(
         episodeTargetsPath(media, lang),
       );
       // Playback pins its current list, even if this request began while paused.
       if (stale()) return;
+      const pendingAfter = await queue.pendingTargetDismissals(
+        accountSubject(accountToken),
+        lang,
+        media.tmdbId,
+      );
+      if (stale()) return;
+      response.targets = response.targets.filter(
+        (target) =>
+          !pendingBefore.has(target.lemma) && !pendingAfter.has(target.lemma),
+      );
+      resultAccount.current = accountSubject(accountToken);
+      setAccepted(new Set());
       setResult(response);
       callback.current?.(response.targets);
     } catch (e) {
@@ -111,6 +137,75 @@ export default function TargetWordsPanel({
       if (generation === revision.current) setBusy(false);
     }
   };
+  const decide = async (lemma: string, kind: TargetDecision) => {
+    if (!identity || !result || deciding.current) return;
+    deciding.current = true;
+    setDecisionBusy(true);
+    const generation = ++revision.current;
+    setBusy(false);
+    try {
+      const account = accountSubject(api.token);
+      if (account !== resultAccount.current)
+        throw new Error("Account changed. Prepare target words again.");
+      await queue.enqueue("targetFeedback", {
+        account,
+        actions: [targetAction(identity, lang, lemma, kind)],
+      });
+      if (
+        generation !== revision.current ||
+        accountSubject(api.token) !== account
+      )
+        return;
+      if (kind === "target_accepted")
+        setAccepted((previous) => new Set([...previous, lemma]));
+      else {
+        const targets = result.targets.filter((t) => t.lemma !== lemma);
+        setResult({ ...result, targets });
+        callback.current?.(targets);
+      }
+      drainSoon();
+    } catch (e) {
+      if (generation === revision.current) setError(describeError(e));
+    } finally {
+      deciding.current = false;
+      setDecisionBusy(false);
+    }
+  };
+  const playbackAccepted = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!playing || !result || !identity) return;
+    const snapshot = JSON.stringify([
+      source,
+      lang,
+      resultAccount.current,
+      result.profileHash,
+      result.deckVersion,
+    ]);
+    if (playbackAccepted.current.has(snapshot)) return;
+    let account: string;
+    try {
+      account = accountSubject(api.token);
+    } catch {
+      return;
+    }
+    if (account !== resultAccount.current) return;
+    playbackAccepted.current.add(snapshot);
+    const actions = result.targets
+      .filter((target) => !accepted.has(target.lemma))
+      .map((target) =>
+        targetAction(identity, lang, target.lemma, "target_accepted"),
+      );
+    if (!actions.length) return;
+    void queue
+      .enqueue("targetFeedback", { account, actions })
+      .then(() => {
+        drainSoon();
+      })
+      .catch((e) => {
+        playbackAccepted.current.delete(snapshot);
+        setError(describeError(e));
+      });
+  }, [playing, result, identity, lang, accepted, source]);
   return (
     <section
       className="mb-4 rounded-card border border-border bg-surface p-4"
@@ -195,6 +290,35 @@ export default function TargetWordsPanel({
                 <p className="text-sm">{target.gloss ?? "Gloss unavailable"}</p>
                 <p className="mt-1 text-xs text-muted">{target.reason}</p>
                 <p className="mt-1 text-sm text-muted">{target.exampleCue}</p>
+                <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+                  <button
+                    className="min-h-11 text-accent"
+                    disabled={decisionBusy || accepted.has(target.lemma)}
+                    onClick={() => void decide(target.lemma, "target_accepted")}
+                  >
+                    {accepted.has(target.lemma)
+                      ? "Listening for this"
+                      : "Listen for this"}
+                  </button>
+                  <button
+                    disabled={decisionBusy}
+                    className="min-h-11 text-muted"
+                    onClick={() =>
+                      void decide(target.lemma, "target_dismissed_known")
+                    }
+                  >
+                    I know this
+                  </button>
+                  <button
+                    disabled={decisionBusy}
+                    className="min-h-11 text-muted"
+                    onClick={() =>
+                      void decide(target.lemma, "target_dismissed_not_this")
+                    }
+                  >
+                    Not for this show
+                  </button>
+                </div>
               </li>
             ))}
           </ul>

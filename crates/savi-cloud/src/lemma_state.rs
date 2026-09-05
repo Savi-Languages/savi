@@ -75,7 +75,7 @@ use serde::{Deserialize, Serialize};
 /// Never invalidate by deleting `lemma_form` rows instead. An empty table
 /// beside a live cursor restores a deck with an empty `encountered_as`,
 /// re-folds nothing, and every card silently loses its context entirely.
-pub const PROJECTION_VERSION: i32 = 5;
+pub const PROJECTION_VERSION: i32 = 6;
 
 /// One lemma's complete folded state — the row shape of `lemma_state`.
 #[derive(Serialize, Deserialize, Clone)]

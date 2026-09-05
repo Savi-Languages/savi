@@ -30,3 +30,33 @@ export function episodeTargetsPath(
     throw new Error("Target words currently support TV episodes.");
   return `/v2/episodes/${identity.tmdbId}/${identity.season}/${identity.episode}/targets?lang=${encodeURIComponent(lang)}`;
 }
+
+export type TargetDecision =
+  | "target_accepted"
+  | "target_dismissed_known"
+  | "target_dismissed_not_this";
+export function targetAction(
+  identity: MediaIdentity,
+  lang: string,
+  lemma: string,
+  kind: TargetDecision,
+) {
+  const now = Date.now();
+  return {
+    id: crypto.randomUUID(),
+    kind,
+    lang,
+    lemma,
+    pos: null,
+    intervalDays: null,
+    source: `episode:${identity.tmdbId}:S${identity.season}E${identity.episode}`,
+    occurredAtMs: now,
+    createdAtMs: now,
+  };
+}
+
+export interface SeasonTargets {
+  episodes: { episode: number; targets: TargetWord[] }[];
+  topWords: TargetWord[];
+  source: "rules";
+}

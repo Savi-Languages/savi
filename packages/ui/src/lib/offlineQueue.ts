@@ -1,3 +1,4 @@
+import { accountSubject } from "./accountSubject";
 // Offline event queue, ported from ondoku's miningQueue pattern:
 // put-keyed-by-id into IndexedDB, drain oldest-first against the API,
 // remove each entry only after a successful post.
@@ -29,6 +30,7 @@ import type {
 // ── Event shapes ─────────────────────────────────────────────────────────
 
 export interface QueuePayloadMap {
+  targetFeedback: { account: string; actions: unknown[] };
   heard: HeardPayload;
   /** Cloud-bound playback exposure by line text (Drive-sourced episodes). */
   heardText: HeardTextPayload;
@@ -45,11 +47,17 @@ export interface QueuePayloadMap {
 export type QueuedEventKind = keyof QueuePayloadMap;
 
 export type QueuedEvent = {
-  [K in QueuedEventKind]: { id: string; ts: number; kind: K; payload: QueuePayloadMap[K] };
+  [K in QueuedEventKind]: {
+    id: string;
+    ts: number;
+    kind: K;
+    payload: QueuePayloadMap[K];
+  };
 }[QueuedEventKind];
 
 /** The slice of ApiClient that drain() needs (structurally satisfied by it). */
 export interface EventPoster {
+  readonly token?: string | null;
   postHeard(payload: HeardPayload): Promise<HeardResponse>;
   postHeardText(payload: HeardTextPayload): Promise<HeardTextResponse>;
   postFlag(payload: FlagPayload): Promise<FlagResponse>;
@@ -68,7 +76,9 @@ export interface QueueStore {
 }
 
 function sortOldestFirst(events: QueuedEvent[]): QueuedEvent[] {
-  return [...events].sort((a, b) => a.ts - b.ts || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return [...events].sort(
+    (a, b) => a.ts - b.ts || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  );
 }
 
 /** In-memory fallback with IndexedDB put-by-key semantics (same id overwrites). */
@@ -112,7 +122,8 @@ export class IndexedDbQueueStore implements QueueStore {
           }
         };
         req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error ?? new Error("indexedDB open failed"));
+        req.onerror = () =>
+          reject(req.error ?? new Error("indexedDB open failed"));
       });
     }
     return this.dbPromise;
@@ -127,8 +138,10 @@ export class IndexedDbQueueStore implements QueueStore {
       const tx = db.transaction(STORE_NAME, mode);
       const req = run(tx.objectStore(STORE_NAME));
       tx.oncomplete = () => resolve(req.result);
-      tx.onerror = () => reject(tx.error ?? new Error("indexedDB transaction failed"));
-      tx.onabort = () => reject(tx.error ?? new Error("indexedDB transaction aborted"));
+      tx.onerror = () =>
+        reject(tx.error ?? new Error("indexedDB transaction failed"));
+      tx.onabort = () =>
+        reject(tx.error ?? new Error("indexedDB transaction aborted"));
     });
   }
 
@@ -137,7 +150,10 @@ export class IndexedDbQueueStore implements QueueStore {
   }
 
   async getAll(): Promise<QueuedEvent[]> {
-    const rows = await this.withStore("readonly", (s) => s.getAll() as IDBRequest<QueuedEvent[]>);
+    const rows = await this.withStore(
+      "readonly",
+      (s) => s.getAll() as IDBRequest<QueuedEvent[]>,
+    );
     return sortOldestFirst(rows ?? []);
   }
 
@@ -165,7 +181,10 @@ export function createQueueStore(): QueueStore {
 // ── Queue ────────────────────────────────────────────────────────────────
 
 function randomId(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+  if (
+    typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+  ) {
     return crypto.randomUUID();
   }
   // crypto.randomUUID needs a secure context; LAN-http dev does not have one.
@@ -197,6 +216,32 @@ export class OfflineQueue {
     return event;
   }
 
+  /** Apply queued dismissals while the cloud still has an older snapshot. */
+  async pendingTargetDismissals(
+    account: string,
+    lang: string,
+    tmdb: number,
+  ): Promise<Set<string>> {
+    const hidden = new Set<string>();
+    for (const event of await this.store.getAll()) {
+      if (event.kind !== "targetFeedback" || event.payload.account !== account)
+        continue;
+      for (const raw of event.payload.actions) {
+        if (!raw || typeof raw !== "object") continue;
+        const action = raw as Record<string, unknown>;
+        if (action.lang !== lang || typeof action.lemma !== "string") continue;
+        if (
+          action.kind === "target_dismissed_known" ||
+          (action.kind === "target_dismissed_not_this" &&
+            typeof action.source === "string" &&
+            action.source.startsWith(`episode:${tmdb}:S`))
+        )
+          hidden.add(action.lemma);
+      }
+    }
+    return hidden;
+  }
+
   count(): Promise<number> {
     return this.store.count();
   }
@@ -206,7 +251,10 @@ export class OfflineQueue {
    * server) leaving the failed event and everything after it queued for the
    * next drain. Single-flight: concurrent calls return without posting.
    */
-  async drain(cloudApi: EventPoster, daemonApi: EventPoster): Promise<DrainResult> {
+  async drain(
+    cloudApi: EventPoster,
+    daemonApi: EventPoster,
+  ): Promise<DrainResult> {
     if (this.draining) {
       return { posted: 0, remaining: await this.store.count() };
     }
@@ -215,6 +263,14 @@ export class OfflineQueue {
       const events = await this.store.getAll();
       let posted = 0;
       for (const event of events) {
+        if (event.kind === "targetFeedback") {
+          try {
+            if (accountSubject(cloudApi.token) !== event.payload.account)
+              continue;
+          } catch {
+            continue;
+          }
+        }
         try {
           await postEvent(cloudApi, daemonApi, event);
         } catch {
@@ -240,6 +296,11 @@ async function postEvent(
   event: QueuedEvent,
 ): Promise<void> {
   switch (event.kind) {
+    case "targetFeedback":
+      if (accountSubject(cloudApi.token) !== event.payload.account)
+        throw new Error("Target feedback belongs to another account");
+      await cloudApi.postEvents({ actions: event.payload.actions });
+      return;
     case "heard":
       await daemonApi.postHeard(event.payload);
       return;
