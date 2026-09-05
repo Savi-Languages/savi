@@ -65,3 +65,28 @@ Its group estimate is prefilled with 20 minutes, verified against TMDB's current
 `episode_run_time` metadata. It has not been applied or imported; this is a typical
 series estimate rather than ten verified individual runtimes. All 585 integration
 UI tests pass and the desktop app bundle builds successfully.
+
+## AI-assisted review verification
+
+The ten Cinderella Closet estimates were applied at 20 minutes each and imported
+through the desktop. A fresh preview confirmed 423 imported records, 52 still
+needing a match, zero ready records, and no queued events.
+
+The grouped preview now includes Suggest matches with AI. It uses the existing
+authenticated `/v2/ai/chat` route and server provider keys. Live desktop requests
+produced 10 suggestions for 11 Vinland Saga records and 8 for 9 Hell's Paradise
+records. The results show catalog season/episode, runtime, and a short reason.
+Erased returned no supported matches, preserving the uncertain version. These
+suggestions were inspected but not applied or imported.
+
+All 601 integration UI tests pass and the final desktop bundle builds. Regressions
+cover invented catalog IDs, unknown/repeated records, conflicting repeated-title
+choices, future episodes, ambiguous episode numbers, truncated output and retries,
+preview-scoped caching, and row changes while AI review is pending. The title
+retrieval fallback can search a shorter name when a catalog omits a subtitle;
+this never establishes an accepted match by itself.
+
+To use it: Settings → Import Netflix history → expand a show → Suggest matches
+with AI → review its checked suggestions → Apply selected matches → Import.
+Suggestions are temporary for this preview; accepted mappings use the existing
+roaming identity settings. The local test backend processes must remain running.
