@@ -8,7 +8,9 @@ Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API
 
 | Method | Path | Purpose | Doc |
 | --- | --- | --- | --- |
+| `POST` | `/v2/targets/check` | Fresh account-scoped mining eligibility. | [post-targets-check.md](./post-targets-check.md) |
 | `GET` | `/v2/health` | Liveness probe (no auth). | [get-health.md](./get-health.md) |
+| `GET` | `/v2/episodes/{tmdb}/{season}/{episode}/targets` | Prepare an account-specific attention list from public subtitles. | [get-episode-targets.md](./get-episode-targets.md) |
 | `GET` | `/v2/info` | Build info: global semver + git SHA + built-at (no auth). | [get-info.md](./get-info.md) |
 | `POST` | `/v2/events` | Idempotent batch ingest of encounters + actions + reviews (push-only). | [post-events.md](./post-events.md) |
 | `POST` | `/v2/events/heard` | Tokenize a line's text + record exposure (Drive-sourced playback). | [post-events-heard.md](./post-events-heard.md) |
@@ -46,6 +48,7 @@ Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API
 | `GET` | `/v2/shows/simulations` | **Legacy alias** of `/v2/media/simulations` — same handler. | [get-shows-simulations.md](./get-shows-simulations.md) |
 | `GET` | `/v2/shows/simulations/{id}` | **Legacy alias** of `/v2/media/simulations/{id}` — same handler. | [get-shows-simulations-id.md](./get-shows-simulations-id.md) |
 | `DELETE` | `/v2/shows/simulations/{id}` | **Legacy alias** of `/v2/media/simulations/{id}` — same handler. | [delete-shows-simulations-id.md](./delete-shows-simulations-id.md) |
+| `GET` | `/v2/shows/{tmdb}/season/{season}/targets` | Rules-only cached season targets and five watchlist words. | [get-season-targets.md](./get-season-targets.md) |
 | `POST` | `/v2/ai/chat` | Proxy an LLM completion through the multi-provider chain (cloud holds the keys). | [post-ai-chat.md](./post-ai-chat.md) |
 | `POST` | `/v2/ai/translate` | Translate text — DeepL first, LLM fallback (cloud holds the keys). | [post-ai-translate.md](./post-ai-translate.md) |
 | `POST` | `/v2/gloss` | Per-line glossing decision: lemmatize, decide vs. proficiency, translate survivors. | [post-gloss.md](./post-gloss.md) |

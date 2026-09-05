@@ -16,7 +16,7 @@
 | `id` | TEXT | no | PRIMARY KEY. Client-generated UUIDv4 — the idempotency key. |
 | `user_id` | TEXT | no | **Cloud-only.** Owner of the event; not present locally and not part of the wire payload. |
 | `seq` | BIGINT | no | **Cloud-only.** The `seq` cursor: a number the cloud stamps on each event as it arrives, always increasing, defining one global pull order. `DEFAULT nextval('events_seq')`. Not present locally. |
-| `kind` | TEXT | no | `ActionKind` string: `mined`, `flagged`, `anki_seed`, `marked_known` (snake_case, identical in JSON/SQLite/Postgres/TS mirror). |
+| `kind` | TEXT | no | `ActionKind` string: `mined`, `flagged`, `anki_seed`, `marked_known`, `target_accepted`, `target_dismissed_known`, `target_dismissed_not_this` (snake_case, identical in JSON/SQLite/Postgres/TS mirror). |
 | `lang` | TEXT | no | BCP-47-ish code, e.g. `ja`, `es`. |
 | `lemma` | TEXT | no | The dictionary (**lemma**) form the user acted on — e.g. `話す`, not the surface `話した`. Stays stable even if encounters are re-lemmatized later, because the user tapped a lemma that was already displayed to them. |
 | `pos` | TEXT | yes | Analyzer POS tag, kept for the synthesis noise policy and debugging. |
@@ -54,3 +54,7 @@
 - Daemon mark-known write: [`POST /v2/words/mark-known`](../daemon-api/post-words-mark-known.md)
 - Cloud / daemon Level-2 read: [`GET /v2/words/{lang}/report`](../cloud-api/get-words-lang-report.md)
 - Companion stream: [`token_encounters`](./token_encounters.md); ingest order: [`events_seq`](./events_seq.md)
+
+## Target feedback (#52)
+
+Target card actions use `source = episode:{tmdb}:S{season}E{episode}`. `target_dismissed_known` has exactly the known-evidence effect of `marked_known`. `target_dismissed_not_this` suppresses the lemma only for that TMDB show and language. `target_accepted` records attention intent only (also emitted when playback starts with the card open). Acceptance and show dismissal do not create a vocabulary aggregate, exposure, FSRS review or last-seen timestamp. Projection version 6 rebuilds old projections under these rules. All actions change the event watermark, invalidating cached picks on their next read. Clients keep pending feedback in an account-bound offline queue.

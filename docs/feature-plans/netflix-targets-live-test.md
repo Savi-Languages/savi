@@ -1,0 +1,22 @@
+# Netflix and target words integration test
+
+Branch `codex/netflix-targets-test` combines the CSV importer (including the movie metadata work from PR #45) and target-word milestones #50–52 for desktop and Edge testing. The feature branches remain separate; this branch is not a production release.
+
+Integration changes preserve both offline queue operations, share the media identity picker, adapt targets to `MediaMetaState` and `SubtitleQuery::Episode`, and assign the target tables migration 0021 after media simulations migration 0020.
+
+## Local session
+
+- Desktop: **Savi Feature Test**, identifier `dev.leoncao.savi.features`, separate local library and daemon on port 4031.
+- API: localhost port 8080, real Supabase authentication, in-memory test storage seeded read-only with the signed-in learner's events, settings, and OpenSubtitles credentials. No source-database migration or write is performed by the seed helper. Test cloud writes disappear when this API process stops.
+- Edge: build `codex/target-words` from the asbplayer fork, version 0.57.0. In Settings → Savi, use cloud URL `http://127.0.0.1:8080` and daemon URL `http://127.0.0.1:4031`, signed into the same Savi account as the desktop.
+- Per-machine credentials, the seed helper, and bundle overrides stay untracked. Never commit their contents.
+
+## Manual acceptance
+
+1. Sign into the test desktop and Edge extension with the same account; verify Japanese is selected.
+2. Open a real Netflix episode in Edge and load its Japanese subtitle track. Confirm episode identity, request targets, then pause/resume to show the prepared pre-watch list.
+3. Play a complete target-containing line normally. Confirm target highlighting and that only acknowledged, sufficiently heard lines become eligible for mining; seeking across a line must not qualify it.
+4. Verify the saved card and post-watch target feedback in the test app. Anki export stays opt-in.
+5. Export viewing activity using Netflix's Download all CSV control, then use the test app's Netflix importer to preview title matches, resolve ambiguous titles, import selected rows, and re-import to check duplicate handling.
+
+Real playback and CSV import are separate acceptance checks; passing automated tests does not establish either one.

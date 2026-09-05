@@ -914,6 +914,13 @@ pub fn clip_line_from_live_capture(
     line_text: &str,
     out_path: &Path,
 ) -> Result<(), CaptureError> {
+    clip_line_from_live_capture_at(library_dir, capture_id, line_text, None, out_path)
+}
+
+/// Automatic targets must identify the actual heard occurrence of repeated text.
+pub fn clip_line_from_live_capture_at(
+    library_dir: &Path, capture_id: &str, line_text: &str, source_start_ms: Option<i64>, out_path: &Path,
+) -> Result<(), CaptureError> {
     let dir = library_dir.join(".capture").join(capture_id);
     let manifest: Manifest =
         serde_json::from_str(&std::fs::read_to_string(dir.join(Manifest::FILE))?)?;
@@ -923,7 +930,7 @@ pub fn clip_line_from_live_capture(
     let want = strip_ws(line_text);
     let line = crate::condense::parse_subtitles(&subs.content)?
         .into_iter()
-        .find(|l| strip_ws(&l.text) == want)
+        .find(|l| strip_ws(&l.text) == want && source_start_ms.is_none_or(|at| l.start_ms == at))
         .ok_or(CaptureError::NoSubtitles)?;
     let (ls, le) = (line.start_ms, line.end_ms);
 

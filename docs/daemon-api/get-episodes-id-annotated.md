@@ -61,3 +61,5 @@ Level-2 read projection, run off the request thread (`spawn_blocking`). Tokenize
 - [`GET /v2/episodes/{id}/synthesis`](get-episodes-id-synthesis.md) — episode-level new/word-box rollup.
 - [`GET /v2/episodes/{id}`](get-episodes-id.md) — the raw (un-tokenized) sidecar.
 - [`README.md`](README.md) — daemon endpoint index.
+
+Since 0.57, compound tokens may include `parts: [{text, lemma?, reading?}]`, the original raw analyzer components. Their surfaces concatenate to the merged token. Target highlighting applies to the exact component surface while the existing whole-word dictionary button and furigana remain intact. This aligns target lemmas with profiles and heard evidence.

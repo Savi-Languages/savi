@@ -126,7 +126,7 @@ impl MediaMetaState {
         self.provider.search_movie(&self.token, query)
     }
 
-    fn show_detail(&self, tmdb_id: i64) -> Result<ShowDetail, MetaError> {
+    pub(crate) fn show_detail(&self, tmdb_id: i64) -> Result<ShowDetail, MetaError> {
         self.provider.show_detail(&self.token, tmdb_id)
     }
 
@@ -622,53 +622,7 @@ pub struct LemmaCount {
     pub mid_cue_upper: u32,
 }
 
-/// Strip closed-caption furniture before tokenizing: bracketed and
-/// parenthesised annotations (`[risas]`, `(SUSPIRA)`, `[Marcelo]` speaker
-/// attributions) and ALL-CAPS speaker labels (`LUPE:`). None of it is
-/// dialogue — counting it inflates exposure and known-% with words nobody
-/// spoke, and a real CC season carried 490 such annotations. Applied to the
-/// simulation corpus only; the player's display text is untouched.
-fn scrub_cc(text: &str) -> String {
-    // Bracketed/parenthesised runs → a space (unclosed ones stay literal,
-    // same posture as the subtitle parser's tag stripping).
-    let mut unbracketed = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(open) = rest.find(['[', '(']) {
-        unbracketed.push_str(&rest[..open]);
-        unbracketed.push(' ');
-        let closer = if rest.as_bytes()[open] == b'[' { ']' } else { ')' };
-        match rest[open + 1..].find(closer) {
-            Some(rel) => rest = &rest[open + 1 + rel + 1..],
-            None => break,
-        }
-    }
-    if !rest.is_empty() && !rest.starts_with(['[', '(']) {
-        unbracketed.push_str(rest);
-    } else if rest.starts_with(['[', '(']) {
-        unbracketed.push_str(rest); // the unclosed remainder, kept literal
-    }
-
-    // ALL-CAPS speaker labels: a colon-terminated word whose letters are all
-    // uppercase, plus any all-caps words directly before it ("TÍA MARTA:").
-    // "Dijo: hola" survives — "Dijo" isn't all-caps.
-    let all_caps = |word: &str| {
-        word.chars().any(char::is_alphabetic)
-            && word.chars().filter(|c| c.is_alphabetic()).count() >= 2
-            && word.chars().all(|c| c.is_uppercase() || !c.is_alphabetic())
-    };
-    let mut kept: Vec<&str> = Vec::new();
-    for word in unbracketed.split_whitespace() {
-        match word.strip_suffix(':') {
-            Some(label) if all_caps(label) => {
-                while kept.last().is_some_and(|prev| all_caps(prev)) {
-                    kept.pop();
-                }
-            }
-            _ => kept.push(word),
-        }
-    }
-    kept.join(" ")
-}
+use savi_core::subtitle::scrub_cc;
 
 /// Tokenize + lemmatize parsed cues into the per-episode payload. 501 when
 /// no analyzer exists for `lang` (same rule as every Level-2 route).

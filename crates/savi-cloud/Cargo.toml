@@ -33,6 +33,8 @@ ureq = { version = "2", features = ["json"] }
 # for the OAuth dance; rand for nonces/state; url for consent-URL encoding.
 aes-gcm = "0.10"
 sha2 = "0.10"
+# Rules-only target glosses reuse the daemon's embedded Japanese dictionary.
+jmdict = { version = "2", default-features = false, features = ["translations-eng", "scope-uncommon"] }
 rand = "0.8"
 base64 = "0.22"
 url = "2"

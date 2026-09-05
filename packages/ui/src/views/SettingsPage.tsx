@@ -1,3 +1,4 @@
+import TargetSettingsSection from "./TargetSettingsSection";
 import { useEffect, useState } from "react";
 import { LANGS, langName, setAppLang, useAppLang } from "../lib/appLang";
 import { setCondensedPlayback, useCondensedPlayback } from "../lib/condensedPlayback";
@@ -204,6 +205,7 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
         {status && <p className="w-full text-sm text-muted">{status}</p>}
       </section>
 
+      <TargetSettingsSection />
       <ApiKeysSection />
 
       <section className="rounded-card border border-border bg-surface p-4">
