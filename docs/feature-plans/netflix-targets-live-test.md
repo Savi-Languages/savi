@@ -77,7 +77,11 @@ authenticated `/v2/ai/chat` route and server provider keys. Live desktop request
 produced 10 suggestions for 11 Vinland Saga records and 8 for 9 Hell's Paradise
 records. The results show catalog season/episode, runtime, and a short reason.
 Erased returned no supported matches, preserving the uncertain version. These
-suggestions were inspected but not applied or imported.
+suggestions were inspected but not applied or imported. The final build also
+retrieved Hell Dogs from its longer Netflix title and suggested the 2022 film
+with its catalog runtime of 137 minutes. Its first malformed AI response was
+rejected; retry recovered without changing any imported data. The app is left
+open on that suggestion for review.
 
 All 601 integration UI tests pass and the final desktop bundle builds. Regressions
 cover invented catalog IDs, unknown/repeated records, conflicting repeated-title
