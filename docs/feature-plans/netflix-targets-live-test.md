@@ -20,3 +20,34 @@ Integration changes preserve both offline queue operations, share the media iden
 5. Export viewing activity using Netflix's Download all CSV control, then use the test app's Netflix importer to preview title matches, resolve ambiguous titles, import selected rows, and re-import to check duplicate handling.
 
 Real playback and CSV import are separate acceptance checks; passing automated tests does not establish either one.
+
+## Automatic importer verification (2026-09-05)
+
+The integration build includes the catalog resolver from `codex/netflix-import`:
+alternate titles, punctuation, named episodes, season/arc labels, explicit release
+years, viewing-date checks, and reuse of consistent saved series choices. Twenty
+new regression tests cover successful matches and ambiguity boundaries.
+
+A clean metadata-only benchmark on the 475-row Japanese subset resolved 393
+identities without any saved manual mappings. The real desktop preview, including
+previously saved choices, showed 326 ready records, 87 already imported, 52 needing
+a match, and 10 needing runtime. The 326 additional records were queued through
+the normal UI and successfully synced; no production data was written.
+
+The desktop currently uses local port 8083: an untracked test proxy forwards
+catalog GETs to the updated authenticated backend on 8082 and everything else to
+the original in-memory test backend on 8080. This preserves the existing sessions
+and settings while testing the new metadata response. All three processes must
+remain running for this temporary setup. The proxy, credentials, and downloaded
+viewing history are untracked. The real feature uses the normal cloud API, with
+no proxy requirement.
+
+Verification: desktop app bundle builds; 577 integration UI tests and all 32 cloud
+metadata integration tests pass. The importer branch also passed all 335 cloud
+tests. The local proxy initially mishandled lowercase Content-Length on POST;
+fixing the untracked helper and pressing Sync now drained all 326 queued items.
+
+Repeat-import verification completed through the desktop UI across all 19 pages:
+413 records were `Already imported`, 0 were ready, 52 still needed a match, and
+10 needed runtime. The import button was disabled at `Import 0 viewing records`.
+The app was left on this verified preview with no queued events remaining.
