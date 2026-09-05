@@ -128,3 +128,33 @@ The updated desktop launched, but computer-use accessibility calls timed out
 after choosing the CSV. Consequently, this revision's complete desktop flow and
 visual research panel were not verified live; component tests cover rendering,
 source links, and the unchecked numbering-change selection.
+
+### Desktop follow-up
+
+Desktop accessibility recovered in the next session. Previewing the same file
+showed 475 records across 56 groups, 52 needing review, 423 already imported,
+zero queued events, and a disabled Import 0 button. The 99.9 group contained
+19 imported records and the unmatched Netflix Season 3 Episode 1.
+
+Suggest matches with AI initially returned 502; retry completed through the
+desktop with five source links and No supported matches found. The expanded
+research panel and links were visually inspected. The report concluded that
+the available sources did not establish Netflix's numbering. Nothing was
+applied or imported. The configured free model remains variable in latency and
+research quality; source links do not certify its conclusions.
+
+The report included a Markdown table rendered as literal text. The research
+prompt now requests at most three short plain-text paragraphs, beginning with
+the specific answer and separating missing information from source conflicts.
+Both research parser tests and the updated local backend build pass.
+
+A fresh preview with the format change encountered another 502 with the free
+model router. The metadata/research-only process on 8084 was restarted with
+`SAVI_OPENROUTER_MODEL=openai/gpt-4.1-mini` overriding the untracked environment
+file. This is a local process override, not a production default or a change to
+the 8080 history/chat process. Retry succeeded through the desktop, producing
+three readable paragraphs and five source links. A screenshot confirmed the
+raw table was gone. This one successful request does not establish reliability
+over repeated requests. The report still offered no supported single-episode
+match; the app is left open on the expanded research panel, with no imports or
+mapping changes made during this follow-up.
