@@ -49,9 +49,12 @@ export async function readIdentity(settings: SettingsResponse["settings"], sourc
   const record = entries?.[key] as { source?: string; schema?: number; identity?: unknown } | undefined;
   return record?.schema === 1 && record.source === source && validIdentity(record.identity) ? record.identity : null;
 }
-export async function saveIdentity(api: Pick<ApiClient, "putSetting">, source: string, identity: MediaIdentity): Promise<void> {
+export async function saveIdentity(api: Pick<ApiClient, "putSetting">, source: string, identity: MediaIdentity): Promise<MediaIdentity> {
   if (!validIdentity(identity)) throw new Error("Choose a valid movie or episode first.");
-  await api.putSetting(await identitySettingKey(source), { schema: 1, source, identity }, Date.now());
+  const winner = await api.putSetting(await identitySettingKey(source), { schema: 1, source, identity }, Date.now());
+  const record = winner.value as {schema?: number; source?: string; identity?: unknown};
+  if (record?.schema !== 1 || record.source !== source || !validIdentity(record.identity)) throw new Error("Saved media mapping is invalid. Reload and try again.");
+  return record.identity;
 }
 
 export interface MediaHit { tmdbId: number; title: string; year?: number | null }
