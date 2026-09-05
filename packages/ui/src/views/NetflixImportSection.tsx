@@ -1,3 +1,4 @@
+import { createNetflixResolver } from "../lib/netflixResolver";
 import { useRef, useState } from "react";
 import { api, daemonApi, queue } from "../lib/instances";
 import { describeError } from "../lib/api";
@@ -61,6 +62,7 @@ export default function NetflixImportSection() {
       const captureSources = new Set(events.filter(s => /^(watch|listen):/.test(s.source ?? "")).map(s => s.source!.replace(/^(watch|listen):/, "")));
       const cache = new Map<string, Promise<unknown>>();
       const cachedApi = { getJson<T,>(path: string): Promise<T> {
+        if (generation !== revision.current) return Promise.reject(new Error("Preview changed"));
         if (!cache.has(path)) cache.set(path, api.getJson(path));
         return cache.get(path) as Promise<T>;
       } };
@@ -75,16 +77,19 @@ export default function NetflixImportSection() {
           } catch { /* uncertain captures are listed for explicit review */ }
         }
       }
+      const resolveNetflix = createNetflixResolver(cachedApi, Object.entries(map).filter(([source]) => source.startsWith("netflix-title:")).map(([source, identity]) => ({ title: source.slice("netflix-title:".length), identity })));
       const resolved = new Map<string, MediaIdentity | null>();
       const result: PreviewRow[] = [];
+      let unavailable = 0;
       for (const row of parsed.rows) {
         if (generation !== revision.current) return;
-        if (!resolved.has(row.title)) {
+        const resolutionKey = JSON.stringify([row.title, row.date]);
+        if (!resolved.has(resolutionKey)) {
           let identity = await readIdentity(settings, `netflix-title:${row.title}`);
-          if (!identity) try { identity = await resolveIdentity(cachedApi, row.title); } catch { /* manual match */ }
-          resolved.set(row.title, identity);
+          if (!identity) try { identity = await resolveNetflix(row.title, row.date); } catch { unavailable++; /* incomplete metadata cannot establish a unique match */ }
+          resolved.set(resolutionKey, identity);
         }
-        const identity = resolved.get(row.title)!;
+        const identity = resolved.get(resolutionKey)!;
         result.push({ row, identity, status: await classifyImport(row, identity, events, map, opts) });
         if (result.length % 25 === 0) setStatus(`Checked ${result.length} of ${parsed.rows.length} records…`);
       }
@@ -92,7 +97,7 @@ export default function NetflixImportSection() {
       if (importAccount(api.token) !== opts.account) throw new Error("Account changed. Preview the file again.");
       setRows(result); setHistory(events); setCaptureMap(map); setOptions(opts); setPage(0);
       setErrors(parsed.errors.map(e => `Row ${e.line}: ${e.message}`));
-      setStatus(`${result.length} viewing records checked. Review matches and runtime estimates before importing.`);
+      setStatus(`${result.length} viewing records checked. Review matches and runtime estimates before importing.${unavailable ? ` Metadata was unavailable for ${unavailable} records; preview again to retry those lookups.` : ""}`);
     } catch (e) { if (generation === revision.current) setErrors([describeError(e)]); }
     finally { setBusy(false); }
   };
@@ -149,6 +154,6 @@ export default function NetflixImportSection() {
       {!["already-captured", "already-imported", "queued"].includes(r.status) && <label className="flex items-center gap-2 text-xs text-muted"><input type="checkbox" disabled={busy} checked={!!r.skip} onChange={e => setRows(prev => prev.map((x, i) => i === index ? { ...x, skip: e.target.checked } : x))} />Skip this record</label>}
     </td></tr>; })}</tbody></table></div><div className="flex items-center justify-between text-sm"><button type="button" disabled={!page} onClick={() => setPage(p => p - 1)}>Previous</button><span>Page {page + 1} of {Math.ceil(rows.length / 25)}</span><button type="button" disabled={(page + 1) * 25 >= rows.length} onClick={() => setPage(p => p + 1)}>Next</button></div>
     {matching !== null && rows[matching] && <MediaIdentityPicker key={matching} initialTitle={rows[matching].row.title} onChoose={identity => void updateIdentity(matching, identity)} onCancel={() => setMatching(null)} />}
-    <button type="button" disabled={busy || !ready} className="min-h-11 rounded-[10px] bg-accent px-4 font-medium text-bg disabled:opacity-50" onClick={() => void importRows()}>Import {ready} viewing record{ready === 1 ? "" : "s"}</button><p className="text-xs text-muted">Unresolved rows remain here until matched. Already imported or captured rows are skipped.</p></>}
+    <button type="button" disabled={busy || !ready} className="min-h-11 rounded-[10px] bg-accent px-4 font-medium text-bg disabled:opacity-50" onClick={() => void importRows()}>Import {ready} viewing record{ready === 1 ? "" : "s"}</button><p className="text-xs text-muted">Unresolved rows remain here until matched. Confirmed show choices are reused when you preview again. Already imported or captured rows are skipped.</p></>}
   </section>;
 }

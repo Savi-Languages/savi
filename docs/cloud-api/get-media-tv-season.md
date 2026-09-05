@@ -13,7 +13,7 @@
 | Path | Notes |
 | --- | --- |
 | `tmdbId` | TMDB series id from [`GET /v2/media/search?type=tv`](./get-media-search.md). |
-| `seasonNumber` | 1-based. |
+| `seasonNumber` | 1-based; 0 denotes catalog specials. |
 
 ## Response
 
@@ -30,13 +30,15 @@
   "show": {
     "tmdbId": 70523, "title": "Dark", "year": 2017,
     "posterUrl": "https://image.tmdb.org/t/p/w500/dark.jpg",
-    "rating": 8.4, "genres": ["Drama", "Sci-Fi & Fantasy"], "seasonCount": 3
+    "rating": 8.4, "genres": ["Drama", "Sci-Fi & Fantasy"], "seasonCount": 3,
+    "aliases": ["Dark"],
+    "seasons": [{"seasonNumber": 1, "name": "Season 1", "episodeCount": 10, "airDate": "2017-12-01"}]
   },
   "season": {
     "seasonNumber": 1,
     "episodes": [
-      { "episodeNumber": 1, "name": "Secrets", "runtimeMinutes": 51.0 },
-      { "episodeNumber": 2, "name": "Lies", "runtimeMinutes": null }
+      { "episodeNumber": 1, "name": "Secrets", "runtimeMinutes": 51.0, "airDate": "2017-12-01" },
+      { "episodeNumber": 2, "name": "Lies", "runtimeMinutes": null, "airDate": null }
     ]
   }
 }
@@ -46,7 +48,8 @@
 
 - **`runtimeMinutes` is nullable** — TMDB frequently omits per-episode runtimes. The client substitutes an editable default; the numbers the user finally runs with travel in the simulate request, so the server never guesses.
 - `rating` is TMDB's `vote_average` (the issue's "IMDB rating or similar"); `0` is reported as `null` (unrated, not rated-zero).
-- Two TMDB calls (`/tv/{id}` + `/tv/{id}/season/{n}`) inside one `spawn_blocking`.
+- `show.aliases` contains the original title and provider alternative titles. `show.seasons` contains provider season numbers, labels, episode counts, and nullable air dates. These additive fields support conservative CSV matching; missing metadata never supplies a guessed identity. Episode `airDate` is nullable.
+- Two TMDB calls (`/tv/{id}?append_to_response=alternative_titles` + `/tv/{id}/season/{n}`) inside one `spawn_blocking`.
 - The client passes `show`'s fields through to [`POST /v2/media/simulate`](./post-media-simulate.md), which persists them as display metadata.
 
 ## Related
