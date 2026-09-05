@@ -37,8 +37,8 @@
   "season": {
     "seasonNumber": 1,
     "episodes": [
-      { "episodeNumber": 1, "name": "Secrets", "runtimeMinutes": 51.0, "airDate": "2017-12-01" },
-      { "episodeNumber": 2, "name": "Lies", "runtimeMinutes": null, "airDate": null }
+      { "episodeNumber": 1, "name": "Secrets", "runtimeMinutes": 51.0, "airDate": "2017-12-01", "overview": "Catalog episode description" },
+      { "episodeNumber": 2, "name": "Lies", "runtimeMinutes": null, "airDate": null, "overview": null }
     ]
   }
 }
@@ -48,7 +48,7 @@
 
 - **`runtimeMinutes` is nullable** — TMDB frequently omits per-episode runtimes. The client substitutes an editable default; the numbers the user finally runs with travel in the simulate request, so the server never guesses.
 - `rating` is TMDB's `vote_average` (the issue's "IMDB rating or similar"); `0` is reported as `null` (unrated, not rated-zero).
-- `show.aliases` contains the original title and provider alternative titles. `show.seasons` contains provider season numbers, labels, episode counts, and nullable air dates. These additive fields support conservative CSV matching; missing metadata never supplies a guessed identity. Episode `airDate` is nullable.
+- `show.aliases` contains the original title and provider alternative titles. `show.seasons` contains provider season numbers, labels, episode counts, and nullable air dates. These additive fields support conservative CSV matching; missing metadata never supplies a guessed identity. Episode `airDate` and `overview` are nullable. `overview` is the provider description (blank descriptions become null), used as evidence during AI numbering review.
 - Two TMDB calls (`/tv/{id}?append_to_response=alternative_titles` + `/tv/{id}/season/{n}`) inside one `spawn_blocking`.
 - The client passes `show`'s fields through to [`POST /v2/media/simulate`](./post-media-simulate.md), which persists them as display metadata.
 

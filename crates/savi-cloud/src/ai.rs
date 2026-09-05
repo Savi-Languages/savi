@@ -222,6 +222,11 @@ impl LlmError {
 /// The outbound-HTTP seam. `UreqLlm` is the real impl; `FakeLlm` the test double
 /// (both public, mirroring `google.rs`).
 pub trait LlmTransport: Send + Sync {
+    /// Search-grounded research must never fall back to an ungrounded chat.
+    fn research(&self, _provider: &ChatProvider, _messages: &[ChatMessage]) -> Result<ResearchResponse, LlmError> {
+        Err(LlmError::Other("research transport unavailable".into()))
+    }
+
     /// One chat completion. `anthropic` on the provider selects the wire format.
     fn chat(&self, provider: &ChatProvider, messages: &[ChatMessage], max_tokens: u32)
         -> Result<Completion, LlmError>;
@@ -244,6 +249,13 @@ pub trait LlmTransport: Send + Sync {
 pub struct UreqLlm;
 
 impl LlmTransport for UreqLlm {
+    fn research(&self, p: &ChatProvider, messages: &[ChatMessage]) -> Result<ResearchResponse, LlmError> {
+        let req = ureq::post(&p.url).timeout(Duration::from_secs(50))
+            .set("authorization", &format!("Bearer {}", p.key))
+            .set("content-type", "application/json");
+        parse_research_response(&send_json(req, research_body(p, messages))?)
+    }
+
     fn chat(
         &self,
         p: &ChatProvider,
@@ -704,6 +716,49 @@ pub async fn chat(
         .ok_or_else(|| ApiError::new(StatusCode::BAD_GATEWAY, "all AI providers failed"))
 }
 
+/// Research sources come from the provider's search annotations, not model-written URLs.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct ResearchSource { pub url: String, pub title: String }
+#[derive(Debug, Clone, Serialize)]
+pub struct ResearchResponse { pub text: String, pub truncated: bool, pub sources: Vec<ResearchSource> }
+
+fn research_body(p: &ChatProvider, messages: &[ChatMessage]) -> serde_json::Value {
+    serde_json::json!({"model":p.model,"max_tokens":2000,
+        "plugins":[{"id":"web","engine":"exa","max_results":5}],
+        "messages":messages.iter().map(|m| serde_json::json!({"role":m.role,"content":m.content})).collect::<Vec<_>>()})
+}
+fn parse_research_response(body: &serde_json::Value) -> Result<ResearchResponse, LlmError> {
+    let message = &body["choices"][0]["message"];
+    let text = message["content"].as_str().filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| LlmError::Other("empty research response".into()))?.to_string();
+    let mut sources = Vec::new();
+    if let Some(annotations) = message["annotations"].as_array() {
+        for a in annotations {
+            if a["type"] != "url_citation" { continue; }
+            let citation = &a["url_citation"];
+            let Some(url) = citation["url"].as_str().filter(|u| u.starts_with("https://") && !u.chars().any(char::is_control) && u.len() <= 2048) else { continue; };
+            if sources.iter().any(|s: &ResearchSource| s.url == url) { continue; }
+            sources.push(ResearchSource { url: url.into(), title: citation["title"].as_str().unwrap_or("Research source").chars().take(200).collect() });
+            if sources.len() == 5 { break; }
+        }
+    }
+    Ok(ResearchResponse { text, truncated: openai_truncated(body), sources })
+}
+
+/// `POST /v2/ai/research`: bounded web research using the configured OpenRouter key.
+/// Ordinary chat/translation and their fallback chains are unchanged.
+pub async fn research(State(state): State<Arc<AppState>>, AuthUser(_user): AuthUser, Json(req): Json<ChatRequest>) -> ApiResult<Json<ResearchResponse>> {
+    if req.messages.is_empty() || req.messages.len() > 4 || req.messages.iter().map(|m| m.content.len()).sum::<usize>() > 60_000 || req.messages.iter().any(|m| !["user", "system"].contains(&m.role.as_str())) {
+        return Err(ApiError::bad_request("research requires 1-4 user/system messages totaling at most 60000 bytes"));
+    }
+    let ai = configured(&state)?;
+    let provider = ai.chat_providers.iter().find(|p| p.name == "openrouter").cloned()
+        .ok_or_else(|| ApiError::not_implemented("Web research needs a configured OpenRouter key. Catalog matching is still available."))?;
+    tokio::task::spawn_blocking(move || ai.transport.research(&provider, &req.messages)).await
+        .map_err(|_| ApiError::internal("research task failed"))?
+        .map(Json).map_err(|_| ApiError::new(StatusCode::BAD_GATEWAY, "Web research failed. Try again."))
+}
+
 /// `POST /v2/ai/translate` — DeepL-first translation with LLM fallback.
 pub async fn translate(
     State(state): State<Arc<AppState>>,
@@ -1107,5 +1162,23 @@ mod tests {
         assert_eq!(deepl_target("en"), "EN-US");
         assert_eq!(deepl_target("ja-JP"), "JA");
         assert_eq!(deepl_source("en"), "EN");
+    }
+}
+
+#[cfg(test)]
+mod research_tests {
+    use super::*;
+    #[test]
+    fn search_uses_bounded_plugin_and_only_provider_citations() {
+        let request = research_body(&ChatProvider::new("openrouter", false, "model"), &[ChatMessage {role:"user".into(),content:"series numbering".into()}]);
+        assert_eq!(request["plugins"][0]["max_results"], 5);
+        assert_eq!(request["plugins"][0]["engine"], "exa");
+        let result = parse_research_response(&serde_json::json!({"choices":[{"finish_reason":"length","message":{"content":"See https://invented.test","annotations":[
+          {"type":"url_citation","url_citation":{"url":"https://source.test","title":"Source"}},
+          {"type":"url_citation","url_citation":{"url":"https://source.test","title":"Duplicate"}},
+          {"type":"url_citation","url_citation":{"url":"javascript:alert(1)","title":"Unsafe"}}
+        ]}}]})).unwrap();
+        assert!(result.truncated);
+        assert_eq!(result.sources, vec![ResearchSource{url:"https://source.test".into(),title:"Source".into()}]);
     }
 }

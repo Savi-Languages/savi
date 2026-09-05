@@ -46,6 +46,7 @@ Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API
 | `GET` | `/v2/shows/simulations` | **Legacy alias** of `/v2/media/simulations` — same handler. | [get-shows-simulations.md](./get-shows-simulations.md) |
 | `GET` | `/v2/shows/simulations/{id}` | **Legacy alias** of `/v2/media/simulations/{id}` — same handler. | [get-shows-simulations-id.md](./get-shows-simulations-id.md) |
 | `DELETE` | `/v2/shows/simulations/{id}` | **Legacy alias** of `/v2/media/simulations/{id}` — same handler. | [delete-shows-simulations-id.md](./delete-shows-simulations-id.md) |
+| `POST` | `/v2/ai/research` | Web research with provider citations for numbering review. | [post-ai-research.md](./post-ai-research.md) |
 | `POST` | `/v2/ai/chat` | Proxy an LLM completion through the multi-provider chain (cloud holds the keys). | [post-ai-chat.md](./post-ai-chat.md) |
 | `POST` | `/v2/ai/translate` | Translate text — DeepL first, LLM fallback (cloud holds the keys). | [post-ai-translate.md](./post-ai-translate.md) |
 | `POST` | `/v2/gloss` | Per-line glossing decision: lemmatize, decide vs. proficiency, translate survivors. | [post-gloss.md](./post-gloss.md) |

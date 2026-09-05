@@ -28,3 +28,13 @@ it('disables starting or applying AI review during another write',()=>{
  render(createElement(NetflixAiReview,{group,busy:true,onSuggest:vi.fn(),onApply:vi.fn()}));
  expect((screen.getByRole('button',{name:'Suggest matches with AI'}) as HTMLButtonElement).disabled).toBe(true);
 });
+it('leaves numbering changes unchecked and shows the research evidence',async()=>{
+ const onApply=vi.fn();
+ render(createElement(NetflixAiReview,{group,busy:false,onApply,onSuggest:vi.fn().mockResolvedValue({...result,research:{text:'A special is numbered differently.',sources:[{url:'https://example.com/guide',title:'Broadcaster guide'}]},suggestions:[{...result.suggestions[0],numberingChanged:true,airDate:'2024-12-01',overview:'A reunion special.'}]})}));
+ fireEvent.click(screen.getByRole('button',{name:'Suggest matches with AI'}));
+ await screen.findByText('A special is numbered differently.');
+ expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false);
+ expect((screen.getByRole('button',{name:'Apply 0 selected matches'}) as HTMLButtonElement).disabled).toBe(true);
+ expect(screen.getByRole('link',{name:'Broadcaster guide'}).getAttribute('href')).toBe('https://example.com/guide');
+ expect(onApply).not.toHaveBeenCalled();
+});

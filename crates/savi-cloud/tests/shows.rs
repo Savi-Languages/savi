@@ -104,8 +104,8 @@ fn meta_with_dark() -> Arc<MediaMetaState> {
             70523,
             1,
             vec![
-                EpisodeMeta { air_date: None, episode_number: 1, name: Some("Secrets".into()), runtime_minutes: Some(51.0) },
-                EpisodeMeta { air_date: None, episode_number: 2, name: Some("Lies".into()), runtime_minutes: None },
+                EpisodeMeta { overview: Some("Catalog description".into()), air_date: None, episode_number: 1, name: Some("Secrets".into()), runtime_minutes: Some(51.0) },
+                EpisodeMeta { overview: Some("Catalog description".into()), air_date: None, episode_number: 2, name: Some("Lies".into()), runtime_minutes: None },
             ],
         );
     MediaMetaState::from_parts("tok", Arc::new(fake))
@@ -193,6 +193,7 @@ async fn season_combines_show_detail_and_episode_runtimes() {
     assert_eq!(body["show"]["aliases"], json!(["Dark Alias"]));
     assert_eq!(body["show"]["seasons"], json!([]));
     assert!(body["season"]["episodes"][0]["airDate"].is_null());
+    assert_eq!(body["season"]["episodes"][0]["overview"], "Catalog description");
     assert_eq!(body["show"]["posterUrl"], "https://image.tmdb.org/t/p/w500/dark.jpg");
     let episodes = body["season"]["episodes"].as_array().unwrap();
     assert_eq!(episodes.len(), 2);

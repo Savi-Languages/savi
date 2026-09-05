@@ -47,3 +47,42 @@ it('retrieves a shorter catalog title when a film subtitle yields no hits',async
  expect(result.suggestions[0].identity).toMatchObject({mediaType:'movie',tmdbId:9,runtimeMinutes:100});
  expect(getJson).toHaveBeenCalledWith('/v2/media/search?type=movie&q=Sample%20Film');
 });
+const renumberedGroup={...group,entries:[{...group.entries[0],value:{...group.entries[0].value,row:{...group.entries[0].value.row,title:'Sample: Season 3: Episode 1'}}}]};
+const special={...candidate,key:'tv:1:S0E1',identity:{...candidate.identity,season:0},overview:'A reunion special.',seasonName:'Specials'};
+const research={text:'The service lists this reunion special as season 3.',sources:[{url:'https://example.com/official',title:'Official episode guide'}]};
+it('permits a sourced numbering-change proposal and labels it for confirmation',()=>{
+ const result=validateNetflixSuggestions({matches:[{record:7,candidate:special.key,reason:'The guide identifies the reunion special.',sources:[research.sources[0].url]}]},renumberedGroup,[special],research);
+ expect(result[0]).toMatchObject({numberingChanged:true,sources:research.sources,overview:'A reunion special.'});
+});
+it('rejects numbered proposals with missing or invented research citations',()=>{
+ for(const sources of [[],['https://invented.example']]) expect(()=>validateNetflixSuggestions({matches:[{record:7,candidate:special.key,reason:'A guess',sources}]},renumberedGroup,[special],research)).toThrow();
+});
+it('does not use research as permission to guess between remakes',()=>{
+ expect(()=>validateNetflixSuggestions({matches:[{record:7,candidate:special.key,reason:'Likely',sources:[research.sources[0].url]}]},renumberedGroup,[special,{...special,key:'tv:2:S0E1',identity:{...special.identity,tmdbId:2}}],research)).toThrow();
+});
+it('researches numbered mismatches, includes all seasons, and caches the investigation',async()=>{
+ const getJson=vi.fn(async(path:string)=>path.includes('search')?{results:[{tmdbId:1,title:'Sample'}]}:{show:{title:'Sample',seasons:[{seasonNumber:0,name:'Specials'},{seasonNumber:1,name:'Season 1'}]},season:{episodes:path.endsWith('/0')?[{episodeNumber:1,name:'Reunion',overview:'A reunion special.',airDate:'2024-01-01'}]:[]}});
+ const postJson=vi.fn(async(path:string,body:any)=>{
+  if(path.endsWith('/research')) return {...research,truncated:false};
+  expect(JSON.stringify(body)).toContain('A reunion special.');
+  return {text:JSON.stringify({matches:[{record:7,candidate:special.key,reason:'Guide confirms numbering.',sources:[research.sources[0].url]}]}),truncated:false};
+ });
+ const suggest=createNetflixAi({getJson,postJson} as any);
+ expect((await suggest(renumberedGroup)).suggestions[0].numberingChanged).toBe(true);
+ await suggest(renumberedGroup); expect(postJson).toHaveBeenCalledTimes(2);
+});
+it('retains research explaining a split special even when there is no single-episode match',async()=>{
+ const getJson=async(path:string)=>path.includes('search')?{results:[{tmdbId:1,title:'Sample'}]}:{show:{title:'Sample',seasons:[{seasonNumber:0}]},season:{episodes:[{episodeNumber:1,name:'Part 1'},{episodeNumber:2,name:'Part 2'}]}};
+ const postJson=vi.fn(async(path:string)=>path.endsWith('/research')?{...research,text:'The Netflix record may combine both parts.',truncated:false}:{text:'{"matches":[{"record":7,"candidate":null}]}',truncated:false});
+ const result=await createNetflixAi({getJson,postJson} as any)(renumberedGroup);
+ expect(result.suggestions).toEqual([]); expect(result.research?.text).toContain('both parts');
+});
+it('discards truncated research and retries without accepting uncited changes',async()=>{
+ const getJson=async(path:string)=>path.includes('search')?{results:[{tmdbId:1,title:'Sample'}]}:{show:{title:'Sample',seasons:[{seasonNumber:0}]},season:{episodes:[{episodeNumber:1,name:'Special'}]}};
+ let attempts=0;
+ const postJson=vi.fn(async(path:string)=>path.endsWith('/research')?{...research,truncated:++attempts===1}:{text:'{"matches":[]}',truncated:false});
+ const suggest=createNetflixAi({getJson,postJson} as any);
+ await expect(suggest(renumberedGroup)).rejects.toThrow('Research was incomplete');
+ expect((await suggest(renumberedGroup)).research?.sources).toEqual(research.sources);
+ expect(attempts).toBe(2);
+});
