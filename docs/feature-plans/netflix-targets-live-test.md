@@ -7,9 +7,9 @@ Integration changes preserve both offline queue operations, share the media iden
 ## Local session
 
 - Desktop: **Savi Feature Test**, identifier `dev.leoncao.savi.features`, separate local library and daemon on port 4031.
-- API: localhost port 8080, real Supabase authentication, in-memory test storage seeded read-only with the signed-in learner's events, settings, and OpenSubtitles credentials. No source-database migration or write is performed by the seed helper. Test cloud writes disappear when this API process stops.
+- API: localhost port 8080, real Supabase authentication, durable local PostgreSQL storage. The `savi-local-test` binary requires an explicit loopback database named `savi_feature_test`; it never uses `DATABASE_URL` or falls back to memory. Optional baseline seeding uses a read-only source connection and preserves existing local settings. Provider credentials are configured separately.
 - Edge: build `codex/target-words` from the asbplayer fork, version 0.57.0. In Settings → Savi, use cloud URL `http://127.0.0.1:8080` and daemon URL `http://127.0.0.1:4031`, signed into the same Savi account as the desktop.
-- Per-machine credentials, the seed helper, and bundle overrides stay untracked. Never commit their contents.
+- Per-machine credentials and bundle overrides stay untracked. Never commit their contents. The reusable server and service wrapper are tracked; see the recovery section below.
 
 ## Manual acceptance
 
@@ -158,3 +158,44 @@ raw table was gone. This one successful request does not establish reliability
 over repeated requests. The report still offered no supported single-episode
 match; the app is left open on the expanded research panel, with no imports or
 mapping changes made during this follow-up.
+
+## Persistent backend and sync recovery (2026-09-05)
+
+This setup supersedes the temporary in-memory/proxy arrangements described above.
+The original processes had stopped before recovery; their 423 CSV-import sessions
+were not present in a durable backend and have not been reconstructed. CSV source
+files and audit artifacts remain available separately.
+
+The feature test now uses `savi-local-test` (build with `--features postgres`) and
+an isolated PostgreSQL cluster on loopback port 55431. The binary requires
+`SAVI_TEST_DATABASE_URL` pointing to `127.0.0.1:<port>/savi_feature_test`, rejects
+URL options that could override the destination, and requires real Supabase JWKS.
+An optional one-time seed uses `SAVI_SEED_SOURCE_URL_FILE` and `SAVI_SEED_USER`;
+it forces the source connection to `default_transaction_read_only=on`, never
+migrates that source, and never overwrites an existing local setting.
+
+`scripts/local-test-service.py` runs the database, backend, or compatibility proxy.
+All requests on port 8083 now reach the same backend on 8080; port 8084 is unused.
+The runtime, copied binary, cluster, configuration and logs reside under
+`~/Library/Application Support/dev.leoncao.savi.features/test-backend/`.
+Three user LaunchAgents (`dev.leoncao.savi.feature-test.database`, `.backend`,
+and `.proxy`) start at login and restart failed processes. The database wrapper
+sets an explicit locale for launchd. Secrets are held in owner-only runtime files.
+The production service and regular Savi installation are unchanged.
+
+Recovery verification:
+
+- Backed up the daemon SQLite database and pending event payload before syncing.
+- Copied 40,777 Japanese baseline learning events and 6 Spanish events from the
+  existing source, read-only; settings restored without overwriting local values.
+- Reopened the signed-in desktop and observed the episode player for Trillion
+  Game S01E01, with 15:45 of saved audio and 254 subtitle lines.
+- All 430 queued word encounters and 7 viewing sessions reached PostgreSQL;
+  matching every original UUID confirmed the exact records, not just total counts.
+- Force-restarted both the backend and PostgreSQL through launchd; all 437 records
+  survived, both health endpoints recovered, and the original backlog remained
+  acknowledged. New ambient encounters can queue while the app continues running.
+- Both endpoints reject unauthenticated settings requests with HTTP 401.
+- Destination/read-only-source guard tests and the existing real-PostgreSQL
+  ingest/replay/dedup regression passed. This verifies capture-event sync, not
+  the separate target-word generation/highlighting or Drive audio-upload loop.

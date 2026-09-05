@@ -70,3 +70,8 @@ required-features = ["postgres"]
 http-body-util = "0.1.3"
 tower = { version = "0.5.3", features = ["util"] }
 jsonwebtoken = "9"
+
+[[bin]]
+name = "savi-local-test"
+path = "src/bin/savi-local-test.rs"
+required-features = ["postgres"]
