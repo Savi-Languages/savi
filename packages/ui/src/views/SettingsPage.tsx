@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { LANGS, langName, setAppLang, useAppLang } from "../lib/appLang";
 import { setCondensedPlayback, useCondensedPlayback } from "../lib/condensedPlayback";
 import { api, daemonApi, queue } from "../lib/instances";
+import NetflixImportSection from "./NetflixImportSection";
 import ApiKeysSection from "./ApiKeysSection";
 import DriveSyncSection from "./DriveSyncSection";
 import PageHeader from "./PageHeader";
@@ -82,6 +83,7 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
   return (
     <div className="mx-auto flex max-w-2xl flex-col gap-6 p-4 md:p-6">
       <PageHeader title="Settings" />
+      <NetflixImportSection />
 
       <section className="flex flex-col gap-2">
         <label htmlFor="savi-lang" className="text-sm font-medium text-muted">

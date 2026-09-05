@@ -70,3 +70,9 @@
 - Cloud Level-2 read: [`GET /v2/stats/engagement`](../cloud-api/get-stats-engagement.md)
 - Outbox drain: [`GET /v2/outbox`](../daemon-api/get-outbox.md), [`POST /v2/outbox/ack`](../daemon-api/post-outbox-ack.md)
 - Companion streams: [`token_encounters`](./token_encounters.md), [`learning_actions`](./learning_actions.md); ingest order: [`events_seq`](./events_seq.md)
+
+## Netflix CSV provenance
+
+TV source: `import:netflix:{tmdbId}:S{season}E{episode}:{YYYY-MM-DD}:{recordUuid}`. Movie source omits the `S…E…` segment. `recordUuid` is UUIDv5 of schema, authenticated Savi account, stable Netflix profile label, original CSV title, normalized date and duplicate ordinal; chunk IDs derive from recordUuid + chunk index.
+
+One viewing record is an atomic ordinary sessions batch, split into <=5-minute chunks to preserve the existing validator. All chunks share a synthetic 20:00 local anchor and explicit source date; they are estimates, never charted by hour or used as speech evidence. Re-importing preserves the first accepted interpretation. No encounters/actions/reviews accompany an import.

@@ -10,6 +10,8 @@
 //   same-shaped in-memory store is used; offline durability degrades to
 //   session-lifetime but the code path stays identical.
 
+import { importAccount } from "./netflixImport";
+
 import type {
   FlagPayload,
   FlagResponse,
@@ -29,6 +31,7 @@ import type {
 // ── Event shapes ─────────────────────────────────────────────────────────
 
 export interface QueuePayloadMap {
+  netflixImport: { account: string; sessions: EngagementSessionPayload[] };
   heard: HeardPayload;
   /** Cloud-bound playback exposure by line text (Drive-sourced episodes). */
   heardText: HeardTextPayload;
@@ -50,6 +53,7 @@ export type QueuedEvent = {
 
 /** The slice of ApiClient that drain() needs (structurally satisfied by it). */
 export interface EventPoster {
+  readonly token?: string | null;
   postHeard(payload: HeardPayload): Promise<HeardResponse>;
   postHeardText(payload: HeardTextPayload): Promise<HeardTextResponse>;
   postFlag(payload: FlagPayload): Promise<FlagResponse>;
@@ -215,6 +219,10 @@ export class OfflineQueue {
       const events = await this.store.getAll();
       let posted = 0;
       for (const event of events) {
+        if (event.kind === "netflixImport") {
+          try { if (importAccount(cloudApi.token ?? "") !== event.payload.account) continue; }
+          catch { continue; } // Keep another account's batch without blocking this one.
+        }
         try {
           await postEvent(cloudApi, daemonApi, event);
         } catch {
@@ -240,6 +248,10 @@ async function postEvent(
   event: QueuedEvent,
 ): Promise<void> {
   switch (event.kind) {
+    case "netflixImport":
+      if (importAccount(cloudApi.token ?? "") !== event.payload.account) throw new Error("Import belongs to another account");
+      await cloudApi.postEvents({ sessions: event.payload.sessions });
+      return;
     case "heard":
       await daemonApi.postHeard(event.payload);
       return;

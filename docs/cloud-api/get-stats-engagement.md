@@ -105,3 +105,9 @@ This is a read-time projection: stored events are never rewritten, so editing th
 - [`POST /v2/events`](post-events.md) — how sessions get here
 - [`POST /v2/events/session`](../daemon-api/post-events-session.md) — the daemon-side write
 - `packages/ui/src/lib/localDays.ts` — the only place local days are computed
+
+## Netflix imported estimates (#44)
+
+`importedDays: [{ date: "YYYY-MM-DD", estimatedMs: number }]` is an additive response field. Sessions whose source starts `import:netflix:` are excluded from measured `buckets`, `totals`, `speech`, and `topSources`. Their runtime is summed by the calendar date embedded in the import source. The query reads one day of padding on either side for imports; clients must trim `importedDays` by their displayed calendar-date range. Normal sessions remain filtered to the requested time window.
+
+Daily charts show a separate muted "Imported (estimate)" series. Hourly activity, measured totals, processing-depth mix, and streaks never use these synthetic anchors. The selected historical timezone is recorded in each immutable session, while the source date remains the explicit Netflix calendar date.

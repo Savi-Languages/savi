@@ -252,3 +252,32 @@ describe("engagement sessions route to the cloud", () => {
     expect(result.remaining).toBe(1);
   });
 });
+
+describe("Netflix import delivery", () => {
+  it("keeps one viewing record atomic, retries stable IDs, and refuses another account", async () => {
+    const { buildImportedSessions } = await import("./netflixImport");
+    const sessions = await buildImportedSessions({ title: "Film", date: "2026-09-01", ordinal: 0, line: 2 }, { mediaType: "movie", tmdbId: 1, title: "Film", runtimeMinutes: 51 }, { account: "ishaq", profile: "Ishaq", lang: "ja", timeZone: "UTC", now: Date.UTC(2026, 8, 4) });
+    const queue = new OfflineQueue(new MemoryQueueStore());
+    await queue.enqueue("netflixImport", { account: "ishaq", sessions }, { id: "record-1" });
+    const other = { ...stubPoster().poster, token: "dev:leon" };
+    expect((await queue.drain(other, other)).remaining).toBe(1);
+    const failed = { ...stubPoster(() => true).poster, token: "dev:ishaq" };
+    expect((await queue.drain(failed, failed)).remaining).toBe(1);
+    const accepted = stubPoster();
+    expect(await queue.drain({ ...accepted.poster, token: "dev:ishaq" }, other)).toEqual({ posted: 1, remaining: 0 });
+    expect(accepted.posted).toHaveLength(1);
+    expect(accepted.posted[0].payload).toEqual({ sessions });
+    expect((accepted.posted[0].payload as EventBatchPayload).actions).toBeUndefined();
+    expect((accepted.posted[0].payload as EventBatchPayload).encounters).toBeUndefined();
+  });
+});
+
+it("retains another account import without blocking this account's queue", async () => {
+  const queue = new OfflineQueue(new MemoryQueueStore());
+  await queue.enqueue("netflixImport", { account: "old", sessions: [] }, { ts: 1 });
+  await queue.enqueue("netflixImport", { account: "current", sessions: [] }, { ts: 2 });
+  const current = { ...stubPoster().poster, token: "dev:current" };
+  expect(await queue.drain(current, current)).toEqual({ posted: 1, remaining: 1 });
+  const old = { ...stubPoster().poster, token: "dev:old" };
+  expect(await queue.drain(old, old)).toEqual({ posted: 1, remaining: 0 });
+});
