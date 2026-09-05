@@ -20,7 +20,7 @@ describe("media identity", () => {
     expect(key.length).toBeLessThanOrEqual(64);
     const identity = { mediaType: "tv" as const, tmdbId: 1, season: 1, episode: 2, title: "Dark", runtimeMinutes: 51 };
     const writes: any[] = [];
-    await saveIdentity({ putSetting: async (...args: any[]) => { writes.push(args); } } as any, "netflix:123", identity);
+    await saveIdentity({ putSetting: async (...args: any[]) => { writes.push(args); return {value: args[1], version:1, updatedAtMs:1}; } } as any, "netflix:123", identity);
     const settings = { mediaIdentity: { version: 1, updatedAtMs: 1, value: { [key.split(".")[1]]: writes[0][1] } } };
     expect(await readIdentity(settings, "netflix:123")).toEqual(identity);
     expect(await readIdentity(settings, "netflix:124")).toBeNull();
@@ -32,4 +32,11 @@ describe("media identity", () => {
     const ambiguous = { getJson: async () => ({ results: [{ tmdbId: 1, title: "Dark" }, { tmdbId: 2, title: "Dark" }] }) };
     expect(await resolveIdentity(ambiguous as any, "Dark: Season 1: Episode 2")).toBeNull();
   });
+});
+
+it("uses the winning mapping returned by roaming settings", async () => {
+  const proposed = {mediaType:"movie" as const,tmdbId:1,title:"Film"};
+  const winner = {...proposed,tmdbId:2};
+  const api = {putSetting: async () => ({value:{schema:1,source:"netflix:123",identity:winner},version:2,updatedAtMs:2})};
+  expect(await saveIdentity(api, "netflix:123", proposed)).toEqual(winner);
 });
