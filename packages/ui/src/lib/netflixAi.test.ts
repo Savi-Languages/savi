@@ -39,3 +39,11 @@ it('rejects inconsistent choices for repeated instances of the same title',()=>{
  const other={...candidate,key:'tv:1:S2E2',identity:{...candidate.identity,episode:2}};
  expect(()=>validateNetflixSuggestions({matches:[{record:7,candidate:candidate.key,reason:'x'},{record:8,candidate:other.key,reason:'x'}]},repeated,[candidate,other])).toThrow(/conflicting/);
 });
+it('retrieves a shorter catalog title when a film subtitle yields no hits',async()=>{
+ const movieGroup={...group,title:'Sample Film - A Subtitle -',mediaType:'movie' as const,entries:[{...group.entries[0],value:{...group.entries[0].value,row:{...group.entries[0].value.row,title:'Sample Film - A Subtitle -'}}}]};
+ const getJson=vi.fn(async(path:string)=>path.includes('q=Sample%20Film%20-')?{results:[]}:path.includes('search')?{results:[{tmdbId:9,title:'Sample Film'}]}:{title:'Sample Film',year:2024,runtimeMinutes:100});
+ const postJson=vi.fn().mockResolvedValue({text:'{"matches":[{"record":7,"candidate":"movie:9","reason":"Alternate film subtitle"}]}',truncated:false});
+ const result=await createNetflixAi({getJson,postJson} as any)(movieGroup);
+ expect(result.suggestions[0].identity).toMatchObject({mediaType:'movie',tmdbId:9,runtimeMinutes:100});
+ expect(getJson).toHaveBeenCalledWith('/v2/media/search?type=movie&q=Sample%20Film');
+});
