@@ -48,3 +48,28 @@ Provider references: [TV details](https://developer.themoviedb.org/reference/tv-
 Claude CLI review was attempted but unavailable: its OAuth session had expired.
 Local review and regression tests covered false remake selection, repeated lookup
 caching, API compatibility, and original import ID preservation.
+
+## Grouped review (2026-09-05)
+
+Requested UI: one expandable row per show or film, with its viewing records
+inside. Replace global episode pagination with title search, a review-only filter,
+and per-show counts. Group confirmed identities by media type and catalog ID;
+attach unresolved records to a display group only when the source title maps to
+one confirmed series. This is presentation, never evidence for a new match.
+Keep remakes distinct and keep original record indexes/IDs for every edit.
+
+Missing runtimes can be filled with one user-entered estimate per show. Apply it
+only to missing, unskipped records; retain known runtimes and imported events.
+Test expansion, filtering, original-index actions, remake separation, and bulk
+runtime selection. No endpoint or schema change is required. Verify the desktop
+with the real file and preserve the 413 previously imported records.
+
+AI recommendation: use the existing authenticated server `/v2/ai/chat` proxy
+and configured provider keys for candidate suggestions, grouped by show. Supply
+catalog IDs and episode names, require a bounded structured answer, and validate
+all returned IDs against the supplied catalog. Cache by input/catalog version;
+ask for one review per show. AI can reconcile alternate translations, but cannot
+recover which remake or audio language was watched from Title/Date alone.
+Use catalog/broadcaster data for runtime or an explicitly labeled estimate,
+not an invented AI duration. AI-assisted matching is a proposed follow-up, not
+part of this UI change.
