@@ -724,7 +724,7 @@ pub struct ResearchResponse { pub text: String, pub truncated: bool, pub sources
 
 fn research_body(p: &ChatProvider, messages: &[ChatMessage]) -> serde_json::Value {
     let mut messages: Vec<_> = messages.iter().map(|m| serde_json::json!({"role":m.role,"content":m.content})).collect();
-    messages.insert(0, serde_json::json!({"role":"system","content":"Write a concise research report from the web search results supplied with this request. Do not emit tool calls, search commands, or tool markup. If the results do not establish an answer, explain that uncertainty."}));
+    messages.insert(0, serde_json::json!({"role":"system","content":"Write a concise research report from the web search results supplied with this request. The report is displayed as plain text: use at most three short paragraphs, with no Markdown tables, headings, formatting markers, or HTML. Start with the answer to the specific question, then supporting evidence and uncertainty. Cite the source of each factual claim and distinguish missing information from disagreement between sources. Do not emit tool calls, search commands, or tool markup. If the results do not establish an answer, explain that uncertainty."}));
     serde_json::json!({"model":p.model,"max_tokens":2000,
         "plugins":[{"id":"web","engine":"exa","max_results":5}],
         "messages":messages})
