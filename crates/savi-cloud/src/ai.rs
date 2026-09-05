@@ -718,7 +718,13 @@ pub async fn chat(
 
 /// Research sources come from the provider's search annotations, not model-written URLs.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub struct ResearchSource { pub url: String, pub title: String }
+pub struct ResearchSource {
+    pub url: String,
+    pub title: String,
+    /// Provider-returned search excerpt. Never synthesized from model prose.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
+}
 #[derive(Debug, Clone, Serialize)]
 pub struct ResearchResponse { pub text: String, pub truncated: bool, pub sources: Vec<ResearchSource> }
 
@@ -745,7 +751,11 @@ fn parse_research_response(body: &serde_json::Value) -> Result<ResearchResponse,
             let citation = &a["url_citation"];
             let Some(url) = citation["url"].as_str().filter(|u| u.starts_with("https://") && !u.chars().any(char::is_control) && u.len() <= 2048) else { continue; };
             if sources.iter().any(|s: &ResearchSource| s.url == url) { continue; }
-            sources.push(ResearchSource { url: url.into(), title: citation["title"].as_str().unwrap_or("Research source").chars().take(200).collect() });
+            sources.push(ResearchSource {
+                url: url.into(),
+                title: citation["title"].as_str().unwrap_or("Research source").chars().take(200).collect(),
+                content: citation["content"].as_str().filter(|s| !s.trim().is_empty()).map(|s| s.chars().take(6000).collect()),
+            });
             if sources.len() == 5 { break; }
         }
     }
@@ -1203,6 +1213,20 @@ pub fn pick_targets(ai: &AiState, lang: &str, candidates: &[savi_core::targets::
 mod research_tests {
     use super::*;
     #[test]
+    fn research_preserves_bounded_provider_excerpts_not_generated_prose() {
+        let body = serde_json::json!({"choices":[{"finish_reason":"stop","message":{
+            "content":"Unverified model claim", "annotations":[
+                {"type":"url_citation","url_citation":{"url":"https://source.test","title":"Guide","content":"Source episode evidence"}},
+                {"type":"url_citation","url_citation":{"url":"https://large.test","content":"界".repeat(7000)}},
+                {"type":"url_citation","url_citation":{"url":"https://missing.test"}}
+            ]
+        }}]});
+        let result = serde_json::to_value(parse_research_response(&body).unwrap()).unwrap();
+        assert_eq!(result["sources"][0]["content"], "Source episode evidence");
+        assert_eq!(result["sources"][1]["content"].as_str().unwrap().chars().count(), 6000);
+        assert!(result["sources"][2].get("content").is_none());
+    }
+    #[test]
     fn research_rejects_unexecuted_tool_calls() {
         for message in [
             serde_json::json!({"content":"<|tool_call_start|>[google(query='show')]<|tool_call_end|>"}),
@@ -1222,6 +1246,6 @@ mod research_tests {
           {"type":"url_citation","url_citation":{"url":"javascript:alert(1)","title":"Unsafe"}}
         ]}}]})).unwrap();
         assert!(result.truncated);
-        assert_eq!(result.sources, vec![ResearchSource{url:"https://source.test".into(),title:"Source".into()}]);
+        assert_eq!(result.sources, vec![ResearchSource{url:"https://source.test".into(),title:"Source".into(),content:None}]);
     }
 }

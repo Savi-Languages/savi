@@ -124,3 +124,38 @@ retaining split-special research, default-unchecked review, authenticated resear
 input limits, upstream citation parsing, and nullable description serialization.
 Claude CLI advisory review remains unavailable from the earlier expired OAuth
 session; local review and regression tests are the verification path.
+
+
+## Source-backed AI matching after the Netflix audit (2026-09-05)
+
+The authenticated audit found three wrong alias suggestions: Hell's Paradise
+"Shade and Light" was proposed as E3 instead of E10; Vinland Saga "The First
+Measure" and "Cause" were proposed as S2E1/S2E3 instead of S2E18/S2E16. A valid
+catalog key and persuasive model explanation did not establish correspondence.
+
+Research now covers every unmatched title and retains bounded provider source
+excerpts. Code extracts literal passages first; AI selects an evidence ID bound to the
+record and candidate instead of writing quotes. Matching requires series context and
+episode coordinates or an explicitly labeled alias table on a season-specific
+page. A second model call checks the original sources and all candidates without
+the proposal rationale or generated research summary. Runtime always comes from
+the catalog. Generic remake ambiguity and whole-special/part mismatches remain
+blocked. All suggestions start unchecked. No personal show aliases, historical
+viewing dates, or runtime corrections are embedded in production code.
+
+Regression coverage includes the three audited errors, a new fictional show's
+positive alias, source fabrication, neighboring episodes, table numbering,
+remakes, split specials, verifier disagreement, truncation, retry, and initial
+selection. Search coverage and model judgment remain imperfect: passing these
+checks produces a reviewable suggestion, not a guarantee. Missing evidence
+remains unresolved rather than silently becoming an invented match.
+
+Verification of this change: 630 tests in the integration UI suite pass, including
+44 focused AI/evidence/component cases. UI typecheck, desktop debug bundle, and
+the full savi-cloud suite with the postgres feature pass. Live provider trials
+exposed quote reconstruction errors, motivating code-extracted evidence IDs.
+The final live Hell's Paradise trial withheld three records for insufficient
+source evidence; the subsequent Vinland Saga trial hit provider HTTP 402.
+Positive final-pipeline matching is covered by fixtures, but its live-provider
+validation is incomplete. This change is in the local feature test build, not
+a production deployment.

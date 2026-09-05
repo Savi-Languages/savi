@@ -13,7 +13,7 @@ it('shows evidence without applying until the user explicitly accepts', async()=
  fireEvent.click(screen.getByRole('button',{name:'Suggest matches with AI'}));
  await screen.findByText('Equivalent translated name'); expect(apply).not.toHaveBeenCalled();
  expect(screen.getByText(/S2E1.*Home.*24 min/)).toBeTruthy();
- fireEvent.click(screen.getByRole('checkbox')); expect((screen.getByRole('button',{name:'Apply 0 selected matches'}) as HTMLButtonElement).disabled).toBe(true);
+ expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false); expect((screen.getByRole('button',{name:'Apply 0 selected matches'}) as HTMLButtonElement).disabled).toBe(true);
  fireEvent.click(screen.getByRole('checkbox')); fireEvent.click(screen.getByRole('button',{name:'Apply 1 selected match'}));
  await waitFor(()=>expect(apply).toHaveBeenCalledWith(result.suggestions));
 });

@@ -171,7 +171,7 @@ struct ResearchOnly;
 impl savi_cloud::ai::LlmTransport for ResearchOnly {
     fn research(&self, provider: &ChatProvider, _: &[savi_cloud::ai::ChatMessage]) -> Result<savi_cloud::ai::ResearchResponse, savi_cloud::ai::LlmError> {
         assert_eq!(provider.name, "openrouter");
-        Ok(savi_cloud::ai::ResearchResponse {text:"Numbering evidence".into(),truncated:false,sources:vec![savi_cloud::ai::ResearchSource{url:"https://example.com/guide".into(),title:"Guide".into()}]})
+        Ok(savi_cloud::ai::ResearchResponse {text:"Numbering evidence".into(),truncated:false,sources:vec![savi_cloud::ai::ResearchSource{url:"https://example.com/guide".into(),title:"Guide".into(),content:None}]})
     }
     fn chat(&self, _: &ChatProvider, _: &[savi_cloud::ai::ChatMessage], _: u32) -> Result<savi_cloud::ai::Completion,savi_cloud::ai::LlmError> { panic!("ungrounded fallback must not run") }
     fn translate(&self, _: &str, _: &str, _: &str, _: &str, _: Option<&str>, _: Option<&str>, _: std::time::Duration) -> Result<savi_cloud::ai::DeeplResult,savi_cloud::ai::LlmError> { unreachable!() }
