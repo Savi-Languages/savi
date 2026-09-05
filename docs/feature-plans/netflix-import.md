@@ -9,3 +9,42 @@ Based on PR #45 (commit 7d816ef) for TV/movie metadata; no duplicate movie API i
 5. API: add authenticated GET /v2/history/sessions (max31-day windows, explicit over-cap errors) for reconciliation. Extend /v2/stats/engagement with separate date-only importedDays; existing buckets/totals/speech/streaks stay measured. Daily charts stack muted imported estimates; hourly charts exclude imports. No new event stream or database table. No production writes/migrations/deployment in this task.
 
 Verification: CSV/locale/UUID/account/timezone fixtures, import batch retry tests, authenticated history tests, estimate-vs-measured aggregation tests, UI typecheck/build, browser preview/match/import/re-import and chart visual checks. Measured sessions arriving after an import are a follow-up reconciliation problem; existing imported records are not silently deleted.
+
+## Automatic catalog matching follow-up (2026-09-05)
+
+User requested replacing repeated manual matching with reusable code. Work remains on
+`codex/netflix-import`; the integration build is updated after verification.
+
+1. Current failure: exact titles, explicit season assumptions, and movie fallback
+   reject alternate titles, named episodes, and catalog arc names in real exports.
+2. Acceptance: unique provider-backed identities resolve automatically; alternate
+   versions, unknown seasons, and failed metadata requests stay for review.
+3. API plan: add `show.aliases` and `show.seasons` (number, name, episode count,
+   air date) to the existing authenticated season metadata response; add episode
+   `airDate`. TMDB details use `append_to_response=alternative_titles`. No new route
+   or schema migration. These additive fields preserve existing consumers.
+4. Keep the new resolver scoped to Netflix. Bound candidate/split/season searches,
+   reuse promises per preview, and never infer watched language from original
+   language. Never rewrite CSV title/date/ordinal or deterministic event IDs.
+5. Tests first: aliases, punctuation, named episodes, arc labels, omitted seasons,
+   release years, future seasons, multiple versions, specials, upstream failures,
+   and lookup caching. Compare real CSV coverage without saved manual mappings,
+   then rebuild the local desktop and verify preview/import idempotency.
+
+A hardcoded list of personal title substitutions would hide these recurring
+failures. Catalog evidence is reusable across users and can fail safely when
+providers disagree. Approximate title similarity alone is never an auto-match.
+
+Verification: 20 new resolver regressions, 575 UI tests and 335 cloud tests pass.
+The real 475-row subset resolves 393 rows without saved mappings (zero upstream
+errors on the measured run). Remaining ambiguous versions and different episode
+translations deliberately stay unresolved. Existing per-title user mappings are
+reused as series choices only when all saved choices agree; they never imply a
+season number for future seasonless rows. Original CSV record IDs remain intact.
+
+Provider references: [TV details](https://developer.themoviedb.org/reference/tv-series-details),
+[alternative titles](https://developer.themoviedb.org/reference/tv-series-alternative-titles).
+
+Claude CLI review was attempted but unavailable: its OAuth session had expired.
+Local review and regression tests covered false remake selection, repeated lookup
+caching, API compatibility, and original import ID preservation.

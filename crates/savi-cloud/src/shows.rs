@@ -57,11 +57,23 @@ pub struct ShowDetail {
     pub rating: Option<f64>,
     pub genres: Vec<String>,
     pub season_count: i32,
+    pub aliases: Vec<String>,
+    pub seasons: Vec<SeasonMeta>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SeasonMeta {
+    pub season_number: i32,
+    pub name: String,
+    pub episode_count: i32,
+    pub air_date: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct EpisodeMeta {
     pub episode_number: i32,
+    pub air_date: Option<String>,
     pub name: Option<String>,
     /// TMDB frequently omits runtimes; the client substitutes an editable
     /// default rather than the server guessing.
@@ -160,7 +172,7 @@ impl MediaMetaProvider for UreqMediaMeta {
     }
 
     fn show_detail(&self, token: &str, tmdb_id: i64) -> Result<ShowDetail, MetaError> {
-        let body = tmdb_get(token, &format!("{TMDB_BASE}/tv/{tmdb_id}"))?;
+        let body = tmdb_get(token, &format!("{TMDB_BASE}/tv/{tmdb_id}?append_to_response=alternative_titles"))?;
         parse_detail(&body).ok_or(MetaError::NotFound)
     }
 
@@ -244,6 +256,17 @@ pub fn parse_detail(body: &serde_json::Value) -> Option<ShowDetail> {
             })
             .unwrap_or_default(),
         season_count: body.get("number_of_seasons").and_then(|v| v.as_i64()).unwrap_or(0) as i32,
+        aliases: body.get("original_name").and_then(|v| v.as_str()).into_iter()
+            .chain(body.pointer("/alternative_titles/results").and_then(|v| v.as_array()).into_iter()
+                .flatten().filter_map(|v| v.get("title").and_then(|v| v.as_str())))
+            .map(str::to_string).collect(),
+        seasons: body.get("seasons").and_then(|v| v.as_array()).into_iter().flatten()
+            .filter_map(|v| Some(SeasonMeta {
+                season_number: v.get("season_number")?.as_i64()? as i32,
+                name: v.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                episode_count: v.get("episode_count").and_then(|v| v.as_i64()).unwrap_or(0) as i32,
+                air_date: v.get("air_date").and_then(|v| v.as_str()).map(str::to_string),
+            })).collect(),
     })
 }
 
@@ -281,6 +304,7 @@ pub fn parse_season(body: &serde_json::Value) -> Vec<EpisodeMeta> {
         .filter_map(|e| {
             Some(EpisodeMeta {
                 episode_number: e.get("episode_number").and_then(|v| v.as_i64())? as i32,
+                air_date: e.get("air_date").and_then(|v| v.as_str()).map(str::to_string),
                 name: e.get("name").and_then(|v| v.as_str()).map(str::to_string),
                 runtime_minutes: e.get("runtime").and_then(|v| v.as_f64()).filter(|r| *r > 0.0),
             })
@@ -481,6 +505,8 @@ pub struct ShowDto {
     rating: Option<f64>,
     genres: Vec<String>,
     season_count: i32,
+    aliases: Vec<String>,
+    seasons: Vec<SeasonMeta>,
 }
 
 #[derive(Serialize)]
@@ -494,6 +520,7 @@ pub struct SeasonDto {
 #[serde(rename_all = "camelCase")]
 pub struct EpisodeDto {
     episode_number: i32,
+    air_date: Option<String>,
     name: Option<String>,
     runtime_minutes: Option<f64>,
 }
@@ -527,6 +554,8 @@ pub async fn get_show_season(
             rating: detail.rating,
             genres: detail.genres,
             season_count: detail.season_count,
+            aliases: detail.aliases,
+            seasons: detail.seasons,
         },
         season: SeasonDto {
             season_number,
@@ -534,6 +563,7 @@ pub async fn get_show_season(
                 .into_iter()
                 .map(|e| EpisodeDto {
                     episode_number: e.episode_number,
+                    air_date: e.air_date,
                     name: e.name,
                     runtime_minutes: e.runtime_minutes,
                 })
@@ -1500,6 +1530,25 @@ mod tests {
         assert_eq!(eps.len(), 2);
         assert_eq!(eps[0].runtime_minutes, Some(51.0));
         assert_eq!(eps[1].runtime_minutes, None);
+    }
+
+    #[test]
+    fn parses_catalog_aliases_season_labels_and_episode_dates() {
+        let body = serde_json::json!({
+            "id": 123, "name": "Catalog Title", "original_name": "原題",
+            "alternative_titles": {"results": [{"title": "Netflix Alias"}, {"iso_3166_1": "JP"}]},
+            "seasons": [{"season_number": 3, "name": "Forest Arc", "episode_count": 11, "air_date": "2024-04-01"}]
+        });
+        let show = parse_detail(&body).unwrap();
+        assert_eq!(show.aliases, vec!["原題", "Netflix Alias"]);
+        assert_eq!(show.seasons[0].season_number, 3);
+        assert_eq!(show.seasons[0].name, "Forest Arc");
+        assert_eq!(show.seasons[0].air_date.as_deref(), Some("2024-04-01"));
+        let episodes = parse_season(&serde_json::json!({"episodes": [
+            {"episode_number": 1, "air_date": "2024-04-01"}, {"episode_number": 2, "air_date": null}
+        ]}));
+        assert_eq!(episodes[0].air_date.as_deref(), Some("2024-04-01"));
+        assert_eq!(episodes[1].air_date, None);
     }
 
     // ── movies (SV-48) ────────────────────────────────────────────────────

@@ -10,7 +10,7 @@
 
 ## Request / Response
 
-Unchanged shape. Full request, response body, status codes, and behaviour: [`GET /v2/media/tv/{tmdbId}/season/{n}`](./get-media-tv-season.md).
+Includes the same additive alias, season catalog, and episode air-date fields as the canonical route. Full request, response body, status codes, and behaviour: [`GET /v2/media/tv/{tmdbId}/season/{n}`](./get-media-tv-season.md).
 
 ## Related
 
