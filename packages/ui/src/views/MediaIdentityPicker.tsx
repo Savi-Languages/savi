@@ -24,7 +24,7 @@ export default function MediaIdentityPicker({
   const parsed = parseMediaTitle(initialTitle);
   const [query, setQuery] = useState(parsed.title);
   const [mediaType, setMediaType] = useState<"tv" | "movie">(
-    !tvOnly && parsed.season === undefined ? "movie" : "tv",
+    !tvOnly && parsed.season === undefined && parsed.episode === undefined ? "movie" : "tv",
   );
   const [season, setSeason] = useState(parsed.season ?? 1);
   const [hits, setHits] = useState<MediaHit[]>([]);

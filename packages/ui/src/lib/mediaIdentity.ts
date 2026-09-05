@@ -25,6 +25,8 @@ export function parseMediaTitle(raw: string): ParsedMediaTitle {
     const episode = /^(?:Episode|Episodio|エピソード)\s*(\d+)(?:\s.*)?$/i.exec(tail);
     return { title: parts.slice(0, i).join(": "), season: +season[1], ...(episode ? { episode: +episode[1], episodeTitle: undefined } : { episodeTitle: tail }) };
   }
+  const episodeOnly = /^(.*):\s*(?:Episode|Episodio|エピソード)\s*#?\s*(\d+)$/i.exec(title);
+  if (episodeOnly?.[1]) return { title: episodeOnly[1].trim(), episode: +episodeOnly[2] };
   return { title };
 }
 
@@ -58,7 +60,7 @@ export async function saveIdentity(api: Pick<ApiClient, "putSetting">, source: s
 }
 
 export interface MediaHit { tmdbId: number; title: string; year?: number | null }
-export interface IdentitySeason { show: { title: string }; season: { episodes: { episodeNumber: number; name?: string | null; runtimeMinutes?: number | null }[] } }
+export interface IdentitySeason { show: { title: string; seasonCount?: number }; season: { episodes: { episodeNumber: number; name?: string | null; runtimeMinutes?: number | null }[] } }
 export function searchIdentity(api: Pick<ApiClient, "getJson">, title: string, mediaType: "tv" | "movie"): Promise<{ results: MediaHit[] }> {
   // The TV alias works both before and after PR #45. Movies require its media API.
   return api.getJson(mediaType === "tv" ? `/v2/shows/search?query=${encodeURIComponent(title)}` : `/v2/media/search?type=movie&q=${encodeURIComponent(title)}`);
@@ -68,7 +70,7 @@ export function identitySeason(api: Pick<ApiClient, "getJson">, tmdbId: number, 
 }
 export async function resolveIdentity(api: Pick<ApiClient, "getJson">, title: string): Promise<MediaIdentity | null> {
   const parsed = parseMediaTitle(title);
-  const mediaType = parsed.season === undefined ? "movie" : "tv";
+  const mediaType = parsed.season === undefined && parsed.episode === undefined ? "movie" : "tv";
   const hits = (await searchIdentity(api, parsed.title, mediaType)).results.filter(hit => normalized(hit.title) === normalized(parsed.title));
   if (hits.length !== 1) return null;
   const hit = hits[0];
@@ -76,8 +78,12 @@ export async function resolveIdentity(api: Pick<ApiClient, "getJson">, title: st
     const movie = await api.getJson<{ title: string; runtimeMinutes: number | null }>(`/v2/media/movie/${hit.tmdbId}`);
     return { mediaType, tmdbId: hit.tmdbId, title: movie.title, runtimeMinutes: movie.runtimeMinutes };
   }
-  const season = await identitySeason(api, hit.tmdbId, parsed.season!);
+  const seasonNumber = parsed.season ?? 1;
+  const season = await identitySeason(api, hit.tmdbId, seasonNumber);
+  // No season in Netflix's CSV is not permission to assume season 1 of a
+  // multi-season show. Only an authoritative single-season result qualifies.
+  if (parsed.season === undefined && season.show.seasonCount !== 1) return null;
   const episodes = season.season.episodes.filter(ep => parsed.episode !== undefined ? ep.episodeNumber === parsed.episode : !!parsed.episodeTitle && !!ep.name && normalized(ep.name) === normalized(parsed.episodeTitle));
   if (episodes.length !== 1) return null;
-  return { mediaType, tmdbId: hit.tmdbId, season: parsed.season, episode: episodes[0].episodeNumber, title: season.show.title, runtimeMinutes: episodes[0].runtimeMinutes };
+  return { mediaType, tmdbId: hit.tmdbId, season: seasonNumber, episode: episodes[0].episodeNumber, title: season.show.title, runtimeMinutes: episodes[0].runtimeMinutes };
 }
