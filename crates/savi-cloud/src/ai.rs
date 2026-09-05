@@ -723,14 +723,21 @@ pub struct ResearchSource { pub url: String, pub title: String }
 pub struct ResearchResponse { pub text: String, pub truncated: bool, pub sources: Vec<ResearchSource> }
 
 fn research_body(p: &ChatProvider, messages: &[ChatMessage]) -> serde_json::Value {
+    let mut messages: Vec<_> = messages.iter().map(|m| serde_json::json!({"role":m.role,"content":m.content})).collect();
+    messages.insert(0, serde_json::json!({"role":"system","content":"Write a concise research report from the web search results supplied with this request. Do not emit tool calls, search commands, or tool markup. If the results do not establish an answer, explain that uncertainty."}));
     serde_json::json!({"model":p.model,"max_tokens":2000,
         "plugins":[{"id":"web","engine":"exa","max_results":5}],
-        "messages":messages.iter().map(|m| serde_json::json!({"role":m.role,"content":m.content})).collect::<Vec<_>>()})
+        "messages":messages})
 }
 fn parse_research_response(body: &serde_json::Value) -> Result<ResearchResponse, LlmError> {
     let message = &body["choices"][0]["message"];
     let text = message["content"].as_str().filter(|s| !s.trim().is_empty())
         .ok_or_else(|| LlmError::Other("empty research response".into()))?.to_string();
+    if message["tool_calls"].as_array().is_some_and(|calls| !calls.is_empty())
+        || !message["function_call"].is_null()
+        || ["<|tool_call", "<tool_call", "<function="].iter().any(|marker| text.contains(marker)) {
+        return Err(LlmError::Other("research returned an unexecuted tool call".into()));
+    }
     let mut sources = Vec::new();
     if let Some(annotations) = message["annotations"].as_array() {
         for a in annotations {
@@ -1168,6 +1175,15 @@ mod tests {
 #[cfg(test)]
 mod research_tests {
     use super::*;
+    #[test]
+    fn research_rejects_unexecuted_tool_calls() {
+        for message in [
+            serde_json::json!({"content":"<|tool_call_start|>[google(query='show')]<|tool_call_end|>"}),
+            serde_json::json!({"content":"Searching now", "tool_calls":[{"id":"call_1"}]}),
+        ] {
+            assert!(parse_research_response(&serde_json::json!({"choices":[{"finish_reason":"stop","message":message}]})).is_err());
+        }
+    }
     #[test]
     fn search_uses_bounded_plugin_and_only_provider_citations() {
         let request = research_body(&ChatProvider::new("openrouter", false, "model"), &[ChatMessage {role:"user".into(),content:"series numbering".into()}]);
