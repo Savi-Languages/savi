@@ -101,7 +101,7 @@ export function createNetflixResolver(api: Pick<ApiClient, "getJson">, confirmed
         else if (query.label) {
           const numbered = /^(?:Season|Temporada|シーズン)\s*(\d+)(?:\s*[-(].*)?$/i.exec(query.label);
           seasons = seasons.filter(s => numbered ? s.seasonNumber === +numbered[1] :
-            (!!s.name && (key(s.name) === key(query.label!) || key(s.name) === key(query.label!.split(",").at(-1)!))) || titles.some(t =>
+            (!!s.name && (key(s.name) === key(query.label!) || key(s.name) === key(query.label!.split(",").slice(-1)[0]))) || titles.some(t =>
               key(query.label!) === key(`${t} ${s.seasonNumber}`) ||
               (s.seasonNumber > 0 && s.seasonNumber <= 20 && key(query.label!) === key(`${t} ${roman(s.seasonNumber)}`))));
         }
