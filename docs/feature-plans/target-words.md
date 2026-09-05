@@ -9,3 +9,9 @@ Implements the design in PR #53 with the corrections researched on 2026-09-04.
 5. Verification: scorer fixtures (unknown/partial/known/names/no-band/season), auth and durable-cache API tests, feedback replay tests, concurrent and retry mining tests, cue decoration/hover tests, UI typecheck/build and visual verification. No production migration, deployment, or main merge in this task. Each route/schema change has accompanying API/database documentation. Feature branch off main; one coherent commit per milestone. Separate asbplayer branch.
 
 Schema/API additions are part of this implementation plan: episode_profiles and episode_targets caches, durable target-mine records; episode and season targets endpoints; daemon target mining and cloud relay; new action kinds in the existing stream. Existing known evidence is not rewritten and the capture pipeline never waits for target generation.
+
+## Implementation progress
+
+M1: deterministic profile/scorer, public-only profile persistence, account-specific durable target selections, bounded generation locks, validated batch AI with Japanese dictionary fallback, and pre-watch card in the re-listen player implemented. Tests cover unknown/partial/known/season/no-band/name cases, long context excerpts, provider privacy, auth, restart, account isolation, AI constraints, and concurrent reads. Visual QA covers desktop/390px phone, pinned playback, and delayed settings reads across playback/account changes. Full core/cloud/UI tests pass; Postgres feature compiles. No live database migration was applied.
+
+M2 (decoration, extension card, heard-target mining) and M3 (feedback, season/watchlist surfaces) continue on the same feature branch. The cloud currently has only the embedded Japanese dictionary for rules fallback; unsupported dictionary languages explicitly show unavailable glosses if AI is down.

@@ -30,6 +30,8 @@ pub mod supersense;
 /// SV-23: fitting the review depth weights to observed review outcomes.
 /// Pure math except for `train::extract`, which is `postgres`-gated.
 pub mod train;
+pub mod targets;
+mod target_dictionary;
 
 use std::sync::Arc;
 
@@ -53,6 +55,8 @@ pub struct AppState {
     /// because the expensive half of that endpoint is NOT the fold — it is the
     /// gains row, which asks about PAST cutoffs. See `read_cache`.
     pub distribution_cache: read_cache::ReadCache<routes::DistributionResponse>,
+    /// Bounded, instance-local single-flight locks for target profile and pick generation.
+    pub target_locks: targets::TargetLocks,
     /// Per-language analyzers (Level-2 lemmatization), built lazily on first
     /// use so a non-Japanese user never loads the Japanese dictionary.
     pub analyzers: AnalyzerRegistry,
@@ -94,6 +98,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // through the same-origin Firebase `/v2/**` proxy (and matches the
         // daemon's `/v2/health`).
         .route("/v2/health", get(routes::health))
+        .route("/v2/episodes/{tmdb}/{season}/{episode}/targets", get(targets::get_episode_targets))
         .route("/v2/info", get(routes::info))
         // Sync: idempotent batch ingest (push-only — clients never pull).
         .route("/v2/events", post(routes::post_events))

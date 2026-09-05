@@ -347,6 +347,12 @@ pub struct SimGainRow {
 
 #[async_trait]
 pub trait Store: Send + Sync {
+    /// Rebuildable public-provider profile and per-account target snapshot caches.
+    async fn target_profile_get(&self, key: &str) -> anyhow::Result<Option<String>>;
+    async fn target_profile_put(&self, key: &str, payload: &str) -> anyhow::Result<()>;
+    async fn target_pick_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>>;
+    async fn target_pick_put(&self, user: &str, key: &str, payload: &str) -> anyhow::Result<()>;
+
     /// Ingest a batch for a user. Idempotent on the client UUID; assigns a
     /// monotonic server `seq` to each newly stored row.
     async fn ingest(&self, user_id: &str, batch: EventBatch) -> anyhow::Result<PushResponse>;
@@ -605,6 +611,8 @@ struct SavedProjection {
 
 #[derive(Default)]
 struct Inner {
+    target_profiles: HashMap<String,String>,
+    target_picks: HashMap<(String,String),String>,
     /// (user_id, lang) → the materialised Level-2 projection (SV-26).
     lemma_state: HashMap<(String, String), SavedProjection>,
     seq: i64,
@@ -671,6 +679,11 @@ impl InMemoryStore {
 
 #[async_trait]
 impl Store for InMemoryStore {
+    async fn target_profile_get(&self, key: &str) -> anyhow::Result<Option<String>> { Ok(self.inner.lock().unwrap().target_profiles.get(key).cloned()) }
+    async fn target_profile_put(&self, key: &str, payload: &str) -> anyhow::Result<()> { self.inner.lock().unwrap().target_profiles.insert(key.into(),payload.into()); Ok(()) }
+    async fn target_pick_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>> { Ok(self.inner.lock().unwrap().target_picks.get(&(user.into(),key.into())).cloned()) }
+    async fn target_pick_put(&self, user: &str, key: &str, payload: &str) -> anyhow::Result<()> { self.inner.lock().unwrap().target_picks.insert((user.into(),key.into()),payload.into()); Ok(()) }
+
     async fn ingest(&self, user_id: &str, batch: EventBatch) -> anyhow::Result<PushResponse> {
         let mut inner = self.inner.lock().unwrap();
         let mut stored = 0;
@@ -1270,6 +1283,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0019_hover_dwell.sql",
         include_str!("../migrations/0019_hover_dwell.sql"),
     ),
+    ("0020_targets.sql", include_str!("../migrations/0020_targets.sql")),
 ];
 
 #[cfg(feature = "postgres")]
@@ -1715,6 +1729,21 @@ mod pg {
 
     #[async_trait]
     impl Store for PgStore {
+        async fn target_profile_get(&self, key: &str) -> anyhow::Result<Option<String>> {
+            Ok(sqlx::query_scalar("SELECT payload::text FROM episode_profiles WHERE profile_key=$1").bind(key).persistent(false).fetch_optional(&self.pool).await?)
+        }
+        async fn target_profile_put(&self, key: &str, payload: &str) -> anyhow::Result<()> {
+            sqlx::query("INSERT INTO episode_profiles(profile_key,payload) VALUES($1,$2::jsonb) ON CONFLICT(profile_key) DO UPDATE SET payload=EXCLUDED.payload")
+                .bind(key).bind(payload).persistent(false).execute(&self.pool).await?; Ok(())
+        }
+        async fn target_pick_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>> {
+            Ok(sqlx::query_scalar("SELECT payload::text FROM episode_targets WHERE user_id=$1 AND episode_key=$2").bind(user).bind(key).persistent(false).fetch_optional(&self.pool).await?)
+        }
+        async fn target_pick_put(&self, user: &str, key: &str, payload: &str) -> anyhow::Result<()> {
+            sqlx::query("INSERT INTO episode_targets(user_id,episode_key,payload) VALUES($1,$2,$3::jsonb) ON CONFLICT(user_id,episode_key) DO UPDATE SET payload=EXCLUDED.payload")
+                .bind(user).bind(key).bind(payload).persistent(false).execute(&self.pool).await?; Ok(())
+        }
+
         /// One multi-row `UNNEST` INSERT per stream — not one INSERT per event.
         ///
         /// The per-row version was O(batch) sequential round trips on a link

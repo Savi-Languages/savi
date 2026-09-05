@@ -22,6 +22,8 @@ import type {
   SidecarLine,
 } from "../lib/types";
 
+import TargetWordsPanel from "./TargetWordsPanel";
+
 const SPEED_KEY = "savi.speed";
 const FURIGANA_KEY = "savi.furigana";
 const WORD_COLOR_KEY = "savi.wordColor";
@@ -582,6 +584,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
 
       {error === null && sidecar !== null && (
         <main className="transcript" onTouchMove={markUserScroll} onWheel={markUserScroll}>
+          <TargetWordsPanel source={`capture:${episode.captureId ?? episode.id}`} title={episode.show ? `${episode.show}/${episode.title}` : episode.id} lang={episode.lang ?? appLang} playing={playing}/>
           {annotated.size > 0 && (
             <div className="transcript-tools">
               <button

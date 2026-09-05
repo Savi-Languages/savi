@@ -1,0 +1,246 @@
+use axum::{
+    body::Body,
+    http::{Request, StatusCode},
+};
+use http_body_util::BodyExt;
+use savi_cloud::{
+    auth::Auth,
+    build_router,
+    store::{InMemoryStore, Store},
+    AppState,
+};
+use savi_core::{analyzer::AnalyzerRegistry, subtitle::parse_subtitles, targets::build_profile};
+use std::sync::Arc;
+use tower::ServiceExt;
+
+fn state(store: Arc<InMemoryStore>) -> Arc<AppState> {
+    Arc::new(AppState {
+        store,
+        deck_cache: Default::default(),
+        distribution_cache: Default::default(),
+        target_locks: Default::default(),
+        analyzers: AnalyzerRegistry::new(),
+        auth: Auth::Dev,
+        drive: None,
+        ai: None,
+        posters: None,
+        shows: None,
+        subs: Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
+    })
+}
+async fn seed(store: &InMemoryStore) {
+    let a = AnalyzerRegistry::new().get("es").unwrap();
+    let p = build_profile(
+        a.as_ref(),
+        &parse_subtitles("1\n00:00:01,000 --> 00:00:03,000\nLa casa es grande.\n").unwrap(),
+    );
+    store
+        .target_profile_put(
+            "targets-profile-1:es:1:1:1",
+            &serde_json::to_string(&p).unwrap(),
+        )
+        .await
+        .unwrap();
+}
+async fn get(app: &axum::Router, auth: &str, path: &str) -> (StatusCode, serde_json::Value) {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(path)
+                .header("Authorization", auth)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    (
+        status,
+        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap(),
+    )
+}
+const PATH: &str = "/v2/episodes/1/1/1/targets?lang=es";
+
+#[tokio::test]
+async fn targets_require_auth_and_only_use_public_cached_profiles() {
+    let store = Arc::new(InMemoryStore::default());
+    seed(&store).await;
+    let app = build_router(state(store));
+    assert_eq!(get(&app, "", PATH).await.0, StatusCode::UNAUTHORIZED);
+    let (status, body) = get(&app, "Bearer dev:leon", PATH).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["source"], "rules");
+    assert!(!body["targets"].as_array().unwrap().is_empty());
+    assert_eq!(
+        get(
+            &app,
+            "Bearer dev:leon",
+            "/v2/episodes/2/1/1/targets?lang=es"
+        )
+        .await
+        .0,
+        StatusCode::PRECONDITION_FAILED
+    );
+}
+
+#[tokio::test]
+async fn durable_picks_survive_restart_and_known_words_are_account_specific() {
+    let store = Arc::new(InMemoryStore::default());
+    seed(&store).await;
+    let (_, before) = get(&build_router(state(store.clone())), "Bearer dev:leon", PATH).await;
+    let (_, restart) = get(&build_router(state(store.clone())), "Bearer dev:leon", PATH).await;
+    assert_eq!(before, restart);
+    store
+        .ingest(
+            "leon",
+            savi_core::sync::EventBatch {
+                actions: vec![savi_core::encounter::LearningAction::marked_known(
+                    "es", "casa",
+                )],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let app = build_router(state(store));
+    let (_, after) = get(&app, "Bearer dev:leon", PATH).await;
+    assert!(after["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|t| t["lemma"] != "casa"));
+    let (_, other) = get(&app, "Bearer dev:ishaq", PATH).await;
+    assert!(other["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["lemma"] == "casa"));
+}
+
+#[tokio::test]
+async fn ai_enrichment_cannot_invent_candidates_or_corrupt_scores() {
+    use savi_cloud::ai::{AiState, ChatProvider, FakeLlm};
+    let store = Arc::new(InMemoryStore::default());
+    seed(&store).await;
+    let configured = |reply: &str| {
+        let mut state = Arc::try_unwrap(state(store.clone())).ok().unwrap();
+        state.ai = Some(AiState::from_parts(
+            vec![ChatProvider::new("groq", false, "test")],
+            vec![],
+            Arc::new(FakeLlm::new().with_chat("groq", Ok(reply))),
+        ));
+        build_router(Arc::new(state))
+    };
+    let (_, invalid) = get(
+        &configured(r#"[{"lemma":"invented","gloss":"x","reading":null,"reason":"x"}]"#),
+        "Bearer dev:invalid",
+        PATH,
+    )
+    .await;
+    assert_eq!(invalid["source"], "rules");
+    let (_, valid) = get(
+        &configured(
+            r#"[{"lemma":"casa","gloss":"house","reading":null,"reason":"Repeated setting word"}]"#,
+        ),
+        "Bearer dev:valid",
+        PATH,
+    )
+    .await;
+    assert_eq!(valid["source"], "ai");
+    assert_eq!(valid["targets"][0]["gloss"], "house");
+    assert_eq!(valid["targets"][0]["count"], 1);
+    let (_, restart) = get(&build_router(state(store)), "Bearer dev:valid", PATH).await;
+    assert_eq!(valid, restart);
+}
+
+#[tokio::test]
+async fn provider_profile_is_singleflight_shared_and_never_uses_private_uploads() {
+    use savi_cloud::{
+        opensubs::{FakeOpenSubtitles, FakeOutcome},
+        store::{ApiKeyRow, SubtitleUploadRow},
+    };
+    let store = Arc::new(InMemoryStore::default());
+    store
+        .api_key_put(
+            "leon",
+            ApiKeyRow {
+                id: "key".into(),
+                provider: "opensubtitles".into(),
+                key_value: "fake".into(),
+                label: None,
+                exhausted_until_ms: 0,
+                created_at_ms: 0,
+            },
+        )
+        .await
+        .unwrap();
+    store
+        .subtitle_upload_put(
+            "leon",
+            SubtitleUploadRow {
+                lang: "es".into(),
+                tmdb_id: 1,
+                season_number: 1,
+                episode_number: 1,
+                file_name: None,
+                content: "1\n00:00:01,000 --> 00:00:03,000\nMi secreto privado.\n".into(),
+                created_at_ms: 0,
+            },
+        )
+        .await
+        .unwrap();
+    let provider = Arc::new(FakeOpenSubtitles::new().with_episode(
+        1,
+        1,
+        1,
+        FakeOutcome::Content("1\n00:00:01,000 --> 00:00:03,000\nLa casa.\n".into()),
+    ));
+    let mut s = Arc::try_unwrap(state(store.clone())).ok().unwrap();
+    s.subs = provider.clone();
+    let app = build_router(Arc::new(s));
+    let (a, b) = tokio::join!(
+        get(&app, "Bearer dev:leon", PATH),
+        get(&app, "Bearer dev:leon", PATH)
+    );
+    assert_eq!(a.0, StatusCode::OK);
+    assert_eq!(a.1, b.1);
+    assert_eq!(provider.calls().len(), 1);
+    assert!(!a.1.to_string().contains("secreto"));
+    let (status, other) = get(&build_router(state(store)), "Bearer dev:ishaq", PATH).await;
+    assert_eq!(status, StatusCode::OK, "{other}");
+    assert!(!other.to_string().contains("secreto"));
+}
+
+#[tokio::test]
+async fn japanese_rules_have_dictionary_glosses_without_a_frequency_list() {
+    let store = Arc::new(InMemoryStore::default());
+    let analyzer = AnalyzerRegistry::new().get("ja").unwrap();
+    let p = build_profile(
+        analyzer.as_ref(),
+        &parse_subtitles("1\n00:00:01,000 --> 00:00:03,000\n手術を始めます。\n").unwrap(),
+    );
+    store
+        .target_profile_put(
+            "targets-profile-1:ja:1:1:1",
+            &serde_json::to_string(&p).unwrap(),
+        )
+        .await
+        .unwrap();
+    let (status, body) = get(
+        &build_router(state(store)),
+        "Bearer dev:ishaq",
+        "/v2/episodes/1/1/1/targets?lang=ja",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let word = body["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["lemma"] == "手術")
+        .unwrap();
+    assert!(word["gloss"].as_str().is_some_and(|s| !s.is_empty()));
+    assert!(word["reading"].as_str().is_some_and(|s| !s.is_empty()));
+    assert!(word["band"].is_null());
+}

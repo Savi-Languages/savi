@@ -15,3 +15,4 @@ pub mod subtitle;
 pub mod sync;
 pub mod vocab;
 pub mod wordvalue;
+pub mod targets;
