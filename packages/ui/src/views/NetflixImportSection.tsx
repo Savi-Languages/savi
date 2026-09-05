@@ -98,10 +98,13 @@ export default function NetflixImportSection() {
   };
   const updateIdentity = async (index: number, identity: MediaIdentity) => {
     if (!options || importAccount(api.token) !== options.account) return;
+    const generation = revision.current;
+    const account = options.account;
+    const ensureCurrent = () => { if (generation !== revision.current || importAccount(api.token) !== account) throw new Error("Account or file changed. Preview the file again."); };
     try {
-      identity = await saveIdentity(api, `netflix-title:${rows[index].row.title}`, identity);
+      identity = await saveIdentity({ putSetting: async (...args: Parameters<typeof api.putSetting>) => { ensureCurrent(); const result = await api.putSetting(...args); ensureCurrent(); return result; } }, `netflix-title:${rows[index].row.title}`, identity);
       const next = await Promise.all(rows.map(async r => r.row.title === rows[index].row.title ? { ...r, identity, status: await classifyImport(r.row, identity, history, captureMap, options) } : r));
-      setRows(next); setMatching(null);
+      ensureCurrent(); setRows(next); setMatching(null);
     } catch (e) { setErrors([describeError(e)]); }
   };
   const importRows = async () => {

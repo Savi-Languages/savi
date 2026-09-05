@@ -40,3 +40,7 @@ it("uses the winning mapping returned by roaming settings", async () => {
   const api = {putSetting: async () => ({value:{schema:1,source:"netflix:123",identity:winner},version:2,updatedAtMs:2})};
   expect(await saveIdentity(api, "netflix:123", proposed)).toEqual(winner);
 });
+
+it("parses Netflix compact season and episode labels", () => {
+  expect(parseMediaTitle("Dark/S1:E2 Secrets")).toMatchObject({title:"Dark",season:1,episode:2});
+});
