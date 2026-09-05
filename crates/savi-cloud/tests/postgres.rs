@@ -637,3 +637,76 @@ async fn engagement_rollup_decodes_on_real_postgres() {
 
     store.purge_user_events_and_projection(&user).await.unwrap();
 }
+
+/// The SQL behind `deliberate_ambient_sessions` mirrors `is_deliberate_bundle`
+/// clause for clause (SV-49) — prefix match, case-insensitive bundle, the
+/// `maccatalyst.` unwrap — against real Postgres, so the two rules cannot
+/// drift apart unnoticed.
+#[tokio::test]
+async fn deliberate_ambient_filter_on_real_postgres() {
+    let Some(store) = connect().await else {
+        eprintln!("DATABASE_URL unset — skipping deliberate-ambient Postgres test");
+        return;
+    };
+    let user = format!("it-delib-{}", uuid::Uuid::new_v4());
+    const T0: i64 = 1_753_189_200_000;
+
+    let session = |id: &str, kind: savi_core::engagement::ActivityKind, source: &str, at: i64| {
+        let mut s = savi_core::engagement::EngagementSession::new(
+            kind,
+            "es",
+            60_000,
+            Some(source.to_string()),
+        );
+        s.id = format!("{user}-{id}");
+        s.started_at_ms = at;
+        s.ended_at_ms = at + 60_000;
+        s
+    };
+    use savi_core::engagement::ActivityKind::{Ambient, Watch};
+    store
+        .ingest(
+            &user,
+            EventBatch {
+                sessions: vec![
+                    session("hit", Ambient, "ambient:com.rosettastone.Learn", T0),
+                    session(
+                        "wrapped",
+                        Ambient,
+                        "ambient:maccatalyst.com.rosettastone.totale.companionhd",
+                        T0 + 60_000,
+                    ),
+                    session("cased", Ambient, "ambient:com.Rosettastone.Other", T0 + 120_000),
+                    session("noise", Ambient, "ambient:com.spotify.client", T0 + 180_000),
+                    session("watch", Watch, "watch:ep1", T0 + 240_000),
+                    // In the log but outside the asked window.
+                    session("late", Ambient, "ambient:com.rosettastone.Learn", T0 + 7_200_000),
+                ],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    let bundles = vec!["com.rosettastone".to_string()];
+    let got = store
+        .deliberate_ambient_sessions(&user, Some("es"), T0 - 1, T0 + 3_600_000, &bundles)
+        .await
+        .unwrap();
+    let mut ids: Vec<String> = got.iter().map(|s| s.id.clone()).collect();
+    ids.sort_unstable();
+    let expect: Vec<String> =
+        ["cased", "hit", "wrapped"].iter().map(|id| format!("{user}-{id}")).collect();
+    assert_eq!(ids, expect, "exactly the named app's ambient rows, window-scoped");
+
+    assert!(
+        store
+            .deliberate_ambient_sessions(&user, Some("es"), T0 - 1, T0 + 3_600_000, &[])
+            .await
+            .unwrap()
+            .is_empty(),
+        "no named apps, no rows"
+    );
+
+    store.purge_user_events_and_projection(&user).await.unwrap();
+}

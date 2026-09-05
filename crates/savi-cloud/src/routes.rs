@@ -87,18 +87,7 @@ pub async fn get_words_report(
 /// Whether an ambient bundle id belongs to one of the user's deliberate apps
 /// (case already folded by the callers).
 ///
-/// A prefix match — but against the app's REAL reverse-DNS id. An iPad app
-/// running on Apple silicon carries a `maccatalyst.` wrapper
-/// (`maccatalyst.com.rosettastone.totale.companionhd`), and the stats UI's
-/// pretty-printer happens to hide that wrapper — so the user reads
-/// "…Rosettastone Totale Companionhd", lists `com.rosettastone` exactly as the
-/// settings help suggests, and the raw prefix test silently never matched.
-fn is_deliberate_bundle(bundle: &str, deliberate: &[String]) -> bool {
-    let unwrapped = bundle.strip_prefix("maccatalyst.").unwrap_or(bundle);
-    deliberate
-        .iter()
-        .any(|app| bundle.starts_with(app.as_str()) || unwrapped.starts_with(app.as_str()))
-}
+use crate::store::is_deliberate_bundle;
 
 /// Longest quiet stretch between two audible runs of a deliberate-practice app
 /// that still counts as the same sitting.
@@ -307,10 +296,14 @@ pub async fn get_stats_engagement(
 
         // Thinking-time bridging needs the gaps BETWEEN sessions, which the
         // rollup above deliberately erased — so this one case re-reads raw
-        // rows. Only when apps are actually named: the un-named path keeps the
-        // rollup's transfer savings untouched.
-        let raw =
-            state.store.sessions(&user, q.lang.as_deref(), q.from_ms, q.to_ms).await?;
+        // rows. Only when apps are actually named, and only the NAMED apps'
+        // ambient rows (SV-49): this used to re-fetch every session in the
+        // window to keep a handful, which at ~100 stats reads/day × ~1,050
+        // rows was ~24 MB/day of egress the response never contained.
+        let raw = state
+            .store
+            .deliberate_ambient_sessions(&user, q.lang.as_deref(), q.from_ms, q.to_ms, &deliberate)
+            .await?;
         sessions.extend(bridge_deliberate_gaps(&raw, &deliberate));
     }
 
@@ -1330,7 +1323,7 @@ async fn build_projections(
                 stage.elapsed(),
                 started.elapsed()
             );
-            return Ok(state.deck_cache.put(
+            let projections = state.deck_cache.put(
                 user,
                 lang,
                 deck,
@@ -1339,7 +1332,23 @@ async fn build_projections(
                 delta.total_rows,
                 max_at,
                 now,
-            ));
+            );
+            // A delta THIS large means the durable cursor is far behind — and
+            // left alone it stays behind: this branch succeeding is exactly
+            // what keeps the full fold (and with it the persist) from ever
+            // running again. Measured in production (SV-49): one cursor stuck
+            // at 500 folded rows re-fetched a 40,271-row "delta" (~8 MB) on
+            // every cold start, ~10×/day, indefinitely. Persisting here is a
+            // write — free on the egress meter — and caps what any future
+            // cold start can be asked to re-fetch at the threshold.
+            if new_rows >= PERSIST_DELTA_ROWS {
+                let (bg_state, bg_user, bg_lang, bg_proj) =
+                    (state.clone(), user.to_string(), lang.to_string(), projections.clone());
+                tokio::spawn(async move {
+                    persist(&bg_state, &bg_user, &bg_lang, &bg_proj).await;
+                });
+            }
+            return Ok(projections);
         }
     }
 
@@ -1386,11 +1395,28 @@ async fn build_projections(
     Ok(projections)
 }
 
+/// A delta of at least this many events re-persists the fold (SV-49).
+///
+/// Small deltas deliberately don't: during watching (a drain every ~30 s) a
+/// per-delta persist would rewrite every `lemma_state` row a couple of times a
+/// minute to move the cursor a few events. But "never on a delta" turned out
+/// to be a trap — see the delta branch — so the threshold splits the two
+/// regimes. It is also the ceiling on what a cold start re-fetches: the
+/// restore's catch-up delta can lag at most this many events before the next
+/// fold persists a fresh cursor. 2,000 encounter rows is ~400 kB on the wire,
+/// noise beside the restore itself; the stuck cursor it replaces was 20× that
+/// on every cold start.
+///
+/// `pub` so the integration tests exercise the real boundary instead of a
+/// copied number.
+pub const PERSIST_DELTA_ROWS: i64 = 2_000;
+
 /// Write a fold to `lemma_state` so the next cold start reads rows instead of
 /// replaying the log.
 ///
-/// Only on a FULL fold: a delta re-persists the whole projection for a handful
-/// of changed lemmas, which during watching (a drain every ~30 s) would mean
+/// On a FULL fold, and on a delta of [`PERSIST_DELTA_ROWS`] or more — but not
+/// on small deltas: those re-persist the whole projection for a handful of
+/// changed lemmas, which during watching (a drain every ~30 s) would mean
 /// rewriting every row a couple of times a minute. Cold starts are rare, and a
 /// slightly-behind snapshot costs only the delta needed to catch it up — which
 /// the restore path runs anyway.
