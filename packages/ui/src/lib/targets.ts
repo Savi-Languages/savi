@@ -9,6 +9,7 @@ export interface TargetWord {
   firstCueIndex: number;
   exampleCue: string;
   band: number | null;
+  supersense?: string;
   recall: number;
   score: number;
   episodesAway: number;

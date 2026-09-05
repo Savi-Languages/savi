@@ -17,6 +17,7 @@ fn call<T: serde::de::DeserializeOwned>(
 ) -> Result<T, String> {
     let body = serde_json::json!({ "action": action, "version": 6, "params": params });
     let resp: AnkiConnectResponse<T> = ureq::post(url)
+        .timeout(std::time::Duration::from_secs(15))
         .send_json(body)
         .map_err(|e| format!("{action}: {e}"))?
         .into_json()
@@ -30,6 +31,7 @@ fn call<T: serde::de::DeserializeOwned>(
 fn call_unit(url: &str, action: &str, params: serde_json::Value) -> Result<(), String> {
     let body = serde_json::json!({ "action": action, "version": 6, "params": params });
     let resp: AnkiConnectResponse<serde_json::Value> = ureq::post(url)
+        .timeout(std::time::Duration::from_secs(15))
         .send_json(body)
         .map_err(|e| format!("{action}: {e}"))?
         .into_json()
@@ -244,4 +246,11 @@ pub fn fetch_deck(url: &str, deck: &str) -> Result<(Vec<NoteInfo>, Vec<CardInfo>
     }
 
     Ok((notes, cards))
+}
+
+/// Stable target tag is a safe ASCII identifier, never an interpolated user query.
+pub fn find_target_note(url: &str, tag: &str) -> Result<Option<i64>, String> {
+    if !tag.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') { return Err("invalid target tag".into()); }
+    let notes: Vec<i64> = call(url, "findNotes", serde_json::json!({"query":format!("tag:{tag}")}))?;
+    Ok(notes.first().copied())
 }

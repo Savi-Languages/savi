@@ -21,6 +21,7 @@
 // Level-1 + serving + dictionary modules, absorbed from savi-core in the strip.
 pub mod ambient;
 pub mod annotate;
+mod target_mining;
 pub mod anki;
 pub mod anki_client;
 pub mod auth_jwt;
@@ -801,6 +802,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/anki/decks", get(get_anki_decks))
         .route("/v2/anki/import", post(post_anki_import))
         .route("/v2/anki/mine", post(post_anki_mine))
+        .route("/v2/targets/mine", post(target_mining::mine_target))
         .layer(middleware::from_fn_with_state(state.clone(), auth))
         .with_state(state)
 }
@@ -2165,12 +2167,14 @@ async fn post_tokenize(
     let lang_for_task = lang.clone();
     // Merge over-split compounds (e.g. IPADIC's 理事 + 長 → 理事長) so a hover
     // resolves the whole dictionary word, not a bare fragment.
-    let tokens = tokio::task::spawn_blocking(move || {
-        crate::dict::merge_compounds(&lang_for_task, annotate_line(analyzer.as_ref(), &text))
+    let (tokens, raw_tokens) = tokio::task::spawn_blocking(move || {
+        let raw = annotate_line(analyzer.as_ref(), &text);
+        let merged = crate::dict::merge_compounds(&lang_for_task, raw.clone());
+        (merged, raw)
     })
     .await
     .map_err(|e| ApiError::internal(format!("tokenize task: {e}")))?;
-    Ok(Json(serde_json::json!({ "lang": lang, "tokens": tokens })))
+    Ok(Json(serde_json::json!({ "lang": lang, "tokens": tokens, "rawTokens": raw_tokens })))
 }
 
 #[derive(Deserialize)]
@@ -2335,6 +2339,8 @@ async fn get_synthesis(
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AnnotatedTokenView {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    parts: Vec<AnnotatedToken>,
     text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     reading: Option<String>,
@@ -2371,10 +2377,22 @@ async fn get_annotated(
     let annotated = tokio::task::spawn_blocking(move || {
         // Tokenize all lines first (no store lock during lindera work), then
         // take the lock once for every bucket lookup.
-        let tokenized: Vec<(usize, Vec<AnnotatedToken>)> = lines
+        let tokenized: Vec<(usize, Vec<(AnnotatedToken, Vec<AnnotatedToken>)>)> = lines
             .into_iter()
             .map(|(idx, text)| {
-                (idx, crate::dict::merge_compounds(&lang2, annotate_line(analyzer.as_ref(), &text)))
+                let raw = annotate_line(analyzer.as_ref(), &text);
+                let merged = crate::dict::merge_compounds(&lang2, raw.clone());
+                let mut raw = raw.into_iter().peekable();
+                let tokens = merged.into_iter().map(|token| {
+                    let mut parts = Vec::new(); let mut bytes = 0;
+                    while bytes < token.text.len() {
+                        let Some(part) = raw.next() else { break; };
+                        bytes += part.text.len(); parts.push(part);
+                    }
+                    if parts.len() <= 1 { parts.clear(); }
+                    (token,parts)
+                }).collect();
+                (idx,tokens)
             })
             .collect();
         let store = state2.store.lock().unwrap();
@@ -2390,9 +2408,9 @@ async fn get_annotated(
             .map(|(index, toks)| {
                 let tokens = toks
                     .into_iter()
-                    .map(|t| {
+                    .map(|(t,parts)| {
                         let bucket = t.lemma.as_ref().and_then(|l| prior.get(l).copied());
-                        AnnotatedTokenView { text: t.text, reading: t.reading, lemma: t.lemma, bucket }
+                        AnnotatedTokenView { parts, text: t.text, reading: t.reading, lemma: t.lemma, bucket }
                     })
                     .collect();
                 AnnotatedLine { index, tokens }

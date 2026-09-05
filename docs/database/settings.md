@@ -41,3 +41,5 @@ The composite PRIMARY KEY `(user_id, key)` provides the only index — sufficien
 
 - [`GET /v2/settings`](../cloud-api/get-settings.md) / [`PUT /v2/settings/{key}`](../cloud-api/put-settings-key.md) — the HTTP surface over this table
 - Contrast with the append-only event tables: [`token_encounters`](./token_encounters.md), [`learning_actions`](./learning_actions.md)
+
+Target settings: `saviTargetsCard` (boolean, default true) controls the extension pre-watch card; `saviAutoMineToAnki` (boolean, default false) independently opts into automatic Anki export. Settings UI uses the winning LWW response. Extension reads them when preparing each episode; the daemon rechecks export opt-in at mining time. Per-source `mediaIdentity.<hash>` records allow manual episode corrections; the extension accepts platform and filesystem-safe capture ID aliases used by the player.

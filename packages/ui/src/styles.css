@@ -1763,3 +1763,13 @@ button {
     }
   }
 }
+
+/* Attention, independently of the learner's vocabulary bucket colour. */
+.line-text .tok.target {
+  text-decoration: underline;
+  text-decoration-color: #c8b8f5;
+  text-decoration-thickness: .09em;
+  text-underline-offset: .2em;
+  background: rgba(180,155,230,.12);
+  border-radius: .12em;
+}

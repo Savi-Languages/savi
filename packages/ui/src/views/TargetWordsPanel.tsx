@@ -58,7 +58,7 @@ export default function TargetWordsPanel({
       revision.current++;
     };
   }, [source, lang]);
-  const prepare = async (chosen?: MediaIdentity) => {
+  const prepare = async (chosen?: MediaIdentity, automatic = false) => {
     if (playingRef.current) return;
     const generation = ++revision.current;
     const accountToken = api.token;
@@ -94,7 +94,7 @@ export default function TargetWordsPanel({
         (await resolveIdentity(guardedApi, title));
       if (stale()) return;
       if (!media || media.mediaType !== "tv") {
-        setMatching(true);
+        if (!automatic) setMatching(true);
         return;
       }
       if (chosen) {
@@ -132,11 +132,12 @@ export default function TargetWordsPanel({
       setResult(response);
       callback.current?.(response.targets);
     } catch (e) {
-      if (!stale()) setError(describeError(e));
+      if (!stale() && !automatic) setError(describeError(e));
     } finally {
       if (generation === revision.current) setBusy(false);
     }
   };
+  useEffect(() => { void prepare(undefined, true); }, [source, lang]);
   const decide = async (lemma: string, kind: TargetDecision) => {
     if (!identity || !result || deciding.current) return;
     deciding.current = true;

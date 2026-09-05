@@ -15,7 +15,7 @@ const normalized = (s: string) => s.normalize("NFKC").trim().toLocaleLowerCase()
 /** Parse only anchored locale labels. Digits in titles are never episode numbers. */
 export function parseMediaTitle(raw: string): ParsedMediaTitle {
   const title = raw.normalize("NFKC").trim();
-  const compact = /^(.*?)\s*(?:\/|:\s*|\s)S(\d{1,2})E(\d{1,3})(?:\b|\s)(.*)$/i.exec(title);
+  const compact = /^(.*?)\s*(?:\/|:\s*|\s)S\s*(\d{1,2})\s*:?\s*E\s*(\d{1,3})(?:\b|\s)(.*)$/i.exec(title);
   if (compact?.[1]) return { title: compact[1].trim(), season: +compact[2], episode: +compact[3], episodeTitle: undefined };
   const parts = title.split(/:\s+/);
   for (let i = parts.length - 2; i >= 1; i--) {

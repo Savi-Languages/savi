@@ -1,3 +1,4 @@
+import type { TargetWord } from "../lib/targets";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { resolveAudioUrl, resolveSidecar } from "../lib/audioSource";
 import { trackAnalyticsEvent } from "../lib/analytics";
@@ -57,6 +58,8 @@ interface Props {
 }
 
 export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Props) {
+  const [targetWords, setTargetWords] = useState<TargetWord[]>([]);
+  const targetLemmas = new Set(targetWords.map(word => word.lemma));
   const [sidecar, setSidecar] = useState<Sidecar | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -517,21 +520,24 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     if (!tokens) return line.text;
     return tokens.map((t, i) => {
       const cls = wordColor ? wordClass(t) : undefined;
+      const surface = t.parts?.length ? t.parts.map((part, index) =>
+        <span key={index} className={part.lemma && targetLemmas.has(part.lemma) ? "tok target" : undefined}>{part.text}</span>
+      ) : t.text;
       const body =
         furigana && t.reading ? (
           <ruby>
-            {t.text}
+            {surface}
             <rt>{t.reading}</rt>
           </ruby>
         ) : (
-          t.text
+          surface
         );
       if (t.lemma) {
         return (
           <button
             key={i}
             type="button"
-            className={["tok", cls].filter(Boolean).join(" ")}
+            className={["tok", cls, targetLemmas.has(t.lemma) ? "target" : undefined].filter(Boolean).join(" ")}
             onClick={() => define(t)}
           >
             {body}
@@ -584,7 +590,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
 
       {error === null && sidecar !== null && (
         <main className="transcript" onTouchMove={markUserScroll} onWheel={markUserScroll}>
-          <TargetWordsPanel source={`capture:${episode.captureId ?? episode.id}`} title={episode.show ? `${episode.show}/${episode.title}` : episode.id} lang={episode.lang ?? appLang} playing={playing}/>
+          <TargetWordsPanel source={`capture:${episode.captureId ?? episode.id}`} title={episode.show ? `${episode.show}/${episode.title}` : episode.id} lang={episode.lang ?? appLang} playing={playing} onTargets={setTargetWords}/>
           {annotated.size > 0 && (
             <div className="transcript-tools">
               <button

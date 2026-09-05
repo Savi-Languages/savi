@@ -100,6 +100,7 @@ The trap: **`capture/start` takes the platform id `episodeId` but `capture/finis
 | GET | `/v2/episodes/{id}/takes/{takeId}/audio` | Stream one take's media-time-true audio (Range-aware). | [get-episodes-id-takes-takeid-audio.md](get-episodes-id-takes-takeid-audio.md) |
 | GET | `/v2/anki/decks` | List AnkiConnect deck names. | [get-anki-decks.md](get-anki-decks.md) |
 | POST | `/v2/anki/import` | Seed known-word evidence from an Anki deck. | [post-anki-import.md](post-anki-import.md) |
+| POST | `/v2/targets/mine` | Collect a heard target with optional idempotent Anki export. | [post-targets-mine.md](post-targets-mine.md) |
 | POST | `/v2/anki/mine` | Mine a subtitle line into a new enriched Anki note. | [post-anki-mine.md](post-anki-mine.md) |
 
 > Filenames are version-less method-path slugs (no `v1`/`api` token — git history archives old versions). The live paths above stay `/v2/...`.

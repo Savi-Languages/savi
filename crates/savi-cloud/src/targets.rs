@@ -225,12 +225,31 @@ pub async fn get_episode_targets(
         &|lemma| bands.and_then(|b| b.band_of(lemma)),
         bands.is_some(),
     );
+    let domains = crate::supersense::supersenses_for(lang);
+    for target in &mut shortlist {
+        target.supersense = domains
+            .and_then(|d| d.domain_of(&target.lemma))
+            .map(str::to_owned);
+    }
+    let mut known_by_band = vec![0usize; bands.map_or(0, |b| b.band_count())];
+    for lemma in &known {
+        if let Some(band) = bands.and_then(|b| b.band_of(lemma)) {
+            if let Some(n) = known_by_band.get_mut(band as usize - 1) {
+                *n += 1;
+            }
+        }
+    }
+    let learner_level = serde_json::json!({"knownByFrequencyBand":known_by_band,"hasFrequencyData":bands.is_some()});
     let mut source = "rules";
     if let Some(ai) = state.ai.clone() {
         let candidates = shortlist.clone();
         let language = lang.clone();
+        let shows = state.shows.clone();
         if let Ok(Some(picked)) = tokio::task::spawn_blocking(move || {
-            crate::ai::pick_targets(&ai, &language, &candidates)
+            let show = shows
+                .and_then(|metadata| metadata.show_detail(tmdb).ok())
+                .map(|show| serde_json::json!({"title":show.title,"genres":show.genres}));
+            crate::ai::pick_targets(&ai, &language, &candidates, &learner_level, show.as_ref())
         })
         .await
         {
@@ -382,4 +401,46 @@ pub async fn get_season_targets(
         top_words,
         source: "rules",
     }))
+}
+
+#[derive(Deserialize)]
+pub struct CheckTargetsBody {
+    lang: String,
+    tmdb: i64,
+    lemmas: Vec<String>,
+}
+/// Fresh, bounded eligibility read for automatic mining. No provider or AI work.
+pub async fn check_targets(
+    State(state): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Json(body): Json<CheckTargetsBody>,
+) -> ApiResult<Json<serde_json::Value>> {
+    validate(body.tmdb, 1, 1, &body.lang)?;
+    if body.lemmas.len() > 15 || body.lemmas.iter().any(|l| l.is_empty() || l.len() > 256) {
+        return Err(ApiError::bad_request("expected at most 15 bounded lemmas"));
+    }
+    state.deck_cache.invalidate_user(&user);
+    let p = crate::routes::projections(&state, &user, &body.lang).await?;
+    let standings = review::bucket_standings(&p.deck, &p.aggs);
+    let suppressed: HashSet<_> = state
+        .store
+        .target_feedback(&user, &body.lang, body.tmdb)
+        .await?
+        .into_iter()
+        .map(|a| a.lemma)
+        .collect();
+    let eligible: Vec<_> = body
+        .lemmas
+        .into_iter()
+        .filter(|l| {
+            !suppressed.contains(l) && standings.get(l).is_none_or(|s| s.bucket != Bucket::Known)
+        })
+        .collect();
+    let settings = state.store.settings(&user).await?;
+    let export = settings
+        .get("saviAutoMineToAnki")
+        .is_some_and(|row| row.value == serde_json::json!(true));
+    Ok(Json(
+        serde_json::json!({"account":user,"eligible":eligible,"autoMineToAnki":export}),
+    ))
 }

@@ -15,3 +15,5 @@ Known words are excluded using the combined explicit-known/Anki evidence and FSR
 The pre-watch UI pins its current list during playback and disables replacement until paused. No target read appends learning events or exports Anki cards.
 
 Selection excludes both explicit known evidence (including target dismiss-as-known) and show-scoped `target_dismissed_not_this` actions. Accepting a target does not change vocabulary knowledge.
+
+The AI context includes known-word counts by frequency band and best-effort show title/genres. Candidate `supersense` is optional domain metadata. Missing show metadata does not fail selection. Scoring/cache version `targets-score-2` invalidates older AI picks when this context changes.

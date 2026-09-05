@@ -8,6 +8,7 @@ Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API
 
 | Method | Path | Purpose | Doc |
 | --- | --- | --- | --- |
+| `POST` | `/v2/targets/check` | Fresh account-scoped mining eligibility. | [post-targets-check.md](./post-targets-check.md) |
 | `GET` | `/v2/health` | Liveness probe (no auth). | [get-health.md](./get-health.md) |
 | `GET` | `/v2/episodes/{tmdb}/{season}/{episode}/targets` | Prepare an account-specific attention list from public subtitles. | [get-episode-targets.md](./get-episode-targets.md) |
 | `GET` | `/v2/info` | Build info: global semver + git SHA + built-at (no auth). | [get-info.md](./get-info.md) |

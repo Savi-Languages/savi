@@ -342,6 +342,8 @@ export interface RecapResponse {
 // ── Annotated lines (GET /v2/episodes/{id}/annotated) ───────────────────
 
 export interface AnnotatedToken {
+  /** Raw analyzer components before dictionary compound merging. */
+  parts?: {text: string; lemma?: string | null; reading?: string | null}[];
   /** Surface text exactly as it appears in the line. */
   text: string;
   /** Hiragana furigana reading — present only on kanji tokens. */

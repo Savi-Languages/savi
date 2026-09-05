@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
 pub const PROFILE_VERSION: &str = "targets-profile-1";
-pub const SCORER_VERSION: &str = "targets-score-1";
+pub const SCORER_VERSION: &str = "targets-score-2";
 pub const CANDIDATE_LIMIT: usize = 40;
 pub const TARGET_LIMIT: usize = 12;
 pub const SEASON_DECAY: f64 = 0.7;
@@ -113,6 +113,8 @@ pub struct TargetWord {
     pub first_cue_index: usize,
     pub example_cue: String,
     pub band: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supersense: Option<String>,
     pub recall: f64,
     pub score: f64,
     pub episodes_away: u32,
@@ -176,6 +178,7 @@ pub fn score_profiles(
                     first_cue_index: row.first_cue_index,
                     example_cue: row.example_cue.clone(),
                     band,
+                    supersense: None,
                     recall,
                     score: 0.0,
                     episodes_away: *distance,

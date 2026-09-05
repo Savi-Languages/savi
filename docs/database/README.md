@@ -13,6 +13,7 @@ Almost everything is an **append-only event log**: captured exposures and delibe
 | Table | DB | Status | Purpose |
 |---|---|---|---|
 | [`token_encounters`](./token_encounters.md) | both (SQLite + Postgres) | active | Passive exposures: raw words in their **surface** form as heard/read (Level 1). The high-volume synced stream. |
+| [`target_mines`](./target_mines.md) | local SQLite only | active | Atomic heard-target artifact and durable export identity. |
 | [`learning_actions`](./learning_actions.md) | both (SQLite + Postgres) | active | Deliberate/imported evidence about a **lemma** (flag, mine, Anki seed, mark-known). |
 | [`engagement_sessions`](./engagement_sessions.md) | both (SQLite + Postgres) | active | Blocks of actively-engaged learning time, tagged by processing depth (SV-21). |
 | [`show_posters`](./show_posters.md) | cloud Postgres only | active | Cached TMDB artwork lookups, shared across users (SV-22). A cache, not an event stream. |

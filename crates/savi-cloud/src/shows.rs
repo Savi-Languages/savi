@@ -103,7 +103,7 @@ impl ShowMetaState {
         self.provider.search_tv(&self.token, query)
     }
 
-    fn show_detail(&self, tmdb_id: i64) -> Result<ShowDetail, MetaError> {
+    pub(crate) fn show_detail(&self, tmdb_id: i64) -> Result<ShowDetail, MetaError> {
         self.provider.show_detail(&self.token, tmdb_id)
     }
 
