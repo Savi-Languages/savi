@@ -352,6 +352,10 @@ pub struct SimGainRow {
 
 #[async_trait]
 pub trait Store: Send + Sync {
+    async fn watch_review_list(&self,user:&str)->anyhow::Result<Vec<crate::watch_review::WatchItem>>;
+    async fn watch_review_save(&self,user:&str,item:crate::watch_review::WatchItem)->anyhow::Result<crate::watch_review::WatchItem>;
+    async fn watch_review_rate(&self,user:&str,id:&str,due:i64,dismissed:bool)->anyhow::Result<Option<crate::watch_review::WatchItem>>;
+
     /// Rebuildable public-provider profile and per-account target snapshot caches.
     /// Show-scoped attention decisions, ordered by event time then UUID.
     async fn target_feedback(&self, user: &str, lang: &str, tmdb: i64) -> anyhow::Result<Vec<LearningAction>>;
@@ -622,6 +626,7 @@ struct SavedProjection {
 
 #[derive(Default)]
 struct Inner {
+    watch_review: HashMap<(String,String),crate::watch_review::WatchItem>,
     target_profiles: HashMap<String,String>,
     target_picks: HashMap<(String,String),String>,
     /// (user_id, lang) → the materialised Level-2 projection (SV-26).
@@ -690,6 +695,10 @@ impl InMemoryStore {
 
 #[async_trait]
 impl Store for InMemoryStore {
+ async fn watch_review_list(&self,user:&str)->anyhow::Result<Vec<crate::watch_review::WatchItem>> {let inner=self.inner.lock().unwrap();let mut rows:Vec<_>=inner.watch_review.iter().filter(|((u,_),_)|u==user).map(|(_,v)|v.clone()).collect();rows.sort_by_key(|r|r.due_at_ms);Ok(rows)}
+ async fn watch_review_save(&self,user:&str,item:crate::watch_review::WatchItem)->anyhow::Result<crate::watch_review::WatchItem>{let mut inner=self.inner.lock().unwrap();Ok(inner.watch_review.entry((user.into(),item.id.clone())).or_insert(item).clone())}
+ async fn watch_review_rate(&self,user:&str,id:&str,due:i64,dismissed:bool)->anyhow::Result<Option<crate::watch_review::WatchItem>>{let mut inner=self.inner.lock().unwrap();let Some(item)=inner.watch_review.get_mut(&(user.into(),id.into())) else{return Ok(None)};item.due_at_ms=due;item.dismissed=dismissed;Ok(Some(item.clone()))}
+
     async fn target_profile_get(&self, key: &str) -> anyhow::Result<Option<String>> { Ok(self.inner.lock().unwrap().target_profiles.get(key).cloned()) }
     async fn target_profile_put(&self, key: &str, payload: &str) -> anyhow::Result<()> { self.inner.lock().unwrap().target_profiles.insert(key.into(),payload.into()); Ok(()) }
     async fn target_season_profiles(&self, prefix: &str) -> anyhow::Result<Vec<(String, String)>> {
@@ -1320,6 +1329,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/0020_media_simulations.sql"),
     ),
     ("0021_targets.sql", include_str!("../migrations/0021_targets.sql")),
+    ("0022_watch_review.sql", include_str!("../migrations/0022_watch_review.sql")),
 ];
 
 #[cfg(feature = "postgres")]
@@ -1765,6 +1775,10 @@ mod pg {
 
     #[async_trait]
     impl Store for PgStore {
+ async fn watch_review_list(&self,user:&str)->anyhow::Result<Vec<crate::watch_review::WatchItem>>{let rows=sqlx::query("SELECT payload,due_at_ms,dismissed FROM watch_review WHERE user_id=$1 ORDER BY due_at_ms").bind(user).fetch_all(&self.pool).await?;rows.iter().map(|r|{let mut item:crate::watch_review::WatchItem=serde_json::from_str(r.get::<&str,_>("payload"))?;item.due_at_ms=r.get("due_at_ms");item.dismissed=r.get("dismissed");Ok(item)}).collect()}
+ async fn watch_review_save(&self,user:&str,item:crate::watch_review::WatchItem)->anyhow::Result<crate::watch_review::WatchItem>{let r=sqlx::query("INSERT INTO watch_review(user_id,id,payload,due_at_ms,dismissed) VALUES($1,$2,$3,$4,false) ON CONFLICT(user_id,id) DO UPDATE SET id=EXCLUDED.id RETURNING payload,due_at_ms,dismissed").bind(user).bind(&item.id).bind(serde_json::to_string(&item)?).bind(item.due_at_ms).fetch_one(&self.pool).await?;let mut saved:crate::watch_review::WatchItem=serde_json::from_str(r.get::<&str,_>("payload"))?;saved.due_at_ms=r.get("due_at_ms");saved.dismissed=r.get("dismissed");Ok(saved)}
+ async fn watch_review_rate(&self,user:&str,id:&str,due:i64,dismissed:bool)->anyhow::Result<Option<crate::watch_review::WatchItem>>{let row=sqlx::query("UPDATE watch_review SET due_at_ms=$3,dismissed=$4 WHERE user_id=$1 AND id=$2 RETURNING payload,due_at_ms,dismissed").bind(user).bind(id).bind(due).bind(dismissed).fetch_optional(&self.pool).await?;row.map(|r|{let mut item:crate::watch_review::WatchItem=serde_json::from_str(r.get::<&str,_>("payload"))?;item.due_at_ms=r.get("due_at_ms");item.dismissed=r.get("dismissed");Ok(item)}).transpose()}
+
         async fn target_profile_get(&self, key: &str) -> anyhow::Result<Option<String>> {
             Ok(sqlx::query_scalar("SELECT payload::text FROM episode_profiles WHERE profile_key=$1").bind(key).persistent(false).fetch_optional(&self.pool).await?)
         }

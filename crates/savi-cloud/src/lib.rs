@@ -31,6 +31,7 @@ pub mod supersense;
 /// Pure math except for `train::extract`, which is `postgres`-gated.
 pub mod train;
 pub mod targets;
+pub mod watch_review;
 mod target_dictionary;
 
 use std::sync::Arc;
@@ -99,6 +100,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // through the same-origin Firebase `/v2/**` proxy (and matches the
         // daemon's `/v2/health`).
         .route("/v2/health", get(routes::health))
+        .route("/v2/watch-review", get(watch_review::list).post(watch_review::save))
+        .route("/v2/watch-review/{id}", put(watch_review::rate))
         .route("/v2/episodes/{tmdb}/{season}/{episode}/targets", get(targets::get_episode_targets))
         .route("/v2/targets/check", post(targets::check_targets))
         .route("/v2/shows/{tmdb}/season/{season}/targets", get(targets::get_season_targets))
