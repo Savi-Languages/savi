@@ -224,18 +224,42 @@ async fn local_postgres_preserves_review_state_across_connections() {
         created_at_ms: 1,
         due_at_ms: 1,
         dismissed: false,
+        state: "scheduled".into(),
+        context: vec![],
+        learning_kind: "vocabulary".into(),
+        schedule: None,
+        admitted_at_ms: None,
+        feedback: None,
     };
     store.watch_review_save(&user, value.clone()).await.unwrap();
     store
-        .watch_review_rate(&user, &value.id, 10000, true)
+        .watch_review_action(
+            &user,
+            savi_cloud::watch_review::WatchAction {
+                id: uuid::Uuid::new_v4(),
+                item_id: value.id.clone(),
+                action: "dismiss".into(),
+                at_ms: 10000,
+            },
+            3,
+        )
         .await
         .unwrap()
         .unwrap();
     let duplicate = store.watch_review_save(&user, value.clone()).await.unwrap();
     assert!(duplicate.dismissed);
-    assert_eq!(duplicate.due_at_ms, 10000);
+    assert_eq!(duplicate.due_at_ms, 1);
     assert!(store
-        .watch_review_rate("other-user", &value.id, 1, false)
+        .watch_review_action(
+            "other-user",
+            savi_cloud::watch_review::WatchAction {
+                id: uuid::Uuid::new_v4(),
+                item_id: value.id.clone(),
+                action: "restore".into(),
+                at_ms: 10000
+            },
+            3
+        )
         .await
         .unwrap()
         .is_none());
@@ -262,7 +286,7 @@ async fn local_postgres_preserves_review_state_across_connections() {
     let rows = fresh.watch_review_list(&user).await.unwrap();
     assert_eq!(rows.len(), 1);
     assert!(rows[0].dismissed);
-    assert_eq!(rows[0].due_at_ms, 10000);
+    assert_eq!(rows[0].due_at_ms, 1);
 }
 
 #[tokio::test]
@@ -374,4 +398,177 @@ async fn known_ordinary_hover_is_skipped_cached_and_private() {
     )
     .await;
     assert!(other["aiDecisions"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn candidates_are_not_due_and_actions_are_idempotent() {
+    let a = app();
+    let mut input = item();
+    input["kind"] = "bookmark".into();
+    let (status, first) = req(&a, "Bearer dev:a", "POST", "/v2/watch-review", input).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(first["state"], "bookmark");
+    let path = format!("/v2/watch-review/{}", first["id"].as_str().unwrap());
+    let (_, candidate) = req(
+        &a,
+        "Bearer dev:a",
+        "PUT",
+        &path,
+        serde_json::json!({"rating":"candidate","actionId":uuid::Uuid::new_v4()}),
+    )
+    .await;
+    assert_eq!(candidate["state"], "candidate");
+    let (_, admitted) = req(
+        &a,
+        "Bearer dev:a",
+        "PUT",
+        &path,
+        serde_json::json!({"rating":"admit","actionId":uuid::Uuid::new_v4()}),
+    )
+    .await;
+    assert_eq!(admitted["state"], "scheduled");
+    let grade = serde_json::json!({"rating":"good","actionId":uuid::Uuid::new_v4()});
+    let (_, once) = req(&a, "Bearer dev:a", "PUT", &path, grade.clone()).await;
+    let (_, twice) = req(&a, "Bearer dev:a", "PUT", &path, grade).await;
+    assert_eq!(once["schedule"]["reviews"], 1);
+    assert_eq!(once, twice);
+    req(
+        &a,
+        "Bearer dev:a",
+        "PUT",
+        &path,
+        serde_json::json!({"rating":"dismiss"}),
+    )
+    .await;
+    let (_, restored) = req(
+        &a,
+        "Bearer dev:a",
+        "PUT",
+        &path,
+        serde_json::json!({"rating":"restore"}),
+    )
+    .await;
+    assert_eq!(restored["dueAtMs"], once["dueAtMs"]);
+}
+
+#[tokio::test]
+async fn admission_budget_is_shared_and_cannot_be_bypassed_by_retry() {
+    let a = app();
+    for i in 0..4 {
+        let mut input = item();
+        input["kind"] = "bookmark".into();
+        input["focus"] = format!("target-{i}").into();
+        input["lineStartMs"] = (i * 1000).into();
+        input["lineEndMs"] = (i * 1000 + 500).into();
+        let (_, row) = req(&a, "Bearer dev:a", "POST", "/v2/watch-review", input).await;
+        let path = format!("/v2/watch-review/{}", row["id"].as_str().unwrap());
+        let (status, _) = req(
+            &a,
+            "Bearer dev:a",
+            "PUT",
+            &path,
+            serde_json::json!({"rating":"admit"}),
+        )
+        .await;
+        assert_eq!(
+            status,
+            if i < 3 {
+                StatusCode::OK
+            } else {
+                StatusCode::CONFLICT
+            }
+        );
+    }
+}
+
+#[tokio::test]
+async fn listening_feedback_creates_an_independent_candidate() {
+    let a = app();
+    let (_, original) = req(&a, "Bearer dev:a", "POST", "/v2/watch-review", item()).await;
+    let path = format!("/v2/watch-review/{}", original["id"].as_str().unwrap());
+    let (_, graded) = req(
+        &a,
+        "Bearer dev:a",
+        "PUT",
+        &path,
+        serde_json::json!({"rating":"good"}),
+    )
+    .await;
+    let (_, listening) = req(
+        &a,
+        "Bearer dev:a",
+        "PUT",
+        &path,
+        serde_json::json!({"rating":"listening"}),
+    )
+    .await;
+    assert_ne!(listening["id"], original["id"]);
+    assert_eq!(listening["state"], "candidate");
+    assert!(listening["schedule"].is_null());
+    let (_, all) = req(
+        &a,
+        "Bearer dev:a",
+        "GET",
+        "/v2/watch-review",
+        serde_json::Value::Null,
+    )
+    .await;
+    let saved = all["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["id"] == original["id"])
+        .unwrap();
+    assert_eq!(saved["schedule"], graded["schedule"]);
+}
+
+#[tokio::test]
+async fn an_alternate_context_does_not_create_a_duplicate_learning_point() {
+    let a = app();
+    req(&a, "Bearer dev:a", "POST", "/v2/watch-review", item()).await;
+    let mut alternate = item();
+    alternate["kind"] = "bookmark".into();
+    alternate["lineStartMs"] = 5000.into();
+    alternate["lineEndMs"] = 7000.into();
+    let (_, saved) = req(&a, "Bearer dev:a", "POST", "/v2/watch-review", alternate).await;
+    let path = format!("/v2/watch-review/{}", saved["id"].as_str().unwrap());
+    assert_eq!(
+        req(
+            &a,
+            "Bearer dev:a",
+            "PUT",
+            &path,
+            serde_json::json!({"rating":"admit"})
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+}
+
+#[tokio::test]
+async fn feedback_removes_due_obligation_without_erasing_grade_history() {
+    let a = app();
+    let (_, row) = req(&a, "Bearer dev:a", "POST", "/v2/watch-review", item()).await;
+    let path = format!("/v2/watch-review/{}", row["id"].as_str().unwrap());
+    let (_, graded) = req(
+        &a,
+        "Bearer dev:a",
+        "PUT",
+        &path,
+        serde_json::json!({"rating":"good"}),
+    )
+    .await;
+    let (status, feedback) = req(
+        &a,
+        "Bearer dev:a",
+        "PUT",
+        &path,
+        serde_json::json!({"rating":"too_hard"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(feedback["state"], "candidate");
+    assert_eq!(feedback["feedback"], "too_hard");
+    assert_eq!(feedback["schedule"], graded["schedule"]);
 }

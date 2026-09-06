@@ -32,7 +32,26 @@ pub struct WatchItem {
     pub created_at_ms: i64,
     pub due_at_ms: i64,
     pub dismissed: bool,
+    #[serde(default = "scheduled")]
+    pub state: String,
+    #[serde(default)]
+    pub context: Vec<String>,
+    #[serde(default = "vocabulary")]
+    pub learning_kind: String,
+    #[serde(default)]
+    pub schedule: Option<savi_core::review::PairState>,
+    #[serde(default)]
+    pub admitted_at_ms: Option<i64>,
+    #[serde(default)]
+    pub feedback: Option<String>,
 }
+fn scheduled() -> String {
+    "scheduled".into()
+}
+fn vocabulary() -> String {
+    "vocabulary".into()
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SaveItem {
@@ -103,7 +122,7 @@ async fn save_inner(
         || b.line_start_ms < 0
         || b.line_end_ms <= b.line_start_ms
         || b.line_end_ms - b.line_start_ms > 120000
-        || !matches!(b.kind.as_str(), "learn" | "refresh" | "hover")
+        || !matches!(b.kind.as_str(), "learn" | "refresh" | "hover" | "bookmark")
         || (b.kind == "hover" && b.dwell_ms < 1500)
     {
         return Err(ApiError::bad_request(
@@ -226,6 +245,13 @@ async fn save_inner(
             .to_string();
         assessment = Some(checked);
     }
+    let state = if b.kind == "hover" {
+        "candidate"
+    } else if b.kind == "bookmark" {
+        "bookmark"
+    } else {
+        "scheduled"
+    };
     let item = WatchItem {
         id,
         lang: b.lang,
@@ -240,10 +266,50 @@ async fn save_inner(
         reason: b.reason,
         kind: b.kind,
         created_at_ms: now,
-        due_at_ms: now,
+        due_at_ms: if state == "scheduled" {
+            now
+        } else {
+            8_000_000_000_000_000
+        },
         dismissed: false,
+        state: state.into(),
+        context: b.context,
+        learning_kind: vocabulary(),
+        schedule: None,
+        admitted_at_ms: None,
+        feedback: None,
     };
-    let saved = s.store.watch_review_save(&user, item).await?;
+    let mut saved = s.store.watch_review_save(&user, item).await?;
+    if saved.state == "candidate" && !saved.dismissed {
+        let settings = s.store.settings(&user).await?;
+        if settings
+            .get("saviAutoAdmit")
+            .is_some_and(|r| r.value == true)
+        {
+            let limit = settings
+                .get("saviDailyAdmissions")
+                .and_then(|r| r.value.as_u64())
+                .unwrap_or(3)
+                .min(20) as usize;
+            // A full queue is not a failed save: preserve the candidate.
+            if let Ok(Some(admitted)) = s
+                .store
+                .watch_review_action(
+                    &user,
+                    WatchAction {
+                        id: uuid::Uuid::new_v4(),
+                        item_id: saved.id.clone(),
+                        action: "admit".into(),
+                        at_ms: now,
+                    },
+                    limit,
+                )
+                .await
+            {
+                saved = admitted;
+            }
+        }
+    }
     if let Some(checked) = assessment {
         s.store
             .watch_context_put(
@@ -255,9 +321,147 @@ async fn save_inner(
     }
     Ok(Json(serde_json::to_value(saved).unwrap()))
 }
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WatchAction {
+    pub id: uuid::Uuid,
+    pub item_id: String,
+    pub action: String,
+    pub at_ms: i64,
+}
+
+/// Immutable actions project over the original record. Archive is a visibility
+/// flag so restore preserves both the admission state and retrieval schedule.
+pub fn apply_action(item: &mut WatchItem, action: &WatchAction) -> Result<(), &'static str> {
+    match action.action.as_str() {
+        "dismiss" => item.dismissed = true,
+        "restore" => item.dismissed = false,
+        "already_known" | "too_hard" | "interesting" => {
+            item.feedback = Some(action.action.clone());
+            item.state = if action.action == "too_hard" {
+                "candidate"
+            } else {
+                "bookmark"
+            }
+            .into();
+            item.dismissed = false;
+        }
+        "bookmark" | "candidate" => {
+            item.state = action.action.clone();
+            item.dismissed = false;
+        }
+        "admit" => {
+            if item.state != "scheduled" {
+                item.state = "scheduled".into();
+                item.due_at_ms = action.at_ms;
+                item.admitted_at_ms = Some(action.at_ms);
+            }
+            item.dismissed = false;
+        }
+        "listening" => {
+            // Explicit learner feedback, never guessed from hover duration.
+            item.learning_kind = "listening".into();
+            if item.state != "scheduled" {
+                item.state = "candidate".into();
+            }
+        }
+        "again" | "hard" | "good" | "easy" => {
+            if item.state != "scheduled" || item.dismissed {
+                return Err("Admit this item before grading it");
+            }
+            let grade = match action.action.as_str() {
+                "again" => 1,
+                "hard" => 2,
+                "good" => 3,
+                _ => 4,
+            };
+            let memory = savi_core::review::grade_sentence(item.schedule, grade, action.at_ms);
+            item.due_at_ms = if grade == 1 {
+                action.at_ms + 600_000
+            } else {
+                savi_core::review::due_at_ms(&memory)
+            };
+            item.schedule = Some(memory);
+        }
+        _ => return Err("Unknown review action"),
+    }
+    Ok(())
+}
+
+pub fn fold_actions(items: &mut [WatchItem], actions: &[WatchAction]) {
+    for action in actions {
+        if let Some(item) = items.iter_mut().find(|i| i.id == action.item_id) {
+            let _ = apply_action(item, action);
+        }
+    }
+}
+
+pub fn check_admission(
+    items: &[WatchItem],
+    actions: &[WatchAction],
+    action: &WatchAction,
+    daily_limit: usize,
+) -> Result<(), &'static str> {
+    if action.action != "admit" {
+        return Ok(());
+    }
+    if items
+        .iter()
+        .any(|i| i.id == action.item_id && i.state == "scheduled")
+    {
+        return Ok(());
+    }
+    if let Some(candidate) = items.iter().find(|i| i.id == action.item_id) {
+        let focus: String = candidate
+            .focus
+            .split_whitespace()
+            .collect::<String>()
+            .to_lowercase();
+        if !focus.is_empty()
+            && items.iter().any(|other| {
+                other.id != candidate.id
+                    && !other.dismissed
+                    && other.state == "scheduled"
+                    && other.lang == candidate.lang
+                    && other.learning_kind == candidate.learning_kind
+                    && other
+                        .focus
+                        .split_whitespace()
+                        .collect::<String>()
+                        .to_lowercase()
+                        == focus
+                    && other.meaning.trim() == candidate.meaning.trim()
+            })
+        {
+            return Err(
+                "This learning point is already in review. Keep this context as a bookmark.",
+            );
+        }
+    }
+    let start = action.at_ms.div_euclid(86_400_000) * 86_400_000;
+    let admissions = actions
+        .iter()
+        .filter(|a| a.action == "admit" && a.at_ms >= start)
+        .count();
+    let due = items
+        .iter()
+        .filter(|i| i.state == "scheduled" && !i.dismissed && i.due_at_ms <= action.at_ms)
+        .count();
+    if admissions >= daily_limit {
+        return Err("Daily admission limit reached. This moment remains saved for later (budget resets at 00:00 UTC).");
+    }
+    if due >= 20 {
+        return Err("Review some of your 20 due moments before adding more.");
+    }
+    Ok(())
+}
+
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Rate {
     rating: String,
+    #[serde(default = "uuid::Uuid::new_v4")]
+    action_id: uuid::Uuid,
 }
 pub async fn rate(
     State(s): State<Arc<AppState>>,
@@ -265,17 +469,68 @@ pub async fn rate(
     Path(id): Path<String>,
     Json(b): Json<Rate>,
 ) -> ApiResult<Json<WatchItem>> {
-    let now = savi_core::event::now_ms();
-    let (due, dismissed) = match b.rating.as_str() {
-        "again" => (now + 600000, false),
-        "good" => (now + 3 * 86400000, false),
-        "dismiss" => (now, true),
-        "restore" => (now, false),
-        _ => return Err(ApiError::bad_request("Unknown review rating")),
-    };
-    s.store
-        .watch_review_rate(&user, &id, due, dismissed)
+    if !matches!(
+        b.rating.as_str(),
+        "again"
+            | "hard"
+            | "good"
+            | "easy"
+            | "dismiss"
+            | "restore"
+            | "bookmark"
+            | "candidate"
+            | "admit"
+            | "listening"
+            | "already_known"
+            | "too_hard"
+            | "interesting"
+    ) {
+        return Err(ApiError::bad_request("Unknown review action"));
+    }
+    if b.rating == "listening" {
+        let source = s
+            .store
+            .watch_review_list(&user)
+            .await?
+            .into_iter()
+            .find(|i| i.id == id)
+            .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "Review item not found"))?;
+        if source.learning_kind == "listening" {
+            return Ok(Json(source));
+        }
+        let mut listening = source.clone();
+        listening.id = format!("{}:listening", source.id);
+        listening.state = "candidate".into();
+        listening.learning_kind = "listening".into();
+        listening.schedule = None;
+        listening.admitted_at_ms = None;
+        listening.dismissed = false;
+        listening.due_at_ms = 8_000_000_000_000_000;
+        listening.created_at_ms = savi_core::event::now_ms();
+        listening.reason = "You understood the meaning but reported difficulty hearing this line. Practice recognizing its sound.".into();
+        return Ok(Json(s.store.watch_review_save(&user, listening).await?));
+    }
+    let limit = s
+        .store
+        .settings(&user)
         .await?
+        .get("saviDailyAdmissions")
+        .and_then(|r| r.value.as_u64())
+        .unwrap_or(3)
+        .min(20) as usize;
+    s.store
+        .watch_review_action(
+            &user,
+            WatchAction {
+                id: b.action_id,
+                item_id: id,
+                action: b.rating,
+                at_ms: savi_core::event::now_ms(),
+            },
+            limit,
+        )
+        .await
+        .map_err(|e| ApiError::new(StatusCode::CONFLICT, e.to_string()))?
         .map(Json)
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "Review item not found"))
 }

@@ -1,0 +1,9 @@
+# watch_review_actions
+
+Migration: `0024_watch_review_actions.sql`.
+
+Append-only sentence-review actions: `seq BIGSERIAL`, account `user_id`, client UUID `id` (text), `item_id`, JSON `payload` containing action and server timestamp. Unique `(user_id,id)` provides retry deduplication. The composite foreign key targets `watch_review(user_id,id)` with account-removal cascade. Index `(user_id,seq)` serves deterministic projection order.
+
+Existing watch_review rows and legacy due/dismissed columns are the immutable baseline. `Store::watch_review_list` overlays action history with `watch_review::fold_actions`; actions never enter word encounter or review streams. PostgreSQL admission/grading is serialized per user via advisory transaction lock; the in-memory implementation uses its single store mutex. Adding an action does not overwrite the captured subtitle or the legacy schedule baseline.
+
+`bookmark` and `candidate` have no review obligation. `admit` creates a due review; `dismiss`/`restore` only change visibility. Explicit grades use the shared FSRS calculation on the sentence's independent memory state. A listening candidate is a new original row derived from explicit learner feedback, with independent ID and no inherited schedule.

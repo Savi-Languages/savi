@@ -1265,8 +1265,13 @@ pub fn select_watch_line(ai:&AiState,messages:&[ChatMessage])->Option<ChatRespon
     // One call per endpoint; transient errors are retried by the durable outbox,
     // rather than exhausting its 90-second request deadline here.
     for p in providers {
-        if let Ok(c)=ai.transport.chat(&p,messages,4096) {
-            if !c.truncated && !c.text.trim().is_empty() {return Some(ChatResponse{text:c.text,provider:p.name,model:p.model,truncated:false})}
+        match ai.transport.chat(&p, messages, 4096) {
+            Ok(c) if !c.truncated && !c.text.trim().is_empty() => {
+                return Some(ChatResponse { text: c.text, provider: p.name, model: p.model, truncated: false });
+            }
+            Ok(c) => eprintln!("[warn] {}: incomplete response (truncated={})", p.name, c.truncated),
+            Err(LlmError::Status(status, _)) => eprintln!("[warn] {}: HTTP {}", p.name, status),
+            Err(LlmError::Other(_)) => eprintln!("[warn] {}: transport or response failure", p.name),
         }
     }
     None

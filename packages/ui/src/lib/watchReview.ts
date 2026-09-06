@@ -1,4 +1,6 @@
-import { api, daemonApi } from "./instances";
+import { api } from "./instances";
+import { immersionLibrary } from "./immersion";
+import { resolveAudioUrl, resolveSidecar } from "./audioSource";
 import type { Sidecar } from "./types";
 export interface WatchReviewItem {
   id: string;
@@ -12,7 +14,17 @@ export interface WatchReviewItem {
   focus: string;
   meaning: string;
   reason: string;
-  kind: "learn" | "refresh" | "hover";
+  kind: "learn" | "refresh" | "hover" | "bookmark";
+  feedback?: "already_known" | "too_hard" | "interesting" | null;
+  state?: "scheduled" | "candidate" | "bookmark";
+  learningKind?: "vocabulary" | "listening";
+  context?: string[];
+  schedule?: {
+    stability: number;
+    difficulty: number;
+    anchor_ms: number;
+    reviews: number;
+  };
   createdAtMs: number;
   dueAtMs: number;
   dismissed: boolean;
@@ -30,10 +42,13 @@ export async function watchReviewRequest<T>(
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
-  if (!response.ok)
+  if (!response.ok) {
+    const detail = await response.json().catch(() => null);
     throw new Error(
-      `Watching review unavailable (${response.status}). Your saved items are unchanged.`,
+      detail?.error ||
+        `Watching review unavailable (${response.status}). Your saved items are unchanged.`,
     );
+  }
   return response.json() as Promise<T>;
 }
 /** Browser times are source times; audio in the library uses condensed times. */
@@ -44,10 +59,13 @@ export function locateReviewAudio(
   const line = sidecar.lines.find((l) => l.sourceStartMs === sourceStartMs);
   return line ? { startMs: line.startMs, endMs: line.endMs } : null;
 }
-export async function reviewAudio(
-  item: WatchReviewItem,
-): Promise<{ url: string; startMs: number; endMs: number } | null> {
-  const { episodes } = await daemonApi.getEpisodes();
+export async function reviewAudio(item: WatchReviewItem): Promise<{
+  url: string;
+  startMs: number;
+  endMs: number;
+  revoke?: () => void;
+} | null> {
+  const { episodes } = await immersionLibrary();
   const episode = episodes.find(
     (e) =>
       e.id === item.episodeId ||
@@ -55,10 +73,10 @@ export async function reviewAudio(
   );
   if (!episode) return null;
   const span = locateReviewAudio(
-    await daemonApi.getSidecar(episode.id),
+    await resolveSidecar(episode),
     item.lineStartMs,
   );
-  return span ? { url: daemonApi.audioUrl(episode.id), ...span } : null;
+  return span ? { ...(await resolveAudioUrl(episode)), ...span } : null;
 }
 export function dueWatchItems(
   items: WatchReviewItem[],
@@ -66,6 +84,12 @@ export function dueWatchItems(
   now = Date.now(),
 ): WatchReviewItem[] {
   return items
-    .filter((i) => i.lang === lang && !i.dismissed && i.dueAtMs <= now)
+    .filter(
+      (i) =>
+        i.lang === lang &&
+        !i.dismissed &&
+        (i.state ?? "scheduled") === "scheduled" &&
+        i.dueAtMs <= now,
+    )
     .sort((a, b) => a.dueAtMs - b.dueAtMs || a.createdAtMs - b.createdAtMs);
 }

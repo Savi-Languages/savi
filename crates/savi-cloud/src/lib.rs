@@ -32,6 +32,7 @@ pub mod supersense;
 pub mod train;
 pub mod targets;
 pub mod watch_review;
+pub mod scene_coach;
 pub mod watch_selection;
 mod target_dictionary;
 
@@ -102,6 +103,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // daemon's `/v2/health`).
         .route("/v2/health", get(routes::health))
         .route("/v2/watch-review", get(watch_review::list).post(watch_review::save))
+        .route("/v2/watch-review/scene", post(scene_coach::coach))
         .route("/v2/watch-review/knowledge", put(watch_selection::put_knowledge))
         .route("/v2/watch-review/{id}", put(watch_review::rate))
         .route("/v2/episodes/{tmdb}/{season}/{episode}/targets", get(targets::get_episode_targets))

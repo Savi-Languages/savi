@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useAppLang } from "../lib/appLang";
 import PageHeader from "./PageHeader";
+import ImmersionStudio from "./ImmersionStudio";
 import WatchingReview from "./WatchingReview";
 import ReviewView from "./ReviewView";
 import UrgencyCurve from "./UrgencyCurve";
@@ -8,7 +9,12 @@ import UrgencyCurve from "./UrgencyCurve";
 /** Review options: contextual watching review and the existing word scheduler. */
 export default function ReviewPage() {
   const lang = useAppLang();
-  const [open, setOpen] = useState<"menu" | "words" | "watching">("menu");
+  const [open, setOpen] = useState<"menu" | "words" | "watching" | "immersion">(
+    "menu",
+  );
+
+  if (open === "immersion")
+    return <ImmersionStudio onBack={() => setOpen("menu")} />;
 
   if (open === "watching")
     return <WatchingReview onBack={() => setOpen("menu")} />;
@@ -63,20 +69,18 @@ export default function ReviewPage() {
           </button>
         </li>
         <li>
-          <div className="flex w-full items-center gap-4 rounded-card border border-dashed border-border bg-surface p-4 opacity-60">
-            <span className="text-2xl" aria-hidden>
-              💬
+          <button
+            className="flex w-full flex-col gap-2 rounded-card border border-border bg-surface p-4 text-left"
+            onClick={() => setOpen("immersion")}
+          >
+            <span className="text-[15px] font-medium text-text">
+              Keep the language close
             </span>
-            <span className="min-w-0 flex-1">
-              <span className="block text-[15px] font-medium text-text">
-                Situation simulation chat
-              </span>
-              <span className="block text-sm text-muted">
-                Practice output in scenarios built from your vocabulary — coming
-                later.
-              </span>
+            <span className="text-sm text-muted">
+              Familiar audio, scene search, connected watching, and optional
+              speaking practice.
             </span>
-          </div>
+          </button>
         </li>
       </ul>
     </div>

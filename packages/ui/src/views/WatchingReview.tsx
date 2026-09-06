@@ -22,11 +22,22 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       checkedAtMs: number;
     }>
   >([]);
+  const [autoAdmit, setAutoAdmit] = useState(false);
   const [hoverEnabled, setHoverEnabled] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [revealed, setRevealed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [filter, setFilter] = useState("all");
+  const [dailyLimit, setDailyLimit] = useState(3);
+  const [sessionEnd, setSessionEnd] = useState<number | null>(null);
+  const [sessionStopped, setSessionStopped] = useState(false);
+  const audioRevoke = useRef<(() => void) | undefined>(undefined);
+  const pendingAction = useRef<{
+    item: string;
+    rating: string;
+    id: string;
+  } | null>(null);
   const [showAll, setShowAll] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [translation, setTranslation] = useState("");
@@ -35,7 +46,9 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   const playGeneration = useRef(0);
   const [, setClock] = useState(Date.now());
   useEffect(() => {
-    const timer = setInterval(() => setClock(Date.now()), 30000);
+    const timer = setInterval(() => {
+      setClock(Date.now());
+    }, 1000);
     return () => clearInterval(timer);
   }, []);
   const player = useRef<HTMLAudioElement | null>(null);
@@ -52,6 +65,13 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         setItems(r.items);
         setDecisions(r.aiDecisions ?? []);
         setHoverEnabled(r.savePausedHovers);
+        const settings = await api.getSettings();
+        if (alive.current) {
+          setDailyLimit(
+            Number(settings.settings.saviDailyAdmissions?.value ?? 3),
+          );
+          setAutoAdmit(settings.settings.saviAutoAdmit?.value === true);
+        }
         setError("");
       }
     } catch (e) {
@@ -67,10 +87,17 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       alive.current = false;
       requestGeneration.current++;
       player.current?.pause();
+      audioRevoke.current?.();
     };
   }, []);
   const due = dueWatchItems(items, lang);
-  const item = selected ? items.find((i) => i.id === selected) : due[0];
+  const sessionDone =
+    sessionStopped || (sessionEnd !== null && Date.now() >= sessionEnd);
+  const item = selected
+    ? items.find((i) => i.id === selected)
+    : sessionDone
+      ? undefined
+      : due[0];
   useEffect(() => {
     requestGeneration.current++;
     playGeneration.current++;
@@ -85,7 +112,10 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
     setAudioMessage("");
     try {
       const clip = await reviewAudio(item);
-      if (!alive.current || generation !== playGeneration.current) return;
+      if (!alive.current || generation !== playGeneration.current) {
+        clip?.revoke?.();
+        return;
+      }
       if (!clip) {
         setAudioMessage(
           "This line has no saved audio on this device. You can still review its text.",
@@ -93,6 +123,8 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         return;
       }
       player.current?.pause();
+      audioRevoke.current?.();
+      audioRevoke.current = clip.revoke;
       const audio = new Audio(clip.url);
       player.current = audio;
       audio.addEventListener(
@@ -127,12 +159,26 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
     setBusy(true);
     setError("");
     try {
+      if (
+        pendingAction.current?.item !== item.id ||
+        pendingAction.current.rating !== rating
+      )
+        pendingAction.current = {
+          item: item.id,
+          rating,
+          id: crypto.randomUUID(),
+        };
       const updated = await watchReviewRequest<WatchReviewItem>(
         `/${encodeURIComponent(item.id)}`,
         "PUT",
-        { rating },
+        { rating, actionId: pendingAction.current.id },
       );
-      setItems((old) => old.map((i) => (i.id === updated.id ? updated : i)));
+      pendingAction.current = null;
+      setItems((old) =>
+        old.some((i) => i.id === updated.id)
+          ? old.map((i) => (i.id === updated.id ? updated : i))
+          : [...old, updated],
+      );
       setSelected(null);
       setRevealed(false);
       player.current?.pause();
@@ -189,6 +235,83 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         Useful expressions and lines you paused over. {due.length} ready to
         revisit.
       </p>
+      <div className="flex flex-wrap gap-3">
+        <button
+          className={btn}
+          onClick={() => {
+            setSessionEnd(Date.now() + 180000);
+            setSessionStopped(false);
+            setSelected(null);
+          }}
+        >
+          Start a 3-minute session
+        </button>
+        {sessionEnd !== null && !sessionDone && (
+          <button className={btn} onClick={() => setSessionStopped(true)}>
+            Finish for now
+          </button>
+        )}
+        {sessionDone && (
+          <p role="status">
+            Session finished. Remaining reviews stay due; nothing is marked
+            complete automatically.
+          </p>
+        )}
+      </div>
+      <label className="flex gap-3 items-center">
+        New reviews per day (UTC)
+        <select
+          className={btn}
+          value={dailyLimit}
+          disabled={busy}
+          onChange={async (e) => {
+            const value = Number(e.target.value);
+            setBusy(true);
+            try {
+              await api.putSetting("saviDailyAdmissions", value, Date.now());
+              setDailyLimit(value);
+            } catch (e) {
+              setError(String(e));
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          {[0, 1, 3, 5, 10, 20].map((n) => (
+            <option key={n} value={n}>
+              {n}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="flex items-center gap-3">
+        <input
+          type="checkbox"
+          checked={autoAdmit}
+          disabled={busy}
+          onChange={async () => {
+            setBusy(true);
+            try {
+              const r = await api.putSetting(
+                "saviAutoAdmit",
+                !autoAdmit,
+                Date.now(),
+              );
+              setAutoAdmit(r.value === true);
+            } catch (e) {
+              setError(String(e));
+            } finally {
+              setBusy(false);
+            }
+          }}
+        />
+        Automatically admit AI-selected candidates within my daily budget
+      </label>
+      <p className="text-sm text-muted">
+        AI suggestions wait as candidates unless automatic admission is enabled.
+        Saving a moment creates no review deadline. Admit the ones you want to
+        learn; new admissions pause when 20 moments are due.
+      </p>
       <label className="flex items-center gap-3">
         <input
           type="checkbox"
@@ -227,7 +350,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                 <li key={d.id} className="border-t border-border pt-3">
                   <strong>
                     {d.status === "saved"
-                      ? "Selected for review"
+                      ? "Review candidate"
                       : d.status === "skipped"
                         ? "Skipped"
                         : "Pending assessment"}
@@ -261,7 +384,9 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                 : "Pick up"}
           </p>
           <h2 className="text-2xl">
-            {item.focus || "What does this line mean?"}
+            {item.learningKind === "listening" && !revealed
+              ? "What did you hear?"
+              : item.focus || "What does this line mean?"}
           </h2>
           <button className={`${btn} self-start`} onClick={() => void play()}>
             Replay episode line
@@ -297,30 +422,105 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
               {item.reason && (
                 <p className="text-sm text-muted">{item.reason}</p>
               )}
-              <div className="flex flex-wrap gap-3">
-                <button
-                  className={btn}
-                  disabled={busy}
-                  onClick={() => void rate("again")}
-                >
-                  Again · 10 minutes
-                </button>
-                <button
-                  className={btn}
-                  disabled={busy}
-                  onClick={() => void rate("good")}
-                >
-                  Got it · 3 days
-                </button>
-              </div>
+              {(item.state ?? "scheduled") === "scheduled" &&
+                !item.dismissed && (
+                  <div className="flex flex-wrap gap-3">
+                    <button
+                      className={btn}
+                      disabled={busy}
+                      onClick={() => void rate("again")}
+                    >
+                      Again · 10 minutes
+                    </button>
+                    <button
+                      className={btn}
+                      disabled={busy}
+                      onClick={() => void rate("good")}
+                    >
+                      Got it · adaptive interval
+                    </button>
+                  </div>
+                )}
             </>
           )}
+          <div className="flex flex-wrap gap-2">
+            {(item.state ?? "scheduled") !== "scheduled" && (
+              <button
+                className={btn}
+                disabled={busy}
+                onClick={() => void rate("admit")}
+              >
+                Add to review
+              </button>
+            )}
+            {item.state !== "bookmark" && (
+              <button
+                className={btn}
+                disabled={busy}
+                onClick={() => void rate("bookmark")}
+              >
+                Keep as bookmark
+              </button>
+            )}
+            <button
+              className={btn}
+              disabled={busy}
+              onClick={() => void rate("listening")}
+            >
+              I know the meaning, but missed the sound
+            </button>
+          </div>
+          <details>
+            <summary>Adjust this learning choice</summary>
+            <div className="flex flex-wrap gap-2 mt-3">
+              <button
+                className={btn}
+                disabled={busy}
+                onClick={() => void rate("already_known")}
+              >
+                I already know this learning point
+              </button>
+              <button
+                className={btn}
+                disabled={busy}
+                onClick={() => void rate("interesting")}
+              >
+                Interesting, but not for study
+              </button>
+              <button
+                className={btn}
+                disabled={busy}
+                onClick={() => void rate("too_hard")}
+              >
+                Too hard for now
+              </button>
+            </div>
+            <p className="text-xs text-muted">
+              This changes this moment's review status, not your word knowledge
+              or Anki cards.
+            </p>
+          </details>
+          {item.feedback && (
+            <p className="text-sm text-muted">
+              Your feedback: {item.feedback.replace(/_/g, " ")}
+            </p>
+          )}
+          {item.context?.length ? (
+            <details>
+              <summary>Scene context</summary>
+              {item.context.map((line, i) => (
+                <p key={i} lang={lang}>
+                  {line}
+                </p>
+              ))}
+            </details>
+          ) : null}
           <button
             className={`${btn} self-start`}
             disabled={busy}
             onClick={() => void rate(item.dismissed ? "restore" : "dismiss")}
           >
-            {item.dismissed ? "Restore to review" : "Dismiss this item"}
+            {item.dismissed ? "Restore item" : "Archive this item"}
           </button>
           <p className="text-xs text-muted">
             These revisit choices do not mark the words in the sentence known or
@@ -341,9 +541,34 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         {showAll ? "Hide saved items" : "Browse saved items"}
       </button>
       {showAll && (
+        <label>
+          Show{" "}
+          <select
+            className={btn}
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          >
+            {["all", "candidate", "bookmark", "scheduled", "archived"].map(
+              (f) => (
+                <option key={f} value={f}>
+                  {f}
+                </option>
+              ),
+            )}
+          </select>
+        </label>
+      )}
+      {showAll && (
         <ul className="flex flex-col gap-2">
           {items
-            .filter((i) => i.lang === lang)
+            .filter(
+              (i) =>
+                i.lang === lang &&
+                (filter === "all" ||
+                  (filter === "archived"
+                    ? i.dismissed
+                    : !i.dismissed && (i.state ?? "scheduled") === filter)),
+            )
             .map((i) => (
               <li key={i.id}>
                 <button
@@ -351,14 +576,17 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                   disabled={busy}
                   onClick={() => setSelected(i.id)}
                 >
-                  {i.focus || i.lineText}
+                  {i.focus || i.lineText} ·{" "}
+                  {i.dismissed ? "archived" : (i.state ?? "scheduled")}
                   <span className="block text-xs text-muted">
                     {i.show} ·{" "}
                     {i.dismissed
-                      ? "Dismissed"
-                      : i.dueAtMs > Date.now()
-                        ? `Revisit ${new Date(i.dueAtMs).toLocaleString()}`
-                        : "Ready"}
+                      ? "Archived"
+                      : (i.state ?? "scheduled") !== "scheduled"
+                        ? "Saved for later · no deadline"
+                        : i.dueAtMs > Date.now()
+                          ? `Revisit ${new Date(i.dueAtMs).toLocaleString()}`
+                          : "Ready"}
                   </span>
                 </button>
               </li>

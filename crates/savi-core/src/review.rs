@@ -5210,3 +5210,26 @@ mod meaning_presented_tests {
         assert!(!cards.meaning_presented(), "a blank label is not a meaning");
     }
 }
+
+#[cfg(test)]
+mod sentence_schedule_tests {
+    use super::*;
+    #[test]
+    fn explicit_sentence_grades_adapt_without_word_exposure() {
+        let first = grade_sentence(None, 3, 1_000);
+        let due = due_at_ms(&first);
+        let second = grade_sentence(Some(first), 3, due);
+        assert!(second.stability > first.stability);
+        assert_eq!(second.reviews, 2);
+        let lapse = grade_sentence(Some(second), 1, due_at_ms(&second));
+        assert!(lapse.stability < second.stability);
+    }
+}
+
+/// Grade a sentence's independent retrieval history. This does not touch the
+/// word deck or infer knowledge of any component word.
+pub fn grade_sentence(previous: Option<PairState>, rating: u8, at_ms: i64) -> PairState {
+    let mut state = previous.unwrap_or_else(|| PairState::seeded_at(at_ms, 0.1));
+    state.apply_review(rating.clamp(1, 4), at_ms.max(state.anchor_ms));
+    state
+}
