@@ -22,7 +22,7 @@
 //! inside `tokio::task::spawn_blocking` like the rest of the crate.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -351,11 +351,21 @@ fn call_anthropic(p: &ChatProvider, messages: &[ChatMessage], max_tokens: u32) -
         .set("anthropic-version", "2023-06-01")
         .set("content-type", "application/json");
     let resp = send_json(req, body)?;
-    let text = resp["content"][0]["text"]
-        .as_str()
-        .map(str::to_string)
-        .ok_or_else(|| LlmError::Other(snippet(&p.name, &resp)))?;
-    Ok(Completion { text, truncated: anthropic_truncated(&resp) })
+    parse_anthropic_completion(&resp)
+}
+
+fn parse_anthropic_completion(resp: &serde_json::Value) -> Result<Completion, LlmError> {
+    // Reasoning-enabled models can place thinking blocks before the answer.
+    // Only visible text belongs in the completion; never return reasoning or
+    // signatures to callers or include the raw response in error messages.
+    let text = resp["content"].as_array().into_iter().flatten()
+        .filter(|block| block["type"] == "text")
+        .filter_map(|block| block["text"].as_str())
+        .collect::<Vec<_>>().join("");
+    if text.trim().is_empty() {
+        return Err(LlmError::Other("Anthropic response has no answer text".into()));
+    }
+    Ok(Completion { text, truncated: anthropic_truncated(resp) })
 }
 
 /// Did an OpenAI-compatible reply stop because it hit the token ceiling?
@@ -935,6 +945,43 @@ mod tests {
     }
 
     #[test]
+    fn anthropic_extracts_answer_after_reasoning_blocks() {
+        let reply = parse_anthropic_completion(&serde_json::json!({
+            "content":[{"type":"thinking","thinking":"private reasoning"},
+                       {"type":"text","text":"{\"decision\":"},
+                       {"type":"text","text":"\"save\"}"}],
+            "stop_reason":"end_turn"
+        })).unwrap();
+        assert_eq!(reply.text, "{\"decision\":\"save\"}");
+        assert!(!reply.truncated);
+        assert!(parse_anthropic_completion(&serde_json::json!({
+            "content":[{"type":"thinking","thinking":"private reasoning"}],
+            "stop_reason":"max_tokens"
+        })).is_err());
+    }
+
+    #[test]
+    fn watch_selection_uses_anthropic_with_a_strong_model() {
+        let fake = Arc::new(FakeLlm::new().with_chat("watch-review-anthropic", Ok("{\"decision\":\"save\"}")));
+        let ai = AiState::from_parts(vec![ChatProvider::new("anthropic", true, "claude-haiku-4-5-20251001")], vec![], fake.clone());
+        let reply = select_watch_line(&ai, &msgs()).expect("a configured Anthropic key must be usable for hover review");
+        assert_eq!(reply.model, "claude-opus-5");
+        assert_eq!(fake.chat_calls(), vec!["watch-review-anthropic"]);
+    }
+
+    #[test]
+    fn watch_selection_falls_back_only_to_other_strong_providers() {
+        let fake = Arc::new(FakeLlm::new()
+            .with_truncated_chat("watch-review-anthropic", "unfinished")
+            .with_chat("watch-review-gemini", Ok("complete"))
+            .with_chat("groq", Ok("cheap answer")));
+        let ai = AiState::from_parts(vec![ChatProvider::new("groq", false, "small"), ChatProvider::new("anthropic", true, "small"), ChatProvider::new("gemini", false, "small")], vec![], fake.clone());
+        let reply = select_watch_line(&ai, &msgs()).unwrap();
+        assert_eq!(reply.model, "gemini-3.1-pro-preview");
+        assert_eq!(fake.chat_calls(), vec!["watch-review-anthropic", "watch-review-gemini"]);
+    }
+
+    #[test]
     fn chat_falls_through_to_the_first_success() {
         let fake = FakeLlm::new()
             .with_chat("openrouter", Err(500))
@@ -1257,14 +1304,22 @@ mod research_tests {
 /// Hover selection deliberately avoids the generic/free fallback chain.
 /// Same configured keys, explicit capable model, no tools, bounded JSON reply.
 pub fn select_watch_line(ai:&AiState,messages:&[ChatMessage])->Option<ChatResponse> {
-    let providers:Vec<_>=["openrouter","gemini"].into_iter().filter_map(|name|{
+    let providers:Vec<_>=["anthropic","openrouter","gemini"].into_iter().filter_map(|name|{
         let mut p=ai.chat_providers.iter().find(|p|p.name==name)?.clone();
-        p.model=if name=="openrouter" {"google/gemini-3.1-pro-preview"} else {"gemini-3.1-pro-preview"}.into();
+        p.model=match name {
+            "anthropic" => "claude-opus-5",
+            "openrouter" => "google/gemini-3.1-pro-preview",
+            _ => "gemini-3.1-pro-preview",
+        }.into();
         p.name=format!("watch-review-{name}");p.timeout=Duration::from_secs(40);Some(p)
     }).collect();
     // One call per endpoint; transient errors are retried by the durable outbox,
     // rather than exhausting its 90-second request deadline here.
-    for p in providers {
+    let started = Instant::now();
+    for mut p in providers {
+        let remaining = Duration::from_secs(80).saturating_sub(started.elapsed());
+        if remaining < Duration::from_secs(1) { break; }
+        p.timeout = p.timeout.min(remaining);
         match ai.transport.chat(&p, messages, 4096) {
             Ok(c) if !c.truncated && !c.text.trim().is_empty() => {
                 return Some(ChatResponse { text: c.text, provider: p.name, model: p.model, truncated: false });
