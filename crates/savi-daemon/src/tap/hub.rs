@@ -228,6 +228,29 @@ impl TapHub {
         Ok(FocusHandle { hub: self.clone(), rx })
     }
 
+    /// Recreate the focused browser taps even when the OS process ids have not
+    /// changed. Rescanning alone retains an attached tap that delivers zeros.
+    /// Keep the focus receiver alive; never briefly enable ambient capture.
+    fn recover_focus(&self) -> Result<bool, CaptureError> {
+        let mut inner = self.inner.lock().unwrap();
+        if !matches!(inner.mode, Mode::Focused { .. }) || inner.stopped {
+            return Ok(false);
+        }
+        for tap in inner.taps.values_mut() {
+            tap.source.stop();
+        }
+        inner.taps.clear();
+        inner.focus_pending.clear();
+        inner.focus_rate = None;
+        self.rescan_taps(&mut inner);
+        if inner.taps.is_empty() {
+            return Err(CaptureError::Unavailable(
+                "no browser audio connection could be restored".into(),
+            ));
+        }
+        Ok(true)
+    }
+
     fn unfocus(&self) {
         let mut inner = self.inner.lock().unwrap();
         inner.mode = Mode::Ambient;
@@ -561,6 +584,21 @@ impl CaptureSource for HubCaptureSource {
     fn poll_chunk(&mut self) -> Option<AudioChunk> {
         self.handle.as_ref()?.try_chunk()
     }
+
+    fn recover(&mut self) -> Result<bool, CaptureError> {
+        let Some(handle) = &self.handle else {
+            return Ok(false);
+        };
+        let result = self.hub.recover_focus();
+        // Discard audio queued before the rebuild. The engine re-anchors the
+        // next segment, so old samples cannot acquire its new timestamp.
+        for _ in 0..CHANNEL_CAP {
+            if handle.try_chunk().is_none() {
+                break;
+            }
+        }
+        result
+    }
 }
 
 #[cfg(test)]
@@ -677,6 +715,36 @@ mod tests {
             seen.contains("com.spotify.client") && seen.contains("com.google.Chrome.helper")
         });
         f.hub.shutdown();
+    }
+
+    #[test]
+    fn recovery_replaces_same_process_taps_without_leaving_focus() {
+        let f = fixture(1);
+        let mut source =
+            HubCaptureSource::new(f.hub.clone(), crate::tap::browser_prefixes(Some("chrome")));
+        source.start().unwrap();
+        assert!(!f.chrome_stopped.load(Ordering::Relaxed));
+        assert!(source.recover().unwrap());
+        assert!(
+            f.chrome_stopped.load(Ordering::Relaxed),
+            "old tap must be torn down even with unchanged process id"
+        );
+        assert!(f.hub.is_focused());
+        assert_eq!(f.hub.tapped_bundles(), vec!["com.google.Chrome.helper"]);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut audible = false;
+        while Instant::now() < deadline {
+            if let Some(c) = source.poll_chunk() {
+                audible = c.samples.iter().any(|x| *x > 0.1);
+                if audible {
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        source.stop();
+        f.hub.shutdown();
+        assert!(audible, "same receiver must receive rebuilt tap audio");
     }
 
     #[test]

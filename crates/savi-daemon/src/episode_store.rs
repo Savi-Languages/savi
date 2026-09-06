@@ -587,9 +587,21 @@ pub fn rebuild_deliverable(
     store: &EpisodeStore,
     library_dir: &Path,
 ) -> Result<CondenseOutput, CaptureError> {
-    let layers = store.enabled_layers()?;
+    let mut layers = store.enabled_layers()?;
     if layers.is_empty() {
         return Err(CaptureError::NoEnabledTakes);
+    }
+    // A silent old take must not win an overlap against a usable rewatch.
+    // Filter BEFORE priority arbitration, including legacy take metadata.
+    // Condensing only after stitching removed the silence too late: the
+    // replacement audio had already been excluded from the master.
+    for layer in &mut layers {
+        if let Some(silences) = condense::silent_ranges(&layer.audio) {
+            layer.covered = condense::subtract_ranges(&layer.covered, &silences);
+        }
+    }
+    if layers.iter().all(|layer| layer.covered.is_empty()) {
+        return Err(condense::CondenseError::NoAudibleAudio.into());
     }
 
     let (show, episode) = split_library_id(store.library_id());
@@ -986,6 +998,55 @@ mod tests {
         };
         let out = tmp.path().join("out.m4a");
         assert!(reconstruct_media_true(&sidecar, &out, &out).is_err());
+    }
+
+    #[test]
+    fn rewatch_fills_silence_claimed_by_an_older_take() {
+        if !ffmpeg_available() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let lib = tmp.path().join("library");
+        let first = tmp.path().join("first.m4a");
+        let raw = tone(tmp.path(), "raw.m4a", 440, 3);
+        let result = crate::proc::tool("ffmpeg")
+            .args(["-hide_banner", "-nostdin", "-y", "-i"])
+            .arg(raw)
+            .args(["-af", "apad=pad_dur=3", "-c:a", "aac"])
+            .arg(&first)
+            .output()
+            .unwrap();
+        assert!(result.status.success());
+        let rewatch = tone(tmp.path(), "rewatch.m4a", 660, 6);
+        let mut store = EpisodeStore::open_or_create(
+            &lib,
+            "ep",
+            "ep",
+            Some("Show".into()),
+            None,
+            Some("Ep".into()),
+            Some("es".into()),
+            "srt",
+        )
+        .unwrap();
+        store
+            .write_subtitles(
+                &format!(
+                    "{}{}",
+                    line(1, "00", "02", "uno"),
+                    line(2, "04", "05", "dos")
+                ),
+                "srt",
+            )
+            .unwrap();
+        store.add_take(&first, vec![(0, 6000)], 1).unwrap();
+        assert_eq!(rebuild_deliverable(&store, &lib).unwrap().total_lines, 1);
+        store.add_take(&rewatch, vec![(0, 6000)], 2).unwrap();
+        assert_eq!(
+            rebuild_deliverable(&store, &lib).unwrap().total_lines,
+            2,
+            "first-take priority must not hide later audio behind recorded silence"
+        );
     }
 
     #[test]
