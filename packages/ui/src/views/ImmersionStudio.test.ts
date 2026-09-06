@@ -105,6 +105,8 @@ it("provider failure stays visible and never fabricates scene results", async ()
     "Strong AI is unavailable",
   );
   expect(screen.queryByText("準備に手間取った")).toBeNull();
+  fireEvent.click(screen.getByRole("button", {name: "Try saying it"}));
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 it('ignores a late search result after moving to speaking practice',async()=>{
  vi.spyOn(HTMLMediaElement.prototype,'pause').mockImplementation(()=>{});
@@ -120,4 +122,15 @@ it('ignores a late search result after moving to speaking practice',async()=>{
  resolve({answer:{sourceIds:[],explanation:'Stale search explanation',prompt:'',feedback:'',alternatives:[]},model:'test'});
  await waitFor(()=>expect(screen.queryByText('Stale search explanation')).toBeNull());
  expect((screen.getByRole('button',{name:'Give me a situation from this scene'}) as HTMLButtonElement).disabled).toBe(false);
+});
+
+it("Explore lets the learner hide dialogue after revealing it", async () => {
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  render(createElement(ImmersionStudio, { onBack: () => {} }));
+  await screen.findByRole("button", { name: "Reveal dialogue" });
+  fireEvent.click(screen.getByRole("button", { name: "Explore" }));
+  await screen.findByRole("button", { name: "Hide dialogue" });
+  fireEvent.click(screen.getByRole("button", { name: "Hide dialogue" }));
+  expect(screen.queryByText("準備に手間取った")).toBeNull();
+  expect(screen.getByRole("button", { name: "Reveal dialogue" })).toBeTruthy();
 });

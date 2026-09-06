@@ -99,7 +99,7 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
     setAudio(null);
     setSidecar(null);
     setIndex(0);
-    setRevealed(false);
+    setRevealed(mode === "explore");
     setAnswer(null);
     setResponse("");
     if (episode)
@@ -123,12 +123,12 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
     };
   }, [episodeId]);
   useEffect(() => {
-    setRevealed(false);
+    setRevealed(mode === "explore");
     setAnswer(null);
     setResponse("");
     setPracticePrompt("");
     coachGeneration.current++;
-  }, [index]);
+  }, [index, mode]);
   async function changeMode(next: ImmersionMode) {
     setBusy(true);
     setError("");
@@ -144,7 +144,6 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
         result.value === "listen"
       )
         setMode(result.value);
-      setRevealed(false);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -317,7 +316,7 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
         {(["watch", "explore", "listen"] as const).map((m) => (
           <button
             key={m}
-            className={`${btn} ${m === mode ? "border-accent" : ""}`}
+            className={`${btn} aria-pressed:bg-accent-dim aria-pressed:text-accent aria-pressed:border-accent`}
             aria-pressed={m === mode}
             disabled={busy}
             onClick={() => void changeMode(m)}
@@ -342,7 +341,7 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
           ["speak", "Try saying it"],
         ].map(([key, label]) => (
           <button
-            className={btn}
+            className={`${btn} aria-pressed:bg-accent-dim aria-pressed:text-accent aria-pressed:border-accent`}
             key={key}
             aria-pressed={tab === key}
             onClick={() => {
@@ -350,6 +349,7 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
               setBusy(false);
               setTab(key);
               setAnswer(null);
+              setError("");
             }}
           >
             {label}
@@ -379,7 +379,7 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
           <label className="flex flex-col gap-2">
             Recording{" "}
             <select
-              className={btn}
+              className={`savi-select ${btn}`}
               value={episodeId}
               disabled={busy}
               onChange={(e) => setEpisodeId(e.target.value)}
@@ -529,7 +529,7 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
                   {revealed ? "Hide dialogue" : "Reveal dialogue"}
                 </button>
               </div>
-              {(revealed || mode === "explore") && (
+              {revealed && (
                 <div lang={lang} className="space-y-3 text-lg">
                   {scene.map((l) => (
                     <p
@@ -580,6 +580,7 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
                   {practicePrompt && (
                     <p className="text-lg">{practicePrompt}</p>
                   )}
+                  <label className="flex flex-col gap-2">Your response
                   <textarea
                     className={`${btn} min-h-24`}
                     value={response}
@@ -587,6 +588,7 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
                     aria-label="Your response"
                     placeholder="Your response (optional)…"
                   />
+                  </label>
                   <button
                     className={btn}
                     disabled={busy || !response.trim()}
@@ -611,6 +613,7 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
                 “say something took longer than expected.” Results quote your
                 recorded subtitles.
               </p>
+              <label className="flex flex-col gap-2">What do you want to express?
               <input
                 className={btn}
                 value={intention}
@@ -618,6 +621,7 @@ export default function ImmersionStudio({ onBack }: { onBack: () => void }) {
                 placeholder="What do you want to express?"
                 aria-label="Intention"
               />
+              </label>
               <button
                 className={btn}
                 disabled={busy || !intention.trim()}

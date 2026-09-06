@@ -40,6 +40,13 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   } | null>(null);
   const [showAll, setShowAll] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
+  const reviewCard = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (selected) {
+      reviewCard.current?.scrollIntoView({ block: "start" });
+      reviewCard.current?.focus({ preventScroll: true });
+    }
+  }, [selected]);
   const [translation, setTranslation] = useState("");
   const [audioMessage, setAudioMessage] = useState("");
   const requestGeneration = useRef(0);
@@ -179,7 +186,8 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
           ? old.map((i) => (i.id === updated.id ? updated : i))
           : [...old, updated],
       );
-      setSelected(null);
+      if (["again", "hard", "good", "easy"].includes(rating)) setSelected(null);
+      else setSelected(updated.id);
       setRevealed(false);
       player.current?.pause();
     } catch (e) {
@@ -261,7 +269,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       <label className="flex gap-3 items-center">
         New reviews per day (UTC)
         <select
-          className={btn}
+          className={`savi-select ${btn}`}
           value={dailyLimit}
           disabled={busy}
           onChange={async (e) => {
@@ -374,7 +382,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       {loading ? (
         <p>Loading saved lines…</p>
       ) : item ? (
-        <article className="flex flex-col gap-5 rounded-xl border border-border bg-surface p-6">
+        <article ref={reviewCard} tabIndex={-1} className="flex flex-col gap-5 rounded-xl border border-border bg-surface p-6">
           <p className="text-sm text-muted">
             {item.show || "Your watching"} · {item.episodeTitle} ·{" "}
             {item.kind === "hover"
@@ -544,7 +552,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         <label>
           Show{" "}
           <select
-            className={btn}
+            className={`savi-select ${btn}`}
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
           >
@@ -574,7 +582,11 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                 <button
                   className={`${btn} w-full text-left`}
                   disabled={busy}
-                  onClick={() => setSelected(i.id)}
+                  onClick={() => {
+                    setSelected(i.id);
+                    reviewCard.current?.scrollIntoView({ block: "start" });
+                    reviewCard.current?.focus({ preventScroll: true });
+                  }}
                 >
                   {i.focus || i.lineText} ·{" "}
                   {i.dismissed ? "archived" : (i.state ?? "scheduled")}

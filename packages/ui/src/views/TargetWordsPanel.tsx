@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, queue, drainSoon } from "../lib/instances";
 import { describeError } from "../lib/api";
+import { targetPreparationError } from "../lib/targetErrors";
 import {
   readIdentity,
   resolveIdentity,
@@ -132,7 +133,7 @@ export default function TargetWordsPanel({
       setResult(response);
       callback.current?.(response.targets);
     } catch (e) {
-      if (!stale() && !automatic) setError(describeError(e));
+      if (!stale() && !automatic) setError(targetPreparationError(e));
     } finally {
       if (generation === revision.current) setBusy(false);
     }

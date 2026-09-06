@@ -98,7 +98,7 @@ export default function MediaIdentityPicker({
           Type
           <select
             disabled={busy}
-            className={input}
+            className={`savi-select ${input}`}
             value={mediaType}
             onChange={(e) => {
               setMediaType(e.target.value as "tv" | "movie");
