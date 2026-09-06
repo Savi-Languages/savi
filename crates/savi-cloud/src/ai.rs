@@ -102,10 +102,10 @@ pub struct ChatRequest {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatResponse {
-    text: String,
+    pub(crate) text: String,
     /// Which provider served it (for logging / debugging which key was used).
-    provider: String,
-    model: String,
+    pub(crate) provider: String,
+    pub(crate) model: String,
     /// The provider stopped because it hit `maxTokens`, so `text` is cut
     /// mid-thought rather than finished. Callers that PERSIST a completion must
     /// not cache a truncated one — see the daemon's `explain_word`, where a
@@ -310,7 +310,11 @@ fn call_openai(p: &ChatProvider, messages: &[ChatMessage], max_tokens: u32) -> R
         .iter()
         .map(|m| serde_json::json!({ "role": m.role, "content": m.content }))
         .collect();
-    let body = serde_json::json!({ "model": p.model, "max_tokens": max_tokens, "messages": msgs });
+    let mut body = serde_json::json!({ "model": p.model, "max_tokens": max_tokens, "messages": msgs });
+    if p.name.starts_with("watch-review-") {
+        body["response_format"]=serde_json::json!({"type":"json_object"});
+        body["reasoning_effort"]=serde_json::json!("medium");
+    }
     let req = ureq::post(&p.url)
         .timeout(p.timeout)
         .set("authorization", &format!("Bearer {}", p.key))
@@ -1248,4 +1252,22 @@ mod research_tests {
         assert!(result.truncated);
         assert_eq!(result.sources, vec![ResearchSource{url:"https://source.test".into(),title:"Source".into(),content:None}]);
     }
+}
+
+/// Hover selection deliberately avoids the generic/free fallback chain.
+/// Same configured keys, explicit capable model, no tools, bounded JSON reply.
+pub fn select_watch_line(ai:&AiState,messages:&[ChatMessage])->Option<ChatResponse> {
+    let providers:Vec<_>=["openrouter","gemini"].into_iter().filter_map(|name|{
+        let mut p=ai.chat_providers.iter().find(|p|p.name==name)?.clone();
+        p.model=if name=="openrouter" {"google/gemini-3.1-pro-preview"} else {"gemini-3.1-pro-preview"}.into();
+        p.name=format!("watch-review-{name}");p.timeout=Duration::from_secs(40);Some(p)
+    }).collect();
+    // One call per endpoint; transient errors are retried by the durable outbox,
+    // rather than exhausting its 90-second request deadline here.
+    for p in providers {
+        if let Ok(c)=ai.transport.chat(&p,messages,4096) {
+            if !c.truncated && !c.text.trim().is_empty() {return Some(ChatResponse{text:c.text,provider:p.name,model:p.model,truncated:false})}
+        }
+    }
+    None
 }

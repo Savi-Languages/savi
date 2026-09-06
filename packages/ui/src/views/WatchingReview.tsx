@@ -11,6 +11,17 @@ import {
 export default function WatchingReview({ onBack }: { onBack: () => void }) {
   const lang = useAppLang();
   const [items, setItems] = useState<WatchReviewItem[]>([]);
+  const [decisions, setDecisions] = useState<
+    Array<{
+      id: string;
+      lang: string;
+      status: string;
+      lineText: string;
+      reason: string;
+      model?: string;
+      checkedAtMs: number;
+    }>
+  >([]);
   const [hoverEnabled, setHoverEnabled] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -35,9 +46,11 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       const r = await watchReviewRequest<{
         items: WatchReviewItem[];
         savePausedHovers: boolean;
+        aiDecisions?: typeof decisions;
       }>();
       if (alive.current) {
         setItems(r.items);
+        setDecisions(r.aiDecisions ?? []);
         setHoverEnabled(r.savePausedHovers);
         setError("");
       }
@@ -183,12 +196,50 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
           disabled={busy || loading}
           onChange={() => void toggleHover()}
         />
-        Save subtitle lines when I hover while paused for 1.5 seconds
+        Let AI select useful lines from paused hovers (1.5 seconds)
       </label>
       <p className="text-xs text-muted">
         Requires the updated Savi browser extension. Saved lines appear here
         after sync; dismiss any accidental saves.
       </p>
+      <details className="rounded-lg border border-border p-3">
+        <summary className="cursor-pointer">
+          Recent AI decisions ·{" "}
+          {
+            decisions.filter((d) => d.lang === lang && d.status === "pending")
+              .length
+          }{" "}
+          pending
+        </summary>
+        <p className="text-xs text-muted my-3">
+          Gemini 3.1 Pro evaluates new hover candidates. No generic free-model
+          fallback. These decisions never mark words known or unknown.
+        </p>
+        {decisions.filter((d) => d.lang === lang).length === 0 ? (
+          <p className="text-sm text-muted">
+            No hover candidates assessed yet.
+          </p>
+        ) : (
+          <ul className="flex flex-col gap-3">
+            {decisions
+              .filter((d) => d.lang === lang)
+              .map((d) => (
+                <li key={d.id} className="border-t border-border pt-3">
+                  <strong>
+                    {d.status === "saved"
+                      ? "Selected for review"
+                      : d.status === "skipped"
+                        ? "Skipped"
+                        : "Pending assessment"}
+                  </strong>
+                  <p lang={lang}>{d.lineText}</p>
+                  <p className="text-sm text-muted">{d.reason}</p>
+                  {d.model && <p className="text-xs text-muted">{d.model}</p>}
+                </li>
+              ))}
+          </ul>
+        )}
+      </details>
       {error && (
         <p role="alert">
           {error}{" "}

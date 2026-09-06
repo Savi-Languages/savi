@@ -8,6 +8,9 @@ use savi_core::analyzer::AnalyzerRegistry;
 use std::sync::Arc;
 use tower::ServiceExt;
 fn app() -> axum::Router {
+    app_with_ai(None)
+}
+fn app_with_ai(ai: Option<Arc<savi_cloud::ai::AiState>>) -> axum::Router {
     build_router(Arc::new(AppState {
         store: Arc::new(InMemoryStore::default()),
         deck_cache: Default::default(),
@@ -16,7 +19,7 @@ fn app() -> axum::Router {
         analyzers: AnalyzerRegistry::new(),
         auth: Auth::Dev,
         drive: None,
-        ai: None,
+        ai,
         posters: None,
         media: None,
         subs: Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
@@ -124,7 +127,18 @@ async fn rejects_invalid_cues_and_short_hover() {
 
 #[tokio::test]
 async fn hover_requires_opt_in_and_preserves_dismissal() {
-    let a = app();
+    let completion = r#"{"decision":"save","category":"new_expression","focus":"～に手間取る","quote":"準備に手間取った","meaning":"Took longer than expected getting ready","reason":"Useful for explaining delays","novelty":"A reusable expression for a task that takes longer than expected","confidence":0.95,"targetLemmas":[]}"#;
+    let fake =
+        savi_cloud::ai::FakeLlm::default().with_chat("watch-review-openrouter", Ok(completion));
+    let a = app_with_ai(Some(savi_cloud::ai::AiState::from_parts(
+        vec![savi_cloud::ai::ChatProvider::new(
+            "openrouter",
+            false,
+            "openrouter/free",
+        )],
+        vec![],
+        Arc::new(fake),
+    )));
     let mut b = item();
     b["kind"] = "hover".into();
     b["focus"] = "".into();
@@ -225,10 +239,139 @@ async fn local_postgres_preserves_review_state_across_connections() {
         .await
         .unwrap()
         .is_none());
+    store
+        .watch_context_put(&user, "decision:test", r#"{"status":"pending"}"#)
+        .await
+        .unwrap();
+    assert_eq!(store.watch_context_recent(&user).await.unwrap().len(), 1);
+    assert!(store
+        .watch_context_recent("other-user")
+        .await
+        .unwrap()
+        .is_empty());
     drop(store);
     let fresh = PgStore::connect_for_tests(&url).await.unwrap();
+    assert_eq!(
+        fresh
+            .watch_context_get(&user, "decision:test")
+            .await
+            .unwrap()
+            .as_deref(),
+        Some(r#"{"status":"pending"}"#)
+    );
     let rows = fresh.watch_review_list(&user).await.unwrap();
     assert_eq!(rows.len(), 1);
     assert!(rows[0].dismissed);
     assert_eq!(rows[0].due_at_ms, 10000);
+}
+
+#[tokio::test]
+async fn no_strong_ai_leaves_candidate_pending_not_in_review() {
+    let a = app();
+    req(
+        &a,
+        "Bearer dev:a",
+        "PUT",
+        "/v2/settings/saviSavePausedHovers",
+        serde_json::json!({"value":true,"updatedAtMs":1}),
+    )
+    .await;
+    let mut b = item();
+    b["kind"] = "hover".into();
+    b["focus"] = "".into();
+    b["dwellMs"] = 1500.into();
+    assert_eq!(
+        req(&a, "Bearer dev:a", "POST", "/v2/watch-review", b)
+            .await
+            .0,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    let (_, response) = req(
+        &a,
+        "Bearer dev:a",
+        "GET",
+        "/v2/watch-review",
+        serde_json::Value::Null,
+    )
+    .await;
+    assert!(response["items"].as_array().unwrap().is_empty());
+    assert_eq!(response["aiDecisions"][0]["status"], "pending");
+}
+
+#[tokio::test]
+async fn known_ordinary_hover_is_skipped_cached_and_private() {
+    let completion = r#"{"decision":"skip","category":"already_known","focus":"","quote":"","meaning":"","reason":"This is the same straightforward use already covered by the mature card","novelty":"","confidence":0.95,"targetLemmas":[]}"#;
+    let fake = Arc::new(
+        savi_cloud::ai::FakeLlm::default().with_chat("watch-review-openrouter", Ok(completion)),
+    );
+    let a = app_with_ai(Some(savi_cloud::ai::AiState::from_parts(
+        vec![savi_cloud::ai::ChatProvider::new(
+            "openrouter",
+            false,
+            "openrouter/free",
+        )],
+        vec![],
+        fake.clone(),
+    )));
+    let snap = serde_json::json!({"lang":"ja","observedAtMs":savi_core::event::now_ms(),"entries":[{"text":"準備","method":"highlighted target","intervalDays":60,"suspended":false,"reviewed":true}]});
+    assert_eq!(
+        req(&a, "", "PUT", "/v2/watch-review/knowledge", snap.clone())
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        req(
+            &a,
+            "Bearer dev:a",
+            "PUT",
+            "/v2/watch-review/knowledge",
+            snap
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    req(
+        &a,
+        "Bearer dev:a",
+        "PUT",
+        "/v2/settings/saviSavePausedHovers",
+        serde_json::json!({"value":true,"updatedAtMs":1}),
+    )
+    .await;
+    let mut b = item();
+    b["kind"] = "hover".into();
+    b["lineText"] = "準備。".into();
+    b["focus"] = "".into();
+    b["dwellMs"] = 1500.into();
+    let (status, first) = req(&a, "Bearer dev:a", "POST", "/v2/watch-review", b.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(first["decision"], "skipped");
+    assert_eq!(
+        req(&a, "Bearer dev:a", "POST", "/v2/watch-review", b)
+            .await
+            .1["decision"],
+        "skipped"
+    );
+    assert_eq!(fake.chat_calls().len(), 1);
+    let (_, mine) = req(
+        &a,
+        "Bearer dev:a",
+        "GET",
+        "/v2/watch-review",
+        serde_json::Value::Null,
+    )
+    .await;
+    assert!(mine["items"].as_array().unwrap().is_empty());
+    assert_eq!(mine["aiDecisions"][0]["status"], "skipped");
+    let (_, other) = req(
+        &a,
+        "Bearer dev:b",
+        "GET",
+        "/v2/watch-review",
+        serde_json::Value::Null,
+    )
+    .await;
+    assert!(other["aiDecisions"].as_array().unwrap().is_empty());
 }

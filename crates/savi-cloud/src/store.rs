@@ -352,6 +352,9 @@ pub struct SimGainRow {
 
 #[async_trait]
 pub trait Store: Send + Sync {
+    async fn watch_context_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>>;
+    async fn watch_context_put(&self, user: &str, key: &str, payload: &str) -> anyhow::Result<()>;
+    async fn watch_context_recent(&self, user: &str) -> anyhow::Result<Vec<String>>;
     async fn watch_review_list(&self,user:&str)->anyhow::Result<Vec<crate::watch_review::WatchItem>>;
     async fn watch_review_save(&self,user:&str,item:crate::watch_review::WatchItem)->anyhow::Result<crate::watch_review::WatchItem>;
     async fn watch_review_rate(&self,user:&str,id:&str,due:i64,dismissed:bool)->anyhow::Result<Option<crate::watch_review::WatchItem>>;
@@ -626,6 +629,7 @@ struct SavedProjection {
 
 #[derive(Default)]
 struct Inner {
+    watch_context: HashMap<(String,String),(String,i64)>,
     watch_review: HashMap<(String,String),crate::watch_review::WatchItem>,
     target_profiles: HashMap<String,String>,
     target_picks: HashMap<(String,String),String>,
@@ -695,6 +699,33 @@ impl InMemoryStore {
 
 #[async_trait]
 impl Store for InMemoryStore {
+    async fn watch_context_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>> {
+        Ok(self
+            .inner
+            .lock()
+            .unwrap()
+            .watch_context
+            .get(&(user.into(), key.into()))
+            .map(|v| v.0.clone()))
+    }
+    async fn watch_context_put(&self, user: &str, key: &str, payload: &str) -> anyhow::Result<()> {
+        self.inner.lock().unwrap().watch_context.insert(
+            (user.into(), key.into()),
+            (payload.into(), savi_core::event::now_ms()),
+        );
+        Ok(())
+    }
+    async fn watch_context_recent(&self, user: &str) -> anyhow::Result<Vec<String>> {
+        let inner = self.inner.lock().unwrap();
+        let mut rows: Vec<_> = inner
+            .watch_context
+            .iter()
+            .filter(|((u, k), _)| u == user && k.starts_with("decision:"))
+            .map(|(_, v)| v.clone())
+            .collect();
+        rows.sort_by_key(|v| std::cmp::Reverse(v.1));
+        Ok(rows.into_iter().take(100).map(|v| v.0).collect())
+    }
  async fn watch_review_list(&self,user:&str)->anyhow::Result<Vec<crate::watch_review::WatchItem>> {let inner=self.inner.lock().unwrap();let mut rows:Vec<_>=inner.watch_review.iter().filter(|((u,_),_)|u==user).map(|(_,v)|v.clone()).collect();rows.sort_by_key(|r|r.due_at_ms);Ok(rows)}
  async fn watch_review_save(&self,user:&str,item:crate::watch_review::WatchItem)->anyhow::Result<crate::watch_review::WatchItem>{let mut inner=self.inner.lock().unwrap();Ok(inner.watch_review.entry((user.into(),item.id.clone())).or_insert(item).clone())}
  async fn watch_review_rate(&self,user:&str,id:&str,due:i64,dismissed:bool)->anyhow::Result<Option<crate::watch_review::WatchItem>>{let mut inner=self.inner.lock().unwrap();let Some(item)=inner.watch_review.get_mut(&(user.into(),id.into())) else{return Ok(None)};item.due_at_ms=due;item.dismissed=dismissed;Ok(Some(item.clone()))}
@@ -1330,6 +1361,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ),
     ("0021_targets.sql", include_str!("../migrations/0021_targets.sql")),
     ("0022_watch_review.sql", include_str!("../migrations/0022_watch_review.sql")),
+    ("0023_watch_review_context.sql", include_str!("../migrations/0023_watch_review_context.sql")),
 ];
 
 #[cfg(feature = "postgres")]
@@ -1775,6 +1807,22 @@ mod pg {
 
     #[async_trait]
     impl Store for PgStore {
+        async fn watch_context_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>> {
+            Ok(sqlx::query_scalar(
+                "SELECT payload FROM watch_review_context WHERE user_id=$1 AND key=$2",
+            )
+            .bind(user)
+            .bind(key)
+            .fetch_optional(&self.pool)
+            .await?)
+        }
+        async fn watch_context_put(&self, user: &str, key: &str, payload: &str) -> anyhow::Result<()> {
+            sqlx::query("INSERT INTO watch_review_context(user_id,key,payload,updated_at_ms) VALUES($1,$2,$3,$4) ON CONFLICT(user_id,key) DO UPDATE SET payload=EXCLUDED.payload,updated_at_ms=EXCLUDED.updated_at_ms").bind(user).bind(key).bind(payload).bind(savi_core::event::now_ms()).execute(&self.pool).await?;
+            Ok(())
+        }
+        async fn watch_context_recent(&self, user: &str) -> anyhow::Result<Vec<String>> {
+            Ok(sqlx::query_scalar("SELECT payload FROM watch_review_context WHERE user_id=$1 AND key LIKE 'decision:%' ORDER BY updated_at_ms DESC LIMIT 100").bind(user).fetch_all(&self.pool).await?)
+        }
  async fn watch_review_list(&self,user:&str)->anyhow::Result<Vec<crate::watch_review::WatchItem>>{let rows=sqlx::query("SELECT payload,due_at_ms,dismissed FROM watch_review WHERE user_id=$1 ORDER BY due_at_ms").bind(user).fetch_all(&self.pool).await?;rows.iter().map(|r|{let mut item:crate::watch_review::WatchItem=serde_json::from_str(r.get::<&str,_>("payload"))?;item.due_at_ms=r.get("due_at_ms");item.dismissed=r.get("dismissed");Ok(item)}).collect()}
  async fn watch_review_save(&self,user:&str,item:crate::watch_review::WatchItem)->anyhow::Result<crate::watch_review::WatchItem>{let r=sqlx::query("INSERT INTO watch_review(user_id,id,payload,due_at_ms,dismissed) VALUES($1,$2,$3,$4,false) ON CONFLICT(user_id,id) DO UPDATE SET id=EXCLUDED.id RETURNING payload,due_at_ms,dismissed").bind(user).bind(&item.id).bind(serde_json::to_string(&item)?).bind(item.due_at_ms).fetch_one(&self.pool).await?;let mut saved:crate::watch_review::WatchItem=serde_json::from_str(r.get::<&str,_>("payload"))?;saved.due_at_ms=r.get("due_at_ms");saved.dismissed=r.get("dismissed");Ok(saved)}
  async fn watch_review_rate(&self,user:&str,id:&str,due:i64,dismissed:bool)->anyhow::Result<Option<crate::watch_review::WatchItem>>{let row=sqlx::query("UPDATE watch_review SET due_at_ms=$3,dismissed=$4 WHERE user_id=$1 AND id=$2 RETURNING payload,due_at_ms,dismissed").bind(user).bind(id).bind(due).bind(dismissed).fetch_optional(&self.pool).await?;row.map(|r|{let mut item:crate::watch_review::WatchItem=serde_json::from_str(r.get::<&str,_>("payload"))?;item.due_at_ms=r.get("due_at_ms");item.dismissed=r.get("dismissed");Ok(item)}).transpose()}
