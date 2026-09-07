@@ -42,6 +42,13 @@ fn low_confidence_and_hallucinated_quotes_are_deferred() {
     p.quote = "別の文章".into();
     assert!(validate_decision(p, "準備した", &ev(false)).is_err());
 }
+
+#[test]
+fn useful_grounded_candidate_is_not_vetoed_by_an_uncalibrated_confidence_score() {
+    let mut p = pick("new_word");
+    p.confidence = 0.75;
+    assert!(validate_decision(p, "準備した", &ev(false)).is_ok());
+}
 #[test]
 fn missing_evidence_is_not_proof_of_known() {
     let mut p = pick("already_known");

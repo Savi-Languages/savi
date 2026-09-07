@@ -572,3 +572,133 @@ async fn feedback_removes_due_obligation_without_erasing_grade_history() {
     assert_eq!(feedback["feedback"], "too_hard");
     assert_eq!(feedback["schedule"], graded["schedule"]);
 }
+
+/// Capture the real model input and return a bounded decision from that input.
+#[derive(Default)]
+struct BaselineTutor(std::sync::Mutex<Vec<serde_json::Value>>);
+impl savi_cloud::ai::LlmTransport for BaselineTutor {
+    fn chat(
+        &self,
+        _: &savi_cloud::ai::ChatProvider,
+        messages: &[savi_cloud::ai::ChatMessage],
+        _: u32,
+    ) -> Result<savi_cloud::ai::Completion, savi_cloud::ai::LlmError> {
+        let context: serde_json::Value =
+            serde_json::from_str(&messages.last().unwrap().content).unwrap();
+        let complete = context["knowledgeBaseline"] == "recorded_history_complete";
+        self.0.lock().unwrap().push(context);
+        let answer = if complete {
+            serde_json::json!({"decision":"save","category":"new_word","focus":"手間取る","quote":"手間取った","meaning":"to take time or have trouble doing something","reason":"This useful verb has no prior matching study or encounter history in the chosen baseline","novelty":"","confidence":0.95,"targetLemmas":["手間取る"]})
+        } else {
+            serde_json::json!({"decision":"defer","category":"uncertain","focus":"","quote":"","meaning":"","reason":"The learner's baseline is not declared complete","novelty":"","confidence":0.6,"targetLemmas":[]})
+        };
+        Ok(savi_cloud::ai::Completion {
+            text: answer.to_string(),
+            truncated: false,
+        })
+    }
+    fn translate(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: Option<&str>,
+        _: Option<&str>,
+        _: std::time::Duration,
+    ) -> Result<savi_cloud::ai::DeeplResult, savi_cloud::ai::LlmError> {
+        unreachable!()
+    }
+}
+
+#[tokio::test]
+async fn complete_history_is_account_scoped_and_rechecks_cached_pending() {
+    let tutor = Arc::new(BaselineTutor::default());
+    let a = app_with_ai(Some(savi_cloud::ai::AiState::from_parts(
+        vec![savi_cloud::ai::ChatProvider::new("anthropic", true, "test")],
+        vec![],
+        tutor.clone(),
+    )));
+    for user in ["Bearer dev:a", "Bearer dev:b"] {
+        req(
+            &a,
+            user,
+            "PUT",
+            "/v2/settings/saviSavePausedHovers",
+            serde_json::json!({"value":true,"updatedAtMs":1}),
+        )
+        .await;
+        req(&a,user,"PUT","/v2/watch-review/knowledge",serde_json::json!({"lang":"ja","observedAtMs":savi_core::event::now_ms(),"entries":[{"text":"準備","method":"highlighted target","intervalDays":60,"suspended":false,"reviewed":true}]})).await;
+    }
+    let mut hover = item();
+    hover["kind"] = "hover".into();
+    hover["dwellMs"] = 1500.into();
+    hover["focus"] = "".into();
+    assert_eq!(
+        req(
+            &a,
+            "Bearer dev:a",
+            "POST",
+            "/v2/watch-review",
+            hover.clone()
+        )
+        .await
+        .0,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    // Same evidence is cached before the preference changes.
+    req(
+        &a,
+        "Bearer dev:a",
+        "POST",
+        "/v2/watch-review",
+        hover.clone(),
+    )
+    .await;
+    assert_eq!(tutor.0.lock().unwrap().len(), 1);
+    assert_eq!(
+        req(
+            &a,
+            "Bearer dev:a",
+            "PUT",
+            "/v2/settings/saviRecordedHistoryComplete",
+            serde_json::json!({"value":true,"updatedAtMs":2})
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let (status, saved) = req(
+        &a,
+        "Bearer dev:a",
+        "POST",
+        "/v2/watch-review",
+        hover.clone(),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "changed baseline must bypass old pending assessment"
+    );
+    assert_eq!(saved["state"], "candidate");
+    assert_eq!(
+        req(&a, "Bearer dev:b", "POST", "/v2/watch-review", hover)
+            .await
+            .0,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    let calls = tutor.0.lock().unwrap();
+    assert_eq!(calls.len(), 3);
+    assert_eq!(calls[1]["knowledgeBaseline"], "recorded_history_complete");
+    assert_eq!(calls[2]["knowledgeBaseline"], "open_world");
+    let words = calls[1]["wordEvidence"].as_array().unwrap();
+    assert_eq!(
+        words.iter().find(|w| w["lemma"] == "準備").unwrap()["status"],
+        "known"
+    );
+    assert_eq!(
+        words.iter().find(|w| w["lemma"] == "手間取る").unwrap()["status"],
+        "new_to_baseline"
+    );
+}

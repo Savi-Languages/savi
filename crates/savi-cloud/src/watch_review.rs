@@ -186,11 +186,13 @@ async fn save_inner(
                     .and_then(|v| {
                         serde_json::from_str::<crate::watch_selection::KnowledgeSnapshot>(&v).ok()
                     });
+                let baseline = crate::watch_selection::knowledge_baseline(&s, &user).await?;
                 let version = format!(
-                    "{}:{}:{}",
+                    "{}:{}:{}:baseline-v3:{}",
                     projections.folded_through_seq,
                     projections.folded_rows,
-                    snapshot.map(|v| v.observed_at_ms).unwrap_or(0)
+                    snapshot.map(|v| v.observed_at_ms).unwrap_or(0),
+                    baseline
                 );
                 let evidence_unchanged = version == old.evidence_version;
                 if evidence_unchanged

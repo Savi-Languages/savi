@@ -23,6 +23,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
     }>
   >([]);
   const [autoAdmit, setAutoAdmit] = useState(false);
+  const [recordedHistoryComplete, setRecordedHistoryComplete] = useState(false);
   const [hoverEnabled, setHoverEnabled] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -78,6 +79,9 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
             Number(settings.settings.saviDailyAdmissions?.value ?? 3),
           );
           setAutoAdmit(settings.settings.saviAutoAdmit?.value === true);
+          setRecordedHistoryComplete(
+            settings.settings.saviRecordedHistoryComplete?.value === true,
+          );
         }
         setError("");
       }
@@ -333,6 +337,33 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         Requires the updated Savi browser extension. Saved lines appear here
         after sync; dismiss any accidental saves.
       </p>
+      <label className="flex items-center gap-3">
+        <input
+          type="checkbox"
+          checked={recordedHistoryComplete}
+          disabled={busy || loading}
+          onChange={async () => {
+            setBusy(true);
+            try {
+              const r = await api.putSetting(
+                "saviRecordedHistoryComplete",
+                !recordedHistoryComplete,
+                Date.now(),
+              );
+              setRecordedHistoryComplete(r.value === true);
+            } catch (e) {
+              setError(String(e));
+            } finally {
+              setBusy(false);
+            }
+          }}
+        />
+        Treat my Anki and Savi history as everything I know
+      </label>
+      <p className="text-xs text-muted">
+        Words absent from both histories count as new for AI recommendations.
+        This does not mark words unknown or automatically add reviews.
+      </p>
       <details className="rounded-lg border border-border p-3">
         <summary className="cursor-pointer">
           Recent AI decisions ·{" "}
@@ -343,8 +374,8 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
           pending
         </summary>
         <p className="text-xs text-muted my-3">
-          Gemini 3.1 Pro evaluates new hover candidates. No generic free-model
-          fallback. These decisions never mark words known or unknown.
+          Strong AI evaluates new hover candidates against your selected
+          knowledge baseline. These decisions never mark words known or unknown.
         </p>
         {decisions.filter((d) => d.lang === lang).length === 0 ? (
           <p className="text-sm text-muted">
