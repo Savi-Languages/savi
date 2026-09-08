@@ -729,6 +729,7 @@ async fn anki_examples_prefer_exact_targets_and_drop_trivial_duplicate_matches()
             "observedAtMs":savi_core::event::now_ms(),
             "entries":[
                 {"text":"手","method":"highlighted target","intervalDays":100,"suspended":false,"reviewed":true},
+                {"text":"手間","method":"highlighted target","intervalDays":100,"suspended":false,"reviewed":true},
                 {"text":"気","method":"highlighted target","intervalDays":100,"suspended":false,"reviewed":true},
                 {"text":"準備に手間取った","method":"whole card prompt","intervalDays":10,"suspended":false,"reviewed":true},
                 {"text":"手間取る","method":"highlighted target","intervalDays":1,"suspended":true,"reviewed":false},

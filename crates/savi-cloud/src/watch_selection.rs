@@ -70,7 +70,7 @@ fn related_anki_entries<'a>(
             }
             let tier = if target_forms.contains(&text) {
                 0
-            } else if length >= 2 && line.contains(&text) {
+            } else if length >= 3 && line.contains(&text) {
                 1
             } else if meaningful_lemmas.iter().any(|lemma| text.contains(lemma)) {
                 2
