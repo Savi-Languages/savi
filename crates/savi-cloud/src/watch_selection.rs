@@ -15,7 +15,7 @@ use savi_core::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{collections::HashSet, sync::Arc};
+use std::{cmp::Reverse, collections::HashSet, sync::Arc};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -42,6 +42,72 @@ pub struct Pick {
 }
 fn normalized(s: &str) -> String {
     s.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
+fn related_anki_entries<'a>(
+    line: &str,
+    evidence: &[Evidence],
+    entries: &'a [KnowledgeEntry],
+) -> Vec<&'a KnowledgeEntry> {
+    let line = normalized(line);
+    let target_forms: HashSet<String> = evidence
+        .iter()
+        .flat_map(|word| [normalized(&word.lemma), normalized(&word.surface)])
+        .filter(|form| !form.is_empty())
+        .collect();
+    let meaningful_lemmas: Vec<String> = evidence
+        .iter()
+        .map(|word| normalized(&word.lemma))
+        .filter(|lemma| lemma.chars().count() >= 2)
+        .collect();
+    let mut candidates: Vec<_> = entries
+        .iter()
+        .filter_map(|entry| {
+            let text = normalized(&entry.text);
+            let length = text.chars().count();
+            if text.is_empty() {
+                return None;
+            }
+            let tier = if target_forms.contains(&text) {
+                0
+            } else if length >= 2 && line.contains(&text) {
+                1
+            } else if meaningful_lemmas.iter().any(|lemma| text.contains(lemma)) {
+                2
+            } else {
+                return None;
+            };
+            // Relevance comes first. Within a tier, active reviewed evidence is
+            // more useful than an unseen or suspended card. For an exact phrase
+            // from the line, prefer the phrase carrying more context instead of
+            // letting a tiny substring crowd it out.
+            let length_rank = if tier == 1 {
+                usize::MAX - length
+            } else {
+                length
+            };
+            Some((
+                (
+                    tier,
+                    length_rank,
+                    entry.suspended,
+                    !entry.reviewed,
+                    Reverse(entry.interval_days),
+                ),
+                text,
+                entry,
+            ))
+        })
+        .collect();
+    candidates.sort_by_key(|(rank, _, _)| *rank);
+
+    let mut seen = HashSet::new();
+    candidates
+        .into_iter()
+        .filter(|(_, text, _)| seen.insert(text.clone()))
+        .take(25)
+        .map(|(_, _, entry)| entry)
+        .collect()
 }
 /// Defensive acceptance rules; malformed/uncertain answers stay pending.
 pub fn validate_decision(p: Pick, line: &str, evidence: &[Evidence]) -> Result<Pick, String> {
@@ -303,28 +369,7 @@ pub async fn assess(
             prior_exposure_days: prior_days,
         });
     }
-    let line_normalized = normalized(&b.line_text);
-    let mut related: Vec<_> = entries
-        .iter()
-        .filter_map(|e| {
-            let priority = if line_normalized.contains(&normalized(&e.text)) {
-                0
-            } else if result
-                .evidence
-                .iter()
-                .any(|w| e.text == w.lemma || e.text == w.surface)
-            {
-                1
-            } else if result.evidence.iter().any(|w| e.text.contains(&w.lemma)) {
-                2
-            } else {
-                return None;
-            };
-            Some((priority, e.text.chars().count(), e))
-        })
-        .collect();
-    related.sort_by_key(|(priority, length, _)| (*priority, *length));
-    let study_examples: Vec<_> = related.into_iter().take(25).map(|(_, _, e)| e).collect();
+    let study_examples = related_anki_entries(&b.line_text, &result.evidence, entries);
     let saved = s.store.watch_review_list(user).await?;
     let existing_focus: Vec<_> = saved
         .iter()

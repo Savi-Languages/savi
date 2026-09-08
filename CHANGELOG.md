@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.58.1 — Relevant Anki evidence
+
+- Rank exact Anki targets ahead of subtitle phrases and broader examples when assessing a deliberate subtitle hover.
+- Ignore one-character broad substring matches, deduplicate repeated study targets, and prefer stronger active review evidence.
+
 ## 0.58.0 — Immersion learning (feature test)
 
 - Watch / Explore / Listen preferences, with quiet watching, explicit bookmarks and reversible dialogue reveal in the paired extension.
