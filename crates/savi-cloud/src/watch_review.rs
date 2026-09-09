@@ -179,22 +179,25 @@ async fn save_inner(
         if let Some(raw) = s.store.watch_context_get(&user, &audit_key).await? {
             if let Ok(old) = serde_json::from_str::<crate::watch_selection::Assessment>(&raw) {
                 let projections = crate::routes::projections(&s, &user, &b.lang).await?;
-                let snapshot = s
+                let snapshot_raw = s
                     .store
                     .watch_context_get(&user, &format!("anki:{}", b.lang))
-                    .await?
-                    .and_then(|v| {
-                        serde_json::from_str::<crate::watch_selection::KnowledgeSnapshot>(&v).ok()
-                    });
+                    .await?;
+                let snapshot = snapshot_raw.as_ref().and_then(|value| {
+                    serde_json::from_str::<crate::watch_selection::KnowledgeSnapshot>(value).ok()
+                });
+                let snapshot_valid = snapshot_raw.is_none() || snapshot.is_some();
                 let baseline = crate::watch_selection::knowledge_baseline(&s, &user).await?;
-                let version = format!(
-                    "{}:{}:{}:baseline-v3:{}",
+                let saved = s.store.watch_review_list(&user).await?;
+                let version = crate::watch_selection::evidence_version(
                     projections.folded_through_seq,
                     projections.folded_rows,
-                    snapshot.map(|v| v.observed_at_ms).unwrap_or(0),
-                    baseline
+                    snapshot.as_ref(),
+                    baseline,
+                    &b.lang,
+                    &saved,
                 );
-                let evidence_unchanged = version == old.evidence_version;
+                let evidence_unchanged = snapshot_valid && version == old.evidence_version;
                 if evidence_unchanged
                     && old.status == "skipped"
                     && now - old.checked_at_ms < 86400000

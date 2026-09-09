@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createElement } from 'react';
-import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, act, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({request: vi.fn(),putSetting:vi.fn()}));
 vi.mock('../lib/appLang', () => ({useAppLang: () => 'ja'}));
@@ -8,7 +8,7 @@ vi.mock('../lib/instances', () => ({api:{getSettings: async()=>({settings:{saviR
 vi.mock('../lib/watchReview', async original => ({...(await original<typeof import('../lib/watchReview')>()),watchReviewRequest:mocks.request}));
 import WatchingReview from './WatchingReview';
 const common = {lang:'ja',episodeId:'episode',show:'Show',episodeTitle:'Episode',lineStartMs:0,lineEndMs:1000,lineText:'こんにちは',meaning:'Hello',reason:'Practice',kind:'learn',createdAtMs:1,dueAtMs:1,dismissed:false};
-afterEach(()=>{cleanup();vi.clearAllMocks();});
+afterEach(()=>{cleanup();vi.clearAllMocks();vi.restoreAllMocks();});
 it('shows and updates the learner-selected complete history baseline',async()=>{
  mocks.request.mockResolvedValue({items:[],savePausedHovers:true,aiDecisions:[]});
  mocks.putSetting.mockResolvedValue({value:false});
@@ -31,4 +31,20 @@ it('brings the selected saved item into view and keeps it selected after admissi
  fireEvent.click(screen.getByRole('button',{name:'Add to review'}));
  await screen.findByRole('button',{name:/Test candidate · scheduled/});
  expect(screen.getByRole('heading',{name:'Test candidate'})).toBeTruthy();
+});
+it('refreshes saved choices in the background while the screen is open',async()=>{
+ let refresh: (()=>void) | undefined;
+ vi.spyOn(window,'setInterval').mockImplementation(((callback: TimerHandler, delay?: number)=>{
+   if(delay===15_000) refresh=callback as ()=>void;
+   return 1;
+ }) as typeof window.setInterval);
+ mocks.request
+   .mockResolvedValueOnce({items:[],savePausedHovers:true,aiDecisions:[]})
+   .mockResolvedValueOnce({items:[{...common,id:'new',focus:'New from Netflix',state:'candidate'}],savePausedHovers:true,aiDecisions:[]});
+ render(createElement(WatchingReview,{onBack:()=>{}}));
+ await screen.findByText('No lines due right now. Saved lines remain in your collection.');
+ await act(async()=>refresh?.());
+ await waitFor(()=>expect(mocks.request).toHaveBeenCalledTimes(2));
+ fireEvent.click(screen.getByRole('button',{name:'Browse saved items'}));
+ expect(screen.getByRole('button',{name:/New from Netflix · candidate/})).toBeTruthy();
 });

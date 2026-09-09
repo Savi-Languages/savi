@@ -704,6 +704,54 @@ async fn complete_history_is_account_scoped_and_rechecks_cached_pending() {
 }
 
 #[tokio::test]
+async fn reviewed_learning_point_is_included_in_future_ai_evidence() {
+    let tutor = Arc::new(BaselineTutor::default());
+    let a = app_with_ai(Some(savi_cloud::ai::AiState::from_parts(
+        vec![savi_cloud::ai::ChatProvider::new("anthropic", true, "test")],
+        vec![],
+        tutor.clone(),
+    )));
+    req(
+        &a,
+        "Bearer dev:a",
+        "PUT",
+        "/v2/settings/saviSavePausedHovers",
+        serde_json::json!({"value":true,"updatedAtMs":1}),
+    )
+    .await;
+    let mut learned = item();
+    learned["focus"] = "手間取る".into();
+    learned["lineText"] = "準備に手間取った".into();
+    let (_, saved) = req(&a, "Bearer dev:a", "POST", "/v2/watch-review", learned).await;
+    let id = saved["id"].as_str().unwrap();
+    req(
+        &a,
+        "Bearer dev:a",
+        "PUT",
+        &format!("/v2/watch-review/{id}"),
+        serde_json::json!({"rating":"good","actionId":uuid::Uuid::new_v4()}),
+    )
+    .await;
+
+    let mut hover = item();
+    hover["kind"] = "hover".into();
+    hover["dwellMs"] = 1500.into();
+    hover["focus"] = "".into();
+    hover["lineStartMs"] = 5000.into();
+    hover["lineEndMs"] = 7000.into();
+    hover["lineText"] = "また準備に手間取った".into();
+    req(&a, "Bearer dev:a", "POST", "/v2/watch-review", hover).await;
+
+    let calls = tutor.0.lock().unwrap();
+    let prior = calls[0]["existingReviewTargets"].as_array().unwrap();
+    assert_eq!(prior.len(), 1);
+    assert_eq!(prior[0]["focus"], "手間取る");
+    assert_eq!(prior[0]["state"], "scheduled");
+    assert_eq!(prior[0]["scheduleReviews"], 1);
+    assert!(prior[0]["stabilityDays"].as_f64().unwrap() > 0.0);
+}
+
+#[tokio::test]
 async fn anki_examples_prefer_exact_targets_and_drop_trivial_duplicate_matches() {
     let tutor = Arc::new(BaselineTutor::default());
     let a = app_with_ai(Some(savi_cloud::ai::AiState::from_parts(

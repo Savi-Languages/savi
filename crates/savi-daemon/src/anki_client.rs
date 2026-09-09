@@ -217,8 +217,18 @@ pub fn add_note(
 /// anywhere counts.
 pub fn fetch_deck(url: &str, deck: &str) -> Result<(Vec<NoteInfo>, Vec<CardInfo>), String> {
     let escaped = deck.replace('"', "\\\"");
-    let note_ids: Vec<i64> =
-        call(url, "findNotes", serde_json::json!({ "query": format!("deck:\"{escaped}\"") }))?;
+    fetch_query(url, &format!("deck:\"{escaped}\""))
+}
+
+/// Read the complete Anki collection without modifying it. The returned data
+/// is reduced to compact study evidence by the daemon before anything is sent
+/// to Savi cloud.
+pub fn fetch_collection(url: &str) -> Result<(Vec<NoteInfo>, Vec<CardInfo>), String> {
+    fetch_query(url, "deck:*")
+}
+
+fn fetch_query(url: &str, query: &str) -> Result<(Vec<NoteInfo>, Vec<CardInfo>), String> {
+    let note_ids: Vec<i64> = call(url, "findNotes", serde_json::json!({ "query": query }))?;
 
     let mut notes: Vec<NoteInfo> = Vec::with_capacity(note_ids.len());
     for chunk in note_ids.chunks(CHUNK) {

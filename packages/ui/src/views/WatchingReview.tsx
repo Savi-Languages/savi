@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useAppLang } from "../lib/appLang";
+import {
+  refreshAnkiKnowledge,
+  useAnkiKnowledgeStatus,
+} from "../lib/ankiKnowledge";
 import { api } from "../lib/instances";
 import {
   dueWatchItems,
@@ -10,6 +14,7 @@ import {
 
 export default function WatchingReview({ onBack }: { onBack: () => void }) {
   const lang = useAppLang();
+  const ankiKnowledge = useAnkiKnowledgeStatus();
   const [items, setItems] = useState<WatchReviewItem[]>([]);
   const [decisions, setDecisions] = useState<
     Array<{
@@ -29,6 +34,9 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   const [error, setError] = useState("");
   const [revealed, setRevealed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  busyRef.current = busy;
+  const reviewLoadInFlight = useRef(false);
   const [filter, setFilter] = useState("all");
   const [dailyLimit, setDailyLimit] = useState(3);
   const [sessionEnd, setSessionEnd] = useState<number | null>(null);
@@ -61,8 +69,10 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   }, []);
   const player = useRef<HTMLAudioElement | null>(null);
   const alive = useRef(true);
-  const load = async () => {
-    setLoading(true);
+  const load = async (background = false) => {
+    if (reviewLoadInFlight.current || (background && busyRef.current)) return;
+    reviewLoadInFlight.current = true;
+    if (!background) setLoading(true);
     try {
       const r = await watchReviewRequest<{
         items: WatchReviewItem[];
@@ -73,22 +83,25 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         setItems(r.items);
         setDecisions(r.aiDecisions ?? []);
         setHoverEnabled(r.savePausedHovers);
-        const settings = await api.getSettings();
-        if (alive.current) {
-          setDailyLimit(
-            Number(settings.settings.saviDailyAdmissions?.value ?? 3),
-          );
-          setAutoAdmit(settings.settings.saviAutoAdmit?.value === true);
-          setRecordedHistoryComplete(
-            settings.settings.saviRecordedHistoryComplete?.value === true,
-          );
+        if (!background) {
+          const settings = await api.getSettings();
+          if (alive.current) {
+            setDailyLimit(
+              Number(settings.settings.saviDailyAdmissions?.value ?? 3),
+            );
+            setAutoAdmit(settings.settings.saviAutoAdmit?.value === true);
+            setRecordedHistoryComplete(
+              settings.settings.saviRecordedHistoryComplete?.value === true,
+            );
+          }
         }
         setError("");
       }
     } catch (e) {
-      if (alive.current) setError(String(e));
+      if (alive.current && !background) setError(String(e));
     } finally {
-      if (alive.current) setLoading(false);
+      reviewLoadInFlight.current = false;
+      if (alive.current && !background) setLoading(false);
     }
   };
   useEffect(() => {
@@ -101,6 +114,22 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       audioRevoke.current?.();
     };
   }, []);
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState !== "hidden") void load(true);
+    };
+    const timer = window.setInterval(refresh, 15_000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [lang]);
   const due = dueWatchItems(items, lang);
   const sessionDone =
     sessionStopped || (sessionEnd !== null && Date.now() >= sessionEnd);
@@ -364,6 +393,30 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         Words absent from both histories count as new for AI recommendations.
         This does not mark words unknown or automatically add reviews.
       </p>
+      <div className="rounded-lg border border-border p-3">
+        <p className="text-sm">
+          Anki evidence: {ankiKnowledge.state === "syncing"
+            ? "refreshing…"
+            : ankiKnowledge.lastUpdatedMs
+              ? `${ankiKnowledge.entries.toLocaleString()} entries · updated ${new Date(ankiKnowledge.lastUpdatedMs).toLocaleString()}`
+              : "not refreshed in this app session"}
+        </p>
+        {ankiKnowledge.note && (
+          <p className="text-xs text-muted mt-1">{ankiKnowledge.note}</p>
+        )}
+        {ankiKnowledge.truncated && (
+          <p className="text-xs text-muted mt-1">
+            The strongest entries were kept within the snapshot safety limit.
+          </p>
+        )}
+        <button
+          className={`${btn} mt-3`}
+          disabled={ankiKnowledge.state === "syncing"}
+          onClick={() => void refreshAnkiKnowledge(lang, { force: true })}
+        >
+          Refresh Anki evidence
+        </button>
+      </div>
       <details className="rounded-lg border border-border p-3">
         <summary className="cursor-pointer">
           Recent AI decisions ·{" "}

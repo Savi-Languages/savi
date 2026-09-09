@@ -800,6 +800,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/episodes/{id}/takes/{takeId}", delete(delete_take))
         .route("/v2/episodes/{id}/takes/{takeId}/audio", get(get_take_audio))
         .route("/v2/anki/decks", get(get_anki_decks))
+        .route("/v2/anki/knowledge", get(get_anki_knowledge))
         .route("/v2/anki/import", post(post_anki_import))
         .route("/v2/anki/mine", post(post_anki_mine))
         .route("/v2/targets/mine", post(target_mining::mine_target))
@@ -3612,6 +3613,48 @@ async fn get_anki_decks(
         .map_err(|e| ApiError::internal(format!("anki task: {e}")))?
         .map_err(|e| ApiError::upstream(format!("AnkiConnect: {e}")))?;
     Ok(Json(serde_json::json!({ "decks": decks })))
+}
+
+#[derive(Deserialize)]
+struct AnkiKnowledgeQuery {
+    lang: String,
+}
+
+static ANKI_KNOWLEDGE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+async fn get_anki_knowledge(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<AnkiKnowledgeQuery>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if normalize_lang(&query.lang) != "ja" {
+        return Err(ApiError::bad_request(
+            "Automatic Anki evidence currently supports Japanese only",
+        ));
+    }
+    let _guard = ANKI_KNOWLEDGE_LOCK.lock().await;
+    let analyzer = state.analyzer(&query.lang)?;
+    let lang = query.lang;
+    let url = state.config.anki_url.clone();
+    let snapshot = tokio::task::spawn_blocking(move || {
+        let (notes, cards) = anki_client::fetch_collection(&url)?;
+        Ok::<_, String>(crate::anki::build_knowledge_snapshot(
+            &lang,
+            savi_core::event::now_ms(),
+            &notes,
+            &cards,
+            |text| {
+                analyzer
+                    .reportable_lemmas(text)
+                    .into_iter()
+                    .map(|token| token.lemma)
+                    .collect()
+            },
+        ))
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("anki task: {e}")))?
+    .map_err(|e| ApiError::upstream(format!("AnkiConnect: {e}")))?;
+    Ok(Json(serde_json::to_value(snapshot).unwrap()))
 }
 
 #[derive(Deserialize, Clone)]

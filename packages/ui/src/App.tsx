@@ -1,4 +1,9 @@
 import { useEffect } from "react";
+import {
+  resetAnkiKnowledgeStatus,
+  startAnkiKnowledgeSync,
+} from "./lib/ankiKnowledge";
+import { useAppLang } from "./lib/appLang";
 import { resetAudioSync } from "./lib/audioSyncSettings";
 import { drainSoon, drive } from "./lib/instances";
 import { goBack, isEpisodeView, navigate, resetRoute, useRoute } from "./lib/navigation";
@@ -24,6 +29,7 @@ interface Props {
 
 export default function App({ onSignOut, openExternal }: Props = {}) {
   const route = useRoute();
+  const lang = useAppLang();
 
   // Drain anything queued from a previous offline session, and again
   // whenever connectivity returns.
@@ -34,6 +40,11 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
     return () => window.removeEventListener("online", onOnline);
   }, []);
 
+  // Desktop-only in practice: daemonApi has no configured base URL on web.
+  // Read AnkiConnect locally, upload only a compact study-evidence snapshot,
+  // and retry after Anki or connectivity becomes available.
+  useEffect(() => startAnkiKnowledgeSync(lang), [lang]);
+
   // The roaming audio-sync setting is loaded by <AuthGate> right after it sets
   // the auth token (loading here would race the token — see AuthGate). On
   // unmount (sign-out) drop the in-memory Drive token, reset the cached
@@ -43,6 +54,7 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
   useEffect(() => {
     return () => {
       drive.clearToken();
+      resetAnkiKnowledgeStatus();
       resetAudioSync();
       resetRoute();
     };
