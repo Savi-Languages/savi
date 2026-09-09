@@ -71,9 +71,9 @@ describe("buildCharacterPrompt", () => {
     // Whitespace-normalised: the prompt is wrapped for reading, and a
     // constraint split across two lines is still on the field.
     const flat = p.replace(/\s+/g, " ");
-    const doField = flat.slice(flat.indexOf('"do" —'));
+    const doField = flat.slice(flat.indexOf('"gesture" —'));
     expect(doField).toContain("Written in English, and never Spanish");
-    const sayField = flat.slice(flat.indexOf('"say" —'), flat.indexOf('"do" —'));
+    const sayField = flat.slice(flat.indexOf('"say" —'), flat.indexOf('"gesture" —'));
     expect(sayField).toContain("ONLY Spanish");
     expect(sayField).toContain("Never English");
   });

@@ -57,6 +57,16 @@ A beat is a **contract**, and the prompt rule is the *last* line of defence for 
 - **The learner is "you", never "the player".** A scene is something you are *in*; "The player must complete the paperwork" describes someone else playing a game. Stated in the planner and narrator prompts and **fixed anyway** in what comes back — no retry, because it is cosmetic and a substitution costs nothing where a round trip would be paid every turn. The substitution is the easy half: `toSecondPerson` also fixes the agreement the old subject left behind ("The player needs" → "You need", not "You needs"), and only ever touches the word directly attached to the subject it replaced. English only, deliberately — a French narration would say "le joueur", and catching that is a phrase list per language, the same trap this file refuses for speech verbs.
 - **Title, goal and opening are in the narration language.** They are chrome: they sit in the page header and the scene list, outside the fiction. That means the learner's own language unless they have turned on target-language narration, in which case they asked for this too. Prompt-only — asserting a language is exactly the check `shape.ts` explains it cannot make.
 
+### The field's name and shape did more than its prohibitions
+
+The body field was called `do` and specified by four things it must not contain — no dialogue, no quotation marks, no summarising what is said. Models kept writing *"María asks you to hand over any form of identification and the required documents for the procedure"* anyway.
+
+The name was doing the damage. `do` means *what happens*, which is narration's own question, so a free-text field called that gets a **sentence** — and a sentence about a character reaches for what they said. The prohibitions were patching a hole the field's own name kept opening.
+
+It is now `gesture`, specified by shape: **one verb phrase, no subject, at most `GESTURE_MAX_WORDS` words**, with three worked examples in exactly that form. You cannot gesture *that somebody asked you for documents*. The prohibitions fall out of the shape instead of being listed, and the two checks that back it (`named_actor`, `gesture_too_long`) test the shape rather than the content — no verb list, no noun bank, nothing language-specific. Both catch the sentence above, independently.
+
+The wire still accepts `do` and `did`, for scenes saved before the rename and for models that ignore it.
+
 ### Where the prompt is the mechanism
 
 Two constraints have no structural signature, so they are carried by the prompt's *shape* rather than by a checker — built on [Anthropic's prompting guidance](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices): separate kinds of content with XML tags, and pin format with worked examples.
@@ -81,7 +91,9 @@ Still **English only**: the direction is written in the NARRATION language — t
 | `attribution_in_speech` — `say` opens `"María: …"`, a script rather than a spoken line | stripping the prefix |
 | `narration_in_speech` — `*se encoge de hombros*` or `(she smiles)` inside speech | **moving** it to `do`, not deleting it — it is real information in the wrong field |
 | `multiple_turns` — an exchange played out in one reply | the retry; there is no safe way to split it after the fact |
-| `reported_speech` — `do` describing what is said ("repeats the instruction", "explains the price") | deleting the clause; the utterance is already in `say`, and this is a second-hand copy that arrives first, in the wrong language |
+| `reported_speech` — the gesture describing what is said ("repeats the instruction", "explains the price") | deleting the clause; the utterance is already in `say`, and this is a second-hand copy that arrives first, in the wrong language |
+| `named_actor` — the gesture names the character performing it | stripping the name, which leaves the verb phrase that was hiding inside the sentence |
+| `gesture_too_long` — a sentence where a phrase belongs | the retry |
 | `too_long` | `truncateAtSentence` |
 
 Every rule is deliberately conservative — each matches a pattern that is *never* legitimate in the field it was found in. A false positive costs a wasted round trip **and** teaches the model to mangle a line that was fine, so `"Te digo una cosa: no puedo"` must not read as an attribution (which is why that check is bounded to two words, not to a character count). `repair` is idempotent, and a test asserts that what it returns no longer violates the contract.

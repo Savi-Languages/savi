@@ -124,8 +124,11 @@ async function speak(
   let parsed = parseCharacterReply(reply.text);
   if (!parsed) return null;
 
+  // The speaker's own name goes in, so a gesture that names its actor can be
+  // recognised without a part-of-speech list.
+  const shapeOpts = { speakerName: spawn.persona.name };
   const faults = (r: CharacterReply) =>
-    shapeProblems(r, { withinBudget: withinBudget(r.say, input.state.lang) });
+    shapeProblems(r, { ...shapeOpts, withinBudget: withinBudget(r.say, input.state.lang) });
 
   const found = faults(parsed);
   if (found.length > 0) {
@@ -141,7 +144,7 @@ async function speak(
   }
 
   // Unconditional, whatever the retry did or did not achieve.
-  parsed = repairShape(parsed);
+  parsed = repairShape(parsed, shapeOpts);
   if (parsed.say.trim() === "" && parsed.did.trim() === "") return null;
 
   let say = truncateAtSentence(parsed.say, input.state.lang).text;

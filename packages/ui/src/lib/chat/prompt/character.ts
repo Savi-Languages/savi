@@ -7,9 +7,21 @@
 // the point, and why `cast.spawnBriefFor` is the only source of the transcript.
 //
 // The reply is JSON rather than a bare line so `say` (target language,
-// brevity-budgeted) can be measured separately from `do` (a stage direction,
-// which renders in the narration language and has no word budget worth
-// enforcing).
+// brevity-budgeted) can be measured separately from `gesture` (the body, which
+// renders in the narration language).
+//
+// That second field was called `do` and described by what it must NOT contain
+// — no dialogue, no quotation marks, no summarising what is said. Four
+// prohibitions, and models kept writing "María asks you to hand over any form
+// of identification and the required documents for the procedure" anyway. The
+// name was the problem: `do` means "what happens", which is narration's own
+// question, and a free-text field called that gets a sentence. A sentence
+// about a character reaches for what they said.
+//
+// So the field is `gesture` and is specified by its SHAPE — one verb phrase,
+// no subject, at most GESTURE_MAX_WORDS words — with the prohibitions falling
+// out of it rather than being listed. You cannot gesture that somebody asked
+// you for documents.
 
 import { asRecord, asText, parseLlmJson } from "../../llmJson";
 import type { CharacterSpawn } from "../cast";
@@ -42,6 +54,15 @@ import {
  *  the answer. Brevity is enforced where it can actually be enforced: by
  *  measuring the reply (see brevity.ts), which no model can talk its way past. */
 export const BEAT_MAX_TOKENS = 900;
+
+/** Longest a gesture may be, in words.
+ *
+ *  A gesture is a phrase; a sentence is what narration looks like, and a
+ *  narrator reaches for what was said. Generous enough for a compound body
+ *  beat ("points at the sign then turns back to the screen"), tight enough
+ *  that reported speech cannot fit — it has a proposition to carry, and the
+ *  one that prompted this ran to sixteen words. */
+export const GESTURE_MAX_WORDS = 12;
 
 export interface CharacterPromptInput {
   spawn: CharacterSpawn;
@@ -110,29 +131,36 @@ export function renderTranscript(
  * content with XML tags and to pin format with examples; this is the first
  * half of that, and [`EXAMPLES`] is the second.
  *
- * Stated per field, twice, positively and negatively: what the field IS, and
- * what it must never contain.
+ * Stated per field, and the second field is stated by its SHAPE rather than
+ * by a list of what it must not hold — see the module comment.
  */
 function outputFormat(targetLangName: string, narrationLangName: string): string {
   return `<output_format>
 Reply with ONE JSON object and nothing else:
 
-{"say": "…", "do": "…", "when": "before" | "after"}
+{"say": "…", "gesture": "…", "when": "before" | "after"}
 
-  "say"  — the words YOU speak out loud, as this character.
-           Written in ${targetLangName}. ONLY ${targetLangName}.
-           Never ${narrationLangName}. Never a name and a colon in front of it.
-           Never an action in asterisks or brackets.
-           Never the player's line. You are the person they are talking TO:
-           if a sentence would make sense coming from them, it is not yours.
+  "say"      — the words YOU speak out loud, as this character.
+               Written in ${targetLangName}. ONLY ${targetLangName}.
+               Never ${narrationLangName}.
+               Never the player's line. You are the person they are talking
+               TO: if a sentence would make sense coming from them, it is
+               not yours.
 
-  "do"   — what your body does: hands something over, looks up, frowns, points.
-           Written in ${narrationLangName}, and never ${targetLangName} —
-           not one word of it, not even a word you just said.
-           A body, not a narrator: no dialogue, no quotation marks, and no
-           describing or summarising what is said. Empty is fine and common.
+  "gesture"  — ONE thing your body does, as a verb phrase with NO SUBJECT.
+               You are the only person it could be, so naming yourself is the
+               sign you have stopped acting and started narrating.
 
-  "when"  — "before" if you do it before speaking, "after" if after.
+                 "looks up from the screen"
+                 "hands over a form"
+                 "points at the sign behind her"
+
+               A phrase, never a sentence: at most ${GESTURE_MAX_WORDS} words.
+               Written in ${narrationLangName}, and never ${targetLangName} —
+               not one word of it, not even a word you just said.
+               Empty is fine and common — most beats are just a line.
+
+  "when"     — "before" if you do it before speaking, "after" if after.
 </output_format>`;
 }
 
@@ -153,34 +181,35 @@ Reply with ONE JSON object and nothing else:
  */
 const EXAMPLES = `<examples>
 <example note="ordinary reply, with a small action after it">
-{"say": "<one short line, in the language you speak>", "do": "<what your body does, in the narration language>", "when": "after"}
+{"say": "<one short line, in the language you speak>", "gesture": "<verb phrase, no subject>", "when": "after"}
 </example>
 
 <example note="you check something first, then answer">
-{"say": "<your answer, in the language you speak>", "do": "<what you check or pick up, in the narration language>", "when": "before"}
+{"say": "<your answer, in the language you speak>", "gesture": "<verb phrase, no subject>", "when": "before"}
 </example>
 
 <example note="you only speak — no action at all">
-{"say": "<one short line, in the language you speak>", "do": "", "when": "after"}
+{"say": "<one short line, in the language you speak>", "gesture": "", "when": "after"}
 </example>
 
-<example note="WRONG — the line was narrated into \"do\"">
-{"say": "", "do": "<name> frowns and says, \"<a line, in the language you speak>\""}
-Why this is wrong: the spoken line is in "do", so it is never spoken aloud,
-never labelled for the learner, and printed in the wrong language. The line
-goes in "say", unquoted, and "do" keeps only "frowns".
+<example note="WRONG — a sentence, with a subject, narrating instead of acting">
+{"say": "", "gesture": "<name> asks you to hand over your documents"}
+Why this is wrong: it names its own actor, and it is a sentence. That is what
+narrating looks like — and a narrator reaches for what was SAID. A gesture has
+no subject and no speech in it. The line goes in "say"; the gesture is the body
+alone, if there is a body beat at all.
 </example>
 
 <example note="WRONG — you said the player's line">
-{"say": "<a request only the player would make, e.g. asking for the help YOU are there to give>", "do": ""}
+{"say": "<a request only the player would make, e.g. asking for the help YOU are there to give>", "gesture": ""}
 Why this is wrong: you are the person they came to. Their half of the
 exchange is theirs to speak, even when the designer's note describes it.
 </example>
 
-<example note="WRONG — \"do\" written in the language you speak">
-{"say": "<one short line>", "do": "<a stage direction, in the language you speak>"}
-Why this is wrong: "do" is scaffolding for the learner and is always in the
-narration language. Speaking is the exercise; narration is not.
+<example note="WRONG — the gesture written in the language you speak">
+{"say": "<one short line>", "gesture": "<a verb phrase, in the language you speak>"}
+Why this is wrong: the gesture is scaffolding for the learner and is always in
+the narration language. Speaking is the exercise; scaffolding is not.
 </example>
 </examples>`;
 
@@ -196,7 +225,7 @@ export function buildCharacterPrompt(input: CharacterPromptInput): LlmRequest {
     NEVER_WRITE_PLAYER_RULE,
     NO_COACHING_RULE,
     MOVE_FORWARD_RULE,
-    // "do" is a body, not a narrator: what you say goes in "say", once.
+    // The gesture is a body, not a narrator: what you say goes in "say".
     NO_REPORTED_SPEECH_RULE,
     KNOWLEDGE_RULE,
     JSON_ONLY_RULE,
@@ -266,7 +295,9 @@ export function parseCharacterReply(text: string): CharacterReply | null {
     const o = asRecord(v);
     if (!o) return null;
     const say = asText(o.say) ?? "";
-    const did = asText(o.do) ?? asText(o.did) ?? "";
+    // `gesture` is what the prompt asks for; `do`/`did` are what saved
+    // scenes and stubborn models still send.
+    const did = asText(o.gesture) ?? asText(o.do) ?? asText(o.did) ?? "";
     // Anything that is not recognisably "before" reads as after — the order
     // this rendered in before the field existed, and the commoner one.
     const didFirst = (asText(o.when) ?? "").trim().toLowerCase().startsWith("before");

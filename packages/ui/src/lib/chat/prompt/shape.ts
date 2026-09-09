@@ -20,6 +20,7 @@
 // Layer 3 is what makes this safe to rely on: a second model call is a chance,
 // not a guarantee, and the beat has to render either way.
 
+import { GESTURE_MAX_WORDS } from "./character";
 import type { CharacterReply } from "./character";
 
 /** A recognised way for a beat to be malformed. */
@@ -34,6 +35,10 @@ export type ShapeCode =
   | "multiple_turns"
   /** A stage direction that REPORTS speech instead of describing a body. */
   | "reported_speech"
+  /** The gesture names its own actor — the mark of a narrated sentence. */
+  | "named_actor"
+  /** The gesture is a sentence, not a phrase. */
+  | "gesture_too_long"
   /** Longer than the beat budget (folded in so one retry fixes everything). */
   | "too_long";
 
@@ -108,6 +113,26 @@ const REPORTING_CLAUSE =
 const SPEECH_OBJECT =
   /\b(instruction|instructions|question|questions|explanation|warning|apology|greeting|remark|remarks|comment|comments|announcement|words|sentence|phrase)\b/i;
 
+function wordCount(text: string): number {
+  return text.trim().split(/\s+/).filter(Boolean).length;
+}
+
+/** Does the gesture name the character performing it?
+ *
+ *  A stage direction for your own body has no subject — everyone knows who it
+ *  is. So a gesture containing the speaker's own name is not a gesture; it is
+ *  a sentence about them, which is what narrating looks like, and a narrator
+ *  reaches for what was said. Matching the NAME rather than a part of speech
+ *  keeps it language-independent: no verb list, no noun bank. */
+export function namesOwnActor(gesture: string, speakerName: string): boolean {
+  const name = speakerName.trim();
+  if (name.length < 2) return false;
+  // First word only. "hands the form to María" is a body doing something TO
+  // somebody; "María hands the form over" is a sentence about her.
+  const first = gesture.trim().split(/\s+/)[0] ?? "";
+  return first.replace(/[^\p{L}]/gu, "").toLowerCase() === name.toLowerCase();
+}
+
 /** Where one clause of a stage direction ends and the next begins. */
 const CLAUSE = /,\s*(?![^(]*\))|\s+and\s+/;
 
@@ -136,6 +161,8 @@ export interface ShapeOptions {
    *  measured here so this module stays about SHAPE, and so one retry can fix
    *  a beat that is both misshapen and too long. */
   withinBudget?: boolean;
+  /** This character's own name, for the `named_actor` check. */
+  speakerName?: string;
 }
 
 /**
@@ -185,6 +212,26 @@ export function problems(reply: CharacterReply, opts: ShapeOptions = {}): ShapeP
       code: "reported_speech",
       instruction:
         'Your "do" field described what is said — "repeats the instruction", "explains the price", "asks if…". That is speech, and it belongs in "say", once. Describe only what the body does: hands something over, looks up, points, frowns. If a clause contains a verb of speaking, delete the whole clause.',
+    });
+  }
+  // The two checks that enforce the SHAPE the prompt asks for, rather than
+  // blacklisting what it must not contain. A gesture is "a verb phrase with no
+  // subject, at most N words"; these are the two halves of that, and both are
+  // language-independent — no verb list, no noun bank. They also happen to
+  // catch the failure that prompted them twice over: "María asks you to hand
+  // over any form of identification and the required documents for the
+  // procedure" names its actor AND runs to sixteen words.
+  if (opts.speakerName && namesOwnActor(did, opts.speakerName)) {
+    out.push({
+      code: "named_actor",
+      instruction:
+        'Your "gesture" named you. Nobody else could be doing it, so a name there means you have written a sentence about yourself instead of an action: drop the name and give the verb phrase alone — "looks up", "hands over the form".',
+    });
+  }
+  if (wordCount(did) > GESTURE_MAX_WORDS) {
+    out.push({
+      code: "gesture_too_long",
+      instruction: `Your "gesture" was a sentence. It is a phrase — at most ${GESTURE_MAX_WORDS} words, one thing the body does, no subject.`,
     });
   }
   if (opts.withinBudget === false) {
@@ -263,7 +310,7 @@ function tidy(text: string): string {
  * - an asterisked or bracketed action inside `say` is MOVED to `do` rather
  *   than deleted — it is real information in the wrong field.
  */
-export function repair(reply: CharacterReply): CharacterReply {
+export function repair(reply: CharacterReply, opts: ShapeOptions = {}): CharacterReply {
   let say = reply.say;
   let did = reply.did;
 
@@ -288,6 +335,13 @@ export function repair(reply: CharacterReply): CharacterReply {
       // surviving half of the direction.
       did = tidy(kept.join(", "));
     }
+  }
+
+  // 2a. The gesture naming its own actor. Stripping the name leaves the verb
+  //     phrase that was hiding inside the sentence — and when the sentence was
+  //     reported speech, step 3 then removes what is left of it.
+  if (opts.speakerName && namesOwnActor(did, opts.speakerName)) {
+    did = did.trim().split(/\s+/).slice(1).join(" ");
   }
 
   // 2. A script's speaker prefix. Same bound as ATTRIBUTION — a repair that

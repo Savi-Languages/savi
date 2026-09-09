@@ -1,7 +1,8 @@
 // The beat contract: what is detected, what is asked for, what is repaired.
 
 import { describe, expect, it } from "vitest";
-import { problems, repair, repairAsk, reportsSpeech } from "./shape";
+import { GESTURE_MAX_WORDS } from "./character";
+import { namesOwnActor, problems, repair, repairAsk, reportsSpeech } from "./shape";
 import type { CharacterReply } from "./character";
 
 const reply = (over: Partial<CharacterReply> = {}): CharacterReply => ({
@@ -125,6 +126,68 @@ describe("reportsSpeech", () => {
     // "the instruction" appears here with no verb of speaking; a body can
     // point at an instruction without uttering it.
     expect(reportsSpeech("points at the instruction on the screen")).toBe(false);
+  });
+});
+
+describe("the gesture's shape", () => {
+  const MARIA = { speakerName: "María", withinBudget: true };
+
+  it("catches the sentence that prompted the restructure, twice over", () => {
+    // "María asks you to hand over any form of identification and the required
+    // documents for the procedure." It names its actor AND runs to sixteen
+    // words — both of which are the SHAPE being wrong, which is checkable
+    // without any list of what may not be said.
+    const found = problems(
+      reply({
+        say: "",
+        did: "María asks you to hand over any form of identification and the required documents for the procedure",
+      }),
+      MARIA,
+    ).map((p) => p.code);
+    expect(found).toContain("named_actor");
+    expect(found).toContain("gesture_too_long");
+  });
+
+  it("passes a real gesture, which has no subject and is short", () => {
+    for (const good of [
+      "looks up from the screen",
+      "hands over a form",
+      "points at the sign behind her",
+      "points at the sign then turns back to the screen",
+    ]) {
+      expect(problems(reply({ did: good }), MARIA), good).toEqual([]);
+    }
+  });
+
+  it("only reads a name in FIRST position as the actor", () => {
+    // "hands the form to María" is a body doing something TO somebody.
+    expect(namesOwnActor("hands the form to María", "María")).toBe(false);
+    expect(namesOwnActor("María hands the form over", "María")).toBe(true);
+    // Punctuation and case do not hide it.
+    expect(namesOwnActor("María, still typing, nods", "María")).toBe(true);
+    expect(namesOwnActor("maría nods", "María")).toBe(true);
+  });
+
+  it("strips the name, leaving the verb phrase that was inside the sentence", () => {
+    const out = repair(reply({ say: "Sí.", did: "María looks up from the screen" }), MARIA);
+    expect(out.did).toBe("looks up from the screen");
+  });
+
+  it("strips the name and then the reported speech under it", () => {
+    // The cascade: without a subject the remainder is "asks you to hand over
+    // your documents", which step 3 already knows how to delete.
+    const out = repair(
+      reply({ say: "", did: "María asks you to hand over your documents" }),
+      MARIA,
+    );
+    expect(out.did).toBe("");
+  });
+
+  it("bounds the gesture as a phrase, not a sentence", () => {
+    const long = Array.from({ length: GESTURE_MAX_WORDS + 1 }, () => "step").join(" ");
+    expect(problems(reply({ did: long }), MARIA).map((p) => p.code)).toContain(
+      "gesture_too_long",
+    );
   });
 });
 
