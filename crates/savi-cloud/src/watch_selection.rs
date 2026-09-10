@@ -7,7 +7,10 @@ use crate::{
     watch_review::{SaveItem, WatchItem},
     AppState,
 };
-use axum::{extract::State, Json};
+use axum::{
+    extract::{Query, State},
+    Json,
+};
 use savi_core::{
     event::now_ms,
     review::{self, Direction},
@@ -289,6 +292,33 @@ pub struct KnowledgeEntry {
     pub interval_days: i64,
     pub suspended: bool,
     pub reviewed: bool,
+}
+pub async fn get_knowledge_status(
+    State(s): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Query(query): Query<crate::targets::TargetQuery>,
+) -> ApiResult<Json<Value>> {
+    if query.lang.is_empty() || query.lang.len() > 20 {
+        return Err(ApiError::bad_request("Invalid learning evidence language"));
+    }
+    let Some(raw) = s
+        .store
+        .watch_context_get(&user, &format!("anki:{}", query.lang))
+        .await?
+    else {
+        return Ok(Json(json!({"available":false,"lang":query.lang})));
+    };
+    let snapshot = serde_json::from_str::<KnowledgeSnapshot>(&raw)
+        .map_err(|_| ApiError::internal("Stored Anki evidence is unreadable"))?;
+    if snapshot.lang != query.lang {
+        return Err(ApiError::internal("Stored Anki evidence language mismatch"));
+    }
+    Ok(Json(json!({
+        "available": true,
+        "lang": snapshot.lang,
+        "observedAtMs": snapshot.observed_at_ms,
+        "entries": snapshot.entries.len(),
+    })))
 }
 pub async fn put_knowledge(
     State(s): State<Arc<AppState>>,

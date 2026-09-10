@@ -356,6 +356,30 @@ async fn known_ordinary_hover_is_skipped_cached_and_private() {
         .0,
         StatusCode::OK
     );
+    let (status, knowledge) = req(
+        &a,
+        "Bearer dev:a",
+        "GET",
+        "/v2/watch-review/knowledge?lang=ja",
+        serde_json::Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(knowledge["available"], true);
+    assert_eq!(knowledge["entries"], 1);
+    assert!(knowledge["observedAtMs"].as_i64().unwrap() > 0);
+    assert_eq!(
+        req(
+            &a,
+            "Bearer dev:b",
+            "GET",
+            "/v2/watch-review/knowledge?lang=ja",
+            serde_json::Value::Null,
+        )
+        .await
+        .1["available"],
+        false,
+    );
     req(
         &a,
         "Bearer dev:a",

@@ -104,7 +104,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/health", get(routes::health))
         .route("/v2/watch-review", get(watch_review::list).post(watch_review::save))
         .route("/v2/watch-review/scene", post(scene_coach::coach))
-        .route("/v2/watch-review/knowledge", put(watch_selection::put_knowledge))
+        .route("/v2/watch-review/knowledge", get(watch_selection::get_knowledge_status).put(watch_selection::put_knowledge))
         .route("/v2/watch-review/{id}", put(watch_review::rate))
         .route("/v2/episodes/{tmdb}/{season}/{episode}/targets", get(targets::get_episode_targets))
         .route("/v2/targets/check", post(targets::check_targets))

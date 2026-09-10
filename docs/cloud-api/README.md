@@ -29,6 +29,7 @@ Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API
 | `GET` | `/v2/settings` | All mutable per-user settings (LWW), e.g. `audioSync`. | [get-settings.md](./get-settings.md) |
 | `PUT` | `/v2/settings/{key}` | Last-write-wins upsert of one setting; returns the winning row. | [put-settings-key.md](./put-settings-key.md) |
 | `PUT` | `/v2/watch-review/knowledge` | Store a timestamped Anki evidence snapshot for AI watch-review decisions. | [put-watch-review-knowledge.md](./put-watch-review-knowledge.md) |
+| `GET` | `/v2/watch-review/knowledge?lang={lang}` | Read the timestamp and entry count of the current account snapshot. | [get-watch-review-knowledge.md](./get-watch-review-knowledge.md) |
 | `GET` | `/v2/api-keys` | The user's own third-party API keys (OpenSubtitles), raw, oldest first. | [get-api-keys.md](./get-api-keys.md) |
 | `POST` | `/v2/api-keys` | Store one user key (multiple per provider = quota rotation). | [post-api-keys.md](./post-api-keys.md) |
 | `DELETE` | `/v2/api-keys/{id}` | Remove one stored key. | [delete-api-keys-id.md](./delete-api-keys-id.md) |

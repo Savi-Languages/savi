@@ -91,6 +91,9 @@ export function refreshAnkiKnowledge(
   if (lang !== "ja") {
     publish({
       state: "idle",
+      lastUpdatedMs: null,
+      entries: 0,
+      truncated: false,
       note: "Automatic Anki evidence currently supports Japanese only.",
     });
     return Promise.resolve(current);
@@ -123,9 +126,36 @@ export function refreshAnkiKnowledge(
       if (settings.settings.saviRecordedHistoryComplete?.value !== true) {
         publish({
           state: "idle",
+          lastUpdatedMs: null,
+          entries: 0,
+          truncated: false,
           note: "Enable the complete Anki and Savi history baseline to sync Anki evidence.",
         });
         return current;
+      }
+      const previous = await api.fetchRaw(
+        `${cloudBaseUrl}/v2/watch-review/knowledge?lang=${encodeURIComponent(lang)}`,
+        { headers: authHeaders(cloudToken) },
+      );
+      if (requestGeneration !== generation || api.token !== cloudToken) return current;
+      if (previous.ok) {
+        const status = (await previous.json()) as {
+          available?: boolean;
+          observedAtMs?: number;
+          entries?: number;
+        };
+        if (
+          status.available === true &&
+          Number.isFinite(status.observedAtMs) &&
+          Number.isSafeInteger(status.entries) &&
+          status.entries! >= 0
+        ) {
+          publish({
+            lastUpdatedMs: status.observedAtMs!,
+            entries: status.entries!,
+            truncated: false,
+          });
+        }
       }
       const local = await daemonApi.fetchRaw(
         `${daemonBaseUrl}/v2/anki/knowledge?lang=${encodeURIComponent(lang)}`,
