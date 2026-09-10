@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readModelChoices, withModel } from "./aiSettings";
-import { modelChoices, reachableProviders, findProvider } from "./aiProviders";
+import { AI_PROVIDERS, modelChoices, reachableProviders, findProvider } from "./aiProviders";
 import type { UserApiKey } from "./types";
 
 const key = (provider: string): UserApiKey =>
@@ -61,5 +61,31 @@ describe("modelChoices", () => {
     // Model ids rot. A dropdown that silently drops the id someone is using
     // would change their model by rendering.
     expect(modelChoices(anthropic, "claude-from-next-year")).toContain("claude-from-next-year");
+  });
+});
+
+describe("a model id typed by hand", () => {
+  it("survives into the dropdown once chosen", () => {
+    // The catalogue is hand-kept and always behind. A model released this
+    // week has to be reachable the day it ships, and stay selected after.
+    const anthropic = findProvider("anthropic")!;
+    const chosen = withModel({}, "anthropic", "claude-from-next-week");
+    expect(chosen.anthropic).toBe("claude-from-next-week");
+    expect(modelChoices(anthropic, chosen.anthropic)).toContain("claude-from-next-week");
+  });
+
+  it("is trimmed, and blank means no choice at all", () => {
+    expect(withModel({}, "anthropic", "  gpt-5  ").anthropic).toBe("gpt-5");
+    expect(withModel({ anthropic: "x" }, "anthropic", "   ")).toEqual({});
+  });
+
+  it("cannot be shadowed by the dropdown's own sentinel", () => {
+    // The "type an id" row carries a value that must never be mistaken for a
+    // model. No real id contains a space.
+    for (const p of AI_PROVIDERS) {
+      for (const m of [p.defaultModel, ...p.models]) {
+        expect(m, `${p.id}: ${m}`).not.toContain(" ");
+      }
+    }
   });
 });

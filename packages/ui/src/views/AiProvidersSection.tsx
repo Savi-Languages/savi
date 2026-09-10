@@ -9,7 +9,6 @@
 import { useEffect, useState } from "react";
 import {
   AI_PROVIDERS,
-  acceptsModel,
   findProvider,
   inPrecedenceOrder,
   isAiProvider,
@@ -29,6 +28,8 @@ export default function AiProvidersSection() {
   const [newKey, setNewKey] = useState("");
   const [adding, setAdding] = useState(false);
   const { choices, choose } = useModelChoices(api);
+  /** Which provider's model is being typed rather than picked. */
+  const [typing, setTyping] = useState<string | null>(null);
 
   // One list call, filtered here: the endpoint takes a single provider, and
   // seven round trips to render one section would be silly.
@@ -64,10 +65,7 @@ export default function AiProvidersSection() {
       <div>
         <h2 className="text-[15px] font-medium text-text">Your own AI provider keys</h2>
         <p className="text-sm text-muted">
-          Optional. Add a key and Savi spends yours before its own — for scene practice,
-          glossing, translation and card enrichment alike. Useful if you want a stronger model
-          than the default, or your own billing. The most recently added key goes first; the
-          others back it up if it fails.
+          Optional. Savi spends yours before its own, newest key first.
         </p>
       </div>
 
@@ -130,47 +128,47 @@ export default function AiProvidersSection() {
         </button>
       </form>
 
-      {spec && (
-        <p className="text-xs text-muted">
-          Get a key at {spec.keysUrl}
-          {acceptsModel(provider) && <> · pick the model below once the key is in</>}
-        </p>
-      )}
+      {spec && <p className="text-xs text-muted">Get a key at {spec.keysUrl}</p>}
       {keys !== null && reachableProviders(keys).length > 0 && (
         <div className="flex flex-col gap-2 border-t border-border pt-3">
-          <p className="text-sm text-text">
-            Model
-            <span className="ml-2 font-normal text-muted">
-              changed here, not by re-entering the key
-            </span>
-          </p>
+          <p className="text-sm text-text">Model</p>
           {reachableProviders(keys).map((p) => (
-            <label key={p.id} className="flex items-center gap-2 text-sm">
+            <div key={p.id} className="flex items-center gap-2 text-sm">
               <span className="w-28 shrink-0 text-muted">{p.name}</span>
-              <select
-                value={choices[p.id] ?? p.defaultModel}
-                onChange={(e) => choose(p.id, e.target.value)}
-                className="min-w-0 flex-1 rounded-md border border-border bg-bg px-2 py-1.5 text-sm text-text"
-              >
-                {modelChoices(p, choices[p.id]).map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                    {m === p.defaultModel ? " (default)" : ""}
-                  </option>
-                ))}
-              </select>
-            </label>
+              {typing === p.id ? (
+                <ModelInput
+                  onDone={(m) => {
+                    if (m !== "") choose(p.id, m);
+                    setTyping(null);
+                  }}
+                />
+              ) : (
+                <select
+                  value={choices[p.id] ?? p.defaultModel}
+                  onChange={(e) =>
+                    e.target.value === CUSTOM ? setTyping(p.id) : choose(p.id, e.target.value)
+                  }
+                  className="min-w-0 flex-1 rounded-md border border-border bg-bg px-2 py-1.5 text-sm text-text"
+                >
+                  {modelChoices(p, choices[p.id]).map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                      {m === p.defaultModel ? " (default)" : ""}
+                    </option>
+                  ))}
+                  {/* The catalogue is hand-kept and always behind. A model
+                      released this week is reachable the day it ships. */}
+                  <option value={CUSTOM}>Type an id…</option>
+                </select>
+              )}
+            </div>
           ))}
-          <p className="text-xs text-muted">
-            Only providers you hold a key for. Model ids change over the year — if one stops
-            working, the error names it.
-          </p>
+          <p className="text-xs text-muted">Model ids change — if one stops working, the error names it.</p>
         </div>
       )}
 
       <p className="text-xs text-muted">
-        Keys are encrypted before they are stored and are never shown again — to change one, add
-        the new key and remove the old.
+        Keys are encrypted and never shown again. To change one, add the new and remove the old.
       </p>
     </section>
   );
@@ -210,5 +208,34 @@ function DeleteKeyButton({ id, onDeleted }: { id: string; onDeleted(): void }) {
     >
       {busy ? "…" : armed ? "really?" : "remove"}
     </button>
+  );
+}
+
+/** Sentinel for the dropdown's "type an id" row. Not a model id, and it
+ *  cannot collide with one: no provider uses a space. */
+const CUSTOM = "custom model";
+
+/** A one-shot field for a model id the catalogue does not know.
+ *
+ *  Commits on Enter or blur and cancels on Escape, so it behaves like the
+ *  select it replaced — one interaction, no save button. */
+function ModelInput({ onDone }: { onDone(model: string): void }) {
+  const [value, setValue] = useState("");
+  return (
+    <input
+      autoFocus
+      value={value}
+      onChange={(e) => setValue(e.target.value)}
+      onBlur={() => onDone(value.trim())}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          onDone(value.trim());
+        }
+        if (e.key === "Escape") onDone("");
+      }}
+      placeholder="model id"
+      className="min-w-0 flex-1 rounded-md border border-accent bg-bg px-2 py-1.5 text-sm text-text"
+    />
   );
 }
