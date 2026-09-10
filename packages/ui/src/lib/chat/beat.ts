@@ -119,6 +119,7 @@ async function speak(
 
   const req = buildCharacterPrompt({
     spawn,
+    cast: input.state.brief.cast,
     targetLangName: input.settings.targetLangName,
     narrationLangName: input.settings.narrationLangName,
     input: heard,

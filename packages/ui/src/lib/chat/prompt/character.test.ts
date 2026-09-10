@@ -95,6 +95,35 @@ describe("buildCharacterPrompt", () => {
     expect(examples).not.toMatch(/Hola|Buenos días|¿/);
   });
 
+  it("gives the character the scene's physical state, not just the talk", () => {
+    // A gesture is one parenthetical inside a line of dialogue, and a model
+    // reading that block tracks who SAID what and loses who is HOLDING what.
+    // That is how one character asked for a mop while holding one out.
+    const text = buildCharacterPrompt({
+      spawn: {
+        persona: spawn.persona,
+        transcript: [
+          { id: "1", speaker: "agent", say: "", did: "holds out a mop", atMs: 1 },
+          { id: "2", speaker: "player", say: "¿Sí?", did: "", atMs: 2 },
+        ],
+      } as unknown as CharacterSpawn,
+      cast: [spawn.persona],
+      targetLangName: "Spanish",
+      narrationLangName: "English",
+      input: 'the player says: "¿Sí?"',
+    })
+      .messages.map((m) => m.content)
+      .join("\n");
+    expect(text).toContain("<scene_state>");
+    expect(text).toContain("you holds out a mop");
+    expect(text).toMatch(/do not invent an object that is not in it/i);
+  });
+
+  it("omits the state block entirely when nothing physical has happened", () => {
+    // An empty section is a section the model has to read and discount.
+    expect(prompt()).not.toContain("<scene_state>");
+  });
+
   it("separates the kinds of content it mixes", () => {
     const p = prompt();
     for (const tag of ["<transcript>", "<just_now>", "<output_format>", "<examples>"]) {

@@ -52,6 +52,21 @@ A beat is a **contract**, and the prompt rule is the *last* line of defence for 
 
 `say` is spoken words in the target language; `do` is what the character physically does, in the narration language. Models mostly comply and, when they do not, they do it in recognisable ways — each one a defect the learner sees, because speech filed under `do` is never spoken, never glossed, never counted as an encounter, and renders in the wrong language.
 
+### Every character sees the scene's physical state
+
+A character receives the transcript, so in principle it has seen every gesture. In practice a gesture is one parenthetical inside a line of dialogue, and a model reads that block as *conversation* — it tracks who said what and loses who is **holding** what. That is how one character came to say *"pásame la mopa"* while holding out a mop, to a player who had never had one.
+
+So the same events go in twice, in two shapes. The transcript is the conversation; `<scene_state>` is a **ledger** of observable facts, timestamped, one per line:
+
+```
+02:02 PM — you holds out a mop
+02:03 PM — the player takes the mop
+```
+
+Nothing in it is inferred and nothing is asked of a model: every row is a `did` that already happened, re-read as state rather than as narration. It costs no call and cannot hallucinate, because it has nothing to invent from. Speech is left out — the transcript above already carries it, and repeating it would make the ledger the conversation twice over. Narrator lines stay, because *"the water spreads across the floor"* is true of the world, belongs to no character, and exists nowhere else in a usable form.
+
+It is **public by construction**: built from the scene channel, which is what everyone witnessed. If private channels are ever used, `sceneLedger` is the seam that has to keep honouring them.
+
 ### Two more, on everything the learner reads
 
 - **The learner is "you", never "the player".** A scene is something you are *in*; "The player must complete the paperwork" describes someone else playing a game. Stated in the planner and narrator prompts and **fixed anyway** in what comes back — no retry, because it is cosmetic and a substitution costs nothing where a round trip would be paid every turn. The substitution is the easy half: `toSecondPerson` also fixes the agreement the old subject left behind ("The player needs" → "You need", not "You needs"), and only ever touches the word directly attached to the subject it replaced. English only, deliberately — a French narration would say "le joueur", and catching that is a phrase list per language, the same trap this file refuses for speech verbs.

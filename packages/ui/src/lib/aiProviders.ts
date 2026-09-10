@@ -19,6 +19,12 @@ export interface AiProviderSpec {
    *  savi-cloud test reads THIS file and asserts exactly that (it lives on
    *  the Rust side because that is where the constants are). */
   defaultModel: string;
+  /** Models offered in the settings dropdown, best-known first.
+   *
+   *  A short hand-kept list, and it WILL rot — that is the nature of model
+   *  ids, and the reason the dropdown also keeps whatever the user already
+   *  chose even when it is not here. Never presented as exhaustive. */
+  models: string[];
   /** Example model ids, for the placeholder. Name ONLY ids that have been
    *  verified with a real completion — a model listed by a provider's
    *  `/models` endpoint is not proof it can be called, and suggesting a dead
@@ -35,6 +41,7 @@ export interface AiProviderSpec {
 export const AI_PROVIDERS: AiProviderSpec[] = [
   {
     id: "anthropic",
+    models: ["claude-opus-5", "claude-sonnet-5", "claude-haiku-4-5-20251001"],
     name: "Anthropic",
     defaultModel: "claude-haiku-4-5-20251001",
     modelHint: "claude-opus-5, claude-sonnet-5",
@@ -43,6 +50,7 @@ export const AI_PROVIDERS: AiProviderSpec[] = [
   },
   {
     id: "openai",
+    models: ["gpt-4o", "gpt-4o-mini", "o4-mini"],
     name: "OpenAI",
     defaultModel: "gpt-4o-mini",
     modelHint: "gpt-4o, gpt-4o-mini",
@@ -51,6 +59,7 @@ export const AI_PROVIDERS: AiProviderSpec[] = [
   },
   {
     id: "openrouter",
+    models: ["qwen/qwen-2.5-72b-instruct", "meta-llama/llama-3.3-70b-instruct", "deepseek/deepseek-chat"],
     name: "OpenRouter",
     defaultModel: "qwen/qwen-2.5-72b-instruct",
     modelHint: "vendor/model",
@@ -59,6 +68,7 @@ export const AI_PROVIDERS: AiProviderSpec[] = [
   },
   {
     id: "gemini",
+    models: ["gemini-flash-latest", "gemini-pro-latest"],
     name: "Google Gemini",
     defaultModel: "gemini-flash-latest",
     modelHint: "gemini-flash-latest",
@@ -67,6 +77,7 @@ export const AI_PROVIDERS: AiProviderSpec[] = [
   },
   {
     id: "groq",
+    models: ["openai/gpt-oss-120b", "llama-3.3-70b-versatile"],
     name: "Groq",
     defaultModel: "openai/gpt-oss-120b",
     modelHint: "openai/gpt-oss-120b",
@@ -75,6 +86,7 @@ export const AI_PROVIDERS: AiProviderSpec[] = [
   },
   {
     id: "cerebras",
+    models: ["gpt-oss-120b", "llama-3.3-70b"],
     name: "Cerebras",
     defaultModel: "gpt-oss-120b",
     modelHint: "gpt-oss-120b",
@@ -83,6 +95,7 @@ export const AI_PROVIDERS: AiProviderSpec[] = [
   },
   {
     id: "deepl",
+    models: [],
     name: "DeepL",
     defaultModel: "—",
     modelHint: "",
@@ -134,4 +147,27 @@ export function inPrecedenceOrder<T extends Pick<UserApiKey, "createdAtMs">>(key
  *  and the server rejects one for `opensubtitles`. */
 export function acceptsModel(id: string): boolean {
   return findProvider(id)?.kind === "chat";
+}
+
+/** The providers this user can actually reach, from the keys they hold.
+ *
+ *  The dropdown is built from THIS, not from the full list: offering a model
+ *  behind a provider with no key is offering something that cannot be spent,
+ *  and the resulting 502 would name a provider the learner never chose. */
+export function reachableProviders(keys: readonly UserApiKey[]): AiProviderSpec[] {
+  const held = new Set(keys.map((k) => k.provider));
+  return AI_PROVIDERS.filter((p) => p.kind === "chat" && held.has(p.id));
+}
+
+/** What to offer for a provider: the known list, plus whatever the user has
+ *  already chosen if it is not in it.
+ *
+ *  Model ids rot, and a dropdown that silently drops the id someone is
+ *  currently using would change their model by rendering. */
+export function modelChoices(spec: AiProviderSpec, chosen: string | undefined): string[] {
+  const current = chosen?.trim();
+  const known = [spec.defaultModel, ...spec.models];
+  const out = [...new Set(known)];
+  if (current && !out.includes(current)) out.unshift(current);
+  return out;
 }

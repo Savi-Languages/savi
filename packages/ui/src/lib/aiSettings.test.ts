@@ -1,0 +1,65 @@
+import { describe, expect, it } from "vitest";
+import { readModelChoices, withModel } from "./aiSettings";
+import { modelChoices, reachableProviders, findProvider } from "./aiProviders";
+import type { UserApiKey } from "./types";
+
+const key = (provider: string): UserApiKey =>
+  ({ id: provider, provider, key: "••", masked: true, model: null }) as UserApiKey;
+
+describe("readModelChoices", () => {
+  it("reads the provider→model map", () => {
+    expect(readModelChoices({ model: { anthropic: "claude-opus-5" } })).toEqual({
+      anthropic: "claude-opus-5",
+    });
+  });
+
+  it("survives every shape a missing or half-written setting takes", () => {
+    for (const bad of [undefined, null, {}, { model: null }, { model: "nope" }, { model: { a: 3 } }]) {
+      expect(readModelChoices(bad)).toEqual({});
+    }
+    // Blank is not a choice.
+    expect(readModelChoices({ model: { anthropic: "   " } })).toEqual({});
+  });
+});
+
+describe("withModel", () => {
+  it("leaves the other providers alone", () => {
+    // The whole `ai` key is written back, so a partial write would silently
+    // clear its siblings.
+    const out = withModel({ openai: "gpt-4o" }, "anthropic", "claude-opus-5");
+    expect(out).toEqual({ openai: "gpt-4o", anthropic: "claude-opus-5" });
+  });
+
+  it("clearing a choice removes it rather than storing an empty string", () => {
+    expect(withModel({ a: "x", b: "y" }, "a", "")).toEqual({ b: "y" });
+  });
+});
+
+describe("reachableProviders", () => {
+  it("offers only providers the user holds a key for", () => {
+    // Offering a model behind a provider with no key offers something that
+    // cannot be spent, and the 502 would name a provider they never chose.
+    const out = reachableProviders([key("anthropic"), key("opensubtitles")]);
+    expect(out.map((p) => p.id)).toEqual(["anthropic"]);
+  });
+
+  it("never offers a translate-only provider a model", () => {
+    expect(reachableProviders([key("deepl")])).toEqual([]);
+  });
+});
+
+describe("modelChoices", () => {
+  const anthropic = findProvider("anthropic")!;
+
+  it("leads with the default and does not repeat it", () => {
+    const out = modelChoices(anthropic, undefined);
+    expect(out[0]).toBe(anthropic.defaultModel);
+    expect(new Set(out).size).toBe(out.length);
+  });
+
+  it("keeps a model the user already chose, even if the list forgot it", () => {
+    // Model ids rot. A dropdown that silently drops the id someone is using
+    // would change their model by rendering.
+    expect(modelChoices(anthropic, "claude-from-next-year")).toContain("claude-from-next-year");
+  });
+});

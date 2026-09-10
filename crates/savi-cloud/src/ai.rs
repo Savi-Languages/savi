@@ -602,6 +602,29 @@ fn user_chat_provider(name: &str, key: String, model: Option<String>) -> Option<
     })
 }
 
+/// The model this user picked per provider, from the roaming settings.
+///
+/// `ai.model.<provider>`, alongside every other roaming preference, rather
+/// than a column on the key. The model is a CHOICE and the key is a
+/// CREDENTIAL, and storing them together meant changing your mind about a
+/// model required pasting the credential again — the row has no update path
+/// and deliberately never reads a key back.
+///
+/// Never an error: an unreadable settings row means "no preference", and the
+/// caller falls back to what the key row carries and then to savi's default.
+async fn chosen_models(state: &AppState, user: &str) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    let Ok(settings) = state.store.settings(user).await else { return out };
+    let Some(row) = settings.get("ai") else { return out };
+    let Some(models) = row.value.get("model").and_then(|v| v.as_object()) else { return out };
+    for (provider, value) in models {
+        if let Some(model) = value.as_str().map(str::trim).filter(|m| !m.is_empty()) {
+            out.insert(provider.clone(), model.to_string());
+        }
+    }
+    out
+}
+
 /// This user's own providers, from `api_keys`, cached for [`USER_CHAIN_TTL`].
 ///
 /// Never an error: a deployment with no sealing secret, a row that fails to
@@ -615,6 +638,7 @@ pub async fn user_ai(state: &AppState, user: &str) -> UserAi {
         return hit;
     }
     let mut out = UserAi::default();
+    let chosen = chosen_models(state, user).await;
     if let Some(seal) = state.seal_key.as_ref() {
         match state.store.api_keys(user, None).await {
             Ok(rows) => {
@@ -636,7 +660,9 @@ pub async fn user_ai(state: &AppState, user: &str) -> UserAi {
                     };
                     if row.provider == "deepl" {
                         out.deepl.push(key);
-                    } else if let Some(p) = user_chat_provider(&row.provider, key, row.model.clone()) {
+                    } else if let Some(p) =
+                        user_chat_provider(&row.provider, key, chosen.get(&row.provider).cloned().or_else(|| row.model.clone()))
+                    {
                         out.chat.push(p);
                     }
                 }

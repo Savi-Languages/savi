@@ -288,6 +288,62 @@ async fn an_older_key_still_backs_up_the_newest_one() {
     assert_eq!(body["provider"], "openai", "the older key must still be tried");
 }
 
+/// Set `ai.model.<provider>` the way the settings UI does.
+fn put_setting(provider: &str, model: &str) -> Request<Body> {
+    Request::builder()
+        .method("PUT")
+        .uri("/v2/settings/ai")
+        .header(header::AUTHORIZATION, "Bearer dev:leon")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            serde_json::json!({
+                "value": { "model": { provider: model } },
+                "updatedAtMs": 1_700_000_000_000i64,
+            })
+            .to_string(),
+        ))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn the_roaming_setting_picks_the_model_without_touching_the_key() {
+    // The model is a CHOICE; the key is a CREDENTIAL. Storing them on the same
+    // row meant changing your mind about a model required pasting the
+    // credential again, because a key row has no update path and deliberately
+    // never reads a key back.
+    let fake = Arc::new(FakeLlm::new().with_chat("anthropic", Ok("ok")));
+    let app = app_byok(fake.clone(), vec![], vec![]);
+    add_user_key(&app, "anthropic", "sk-ant-1", None).await;
+
+    let (status, body) = send(&app, put_setting("anthropic", "claude-opus-5")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    send(&app, post("/v2/ai/chat", chat_body())).await;
+    assert_eq!(fake.chat_specs()[0].2, "claude-opus-5");
+}
+
+#[tokio::test]
+async fn the_setting_wins_over_the_model_stored_on_the_key() {
+    let fake = Arc::new(FakeLlm::new().with_chat("anthropic", Ok("ok")));
+    let app = app_byok(fake.clone(), vec![], vec![]);
+    add_user_key(&app, "anthropic", "sk-ant-1", Some("claude-haiku-4-5-20251001")).await;
+    send(&app, put_setting("anthropic", "claude-opus-5")).await;
+
+    send(&app, post("/v2/ai/chat", chat_body())).await;
+    assert_eq!(fake.chat_specs()[0].2, "claude-opus-5", "the roaming choice is the newer statement");
+}
+
+#[tokio::test]
+async fn a_key_stored_with_a_model_still_uses_it_when_no_setting_exists() {
+    // Keys stored before the setting existed keep working, unchanged.
+    let fake = Arc::new(FakeLlm::new().with_chat("anthropic", Ok("ok")));
+    let app = app_byok(fake.clone(), vec![], vec![]);
+    add_user_key(&app, "anthropic", "sk-ant-1", Some("claude-opus-5")).await;
+
+    send(&app, post("/v2/ai/chat", chat_body())).await;
+    assert_eq!(fake.chat_specs()[0].2, "claude-opus-5");
+}
+
 #[tokio::test]
 async fn without_a_user_key_the_chain_is_exactly_what_it_was() {
     let fake = Arc::new(FakeLlm::new().with_chat("groq", Ok("from groq")));

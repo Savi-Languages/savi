@@ -26,8 +26,9 @@
 import { asRecord, asText, parseLlmJson } from "../../llmJson";
 import type { CharacterSpawn } from "../cast";
 import type { LlmRequest } from "../llm";
-import type { TranscriptLine } from "../types";
+import type { PersonaSheet, TranscriptLine } from "../types";
 import { PLAYER } from "../types";
+import { sceneLedger } from "../ledger";
 import {
   BREVITY_RULE,
   JSON_ONLY_RULE,
@@ -86,6 +87,8 @@ export interface CharacterPromptInput {
    *  is the one deciding who speaks and what the world does. A character's
    *  job is smaller and more human — react to what was just said. */
   intent?: never;
+  /** Everyone in the scene, so the ledger can name them. */
+  cast?: PersonaSheet[];
   /** Words the scene still owes. Offered as a nudge, never a requirement:
    *  a character forced to say a word it has no reason to say is exactly the
    *  stilted vocabulary drill this design exists to avoid. */
@@ -236,9 +239,15 @@ export function buildCharacterPrompt(input: CharacterPromptInput): LlmRequest {
       ? `\n\n<useful_words>\nIf — and only if — they fit naturally: ${input.steer.join(", ")}. Never force one in; a line that sounds like a vocabulary exercise is worse than one that skips them all.\n</useful_words>`
       : "";
 
+  // The same events twice, in two shapes. The transcript is the conversation;
+  // the ledger is what is physically true. A character given only the first
+  // tracks who said what and loses who is holding what — which is how one came
+  // to ask for a mop while holding one out.
+  const ledger = sceneLedger(transcript, input.cast ?? [persona], persona.id);
+
   const user = `<transcript>
 ${renderTranscript(transcript, persona.id, transcript.length - 1)}
-</transcript>
+</transcript>${ledger === "" ? "" : `\n\n<scene_state>\n${ledger}\n\nEverything that has physically happened, in order. This is what is TRUE right now: who is holding what, what has been handed over, what is where. Do not contradict it, and do not invent an object that is not in it — if nobody has produced a mop, there is no mop.\n</scene_state>`}
 
 <just_now>
 ${input.input}

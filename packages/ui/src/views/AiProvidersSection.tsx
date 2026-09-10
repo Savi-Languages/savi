@@ -10,12 +10,14 @@ import { useEffect, useState } from "react";
 import {
   AI_PROVIDERS,
   acceptsModel,
-  effectiveModel,
   findProvider,
   inPrecedenceOrder,
   isAiProvider,
+  modelChoices,
   providerName,
+  reachableProviders,
 } from "../lib/aiProviders";
+import { useModelChoices } from "../lib/aiSettings";
 import { describeError } from "../lib/api";
 import { api } from "../lib/instances";
 import type { UserApiKey } from "../lib/types";
@@ -25,8 +27,8 @@ export default function AiProvidersSection() {
   const [error, setError] = useState<string | null>(null);
   const [provider, setProvider] = useState(AI_PROVIDERS[0].id);
   const [newKey, setNewKey] = useState("");
-  const [model, setModel] = useState("");
   const [adding, setAdding] = useState(false);
+  const { choices, choose } = useModelChoices(api);
 
   // One list call, filtered here: the endpoint takes a single provider, and
   // seven round trips to render one section would be silly.
@@ -48,11 +50,9 @@ export default function AiProvidersSection() {
       .addApiKey({
         provider,
         key,
-        model: acceptsModel(provider) && model.trim() !== "" ? model.trim() : undefined,
       })
       .then(() => {
         setNewKey("");
-        setModel("");
         load();
       })
       .catch((e) => setError(describeError(e)))
@@ -82,9 +82,7 @@ export default function AiProvidersSection() {
               <span className="w-14 shrink-0 text-xs text-muted">{i === 0 ? "first" : `${i + 1}.`}</span>
               <span className="font-medium text-text">{providerName(key.provider)}</span>
               <code className="rounded bg-surface-2 px-1.5 py-0.5 text-muted">{key.key}</code>
-              {acceptsModel(key.provider) && (
-                <span className="text-muted">{effectiveModel(key)}</span>
-              )}
+
               <DeleteKeyButton id={key.id} onDeleted={load} />
             </li>
           ))}
@@ -122,14 +120,7 @@ export default function AiProvidersSection() {
           autoComplete="off"
           className="min-w-0 flex-1 rounded-md border border-border bg-bg px-3 py-1.5 text-sm text-text"
         />
-        {acceptsModel(provider) && (
-          <input
-            value={model}
-            onChange={(e) => setModel(e.target.value)}
-            placeholder={spec ? `model (default ${spec.defaultModel})` : "model"}
-            className="w-56 rounded-md border border-border bg-bg px-3 py-1.5 text-sm text-text"
-          />
-        )}
+
         <button
           type="submit"
           disabled={adding || newKey.trim() === ""}
@@ -142,9 +133,41 @@ export default function AiProvidersSection() {
       {spec && (
         <p className="text-xs text-muted">
           Get a key at {spec.keysUrl}
-          {acceptsModel(provider) && spec.modelHint !== "" && <> · models like {spec.modelHint}</>}
+          {acceptsModel(provider) && <> · pick the model below once the key is in</>}
         </p>
       )}
+      {keys !== null && reachableProviders(keys).length > 0 && (
+        <div className="flex flex-col gap-2 border-t border-border pt-3">
+          <p className="text-sm text-text">
+            Model
+            <span className="ml-2 font-normal text-muted">
+              changed here, not by re-entering the key
+            </span>
+          </p>
+          {reachableProviders(keys).map((p) => (
+            <label key={p.id} className="flex items-center gap-2 text-sm">
+              <span className="w-28 shrink-0 text-muted">{p.name}</span>
+              <select
+                value={choices[p.id] ?? p.defaultModel}
+                onChange={(e) => choose(p.id, e.target.value)}
+                className="min-w-0 flex-1 rounded-md border border-border bg-bg px-2 py-1.5 text-sm text-text"
+              >
+                {modelChoices(p, choices[p.id]).map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                    {m === p.defaultModel ? " (default)" : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ))}
+          <p className="text-xs text-muted">
+            Only providers you hold a key for. Model ids change over the year — if one stops
+            working, the error names it.
+          </p>
+        </div>
+      )}
+
       <p className="text-xs text-muted">
         Keys are encrypted before they are stored and are never shown again — to change one, add
         the new key and remove the old.
