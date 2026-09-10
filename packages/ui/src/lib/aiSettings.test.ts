@@ -80,7 +80,7 @@ describe("a model id typed by hand", () => {
   });
 
   it("cannot be shadowed by the dropdown's own sentinel", () => {
-    // The "type an id" row carries a value that must never be mistaken for a
+    // The "Other" row carries a value that must never be mistaken for a
     // model. No real id contains a space.
     for (const p of AI_PROVIDERS) {
       for (const m of [p.defaultModel, ...p.models]) {

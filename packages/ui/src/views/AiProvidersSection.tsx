@@ -158,7 +158,7 @@ export default function AiProvidersSection() {
                   ))}
                   {/* The catalogue is hand-kept and always behind. A model
                       released this week is reachable the day it ships. */}
-                  <option value={CUSTOM}>Type an id…</option>
+                  <option value={CUSTOM}>Other</option>
                 </select>
               )}
             </div>
@@ -211,7 +211,7 @@ function DeleteKeyButton({ id, onDeleted }: { id: string; onDeleted(): void }) {
   );
 }
 
-/** Sentinel for the dropdown's "type an id" row. Not a model id, and it
+/** Sentinel for the dropdown's "Other" row. Not a model id, and it
  *  cannot collide with one: no provider uses a space. */
 const CUSTOM = "custom model";
 
