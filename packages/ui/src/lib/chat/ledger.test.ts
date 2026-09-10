@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sceneLedger } from "./ledger";
+import { sceneLog } from "./ledger";
 import type { PersonaSheet, TranscriptLine } from "./types";
 import { NARRATOR, PLAYER } from "./types";
 
@@ -20,48 +20,54 @@ const line = (over: Partial<TranscriptLine>): TranscriptLine => ({
   ...over,
 });
 
-describe("sceneLedger", () => {
-  it("lists what happened, stamped, in order", () => {
-    const out = sceneLedger(
+describe("sceneLog", () => {
+  it("lists speech and body as SEPARATE rows in one chronology", () => {
+    // The whole mechanism. A gesture buried in a parenthetical reads as part
+    // of the conversation, and a model tracks who said what while losing who
+    // is holding what — which is how one character asked for a mop it was
+    // holding out. Its own row fixes that; a second block was not needed.
+    const out = sceneLog(
       [
-        line({ speaker: "maria", did: "holds out a mop", atMs: at(14, 2) }),
-        line({ speaker: PLAYER, did: "takes the mop", atMs: at(14, 3) }),
+        line({ speaker: "maria", say: "¿Necesita ayuda?", did: "holds out a mop", atMs: at(14, 2) }),
+        line({ speaker: PLAYER, say: "Sí, gracias", did: "", atMs: at(14, 3) }),
       ],
       cast,
       "carlos",
     );
     expect(out.split("\n")).toEqual([
+      '02:02 PM — María: "¿Necesita ayuda?"',
       "02:02 PM — María holds out a mop",
-      "02:03 PM — the player takes the mop",
+      '02:03 PM — the player: "Sí, gracias"',
     ]);
   });
 
+  it("prints each fact ONCE", () => {
+    // It used to appear twice — as a parenthetical in the transcript and as a
+    // ledger row — and this codebase has already been bitten by a line
+    // appearing twice: a character read it as two utterances.
+    const out = sceneLog([line({ say: "Hola", did: "holds out a mop" })], cast, "carlos");
+    expect(out.match(/mop/g)).toHaveLength(1);
+    expect(out.match(/Hola/g)).toHaveLength(1);
+  });
+
   it("says YOU for the character reading it", () => {
-    // A character that reads its own act in the third person is being told
-    // about a stranger who happens to share its name.
-    const out = sceneLedger([line({ speaker: "maria", did: "holds out a mop" })], cast, "maria");
+    const out = sceneLog([line({ speaker: "maria", did: "holds out a mop" })], cast, "maria");
     expect(out).toContain("you holds out a mop");
   });
 
-  it("leaves speech out — the transcript already has it", () => {
-    // Otherwise the character reads the conversation twice and the ledger
-    // stops being about physical state, which is the one job it has.
-    const out = sceneLedger(
-      [
-        line({ say: "Sí, pásame la mopa.", did: "" }),
-        line({ say: "Aquí tiene.", did: "hands over a form" }),
-      ],
+  it("keeps the order the beat happened in", () => {
+    const out = sceneLog(
+      [line({ say: "Aquí tiene", did: "checks the screen", didFirst: true })],
       cast,
       "carlos",
     );
-    expect(out).not.toContain("pásame");
-    expect(out).toContain("hands over a form");
+    expect(out.indexOf("checks the screen")).toBeLessThan(out.indexOf("Aquí tiene"));
   });
 
-  it("keeps narrator facts, which nobody performed", () => {
-    // "the water spreads across the floor" is true of the world and belongs
-    // to no character, so it exists nowhere else in a usable form.
-    const out = sceneLedger(
+  it("gives a narrator fact no actor", () => {
+    // "the water spreads across the floor" is true of the world and belongs to
+    // nobody, which is why it has to be here — it exists nowhere else.
+    const out = sceneLog(
       [line({ speaker: NARRATOR, did: "the water spreads across the floor" })],
       cast,
       "maria",
@@ -69,13 +75,22 @@ describe("sceneLedger", () => {
     expect(out).toBe("02:02 PM — the water spreads across the floor");
   });
 
-  it("is empty when nothing physical has happened", () => {
-    expect(sceneLedger([line({ say: "Hola.", did: "" })], cast, "maria")).toBe("");
-    expect(sceneLedger([], cast, "maria")).toBe("");
+  it("excludes the turn reported separately as what just happened", () => {
+    const out = sceneLog(
+      [line({ say: "uno", atMs: at(14, 1) }), line({ say: "dos", atMs: at(14, 2) })],
+      cast,
+      "carlos",
+      1,
+    );
+    expect(out).toContain("uno");
+    expect(out).not.toContain("dos");
+  });
+
+  it("is empty when nothing has happened", () => {
+    expect(sceneLog([], cast, "maria")).toBe("");
   });
 
   it("survives a line with no usable timestamp", () => {
-    const out = sceneLedger([line({ did: "nods", atMs: 0 })], cast, "carlos");
-    expect(out).toBe("María nods");
+    expect(sceneLog([line({ did: "nods", atMs: 0 })], cast, "carlos")).toBe("María nods");
   });
 });

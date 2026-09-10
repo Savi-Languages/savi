@@ -26,9 +26,8 @@
 import { asRecord, asText, parseLlmJson } from "../../llmJson";
 import type { CharacterSpawn } from "../cast";
 import type { LlmRequest } from "../llm";
-import type { PersonaSheet, TranscriptLine } from "../types";
-import { PLAYER } from "../types";
-import { sceneLedger } from "../ledger";
+import type { PersonaSheet } from "../types";
+import { sceneLog } from "../ledger";
 import {
   BREVITY_RULE,
   JSON_ONLY_RULE,
@@ -93,34 +92,6 @@ export interface CharacterPromptInput {
    *  a character forced to say a word it has no reason to say is exactly the
    *  stilted vocabulary drill this design exists to avoid. */
   steer?: string[];
-}
-
-/**
- * What this character has witnessed, as prose.
- *
- * `upTo` excludes the turn being reported in `<just_now>`: the act is already
- * the last line of the channel, and printing it in both places offers a model
- * two utterances where there was one. "Is everything all right?" is a
- * perfectly sensible reply to hearing the same sentence twice.
- */
-export function renderTranscript(
-  lines: TranscriptLine[],
-  selfId: string,
-  upTo = lines.length,
-): string {
-  const shown = lines.slice(0, Math.max(0, upTo));
-  if (shown.length === 0) return "(nothing yet)";
-  return shown
-    .map((l) => {
-      const who = l.speaker === selfId ? "YOU" : l.speaker === PLAYER ? "THE PLAYER" : l.speaker.toUpperCase();
-      // In the order it happened, so a character reading the transcript back
-      // sees the same sequence the learner saw.
-      const said = l.say && `"${l.say}"`;
-      const done = l.did && `(${l.did})`;
-      const parts = (l.didFirst ? [done, said] : [said, done]).filter(Boolean);
-      return `${who}: ${parts.join(" ")}`;
-    })
-    .join("\n");
 }
 
 /**
@@ -239,15 +210,21 @@ export function buildCharacterPrompt(input: CharacterPromptInput): LlmRequest {
       ? `\n\n<useful_words>\nIf — and only if — they fit naturally: ${input.steer.join(", ")}. Never force one in; a line that sounds like a vocabulary exercise is worse than one that skips them all.\n</useful_words>`
       : "";
 
-  // The same events twice, in two shapes. The transcript is the conversation;
-  // the ledger is what is physically true. A character given only the first
-  // tracks who said what and loses who is holding what — which is how one came
-  // to ask for a mop while holding one out.
-  const ledger = sceneLedger(transcript, input.cast ?? [persona], persona.id);
+  // ONE chronology. This was two blocks — a prose transcript and a separate
+  // state ledger — which printed every gesture twice, once as a parenthetical
+  // and once as a row. What does the work is that a gesture gets its OWN row
+  // rather than hiding inside a line, and that the block is framed as what is
+  // true; neither needs a second copy of the conversation. See ledger.ts.
+  const log = sceneLog(transcript, input.cast ?? [persona], persona.id, transcript.length - 1);
 
-  const user = `<transcript>
-${renderTranscript(transcript, persona.id, transcript.length - 1)}
-</transcript>${ledger === "" ? "" : `\n\n<scene_state>\n${ledger}\n\nEverything that has physically happened, in order. This is what is TRUE right now: who is holding what, what has been handed over, what is where. Do not contradict it, and do not invent an object that is not in it — if nobody has produced a mop, there is no mop.\n</scene_state>`}
+  const user = `<scene_so_far>
+${log === "" ? "(nothing yet)" : log}
+
+Everything you have witnessed, in order — what was said AND what was done.
+This is what is TRUE right now: who is holding what, what has been handed
+over, what is where. Do not contradict it, and do not invent an object that is
+not in it — if nobody has produced a mop, there is no mop.
+</scene_so_far>
 
 <just_now>
 ${input.input}

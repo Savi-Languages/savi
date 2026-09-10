@@ -1,26 +1,30 @@
-// What is physically true in the scene, as a list.
+// The scene so far, as one list of facts.
 //
-// A character already receives the transcript, so in principle it has seen
-// every gesture. In practice a gesture is one parenthetical inside a line of
-// dialogue, and the model reads the block as *conversation* — so it tracks who
-// said what and loses who is holding what. That is how María came to say
-// "pásame la mopa" while holding out a mop, to a player who had never had one.
+// This began as TWO blocks — a prose transcript of the conversation, and a
+// separate ledger of physical state — on the reasoning that a model reading a
+// block of dialogue tracks who said what and loses who is holding what. That
+// diagnosis was right; the remedy was one step too far.
 //
-// So the same events are presented a second time, in a different shape: not
-// prose but a ledger of observable facts, timestamped, one per line. Nothing
-// here is inferred and nothing is asked of a model — every entry is a `did`
-// that already happened, re-read as state rather than as narration. It costs
-// no call and it cannot hallucinate, because it has nothing to invent from.
+// They are all facts about the world, and splitting them printed every gesture
+// twice: once as a parenthetical inside its line, once as a ledger row. This
+// codebase has already been bitten by exactly that — the learner's own line
+// appeared in both `<transcript>` and `<just_now>`, and a character read it as
+// two utterances and answered "is everything all right?". Duplication in a
+// prompt is not free.
 //
-// PUBLIC by construction. It is built from the scene channel, which is what
-// every character witnessed; a line delivered privately would never reach it.
-// If private channels are ever used, this is the seam that must keep honouring
-// them — build the ledger from the SPAWNED character's channel, not the scene.
+// So: one chronology, one row per fact. What actually does the work is not the
+// separation, it is that **a gesture gets its own row** instead of hiding in a
+// parenthetical, and that the block is framed as what is true rather than as
+// something that was said. Both survive here.
+//
+// PUBLIC by construction: built from the SPAWNED character's channel, which is
+// what they personally witnessed. If private channels are ever used, this
+// keeps honouring them for free.
 
 import type { PersonaSheet, TranscriptLine } from "./types";
 import { NARRATOR, PLAYER } from "./types";
 
-/** `14:02` — the wall clock a line landed at, in the viewer's own locale. */
+/** `02:02 PM` — when a line landed, in the reader's own locale. */
 function clock(atMs: number): string {
   if (!Number.isFinite(atMs) || atMs <= 0) return "";
   return new Date(atMs).toLocaleTimeString(undefined, {
@@ -38,27 +42,36 @@ function actor(speaker: string, selfId: string, cast: PersonaSheet[]): string {
 }
 
 /**
- * The scene's physical facts, newest last, as one line each.
+ * Everything that has happened, oldest first, one fact per row.
  *
- * Only entries with a body: speech is already in the transcript above, and
- * repeating it here would just be the conversation twice. Narrator lines DO
- * belong — "the water spreads across the floor" is a fact about the world that
- * no character performed, and it is exactly the kind of thing a character
- * needs and would not otherwise have in a usable form.
+ * Speech is quoted; a body is not. A narrator line has no actor — "the water
+ * spreads across the floor" is true of the world and belongs to nobody, which
+ * is exactly why it has to be here: it exists in no other usable form.
+ *
+ * `upTo` excludes the turn being reported separately as what just happened.
+ * The act is already the last entry, and printing it in both places offers a
+ * model two utterances where there was one.
  */
-export function sceneLedger(
+export function sceneLog(
   transcript: TranscriptLine[],
   cast: PersonaSheet[],
   selfId: string,
+  upTo = transcript.length,
 ): string {
   const rows: string[] = [];
-  for (const line of transcript) {
-    const body = line.did.trim();
-    if (body === "") continue;
-    const at = clock(line.atMs);
+  for (const line of transcript.slice(0, Math.max(0, upTo))) {
+    const stamp = clock(line.atMs);
+    const prefix = stamp === "" ? "" : `${stamp} — `;
     const who = actor(line.speaker, selfId, cast);
-    const stamp = at === "" ? "" : `${at} — `;
-    rows.push(who === "" ? `${stamp}${body}` : `${stamp}${who} ${body}`);
+    const said = line.say.trim();
+    const did = line.did.trim();
+
+    const speech = said === "" ? null : `${prefix}${who === "" ? "" : `${who}: `}"${said}"`;
+    const body = did === "" ? null : `${prefix}${who === "" ? did : `${who} ${did}`}`;
+    // In the order it happened, which is `didFirst`'s whole reason to exist.
+    for (const row of line.didFirst ? [body, speech] : [speech, body]) {
+      if (row) rows.push(row);
+    }
   }
   return rows.join("\n");
 }

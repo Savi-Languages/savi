@@ -95,10 +95,11 @@ describe("buildCharacterPrompt", () => {
     expect(examples).not.toMatch(/Hola|Buenos días|¿/);
   });
 
-  it("gives the character the scene's physical state, not just the talk", () => {
-    // A gesture is one parenthetical inside a line of dialogue, and a model
-    // reading that block tracks who SAID what and loses who is HOLDING what.
-    // That is how one character asked for a mop while holding one out.
+  it("gives a gesture its own row, not a parenthetical", () => {
+    // The mechanism. A gesture buried inside a line of dialogue reads as part
+    // of the conversation, and a model tracks who SAID what while losing who
+    // is HOLDING what — which is how one character asked for a mop it was
+    // holding out.
     const text = buildCharacterPrompt({
       spawn: {
         persona: spawn.persona,
@@ -114,19 +115,38 @@ describe("buildCharacterPrompt", () => {
     })
       .messages.map((m) => m.content)
       .join("\n");
-    expect(text).toContain("<scene_state>");
+    expect(text).toContain("<scene_so_far>");
     expect(text).toContain("you holds out a mop");
-    expect(text).toMatch(/do not invent an object that is not in it/i);
+    // Whitespace-normalised: the prompt is wrapped for reading.
+    expect(text.replace(/\s+/g, " ")).toMatch(/do not invent an object that is not in it/i);
   });
 
-  it("omits the state block entirely when nothing physical has happened", () => {
-    // An empty section is a section the model has to read and discount.
-    expect(prompt()).not.toContain("<scene_state>");
+  it("prints each fact once", () => {
+    // Speech and body used to appear in two blocks — the gesture as a
+    // parenthetical AND as a ledger row. This codebase has already been bitten
+    // by a line appearing twice: a character read it as two utterances and
+    // asked whether everything was all right.
+    const text = buildCharacterPrompt({
+      spawn: {
+        persona: spawn.persona,
+        transcript: [
+          { id: "1", speaker: "agent", say: "Hola", did: "holds out a mop", atMs: 1 },
+          { id: "2", speaker: "player", say: "¿Sí?", did: "", atMs: 2 },
+        ],
+      } as unknown as CharacterSpawn,
+      cast: [spawn.persona],
+      targetLangName: "Spanish",
+      narrationLangName: "English",
+      input: 'the player says: "¿Sí?"',
+    })
+      .messages.map((m) => m.content)
+      .join("\n");
+    expect(text.match(/holds out a mop/g)).toHaveLength(1);
   });
 
   it("separates the kinds of content it mixes", () => {
     const p = prompt();
-    for (const tag of ["<transcript>", "<just_now>", "<output_format>", "<examples>"]) {
+    for (const tag of ["<scene_so_far>", "<just_now>", "<output_format>", "<examples>"]) {
       expect(p, `missing ${tag}`).toContain(tag);
     }
   });

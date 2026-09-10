@@ -52,20 +52,23 @@ A beat is a **contract**, and the prompt rule is the *last* line of defence for 
 
 `say` is spoken words in the target language; `do` is what the character physically does, in the narration language. Models mostly comply and, when they do not, they do it in recognisable ways — each one a defect the learner sees, because speech filed under `do` is never spoken, never glossed, never counted as an encounter, and renders in the wrong language.
 
-### Every character sees the scene's physical state
+### A character sees one chronology, one fact per row
 
-A character receives the transcript, so in principle it has seen every gesture. In practice a gesture is one parenthetical inside a line of dialogue, and a model reads that block as *conversation* — it tracks who said what and loses who is **holding** what. That is how one character came to say *"pásame la mopa"* while holding out a mop, to a player who had never had one.
+A character receives everything that happened, so in principle it has seen every gesture. In practice a gesture used to be one parenthetical inside a line of dialogue, and a model reads that block as *conversation* — it tracks who said what and loses who is **holding** what. That is how one character came to say *"pásame la mopa"* while holding out a mop, to a player who had never had one.
 
-So the same events go in twice, in two shapes. The transcript is the conversation; `<scene_state>` is a **ledger** of observable facts, timestamped, one per line:
+`sceneLog` gives every fact its own row, stamped, oldest first:
 
 ```
-02:02 PM — you holds out a mop
-02:03 PM — the player takes the mop
+02:02 PM — María: "¿Necesita ayuda?"
+02:02 PM — María holds out a mop
+02:03 PM — the player: "Sí, gracias"
 ```
 
-Nothing in it is inferred and nothing is asked of a model: every row is a `did` that already happened, re-read as state rather than as narration. It costs no call and cannot hallucinate, because it has nothing to invent from. Speech is left out — the transcript above already carries it, and repeating it would make the ledger the conversation twice over. Narrator lines stay, because *"the water spreads across the floor"* is true of the world, belongs to no character, and exists nowhere else in a usable form.
+This was briefly **two** blocks — a prose transcript plus a separate state ledger — and that was one step too far. They are all facts about the world, and splitting them printed every gesture twice: once as a parenthetical, once as a row. This codebase has already been bitten by exactly that, when the learner's line appeared in both `<transcript>` and `<just_now>` and a character read it as two utterances. What actually does the work is **the row, not the separation**: a gesture that is its own line stops reading as an aside, and the block is framed as what is *true* rather than as what was *said*.
 
-It is **public by construction**: built from the scene channel, which is what everyone witnessed. If private channels are ever used, `sceneLedger` is the seam that has to keep honouring them.
+Nothing in it is inferred and nothing is asked of a model — every row already happened. It costs no call and cannot hallucinate, because it has nothing to invent from. Narrator lines are included with no actor, because *"the water spreads across the floor"* is true of the world, belongs to no character, and exists nowhere else in usable form.
+
+**Public by construction**: built from the spawned character's own channel, which is what they personally witnessed — so private channels keep working for free if they are ever used.
 
 ### Two more, on everything the learner reads
 
