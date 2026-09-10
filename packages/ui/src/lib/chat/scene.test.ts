@@ -4,6 +4,7 @@ import {
   applyTurn,
   continueScene,
   endingCheck,
+  needsExtension,
   overrunning,
   planScene,
   recentTranscript,
@@ -11,7 +12,7 @@ import {
   steer,
 } from "./scene";
 import { FakeGloss, FakeLlm } from "./testing/fakeLlm";
-import type { SceneBrief, TargetWord } from "./types";
+import type { SceneBrief, SceneState, TargetWord } from "./types";
 import { NARRATOR, PLAYER } from "./types";
 
 const brief: SceneBrief = {
@@ -74,6 +75,49 @@ describe("planScene", () => {
   });
 });
 
+describe("the goal's budget", () => {
+  const wordy = {
+    ...brief,
+    goal: "Get the building manager to understand that you smell gas and need an evacuation or emergency technician NOW, not tomorrow, not after a form, and certainly not after a phone call to somebody else entirely.",
+  };
+
+  it("retries once when the goal is a paragraph, and keeps the shorter one", async () => {
+    // It sits in the header above every line of the scene, so a four-clause
+    // goal is three rows of chrome over every beat.
+    const short = { ...brief, goal: "Get the manager to evacuate the building now." };
+    const llm = new FakeLlm().on("planner", JSON.stringify(wordy), JSON.stringify(short));
+    const state = (await planScene(plannerInput, ports(llm), "es"))!;
+    expect(state.brief.goal).toBe("Get the manager to evacuate the building now.");
+    expect(llm.labels().filter((l) => l.endsWith(":retry"))).toHaveLength(1);
+  });
+
+  it("drops the extra sentence when the retry does not help", async () => {
+    const twoSentence = {
+      ...brief,
+      goal: "Get the manager to evacuate the building now. Do not accept a form or a phone call to somebody else instead.",
+    };
+    const llm = new FakeLlm().on("planner", JSON.stringify(twoSentence), JSON.stringify(twoSentence));
+    const state = (await planScene(plannerInput, ports(llm), "es"))!;
+    expect(state.brief.goal).toBe("Get the manager to evacuate the building now.");
+  });
+
+  it("leaves a single over-long sentence alone, because there is nowhere to cut", async () => {
+    // The honest limit. A spoken line gets three defences because it can be
+    // cut at a sentence boundary; a goal that is ONE 36-word sentence has no
+    // boundary, and hacking it off mid-clause would read worse than the
+    // length does. The retry is the lever here, and the prompt behind it.
+    const llm = new FakeLlm().on("planner", JSON.stringify(wordy), JSON.stringify(wordy));
+    const state = (await planScene(plannerInput, ports(llm), "es"))!;
+    expect(state.brief.goal).toBe(wordy.goal);
+  });
+
+  it("spends no retry on a goal that already reads at a glance", async () => {
+    const llm = new FakeLlm().on("planner", JSON.stringify(brief));
+    await planScene(plannerInput, ports(llm), "es");
+    expect(llm.labels().filter((l) => l.endsWith(":retry"))).toHaveLength(0);
+  });
+});
+
 describe("applyTurn", () => {
   it("credits the learner for producing a planned word", async () => {
     const llm = new FakeLlm()
@@ -107,15 +151,36 @@ describe("applyTurn", () => {
     expect(r.ending).toEqual({ reason: "coverage", outcome: "succeeded" });
   });
 
-  it("ends the scene when the goal is LOST, not only when it is won", async () => {
-    // A scene you lost is a scene. Treating only success as an ending would
-    // leave a failed errand running forever.
+  it("does not END on a resolved goal — it asks for a new one", async () => {
+    // Won or lost, a resolved goal used to end the scene, which meant a scene
+    // could finish owing eleven of its fifteen words. The goal resolving now
+    // means the SCENE needs a new goal; the session ends when the words are
+    // done, or when the learner says so.
     const llm = new FakeLlm()
       .on("narrator", JSON.stringify({ narration: "She closes the desk.", speakers: [], goal: "failed" }))
       .on("character", JSON.stringify({ say: "No.", do: "" }));
     const state = sceneFrom({ ...brief, targets: ["nunca"], beats: [] }, "es", ports(llm));
     const r = await applyTurn(state, { mode: "speech", text: "Por favor" }, settings, ports(llm));
-    expect(r.ending).toEqual({ reason: "goal", outcome: "failed" });
+    expect(r.ending).toBeNull();
+    expect(needsExtension(r.state)).toBe(true);
+  });
+});
+
+describe("needsExtension", () => {
+  const withCoverage = (outcome: SceneState["outcome"], planned: string[], surfaced: Record<string, "npc" | "player">) =>
+    ({ outcome, coverage: { planned, surfaced } }) as SceneState;
+
+  it("is true when the goal resolved and words remain", () => {
+    expect(needsExtension(withCoverage("succeeded", ["a", "b"], { a: "player" }))).toBe(true);
+    expect(needsExtension(withCoverage("failed", ["a", "b"], {}))).toBe(true);
+  });
+
+  it("is false while the goal is still open — there is nothing to re-plan around", () => {
+    expect(needsExtension(withCoverage(null, ["a", "b"], {}))).toBe(false);
+  });
+
+  it("is false once every word has landed — that is an ending, not an extension", () => {
+    expect(needsExtension(withCoverage("succeeded", ["a"], { a: "player" }))).toBe(false);
   });
 });
 

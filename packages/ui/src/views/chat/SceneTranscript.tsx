@@ -11,6 +11,7 @@
 
 import { useState } from "react";
 import { autoGlossed, glossFor, speakerName, tokenize, toneOf } from "./chatPresentation";
+import { SpeakerIcon } from "./icons";
 import type { GlossWord } from "../../lib/types";
 import type { SceneState, TranscriptLine } from "../../lib/chat/types";
 
@@ -114,9 +115,9 @@ function Beat({
           type="button"
           onClick={() => onReplay(line)}
           aria-label={`Play ${name}'s line again`}
-          className="text-xs text-muted transition-colors hover:text-accent"
+          className="text-muted transition-colors hover:text-accent"
         >
-          🔊
+          <SpeakerIcon size={15} />
         </button>
       </div>
       

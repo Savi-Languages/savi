@@ -75,3 +75,42 @@ export function steerFor(cov: Coverage, beatIndex: number, brief: SceneBrief): s
 export function coverageComplete(cov: Coverage): boolean {
   return cov.planned.length > 0 && remaining(cov).length === 0;
 }
+
+/**
+ * Carry coverage across a re-plan.
+ *
+ * A continued scene is the SAME scene: what the learner already produced stays
+ * produced, and the counter does not reset to 0/N as though the last twenty
+ * turns had not happened. `continueScene` used to adopt the new brief's
+ * coverage wholesale, which is most of why an extension read as a different
+ * situation.
+ *
+ * `grow` is the difference between the two kinds of re-plan:
+ *
+ *  - **true** — the learner asked to keep going. New candidates may be ADDED,
+ *    because they asked for more scene and more scene can carry more words.
+ *  - **false** — the loop extended the scene by itself, to finish words the
+ *    scene still owes. The pool must not grow, or the exit condition recedes
+ *    every time it is approached and the scene never ends. Unused candidates
+ *    may be REPLACED — a word the scene could not reach may well be reachable
+ *    in the next one — but the count stays put.
+ */
+export function carryCoverage(
+  previous: Coverage,
+  nextBrief: SceneBrief,
+  grow: boolean,
+): Coverage {
+  const surfaced = { ...previous.surfaced };
+  const done = previous.planned.filter((l) => l in surfaced);
+  const fresh = [...new Set(nextBrief.targets.map((t) => t.toLowerCase()))].filter(
+    (l) => !(l in surfaced),
+  );
+  if (grow) {
+    return { planned: [...new Set([...previous.planned, ...fresh])], surfaced };
+  }
+  // Same size: everything already met, topped up to the old count from the new
+  // brief's candidates, then from the old ones it never reached.
+  const room = Math.max(0, previous.planned.length - done.length);
+  const stale = previous.planned.filter((l) => !(l in surfaced) && !fresh.includes(l));
+  return { planned: [...done, ...[...fresh, ...stale].slice(0, room)], surfaced };
+}

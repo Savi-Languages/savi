@@ -18,6 +18,7 @@ import { api } from "../../lib/instances";
 import { startRecording, MicError } from "../../lib/chat/mic";
 import { createPushToTalk } from "../../lib/chat/pushToTalk";
 import { canSpeak, composeAct } from "./chatPresentation";
+import { MicIcon, RecordingIcon } from "./icons";
 import type { LearnerAct } from "../../lib/chat/types";
 
 interface Props {
@@ -178,7 +179,14 @@ export default function ChatComposer({
           : "border-border text-muted hover:border-accent hover:text-accent")
       }
     >
-      {recording ? "● Listening" : "🎤"}
+      {recording ? (
+        <span className="flex items-center gap-1.5">
+          <RecordingIcon size={10} />
+          Listening
+        </span>
+      ) : (
+        <MicIcon size={18} />
+      )}
     </button>
   );
 

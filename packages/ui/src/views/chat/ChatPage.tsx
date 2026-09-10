@@ -262,6 +262,16 @@ export default function ChatPage({ lang, onBack }: { lang: string; onBack(): voi
               </span>
             </div>
           ) : (
+            <>
+          {/* The scene now ends on its own only when every planned word has
+              landed, so leaving is the learner's call and needs a control. */}
+          <button
+            type="button"
+            onClick={chat.finish}
+            className="self-end text-xs text-muted transition-colors hover:text-accent"
+          >
+            End the scene
+          </button>
           <ChatComposer
             lang={lang}
             busy={chat.busy}
@@ -269,11 +279,14 @@ export default function ChatPage({ lang, onBack }: { lang: string; onBack(): voi
             speakByDefault={settings.speakByDefault}
             onAct={(act) => {
               setCorrection(null);
-              void chat.act(act);
+              // The pool goes in so the loop can re-plan by itself when the
+              // goal resolves before the scene has finished its words.
+              void chat.act(act, plannerInput);
             }}
             onAskHow={askHow}
             onSttUnavailable={() => setSttAvailable(false)}
           />
+            </>
           )}
         </>
       )}

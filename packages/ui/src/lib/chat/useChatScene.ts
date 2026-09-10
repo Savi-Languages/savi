@@ -19,7 +19,7 @@ import { settledWithin, SPEECH_GRACE_MS } from "./pacing";
 import { fromSaveBody, shouldSave, toSaveBody, toTurnBody } from "./persistence";
 import type { TranscriptPart } from "./persistence";
 import type { PlannerInput } from "./prompt/planner";
-import { applyTurn, continueScene, planScene, steer } from "./scene";
+import { applyTurn, continueScene, needsExtension, planScene, steer } from "./scene";
 import type { Ending } from "./scene";
 import type { ChatSettings } from "./settings";
 import type { CharacterId, LearnerAct, SceneState, TranscriptLine } from "./types";
@@ -36,12 +36,17 @@ export interface UseChatScene {
   saveError: string | null;
   ending: Ending | null;
   start(input: PlannerInput, lang: string): Promise<void>;
-  act(act: LearnerAct): Promise<void>;
+  /** Take a turn. `extendWith` is the word pool the loop re-plans from when
+   *  the goal resolves before the scene has finished its words. */
+  act(act: LearnerAct, extendWith?: Omit<PlannerInput, "previous">): Promise<void>;
   keepGoing(input: Omit<PlannerInput, "previous">): Promise<void>;
   resume(id: string): Promise<void>;
   say(line: TranscriptLine): void;
   /** Label one tapped word, fetching it if the gloss pass skipped it. */
   lookUp(line: TranscriptLine, word: string): Promise<string | null>;
+  /** End the scene deliberately. With a resolved goal no longer stopping it,
+   *  this and finishing the words are the only two ways out. */
+  finish(): void;
   reset(): void;
 }
 
@@ -252,8 +257,33 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
     [ports, saveHead],
   );
 
+  /** Extend the scene in place: a new goal, the same conversation.
+   *
+   *  One code path for both the button and the loop's own extension; `why`
+   *  is the only difference, and it decides whether the word pool may grow. */
+  const extend = useCallback(
+    async (
+      from: SceneState,
+      input: Omit<PlannerInput, "previous">,
+      why: "asked" | "auto",
+    ): Promise<SceneState | null> => {
+      const next = await continueScene(from, input, ports, why);
+      if (!next) return null;
+      setScene(next);
+      setBeats(next.transcript);
+      setEnding(null);
+      sceneToken.current += 1;
+      setSettling(false);
+      // A re-plan replaces the brief, so the head is written again. The turns
+      // already appended are untouched — the row's part_count never goes down.
+      saveHead(next, glossed);
+      return next;
+    },
+    [ports, saveHead, glossed],
+  );
+
   const act = useCallback(
-    async (learnerAct: LearnerAct) => {
+    async (learnerAct: LearnerAct, extendWith?: Omit<PlannerInput, "previous">) => {
       if (!scene || busy) return;
       setBusy(true);
       setError(null);
@@ -277,7 +307,27 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
 
         for (const line of result.beats) land(result.state, line, true);
 
-        if (result.ending === null) {
+        if (result.ending === null && needsExtension(result.state) && extendWith) {
+          // The goal resolved and the scene still owes words. It is not over;
+          // it needs a new goal. Planned behind the closing line, so the new
+          // opening does not land on top of a sentence still being spoken,
+          // and `busy` holds through it — the learner is not typing into a
+          // scene that is being rewritten.
+          setEnding(null);
+          const token = sceneToken.current;
+          setSettling(true);
+          void settledWithin(speechSettled.current, SPEECH_GRACE_MS).then(async () => {
+            if (sceneToken.current !== token) {
+              setSettling(false);
+              return;
+            }
+            const next = await extend(result.state, extendWith, "auto").catch(() => null);
+            setSettling(false);
+            // Nothing to extend into: end it rather than strand the learner
+            // in a scene whose goal is already settled.
+            if (!next) setEnding({ reason: "goal", outcome: result.state.outcome ?? "succeeded" });
+          });
+        } else if (result.ending === null) {
           setEnding(null);
         } else {
           // The scene's last line is usually the one that says whether it
@@ -316,7 +366,7 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
         setBusy(false);
       }
     },
-    [scene, busy, turnSettings, ports, land, glossed, saveTurn],
+    [scene, busy, turnSettings, ports, land, glossed, saveTurn, extend],
   );
 
   const keepGoing = useCallback(
@@ -325,27 +375,16 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
       setBusy(true);
       setError(null);
       try {
-        const next = await continueScene(scene, input, ports);
-        if (!next) {
+        if (!(await extend(scene, input, "asked"))) {
           setError("Couldn't extend the scene — try again.");
-          return;
         }
-        setScene(next);
-        setBeats(next.transcript);
-        setEnding(null);
-        sceneToken.current += 1;
-        setSettling(false);
-        // A re-plan replaces the brief, so the head is written again. The
-        // turns already appended are untouched — the row's part_count never
-        // goes down.
-        saveHead(next, glossed);
       } catch (e) {
         setError(describeError(e));
       } finally {
         setBusy(false);
       }
     },
-    [scene, ports, saveHead, glossed],
+    [scene, extend],
   );
 
   /** A tapped word: get a label for it, and record the failed retrieval.
@@ -408,6 +447,12 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
     }
   }, []);
 
+  const finish = useCallback(() => {
+    stopSpeaking();
+    setSettling(false);
+    setEnding({ reason: "abandoned", outcome: "abandoned" });
+  }, []);
+
   const reset = useCallback(() => {
     stopSpeaking();
     setScene(null);
@@ -434,6 +479,7 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
     resume,
     say,
     lookUp,
+    finish,
     reset,
   };
 }

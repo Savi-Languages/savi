@@ -172,6 +172,15 @@ describe("SceneTranscript", () => {
     expect(text(html)).toContain("Hola");
   });
 
+  it("draws the replay control as an icon, not an emoji", () => {
+    // Emoji were the only ones in the product's chrome, and the glyph comes
+    // from the OS — a different weight and colour on each of the three
+    // webviews we ship on.
+    const html = transcript();
+    expect(html).toContain("<svg");
+    expect(html).not.toMatch(/🔊|🎤/u);
+  });
+
   it("survives a line it has no gloss data for", () => {
     // The gloss call is allowed to fail; a scene must not go down with it.
     const html = renderToString(

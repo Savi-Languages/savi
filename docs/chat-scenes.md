@@ -186,9 +186,20 @@ The two halves are different kinds of thing on the wire — reviews carry lemmas
 
 **The debrief is offered, not dropped in.** It replaces the transcript, and the last exchange is often still being read when the scene resolves — so the ending shows a line and three buttons (*see how it went*, *keep going*, *new scene*), and the transcript stays until one is pressed. Reading the feedback is not a toll you pay to start another scene.
 
-A scene ends when the goal resolves — **won or lost**, both are endings — or when every planned word has surfaced. The turn ceiling is deliberately *not* an ending: it is a hint injected into the narrator's prompt, because cutting an exchange off at turn 20 would be the most arbitrary thing in the feature.
+A scene ends **when every planned word has surfaced, or when the learner says so** — and nothing else. The turn ceiling is deliberately not an ending: it is a hint in the narrator's prompt, because cutting an exchange off at turn 20 would be the most arbitrary thing in the feature.
 
-"Keep going" runs a fresh planning pass over the same scene rather than degrading into open chat: the extension gets its own goal and word plan, already-used words are fed back so the planner reaches elsewhere, and a character still standing there keeps their memory.
+A **resolved goal is no longer an ending**. Won or lost, it used to stop the scene, which meant a scene could finish owing eleven of its fifteen words with the learner having practised none of them. It now means the scene needs a *new goal*: `needsExtension` fires, and the loop re-plans in place behind the closing line — same id, same transcript, same row, a new goal. The learner sees an in-flight planning step, not a new situation.
+
+"Keep going" is the same path with one difference, and it is the difference that keeps the loop from running forever:
+
+| | Pool | Why |
+| --- | --- | --- |
+| **Learner asked** ("keep going") | may **grow** | they asked for more scene, and more scene can carry more words |
+| **Loop extended itself** | **fixed size** | otherwise the exit condition recedes every time it is approached |
+
+Either way `carryCoverage` keeps what was already produced — a continued scene is the same scene, and the counter does not reset to 0/N as though the last twenty turns had not happened. Unused candidates may be *replaced* on an automatic extension (a word this scene could not reach may be reachable in the next one); the count stays put.
+
+**The goal has its own budget**, and it is not the spoken line's. The founder asked for two sentences and fifty words; measuring the goals that prompted the request showed that would have changed nothing — both were ONE sentence of thirty-odd words and passed untouched. `GOAL_BUDGET` is one sentence and twenty words, which separates *"Coordinate with the insurance company and the plumber to fix the damage"* (16w, fine) from *"Get the building manager to understand that you smell gas and need an evacuation or emergency technician NOW — not tomorrow, not after a form…"* (33w). Measure, retry once, drop the extra sentence. A single over-long sentence survives all three: there is no boundary to cut at, and hacking it off mid-clause reads worse than the length does.
 
 ## Privacy
 

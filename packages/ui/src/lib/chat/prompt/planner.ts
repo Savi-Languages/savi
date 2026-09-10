@@ -13,6 +13,8 @@
 
 import { asArray, asRecord, asText, parseLlmJson } from "../../llmJson";
 import type { LlmRequest } from "../llm";
+import { withinBudget } from "../brevity";
+import type { BeatBudget } from "../brevity";
 import { SECOND_PERSON_RULE, scaffoldLanguageRule, toSecondPerson } from "./person";
 import type { PersonaSheet, PlannedBeat, SceneBrief, TargetWord } from "../types";
 import { NARRATOR, PLAYER } from "../types";
@@ -84,7 +86,7 @@ export function buildPlannerPrompt(input: PlannerInput, mode: "new" | "continue"
   const shape = `{
   "title": "<short name for the scene, in ${input.narrationLangName}>",
   "setting": "<one sentence, ${input.narrationLangName}>",
-  "goal": "<what YOU — addressing the learner — are trying to achieve, ${input.narrationLangName}, concrete enough to say plainly whether it happened>",
+  "goal": "<what YOU — addressing the learner — are trying to achieve, ${input.narrationLangName}. ONE sentence, at most ${GOAL_BUDGET.maxWords} words — it sits above every line of the scene. Concrete enough to say plainly whether it happened>",
   "opening": "<the situation you find yourself in, addressed to the learner as \"you\", ${input.narrationLangName}, 2 sentences max>",
   "cast": [
     {
@@ -167,6 +169,56 @@ function asBeat(v: unknown): PlannedBeat | null {
  *  A brief is not salvageable the way a stray dialogue line is: everything
  *  downstream reads it, so a half-parsed one would produce a scene with no
  *  goal or no cast. Fail and let the caller ask again. */
+/**
+ * How long the scene's goal may be.
+ *
+ * NOT `BEAT_BUDGET`. The founder asked for the spoken line's ceiling — two
+ * sentences, fifty words — and measuring the goals that prompted the request
+ * showed it would have changed nothing: both are ONE sentence of
+ * thirty-odd words, and pass 50w/2s untouched.
+ *
+ *   33w  "Get the building manager to understand that you smell gas and need
+ *         an evacuation or emergency technician NOW — not tomorrow, not after
+ *         a form, not after a phone call to someone else."
+ *   35w  "Convince the fire department dispatcher (who you can hear but not
+ *         speak to directly) that this is urgent enough to send a truck NOW…"
+ *   16w  "Coordinate with the insurance company and the plumber to fix the
+ *         damage and prevent further issues."          ← reads fine
+ *
+ * A goal is not a line of dialogue: it sits in the page header above every
+ * beat of the scene, and it has to read at a glance. One sentence and twenty
+ * words is the budget that separates the three above the way a reader does.
+ */
+export const GOAL_BUDGET: BeatBudget = { maxSentences: 1, maxWords: 20, maxCjkChars: 40 };
+
+/** Is the brief's chrome within the goal's budget?
+ *
+ *  The goal sits in the page header on every turn of the scene, so a
+ *  four-clause goal — "Get the building manager to understand that you smell
+ *  gas and need an evacuation or emergency technician NOW — not tomorrow, not
+ *  after a form, not after a phone call to someone else" — is three lines of
+ *  chrome above every beat. Measured in the narration language, which is why
+ *  it borrows `brevity`'s budget rather than inventing one. */
+export function goalWithinBudget(brief: SceneBrief, narrationLang: string): boolean {
+  return withinBudget(brief.goal, narrationLang, GOAL_BUDGET);
+}
+
+/** The second ask, after the goal came back as a paragraph. */
+export function withShorterGoal(req: LlmRequest, previous: string): LlmRequest {
+  return {
+    ...req,
+    label: `${req.label}:retry`,
+    messages: [
+      ...req.messages,
+      { role: "assistant", content: previous },
+      {
+        role: "user",
+        content: `The "goal" was too long. It sits above every line of the scene, so it has to read at a glance: ONE sentence, at most ${GOAL_BUDGET.maxWords} words. Send the same brief again with a shorter goal — the same goal, said plainly, with the qualifications dropped — and nothing else changed.`,
+      },
+    ],
+  };
+}
+
 export function parseSceneBrief(value: unknown): SceneBrief | null {
   const o = asRecord(value);
   if (!o) return null;

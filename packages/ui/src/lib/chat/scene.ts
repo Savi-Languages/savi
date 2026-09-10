@@ -5,11 +5,18 @@
 // keep going" means (a fresh planning pass that takes the existing scene into
 // account, not an unbounded chat).
 
-import { startCoverage, coverageComplete, noteSurfaced, steerFor } from "./coverage";
+import { carryCoverage, startCoverage, coverageComplete, noteSurfaced, steerFor } from "./coverage";
 import type { ScenePorts, TurnResult, TurnSettings } from "./beat";
 import { resolveTurn } from "./beat";
 import { createCast } from "./cast";
-import { buildPlannerPrompt, parsePlannerReply } from "./prompt/planner";
+import {
+  buildPlannerPrompt,
+  GOAL_BUDGET,
+  goalWithinBudget,
+  parsePlannerReply,
+  withShorterGoal,
+} from "./prompt/planner";
+import { truncateAtSentence } from "./brevity";
 import type { PlannerInput } from "./prompt/planner";
 import { SOFT_TURN_CEILING } from "./prompt/narrator";
 import type { LearnerAct, SceneBrief, SceneState, TranscriptLine } from "./types";
@@ -33,12 +40,29 @@ export async function planScene(
   lang: string,
   mode: "new" | "continue" = "new",
 ): Promise<SceneState | null> {
+  const req = buildPlannerPrompt(input, mode);
   let brief: SceneBrief | null = null;
+  let raw = "";
   for (let attempt = 0; attempt < 2 && !brief; attempt++) {
-    const reply = await ports.llm.complete(buildPlannerPrompt(input, mode));
-    brief = parsePlannerReply(reply.text);
+    const reply = await ports.llm.complete(req);
+    raw = reply.text;
+    brief = parsePlannerReply(raw);
   }
   if (!brief) return null;
+
+  // The goal sits in the header above every line of the scene, so it gets the
+  // same three defences a spoken line gets: measure, retry once, truncate
+  // regardless. A four-clause goal is three rows of chrome over every beat.
+  if (!goalWithinBudget(brief, input.narrationLangName)) {
+    const retry = await ports.llm.complete(withShorterGoal(req, raw));
+    const shorter = parsePlannerReply(retry.text);
+    if (shorter && goalWithinBudget(shorter, input.narrationLangName)) brief = shorter;
+  }
+  brief = {
+    ...brief,
+    goal: truncateAtSentence(brief.goal, input.narrationLangName, GOAL_BUDGET).text,
+  };
+
   return sceneFrom(brief, lang, ports);
 }
 
@@ -113,13 +137,25 @@ export async function applyTurn(
  *  because a counter hit twenty would be the most arbitrary thing in the
  *  feature. */
 export function endingCheck(state: SceneState): Ending | null {
-  if (state.outcome === "succeeded" || state.outcome === "failed") {
-    return { reason: "goal", outcome: state.outcome };
-  }
+  // COVERAGE is now the only ending the loop reaches on its own. A resolved
+  // goal used to end the scene, which meant a scene could finish owing eleven
+  // of its fifteen words — the learner having practised none of them — and the
+  // only way on was a button. The goal resolving now means the SCENE needs a
+  // new goal, not that the session is over: see `needsExtension`.
   if (coverageComplete(state.coverage)) {
     return { reason: "coverage", outcome: "succeeded" };
   }
   return null;
+}
+
+/** The goal resolved, but the scene still owes words.
+ *
+ *  The signal to extend rather than to stop. Both halves matter: without a
+ *  resolved goal there is nothing to re-plan around, and without outstanding
+ *  words there is nothing left to practise, which is `endingCheck`'s job. */
+export function needsExtension(state: SceneState): boolean {
+  const resolved = state.outcome === "succeeded" || state.outcome === "failed";
+  return resolved && !coverageComplete(state.coverage);
 }
 
 /** True once the scene should be nudging toward a close. */
@@ -154,6 +190,10 @@ export async function continueScene(
   state: SceneState,
   poolInput: Omit<PlannerInput, "previous">,
   ports: ScenePorts,
+  /** `"asked"` — the learner pressed keep going, so the pool may grow.
+   *  `"auto"` — the loop extended the scene to finish the words it still
+   *  owes, so the pool may not. See `carryCoverage`. */
+  why: "asked" | "auto" = "asked",
 ): Promise<SceneState | null> {
   const next = await planScene(
     {
@@ -188,6 +228,11 @@ export async function continueScene(
     turn: state.turn,
     transcript: [...state.transcript, ...next.transcript],
     cast: { personas: cast.personas, channels },
+    // Carried, not restarted. Adopting the new brief's coverage wholesale
+    // wiped what the learner had already produced and reset the counter to
+    // 0/N — which is most of why an extension read as a different situation
+    // rather than the same one, continued.
+    coverage: carryCoverage(state.coverage, next.brief, why === "asked"),
     outcome: null,
   };
 }

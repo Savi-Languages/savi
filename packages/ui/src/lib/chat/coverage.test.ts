@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { GlossWord } from "../types";
 import {
+  carryCoverage,
   coverageComplete,
   coverageRatio,
   covered,
@@ -108,5 +109,46 @@ describe("coverage", () => {
   it("steers nowhere once everything has landed", () => {
     const cov = noteSurfaced(startCoverage(brief), [w("maleta"), w("facturar"), w("mostrador")], "npc");
     expect(steerFor(cov, 0, brief)).toEqual([]);
+  });
+});
+
+describe("carryCoverage", () => {
+  const met = { planned: ["a", "b", "c", "d"], surfaced: { a: "player" as const } };
+  const next = { ...brief, targets: ["e", "f"] };
+
+  it("keeps what the learner already produced", () => {
+    // A continued scene is the SAME scene. Adopting the new brief's coverage
+    // wholesale reset the counter to 0/N as though the last twenty turns had
+    // not happened, which is most of why an extension read as a new
+    // situation rather than the same one continued.
+    expect(carryCoverage(met, next, true).surfaced).toEqual({ a: "player" });
+    expect(carryCoverage(met, next, false).surfaced).toEqual({ a: "player" });
+  });
+
+  it("grows the pool when the LEARNER asked for more scene", () => {
+    const out = carryCoverage(met, next, true);
+    expect(out.planned).toEqual(["a", "b", "c", "d", "e", "f"]);
+  });
+
+  it("holds the pool's SIZE when the loop extended by itself", () => {
+    // Otherwise the exit condition recedes every time it is approached and the
+    // scene never ends.
+    const out = carryCoverage(met, next, false);
+    expect(out.planned).toHaveLength(met.planned.length);
+    expect(out.planned).toContain("a");
+  });
+
+  it("replaces unreached candidates rather than keeping them all", () => {
+    // A word the scene could not reach may be reachable in the next one, so
+    // the new brief's candidates take the free slots first.
+    const out = carryCoverage(met, next, false);
+    expect(out.planned).toContain("e");
+    expect(out.planned).toContain("f");
+  });
+
+  it("cannot shrink below what has already been met", () => {
+    const all = { planned: ["a", "b"], surfaced: { a: "player" as const, b: "npc" as const } };
+    const out = carryCoverage(all, { ...brief, targets: ["x", "y", "z"] }, false);
+    expect(out.planned.sort()).toEqual(["a", "b"]);
   });
 });
