@@ -122,6 +122,32 @@ describe("reportsSpeech", () => {
     }
   });
 
+  it("catches a wh-clause hung off a speech verb", () => {
+    // The closed class English uses to hang a reported clause off a verb of
+    // speaking. Leaving the wh-words out let "María knocks on your door,
+    // asking what's happening" through — her line delivered as English prose,
+    // never spoken, never glossed, never counted.
+    for (const speech of [
+      "asking what's happening",
+      "asks where the exit is",
+      "explains how the form works",
+      "tells you why the desk is closed",
+    ]) {
+      expect(reportsSpeech(speech), speech).toBe(true);
+    }
+  });
+
+  it("still keeps a hand doing paperwork, wh-words and all", () => {
+    // The wh-words needed a speech VERB beside them; these have none.
+    for (const body of [
+      "points at where the queue starts",
+      "writes down when the flight leaves",
+      "shows you which door to use",
+    ]) {
+      expect(reportsSpeech(body), body).toBe(false);
+    }
+  });
+
   it("needs BOTH signals — the noun alone is not speech either", () => {
     // "the instruction" appears here with no verb of speaking; a body can
     // point at an instruction without uttering it.

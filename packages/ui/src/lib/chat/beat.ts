@@ -24,7 +24,12 @@ import {
 } from "./prompt/character";
 import type { CharacterReply } from "./prompt/character";
 import { problems as shapeProblems, repair as repairShape, repairAsk } from "./prompt/shape";
-import { buildNarratorPrompt, parseNarratorReply, withNarratorNudge } from "./prompt/narrator";
+import {
+  buildNarratorPrompt,
+  parseNarratorReply,
+  repairNarration,
+  withNarratorNudge,
+} from "./prompt/narrator";
 import { describeAct } from "./prompt/rules";
 import type { GlossWord } from "../types";
 import type {
@@ -228,6 +233,17 @@ function defaultResponder(state: SceneState): CharacterId | null {
   return cast[0];
 }
 
+/** Parse a narrator reply and put it back in its lane.
+ *
+ *  The narrator narrating a character's LINE is the one fault worth repairing
+ *  here rather than only forbidding: the repair has somewhere to send it. See
+ *  `repairNarration`.
+ */
+function narrate(text: string, known: CharacterId[], state: SceneState) {
+  const parsed = parseNarratorReply(text, known);
+  return parsed ? repairNarration(parsed, state.brief.cast) : null;
+}
+
 /** Resolve one learner turn. */
 export async function resolveTurn(
   input: TurnInput,
@@ -306,7 +322,7 @@ export async function resolveTurn(
       ports.llm.complete(narratorReq),
       speak({ ...input, state }, only, heard, steer, failures),
     ]);
-    const parsed = parseNarratorReply(narratorReply.text, known);
+    const parsed = narrate(narratorReply.text, known, state);
     narration = parsed?.narration ?? "";
     goal = parsed?.goal ?? "open";
     if (spoken) {
@@ -315,7 +331,7 @@ export async function resolveTurn(
     }
   } else {
     const narratorReply = await ports.llm.complete(narratorReq);
-    const parsed = parseNarratorReply(narratorReply.text, known);
+    const parsed = narrate(narratorReply.text, known, state);
     narration = parsed?.narration ?? "";
     goal = parsed?.goal ?? "open";
     speakers = parsed?.speakers ?? [];
@@ -334,7 +350,7 @@ export async function resolveTurn(
   // is asked to cover for it.
   if (!fastLine && speakers.length === 0 && narration === "") {
     const retry = await ports.llm.complete(withNarratorNudge(narratorReq));
-    const parsed = parseNarratorReply(retry.text, known);
+    const parsed = narrate(retry.text, known, state);
     if (parsed) {
       narration = parsed.narration;
       goal = parsed.goal;

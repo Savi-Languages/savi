@@ -1,7 +1,7 @@
 // The narrator prompt: what it is told, and when.
 
 import { describe, expect, it } from "vitest";
-import { buildNarratorPrompt, parseNarratorReply } from "./narrator";
+import { buildNarratorPrompt, parseNarratorReply, repairNarration } from "./narrator";
 import type { LearnerAct, SceneBrief } from "../types";
 
 const brief: SceneBrief = {
@@ -71,5 +71,45 @@ describe("parseNarratorReply", () => {
       ["roberto"],
     );
     expect(out?.speakers).toEqual(["roberto"]);
+  });
+});
+
+describe("repairNarration", () => {
+  const cast = brief.cast;
+  const reply = (narration: string, speakers: string[] = []) => ({
+    narration,
+    speakers,
+    goal: "open" as const,
+  });
+
+  it("takes a character's line out of the narration and routes them in", () => {
+    // Observed: "María knocks on your door, asking what's happening." Her line
+    // arrived as English prose — never spoken in Spanish, never glossed, never
+    // counted — and María was never asked to say it.
+    const out = repairNarration(
+      reply("María knocks on your door, asking what's happening"),
+      [{ id: "maria", name: "María", role: "neighbour", voice: "v", knows: "k", wants: "w" }],
+    );
+    expect(out.narration).toBe("María knocks on your door");
+    expect(out.speakers).toEqual(["maria"]);
+  });
+
+  it("does not add a speaker twice", () => {
+    const out = repairNarration(
+      reply("María knocks, asking what's happening", ["maria"]),
+      [{ id: "maria", name: "María", role: "neighbour", voice: "v", knows: "k", wants: "w" }],
+    );
+    expect(out.speakers).toEqual(["maria"]);
+  });
+
+  it("still strips the clause when nobody in the cast is named", () => {
+    const out = repairNarration(reply("someone shouts, asking what happened"), cast);
+    expect(out.narration).not.toMatch(/asking/);
+    expect(out.speakers).toEqual([]);
+  });
+
+  it("leaves honest narration exactly as it was", () => {
+    const r = reply("The kitchen fills with smoke", ["roberto"]);
+    expect(repairNarration(r, cast)).toEqual(r);
   });
 });

@@ -10,9 +10,10 @@
 
 import { asArray, asRecord, asText, parseLlmJson } from "../../llmJson";
 import type { LlmRequest } from "../llm";
-import type { CharacterId, LearnerAct, SceneBrief, TranscriptLine } from "../types";
+import type { CharacterId, LearnerAct, PersonaSheet, SceneBrief, TranscriptLine } from "../types";
 import { PLAYER } from "../types";
 import { SECOND_PERSON_RULE, toSecondPerson } from "./person";
+import { stripReportedSpeech } from "./shape";
 import {
   HONEST_CONSEQUENCES_RULE,
   JSON_ONLY_RULE,
@@ -74,7 +75,7 @@ export function buildNarratorPrompt(input: NarratorPromptInput): LlmRequest {
     // pulls a book from the shelf, and asks if you need a library card" — and
     // then Laura said it. The line arrives twice, once as narration in the
     // wrong language, and the surprise of the reply is gone before it lands.
-    `You also never report what a character says or is ABOUT to say. Not "she asks if you need a card", not "he explains the price". Their words are theirs to deliver, in their own turn, in ${input.targetLangName} — you would be saying them first, in ${input.narrationLangName}. Describe bodies and the world: who moves, what changes, what the room does.`,
+    `A character who has something to say goes in "speakers" — that is what the field is FOR, and it is the only way their words reach the player in ${input.targetLangName}. You never report what a character says or is ABOUT to say. Not "she asks if you need a card", not "he explains the price". Their words are theirs to deliver, in their own turn, in ${input.targetLangName} — you would be saying them first, in ${input.narrationLangName}. Describe bodies and the world: who moves, what changes, what the room does.`,
     languageRule(input.targetLangName, input.narrationLangName),
     ONE_BEAT_RULE,
     SECOND_PERSON_RULE,
@@ -88,7 +89,7 @@ export function buildNarratorPrompt(input: NarratorPromptInput): LlmRequest {
     // "I check the situation and decide where to pull over" came back with no
     // narration at all and the other driver talking instead.
     acted
-      ? `The player ACTED. Narration is REQUIRED this turn, and it is the whole answer: say what happens, what they find, what changes. They cannot see the world except through you, so returning nothing leaves them with no idea whether anything happened. One short sentence.`
+      ? `The player ACTED. Narration is REQUIRED this turn, and it ANSWERS WHAT THEY DID: did it work, what did they find, what changed. They cannot see the world except through you, so returning nothing — or describing something else that happened instead — leaves them with no idea whether their own action landed. One short sentence, about their act.`
       : `The player SPOKE. Narration is at most one short sentence and often none at all — the reply IS the beat, and narration would only pad it.`,
     // Answers "is a private action considered?" — it is, here.
     `Some acts are addressed to nobody: checking their own passport, reading a sign, counting their change. Those need NO speakers. Say what they find, leave "speakers" empty, and do not have someone comment on it — a person looking in their own bag is not being watched.`,
@@ -150,6 +151,43 @@ export function withNarratorNudge(req: LlmRequest): LlmRequest {
       },
     ],
   };
+}
+
+/**
+ * Take reported speech out of the narration, and route the speaker in.
+ *
+ * "María knocks on your door, asking what's happening" is the narrator doing
+ * a character's job: the line arrives as English prose, so it is never spoken
+ * in the target language, never glossed and never counted — and María, who
+ * should have said it, was never asked to.
+ *
+ * So the clause is removed, leaving the part that IS the narrator's ("María
+ * knocks on your door"), and if the removed clause named someone in the cast
+ * they are added to `speakers` — which turns the fault into the beat it was
+ * trying to be. A prompt rule already forbids this; the rule has been there
+ * through three sightings.
+ */
+export function repairNarration(reply: NarratorReply, cast: PersonaSheet[]): NarratorReply {
+  const { kept, removed } = stripReportedSpeech(reply.narration);
+  if (removed.length === 0) return reply;
+
+  // Searched over the WHOLE narration, not just the clause that was removed:
+  // "María knocks on your door, asking what's happening" puts the subject at
+  // the head and the reported speech in a trailing participle, so the name is
+  // in the half that SURVIVES. What matters is whose sentence it was.
+  //
+  // The first cast member named, and only the first: a narration that mentions
+  // two people and reports one line does not mean both should speak.
+  const speaker = cast.find((c) =>
+    new RegExp(`\\b${c.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "iu").test(
+      reply.narration,
+    ),
+  );
+  const speakers =
+    speaker && !reply.speakers.includes(speaker.id)
+      ? [...reply.speakers, speaker.id]
+      : reply.speakers;
+  return { ...reply, narration: kept, speakers };
 }
 
 export function parseNarratorReply(text: string, known: CharacterId[]): NarratorReply | null {

@@ -82,7 +82,12 @@ const SPEECH_VERB =
 
 /** What turns a speech verb into reported speech: a clause it introduces.
  *
- *  "explains THAT you should…", "asks IF you need…", "tells him TO wait".
+ *  "explains THAT you should…", "asks IF you need…", "tells him TO wait",
+ *  "asking WHAT's happening". The wh-words belong here for the same reason
+ *  the others do — they are the closed class English uses to hang a reported
+ *  clause off a verb of speaking — and leaving them out is what let "María
+ *  knocks on your door, asking what's happening" through.
+ *
  *  This is the grammar of reporting an utterance, and a body cannot do it —
  *  you cannot point that something, or nod whether.
  *
@@ -90,7 +95,7 @@ const SPEECH_VERB =
  *  phrase in the language: "adds a stamp TO THE form" is a hand doing
  *  something, and reading it as an infinitive deleted it. */
 const REPORTING_CLAUSE =
-  /\b(that|if|whether)\b|\bto\s+(?!the|a|an|his|her|their|its|my|your|our|one|another|each|both)\p{Ll}+\b/u;
+  /\b(that|if|whether|what|whats|where|when|why|who|whom|whose|which|how)\b|\bto\s+(?!the|a|an|his|her|their|its|my|your|our|one|another|each|both)\p{Ll}+\b/u;
 
 /** Or an object that is ITSELF an utterance.
  *
@@ -135,6 +140,30 @@ export function namesOwnActor(gesture: string, speakerName: string): boolean {
 
 /** Where one clause of a stage direction ends and the next begins. */
 const CLAUSE = /,\s*(?![^(]*\))|\s+and\s+/;
+
+/**
+ * Split reported speech out of a line of prose.
+ *
+ * Shared by the gesture repair and the NARRATOR's, because the failure is the
+ * same on both sides: "María knocks on your door, asking what's happening"
+ * delivers her line as English prose, so it is never spoken in the target
+ * language, never glossed, and never counted — and the surprise of the reply
+ * is gone before the reply exists.
+ *
+ * Returns what survives and what was taken, because the caller cares about
+ * both: the narrator can look at the removed clause, find the character named
+ * in it, and route them in to actually say the thing.
+ */
+export function stripReportedSpeech(text: string): { kept: string; removed: string[] } {
+  if (text.trim() === "" || !reportsSpeech(text)) return { kept: text, removed: [] };
+  const removed: string[] = [];
+  const kept: string[] = [];
+  for (const clause of text.split(CLAUSE)) {
+    if (clause.trim() === "") continue;
+    (reportsSpeech(clause) ? removed : kept).push(clause.trim());
+  }
+  return { kept: tidy(kept.join(", ")), removed };
+}
 
 /**
  * Does this clause REPORT speech, rather than merely contain a verb that
