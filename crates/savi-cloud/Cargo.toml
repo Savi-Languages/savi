@@ -28,7 +28,7 @@ async-trait = "0.1"
 anyhow = "1"
 jsonwebtoken = "9"
 # JWKS fetch for asymmetric JWT verification (matches the daemon's client).
-ureq = { version = "2", features = ["json"] }
+ureq = { version = "2", features = ["json", "socks-proxy"] }
 # Drive token broker: refresh tokens are AES-256-GCM sealed at rest; PKCE S256
 # for the OAuth dance; rand for nonces/state; url for consent-URL encoding.
 aes-gcm = "0.10"

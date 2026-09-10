@@ -205,6 +205,11 @@ gcloud run deploy savi-cloud \
 #   gcloud run services update savi-cloud --region "$RUN_REGION" \
 #     --update-secrets "OPENROUTER_API_KEY=openrouter-key:latest,GROQ_API_KEY=groq-key:latest,GEMINI_API_KEY=gemini-key:latest,DEEPL_API_KEYS=deepl-keys:latest"
 
+# 2d. (OPTIONAL) OpenSubtitles-only network proxy. This affects only the
+#     provider requests made for subtitle preparation/simulation; other cloud
+#     traffic remains direct. HTTP and SOCKS URLs are supported:
+#   SAVI_OPENSUBTITLES_PROXY=socks5://127.0.0.1:19080
+
 # 3. Verify (the URL is printed by deploy):
 export URL=$(gcloud run services describe savi-cloud --region "$RUN_REGION" --format='value(status.url)')
 curl "$URL/v2/health"                                              # -> ok

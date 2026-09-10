@@ -20,6 +20,7 @@ class BackendEnvironmentTest(unittest.TestCase):
             (root / "backend-env.json").write_text(json.dumps({
                 "SAVI_ANTHROPIC_API_KEY": "test-only-key",
                 "SAVI_ANTHROPIC_MODEL": "test-model",
+                "SAVI_OPENSUBTITLES_PROXY": "socks5://127.0.0.1:19080",
                 "SAVI_TEST_DATABASE_URL": "postgres://localhost/test",
                 "DATABASE_URL": "must-not-reach-backend",
                 "SAVI_SEED_DATABASE_URL": "must-not-reach-backend",
@@ -34,6 +35,7 @@ class BackendEnvironmentTest(unittest.TestCase):
             self.assertEqual(args, [binary])
             self.assertEqual(env["SAVI_ANTHROPIC_API_KEY"], "test-only-key")
             self.assertEqual(env["SAVI_ANTHROPIC_MODEL"], "test-model")
+            self.assertEqual(env["SAVI_OPENSUBTITLES_PROXY"], "socks5://127.0.0.1:19080")
             self.assertEqual(env["SAVI_TEST_DATABASE_URL"], "postgres://localhost/test")
             self.assertNotIn("DATABASE_URL", env)
             self.assertNotIn("SAVI_SEED_DATABASE_URL", env)

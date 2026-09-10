@@ -17,7 +17,8 @@ def run_backend(root):
     config = json.loads((root / "backend-env.json").read_text())
     # Configuration belongs to this test stack. Never inherit a seed request,
     # production DATABASE_URL, or development authentication from the shell.
-    allowed = ("SUPABASE_", "SAVI_TEST_", "SAVI_OPENROUTER_", "SAVI_ANTHROPIC_", "OPENROUTER_",
+    allowed = ("SUPABASE_", "SAVI_TEST_", "SAVI_OPENROUTER_", "SAVI_ANTHROPIC_",
+               "SAVI_OPENSUBTITLES_", "OPENROUTER_",
                "GEMINI_", "GROQ_", "CEREBRAS_", "DEEPL_", "TMDB_")
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(("SAVI_", "SUPABASE_")) and key != "DATABASE_URL"}
