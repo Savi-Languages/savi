@@ -85,7 +85,10 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
   }
 
   return (
-    <AppShell route={route}>
+    // Remount the shell when its top-level destination changes. WKWebView can
+    // otherwise retain the previous button's painted selected state while the
+    // destination content has already changed.
+    <AppShell key={route.page} route={route}>
       {route.page === "relisten" &&
         ("showKey" in route ? (
           <EpisodeList

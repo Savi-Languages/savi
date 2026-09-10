@@ -66,10 +66,27 @@ export default function MediaIdentityPicker({
           title: movie.title,
           runtimeMinutes: movie.runtimeMinutes,
         });
-      } else
-        setEpisodes(
-          (await identitySeason(api, hit.tmdbId, season)).season.episodes,
-        );
+      } else {
+        const result = await identitySeason(api, hit.tmdbId, season);
+        const exactEpisode =
+          parsed.episode === undefined
+            ? undefined
+            : result.season.episodes.find(
+                (episode) => episode.episodeNumber === parsed.episode,
+              );
+        if (exactEpisode) {
+          onChoose({
+            mediaType: "tv",
+            tmdbId: hit.tmdbId,
+            title: hit.title,
+            season,
+            episode: exactEpisode.episodeNumber,
+            runtimeMinutes: exactEpisode.runtimeMinutes,
+          });
+          return;
+        }
+        setEpisodes(result.season.episodes);
+      }
     });
   const input =
     "min-h-11 rounded-[10px] border border-border bg-surface-2 px-3 text-text";
