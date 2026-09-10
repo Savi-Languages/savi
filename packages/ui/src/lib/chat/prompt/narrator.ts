@@ -64,6 +64,10 @@ function renderScene(lines: TranscriptLine[]): string {
 export function buildNarratorPrompt(input: NarratorPromptInput): LlmRequest {
   const cast = input.brief.cast.map((c) => `${c.id} — ${c.name}, ${c.role}`).join("\n");
 
+  // An act with a body in it — a pure action, or speech that came with one.
+  // Both need adjudicating; only speech alone can stand without narration.
+  const acted = input.act.mode === "action" || (input.act.did?.trim() ?? "") !== "";
+
   const system = rules(
     `You are the referee of a roleplay scene for someone learning ${input.targetLangName}. You describe what the world does; you never speak for a character and never speak for the player.`,
     // The observed failure: the narrator announced the beat — "Laura smiles,
@@ -77,7 +81,15 @@ export function buildNarratorPrompt(input: NarratorPromptInput): LlmRequest {
     NEVER_WRITE_PLAYER_RULE,
     NO_COACHING_RULE,
     HONEST_CONSEQUENCES_RULE,
-    `Narration is at most one short sentence, and often none at all — when someone simply replies, the answer IS the beat and narration would only pad it.`,
+    // Conditional, and it has to be. Stated flatly — "narration is often none
+    // at all" — it reads as advice about every turn, but its reason is only
+    // ever about SPEECH: a reply is its own beat. Applied to an action it is
+    // exactly backwards, and it silenced the one voice that could answer.
+    // "I check the situation and decide where to pull over" came back with no
+    // narration at all and the other driver talking instead.
+    acted
+      ? `The player ACTED. Narration is REQUIRED this turn, and it is the whole answer: say what happens, what they find, what changes. They cannot see the world except through you, so returning nothing leaves them with no idea whether anything happened. One short sentence.`
+      : `The player SPOKE. Narration is at most one short sentence and often none at all — the reply IS the beat, and narration would only pad it.`,
     // Answers "is a private action considered?" — it is, here.
     `Some acts are addressed to nobody: checking their own passport, reading a sign, counting their change. Those need NO speakers. Say what they find, leave "speakers" empty, and do not have someone comment on it — a person looking in their own bag is not being watched.`,
     JSON_ONLY_RULE,
@@ -100,7 +112,7 @@ The player ${describeAct(input.act)}${input.intent ? `\n\nPlanned for this momen
 
 Decide: what the world does in response, which characters (if any) react now, and whether the player's goal has been reached or definitively lost.
 
-Reply as JSON: {"narration": "<one short sentence in ${input.narrationLangName}, or empty>", "speakers": ["<character id>", "..."], "goal": "open" | "succeeded" | "failed"}`;
+Reply as JSON: {"narration": "<one short sentence in ${input.narrationLangName}${acted ? "" : ", or empty"}>", "speakers": ["<character id>", "..."], "goal": "open" | "succeeded" | "failed"}`;
 
   return {
     label: "narrator",

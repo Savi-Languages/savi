@@ -1,0 +1,75 @@
+// The narrator prompt: what it is told, and when.
+
+import { describe, expect, it } from "vitest";
+import { buildNarratorPrompt, parseNarratorReply } from "./narrator";
+import type { LearnerAct, SceneBrief } from "../types";
+
+const brief: SceneBrief = {
+  title: "A Minor Car Accident",
+  setting: "A roadside.",
+  goal: "Exchange information with the other driver.",
+  opening: "You have just been in a minor accident.",
+  cast: [
+    { id: "roberto", name: "Roberto", role: "driver", voice: "shaken", knows: "k", wants: "w" },
+  ],
+  beats: [],
+  targets: [],
+};
+
+const prompt = (act: LearnerAct) =>
+  buildNarratorPrompt({
+    brief,
+    targetLangName: "Spanish",
+    narrationLangName: "English",
+    transcript: [],
+    act,
+    turn: 0,
+    intent: null,
+    remaining: [],
+  })
+    .messages.map((m) => m.content)
+    .join("\n");
+
+describe("buildNarratorPrompt", () => {
+  it("REQUIRES narration when the player acted", () => {
+    // "I check the current situation and decide where to pull over" came back
+    // with no narration at all and the other driver talking instead. The rule
+    // that caused it — "narration is often none at all" — is true of speech
+    // and exactly backwards for an action, where narration is the only answer
+    // the player can get.
+    const p = prompt({ mode: "action", text: "check the situation and pull over" });
+    expect(p).toMatch(/Narration is REQUIRED/);
+    expect(p).not.toMatch(/often none at all/);
+    // And the reply spec stops offering "or empty".
+    expect(p).not.toMatch(/or empty/);
+  });
+
+  it("lets narration be skipped when the player only spoke", () => {
+    const p = prompt({ mode: "speech", text: "¿Está bien?" });
+    expect(p).toMatch(/often none at all/);
+    expect(p).not.toMatch(/Narration is REQUIRED/);
+    expect(p).toMatch(/or empty/);
+  });
+
+  it("treats speech that came WITH a gesture as acting", () => {
+    // There is a body to adjudicate either way.
+    const p = prompt({ mode: "speech", text: "¿Está bien?", did: "I point at the bumper" });
+    expect(p).toMatch(/Narration is REQUIRED/);
+  });
+
+  it("still says a private act needs no speakers", () => {
+    const p = prompt({ mode: "action", text: "look at my own passport" });
+    expect(p).toMatch(/addressed to nobody/);
+    expect(p).toMatch(/leave "speakers" empty/);
+  });
+});
+
+describe("parseNarratorReply", () => {
+  it("drops a character the scene does not have", () => {
+    const out = parseNarratorReply(
+      JSON.stringify({ narration: "n", speakers: ["roberto", "ghost"], goal: "open" }),
+      ["roberto"],
+    );
+    expect(out?.speakers).toEqual(["roberto"]);
+  });
+});
