@@ -210,6 +210,21 @@ pub enum CaptureError {
     NoEnabledTakes,
 }
 
+/// Bounded user-facing explanation. Raw tool output belongs in the failure
+/// marker and daemon log, never in a native dialog or browser error toast.
+pub fn finish_failure_message(error: &CaptureError) -> String {
+    let reason = match error {
+        CaptureError::Ffmpeg { .. } | CaptureError::Condense(crate::condense::CondenseError::Ffmpeg { .. }) =>
+            "Savi couldn't combine the recorded audio.",
+        CaptureError::Condense(crate::condense::CondenseError::NoAudibleAudio) =>
+            "No audible audio was captured. Check recording permission and that the browser isn't muted.",
+        CaptureError::Io(_) => "Savi couldn't write the recording. Check free disk space and library access.",
+        CaptureError::NoSubtitles => "The recording is missing its subtitles.",
+        _ => "Savi couldn't finish processing this recording.",
+    };
+    format!("{reason} The recording files have been kept, but this recording isn't in your library yet. Reopen the episode and record again to retry. Technical details: finish-failed.txt in the recording folder, or the Savi daemon log.")
+}
+
 // ── On-disk manifest (persistence + restart recovery) ───────────────────────
 
 /// One segment as stored in `manifest.json`. The audio bytes live in `file`
@@ -1096,8 +1111,12 @@ pub fn stitch_to_wav(steps: &[StitchStep], out_wav: &Path) -> Result<(), Capture
         ));
         labels.push(format!("[s{i}]"));
     }
+    // Delay/mix can emit undefined timestamps on recent FFmpeg builds,
+    // including with rate-corrected clips. The mix already includes timeline
+    // silence, so derive encoder timestamps from its actual output samples.
+    // Do this AFTER mixing: resetting each input alone does not fix it.
     filters.push(format!(
-        "{}amix=inputs={}:duration=longest:normalize=0[out]",
+        "{}amix=inputs={}:duration=longest:normalize=0,asetpts=N/SR/TB[out]",
         labels.join(""),
         steps.len()
     ));
@@ -1749,6 +1768,47 @@ mod tests {
             .output()
             .map(|o| o.status.success())
             .unwrap_or(false)
+    }
+
+    #[test]
+    fn finish_failure_message_keeps_diagnostics_out_of_ui() {
+        let error = CaptureError::Ffmpeg { status: 234, stderr: "sensitive/path Queue input is backward in time\n".repeat(1000) };
+        let message = finish_failure_message(&error);
+        assert!(message.len() < 450);
+        assert!(!message.contains("sensitive/path"));
+        assert!(!message.contains("234"));
+        assert!(message.contains("finish-failed.txt"));
+        let tmp = tempfile::tempdir().unwrap();
+        record_finish_failure(tmp.path(), &error.to_string());
+        let log = std::fs::read_to_string(tmp.path().join(FINISH_FAILED_MARKER)).unwrap();
+        assert!(log.contains("Queue input is backward in time"));
+    }
+
+    #[test]
+    fn stitch_slow_playback_and_replays_have_valid_timestamps() {
+        if !ffmpeg_available() { return; }
+        let tmp = tempfile::tempdir().unwrap();
+        let input = tmp.path().join("tone.wav");
+        let generated = crate::proc::tool("ffmpeg")
+            .args(["-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=4:sample_rate=48000", "-y"])
+            .arg(&input).output().unwrap();
+        assert!(generated.status.success());
+        for rate in [0.5, 0.75, 1.0, 1.25, 1.5, 2.0] {
+            let make = |id: &str, at| TimedSegment {
+                meta: SegmentMeta { segment_id: id.into(), media_time_ms: at, rate,
+                    path: input.clone(), bytes: 0 }, audio_ms: 4000,
+            };
+            // Late episode start, overlapping replay, then a separate segment.
+            let steps = plan_stitch(&[make("first", 1_400_000), make("replay", 1_400_500), make("next", 1_410_000)]).unwrap();
+            let out = tmp.path().join(format!("{rate}.m4a"));
+            stitch_to_wav(&steps, &out).unwrap();
+            let actual = measure_audio_ms(&out).unwrap();
+            let expected = 1_410_000 + (4000.0 * rate) as i64;
+            assert!((actual - expected).abs() < 150, "rate {rate}: duration {actual}, expected {expected}");
+            assert!(mean_volume_db(&out, 0.0, 1.0).unwrap() < -80.0);
+            assert!(mean_volume_db(&out, 1400.2, 1400.6).unwrap() > -40.0);
+            assert!(mean_volume_db(&out, 1410.2, 1410.6).unwrap() > -40.0);
+        }
     }
 
     #[test]

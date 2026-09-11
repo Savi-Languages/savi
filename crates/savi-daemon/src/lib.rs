@@ -3406,17 +3406,16 @@ async fn finish_capture_session(
                 // sweeper re-runs this same finish — same failure, same dialog —
                 // 90 idle minutes later, indefinitely.
                 capture::record_finish_failure(&session_dir, &e.to_string());
+                eprintln!("savi: capture {capture_id} finish failed: {e}");
+                let detail = capture::finish_failure_message(&e);
                 state.report_fault(CaptureFault {
                     code: "finish_failed".into(),
                     title: format!("Savi couldn't save \"{display_name}\""),
-                    detail: format!(
-                        "The recording finished but could not be written to your library ({e}). \
-                         The captured audio is still in Savi's working folder; watching the \
-                         episode again resumes it and retries — but it is not in your library \
-                         yet.",
-                    ),
+                    detail: detail.clone(),
                 });
-                Err(e.into())
+                let mut error = ApiError::from(e);
+                error.message = detail;
+                Err(error)
             }
         }
     })
