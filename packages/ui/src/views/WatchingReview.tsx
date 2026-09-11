@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useAppLang } from "../lib/appLang";
 import {
   refreshAnkiKnowledge,
@@ -74,18 +74,24 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
     reviewLoadInFlight.current = true;
     if (!background) setLoading(true);
     try {
-      const r = await watchReviewRequest<{
+      const reviewPromise = watchReviewRequest<{
         items: WatchReviewItem[];
         savePausedHovers: boolean;
         aiDecisions?: typeof decisions;
       }>();
+      const [reviewResult, settingsResult] = await Promise.allSettled([
+        reviewPromise,
+        background ? Promise.resolve(null) : api.getSettings(),
+      ]);
+      if (reviewResult.status === "rejected") throw reviewResult.reason;
+      const r = reviewResult.value;
       if (alive.current) {
         setItems(r.items);
         setDecisions(r.aiDecisions ?? []);
         setHoverEnabled(r.savePausedHovers);
-        if (!background) {
-          const settings = await api.getSettings();
-          if (alive.current) {
+        if (!background && settingsResult.status === "fulfilled") {
+          const settings = settingsResult.value;
+          if (settings && alive.current) {
             setDailyLimit(
               Number(settings.settings.saviDailyAdmissions?.value ?? 3),
             );
@@ -94,6 +100,11 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
               settings.settings.saviRecordedHistoryComplete?.value === true,
             );
           }
+        } else if (!background && settingsResult.status === "rejected") {
+          setError(
+            "Review preferences could not be refreshed. Your practice queue is still available.",
+          );
+          return;
         }
         setError("");
       }
@@ -131,6 +142,11 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
     };
   }, [lang]);
   const due = dueWatchItems(items, lang);
+  useEffect(() => {
+    if (selected && !items.some((candidate) => candidate.id === selected)) {
+      setSelected(null);
+    }
+  }, [items, selected]);
   const sessionDone =
     sessionStopped || (sessionEnd !== null && Date.now() >= sessionEnd);
   const item = selected
@@ -264,431 +280,517 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       setBusy(false);
     }
   }
-  const btn =
-    "rounded-lg border border-border bg-surface-2 px-4 py-2 text-text disabled:opacity-50";
+  const sessionSeconds =
+    sessionEnd === null || sessionDone
+      ? 0
+      : Math.max(0, Math.ceil((sessionEnd - Date.now()) / 1000));
+  const filteredItems = items.filter(
+    (candidate) =>
+      candidate.lang === lang &&
+      (filter === "all" ||
+        (filter === "archived"
+          ? candidate.dismissed
+          : !candidate.dismissed &&
+            (candidate.state ?? "scheduled") === filter)),
+  );
+  const groupedItems = useMemo(() => {
+    const shows = new Map<
+      string,
+      Map<string, { title: string; items: WatchReviewItem[] }>
+    >();
+    for (const candidate of filteredItems) {
+      const show = candidate.show || "Other watching";
+      const episodeKey = candidate.episodeId || candidate.episodeTitle;
+      if (!shows.has(show)) shows.set(show, new Map());
+      const episodes = shows.get(show)!;
+      if (!episodes.has(episodeKey)) {
+        episodes.set(episodeKey, {
+          title: candidate.episodeTitle || "Saved moments",
+          items: [],
+        });
+      }
+      episodes.get(episodeKey)!.items.push(candidate);
+    }
+    return [...shows.entries()]
+      .map(([show, episodes]) => ({
+        show,
+        episodes: [...episodes.entries()]
+          .map(([id, episode]) => ({ id, ...episode }))
+          .sort((left, right) =>
+            left.title.localeCompare(right.title, undefined, {
+              numeric: true,
+              sensitivity: "base",
+            }),
+          ),
+      }))
+      .sort((left, right) =>
+        left.show.localeCompare(right.show, undefined, {
+          numeric: true,
+          sensitivity: "base",
+        }),
+      );
+  }, [filteredItems]);
+  const statusLabel = (candidate: WatchReviewItem) => {
+    if (candidate.dismissed) return "Archived";
+    if (candidate.state === "candidate") return "Saved";
+    if (candidate.state === "bookmark") return "Bookmark";
+    return candidate.dueAtMs <= Date.now() ? "Ready" : "Reviewing";
+  };
+  const secondaryButton =
+    "rounded-xl border border-border bg-surface-2 px-4 py-2.5 text-sm font-medium text-text transition-colors hover:border-accent disabled:opacity-50";
+  const primaryButton =
+    "rounded-xl bg-accent px-5 py-3 font-semibold text-accent-ink transition-opacity hover:opacity-90 disabled:opacity-50";
   return (
-    <div className="mx-auto flex max-w-3xl flex-col gap-5 p-6">
-      <button className={`${btn} self-start`} onClick={onBack}>
-        Back to Review
-      </button>
-      <h1 className="text-2xl font-semibold">From your watching</h1>
-      <p className="text-muted">
-        Useful expressions and lines you paused over. {due.length} ready to
-        revisit.
-      </p>
-      <div className="flex flex-wrap gap-3">
+    <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-4 py-6 sm:px-8 sm:py-8">
+      <header className="flex flex-col gap-4">
         <button
-          className={btn}
-          onClick={() => {
-            setSessionEnd(Date.now() + 180000);
-            setSessionStopped(false);
-            setSelected(null);
-          }}
+          className="self-start text-sm font-medium text-muted hover:text-text"
+          onClick={onBack}
         >
-          Start a 3-minute session
+          ← Review
         </button>
-        {sessionEnd !== null && !sessionDone && (
-          <button className={btn} onClick={() => setSessionStopped(true)}>
-            Finish for now
-          </button>
-        )}
-        {sessionDone && (
-          <p role="status">
-            Session finished. Remaining reviews stay due; nothing is marked
-            complete automatically.
-          </p>
-        )}
-      </div>
-      <label className="flex gap-3 items-center">
-        New reviews per day (UTC)
-        <select
-          className={`savi-select ${btn}`}
-          value={dailyLimit}
-          disabled={busy}
-          onChange={async (e) => {
-            const value = Number(e.target.value);
-            setBusy(true);
-            try {
-              await api.putSetting("saviDailyAdmissions", value, Date.now());
-              setDailyLimit(value);
-            } catch (e) {
-              setError(String(e));
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
-          {[0, 1, 3, 5, 10, 20].map((n) => (
-            <option key={n} value={n}>
-              {n}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="flex items-center gap-3">
-        <input
-          type="checkbox"
-          checked={autoAdmit}
-          disabled={busy}
-          onChange={async () => {
-            setBusy(true);
-            try {
-              const r = await api.putSetting(
-                "saviAutoAdmit",
-                !autoAdmit,
-                Date.now(),
-              );
-              setAutoAdmit(r.value === true);
-            } catch (e) {
-              setError(String(e));
-            } finally {
-              setBusy(false);
-            }
-          }}
-        />
-        Automatically admit AI-selected candidates within my daily budget
-      </label>
-      <p className="text-sm text-muted">
-        AI suggestions wait as candidates unless automatic admission is enabled.
-        Saving a moment creates no review deadline. Admit the ones you want to
-        learn; new admissions pause when 20 moments are due.
-      </p>
-      <label className="flex items-center gap-3">
-        <input
-          type="checkbox"
-          checked={hoverEnabled}
-          disabled={busy || loading}
-          onChange={() => void toggleHover()}
-        />
-        Let AI select useful lines from paused hovers (1.5 seconds)
-      </label>
-      <p className="text-xs text-muted">
-        Requires the updated Savi browser extension. Saved lines appear here
-        after sync; dismiss any accidental saves.
-      </p>
-      <label className="flex items-center gap-3">
-        <input
-          type="checkbox"
-          checked={recordedHistoryComplete}
-          disabled={busy || loading}
-          onChange={async () => {
-            setBusy(true);
-            try {
-              const r = await api.putSetting(
-                "saviRecordedHistoryComplete",
-                !recordedHistoryComplete,
-                Date.now(),
-              );
-              setRecordedHistoryComplete(r.value === true);
-            } catch (e) {
-              setError(String(e));
-            } finally {
-              setBusy(false);
-            }
-          }}
-        />
-        Treat my Anki and Savi history as everything I know
-      </label>
-      <p className="text-xs text-muted">
-        Words absent from both histories count as new for AI recommendations.
-        This does not mark words unknown or automatically add reviews.
-      </p>
-      <div className="rounded-lg border border-border p-3">
-        <p className="text-sm">
-          Anki evidence: {ankiKnowledge.state === "syncing"
-            ? "refreshing…"
-            : ankiKnowledge.lastUpdatedMs
-              ? `${ankiKnowledge.entries.toLocaleString()} entries · updated ${new Date(ankiKnowledge.lastUpdatedMs).toLocaleString()}`
-              : "not refreshed in this app session"}
-        </p>
-        {ankiKnowledge.note && (
-          <p className="text-xs text-muted mt-1">{ankiKnowledge.note}</p>
-        )}
-        {ankiKnowledge.truncated && (
-          <p className="text-xs text-muted mt-1">
-            The strongest entries were kept within the snapshot safety limit.
-          </p>
-        )}
-        <button
-          className={`${btn} mt-3`}
-          disabled={ankiKnowledge.state === "syncing"}
-          onClick={() => void refreshAnkiKnowledge(lang, { force: true })}
-        >
-          Refresh Anki evidence
-        </button>
-      </div>
-      <details className="rounded-lg border border-border p-3">
-        <summary className="cursor-pointer">
-          Recent AI decisions ·{" "}
-          {
-            decisions.filter((d) => d.lang === lang && d.status === "pending")
-              .length
-          }{" "}
-          pending
-        </summary>
-        <p className="text-xs text-muted my-3">
-          Strong AI evaluates new hover candidates against your selected
-          knowledge baseline. These decisions never mark words known or unknown.
-        </p>
-        {decisions.filter((d) => d.lang === lang).length === 0 ? (
-          <p className="text-sm text-muted">
-            No hover candidates assessed yet.
-          </p>
-        ) : (
-          <ul className="flex flex-col gap-3">
-            {decisions
-              .filter((d) => d.lang === lang)
-              .map((d) => (
-                <li key={d.id} className="border-t border-border pt-3">
-                  <strong>
-                    {d.status === "saved"
-                      ? "Review candidate"
-                      : d.status === "skipped"
-                        ? "Skipped"
-                        : "Pending assessment"}
-                  </strong>
-                  <p lang={lang}>{d.lineText}</p>
-                  <p className="text-sm text-muted">{d.reason}</p>
-                  {d.model && <p className="text-xs text-muted">{d.model}</p>}
-                </li>
-              ))}
-          </ul>
-        )}
-      </details>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <h1 className="text-3xl font-semibold tracking-tight">
+              From your watching
+            </h1>
+            <p className="mt-2 text-muted">
+              Listen to a moment, recall it, then check your understanding.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 self-start rounded-full border border-border bg-surface px-4 py-2 text-sm">
+            <span className="h-2 w-2 rounded-full bg-accent" />
+            <strong>{due.length}</strong>
+            <span className="text-muted">ready now</span>
+          </div>
+        </div>
+      </header>
+
       {error && (
-        <p role="alert">
-          {error}{" "}
-          <button className={btn} onClick={() => void load()}>
-            Retry
+        <div
+          role="alert"
+          className="flex flex-col gap-3 rounded-xl border border-warning bg-surface px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between"
+        >
+          <span>{error}</span>
+          <button className={secondaryButton} onClick={() => void load()}>
+            Try again
           </button>
-        </p>
+        </div>
       )}
-      {loading ? (
-        <p>Loading saved lines…</p>
-      ) : item ? (
-        <article ref={reviewCard} tabIndex={-1} className="flex flex-col gap-5 rounded-xl border border-border bg-surface p-6">
-          <p className="text-sm text-muted">
-            {item.show || "Your watching"} · {item.episodeTitle} ·{" "}
-            {item.kind === "hover"
-              ? "Saved from a paused hover"
-              : item.kind === "refresh"
-                ? "Brush up"
-                : "Pick up"}
-          </p>
-          <h2 className="text-2xl">
-            {item.learningKind === "listening" && !revealed
-              ? "What did you hear?"
-              : item.focus || "What does this line mean?"}
-          </h2>
-          <button className={`${btn} self-start`} onClick={() => void play()}>
-            Replay episode line
-          </button>
-          {audioMessage && <p className="text-sm text-muted">{audioMessage}</p>}
-          {!revealed ? (
-            <>
-              <p>
-                Listen, recall the meaning, then reveal the line and
-                explanation.
-              </p>
+
+      <section className="overflow-hidden rounded-2xl border border-border bg-surface shadow-sm">
+        <div className="flex flex-col gap-3 border-b border-border bg-surface-2 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-3">
+            <span className="text-sm font-semibold">Today’s practice</span>
+            {sessionEnd !== null && !sessionDone && (
+              <span className="rounded-full bg-accent-dim px-3 py-1 text-xs font-semibold text-accent">
+                {Math.floor(sessionSeconds / 60)}:{String(sessionSeconds % 60).padStart(2, "0")}
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {sessionEnd === null || sessionDone ? (
               <button
-                className={btn}
-                disabled={busy}
-                onClick={() => void reveal()}
+                className={secondaryButton}
+                onClick={() => {
+                  setSessionEnd(Date.now() + 180000);
+                  setSessionStopped(false);
+                  setSelected(null);
+                }}
               >
-                Reveal line & meaning
+                Start 3-minute session
               </button>
-            </>
-          ) : (
-            <>
-              <p lang={item.lang} className="text-xl leading-relaxed">
-                {item.lineText}
+            ) : (
+              <button
+                className={secondaryButton}
+                onClick={() => setSessionStopped(true)}
+              >
+                Finish session
+              </button>
+            )}
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="p-8 text-center text-muted">Loading your next moment…</div>
+        ) : item ? (
+          <article
+            ref={reviewCard}
+            tabIndex={-1}
+            className="flex flex-col gap-6 p-5 outline-none sm:p-8"
+          >
+            <div className="flex flex-wrap items-center gap-2 text-xs font-medium">
+              <span className="rounded-full bg-accent-dim px-3 py-1 text-accent">
+                {item.kind === "hover"
+                  ? "Paused moment"
+                  : item.kind === "refresh"
+                    ? "Brush up"
+                    : "Pick up"}
+              </span>
+              <span className="text-muted">{item.show || "Your watching"}</span>
+              {item.episodeTitle && (
+                <>
+                  <span aria-hidden="true" className="text-muted">·</span>
+                  <span className="text-muted">{item.episodeTitle}</span>
+                </>
+              )}
+            </div>
+
+            <div className="flex flex-col gap-3">
+              <p className="text-sm font-medium uppercase tracking-widest text-muted">
+                {item.learningKind === "listening" ? "Listen" : "Recall"}
               </p>
-              <p className="leading-relaxed">
-                {item.meaning || translation || (busy ? "Translating…" : "")}
-              </p>
-              {!item.meaning && translation && (
-                <p className="text-xs text-muted">
-                  Machine translation; check it against the scene.
+              <h2 className="text-2xl font-semibold leading-snug sm:text-3xl">
+                {item.learningKind === "listening" && !revealed
+                  ? "What did you hear?"
+                  : item.focus || "What does this line mean?"}
+              </h2>
+            </div>
+
+            <button className={`${primaryButton} w-full sm:w-fit`} onClick={() => void play()}>
+              ▶ Play episode audio
+            </button>
+            {audioMessage && (
+              <p role="status" className="text-sm text-muted">{audioMessage}</p>
+            )}
+
+            {!revealed ? (
+              <div className="flex flex-col gap-4 border-t border-border pt-6">
+                <p className="text-sm text-muted">
+                  Say the meaning to yourself before checking the answer.
                 </p>
-              )}
-              {item.reason && (
-                <p className="text-sm text-muted">{item.reason}</p>
-              )}
-              {(item.state ?? "scheduled") === "scheduled" &&
-                !item.dismissed && (
-                  <div className="flex flex-wrap gap-3">
+                <button
+                  className={`${secondaryButton} w-full py-3.5 text-base`}
+                  disabled={busy}
+                  onClick={() => void reveal()}
+                >
+                  Show answer
+                </button>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-5 border-t border-border pt-6">
+                <div className="rounded-xl bg-surface-2 p-5">
+                  <p lang={item.lang} className="text-2xl font-medium leading-relaxed">
+                    {item.lineText}
+                  </p>
+                  <p className="mt-3 leading-relaxed text-muted">
+                    {item.meaning || translation || (busy ? "Translating…" : "")}
+                  </p>
+                  {!item.meaning && translation && (
+                    <p className="mt-3 text-xs text-muted">
+                      Machine translation — use the scene to confirm the nuance.
+                    </p>
+                  )}
+                </div>
+                {item.reason && (
+                  <details className="text-sm">
+                    <summary className="cursor-pointer font-medium text-muted hover:text-text">
+                      Why Savi picked this
+                    </summary>
+                    <p className="mt-3 leading-relaxed text-muted">{item.reason}</p>
+                  </details>
+                )}
+                {(item.state ?? "scheduled") === "scheduled" && !item.dismissed && (
+                  <div className="grid gap-3 sm:grid-cols-2">
                     <button
-                      className={btn}
+                      className={secondaryButton}
                       disabled={busy}
                       onClick={() => void rate("again")}
                     >
-                      Again · 10 minutes
+                      Review again soon
+                      <span className="mt-1 block text-xs font-normal text-muted">About 10 minutes</span>
                     </button>
                     <button
-                      className={btn}
+                      className={primaryButton}
                       disabled={busy}
                       onClick={() => void rate("good")}
                     >
-                      Got it · adaptive interval
+                      I remembered it
+                      <span className="mt-1 block text-xs font-normal opacity-80">Savi chooses the next interval</span>
                     </button>
                   </div>
                 )}
-            </>
-          )}
-          <div className="flex flex-wrap gap-2">
-            {(item.state ?? "scheduled") !== "scheduled" && (
-              <button
-                className={btn}
-                disabled={busy}
-                onClick={() => void rate("admit")}
-              >
-                Add to review
-              </button>
+                {(item.state ?? "scheduled") !== "scheduled" && !item.dismissed && (
+                  <button
+                    className={`${primaryButton} w-full`}
+                    disabled={busy}
+                    onClick={() => void rate("admit")}
+                  >
+                    Add this moment to review
+                  </button>
+                )}
+              </div>
             )}
-            {item.state !== "bookmark" && (
-              <button
-                className={btn}
-                disabled={busy}
-                onClick={() => void rate("bookmark")}
-              >
-                Keep as bookmark
-              </button>
-            )}
-            <button
-              className={btn}
+
+            <details className="border-t border-border pt-5">
+              <summary className="cursor-pointer text-sm font-medium text-muted hover:text-text">
+                More options
+              </summary>
+              <div className="mt-4 flex flex-col gap-4">
+                <div className="flex flex-wrap gap-2">
+                  {item.state !== "bookmark" && (
+                    <button className={secondaryButton} disabled={busy} onClick={() => void rate("bookmark")}>
+                      Save as bookmark
+                    </button>
+                  )}
+                  <button className={secondaryButton} disabled={busy} onClick={() => void rate("listening")}>
+                    I knew it, but missed the sound
+                  </button>
+                  <button className={secondaryButton} disabled={busy} onClick={() => void rate("already_known")}>
+                    I already know this
+                  </button>
+                  <button className={secondaryButton} disabled={busy} onClick={() => void rate("interesting")}>
+                    Interesting, not for study
+                  </button>
+                  <button className={secondaryButton} disabled={busy} onClick={() => void rate("too_hard")}>
+                    Too hard for now
+                  </button>
+                  <button className={secondaryButton} disabled={busy} onClick={() => void rate(item.dismissed ? "restore" : "dismiss")}>
+                    {item.dismissed ? "Restore item" : "Archive item"}
+                  </button>
+                </div>
+                {item.feedback && (
+                  <p className="text-sm text-muted">
+                    Your last choice: {item.feedback.replace(/_/g, " ")}
+                  </p>
+                )}
+                {item.context?.length ? (
+                  <details className="rounded-xl border border-border p-4">
+                    <summary className="cursor-pointer font-medium">Scene context</summary>
+                    <div className="mt-3 flex flex-col gap-2 text-muted">
+                      {item.context.map((line, index) => (
+                        <p key={index} lang={lang}>{line}</p>
+                      ))}
+                    </div>
+                  </details>
+                ) : null}
+              </div>
+            </details>
+          </article>
+        ) : (
+          <div className="flex flex-col items-center gap-3 p-10 text-center">
+            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-accent-dim text-xl text-accent">✓</div>
+            <h2 className="text-xl font-semibold">
+              {sessionDone ? "Session complete" : "You’re caught up"}
+            </h2>
+            <p className="max-w-md text-muted">
+              Your saved moments are still in the collection below. Savi will bring them back when they are due.
+            </p>
+          </div>
+        )}
+      </section>
+
+      <details className="rounded-2xl border border-border bg-surface">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-4 p-5 marker:hidden">
+          <div>
+            <h2 className="font-semibold">Review preferences</h2>
+            <p className="mt-1 text-sm text-muted">
+              Daily limit, AI selection, and learning evidence
+            </p>
+          </div>
+          <span aria-hidden="true" className="text-muted">⌄</span>
+        </summary>
+        <div className="flex flex-col gap-6 border-t border-border p-5">
+          <label className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <span>
+              <strong className="block text-sm">New items per day</strong>
+              <span className="text-xs text-muted">How many AI picks may enter your queue each day</span>
+            </span>
+            <select
+              aria-label="New items per day"
+              className={`savi-select ${secondaryButton}`}
+              value={dailyLimit}
               disabled={busy}
-              onClick={() => void rate("listening")}
+              onChange={async (event) => {
+                const value = Number(event.target.value);
+                setBusy(true);
+                try {
+                  await api.putSetting("saviDailyAdmissions", value, Date.now());
+                  setDailyLimit(value);
+                } catch (cause) {
+                  setError(String(cause));
+                } finally {
+                  setBusy(false);
+                }
+              }}
             >
-              I know the meaning, but missed the sound
+              {[0, 1, 3, 5, 10, 20].map((number) => (
+                <option key={number} value={number}>{number}</option>
+              ))}
+            </select>
+          </label>
+          <label className="flex items-start gap-3">
+            <input
+              className="mt-1"
+              type="checkbox"
+              checked={autoAdmit}
+              disabled={busy}
+              onChange={async () => {
+                setBusy(true);
+                try {
+                  const result = await api.putSetting("saviAutoAdmit", !autoAdmit, Date.now());
+                  setAutoAdmit(result.value === true);
+                } catch (cause) {
+                  setError(String(cause));
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            />
+            <span>
+              <strong className="block text-sm">Automatically add strong AI picks</strong>
+              <span className="text-xs text-muted">Adds candidates within your daily limit; everything else stays saved for you to choose.</span>
+            </span>
+          </label>
+          <label className="flex items-start gap-3">
+            <input className="mt-1" type="checkbox" checked={hoverEnabled} disabled={busy || loading} onChange={() => void toggleHover()} />
+            <span>
+              <strong className="block text-sm">Learn from paused subtitle hovers</strong>
+              <span className="text-xs text-muted">After 1.5 seconds, AI can save useful lines from the browser extension.</span>
+            </span>
+          </label>
+          <label className="flex items-start gap-3">
+            <input
+              className="mt-1"
+              type="checkbox"
+              checked={recordedHistoryComplete}
+              disabled={busy || loading}
+              onChange={async () => {
+                setBusy(true);
+                try {
+                  const result = await api.putSetting("saviRecordedHistoryComplete", !recordedHistoryComplete, Date.now());
+                  setRecordedHistoryComplete(result.value === true);
+                } catch (cause) {
+                  setError(String(cause));
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            />
+            <span>
+              <strong className="block text-sm">Use Anki and Savi as my complete knowledge baseline</strong>
+              <span className="text-xs text-muted">Words absent from both histories count as new when AI evaluates a line.</span>
+            </span>
+          </label>
+          <div className="rounded-xl bg-surface-2 p-4">
+            <p className="text-sm font-medium">
+              Anki evidence · {ankiKnowledge.state === "syncing"
+                ? "refreshing…"
+                : ankiKnowledge.lastUpdatedMs
+                  ? `${ankiKnowledge.entries.toLocaleString()} entries`
+                  : "not refreshed"}
+            </p>
+            {ankiKnowledge.lastUpdatedMs && (
+              <p className="mt-1 text-xs text-muted">Updated {new Date(ankiKnowledge.lastUpdatedMs).toLocaleString()}</p>
+            )}
+            {ankiKnowledge.note && <p className="mt-2 text-xs text-muted">{ankiKnowledge.note}</p>}
+            {ankiKnowledge.truncated && <p className="mt-2 text-xs text-muted">The strongest entries were kept within the snapshot limit.</p>}
+            <button className={`${secondaryButton} mt-3`} disabled={ankiKnowledge.state === "syncing"} onClick={() => void refreshAnkiKnowledge(lang, { force: true })}>
+              Refresh Anki evidence
             </button>
           </div>
-          <details>
-            <summary>Adjust this learning choice</summary>
-            <div className="flex flex-wrap gap-2 mt-3">
-              <button
-                className={btn}
-                disabled={busy}
-                onClick={() => void rate("already_known")}
-              >
-                I already know this learning point
-              </button>
-              <button
-                className={btn}
-                disabled={busy}
-                onClick={() => void rate("interesting")}
-              >
-                Interesting, but not for study
-              </button>
-              <button
-                className={btn}
-                disabled={busy}
-                onClick={() => void rate("too_hard")}
-              >
-                Too hard for now
+          <details className="rounded-xl border border-border p-4">
+            <summary className="cursor-pointer text-sm font-medium">
+              AI activity · {decisions.filter((decision) => decision.lang === lang && decision.status === "pending").length} pending
+            </summary>
+            <p className="my-3 text-xs text-muted">Recent subtitle-hover decisions and the evidence behind them.</p>
+            {decisions.filter((decision) => decision.lang === lang).length === 0 ? (
+              <p className="text-sm text-muted">No hover candidates assessed yet.</p>
+            ) : (
+              <ul className="flex flex-col gap-3">
+                {decisions.filter((decision) => decision.lang === lang).map((decision) => (
+                  <li key={decision.id} className="border-t border-border pt-3">
+                    <strong className="text-sm">
+                      {decision.status === "saved" ? "Saved" : decision.status === "skipped" ? "Skipped" : "Pending"}
+                    </strong>
+                    <p lang={lang}>{decision.lineText}</p>
+                    <p className="text-sm text-muted">{decision.reason}</p>
+                    {decision.model && <p className="text-xs text-muted">{decision.model}</p>}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </details>
+        </div>
+      </details>
+
+      <section className="rounded-2xl border border-border bg-surface">
+        <button
+          className="flex w-full items-center justify-between gap-4 p-5 text-left"
+          aria-expanded={showAll}
+          onClick={() => setShowAll(!showAll)}
+        >
+          <span>
+            <span className="block font-semibold">Saved from watching</span>
+            <span className="mt-1 block text-sm text-muted">{items.filter((candidate) => candidate.lang === lang).length} moments, grouped by show and episode</span>
+          </span>
+          <span aria-hidden="true" className="text-muted">{showAll ? "⌃" : "⌄"}</span>
+        </button>
+        {showAll && (
+          <div className="flex flex-col gap-5 border-t border-border p-5">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <label className="flex items-center gap-3 text-sm">
+                Show
+                <select className={`savi-select ${secondaryButton}`} value={filter} onChange={(event) => setFilter(event.target.value)}>
+                  <option value="all">Everything</option>
+                  <option value="scheduled">In review</option>
+                  <option value="candidate">Saved candidates</option>
+                  <option value="bookmark">Bookmarks</option>
+                  <option value="archived">Archived</option>
+                </select>
+              </label>
+              <button className={secondaryButton} disabled={busy || loading} onClick={() => void load()}>
+                Sync now
               </button>
             </div>
-            <p className="text-xs text-muted">
-              This changes this moment's review status, not your word knowledge
-              or Anki cards.
-            </p>
-          </details>
-          {item.feedback && (
-            <p className="text-sm text-muted">
-              Your feedback: {item.feedback.replace(/_/g, " ")}
-            </p>
-          )}
-          {item.context?.length ? (
-            <details>
-              <summary>Scene context</summary>
-              {item.context.map((line, i) => (
-                <p key={i} lang={lang}>
-                  {line}
-                </p>
-              ))}
-            </details>
-          ) : null}
-          <button
-            className={`${btn} self-start`}
-            disabled={busy}
-            onClick={() => void rate(item.dismissed ? "restore" : "dismiss")}
-          >
-            {item.dismissed ? "Restore item" : "Archive this item"}
-          </button>
-          <p className="text-xs text-muted">
-            These revisit choices do not mark the words in the sentence known or
-            unknown.
-          </p>
-        </article>
-      ) : (
-        <p>No lines due right now. Saved lines remain in your collection.</p>
-      )}
-      <button
-        className={btn}
-        disabled={busy || loading}
-        onClick={() => void load()}
-      >
-        Refresh saved lines
-      </button>
-      <button className={btn} onClick={() => setShowAll(!showAll)}>
-        {showAll ? "Hide saved items" : "Browse saved items"}
-      </button>
-      {showAll && (
-        <label>
-          Show{" "}
-          <select
-            className={`savi-select ${btn}`}
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-          >
-            {["all", "candidate", "bookmark", "scheduled", "archived"].map(
-              (f) => (
-                <option key={f} value={f}>
-                  {f}
-                </option>
-              ),
+            {groupedItems.length === 0 ? (
+              <p className="py-4 text-center text-muted">No moments match this filter.</p>
+            ) : (
+              <div className="flex flex-col gap-4">
+                {groupedItems.map((show) => (
+                  <div key={show.show} className="overflow-hidden rounded-xl border border-border">
+                    <div className="flex items-center justify-between bg-surface-2 px-4 py-3">
+                      <h3 className="font-semibold">{show.show}</h3>
+                      <span className="text-xs text-muted">
+                        {show.episodes.reduce((total, episode) => total + episode.items.length, 0)} moments
+                      </span>
+                    </div>
+                    <div className="divide-y divide-border">
+                      {show.episodes.map((episode) => (
+                        <details key={episode.id}>
+                          <summary className="flex cursor-pointer list-none items-center justify-between gap-4 px-4 py-3 marker:hidden hover:bg-surface-2">
+                            <span className="text-sm font-medium">{episode.title}</span>
+                            <span className="text-xs text-muted">
+                              {episode.items.length} {episode.items.length === 1 ? "item" : "items"} · open
+                            </span>
+                          </summary>
+                          <ul className="flex flex-col gap-2 border-t border-border bg-bg p-3">
+                            {episode.items.map((candidate) => (
+                              <li key={candidate.id}>
+                                <button
+                                  className="flex w-full items-start justify-between gap-4 rounded-lg border border-transparent px-3 py-3 text-left hover:border-border hover:bg-surface"
+                                  disabled={busy}
+                                  onClick={() => setSelected(candidate.id)}
+                                >
+                                  <span>
+                                    <span className="block font-medium">{candidate.focus || candidate.lineText}</span>
+                                    <span lang={candidate.lang} className="mt-1 line-clamp-2 block text-sm text-muted">{candidate.lineText}</span>
+                                  </span>
+                                  <span className="shrink-0 rounded-full bg-surface-2 px-2.5 py-1 text-xs text-muted">{statusLabel(candidate)}</span>
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        </details>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
             )}
-          </select>
-        </label>
-      )}
-      {showAll && (
-        <ul className="flex flex-col gap-2">
-          {items
-            .filter(
-              (i) =>
-                i.lang === lang &&
-                (filter === "all" ||
-                  (filter === "archived"
-                    ? i.dismissed
-                    : !i.dismissed && (i.state ?? "scheduled") === filter)),
-            )
-            .map((i) => (
-              <li key={i.id}>
-                <button
-                  className={`${btn} w-full text-left`}
-                  disabled={busy}
-                  onClick={() => {
-                    setSelected(i.id);
-                    reviewCard.current?.scrollIntoView({ block: "start" });
-                    reviewCard.current?.focus({ preventScroll: true });
-                  }}
-                >
-                  {i.focus || i.lineText} ·{" "}
-                  {i.dismissed ? "archived" : (i.state ?? "scheduled")}
-                  <span className="block text-xs text-muted">
-                    {i.show} ·{" "}
-                    {i.dismissed
-                      ? "Archived"
-                      : (i.state ?? "scheduled") !== "scheduled"
-                        ? "Saved for later · no deadline"
-                        : i.dueAtMs > Date.now()
-                          ? `Revisit ${new Date(i.dueAtMs).toLocaleString()}`
-                          : "Ready"}
-                  </span>
-                </button>
-              </li>
-            ))}
-        </ul>
-      )}
+          </div>
+        )}
+      </section>
     </div>
   );
 }
