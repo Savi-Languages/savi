@@ -41,6 +41,9 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   const [dailyLimit, setDailyLimit] = useState(3);
   const [sessionEnd, setSessionEnd] = useState<number | null>(null);
   const [sessionStopped, setSessionStopped] = useState(false);
+  const [sessionReviewed, setSessionReviewed] = useState(0);
+  const [sessionAgain, setSessionAgain] = useState(0);
+  const [audioState, setAudioState] = useState<"idle" | "loading" | "playing">("idle");
   const audioRevoke = useRef<(() => void) | undefined>(undefined);
   const pendingAction = useRef<{
     item: string;
@@ -50,6 +53,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   const [showAll, setShowAll] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const reviewCard = useRef<HTMLElement | null>(null);
+  const practicePanel = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (selected) {
       reviewCard.current?.scrollIntoView({ block: "start" });
@@ -147,8 +151,9 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       setSelected(null);
     }
   }, [items, selected]);
-  const sessionDone =
-    sessionStopped || (sessionEnd !== null && Date.now() >= sessionEnd);
+  const sessionExpired = sessionEnd !== null && Date.now() >= sessionEnd;
+  // The timer is a stopping cue, not a deadline that takes away the answer.
+  const sessionDone = sessionStopped || (sessionEnd !== null && !loading && due.length === 0 && !selected);
   const item = selected
     ? items.find((i) => i.id === selected)
     : sessionDone
@@ -160,12 +165,22 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
     setRevealed(false);
     setTranslation("");
     setAudioMessage("");
+    setAudioState("idle");
     player.current?.pause();
-  }, [item?.id]);
+    if (item && sessionEnd !== null) {
+      practicePanel.current?.scrollIntoView({ block: "start" });
+      reviewCard.current?.focus({ preventScroll: true });
+    }
+  }, [item?.id, sessionEnd]);
   async function play() {
     if (!item) return;
+    if (audioState === "playing") {
+      player.current?.pause();
+      return;
+    }
     const generation = ++playGeneration.current;
     setAudioMessage("");
+    setAudioState("loading");
     try {
       const clip = await reviewAudio(item);
       if (!alive.current || generation !== playGeneration.current) {
@@ -173,6 +188,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         return;
       }
       if (!clip) {
+        setAudioState("idle");
         setAudioMessage(
           "This line has no saved audio on this device. You can still review its text.",
         );
@@ -183,6 +199,10 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       audioRevoke.current = clip.revoke;
       const audio = new Audio(clip.url);
       player.current = audio;
+      const active = () => alive.current && generation === playGeneration.current;
+      audio.addEventListener("playing", () => { if (active()) setAudioState("playing"); });
+      audio.addEventListener("pause", () => { if (active()) setAudioState("idle"); });
+      audio.addEventListener("ended", () => { if (active()) setAudioState("idle"); });
       audio.addEventListener(
         "loadedmetadata",
         () => {
@@ -193,20 +213,26 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
           audio.currentTime = clip.startMs / 1000;
           void audio
             .play()
-            .catch(() =>
-              setAudioMessage("Audio could not play. Try Replay again."),
-            );
+            .catch(() => {
+              if (!active()) return;
+              setAudioState("idle");
+              setAudioMessage("Audio could not play. Try Play episode audio again.");
+            });
         },
         { once: true },
       );
       audio.addEventListener("timeupdate", () => {
         if (audio.currentTime >= clip.endMs / 1000) audio.pause();
       });
-      audio.addEventListener("error", () =>
-        setAudioMessage("Audio is unavailable. Your review item is saved."),
-      );
+      audio.addEventListener("error", () => {
+        if (!active()) return;
+        setAudioState("idle");
+        setAudioMessage("Audio is unavailable. Your review item is saved.");
+      });
       audio.load();
     } catch {
+      if (!alive.current || generation !== playGeneration.current) return;
+      setAudioState("idle");
       setAudioMessage("Audio is unavailable. Your review item is saved.");
     }
   }
@@ -235,7 +261,14 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
           ? old.map((i) => (i.id === updated.id ? updated : i))
           : [...old, updated],
       );
-      if (["again", "hard", "good", "easy"].includes(rating)) setSelected(null);
+      if (["again", "hard", "good", "easy"].includes(rating)) {
+        setSelected(null);
+        if (sessionEnd !== null && !sessionStopped) {
+          setSessionReviewed((count) => count + 1);
+          if (rating === "again") setSessionAgain((count) => count + 1);
+          if (Date.now() >= sessionEnd) setSessionStopped(true);
+        }
+      }
       else setSelected(updated.id);
       setRevealed(false);
       player.current?.pause();
@@ -378,10 +411,13 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         </div>
       )}
 
-      <section className="overflow-hidden rounded-2xl border border-border bg-surface shadow-sm">
-        <div className="flex flex-col gap-3 border-b border-border bg-surface-2 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+      <section ref={practicePanel} className="scroll-mt-4 overflow-hidden rounded-2xl border border-border bg-surface shadow-sm">
+        <div className="flex flex-col gap-3 border-b border-border bg-surface-2 px-5 py-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
             <span className="text-sm font-semibold">Today’s practice</span>
+            {sessionEnd !== null && (
+              <span className="text-sm text-muted" role="status">{sessionReviewed} reviewed</span>
+            )}
             {sessionEnd !== null && !sessionDone && (
               <span className="rounded-full bg-accent-dim px-3 py-1 text-xs font-semibold text-accent">
                 {Math.floor(sessionSeconds / 60)}:{String(sessionSeconds % 60).padStart(2, "0")}
@@ -392,9 +428,12 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
             {sessionEnd === null || sessionDone ? (
               <button
                 className={secondaryButton}
+                disabled={loading || busy || due.length === 0}
                 onClick={() => {
                   setSessionEnd(Date.now() + 180000);
                   setSessionStopped(false);
+                  setSessionReviewed(0);
+                  setSessionAgain(0);
                   setSelected(null);
                 }}
               >
@@ -403,21 +442,28 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
             ) : (
               <button
                 className={secondaryButton}
-                onClick={() => setSessionStopped(true)}
+                disabled={busy}
+                onClick={() => { setSelected(null); setSessionStopped(true); }}
               >
                 Finish session
               </button>
             )}
           </div>
         </div>
+        {sessionExpired && !sessionDone && (
+          <p role="status" className="border-b border-border bg-accent-dim px-5 py-3 text-sm text-accent">
+            Three minutes are up. Finish this moment, or end the session now.
+          </p>
+        )}
 
         {loading ? (
           <div className="p-8 text-center text-muted">Loading your next moment…</div>
         ) : item ? (
           <article
+            key={item.id}
             ref={reviewCard}
             tabIndex={-1}
-            className="flex flex-col gap-6 p-5 outline-none sm:p-8"
+            className="flex scroll-mt-4 flex-col gap-4 p-5 outline-none sm:p-6"
           >
             <div className="flex flex-wrap items-center gap-2 text-xs font-medium">
               <span className="rounded-full bg-accent-dim px-3 py-1 text-accent">
@@ -436,10 +482,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
               )}
             </div>
 
-            <div className="flex flex-col gap-3">
-              <p className="text-sm font-medium uppercase tracking-widest text-muted">
-                {item.learningKind === "listening" ? "Listen" : "Recall"}
-              </p>
+            <div className="flex flex-col gap-2">
               <h2 className="text-2xl font-semibold leading-snug sm:text-3xl">
                 {item.learningKind === "listening" && !revealed
                   ? "What did you hear?"
@@ -447,15 +490,15 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
               </h2>
             </div>
 
-            <button className={`${primaryButton} w-full sm:w-fit`} onClick={() => void play()}>
-              ▶ Play episode audio
+            <button className={`${primaryButton} w-full sm:w-fit`} disabled={audioState === "loading"} onClick={() => void play()}>
+              {audioState === "loading" ? "Loading audio…" : audioState === "playing" ? "Pause audio" : "▶ Play episode audio"}
             </button>
             {audioMessage && (
               <p role="status" className="text-sm text-muted">{audioMessage}</p>
             )}
 
             {!revealed ? (
-              <div className="flex flex-col gap-4 border-t border-border pt-6">
+              <div className="flex flex-col gap-3 border-t border-border pt-4">
                 <p className="text-sm text-muted">
                   Say the meaning to yourself before checking the answer.
                 </p>
@@ -468,8 +511,8 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                 </button>
               </div>
             ) : (
-              <div className="flex flex-col gap-5 border-t border-border pt-6">
-                <div className="rounded-xl bg-surface-2 p-5">
+              <div className="flex flex-col gap-4 border-t border-border pt-4">
+                <div className="rounded-xl bg-surface-2 p-4">
                   <p lang={item.lang} className="text-2xl font-medium leading-relaxed">
                     {item.lineText}
                   </p>
@@ -482,14 +525,6 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                     </p>
                   )}
                 </div>
-                {item.reason && (
-                  <details className="text-sm">
-                    <summary className="cursor-pointer font-medium text-muted hover:text-text">
-                      Why Savi picked this
-                    </summary>
-                    <p className="mt-3 leading-relaxed text-muted">{item.reason}</p>
-                  </details>
-                )}
                 {(item.state ?? "scheduled") === "scheduled" && !item.dismissed && (
                   <div className="grid gap-3 sm:grid-cols-2">
                     <button
@@ -518,6 +553,14 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                   >
                     Add this moment to review
                   </button>
+                )}
+                {item.reason && (
+                  <details className="text-sm">
+                    <summary className="cursor-pointer font-medium text-muted hover:text-text">
+                      Why Savi picked this
+                    </summary>
+                    <p className="mt-3 leading-relaxed text-muted">{item.reason}</p>
+                  </details>
                 )}
               </div>
             )}
@@ -574,8 +617,15 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
               {sessionDone ? "Session complete" : "You’re caught up"}
             </h2>
             <p className="max-w-md text-muted">
-              Your saved moments are still in the collection below. Savi will bring them back when they are due.
+              {sessionDone
+                ? `You reviewed ${sessionReviewed} ${sessionReviewed === 1 ? "moment" : "moments"}${sessionAgain ? `, with ${sessionAgain} to revisit soon` : ""}. ${due.length} still ready whenever you want to continue.`
+                : "Your saved moments are still in the collection below. Savi will bring them back when they are due."}
             </p>
+            {sessionDone && due.length > 0 && (
+              <button className={secondaryButton} onClick={() => { setSessionEnd(null); setSessionStopped(false); setSelected(null); }}>
+                Continue without a timer
+              </button>
+            )}
           </div>
         )}
       </section>
