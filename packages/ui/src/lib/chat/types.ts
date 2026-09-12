@@ -57,8 +57,15 @@ export interface SceneBrief {
   goal: string;
   cast: PersonaSheet[];
   beats: PlannedBeat[];
-  /** The lemmas the planner actually committed to weaving in. */
+  /** The lemmas the beats pull for — the planner's priority. Their COUNT is
+   *  the scene's ambition (see `Coverage.quota`); their membership is no
+   *  longer a commitment the scene has to keep. */
   targets: string[];
+  /** Due lemmas the planner judged could plausibly come up in THIS situation:
+   *  wider than any beat's pull, far narrower than the pool it chose from.
+   *  Handed to characters as a vocabulary to prefer — never a list to work
+   *  through — and any of them landing counts. */
+  lexicon: string[];
   /** The opening situation handed to the learner. */
   opening: string;
 }
@@ -120,7 +127,17 @@ export interface Cast {
 
 /** Who has used each planned lemma so far. */
 export interface Coverage {
-  planned: string[];
+  /** Every lemma a hit can count against: the brief's targets first (the
+   *  planner's priority), then the rest of its lexicon. */
+  lexicon: string[];
+  /** Distinct hits that complete the scene.
+   *
+   *  This used to be a LIST — six specific words, picked before a line of
+   *  dialogue existed, all of which had to land. Any one that turned out not
+   *  to fit held the scene open owing a word no utterance could pay. The
+   *  count was the planner's honest judgement of how much this scene can
+   *  carry; the membership was a guess. Only the count survives. */
+  quota: number;
   /** lemma → whether the NPC said it or the learner produced it. Player use
    *  outranks NPC use: being shown a word is not the same as reaching for it. */
   surfaced: Record<string, "npc" | "player">;

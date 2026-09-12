@@ -6,10 +6,10 @@ import {
   coverageRatio,
   covered,
   noteSurfaced,
+  OFFERED_LIMIT,
   remaining,
   startCoverage,
   steerFor,
-  STEER_LIMIT,
 } from "./coverage";
 import type { SceneBrief } from "./types";
 
@@ -24,14 +24,30 @@ const brief: SceneBrief = {
     { intent: "two", pull: ["facturar", "mostrador"] },
   ],
   targets: ["Maleta", "facturar", "mostrador"],
+  // Wider than the targets: words that belong at the counter, none of them
+  // promised individually.
+  lexicon: ["maleta", "facturar", "mostrador", "pasaporte", "vuelo", "puerta"],
 };
 
 const w = (word: string, lemma?: string): GlossWord => ({ word, lemma });
 
 describe("coverage", () => {
-  it("normalises planned lemmas to lowercase and dedupes", () => {
-    const cov = startCoverage({ ...brief, targets: ["Maleta", "maleta", "facturar"] });
-    expect(cov.planned.sort()).toEqual(["facturar", "maleta"]);
+  it("puts the targets first, then the rest of the lexicon, lowercased and deduped", () => {
+    const cov = startCoverage(brief);
+    expect(cov.lexicon).toEqual(["maleta", "facturar", "mostrador", "pasaporte", "vuelo", "puerta"]);
+  });
+
+  it("sets the quota to the number of words the planner wrote beats around", () => {
+    // The old commitment's SIZE — six specific words all had to land — kept
+    // as the scene's ambition; its membership dropped. Any lexicon word can
+    // pay toward it.
+    expect(startCoverage(brief).quota).toBe(3);
+  });
+
+  it("never asks for more hits than there are words to hit", () => {
+    const cov = startCoverage({ ...brief, targets: ["a", "b", "c"], lexicon: [] });
+    expect(cov.quota).toBe(3);
+    expect(cov.lexicon).toEqual(["a", "b", "c"]);
   });
 
   it("credits a CONJUGATED surface via its lemma", () => {
@@ -47,7 +63,14 @@ describe("coverage", () => {
     expect(covered(cov)).toEqual(["maleta"]);
   });
 
-  it("ignores words the scene never planned for", () => {
+  it("counts a lexicon word that no beat pulled for", () => {
+    // The point of the lexicon: a due word that fit the line the character
+    // was writing anyway counts, whether or not the plan reached for it.
+    const cov = noteSurfaced(startCoverage(brief), [w("pasaporte")], "npc");
+    expect(covered(cov)).toEqual(["pasaporte"]);
+  });
+
+  it("ignores words outside the lexicon", () => {
     const cov = noteSurfaced(startCoverage(brief), [w("berenjena")], "npc");
     expect(covered(cov)).toEqual([]);
   });
@@ -63,58 +86,75 @@ describe("coverage", () => {
     expect(cov.surfaced.maleta).toBe("player");
   });
 
-  it("tracks remaining and the ratio", () => {
+  it("measures the ratio against the quota, not the lexicon", () => {
     let cov = startCoverage(brief);
     expect(coverageRatio(cov)).toBe(0);
-    cov = noteSurfaced(cov, [w("maleta")], "npc");
-    expect(remaining(cov).sort()).toEqual(["facturar", "mostrador"]);
+    cov = noteSurfaced(cov, [w("pasaporte")], "npc");
+    expect(remaining(cov)).not.toContain("pasaporte");
     expect(coverageRatio(cov)).toBeCloseTo(1 / 3);
   });
 
-  it("is complete only when every planned word landed", () => {
+  it("is complete once the quota is met by ANY lexicon words", () => {
     let cov = startCoverage(brief);
     expect(coverageComplete(cov)).toBe(false);
-    cov = noteSurfaced(cov, [w("maleta"), w("facturar"), w("mostrador")], "npc");
+    // None of these is a target. The scene still landed three due words.
+    cov = noteSurfaced(cov, [w("pasaporte"), w("vuelo"), w("puerta")], "npc");
     expect(coverageComplete(cov)).toBe(true);
   });
 
+  it("caps the ratio at one when the scene overshoots", () => {
+    const cov = noteSurfaced(startCoverage(brief), [w("maleta"), w("vuelo"), w("puerta"), w("pasaporte")], "npc");
+    expect(coverageRatio(cov)).toBe(1);
+  });
+
   it("treats a scene that planned nothing as nothing outstanding", () => {
-    const cov = startCoverage({ ...brief, targets: [], beats: [] });
+    const cov = startCoverage({ ...brief, targets: [], beats: [], lexicon: [] });
+    expect(cov.quota).toBe(0);
     expect(coverageRatio(cov)).toBe(1);
     expect(coverageComplete(cov)).toBe(false); // nothing planned, nothing to finish
   });
 
-  it("steers toward this beat's own words first, then tops up", () => {
-    // The beat's own pull leads; the remainder fills the slots left. Three of
-    // them, not two — a scene plays fewer beats than a plan writes, so at two
-    // a turn the words in later beats were never reachable at all.
+  it("offers this beat's own words first, then the rest of the lexicon", () => {
     const cov = startCoverage(brief);
-    expect(steerFor(cov, 1, brief)).toEqual(["facturar", "mostrador", "maleta"]);
-    expect(steerFor(cov, 1, brief).length).toBe(STEER_LIMIT);
+    expect(steerFor(cov, 1, brief)).toEqual([
+      "facturar",
+      "mostrador",
+      "maleta",
+      "pasaporte",
+      "vuelo",
+      "puerta",
+    ]);
   });
 
-  it("tops up from other outstanding words when the beat has none left", () => {
+  it("narrows as words land", () => {
     const cov = noteSurfaced(startCoverage(brief), [w("maleta")], "npc");
-    expect(steerFor(cov, 0, brief).length).toBeGreaterThan(0);
     expect(steerFor(cov, 0, brief)).not.toContain("maleta");
+    expect(steerFor(cov, 0, brief).length).toBe(5);
   });
 
-  it("never dangles more than a couple of words at a character", () => {
-    // Handed eight words, a character writes a vocabulary list with quotation
-    // marks around it.
-    const many = { ...brief, targets: ["a", "b", "c", "d", "e"], beats: [{ intent: "x", pull: ["a", "b", "c", "d", "e"] }] };
-    expect(steerFor(startCoverage(many), 0, many)).toHaveLength(STEER_LIMIT);
+  it("offers the whole register, not three of it", () => {
+    // Three was right for a checklist and wrong for a register — see
+    // OFFERED_LIMIT. A word picked blind against a line the model was about
+    // to write anyway either did not fit or was forced.
+    const many = { ...brief, lexicon: Array.from({ length: 40 }, (_, i) => `w${i}`) };
+    const out = steerFor(startCoverage(many), 0, many);
+    expect(out.length).toBe(OFFERED_LIMIT);
+    expect(OFFERED_LIMIT).toBeGreaterThanOrEqual(20);
   });
 
-  it("steers nowhere once everything has landed", () => {
-    const cov = noteSurfaced(startCoverage(brief), [w("maleta"), w("facturar"), w("mostrador")], "npc");
+  it("offers nothing once everything has landed", () => {
+    const cov = noteSurfaced(
+      startCoverage(brief),
+      brief.lexicon.map((l) => w(l)),
+      "npc",
+    );
     expect(steerFor(cov, 0, brief)).toEqual([]);
   });
 });
 
 describe("carryCoverage", () => {
-  const met = { planned: ["a", "b", "c", "d"], surfaced: { a: "player" as const } };
-  const next = { ...brief, targets: ["e", "f"] };
+  const met = { lexicon: ["a", "b", "c", "d"], quota: 3, surfaced: { a: "player" as const } };
+  const next = { ...brief, targets: ["e", "f"], lexicon: ["e", "f", "g"] };
 
   it("keeps what the learner already produced", () => {
     // A continued scene is the SAME scene. Adopting the new brief's coverage
@@ -125,30 +165,26 @@ describe("carryCoverage", () => {
     expect(carryCoverage(met, next, false).surfaced).toEqual({ a: "player" });
   });
 
-  it("grows the pool when the LEARNER asked for more scene", () => {
-    const out = carryCoverage(met, next, true);
-    expect(out.planned).toEqual(["a", "b", "c", "d", "e", "f"]);
+  it("always widens the lexicon — candidates cost nothing", () => {
+    for (const grow of [true, false]) {
+      expect(carryCoverage(met, next, grow).lexicon).toEqual(["a", "b", "c", "d", "e", "f", "g"]);
+    }
   });
 
-  it("holds the pool's SIZE when the loop extended by itself", () => {
+  it("raises the quota when the LEARNER asked for more scene", () => {
+    expect(carryCoverage(met, next, true).quota).toBe(3 + 2);
+  });
+
+  it("holds the quota when the loop extended by itself", () => {
     // Otherwise the exit condition recedes every time it is approached and the
     // scene never ends.
-    const out = carryCoverage(met, next, false);
-    expect(out.planned).toHaveLength(met.planned.length);
-    expect(out.planned).toContain("a");
+    expect(carryCoverage(met, next, false).quota).toBe(3);
   });
 
-  it("replaces unreached candidates rather than keeping them all", () => {
-    // A word the scene could not reach may be reachable in the next one, so
-    // the new brief's candidates take the free slots first.
-    const out = carryCoverage(met, next, false);
-    expect(out.planned).toContain("e");
-    expect(out.planned).toContain("f");
-  });
-
-  it("cannot shrink below what has already been met", () => {
-    const all = { planned: ["a", "b"], surfaced: { a: "player" as const, b: "npc" as const } };
-    const out = carryCoverage(all, { ...brief, targets: ["x", "y", "z"] }, false);
-    expect(out.planned.sort()).toEqual(["a", "b"]);
+  it("cannot ask for more than the lexicon holds", () => {
+    const tiny = { lexicon: ["a"], quota: 1, surfaced: {} };
+    const out = carryCoverage(tiny, { ...brief, targets: ["b", "c", "d"], lexicon: [] }, true);
+    expect(out.quota).toBe(4);
+    expect(out.lexicon).toEqual(["a", "b", "c", "d"]);
   });
 });

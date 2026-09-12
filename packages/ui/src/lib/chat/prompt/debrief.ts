@@ -140,23 +140,24 @@ export function parseDebrief(text: string): Debrief | null {
  *  Computed from coverage — which came from the gloss the scene already ran —
  *  so it is exact, lemmatized, and free. */
 export interface WordReport {
-  /** Planned words the learner produced themselves. */
+  /** Lexicon words the learner produced themselves. */
   produced: string[];
-  /** Planned words that appeared, but only from a character. */
+  /** Lexicon words that appeared, but only from a character. */
   met: string[];
-  /** Planned words the scene never got to. */
-  missed: string[];
 }
 
+/** There is no `missed` any more. When the plan was six specific words, the
+ *  ones that never came up were a fact about the scene. The lexicon is thirty
+ *  candidates the scene never promised individually, and listing the
+ *  twenty-five it did not reach as "still waiting for a scene" would be a wall
+ *  of words the learner was never owed. */
 export function wordReport(coverage: Coverage): WordReport {
   const produced: string[] = [];
   const met: string[] = [];
-  const missed: string[] = [];
-  for (const lemma of coverage.planned) {
+  for (const lemma of coverage.lexicon) {
     const who = coverage.surfaced[lemma];
     if (who === "player") produced.push(lemma);
     else if (who === "npc") met.push(lemma);
-    else missed.push(lemma);
   }
-  return { produced, met, missed };
+  return { produced, met };
 }

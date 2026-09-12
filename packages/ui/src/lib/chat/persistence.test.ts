@@ -15,6 +15,7 @@ const brief: SceneBrief = {
   ],
   beats: [{ intent: "asks", pull: ["maleta"] }],
   targets: ["maleta", "facturar"],
+  lexicon: ["maleta", "facturar"],
 };
 
 const scene: SceneState = {
@@ -26,7 +27,7 @@ const scene: SceneState = {
     { id: "l1", speaker: "agent", say: "¿Su pasaporte?", did: "", atMs: 10 },
     { id: "l2", speaker: PLAYER, say: "Aquí tiene", did: "", atMs: 20 },
   ],
-  coverage: { planned: ["maleta", "facturar"], surfaced: { maleta: "player" } },
+  coverage: { lexicon: ["maleta", "facturar"], quota: 2, surfaced: { maleta: "player" } },
   turn: 3,
   outcome: null,
   startedAtMs: 5,

@@ -27,6 +27,7 @@ function brief(cast: PersonaSheet[]): SceneBrief {
     cast,
     beats: [{ intent: "She asks for your passport", pull: ["maleta"] }],
     targets: ["maleta"],
+    lexicon: ["maleta"],
   };
 }
 
@@ -37,7 +38,7 @@ function scene(cast: PersonaSheet[]): SceneState {
     brief: brief(cast),
     cast: createCast(cast),
     transcript: [],
-    coverage: { planned: ["maleta"], surfaced: {} },
+    coverage: { lexicon: ["maleta"], quota: 1, surfaced: {} },
     turn: 0,
     outcome: null,
     startedAtMs: 0,
@@ -628,9 +629,9 @@ describe("someone arrives mid-scene", () => {
 });
 
 describe("the words a character is nudged toward", () => {
-  const wordy = (turn: number, planned: string[], surfaced: Record<string, "npc" | "player"> = {}) => {
+  const wordy = (turn: number, lexicon: string[], surfaced: Record<string, "npc" | "player"> = {}) => {
     const st = scene([persona("agent", "Lucía")]);
-    return { ...st, turn, coverage: { planned, surfaced } };
+    return { ...st, turn, coverage: { lexicon, quota: lexicon.length, surfaced } };
   };
 
   it("keeps nudging after the planned beats have run out", async () => {
@@ -654,6 +655,6 @@ describe("the words a character is nudged toward", () => {
     await resolveTurn(input(llm, wordy(0, ["maleta", "factura"], { maleta: "npc" }), "Hola"));
     const prompt = llm.promptsFor("character:agent").join();
     expect(prompt).toContain("factura");
-    expect(prompt.split("<useful_words>")[1] ?? "").not.toContain("maleta");
+    expect(prompt.split("<vocabulary>")[1] ?? "").not.toContain("maleta");
   });
 });

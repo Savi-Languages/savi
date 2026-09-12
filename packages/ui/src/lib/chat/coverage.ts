@@ -1,4 +1,4 @@
-// Which of the scene's planned words have actually turned up.
+// Which of the scene's words have actually turned up.
 //
 // The planner commits to vocabulary; this is what checks the commitment was
 // kept, and it is why the loop can STEER rather than hope. The match is by
@@ -7,73 +7,112 @@
 // would report every conjugated appearance as a miss. That exact bug — a
 // surface-keyed client against a lemma-keyed set — is what SV-40 was written
 // to fix for glossing, and it would be just as wrong here.
+//
+// What the commitment IS changed (0.62.0). It was a list: six specific lemmas,
+// chosen before a line of dialogue existed, every one of which had to land.
+// Three of them were handed to each character as "work these in if they fit"
+// — picked blind against a line the model was about to write anyway, so they
+// either did not fit (ignored, count stays at 0/6) or were forced (a line
+// bent around a word). The founder's diagnosis, and the right one.
+//
+// Now it is a LEXICON and a QUOTA. The planner names every due word that
+// could plausibly come up in the situation it invented — twenty or thirty,
+// not six, and all of them scene-coherent by construction because the planner
+// is the one thing that saw both the pool and the situation. Characters get
+// that as a register to prefer, not a list to work through; a word that fits
+// the line they were already writing gets used BECAUSE it fits. The quota is
+// how many distinct hits finish the scene, and it is exactly what the old
+// commitment's size was: the number of words the planner wrote beats around.
+// The count was its honest judgement of how much the scene can carry; the
+// membership was a guess. Only the count survives.
 
 import type { GlossWord } from "../types";
 import type { Coverage, SceneBrief } from "./types";
 
-export function startCoverage(brief: SceneBrief): Coverage {
-  return { planned: [...new Set(brief.targets.map((t) => t.toLowerCase()))], surfaced: {} };
+function lower(words: readonly string[]): string[] {
+  return [...new Set(words.map((w) => w.trim().toLowerCase()).filter((w) => w !== ""))];
 }
 
-/** Record which planned lemmas appear in a glossed line.
+export function startCoverage(brief: SceneBrief): Coverage {
+  // Targets first: they are the words the planner wrote beats around, and
+  // order is what the prompt reads as priority.
+  const lexicon = lower([...brief.targets, ...brief.lexicon]);
+  return { lexicon, quota: quotaFor(brief, lexicon), surfaced: {} };
+}
+
+/** How many distinct hits complete the scene.
+ *
+ *  The number of lemmas the planner committed beats to — the OLD plan's size,
+ *  kept; its membership, dropped — bounded by what there is to hit. Zero when
+ *  the planner named nothing at all, which `endingCheck` reads as "nothing to
+ *  chase, end on the goal". */
+function quotaFor(brief: SceneBrief, lexicon: string[]): number {
+  return Math.min(lower(brief.targets).length, lexicon.length);
+}
+
+/** Record which lexicon lemmas appear in a glossed line.
  *
  *  `player` outranks `npc` and can overwrite it: being shown a word and
  *  reaching for it yourself are different achievements, and the debrief should
  *  say which happened. The reverse never overwrites. */
 export function noteSurfaced(cov: Coverage, words: GlossWord[], who: "npc" | "player"): Coverage {
-  const planned = new Set(cov.planned);
+  const known = new Set(cov.lexicon);
   const surfaced = { ...cov.surfaced };
   for (const w of words) {
     const lemma = (w.lemma ?? w.word).toLowerCase();
-    if (!planned.has(lemma)) continue;
+    if (!known.has(lemma)) continue;
     if (who === "player" || !(lemma in surfaced)) surfaced[lemma] = who;
   }
-  return { planned: cov.planned, surfaced };
+  return { ...cov, surfaced };
 }
 
+/** Lexicon words that have not come up, in priority order. */
 export function remaining(cov: Coverage): string[] {
-  return cov.planned.filter((l) => !(l in cov.surfaced));
+  return cov.lexicon.filter((l) => !(l in cov.surfaced));
 }
 
 export function covered(cov: Coverage): string[] {
-  return cov.planned.filter((l) => l in cov.surfaced);
+  return cov.lexicon.filter((l) => l in cov.surfaced);
 }
 
-/** Fraction of the plan met, in [0,1]. `1` for a scene that planned nothing —
+/** Fraction of the quota met, in [0,1]. `1` for a scene with no quota —
  *  there is nothing outstanding, so nothing to steer toward. */
 export function coverageRatio(cov: Coverage): number {
-  if (cov.planned.length === 0) return 1;
-  return covered(cov).length / cov.planned.length;
+  if (cov.quota === 0) return 1;
+  return Math.min(1, covered(cov).length / cov.quota);
 }
 
-/** How many still-missing words to dangle in front of the next beat.
+/** How much of the lexicon to put in front of a character.
  *
- *  Small on purpose. A character handed eight words to work in writes a
- *  vocabulary list with quotation marks around it; handed two or three, it
- *  writes a line. The beat's own planned pull comes first, since that is what
- *  the scene was designed around, topped up from whatever else is still
- *  outstanding.
+ *  This was THREE, and the reasoning — "a character handed eight words writes
+ *  a vocabulary list with quotation marks around it" — was true of a
+ *  checklist and is not true of a register. "Work these in" is an obligation
+ *  per word and gets more contrived with every word added; "prefer these when
+ *  you reach for a word" is a style, and gets BETTER with more, because the
+ *  chance that one fits the line the model was already writing goes up. The
+ *  failure modes are asymmetric too: a bad word in a checklist gets forced in,
+ *  a bad word in a register gets ignored.
  *
- *  Raised 2 → 3 (2026-08-31): scenes were ending at 3/10, and the arithmetic
- *  is most of that. A plan commits words across every beat it writes, a scene
- *  plays fewer beats than were planned, and each beat could nudge two — so
- *  the words in later beats were never reachable. Three is as far as this can
- *  go before the line starts to read as an exercise; the rest of the fix is
- *  the planner committing to fewer words in the first place. */
-export const STEER_LIMIT = 3;
+ *  Thirty bare lemmas is ~70 tokens. The real cap on how many land in one
+ *  line is the difficulty gate, not this. */
+export const OFFERED_LIMIT = 30;
 
+/** The words to offer at the next beat.
+ *
+ *  This beat's own pull first, since that is what the scene was designed
+ *  around, then everything else still outstanding, in the lexicon's own
+ *  (priority) order. Words already used are dropped, so the list narrows as
+ *  the scene lands them. */
 export function steerFor(cov: Coverage, beatIndex: number, brief: SceneBrief): string[] {
   const missing = new Set(remaining(cov));
-  const fromBeat = (brief.beats[beatIndex]?.pull ?? [])
-    .map((p) => p.toLowerCase())
-    .filter((p) => missing.has(p));
+  const fromBeat = lower(brief.beats[beatIndex]?.pull ?? []).filter((p) => missing.has(p));
   const rest = remaining(cov).filter((l) => !fromBeat.includes(l));
-  return [...fromBeat, ...rest].slice(0, STEER_LIMIT);
+  return [...fromBeat, ...rest].slice(0, OFFERED_LIMIT);
 }
 
-/** Everything the scene set out to do is done. */
+/** The scene has landed as many words as it set out to. */
 export function coverageComplete(cov: Coverage): boolean {
-  return cov.planned.length > 0 && remaining(cov).length === 0;
+  return cov.quota > 0 && covered(cov).length >= cov.quota;
 }
 
 /**
@@ -85,32 +124,23 @@ export function coverageComplete(cov: Coverage): boolean {
  * coverage wholesale, which is most of why an extension read as a different
  * situation.
  *
- * `grow` is the difference between the two kinds of re-plan:
+ * The lexicon always grows — the new brief's words fit the new goal, they are
+ * candidates rather than obligations, and a bigger register costs nothing.
+ * What `grow` decides is the QUOTA:
  *
- *  - **true** — the learner asked to keep going. New candidates may be ADDED,
- *    because they asked for more scene and more scene can carry more words.
- *  - **false** — the loop extended the scene by itself, to finish words the
- *    scene still owes. The pool must not grow, or the exit condition recedes
- *    every time it is approached and the scene never ends. Unused candidates
- *    may be REPLACED — a word the scene could not reach may well be reachable
- *    in the next one — but the count stays put.
+ *  - **true** — the learner asked to keep going. They asked for more scene,
+ *    and more scene can carry more words: the new brief's own quota is added.
+ *  - **false** — the loop extended the scene by itself, to finish the words
+ *    it still owes. The quota stays put, or the exit condition would recede
+ *    every time it is approached and the scene would never end.
  */
 export function carryCoverage(
   previous: Coverage,
   nextBrief: SceneBrief,
   grow: boolean,
 ): Coverage {
-  const surfaced = { ...previous.surfaced };
-  const done = previous.planned.filter((l) => l in surfaced);
-  const fresh = [...new Set(nextBrief.targets.map((t) => t.toLowerCase()))].filter(
-    (l) => !(l in surfaced),
-  );
-  if (grow) {
-    return { planned: [...new Set([...previous.planned, ...fresh])], surfaced };
-  }
-  // Same size: everything already met, topped up to the old count from the new
-  // brief's candidates, then from the old ones it never reached.
-  const room = Math.max(0, previous.planned.length - done.length);
-  const stale = previous.planned.filter((l) => !(l in surfaced) && !fresh.includes(l));
-  return { planned: [...done, ...[...fresh, ...stale].slice(0, room)], surfaced };
+  const fresh = startCoverage(nextBrief);
+  const lexicon = lower([...previous.lexicon, ...fresh.lexicon]);
+  const quota = grow ? previous.quota + fresh.quota : previous.quota;
+  return { lexicon, quota: Math.min(quota, lexicon.length), surfaced: { ...previous.surfaced } };
 }

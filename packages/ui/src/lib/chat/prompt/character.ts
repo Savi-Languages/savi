@@ -88,9 +88,11 @@ export interface CharacterPromptInput {
   intent?: never;
   /** Everyone in the scene, so the ledger can name them. */
   cast?: PersonaSheet[];
-  /** Words the scene still owes. Offered as a nudge, never a requirement:
-   *  a character forced to say a word it has no reason to say is exactly the
-   *  stilted vocabulary drill this design exists to avoid. */
+  /** The learner's vocabulary for this situation — the scene's lexicon, with
+   *  what has already landed removed. Offered as a REGISTER, never a list to
+   *  work through: the instruction is "when you reach for a word and one of
+   *  these says it, use that one", and a word that does not fit the line is
+   *  meant to be ignored. See coverage.ts for why this stopped being three. */
   steer?: string[];
 }
 
@@ -205,9 +207,15 @@ export function buildCharacterPrompt(input: CharacterPromptInput): LlmRequest {
     JSON_ONLY_RULE,
   );
 
+  // A register, not a checklist. "Work these in if they fit" was three words
+  // picked blind against a line the model was about to write anyway, with a
+  // strong permission to skip them — so they were skipped, every turn. This
+  // is the whole situational vocabulary, framed as the words this person
+  // would use here: a word gets used because it fit the line, not because
+  // the line was bent around it.
   const steer =
     input.steer && input.steer.length > 0
-      ? `\n\n<useful_words>\nIf — and only if — they fit naturally: ${input.steer.join(", ")}. Never force one in; a line that sounds like a vocabulary exercise is worse than one that skips them all.\n</useful_words>`
+      ? `\n\n<vocabulary>\nWords the person you are talking to is practising. All of them belong in this situation:\n${input.steer.join(", ")}\n\nThis is your register, not a list to work through. When you would naturally reach for a word and one of these says it, use that one. Never bend a line to fit one in — a sentence that sounds like a vocabulary exercise is worse than one that uses none of them.\n</vocabulary>`
       : "";
 
   // ONE chronology. This was two blocks — a prose transcript and a separate

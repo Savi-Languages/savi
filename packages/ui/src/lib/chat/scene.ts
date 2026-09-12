@@ -146,6 +146,13 @@ export function endingCheck(state: SceneState): Ending | null {
   if (coverageComplete(state.coverage)) {
     return { reason: "coverage", outcome: "succeeded" };
   }
+  // Nothing to chase. A planner that named no words leaves a quota of zero,
+  // and `needsExtension` would otherwise fire on every resolved goal forever
+  // — the scene re-planning itself in place until the learner gave up. With
+  // no words owed, the goal resolving is the ending, the way it used to be.
+  if (state.coverage.quota === 0 && state.outcome !== null) {
+    return { reason: "goal", outcome: state.outcome };
+  }
   return null;
 }
 
@@ -156,7 +163,7 @@ export function endingCheck(state: SceneState): Ending | null {
  *  words there is nothing left to practise, which is `endingCheck`'s job. */
 export function needsExtension(state: SceneState): boolean {
   const resolved = state.outcome === "succeeded" || state.outcome === "failed";
-  return resolved && !coverageComplete(state.coverage);
+  return resolved && state.coverage.quota > 0 && !coverageComplete(state.coverage);
 }
 
 /** True once the scene should be nudging toward a close. */

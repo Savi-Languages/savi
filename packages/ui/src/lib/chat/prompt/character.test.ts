@@ -151,3 +151,44 @@ describe("buildCharacterPrompt", () => {
     }
   });
 });
+
+describe("the vocabulary block", () => {
+  const persona = {
+    id: "agent",
+    name: "Lucía",
+    role: "agent",
+    voice: "brisk",
+    knows: "the flight is full",
+    wants: "to clear the queue",
+  };
+
+  it("offers the whole register and frames it as one", () => {
+    // Three words and "if and only if they fit" was a checklist with a strong
+    // permission to skip — so they were skipped, every turn. This is the
+    // situational vocabulary as a register: use one when it says what you
+    // were going to say anyway.
+    const words = ["pasaporte", "vuelo", "puerta", "maleta", "facturar", "mostrador", "asiento"];
+    const req = buildCharacterPrompt({
+      spawn: { persona, transcript: [] },
+      targetLangName: "Spanish",
+      narrationLangName: "English",
+      input: "the player says hola",
+      steer: words,
+    });
+    const block = req.messages[1].content.split("<vocabulary>")[1]?.split("</vocabulary>")[0] ?? "";
+    for (const w of words) expect(block).toContain(w);
+    expect(block).toMatch(/register/i);
+    expect(block).not.toMatch(/if — and only if/i);
+  });
+
+  it("sends no block at all when there is nothing left to offer", () => {
+    const req = buildCharacterPrompt({
+      spawn: { persona, transcript: [] },
+      targetLangName: "Spanish",
+      narrationLangName: "English",
+      input: "the player says hola",
+      steer: [],
+    });
+    expect(req.messages[1].content).not.toContain("<vocabulary>");
+  });
+});

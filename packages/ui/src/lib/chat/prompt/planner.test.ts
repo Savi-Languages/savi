@@ -21,6 +21,7 @@ const brief = {
     { intent: "The bag is overweight", pull: ["facturar"] },
   ],
   targets: ["maleta", "facturar"],
+  lexicon: [],
 };
 
 describe("buildPlannerPrompt", () => {
@@ -206,5 +207,25 @@ describe("targets that coverage can actually match", () => {
       pool,
     )!;
     expect(out.targets).toEqual(["maleta"]);
+  });
+});
+
+describe("the lexicon", () => {
+  it("asks the planner for it and explains what it is for", () => {
+    const text = buildPlannerPrompt(input).messages.map((m) => m.content).join("\n");
+    expect(text).toContain('"lexicon"');
+    expect(text).toMatch(/register/);
+  });
+
+  it("is resolved against the pool like the targets are", () => {
+    const out = parseSceneBrief(
+      { ...brief, lexicon: ["la maleta", "berenjena", "inventado", "Facturar"] },
+      pool,
+    )!;
+    expect(out.lexicon).toEqual(["maleta", "berenjena", "facturar"]);
+  });
+
+  it("is empty, not missing, when the planner left it out", () => {
+    expect(parseSceneBrief(brief, pool)!.lexicon).toEqual([]);
   });
 });

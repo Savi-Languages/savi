@@ -63,11 +63,14 @@ export function autoGlossed(word: GlossWord | undefined, autoGloss: boolean): bo
   return autoGloss && !!word?.gloss && word.skip === undefined;
 }
 
-/** Progress through the scene's word plan, for a quiet indicator. */
+/** Progress through the scene's word plan, for a quiet indicator.
+ *
+ *  Numerator: distinct lexicon words that have come up. Denominator: the
+ *  quota — how many the scene set out to land, not which. */
 export function coverageLabel(scene: SceneState | null): string {
-  if (!scene || scene.coverage.planned.length === 0) return "";
+  if (!scene || scene.coverage.quota === 0) return "";
   const done = Object.keys(scene.coverage.surfaced).length;
-  return `${done}/${scene.coverage.planned.length} words`;
+  return `${done}/${scene.coverage.quota} words`;
 }
 
 /** Whether the composer should offer to speak rather than type.

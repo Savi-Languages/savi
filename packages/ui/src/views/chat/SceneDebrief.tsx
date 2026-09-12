@@ -84,12 +84,6 @@ export default function SceneDebrief({
           tone="text-success"
         />
         <WordRow label="You met" hint="heard or read them" words={report.met} tone="text-accent" />
-        <WordRow
-          label="Didn't come up"
-          hint="still waiting for a scene"
-          words={report.missed}
-          tone="text-muted"
-        />
       </section>
 
       {loading && <p className="text-sm text-muted">Looking back over it…</p>}

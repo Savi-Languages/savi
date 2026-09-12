@@ -42,6 +42,9 @@ import type {
 } from "./types";
 import { NARRATOR, PLAYER } from "./types";
 
+/** How much of the lexicon the narrator is shown. See where it is used. */
+const NARRATOR_STEER = 8;
+
 export interface ScenePorts {
   llm: LlmPort;
   gloss: GlossPort;
@@ -317,9 +320,6 @@ export async function resolveTurn(
       ? glossLine(input, act.text, failures)
       : Promise.resolve<GlossWord[]>([]);
 
-  const remaining = input.state.coverage.planned.filter(
-    (l) => !(l in input.state.coverage.surfaced),
-  );
   // Indexed by the CURRENT brief's own beats, not by the scene's turn counter.
   // An extension adopts a fresh list of beats while `turn` deliberately keeps
   // climbing (the scene really has run long, and SOFT_TURN_CEILING must still
@@ -338,6 +338,11 @@ export async function resolveTurn(
   // own words first and tops up from whatever the scene still owes, so the
   // nudge never runs dry while a word is outstanding.
   const steer = steerFor(input.state.coverage, planIndex, input.state.brief);
+  // The narrator shapes the SITUATION toward words — it cannot say them, the
+  // narration is in the learner's language — and thirty is too diffuse to
+  // shape anything toward. It gets the head of the list: this beat's own
+  // pull, then whatever is most outstanding.
+  const remaining = steer.slice(0, NARRATOR_STEER);
   const heard = `the player ${describeAct(act)}`;
 
   const narratorReq = buildNarratorPrompt({

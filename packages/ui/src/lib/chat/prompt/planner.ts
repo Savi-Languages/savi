@@ -101,12 +101,17 @@ export function buildPlannerPrompt(input: PlannerInput, mode: "new" | "continue"
   "beats": [
     { "intent": "<what happens in this beat, one line, written from the SCENE\'s side — what a character does or what the world does, never the player\'s line>", "pull": ["<lemma>", "..."] }
   ],
-  "targets": ["<every lemma you actually committed to across the beats>"]
+  "targets": ["<every lemma you actually committed to across the beats>"],
+  "lexicon": ["<every lemma from the list above that could plausibly come up in THIS situation — as many as genuinely belong, typically 15–30. Include the targets>"]
 }`;
 
   const vocab = `Words this learner owes review on. Choose the ones that fit ONE coherent situation and can appear naturally; ignore the rest. There is no quota and no minimum — a scene that uses eleven of them well is better than one that forces in thirty. Words marked [aim to elicit] are ones the learner should be pushed to SAY; the others they mainly need to understand.
 
-Commit only to words the scene will actually REACH. Every lemma you put in a beat's "pull" is counted against the scene, and a scene ends when its goal resolves — often several beats before your last one. Put the words you care about in the EARLY beats, and do not spread a long list across beats the scene may never play: a scene that plants six words and lands all six is worth more than one that plans thirteen and reaches four.
+Two lists come out of this, and they do different jobs.
+
+"pull" (per beat) and "targets" are the words you build the scene AROUND. How many you commit to is how many the scene has to land before it is done — so commit to what it will actually REACH. Put the words you care about in the EARLY beats: a scene that plants six words and lands all six is worth more than one that plans thirteen and reaches four.
+
+"lexicon" is wider: every word from the list that could plausibly come up in this situation, whether or not you planned a beat for it. The characters see it as their register — words to prefer when they would naturally reach for one — and any of them landing counts toward the scene. Be generous here and honest: a word that belongs at a pharmacy counter goes in; a word that would have to be dragged there stays out.
 
 ${poolLines(input.pool)}`;
 
@@ -308,6 +313,14 @@ export function parseSceneBrief(value: unknown, pool?: TargetWord[]): SceneBrief
   const planned = new Set<string>();
   for (const b of beats) for (const p of b.pull) planned.add(p);
 
+  // Resolved against the pool the same way, for the same reason: a lemma
+  // coverage cannot match is a word that can never count.
+  const lexicon = new Set<string>();
+  for (const raw of asArray(o.lexicon).map(asText)) {
+    const lemma = raw ? target(raw) : null;
+    if (lemma) lexicon.add(lemma);
+  }
+
   // Every string the learner reads is addressed TO them. The prompt asks for
   // this and the planner still writes "The player must…" often enough to be
   // the first thing you notice about a scene — so it is fixed here as well,
@@ -320,6 +333,7 @@ export function parseSceneBrief(value: unknown, pool?: TargetWord[]): SceneBrief
     cast,
     beats,
     targets: [...planned],
+    lexicon: [...lexicon],
   };
 }
 

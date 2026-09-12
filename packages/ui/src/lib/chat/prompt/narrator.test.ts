@@ -14,6 +14,7 @@ const brief: SceneBrief = {
   ],
   beats: [],
   targets: [],
+  lexicon: [],
 };
 
 const prompt = (act: LearnerAct) =>

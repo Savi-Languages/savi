@@ -5,7 +5,8 @@ import { buildDebriefPrompt, MAX_NOTES, parseDebrief, wordReport } from "./debri
 import { buildCorrectionPrompt, parseCorrection } from "./correction";
 
 const coverage: Coverage = {
-  planned: ["maleta", "facturar", "mostrador"],
+  lexicon: ["maleta", "facturar", "mostrador"],
+  quota: 3,
   surfaced: { maleta: "player", facturar: "npc" },
 };
 
@@ -23,25 +24,30 @@ const brief = {
     { id: "agent", name: "Lucía", role: "agent", voice: "brisk", knows: "k", wants: "w" },
   ],
   beats: [],
-  targets: coverage.planned,
+  targets: coverage.lexicon,
+  lexicon: coverage.lexicon,
 };
 
 describe("wordReport", () => {
-  it("separates produced, merely met, and missed", () => {
+  it("separates produced from merely met", () => {
     // Computed, not asked for: a model asked "which words did they use" will
     // confidently list words nobody said, and /v2/gloss already knows.
     expect(wordReport(coverage)).toEqual({
       produced: ["maleta"],
       met: ["facturar"],
-      missed: ["mostrador"],
     });
   });
 
+  it("does not list what never came up", () => {
+    // The lexicon is thirty candidates the scene never promised one by one.
+    // "Didn't come up: twenty-five words" is a wall the learner was not owed.
+    expect(Object.keys(wordReport(coverage))).toEqual(["produced", "met"]);
+  });
+
   it("is empty for a scene that planned nothing", () => {
-    expect(wordReport({ planned: [], surfaced: {} })).toEqual({
+    expect(wordReport({ lexicon: [], quota: 0, surfaced: {} })).toEqual({
       produced: [],
       met: [],
-      missed: [],
     });
   });
 });
