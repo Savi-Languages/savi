@@ -13,7 +13,7 @@
 
 import { appendToChannel, createCast } from "./cast";
 import type { GlossWord } from "../types";
-import type { Outcome, SceneBrief, SceneState, TranscriptLine } from "./types";
+import type { Outcome, PersonaSheet, SceneBrief, SceneState, TranscriptLine } from "./types";
 
 /** The part of a scene that is written once and rewritten only on a re-plan. */
 export interface TranscriptHead {
@@ -24,6 +24,8 @@ export interface TranscriptHead {
   /** Kept so a resumed scene can still show its labels without re-glossing
    *  every line — and re-glossing would also re-bill it. */
   glossed: Record<string, GlossWord[]>;
+  /** The turn this brief was adopted at — see `SceneState.planFrom`. */
+  planFrom?: number;
 }
 
 /** One turn, as appended. Same shape as the head minus the brief, so the
@@ -32,6 +34,17 @@ export interface TranscriptPart {
   lines: TranscriptLine[];
   surfaced: Record<string, "npc" | "player">;
   glossed: Record<string, GlossWord[]>;
+  /** The cast as of this turn.
+   *
+   *  The narrator can bring someone on mid-scene, and the head — written once,
+   *  at the start — has never heard of them. Carried on the PART rather than by
+   *  rewriting the head, because the head holds the whole transcript-so-far
+   *  while the parts hold the turns after it: rewriting it mid-scene would
+   *  restore every one of those lines twice.
+   *
+   *  The whole list, not a delta. It is a handful of small objects next to a
+   *  turn's lines and glosses, and a union needs no ordering to be got right. */
+  cast?: PersonaSheet[];
 }
 
 export interface SaveBody {
@@ -84,6 +97,7 @@ export function toSaveBody(
       lines: scene.transcript,
       surfaced: scene.coverage.surfaced,
       glossed,
+      planFrom: scene.planFrom ?? 0,
     },
   };
 }
@@ -103,7 +117,7 @@ export function toTurnBody(
 ): TurnBody {
   return {
     seq,
-    part: { lines, surfaced: scene.coverage.surfaced, glossed },
+    part: { lines, surfaced: scene.coverage.surfaced, glossed, cast: scene.brief.cast },
     coveredLemmas: Object.keys(scene.coverage.surfaced),
     turnCount: scene.turn,
     outcome: scene.outcome,
@@ -137,7 +151,22 @@ export function fromSaveBody(
   const usable = (parts ?? []).filter(
     (p): p is TranscriptPart => !!p && Array.isArray(p.lines),
   );
-  const lines = [...head, ...usable.flatMap((p) => p.lines)];
+  // Deduplicated by line id, first occurrence winning.
+  //
+  // Re-planning REWRITES the head — with the whole transcript as it stood at
+  // that moment — while the parts it already had are kept (the server takes
+  // the greater `part_count`, deliberately, so a re-plan cannot strand them).
+  // Every turn before the extension is therefore in both, and a reopened
+  // scene replayed them a second time, out of order, after the new opening.
+  // Ids are client-generated per line, so this is a safe place to settle it —
+  // and the read side is where a half-written scene is already tolerated.
+  const seen = new Set<string>();
+  const lines = [...head, ...usable.flatMap((p) => p.lines)].filter((l) => {
+    if (!l?.id) return true;
+    if (seen.has(l.id)) return false;
+    seen.add(l.id);
+    return true;
+  });
   // Later turns win: `surfaced` is the running map as of that turn, and
   // `glossed` is keyed by line id, so nothing collides that should not.
   const mergedSurfaced = usable.reduce(
@@ -149,9 +178,19 @@ export function fromSaveBody(
     glossed ?? {},
   );
 
+  // Anyone the narrator brought on mid-scene. Without this they are in the
+  // transcript but in nobody's cast, which is the mute newcomer again — only
+  // now permanent, since a resumed scene can no longer admit them.
+  const people = [...brief.cast];
+  for (const arrival of usable.flatMap((p) => p.cast ?? [])) {
+    if (!arrival?.id || people.some((c) => c.id === arrival.id)) continue;
+    people.push(arrival);
+  }
+  const fullBrief = { ...brief, cast: people };
+
   // Replay through the ONE transcript writer, so a restored scene's isolation
   // is built by the same code as a live one's.
-  let cast = createCast(brief.cast);
+  let cast = createCast(fullBrief.cast);
   for (const line of lines) {
     cast = appendToChannel(cast, { kind: "scene" }, line);
   }
@@ -160,11 +199,12 @@ export function fromSaveBody(
     scene: {
       id: body.id,
       lang: body.lang,
-      brief,
+      brief: fullBrief,
       cast,
       transcript: lines,
       coverage: { planned: body.targetLemmas ?? [], surfaced: mergedSurfaced },
       turn: body.turnCount ?? 0,
+      planFrom: body.transcript.planFrom ?? 0,
       outcome: body.outcome ?? null,
       startedAtMs: body.startedAtMs ?? 0,
     },

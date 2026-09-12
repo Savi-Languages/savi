@@ -163,3 +163,48 @@ describe("parsePlannerReply", () => {
     expect(parsePlannerReply('{"title":"Check-in","cast":[{"id":"a"')).toBeNull();
   });
 });
+
+describe("targets that coverage can actually match", () => {
+  // Coverage matches by LEMMA, against what `/v2/gloss` resolves a surface to.
+  // A "target" that is not a pool lemma can therefore never be counted by
+  // anything — and since `coverageComplete` needs every planned lemma to
+  // surface, one of them also denies the scene its only self-reached ending.
+  it("resolves a word written with its article", () => {
+    const out = parseSceneBrief(
+      { ...brief, beats: [{ intent: "i", pull: ["la maleta"] }] },
+      pool,
+    )!;
+    expect(out.targets).toEqual(["maleta"]);
+    expect(out.beats[0].pull).toEqual(["maleta"]);
+  });
+
+  it("resolves a phrase down to the pool word inside it", () => {
+    const out = parseSceneBrief(
+      { ...brief, beats: [{ intent: "i", pull: ["facturar el equipaje"] }] },
+      pool,
+    )!;
+    expect(out.targets).toEqual(["facturar"]);
+  });
+
+  it("drops a word the pool does not hold", () => {
+    // Honest 1/1 over a 1/2 whose second half was unreachable from the start.
+    const out = parseSceneBrief(
+      { ...brief, beats: [{ intent: "i", pull: ["maleta", "inventado"] }] },
+      pool,
+    )!;
+    expect(out.targets).toEqual(["maleta"]);
+  });
+
+  it("leaves the brief alone when there is no pool to check against", () => {
+    const out = parseSceneBrief({ ...brief, beats: [{ intent: "i", pull: ["Inventado"] }] })!;
+    expect(out.targets).toEqual(["inventado"]);
+  });
+
+  it("threads the pool through the reply parser", () => {
+    const out = parsePlannerReply(
+      JSON.stringify({ ...brief, beats: [{ intent: "i", pull: ["las maletas", "maleta"] }] }),
+      pool,
+    )!;
+    expect(out.targets).toEqual(["maleta"]);
+  });
+});

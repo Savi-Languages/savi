@@ -46,7 +46,7 @@ export async function planScene(
   for (let attempt = 0; attempt < 2 && !brief; attempt++) {
     const reply = await ports.llm.complete(req);
     raw = reply.text;
-    brief = parsePlannerReply(raw);
+    brief = parsePlannerReply(raw, input.pool);
   }
   if (!brief) return null;
 
@@ -55,7 +55,7 @@ export async function planScene(
   // regardless. A four-clause goal is three rows of chrome over every beat.
   if (!goalWithinBudget(brief, input.narrationLangName)) {
     const retry = await ports.llm.complete(withShorterGoal(req, raw));
-    const shorter = parsePlannerReply(retry.text);
+    const shorter = parsePlannerReply(retry.text, input.pool);
     if (shorter && goalWithinBudget(shorter, input.narrationLangName)) brief = shorter;
   }
   brief = {
@@ -76,6 +76,7 @@ export function sceneFrom(brief: SceneBrief, lang: string, ports: ScenePorts): S
     transcript: [],
     coverage: startCoverage(brief),
     turn: 0,
+    planFrom: 0,
     outcome: null,
     startedAtMs: ports.now(),
   };
@@ -163,9 +164,10 @@ export function overrunning(state: SceneState): boolean {
   return state.turn >= SOFT_TURN_CEILING;
 }
 
-/** Words to dangle at the next beat. */
+/** Words to dangle at the next beat. Indexed like `beat.ts` does it — by the
+ *  current brief's own beats, not by the scene's turn counter. */
 export function steer(state: SceneState): string[] {
-  return steerFor(state.coverage, state.turn, state.brief);
+  return steerFor(state.coverage, state.turn - (state.planFrom ?? 0), state.brief);
 }
 
 /** The last few lines, rendered for a planner continuation prompt. */
@@ -226,6 +228,9 @@ export async function continueScene(
     id: state.id,
     startedAtMs: state.startedAtMs,
     turn: state.turn,
+    // The turn counter carries on — the scene HAS run this long — but the new
+    // brief's beats start at zero, so the plan is read from here.
+    planFrom: state.turn,
     transcript: [...state.transcript, ...next.transcript],
     cast: { personas: cast.personas, channels },
     // Carried, not restarted. Adopting the new brief's coverage wholesale

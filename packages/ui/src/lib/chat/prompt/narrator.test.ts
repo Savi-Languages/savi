@@ -79,6 +79,7 @@ describe("repairNarration", () => {
   const reply = (narration: string, speakers: string[] = []) => ({
     narration,
     speakers,
+    enter: [],
     goal: "open" as const,
   });
 
@@ -111,5 +112,63 @@ describe("repairNarration", () => {
   it("leaves honest narration exactly as it was", () => {
     const r = reply("The kitchen fills with smoke", ["roberto"]);
     expect(repairNarration(r, cast)).toEqual(r);
+  });
+});
+
+describe("bringing someone on", () => {
+  const sheet = {
+    id: "sofia",
+    name: "Sofía",
+    role: "supervisor",
+    voice: "calm",
+    knows: "k",
+    wants: "w",
+  };
+
+  it("lets a newcomer speak on the turn they arrive", () => {
+    // Order matters inside the parser: speakers are filtered against the cast,
+    // so arrivals have to be read FIRST or the person who just walked in is
+    // stripped out of the very reply that introduced them.
+    const out = parseNarratorReply(
+      JSON.stringify({ narration: "She steps out.", speakers: ["sofia"], enter: [sheet], goal: "open" }),
+      ["agent"],
+    )!;
+    expect(out.enter.map((p) => p.id)).toEqual(["sofia"]);
+    expect(out.speakers).toEqual(["sofia"]);
+  });
+
+  it("still drops a speaker who arrives with no sheet", () => {
+    const out = parseNarratorReply(
+      JSON.stringify({ narration: "", speakers: ["ghost"], enter: [], goal: "open" }),
+      ["agent"],
+    )!;
+    expect(out.speakers).toEqual([]);
+  });
+
+  it("ignores an arrival who is already in the scene", () => {
+    const out = parseNarratorReply(
+      JSON.stringify({ narration: "", speakers: [], enter: [{ ...sheet, id: "agent" }], goal: "open" }),
+      ["agent"],
+    )!;
+    expect(out.enter).toEqual([]);
+  });
+
+  it("refuses the reserved ids", () => {
+    // A persona on `player` would take over the learner's own channel.
+    const out = parseNarratorReply(
+      JSON.stringify({
+        narration: "",
+        speakers: [],
+        enter: [{ ...sheet, id: "player" }, { ...sheet, id: "narrator" }],
+        goal: "open",
+      }),
+      ["agent"],
+    )!;
+    expect(out.enter).toEqual([]);
+  });
+
+  it("treats a reply with no arrivals as none", () => {
+    const out = parseNarratorReply(JSON.stringify({ narration: "x", speakers: [], goal: "open" }), [])!;
+    expect(out.enter).toEqual([]);
   });
 });

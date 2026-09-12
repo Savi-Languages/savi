@@ -135,6 +135,15 @@ export interface SceneState {
   coverage: Coverage;
   /** Completed learner turns. */
   turn: number;
+  /** The turn at which the CURRENT brief was adopted.
+   *
+   *  `brief.beats` is a plan indexed from zero, and an extension brings a
+   *  brand-new list of beats while `turn` deliberately keeps climbing — the
+   *  scene really has run long, and `SOFT_TURN_CEILING` must still know it.
+   *  Without this offset the extension's beats[0] was looked up at beats[12],
+   *  so every turn after an extension ran with no intent and no word plan at
+   *  all. Absent on scenes saved before it existed, which reads as zero. */
+  planFrom?: number;
   outcome: Outcome | null;
   startedAtMs: number;
 }

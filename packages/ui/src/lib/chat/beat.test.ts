@@ -534,3 +534,126 @@ describe("character isolation through a real turn", () => {
     expect(llm.promptsFor("character:b").join()).toContain("vencido");
   });
 });
+
+describe("someone arrives mid-scene", () => {
+  const arrival = {
+    id: "sofia",
+    name: "Sofía",
+    role: "supervisor",
+    voice: "calm",
+    knows: "nothing about you yet",
+    wants: "to close up",
+  };
+
+  it("gives a narrated newcomer a voice", async () => {
+    // The bug: only the cast has a persona and a channel, so a person the
+    // narrator merely described arriving could act for the rest of the scene
+    // and never say a word. Reported from a real session — "a new character
+    // was added to my scene, but she never managed to speak".
+    const llm = new FakeLlm()
+      .on(
+        "narrator",
+        JSON.stringify({
+          narration: "A supervisor comes out from the back.",
+          speakers: ["sofia"],
+          enter: [arrival],
+          goal: "open",
+        }),
+      )
+      .on("character:sofia", JSON.stringify({ say: "¿Qué pasa aquí?", gesture: "" }))
+      .on("character", JSON.stringify({ say: "Un momento.", gesture: "" }));
+    // Two NPCs, so the turn takes the narrator-first path and the newcomer can
+    // speak on the very turn they walk in.
+    const st = scene([persona("agent", "Lucía"), persona("clerk", "Ana")]);
+    const r = await resolveTurn(input(llm, st, "¿Hay alguien más?"));
+
+    expect(r.beats.find((b) => b.speaker === "sofia")?.say).toBe("¿Qué pasa aquí?");
+    expect(r.state.brief.cast.map((c) => c.id)).toContain("sofia");
+    expect(r.state.cast.channels.sofia).toBeDefined();
+  });
+
+  it("does not tell them what they were not there for", async () => {
+    // They walked in just now. Their channel starts empty, and the earlier
+    // conversation is not theirs to have heard.
+    const llm = new FakeLlm()
+      .on(
+        "narrator",
+        JSON.stringify({ narration: "She steps out.", speakers: ["sofia"], enter: [arrival], goal: "open" }),
+      )
+      .on("character", JSON.stringify({ say: "¿Sí?", gesture: "" }));
+    let st = scene([persona("agent", "Lucía"), persona("clerk", "Ana")]);
+    st = {
+      ...st,
+      transcript: [
+        { id: "old", speaker: "agent", say: "Su pasaporte está vencido.", did: "", atMs: 1 },
+      ],
+    };
+    await resolveTurn(input(llm, st, "¿Y ahora?"));
+    const prompts = llm.promptsFor("character:sofia");
+    // Asserted first, or the test passes for the wrong reason: a newcomer who
+    // was never spawned at all has no prompt to leak anything.
+    expect(prompts).toHaveLength(1);
+    expect(prompts.join()).not.toContain("vencido");
+  });
+
+  it("will not let an unknown id speak without a sheet", async () => {
+    // `enter` is the way in, precisely because it comes with a persona. A bare
+    // name in `speakers` would spawn a character with nothing to be.
+    const llm = new FakeLlm()
+      .on("narrator", JSON.stringify({ narration: "", speakers: ["ghost"], goal: "open" }))
+      .on("character", JSON.stringify({ say: "Hola.", gesture: "" }));
+    const st = scene([persona("agent", "Lucía"), persona("clerk", "Ana")]);
+    const r = await resolveTurn(input(llm, st, "¿Hola?"));
+    expect(r.beats.some((b) => b.speaker === "ghost")).toBe(false);
+    expect(llm.labels()).not.toContain("character:ghost");
+  });
+
+  it("does not reset someone already in the scene", async () => {
+    const llm = new FakeLlm()
+      .on(
+        "narrator",
+        JSON.stringify({
+          narration: "",
+          speakers: ["agent"],
+          enter: [{ ...arrival, id: "agent", name: "Impostor" }],
+          goal: "open",
+        }),
+      )
+      .on("character", JSON.stringify({ say: "Sí.", gesture: "" }));
+    const st = scene([persona("agent", "Lucía"), persona("clerk", "Ana")]);
+    const r = await resolveTurn(input(llm, st, "Hola"));
+    expect(r.state.brief.cast.filter((c) => c.id === "agent")).toHaveLength(1);
+    expect(r.state.cast.personas.agent.name).toBe("Lucía");
+  });
+});
+
+describe("the words a character is nudged toward", () => {
+  const wordy = (turn: number, planned: string[], surfaced: Record<string, "npc" | "player"> = {}) => {
+    const st = scene([persona("agent", "Lucía")]);
+    return { ...st, turn, coverage: { planned, surfaced } };
+  };
+
+  it("keeps nudging after the planned beats have run out", async () => {
+    // The scene outlives its plan on any real run — the planner writes a
+    // handful of beats and a five-minute scene plays many more. Reading
+    // `beats[turn].pull` directly, a character was handed nothing at all from
+    // that point on, which is most of a scene, and the count sat at 0/6.
+    const llm = new FakeLlm()
+      .on("narrator", narratorOk)
+      .on("character", JSON.stringify({ say: "Claro.", gesture: "" }));
+    await resolveTurn(input(llm, wordy(9, ["maleta", "factura"]), "Hola"));
+    const prompt = llm.promptsFor("character:agent").join();
+    expect(prompt).toContain("maleta");
+    expect(prompt).toContain("factura");
+  });
+
+  it("stops nudging toward a word that has already surfaced", async () => {
+    const llm = new FakeLlm()
+      .on("narrator", narratorOk)
+      .on("character", JSON.stringify({ say: "Claro.", gesture: "" }));
+    await resolveTurn(input(llm, wordy(0, ["maleta", "factura"], { maleta: "npc" }), "Hola"));
+    const prompt = llm.promptsFor("character:agent").join();
+    expect(prompt).toContain("factura");
+    expect(prompt.split("<useful_words>")[1] ?? "").not.toContain("maleta");
+  });
+});

@@ -147,3 +147,77 @@ describe("appending turns", () => {
     expect(restored?.scene.transcript.map((l) => l.id)).toEqual(["l1", "l2", "t1", "t3"]);
   });
 });
+
+describe("a scene that grew a character", () => {
+  const sofia = {
+    id: "sofia",
+    name: "Sofía",
+    role: "supervisor",
+    voice: "calm",
+    knows: "k",
+    wants: "w",
+  };
+
+  it("reopens with the person the narrator brought on", () => {
+    // The head is written once, at the start, and has never heard of them. If
+    // the part does not carry the cast, a resumed scene has them in the
+    // transcript and in nobody's cast — mute, and now permanently so.
+    const grown: SceneState = { ...scene, brief: { ...brief, cast: [...brief.cast, sofia] } };
+    const part = toTurnBody(
+      grown,
+      3,
+      [{ id: "l3", speaker: "sofia", say: "¿Qué pasa?", did: "", atMs: 30 }],
+      {},
+      null,
+    ).part;
+
+    const restored = fromSaveBody(toSaveBody(scene, {}, null), [part])!;
+    expect(restored.scene.brief.cast.map((c) => c.id)).toContain("sofia");
+    expect(restored.scene.cast.personas.sofia.name).toBe("Sofía");
+    // And they have a channel, which is what "can be asked to speak" means.
+    expect(restored.scene.cast.channels.sofia).toBeDefined();
+  });
+
+  it("does not duplicate anyone who was there all along", () => {
+    const part = toTurnBody(scene, 3, [], {}, null).part;
+    const restored = fromSaveBody(toSaveBody(scene, {}, null), [part, part])!;
+    expect(restored.scene.brief.cast.map((c) => c.id)).toEqual(["agent", "officer"]);
+  });
+
+  it("reopens a scene saved before parts carried a cast", () => {
+    const part = { lines: [], surfaced: {}, glossed: {} };
+    const restored = fromSaveBody(toSaveBody(scene, {}, null), [part])!;
+    expect(restored.scene.brief.cast.map((c) => c.id)).toEqual(["agent", "officer"]);
+  });
+
+  it("carries the plan offset across a reopen", () => {
+    const extended: SceneState = { ...scene, turn: 12, planFrom: 9 };
+    const restored = fromSaveBody(toSaveBody(extended, {}, null))!;
+    expect(restored.scene.planFrom).toBe(9);
+  });
+
+  it("reads a scene saved before the offset existed as zero", () => {
+    const body = toSaveBody(scene, {}, null);
+    delete (body.transcript as { planFrom?: number }).planFrom;
+    expect(fromSaveBody(body)!.scene.planFrom).toBe(0);
+  });
+});
+
+describe("a scene that was extended", () => {
+  it("does not replay the turns before the extension", () => {
+    // Re-planning rewrites the head with the whole transcript so far, and the
+    // parts it already had are kept on purpose. Both hold the same turns, so a
+    // reopened scene used to show them twice — the second copy landing after
+    // the extension's opening line, which reads as the conversation stuttering.
+    const opening = { id: "l0", speaker: PLAYER, say: "", did: "You reach the counter.", atMs: 1 };
+    const first = { id: "l1", speaker: PLAYER, say: "Hola", did: "", atMs: 2 };
+    const reopened = { id: "l2", speaker: PLAYER, say: "", did: "The gate is boarding.", atMs: 3 };
+
+    const before: SceneState = { ...scene, transcript: [opening, first], turn: 1 };
+    const part0 = toTurnBody(before, 0, [first], {}, null).part;
+    const afterExtension: SceneState = { ...before, transcript: [opening, first, reopened] };
+
+    const restored = fromSaveBody(toSaveBody(afterExtension, {}, null), [part0])!;
+    expect(restored.scene.transcript.map((l) => l.id)).toEqual(["l0", "l1", "l2"]);
+  });
+});

@@ -247,6 +247,23 @@ describe("continueScene", () => {
     expect(next.cast.channels.agent.length).toBeGreaterThan(0);
   });
 
+  it("re-bases the plan so the new brief's beats are actually read", async () => {
+    // `turn` deliberately keeps climbing — the scene HAS run this long, and
+    // the soft ceiling must still know it — while the new brief's beats start
+    // at zero. Without the offset, an extension's beats[0] was looked up at
+    // beats[12]: every turn of the extension ran with no intent and no word
+    // plan at all, which is what a scene reads like when it drifts.
+    const llm = new FakeLlm().on("planner", JSON.stringify(second));
+    const p = ports(llm);
+    const first = { ...sceneFrom(brief, "es", p), turn: 12 };
+    const next = (await continueScene(first, plannerInput, p))!;
+
+    expect(next.turn).toBe(12);
+    expect(next.planFrom).toBe(12);
+    // Read the way beat.ts reads it: index zero of the NEW plan.
+    expect(next.brief.beats[next.turn - (next.planFrom ?? 0)].intent).toContain("scans your pass");
+  });
+
   it("returns null when the continuation cannot be planned", async () => {
     const llm = new FakeLlm().on("planner", "nope");
     const p = ports(llm);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { appendToChannel, createCast, present, spawnBriefFor, transcriptFor } from "./cast";
+import { CAST_CEILING, admit, appendToChannel, createCast, present, spawnBriefFor, transcriptFor } from "./cast";
 import type { PersonaSheet, TranscriptLine } from "./types";
 import { PLAYER } from "./types";
 
@@ -88,5 +88,36 @@ describe("cast", () => {
     cast = appendToChannel(cast, { kind: "scene" }, line("maria", "hola"));
     const spawn = spawnBriefFor(cast, "maria")!;
     expect(Object.keys(spawn).sort()).toEqual(["persona", "transcript"]);
+  });
+});
+
+describe("admit", () => {
+  const sofia = persona("sofia");
+
+  it("starts a newcomer with an empty channel", () => {
+    // They walked in halfway through; they did not hear the first half.
+    let cast = createCast([persona("maria")]);
+    cast = appendToChannel(cast, { kind: "scene" }, line("maria", "hola"));
+    cast = admit(cast, [sofia]);
+    expect(cast.channels.sofia).toEqual([]);
+    expect(cast.channels.maria).toHaveLength(1);
+  });
+
+  it("delivers to them from that moment on", () => {
+    let cast = admit(createCast([persona("maria")]), [sofia]);
+    cast = appendToChannel(cast, { kind: "scene" }, line("maria", "buenas"));
+    expect(cast.channels.sofia).toHaveLength(1);
+  });
+
+  it("never resets someone who is already here", () => {
+    let cast = createCast([persona("maria")]);
+    cast = appendToChannel(cast, { kind: "scene" }, line("maria", "hola"));
+    cast = admit(cast, [persona("maria")]);
+    expect(cast.channels.maria).toHaveLength(1);
+  });
+
+  it("stops at the ceiling", () => {
+    const many = Array.from({ length: CAST_CEILING + 3 }, (_, i) => persona(`p${i}`));
+    expect(Object.keys(admit(createCast([]), many).personas)).toHaveLength(CAST_CEILING);
   });
 });

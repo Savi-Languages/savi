@@ -135,7 +135,12 @@ Already used, so prefer other words: ${input.previous.covered.join(", ") || "(no
   };
 }
 
-function asPersona(v: unknown): PersonaSheet | null {
+/** One persona sheet, from whichever prompt produced it.
+ *
+ *  Exported because the NARRATOR writes these too, for someone who arrives
+ *  mid-scene. One parser means one slugifier and one set of reserved-id rules;
+ *  two would drift, and the id is a record key. */
+export function asPersona(v: unknown): PersonaSheet | null {
   const o = asRecord(v);
   if (!o) return null;
   const id = asText(o.id);
@@ -162,6 +167,48 @@ function asBeat(v: unknown): PlannedBeat | null {
     .map(asText)
     .filter((s): s is string => s !== null);
   return { intent, pull };
+}
+
+/** Leading articles and determiners, for the handful of languages a pool can
+ *  currently be in. Only ever used to try a SECOND lookup — a word is never
+ *  rewritten unless the stripped form is itself in the pool. */
+const LEADING_ARTICLE =
+  /^(?:el|la|los|las|un|una|unos|unas|lo|le|les|du|de|des|the|an?|der|die|das|il|lo|gli|o|os|as)\s+/iu;
+
+/** Every lemma the pool actually holds, lowercased. */
+function lemmaIndex(pool: TargetWord[]): Set<string> {
+  const idx = new Set<string>();
+  for (const w of pool) {
+    const key = w.lemma.trim().toLowerCase();
+    if (key !== "") idx.add(key);
+  }
+  return idx;
+}
+
+/**
+ * The pool lemma a planner's word meant, or `null` if it meant none of them.
+ *
+ * Coverage matches by LEMMA, against the lemma `/v2/gloss` resolves a surface
+ * to. So a "target" that is not a pool lemma is not merely uncounted — it can
+ * never be counted, by anything, ever. And because `coverageComplete` requires
+ * every planned lemma to surface, ONE of them poisons the scene's only
+ * self-reached ending: the scene runs on owing a word no utterance can pay.
+ *
+ * The planner is asked for lemmas and mostly obliges, but "el formulario" for
+ * `formulario` and "hacer una reserva" for `reserva` are the kind of thing a
+ * model writes without noticing, and both are silently fatal. So each pull is
+ * resolved back to the pool, and anything that resolves to nothing is dropped
+ * — an honest 0/3 beats a 0/6 that can only ever be 0.
+ */
+function resolveTarget(raw: string, idx: Set<string>): string | null {
+  const word = raw.trim().toLowerCase();
+  if (word === "") return null;
+  if (idx.has(word)) return word;
+  const bare = word.replace(LEADING_ARTICLE, "").trim();
+  if (idx.has(bare)) return bare;
+  // A phrase names one pool word plus scaffolding around it.
+  for (const token of bare.split(/\s+/)) if (idx.has(token)) return token;
+  return null;
 }
 
 /** Validate a planner reply into a brief, or `null` to retry.
@@ -219,9 +266,15 @@ export function withShorterGoal(req: LlmRequest, previous: string): LlmRequest {
   };
 }
 
-export function parseSceneBrief(value: unknown): SceneBrief | null {
+export function parseSceneBrief(value: unknown, pool?: TargetWord[]): SceneBrief | null {
   const o = asRecord(value);
   if (!o) return null;
+
+  // Absent in tests and on the resume path, where there is no pool to check
+  // against and the stored brief is already whatever it is.
+  const idx = pool && pool.length > 0 ? lemmaIndex(pool) : null;
+  const target = (raw: string): string | null =>
+    idx ? resolveTarget(raw, idx) : raw.trim().toLowerCase() || null;
 
   const cast = asArray(o.cast)
     .map(asPersona)
@@ -234,9 +287,15 @@ export function parseSceneBrief(value: unknown): SceneBrief | null {
     // thing every prompt in this feature forbids. Structurally impossible is
     // better than forbidden.
     .filter((p) => p.id !== PLAYER && p.id !== NARRATOR);
+  // Pulls are resolved to pool lemmas HERE, so `steerFor` and `startCoverage`
+  // are reading the same strings coverage will be matched against.
   const beats = asArray(o.beats)
     .map(asBeat)
-    .filter((b): b is PlannedBeat => b !== null);
+    .filter((b): b is PlannedBeat => b !== null)
+    .map((b) => ({
+      ...b,
+      pull: b.pull.map(target).filter((l): l is string => l !== null),
+    }));
   const goal = asText(o.goal);
   const opening = asText(o.opening);
 
@@ -247,10 +306,7 @@ export function parseSceneBrief(value: unknown): SceneBrief | null {
   // `targets` but never plans a beat for it has not actually committed to it,
   // and coverage would then permanently report it missing.
   const planned = new Set<string>();
-  for (const b of beats) for (const p of b.pull) planned.add(p.toLowerCase());
-  for (const t of asArray(o.targets).map(asText)) {
-    if (t && planned.has(t.toLowerCase())) planned.add(t.toLowerCase());
-  }
+  for (const b of beats) for (const p of b.pull) planned.add(p);
 
   // Every string the learner reads is addressed TO them. The prompt asks for
   // this and the planner still writes "The player must…" often enough to be
@@ -267,6 +323,6 @@ export function parseSceneBrief(value: unknown): SceneBrief | null {
   };
 }
 
-export function parsePlannerReply(text: string): SceneBrief | null {
-  return parseLlmJson(text, parseSceneBrief);
+export function parsePlannerReply(text: string, pool?: TargetWord[]): SceneBrief | null {
+  return parseLlmJson(text, (v) => parseSceneBrief(v, pool));
 }

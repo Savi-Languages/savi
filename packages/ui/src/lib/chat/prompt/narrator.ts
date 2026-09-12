@@ -11,7 +11,8 @@
 import { asArray, asRecord, asText, parseLlmJson } from "../../llmJson";
 import type { LlmRequest } from "../llm";
 import type { CharacterId, LearnerAct, PersonaSheet, SceneBrief, TranscriptLine } from "../types";
-import { PLAYER } from "../types";
+import { NARRATOR, PLAYER } from "../types";
+import { asPersona } from "./planner";
 import { SECOND_PERSON_RULE, toSecondPerson } from "./person";
 import { stripReportedSpeech } from "./shape";
 import {
@@ -76,6 +77,14 @@ export function buildNarratorPrompt(input: NarratorPromptInput): LlmRequest {
     // then Laura said it. The line arrives twice, once as narration in the
     // wrong language, and the surprise of the reply is gone before it lands.
     `A character who has something to say goes in "speakers" — that is what the field is FOR, and it is the only way their words reach the player in ${input.targetLangName}. You never report what a character says or is ABOUT to say. Not "she asks if you need a card", not "he explains the price". Their words are theirs to deliver, in their own turn, in ${input.targetLangName} — you would be saying them first, in ${input.narrationLangName}. Describe bodies and the world: who moves, what changes, what the room does.`,
+    // The mute-newcomer bug, stated as a mechanism rather than a rule. Only
+    // the characters in the cast have a voice — every other name is a string
+    // in a sentence — so a person the narrator merely DESCRIBED arriving could
+    // be seen doing things for the rest of the scene and never say a word.
+    // Observed live: a woman joined the scene, acted for several turns, and
+    // never spoke once. Telling the narrator not to invent people would have
+    // been the wrong fix; scenes legitimately send you to somebody else.
+    `People can arrive, and HOW you bring them on decides whether they can ever speak. Someone you only describe is scenery: the player can watch them and will never hear a word from them, because only the characters listed above have a voice. So anyone the scene genuinely brings on — the player is sent to another window, a neighbour comes out, the technician finally turns up — goes in "enter" with a full sheet, and from that moment they are a real person who can answer. This is for someone the story actually produces; most turns bring nobody on.`,
     languageRule(input.targetLangName, input.narrationLangName),
     ONE_BEAT_RULE,
     SECOND_PERSON_RULE,
@@ -113,7 +122,9 @@ The player ${describeAct(input.act)}${input.intent ? `\n\nPlanned for this momen
 
 Decide: what the world does in response, which characters (if any) react now, and whether the player's goal has been reached or definitively lost.
 
-Reply as JSON: {"narration": "<one short sentence in ${input.narrationLangName}${acted ? "" : ", or empty"}>", "speakers": ["<character id>", "..."], "goal": "open" | "succeeded" | "failed"}`;
+Reply as JSON: {"narration": "<one short sentence in ${input.narrationLangName}${acted ? "" : ", or empty"}>", "speakers": ["<character id>", "..."], "enter": [], "goal": "open" | "succeeded" | "failed"}
+
+"enter" is almost always []. When the scene brings on someone who is not listed above, put their whole sheet there — {"id": "<lowercase-slug>", "name": "<name>", "role": "<what they are in this scene>", "voice": "<how they speak, a few words>", "knows": "<what they already know, one sentence>", "wants": "<what they want, one sentence>"} — and name them in "speakers" too if they say something this turn.`;
 
   return {
     label: "narrator",
@@ -129,6 +140,14 @@ Reply as JSON: {"narration": "<one short sentence in ${input.narrationLangName}$
 export interface NarratorReply {
   narration: string;
   speakers: CharacterId[];
+  /** People the scene brings on this turn, as full persona sheets.
+   *
+   *  The narrator is the only component that knows scene-level truth, so it is
+   *  the only one that can decide a new person has walked in. Until this field
+   *  existed it could only DESCRIBE them, and a described person has no
+   *  persona, no channel and no voice — visible for the rest of the scene and
+   *  permanently mute. */
+  enter: PersonaSheet[];
   goal: "open" | "succeeded" | "failed";
 }
 
@@ -197,15 +216,28 @@ export function parseNarratorReply(text: string, known: CharacterId[]): Narrator
     const goalRaw = asText(o.goal);
     const goal: NarratorReply["goal"] =
       goalRaw === "succeeded" || goalRaw === "failed" ? goalRaw : "open";
+    // Arrivals are read BEFORE speakers, and that order is the fix: someone
+    // who walks in this turn very often speaks in the same turn, and filtering
+    // speakers against a cast that does not yet contain them is precisely how
+    // a newcomer ends up mute.
+    const enter: PersonaSheet[] = [];
+    for (const arrival of asArray(o.enter).map(asPersona)) {
+      if (!arrival || arrival.id === PLAYER || arrival.id === NARRATOR) continue;
+      if (known.includes(arrival.id)) continue;
+      if (enter.some((e) => e.id === arrival.id)) continue;
+      enter.push(arrival);
+    }
+    const voiced = [...known, ...enter.map((e) => e.id)];
     const speakers = asArray(o.speakers)
       .map(asText)
       .filter((s): s is string => s !== null)
       // A hallucinated character has no persona and no channel, so it could
-      // only ever produce an unscripted spawn. Drop it rather than invent one.
-      .filter((s) => known.includes(s));
+      // only ever produce an unscripted spawn. Drop it rather than invent one
+      // — the way to add someone is `enter`, which comes with a sheet.
+      .filter((s) => voiced.includes(s));
     // Narration is read by the learner, so it is addressed to them. Fixed
     // here rather than retried: it is cosmetic, and a substitution costs
     // nothing where a round trip would be paid on every turn.
-    return { narration: toSecondPerson(asText(o.narration) ?? ""), speakers, goal };
+    return { narration: toSecondPerson(asText(o.narration) ?? ""), speakers, enter, goal };
   });
 }

@@ -30,6 +30,12 @@ A brief's `beats[].intent` is read as `beats[turn].intent` — a script indexed 
 
 So the intent goes to the **narrator only**. It can weigh a stale beat against what actually happened; a character just plays it. A character gets the transcript, what just happened, and at most three words worth working in — and `MOVE_FORWARD_RULE`, because `KNOWLEDGE_RULE` says what you know and says nothing about acting as though you know it.
 
+**The plan is indexed by the current brief's beats, not by the turn counter** (`planFrom`). An extension adopts a brand-new list of beats while `turn` deliberately keeps climbing — the scene really *has* run this long, and `SOFT_TURN_CEILING` must still know it — so `beats[turn]` looked up the extension's `beats[0]` at index 12. Undefined, every turn, for the whole extension: no intent for the narrator and no word plan for anybody, which is what a scene reads like when it drifts.
+
+**Those three words are chosen from what the scene still OWES** (`steerFor`), not read off `beats[i].pull`. Reading the pull directly nudged characters toward words already said and — far worse — handed them *nothing at all* once the scene outlived its planned beats, which is most of a five-minute scene. The plan writes a handful of beats; a real scene plays many more. This is the mechanism behind a counter that sat at 0/6 while the conversation went on around it.
+
+**A target that is not a pool lemma is dropped at parse time.** Coverage matches by lemma, against what `/v2/gloss` resolves a surface to, so a planner that writes `"la maleta"` or `"facturar el equipaje"` has committed to something nothing can ever match — and because `coverageComplete` needs *every* planned lemma, one of them also denies the scene its only self-reached ending. Each pull is resolved back to the pool (exact, then article-stripped, then by token) and anything left over is discarded. An honest 0/3 beats a 0/6 that could only ever be 0.
+
 The just-spoken line is also no longer printed twice. It was the last line of the transcript *and* the whole of `<just_now>`, and "is everything all right?" is a sensible reply to hearing the same sentence twice.
 
 ## 2. Characters know only what they heard
@@ -37,6 +43,12 @@ The just-spoken line is also no longer printed twice. It was the last line of th
 Straight from the aviation-sim pattern, and the thing most likely to fail. Each speaking character is a **separate LLM call** briefed with its persona sheet and its own verbatim transcript — nothing else. A model holding every character's lines in one context has no way to *unknow* them, so prose discipline ("remember, Maria wasn't there") is exactly what leaks.
 
 `cast.appendToChannel` is the **only** function in the codebase that writes a transcript, and it computes recipients from the channel rather than trusting a caller to remember who was present. A restored scene rebuilds its channels by replaying through the same writer, so there is no second path that could disagree.
+
+**The narrator can bring someone on** (`enter`), and until it could, a scene that produced a new person produced a **mute** one. Only the cast has a persona and a channel, so a character the narrator merely *described* arriving could be seen acting for the rest of the scene and never say a word — reported from a real session. Forbidding the narrator to invent people would have been the wrong fix: scenes legitimately send you to somebody else, and the planner prompt asks for exactly that. So the narrator returns a full persona sheet, `beat.ts` adds them to both the brief's cast (who is here) and the `Cast` (who has a voice), and they can speak on the turn they arrive — arrivals are parsed *before* `speakers` is filtered, or the newcomer is stripped from the very reply that introduced them.
+
+Their channel **starts empty**: someone who walks in halfway through did not hear the first half, and what they *do* know is whatever the narrator wrote into their `knows`. The cast is capped at `CAST_CEILING`, since every character is a separate call per turn. A bare id in `speakers` with no sheet is still dropped — `enter` is the way in precisely because it comes with a persona.
+
+Arrivals ride on the **turn part**, not on a head rewrite: the head holds the transcript as of the last re-plan and the parts hold the turns after it, so rewriting the head mid-scene would restore those lines twice. (It already could — a re-planned scene rewrote the head while its parts were deliberately kept, so a reopened extension replayed its earlier turns after the new opening. `fromSaveBody` now dedupes by line id.)
 
 - `lib/chat/cast.ts`, `lib/chat/prompt/character.ts`
 

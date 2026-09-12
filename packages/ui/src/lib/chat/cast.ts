@@ -74,3 +74,34 @@ export function spawnBriefFor(cast: Cast, id: CharacterId): CharacterSpawn | nul
   if (!persona) return null;
   return { persona, transcript: transcriptFor(cast, id) };
 }
+
+/** Hard ceiling on how many characters one scene may hold.
+ *
+ *  The planner's `SOFT_NPC_CAP` is advice to a designer; this is a limit,
+ *  because the narrator can now bring people in mid-scene and every character
+ *  is a separate model call. A scene that grows a new face every turn is a
+ *  cost problem before it is a story problem. */
+export const CAST_CEILING = 6;
+
+/** Bring characters into a scene that is already running.
+ *
+ *  Their channel starts EMPTY, and that is the point: someone who walks in
+ *  halfway through did not hear the first half. What they DO know is whatever
+ *  the narrator wrote into their `knows` — the designed channel for "María has
+ *  already told her why you are here" — and from here on they receive scene
+ *  lines like anybody else.
+ *
+ *  An id the cast already holds is ignored rather than replaced: the narrator
+ *  naming an existing character as arriving must never wipe the memory of
+ *  someone who is mid-conversation. */
+export function admit(cast: Cast, arrivals: PersonaSheet[]): Cast {
+  const personas = { ...cast.personas };
+  const channels = { ...cast.channels };
+  for (const p of arrivals) {
+    if (p.id in personas) continue;
+    if (Object.keys(personas).length >= CAST_CEILING) break;
+    personas[p.id] = p;
+    channels[p.id] = [];
+  }
+  return { personas, channels };
+}

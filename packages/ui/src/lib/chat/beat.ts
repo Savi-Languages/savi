@@ -10,7 +10,8 @@
 // the entire latency story, since nothing here streams.
 
 import { truncateAtSentence, withinBudget } from "./brevity";
-import { appendToChannel, spawnBriefFor } from "./cast";
+import { admit, appendToChannel, CAST_CEILING, spawnBriefFor } from "./cast";
+import { steerFor } from "./coverage";
 import type { DifficultyThresholds } from "./difficulty";
 import { DEFAULT_THRESHOLDS, tooHard } from "./difficulty";
 import type { GlossPort } from "./gloss";
@@ -35,6 +36,7 @@ import type { GlossWord } from "../types";
 import type {
   CharacterId,
   LearnerAct,
+  PersonaSheet,
   SceneState,
   TranscriptLine,
 } from "./types";
@@ -240,9 +242,39 @@ function defaultResponder(state: SceneState): CharacterId | null {
  *  here rather than only forbidding: the repair has somewhere to send it. See
  *  `repairNarration`.
  */
-function narrate(text: string, known: CharacterId[], state: SceneState) {
-  const parsed = parseNarratorReply(text, known);
-  return parsed ? repairNarration(parsed, state.brief.cast) : null;
+function narrate(text: string, state: SceneState) {
+  const parsed = parseNarratorReply(
+    text,
+    state.brief.cast.map((c) => c.id),
+  );
+  // Arrivals count as cast for the repair: if the narrator reported the line
+  // of someone who walks in this turn, that line should be routed to them
+  // rather than stranded in the narration.
+  return parsed ? repairNarration(parsed, [...state.brief.cast, ...parsed.enter]) : null;
+}
+
+/** Bring on whoever the narrator says has arrived.
+ *
+ *  Both halves are needed and they are easy to get half-right: the BRIEF's
+ *  cast is what the narrator and the UI read (who is here, whose name is on a
+ *  line), and the CAST is what `spawnBriefFor` reads (who has a persona and a
+ *  channel, i.e. who can be asked to speak). A person in one and not the other
+ *  is exactly the mute newcomer this fixes.
+ *
+ *  Capped at `CAST_CEILING`. Past it the arrival is dropped rather than the
+ *  scene refused — someone described but not admitted is the old behaviour,
+ *  which is survivable; an unbounded cast is a per-turn cost multiplier. */
+function withArrivals(state: SceneState, arrivals: PersonaSheet[]): SceneState {
+  const room = Math.max(0, CAST_CEILING - state.brief.cast.length);
+  const entering = arrivals
+    .filter((p) => !(p.id in state.cast.personas))
+    .slice(0, room);
+  if (entering.length === 0) return state;
+  return {
+    ...state,
+    brief: { ...state.brief, cast: [...state.brief.cast, ...entering] },
+    cast: admit(state.cast, entering),
+  };
 }
 
 /** Resolve one learner turn. */
@@ -288,12 +320,24 @@ export async function resolveTurn(
   const remaining = input.state.coverage.planned.filter(
     (l) => !(l in input.state.coverage.surfaced),
   );
-  // The narrator's, and ONLY the narrator's. It is a plan indexed by turn
-  // number, so it lags a learner who moves faster than it — the narrator can
+  // Indexed by the CURRENT brief's own beats, not by the scene's turn counter.
+  // An extension adopts a fresh list of beats while `turn` deliberately keeps
+  // climbing (the scene really has run long, and SOFT_TURN_CEILING must still
+  // know it), so `beats[turn]` looked up the extension's beats[0] at index 12
+  // — undefined, every turn, for the whole extension.
+  const planIndex = input.state.turn - (input.state.planFrom ?? 0);
+  // The intent is the narrator's, and ONLY the narrator's. It is a plan indexed
+  // by beat, so it lags a learner who moves faster than it — the narrator can
   // weigh that against what actually happened; a character handed it just
   // performs the beat, however stale.
-  const intent = input.state.brief.beats[input.state.turn]?.intent ?? null;
-  const steer = input.state.brief.beats[input.state.turn]?.pull ?? [];
+  const intent = input.state.brief.beats[planIndex]?.intent ?? null;
+  // COVERAGE-aware, which the raw beat pull was not. Reading `beats[i].pull`
+  // directly meant a character was nudged toward words already said, and — far
+  // worse — was handed NOTHING at all once the scene outlived its planned
+  // beats, which is most of a five-minute scene. `steerFor` puts this beat's
+  // own words first and tops up from whatever the scene still owes, so the
+  // nudge never runs dry while a word is outstanding.
+  const steer = steerFor(input.state.coverage, planIndex, input.state.brief);
   const heard = `the player ${describeAct(act)}`;
 
   const narratorReq = buildNarratorPrompt({
@@ -308,7 +352,6 @@ export async function resolveTurn(
   });
 
   const plan = planTurnCalls(input.state, act);
-  const known = state.brief.cast.map((c) => c.id);
 
   let narration = "";
   let goal: TurnResult["goal"] = "open";
@@ -323,19 +366,23 @@ export async function resolveTurn(
       ports.llm.complete(narratorReq),
       speak({ ...input, state }, only, heard, steer, failures),
     ]);
-    const parsed = narrate(narratorReply.text, known, state);
+    const parsed = narrate(narratorReply.text, state);
     narration = parsed?.narration ?? "";
     goal = parsed?.goal ?? "open";
+    state = withArrivals(state, parsed?.enter ?? []);
     if (spoken) {
       fastLine = spoken.line;
       glossed[spoken.line.id] = spoken.gloss;
     }
   } else {
     const narratorReply = await ports.llm.complete(narratorReq);
-    const parsed = narrate(narratorReply.text, known, state);
+    const parsed = narrate(narratorReply.text, state);
     narration = parsed?.narration ?? "";
     goal = parsed?.goal ?? "open";
     speakers = parsed?.speakers ?? [];
+    // Before the narration is emitted, so an arrival witnesses the line that
+    // brings them on rather than starting from the turn after it.
+    state = withArrivals(state, parsed?.enter ?? []);
   }
 
   // A turn that produces nothing is a dead scene — but the cure depends on
@@ -351,11 +398,12 @@ export async function resolveTurn(
   // is asked to cover for it.
   if (!fastLine && speakers.length === 0 && narration === "") {
     const retry = await ports.llm.complete(withNarratorNudge(narratorReq));
-    const parsed = narrate(retry.text, known, state);
+    const parsed = narrate(retry.text, state);
     if (parsed) {
       narration = parsed.narration;
       goal = parsed.goal;
       speakers = parsed.speakers;
+      state = withArrivals(state, parsed.enter);
     }
   }
 
