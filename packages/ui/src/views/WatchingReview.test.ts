@@ -19,6 +19,17 @@ function setup(items = [first, second, other]) {
 }
 async function enter() { fireEvent.click(await screen.findByRole('button', { name: /Review Trillion Game.*Episode 10/ })); }
 function grade() { fireEvent.click(screen.getByRole('button', { name: 'Show answer' })); fireEvent.click(screen.getByRole('button', { name: /I remembered it/ })); }
+it('lets the learner mark an item already known before revealing or opening more options', async () => {
+ setup(); await enter();
+ const known = screen.getByRole('button', { name: 'I already know this' });
+ expect(known.closest('details')).toBeNull();
+ expect(screen.queryByText('Hello')).toBeNull();
+ fireEvent.click(known);
+ await screen.findByRole('heading', { name: 'Second moment' });
+ const writes = mocks.request.mock.calls.filter(c => c[1] === 'PUT');
+ expect(writes).toHaveLength(1); expect(writes[0][0]).toBe('/first');
+ expect(writes[0][2].rating).toBe('already_known');
+});
 it('starts with naturally sorted episodes and counts instead of a global practice card', async () => {
  setup(); const rows = await screen.findAllByRole('button', { name: /Review Trillion Game/ });
  expect(rows[0].textContent).toContain('Episode 2'); expect(rows[1].textContent).toContain('2 items');

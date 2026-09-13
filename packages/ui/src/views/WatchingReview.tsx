@@ -455,21 +455,26 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
             tabIndex={-1}
             className="flex scroll-mt-4 flex-col gap-4 p-5 outline-none sm:p-6"
           >
-            <div className="flex flex-wrap items-center gap-2 text-xs font-medium">
-              <span className="rounded-full bg-accent-dim px-3 py-1 text-accent">
-                {item.kind === "hover"
-                  ? "Paused moment"
-                  : item.kind === "refresh"
-                    ? "Brush up"
-                    : "Pick up"}
-              </span>
-              <span className="text-muted">{item.show || "Your watching"}</span>
-              {item.episodeTitle && (
-                <>
-                  <span aria-hidden="true" className="text-muted">·</span>
-                  <span className="text-muted">{item.episodeTitle}</span>
-                </>
-              )}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2 text-xs font-medium">
+                <span className="rounded-full bg-accent-dim px-3 py-1 text-accent">
+                  {item.kind === "hover"
+                    ? "Paused moment"
+                    : item.kind === "refresh"
+                      ? "Brush up"
+                      : "Pick up"}
+                </span>
+                <span className="text-muted">{item.show || "Your watching"}</span>
+                {item.episodeTitle && (
+                  <>
+                    <span aria-hidden="true" className="text-muted">·</span>
+                    <span className="text-muted">{item.episodeTitle}</span>
+                  </>
+                )}
+              </div>
+              <button className={secondaryButton} disabled={busy} onClick={() => void rate("already_known")}>
+                I already know this
+              </button>
             </div>
 
             <div className="flex flex-col gap-2">
@@ -572,9 +577,6 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                   )}
                   <button className={secondaryButton} disabled={busy} onClick={() => void rate("listening")}>
                     I knew it, but missed the sound
-                  </button>
-                  <button className={secondaryButton} disabled={busy} onClick={() => void rate("already_known")}>
-                    I already know this
                   </button>
                   <button className={secondaryButton} disabled={busy} onClick={() => void rate("interesting")}>
                     Interesting, not for study
