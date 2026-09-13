@@ -18,6 +18,9 @@ export function safeCardNode(node: Node, media: Record<string,string>, key: numb
   if (node.nodeType !== 1) return null;
   const el = node as Element; const tag = el.tagName.toLowerCase();
   if (['script','style','iframe','object','embed','form','input','button','svg','link','meta'].includes(tag)) return null;
+  // Legacy Anki cards may contain both personal and community mnemonics.
+  // Only render explicitly sourced RTK stories; do not guess unlabelled ones.
+  if (el.classList.contains('kanji-story') && el.querySelector('.kanji-story-src')?.textContent?.trim() !== 'RTK') return null;
   if (tag === 'img') {
     const src = media[el.getAttribute('src') ?? ''];
     return src && /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(src)

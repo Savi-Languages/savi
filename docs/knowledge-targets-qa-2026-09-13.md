@@ -63,3 +63,20 @@ capture remain unverified; the built extension is not claimed to be active.
 
 Local backups/logs are under `.test-runtime/knowledge-targets/`. Original captured
 recordings and the ongoing normal daemon were not modified by this change.
+
+## Known target removal and RTK-only display
+
+- Fixed episode practice including items whose feedback was `already_known`.
+  The picker and remaining session now exclude those items and exact repeated
+  focuses in the same language. Ordinary bookmarks remain reviewable.
+- Knowledge writes remain on the existing server rating path. Read-only local
+  verification found three `marked_known` events for 手に入れる; no extra knowledge
+  events were created during QA.
+- New card rendering emits only explicitly labelled community RTK stories.
+  Review display also filters personal and unlabelled legacy stories from cached
+  cards, without modifying the user's stored Anki notes.
+- Regression verification: 17 focused UI tests, 10 daemon card tests, UI
+  typecheck, diff whitespace checks, and desktop release build passed.
+- Installed in Savi Feature Test. Native visual QA: Antihero E2 changed from 22
+  to 17 reviewable items, starts with 手中にある, and shows only RTK stories for
+  手 and 中. No review ratings were submitted during visual QA.

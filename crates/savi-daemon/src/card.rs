@@ -226,18 +226,10 @@ fn render_back(input: &CardInput) -> String {
                     escape_html(&k.components.join(", "))
                 ));
             }
-            // Mnemonic stories — the user's own plus the community RTK one.
-            // Labelled only when both are shown, so a single story stays clean.
-            let mine = k.story.as_deref().filter(|s| !s.is_empty());
-            let community = k.community_story.as_deref().filter(|s| !s.is_empty());
-            let both = mine.is_some() && community.is_some();
-            if let Some(story) = mine {
-                let label = if both { "<span class=\"kanji-story-src\">Mine</span> " } else { "" };
-                out.push_str(&format!("<div class=\"kanji-story\">{label}{}</div>", escape_html(story)));
-            }
-            if let Some(story) = community {
-                let label = if both { "<span class=\"kanji-story-src\">RTK</span> " } else { "" };
-                out.push_str(&format!("<div class=\"kanji-story\">{label}{}</div>", escape_html(story)));
+            // Review cards use only the community RTK story. Keep the source
+            // explicit so cached/imported cards can be filtered consistently.
+            if let Some(story) = k.community_story.as_deref().filter(|s| !s.is_empty()) {
+                out.push_str(&format!("<div class=\"kanji-story\"><span class=\"kanji-story-src\">RTK</span> {}</div>", escape_html(story)));
             }
             // Example words containing the kanji.
             if !k.examples.is_empty() {
@@ -589,16 +581,16 @@ mod tests {
         assert!(back.contains(">だま.る</span>"), "kun chip");
         assert!(back.contains("kanji-reading-label"), "on/kun labels present");
         assert!(back.contains("構成: dog, black"), "components");
-        assert!(back.contains("the black dog stays silent"), "story");
-        // Both stories render, each under its source label.
+        assert!(!back.contains("the black dog stays silent"), "personal story excluded");
+        // Only the community RTK story renders.
         assert!(back.contains("a computer and chihuahua thrown on the fire"), "community story");
-        assert!(back.contains(">Mine</span>") && back.contains(">RTK</span>"), "both labelled: {back}");
+        assert!(!back.contains(">Mine</span>") && back.contains(">RTK</span>"), "RTK only: {back}");
         assert!(back.contains("沈黙（ちんもく）"), "example word");
     }
 
     #[test]
-    fn single_kanji_story_is_unlabelled() {
-        // With only the user's story (no community one), no source label shows.
+    fn personal_story_is_not_a_fallback_when_rtk_is_missing() {
+        // Missing community data must not fall back to a personal story.
         let kanji = [CardKanji {
             ch: '黙',
             keyword: "silence".into(),
@@ -611,7 +603,7 @@ mod tests {
             examples: vec![],
         }];
         let back = build_card(&CardInput { kanji: &kanji, ..base() }).back;
-        assert!(back.contains("only mine"));
+        assert!(!back.contains("only mine"));
         assert!(!back.contains("kanji-story-src"), "no label for a lone story");
     }
 

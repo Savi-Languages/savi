@@ -151,8 +151,11 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
     setSession(null);
     refreshLibrary();
   }, [lang]);
+  // Keep explicit knowledge across episode sessions, including repeated targets.
+  const knownFocuses = new Set(items.filter(i => i.lang === lang && i.feedback === "already_known").map(i => i.focus.trim()).filter(Boolean));
+  const filteredItems = items.filter(i => i.lang === lang && !i.dismissed && i.feedback !== "already_known" && !knownFocuses.has(i.focus.trim()));
   const remaining = session?.lang === lang
-    ? session.ids.filter(id => !completed.includes(id) && items.some(i => i.id === id && i.lang === lang && !i.dismissed))
+    ? session.ids.filter(id => !completed.includes(id) && filteredItems.some(i => i.id === id))
     : [];
   const item = items.find(i => i.id === remaining[0]);
   function startEpisode(show: string, title: string, episodeItems: WatchReviewItem[]) {
@@ -331,7 +334,6 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       setBusy(false);
     }
   }
-  const filteredItems = items.filter(candidate => candidate.lang === lang && !candidate.dismissed);
   const groupedItems = useMemo(() => {
     const shows = new Map<
       string,

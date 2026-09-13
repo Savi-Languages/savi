@@ -103,3 +103,23 @@ it('adds selected unknown words to this episode session without losing the curre
  fireEvent.click(screen.getByRole('button',{name:'Skip for now'}));
  await screen.findByRole('heading',{name:'こんにちは'});expect(screen.getByText('Item 2 of 2')).toBeTruthy();
 });
+
+it('removes known focuses from episode reviews, including duplicates, after reopening', async () => {
+ const duplicate = {...second, focus:first.focus};
+ const rows = [first, duplicate, {...second,id:'third'}];
+ setup(rows);
+ mocks.request.mockImplementation(async (_path='', method='GET') => {
+  if(method==='PUT') { rows[0]={...first, feedback:'already_known',state:'bookmark'} as typeof first; return rows[0]; }
+  return {items:rows,savePausedHovers:false};
+ });
+ await enter(); fireEvent.click(screen.getByRole('button',{name:'I already know this'}));
+ await screen.findByRole('heading',{name:'Second moment'});
+ fireEvent.click(screen.getByRole('button',{name:'Back to episodes'}));
+ expect(screen.getByRole('button',{name:/Review Trillion Game.*Episode 10/}).textContent).toContain('1 item');
+ await enter(); expect(screen.queryByRole('heading',{name:'First moment'})).toBeNull();
+});
+it('excludes previously known targets on initial load but retains ordinary bookmarks',async()=>{
+ setup([{...first,feedback:'already_known',state:'bookmark'} as typeof first,{...second,state:'bookmark'}]);
+ await enter(); expect(screen.getByRole('heading',{name:'Second moment'})).toBeTruthy();
+ expect(screen.getByText('Item 1 of 1')).toBeTruthy();
+});

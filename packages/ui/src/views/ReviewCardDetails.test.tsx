@@ -22,3 +22,11 @@ it('lets readers choose and persist each card section',()=>{
  saveCardDisplay(onChange.mock.calls[0][0]);expect(readCardDisplay().kanji).toBe(true);
  expect(readCardDisplay().screenshot).toBe(true);
 });
+
+it('shows RTK stories only, including when loading older cached Anki markup',()=>{
+ const doc=new DOMParser().parseFromString('<div class="kanji-block"><div class="kanji-story"><span class="kanji-story-src">Mine</span> Personal story</div><div class="kanji-story"><span class="kanji-story-src">RTK</span> Community story</div><div class="kanji-story">Unlabelled legacy story</div></div>','text/html');
+ const {container}=render(<>{safeCardNode(doc.body,{},0)}</>);
+ expect(container.textContent).toContain('Community story');
+ expect(container.textContent).not.toContain('Personal story');
+ expect(container.textContent).not.toContain('Unlabelled legacy story');
+});
