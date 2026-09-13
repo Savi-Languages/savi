@@ -6,6 +6,7 @@ reusing an action ID does not double-grade. Automatic selection keeps its budget
 `already_known` remains item-specific: it saves the item as a bookmark with that
 feedback, stops scheduled practice and advances the current session. It does not
 mark every word in the line known or hide the item from an all-items episode session.
+Follow-up: exact-focus knowledge is now recorded; see knowledge-targets-qa-2026-09-13.md.
 
 ## Card details
 
