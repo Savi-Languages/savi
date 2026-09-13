@@ -80,3 +80,20 @@ recordings and the ongoing normal daemon were not modified by this change.
 - Installed in Savi Feature Test. Native visual QA: Antihero E2 changed from 22
   to 17 reviewable items, starts with 手中にある, and shows only RTK stories for
   手 and 中. No review ratings were submitted during visual QA.
+
+## Review sentence dictionary lookup
+
+- Added hover, keyboard focus, and tap lookup on the revealed episode sentence.
+  Uses the same `/v2/tokenize` and `/v2/dict` endpoints as the extension; no
+  knowledge writes or AI requests are made by this interaction.
+- Preserves the exact sentence, including gaps/punctuation; validates tokenizer
+  reconstruction before replacing plain text. Resolves inflections through the
+  supplied lemma and uses surface text for particles without a lemma.
+- Definition panel includes readings, dictionary senses, Close/Escape, retry on
+  failure, and a per-card cache. Stale requests cannot overwrite another word.
+- 17 focused UI tests (four new lookup regressions), typecheck, diff check and
+  desktop release build passed. Installed in Savi Feature Test.
+- Native visual check: 手中 displays “in one's hands; in one's control”; switching
+  to 検察側 displays “the prosecution; prosecution side” without advancing the
+  session. Hover behavior is covered by the automated mouse-enter test; native
+  visual verification used pointer clicks. No user learning ratings submitted.

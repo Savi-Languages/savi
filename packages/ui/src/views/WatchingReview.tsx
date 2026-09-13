@@ -1,3 +1,4 @@
+import ReviewSentence from './ReviewSentence';
 import ReviewTargetPicker from './ReviewTargetPicker';
 import ReviewCardDetails, { CardDisplayOptions } from "./ReviewCardDetails";
 import { readCardDisplay, saveCardDisplay } from "../lib/reviewCard";
@@ -525,9 +526,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
             ) : (
               <div className="flex flex-col gap-4 border-t border-border pt-4">
                 <div className="rounded-xl bg-surface-2 p-4">
-                  <p lang={item.lang} className="text-2xl font-medium leading-relaxed">
-                    {item.lineText}
-                  </p>
+                  <ReviewSentence key={item.id} text={item.lineText} lang={item.lang} />
                   <p className="mt-3 leading-relaxed text-muted">
                     {item.meaning || translation || (busy ? "Translating…" : "")}
                   </p>
