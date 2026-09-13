@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { immersionLibrary } from "../lib/immersion";
+import type { LibraryEpisode } from "../lib/driveLibrary";
 import { useAppLang } from "../lib/appLang";
 import {
   refreshAnkiKnowledge,
@@ -6,7 +8,6 @@ import {
 } from "../lib/ankiKnowledge";
 import { api } from "../lib/instances";
 import {
-  dueWatchItems,
   reviewAudio,
   watchReviewRequest,
   type WatchReviewItem,
@@ -37,12 +38,14 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   const busyRef = useRef(false);
   busyRef.current = busy;
   const reviewLoadInFlight = useRef(false);
-  const [filter, setFilter] = useState("all");
   const [dailyLimit, setDailyLimit] = useState(3);
-  const [sessionEnd, setSessionEnd] = useState<number | null>(null);
-  const [sessionStopped, setSessionStopped] = useState(false);
+  const [session, setSession] = useState<{ show: string; title: string; ids: string[]; lang: string } | null>(null);
+  const [completed, setCompleted] = useState<string[]>([]);
   const [sessionReviewed, setSessionReviewed] = useState(0);
   const [sessionAgain, setSessionAgain] = useState(0);
+  const [sessionSkipped, setSessionSkipped] = useState(0);
+  const [recordedEpisodes, setRecordedEpisodes] = useState<LibraryEpisode[]>([]);
+  const [libraryWarning, setLibraryWarning] = useState("");
   const [audioState, setAudioState] = useState<"idle" | "loading" | "playing">("idle");
   const audioRevoke = useRef<(() => void) | undefined>(undefined);
   const pendingAction = useRef<{
@@ -50,27 +53,12 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
     rating: string;
     id: string;
   } | null>(null);
-  const [showAll, setShowAll] = useState(false);
-  const [selected, setSelected] = useState<string | null>(null);
   const reviewCard = useRef<HTMLElement | null>(null);
   const practicePanel = useRef<HTMLElement | null>(null);
-  useEffect(() => {
-    if (selected) {
-      reviewCard.current?.scrollIntoView({ block: "start" });
-      reviewCard.current?.focus({ preventScroll: true });
-    }
-  }, [selected]);
   const [translation, setTranslation] = useState("");
   const [audioMessage, setAudioMessage] = useState("");
   const requestGeneration = useRef(0);
   const playGeneration = useRef(0);
-  const [, setClock] = useState(Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setClock(Date.now());
-    }, 1000);
-    return () => clearInterval(timer);
-  }, []);
   const player = useRef<HTMLAudioElement | null>(null);
   const alive = useRef(true);
   const load = async (background = false) => {
@@ -145,20 +133,37 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [lang]);
-  const due = dueWatchItems(items, lang);
+  function refreshLibrary() {
+    void immersionLibrary().then(({ episodes, warnings }) => {
+      if (alive.current) {
+        setRecordedEpisodes(episodes);
+        setLibraryWarning(warnings.length ? "Some recordings could not be loaded. Episodes with saved review items are still available." : "");
+      }
+    }).catch(() => {
+      if (alive.current) setLibraryWarning("Recordings could not be loaded. Your saved review items are still available.");
+    });
+  }
   useEffect(() => {
-    if (selected && !items.some((candidate) => candidate.id === selected)) {
-      setSelected(null);
-    }
-  }, [items, selected]);
-  const sessionExpired = sessionEnd !== null && Date.now() >= sessionEnd;
-  // The timer is a stopping cue, not a deadline that takes away the answer.
-  const sessionDone = sessionStopped || (sessionEnd !== null && !loading && due.length === 0 && !selected);
-  const item = selected
-    ? items.find((i) => i.id === selected)
-    : sessionDone
-      ? undefined
-      : due[0];
+    setSession(null);
+    refreshLibrary();
+  }, [lang]);
+  const remaining = session?.lang === lang
+    ? session.ids.filter(id => !completed.includes(id) && items.some(i => i.id === id && i.lang === lang && !i.dismissed))
+    : [];
+  const item = items.find(i => i.id === remaining[0]);
+  function startEpisode(show: string, title: string, episodeItems: WatchReviewItem[]) {
+    setCompleted([]);
+    setSessionReviewed(0);
+    setSessionAgain(0);
+    setSessionSkipped(0);
+    setError("");
+    setSession({ show, title, lang, ids: episodeItems.map(i => i.id) });
+  }
+  function finishItem(id: string) {
+    setRevealed(false);
+    setTranslation("");
+    setCompleted(previous => previous.includes(id) ? previous : [...previous, id]);
+  }
   useEffect(() => {
     requestGeneration.current++;
     playGeneration.current++;
@@ -167,11 +172,11 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
     setAudioMessage("");
     setAudioState("idle");
     player.current?.pause();
-    if (item && sessionEnd !== null) {
+    if (item && session !== null) {
       practicePanel.current?.scrollIntoView({ block: "start" });
       reviewCard.current?.focus({ preventScroll: true });
     }
-  }, [item?.id, sessionEnd]);
+  }, [item?.id, session]);
   async function play() {
     if (!item) return;
     if (audioState === "playing") {
@@ -262,15 +267,13 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
           : [...old, updated],
       );
       if (["again", "hard", "good", "easy"].includes(rating)) {
-        setSelected(null);
-        if (sessionEnd !== null && !sessionStopped) {
-          setSessionReviewed((count) => count + 1);
-          if (rating === "again") setSessionAgain((count) => count + 1);
-          if (Date.now() >= sessionEnd) setSessionStopped(true);
-        }
+        finishItem(item.id);
+        setSessionReviewed(count => count + 1);
+        if (rating === "again") setSessionAgain(count => count + 1);
+      } else if (!["admit", "listening", "restore"].includes(rating)) {
+        finishItem(item.id);
+        setSessionSkipped(count => count + 1);
       }
-      else setSelected(updated.id);
-      setRevealed(false);
       player.current?.pause();
     } catch (e) {
       setError(String(e));
@@ -313,19 +316,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       setBusy(false);
     }
   }
-  const sessionSeconds =
-    sessionEnd === null || sessionDone
-      ? 0
-      : Math.max(0, Math.ceil((sessionEnd - Date.now()) / 1000));
-  const filteredItems = items.filter(
-    (candidate) =>
-      candidate.lang === lang &&
-      (filter === "all" ||
-        (filter === "archived"
-          ? candidate.dismissed
-          : !candidate.dismissed &&
-            (candidate.state ?? "scheduled") === filter)),
-  );
+  const filteredItems = items.filter(candidate => candidate.lang === lang && !candidate.dismissed);
   const groupedItems = useMemo(() => {
     const shows = new Map<
       string,
@@ -344,11 +335,20 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       }
       episodes.get(episodeKey)!.items.push(candidate);
     }
+    for (const recorded of recordedEpisodes) {
+      if (recorded.lang !== lang) continue;
+      const show = recorded.show || "Other watching";
+      if (!shows.has(show)) shows.set(show, new Map());
+      const episodes = shows.get(show)!;
+      const exists = [...episodes.entries()].some(([id, episode]) =>
+        id === recorded.id || (recorded.captureId && id.replace(/[^a-zA-Z0-9._-]+/g, "_") === recorded.captureId) || episode.title === recorded.title);
+      if (!exists) episodes.set(recorded.id, { title: recorded.title, items: [] });
+    }
     return [...shows.entries()]
       .map(([show, episodes]) => ({
         show,
         episodes: [...episodes.entries()]
-          .map(([id, episode]) => ({ id, ...episode }))
+          .map(([id, episode]) => ({ id, ...episode, items: [...episode.items].sort((a, b) => a.lineStartMs - b.lineStartMs || a.createdAtMs - b.createdAtMs || a.id.localeCompare(b.id)) }))
           .sort((left, right) =>
             left.title.localeCompare(right.title, undefined, {
               numeric: true,
@@ -362,13 +362,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
           sensitivity: "base",
         }),
       );
-  }, [filteredItems]);
-  const statusLabel = (candidate: WatchReviewItem) => {
-    if (candidate.dismissed) return "Archived";
-    if (candidate.state === "candidate") return "Saved";
-    if (candidate.state === "bookmark") return "Bookmark";
-    return candidate.dueAtMs <= Date.now() ? "Ready" : "Reviewing";
-  };
+  }, [items, lang, recordedEpisodes]);
   const secondaryButton =
     "rounded-xl border border-border bg-surface-2 px-4 py-2.5 text-sm font-medium text-text transition-colors hover:border-accent disabled:opacity-50";
   const primaryButton =
@@ -378,24 +372,21 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       <header className="flex flex-col gap-4">
         <button
           className="self-start text-sm font-medium text-muted hover:text-text"
-          onClick={onBack}
+          disabled={busy}
+          onClick={() => session ? setSession(null) : onBack()}
         >
-          ← Review
+          {session ? "Back to episodes" : "← Review"}
         </button>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h1 className="text-3xl font-semibold tracking-tight">
-              From your watching
+              {session ? session.title : "Review by episode"}
             </h1>
             <p className="mt-2 text-muted">
-              Listen to a moment, recall it, then check your understanding.
+              {session ? session.show : "Choose an episode and work through its saved words and expressions."}
             </p>
           </div>
-          <div className="flex items-center gap-2 self-start rounded-full border border-border bg-surface px-4 py-2 text-sm">
-            <span className="h-2 w-2 rounded-full bg-accent" />
-            <strong>{due.length}</strong>
-            <span className="text-muted">ready now</span>
-          </div>
+
         </div>
       </header>
 
@@ -411,51 +402,50 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         </div>
       )}
 
+      {!session ? (
+        <section aria-label="Episodes" className="flex flex-col gap-4">
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-sm text-muted">{groupedItems.reduce((n, show) => n + show.episodes.length, 0)} episodes · {filteredItems.length} items</p>
+            <button className={secondaryButton} disabled={busy || loading} onClick={() => { void load(); refreshLibrary(); }}>Sync now</button>
+          </div>
+          {libraryWarning && <p className="text-sm text-muted">{libraryWarning}</p>}
+          {loading ? <p className="p-8 text-center text-muted">Loading your episodes…</p> : groupedItems.length === 0 ? (
+            <div className="rounded-2xl border border-border bg-surface p-8 text-center">
+              <h2 className="text-xl font-semibold">No saved episodes yet</h2>
+              <p className="mt-2 text-muted">Saved words and subtitle moments from your watching will appear here by episode.</p>
+            </div>
+          ) : groupedItems.map(show => (
+            <div key={show.show} className="overflow-hidden rounded-2xl border border-border bg-surface">
+              <div className="flex items-center justify-between gap-3 bg-surface-2 px-5 py-4">
+                <h2 className="font-semibold">{show.show}</h2>
+                <span className="text-sm text-muted">{show.episodes.length} {show.episodes.length === 1 ? "episode" : "episodes"}</span>
+              </div>
+              <div className="divide-y divide-border">
+                {show.episodes.map(episode => (
+                  <button key={episode.id} aria-label={`Review ${show.show}, ${episode.title}, ${episode.items.length} items`}
+                    className="flex min-h-20 w-full items-center justify-between gap-4 px-5 py-4 text-left transition-colors hover:bg-surface-2 disabled:cursor-default disabled:opacity-60"
+                    disabled={busy || episode.items.length === 0}
+                    onClick={() => startEpisode(show.show, episode.title, episode.items)}>
+                    <span className="min-w-0">
+                      <span className="block font-medium">{episode.title}</span>
+                      <span className="mt-1 block text-sm text-muted">{episode.items.length} {episode.items.length === 1 ? "item" : "items"}{episode.items.length === 0 ? " · No saved review items yet" : " · Review the whole episode"}</span>
+                    </span>
+                    {episode.items.length > 0 && <span aria-hidden="true" className="shrink-0 text-accent">Start →</span>}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+        </section>
+      ) : (
       <section ref={practicePanel} className="scroll-mt-4 overflow-hidden rounded-2xl border border-border bg-surface shadow-sm">
-        <div className="flex flex-col gap-3 border-b border-border bg-surface-2 px-5 py-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-3">
-            <span className="text-sm font-semibold">Today’s practice</span>
-            {sessionEnd !== null && (
-              <span className="text-sm text-muted" role="status">{sessionReviewed} reviewed</span>
-            )}
-            {sessionEnd !== null && !sessionDone && (
-              <span className="rounded-full bg-accent-dim px-3 py-1 text-xs font-semibold text-accent">
-                {Math.floor(sessionSeconds / 60)}:{String(sessionSeconds % 60).padStart(2, "0")}
-              </span>
-            )}
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {sessionEnd === null || sessionDone ? (
-              <button
-                className={secondaryButton}
-                disabled={loading || busy || due.length === 0}
-                onClick={() => {
-                  setSessionEnd(Date.now() + 180000);
-                  setSessionStopped(false);
-                  setSessionReviewed(0);
-                  setSessionAgain(0);
-                  setSelected(null);
-                }}
-              >
-                Start 3-minute session
-              </button>
-            ) : (
-              <button
-                className={secondaryButton}
-                disabled={busy}
-                onClick={() => { setSelected(null); setSessionStopped(true); }}
-              >
-                Finish session
-              </button>
-            )}
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-surface-2 px-5 py-4">
+          <span className="text-sm font-semibold">Episode session</span>
+          <span role="status" className="text-sm text-muted">{item ? `Item ${session.ids.length - remaining.length + 1} of ${session.ids.length}` : "Session finished"}</span>
         </div>
-        {sessionExpired && !sessionDone && (
-          <p role="status" className="border-b border-border bg-accent-dim px-5 py-3 text-sm text-accent">
-            Three minutes are up. Finish this moment, or end the session now.
-          </p>
-        )}
-
+        <div role="progressbar" aria-label="Episode progress" aria-valuemin={0} aria-valuemax={session.ids.length} aria-valuenow={session.ids.length - remaining.length} className="h-1 w-full bg-surface-2">
+          <div className="h-full bg-accent transition-all" style={{ width: `${100 * (session.ids.length - remaining.length) / (session.ids.length || 1)}%` }} />
+        </div>
         {loading ? (
           <div className="p-8 text-center text-muted">Loading your next moment…</div>
         ) : item ? (
@@ -565,6 +555,10 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
               </div>
             )}
 
+            <button className="self-end py-2 text-sm text-muted hover:text-text disabled:opacity-50" disabled={busy}
+              onClick={() => { finishItem(item.id); setSessionSkipped(n => n + 1); }}>
+              Skip for now
+            </button>
             <details className="border-t border-border pt-5">
               <summary className="cursor-pointer text-sm font-medium text-muted hover:text-text">
                 More options
@@ -614,23 +608,19 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
           <div className="flex flex-col items-center gap-3 p-10 text-center">
             <div className="flex h-12 w-12 items-center justify-center rounded-full bg-accent-dim text-xl text-accent">✓</div>
             <h2 className="text-xl font-semibold">
-              {sessionDone ? "Session complete" : "You’re caught up"}
+              Episode complete
             </h2>
             <p className="max-w-md text-muted">
-              {sessionDone
-                ? `You reviewed ${sessionReviewed} ${sessionReviewed === 1 ? "moment" : "moments"}${sessionAgain ? `, with ${sessionAgain} to revisit soon` : ""}. ${due.length} still ready whenever you want to continue.`
-                : "Your saved moments are still in the collection below. Savi will bring them back when they are due."}
+              {sessionReviewed} reviewed · {sessionSkipped} skipped{sessionAgain ? ` · ${sessionAgain} to revisit soon` : ""}
             </p>
-            {sessionDone && due.length > 0 && (
-              <button className={secondaryButton} onClick={() => { setSessionEnd(null); setSessionStopped(false); setSelected(null); }}>
-                Continue without a timer
-              </button>
-            )}
+            <p className="max-w-md text-sm text-muted">You’ve reached the end of this episode’s saved items. Any ratings you gave are saved; skipped items remain available.</p>
+            <button className={primaryButton} onClick={() => setSession(null)}>Choose another episode</button>
           </div>
         )}
       </section>
+      )}
 
-      <details className="rounded-2xl border border-border bg-surface">
+      {!session && <details className="rounded-2xl border border-border bg-surface">
         <summary className="flex cursor-pointer list-none items-center justify-between gap-4 p-5 marker:hidden">
           <div>
             <h2 className="font-semibold">Review preferences</h2>
@@ -762,85 +752,8 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
             )}
           </details>
         </div>
-      </details>
+      </details>}
 
-      <section className="rounded-2xl border border-border bg-surface">
-        <button
-          className="flex w-full items-center justify-between gap-4 p-5 text-left"
-          aria-expanded={showAll}
-          onClick={() => setShowAll(!showAll)}
-        >
-          <span>
-            <span className="block font-semibold">Saved from watching</span>
-            <span className="mt-1 block text-sm text-muted">{items.filter((candidate) => candidate.lang === lang).length} moments, grouped by show and episode</span>
-          </span>
-          <span aria-hidden="true" className="text-muted">{showAll ? "⌃" : "⌄"}</span>
-        </button>
-        {showAll && (
-          <div className="flex flex-col gap-5 border-t border-border p-5">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <label className="flex items-center gap-3 text-sm">
-                Show
-                <select className={`savi-select ${secondaryButton}`} value={filter} onChange={(event) => setFilter(event.target.value)}>
-                  <option value="all">Everything</option>
-                  <option value="scheduled">In review</option>
-                  <option value="candidate">Saved candidates</option>
-                  <option value="bookmark">Bookmarks</option>
-                  <option value="archived">Archived</option>
-                </select>
-              </label>
-              <button className={secondaryButton} disabled={busy || loading} onClick={() => void load()}>
-                Sync now
-              </button>
-            </div>
-            {groupedItems.length === 0 ? (
-              <p className="py-4 text-center text-muted">No moments match this filter.</p>
-            ) : (
-              <div className="flex flex-col gap-4">
-                {groupedItems.map((show) => (
-                  <div key={show.show} className="overflow-hidden rounded-xl border border-border">
-                    <div className="flex items-center justify-between bg-surface-2 px-4 py-3">
-                      <h3 className="font-semibold">{show.show}</h3>
-                      <span className="text-xs text-muted">
-                        {show.episodes.reduce((total, episode) => total + episode.items.length, 0)} moments
-                      </span>
-                    </div>
-                    <div className="divide-y divide-border">
-                      {show.episodes.map((episode) => (
-                        <details key={episode.id}>
-                          <summary className="flex cursor-pointer list-none items-center justify-between gap-4 px-4 py-3 marker:hidden hover:bg-surface-2">
-                            <span className="text-sm font-medium">{episode.title}</span>
-                            <span className="text-xs text-muted">
-                              {episode.items.length} {episode.items.length === 1 ? "item" : "items"} · open
-                            </span>
-                          </summary>
-                          <ul className="flex flex-col gap-2 border-t border-border bg-bg p-3">
-                            {episode.items.map((candidate) => (
-                              <li key={candidate.id}>
-                                <button
-                                  className="flex w-full items-start justify-between gap-4 rounded-lg border border-transparent px-3 py-3 text-left hover:border-border hover:bg-surface"
-                                  disabled={busy}
-                                  onClick={() => setSelected(candidate.id)}
-                                >
-                                  <span>
-                                    <span className="block font-medium">{candidate.focus || candidate.lineText}</span>
-                                    <span lang={candidate.lang} className="mt-1 line-clamp-2 block text-sm text-muted">{candidate.lineText}</span>
-                                  </span>
-                                  <span className="shrink-0 rounded-full bg-surface-2 px-2.5 py-1 text-xs text-muted">{statusLabel(candidate)}</span>
-                                </button>
-                              </li>
-                            ))}
-                          </ul>
-                        </details>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-      </section>
     </div>
   );
 }

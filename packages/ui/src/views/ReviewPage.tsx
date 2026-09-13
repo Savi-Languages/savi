@@ -37,11 +37,10 @@ export default function ReviewPage() {
             className="flex w-full flex-col gap-2 rounded-card border border-accent bg-surface p-4 text-left"
           >
             <span className="text-[15px] font-medium text-text">
-              From your watching
+              Review by episode
             </span>
             <span className="text-sm text-muted">
-              Useful expressions, brush-ups, and subtitle lines you paused over.
-              Review with episode context.
+              Choose an episode and practice its saved words, expressions, and subtitle moments.
             </span>
           </button>
         </li>
