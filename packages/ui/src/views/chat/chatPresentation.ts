@@ -63,14 +63,15 @@ export function autoGlossed(word: GlossWord | undefined, autoGloss: boolean): bo
   return autoGloss && !!word?.gloss && word.skip === undefined;
 }
 
-/** Progress through the scene's word plan, for a quiet indicator.
+/** How many of the learner's due words have come up, for a quiet indicator.
  *
- *  Numerator: distinct lexicon words that have come up. Denominator: the
- *  quota — how many the scene set out to land, not which. */
+ *  A plain count. It had a denominator twice — six committed words, then a
+ *  quota — and both were a number the scene had no business promising. The
+ *  scene owes nobody N words; it offers a register and counts what lands. */
 export function coverageLabel(scene: SceneState | null): string {
-  if (!scene || scene.coverage.quota === 0) return "";
-  const done = Object.keys(scene.coverage.surfaced).length;
-  return `${done}/${scene.coverage.quota} words`;
+  if (!scene || scene.coverage.lexicon.length === 0) return "";
+  const n = Object.keys(scene.coverage.surfaced).length;
+  return `${n} ${n === 1 ? "word" : "words"}`;
 }
 
 /** Whether the composer should offer to speak rather than type.

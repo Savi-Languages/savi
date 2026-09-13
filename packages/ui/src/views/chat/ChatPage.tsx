@@ -263,8 +263,8 @@ export default function ChatPage({ lang, onBack }: { lang: string; onBack(): voi
             </div>
           ) : (
             <>
-          {/* The scene now ends on its own only when every planned word has
-              landed, so leaving is the learner's call and needs a control. */}
+          {/* A scene never ends on its own — it re-plans to keep going — so
+              leaving is the learner's call and needs a control. */}
           <button
             type="button"
             onClick={chat.finish}

@@ -30,27 +30,25 @@ A brief's `beats[].intent` is read as `beats[turn].intent` — a script indexed 
 
 So the intent goes to the **narrator only**. It can weigh a stale beat against what actually happened; a character just plays it. A character gets the transcript, what just happened, and the scene's vocabulary — and `MOVE_FORWARD_RULE`, because `KNOWLEDGE_RULE` says what you know and says nothing about acting as though you know it.
 
-**The plan is indexed by the current brief's beats, not by the turn counter** (`planFrom`). An extension adopts a brand-new list of beats while `turn` deliberately keeps climbing — the scene really *has* run this long, and `SOFT_TURN_CEILING` must still know it — so `beats[turn]` looked up the extension's `beats[0]` at index 12. Undefined, every turn, for the whole extension: no intent for the narrator and no word plan for anybody, which is what a scene reads like when it drifts.
+**The plan is indexed by the current brief's beats, not by the turn counter** (`planFrom`). A re-plan adopts a brand-new list of beats while `turn` keeps climbing (it is the save sequence), so `beats[turn]` looked up the extension's `beats[0]` at index 12. Undefined, every turn, for the whole extension: no intent for the narrator and no word plan for anybody, which is what a scene reads like when it drifts.
 
 **The vocabulary is chosen from what the scene still OWES** (`steerFor`), not read off `beats[i].pull`. Reading the pull directly nudged characters toward words already said and — far worse — handed them *nothing at all* once the scene outlived its planned beats, which is most of a five-minute scene. The plan writes a handful of beats; a real scene plays many more. This is the mechanism behind a counter that sat at 0/6 while the conversation went on around it.
 
-### The commitment is a lexicon and a quota, not six words (0.62.0)
+### There is no commitment — a lexicon, a count, and nothing owed (0.62.0 → 0.64.0)
 
 It was a list: six specific lemmas, chosen before a line of dialogue existed, every one of which had to land. Three of them went to each character as *"work these in if they fit"* — picked blind against a line the model was about to write anyway, with a strong permission to skip them. So they were skipped, every turn (count stays at 0/6), or forced (a line bent around a word). The founder's diagnosis: the narrator never knows what a character is about to say, so a small blind pick either misses or twists the dialogue.
 
 The fix is not a bigger checklist — that gets *more* contrived with every word. It is a different instruction. **Insertion versus selection.** "Work these in" is an obligation per word; "when you reach for a word, prefer these" is a register, and a register gets *better* with more words, because the chance that one fits the line the model was already writing goes up. The failure modes are asymmetric too: a bad word in a checklist gets forced in, a bad word in a register gets ignored.
 
-So the **planner** now writes a `lexicon` — every due word from the pool that could plausibly come up in the situation it just invented, typically 15–30. The planner is the one component that saw both the pool and the situation, so the list is scene-coherent by construction; the raw pool is where "aubergine" lives. Characters get the outstanding part of it as `<vocabulary>`, framed as *this person's register* — thirty bare lemmas is ~70 tokens — and **any** of them landing counts. The narrator gets the head of the same list, since it shapes the situation rather than saying the words.
+So the **planner** writes a `lexicon` — every due word from the pool that could plausibly come up in the situation it just invented, typically 15–30. The planner is the one component that saw both the pool and the situation, so the list is scene-coherent by construction; the raw pool is where "aubergine" lives. Characters get the outstanding part of it as `<vocabulary>`, framed as *this person's register* — thirty bare lemmas is ~70 tokens — and **any** of them landing counts. The narrator gets the head of the same list, since it shapes the situation rather than saying the words.
 
-The **quota** is how many distinct hits finish the scene, and it is exactly what the old commitment's *size* was: the number of lemmas the planner wrote beats around. The count was its honest judgement of how much the scene can carry; the membership was a guess. Only the count survives. The header reads `4/6 words` — four due words used, six the scene set out to land, not which six.
+**And no denominator.** For one version (0.62.0) the count had a *quota* — "land any N" where N was the number of words the planner wrote beats around — on the argument that the old commitment's *size* was honest even if its membership was a guess. The founder's question was the right one: why commit to a number at all? A register is not a debt, and a scene owes nobody N words. The header now reads `7 words`: how many due words have come up, full stop. Every word in every NPC line was already an encounter (`npcReadPayload` sends the whole line), so the register pays into the word data whether or not anyone is counting.
 
-Dropping the denominator entirely was considered and is a lifecycle bug, not a style choice: `coverageComplete` could never fire, so `needsExtension` would fire on *every* resolved goal, forever — the scene re-planning itself in place until the learner gave up. A quota of zero (the planner named nothing) now ends on the goal, the way scenes used to.
-
-Two things this does **not** change. Every word in every NPC line was already an encounter (`npcReadPayload` sends the whole line), so the lexicon pays into the word data whether or not the header moves — coverage is only the scene's plan-keeping and its ending. And the difficulty gate still rewrites any line over 40% unrecallable content words, which caps how many due words one line can carry at roughly two — a brake on both the gain and the incoherence.
+**The difficulty gate is the real brake**, not any list size: it rewrites any line over 40% unrecallable content words, and due words are by definition unrecallable, so roughly two per line is the ceiling — on the gain, and on the incoherence.
 
 The debrief lost its *"Didn't come up"* row: the lexicon is thirty candidates the scene never promised one by one, and listing the twenty-five it did not reach as "still waiting for a scene" is a wall the learner was not owed.
 
-**A target that is not a pool lemma is dropped at parse time.** Coverage matches by lemma, against what `/v2/gloss` resolves a surface to, so a planner that writes `"la maleta"` or `"facturar el equipaje"` has committed to something nothing can ever match — and because `coverageComplete` needs *every* planned lemma, one of them also denies the scene its only self-reached ending. Each pull is resolved back to the pool (exact, then article-stripped, then by token) and anything left over is discarded. An honest 0/3 beats a 0/6 that could only ever be 0.
+**A target that is not a pool lemma is dropped at parse time.** Coverage matches by lemma, against what `/v2/gloss` resolves a surface to, so a planner that writes `"la maleta"` or `"facturar el equipaje"` has named something nothing can ever match. Each pull and lexicon entry is resolved back to the pool (exact, then article-stripped, then by token) and anything left over is discarded — a word that cannot count is not a word to offer.
 
 The just-spoken line is also no longer printed twice. It was the last line of the transcript *and* the whole of `<just_now>`, and "is everything all right?" is a sensible reply to hearing the same sentence twice.
 
@@ -240,18 +238,22 @@ The two halves are different kinds of thing on the wire — reviews carry lemmas
 
 **The debrief is offered, not dropped in.** It replaces the transcript, and the last exchange is often still being read when the scene resolves — so the ending shows a line and three buttons (*see how it went*, *keep going*, *new scene*), and the transcript stays until one is pressed. Reading the feedback is not a toll you pay to start another scene.
 
-A scene ends **when the word quota is met, or when the learner says so** — and nothing else (a scene whose planner named no words ends on its goal). The turn ceiling is deliberately not an ending: it is a hint in the narrator's prompt, because cutting an exchange off at turn 20 would be the most arbitrary thing in the feature.
+**A scene never ends on its own.** Only the learner ends it. The loop re-plans — always to keep *going*, never to stop — at exactly two moments (`replanReason`):
 
-A **resolved goal is no longer an ending**. Won or lost, it used to stop the scene, which meant a scene could finish owing eleven of its fifteen words with the learner having practised none of them. It now means the scene needs a *new goal*: `needsExtension` fires, and the loop re-plans in place behind the closing line — same id, same transcript, same row, a new goal. The learner sees an in-flight planning step, not a new situation.
-
-"Keep going" is the same path with one difference, and it is the difference that keeps the loop from running forever:
-
-| | Pool | Why |
+| Reason | What happened | What the planner is asked for |
 | --- | --- | --- |
-| **Learner asked** ("keep going") | may **grow** | they asked for more scene, and more scene can carry more words |
-| **Loop extended itself** | **fixed size** | otherwise the exit condition recedes every time it is approached |
+| `goal` | the goal resolved, won or lost | a **new goal** that follows from what just happened, fresh beats, fresh words |
+| `words` | the register is used up | fresh beats and fresh words toward the **same goal** — it is copied forward in code whatever the planner wrote, because a header that changes under a learner mid-errand is not something to leave to a prompt |
 
-Either way `carryCoverage` keeps what was already produced — a continued scene is the same scene, and the counter does not reset to 0/N as though the last twenty turns had not happened. Unused candidates may be *replaced* on an automatic extension (a word this scene could not reach may be reachable in the next one); the count stays put.
+Both re-plan in place behind the closing line — same id, same transcript, same row — and the learner sees an in-flight planning step, not a new situation. `carryCoverage` keeps everything already produced and only ever widens the lexicon; there is no longer a `grow` flag because there is no longer a target to grow.
+
+Three things that used to end or steer a scene are gone, and the reasons are worth keeping:
+
+- **The word-based ending** ("every planned word landed", then "the quota is met"). A register is not a debt; there is nothing to finish.
+- **`SOFT_TURN_CEILING`**, a hint at turn 20 telling the narrator to look for an ending. With a loop that re-plans to keep going, that was a narrator winding down while the loop spun up a fresh goal — a scene fighting itself.
+- **Ending on a resolved goal.** Won or lost, it used to stop the scene, which meant a scene could finish owing eleven of its fifteen words; then it meant "extend if words are still owed"; now nothing is owed, and it simply means the scene needs a goal.
+
+"Keep going" from the debrief is the `goal` path by another name. "End the scene" is the only ending, and it writes `endedAtMs` — before this it never did, because the loop's own endings were the ones that saved it.
 
 **The goal has its own budget**, and it is not the spoken line's. The founder asked for two sentences and fifty words; measuring the goals that prompted the request showed that would have changed nothing — both were ONE sentence of thirty-odd words and passed untouched. `GOAL_BUDGET` is one sentence and twenty words, which separates *"Coordinate with the insurance company and the plumber to fix the damage"* (16w, fine) from *"Get the building manager to understand that you smell gas and need an evacuation or emergency technician NOW — not tomorrow, not after a form…"* (33w). Measure, retry once, drop the extra sentence. A single over-long sentence survives all three: there is no boundary to cut at, and hacking it off mid-clause reads worse than the length does.
 

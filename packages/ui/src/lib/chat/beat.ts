@@ -321,10 +321,9 @@ export async function resolveTurn(
       : Promise.resolve<GlossWord[]>([]);
 
   // Indexed by the CURRENT brief's own beats, not by the scene's turn counter.
-  // An extension adopts a fresh list of beats while `turn` deliberately keeps
-  // climbing (the scene really has run long, and SOFT_TURN_CEILING must still
-  // know it), so `beats[turn]` looked up the extension's beats[0] at index 12
-  // — undefined, every turn, for the whole extension.
+  // A re-plan adopts a fresh list of beats while `turn` keeps climbing (it is
+  // the save sequence), so `beats[turn]` looked up the extension's beats[0]
+  // at index 12 — undefined, every turn, for the whole extension.
   const planIndex = input.state.turn - (input.state.planFrom ?? 0);
   // The intent is the narrator's, and ONLY the narrator's. It is a plan indexed
   // by beat, so it lags a learner who moves faster than it — the narrator can
@@ -351,7 +350,6 @@ export async function resolveTurn(
     narrationLangName: input.settings.narrationLangName,
     transcript: input.state.transcript,
     act,
-    turn: state.turn,
     intent,
     remaining,
   });

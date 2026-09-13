@@ -6,7 +6,6 @@ import { buildCorrectionPrompt, parseCorrection } from "./correction";
 
 const coverage: Coverage = {
   lexicon: ["maleta", "facturar", "mostrador"],
-  quota: 3,
   surfaced: { maleta: "player", facturar: "npc" },
 };
 
@@ -45,7 +44,7 @@ describe("wordReport", () => {
   });
 
   it("is empty for a scene that planned nothing", () => {
-    expect(wordReport({ lexicon: [], quota: 0, surfaced: {} })).toEqual({
+    expect(wordReport({ lexicon: [], surfaced: {} })).toEqual({
       produced: [],
       met: [],
     });

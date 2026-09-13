@@ -38,7 +38,7 @@ function scene(cast: PersonaSheet[]): SceneState {
     brief: brief(cast),
     cast: createCast(cast),
     transcript: [],
-    coverage: { lexicon: ["maleta"], quota: 1, surfaced: {} },
+    coverage: { lexicon: ["maleta"], surfaced: {} },
     turn: 0,
     outcome: null,
     startedAtMs: 0,
@@ -631,7 +631,7 @@ describe("someone arrives mid-scene", () => {
 describe("the words a character is nudged toward", () => {
   const wordy = (turn: number, lexicon: string[], surfaced: Record<string, "npc" | "player"> = {}) => {
     const st = scene([persona("agent", "Lucía")]);
-    return { ...st, turn, coverage: { lexicon, quota: lexicon.length, surfaced } };
+    return { ...st, turn, coverage: { lexicon, surfaced } };
   };
 
   it("keeps nudging after the planned beats have run out", async () => {

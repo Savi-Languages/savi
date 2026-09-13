@@ -26,12 +26,6 @@ export interface TranscriptHead {
   glossed: Record<string, GlossWord[]>;
   /** The turn this brief was adopted at — see `SceneState.planFrom`. */
   planFrom?: number;
-  /** `Coverage.quota`. In the blob, not a column: the row's `targetLemmas`
-   *  keeps holding the lexicon, and the row does not need to know how many
-   *  of them the scene was after. Absent on scenes saved before the quota
-   *  existed, which were a LIST — every target had to land — so it reads as
-   *  the list's length. */
-  quota?: number;
 }
 
 /** One turn, as appended. Same shape as the head minus the brief, so the
@@ -104,7 +98,6 @@ export function toSaveBody(
       surfaced: scene.coverage.surfaced,
       glossed,
       planFrom: scene.planFrom ?? 0,
-      quota: scene.coverage.quota,
     },
   };
 }
@@ -209,11 +202,7 @@ export function fromSaveBody(
       brief: fullBrief,
       cast,
       transcript: lines,
-      coverage: {
-        lexicon: body.targetLemmas ?? [],
-        quota: body.transcript.quota ?? (body.targetLemmas ?? []).length,
-        surfaced: mergedSurfaced,
-      },
+      coverage: { lexicon: body.targetLemmas ?? [], surfaced: mergedSurfaced },
       turn: body.turnCount ?? 0,
       planFrom: body.transcript.planFrom ?? 0,
       outcome: body.outcome ?? null,

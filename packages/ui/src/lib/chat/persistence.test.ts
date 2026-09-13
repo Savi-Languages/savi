@@ -27,7 +27,7 @@ const scene: SceneState = {
     { id: "l1", speaker: "agent", say: "¿Su pasaporte?", did: "", atMs: 10 },
     { id: "l2", speaker: PLAYER, say: "Aquí tiene", did: "", atMs: 20 },
   ],
-  coverage: { lexicon: ["maleta", "facturar"], quota: 2, surfaced: { maleta: "player" } },
+  coverage: { lexicon: ["maleta", "facturar"], surfaced: { maleta: "player" } },
   turn: 3,
   outcome: null,
   startedAtMs: 5,

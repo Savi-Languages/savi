@@ -48,6 +48,10 @@ export interface PlannerInput {
     brief: SceneBrief;
     recentTranscript: string;
     covered: string[];
+    /** The goal is still in play — the scene only ran out of words. Write
+     *  fresh beats and fresh vocabulary toward the goal that is already
+     *  there, not a new one. */
+    keepGoal?: boolean;
   } | null;
 }
 
@@ -117,7 +121,11 @@ ${poolLines(input.pool)}`;
 
   const task =
     mode === "continue" && input.previous
-      ? `The player wants this scene to keep going rather than end. Extend it: same setting and cast unless the story has genuinely moved, a NEW goal that follows from what just happened, and fresh beats. Do not repeat beats they have already played.
+      ? `${
+          input.previous.keepGoal
+            ? `This scene is still in progress and its goal is UNCHANGED — the player has not reached it yet. What has run out is the vocabulary: every word offered so far has come up. Write fresh beats that move the same goal forward from where the story is now, and a fresh lexicon of words that fit those beats. Send the goal back exactly as it is.`
+            : `The player wants this scene to keep going rather than end. Extend it: same setting and cast unless the story has genuinely moved, a NEW goal that follows from what just happened, and fresh beats. Do not repeat beats they have already played.`
+        }
 
 Scene so far — "${input.previous.brief.title}": ${input.previous.brief.setting}
 Goal that was in play: ${input.previous.brief.goal}
@@ -195,15 +203,14 @@ function lemmaIndex(pool: TargetWord[]): Set<string> {
  *
  * Coverage matches by LEMMA, against the lemma `/v2/gloss` resolves a surface
  * to. So a "target" that is not a pool lemma is not merely uncounted — it can
- * never be counted, by anything, ever. And because `coverageComplete` requires
- * every planned lemma to surface, ONE of them poisons the scene's only
- * self-reached ending: the scene runs on owing a word no utterance can pay.
+ * never be counted, by anything, ever — offered to a character on every turn
+ * for nothing, and counted for nobody.
  *
  * The planner is asked for lemmas and mostly obliges, but "el formulario" for
  * `formulario` and "hacer una reserva" for `reserva` are the kind of thing a
  * model writes without noticing, and both are silently fatal. So each pull is
  * resolved back to the pool, and anything that resolves to nothing is dropped
- * — an honest 0/3 beats a 0/6 that can only ever be 0.
+ * — a word that cannot count is not a word to offer.
  */
 function resolveTarget(raw: string, idx: Set<string>): string | null {
   const word = raw.trim().toLowerCase();

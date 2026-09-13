@@ -31,13 +31,6 @@ import {
  *  at 300 the narrator returned nothing about one turn in five. */
 export const NARRATOR_MAX_TOKENS = 700;
 
-/** A hint injected into the prompt, not a hard stop.
- *
- *  A scene that has run this long should be looking for its ending, but
- *  cutting one off mid-exchange because a counter hit 20 would be the most
- *  arbitrary thing in the feature. */
-export const SOFT_TURN_CEILING = 20;
-
 export interface NarratorPromptInput {
   brief: SceneBrief;
   targetLangName: string;
@@ -45,7 +38,6 @@ export interface NarratorPromptInput {
   /** The scene-level transcript (what everyone present witnessed). */
   transcript: TranscriptLine[];
   act: LearnerAct;
-  turn: number;
   /** Planner beat intent for this point in the scene, if any. */
   intent?: string | null;
   /** Target lemmas not yet surfaced. */
@@ -118,11 +110,6 @@ export function buildNarratorPrompt(input: NarratorPromptInput): LlmRequest {
     ? `The player ACTED. Narration is REQUIRED this turn, and it ANSWERS WHAT THEY DID: did it work, what did they find, what changed. They cannot see the world except through you, so returning nothing — or describing something else that happened instead — leaves them with no idea whether their own action landed. One short sentence, about their act.`
     : `The player SPOKE. Narration is at most one short sentence and often none at all — the reply IS the beat, and narration would only pad it. Leave "narration" empty when there is nothing the world needs to do.`;
 
-  const pacing =
-    input.turn >= SOFT_TURN_CEILING
-      ? `\n\nThis scene has run long. Look for its natural ending — but do not cut off an exchange mid-flow to get there.`
-      : "";
-
   // The scene header is stable for the life of a brief — it changes only on
   // an extension or an arrival, both rare — so it belongs with the rules in
   // the prefix rather than under the transcript.
@@ -143,7 +130,7 @@ ${renderScene(input.transcript)}
 
 The player ${describeAct(input.act)}
 
-${thisTurn}${input.intent ? `\n\nPlanned for this moment: ${input.intent}` : ""}${input.remaining.length > 0 ? `\n\nStill worth working in naturally: ${input.remaining.join(", ")}` : ""}${pacing}
+${thisTurn}${input.intent ? `\n\nPlanned for this moment: ${input.intent}` : ""}${input.remaining.length > 0 ? `\n\nStill worth working in naturally: ${input.remaining.join(", ")}` : ""}
 
 Decide: what the world does in response, which characters (if any) react now, and whether the player's goal has been reached or definitively lost.`;
 

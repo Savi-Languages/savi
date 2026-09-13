@@ -5,7 +5,7 @@
 // keep going" means (a fresh planning pass that takes the existing scene into
 // account, not an unbounded chat).
 
-import { carryCoverage, startCoverage, coverageComplete, noteSurfaced, steerFor } from "./coverage";
+import { carryCoverage, exhausted, noteSurfaced, startCoverage, steerFor } from "./coverage";
 import type { ScenePorts, TurnResult, TurnSettings } from "./beat";
 import { resolveTurn } from "./beat";
 import { createCast } from "./cast";
@@ -18,14 +18,13 @@ import {
 } from "./prompt/planner";
 import { truncateAtSentence } from "./brevity";
 import type { PlannerInput } from "./prompt/planner";
-import { SOFT_TURN_CEILING } from "./prompt/narrator";
 import type { LearnerAct, SceneBrief, SceneState, TranscriptLine } from "./types";
 import { NARRATOR, PLAYER } from "./types";
 
-export type EndingReason = "goal" | "coverage" | "abandoned";
-
+/** How a scene ended. Only the learner ends one — see `replanReason` for
+ *  what the loop does instead when a goal resolves. `outcome` is the state
+ *  of the goal that was in play at that moment. */
 export interface Ending {
-  reason: EndingReason;
   outcome: NonNullable<SceneState["outcome"]>;
 }
 
@@ -100,7 +99,8 @@ function castWith(state: SceneState, line: TranscriptLine): SceneState["cast"] {
 }
 
 export interface AppliedTurn extends TurnResult {
-  ending: Ending | null;
+  /** Why the scene should re-plan itself now, if it should. */
+  replan: ReplanReason | null;
 }
 
 /** Play one turn and fold its consequences into the scene. */
@@ -124,51 +124,31 @@ export async function applyTurn(
   }
 
   const next = { ...turn.state, coverage };
-  return { ...turn, state: next, ending: endingCheck(next) };
+  return { ...turn, state: next, replan: replanReason(next) };
 }
 
-/** Has the scene finished?
+/** Why the scene needs a new plan.
  *
- *  Two ways: the goal resolved — success OR failure, both are endings, and a
- *  scene you lost is a scene — or every planned word has surfaced, at which
- *  point the scene has done its job even if the errand is unfinished.
+ *  Only ever to keep GOING, never to stop. There is no word-based ending and
+ *  no turn ceiling — both were removed once the scene stopped owing a number
+ *  of words (see coverage.ts). A scene runs until the learner ends it, and
+ *  re-plans itself at exactly two moments:
  *
- *  The turn ceiling is deliberately NOT here. It is a hint injected into the
- *  narrator's prompt (see SOFT_TURN_CEILING); cutting a scene off mid-exchange
- *  because a counter hit twenty would be the most arbitrary thing in the
- *  feature. */
-export function endingCheck(state: SceneState): Ending | null {
-  // COVERAGE is now the only ending the loop reaches on its own. A resolved
-  // goal used to end the scene, which meant a scene could finish owing eleven
-  // of its fifteen words — the learner having practised none of them — and the
-  // only way on was a button. The goal resolving now means the SCENE needs a
-  // new goal, not that the session is over: see `needsExtension`.
-  if (coverageComplete(state.coverage)) {
-    return { reason: "coverage", outcome: "succeeded" };
-  }
-  // Nothing to chase. A planner that named no words leaves a quota of zero,
-  // and `needsExtension` would otherwise fire on every resolved goal forever
-  // — the scene re-planning itself in place until the learner gave up. With
-  // no words owed, the goal resolving is the ending, the way it used to be.
-  if (state.coverage.quota === 0 && state.outcome !== null) {
-    return { reason: "goal", outcome: state.outcome };
-  }
+ *  - **`goal`** — resolved, won or lost. A resolved goal used to end the
+ *    scene, which meant a scene could finish owing eleven of its fifteen
+ *    words; then it meant "extend if words are still owed"; now nothing is
+ *    owed and it simply means the scene needs a new goal.
+ *  - **`words`** — the register is used up. The characters would otherwise
+ *    play on with nothing to offer, so the planner is asked for fresh words
+ *    toward the SAME goal — swapping the goal out from under a learner who
+ *    is mid-errand would be the one thing worse than an empty register.
+ */
+export type ReplanReason = "goal" | "words";
+
+export function replanReason(state: SceneState): ReplanReason | null {
+  if (state.outcome === "succeeded" || state.outcome === "failed") return "goal";
+  if (exhausted(state.coverage)) return "words";
   return null;
-}
-
-/** The goal resolved, but the scene still owes words.
- *
- *  The signal to extend rather than to stop. Both halves matter: without a
- *  resolved goal there is nothing to re-plan around, and without outstanding
- *  words there is nothing left to practise, which is `endingCheck`'s job. */
-export function needsExtension(state: SceneState): boolean {
-  const resolved = state.outcome === "succeeded" || state.outcome === "failed";
-  return resolved && state.coverage.quota > 0 && !coverageComplete(state.coverage);
-}
-
-/** True once the scene should be nudging toward a close. */
-export function overrunning(state: SceneState): boolean {
-  return state.turn >= SOFT_TURN_CEILING;
 }
 
 /** Words to dangle at the next beat. Indexed like `beat.ts` does it — by the
@@ -188,36 +168,44 @@ export function recentTranscript(state: SceneState, lines = 8): string {
     .join("\n");
 }
 
-/** The learner refused the ending: plan a continuation of THIS scene.
+/** Plan a continuation of THIS scene.
  *
  *  A fresh planning pass rather than "just keep chatting", so the extension
- *  gets its own goal and its own word plan and the loop has something to steer
- *  toward again. The transcript carries over — it is the same evening — while
- *  coverage restarts against the new plan, with already-used words fed back in
- *  so the planner reaches for different ones. */
+ *  gets its own beats and its own words and the loop has something to steer
+ *  toward again. The transcript carries over — it is the same evening — and so
+ *  does everything the learner has already produced.
+ *
+ *  `why` is what the planner is told, and one value changes what it may do:
+ *  on `"words"` the goal is still in play, so the planner writes fresh beats
+ *  and fresh vocabulary toward the goal that is already there — and the goal
+ *  is copied forward in code regardless of what it wrote, because a header
+ *  that changes under a learner mid-errand is not something to leave to a
+ *  prompt. */
 export async function continueScene(
   state: SceneState,
   poolInput: Omit<PlannerInput, "previous">,
   ports: ScenePorts,
-  /** `"asked"` — the learner pressed keep going, so the pool may grow.
-   *  `"auto"` — the loop extended the scene to finish the words it still
-   *  owes, so the pool may not. See `carryCoverage`. */
-  why: "asked" | "auto" = "asked",
+  why: "asked" | ReplanReason = "asked",
 ): Promise<SceneState | null> {
-  const next = await planScene(
+  const keepGoal = why === "words";
+  const planned = await planScene(
     {
       ...poolInput,
       previous: {
         brief: state.brief,
         recentTranscript: recentTranscript(state),
         covered: Object.keys(state.coverage.surfaced),
+        keepGoal,
       },
     },
     ports,
     state.lang,
     "continue",
   );
-  if (!next) return null;
+  if (!planned) return null;
+  const next = keepGoal
+    ? { ...planned, brief: { ...planned.brief, goal: state.brief.goal, title: state.brief.title } }
+    : planned;
 
   // Same scene, continued: keep the id, the clock and everything already said,
   // and adopt the new brief's cast alongside the old one so a character who is
@@ -242,9 +230,9 @@ export async function continueScene(
     cast: { personas: cast.personas, channels },
     // Carried, not restarted. Adopting the new brief's coverage wholesale
     // wiped what the learner had already produced and reset the counter to
-    // 0/N — which is most of why an extension read as a different situation
+    // zero — which is most of why an extension read as a different situation
     // rather than the same one, continued.
-    coverage: carryCoverage(state.coverage, next.brief, why === "asked"),
+    coverage: carryCoverage(state.coverage, next.brief),
     outcome: null,
   };
 }

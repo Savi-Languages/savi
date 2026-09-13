@@ -24,7 +24,7 @@ const line = (over: Partial<TranscriptLine> = {}): TranscriptLine => ({
 
 const scene = {
   brief: { cast: [{ id: "agent", name: "Lucía" }] },
-  coverage: { lexicon: ["maleta", "facturar"], quota: 2, surfaced: { maleta: "npc" } },
+  coverage: { lexicon: ["maleta", "facturar"], surfaced: { maleta: "npc" } },
 } as unknown as SceneState;
 
 describe("speakerName", () => {
@@ -94,11 +94,15 @@ describe("autoGlossed", () => {
 });
 
 describe("coverageLabel", () => {
-  it("reports progress through the plan", () => {
-    expect(coverageLabel(scene)).toBe("1/2 words");
+  it("counts what has landed, with no denominator", () => {
+    // The scene owes nobody N words; it offers a register and counts hits.
+    expect(coverageLabel(scene)).toBe("1 word");
+    expect(
+      coverageLabel({ ...scene, coverage: { ...scene.coverage, surfaced: { maleta: "npc", facturar: "player" } } }),
+    ).toBe("2 words");
   });
   it("says nothing when the scene planned no words", () => {
-    expect(coverageLabel({ ...scene, coverage: { lexicon: [], quota: 0, surfaced: {} } } as SceneState)).toBe("");
+    expect(coverageLabel({ ...scene, coverage: { lexicon: [], surfaced: {} } } as SceneState)).toBe("");
     expect(coverageLabel(null)).toBe("");
   });
 });

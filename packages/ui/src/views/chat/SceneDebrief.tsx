@@ -66,13 +66,13 @@ export default function SceneDebrief({
     <div className="flex flex-col gap-5">
       <div>
         <h2 className="text-lg font-medium text-text">
-          {ending.outcome === "succeeded" ? "You got there" : "That did not go your way"}
+          {ending.outcome === "succeeded"
+            ? "You got there"
+            : ending.outcome === "failed"
+              ? "That did not go your way"
+              : "You called it there"}
         </h2>
-        <p className="mt-1 text-sm text-muted">
-          {ending.reason === "coverage"
-            ? "You worked through everything this scene set out to practise."
-            : scene.brief.goal}
-        </p>
+        <p className="mt-1 text-sm text-muted">{scene.brief.goal}</p>
       </div>
 
       {/* Counted, not generated. */}

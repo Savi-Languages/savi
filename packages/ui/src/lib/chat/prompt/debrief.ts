@@ -88,7 +88,11 @@ export function buildDebriefPrompt(input: DebriefInput): LlmRequest {
 ${input.brief.title} — ${input.brief.setting}
 How it opened: ${input.brief.opening}
 What the learner was trying to do: ${input.brief.goal}
-How it ended: ${input.outcome}
+How it ended: ${
+    input.outcome === "abandoned"
+      ? "the learner chose to stop here, with the current goal still open — that is how every scene ends, and it is not a failure"
+      : input.outcome
+  }
 </scene>
 
 <conversation>

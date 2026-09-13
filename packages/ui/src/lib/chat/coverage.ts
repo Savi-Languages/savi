@@ -1,30 +1,33 @@
 // Which of the scene's words have actually turned up.
 //
-// The planner commits to vocabulary; this is what checks the commitment was
-// kept, and it is why the loop can STEER rather than hope. The match is by
-// LEMMA, not surface, which is the whole reason it runs off `/v2/gloss`: the
-// client cannot know that "facturé" is `facturar`, and a surface-keyed check
-// would report every conjugated appearance as a miss. That exact bug — a
-// surface-keyed client against a lemma-keyed set — is what SV-40 was written
-// to fix for glossing, and it would be just as wrong here.
+// The planner picks vocabulary; this is what checks it arrived, and it is why
+// the loop can STEER rather than hope. The match is by LEMMA, not surface,
+// which is the whole reason it runs off `/v2/gloss`: the client cannot know
+// that "facturé" is `facturar`, and a surface-keyed check would report every
+// conjugated appearance as a miss. That exact bug — a surface-keyed client
+// against a lemma-keyed set — is what SV-40 was written to fix for glossing,
+// and it would be just as wrong here.
 //
-// What the commitment IS changed (0.62.0). It was a list: six specific lemmas,
-// chosen before a line of dialogue existed, every one of which had to land.
-// Three of them were handed to each character as "work these in if they fit"
-// — picked blind against a line the model was about to write anyway, so they
-// either did not fit (ignored, count stays at 0/6) or were forced (a line
-// bent around a word). The founder's diagnosis, and the right one.
+// What the scene holds itself to changed twice, and the second change is the
+// one to understand. It began as a COMMITMENT: six specific lemmas, chosen
+// before a line of dialogue existed, all of which had to land before the
+// scene could end. Three at a time went to each character as "work these in
+// if they fit" — picked blind against a line the model was about to write
+// anyway, so they either did not fit (skipped; 0/6) or were forced. Then
+// briefly a QUOTA: any N hits from a wider register. And then the founder's
+// question: why commit to a number at all?
 //
-// Now it is a LEXICON and a QUOTA. The planner names every due word that
-// could plausibly come up in the situation it invented — twenty or thirty,
-// not six, and all of them scene-coherent by construction because the planner
-// is the one thing that saw both the pool and the situation. Characters get
-// that as a register to prefer, not a list to work through; a word that fits
-// the line they were already writing gets used BECAUSE it fits. The quota is
-// how many distinct hits finish the scene, and it is exactly what the old
-// commitment's size was: the number of words the planner wrote beats around.
-// The count was its honest judgement of how much the scene can carry; the
-// membership was a guess. Only the count survives.
+// There is no good answer. So the scene now holds a LEXICON and nothing else:
+// every due word the planner judged could plausibly come up in the situation
+// it invented — twenty or thirty, scene-coherent by construction, because the
+// planner is the one thing that saw both the pool and the situation. Characters
+// get it as a register to prefer, never a list to work through, and a word gets
+// used because it fit the line they were already writing. The counter is a
+// plain count of what landed. There is no denominator, because the scene owes
+// nobody a number; and there is no word-based ending, because a register is
+// not a debt. The scene runs until the learner ends it, re-planning itself
+// whenever it needs to KEEP GOING — a goal resolved, or the register used up
+// — never in order to stop.
 
 import type { GlossWord } from "../types";
 import type { Coverage, SceneBrief } from "./types";
@@ -36,18 +39,7 @@ function lower(words: readonly string[]): string[] {
 export function startCoverage(brief: SceneBrief): Coverage {
   // Targets first: they are the words the planner wrote beats around, and
   // order is what the prompt reads as priority.
-  const lexicon = lower([...brief.targets, ...brief.lexicon]);
-  return { lexicon, quota: quotaFor(brief, lexicon), surfaced: {} };
-}
-
-/** How many distinct hits complete the scene.
- *
- *  The number of lemmas the planner committed beats to — the OLD plan's size,
- *  kept; its membership, dropped — bounded by what there is to hit. Zero when
- *  the planner named nothing at all, which `endingCheck` reads as "nothing to
- *  chase, end on the goal". */
-function quotaFor(brief: SceneBrief, lexicon: string[]): number {
-  return Math.min(lower(brief.targets).length, lexicon.length);
+  return { lexicon: lower([...brief.targets, ...brief.lexicon]), surfaced: {} };
 }
 
 /** Record which lexicon lemmas appear in a glossed line.
@@ -75,11 +67,12 @@ export function covered(cov: Coverage): string[] {
   return cov.lexicon.filter((l) => l in cov.surfaced);
 }
 
-/** Fraction of the quota met, in [0,1]. `1` for a scene with no quota —
- *  there is nothing outstanding, so nothing to steer toward. */
-export function coverageRatio(cov: Coverage): number {
-  if (cov.quota === 0) return 1;
-  return Math.min(1, covered(cov).length / cov.quota);
+/** The register has been used up: there was one, and every word in it has
+ *  come up. One of the two reasons the scene re-plans — the characters would
+ *  otherwise be playing on with nothing to offer. A scene that never had a
+ *  lexicon is not exhausted; it has nothing to run out of. */
+export function exhausted(cov: Coverage): boolean {
+  return cov.lexicon.length > 0 && remaining(cov).length === 0;
 }
 
 /** How much of the lexicon to put in front of a character.
@@ -110,37 +103,22 @@ export function steerFor(cov: Coverage, beatIndex: number, brief: SceneBrief): s
   return [...fromBeat, ...rest].slice(0, OFFERED_LIMIT);
 }
 
-/** The scene has landed as many words as it set out to. */
-export function coverageComplete(cov: Coverage): boolean {
-  return cov.quota > 0 && covered(cov).length >= cov.quota;
-}
-
 /**
  * Carry coverage across a re-plan.
  *
  * A continued scene is the SAME scene: what the learner already produced stays
- * produced, and the counter does not reset to 0/N as though the last twenty
+ * produced, and the counter does not reset to zero as though the last twenty
  * turns had not happened. `continueScene` used to adopt the new brief's
  * coverage wholesale, which is most of why an extension read as a different
  * situation.
  *
- * The lexicon always grows — the new brief's words fit the new goal, they are
- * candidates rather than obligations, and a bigger register costs nothing.
- * What `grow` decides is the QUOTA:
- *
- *  - **true** — the learner asked to keep going. They asked for more scene,
- *    and more scene can carry more words: the new brief's own quota is added.
- *  - **false** — the loop extended the scene by itself, to finish the words
- *    it still owes. The quota stays put, or the exit condition would recede
- *    every time it is approached and the scene would never end.
+ * The lexicon only ever widens. The new brief's words fit the new goal (or
+ * refresh the old one), they are candidates rather than obligations, and a
+ * bigger register costs nothing. There used to be a `grow` flag here deciding
+ * whether the scene's TARGET could grow; there is no target now, so there is
+ * nothing to decide.
  */
-export function carryCoverage(
-  previous: Coverage,
-  nextBrief: SceneBrief,
-  grow: boolean,
-): Coverage {
+export function carryCoverage(previous: Coverage, nextBrief: SceneBrief): Coverage {
   const fresh = startCoverage(nextBrief);
-  const lexicon = lower([...previous.lexicon, ...fresh.lexicon]);
-  const quota = grow ? previous.quota + fresh.quota : previous.quota;
-  return { lexicon, quota: Math.min(quota, lexicon.length), surfaced: { ...previous.surfaced } };
+  return { lexicon: lower([...previous.lexicon, ...fresh.lexicon]), surfaced: { ...previous.surfaced } };
 }

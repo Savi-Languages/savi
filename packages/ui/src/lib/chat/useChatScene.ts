@@ -19,7 +19,8 @@ import { settledWithin, SPEECH_GRACE_MS } from "./pacing";
 import { fromSaveBody, shouldSave, toSaveBody, toTurnBody } from "./persistence";
 import type { TranscriptPart } from "./persistence";
 import type { PlannerInput } from "./prompt/planner";
-import { applyTurn, continueScene, needsExtension, planScene, steer } from "./scene";
+import { applyTurn, continueScene, planScene, steer } from "./scene";
+import type { ReplanReason } from "./scene";
 import type { Ending } from "./scene";
 import type { ChatSettings } from "./settings";
 import type { CharacterId, LearnerAct, SceneState, TranscriptLine } from "./types";
@@ -265,7 +266,7 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
     async (
       from: SceneState,
       input: Omit<PlannerInput, "previous">,
-      why: "asked" | "auto",
+      why: "asked" | ReplanReason,
     ): Promise<SceneState | null> => {
       const next = await continueScene(from, input, ports, why);
       if (!next) return null;
@@ -307,13 +308,15 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
 
         for (const line of result.beats) land(result.state, line, true);
 
-        if (result.ending === null && needsExtension(result.state) && extendWith) {
-          // The goal resolved and the scene still owes words. It is not over;
-          // it needs a new goal. Planned behind the closing line, so the new
-          // opening does not land on top of a sentence still being spoken,
-          // and `busy` holds through it — the learner is not typing into a
-          // scene that is being rewritten.
-          setEnding(null);
+        setEnding(null);
+        if (result.replan !== null && extendWith) {
+          // The scene needs a new plan to keep going — a goal resolved, or the
+          // register ran out. The loop never ENDS a scene; only the learner
+          // does. Planned behind the closing line, so the new opening does
+          // not land on top of a sentence still being spoken, and `busy`
+          // holds through it — the learner is not typing into a scene that
+          // is being rewritten.
+          const why = result.replan;
           const token = sceneToken.current;
           setSettling(true);
           void settledWithin(speechSettled.current, SPEECH_GRACE_MS).then(async () => {
@@ -321,23 +324,15 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
               setSettling(false);
               return;
             }
-            const next = await extend(result.state, extendWith, "auto").catch(() => null);
+            const next = await extend(result.state, extendWith, why).catch(() => null);
             setSettling(false);
-            // Nothing to extend into: end it rather than strand the learner
-            // in a scene whose goal is already settled.
-            if (!next) setEnding({ reason: "goal", outcome: result.state.outcome ?? "succeeded" });
-          });
-        } else if (result.ending === null) {
-          setEnding(null);
-        } else {
-          // The scene's last line is usually the one that says whether it
-          // worked, and it is still being spoken right now. Replacing the
-          // transcript with the debrief here would cut it off mid-sentence.
-          const token = sceneToken.current;
-          setSettling(true);
-          void settledWithin(speechSettled.current, SPEECH_GRACE_MS).then(() => {
-            setSettling(false);
-            if (sceneToken.current === token) setEnding(result.ending);
+            // Nothing to extend into, and the goal is settled: ending it is
+            // better than stranding the learner in a scene with nowhere to
+            // go. A failed words-refresh is different — the goal is still
+            // live, and the scene just plays on without a register.
+            if (!next && why === "goal") {
+              setEnding({ outcome: result.state.outcome ?? "succeeded" });
+            }
           });
         }
 
@@ -359,7 +354,7 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
         }
         // Only THIS turn's lines and labels — that is what "append" means,
         // and sending the whole conversation again is what this replaced.
-        void saveTurn(result.state, scene.turn, result.beats, result.glossed, result.ending !== null);
+        void saveTurn(result.state, scene.turn, result.beats, result.glossed, false);
       } catch (e) {
         setError(describeError(e));
       } finally {
@@ -450,8 +445,17 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
   const finish = useCallback(() => {
     stopSpeaking();
     setSettling(false);
-    setEnding({ reason: "abandoned", outcome: "abandoned" });
-  }, []);
+    // The learner's call, and the only way a scene ends. `outcome` is the
+    // state of whichever goal was in play: a resolved one re-plans within a
+    // grace window, so this is nearly always "the goal was still open".
+    setEnding({ outcome: scene?.outcome ?? "abandoned" });
+    // The row's `endedAtMs` used to be written by the loop's own endings, and
+    // the learner's End never wrote it. Now the learner's End is the only
+    // ending there is. An empty part at the current sequence carries the
+    // timestamp; a later turn at the same sequence (after Keep going) simply
+    // replaces it, which is what a retried save does anyway.
+    if (scene) void saveTurn(scene, scene.turn, [], {}, true);
+  }, [scene, saveTurn]);
 
   const reset = useCallback(() => {
     stopSpeaking();

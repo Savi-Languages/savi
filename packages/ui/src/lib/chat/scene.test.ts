@@ -3,10 +3,8 @@ import type { ScenePorts } from "./beat";
 import {
   applyTurn,
   continueScene,
-  endingCheck,
-  needsExtension,
-  overrunning,
   planScene,
+  replanReason,
   recentTranscript,
   sceneFrom,
   steer,
@@ -72,7 +70,6 @@ describe("planScene", () => {
     const llm = new FakeLlm().on("planner", JSON.stringify(brief));
     const state = (await planScene(plannerInput, ports(llm), "es"))!;
     expect(state.coverage.lexicon).toEqual(["maleta"]);
-    expect(state.coverage.quota).toBe(1);
     expect(state.coverage.surfaced).toEqual({});
   });
 });
@@ -144,56 +141,59 @@ describe("applyTurn", () => {
     expect(r.state.coverage.surfaced.maleta).toBe("npc");
   });
 
-  it("ends the scene when coverage completes", async () => {
+  it("never ends the scene itself — an exhausted register asks for fresh words", async () => {
+    // The only word in the lexicon lands. That used to be the scene's ending;
+    // now it is one of the two reasons to re-plan and keep going. The goal
+    // is still open, so the planner will be asked for words, not a new goal.
     const llm = new FakeLlm()
       .on("narrator", narratorOpen)
       .on("character", JSON.stringify({ say: "¿Y su maleta?", do: "" }));
     const state = sceneFrom(brief, "es", ports(llm));
     const r = await applyTurn(state, { mode: "speech", text: "Hola" }, settings, ports(llm));
-    expect(r.ending).toEqual({ reason: "coverage", outcome: "succeeded" });
+    expect(r.replan).toBe("words");
   });
 
   it("does not END on a resolved goal — it asks for a new one", async () => {
     // Won or lost, a resolved goal used to end the scene, which meant a scene
-    // could finish owing eleven of its fifteen words. The goal resolving now
-    // means the SCENE needs a new goal; the session ends when the words are
-    // done, or when the learner says so.
+    // could finish owing eleven of its fifteen words. Then it meant "extend if
+    // words are owed". Nothing is owed now: it means the scene needs a goal.
     const llm = new FakeLlm()
       .on("narrator", JSON.stringify({ narration: "She closes the desk.", speakers: [], goal: "failed" }))
       .on("character", JSON.stringify({ say: "No.", do: "" }));
     const state = sceneFrom({ ...brief, targets: ["nunca"], beats: [] }, "es", ports(llm));
     const r = await applyTurn(state, { mode: "speech", text: "Por favor" }, settings, ports(llm));
-    expect(r.ending).toBeNull();
-    expect(needsExtension(r.state)).toBe(true);
+    expect(r.replan).toBe("goal");
   });
 });
 
-describe("needsExtension", () => {
-  const withCoverage = (outcome: SceneState["outcome"], lexicon: string[], surfaced: Record<string, "npc" | "player">) =>
-    ({ outcome, coverage: { lexicon, quota: lexicon.length, surfaced } }) as SceneState;
+describe("replanReason", () => {
+  const at = (outcome: SceneState["outcome"], lexicon: string[], surfaced: Record<string, "npc" | "player">) =>
+    ({ outcome, coverage: { lexicon, surfaced } }) as SceneState;
 
-  it("is true when the goal resolved and words remain", () => {
-    expect(needsExtension(withCoverage("succeeded", ["a", "b"], { a: "player" }))).toBe(true);
-    expect(needsExtension(withCoverage("failed", ["a", "b"], {}))).toBe(true);
+  it("is `goal` when the goal resolved, whatever the words are doing", () => {
+    expect(replanReason(at("succeeded", ["a", "b"], { a: "player" }))).toBe("goal");
+    expect(replanReason(at("failed", ["a", "b"], {}))).toBe("goal");
+    expect(replanReason(at("succeeded", ["a"], { a: "player" }))).toBe("goal");
   });
 
-  it("is false while the goal is still open — there is nothing to re-plan around", () => {
-    expect(needsExtension(withCoverage(null, ["a", "b"], {}))).toBe(false);
+  it("is `words` when the register is used up and the goal is still open", () => {
+    expect(replanReason(at(null, ["a", "b"], { a: "player", b: "npc" }))).toBe("words");
   });
 
-  it("is false once every word has landed — that is an ending, not an extension", () => {
-    expect(needsExtension(withCoverage("succeeded", ["a"], { a: "player" }))).toBe(false);
+  it("is null while there is a goal and words to offer", () => {
+    expect(replanReason(at(null, ["a", "b"], { a: "player" }))).toBeNull();
   });
-});
 
-describe("endingCheck", () => {
-  it("does not end a scene merely for running long", () => {
-    // The ceiling is a hint in the narrator's prompt, not a guillotine —
-    // cutting an exchange off at turn 20 would be arbitrary.
-    const llm = new FakeLlm();
-    const state = { ...sceneFrom(brief, "es", ports(llm)), turn: 99 };
-    expect(endingCheck(state)).toBeNull();
-    expect(overrunning(state)).toBe(true);
+  it("is null for a scene that never had a register — nothing to run out of", () => {
+    expect(replanReason(at(null, [], {}))).toBeNull();
+  });
+
+  it("never fires for running long — there is no turn ceiling", () => {
+    // There was a hint at turn 20 telling the narrator to look for an ending.
+    // With the loop re-planning to keep going, a narrator winding down while
+    // the loop spins up a fresh goal is a scene fighting itself. Gone.
+    const state = { ...at(null, ["a"], {}), turn: 99 };
+    expect(replanReason(state)).toBeNull();
   });
 });
 
@@ -234,7 +234,7 @@ describe("continueScene", () => {
     const p = ports(llm);
     const first = sceneFrom(brief, "es", p);
     await continueScene(
-      { ...first, coverage: { lexicon: ["maleta"], quota: 1, surfaced: { maleta: "player" } } },
+      { ...first, coverage: { lexicon: ["maleta"], surfaced: { maleta: "player" } } },
       plannerInput,
       p,
     );
@@ -280,20 +280,48 @@ describe("recentTranscript", () => {
   });
 });
 
-describe("a scene with nothing to chase", () => {
-  // A planner that named no words leaves a quota of zero. That must not mean
-  // "never ends" — `needsExtension` would fire on every resolved goal forever
-  // and the scene would re-plan itself in place until the learner gave up.
-  const bare = (outcome: SceneState["outcome"]) =>
-    ({ outcome, coverage: { lexicon: [] as string[], quota: 0, surfaced: {} } }) as SceneState;
+describe("a words-only re-plan", () => {
+  const second: SceneBrief = {
+    ...brief,
+    title: "Somewhere else",
+    goal: "A goal the planner was told not to write.",
+    opening: "Fresh beats.",
+    beats: [{ intent: "The agent checks the tag", pull: ["etiqueta"] }],
+    targets: ["etiqueta"],
+    lexicon: ["etiqueta", "cinta"],
+  };
 
-  it("ends on the goal instead of extending", () => {
-    expect(needsExtension(bare("succeeded"))).toBe(false);
-    expect(endingCheck(bare("succeeded"))).toEqual({ reason: "goal", outcome: "succeeded" });
-    expect(endingCheck(bare("failed"))).toEqual({ reason: "goal", outcome: "failed" });
+  it("keeps the goal and the title, in code, whatever the planner wrote", async () => {
+    // Swapping the header out from under a learner who is mid-errand is the
+    // one thing worse than an empty register. The prompt asks the planner to
+    // send the goal back unchanged; this is what happens when it does not.
+    const llm = new FakeLlm().on("planner", JSON.stringify(second));
+    const p = ports(llm);
+    const first = sceneFrom(brief, "es", p);
+    const wider = {
+      ...plannerInput,
+      pool: [...pool, { lemma: "etiqueta", gloss: "tag", direction: "comprehension" as const }],
+    };
+    const next = (await continueScene(first, wider, p, "words"))!;
+    expect(next.brief.goal).toBe(brief.goal);
+    expect(next.brief.title).toBe(brief.title);
+    // …but the words and beats are the fresh ones.
+    expect(next.brief.beats[0].intent).toContain("checks the tag");
+    expect(next.coverage.lexicon).toContain("etiqueta");
   });
 
-  it("is still open while the goal is", () => {
-    expect(endingCheck(bare(null))).toBeNull();
+  it("tells the planner the goal is unchanged", async () => {
+    const llm = new FakeLlm().on("planner", JSON.stringify(second));
+    const p = ports(llm);
+    await continueScene(sceneFrom(brief, "es", p), plannerInput, p, "words");
+    expect(llm.promptsFor("planner").join()).toMatch(/goal is UNCHANGED/);
+  });
+
+  it("asks for a NEW goal when the old one resolved", async () => {
+    const llm = new FakeLlm().on("planner", JSON.stringify(second));
+    const p = ports(llm);
+    const next = (await continueScene(sceneFrom(brief, "es", p), plannerInput, p, "goal"))!;
+    expect(next.brief.goal).toBe(second.goal);
+    expect(llm.promptsFor("planner").join()).toMatch(/a NEW goal/);
   });
 });

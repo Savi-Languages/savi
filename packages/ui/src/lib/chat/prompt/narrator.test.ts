@@ -24,7 +24,6 @@ const prompt = (act: LearnerAct) =>
     narrationLangName: "English",
     transcript: [],
     act,
-    turn: 0,
     intent: null,
     remaining: [],
   })
@@ -180,7 +179,6 @@ describe("the cacheable prefix", () => {
     targetLangName: "Spanish",
     narrationLangName: "English",
     transcript: [],
-    turn: 0,
     intent: null,
     remaining: [],
   };
