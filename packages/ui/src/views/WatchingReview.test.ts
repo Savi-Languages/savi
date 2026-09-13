@@ -2,9 +2,9 @@
 import { createElement } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-const mocks = vi.hoisted(() => ({ request: vi.fn(), putSetting: vi.fn(), reviewAudio: vi.fn(), library: vi.fn() }));
+const mocks = vi.hoisted(() => ({ request: vi.fn(), putSetting: vi.fn(), reviewAudio: vi.fn(), library: vi.fn(), fetch: vi.fn() }));
 vi.mock('../lib/appLang', () => ({ useAppLang: () => 'ja' }));
-vi.mock('../lib/instances', () => ({ api: { getSettings: async () => ({ settings: { saviRecordedHistoryComplete: { value: true } } }), putSetting: mocks.putSetting } }));
+vi.mock('../lib/instances', () => ({ daemonApi:{baseUrl:'http://daemon',token:'test',fetchRaw:mocks.fetch}, api: { getSettings: async () => ({ settings: { saviRecordedHistoryComplete: { value: true } } }), putSetting: mocks.putSetting } }));
 vi.mock('../lib/immersion', () => ({ immersionLibrary: mocks.library }));
 vi.mock('../lib/watchReview', async original => ({ ...(await original<typeof import('../lib/watchReview')>()), watchReviewRequest: mocks.request, reviewAudio: mocks.reviewAudio }));
 vi.mock('../lib/reviewCard', async original => ({ ...(await original<typeof import('../lib/reviewCard')>()), loadReviewCard: async () => ({ html:'',source:'savi',enriched:false,media:{} }) }));
@@ -88,4 +88,18 @@ it('keeps preferences collapsed and preserves the selected knowledge baseline', 
  expect(screen.getByText('Review preferences').closest('details')?.open).toBe(false); fireEvent.click(screen.getByText('Review preferences'));
  const choice = screen.getByRole('checkbox', { name: /Use Anki and Savi as my complete knowledge baseline/ }); expect((choice as HTMLInputElement).checked).toBe(true);
  fireEvent.click(choice); await waitFor(() => expect(mocks.putSetting).toHaveBeenCalledWith('saviRecordedHistoryComplete', false, expect.any(Number)));
+});
+
+it('adds selected unknown words to this episode session without losing the current card', async()=>{
+ setup([first]);
+ mocks.fetch.mockResolvedValue({ok:true,json:async()=>({tokens:[{text:'こんにちは',lemma:'こんにちは'}]})});
+ const added={...first,id:'selected',focus:'こんにちは'};
+ mocks.request.mockImplementation(async(path='',method='GET')=>method==='POST'?{items:[added]}:path.endsWith('/screenshot')?{}:{items:[first],savePausedHovers:false});
+ await enter();fireEvent.click(screen.getByRole('button',{name:'Show answer'}));
+ fireEvent.click(screen.getByRole('button',{name:'Other words I don’t know'}));
+ fireEvent.click(await screen.findByRole('checkbox',{name:'こんにちは'}));
+ fireEvent.click(screen.getByRole('button',{name:'Add 1 to this session'}));
+ await screen.findByText('Item 1 of 2');expect(screen.getByText('Hello')).toBeTruthy();
+ fireEvent.click(screen.getByRole('button',{name:'Skip for now'}));
+ await screen.findByRole('heading',{name:'こんにちは'});expect(screen.getByText('Item 2 of 2')).toBeTruthy();
 });

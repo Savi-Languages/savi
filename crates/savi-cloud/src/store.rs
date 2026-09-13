@@ -1388,6 +1388,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0022_watch_review.sql", include_str!("../migrations/0022_watch_review.sql")),
     ("0023_watch_review_context.sql", include_str!("../migrations/0023_watch_review_context.sql")),
     ("0024_watch_review_actions.sql", include_str!("../migrations/0024_watch_review_actions.sql")),
+    ("0025_watch_review_known.sql", include_str!("../migrations/0025_watch_review_known.sql")),
 ];
 
 #[cfg(feature = "postgres")]

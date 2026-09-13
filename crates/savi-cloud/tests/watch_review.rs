@@ -873,3 +873,51 @@ async fn explicit_episode_grade_admits_and_rates_once_without_a_separate_admit()
     let (status, _) = req(&a, "Bearer dev:a", "PUT", &path, serde_json::json!({"rating":"episode_good"})).await;
     assert_eq!(status, StatusCode::CONFLICT);
 }
+
+#[tokio::test]
+async fn known_feedback_updates_exact_focus_knowledge_and_retry_is_safe() {
+    let a = app();
+    let (_, saved) = req(&a,"Bearer dev:a","POST","/v2/watch-review",item()).await;
+    let id=saved["id"].as_str().unwrap();
+    let body=serde_json::json!({"rating":"already_known","actionId":uuid::Uuid::new_v4()});
+    for _ in 0..2 {
+        assert_eq!(req(&a,"Bearer dev:a","PUT",&format!("/v2/watch-review/{id}"),body.clone()).await.0,StatusCode::OK);
+    }
+    let (_, report)=req(&a,"Bearer dev:a","GET","/v2/words/ja/buckets",serde_json::Value::Null).await;
+    assert_eq!(report["buckets"]["手間取る"],"known","{report}");
+    assert!(!report.to_string().contains("準備"),"Sentence constituents must not become known: {report}");
+    let (_, other)=req(&a,"Bearer dev:b","GET","/v2/words/ja/buckets",serde_json::Value::Null).await;
+    assert!(!other.to_string().contains("手間取る"));
+}
+#[tokio::test]
+async fn adds_multiple_learning_targets_from_one_line_without_resetting_existing_reviews() {
+    let a=app(); let mut b=item();
+    b["lineText"]="検察官は ありもしない制約を 義務付けられる".into(); b["focus"]="ありもしない".into();
+    let (_, parent)=req(&a,"Bearer dev:a","POST","/v2/watch-review",b).await;
+    let path=format!("/v2/watch-review/{}/targets",parent["id"].as_str().unwrap());
+    let selected=serde_json::json!({"targets":[{"quote":"検察官","focus":"検察官"},{"quote":"義務付けられる","focus":"義務付ける"}]});
+    assert_eq!(req(&a,"Bearer dev:b","POST",&path,selected.clone()).await.0,StatusCode::NOT_FOUND);
+    let (status, saved)=req(&a,"Bearer dev:a","POST",&path,selected.clone()).await;
+    assert_eq!(status,StatusCode::OK,"{saved}");
+    let targets=saved["items"].as_array().unwrap(); assert_eq!(targets.len(),2);
+    assert_eq!(targets[1]["lineText"],parent["lineText"]);
+    let id=targets[0]["id"].as_str().unwrap();
+    let (_,rated)=req(&a,"Bearer dev:a","PUT",&format!("/v2/watch-review/{id}"),serde_json::json!({"rating":"good"})).await;
+    let (_,again)=req(&a,"Bearer dev:a","POST",&path,selected).await;
+    assert_eq!(again["items"][0]["dueAtMs"],rated["dueAtMs"]);
+    assert_eq!(req(&a,"Bearer dev:a","POST",&path,serde_json::json!({"targets":[{"quote":"不存在","focus":"不存在"}]})).await.0,StatusCode::BAD_REQUEST);
+}
+#[tokio::test]
+async fn moment_screenshot_is_private_bounded_and_shared_by_targets() {
+    let a=app();let mut b=item();b["screenshotDataUrl"]="data:image/jpeg;base64,/9j/2Q==".into();
+    let (_,saved)=req(&a,"Bearer dev:a","POST","/v2/watch-review",b.clone()).await;
+    let id=saved["id"].as_str().unwrap();let path=format!("/v2/watch-review/{id}/screenshot");
+    assert_eq!(req(&a,"Bearer dev:a","GET",&path,serde_json::Value::Null).await.1["dataUrl"],b["screenshotDataUrl"]);
+    assert_eq!(req(&a,"Bearer dev:b","GET",&path,serde_json::Value::Null).await.0,StatusCode::NOT_FOUND);
+    assert!(saved.get("screenshotDataUrl").is_none(),"List payloads should not embed images");
+    let (_, children)=req(&a,"Bearer dev:a","POST",&format!("/v2/watch-review/{id}/targets"),serde_json::json!({"targets":[{"quote":"準備","focus":"準備"}]})).await;
+    let child=children["items"][0]["id"].as_str().unwrap();
+    assert_eq!(req(&a,"Bearer dev:a","GET",&format!("/v2/watch-review/{child}/screenshot"),serde_json::Value::Null).await.1["dataUrl"],b["screenshotDataUrl"]);
+    b["screenshotDataUrl"]="https://example.com/track".into();
+    assert_eq!(req(&a,"Bearer dev:a","POST","/v2/watch-review",b).await.0,StatusCode::BAD_REQUEST);
+}

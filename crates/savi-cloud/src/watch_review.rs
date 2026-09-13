@@ -74,6 +74,8 @@ pub struct SaveItem {
     #[serde(default)]
     pub(crate) dwell_ms: i64,
     #[serde(default)]
+    pub(crate) screenshot_data_url: Option<String>,
+    #[serde(default)]
     pub(crate) context: Vec<String>,
 }
 pub async fn list(
@@ -142,6 +144,11 @@ async fn save_inner(
             "Paused-hover saving is disabled",
         ));
     }
+    if let Some(image) = &b.screenshot_data_url {
+        if !valid_screenshot(image) { return Err(ApiError::bad_request("Invalid or oversized screenshot")); }
+    }
+    let image_key = screenshot_key(&b.lang, &b.episode_id, b.line_start_ms);
+    let screenshot = b.screenshot_data_url.take();
     let key = serde_json::to_vec(&(
         b.lang.as_str(),
         b.episode_id.as_str(),
@@ -173,6 +180,9 @@ async fn save_inner(
                     && v.line_start_ms == b.line_start_ms
             })
         {
+            if let Some(image) = &screenshot {
+                s.store.watch_context_put(&user, &image_key, image).await?;
+            }
             return Ok(Json(serde_json::to_value(existing).unwrap()));
         }
         let audit_key = format!("decision:{id}");
@@ -285,6 +295,7 @@ async fn save_inner(
         feedback: None,
     };
     let mut saved = s.store.watch_review_save(&user, item).await?;
+    if let Some(image) = screenshot { s.store.watch_context_put(&user, &image_key, &image).await?; }
     if saved.state == "candidate" && !saved.dismissed {
         let settings = s.store.settings(&user).await?;
         if settings
@@ -538,7 +549,8 @@ pub async fn rate(
         .and_then(|r| r.value.as_u64())
         .unwrap_or(3)
         .min(20) as usize;
-    s.store
+    let rating = b.rating.clone();
+    let item = s.store
         .watch_review_action(
             &user,
             WatchAction {
@@ -551,6 +563,66 @@ pub async fn rate(
         )
         .await
         .map_err(|e| ApiError::new(StatusCode::CONFLICT, e.to_string()))?
-        .map(Json)
-        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "Review item not found"))
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "Review item not found"))?;
+    if rating == "already_known" && !item.focus.trim().is_empty() {
+        // Same intent ID on retries. A failed event write can be repaired by
+        // retrying the rating without double-grading or duplicating knowledge.
+        let mut action = savi_core::encounter::LearningAction::marked_known(&item.lang, item.focus.trim());
+        action.id = b.action_id.to_string();
+        action.source = Some(format!("watch-review:{}", item.id));
+        crate::routes::ingest(&s, &user, savi_core::sync::EventBatch { actions: vec![action], ..Default::default() }).await?;
+    }
+    Ok(Json(item))
+}
+
+// Images live separately from list/AI payloads. All targets at the same moment
+// reuse the picture, while access remains scoped to the authenticated owner.
+fn screenshot_key(lang: &str, episode: &str, at: i64) -> String {
+    format!("screenshot:{:x}", Sha256::digest(serde_json::to_vec(&(lang,episode,at)).unwrap()))
+}
+fn valid_screenshot(image: &str) -> bool {
+    use base64::Engine;
+    if image.len() > 240_000 { return false; }
+    image.strip_prefix("data:image/jpeg;base64,")
+        .and_then(|b|base64::engine::general_purpose::STANDARD.decode(b).ok())
+        .is_some_and(|b|b.starts_with(&[0xff,0xd8,0xff]) && b.ends_with(&[0xff,0xd9]))
+}
+pub async fn screenshot(State(s): State<Arc<AppState>>, AuthUser(user): AuthUser, Path(id): Path<String>) -> ApiResult<Json<serde_json::Value>> {
+    let item=s.store.watch_review_list(&user).await?.into_iter().find(|i|i.id==id)
+        .ok_or_else(||ApiError::new(StatusCode::NOT_FOUND,"Review item not found"))?;
+    let image=s.store.watch_context_get(&user,&screenshot_key(&item.lang,&item.episode_id,item.line_start_ms)).await?;
+    Ok(Json(serde_json::json!({"dataUrl":image.filter(|v|valid_screenshot(v))})))
+}
+#[derive(Deserialize)]
+pub struct TargetSelection { targets: Vec<SelectedTarget> }
+#[derive(Deserialize)]
+struct SelectedTarget { quote: String, focus: String }
+pub async fn add_targets(State(s): State<Arc<AppState>>, AuthUser(user): AuthUser, Path(id): Path<String>, Json(body): Json<TargetSelection>) -> ApiResult<Json<serde_json::Value>> {
+    let parent=s.store.watch_review_list(&user).await?.into_iter().find(|i|i.id==id)
+        .ok_or_else(||ApiError::new(StatusCode::NOT_FOUND,"Review item not found"))?;
+    if body.targets.is_empty() || body.targets.len()>8 || body.targets.iter().any(|t|t.quote.trim().is_empty() || t.focus.trim().is_empty() || t.focus.len()>512 || !parent.line_text.contains(t.quote.trim())) {
+        return Err(ApiError::bad_request("Select up to eight words or phrases from this subtitle"));
+    }
+    let mut items=Vec::new();
+    for target in body.targets {
+        let focus=target.focus.trim();
+        if focus==parent.focus.trim() { items.push(parent.clone()); continue; }
+        let key=serde_json::to_vec(&(&parent.lang,&parent.episode_id,parent.line_start_ms,focus)).unwrap();
+        let mut child=parent.clone();
+        child.id=format!("{:x}",Sha256::digest(key));child.focus=focus.into();
+        child.meaning=String::new();child.reason="You selected this as another unfamiliar word or expression in the sentence.".into();
+        child.kind="learn".into();child.state="scheduled".into();child.feedback=None;child.schedule=None;
+        child.dismissed=false;child.learning_kind=vocabulary();child.created_at_ms=savi_core::event::now_ms();
+        child.due_at_ms=child.created_at_ms;child.admitted_at_ms=Some(child.created_at_ms);
+        let saved=s.store.watch_review_save(&user,child).await?;
+        // Explicit unfamiliarity is learning evidence; it is not an incorrect
+        // recall grade. Stable ID makes partially completed batch retries safe.
+        let mut action=savi_core::encounter::LearningAction::flagged(&saved.lang,&saved.focus,Some(format!("watch-review:{}",saved.id)));
+        let digest=Sha256::digest(format!("watch-selected:{}",saved.id));
+        action.id=uuid::Uuid::from_slice(&digest[..16]).unwrap().to_string();
+        action.occurred_at_ms=saved.created_at_ms;action.created_at_ms=saved.created_at_ms;
+        crate::routes::ingest(&s,&user,savi_core::sync::EventBatch{actions:vec![action],..Default::default()}).await?;
+        if !items.iter().any(|i:&WatchItem|i.id==saved.id) { items.push(saved); }
+    }
+    Ok(Json(serde_json::json!({"items":items})))
 }

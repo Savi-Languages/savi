@@ -1,3 +1,4 @@
+import ReviewTargetPicker from './ReviewTargetPicker';
 import ReviewCardDetails, { CardDisplayOptions } from "./ReviewCardDetails";
 import { readCardDisplay, saveCardDisplay } from "../lib/reviewCard";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -162,6 +163,15 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
     setError("");
     setSession({ show, title, lang, ids: episodeItems.map(i => i.id) });
   }
+  function addSelectedTargets(added: WatchReviewItem[]) {
+    setItems(old=>[...old.filter(i=>!added.some(a=>a.id===i.id)),...added]);
+    setSession(old=>{
+      if(!old||!item||!old.ids.includes(item.id))return old;
+      const extra=added.filter(a=>a.episodeId===item.episodeId&&a.lang===old.lang&&!old.ids.includes(a.id)).map(a=>a.id);
+      const index=old.ids.indexOf(item.id)+1;
+      return {...old,ids:[...old.ids.slice(0,index),...extra,...old.ids.slice(index)]};
+    });
+  }
   function finishItem(id: string) {
     setRevealed(false);
     setTranslation("");
@@ -179,7 +189,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       practicePanel.current?.scrollIntoView({ block: "start" });
       reviewCard.current?.focus({ preventScroll: true });
     }
-  }, [item?.id, session]);
+  }, [item?.id, session === null]);
   async function play() {
     if (!item) return;
     if (audioState === "playing") {
@@ -288,7 +298,9 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
     if (!item) return;
     const generation = requestGeneration.current;
     setRevealed(true);
-    if (item.meaning || translation) return;
+    // Selected extra targets receive their definition from the rich card.
+    // Do not block ratings on a redundant whole-sentence translation.
+    if (item.meaning || translation || item.kind === "learn") return;
     setBusy(true);
     try {
       const r = await api.translate(item.lineText, "en", item.lang);
@@ -558,6 +570,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
               onClick={() => { finishItem(item.id); setSessionSkipped(n => n + 1); }}>
               Skip for now
             </button>
+            {revealed && <ReviewTargetPicker key={item.id} item={item} onAdded={addSelectedTargets} />}
             <CardDisplayOptions value={cardDisplay} onChange={value => {setCardDisplay(value); saveCardDisplay(value);}} />
             {revealed && <ReviewCardDetails item={item} display={cardDisplay} />}
             <details className="border-t border-border pt-5">

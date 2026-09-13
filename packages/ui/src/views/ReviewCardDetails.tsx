@@ -1,6 +1,6 @@
 import { createElement, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { cardSections, loadReviewCard, splitCardSections, type CardDisplay, type CardSection, type RichReviewCard } from '../lib/reviewCard';
-import type { WatchReviewItem } from '../lib/watchReview';
+import { watchReviewRequest, type WatchReviewItem } from '../lib/watchReview';
 const styles: Record<string,string> = {
   reading:'text-lg text-accent', pitch:'text-sm text-muted', section:'space-y-3', 'section-title':'hidden',
   'kanji-block':'rounded-lg bg-surface-2 p-3 space-y-2 mb-3', 'kanji-char':'text-2xl font-semibold mr-3',
@@ -36,6 +36,12 @@ export function CardDisplayOptions({value,onChange}:{value:CardDisplay;onChange:
   </details>;
 }
 export default function ReviewCardDetails({item,display}:{item:WatchReviewItem;display:CardDisplay}) {
+  const [screenshot,setScreenshot] = useState<string|null>(null);
+  useEffect(()=>{
+    let alive=true;setScreenshot(null);
+    if(display.screenshot) void watchReviewRequest<{dataUrl?:string}>(`/${item.id}/screenshot`).then(r=>{if(alive && typeof r.dataUrl==='string' && r.dataUrl.length<=240000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(r.dataUrl))setScreenshot(r.dataUrl);}).catch(()=>{});
+    return()=>{alive=false;};
+  },[item.id,display.screenshot]);
   const [card,setCard] = useState<RichReviewCard|null>(null);
   const [error,setError] = useState(''); const [attempt,setAttempt] = useState(0);
   const [enriching,setEnriching] = useState(false);
@@ -59,8 +65,9 @@ export default function ReviewCardDetails({item,display}:{item:WatchReviewItem;d
   return <div className="space-y-4 border-t border-border pt-4">
     <p className="text-xs text-muted">{card.source === 'anki' ? 'From your existing Anki Savi card' : card.enriched ? 'Dictionary readings and kanji · AI-generated explanations' : enriching ? 'Dictionary details · AI context is loading…' : 'Dictionary details · AI explanations unavailable'}</p>
     {!enriching && !card.enriched && <button className="text-sm text-accent" onClick={()=>setAttempt(n=>n+1)}>Retry AI details</button>}
-    {(Object.keys(cardSections) as CardSection[]).filter(k=>display[k]).map(key=>{
+    {(Object.keys(cardSections) as CardSection[]).filter(k=>display[k] || (k === 'meaning' && !item.meaning)).map(key=>{
       const elements = sections[key] ?? [];
+      if (key === 'screenshot' && screenshot) return <section key={key}><h3 className="mb-2 font-medium">Screenshot</h3><img src={screenshot} alt="Saved episode moment" className="max-h-72 max-w-full rounded-xl object-contain" /></section>;
       if (key === 'audio') {
         const name = elements.map(el=>el.textContent).join('').match(/\[sound:([^\]]+)\]/)?.[1];
         const src = name ? card.media[name] : undefined;
