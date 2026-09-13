@@ -7,6 +7,7 @@ vi.mock('../lib/appLang', () => ({ useAppLang: () => 'ja' }));
 vi.mock('../lib/instances', () => ({ api: { getSettings: async () => ({ settings: { saviRecordedHistoryComplete: { value: true } } }), putSetting: mocks.putSetting } }));
 vi.mock('../lib/immersion', () => ({ immersionLibrary: mocks.library }));
 vi.mock('../lib/watchReview', async original => ({ ...(await original<typeof import('../lib/watchReview')>()), watchReviewRequest: mocks.request, reviewAudio: mocks.reviewAudio }));
+vi.mock('../lib/reviewCard', async original => ({ ...(await original<typeof import('../lib/reviewCard')>()), loadReviewCard: async () => ({ html:'',source:'savi',enriched:false,media:{} }) }));
 import WatchingReview from './WatchingReview';
 const first = { id: 'first', focus: 'First moment', lang: 'ja', episodeId: 'ep10', show: 'Trillion Game', episodeTitle: 'Episode 10', lineStartMs: 0, lineEndMs: 1000, lineText: 'こんにちは', meaning: 'Hello', reason: 'Practice', kind: 'learn', createdAtMs: 1, dueAtMs: 1, dismissed: false, state: 'scheduled' };
 const second = { ...first, id: 'second', focus: 'Second moment', lineStartMs: 2000, dueAtMs: Date.now() + 86400000 };
@@ -52,11 +53,13 @@ it('does not advance on failure and reuses the grade action ID on retry', async 
  const writes = mocks.request.mock.calls.filter(c => c[1] === 'PUT'); expect(writes[0][2].actionId).toBe(writes[1][2].actionId);
  expect(document.activeElement).toBe(screen.getByRole('article'));
 });
-it('keeps an admitted candidate revealed for grading', async () => {
+it('rates a candidate directly without an admission step', async () => {
  const candidate = { ...first, state: 'candidate' }; setup([candidate]);
- mocks.request.mockImplementation(async (_p = '', method = 'GET') => method === 'PUT' ? { ...candidate, state: 'scheduled' } : { items: [candidate], savePausedHovers: false });
- await enter(); fireEvent.click(screen.getByRole('button', { name: 'Show answer' })); fireEvent.click(screen.getByRole('button', { name: 'Add this moment to review' }));
- await screen.findByRole('button', { name: /I remembered it/ }); expect(screen.getByText('Hello')).toBeTruthy(); expect(screen.getByText('Item 1 of 1')).toBeTruthy();
+ await enter(); fireEvent.click(screen.getByRole('button', { name: 'Show answer' }));
+ expect(screen.queryByRole('button', { name: 'Add this moment to review' })).toBeNull();
+ fireEvent.click(screen.getByRole('button', { name: /I remembered it/ }));
+ await screen.findByRole('heading', { name: 'Episode complete' });
+ expect(mocks.request.mock.calls.find(c => c[1] === 'PUT')?.[2].rating).toBe('episode_good');
 });
 it('skips locally without rating the learner', async () => {
  setup([first]); await enter(); fireEvent.click(screen.getByRole('button', { name: 'Skip for now' }));

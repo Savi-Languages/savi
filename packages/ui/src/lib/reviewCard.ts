@@ -1,0 +1,56 @@
+import { daemonApi } from './instances';
+import type { WatchReviewItem } from './watchReview';
+export interface RichReviewCard { html: string; source: 'savi' | 'anki'; enriched: boolean; media: Record<string, string> }
+export const cardSections = {
+  reading: 'Word reading', pitch: 'Pitch accent', screenshot: 'Screenshot', audio: 'Original Anki audio',
+  meaning: 'Meaning and usage', kanji: 'Kanji and mnemonics', examples: 'Example sentences',
+  similar: 'Similar words', opposites: 'Opposites', note: 'Language notes', furigana: 'Sentence reading', context: 'In-context explanation',
+} as const;
+export type CardSection = keyof typeof cardSections;
+export type CardDisplay = Record<CardSection, boolean>;
+const defaults: CardDisplay = { reading:true,pitch:true,screenshot:true,audio:true,meaning:false,kanji:false,examples:false,similar:false,opposites:false,note:false,furigana:true,context:true };
+export function readCardDisplay(): CardDisplay {
+  try {
+    const saved = JSON.parse(localStorage.getItem('savi.reviewCardDisplay') ?? '{}');
+    return Object.fromEntries(Object.entries(defaults).map(([key, value]) => [key, typeof saved?.[key] === 'boolean' ? saved[key] : value])) as CardDisplay;
+  } catch { return { ...defaults }; }
+}
+export function saveCardDisplay(display: CardDisplay): void {
+  try { localStorage.setItem('savi.reviewCardDisplay', JSON.stringify(display)); } catch { /* usable for this session even without storage */ }
+}
+async function fetchReviewCard(item: WatchReviewItem, enrich = false): Promise<RichReviewCard> {
+  const response = await daemonApi.fetchRaw(`${daemonApi.baseUrl}/v2/review/card`, {
+    method:'POST', headers:{authorization:`Bearer ${daemonApi.token ?? ''}`, 'content-type':'application/json'},
+    body:JSON.stringify({enrich,episodeId:item.episodeId,lineText:item.lineText,term:item.focus,context:item.context ?? []}),
+  });
+  if (!response.ok) throw Error('Card details are unavailable. Your review still works.');
+  return response.json();
+}
+export function splitCardSections(html: string): Partial<Record<CardSection, Element[]>> {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const result: Partial<Record<CardSection, Element[]>> = {};
+  const selectors: Partial<Record<CardSection,string>> = {reading:'.reading',pitch:'.pitch',screenshot:'.savi-shot',audio:'.savi-audio'};
+  for (const [key, selector] of Object.entries(selectors)) result[key as CardSection] = Array.from(doc.querySelectorAll(selector!));
+  const titles: Record<string, CardSection> = {'Kanji':'kanji','Meaning':'meaning','Examples':'examples','Similar Words':'similar','Opposites':'opposites','Note':'note','読み方':'furigana','In Context':'context','Dictionary':'meaning'};
+  for (const section of doc.querySelectorAll('.section')) {
+    const title = section.querySelector('.section-title')?.textContent ?? '';
+    const key = Object.entries(titles).find(([name]) => title.includes(name))?.[1];
+    if (key) (result[key] ??= []).push(section);
+  }
+  return result;
+}
+
+// Share pending work across quick back/forward navigation. Successful AI work
+// is retained in a bounded, account-scoped memory cache, never browser storage.
+const requests = new Map<string, Promise<RichReviewCard>>();
+export function loadReviewCard(item: WatchReviewItem, enrich = false): Promise<RichReviewCard> {
+  const key = JSON.stringify([daemonApi.baseUrl,daemonApi.token,item.episodeId,item.focus,item.lineText,item.context,enrich]);
+  const pending = requests.get(key); if (pending) return pending;
+  const request = fetchReviewCard(item,enrich).then(result=>{
+    if (enrich && !result.enriched && requests.get(key) === request) requests.delete(key);
+    return result;
+  }).catch(error=>{if(requests.get(key) === request)requests.delete(key);throw error;});
+  requests.set(key,request);
+  if(requests.size>8) requests.delete(requests.keys().next().value!);
+  return request;
+}

@@ -1,3 +1,5 @@
+import ReviewCardDetails, { CardDisplayOptions } from "./ReviewCardDetails";
+import { readCardDisplay, saveCardDisplay } from "../lib/reviewCard";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { immersionLibrary } from "../lib/immersion";
 import type { LibraryEpisode } from "../lib/driveLibrary";
@@ -15,6 +17,7 @@ import {
 
 export default function WatchingReview({ onBack }: { onBack: () => void }) {
   const lang = useAppLang();
+  const [cardDisplay, setCardDisplay] = useState(readCardDisplay);
   const ankiKnowledge = useAnkiKnowledgeStatus();
   const [items, setItems] = useState<WatchReviewItem[]>([]);
   const [decisions, setDecisions] = useState<
@@ -266,10 +269,10 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
           ? old.map((i) => (i.id === updated.id ? updated : i))
           : [...old, updated],
       );
-      if (["again", "hard", "good", "easy"].includes(rating)) {
+      if (["again", "hard", "good", "easy", "episode_again", "episode_good"].includes(rating)) {
         finishItem(item.id);
         setSessionReviewed(count => count + 1);
-        if (rating === "again") setSessionAgain(count => count + 1);
+        if (rating === "again" || rating === "episode_again") setSessionAgain(count => count + 1);
       } else if (!["admit", "listening", "restore"].includes(rating)) {
         finishItem(item.id);
         setSessionSkipped(count => count + 1);
@@ -520,12 +523,12 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                     </p>
                   )}
                 </div>
-                {(item.state ?? "scheduled") === "scheduled" && !item.dismissed && (
+                {!item.dismissed && (
                   <div className="grid gap-3 sm:grid-cols-2">
                     <button
                       className={secondaryButton}
                       disabled={busy}
-                      onClick={() => void rate("again")}
+                      onClick={() => void rate((item.state ?? "scheduled") === "scheduled" ? "again" : "episode_again")}
                     >
                       Review again soon
                       <span className="mt-1 block text-xs font-normal text-muted">About 10 minutes</span>
@@ -533,21 +536,12 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                     <button
                       className={primaryButton}
                       disabled={busy}
-                      onClick={() => void rate("good")}
+                      onClick={() => void rate((item.state ?? "scheduled") === "scheduled" ? "good" : "episode_good")}
                     >
                       I remembered it
                       <span className="mt-1 block text-xs font-normal opacity-80">Savi chooses the next interval</span>
                     </button>
                   </div>
-                )}
-                {(item.state ?? "scheduled") !== "scheduled" && !item.dismissed && (
-                  <button
-                    className={`${primaryButton} w-full`}
-                    disabled={busy}
-                    onClick={() => void rate("admit")}
-                  >
-                    Add this moment to review
-                  </button>
                 )}
                 {item.reason && (
                   <details className="text-sm">
@@ -564,6 +558,8 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
               onClick={() => { finishItem(item.id); setSessionSkipped(n => n + 1); }}>
               Skip for now
             </button>
+            <CardDisplayOptions value={cardDisplay} onChange={value => {setCardDisplay(value); saveCardDisplay(value);}} />
+            {revealed && <ReviewCardDetails item={item} display={cardDisplay} />}
             <details className="border-t border-border pt-5">
               <summary className="cursor-pointer text-sm font-medium text-muted hover:text-text">
                 More options

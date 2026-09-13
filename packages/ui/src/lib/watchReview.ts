@@ -1,4 +1,4 @@
-import { api } from "./instances";
+import { api, daemonApi } from "./instances";
 import { immersionLibrary } from "./immersion";
 import { resolveAudioUrl, resolveSidecar } from "./audioSource";
 import type { Sidecar } from "./types";
@@ -65,12 +65,11 @@ export async function reviewAudio(item: WatchReviewItem): Promise<{
   endMs: number;
   revoke?: () => void;
 } | null> {
-  const { episodes } = await immersionLibrary();
-  const episode = episodes.find(
-    (e) =>
-      e.id === item.episodeId ||
-      e.captureId === item.episodeId.replace(/[^a-zA-Z0-9._-]+/g, "_"),
-  );
+  const matches = (e: {id: string; captureId?: string | null}) =>
+    e.id === item.episodeId || e.captureId === item.episodeId.replace(/[^a-zA-Z0-9._-]+/g, "_");
+  // A local clip must not wait on an unavailable Drive account.
+  const local = await daemonApi.getEpisodes().then(r => r.episodes.find(matches)).catch(() => undefined);
+  const episode = local ? { ...local, source: "daemon" as const } : (await immersionLibrary()).episodes.find(matches);
   if (!episode) return null;
   const span = locateReviewAudio(
     await resolveSidecar(episode),

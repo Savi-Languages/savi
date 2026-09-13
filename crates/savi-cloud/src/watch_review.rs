@@ -370,6 +370,19 @@ pub fn apply_action(item: &mut WatchItem, action: &WatchAction) -> Result<(), &'
                 item.state = "candidate".into();
             }
         }
+        "episode_again" | "episode_good" => {
+            if item.dismissed { return Err("Restore this item before reviewing it"); }
+            // The learner explicitly chose this episode and rated this item.
+            // Automatic admissions retain their separate daily budget.
+            if item.state != "scheduled" {
+                item.state = "scheduled".into();
+                item.admitted_at_ms = Some(action.at_ms);
+            }
+            item.feedback = None;
+            let mut grade = action.clone();
+            grade.action = action.action.strip_prefix("episode_").unwrap().into();
+            apply_action(item, &grade)?;
+        }
         "again" | "hard" | "good" | "easy" => {
             if item.state != "scheduled" || item.dismissed {
                 return Err("Admit this item before grading it");
@@ -476,7 +489,9 @@ pub async fn rate(
 ) -> ApiResult<Json<WatchItem>> {
     if !matches!(
         b.rating.as_str(),
-        "again"
+        "episode_again"
+            | "episode_good"
+            | "again"
             | "hard"
             | "good"
             | "easy"

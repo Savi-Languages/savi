@@ -87,6 +87,7 @@ enum Profile {
     #[default]
     Quality,
     Fast,
+    Learning,
 }
 
 #[derive(Debug, Deserialize)]
@@ -722,7 +723,11 @@ pub async fn chat(
     }
     let out = tokio::task::spawn_blocking(move || {
         let max_tokens = req.max_tokens.unwrap_or(DEFAULT_CHAT_MAX_TOKENS).min(MAX_TOKENS_CAP);
-        run_chat(ai.transport.as_ref(), &ai.ordered(req.profile), &req.messages, max_tokens)
+        if req.profile == Profile::Learning {
+            strong_learning_chat(&ai, &req.messages, max_tokens, "learning-card")
+        } else {
+            run_chat(ai.transport.as_ref(), &ai.ordered(req.profile), &req.messages, max_tokens)
+        }
     })
     .await
     .map_err(|e| ApiError::internal(format!("ai chat task: {e}")))?;
@@ -958,6 +963,15 @@ mod tests {
             "content":[{"type":"thinking","thinking":"private reasoning"}],
             "stop_reason":"max_tokens"
         })).is_err());
+    }
+
+    #[test]
+    fn learning_cards_use_the_strong_chain_without_repeating_failed_generic_models() {
+        let fake = Arc::new(FakeLlm::new().with_chat("learning-card-anthropic", Ok("card details")));
+        let ai = AiState::from_parts(vec![ChatProvider::new("groq", false, "old"), ChatProvider::new("anthropic", true, "small")], vec![], fake.clone());
+        let reply = strong_learning_chat(&ai, &msgs(), 3000, "learning-card").unwrap();
+        assert_eq!(reply.model, "claude-opus-5");
+        assert_eq!(fake.chat_calls(), vec!["learning-card-anthropic"]);
     }
 
     #[test]
@@ -1304,6 +1318,9 @@ mod research_tests {
 /// Hover selection deliberately avoids the generic/free fallback chain.
 /// Same configured keys, explicit capable model, no tools, bounded JSON reply.
 pub fn select_watch_line(ai:&AiState,messages:&[ChatMessage])->Option<ChatResponse> {
+    strong_learning_chat(ai, messages, 4096, "watch-review")
+}
+fn strong_learning_chat(ai:&AiState,messages:&[ChatMessage],max_tokens:u32,prefix:&str)->Option<ChatResponse> {
     let providers:Vec<_>=["anthropic","openrouter","gemini"].into_iter().filter_map(|name|{
         let mut p=ai.chat_providers.iter().find(|p|p.name==name)?.clone();
         p.model=match name {
@@ -1311,7 +1328,7 @@ pub fn select_watch_line(ai:&AiState,messages:&[ChatMessage])->Option<ChatRespon
             "openrouter" => "google/gemini-3.1-pro-preview",
             _ => "gemini-3.1-pro-preview",
         }.into();
-        p.name=format!("watch-review-{name}");p.timeout=Duration::from_secs(40);Some(p)
+        p.name=format!("{prefix}-{name}");p.timeout=Duration::from_secs(40);Some(p)
     }).collect();
     // One call per endpoint; transient errors are retried by the durable outbox,
     // rather than exhausting its 90-second request deadline here.
@@ -1320,7 +1337,7 @@ pub fn select_watch_line(ai:&AiState,messages:&[ChatMessage])->Option<ChatRespon
         let remaining = Duration::from_secs(80).saturating_sub(started.elapsed());
         if remaining < Duration::from_secs(1) { break; }
         p.timeout = p.timeout.min(remaining);
-        match ai.transport.chat(&p, messages, 4096) {
+        match ai.transport.chat(&p, messages, max_tokens) {
             Ok(c) if !c.truncated && !c.text.trim().is_empty() => {
                 return Some(ChatResponse { text: c.text, provider: p.name, model: p.model, truncated: false });
             }

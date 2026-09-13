@@ -11,9 +11,9 @@ Selecting an episode starts an untimed session over all its non-archived saved
 items in subtitle order, including future-due items, candidates, and bookmarks.
 The queue is a snapshot: new synced items appear on the next session, removed
 items are skipped safely, and the session never falls into another episode.
-Successful ratings advance and update existing schedules. Candidates retain
-the existing explicit admission step; admission keeps the answer visible for
-grading. Failed requests stay on the same item and reuse their action ID.
+Successful ratings advance and update existing schedules. Candidates and bookmarks show the same rating controls; an explicit episode
+rating admits and grades the item in one idempotent action. Automatic admissions
+still have their own daily budget. Failed requests stay on the same item and reuse their action ID.
 Skip changes only the current session. Back to episodes leaves saved ratings
 intact. Preferences appear only beneath the picker.
 

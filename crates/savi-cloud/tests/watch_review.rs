@@ -854,3 +854,22 @@ async fn anki_examples_prefer_exact_targets_and_drop_trivial_duplicate_matches()
     let single_character_examples = calls[1]["relatedAnkiStudyExamples"].as_array().unwrap();
     assert_eq!(single_character_examples[0]["text"], "気");
 }
+
+#[tokio::test]
+async fn explicit_episode_grade_admits_and_rates_once_without_a_separate_admit() {
+    let a = app();
+    let mut input = item(); input["kind"] = "bookmark".into();
+    let (_, row) = req(&a, "Bearer dev:a", "POST", "/v2/watch-review", input).await;
+    let path = format!("/v2/watch-review/{}", row["id"].as_str().unwrap());
+    assert_eq!(row["state"], "bookmark");
+    let action = serde_json::json!({"rating":"episode_good", "actionId":uuid::Uuid::new_v4()});
+    let (status, rated) = req(&a, "Bearer dev:a", "PUT", &path, action.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(rated["state"], "scheduled");
+    assert_eq!(rated["schedule"]["reviews"], 1);
+    let (_, retry) = req(&a, "Bearer dev:a", "PUT", &path, action).await;
+    assert_eq!(retry["schedule"], rated["schedule"]);
+    req(&a, "Bearer dev:a", "PUT", &path, serde_json::json!({"rating":"dismiss"})).await;
+    let (status, _) = req(&a, "Bearer dev:a", "PUT", &path, serde_json::json!({"rating":"episode_good"})).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+}
