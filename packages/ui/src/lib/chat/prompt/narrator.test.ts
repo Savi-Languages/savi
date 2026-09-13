@@ -49,7 +49,7 @@ describe("buildNarratorPrompt", () => {
     const p = prompt({ mode: "speech", text: "¿Está bien?" });
     expect(p).toMatch(/often none at all/);
     expect(p).not.toMatch(/Narration is REQUIRED/);
-    expect(p).toMatch(/or empty/);
+    expect(p).toMatch(/Leave "narration" empty/);
   });
 
   it("treats speech that came WITH a gesture as acting", () => {
@@ -171,5 +171,34 @@ describe("bringing someone on", () => {
   it("treats a reply with no arrivals as none", () => {
     const out = parseNarratorReply(JSON.stringify({ narration: "x", speakers: [], goal: "open" }), [])!;
     expect(out.enter).toEqual([]);
+  });
+});
+
+describe("the cacheable prefix", () => {
+  const base = {
+    brief,
+    targetLangName: "Spanish",
+    narrationLangName: "English",
+    transcript: [],
+    turn: 0,
+    intent: null,
+    remaining: [],
+  };
+
+  it("does not flip the system message with the act", () => {
+    // The acted/spoke rule used to live in the system message, so the prefix
+    // alternated between two texts and a cache keyed on it missed on every
+    // switch. It is per-turn content and lives with the turn now.
+    const spoke = buildNarratorPrompt({ ...base, act: { mode: "speech", text: "hola" } });
+    const acted = buildNarratorPrompt({ ...base, act: { mode: "action", text: "I wave" } });
+    expect(spoke.messages[0].content).toBe(acted.messages[0].content);
+    expect(acted.messages[1].content).toMatch(/Narration is REQUIRED/);
+    expect(spoke.messages[1].content).not.toMatch(/Narration is REQUIRED/);
+  });
+
+  it("marks the system message as the cache breakpoint", () => {
+    const req = buildNarratorPrompt({ ...base, act: { mode: "speech", text: "hola" } });
+    expect(req.messages[0].cache).toBe(true);
+    expect(req.messages[0].content).toContain("Reply as JSON");
   });
 });

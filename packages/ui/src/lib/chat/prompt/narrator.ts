@@ -91,47 +91,68 @@ export function buildNarratorPrompt(input: NarratorPromptInput): LlmRequest {
     NEVER_WRITE_PLAYER_RULE,
     NO_COACHING_RULE,
     HONEST_CONSEQUENCES_RULE,
-    // Conditional, and it has to be. Stated flatly — "narration is often none
-    // at all" — it reads as advice about every turn, but its reason is only
-    // ever about SPEECH: a reply is its own beat. Applied to an action it is
-    // exactly backwards, and it silenced the one voice that could answer.
-    // "I check the situation and decide where to pull over" came back with no
-    // narration at all and the other driver talking instead.
-    acted
-      ? `The player ACTED. Narration is REQUIRED this turn, and it ANSWERS WHAT THEY DID: did it work, what did they find, what changed. They cannot see the world except through you, so returning nothing — or describing something else that happened instead — leaves them with no idea whether their own action landed. One short sentence, about their act.`
-      : `The player SPOKE. Narration is at most one short sentence and often none at all — the reply IS the beat, and narration would only pad it.`,
     // Answers "is a private action considered?" — it is, here.
     `Some acts are addressed to nobody: checking their own passport, reading a sign, counting their change. Those need NO speakers. Say what they find, leave "speakers" empty, and do not have someone comment on it — a person looking in their own bag is not being watched.`,
     JSON_ONLY_RULE,
   );
+
+  // Stable across every turn of a scene, so it lives in the system message
+  // with the rules — the cacheable prefix — rather than under the transcript.
+  // The one turn-dependent clause (whether narration may be empty) moved to
+  // the user message with the rest of what depends on the act.
+  const shape = `Reply as JSON: {"narration": "<one short sentence in ${input.narrationLangName}>", "speakers": ["<character id>", "..."], "enter": [], "goal": "open" | "succeeded" | "failed"}
+
+"enter" is almost always []. When the scene brings on someone who is not listed in the cast, put their whole sheet there — {"id": "<lowercase-slug>", "name": "<name>", "role": "<what they are in this scene>", "voice": "<how they speak, a few words>", "knows": "<what they already know, one sentence>", "wants": "<what they want, one sentence>"} — and name them in "speakers" too if they say something this turn.`;
+
+  // Conditional, and it has to be. Stated flatly — "narration is often none
+  // at all" — it reads as advice about every turn, but its reason is only
+  // ever about SPEECH: a reply is its own beat. Applied to an action it is
+  // exactly backwards, and it silenced the one voice that could answer.
+  // "I check the situation and decide where to pull over" came back with no
+  // narration at all and the other driver talking instead.
+  //
+  // In the USER message, not the system one, because it flips with the act:
+  // in the system message it made the stable prefix alternate between two
+  // texts, and a cache keyed on the prefix missed every time it flipped.
+  const thisTurn = acted
+    ? `The player ACTED. Narration is REQUIRED this turn, and it ANSWERS WHAT THEY DID: did it work, what did they find, what changed. They cannot see the world except through you, so returning nothing — or describing something else that happened instead — leaves them with no idea whether their own action landed. One short sentence, about their act.`
+    : `The player SPOKE. Narration is at most one short sentence and often none at all — the reply IS the beat, and narration would only pad it. Leave "narration" empty when there is nothing the world needs to do.`;
 
   const pacing =
     input.turn >= SOFT_TURN_CEILING
       ? `\n\nThis scene has run long. Look for its natural ending — but do not cut off an exchange mid-flow to get there.`
       : "";
 
-  const user = `Scene: ${input.brief.title} — ${input.brief.setting}
+  // The scene header is stable for the life of a brief — it changes only on
+  // an extension or an arrival, both rare — so it belongs with the rules in
+  // the prefix rather than under the transcript.
+  //
+  // Honest measurement: ~900 tokens without it, ~940 with a one-person cast,
+  // and a realistic scene lands around the 1024 floor — so the narrator's
+  // prefix caches on some scenes and not others. That is accepted rather than
+  // fought: the marker costs nothing below the minimum, the narrator is one
+  // call a turn where a character is one to three, and the character's prefix
+  // (~1300) is where the money is.
+  const header = `Scene: ${input.brief.title} — ${input.brief.setting}
 The player's goal: ${input.brief.goal}
 Characters present:
-${cast}
+${cast}`;
 
-What has happened:
+  const user = `What has happened:
 ${renderScene(input.transcript)}
 
-The player ${describeAct(input.act)}${input.intent ? `\n\nPlanned for this moment: ${input.intent}` : ""}${input.remaining.length > 0 ? `\n\nStill worth working in naturally: ${input.remaining.join(", ")}` : ""}${pacing}
+The player ${describeAct(input.act)}
 
-Decide: what the world does in response, which characters (if any) react now, and whether the player's goal has been reached or definitively lost.
+${thisTurn}${input.intent ? `\n\nPlanned for this moment: ${input.intent}` : ""}${input.remaining.length > 0 ? `\n\nStill worth working in naturally: ${input.remaining.join(", ")}` : ""}${pacing}
 
-Reply as JSON: {"narration": "<one short sentence in ${input.narrationLangName}${acted ? "" : ", or empty"}>", "speakers": ["<character id>", "..."], "enter": [], "goal": "open" | "succeeded" | "failed"}
-
-"enter" is almost always []. When the scene brings on someone who is not listed above, put their whole sheet there — {"id": "<lowercase-slug>", "name": "<name>", "role": "<what they are in this scene>", "voice": "<how they speak, a few words>", "knows": "<what they already know, one sentence>", "wants": "<what they want, one sentence>"} — and name them in "speakers" too if they say something this turn.`;
+Decide: what the world does in response, which characters (if any) react now, and whether the player's goal has been reached or definitively lost.`;
 
   return {
     label: "narrator",
     profile: "fast",
     maxTokens: NARRATOR_MAX_TOKENS,
     messages: [
-      { role: "system", content: system },
+      { role: "system", content: `${system}\n\n${header}\n\n${shape}`, cache: true },
       { role: "user", content: user },
     ],
   };

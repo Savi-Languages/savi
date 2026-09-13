@@ -14,7 +14,7 @@ Path params: None. Query params: None. JSON body:
 
 | Field | Type | Notes |
 | --- | --- | --- |
-| `messages` | `{ role, content }[]` | Required, non-empty. `role` is `system` / `user` / `assistant`. |
+| `messages` | `{ role, content, cache? }[]` | Required, non-empty. `role` is `system` / `user` / `assistant`. `cache` (optional, default `false`) ends a prompt-cache prefix after this message — see below. |
 | `maxTokens` | number? | Completion budget (default 2048, hard cap 4096). |
 | `profile` | `"quality"` \| `"fast"`? | Provider ordering. `fast` pulls Groq/Cerebras first (sub-second, for interactive segment/explain); `quality` (default) keeps the configured order — OpenRouter's Qwen first — for card enrichment + the episode gist. |
 
@@ -50,6 +50,16 @@ A user may store their own provider keys via [`POST /v2/api-keys`](./post-api-ke
 ### When the whole chain fails, the 502 says why
 
 A failure names every provider, the model it was asked for, and what it said — because a bare "all AI providers failed" is unactionable, and the model id is usually the thing that has to change. When **every** provider rejected the model rather than failing to serve it, the message says so explicitly: that is a configuration fault, not an outage, and the two send an operator to completely different places.
+
+### Prompt caching (`cache`)
+
+A message with `cache: true` ends a **cacheable prefix**: everything up to and including it — system blocks first, then messages, in order — is served from the provider's prompt cache on the next request that starts with the same bytes. The **client** marks it, because only the client knows which prompts repeat: a scene's character and narrator prompts share a large stable head across every turn, while the planner runs once per scene, and caching a one-shot prompt is a write nobody reads back (1.25× the input price for nothing).
+
+- **Anthropic**: honoured explicitly. Content is sent as text blocks and the marked block carries `cache_control: {"type": "ephemeral"}`. Below the model's minimum prefix (1024 tokens on Sonnet/Opus, 2048 on Haiku) the marker is ignored at no cost, so marking is never worse than not marking. At most 4 markers per request; extras are dropped, not rejected.
+- **OpenAI-compatible providers**: ignored — OpenAI caches any stable ≥1024-token prefix automatically, so the same prompt structure benefits with no flag. Others have no caching.
+- Additive: clients that omit the field behave exactly as before.
+
+The numbers, for a scene turn (measured 0.63.0): the character prompt's system message — persona, rules, reply shape, worked examples — is ~1300 tokens and byte-identical across turns; ~400 tokens of transcript and vocabulary change. Write costs 1.25×, read 0.1×, so a 20-turn scene's ~25 character calls spend ~4,800 tokens on that prefix instead of ~32,800.
 
 ### Reasoning models and `maxTokens`
 

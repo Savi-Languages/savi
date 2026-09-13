@@ -397,6 +397,11 @@ export interface DictResponse {
 export interface AiChatMessage {
   role: "system" | "user" | "assistant";
   content: string;
+  /** End a prompt-cache prefix after this message. Mark the stable head of
+   *  a prompt that REPEATS (a scene's character and narrator prompts, every
+   *  turn); leave one-shot prompts unmarked, since a cache write nobody
+   *  reads back costs more than no cache. Optional and off by default. */
+  cache?: boolean;
 }
 
 export interface AiChatResponse {

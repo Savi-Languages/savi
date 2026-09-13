@@ -54,6 +54,14 @@ The debrief lost its *"Didn't come up"* row: the lexicon is thirty candidates th
 
 The just-spoken line is also no longer printed twice. It was the last line of the transcript *and* the whole of `<just_now>`, and "is everything all right?" is a sensible reply to hearing the same sentence twice.
 
+### Stable first, volatile last — the prompts are shaped for caching (0.63.0)
+
+Everything that is the same on every turn of a character's scene — who they are, the rules, the reply shape, the worked examples — is the **system** message; everything that changes turn to turn is the **user** message. That is the ordering the prompting guidance recommends anyway, and it is what prompt caching needs: a provider caches a *prefix*, and the reply shape and examples were uncacheable for as long as they sat below the transcript. Measured: the character's system message alone was 549 tokens, under Anthropic's 1024 minimum; with the format and examples in it, ~1300 — read from cache from the second beat on. The system message carries `cache: true` on [`POST /v2/ai/chat`](cloud-api/post-ai-chat.md); the planner's does not, since it runs once per scene.
+
+The narrator's acted/spoke rule moved out of the system message for the same reason: it flipped the prefix between two texts turn to turn. Its prefix is ~940 tokens with the scene header in it — borderline against the floor, accepted rather than fought, since the narrator is one call a turn and a character is one to three.
+
+Two caveats worth knowing. Anthropic is **last** in savi's own chain and `profile: "fast"` sorts Groq/Cerebras ahead, so this pays off for a user whose *own* key tier is Anthropic — and the reordering itself pays off everywhere, because OpenAI caches the same prefix automatically.
+
 ## 2. Characters know only what they heard
 
 Straight from the aviation-sim pattern, and the thing most likely to fail. Each speaking character is a **separate LLM call** briefed with its persona sheet and its own verbatim transcript — nothing else. A model holding every character's lines in one context has no way to *unknow* them, so prose discipline ("remember, Maria wasn't there") is exactly what leaks.

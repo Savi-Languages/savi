@@ -100,6 +100,16 @@ const DEEPL_PRO_URL: &str = "https://api.deepl.com/v2/translate";
 pub struct ChatMessage {
     pub role: String,
     pub content: String,
+    /// End a prompt-cache prefix here.
+    ///
+    /// Set by the CLIENT, because only the client knows which prompts repeat:
+    /// a scene's character and narrator prompts share a large stable head
+    /// across every turn, while the planner runs once per scene and caching
+    /// it would be a write nobody reads back (1.25x for nothing). Honoured
+    /// where the provider has explicit caching (Anthropic); ignored where it
+    /// is automatic (OpenAI) or absent. Additive: older clients omit it.
+    #[serde(default)]
+    pub cache: bool,
 }
 
 /// Which end of the provider chain to prefer. `fast` pulls Groq/Cerebras
@@ -386,22 +396,46 @@ fn call_openai(p: &ChatProvider, messages: &[ChatMessage], max_tokens: u32) -> R
 
 /// Anthropic `/v1/messages` wire — system messages go in a top-level `system`
 /// field, not the `messages` array.
-fn call_anthropic(p: &ChatProvider, messages: &[ChatMessage], max_tokens: u32) -> Result<Completion, LlmError> {
-    let system = messages
-        .iter()
-        .filter(|m| m.role == "system")
-        .map(|m| m.content.as_str())
-        .collect::<Vec<_>>()
-        .join("\n\n");
+/// Anthropic allows this many `cache_control` markers per request. A client
+/// that marks more is not an error worth failing a turn over; the extras are
+/// simply not markers.
+const ANTHROPIC_CACHE_BREAKPOINTS: usize = 4;
+
+/// The Messages API body.
+///
+/// Content goes as text BLOCKS rather than strings, because that is the only
+/// shape a `cache_control` marker can sit on. A marked block ends a cacheable
+/// prefix: everything up to and including it — earlier system blocks, then
+/// earlier messages, in order — is read from cache on the next call that
+/// starts the same way. Below the model's minimum prefix length the marker is
+/// ignored at no cost, so marking is never worse than not marking.
+///
+/// Factored out of the transport so the shape can be asserted without HTTP.
+fn anthropic_body(p: &ChatProvider, messages: &[ChatMessage], max_tokens: u32) -> serde_json::Value {
+    let mut breakpoints = 0usize;
+    let mut block = |m: &ChatMessage| {
+        let mut b = serde_json::json!({ "type": "text", "text": m.content });
+        if m.cache && breakpoints < ANTHROPIC_CACHE_BREAKPOINTS {
+            breakpoints += 1;
+            b["cache_control"] = serde_json::json!({ "type": "ephemeral" });
+        }
+        b
+    };
+    let system: Vec<_> = messages.iter().filter(|m| m.role == "system").map(&mut block).collect();
     let msgs: Vec<_> = messages
         .iter()
         .filter(|m| m.role != "system")
-        .map(|m| serde_json::json!({ "role": m.role, "content": m.content }))
+        .map(|m| serde_json::json!({ "role": m.role, "content": [block(m)] }))
         .collect();
     let mut body = serde_json::json!({ "model": p.model, "max_tokens": max_tokens, "messages": msgs });
     if !system.is_empty() {
-        body["system"] = serde_json::json!(system);
+        body["system"] = serde_json::Value::Array(system);
     }
+    body
+}
+
+fn call_anthropic(p: &ChatProvider, messages: &[ChatMessage], max_tokens: u32) -> Result<Completion, LlmError> {
+    let body = anthropic_body(p, messages, max_tokens);
     let req = ureq::post(&p.url)
         .timeout(p.timeout)
         .set("x-api-key", &p.key)
@@ -970,8 +1004,9 @@ fn translate_messages(
                       If several senses exist, pick the one that best fits the context and give \
                       just that. Never write a sentence about the word."
                 .into(),
+            cache: false,
         },
-        ChatMessage { role: "user".into(), content: user },
+        ChatMessage { role: "user".into(), content: user, cache: false },
     ]
 }
 
@@ -1278,7 +1313,7 @@ mod tests {
     use super::*;
 
     fn msgs() -> Vec<ChatMessage> {
-        vec![ChatMessage { role: "user".into(), content: "hi".into() }]
+        vec![ChatMessage { role: "user".into(), content: "hi".into(), cache: false }]
     }
 
     fn chain() -> Vec<ChatProvider> {
@@ -1393,6 +1428,68 @@ mod tests {
         let missing = serde_json::json!({ "choices": [{ "message": { "content": "done" } }] });
         assert!(!openai_truncated(&missing), "absent finish_reason must read as finished");
         assert!(!openai_truncated(&serde_json::json!({})), "empty body must not panic");
+    }
+
+    fn anthropic() -> ChatProvider {
+        ChatProvider::new("anthropic", true, "claude-sonnet-5")
+    }
+
+    fn msg(role: &str, content: &str, cache: bool) -> ChatMessage {
+        ChatMessage { role: role.into(), content: content.into(), cache }
+    }
+
+    #[test]
+    fn a_marked_message_becomes_a_cache_breakpoint() {
+        // The marker sits on the BLOCK, which is why content goes as blocks
+        // rather than strings. Only marked ones carry it.
+        let body = anthropic_body(
+            &anthropic(),
+            &[msg("system", "rules", true), msg("user", "now", false)],
+            100,
+        );
+        assert_eq!(body["system"][0]["text"], "rules");
+        assert_eq!(body["system"][0]["cache_control"]["type"], "ephemeral");
+        assert_eq!(body["messages"][0]["content"][0]["text"], "now");
+        assert!(body["messages"][0]["content"][0].get("cache_control").is_none());
+    }
+
+    #[test]
+    fn an_unmarked_request_carries_no_markers_at_all() {
+        // The planner's case: one call per scene, and a cache write nobody
+        // reads back costs 1.25x. Nothing must be marked unless asked.
+        let body = anthropic_body(&anthropic(), &[msg("system", "s", false), msg("user", "u", false)], 100);
+        assert_eq!(body.to_string().matches("cache_control").count(), 0);
+    }
+
+    #[test]
+    fn the_marker_is_also_honoured_on_a_user_message() {
+        let body = anthropic_body(&anthropic(), &[msg("user", "stable", true), msg("user", "now", false)], 100);
+        assert_eq!(body["messages"][0]["content"][0]["cache_control"]["type"], "ephemeral");
+        assert!(body["messages"][1]["content"][0].get("cache_control").is_none());
+    }
+
+    #[test]
+    fn breakpoints_stop_at_the_provider_limit() {
+        // Anthropic rejects a fifth marker. A client that marks six should
+        // lose the extras, not the turn.
+        let msgs: Vec<_> = (0..6).map(|i| msg("user", &format!("m{i}"), true)).collect();
+        let body = anthropic_body(&anthropic(), &msgs, 100);
+        assert_eq!(body.to_string().matches("cache_control").count(), ANTHROPIC_CACHE_BREAKPOINTS);
+    }
+
+    #[test]
+    fn a_request_without_a_system_message_sends_no_system_field() {
+        let body = anthropic_body(&anthropic(), &[msg("user", "u", false)], 100);
+        assert!(body.get("system").is_none());
+    }
+
+    #[test]
+    fn cache_defaults_off_on_the_wire() {
+        // Older clients do not send it.
+        let m: ChatMessage = serde_json::from_str(r#"{"role":"user","content":"x"}"#).unwrap();
+        assert!(!m.cache);
+        let m: ChatMessage = serde_json::from_str(r#"{"role":"system","content":"x","cache":true}"#).unwrap();
+        assert!(m.cache);
     }
 
     #[test]

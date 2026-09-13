@@ -91,7 +91,11 @@ describe("buildCharacterPrompt", () => {
   it("keeps the examples free of target-language text", () => {
     // The pair of languages varies per learner, so a Spanish example in front
     // of a Japanese scene would plant the drift it was meant to prevent.
-    const examples = prompt().split("<examples>")[1] ?? "";
+    // Sliced to the block, not to the end of the prompt: the examples sit in
+    // the system message now, and the transcript after them is full of real
+    // Spanish by design.
+    const examples = prompt().split("<examples>")[1]?.split("</examples>")[0] ?? "";
+    expect(examples.length).toBeGreaterThan(0);
     expect(examples).not.toMatch(/Hola|Buenos días|¿/);
   });
 
@@ -190,5 +194,48 @@ describe("the vocabulary block", () => {
       steer: [],
     });
     expect(req.messages[1].content).not.toContain("<vocabulary>");
+  });
+});
+
+describe("the cacheable prefix", () => {
+  const persona = {
+    id: "agent",
+    name: "Lucía",
+    role: "agent",
+    voice: "brisk",
+    knows: "the flight is full",
+    wants: "to clear the queue",
+  };
+  const build = (transcript: CharacterSpawn["transcript"], input: string) =>
+    buildCharacterPrompt({
+      spawn: { persona, transcript },
+      targetLangName: "Spanish",
+      narrationLangName: "English",
+      input,
+    });
+
+  it("puts everything that never changes in the system message", () => {
+    // A provider caches a PREFIX. With the reply shape and the examples under
+    // the transcript they were uncacheable on every turn.
+    const req = build([], "the player says hola");
+    const system = req.messages[0].content;
+    expect(system).toContain("<output_format>");
+    expect(system).toContain("<examples>");
+    expect(req.messages[1].content).not.toContain("<output_format>");
+  });
+
+  it("keeps the system message byte-identical across turns", () => {
+    const a = build([], "the player says hola").messages[0].content;
+    const b = build(
+      [{ id: "l1", speaker: "agent", say: "¿Su pasaporte?", did: "", atMs: 1 }],
+      "the player says aquí tiene",
+    ).messages[0].content;
+    expect(a).toBe(b);
+  });
+
+  it("marks the system message as the cache breakpoint, and nothing else", () => {
+    const req = build([], "the player says hola");
+    expect(req.messages[0].cache).toBe(true);
+    expect(req.messages.slice(1).every((m) => !m.cache)).toBe(true);
   });
 });

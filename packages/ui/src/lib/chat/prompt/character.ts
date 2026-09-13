@@ -192,7 +192,18 @@ the narration language. Speaking is the exercise; scaffolding is not.
 export function buildCharacterPrompt(input: CharacterPromptInput): LlmRequest {
   const { persona, transcript } = input.spawn;
 
-  const system = rules(
+  // Everything that is the SAME on every turn of this character's scene —
+  // who they are, the rules, the reply shape, the worked examples — is the
+  // system message, and everything that changes turn to turn is the user
+  // message. That split is prompt hygiene on its own (stable framing first,
+  // volatile content last is what the guidance recommends), and it is also
+  // exactly what prompt caching needs: a provider caches a PREFIX, so the
+  // reply shape and examples were uncacheable for as long as they sat below
+  // the transcript. Measured: the system message alone was 549 tokens,
+  // under Anthropic's 1024 minimum; with the format and examples in it,
+  // ~1300. That prefix is now read from cache from the second beat on, and
+  // OpenAI-compatible providers cache the same prefix automatically.
+  const system = `${rules(
     `You are ${persona.name}, ${persona.role}. You speak: ${persona.voice}. You know: ${persona.knows}. You want: ${persona.wants}.`,
     `You are a real person in a real moment, not a language teacher and not a narrator.`,
     languageRule(input.targetLangName, input.narrationLangName),
@@ -205,7 +216,11 @@ export function buildCharacterPrompt(input: CharacterPromptInput): LlmRequest {
     NO_REPORTED_SPEECH_RULE,
     KNOWLEDGE_RULE,
     JSON_ONLY_RULE,
-  );
+  )}
+
+${outputFormat(input.targetLangName, input.narrationLangName)}
+
+${EXAMPLES}`;
 
   // A register, not a checklist. "Work these in if they fit" was three words
   // picked blind against a line the model was about to write anyway, with a
@@ -236,18 +251,17 @@ not in it — if nobody has produced a mop, there is no mop.
 
 <just_now>
 ${input.input}
-</just_now>${steer}
-
-${outputFormat(input.targetLangName, input.narrationLangName)}
-
-${EXAMPLES}`;
+</just_now>${steer}`;
 
   return {
     label: `character:${persona.id}`,
     profile: "fast",
     maxTokens: BEAT_MAX_TOKENS,
     messages: [
-      { role: "system", content: system },
+      // The cache breakpoint. Marked here rather than decided by the cloud,
+      // because only the client knows this prompt repeats every turn — the
+      // planner's does not, and caching it would be a write nobody reads.
+      { role: "system", content: system, cache: true },
       { role: "user", content: user },
     ],
   };
