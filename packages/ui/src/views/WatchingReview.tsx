@@ -603,16 +603,6 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
                     Your last choice: {item.feedback.replace(/_/g, " ")}
                   </p>
                 )}
-                {item.context?.length ? (
-                  <details className="rounded-xl border border-border p-4">
-                    <summary className="cursor-pointer font-medium">Scene context</summary>
-                    <div className="mt-3 flex flex-col gap-2 text-muted">
-                      {item.context.map((line, index) => (
-                        <p key={index} lang={lang}>{line}</p>
-                      ))}
-                    </div>
-                  </details>
-                ) : null}
               </div>
             </details>
           </article>
