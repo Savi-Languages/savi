@@ -21,6 +21,7 @@
 // Level-1 + serving + dictionary modules, absorbed from savi-core in the strip.
 pub mod ambient;
 pub mod annotate;
+mod review_prompt;
 mod target_mining;
 pub mod anki;
 pub mod anki_client;
@@ -3806,6 +3807,11 @@ async fn post_anki_mine(
 struct ReviewCardBody {
     #[serde(default)]
     enrich: bool,
+    #[serde(default)]
+    prompt_only: bool,
+    #[serde(default)]
+    default_prompt: bool,
+    prompt: Option<String>,
     episode_id: String,
     line_text: String,
     term: String,
@@ -3821,10 +3827,20 @@ async fn post_review_card(
     if !valid_id(&body.episode_id) || body.term.trim().is_empty() || body.term.len() > 500 || body.line_text.len() > 12000 || body.context.len() > 20 || body.context.iter().any(|line|line.len() > 4000) {
         return Err(ApiError::bad_request("Review card is too large"));
     }
-    let result = tokio::task::spawn_blocking(move || {
+    if let Some(prompt) = &body.prompt {
+        review_prompt::validate(prompt).map_err(ApiError::bad_request)?;
+        if !body.enrich || jwt.is_empty() { return Err(ApiError::bad_request("Sign in and regenerate to apply a prompt")); }
+    }
+    let result = tokio::task::spawn_blocking(move || -> Result<serde_json::Value, String> {
+        let saved_path = review_prompt::path(&state.config.library_dir, &jwt, &body.episode_id, &body.term, &body.line_text);
+        if body.prompt.is_none() && !body.default_prompt {
+            if let Some(saved) = saved_path.as_deref().and_then(review_prompt::load) { return Ok(saved); }
+        }
         // An exact existing card keeps the learner's own explanations and captured media.
+        if !body.prompt_only && body.prompt.is_none() {
         if let Some(saved) = anki_client::saved_review_card(&state.config.anki_url, &body.line_text, &body.term, &body.episode_id) {
-            return saved;
+            return Ok(saved);
+        }
         }
         let source = library_sources::roots(&state.config.library_dir).into_iter().find_map(|root| {
             let id = resolve_library_id(&root, &body.episode_id);
@@ -3839,22 +3855,35 @@ async fn post_review_card(
                 s.lines[i+1..(i+7).min(s.lines.len())].iter().map(|l|l.text.clone()).collect()),
             _ => (body.context.clone(), Vec::new()),
         };
-        let cloud = enrichment::Cloud { base_url: &state.config.cloud_url, jwt: if body.enrich { &jwt } else { "" } };
+        let cloud = enrichment::Cloud { base_url: &state.config.cloud_url, jwt: if body.enrich && body.prompt.is_none() { &jwt } else { "" } };
         let analyzer = state.analyzer("ja").ok();
         let audio_path = source.as_ref().map(|(root,id)|root.join(format!("{id}.m4a"))).unwrap_or_default();
         let args = MineArgs { anki_url: &state.config.anki_url, library_dir: &state.config.library_dir,
             cloud: &cloud, audio_path: &audio_path, episode_id: &body.episode_id, sidecar: sidecar.as_ref(),
             analyzer: analyzer.as_deref(), line_text: &body.line_text, surface: Some(&body.term),
             term: &body.term, reading: None, image_base64: None, deck: "savi" };
-        let prepared = prepare_card(&args, &body.line_text, &prev, &next);
+        let mut prepared = prepare_card(&args, &body.line_text, &prev, &next);
+        let prompt_status = if let Some(prompt) = &body.prompt {
+            let cloud = enrichment::Cloud { base_url: &state.config.cloud_url, jwt: &jwt };
+            prepared.ai_enrichment = Some(enrichment::regenerate(&cloud, prompt).ok_or("AI could not generate valid details. Your previous explanation is unchanged.")?);
+            prepared.ai_prompt = prompt.clone();
+            "sent"
+        } else { "prepared" };
         let reading = prepared.entries.first().and_then(|e|e.readings.first()).map(String::as_str);
         let card = crate::card::build_card(&crate::card::CardInput {
             term: &body.term, surface: Some(&body.term), reading, sentence: &body.line_text,
             entries: &prepared.entries, kanji: &prepared.kanji, furigana: &prepared.furigana,
             enrichment: prepared.ai_enrichment.as_ref(), image_filename: None, audio_filename: None,
         });
-        serde_json::json!({"html":card.back, "source":"savi", "enriched":prepared.ai_enrichment.is_some(), "media":{}})
-    }).await.map_err(|e|ApiError::internal(format!("Review card: {e}")))?;
+        let result = serde_json::json!({"html":card.back, "source":"savi", "enriched":prepared.ai_enrichment.is_some(), "media":{},
+            "prompt":prepared.ai_prompt, "promptStatus":prompt_status});
+        if body.prompt.is_some() {
+            let path = saved_path.ok_or("Could not identify the signed-in owner")?;
+            review_prompt::save(&path, &result).map_err(|_|"Could not save regenerated details")?;
+        }
+        Ok(result)
+    }).await.map_err(|e|ApiError::internal(format!("Review card: {e}")))?
+      .map_err(ApiError::internal)?;
     Ok(Json(result))
 }
 
@@ -3890,6 +3919,7 @@ struct PreparedCard {
     kanji: Vec<crate::card::CardKanji>,
     furigana: Vec<crate::card::CardFuriganaToken>,
     ai_enrichment: Option<crate::card::CardEnrichment>,
+    ai_prompt: String,
 }
 
 // Shared by Anki mining and Savi review; preparing content never writes an Anki note.
@@ -3951,6 +3981,7 @@ fn prepare_card(args: &MineArgs, sentence: &str, prev_lines: &[String], next_lin
     //     chain (OpenRouter → Gemini → Groq → Cerebras → Anthropic). A pure
     //     enhancement, cached on disk by (term, sentence); no provider or an
     //     all-fail just leaves the card dictionary-only.
+    let ai_prompt;
     let ai_enrichment = {
         let glosses: Vec<String> = entries
             .iter()
@@ -3964,6 +3995,7 @@ fn prepare_card(args: &MineArgs, sentence: &str, prev_lines: &[String], next_lin
         // once and cached per episode. None for a never-captured episode.
         let episode_gist = library_sources::roots(args.library_dir).iter().find_map(|root|episode_transcript(root, args.episode_id))
             .and_then(|lines| enrichment::episode_gist(args.cloud, &cache_dir, &lines));
+        ai_prompt = enrichment::build_prompt(args.term, args.reading, sentence, &glosses, &kanji_context, prev_lines, next_lines, episode_gist.as_deref());
         enrichment::enrich(
             args.cloud,
             &cache_dir,
@@ -3990,7 +4022,7 @@ fn prepare_card(args: &MineArgs, sentence: &str, prev_lines: &[String], next_lin
         None => Vec::new(),
     };
 
-    PreparedCard { entries, kanji, furigana, ai_enrichment }
+    PreparedCard { entries, kanji, furigana, ai_enrichment, ai_prompt }
 }
 
 /// Synchronous mine pipeline (run under `spawn_blocking`): resolve the
@@ -4030,7 +4062,7 @@ fn mine_line_blocking(args: MineArgs) -> Result<MineOutcome, String> {
         _ => (Vec::new(), Vec::new()),
     };
 
-    let PreparedCard { entries, kanji, furigana, ai_enrichment } =
+    let PreparedCard { entries, kanji, furigana, ai_enrichment, .. } =
         prepare_card(&args, sentence, &prev_lines, &next_lines);
 
     // A filesystem-safe stem shared by the line's audio + screenshot media.

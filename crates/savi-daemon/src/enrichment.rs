@@ -119,6 +119,16 @@ fn call_cloud(
     Some(CloudReply { text, truncated: resp["truncated"].as_bool().unwrap_or(false) })
 }
 
+/// Explicit regeneration sends the editor text verbatim and never reuses an old completion.
+pub(crate) fn regenerate(cloud: &Cloud, prompt: &str) -> Option<CardEnrichment> {
+    let reply = call_cloud(cloud, user_message(prompt), MAX_TOKENS, "learning")?;
+    if reply.truncated { return None; }
+    let card = parse_enrichment(&reply.text)?;
+    if card.word_in_context.as_deref().unwrap_or("").trim().is_empty()
+        || card.sentence_in_context.as_deref().unwrap_or("").trim().is_empty() { return None; }
+    Some(card)
+}
+
 /// Enrich a card, cached on disk under `cache_dir`. Asks the cloud AI proxy for
 /// the card content (quality profile). Returns `None` when the caller isn't
 /// signed in, the cloud fails, or the reply doesn't parse — the caller then
@@ -581,7 +591,7 @@ fn write_explain_cache(dir: &Path, key: &str, text: &str) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn build_prompt(
+pub(crate) fn build_prompt(
     term: &str,
     reading: Option<&str>,
     sentence: &str,
@@ -802,6 +812,22 @@ mod tests {
     /// request, then the thread ends.
     fn fake_cloud(body: serde_json::Value) -> String {
         crate::test_http::one_shot_json_cloud(move |_req| body.to_string())
+    }
+
+    #[test]
+    fn regeneration_sends_exact_prompt_and_rejects_incomplete_output() {
+        let prompt = "Custom instruction\nKeep this literal: 教授";
+        let base = crate::test_http::one_shot_json_cloud(move |req| {
+            let body: serde_json::Value = serde_json::from_str(req.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+            assert_eq!(body["messages"][0]["content"], "Custom instruction\nKeep this literal: 教授");
+            serde_json::json!({"text": "{\"word_in_context\":\"career goal\",\"sentence_in_context\":\"reported ambition\"}", "truncated":false}).to_string()
+        });
+        let cloud = Cloud {base_url:&base,jwt:"test"};
+        assert_eq!(regenerate(&cloud,prompt).unwrap().word_in_context.as_deref(),Some("career goal"));
+        let base = fake_cloud(serde_json::json!({"text":"{}", "truncated":false}));
+        assert!(regenerate(&Cloud{base_url:&base,jwt:"test"},prompt).is_none());
+        let base = fake_cloud(serde_json::json!({"text":"{}", "truncated":true}));
+        assert!(regenerate(&Cloud{base_url:&base,jwt:"test"},prompt).is_none());
     }
 
     fn cached_files(dir: &std::path::Path) -> Vec<String> {

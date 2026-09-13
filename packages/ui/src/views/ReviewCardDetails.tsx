@@ -1,3 +1,4 @@
+import ReviewPromptEditor from './ReviewPromptEditor';
 import { createElement, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { cardSections, loadReviewCard, splitCardSections, type CardDisplay, type CardSection, type RichReviewCard } from '../lib/reviewCard';
 import { watchReviewRequest, type WatchReviewItem } from '../lib/watchReview';
@@ -76,8 +77,8 @@ export default function ReviewCardDetails({item,display}:{item:WatchReviewItem;d
         const src = name ? card.media[name] : undefined;
         return src && /^data:audio\/mp4;base64,[A-Za-z0-9+/=]+$/.test(src) ? <section key={key}><h3 className="mb-2 font-medium">Original Anki audio</h3><audio controls src={src} className="w-full" /></section> : null;
       }
-      if (!elements.length) return key === 'screenshot' ? <p key={key} className="text-sm text-muted">No screenshot was captured for this moment.</p> : null;
-      return <section key={key} aria-label={cardSections[key]} className="space-y-2"><h3 className="font-medium">{cardSections[key]}{key === 'pitch' && card.source === 'savi' ? ' · AI suggestion' : ''}</h3>{elements.map((el,i)=>safeCardNode(el,card.media,i))}</section>;
+      if (!elements.length && key !== 'context') return key === 'screenshot' ? <p key={key} className="text-sm text-muted">No screenshot was captured for this moment.</p> : null;
+      return <section key={key} aria-label={cardSections[key]} className="space-y-2">{key === 'context' && <ReviewPromptEditor key={item.id} item={item} card={card} onRegenerated={setCard} disabled={enriching} />}<h3 className="font-medium">{cardSections[key]}{key === 'pitch' && card.source === 'savi' ? ' · AI suggestion' : ''}</h3>{elements.map((el,i)=>safeCardNode(el,card.media,i))}</section>;
     })}
   </div>;
 }

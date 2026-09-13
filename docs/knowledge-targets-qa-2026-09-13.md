@@ -97,3 +97,27 @@ recordings and the ongoing normal daemon were not modified by this change.
   to 検察側 displays “the prosecution; prosecution side” without advancing the
   session. Hover behavior is covered by the automated mouse-enter test; native
   visual verification used pointer clicks. No user learning ratings submitted.
+
+## Editable review AI prompt
+
+- Added a collapsible prompt editor directly above In-context explanation.
+  Edits are per card, and explicit regeneration sends the complete edited
+  user-message prompt verbatim through the existing authenticated learning AI
+  endpoint. The JSON output contract remains visible/editable.
+- Legacy cached/Anki explanations have no recorded prompt provenance. The
+  editor honestly labels their prompt as prepared for regeneration. Successful
+  explicit regeneration stores the exact sent prompt alongside the new card.
+- Regenerated cards persist locally under a key containing the verified owner,
+  episode, target and subtitle. No credentials enter the key or saved payload.
+  Atomic writes keep the previous revision on failure. Reset prepares the default
+  draft and does not call AI until Regenerate is clicked. No Anki notes are edited.
+- Rejects blank/overlarge prompts, missing sign-in, truncated outputs and outputs
+  without the contextual explanation fields. Existing card stays visible on error.
+- Verification: 20 focused UI tests, 26 enrichment tests (including exact outgoing
+  prompt wire verification), two prompt storage/bounds tests, UI typecheck.
+- Desktop release build passed and was installed in Savi Feature Test. Native
+  QA on 著しい (Antihero E2): opened the full prepared prompt, appended a request
+  for concise plain English, regenerated successfully, and visually verified
+  the changed contextual explanation plus success message. Left/reopened the
+  episode/card and confirmed both the new explanation and exact edited prompt
+  persisted. No learning ratings were submitted.

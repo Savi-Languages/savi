@@ -1,6 +1,6 @@
 import { daemonApi } from './instances';
 import type { WatchReviewItem } from './watchReview';
-export interface RichReviewCard { html: string; source: 'savi' | 'anki'; enriched: boolean; media: Record<string, string> }
+export interface RichReviewCard { html: string; source: 'savi' | 'anki'; enriched: boolean; media: Record<string, string>; prompt?: string; promptStatus?: 'sent' | 'prepared' }
 export const cardSections = {
   reading: 'Word reading', pitch: 'Pitch accent', screenshot: 'Screenshot', audio: 'Original Anki audio',
   meaning: 'Meaning and usage', kanji: 'Kanji and mnemonics', examples: 'Example sentences',
@@ -18,12 +18,12 @@ export function readCardDisplay(): CardDisplay {
 export function saveCardDisplay(display: CardDisplay): void {
   try { localStorage.setItem('savi.reviewCardDisplay', JSON.stringify(display)); } catch { /* usable for this session even without storage */ }
 }
-async function fetchReviewCard(item: WatchReviewItem, enrich = false): Promise<RichReviewCard> {
+async function fetchReviewCard(item: WatchReviewItem, enrich = false, options: {prompt?:string;promptOnly?:boolean;defaultPrompt?:boolean} = {}): Promise<RichReviewCard> {
   const response = await daemonApi.fetchRaw(`${daemonApi.baseUrl}/v2/review/card`, {
     method:'POST', headers:{authorization:`Bearer ${daemonApi.token ?? ''}`, 'content-type':'application/json'},
-    body:JSON.stringify({enrich,episodeId:item.episodeId,lineText:item.lineText,term:item.focus,context:item.context ?? []}),
+    body:JSON.stringify({...options,enrich,episodeId:item.episodeId,lineText:item.lineText,term:item.focus,context:item.context ?? []}),
   });
-  if (!response.ok) throw Error('Card details are unavailable. Your review still works.');
+  if (!response.ok) { const detail = await response.json().catch(()=>null); throw Error(detail?.error ?? 'Card details are unavailable. Your previous explanation is unchanged.'); }
   return response.json();
 }
 export function splitCardSections(html: string): Partial<Record<CardSection, Element[]>> {
@@ -53,4 +53,14 @@ export function loadReviewCard(item: WatchReviewItem, enrich = false): Promise<R
   requests.set(key,request);
   if(requests.size>8) requests.delete(requests.keys().next().value!);
   return request;
+}
+
+export function reviewCardPrompt(item: WatchReviewItem, reset = false): Promise<RichReviewCard> {
+  return fetchReviewCard(item, false, {promptOnly:true,defaultPrompt:reset});
+}
+export async function regenerateReviewCard(item: WatchReviewItem, prompt: string): Promise<RichReviewCard> {
+  const card = await fetchReviewCard(item, true, {prompt});
+  // Invalidate pending/cached default results so reopening uses the saved revision.
+  requests.clear();
+  return card;
 }
