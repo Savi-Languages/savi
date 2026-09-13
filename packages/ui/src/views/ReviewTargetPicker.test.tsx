@@ -11,7 +11,10 @@ it('selects multiple unknown words and saves independent targets in the same epi
  mocks.fetch.mockResolvedValue({ok:true,json:async()=>({tokens:[{text:'検察官',lemma:'検察官'},{text:'制約',lemma:'制約'},{text:'義務付けられる',lemma:'義務付ける'}]})});
  mocks.save.mockResolvedValue({items:[{id:'a'},{id:'b'}]});const added=vi.fn();
  render(<ReviewTargetPicker item={item} onAdded={added}/>);
+ expect(screen.getByRole('button',{name:'Other words I don’t know'}).getAttribute('aria-expanded')).toBe('false');
+ expect(screen.getByText('Expand')).toBeTruthy();
  fireEvent.click(screen.getByRole('button',{name:'Other words I don’t know'}));
+ expect(screen.getByText('Collapse')).toBeTruthy();
  fireEvent.click(await screen.findByRole('checkbox',{name:'検察官'}));
  fireEvent.click(screen.getByRole('checkbox',{name:'義務付けられる'}));
  fireEvent.click(screen.getByRole('button',{name:'Add 2 to this session'}));

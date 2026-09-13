@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { daemonApi } from '../lib/instances';
 import { watchReviewRequest, type WatchReviewItem } from '../lib/watchReview';
 type Target = { quote: string; focus: string };
 export default function ReviewTargetPicker({item,onAdded}:{item:WatchReviewItem;onAdded:(items:WatchReviewItem[])=>void}) {
   const [open,setOpen]=useState(false);
+  const panelId=useId();
   const [choices,setChoices]=useState<Target[]>([]);
   const [selected,setSelected]=useState<Target[]>([]);
   const [phrase,setPhrase]=useState('');
@@ -46,8 +47,14 @@ export default function ReviewTargetPicker({item,onAdded}:{item:WatchReviewItem;
     finally {if(alive.current)setBusy(false);}
   }
   return <section className="space-y-3">
-    <button type="button" className="text-sm text-accent" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>Other words I don’t know</button>
-    {open&&<div className="space-y-3 rounded-xl border border-border p-4">
+    <button type="button" className="flex w-full items-center justify-between gap-3 rounded-lg py-1 text-left text-sm text-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent" aria-label="Other words I don’t know" aria-expanded={open} aria-controls={panelId} onClick={()=>setOpen(v=>!v)}>
+      <span>Other words I don’t know</span>
+      <span className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-border bg-surface-2 px-3 py-2 font-medium">
+        {open?'Collapse':'Expand'}
+        <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" className={`h-4 w-4 transition-transform ${open?'rotate-180':''}`}><path d="m5 7.5 5 5 5-5" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" /></svg>
+      </span>
+    </button>
+    {open&&<div id={panelId} className="space-y-3 rounded-xl border border-border p-4">
       <p className="text-sm text-muted">Select every unfamiliar part. Each gets a separate review with this sentence and audio. Up to eight at a time.</p>
       <div className="flex flex-wrap gap-2">{choices.map(target=><button key={target.focus} type="button" role="checkbox" aria-checked={selected.some(t=>t.focus===target.focus)} disabled={busy} onClick={()=>toggle(target)} className={`rounded-lg border px-3 py-2 ${selected.some(t=>t.focus===target.focus)?'border-accent bg-accent/15 text-accent':'border-border bg-surface-2'}`}>{target.quote}</button>)}</div>
       <label className="block text-sm">Another word or expression<input className="mt-1 w-full rounded-lg border border-border bg-surface-2 p-2" value={phrase} disabled={busy} onChange={e=>setPhrase(e.target.value)} placeholder="Copy an exact phrase from the subtitle"/></label>
