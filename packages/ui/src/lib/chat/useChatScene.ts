@@ -309,14 +309,29 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
         for (const line of result.beats) land(result.state, line, true);
 
         setEnding(null);
-        if (result.replan !== null && extendWith) {
-          // The scene needs a new plan to keep going — a goal resolved, or the
-          // register ran out. The loop never ENDS a scene; only the learner
-          // does. Planned behind the closing line, so the new opening does
-          // not land on top of a sentence still being spoken, and `busy`
-          // holds through it — the learner is not typing into a scene that
-          // is being rewritten.
-          const why = result.replan;
+        if (result.replan === "goal") {
+          // The goal resolved. That is a MOMENT — the scene's last line is
+          // usually the one that says whether it worked — so the learner gets
+          // the pause: see how it went, keep going, or a new scene. Keep
+          // going is the re-plan; the loop does not take that decision for
+          // them. (It briefly did, when a resolved goal could leave words
+          // owed. Nothing is owed now.) The banner waits for the line to
+          // finish being spoken, or it would cut it off mid-sentence.
+          const token = sceneToken.current;
+          setSettling(true);
+          void settledWithin(speechSettled.current, SPEECH_GRACE_MS).then(() => {
+            setSettling(false);
+            if (sceneToken.current === token) {
+              setEnding({ outcome: result.state.outcome ?? "succeeded" });
+            }
+          });
+        } else if (result.replan === "words" && extendWith) {
+          // The register ran out with the goal still open. Nothing to decide:
+          // the scene refreshes its words toward the same goal, behind the
+          // closing line so the new beats do not land on top of a sentence
+          // still being spoken, with `busy` held so the learner is not typing
+          // into a scene being rewritten. If the refresh fails the scene just
+          // plays on without a register — the goal is still live.
           const token = sceneToken.current;
           setSettling(true);
           void settledWithin(speechSettled.current, SPEECH_GRACE_MS).then(async () => {
@@ -324,15 +339,8 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
               setSettling(false);
               return;
             }
-            const next = await extend(result.state, extendWith, why).catch(() => null);
+            await extend(result.state, extendWith, "words").catch(() => null);
             setSettling(false);
-            // Nothing to extend into, and the goal is settled: ending it is
-            // better than stranding the learner in a scene with nowhere to
-            // go. A failed words-refresh is different — the goal is still
-            // live, and the scene just plays on without a register.
-            if (!next && why === "goal") {
-              setEnding({ outcome: result.state.outcome ?? "succeeded" });
-            }
           });
         }
 
@@ -354,7 +362,9 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
         }
         // Only THIS turn's lines and labels — that is what "append" means,
         // and sending the whole conversation again is what this replaced.
-        void saveTurn(result.state, scene.turn, result.beats, result.glossed, false);
+        // A resolved goal stamps the row ended, as the loop's endings always
+        // did; a turn after Keep going carries null and clears it again.
+        void saveTurn(result.state, scene.turn, result.beats, result.glossed, result.replan === "goal");
       } catch (e) {
         setError(describeError(e));
       } finally {

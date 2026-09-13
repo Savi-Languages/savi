@@ -238,14 +238,14 @@ The two halves are different kinds of thing on the wire — reviews carry lemmas
 
 **The debrief is offered, not dropped in.** It replaces the transcript, and the last exchange is often still being read when the scene resolves — so the ending shows a line and three buttons (*see how it went*, *keep going*, *new scene*), and the transcript stays until one is pressed. Reading the feedback is not a toll you pay to start another scene.
 
-**A scene never ends on its own.** Only the learner ends it. The loop re-plans — always to keep *going*, never to stop — at exactly two moments (`replanReason`):
+**A scene never ends on its own.** Only the learner ends it. `replanReason` names the two moments the scene needs a new plan, and they are handled differently:
 
-| Reason | What happened | What the planner is asked for |
+| Reason | What happened | What happens |
 | --- | --- | --- |
-| `goal` | the goal resolved, won or lost | a **new goal** that follows from what just happened, fresh beats, fresh words |
-| `words` | the register is used up | fresh beats and fresh words toward the **same goal** — it is copied forward in code whatever the planner wrote, because a header that changes under a learner mid-errand is not something to leave to a prompt |
+| `goal` | the goal resolved, won or lost | **a pause.** The closing line finishes being spoken, then the banner: *see how it went*, *keep going*, *new scene*. Keep going is the re-plan — a **new goal** that follows from what just happened — and the learner takes that decision, not the loop |
+| `words` | the register is used up, goal still open | **silent.** Fresh beats and fresh words toward the **same goal**, re-planned in place behind the closing line; the goal is copied forward in code whatever the planner wrote, because a header that changes under a learner mid-errand is not something to leave to a prompt |
 
-Both re-plan in place behind the closing line — same id, same transcript, same row — and the learner sees an in-flight planning step, not a new situation. `carryCoverage` keeps everything already produced and only ever widens the lexicon; there is no longer a `grow` flag because there is no longer a target to grow.
+A resolved goal briefly re-planned by itself (0.64.0 as first cut), on the reasoning that the loop should keep going. But a resolved goal is a *moment* — the last line is usually the one that says whether it worked — and taking the next step for the learner threw that away. Nothing is owed after a goal resolves, so there is nothing for the loop to be in a hurry about. `carryCoverage` keeps everything already produced and only ever widens the lexicon; there is no longer a `grow` flag because there is no longer a target to grow.
 
 Three things that used to end or steer a scene are gone, and the reasons are worth keeping:
 
@@ -253,7 +253,7 @@ Three things that used to end or steer a scene are gone, and the reasons are wor
 - **`SOFT_TURN_CEILING`**, a hint at turn 20 telling the narrator to look for an ending. With a loop that re-plans to keep going, that was a narrator winding down while the loop spun up a fresh goal — a scene fighting itself.
 - **Ending on a resolved goal.** Won or lost, it used to stop the scene, which meant a scene could finish owing eleven of its fifteen words; then it meant "extend if words are still owed"; now nothing is owed, and it simply means the scene needs a goal.
 
-"Keep going" from the debrief is the `goal` path by another name. "End the scene" is the only ending, and it writes `endedAtMs` — before this it never did, because the loop's own endings were the ones that saved it.
+"End the scene" mid-goal is the other ending, and it writes `endedAtMs` — before this it never did, because the loop's own endings were the ones that saved it.
 
 **The goal has its own budget**, and it is not the spoken line's. The founder asked for two sentences and fifty words; measuring the goals that prompted the request showed that would have changed nothing — both were ONE sentence of thirty-odd words and passed untouched. `GOAL_BUDGET` is one sentence and twenty words, which separates *"Coordinate with the insurance company and the plumber to fix the damage"* (16w, fine) from *"Get the building manager to understand that you smell gas and need an evacuation or emergency technician NOW — not tomorrow, not after a form…"* (33w). Measure, retry once, drop the extra sentence. A single over-long sentence survives all three: there is no boundary to cut at, and hacking it off mid-clause reads worse than the length does.
 
