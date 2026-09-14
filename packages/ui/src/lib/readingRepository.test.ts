@@ -194,3 +194,14 @@ it("uses the local book during a cloud outage but still reports an expired accou
   });
   await expect(expired.open(doc.id)).rejects.toMatchObject({ status: 401 });
 });
+
+it("checks audio presence using keys without loading audiobook bytes", async () => {
+  const cache = new Cache();
+  const keys: string[] = [];
+  const keyed = Object.assign(cache, {has: async (key: string) => {keys.push(key); return key.endsWith(":audio:present");}});
+  cache.get = async () => {throw Error("Audio bytes must not be read by the library");};
+  const repository = new ReadingRepository("presence-test", keyed);
+  expect(await repository.hasAudio("present")).toBe(true);
+  expect(await repository.hasAudio("missing")).toBe(false);
+  expect(keys).toEqual(["account:presence-test:audio:present", "account:presence-test:audio:missing"]);
+});

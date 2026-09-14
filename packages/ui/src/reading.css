@@ -1432,3 +1432,25 @@ button.reading-primary,
 .reading-export-queue > small { display:block; margin-top:16px; }
 
 .reading-queue-notice { margin:4px 16px; padding:8px 12px; font-size:12px; text-align:left; }
+
+/* Playback shortcuts keep the reader quiet while retaining comfortable targets. */
+.reading-playback-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 16px 0;
+}
+.reading-playback-options button { padding: 10px 12px; min-height: 48px; }
+.reading-timer-cancel { width: 100%; margin-top: 4px; }
+.reading-controls > .reading-timer-active { color: var(--accent, #4cc2ff); font-variant-numeric: tabular-nums; }
+@media (max-width: 380px) {
+  .reading-controls { gap: 8px; }
+}
+.reading-audio-status {
+  display: block;
+  margin: -3px 0 10px;
+  color: var(--muted, #98a0ab);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.reading-audio-status.needs-audio { color: var(--accent, #4cc2ff); }

@@ -10,6 +10,7 @@ import {
 } from "./reading";
 
 export interface ReadingCache {
+  has?(key: string): Promise<boolean>;
   get<T>(key: string): Promise<T | undefined>;
   put<T>(key: string, value: T): Promise<void>;
   all<T>(prefix: string): Promise<T[]>;
@@ -24,6 +25,15 @@ export class IndexedReadingCache implements ReadingCache {
         reject(
           Error("Reading storage unavailable. Check device storage and retry."),
         );
+    });
+  }
+  async has(key: string): Promise<boolean> {
+    const db = await this.db();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("cache");
+      const req = tx.objectStore("cache").getKey(key);
+      tx.oncomplete = () => { db.close(); resolve(req.result !== undefined); };
+      tx.onabort = tx.onerror = () => { db.close(); reject(Error("Audio availability could not be checked on this device.")); };
     });
   }
   async get<T>(key: string): Promise<T | undefined> {
@@ -327,6 +337,11 @@ export class ReadingRepository {
       await this.cache.put(this.key(id), { record: r, pending: false });
       return r;
     });
+  }
+  async hasAudio(id: string): Promise<boolean> {
+    const key = this.prefix + "audio:" + id;
+    // IndexedDB checks the key without materializing hundreds of MB of audio.
+    return this.cache.has ? this.cache.has(key) : (await this.cache.get(key)) !== undefined;
   }
   async audio(id: string): Promise<Blob | undefined> {
     const saved = await this.cache.get<
