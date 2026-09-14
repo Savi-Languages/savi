@@ -172,10 +172,13 @@ export default function ReadingPage() {
                 : "Nothing here yet"}
           </h2>
           <p>
-            Add text and its audiobook, or start with a transcript. Your place
-            follows your Savi account.
+            {query
+              ? "Try a different title or author, or clear your search."
+              : "Add text and its audiobook, or start with a transcript. Your place follows your Savi account."}
           </p>
-          {filter === "all" && (
+          {query ? (
+            <button className="reading-primary" onClick={() => setQuery("")}>Clear search</button>
+          ) : filter === "all" && (
             <button className="reading-primary" onClick={() => setAdding(true)}>
               Add your first book
             </button>
