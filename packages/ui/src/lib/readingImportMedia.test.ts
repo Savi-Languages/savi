@@ -33,3 +33,37 @@ it("rejects blank or reversed transcription ordering", () => {
     ),
   ).toThrow();
 });
+import { afterEach, vi } from "vitest";
+import {
+  configureReadingTranscription,
+  transcribeReadingAudio,
+  readingDefaultModel,
+  READING_MODELS,
+} from "./readingImportMedia";
+afterEach(() => configureReadingTranscription(null));
+it("delegates transcription to the native host without creating a browser worker", async () => {
+  const doc = readingFromTranscript({ text: "Hello" }, "hello.wav", "en"),
+    transcribe = vi.fn().mockResolvedValue(doc);
+  configureReadingTranscription({
+    models: [{ id: "native-tiny", label: "Tiny" }],
+    description: "Local",
+    transcribe,
+  });
+  const signal = new AbortController().signal,
+    file = new File(["audio"], "hello.wav"),
+    progress = vi.fn();
+  expect(readingDefaultModel()).toBe("native-tiny");
+  expect(READING_MODELS).toHaveLength(1);
+  expect(
+    await transcribeReadingAudio(file, "en", "native-tiny", progress, signal),
+  ).toBe(doc);
+  expect(transcribe).toHaveBeenCalledWith(
+    file,
+    "en",
+    "native-tiny",
+    progress,
+    signal,
+  );
+  configureReadingTranscription(null);
+  expect(readingDefaultModel()).toBe("Xenova/whisper-small");
+});
