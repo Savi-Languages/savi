@@ -153,7 +153,6 @@ export default function SettingsPage({ onSignOut, openExternal, mobile }: Props)
         </p>
       </section>
 
-      {!mobile && (
       <section className="flex flex-col gap-2 rounded-card border border-border bg-surface p-4">
         <label htmlFor="savi-deliberate-apps" className="text-sm font-medium">
           Apps that count as deliberate practice
@@ -195,8 +194,7 @@ export default function SettingsPage({ onSignOut, openExternal, mobile }: Props)
           }}
         />
       </section>
-      )}
-      {mobile && <section className="rounded-card border border-border bg-surface p-4 space-y-2"><h2 className="font-medium">Savi on your phone</h2><p>Your account, knowledge, history, and synced recordings are shared with desktop Savi.</p><p>Capture streaming playback and refresh Anki evidence on your computer. Sync recordings in desktop settings to listen here. Phones do not record other apps or connect to AnkiConnect.</p><p>Played recordings are cached on this device. The operating system may reclaim cached files; reconnect to download them again.</p></section>}
+      {mobile && <section className="rounded-card border border-border bg-surface p-4 space-y-2"><h2 className="font-medium">Savi on your phone</h2><p>Your account, knowledge, history, and synced recordings are shared with desktop Savi.</p><p>Capture streaming playback and refresh Anki evidence on your computer. Sync recordings in desktop settings to listen here. Desktop capture and local Anki evidence need the computer running.</p><p>Played recordings are cached on this device. Use Download for offline on an episode to keep a copy until you remove it.</p></section>}
 
       <section className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-border bg-surface p-4">
         <span className="text-[15px]">

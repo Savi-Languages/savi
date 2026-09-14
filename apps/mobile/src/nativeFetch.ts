@@ -34,10 +34,10 @@ export function cachedNativeFetch(transport: typeof fetch): typeof fetch {
     let saveGeneratedCard = false;
     if (
       req.method === "POST" &&
-      ["/v2/review/card", "/v2/tokenize"].includes(url.pathname)
+      ["/v2/review/card", "/v2/tokenize", "/v2/study/episode"].includes(url.pathname)
     ) {
       const body = await req.clone().json();
-      if (url.pathname === "/v2/tokenize") {
+      if (url.pathname === "/v2/tokenize" || url.pathname === "/v2/study/episode") {
         readOnly = true;
         cacheIdentity += JSON.stringify(body);
       } else if (!body.promptOnly && !body.defaultPrompt) {
@@ -102,6 +102,7 @@ export function cachedNativeFetch(transport: typeof fetch): typeof fetch {
           "review",
           "stats",
           "knowledge",
+          "study",
         ])
           affected.add(name);
       for (const name of affected) {

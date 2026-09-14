@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.62.0
+
+- Extend native iOS/Android study with synced-transcript furigana, knowledge colors,
+  dictionary taps, durable flagging, synthesis and local recap audio assembly.
+  Episode analysis uses the shared desktop analyzer through an authenticated,
+  read-only cloud route; that new route needs its own rollout.
+- Add explicit revision-aware offline downloads and removal, native sentence
+  controls and media metadata, installed-voice speech, native SRS audio clips,
+  touch replay, and system document sharing for Reading exports.
+- Integrate the continuous Reading layout, intensive-mode audio boundaries,
+  selectable unanalyzed text and export failure recovery. Surface consent
+  restore errors with retry and preserve account boundaries throughout caches.
+
+
 ## 0.60.0
 
 - Add Spotify song/podcast review source links and explicit untimed-text cards, shared with the Spotify Web extension adapter. Untimed text never pretends to have exact line audio. Existing knowledge, schedules, and manual AI details remain shared across devices.

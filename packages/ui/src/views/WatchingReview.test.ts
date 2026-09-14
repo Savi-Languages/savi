@@ -20,7 +20,7 @@ function setup(items = [first, second, other]) {
  render(createElement(WatchingReview, { onBack: () => {} }));
 }
 async function enter() { fireEvent.click(await screen.findByRole('button', { name: /Review Trillion Game.*Episode 10/ })); }
-function grade() { fireEvent.click(screen.getByRole('button', { name: 'Show answer' })); fireEvent.click(screen.getByRole('button', { name: /I remembered it/ })); }
+async function grade() { const reveal=await screen.findByRole('button', {name:'Show answer'}); await waitFor(()=>expect((reveal as HTMLButtonElement).disabled).toBe(false)); fireEvent.click(reveal); fireEvent.click(await screen.findByRole('button', {name:/I remembered it/})); }
 it('lets the learner mark an item already known before revealing or opening more options', async () => {
  setup(); await enter();
  const known = screen.getByRole('button', { name: 'I already know this' });
@@ -38,8 +38,8 @@ it('starts with naturally sorted episodes and counts instead of a global practic
  expect(screen.queryByRole('article')).toBeNull(); expect(screen.queryByText('Today’s practice')).toBeNull(); expect(screen.queryByText('Saved from watching')).toBeNull();
 });
 it('reviews each ready episode item once without crossing into another episode', async () => {
- setup(); await enter(); expect(screen.getByText('Item 1 of 2')).toBeTruthy(); grade();
- await screen.findByRole('heading', { name: 'Second moment' }); expect(screen.getByText('Item 2 of 2')).toBeTruthy(); grade();
+ setup(); await enter(); expect(screen.getByText('Item 1 of 2')).toBeTruthy(); await grade();
+ await screen.findByRole('heading', { name: 'Second moment' }); expect(screen.getByText('Item 2 of 2')).toBeTruthy(); await grade();
  await screen.findByRole('heading', { name: 'Episode complete' }); expect(screen.getAllByText(/2 reviewed/).length).toBeGreaterThan(0);
  expect(screen.queryByRole('heading', { name: 'Other episode' })).toBeNull();
  fireEvent.click(screen.getByRole('button', { name: 'Choose another episode' })); expect(screen.getByRole('button', { name: /Review Trillion Game.*Episode 2/ })).toBeTruthy();
@@ -49,7 +49,7 @@ it('does not advance on failure and reuses the grade action ID on retry', async 
   if (method !== 'PUT') return { items: [first, second], savePausedHovers: false };
   if (++attempts === 1) throw Error('Temporary failure'); return { ...first, dueAtMs: Date.now() + 600000 };
  });
- await enter(); grade(); await screen.findByRole('alert'); expect(screen.getByText('Item 1 of 2')).toBeTruthy();
+ await enter(); await grade(); await screen.findByRole('alert'); expect(screen.getByText('Item 1 of 2')).toBeTruthy();
  fireEvent.click(screen.getByRole('button', { name: /I remembered it/ })); await screen.findByRole('heading', { name: 'Second moment' });
  const writes = mocks.request.mock.calls.filter(c => c[1] === 'PUT'); expect(writes[0][2].actionId).toBe(writes[1][2].actionId);
  expect(document.activeElement).toBe(screen.getByRole('article'));
@@ -142,6 +142,23 @@ it('S replays current card audio from its start even while playing',async()=>{
  await waitFor(()=>expect(audios).toHaveLength(2));expect(audios[1].currentTime).toBe(4);
  expect(screen.getByText('Item 1 of 1')).toBeTruthy();expect(screen.getByRole('button',{name:'Show answer'})).toBeTruthy();
 });
+it('touch replay restarts current card audio without grading',async()=>{
+ const audios: Array<{currentTime:number;pause:()=>void}>=[];
+ class FakeAudio extends EventTarget {
+  currentTime=0;
+  constructor(){super();audios.push(this);}
+  load(){this.dispatchEvent(new Event('loadedmetadata'));}
+  play(){this.dispatchEvent(new Event('playing'));return Promise.resolve();}
+  pause(){this.dispatchEvent(new Event('pause'));}
+ }
+ vi.stubGlobal('Audio',FakeAudio);
+ mocks.reviewAudio.mockResolvedValue({url:'clip',startMs:4000,endMs:6000});
+ setup([first]);await enter();fireEvent.keyDown(window,{key:'s'});
+ await waitFor(()=>expect(audios).toHaveLength(1));expect(audios[0].currentTime).toBe(4);
+ audios[0].currentTime=5;await screen.findByRole('button',{name:'Replay from start'});fireEvent.click(screen.getByRole('button',{name:'Replay from start'}));
+ await waitFor(()=>expect(audios).toHaveLength(2));expect(audios[1].currentTime).toBe(4);
+ expect(screen.getByText('Item 1 of 1')).toBeTruthy();expect(screen.getByRole('button',{name:'Show answer'})).toBeTruthy();
+});
 it('ignores S in editors, during composition, repeats and modified shortcuts',async()=>{
  setup([first]);await enter();
  for(const tag of ['input','textarea','select','div']) {
@@ -161,7 +178,7 @@ it('keeps a remembered card out after leaving, syncing and remounting until it i
   return {items:rows,savePausedHovers:false};
  });
  const view=render(createElement(WatchingReview,{onBack:()=>{}}));
- await enter();grade();await screen.findByRole('heading',{name:'Episode complete'});
+ await enter();await grade();await screen.findByRole('heading',{name:'Episode complete'});
  fireEvent.click(screen.getByRole('button',{name:'Choose another episode'}));
  const row=screen.getByRole('button',{name:/Review Trillion Game.*Episode 10/});
  expect((row as HTMLButtonElement).disabled).toBe(true);
@@ -187,7 +204,7 @@ it('does not let an older background refresh overwrite a saved rating',async()=>
  setup([first]);await enter();
  let resolve!:(v:unknown)=>void;
  mocks.request.mockImplementation(async(_path='',method='GET')=>method==='PUT'?{...first,dueAtMs:Date.now()+86400000}:new Promise(r=>{resolve=r;}));
- act(()=>refresh?.());grade();await screen.findByRole('heading',{name:'Episode complete'});
+ act(()=>refresh?.());await grade();await screen.findByRole('heading',{name:'Episode complete'});
  await act(async()=>resolve({items:[first],savePausedHovers:false}));
  fireEvent.click(screen.getByRole('button',{name:'Choose another episode'}));
  expect((screen.getByRole('button',{name:/Review Trillion Game.*Episode 10/}) as HTMLButtonElement).disabled).toBe(true);

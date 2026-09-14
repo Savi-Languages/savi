@@ -7,6 +7,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   envDir: "../",
   define: {
+    "import.meta.env.VITE_APP_VERSION":JSON.stringify(JSON.parse(readFileSync(new URL("./package.json",import.meta.url),"utf8")).version),
     __SAVI_VERSION__: JSON.stringify(
       JSON.parse(
         readFileSync(new URL("./package.json", import.meta.url), "utf8"),

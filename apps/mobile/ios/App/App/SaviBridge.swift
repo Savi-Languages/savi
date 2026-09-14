@@ -7,6 +7,8 @@ class SaviBridge: CAPBridgeViewController {
   override func capacitorDidLoad() {
     bridge?.registerPluginInstance(SaviCredentials())
     bridge?.registerPluginInstance(SaviPlayback())
+    bridge?.registerPluginInstance(SaviMedia())
+    bridge?.registerPluginInstance(SaviSpeech())
     // Native AVPlayer owns audio in the foreground and background.
     try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
     try? AVAudioSession.sharedInstance().setActive(true)
@@ -86,7 +88,7 @@ class SaviBridge: CAPBridgeViewController {
   public let identifier = "SaviPlayback"
   public let jsName = "SaviPlayback"
   public let pluginMethods: [CAPPluginMethod] = [
-    "load", "play", "pause", "seek", "rate", "stop", "boundary", "sleep",
+    "load", "play", "pause", "seek", "rate", "stop", "boundary", "sleep", "info", "next", "previous",
   ]
   .map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
   private var player: AVPlayer?
@@ -97,6 +99,10 @@ class SaviBridge: CAPBridgeViewController {
   private var speed: Float = 1
   private var ready = false
   private var sleepWork: DispatchWorkItem?
+  private static weak var active:SaviPlayback?
+  static func pauseForSpeech(){active?.player?.pause();active?.publish()}
+  private var title="Savi"
+  private var lineStarts:[Double]=[]
   public override func load() {
     NotificationCenter.default.addObserver(
       self, selector: #selector(interrupted), name: AVAudioSession.interruptionNotification,
@@ -106,6 +112,28 @@ class SaviBridge: CAPBridgeViewController {
       object: nil)
     NotificationCenter.default.addObserver(
       self, selector: #selector(didEnd), name: .AVPlayerItemDidPlayToEndTime, object: nil)
+    let remote=MPRemoteCommandCenter.shared()
+    remote.changePlaybackPositionCommand.addTarget { [weak self] event in
+      guard let self,let event=event as? MPChangePlaybackPositionCommandEvent,self.ready else {return .commandFailed}
+      self.seekPosition(event.positionTime);return .success
+    }
+    remote.nextTrackCommand.addTarget { [weak self] _ in self?.navigate(true);return .success }
+    remote.previousTrackCommand.addTarget { [weak self] _ in self?.navigate(false);return .success }
+    remote.skipForwardCommand.preferredIntervals=[10]
+    remote.skipBackwardCommand.preferredIntervals=[10]
+    remote.skipForwardCommand.addTarget { [weak self] event in
+      guard let self,let event=event as? MPSkipIntervalCommandEvent else {return .commandFailed}
+      self.seekPosition((self.player?.currentTime().seconds ?? 0)+event.interval);return .success
+    }
+    remote.skipBackwardCommand.addTarget { [weak self] event in
+      guard let self,let event=event as? MPSkipIntervalCommandEvent else {return .commandFailed}
+      self.seekPosition((self.player?.currentTime().seconds ?? 0)-event.interval);return .success
+    }
+    remote.togglePlayPauseCommand.addTarget { [weak self] _ in
+      guard let self,self.ready else {return .commandFailed}
+      if (self.player?.rate ?? 0)>0 {self.player?.pause()} else {self.player?.rate=self.speed}
+      self.publish();return .success
+    }
     MPRemoteCommandCenter.shared().playCommand.addTarget { [weak self] _ in
       self?.player?.rate = self?.speed ?? 1
       self?.publish()
@@ -150,7 +178,8 @@ class SaviBridge: CAPBridgeViewController {
     if let error = error { data["error"] = error }
     notifyListeners("state", data: data)
     MPNowPlayingInfoCenter.default().nowPlayingInfo = [
-      MPMediaItemPropertyTitle: "Savi",
+      MPMediaItemPropertyTitle: title,
+      MPMediaItemPropertyArtist: "Savi",
       MPNowPlayingInfoPropertyElapsedPlaybackTime: pos.isFinite ? pos : 0,
       MPMediaItemPropertyPlaybackDuration: duration.isFinite ? duration : 0,
       MPNowPlayingInfoPropertyPlaybackRate: player?.rate ?? 0,
@@ -197,6 +226,7 @@ class SaviBridge: CAPBridgeViewController {
       }
       clear()
       id = next
+      title="Savi";lineStarts=[]
       ended = false
       let item = AVPlayerItem(url: url)
       if let end = call.getDouble("endMs") {
@@ -204,6 +234,7 @@ class SaviBridge: CAPBridgeViewController {
       }
       let p = AVPlayer(playerItem: item)
       player = p
+      Self.active=self
       let start = call.getDouble("startMs") ?? 0
       observation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
         DispatchQueue.main.async {
@@ -239,6 +270,30 @@ class SaviBridge: CAPBridgeViewController {
       call.resolve()
     }
   }
+  private func seekPosition(_ seconds:Double) {
+    guard ready,seconds.isFinite else {return}
+    let duration=player?.currentItem?.duration.seconds ?? seconds
+    let target=duration.isFinite ? min(duration,max(0,seconds)) : max(0,seconds)
+    ended=false
+    player?.seek(to:CMTime(seconds:target,preferredTimescale:1000),toleranceBefore:.zero,toleranceAfter:.zero)
+  }
+  private func navigate(_ next:Bool) {
+    guard ready,let position=player?.currentTime().seconds,position.isFinite else {return}
+    let ms=position*1000
+    if next {if let target=lineStarts.first(where:{$0>ms}) {seekPosition(target/1000)}}
+    else if let index=lineStarts.lastIndex(where:{$0<ms}) {
+      let target=ms-lineStarts[index]<=800 && index>0 ? lineStarts[index-1] : lineStarts[index]
+      seekPosition(target/1000)
+    }
+  }
+  @objc func info(_ call:CAPPluginCall) {
+    run(call) {
+      self.title=call.getString("title") ?? "Savi"
+      self.lineStarts=Array(Set((call.getArray("lineStartsMs",Double.self) ?? []).prefix(10000).filter {$0.isFinite && $0>=0})).sorted()
+    }
+  }
+  @objc func next(_ call:CAPPluginCall) {run(call){self.navigate(true)}}
+  @objc func previous(_ call:CAPPluginCall) {run(call){self.navigate(false)}}
   @objc func play(_ call: CAPPluginCall) {
     run(call) {
       try? AVAudioSession.sharedInstance().setActive(true)
@@ -284,4 +339,101 @@ class SaviBridge: CAPBridgeViewController {
     }
   }
   @objc func stop(_ call: CAPPluginCall) { run(call) { self.clear() } }
+}
+
+@objc(SaviMedia) public class SaviMedia: CAPPlugin, CAPBridgedPlugin {
+  public let identifier = "SaviMedia"
+  public let jsName = "SaviMedia"
+  public let pluginMethods: [CAPPluginMethod] = [CAPPluginMethod(name:"buildReel",returnType:CAPPluginReturnPromise)]
+  private var busy = false
+  @objc func buildReel(_ call: CAPPluginCall) {
+    DispatchQueue.main.async {
+      guard !self.busy else {call.reject("A recap is already being built");return}
+      guard let raw=call.getString("url"), let input=URL(string:raw),
+        let segments=call.getArray("segments",JSObject.self), !segments.isEmpty,segments.count<=128
+      else {call.reject("Missing recap audio or segments");return}
+      var source=input
+      if let range=raw.range(of:"/_capacitor_file_") {
+        source=URL(fileURLWithPath:String(raw[range.upperBound...]).removingPercentEncoding ?? "")
+      }
+      let path=source.resolvingSymlinksInPath().standardizedFileURL.path
+      let root=URL(fileURLWithPath:NSHomeDirectory()).resolvingSymlinksInPath().standardizedFileURL.path+"/"
+      guard source.isFileURL,path.hasPrefix(root) else {call.reject("Use downloaded audio");return}
+      self.busy=true
+      Task { @MainActor in
+        var output:URL?
+        defer {self.busy=false}
+        do {
+          let asset=AVURLAsset(url:source)
+          guard let sourceTrack=try await asset.loadTracks(withMediaType:.audio).first else {throw NSError(domain:"Savi",code:1)}
+          let duration=try await asset.load(.duration).seconds*1000
+          let composition=AVMutableComposition()
+          guard let track=composition.addMutableTrack(withMediaType:.audio,preferredTrackID:kCMPersistentTrackID_Invalid) else {throw NSError(domain:"Savi",code:2)}
+          var cursor=CMTime.zero
+          var clips=0
+          for segment in segments {
+            if let gap=segment["silenceMs"] as? Double {
+              guard gap.isFinite,gap>0,gap<=10000 else {throw NSError(domain:"Savi",code:3)}
+              let time=CMTime(seconds:gap/1000,preferredTimescale:44100)
+              track.insertEmptyTimeRange(CMTimeRange(start:cursor,duration:time))
+              cursor=cursor+time
+            } else {
+              guard let start=segment["startMs"] as? Double,let end=segment["endMs"] as? Double,
+                start.isFinite,end.isFinite,start>=0,end>start,end<=duration+50 else {throw NSError(domain:"Savi",code:4)}
+              let range=CMTimeRange(start:CMTime(seconds:start/1000,preferredTimescale:44100),duration:CMTime(seconds:(end-start)/1000,preferredTimescale:44100))
+              try track.insertTimeRange(range,of:sourceTrack,at:cursor)
+              cursor=cursor+range.duration;clips+=1
+            }
+            guard cursor.seconds<=900 else {throw NSError(domain:"Savi",code:5)}
+          }
+          guard clips>0 else {throw NSError(domain:"Savi",code:6)}
+          let dir=FileManager.default.temporaryDirectory.appendingPathComponent("recaps",isDirectory:true)
+          try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+          let target=dir.appendingPathComponent(UUID().uuidString+".m4a");output=target
+          guard let exporter=AVAssetExportSession(asset:composition,presetName:AVAssetExportPresetAppleM4A) else {throw NSError(domain:"Savi",code:7)}
+          exporter.outputURL=target;exporter.outputFileType = .m4a
+          await exporter.export()
+          guard exporter.status == .completed else {throw exporter.error ?? NSError(domain:"Savi",code:8)}
+          call.resolve(["url":target.absoluteString,"durationMs":cursor.seconds*1000])
+        } catch {
+          if let output {try? FileManager.default.removeItem(at:output)}
+          call.reject("Recap audio could not be built")
+        }
+      }
+    }
+  }
+}
+
+
+@objc(SaviSpeech) public class SaviSpeech:CAPPlugin,CAPBridgedPlugin,AVSpeechSynthesizerDelegate {
+ public let identifier="SaviSpeech"
+ public let jsName="SaviSpeech"
+ public let pluginMethods:[CAPPluginMethod]=["voices","speak","stop"].map{CAPPluginMethod(name:$0,returnType:CAPPluginReturnPromise)}
+ private let synth=AVSpeechSynthesizer()
+ private var pending:CAPPluginCall?
+ private var current:AVSpeechUtterance?
+ @objc func voices(_ call:CAPPluginCall) {
+  DispatchQueue.main.async {
+   call.resolve(["voices":AVSpeechSynthesisVoice.speechVoices().map{["lang":$0.language,"name":$0.name,"localService":true] as [String:Any]}])
+  }
+ }
+ private func cancel() {
+  synth.stopSpeaking(at:.immediate);pending?.resolve();pending=nil;current=nil
+ }
+ @objc func speak(_ call:CAPPluginCall) {
+  DispatchQueue.main.async { [self] in
+   let text=call.getString("text") ?? "",lang=call.getString("lang") ?? ""
+   guard !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,text.count<=4000 else {call.reject("Speech text is empty or too long");return}
+   let voices=AVSpeechSynthesisVoice.speechVoices()
+   let voice=voices.first{$0.language.caseInsensitiveCompare(lang) == .orderedSame} ?? voices.first{$0.language.split(separator:"-").first?.lowercased()==lang.split(separator:"-").first?.lowercased()}
+   guard let voice else {call.reject("No installed voice for this language");return}
+   cancel();SaviPlayback.pauseForSpeech();synth.delegate=self
+   try? AVAudioSession.sharedInstance().setActive(true)
+   let utterance=AVSpeechUtterance(string:text);utterance.voice=voice
+   current=utterance;pending=call;synth.speak(utterance)
+  }
+ }
+ @objc func stop(_ call:CAPPluginCall){DispatchQueue.main.async{self.cancel();call.resolve()}}
+ public func speechSynthesizer(_ synthesizer:AVSpeechSynthesizer,didFinish utterance:AVSpeechUtterance){if current===utterance{pending?.resolve();pending=nil;current=nil}}
+ public func speechSynthesizer(_ synthesizer:AVSpeechSynthesizer,didCancel utterance:AVSpeechUtterance){if current===utterance{pending?.resolve();pending=nil;current=nil}}
 }

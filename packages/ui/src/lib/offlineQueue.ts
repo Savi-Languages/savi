@@ -34,6 +34,7 @@ import type {
 export interface QueuePayloadMap {
   netflixImport: { account: string; sessions: EngagementSessionPayload[] };
   targetFeedback: { account: string; actions: unknown[] };
+  flaggedWords: { account: string; actions: unknown[] };
   heard: HeardPayload;
   /** Cloud-bound playback exposure by line text (Drive-sourced episodes). */
   heardText: HeardTextPayload;
@@ -320,9 +321,10 @@ async function postEvent(
       if (importAccount(cloudApi.token ?? "") !== event.payload.account) throw new Error("Import belongs to another account");
       await cloudApi.postEvents({ sessions: event.payload.sessions });
       break;
+    case "flaggedWords":
     case "targetFeedback":
       if (accountSubject(cloudApi.token) !== event.payload.account)
-        throw new Error("Target feedback belongs to another account");
+        throw new Error("Learning action belongs to another account");
       await cloudApi.postEvents({ actions: event.payload.actions });
       return;
     case "heard":

@@ -1,20 +1,36 @@
+import { identifyMobileAnalytics } from "./analytics";
+import { configureFileExport } from "../../../packages/ui/src/lib/fileExport";
+import { nativeFileExport } from "./nativeFileExport";
+configureFileExport(nativeFileExport);
+import { configureSpeechHost } from "../../../packages/ui/src/lib/speech";
+import { nativeSpeech } from "./nativeSpeech";
+configureSpeechHost(nativeSpeech);
 import { createRoot } from "react-dom/client";
 import {
   AuthGate,
   App as SaviApp,
   api,
   daemonApi,
+  drive,
   createAuthClient,
 } from "@savi/ui";
 import { App as NativeApp } from "@capacitor/app";
 import { Browser } from "@capacitor/browser";
 import { Network } from "@capacitor/network";
+import { configureEpisodeDownloads } from "../../../packages/ui/src/lib/episodeDownloads";
+import { configureRecapHost } from "../../../packages/ui/src/lib/recapSource";
+import { nativeRecap } from "./nativeRecap";
 import { cachedNativeFetch } from "./nativeFetch";
 import { sessionStorage } from "./sessionStorage";
 import { useEffect, useState } from "react";
 import { installNativeBack } from "./nativeBack";
 import { configureHostAudio } from "../../../packages/ui/src/lib/audioSource";
-import { mobileAudio, mobileSidecar, libraryCache } from "./mediaCache";
+import {
+  mobileAudio,
+  mobileSidecar,
+  libraryCache,
+  mobileDownloads,
+} from "./mediaCache";
 import { configureLibraryCache } from "../../../packages/ui/src/lib/driveLibrary";
 import { selectAccountCache } from "./accountCache";
 import { authCode } from "./deepLink";
@@ -23,11 +39,14 @@ import { configurePlaybackElement } from "../../../packages/ui/src/lib/playbackE
 import "./style.css";
 configurePlaybackElement(nativeAudio);
 configureLibraryCache(libraryCache);
+configureEpisodeDownloads(mobileDownloads);
+configureRecapHost(nativeRecap);
 configureHostAudio({ audio: mobileAudio, sidecar: mobileSidecar });
 
 const CLOUD = "https://savi.tianxiaocao.com";
 api.setBaseUrl(CLOUD);
 api.setFetchFn(cachedNativeFetch((input, init) => fetch(input, init)));
+drive.setFetchFn((input, init) => fetch(input, init));
 daemonApi.setBaseUrl("");
 daemonApi.setToken("");
 const authUrl = import.meta.env.VITE_SUPABASE_URL;
@@ -49,6 +68,10 @@ function AccountApp({
 }) {
   const [ready, setReady] = useState(false);
   const [error, setError] = useState(false);
+  useEffect(() => {
+    identifyMobileAnalytics(owner);
+    return () => identifyMobileAnalytics(null);
+  }, [owner]);
   useEffect(() => {
     let live = true;
     setReady(false);

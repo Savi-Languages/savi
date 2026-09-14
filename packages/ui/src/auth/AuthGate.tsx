@@ -61,6 +61,13 @@ export default function AuthGate({ client, signedIn }: Props) {
     );
   }
   if (!session) return <LoginForm client={client} />;
+  if (consent.status === "error") {
+    return <div className="auth">
+      <p role="alert">Your account settings could not load. Check your connection and try again.</p>
+      <button onClick={() => void loadCaptureConsent(api)}>Retry loading settings</button>
+      <button onClick={() => void client.auth.signOut()}>Sign out</button>
+    </div>;
+  }
   // Consent is loaded by the effect above, which runs AFTER the first render —
   // so `unknown` is the normal state for a moment on every boot, not an error.
   // Showing the loading state through it is what stops the disclosure flashing

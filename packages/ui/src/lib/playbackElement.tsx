@@ -6,6 +6,10 @@ import {
   useState,
   type AudioHTMLAttributes,
 } from "react";
+export interface PlaybackMediaInfo {title:string;lineStartsMs:number[]}
+export function setPlaybackMediaInfo(audio:HTMLAudioElement|null,info:PlaybackMediaInfo):void {
+ (audio as (HTMLAudioElement & {setMediaInfo?:(info:PlaybackMediaInfo)=>void})|null)?.setMediaInfo?.(info);
+}
 export type AudioOptions = { startMs?: number; endMs?: number };
 type Factory = (src: string, options?: AudioOptions) => HTMLAudioElement;
 let factory: Factory | null = null;
@@ -13,6 +17,7 @@ let factory: Factory | null = null;
 export function configurePlaybackElement(next: Factory | null): void {
   factory = next;
 }
+export function hasNativePlayback(): boolean { return factory !== null; }
 export function createPlaybackAudio(
   src: string,
   options?: AudioOptions,
@@ -29,6 +34,7 @@ const NativeElement = forwardRef<
 >(function NativeElement(props, ref) {
   const [audio] = useState(() => factory!("", {}));
   const callbacks = useRef(props);
+  const [state, setState] = useState({playing:false,position:0,duration:0,error:false});
   callbacks.current = props;
   useImperativeHandle(ref, () => audio, [audio]);
   useEffect(() => {
@@ -43,6 +49,7 @@ const NativeElement = forwardRef<
     } as const;
     const clean = Object.entries(mapping).map(([event, key]) => {
       const listener = () => {
+        if (callbacks.current.controls) setState({playing:!audio.paused,position:audio.currentTime,duration:audio.duration,error:!!audio.error});
         const fn = callbacks.current[key];
         fn?.({ currentTarget: audio, target: audio } as never);
       };
@@ -60,7 +67,17 @@ const NativeElement = forwardRef<
       audio.load();
     }
   }, [audio, props.src]);
-  return null;
+  if (!props.controls) return null;
+  return <div className={props.className}>
+    <button type="button" className="primary-btn" aria-label={state.playing?'Pause audio':'Play audio'}
+      onClick={()=>state.playing?audio.pause():void audio.play().catch(()=>setState(s=>({...s,error:true})))}>
+      {state.playing?'Pause':'Play'}
+    </button>
+    <input aria-label="Audio position" type="range" min={0} max={Number.isFinite(state.duration)?state.duration:0}
+      step={0.1} value={state.position} onChange={e=>{audio.currentTime=Number(e.target.value);}} />
+    <span>{Math.floor(state.position)} / {Math.floor(state.duration||0)}s</span>
+    {state.error&&<p role="alert">Audio could not play.</p>}
+  </div>;
 });
 export const PlaybackElement = forwardRef<
   HTMLAudioElement,

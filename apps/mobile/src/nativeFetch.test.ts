@@ -100,3 +100,31 @@ it("preserves cached consent and applies accepted settings writes for offline re
   expect(result.settings.captureConsent.value.version).toBe(1);
   expect(result.settings.daily.value).toBe(10);
 });
+it("invalidates offline episode analysis after a learning action and isolates transcripts", async () => {
+  const transport = vi
+    .fn()
+    .mockResolvedValue(Response.json({ knownTokens: 0 }));
+  const fetch = cachedNativeFetch(transport);
+  const analysis = (text = "one") =>
+    new Request("https://savi.example/v2/study/episode", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer dev:alice",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ lines: [{ text }] }),
+    });
+  await fetch(analysis());
+  transport.mockRejectedValue(Error("offline"));
+  expect(await (await fetch(analysis())).json()).toEqual({ knownTokens: 0 });
+  await expect(fetch(analysis("two"))).rejects.toThrow("offline");
+  transport.mockResolvedValue(Response.json({ ok: true }));
+  await fetch(
+    new Request("https://savi.example/v2/events", {
+      method: "POST",
+      headers: { authorization: "Bearer dev:alice" },
+    }),
+  );
+  transport.mockRejectedValue(Error("offline"));
+  await expect(fetch(analysis())).rejects.toThrow("offline");
+});

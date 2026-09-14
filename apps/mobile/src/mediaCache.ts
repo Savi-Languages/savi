@@ -18,18 +18,28 @@ async function pathFor(fileId: string, owner = accountSubject(api.token)) {
     ).join("")
   );
 }
+function accountGuard() {
+  const owner = accountSubject(api.token);
+  return () => {
+    if (accountSubject(api.token) !== owner)
+      throw Error("Account changed during download");
+  };
+}
 const pending = new Map<string, Promise<string>>();
-async function localFile(
+export async function localFile(
   fileId: string,
   extension: ".m4a" | ".json",
+  revision?: string,
+  directory = Directory.Cache,
 ): Promise<string> {
   const owner = accountSubject(api.token);
-  const path = (await pathFor(fileId)) + extension;
+  const path = await mediaPath(fileId, extension, revision, owner);
   const sameAccount = () => {
     if (accountSubject(api.token) !== owner)
       throw Error("Account changed during download");
   };
-  const job = pending.get(path);
+  const pendingKey = directory + path;
+  const job = pending.get(pendingKey);
   if (job) {
     const result = await job;
     sameAccount();
@@ -38,10 +48,10 @@ async function localFile(
   const task = (async () => {
     const { uri } = await Filesystem.getUri({
       path,
-      directory: Directory.Cache,
+      directory,
     });
     try {
-      const stat = await Filesystem.stat({ path, directory: Directory.Cache });
+      const stat = await Filesystem.stat({ path, directory });
       if (stat.size > 0) {
         sameAccount();
         return uri;
@@ -50,16 +60,18 @@ async function localFile(
       /* download */
     }
     await Filesystem.mkdir({
-      path: "media",
-      directory: Directory.Cache,
+      path: path.slice(0, path.lastIndexOf("/")),
+      directory,
       recursive: true,
     }).catch(() => {});
     const temp = await Filesystem.getUri({
       path: path + ".partial",
-      directory: Directory.Cache,
+      directory,
     });
     try {
+      sameAccount();
       const token = await drive.accessToken();
+      sameAccount();
       await FileTransfer.downloadFile({
         url: `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,
         path: temp.uri,
@@ -69,24 +81,25 @@ async function localFile(
         throw Error("Account changed during download");
       const stat = await Filesystem.stat({
         path: path + ".partial",
-        directory: Directory.Cache,
+        directory,
       });
       if (stat.size === 0) throw Error("The downloaded recording is empty");
       await Filesystem.rename({
         from: path + ".partial",
         to: path,
-        directory: Directory.Cache,
+        directory,
       });
+      sameAccount();
       return uri;
     } catch (error) {
       await Filesystem.deleteFile({
         path: path + ".partial",
-        directory: Directory.Cache,
+        directory,
       }).catch(() => {});
       throw error;
     }
-  })().finally(() => pending.delete(path));
-  pending.set(path, task);
+  })().finally(() => pending.delete(pendingKey));
+  pending.set(pendingKey, task);
   return task;
 }
 export async function mobileAudio(episode: LibraryEpisode) {
@@ -94,18 +107,28 @@ export async function mobileAudio(episode: LibraryEpisode) {
     throw Error("This recording must be synced from Savi desktop first.");
   return {
     url: Capacitor.convertFileSrc(
-      await localFile(episode.drive.audioFileId, ".m4a"),
+      await savedOrCached(
+        episode.drive.audioFileId,
+        ".m4a",
+        episode.drive.audioRevision,
+      ),
     ),
   };
 }
 export async function mobileSidecar(episode: LibraryEpisode): Promise<Sidecar> {
+  const check = accountGuard();
   if (!episode.drive)
     throw Error("This transcript must be synced from Savi desktop first.");
-  const uri = await localFile(episode.drive.sidecarFileId, ".json");
+  const uri = await savedOrCached(
+    episode.drive.sidecarFileId,
+    ".json",
+    episode.drive.sidecarRevision,
+  );
   const { data } = await Filesystem.readFile({
     path: uri,
     encoding: Encoding.UTF8,
   });
+  check();
   const parsed = JSON.parse(String(data));
   if (!Array.isArray(parsed.lines))
     throw Error("The saved transcript is invalid");
@@ -122,5 +145,99 @@ export const libraryCache = {
   async write(episodes: DriveEpisode[], owner: string): Promise<void> {
     const key = await pathFor("library", owner);
     await Preferences.set({ key, value: JSON.stringify(episodes) });
+  },
+};
+
+async function mediaPath(
+  fileId: string,
+  extension: string,
+  revision?: string,
+  owner = accountSubject(api.token),
+) {
+  const folder = await pathFor(fileId, owner);
+  const version = await pathFor(
+    JSON.stringify([fileId, revision ?? "legacy"]),
+    owner,
+  );
+  return folder + "/" + version.slice(version.lastIndexOf("/") + 1) + extension;
+}
+async function savedOrCached(
+  fileId: string,
+  extension: ".m4a" | ".json",
+  revision?: string,
+) {
+  const check = accountGuard();
+  const path = await mediaPath(fileId, extension, revision);
+  let saved: string | undefined;
+  try {
+    if ((await Filesystem.stat({ path, directory: Directory.Data })).size > 0)
+      saved = (await Filesystem.getUri({ path, directory: Directory.Data }))
+        .uri;
+  } catch {
+    /* Not explicitly saved. */
+  }
+  check();
+  const uri = saved ?? (await localFile(fileId, extension, revision));
+  check();
+  return uri;
+}
+function episodeFiles(
+  ep: LibraryEpisode,
+): [string, ".m4a" | ".json", string | undefined][] {
+  if (!ep.drive) throw Error("Sync this recording before downloading it");
+  return [
+    [ep.drive.audioFileId, ".m4a", ep.drive.audioRevision],
+    [ep.drive.sidecarFileId, ".json", ep.drive.sidecarRevision],
+  ];
+}
+function ignoreMissing(error: unknown) {
+  if ((error as { code?: string })?.code !== "OS-PLUG-FILE-0008") throw error;
+}
+export const mobileDownloads = {
+  async has(ep: LibraryEpisode) {
+    const check = accountGuard();
+    try {
+      for (const [id, ext, rev] of episodeFiles(ep)) {
+        check();
+        if (
+          (
+            await Filesystem.stat({
+              path: await mediaPath(id, ext, rev),
+              directory: Directory.Data,
+            })
+          ).size <= 0
+        )
+          return false;
+      }
+      check();
+      return true;
+    } catch {
+      return false;
+    }
+  },
+  async download(ep: LibraryEpisode) {
+    const check = accountGuard();
+    for (const [id, ext, rev] of episodeFiles(ep)) {
+      check();
+      await localFile(id, ext, rev, Directory.Data);
+      check();
+    }
+  },
+  async remove(ep: LibraryEpisode) {
+    const check = accountGuard(),
+      owner = accountSubject(api.token);
+    for (const [id, ext] of episodeFiles(ep))
+      for (const directory of [Directory.Data, Directory.Cache]) {
+        const path = await pathFor(id, owner);
+        check();
+        await Filesystem.rmdir({ path, directory, recursive: true }).catch(
+          ignoreMissing,
+        );
+        // Pre-revision builds stored one file directly under media/.
+        await Filesystem.deleteFile({ path: path + ext, directory }).catch(
+          ignoreMissing,
+        );
+      }
+    check();
   },
 };

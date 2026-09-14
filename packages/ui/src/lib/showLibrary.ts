@@ -210,15 +210,25 @@ export function useShowLibrary(): ShowLibrary {
     }
     let on = true;
     setDriveEps(null);
-    loadDriveLibrary(drive)
-      .then((eps) => {
-        if (on) setDriveEps(eps);
-      })
-      .catch(() => {
-        if (on) setDriveEps([]);
-      });
+    let busy=false;
+    const refresh=()=> {
+      if (busy || !on) return;
+      busy=true;
+      void loadDriveLibrary(drive)
+        .then(eps=>{if(on)setDriveEps(eps);})
+        .catch(()=>{if(on)setDriveEps(prev=>prev??[]);})
+        .finally(()=>{busy=false;});
+    };
+    const wake=()=>{if(!document.hidden)refresh();};
+    refresh();
+    window.addEventListener('focus',wake);
+    document.addEventListener('visibilitychange',wake);
+    const timer=window.setInterval(wake,20_000);
     return () => {
-      on = false;
+      on=false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus',wake);
+      document.removeEventListener('visibilitychange',wake);
     };
   }, [audioSync.enabled]);
 

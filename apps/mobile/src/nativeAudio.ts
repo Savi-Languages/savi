@@ -1,6 +1,9 @@
 import { materializeAudio } from "./materializeAudio";
 import { registerPlugin, type PluginListenerHandle } from "@capacitor/core";
-import type { AudioOptions } from "../../../packages/ui/src/lib/playbackElement";
+import type {
+  AudioOptions,
+  PlaybackMediaInfo,
+} from "../../../packages/ui/src/lib/playbackElement";
 type State = {
   id: string;
   position: number;
@@ -17,6 +20,7 @@ interface Player {
     startMs: number;
     endMs?: number;
   }): Promise<void>;
+  info(options: PlaybackMediaInfo & { id: string }): Promise<void>;
   play(options: { id: string }): Promise<void>;
   pause(options: { id: string }): Promise<void>;
   seek(options: { id: string; position: number }): Promise<void>;
@@ -36,6 +40,11 @@ class NativeAudio extends EventTarget {
   id = crypto.randomUUID();
   src: string;
   private options: AudioOptions;
+  private mediaInfo: PlaybackMediaInfo | null = null;
+  setMediaInfo(info: PlaybackMediaInfo) {
+    this.mediaInfo = info;
+    void player.info({ id: this.id, ...info }).catch(() => {});
+  }
   private position = 0;
   private speed = 1;
   private boundary: number | null = null;
@@ -65,6 +74,7 @@ class NativeAudio extends EventTarget {
   }
   set currentTime(value: number) {
     this.position = value;
+    this.ended = false;
     void player.seek({ id: this.id, position: value }).catch(() => {});
   }
   get playbackRate() {
@@ -154,6 +164,8 @@ class NativeAudio extends EventTarget {
           startMs: this.options.startMs ?? 0,
           endMs: this.boundary ?? this.options.endMs,
         });
+        if (this.mediaInfo)
+          await player.info({ id: this.id, ...this.mediaInfo });
         await player.rate({ id: this.id, value: this.speed });
         if (this.sleepDeadline !== null)
           await player.sleep({ id: this.id, deadline: this.sleepDeadline });
@@ -177,6 +189,15 @@ class NativeAudio extends EventTarget {
     await this.readiness;
     if (generation !== this.generation || intent !== this.playIntent)
       throw Error("Playback was cancelled");
+    if (this.ended) {
+      await player.seek({
+        id: this.id,
+        position: (this.options.startMs ?? 0) / 1000,
+      });
+      if (generation !== this.generation || intent !== this.playIntent)
+        throw Error("Playback was cancelled");
+      this.ended = false;
+    }
     await player.play({ id: this.id });
   }
   dispose() {

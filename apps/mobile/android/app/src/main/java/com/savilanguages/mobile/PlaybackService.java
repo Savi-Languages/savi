@@ -24,6 +24,9 @@ public class PlaybackService extends Service {
   private boolean ready = false, ended = false;
   private long endMs = -1, sleepDeadline = -1;
   private float speed = 1;
+  private String title="Savi";
+  private long[] lineStarts=new long[0];
+  private boolean notifiedPlaying=false;
   private final Handler timer = new Handler(Looper.getMainLooper());
   private AudioFocusRequest focus;
   private final android.content.BroadcastReceiver noisy =
@@ -50,6 +53,11 @@ public class PlaybackService extends Service {
     session = new MediaSession(this, "Savi");
     session.setCallback(
         new MediaSession.Callback() {
+          @Override public void onSeekTo(long position){seek(position);}
+          @Override public void onSkipToNext(){navigate(true);}
+          @Override public void onSkipToPrevious(){navigate(false);}
+          @Override public void onFastForward(){if(player!=null)seek(player.getCurrentPosition()+10000);}
+          @Override public void onRewind(){if(player!=null)seek(player.getCurrentPosition()-10000);}
           @Override
           public void onPause() {
             pause();
@@ -79,10 +87,8 @@ public class PlaybackService extends Service {
   }
 
   private Notification notification() {
-    Intent intent = new Intent(this, PlaybackService.class).setAction("pause");
-    PendingIntent pause =
-        PendingIntent.getService(
-            this, 0, intent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    boolean playing=player!=null&&ready&&player.isPlaying();
+    PendingIntent toggle=command(0,playing?"pause":"play");
     PendingIntent open =
         PendingIntent.getActivity(
             this,
@@ -90,21 +96,45 @@ public class PlaybackService extends Service {
             new Intent(this, MainActivity.class),
             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     return new Notification.Builder(this, "savi-playback")
-        .setContentTitle("Savi")
+        .setContentTitle(title)
         .setContentText("Episode playback")
         .setSmallIcon(android.R.drawable.ic_media_play)
         .setContentIntent(open)
         .setOngoing(player != null && ready && player.isPlaying())
         .addAction(
-            new Notification.Action.Builder(android.R.drawable.ic_media_pause, "Pause", pause)
+            new Notification.Action.Builder(playing?android.R.drawable.ic_media_pause:android.R.drawable.ic_media_play, playing?"Pause":"Play", toggle)
                 .build())
+        .addAction(new Notification.Action.Builder(android.R.drawable.ic_media_previous,"Previous line",command(2,"previous")).build())
+        .addAction(new Notification.Action.Builder(android.R.drawable.ic_media_next,"Next line",command(3,"next")).build())
         .setStyle(
             new Notification.MediaStyle()
                 .setMediaSession(session.getSessionToken())
-                .setShowActionsInCompactView(0))
+                .setShowActionsInCompactView(1,0,2))
         .build();
   }
 
+  // Media-session notifications are exempt from POST_NOTIFICATIONS on Android13+.
+  // https://developer.android.com/develop/ui/views/notifications/notification-permission#exemptions
+  @android.annotation.SuppressLint("NotificationPermission")
+  private void updateNotification(){getSystemService(NotificationManager.class).notify(4031,notification());}
+  private PendingIntent command(int request,String action) {
+    return PendingIntent.getService(this,request,new Intent(this,PlaybackService.class).setAction(action),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+  }
+  private void seek(long position) {
+    if(player==null||!ready)return;
+    ended=false;
+    player.seekTo(Math.max(0,Math.min(position,Math.max(0,player.getDuration()))));
+  }
+  private void navigate(boolean next) {
+    if(player==null||!ready)return;
+    long target=next?LineNavigation.next(lineStarts,player.getCurrentPosition()):LineNavigation.previous(lineStarts,player.getCurrentPosition());
+    if(target>=0)seek(target);
+  }
+  private void metadata() {
+    session.setMetadata(new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,title)
+      .putString(MediaMetadata.METADATA_KEY_ARTIST,"Savi")
+      .putLong(MediaMetadata.METADATA_KEY_DURATION,player!=null&&ready?Math.max(0,player.getDuration()):0).build());
+  }
   private final Runnable tick =
       new Runnable() {
         public void run() {
@@ -132,6 +162,7 @@ public class PlaybackService extends Service {
       if (raw == null || next == null) throw new Exception();
       releasePlayer();
       id = next;
+      title="Savi";lineStarts=new long[0];
       ended = false;
       endMs = call.getDouble("endMs", -1d).longValue();
       long start = call.getDouble("startMs", 0d).longValue();
@@ -158,6 +189,7 @@ public class PlaybackService extends Service {
           if (player != candidate) return;
           if (state == Player.STATE_READY || state == Player.STATE_ENDED) {
             ready = true;
+            metadata();
             if (state == Player.STATE_ENDED) ended = true;
             publish(null);
           }
@@ -206,6 +238,7 @@ public class PlaybackService extends Service {
     publish(null);
   }
 
+  public void pauseForSpeech(){pause();}
   private void pause() {
     // A seek can buffer while playWhenReady is still true. Pause must also
     // cancel that pending playback when audio focus/headphones are lost.
@@ -216,6 +249,19 @@ public class PlaybackService extends Service {
   public void action(String action, PluginCall call) {
     try {
       switch (action) {
+        case "info":
+          title=call.getString("title","Savi");
+          org.json.JSONArray starts=call.getArray("lineStartsMs",new JSArray());
+          java.util.ArrayList<Long> clean=new java.util.ArrayList<>();
+          for(int n=0;n<Math.min(starts.length(),10000);n++) {
+            double value=starts.optDouble(n,-1);
+            if(Double.isFinite(value)&&value>=0)clean.add((long)value);
+          }
+          lineStarts=clean.stream().distinct().sorted().mapToLong(Long::longValue).toArray();
+          metadata();updateNotification();
+          break;
+        case "next":navigate(true);break;
+        case "previous":navigate(false);break;
         case "play":
           play();
           break;
@@ -262,13 +308,17 @@ public class PlaybackService extends Service {
     data.put("ready", ready);
     if (error != null) data.put("error", error);
     if (events != null) events.accept(data);
+    boolean playing=player!=null&&ready&&player.isPlaying();
+    if(playing!=notifiedPlaying){notifiedPlaying=playing;updateNotification();}
     if (session != null) {
       session.setPlaybackState(
           new PlaybackState.Builder()
               .setActions(
                   PlaybackState.ACTION_PLAY
                       | PlaybackState.ACTION_PAUSE
-                      | PlaybackState.ACTION_PLAY_PAUSE)
+                      | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_SEEK_TO
+                      | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS
+                      | PlaybackState.ACTION_FAST_FORWARD | PlaybackState.ACTION_REWIND)
               .setState(
                   player != null && ready && player.isPlaying()
                       ? PlaybackState.STATE_PLAYING
@@ -291,7 +341,11 @@ public class PlaybackService extends Service {
 
   @Override
   public int onStartCommand(Intent intent, int flags, int startId) {
-    if (intent != null && "pause".equals(intent.getAction())) pause();
+    if(intent!=null) {
+      String action=intent.getAction();
+      if("pause".equals(action))pause();else if("play".equals(action))play();
+      else if("next".equals(action))navigate(true);else if("previous".equals(action))navigate(false);
+    }
     return START_NOT_STICKY;
   }
 

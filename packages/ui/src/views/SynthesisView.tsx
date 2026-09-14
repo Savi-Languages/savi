@@ -1,13 +1,20 @@
-import { useCallback, useEffect, useState } from "react";
+import type { LibraryEpisode } from "../lib/driveLibrary";
+import { studyEpisode } from "../lib/episodeStudy";
+import { existingRecap,canBuildLocalRecap,buildLocalRecap } from "../lib/recapSource";
+import {api as cloudApi} from "../lib/instances";
+import {resolveSidecar} from "../lib/audioSource";
+import {recapPlan} from "../lib/recapPlan";
+import { PlaybackElement } from "../lib/playbackElement";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { trackAnalyticsEvent } from "../lib/analytics";
 import { ApiError, describeError } from "../lib/api";
 import { useFakeProgress } from "../lib/fakeProgress";
 import { FakeProgressBar } from "./FakeProgressBar";
 import { daemonApi as api, drainSoon, queue } from "../lib/instances";
-import type { EpisodeSummary, SynthesisEntry, SynthesisReport } from "../lib/types";
+import type { SynthesisEntry, SynthesisReport } from "../lib/types";
 
 interface Props {
-  episode: EpisodeSummary;
+  episode: LibraryEpisode;
   onBack(): void;
 }
 
@@ -26,58 +33,52 @@ export default function SynthesisView({ episode, onBack }: Props) {
   const [recapNotice, setRecapNotice] = useState<string | null>(null);
   const recapProgress = useFakeProgress(recapBusy, 12000);
 
+  const loadGeneration=useRef(0);
   const load = useCallback(() => {
+    const generation=++loadGeneration.current;
     setError(null);
     setReport(null);
-    api
-      .getSynthesis(episode.id)
-      .then(setReport)
-      .catch((e: unknown) => setError(describeError(e)));
-  }, [episode.id]);
+    studyEpisode(episode)
+      .then(r=>{if(generation===loadGeneration.current)setReport(r.synthesis);})
+      .catch((e: unknown) => {if(generation===loadGeneration.current)setError(describeError(e));});
+  }, [episode]);
 
-  useEffect(load, [load]);
+  useEffect(()=>{load();return ()=>{loadGeneration.current++;};}, [load]);
 
-  // A reel may already exist from a previous visit — probe and show it
-  // immediately. The token rides the URL, so a plain HEAD works; 404 just
-  // means "not built yet" and any failure leaves the build button up.
   useEffect(() => {
-    let cancelled = false;
-    fetch(api.recapAudioUrl(episode.id), { method: "HEAD" })
-      .then((res) => {
-        if (!cancelled && res.ok) {
-          // prev ?? — a build finishing before a slow probe wins (keeps its
-          // fresh word list instead of clobbering it with the bare probe).
-          setRecap((prev) => prev ?? { src: api.recapAudioUrl(episode.id), words: null });
-        }
-      })
-      .catch(() => {
-        // Daemon unreachable — same as "no reel yet".
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [episode.id]);
+    let cancelled=false;
+    let revoke:(()=>void)|undefined;
+    existingRecap(episode).then(r=>{
+      if(cancelled){r?.revoke?.();return;}
+      revoke=r?.revoke;
+      if(r)setRecap(prev=>prev??{src:r.url,words:null});
+    }).catch(()=>{});
+    return ()=>{cancelled=true;revoke?.();};
+  },[episode]);
 
-  const buildRecap = () => {
-    setRecapBusy(true);
-    setRecapNotice(null);
-    api
-      .buildRecap(episode.id)
-      .then((res) => {
-        // Cache-bust so a rebuilt reel isn't masked by the old cached m4a.
-        const base = api.recapAudioUrl(episode.id);
-        const src = `${base}${base.includes("?") ? "&" : "?"}b=${Date.now()}`;
-        setRecap({ src, words: res.words });
-        trackAnalyticsEvent({ event: "recap_built", properties: { word_count: res.words.length } });
-      })
-      .catch((e: unknown) => {
-        if (e instanceof ApiError && e.status === 400) {
-          setRecapNotice("No words to recap yet — listen a bit more first.");
-        } else {
-          setRecapNotice(e instanceof Error ? e.message : String(e));
-        }
-      })
-      .finally(() => setRecapBusy(false));
+  const buildRecap = async () => {
+    if(recapBusy)return;
+    setRecapBusy(true);setRecapNotice(null);
+    try {
+      let wordCount=0;
+      if(episode.source==='daemon') {
+        const result=await api.buildRecap(episode.id);
+        wordCount=result.words.length;
+        const base=api.recapAudioUrl(episode.id);
+        setRecap({src:`${base}${base.includes('?')?'&':'?'}b=${Date.now()}`,words:result.words});
+      } else {
+        if(!canBuildLocalRecap())throw Error('Open this recording in the native Savi app to build a recap.');
+        const [analysis,sidecar]=await Promise.all([studyEpisode(episode),resolveSidecar(episode)]);
+        const knowledge=await cloudApi.wordsReport(analysis.synthesis.lang);
+        const plan=recapPlan(analysis.synthesis,knowledge,sidecar);
+        wordCount=plan.words.length;
+        const result=await buildLocalRecap(episode,plan.segments);
+        setRecap({src:result.url,words:plan.words});
+      }
+      trackAnalyticsEvent({event:'recap_built',properties:{word_count:wordCount}});
+    } catch(e) {
+      setRecapNotice(e instanceof ApiError&&e.status===400?'No words to recap yet — listen a bit more first.':describeError(e));
+    } finally {setRecapBusy(false);}
   };
 
   const markKnown = (entry: SynthesisEntry) => {
@@ -133,7 +134,7 @@ export default function SynthesisView({ episode, onBack }: Props) {
             </h2>
             <div className="recap-card">
               {recap !== null && (
-                <audio className="recap-audio" controls preload="metadata" src={recap.src} />
+                <PlaybackElement className="recap-audio" controls preload="metadata" src={recap.src} />
               )}
               {recap !== null && recap.words !== null && recap.words.length > 0 && (
                 <p className="recap-words">{recap.words.join(" · ")}</p>

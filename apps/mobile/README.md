@@ -65,7 +65,8 @@ certificate, suitable for development installs rather than a store release.
   account-scoped native cache files. Transcripts/library/API reads are cached;
   offline activity uses the existing idempotent outbox. Explicit AI calls need
   a connection. Previously loaded/generated card details can reopen offline.
-- Saved media is a disposable cache. OS eviction requires a fresh download.
+- Played media uses an evictable cache. Explicit episode downloads persist in
+  app storage until removed; changed Drive revisions download fresh copies.
   Recordings must first be synced from desktop using the existing Drive setup.
   Desktop capture and local AnkiConnect stay on desktop.
 - iOS required-reason API declarations cover app-only preferences and file
@@ -75,7 +76,8 @@ certificate, suitable for development installs rather than a store release.
 
 See [acceptance plan](../../docs/mobile/PLAN.md) and [QA report](../../docs/mobile/QA.md)
 for exact tested and remaining boundaries. Cloud study endpoints are additive
-but must land/deploy before public mobile dictionary/card support is available.
+include dictionary/card support deployed with Reading on September 14. The newer
+`POST /v2/study/episode` still requires a separate rollout for synced episode analysis.
 
 ## Emulator handoff on this Mac
 

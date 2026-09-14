@@ -1,8 +1,21 @@
+import ReviewView from '../../../packages/ui/src/views/ReviewView';
+import {configureRecapHost} from '../../../packages/ui/src/lib/recapSource';
+import PlayerView from '../../../packages/ui/src/views/PlayerView';
+import SynthesisView from '../../../packages/ui/src/views/SynthesisView';
+import type {LibraryEpisode} from '../../../packages/ui/src/lib/driveLibrary';
+import {configureFileExport} from '../../../packages/ui/src/lib/fileExport';
+import {nativeFileExport} from './nativeFileExport';
+configureFileExport(nativeFileExport);
+import {configureSpeechHost} from '../../../packages/ui/src/lib/speech';
+import {nativeSpeech} from './nativeSpeech';
+configureSpeechHost(nativeSpeech);
 // Development-only entry: real shared components, in-memory sample API responses.
 // Never imports App/AuthGate, calls AI, or writes the learner's actual history.
 import { createRoot } from "react-dom/client";
 import { useState, useEffect } from "react";
 import "./style.css";
+import {registerPlugin,Capacitor} from "@capacitor/core";
+import {materializeAudio} from "./materializeAudio";
 import { nativeAudio } from "./nativeAudio";
 import { configurePlaybackElement } from "../../../packages/ui/src/lib/playbackElement";
 configurePlaybackElement(nativeAudio);
@@ -100,6 +113,15 @@ const identityKey = (await identitySettingKey("sample-targets")).split(".")[1];
 const sampleFetch: typeof fetch = async (input, init) => {
   const path = new URL(String(input), location.origin).pathname;
   const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+  if(path==='/v2/study/episode')return respond({
+    annotated:{lang:'ja',lines:[{index:0,flagLemmas:['秩序'],tokens:[{text:'秩序',lemma:'秩序',reading:'ちつじょ',bucket:'word_box'},{text:'を守る。',lemma:null}]}]},
+    synthesis:{episodeId:'sample-synced',lang:'ja',reportableTokens:2,knownTokens:1,new:[],wordBox:[{lemma:'秩序',reading:'ちつじょ',pos:'noun',bucket:'word_box',occurrences:1,lineIndexes:[0]}]},
+  });
+  if(path==='/v2/words/ja/report')return respond({lang:'ja',new:[],wordBox:[]});
+  if(path==='/v2/review/ja/session')return respond({cards:[{lemma:'秩序',direction:new URL(String(input),location.origin).searchParams.get('mode')??'comprehension',urgency:1,senses:[{senseKey:'order',gloss:'order; discipline',generated:false,urgency:1,retrievability:0.5}],context:{surface:'秩序',source:'episode:sample-ep2:line:0',atMs:1}}],backlogSize:1,throughputPerDay:1,generatedAt:Date.now()});
+  if(path==='/v2/reviews'||path==='/v2/review/rate'||path==='/v2/encounters'||path==='/v2/heard-text')return respond({ok:true});
+  if(path==='/v2/events')return respond({acceptedEncounters:body.encounters?.length??0,acceptedActions:body.actions?.length??0,acceptedReviews:body.reviews?.length??0});
+  if(path==='/v2/words/mark-known')return respond({ok:true});
   if (path === "/v2/settings")
     return respond({
       settings: {
@@ -267,6 +289,7 @@ const sampleFetch: typeof fetch = async (input, init) => {
       ],
       entries: [
         {
+          kanji: ["秩序"],
           readings: ["ちつじょ"],
           senses: [
             {
@@ -323,7 +346,7 @@ configureHostAudio({
         startMs: 2000,
         endMs: 5000,
         sourceStartMs: 852000,
-        text: line,
+        text: "秩序を守る。",
       },
     ],
   }),
@@ -333,6 +356,20 @@ daemonApi.setBaseUrl(location.origin);
 api.setToken("dev:mobile-qa");
 api.setFetchFn(sampleFetch);
 daemonApi.setFetchFn(sampleFetch);
+let qaRecapUrl:string|null=null;
+configureRecapHost({
+ existing:async()=>qaRecapUrl?{url:Capacitor.convertFileSrc(qaRecapUrl)}:null,
+ build:async(_episode,segments)=>{
+  const blobUrl=URL.createObjectURL(await(await fetch('/qa-audio.m4a')).blob());
+  const source=await materializeAudio(blobUrl);
+  try {
+   const media=registerPlugin<{buildReel(options:unknown):Promise<{url:string}>}>('SaviMedia');
+   const result=await media.buildReel({url:source.url,segments});
+   if(qaRecapUrl)await Filesystem.deleteFile({path:qaRecapUrl}).catch(()=>{});
+   qaRecapUrl=result.url;return {url:Capacitor.convertFileSrc(result.url)};
+  } finally {await source.dispose();URL.revokeObjectURL(blobUrl);}
+ }
+});
 function NativeChecks() {
   const [status, setStatus] = useState("");
   const [blobStatus, setBlobStatus] = useState("");
@@ -366,6 +403,67 @@ function NativeChecks() {
     element.load();
   }
 
+  async function testRecap() {
+    setBlobStatus("Building native recap…");
+    const blob=await(await fetch('/qa-fragmented-audio.m4a')).blob();
+    const blobUrl=URL.createObjectURL(blob);
+    let materialized:Awaited<ReturnType<typeof materializeAudio>>|undefined;
+    let resultUrl:string|undefined;
+    let player:HTMLAudioElement|undefined;
+    try {
+      materialized=await materializeAudio(blobUrl);
+      const plugin=registerPlugin<{buildReel(options:unknown):Promise<{url:string}>}>('SaviMedia');
+      const result=await plugin.buildReel({url:materialized.url,segments:[{startMs:12500,endMs:14500},{silenceMs:400},{startMs:12500,endMs:14500}]});
+      resultUrl=result.url;
+      player=nativeAudio(Capacitor.convertFileSrc(result.url));
+      await new Promise<void>((resolve,reject)=>{
+        const timeout=setTimeout(()=>reject(Error('Recap timed out')),15000);
+        player!.addEventListener('loadedmetadata',()=>{
+          if(Math.abs(player!.duration-4.4)>0.12){clearTimeout(timeout);reject(Error('Recap duration '+player!.duration));return;}
+          void player!.play().catch(reject);
+        },{once:true});
+        player!.addEventListener('ended',()=>{clearTimeout(timeout);resolve();},{once:true});
+        player!.addEventListener('error',()=>{clearTimeout(timeout);reject(Error('Recap decode'));},{once:true});
+        player!.load();
+      });
+      setBlobStatus('PASS: native recap exported and played');
+    } catch(e){setBlobStatus('FAIL: '+String(e));}
+    finally {
+      (player as any)?.dispose?.();await materialized?.dispose();URL.revokeObjectURL(blobUrl);
+      if(resultUrl)await Filesystem.deleteFile({path:resultUrl}).catch(()=>{});
+    }
+  }
+
+  async function testRemote() {
+    setBlobStatus('Checking native line controls…');
+    const audio=nativeAudio(new URL('/qa-audio.m4a',location.href).href) as HTMLAudioElement & {id:string;setMediaInfo:(info:unknown)=>void};
+    const plugin=registerPlugin<{next(o:{id:string}):Promise<void>;previous(o:{id:string}):Promise<void>}>('SaviPlayback');
+    const wait=async(position:number)=>{
+      // Setters update optimistically; let the native decoder finish its seek.
+      await new Promise(r=>setTimeout(r,200));
+      for(let n=0;n<80;n++){if(audio.readyState&&Math.abs(audio.currentTime-position)<0.15)return;await new Promise(r=>setTimeout(r,50));}
+      throw Error('Expected '+position+', got '+audio.currentTime);
+    };
+    try {
+      audio.setMediaInfo({title:'QA line navigation',lineStartsMs:[1000,3000,7000]});audio.load();await wait(0);
+      audio.currentTime=1;await wait(1);await plugin.next({id:audio.id});await wait(3);
+      audio.currentTime=3.3;await wait(3.3);await plugin.previous({id:audio.id});await wait(1);
+      audio.currentTime=6;await wait(6);await plugin.previous({id:audio.id});await wait(3);
+      setBlobStatus('PASS: native line controls and seeking');
+    }catch(error){setBlobStatus('FAIL: '+String(error));}
+    finally{(audio as any).dispose?.();}
+  }
+  async function testSpeech() {
+    setBlobStatus('Checking installed speech…');
+    const plugin=registerPlugin<{voices():Promise<{voices:{lang:string}[]}>;speak(options:{text:string;lang:string}):Promise<void>}>('SaviSpeech');
+    try {
+      const result=await plugin.voices();
+      const voice=result.voices.find(v=>v.lang.startsWith('en'));
+      if(!voice){setBlobStatus('UNAVAILABLE: no installed English voice');return;}
+      await plugin.speak({text:'Savi native speech test.',lang:voice.lang});
+      setBlobStatus('PASS: native installed voice spoken');
+    }catch(error){setBlobStatus('FAIL: '+String(error));}
+  }
   async function testFragmented() {
     setBlobStatus("Checking fragmented capture…");
     const blob = await (await fetch("/qa-fragmented-audio.m4a")).blob();
@@ -485,6 +583,10 @@ function NativeChecks() {
       <h1>Native verification</h1>
       <button onClick={() => void testBlob()}>Test imported audio</button>
       <button onClick={() => void testFragmented()}>Test fragmented capture</button>
+      <button onClick={testRecap}>Test native recap export</button>
+      <button onClick={testRemote}>Test native line controls</button>
+      <button onClick={testSpeech}>Test native speech</button>
+      <button onClick={()=>void nativeFileExport({filename:'savi-qa-export.json',mime:'application/json',blob:new Blob(['{"fixture":true}'],{type:'application/json'})}).catch(e=>setBlobStatus(String(e)))}>Test native export</button>
       <p role="status">{blobStatus}</p>
       <p>Isolated synthetic QA. No personal account activity.</p>
       <button onClick={() => void check()}>Run native checks</button>
@@ -610,6 +712,11 @@ function ImportPreviewSample() {
     />
   );
 }
+const sampleEpisode={id:'sample-synced',title:'Synced episode QA',lang:'ja',source:'drive',lineCount:1,durationMs:30000,takeCount:1,captureId:'qa-only',drive:{audioFileId:'qa-only',sidecarFileId:'qa-only'}} as LibraryEpisode;
+function PlayerSample(){
+ const [synthesis,setSynthesis]=useState(false);
+ return synthesis?<SynthesisView episode={sampleEpisode} onBack={()=>setSynthesis(false)}/>:<PlayerView episode={sampleEpisode} onBack={()=>location.reload()} onSynthesis={()=>setSynthesis(true)}/>;
+}
 function QAShell() {
   const [tab, setTab] = useState("review");
   return (
@@ -624,14 +731,14 @@ function QAShell() {
         >
           reading
         </button>
-        {["review", "native", "import", "targets"].map((t) => (
+        {["review", "native", "import", "targets", "player", "SRS"].map((t) => (
           <button key={t} onClick={() => setTab(t)}>
             {t}
           </button>
         ))}
       </div>
       <AppShell route={{ page: "review" }}>
-        {tab === "native" ? (
+        {tab === "SRS" ? <ReviewView embedded/> : tab === "player" ? <PlayerSample/> : tab === "native" ? (
           <NativeChecks />
         ) : tab === "import" ? (
           <div className="p-3">

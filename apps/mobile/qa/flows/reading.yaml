@@ -21,7 +21,7 @@ appId: com.savilanguages.mobile.qa
 - extendedWaitUntil:
     visible: "0:07"
     timeout: 10000
-- assertVisible: "Continue to next sentence"
+- assertVisible: "Continue audio"
 - tapOn: "Reader settings"
 - scrollUntilVisible:
     element: "Warm night colors"
@@ -37,4 +37,4 @@ appId: com.savilanguages.mobile.qa
       - tapOn: "Reader settings"
       - pressKey: Back
       - assertNotVisible: "Close Reader settings"
-      - assertVisible: "Continue to next sentence"
+      - assertVisible: "Continue audio"

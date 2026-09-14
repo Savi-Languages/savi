@@ -1,0 +1,98 @@
+# Desktop to native parity audit
+
+Baseline: `6286555e`, September 14. This replaces the narrower install/login
+acceptance plan. A shared screen existing in source is not proof its phone
+actions or backend work. Each missing behavior needs regression and rendered
+Android/iOS acceptance. Reading changes are coordinated with its existing task.
+
+## Work plan
+
+1. Restore synced-episode learning: annotation, furigana, colors, dictionary,
+   flagging, synthesis and recap. Reuse the desktop analyzer and cloud knowledge.
+   Add authenticated read-only `POST /v2/study/episode` for bounded transcript
+   analysis; no schema changes or learning events during analysis. Flagging uses
+   the existing idempotent events API. Keep desktop routes compatible.
+2. Add visible native downloads/removal and refresh changed Drive content.
+   Downloads must remain account scoped and explicitly removable without
+   deleting originals. Check revision metadata, failed downloads and offline use.
+3. Audit and restore settings, native document/export flows, player controls,
+   media/target/review actions and accessible touch equivalents.
+4. Resolve local-resource features individually: takes, recap export, Anki,
+   capture and Reading alignment. A missing resource is not feature parity;
+   document exactly what must be supplied or connected, without dummy success.
+5. Run isolated full-feature fixtures on both native platforms, then authorized
+   live checks without fabricated learning. Rebuild/install, update PR and
+   record any deployment/hardware blockers separately.
+
+## Current implementation milestone
+
+Version 0.62.0 adds native downloads/removal, revision-aware caching, shared cloud
+transcript analysis, furigana/colors/dictionary/flagging, synthesis and local
+recap assembly, native speech, SRS original-audio clips, touch replay, remote
+sentence controls/metadata, and native JSON sharing. Consent restore failures
+now have a retry state. These replace the initial missing implementations below;
+the inventory deliberately retains the baseline to show what changed.
+
+Current evidence: 752 shared UI tests, 24 native TypeScript tests, all host type
+checks, 5 cloud analysis integration tests, 5 daemon synthesis tests, Android
+JUnit/lint, and both native builds pass. Actual native reading/intensive/theme,
+recap generation/playback, installed-voice speech and line controls pass on both
+platforms. Native iOS Reading export saved a valid 9,538-byte JSON through Files.
+Android SRS comprehension/production/grade/summary passes with isolated fixtures.
+Broader native action acceptance and live cross-device Reading are still active.
+
+Production Reading and dictionary authenticated reads returned 200 on the
+September 14 e6dba3bf deployment, performed by the separately authorized Reading
+task. `/v2/study/episode` is newer and remains undeployed. No full parity claim.
+
+## Baseline inventory
+
+| Desktop capability / source | Native state at audit | Required acceptance |
+|---|---|---|
+| Email login, sign out, refresh, consent / AuthGate | Shared; login/restart verified | Offline expiry and account switch |
+| Shows, episodes, posters, language filter / RelistenPage, EpisodeList | Shared Drive library | Refresh and changed recordings |
+| Unsynced local recordings / showLibrary | Not available | Requires original source transfer/access |
+| Download and remove offline copy / EpisodeList | Missing for native Drive | Persistent files, visible state, removal |
+| Episode deletion / EpisodeList | Shared Drive trash | Isolated confirmation/recovery |
+| Play, pause, resume, seek, rate / PlayerView | Native verified | Full touch and remote-control suite |
+| Condensed playback, line replay, repeat, sleep / PlayerView | Shared/native | Each control and background boundary |
+| Transcript furigana / PlayerView | Hidden on synced episodes | Same analyzer, exact surface text |
+| Knowledge colors / PlayerView | Hidden on synced episodes | Same account buckets |
+| Dictionary taps / PlayerView | Disabled on synced episodes | Definition, dismiss, race/error states |
+| Flag line / PlayerView | Silent no-op on synced episodes | Durable idempotent cloud actions |
+| Synthesis, coverage, new words, word box, mark known | Hidden on synced episodes | Same pure projection, no exposure on read |
+| Build/play/rebuild recap / SynthesisView | Daemon only | Synced existing recap and native clip reel |
+| Takes: preview, reorder, enable, rebuild, delete | Raw takes not synced | Original take access and real rebuild |
+| Prepare targets, target controls / TargetWordsPanel | Shared | Live contract + native rendered flow |
+| Immersion scene search/listen/watch/explore | Shared | All actions, missing source and native audio |
+| Watching Review selection, known, remembered, discovery | Shared, partly verified | Complete isolated action matrix |
+| Rich cards, dictionary, pitch, RTK, screenshot, unknowns | Shared, partly verified | Backend deployment + all native actions |
+| Teaching preferences, explicit AI, regenerate | Shared, verified fixtures | Real backend availability |
+| SRS review queue, answer/rate/directions | Shared | Complete native fixture flow |
+| Media TV/movie search, subtitles, simulation | Shared | Picker, search and error flows |
+| Netflix CSV, match, preview, runtime, dedupe | Android picker verified | iOS picker and full synthetic import |
+| Reading library, imports, edit, audio, study, export | Separate parity work | Integrate and verify both devices |
+| Reading local alignment/transcription | Desktop runtime only | Reading task owns implementation |
+| Stats time, sources, coverage, word list, details | Shared | All tabs, filters and navigation |
+| Learning language, gloss threshold, condensed playback | Shared | Saved and restored controls |
+| Deliberate-practice apps setting | Unnecessarily hidden | Roaming setting editable on phone |
+| Drive connect, sync preference, disconnect, restore | Shared; local restore needs daemon | OAuth and source-specific recovery |
+| API key settings | Shared | Native keyboard/masking/error states |
+| Sync now, queue counts, retry | Shared | Offline/account isolation |
+| Anki knowledge refresh, card export | Local AnkiConnect only | Real connected computer or mobile export |
+| Desktop ambient/capture and extension integration | No equivalent host | OS/source limits and source transfer |
+| Show window, tray, quit, launch lifecycle | Desktop shell specifics | Mobile app lifecycle/back controls |
+
+## Evidence and boundaries
+
+Cloud remains the authoritative learning store. Shared analysis must not add
+exposures, run AI or mutate history. Native downloads are disposable copies.
+The existing no-merge/no-production-deploy boundary is unchanged; prepare a
+concrete rollout only after code and tests are reviewable.
+
+The old blanket claim that Android cannot capture other apps is inaccurate:
+[Android playback capture](https://developer.android.com/media/platform/av-capture)
+requires a user-approved MediaProjection session and a source that permits
+capture. This cannot promise parity for every streaming source. Apple ReplayKit
+also needs its own platform-specific assessment. These constraints do not
+justify omitting portable learning features.
