@@ -1,5 +1,19 @@
 # Native mobile acceptance
 
+## Precise native Reading selection — 0.66.0
+
+Android and iOS selected 雨が止 across analyzer tokens, highlighted only those
+characters, then selected 雨 and resolved its dictionary meaning. Dialog content
+insets were visually checked. Android accessibility includes the disclosure
+arrow; the flow matches its label suffix. One rerun hit an emulator System UI
+ANR; after a non-wiping emulator restart the complete flow passed.
+
+Thirteen focused shared tests, 37 mobile tests and all host typechecks passed.
+Normal Android/iOS installs preserved signed-in sessions. Normal and QA native
+builds and the signed development IPA passed. The declared iOS minimum now
+matches the official Whisper binary at 16.4; the built IPA confirms 16.4.
+
+
 ## Native offline dictionary milestone — 0.65.0
 
 Both native platforms installed the verified 8.8 MB JMdict dictionary, resolved
