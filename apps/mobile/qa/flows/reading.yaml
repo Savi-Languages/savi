@@ -11,13 +11,7 @@ appId: com.savilanguages.mobile.qa
     timeout: 15000
 - tapOn: "(?s).*雨上がりの散歩.*"
 - assertVisible: "Play"
-- tapOn: "Reader settings"
-- scrollUntilVisible:
-    element: "Pause after each sentence"
-    direction: DOWN
-    centerElement: true
-- tapOn: "Pause after each sentence"
-- tapOn: "Close Reader settings"
+- tapOn: "Sentence mode"
 - tapOn: "Play"
 - extendedWaitUntil:
     visible: "Continue to next sentence"

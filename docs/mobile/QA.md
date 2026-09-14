@@ -1,8 +1,8 @@
 # Native mobile acceptance — 0.61.0
 
 Tested September 13–14, 2026 in `codex/native-mobile`. This branch integrates the
-Reading work (PR60), Spotify app changes (PR59), and visible AI-generation action
-(PR58). It does not merge or deploy those PRs. The normal native app uses the
+Reading work (PR 60), Spotify app changes (PR 59), and visible AI-generation action
+(PR 58). It does not merge or deploy those PRs. The normal native app uses the
 existing Savi cloud and Supabase account. A separately identified QA app supplies
 synthetic local records and audio; it cannot write the personal cloud account.
 
@@ -37,7 +37,7 @@ claims that desktop-only tools ran on a phone.
 
 ## Native rendered acceptance
 
-Hardware used: iPhone 17e Simulator / iOS 26.5, Pixel 6 emulator / Android API36, plus
+Hardware used: iPhone 17e Simulator / iOS 26.5, Pixel 6 emulator / Android API 36, plus
 an isolated Android emulator configured to 320 logical pixels wide. No physical
 phone acceptance is claimed.
 
@@ -54,7 +54,7 @@ phone acceptance is claimed.
 | Rotation | Landscape renders and returns to portrait on both platforms; `/tmp/savi-final-ios-timers.log`, `/tmp/savi-final-android3.log` |
 | Background deadlines on both platforms | After Home and 12s in background: dynamic boundary stops at 12.0s; native sleep stops near 10s; `/tmp/savi-native-ios-background-final.log`, `/tmp/savi-native-android-sleep-fixed2.log` (Android boundary in `/tmp/savi-native-android-background-final.log`) |
 
-Selected rendered evidence: [Android320px reader](screenshots/android-reader-320.png),
+Selected rendered evidence: [Android 320px reader](screenshots/android-reader-320.png),
 [iOS reader](screenshots/ios-reader.png),
 [iOS teaching preferences](screenshots/ios-teaching-preferences.png).
 
@@ -83,7 +83,7 @@ establish background deadline behavior.
   physical-screen-off acceptance is still required.
 - Kept authenticated children mounted during token refresh and surfaced restore
   failures with retry. Native caches and queued activity remain account-scoped.
-- Used a compact Next label at320px so the reader continuation control does not
+- Used a compact Next label at 320px so the reader continuation control does not
   clip its text; its full accessibility label is unchanged.
 - Corrected automation that scrolled away from the preferences success message,
   or looked for transient Pause after a short sentence had already ended.
@@ -105,7 +105,7 @@ establish background deadline behavior.
 - A later user-input check found Android sign-in keyboard/ANR trouble in the
   2GB emulator. Parent-task trace identified IME animation under severe guest
   memory/CPU pressure and other system-app ANRs. The parent task corrected hardware/soft-IME settings and increased guest RAM
-  to3GB, with no subsequent ANR observed in its check. The emulator is reserved
+  to 3GB, with no subsequent ANR observed in its check. The emulator is reserved
   for the user; actual typing and sign-in acceptance remain open.
 - Additional Reading visual QA is in progress in the Reading task; integrated
   reader visual acceptance stays open until its focused followup commits land.
@@ -118,7 +118,7 @@ establish background deadline behavior.
   August 31, 2027). That profile contains one device and **does not include the
   currently listed Khalifa iPhone 13 Pro**. The phone is unavailable. Its device
   provisioning must be updated when connected before installation; this is not
-  an installable-on-any-iPhone or AppStore artifact. No registration, agreements
+  an installable-on-any-iPhone or App Store artifact. No registration, agreements
   or provisioning changes were made. Store release/disclosures remain undone.
 - The desktop capture was active during this work. No installed desktop app,
   daemon or extension was replaced/restarted to test the combined artifact.
