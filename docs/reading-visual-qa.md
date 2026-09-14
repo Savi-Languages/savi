@@ -5,7 +5,7 @@ The shared reader was exercised in the local QA app, with the public Ondoku read
 ## Fixes from the visual audit
 
 - Chapter headings now sit above passages instead of competing with the first sentence for width.
-- Short passages use compact, stable play/bookmark controls. Touch users can access them without hover, and hover no longer moves the text.
+- Passages have one stable touch handle. It opens sentence play/bookmark/study actions; tapping a word opens the meaning sheet. Text no longer changes width on hover.
 - Replay actions have readable labels; sentence-by-sentence mode is available beside the player. The header uses less vertical space, especially in landscape.
 - Contents has a visible Go action and rejects empty, fractional and out-of-range passage numbers.
 - Imported text remains tappable when evidence contains no lexical annotations. This fallback preserves the original text and does not invent knowledge status or audio timing.
@@ -26,7 +26,7 @@ The silent QA import was archived and replaced with a 13.090-second, four-passag
 | Feature | Evidence from this audit |
 | --- | --- |
 | Reader layout, wrapping, chapter hierarchy, passage controls | Live episode screenshots plus phone, landscape, tablet and desktop screenshot review |
-| Read/Listen modes, independent position, page navigation and resume | Browser interaction checks, including reopening persisted progress |
+| Read/Listen modes, independent position, continuous scrolling and resume | Browser interaction checks, including reopening persisted progress |
 | Contents, bookmarks, chapter navigation and passage Go | Browser checks, invalid-input regression, original short-story navigation |
 | Play/pause, previous/current replay, back 10 seconds, half-speed replay | Browser interaction checks; half speed restores the chosen 1.5× rate after replay |
 | Sentence pause/Continue | Browser timing checks; replacement podcast decoded-signal and sentence-boundary regression |
@@ -86,3 +86,19 @@ SAVI_READING_EPISODE_AUDIO="$PWD/.test-runtime/reading/episode-example/paris-tri
 SAVI_READING_EPISODE_TRANSCRIPT="$PWD/.test-runtime/reading/episode-example/paris-trip.json" \
 pnpm --filter @savi/web exec playwright test reading-episode.spec.ts
 ```
+
+
+## Follow-up after the user rejected the initial parity claim
+
+The earlier passing checks did not establish Ondoku-level usability. A new side-by-side inspection drove the following changes:
+
+- Continuous passage loading replaces 24-passage pagination. Distant jumps render nearby passages; loading earlier text preserves the viewport. Long-book QA imports 400 sections and checks distant navigation without rendering the entire book.
+- A compact header and Japanese serif text replace the transcript-style hierarchy. Each passage has one handle; playback/bookmark actions live in the sentence sheet. Book covers retain full titles instead of cutting at ten characters.
+- Intensive pause exposes Replay / Continue / Study. A failing unit regression proved adjoining boundaries previously selected the following sentence. The player now retains the just-heard sentence for highlighting, replay and study.
+- Partial word timing no longer disables lookup for the rest of the sentence. Untimed words remain untimed.
+- The meaning sheet sits at the bottom on phones, shows definitions before utilities, and keeps primary study actions fixed while its body scrolls. Extra kanji and AI sections expand on demand.
+- Settings group display and listening choices and move source attribution into an expandable section.
+
+Verification during this follow-up: 90 browser checks across six layouts; then 42 focused checks including distant reading jumps and both first/second sentence study using the actual Paris-trip recording; then 39 dictionary/resume/replay checks on narrow Chromium, iPhone WebKit and landscape after the sheet redesign. Eleven focused player/token tests and shared UI type checking passed. Live CUA inspection covered the updated library, reader, episode pause controls and dictionary on a 390px screen. Counts describe these runs, not a claim that native/production parity is complete.
+
+Final follow-up validation: 48 browser checks passed across six layouts after style consolidation (six opt-in audio replacements skipped in that run), followed by 36/36 with the audio-replacement fixture enabled and expanded kanji/example coverage. Shared UI and web type checks plus the production web/service-worker build passed. The live public Reading endpoint was rechecked and still returned HTTP 404. That response, native integration, physical audio output, and real authenticated cloud synchronization are not covered by the synthetic UI pass.
