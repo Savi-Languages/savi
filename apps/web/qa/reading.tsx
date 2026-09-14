@@ -51,6 +51,11 @@ let records: ReadingRecord[] = JSON.parse(
 let settings: Record<string, { value: unknown; updatedAtMs: number }> =
   JSON.parse(localStorage.getItem("savi.qa.reading.settings") ?? "{}");
 const items: unknown[] = [];
+const dictionarySamples: Record<string, { reading: string; gloss: string; pos: string }> = {
+  雨: { reading: "あめ", gloss: "rain", pos: "noun" },
+  猫: { reading: "ねこ", gloss: "cat", pos: "noun" },
+  ありがとう: { reading: "ありがとう", gloss: "thank you", pos: "expression" },
+};
 const respond = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
     status,
@@ -129,29 +134,40 @@ const sampleFetch: typeof fetch = async (input, init) => {
     }
     return respond(record);
   }
-  if (path.startsWith("/v2/dict/"))
+  if (path.startsWith("/v2/dict/")) {
+    const term = decodeURIComponent(path.split("/").pop()!);
+    const sample = dictionarySamples[term];
     return respond({
       lang: "ja",
-      term: "雨",
-      entries: [
+      term,
+      entries: sample ? [
         {
-          kanji: ["雨"],
-          readings: ["あめ"],
-          senses: [{ pos: ["noun"], glosses: ["rain"] }],
+          kanji: [term],
+          readings: [sample.reading],
+          senses: [{ pos: [sample.pos], glosses: [sample.gloss] }],
         },
-      ],
+      ] : [],
     });
-  if (path === "/v2/review/card")
+  }
+  if (path === "/v2/review/card") {
+    const sample = dictionarySamples[body.term ?? ""];
     return respond({
-      html: '<div class="reading">あめ</div><div class="section"><div class="section-title">Dictionary</div><span class="gloss">Rain.</span></div>',
+      html: sample ? `<div class="reading">${sample.reading}</div><div class="section"><div class="section-title">Dictionary</div><span class="gloss">${sample.gloss}</span></div>` : '<p>QA preview: no dictionary sample or live AI service for this word.</p>',
       enriched: body.enrich === true,
       source: "savi",
       media: {},
       prompt: "Synthetic prompt",
       instructions: "",
     });
-  if (path === "/v2/ai/translate")
-    return respond({ text: "The rain stopped.", provider: "fixture" });
+  }
+  if (path === "/v2/ai/translate") {
+    const translations: Record<string, string> = {
+      "雨が止んだ。": "The rain stopped.",
+      "ありがとうございます！ よろしくお願いします": "Thank you! I look forward to working with you.",
+    };
+    const translation = translations[body.text];
+    return translation ? respond({ text: translation, provider: "fixture" }) : respond({error: "QA preview: no translation sample for this passage. Live AI is disabled."}, 503);
+  }
   if (path === "/v2/watch-review" && method === "POST") {
     const item = { ...body, id: "fixture-saved", state: "bookmark" };
     items.push(item);
