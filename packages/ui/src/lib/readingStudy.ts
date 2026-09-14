@@ -33,7 +33,10 @@ export function readingTokens(
   words: ReadingWord[] | undefined,
   evidence: ReadingToken[] | undefined,
 ): ReadingToken[] {
-  if (evidence?.some((t) => t.lemma) && evidence.map((t) => t.text).join("") === text) {
+  if (
+    evidence?.some((t) => t.lemma) &&
+    evidence.map((t) => t.text).join("") === text
+  ) {
     let wordCursor = 0;
     const spans = (words ?? []).flatMap((word) => {
       const start = text.indexOf(word.text, wordCursor);
@@ -42,31 +45,34 @@ export function readingTokens(
       return [{ ...word, start, end: wordCursor }];
     });
     let cursor = 0;
-    return evidence.map((token) => {
+    return evidence.flatMap((token) => {
       const start = cursor;
       cursor += token.text.length;
       const matched = spans.filter((w) => w.start >= start && w.end <= cursor);
+      if (!token.lemma) return readingTokens(token.text, matched, undefined);
       const complete =
         matched.length > 0 &&
         matched.map((w) => w.text).join("") === token.text;
       const first = matched[0],
         last = matched[matched.length - 1];
-      return {
-        ...token,
-        ...(complete
-          ? {
-              reading:
-                matched.length === 1
-                  ? (first.reading ?? token.reading)
-                  : token.reading,
-              ...(matched.every(
-                (w) => w.startMs !== undefined && w.endMs !== undefined,
-              )
-                ? { startMs: first.startMs, endMs: last.endMs }
-                : {}),
-            }
-          : {}),
-      };
+      return [
+        {
+          ...token,
+          ...(complete
+            ? {
+                reading:
+                  matched.length === 1
+                    ? (first.reading ?? token.reading)
+                    : token.reading,
+                ...(matched.every(
+                  (w) => w.startMs !== undefined && w.endMs !== undefined,
+                )
+                  ? { startMs: first.startMs, endMs: last.endMs }
+                  : {}),
+              }
+            : {}),
+        },
+      ];
     });
   }
   if (words?.length) {
@@ -75,13 +81,17 @@ export function readingTokens(
     for (const word of words) {
       const at = text.indexOf(word.text, cursor);
       if (at < 0) continue;
-      if (at > cursor) out.push({ text: text.slice(cursor, at) });
+      if (at > cursor) out.push(...segmentReadingText(text.slice(cursor, at)));
       out.push({ ...word, lemma: word.text });
       cursor = at + word.text.length;
     }
-    if (cursor < text.length) out.push({ text: text.slice(cursor) });
+    if (cursor < text.length)
+      out.push(...segmentReadingText(text.slice(cursor)));
     return out;
   }
+  return segmentReadingText(text);
+}
+function segmentReadingText(text: string): ReadingToken[] {
   // Word boundaries are only a lookup fallback, never knowledge or alignment evidence.
   const Segmenter = (
     Intl as unknown as {
