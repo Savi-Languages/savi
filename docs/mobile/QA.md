@@ -99,7 +99,7 @@ establish background deadline behavior.
   Capacitor getDouble ignores JSON Long values; deadline decoding now accepts
   finite Numbers and preserves large timestamps.
 - Avoided unchanged position updates from paused Android playback. A
-  [MediaPlayer-managed wake lock](https://developer.android.com/media/platform/mediaplayer/background)
+  [Media3 local wake lock](https://developer.android.com/media/media3/exoplayer/hello-world)
   keeps the CPU available only while playing for native boundaries/deadlines;
   physical-screen-off acceptance is still required.
 - Kept authenticated children mounted during token refresh and surfaced restore
@@ -117,19 +117,20 @@ establish background deadline behavior.
 - iOS native CSV selection remains unverified; Android native selection and the
   shared preview UI passed. Native JSON export and long imported-document
   performance still need device acceptance.
-- **Live account sync is unverified.** The normal apps are installed for the user
-  to sign in. No credentials were copied and no synthetic activity was written
-  to the personal account. Real authenticated Drive downloads, cross-device
-  changes and token refresh across prolonged offline periods still need a live
-  signed-in run.
-- The public cloud was 0.60.0 at inspection. New authenticated study/Reading
-  endpoints must be merged/deployed before the public apps can use them. Fixture
-  success is not production endpoint verification.
-- A later user-input check found Android sign-in keyboard/ANR trouble in the
-  2GB emulator. Parent-task trace identified IME animation under severe guest
-  memory/CPU pressure and other system-app ANRs. The parent task corrected hardware/soft-IME settings and increased guest RAM
-  to 3GB, with no subsequent ANR observed in its check. The emulator is reserved
-  for the user; actual typing and sign-in acceptance remain open.
+- Authorized sign-in passed on Android emulator 5554 and iPhone 17e. Both
+  loaded the real 15-show library; native Drive downloads and transcript loading
+  passed. Android also loaded Review (52 episodes / 47 ready items), Settings
+  and Stats. Today's Stats remained empty and the local learning-event queue
+  remained zero. Review's existing auto-discovery preference triggered a scan;
+  its final quota remained 0/10 used, with no grading or fabricated listening.
+- Authenticated GET and POST `/v2/reading` returned 404 on the public service.
+  The Reading task owns the backend rollout; no cloud deployment was performed
+  from this task. The integrated UI now distinguishes unavailable Reading sync
+  from an empty collection. Cross-device Reading writes and prolonged offline
+  token refresh remain unverified.
+- Android sign-in passed with the corrected 3 GB emulator configuration. The
+  user explicitly authorized using emulator 5554 for this signed-in QA run;
+  its normal-app session and data were preserved during APK replacement.
 - Headphones, real incoming-call interruptions, OS eviction, long background
   sessions and physical-phone battery behavior remain device acceptance work.
 - Imported Reading audio is a local disposable native playback copy; desktop
@@ -143,3 +144,26 @@ establish background deadline behavior.
   or provisioning changes were made. Store release/disclosures remain undone.
 - The desktop capture was active during this work. No installed desktop app,
   daemon or extension was replaced/restarted to test the combined artifact.
+
+## Authenticated fragmented-recording regression (September 14)
+
+A real Drive recording downloaded successfully but Android framework MediaPlayer
+failed with no duration / not seekable and a decode error. Its AAC-LC payload
+was nonsilent (-24.3 dBFS mean, -8.1 dBFS peak); the container uses the daemon's
+`+cmaf` / two-second fragments with a trailing `mfra` index. Desktop capture and
+Drive originals were left untouched.
+
+Android now uses Media3 ExoPlayer 1.11.0 inside the existing foreground service,
+with the existing media session, audio focus, native boundaries and sleep timer.
+Only canonical files within the app sandbox are accepted. Each load owns a
+fresh player and ignores stale callbacks. Initial seek completes before ready;
+pausing also cancels a pending play while a seek buffers.
+
+The synthetic `qa-fragmented-audio.m4a` is the existing spoken QA asset remuxed
+with `ffmpeg -i qa-audio.m4a -c:a copy -movflags +cmaf -frag_duration 2000000
+qa-fragmented-audio.m4a`. It contains no personal media. The new native flow
+checks a 12.5-second initial seek, stopping at 14.5 seconds, a second seek to
+21.5 seconds, and stopping at 23.5 seconds, plus the complete recording duration.
+It failed on the old engine (`/tmp/savi-native-cmaf-baseline.log`) and passed on
+Media3 (`/tmp/savi-native-cmaf-media3.log`). Unfragmented imported audio and the
+native reader/study flow also passed (`/tmp/savi-native-media3-regression.log`).
