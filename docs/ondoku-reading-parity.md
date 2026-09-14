@@ -1,8 +1,18 @@
 # Reading parity audit and delivery evidence
 
-Status: implementation and synthetic QA complete for the behaviors itemized below; combined native/normal-app rollout remains pending. Differences and untested device behavior are explicit.
+Status: active parity work. The September 14 follow-up replaces transcript pagination and crowded controls with continuous reading and a focused study sheet. Local browser evidence does not establish production or native parity; the production Reading service still needs its authorized rollout. Differences and untested behavior are explicit.
 Baseline: Savi `63c144ec` (main, PR #57), checked 2026-09-13.
 Reference: [Ondoku reader](https://ondoku-khaki.vercel.app), [owner repository](https://github.com/Gentle-mann/ondoku), local `codex/reading-mode` at `45565c0`. Remote main is `a7c4465`. Product identity is corroborated by Savi `docs/immersion-loop-design.md:54`. This is not ondoku3.com or ondoku.biz.
+
+## September 14 follow-up: immersive reading
+
+1. Evidence: side-by-side browser inspection of Ondoku and Savi showed oversized transcript chrome, permanent per-line controls, interrupted reading every 24 passages, and repeated dictionary/AI content. A live episode check also exposed the intensive boundary selecting the next sentence.
+2. Acceptance: read past the old page boundary without a navigation click; retain the visible passage on reopen; keep the sentence just heard active for replay/study; make the word meaning and primary study actions accessible on narrow and landscape screens.
+3. Implementation: extend the nearby passage window while scrolling, retain an earlier-text action for distant jumps, cache tokenization in memoized passage components, use one passage handle, and separate the dictionary's scrollable content from its fixed actions. No cloud contract, database, or native host changes.
+4. Risks: append/prepend scroll movement, stale jump targets, intensive boundary equality, partial imported token coverage, and short landscape viewports. Rendering a whole 50,000-passage document at once was rejected; opening/jumping loads nearby text and memoization limits audio-tick rendering to the active passage.
+5. Verification: failing regressions first for continuous flow, per-line clutter, adjacent sentence boundaries, and missing lookup in partially timed text; then multi-viewport browser checks and the real local episode's decoded audio. Native integration and production authentication remain separate verification steps. Revert this frontend milestone to restore the preceding reader without migrating data.
+
+The dictionary now places meanings before utility actions, keeps Save/Learn/Mark known reachable, and expands kanji/AI detail on request. Original text, word timings, furigana, bookmarks, review actions, and Anki export remain available. The production 404 is not resolved by these interface changes.
 
 ## Implementation plan and constraints
 
@@ -20,7 +30,7 @@ Evidence states: UI = observed in public app; source = inspected owner source; u
 
 | ID | Reference feature | Evidence | Savi implementation / tests |
 |---|---|---|---|
-| R01 | Library cards, title/author, cover, All/Reading/Finished, progress and known percentage | UI + routes/library.tsx, BookCard.tsx | Library, title/author, original cover design, filters and progress implemented; rendered QA. Knowledge percentage is page-scoped in reader. |
+| R01 | Library cards, title/author, cover, All/Reading/Finished, progress and known percentage | UI + routes/library.tsx, BookCard.tsx | Library, title/author, original cover design, filters and progress implemented; rendered QA. Knowledge percentage reflects analyzed passages in the reader, not whole-library coverage. |
 | R02 | Audio import: MP3/M4A, drag/drop also OGG/WAV/FLAC | UI + AddBookModal.tsx | File picker and drop import; original audio cached as bytes (WebKit-compatible); WAV playback exercised. |
 | R03 | Pre-aligned JSON with sentence and word times, title/author, furigana | UI + bookLibrary.ts | Validated sentence/word milliseconds and reference seconds parser; exact text/ruby; 8 parser tests. |
 | R04 | PDF plus audio, PDF text extraction, local alignment server, background job | UI + AddBookModal.tsx/alignmentQueue.ts; server untested | PDF.js worker extraction passes browser test. Optional stable-ts daemon jobs; real Japanese 3-passage alignment smoke passed. |

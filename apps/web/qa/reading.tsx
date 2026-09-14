@@ -51,9 +51,14 @@ let records: ReadingRecord[] = JSON.parse(
 let settings: Record<string, { value: unknown; updatedAtMs: number }> =
   JSON.parse(localStorage.getItem("savi.qa.reading.settings") ?? "{}");
 const items: unknown[] = [];
-let failDictionaryOnce = new URLSearchParams(location.search).get("failDictionary") === "once";
-let failReadingOnce = new URLSearchParams(location.search).get("failReading") === "once";
-const dictionarySamples: Record<string, { reading: string; gloss: string; pos: string }> = {
+let failDictionaryOnce =
+  new URLSearchParams(location.search).get("failDictionary") === "once";
+let failReadingOnce =
+  new URLSearchParams(location.search).get("failReading") === "once";
+const dictionarySamples: Record<
+  string,
+  { reading: string; gloss: string; pos: string }
+> = {
   雨: { reading: "あめ", gloss: "rain", pos: "noun" },
   猫: { reading: "ねこ", gloss: "cat", pos: "noun" },
   ありがとう: { reading: "ありがとう", gloss: "thank you", pos: "expression" },
@@ -71,7 +76,10 @@ const sampleFetch: typeof fetch = async (input, init) => {
   if (path === "/v2/reading/tools")
     return respond({ alignment: false, anki: false });
   if (path === "/v2/reading/anki")
-    return respond({ error: "AnkiConnect is unavailable in this isolated QA preview." }, 503);
+    return respond(
+      { error: "AnkiConnect is unavailable in this isolated QA preview." },
+      503,
+    );
   if (path === "/v2/settings") return respond({ settings });
   if (path.startsWith("/v2/settings/") && method === "PUT") {
     const key = decodeURIComponent(path.split("/").pop()!);
@@ -152,19 +160,27 @@ const sampleFetch: typeof fetch = async (input, init) => {
     return respond({
       lang: "ja",
       term,
-      entries: sample ? [
-        {
-          kanji: [term],
-          readings: [sample.reading],
-          senses: [{ pos: [sample.pos], glosses: [sample.gloss] }],
-        },
-      ] : [],
+      entries: sample
+        ? [
+            {
+              kanji: [term],
+              readings: [sample.reading],
+              senses: [{ pos: [sample.pos], glosses: [sample.gloss] }],
+            },
+          ]
+        : [],
     });
   }
   if (path === "/v2/review/card") {
     const sample = dictionarySamples[body.term ?? ""];
+    const detailSample =
+      body.term === "雨"
+        ? '<div class="section"><div class="section-title">Kanji</div><p>雨 · あめ / ウ · rain</p><p>Original QA mnemonic: drops of rain under a cloud.</p></div><div class="section"><div class="section-title">Examples</div><p>雨が降っています。</p><p>It is raining.</p></div>'
+        : "";
     return respond({
-      html: sample ? `<div class="reading">${sample.reading}</div><div class="section"><div class="section-title">Dictionary</div><span class="gloss">${sample.gloss}</span></div>` : '<p>QA preview: no dictionary sample or live AI service for this word.</p>',
+      html: sample
+        ? `<div class="reading">${sample.reading}</div><div class="section"><div class="section-title">Dictionary</div><span class="gloss">${sample.gloss}</span></div>${detailSample}`
+        : "<p>QA preview: no dictionary sample or live AI service for this word.</p>",
       enriched: body.enrich === true,
       source: "savi",
       media: {},
@@ -175,10 +191,19 @@ const sampleFetch: typeof fetch = async (input, init) => {
   if (path === "/v2/ai/translate") {
     const translations: Record<string, string> = {
       "雨が止んだ。": "The rain stopped.",
-      "ありがとうございます！ よろしくお願いします": "Thank you! I look forward to working with you.",
+      "ありがとうございます！ よろしくお願いします":
+        "Thank you! I look forward to working with you.",
     };
     const translation = translations[body.text];
-    return translation ? respond({ text: translation, provider: "fixture" }) : respond({error: "QA preview: no translation sample for this passage. Live AI is disabled."}, 503);
+    return translation
+      ? respond({ text: translation, provider: "fixture" })
+      : respond(
+          {
+            error:
+              "QA preview: no translation sample for this passage. Live AI is disabled.",
+          },
+          503,
+        );
   }
   if (path === "/v2/watch-review" && method === "POST") {
     const item = { ...body, id: "fixture-saved", state: "bookmark" };
