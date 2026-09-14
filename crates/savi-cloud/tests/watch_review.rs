@@ -1448,3 +1448,25 @@ async fn spotify_untimed_bookmarks_dedupe_by_text_and_keep_timing_absent() {
         StatusCode::BAD_REQUEST
     );
 }
+
+#[tokio::test]
+async fn spotify_untimed_bookmarks_dedupe_by_text_and_keep_timing_absent() {
+    let a = app();
+    let mut b = item();
+    b["episodeId"] = serde_json::json!("spotify:track:1234567890123456789012");
+    b["kind"] = serde_json::json!("bookmark");
+    b["textTiming"] = serde_json::json!("untimed");
+    b["lineStartMs"] = serde_json::json!(0);
+    b["lineEndMs"] = serde_json::json!(0);
+    let (status, first) = req(&a, "Bearer dev:a", "POST", "/v2/watch-review", b.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(first["textTiming"], "untimed");
+    assert_eq!(first["state"], "bookmark");
+    let (_, retry) = req(&a, "Bearer dev:a", "POST", "/v2/watch-review", b.clone()).await;
+    assert_eq!(first["id"], retry["id"]);
+    b["lineText"] = serde_json::json!("Another real line of supplied text");
+    let (_, other) = req(&a, "Bearer dev:a", "POST", "/v2/watch-review", b.clone()).await;
+    assert_ne!(first["id"], other["id"]);
+    b["lineEndMs"] = serde_json::json!(3000);
+    assert_eq!(req(&a, "Bearer dev:a", "POST", "/v2/watch-review", b).await.0, StatusCode::BAD_REQUEST);
+}
