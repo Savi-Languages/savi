@@ -56,7 +56,8 @@ test("study actions, empty search, finished filter, archive and restore", async 
   await page.getByRole("textbox", { name: "Search reading library" }).fill("no-match-qa");
   await expect(page.getByText("No matching books", { exact: true })).toBeVisible();
   await shot(page, info, "empty-search");
-  await page.getByRole("textbox", { name: "Search reading library" }).fill("");
+  await page.getByRole("button", { name: "Clear search", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "Search reading library" })).toHaveValue("");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
   await page.getByRole("button", { name: "雨 (あめ): look up", exact: true }).click();
   await page.getByRole("button", { name: "Learn this word", exact: true }).click();
