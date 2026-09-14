@@ -3,16 +3,13 @@ import { studyApi } from "./studyApi";
 import { watchReviewRequest, type WatchReviewItem } from "./watchReview";
 import type { ReadingDocument, ReadingWord } from "./reading";
 export interface ReadingToken extends ReadingWord {
-  /**
-   * UTF-16 offset in the unchanged passage; identifies repeated occurrences.
-   */
-  textOffset?: number;
-  /** Original tap retained so the reader can undo a longer-expression match. */
-  expressionBase?: ReadingToken;
-  exactLookup?: boolean;
   lemma?: string;
   status?:
-    "known" | "studied" | "encountered" | "new_to_baseline" | "no_evidence";
+    | "known"
+    | "studied"
+    | "encountered"
+    | "new_to_baseline"
+    | "no_evidence";
   reportable?: boolean;
 }
 export interface ReadingEvidence {
@@ -30,55 +27,33 @@ export function readingEvidence(
     `/v2/reading/${id}/evidence?offset=${offset}&count=${count}`,
   );
 }
-/**
- * Imported word timings may cover part of a sentence. Never invent timings for
- * uncovered text.
- */
+/** Imported word timings may cover part of a sentence. Never invent timings for uncovered text. */
 export function readingTokens(
   text: string,
   words: ReadingWord[] | undefined,
   evidence: ReadingToken[] | undefined,
 ): ReadingToken[] {
-  if (
-    evidence?.some((t) => t.lemma) &&
-    evidence.map((t) => t.text).join("") === text
-  ) {
-    let wordCursor = 0;
-    const spans = (words ?? []).flatMap((word) => {
-      const start = text.indexOf(word.text, wordCursor);
-      if (start < 0) return [];
-      wordCursor = start + word.text.length;
-      return [{ ...word, start, end: wordCursor }];
-    });
+  if (evidence?.map((t) => t.text).join("") === text) {
     let cursor = 0;
-    return evidence.flatMap((token) => {
-      const start = cursor;
+    return evidence.map((token) => {
+      const at = cursor;
       cursor += token.text.length;
-      const matched = spans.filter((w) => w.start >= start && w.end <= cursor);
-      if (!token.lemma) return readingTokens(token.text, matched, undefined);
-      const complete =
-        matched.length > 0 &&
-        matched.map((w) => w.text).join("") === token.text;
-      const first = matched[0],
-        last = matched[matched.length - 1];
-      return [
-        {
-          ...token,
-          ...(complete
-            ? {
-                reading:
-                  matched.length === 1
-                    ? (first.reading ?? token.reading)
-                    : token.reading,
-                ...(matched.every(
-                  (w) => w.startMs !== undefined && w.endMs !== undefined,
-                )
-                  ? { startMs: first.startMs, endMs: last.endMs }
-                  : {}),
-              }
-            : {}),
-        },
-      ];
+      let wordCursor = 0;
+      const w = words?.find((w) => {
+        const i = text.indexOf(w.text, wordCursor);
+        wordCursor = i + w.text.length;
+        return i === at && w.text === token.text;
+      });
+      return {
+        ...token,
+        ...(w
+          ? {
+              reading: w.reading ?? token.reading,
+              startMs: w.startMs,
+              endMs: w.endMs,
+            }
+          : {}),
+      };
     });
   }
   if (words?.length) {
@@ -87,19 +62,14 @@ export function readingTokens(
     for (const word of words) {
       const at = text.indexOf(word.text, cursor);
       if (at < 0) continue;
-      if (at > cursor) out.push(...segmentReadingText(text.slice(cursor, at)));
+      if (at > cursor) out.push({ text: text.slice(cursor, at) });
       out.push({ ...word, lemma: word.text });
       cursor = at + word.text.length;
     }
-    if (cursor < text.length)
-      out.push(...segmentReadingText(text.slice(cursor)));
+    if (cursor < text.length) out.push({ text: text.slice(cursor) });
     return out;
   }
-  return segmentReadingText(text);
-}
-function segmentReadingText(text: string): ReadingToken[] {
-  // Word boundaries are only a lookup fallback, never knowledge or alignment
-  // evidence.
+  // Word boundaries are only a lookup fallback, never knowledge or alignment evidence.
   const Segmenter = (
     Intl as unknown as {
       Segmenter?: new (
@@ -127,20 +97,14 @@ export function readingReviewItem(
   token?: ReadingToken,
 ): WatchReviewItem {
   const s = doc.sentences[index];
-  const timed =
-    s.startMs !== undefined &&
-    s.endMs !== undefined &&
-    s.endMs > s.startMs &&
-    s.endMs - s.startMs <= 120_000;
   return {
     id: `reading-${doc.id}-${index}-${token?.lemma ?? ""}`,
     lang: doc.lang,
     episodeId: `reading:${doc.id}:${index}`,
     show: doc.author || "Reading",
     episodeTitle: doc.title,
-    lineStartMs: timed ? s.startMs! : 0,
-    lineEndMs: timed ? s.endMs! : 0,
-    textTiming: timed ? "timed" : "untimed",
+    lineStartMs: s.startMs ?? index,
+    lineEndMs: s.endMs ?? index + 1,
     lineText: s.text,
     focus: token?.lemma ?? token?.text ?? "",
     meaning: "",
@@ -152,11 +116,7 @@ export function readingReviewItem(
     dismissed: false,
     context: doc.sentences
       .slice(Math.max(0, index - 3), index)
-      .map((s) => s.text)
-      // The cloud contract counts UTF-8 bytes, not JavaScript characters.
-      // Omitting one oversized context line is safer than cutting a sentence
-      // mid-codepoint and still preserves the surrounding lines that fit.
-      .filter((text) => new TextEncoder().encode(text).byteLength <= 4_000),
+      .map((s) => s.text),
   };
 }
 export async function saveReadingTarget(
@@ -170,16 +130,6 @@ export async function saveReadingTarget(
   if (!admit) return saved;
   return watchReviewRequest<WatchReviewItem>(`/${saved.id}`, "PUT", {
     rating: "admit",
-    actionId: crypto.randomUUID(),
-  });
-}
-
-export async function markReadingKnown(
-  item: WatchReviewItem,
-): Promise<WatchReviewItem> {
-  const saved = await saveReadingTarget(item, false);
-  return watchReviewRequest<WatchReviewItem>(`/${saved.id}`, "PUT", {
-    rating: "already_known",
     actionId: crypto.randomUUID(),
   });
 }

@@ -1,12 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useAppLang } from "../lib/appLang";
 import { ReadingRepository } from "../lib/readingRepository";
 import { type ReadingSummary } from "../lib/reading";
 import { navigate } from "../lib/navigation";
 import "../reading.css";
 import ReadingImport from "./ReadingImport";
-import ReadingAudioStatus from "./ReadingAudioStatus";
-import { readingSample } from "../lib/readingSample";
 export default function ReadingPage() {
   const repository = useMemo(() => new ReadingRepository(), []),
     lang = useAppLang();
@@ -14,17 +12,9 @@ export default function ReadingPage() {
     [filter, setFilter] = useState("all"),
     [query, setQuery] = useState(""),
     [error, setError] = useState(""),
-    [loading, setLoading] = useState(true),
     [status, setStatus] = useState("Loading your reading library…"),
     [adding, setAdding] = useState(false);
-  const loadInFlight = useRef(false);
   async function load(sync = false) {
-    if (loadInFlight.current) return;
-    loadInFlight.current = true;
-    setLoading(true);
-    setStatus(
-      sync ? "Syncing your reading library…" : "Loading your reading library…",
-    );
     setError("");
     try {
       if (sync) await repository.syncAll();
@@ -42,9 +32,6 @@ export default function ReadingPage() {
         e instanceof Error ? e.message : "Could not open your reading library.",
       );
       setStatus("");
-    } finally {
-      loadInFlight.current = false;
-      setLoading(false);
     }
   }
   useEffect(() => {
@@ -103,39 +90,14 @@ export default function ReadingPage() {
           onChange={(e) => setQuery(e.target.value)}
         />
       </div>
-      {lang === "ja" && (
-        <button
-          className="reading-sample"
-          onClick={() =>
-            void (async () => {
-              try {
-                const sample = readingSample();
-                await repository.add(sample);
-                navigate({ page: "reading", bookId: sample.id });
-              } catch (e) {
-                setError(String(e));
-              }
-            })()
-          }
-        >
-          Read an original Savi short story
-        </button>
-      )}
-      {!error && (
-        <div className="reading-sync">
-          <span role="status">{status}</span>
-          <button disabled={loading} onClick={() => void load(true)}>
-            Sync now
-          </button>
-        </div>
-      )}
+      <div className="reading-sync">
+        <span role="status">{status}</span>
+        <button onClick={() => void load(true)}>Sync now</button>
+      </div>
       {error && (
-        <div role="alert" className="reading-error reading-library-error">
-          <p>{error}</p>
-          <button disabled={loading} onClick={() => void load(true)}>
-            Retry
-          </button>
-        </div>
+        <p role="alert" className="reading-error">
+          {error} <button onClick={() => void load()}>Retry</button>
+        </p>
       )}
       <div className="reading-grid">
         {visible.map((book) => (
@@ -146,13 +108,12 @@ export default function ReadingPage() {
             >
               <div className="reading-cover" aria-hidden="true">
                 <span>{book.lang.toUpperCase()}</span>
-                <strong>{book.title}</strong>
-                <span>READ</span>
+                <strong>{book.title.slice(0, 10)}</strong>
+                <span>{book.durationMs ? "READ + LISTEN" : "READ"}</span>
               </div>
               <div className="reading-book-info">
                 <h2>{book.title}</h2>
                 <p>{book.author || "Your library"}</p>
-                <ReadingAudioStatus repository={repository} book={book} />
                 <progress
                   aria-label={`Reading progress for ${book.title}`}
                   value={
@@ -165,11 +126,8 @@ export default function ReadingPage() {
                 <small>
                   {book.progress.finished
                     ? "Finished"
-                    : Math.round(
-                        (book.progress.sentence / book.sentenceCount) * 100,
-                      ) + "% read"}{" "}
-                  · {book.sentenceCount.toLocaleString()}{" "}
-                  {book.sentenceCount === 1 ? "passage" : "passages"}
+                    : `${Math.round((book.progress.sentence / book.sentenceCount) * 100)}% read`}{" "}
+                  · {book.sentenceCount.toLocaleString()} passages
                 </small>
               </div>
             </button>
@@ -184,7 +142,7 @@ export default function ReadingPage() {
           </article>
         ))}
       </div>
-      {!visible.length && !loading && !error && (
+      {!visible.length && !status.startsWith("Loading") && (
         <div className="reading-empty">
           <span aria-hidden="true">本</span>
           <h2>
@@ -195,24 +153,13 @@ export default function ReadingPage() {
                 : "Nothing here yet"}
           </h2>
           <p>
-            {query
-              ? "Try a different title or author, or clear your search."
-              : "Add text and its audiobook, or start with a transcript. " +
-                "Your place follows your Savi account."}
+            Add text and its audiobook, or start with a transcript. Your place
+            follows your Savi account.
           </p>
-          {query ? (
-            <button className="reading-primary" onClick={() => setQuery("")}>
-              Clear search
+          {filter === "all" && (
+            <button className="reading-primary" onClick={() => setAdding(true)}>
+              Add your first book
             </button>
-          ) : (
-            filter === "all" && (
-              <button
-                className="reading-primary"
-                onClick={() => setAdding(true)}
-              >
-                Add your first book
-              </button>
-            )
           )}
         </div>
       )}

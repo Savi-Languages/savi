@@ -135,8 +135,7 @@ export function useReadingPreferences(scope: string) {
       localStorage.setItem(key, JSON.stringify(next));
     } catch {
       setStatus(
-        "Device storage is unavailable. Keep this page open until settings " +
-          "sync.",
+        "Device storage is unavailable. Keep this page open until settings sync.",
       );
     }
   }

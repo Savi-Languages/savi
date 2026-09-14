@@ -1,13 +1,9 @@
-// Isolated preview: account writes are fixtures. Optional local study worker
-// uses real Savi dictionary/tokenizer/card handlers with no database, providers
-// or network socket.
-import { configureFileExport } from "../../../packages/ui/src/lib/fileExport";
-import { configureAnkiFileExport } from "@ui/lib/ankiFileExport";
+// Synthetic QA surface only. Its API cannot reach personal Savi or AI services.
 import { createRoot } from "react-dom/client";
 import "../src/index.css";
 import { api, daemonApi } from "../../../packages/ui/src/lib/instances";
 import { useRoute, goBack } from "../../../packages/ui/src/lib/navigation";
-import { ReadingRepository } from "@ui/lib/readingRepository";
+import { ReadingRepository } from "../../../packages/ui/src/lib/readingRepository";
 import {
   emptyReadingProgress,
   readingSummary,
@@ -16,19 +12,6 @@ import {
 import ReadingPage from "../../../packages/ui/src/views/ReadingPage";
 import ReaderView from "../../../packages/ui/src/views/ReaderView";
 import AppShell from "../../../packages/ui/src/views/AppShell";
-if (new URLSearchParams(location.search).get("failFileExport") === "once") {
-  configureFileExport(async () => {
-    configureFileExport(null);
-    throw new Error("Could not open the save sheet. Try exporting again.");
-  });
-}
-if (new URLSearchParams(location.search).has("ankiFilePreview")) {
-  configureAnkiFileExport(async (payload) => {
-    window.dispatchEvent(
-      new CustomEvent("savi.qa.anki-file", { detail: payload }),
-    );
-  });
-}
 const ID = "11111111-1111-4111-8111-111111111111";
 const makeRecord = (): ReadingRecord => ({
   document: {
@@ -65,132 +48,26 @@ const makeRecord = (): ReadingRecord => ({
 let records: ReadingRecord[] = JSON.parse(
   localStorage.getItem("savi.qa.reading.remote") ?? "null",
 ) ?? [makeRecord()];
-if (
-  new URLSearchParams(location.search).has("expression") &&
-  records[0]?.document.id === ID
-) {
-  records[0].document.sentences[0] = {
-    text: "屋根裏の散歩者。",
-    startMs: 0,
-    endMs: 3000,
-    words: [
-      { text: "屋根", reading: "やね", startMs: 0, endMs: 1000 },
-      { text: "裏", reading: "うら", startMs: 1000, endMs: 1500 },
-    ],
-  };
-}
 let settings: Record<string, { value: unknown; updatedAtMs: number }> =
   JSON.parse(localStorage.getItem("savi.qa.reading.settings") ?? "{}");
 const items: unknown[] = [];
-let failDictionaryOnce =
-  new URLSearchParams(location.search).get("failDictionary") === "once";
-let failReadingOnce =
-  new URLSearchParams(location.search).get("failReading") === "once";
-const dictionarySamples: Record<
-  string,
-  { reading: string; gloss: string; pos: string }
-> = {
-  雨: { reading: "あめ", gloss: "rain", pos: "noun" },
-  猫: { reading: "ねこ", gloss: "cat", pos: "noun" },
-  ありがとう: { reading: "ありがとう", gloss: "thank you", pos: "expression" },
-};
 const respond = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
     status,
     headers: { "content-type": "application/json" },
   });
-const localDictionary = import.meta.env.VITE_READING_DICTIONARY === "local";
-async function localStudy(path: string, body: unknown = {}) {
-  return fetch("/__qa/reading-study", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ path, body }),
-  });
-}
-const tokenCache = new Map<string, Promise<unknown[]>>();
-function previewTokens(text: string): Promise<unknown[]> {
-  if (!tokenCache.has(text)) {
-    tokenCache.set(
-      text,
-      localStudy("/v2/tokenize", { lang: "ja", text })
-        .then(async (response) => {
-          if (!response.ok) throw Error("Local tokenizer unavailable");
-          const result = await response.json();
-          return result.tokens;
-        })
-        .catch((error) => {
-          tokenCache.delete(text);
-          throw error;
-        }),
-    );
-  }
-  return tokenCache.get(text)!;
-}
 const sampleFetch: typeof fetch = async (input, init) => {
-  if (
-    new URLSearchParams(location.search).has("studyOffline") &&
-    /\/v2\/(dict|ai\/translate)/.test(String(input))
-  )
-    return new Response(JSON.stringify({ error: "Study services offline" }), {
-      status: 503,
-      headers: { "content-type": "application/json" },
-    });
   const url = new URL(String(input), location.origin),
     path = url.pathname,
     body = typeof init?.body === "string" ? JSON.parse(init.body) : {},
     method = init?.method ?? "GET";
-  if (new URLSearchParams(location.search).has("alignmentRecovery")) {
-    if (path === "/v2/reading/tools")
-      return respond({ alignment: true, anki: false });
-    if (path === "/v2/reading/align" && method === "POST") {
-      const ids: string[] = JSON.parse(
-        sessionStorage.getItem("savi.qa.alignment-starts") ?? "[]",
-      );
-      ids.push(body.id);
-      sessionStorage.setItem("savi.qa.alignment-starts", JSON.stringify(ids));
-      if (ids.length === 1)
-        return respond(
-          {
-            error:
-              "Another audiobook is still aligning on this computer. Try " +
-              "again later.",
-          },
-          429,
-        );
-      return respond({
-        state: "done",
-        message: "QA alignment complete",
-        result: {
-          sentences: body.sentences.map((text: string, i: number) => ({
-            text,
-            startMs: i * 1000,
-            endMs: (i + 1) * 1000,
-          })),
-          aligned: body.sentences.length,
-          total: body.sentences.length,
-        },
-      });
-    }
-    if (path.startsWith("/v2/reading/align/"))
-      return respond({ error: "Alignment job not found" }, 404);
-  }
-  if (path === "/v2/reading/tools")
-    return respond({ alignment: false, anki: false });
-  if (path === "/v2/reading/anki")
-    return respond(
-      { error: "AnkiConnect is unavailable in this isolated QA preview." },
-      503,
-    );
+  if (path === "/v2/reading/tools") return respond({alignment:false,anki:false});
   if (path === "/v2/settings") return respond({ settings });
   if (path.startsWith("/v2/settings/") && method === "PUT") {
     const key = decodeURIComponent(path.split("/").pop()!);
     settings[key] = body;
     localStorage.setItem("savi.qa.reading.settings", JSON.stringify(settings));
     return respond(body);
-  }
-  if (path === "/v2/reading" && method === "GET" && failReadingOnce) {
-    failReadingOnce = false;
-    return new Response(null, { status: 404 });
   }
   if (path === "/v2/reading" && method === "GET")
     return respond({ books: records.map(readingSummary) });
@@ -214,20 +91,6 @@ const sampleFetch: typeof fetch = async (input, init) => {
     if (path.endsWith("/evidence")) {
       const offset = Number(url.searchParams.get("offset")),
         count = Number(url.searchParams.get("count"));
-      if (localDictionary) {
-        return respond({
-          sentences: await Promise.all(
-            record.document.sentences
-              .slice(offset, offset + count)
-              .map(async (s, i) => ({
-                index: offset + i,
-                tokens: await previewTokens(s.text),
-              })),
-          ),
-          baseline: "preview_no_learning_history",
-          ankiObservedAtMs: null,
-        });
-      }
       return respond({
         sentences: record.document.sentences
           .slice(offset, offset + count)
@@ -265,82 +128,29 @@ const sampleFetch: typeof fetch = async (input, init) => {
     }
     return respond(record);
   }
-  if (path.startsWith("/v2/dict/")) {
-    if (failDictionaryOnce) {
-      failDictionaryOnce = false;
-      return respond({ error: "QA dictionary temporarily unavailable" }, 503);
-    }
-    if (new URLSearchParams(location.search).get("emptyDictionary") === "1")
-      return respond({ entries: [] });
-    if (localDictionary) return localStudy(path);
-    const term = decodeURIComponent(path.split("/").pop()!);
-    const sample = dictionarySamples[term];
-    if (!sample)
-      return respond(
-        {
-          error:
-            "This test preview has a limited sample dictionary. Use the " +
-            "reading preview with its local dictionary for other words.",
-        },
-        503,
-      );
+  if (path.startsWith("/v2/dict/"))
     return respond({
       lang: "ja",
-      term,
-      entries: sample
-        ? [
-            {
-              kanji: [term],
-              readings: [sample.reading],
-              senses: [{ pos: [sample.pos], glosses: [sample.gloss] }],
-            },
-          ]
-        : [],
+      term: "雨",
+      entries: [
+        {
+          kanji: ["雨"],
+          readings: ["あめ"],
+          senses: [{ pos: ["noun"], glosses: ["rain"] }],
+        },
+      ],
     });
-  }
-  if (path === "/v2/review/card") {
-    if (localDictionary) return localStudy(path, body);
-    const sample = dictionarySamples[body.term ?? ""];
-    const detailSample =
-      body.term === "雨"
-        ? '<div class="section"><div class="section-title">Kanji</div><p>雨 ' +
-          "· あめ / ウ · rain</p><p>Original QA mnemonic: drops of rain under " +
-          'a cloud.</p></div><div class="section"><div ' +
-          'class="section-title">Examples</div><p>雨が降っています。</p><p>It is ' +
-          "raining.</p></div>"
-        : "";
+  if (path === "/v2/review/card")
     return respond({
-      html: sample
-        ? `<div class="reading">${sample.reading}</div><div ` +
-          `class="section"><div class="section-title">Dictionary</div><span ` +
-          `class="gloss">${sample.gloss}</span></div>${detailSample}`
-        : "<p>QA preview: no dictionary sample or live AI service for this " +
-          "word.</p>",
+      html: '<div class="reading">あめ</div><div class="section"><div class="section-title">Dictionary</div><span class="gloss">Rain.</span></div>',
       enriched: body.enrich === true,
       source: "savi",
       media: {},
       prompt: "Synthetic prompt",
       instructions: "",
     });
-  }
-  if (path === "/v2/ai/translate") {
-    const translations: Record<string, string> = {
-      "雨が止んだ。": "The rain stopped.",
-      "ありがとうございます！ よろしくお願いします":
-        "Thank you! I look forward to working with you.",
-    };
-    const translation = translations[body.text];
-    return translation
-      ? respond({ text: translation, provider: "fixture" })
-      : respond(
-          {
-            error:
-              "QA preview: no translation sample for this passage. Live AI " +
-              "is disabled.",
-          },
-          503,
-        );
-  }
+  if (path === "/v2/ai/translate")
+    return respond({ text: "The rain stopped.", provider: "fixture" });
   if (path === "/v2/watch-review" && method === "POST") {
     const item = { ...body, id: "fixture-saved", state: "bookmark" };
     items.push(item);

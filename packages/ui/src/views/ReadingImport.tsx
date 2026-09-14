@@ -7,8 +7,6 @@ import {
 } from "../lib/reading";
 import {
   READING_MODELS,
-  readingDefaultModel,
-  readingModelDescription,
   extractReadingPdf,
   transcribeReadingAudio,
 } from "../lib/readingImportMedia";
@@ -16,7 +14,6 @@ import {
   readingTools,
   startReadingAlignment,
   readingAlignmentStatus,
-  resumeReadingAlignment,
 } from "../lib/readingLocalTools";
 import ReadingDialog from "./ReadingDialog";
 interface SavedFile {
@@ -45,27 +42,20 @@ export default function ReadingImport({
   repository,
   onClose,
   onAdded,
-  initialAudio,
-  draftId,
 }: {
   lang: string;
   repository: ReadingRepository;
   onClose: () => void;
   onAdded: (id: string) => void;
-  /** Native captures keep their corrections separate from ordinary imports. */
-  initialAudio?: File;
-  draftId?: string;
 }) {
-  const key =
-    `account:${repository.scope}:import-draft` +
-    (draftId ? ":" + encodeURIComponent(draftId) : "");
+  const key = `account:${repository.scope}:import-draft`;
   const [text, setText] = useState<File | null>(null),
-    [audio, setAudio] = useState<File | null>(initialAudio ?? null),
+    [audio, setAudio] = useState<File | null>(null),
     [title, setTitle] = useState(""),
     [author, setAuthor] = useState(""),
     [error, setError] = useState(""),
     [phase, setPhase] = useState(""),
-    [model, setModel] = useState(readingDefaultModel),
+    [model, setModel] = useState("Xenova/whisper-small"),
     [align, setAlign] = useState(false),
     [alignment, setAlignment] = useState(false),
     [draft, setDraft] = useState<Draft | null>(null),
@@ -83,11 +73,7 @@ export default function ReadingImport({
           setAudio(unpack(saved.audio));
           setTitle(saved.title);
           setAuthor(saved.author);
-          setModel(
-            READING_MODELS.some((m) => m.id === saved.model)
-              ? saved.model
-              : readingDefaultModel(),
-          );
+          setModel(saved.model);
           setAlign(saved.align);
         }
       })
@@ -127,8 +113,8 @@ export default function ReadingImport({
       if (!text && !audio) throw Error("Choose a text or audio file.");
       if (text && text.size > 16 * 1024 * 1024)
         throw Error("Text file must be smaller than 16 MB.");
-      if (audio && audio.size > 64 * 1024 * 1024)
-        throw Error("Audio file must be smaller than 64 MB.");
+      if (audio && audio.size > 500 * 1024 * 1024)
+        throw Error("Audio file must be smaller than 500 MB.");
       setPhase("Saving import files on this device…");
       let saved: Draft = draft ?? {
         text: await pack(text),
@@ -160,13 +146,6 @@ export default function ReadingImport({
         title: title.trim() || doc.title,
         author: author.trim() || doc.author,
       };
-      if (!text && !saved.document) {
-        // Generated text remains a local draft until the learner reviews it.
-        const preview = { ...saved, document: doc };
-        await repository.cache.put(key, preview);
-        setDraft(preview);
-        return;
-      }
       if (align && audio && text) {
         const id = saved.jobId ?? crypto.randomUUID();
         saved = { ...saved, document: doc, jobId: id };
@@ -175,13 +154,7 @@ export default function ReadingImport({
         setPhase("Starting local acoustic alignment…");
         let job =
           saved.jobId === draft?.jobId
-            ? await resumeReadingAlignment(
-                id,
-                doc,
-                audio,
-                model.includes("large") ? "turbo" : model.split("-").pop()!,
-                controller.signal,
-              )
+            ? await readingAlignmentStatus(id)
             : await startReadingAlignment(
                 id,
                 doc,
@@ -191,8 +164,7 @@ export default function ReadingImport({
         while (job.state === "running") {
           controller.signal.throwIfAborted();
           setPhase(
-            job.message +
-              (job.progress === undefined ? "" : ` · ${job.progress}%`),
+            `${job.message}${job.progress === undefined ? "" : ` · ${job.progress}%`}`,
           );
           await new Promise<void>((resolve, reject) => {
             const timer = setTimeout(() => {
@@ -220,12 +192,7 @@ export default function ReadingImport({
       validateReadingDocument(doc);
       await repository.cache.put(key, { ...saved, document: doc });
       setPhase("Saving your reading library…");
-      await repository.add(
-        doc,
-        saved.audio
-          ? { bytes: saved.audio.bytes, type: saved.audio.type }
-          : undefined,
-      );
+      await repository.add(doc, audio ?? undefined);
       await repository.cache.put(key, null);
       if (!controller.signal.aborted) onAdded(doc.id);
     } catch (e) {
@@ -256,9 +223,7 @@ export default function ReadingImport({
       {draft && (
         <p className="reading-small">
           An unfinished import is saved on this device.{" "}
-          {draft.jobId
-            ? "Your saved alignment will be checked when you resume."
-            : ""}
+          {draft.jobId ? "Local alignment continues in the background." : ""}
         </p>
       )}
       <div
@@ -328,7 +293,11 @@ export default function ReadingImport({
               ))}
             </select>
           </label>
-          <p className="reading-small">{readingModelDescription()}</p>
+          <p className="reading-small">
+            The first run downloads and caches a model. Larger models can need
+            several GB of memory. Your audio is processed locally. Machine
+            transcripts and timings may need correction.
+          </p>
         </>
       )}
       {text && audio && (
@@ -348,50 +317,6 @@ export default function ReadingImport({
           )}
         </label>
       )}
-      {!text && draft?.document && (
-        <section aria-label="Transcript preview">
-          <h3>Review transcript</h3>
-          <p className="reading-small">
-            Check each passage before saving. Your transcript stays on this
-            device until you save it to your library.
-          </p>
-          {draft.document.sentences.map((sentence, index) => (
-            <label key={index}>
-              Passage {index + 1}
-              {sentence.startMs === undefined
-                ? ""
-                : ` · ${(sentence.startMs / 1000).toFixed(1)}s`}
-              <textarea
-                value={sentence.text}
-                disabled={busy}
-                rows={2}
-                maxLength={10000}
-                onChange={(event) => {
-                  const document = draft.document!;
-                  const next = {
-                    ...draft,
-                    document: {
-                      ...document,
-                      sentences: document.sentences.map((s, n) =>
-                        n === index ? { ...s, text: event.target.value } : s,
-                      ),
-                    },
-                  };
-                  setDraft(next);
-                  void repository.cache
-                    .put(key, next)
-                    .catch(() =>
-                      setError(
-                        "Could not save your correction on this device. " +
-                          "Keep this import open and retry.",
-                      ),
-                    );
-                }}
-              />
-            </label>
-          ))}
-        </section>
-      )}
       {error && (
         <p role="alert" className="reading-error">
           {error}
@@ -404,15 +329,7 @@ export default function ReadingImport({
           disabled={busy || restoring}
           onClick={() => void add()}
         >
-          {busy
-            ? "Working…"
-            : !text && draft?.document
-              ? "Save reviewed transcript"
-              : !text && audio
-                ? "Transcribe and preview"
-                : draft
-                  ? "Resume import"
-                  : "Add to my library"}
+          {busy ? "Adding…" : draft ? "Resume import" : "Add to my library"}
         </button>
         {busy && (
           <button onClick={() => abort.current?.abort()}>Pause import</button>
