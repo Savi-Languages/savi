@@ -40,7 +40,7 @@ import { Filesystem, Directory, Encoding } from "@capacitor/filesystem";
 import { FileTransfer } from "@capacitor/file-transfer";
 import AppShell from "../../../packages/ui/src/views/AppShell";
 import WatchingReview from "../../../packages/ui/src/views/WatchingReview";
-import { api, daemonApi } from "../../../packages/ui/src/lib/instances";
+import { api, daemonApi, queue } from "../../../packages/ui/src/lib/instances";
 import type { WatchReviewItem } from "../../../packages/ui/src/lib/watchReview";
 import NetflixImportSection from "../../../packages/ui/src/views/NetflixImportSection";
 import NetflixImportPreview from "../../../packages/ui/src/views/NetflixImportPreview";
@@ -143,7 +143,8 @@ const sampleFetch: typeof fetch = async (input, init) => {
   });
   if(path==='/v2/words/ja/report')return respond({lang:'ja',new:[],wordBox:[]});
   if(path==='/v2/review/ja/session')return respond({cards:[{lemma:'秩序',direction:new URL(String(input),location.origin).searchParams.get('mode')??'comprehension',urgency:1,senses:[{senseKey:'order',gloss:'order; discipline',generated:false,urgency:1,retrievability:0.5}],context:{surface:'秩序',source:'episode:sample-ep2:line:0',atMs:1}}],backlogSize:1,throughputPerDay:1,generatedAt:Date.now()});
-  if(path==='/v2/reviews'||path==='/v2/review/rate'||path==='/v2/encounters'||path==='/v2/heard-text')return respond({ok:true});
+  if(path==='/v2/events/heard')return respond({lemmas:1});
+  if(path==='/v2/events/flag')return respond({flagged:[{lemma:'秩序',reading:'ちつじょ',bucket:'word_box'}]});
   if(path==='/v2/history/sessions') {
     const params=new URL(String(input),location.origin).searchParams;
     return respond({sessions:[...qaImportedSessions.values()].filter(s=>s.startedAtMs>=Number(params.get('fromMs'))&&s.startedAtMs<Number(params.get('toMs')))});
@@ -780,11 +781,12 @@ function NativeChecks() {
 }
 function ImportHistoryCheck() {
   const [status,setStatus]=useState("");
-  return <><button className="min-h-11" onClick={()=>{
+  return <><button className="min-h-11" onClick={()=>void(async()=>{
+    await queue.drain(api,daemonApi);
     const sessions=[...qaImportedSessions.values()];
     const minutes=sessions.reduce((n,s)=>n+s.engagedMs,0)/60000;
     setStatus(`${sessions.length===11&&minutes===54?'PASS':'FAIL'}: ${minutes} imported minutes in ${sessions.length} unique chunks; QA memory only.`);
-  }}>Check imported runtime</button><p role="status">{status}</p></>;
+  })().catch(e=>setStatus(String(e)))}>Check imported runtime</button><p role="status">{status}</p></>;
 }
 function ImportPreviewSample() {
   const [rows, setRows] = useState<NetflixPreviewRow[]>(
