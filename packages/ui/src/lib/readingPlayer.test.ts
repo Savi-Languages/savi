@@ -117,3 +117,30 @@ it("honors a native boundary stop even when the webview observes it after audio 
   expect(boundaries.at(-1)).toBeNull();
   expect(sleep.at(-1)).toBeNull();
 });
+
+it("keeps intensive study and replay on the sentence just heard at an adjacent boundary", async () => {
+  const audio = new AudioStub();
+  const p = new ReadingPlayer(audio as unknown as HTMLAudioElement, [
+    { text: "First", startMs: 0, endMs: 1000 },
+    { text: "Second", startMs: 1000, endMs: 2000 },
+  ]);
+  p.setIntensive(true);
+  await p.play();
+  audio.currentTime = 1.04;
+  p.tick();
+  expect(p.snapshot()).toMatchObject({
+    active: 0,
+    waiting: true,
+    timeMs: 1000,
+  });
+  await p.replay();
+  expect(audio.currentTime).toBe(0);
+  audio.currentTime = 1.02;
+  p.tick();
+  await p.play();
+  expect(audio.currentTime).toBe(1);
+  audio.currentTime = 2.02;
+  p.tick();
+  expect(p.snapshot()).toMatchObject({ active: 1, waiting: true });
+  p.dispose();
+});
