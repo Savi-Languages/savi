@@ -62,7 +62,7 @@ Not found in inspected reference: EPUB/DOCX import, generic TTS voice catalog, p
 - Confirmed clean isolated worktree; branch `codex/ondoku-reading` pushed with same-name upstream.
 - Inspected public library, add-book dialog, and reader controls; did not modify known-word state or submit reviews.
 - Native-mobile task owns cloud `/v2/tokenize`, `/v2/dict/...`, `/v2/review/card`; interface coordination sent.
-- Unit and synthetic account route tests plus real browser audio/PDF checks completed as itemized above. The backend deployed after explicit approval, with authenticated route checks before traffic switching. Normal-app import/progress/reopen verification is underway.
+- Unit and synthetic account route tests plus real browser audio/PDF checks completed as itemized above. The backend deployed after explicit approval, with authenticated route checks before traffic switching. Normal Android import and playback saved4,960ms to production, and the normal iOS app synced and reopened the real episode text. Audio correctly stayed local until opt-in sync or attachment.
 - Local alignment runtime installed under the existing library `.reading-tools`; no recording processes restarted. Active Netflix capture preserved.
 - Native task owns the next global version bump and combined rollout. Spotify 0.60.0 and PR58 integration are required before final acceptance.
 
