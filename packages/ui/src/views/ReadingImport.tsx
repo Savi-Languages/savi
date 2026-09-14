@@ -1,0 +1,340 @@
+import { useEffect, useRef, useState } from "react";
+import { ReadingRepository } from "../lib/readingRepository";
+import {
+  parseReadingImport,
+  validateReadingDocument,
+  type ReadingDocument,
+} from "../lib/reading";
+import {
+  READING_MODELS,
+  extractReadingPdf,
+  transcribeReadingAudio,
+} from "../lib/readingImportMedia";
+import {
+  readingTools,
+  startReadingAlignment,
+  readingAlignmentStatus,
+} from "../lib/readingLocalTools";
+import ReadingDialog from "./ReadingDialog";
+interface SavedFile {
+  name: string;
+  type: string;
+  bytes: ArrayBuffer;
+}
+interface Draft {
+  text: SavedFile | null;
+  audio: SavedFile | null;
+  title: string;
+  author: string;
+  model: string;
+  align: boolean;
+  jobId?: string;
+  document?: ReadingDocument;
+}
+const pack = async (file: File | null): Promise<SavedFile | null> =>
+  file
+    ? { name: file.name, type: file.type, bytes: await file.arrayBuffer() }
+    : null;
+const unpack = (file: SavedFile | null) =>
+  file ? new File([file.bytes], file.name, { type: file.type }) : null;
+export default function ReadingImport({
+  lang,
+  repository,
+  onClose,
+  onAdded,
+}: {
+  lang: string;
+  repository: ReadingRepository;
+  onClose: () => void;
+  onAdded: (id: string) => void;
+}) {
+  const key = `account:${repository.scope}:import-draft`;
+  const [text, setText] = useState<File | null>(null),
+    [audio, setAudio] = useState<File | null>(null),
+    [title, setTitle] = useState(""),
+    [author, setAuthor] = useState(""),
+    [error, setError] = useState(""),
+    [phase, setPhase] = useState(""),
+    [model, setModel] = useState("Xenova/whisper-small"),
+    [align, setAlign] = useState(false),
+    [alignment, setAlignment] = useState(false),
+    [draft, setDraft] = useState<Draft | null>(null),
+    [restoring, setRestoring] = useState(true);
+  const abort = useRef<AbortController | null>(null),
+    busy = !!phase;
+  useEffect(() => {
+    let alive = true;
+    void repository.cache
+      .get<Draft | null>(key)
+      .then((saved) => {
+        if (alive && saved) {
+          setDraft(saved);
+          setText(unpack(saved.text));
+          setAudio(unpack(saved.audio));
+          setTitle(saved.title);
+          setAuthor(saved.author);
+          setModel(saved.model);
+          setAlign(saved.align);
+        }
+      })
+      .catch((e) => {
+        if (alive) setError(String(e));
+      })
+      .finally(() => {
+        if (alive) setRestoring(false);
+      });
+    void readingTools()
+      .then((r) => {
+        if (alive) setAlignment(r.alignment);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+      abort.current?.abort();
+    };
+  }, [repository, key]);
+  function choose(files: FileList | null) {
+    if (busy) return;
+    setDraft(null);
+    setError("");
+    for (const f of Array.from(files ?? [])) {
+      if (/\.(txt|md|srt|vtt|json|pdf)$/i.test(f.name)) setText(f);
+      else if (/\.(mp3|m4a|mp4|ogg|wav|flac|aac|webm)$/i.test(f.name))
+        setAudio(f);
+      else setError("Choose text, PDF, aligned JSON or an audio file.");
+    }
+  }
+  async function add() {
+    if (busy || restoring) return;
+    setError("");
+    const controller = new AbortController();
+    abort.current = controller;
+    try {
+      if (!text && !audio) throw Error("Choose a text or audio file.");
+      if (text && text.size > 16 * 1024 * 1024)
+        throw Error("Text file must be smaller than 16 MB.");
+      if (audio && audio.size > 500 * 1024 * 1024)
+        throw Error("Audio file must be smaller than 500 MB.");
+      setPhase("Saving import files on this device…");
+      let saved: Draft = draft ?? {
+        text: await pack(text),
+        audio: await pack(audio),
+        title,
+        author,
+        model,
+        align,
+      };
+      saved = { ...saved, title, author, model, align };
+      await repository.cache.put(key, saved);
+      setDraft(saved);
+      let doc =
+        saved.document ??
+        (text
+          ? /\.pdf$/i.test(text.name)
+            ? await extractReadingPdf(text, lang, setPhase, controller.signal)
+            : parseReadingImport(text.name, await text.text(), lang)
+          : await transcribeReadingAudio(
+              audio!,
+              lang,
+              model,
+              setPhase,
+              controller.signal,
+            ));
+      controller.signal.throwIfAborted();
+      doc = {
+        ...doc,
+        title: title.trim() || doc.title,
+        author: author.trim() || doc.author,
+      };
+      if (align && audio && text) {
+        const id = saved.jobId ?? crypto.randomUUID();
+        saved = { ...saved, document: doc, jobId: id };
+        await repository.cache.put(key, saved);
+        setDraft(saved);
+        setPhase("Starting local acoustic alignment…");
+        let job =
+          saved.jobId === draft?.jobId
+            ? await readingAlignmentStatus(id)
+            : await startReadingAlignment(
+                id,
+                doc,
+                audio,
+                model.includes("large") ? "turbo" : model.split("-").pop()!,
+              );
+        while (job.state === "running") {
+          controller.signal.throwIfAborted();
+          setPhase(
+            `${job.message}${job.progress === undefined ? "" : ` · ${job.progress}%`}`,
+          );
+          await new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(() => {
+              controller.signal.removeEventListener("abort", cancel);
+              resolve();
+            }, 1500);
+            const cancel = () => {
+              clearTimeout(timer);
+              reject(controller.signal.reason);
+            };
+            controller.signal.addEventListener("abort", cancel, { once: true });
+          });
+          job = await readingAlignmentStatus(id);
+        }
+        if (job.state === "failed") {
+          saved = { ...saved, jobId: undefined };
+          await repository.cache.put(key, saved);
+          setDraft(saved);
+          throw Error(job.message);
+        }
+        if (!job.result) throw Error("Alignment returned no result.");
+        doc = { ...doc, sentences: job.result.sentences };
+      }
+      controller.signal.throwIfAborted();
+      validateReadingDocument(doc);
+      await repository.cache.put(key, { ...saved, document: doc });
+      setPhase("Saving your reading library…");
+      await repository.add(doc, audio ?? undefined);
+      await repository.cache.put(key, null);
+      if (!controller.signal.aborted) onAdded(doc.id);
+    } catch (e) {
+      setError(
+        controller.signal.aborted
+          ? "Import paused. Reopen Add a book to resume from your saved files."
+          : e instanceof Error
+            ? e.message
+            : "Import failed. Your files are saved for retry.",
+      );
+    } finally {
+      setPhase("");
+      abort.current = null;
+    }
+  }
+  return (
+    <ReadingDialog
+      title="Add a book"
+      onClose={() => {
+        abort.current?.abort();
+        onClose();
+      }}
+    >
+      <p>
+        Your text syncs to your Savi account. Audio stays on this device until
+        you choose Drive sync.
+      </p>
+      {draft && (
+        <p className="reading-small">
+          An unfinished import is saved on this device.{" "}
+          {draft.jobId ? "Local alignment continues in the background." : ""}
+        </p>
+      )}
+      <div
+        className="reading-drop"
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => {
+          e.preventDefault();
+          choose(e.dataTransfer.files);
+        }}
+      >
+        <label>
+          Text or aligned transcript
+          <input
+            type="file"
+            disabled={busy || restoring}
+            accept=".txt,.md,.srt,.vtt,.json,.pdf"
+            onChange={(e) => choose(e.target.files)}
+          />
+        </label>
+        <small>
+          {text?.name ?? "TXT, Markdown, PDF, SRT, VTT or aligned JSON"}
+        </small>
+        <label>
+          Audiobook
+          <input
+            type="file"
+            disabled={busy || restoring}
+            accept="audio/*,.m4a,.flac"
+            onChange={(e) => choose(e.target.files)}
+          />
+        </label>
+        <small>{audio?.name ?? "MP3, M4A, OGG, WAV or FLAC"}</small>
+      </div>
+      <label>
+        Title
+        <input
+          value={title}
+          disabled={busy}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder="Use the file’s title"
+          maxLength={160}
+        />
+      </label>
+      <label>
+        Author
+        <input
+          value={author}
+          disabled={busy}
+          onChange={(e) => setAuthor(e.target.value)}
+          placeholder="Optional"
+          maxLength={160}
+        />
+      </label>
+      {audio && (!text || align) && (
+        <>
+          <label>
+            On-device model
+            <select
+              value={model}
+              disabled={busy}
+              onChange={(e) => setModel(e.target.value)}
+            >
+              {READING_MODELS.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="reading-small">
+            The first run downloads and caches a model. Larger models can need
+            several GB of memory. Your audio is processed locally. Machine
+            transcripts and timings may need correction.
+          </p>
+        </>
+      )}
+      {text && audio && (
+        <label className="reading-inline-label">
+          <input
+            type="checkbox"
+            checked={align}
+            disabled={busy || !alignment}
+            onChange={(e) => setAlign(e.target.checked)}
+          />
+          Align audio to this text on my computer
+          {!alignment && (
+            <small>
+              Requires Savi desktop with the optional local alignment runtime.
+              You can still import and listen without timed highlighting.
+            </small>
+          )}
+        </label>
+      )}
+      {error && (
+        <p role="alert" className="reading-error">
+          {error}
+        </p>
+      )}
+      <p role="status">{restoring ? "Restoring import…" : phase}</p>
+      <div className="reading-dictionary-actions">
+        <button
+          className="reading-primary"
+          disabled={busy || restoring}
+          onClick={() => void add()}
+        >
+          {busy ? "Adding…" : draft ? "Resume import" : "Add to my library"}
+        </button>
+        {busy && (
+          <button onClick={() => abort.current?.abort()}>Pause import</button>
+        )}
+      </div>
+    </ReadingDialog>
+  );
+}

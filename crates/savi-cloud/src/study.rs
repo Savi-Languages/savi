@@ -51,7 +51,7 @@ pub async fn dictionary(
         ));
     }
     let result = tokio::task::spawn_blocking(
-        move || json!({"entries":dict::lookup(&term),"kanji":kanji::breakdown(&term)}),
+        move || json!({"entries":dict::lookup(&term),"kanji":kanji::breakdown(&term),"metadata":dict::reading_metadata(&term)}),
     )
     .await
     .map_err(|_| ApiError::internal("Dictionary unavailable"))?;
