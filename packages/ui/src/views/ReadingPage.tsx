@@ -145,7 +145,7 @@ export default function ReadingPage() {
             >
               <div className="reading-cover" aria-hidden="true">
                 <span>{book.lang.toUpperCase()}</span>
-                <strong>{book.title.slice(0, 10)}</strong>
+                <strong>{book.title}</strong>
                 <span>{book.durationMs ? "READ + LISTEN" : "READ"}</span>
               </div>
               <div className="reading-book-info">
@@ -195,11 +195,18 @@ export default function ReadingPage() {
               : "Add text and its audiobook, or start with a transcript. Your place follows your Savi account."}
           </p>
           {query ? (
-            <button className="reading-primary" onClick={() => setQuery("")}>Clear search</button>
-          ) : filter === "all" && (
-            <button className="reading-primary" onClick={() => setAdding(true)}>
-              Add your first book
+            <button className="reading-primary" onClick={() => setQuery("")}>
+              Clear search
             </button>
+          ) : (
+            filter === "all" && (
+              <button
+                className="reading-primary"
+                onClick={() => setAdding(true)}
+              >
+                Add your first book
+              </button>
+            )
           )}
         </div>
       )}

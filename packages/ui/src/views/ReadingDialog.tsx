@@ -3,10 +3,14 @@ export default function ReadingDialog({
   title,
   onClose,
   children,
+  sheet = false,
+  footer,
 }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
+  sheet?: boolean;
+  footer?: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const close = useRef(onClose);
@@ -32,7 +36,7 @@ export default function ReadingDialog({
   return (
     <dialog
       ref={ref}
-      className="reading-dialog"
+      className={`reading-dialog ${sheet ? "reading-dialog-sheet" : ""}`}
       aria-label={title}
       onCancel={(e) => {
         e.preventDefault();
@@ -49,7 +53,8 @@ export default function ReadingDialog({
             ×
           </button>
         </header>
-        {children}
+        <div className="reading-dialog-body">{children}</div>
+        {footer && <footer className="reading-dialog-footer">{footer}</footer>}
       </div>
     </dialog>
   );
