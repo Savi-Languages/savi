@@ -1,6 +1,7 @@
 // Isolated preview: account writes are fixtures. Optional local study worker uses real
 // Savi dictionary/tokenizer/card handlers with no database, providers or network socket.
 import { configureFileExport } from "../../../packages/ui/src/lib/fileExport";
+import { configureAnkiFileExport } from "../../../packages/ui/src/lib/ankiFileExport";
 import { createRoot } from "react-dom/client";
 import "../src/index.css";
 import { api, daemonApi } from "../../../packages/ui/src/lib/instances";
@@ -18,6 +19,11 @@ if (new URLSearchParams(location.search).get("failFileExport") === "once") {
   configureFileExport(async () => {
     configureFileExport(null);
     throw new Error("Could not open the save sheet. Try exporting again.");
+  });
+}
+if (new URLSearchParams(location.search).has("ankiFilePreview")) {
+  configureAnkiFileExport(async (payload) => {
+    window.dispatchEvent(new CustomEvent("savi.qa.anki-file", { detail: payload }));
   });
 }
 const ID = "11111111-1111-4111-8111-111111111111";
@@ -104,6 +110,8 @@ function previewTokens(text: string): Promise<unknown[]> {
   return tokenCache.get(text)!;
 }
 const sampleFetch: typeof fetch = async (input, init) => {
+  if (new URLSearchParams(location.search).has("studyOffline") && /\/v2\/(dict|ai\/translate)/.test(String(input)))
+    return new Response(JSON.stringify({ error: "Study services offline" }), { status: 503, headers: { "content-type": "application/json" } });
   const url = new URL(String(input), location.origin),
     path = url.pathname,
     body = typeof init?.body === "string" ? JSON.parse(init.body) : {},

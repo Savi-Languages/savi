@@ -1,8 +1,39 @@
 # Reading parity audit and delivery evidence
 
-Status: active parity work. The September 14 follow-up replaces transcript pagination and crowded controls with continuous reading and a focused study sheet. The approved production Reading backend rollout is live; authenticated Reading/dictionary checks pass. Native rendered reader/playback/theme checks also pass on iOS and Android. Full parity still depends on the remaining acceptance items below. Differences and untested behavior are explicit.
+Status: active parity work. The September 14 follow-up replaces transcript pagination and crowded controls with continuous reading and a focused study sheet. The approved production Reading backend rollout is live; authenticated Reading/dictionary checks pass. Native rendered reader/playback/theme checks also pass on iOS and Android. Full parity still depends on the explicit gaps and remaining acceptance items below. Differences and untested behavior are explicit.
 Baseline: Savi `63c144ec` (main, PR #57), checked 2026-09-13.
 Reference: [Ondoku reader](https://ondoku-khaki.vercel.app), [owner repository](https://github.com/Gentle-mann/ondoku), local `codex/reading-mode` at `45565c0`. Remote main is `a7c4465`. Product identity is corroborated by Savi `docs/immersion-loop-design.md:54`. This is not ondoku3.com or ondoku.biz.
+
+## September 14 deeper audit: offline study and Anki audio
+
+Rechecked the live owner app's library, add-book dialog, reader, settings, mining picker and dictionary. Traced `routes/library.tsx`, `reader.tsx`, `AddBookModal.tsx`, `SettingsSheet.tsx`, `MineWordPicker.tsx`, `DictionarySheet.tsx`, `dictService.ts`, `dict.worker.ts`, `bookLibrary.ts` and `readerStore.ts` in the owner checkout at `45565c0`. Remote main was independently checked at `a7c4465a20432b82f5ec0c2daba5dca27eefff32`; local reading-mode source and deployed behavior are separate evidence. Reference source: [owner repository](https://github.com/Gentle-mann/ondoku), [dictionary worker](https://github.com/Gentle-mann/ondoku/blob/a7c4465a20432b82f5ec0c2daba5dca27eefff32/src/workers/dict.worker.ts), [library](https://github.com/Gentle-mann/ondoku/blob/a7c4465a20432b82f5ec0c2daba5dca27eefff32/src/routes/library.tsx). No reference books, recordings, private stories, API keys or account data were copied.
+
+| Finding | Evidence and decision | Savi result |
+|---|---|---|
+| Saved sentence translations | `DictionarySheet.tsx` caches by sentence. Savi previously kept a translation only while the sheet stayed open. | Implemented account/source-language/target-language/text keyed device cache, automatic restore, Hide/Show and explicit Update translation. A failed update preserves the saved translation. No automatic paid requests. |
+| Offline dictionary | `dict.worker.ts` downloads a whole SQLite lexicon into IndexedDB. | Implemented persistent saved definitions and explicit refresh. Successful lookups remain available after reopening or losing service; errors and empty entries are never cached as dictionary misses. This is **saved-lookup coverage**, not the whole lexicon. |
+| Word audio on word cards | `MineWordPicker.tsx` and `DictionarySheet.tsx` choose word timing for word cards and sentence timing for sentence cards. Savi previously attached the full sentence for both. | Implemented original word WAV extraction when valid alignment exists; sentence cards retain sentence audio. Untimed words explicitly use and label sentence audio. Invalid/reversed/out-of-sentence word ranges cannot be clipped. |
+| Native Anki deck files | Reference uses AnkiConnect; Savi's separate native task completed a portable host integration. | Integrated `18b66a68` as `02bc8d2b`: shared Reader uses native deck-file export where supported, retains the desktop durable queue, and reports file preparation separately from import. Native task separately verified iOS export and Android AnkiDroid import. |
+| Whole-library known percentage | Live badge shows 94%; source fixes the bundled book to 94 and new imports to 0. | Corrected earlier interpretation: not a verified dynamic coverage feature to reproduce. Savi retains evidence-based passage coverage. |
+| Multiple imported audio chapters | Built-in reader handles episode file changes, but `AddBookModal` and `BookMeta` accept one audio file per imported book. | Existing continuous audiobook chapter navigation remains. Multiple independent audio files in one imported book are not claimed as either app's verified import feature. |
+| Longest lexical match | Worker checks up to eight code-point prefixes in one local SQL query. | Savi already uses its morphological analyzer and merges aligned word spans; automatic prefix matching across separate tokens is still a distinct gap. Avoid issuing eight network dictionary requests on every tap. |
+| Per-kanji personal RTK stories | Live dictionary shows separately labelled personal Anki and community stories; source can generate/cache one story per character. | Savi's existing rich-card generation and community kanji details are different. Personal per-kanji story import/selection remains a gap; no reference user's stories copied into Savi. |
+| Direct Mine picker | Live Mine opens a sentence character picker; source chooses a word and queues a card. | Savi's Study action opens the current sentence with tappable words, with an explicit export choice. Existing saved-word/review actions are retained. No reference Anki note was created during this audit. |
+
+Implementation decision and risk review:
+
+1. Current behavior: dictionary results and translations disappeared on sheet remount; all Anki audio used sentence boundaries.
+2. Success: saved study aids survive reload and service failure; word exports contain the actual selected time range; no changes to learning history.
+3. Path: use the existing account-scoped IndexedDB cache and Anki host seam. Bound dictionary entries to 200 and translations to 100, each collection to one million serialized code units. A single oversized entry remains available for the current session. No API/schema changes or backend rollout.
+4. Failure cases: account changes before/after asynchronous storage, unavailable storage, empty dictionary results, failed refresh, invalid word timing and missing audio. Storage failure leaves online results usable but does not claim they were saved. Existing keys remain server-side. Full-lexicon bundling is a separate distribution/download design, not a hidden dependency of this change.
+5. Verification: cache/audio unit tests started failing before implementation. Browser coverage checks persistence, outage refresh, labelled audio choice and actual WAV bytes; native host tests preserve desktop queue and account checks. Reverting the shared UI/cache milestone restores earlier behavior without a migration; cached study aids do not alter cloud state.
+
+Acceptance for this increment:
+
+- 13 focused unit tests passed across study cache, clip selection, native export helper, desktop queue and token handling.
+- 36 browser checks passed across six viewport/engine combinations for saved study data, audio controls and dictionary error/retry regressions. A further 18 checks, including the new actual-WAV assertion, passed: exported word audio is 32,044 bytes, mono PCM at 16 kHz, exactly one second instead of the fixture sentence's three seconds.
+- Real Episode 193 `旅行` definition and explicit sentence-audio fallback visually checked; phone-sized 390px saved translation/dictionary layout inspected. The translation fixture is isolated; this does not claim a live provider call for the private episode.
+- Shared UI and web TypeScript checks passed for this milestone. Six final iPhone WebKit/desktop checks passed after review wording and defensive translation resets. A read-only Claude critique raised two remount-related concerns; inspection of the keyed dictionary lifecycle and a follow-up review ruled them out. The actionable cached-refresh wording concern was fixed; no blocking findings remained. Mobile host rebuild/retest with the new word-range/cache logic remains the native task's integration step. No frontend deployment or merge to main in this increment.
 
 ## September 14 follow-up: immersive reading
 
@@ -30,7 +61,7 @@ Evidence states: UI = observed in public app; source = inspected owner source; u
 
 | ID | Reference feature | Evidence | Savi implementation / tests |
 |---|---|---|---|
-| R01 | Library cards, title/author, cover, All/Reading/Finished, progress and known percentage | UI + routes/library.tsx, BookCard.tsx | Library, title/author, original cover design, filters and progress implemented; rendered QA. Knowledge percentage reflects analyzed passages in the reader, not whole-library coverage. |
+| R01 | Library cards, title/author, cover, All/Reading/Finished, progress and known percentage | UI + routes/library.tsx, BookCard.tsx | Library, title/author, original cover design, filters and progress implemented; rendered QA. Knowledge percentage reflects analyzed passages in the reader. Reference whole-library badges are static defaults, not verified dynamic coverage. |
 | R02 | Audio import: MP3/M4A, drag/drop also OGG/WAV/FLAC | UI + AddBookModal.tsx | File picker and drop import; original audio cached as bytes (WebKit-compatible); WAV playback exercised. |
 | R03 | Pre-aligned JSON with sentence and word times, title/author, furigana | UI + bookLibrary.ts | Validated sentence/word milliseconds and reference seconds parser; exact text/ruby; 8 parser tests. |
 | R04 | PDF plus audio, PDF text extraction, local alignment server, background job | UI + AddBookModal.tsx/alignmentQueue.ts; server untested | PDF.js worker extraction passes browser test. Optional stable-ts daemon jobs; real Japanese 3-passage alignment smoke passed. |
