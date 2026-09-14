@@ -70,11 +70,15 @@ test("reading library, dictionary, playback and persistent resume fit the viewpo
     )
     .toBeGreaterThan(4);
   await page.getByRole("button", { name: "Pause", exact: true }).click();
+  await page.getByRole("button", { name: "Open passage 2", exact: true }).click();
   await page
     .getByRole("button", { name: "Add bookmark for passage 2", exact: true })
     .click();
+  await page.getByRole("button", { name: "Close Passage 2", exact: true }).click();
   await page.getByRole("button", { name: "Read", exact: true }).click();
-  await page.getByRole("button", { name: "Next →", exact: true }).click();
+  await page.getByRole("button", { name: "Book contents" }).click();
+  await page.getByLabel("Go to passage", { exact: true }).fill("25");
+  await page.getByRole("button", { name: "Go", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Open passage 25" }),
   ).toBeVisible();

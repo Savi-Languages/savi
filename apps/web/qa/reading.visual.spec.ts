@@ -71,8 +71,9 @@ test("study actions, empty search, finished filter, archive and restore", async 
   await page.getByRole("button", { name: "Already know this word", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.getByRole("button", { name: "Read", exact: true }).click();
-  await page.getByRole("button", { name: "Next →", exact: true }).click();
-  await page.getByRole("button", { name: "Next →", exact: true }).click();
+  await page.getByRole("button", { name: "Book contents" }).click();
+  await page.getByLabel("Go to passage", { exact: true }).fill("60");
+  await page.getByRole("button", { name: "Go", exact: true }).click();
   await page.getByRole("button", { name: "Mark book as finished", exact: true }).click();
   await page.getByRole("button", { name: "Back to reading library" }).click();
   await page.getByRole("group", { name: "Reading status" }).getByRole("button", { name: "Finished", exact: true }).click();
