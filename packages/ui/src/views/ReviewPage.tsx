@@ -1,18 +1,23 @@
 import { useState } from "react";
 import { useAppLang } from "../lib/appLang";
 import PageHeader from "./PageHeader";
+import ImmersionStudio from "./ImmersionStudio";
+import WatchingReview from "./WatchingReview";
 import ReviewView from "./ReviewView";
 import UrgencyCurve from "./UrgencyCurve";
 
-/** Review (SV-22): the spec wants this page to be a LIST of review options —
- *  "Anki-style word review, situation simulation chat, etc." — headed by the
- *  backlog overview, with the reviewer one level in. Only one option exists
- *  today; the list is the shape the roadmap grows into (conversation practice
- *  is stage 3), and the disabled row is honest about that rather than
- *  pretending the page IS the reviewer. */
+/** Review options: contextual watching review and the existing word scheduler. */
 export default function ReviewPage() {
   const lang = useAppLang();
-  const [open, setOpen] = useState<"menu" | "words">("menu");
+  const [open, setOpen] = useState<"menu" | "words" | "watching" | "immersion">(
+    "menu",
+  );
+
+  if (open === "immersion")
+    return <ImmersionStudio onBack={() => setOpen("menu")} />;
+
+  if (open === "watching")
+    return <WatchingReview onBack={() => setOpen("menu")} />;
 
   if (open === "words") {
     return <ReviewView embedded onBack={() => setOpen("menu")} />;
@@ -28,6 +33,20 @@ export default function ReviewPage() {
         <li>
           <button
             type="button"
+            onClick={() => setOpen("watching")}
+            className="flex w-full flex-col gap-2 rounded-card border border-accent bg-surface p-4 text-left"
+          >
+            <span className="text-[15px] font-medium text-text">
+              Review by episode
+            </span>
+            <span className="text-sm text-muted">
+              Choose an episode and practice its saved words, expressions, and subtitle moments.
+            </span>
+          </button>
+        </li>
+        <li>
+          <button
+            type="button"
             onClick={() => setOpen("words")}
             className="flex w-full items-center gap-4 rounded-card border border-border bg-surface p-4 text-left transition-colors hover:border-accent hover:bg-surface-2"
           >
@@ -35,9 +54,12 @@ export default function ReviewPage() {
               🗂
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block text-[15px] font-medium text-text">Flashcards</span>
+              <span className="block text-[15px] font-medium text-text">
+                Flashcards
+              </span>
               <span className="block text-sm text-muted">
-                Anki-style flashcards over the words you've met, scheduled by urgency.
+                Anki-style flashcards over the words you've met, scheduled by
+                urgency.
               </span>
             </span>
             <span className="text-xl text-muted" aria-hidden>
@@ -46,19 +68,18 @@ export default function ReviewPage() {
           </button>
         </li>
         <li>
-          <div className="flex w-full items-center gap-4 rounded-card border border-dashed border-border bg-surface p-4 opacity-60">
-            <span className="text-2xl" aria-hidden>
-              💬
+          <button
+            className="flex w-full flex-col gap-2 rounded-card border border-border bg-surface p-4 text-left"
+            onClick={() => setOpen("immersion")}
+          >
+            <span className="text-[15px] font-medium text-text">
+              Keep the language close
             </span>
-            <span className="min-w-0 flex-1">
-              <span className="block text-[15px] font-medium text-text">
-                Situation simulation chat
-              </span>
-              <span className="block text-sm text-muted">
-                Practice output in scenarios built from your vocabulary — coming later.
-              </span>
+            <span className="text-sm text-muted">
+              Familiar audio, scene search, connected watching, and optional
+              speaking practice.
             </span>
-          </div>
+          </button>
         </li>
       </ul>
     </div>

@@ -5,8 +5,10 @@
 > This page specifies the algorithm implemented in
 > `crates/savi-core/src/simulate.rs` (`simulate_show`) and the helpers it adds
 > to `review.rs`. The serving endpoint is
-> [`POST /v2/shows/simulate`](cloud-api/post-shows-simulate.md); the scheduling
-> model it builds on is [`review-algorithm.md`](review-algorithm.md).
+> [`POST /v2/media/simulate`](cloud-api/post-media-simulate.md) (SV-48 widened
+> it to films; `/v2/shows/simulate` is the same handler, kept as a legacy
+> alias); the scheduling model it builds on is
+> [`review-algorithm.md`](review-algorithm.md).
 
 ## Inputs
 
@@ -138,6 +140,15 @@ inputs, corpus iteration follows input order, the only randomness is the
 seeded vicinity shuffle, and the gain list is sorted before returning. This is
 what makes "Re-do simulation" meaningful — a changed result reflects changed
 word data or algorithms, never noise.
+
+**"Changed algorithms" includes 0.53.0's occurrence-placement change** (see
+[`review-algorithm.md`'s Occurrence placement within the
+horizon](review-algorithm.md#occurrence-placement-within-the-horizon-sv-48)):
+`GainScorer::table` moved from Poisson order-statistic placement to a fixed
+cadence, which shifts gains at small `k`. Watchlist rows persisted before
+0.53.0 carry `gainPerHour`/`gainedCount` computed under the old placement and
+are **not directly comparable** with rows computed after — re-run them ("Re-do
+simulation") rather than reading old and new rows side by side.
 
 ## Cost
 

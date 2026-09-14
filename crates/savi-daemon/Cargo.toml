@@ -31,7 +31,7 @@ tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros"] }
 tower = { version = "0.5.3", features = ["util"] }
 tower-http = { version = "0.6.11", features = ["fs"] }
 ureq = { version = "2", features = ["json"] }
-uuid = { version = "1.23.3", features = ["v4"] }
+uuid = { version = "1.23.3", features = ["v4", "v5"] }
 # Ambient transcription (whisper.cpp in-process). Optional: the `whisper`
 # feature keeps the C++ toolchain out of the fast `cargo test` loop — the
 # desktop shell enables it for shipping builds.

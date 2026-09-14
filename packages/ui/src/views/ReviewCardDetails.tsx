@@ -1,0 +1,85 @@
+import ReviewPromptEditor from './ReviewPromptEditor';
+import ReviewLoadingIndicator from './ReviewLoadingIndicator';
+import { createElement, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { cardSections, loadReviewCard, splitCardSections, type CardDisplay, type CardSection, type RichReviewCard } from '../lib/reviewCard';
+import { watchReviewRequest, type WatchReviewItem } from '../lib/watchReview';
+const styles: Record<string,string> = {
+  reading:'text-lg text-accent', pitch:'text-sm text-muted', section:'space-y-3', 'section-title':'hidden',
+  'kanji-block':'rounded-lg bg-surface-2 p-3 space-y-2 mb-3', 'kanji-char':'text-2xl font-semibold mr-3',
+  'kanji-meaning':'font-medium', 'kanji-reading-row':'flex gap-2', 'kanji-reading-chips':'flex flex-wrap gap-2',
+  'kanji-story':'text-sm leading-relaxed', 'kanji-story-src':'font-semibold mr-2', 'kanji-comp':'text-sm text-muted',
+  'kanji-examples':'text-sm text-muted', 'example':'rounded-lg bg-surface-2 p-3 space-y-1',
+  'example-jp':'text-lg', 'example-reading':'text-sm text-muted', 'example-en':'text-sm',
+  'related':'mb-2', 'related-word':'text-accent', 'furigana':'text-xl leading-loose',
+  'furigana-target':'text-accent', 'ctx-label':'block font-medium mb-1', 'ctx-block':'mt-3',
+  'ctx-translation':'italic text-muted', metaphor:'text-muted', pos:'block text-sm text-muted', gloss:'block',
+};
+/** Render only inert semantic markup. Anki HTML never runs scripts, styles, URLs or handlers. */
+export function safeCardNode(node: Node, media: Record<string,string>, key: number): ReactNode {
+  if (node.nodeType === 3) return node.textContent?.replace(/\[sound:[^\]]*\]/g, '');
+  if (node.nodeType !== 1) return null;
+  const el = node as Element; const tag = el.tagName.toLowerCase();
+  if (['script','style','iframe','object','embed','form','input','button','svg','link','meta'].includes(tag)) return null;
+  // Legacy Anki cards may contain both personal and community mnemonics.
+  // Only render explicitly sourced RTK stories; do not guess unlabelled ones.
+  if (el.classList.contains('kanji-story') && el.querySelector('.kanji-story-src')?.textContent?.trim() !== 'RTK') return null;
+  if (tag === 'img') {
+    const src = media[el.getAttribute('src') ?? ''];
+    return src && /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(src)
+      ? <img key={key} src={src} alt="Captured scene from your Anki card" className="max-h-72 max-w-full rounded-xl object-contain" /> : null;
+  }
+  const children = Array.from(el.childNodes).map((child,i) => safeCardNode(child,media,i));
+  if (!['div','span','p','b','strong','em','i','ruby','rt','rp','br','hr','ul','ol','li'].includes(tag)) return children;
+  return createElement(tag, {key, className:Array.from(el.classList).map(c=>styles[c] ?? '').join(' ') || undefined}, ...children);
+}
+export function CardDisplayOptions({value,onChange}:{value:CardDisplay;onChange:(v:CardDisplay)=>void}) {
+  return <details className="rounded-xl border border-border p-3 text-sm">
+    <summary className="cursor-pointer font-medium">Card display</summary>
+    <p className="mt-2 text-muted">Choose what appears after Show answer. Saved on this device.</p>
+    <div className="mt-3 grid gap-3 sm:grid-cols-2">{Object.entries(cardSections).map(([key,label]) =>
+      <label key={key} className="flex items-center gap-2"><input type="checkbox" checked={value[key as CardSection]} onChange={e=>onChange({...value,[key]:e.target.checked})}/>{label}</label>)}</div>
+  </details>;
+}
+export default function ReviewCardDetails({item,display}:{item:WatchReviewItem;display:CardDisplay}) {
+  const [screenshot,setScreenshot] = useState<string|null>(null);
+  useEffect(()=>{
+    let alive=true;setScreenshot(null);
+    if(display.screenshot) void watchReviewRequest<{dataUrl?:string}>(`/${item.id}/screenshot`).then(r=>{if(alive && typeof r.dataUrl==='string' && r.dataUrl.length<=240000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(r.dataUrl))setScreenshot(r.dataUrl);}).catch(()=>{});
+    return()=>{alive=false;};
+  },[item.id,display.screenshot]);
+  const [card,setCard] = useState<RichReviewCard|null>(null);
+  const [error,setError] = useState(''); const [attempt,setAttempt] = useState(0);
+  const [enriching,setEnriching] = useState(false);
+  useEffect(()=>{
+    let alive = true; setCard(null); setError(''); setEnriching(false);
+    if (item.lang !== 'ja') { setError('Rich card details are currently available for Japanese.'); return; }
+    loadReviewCard(item).then(async r=>{
+      if (!alive) return; setCard(r);
+      if (!r.enriched && r.source === 'savi') {
+        setEnriching(true);
+        try { const enriched = await loadReviewCard(item,true); if(alive)setCard(enriched); }
+        catch { /* Keep the dictionary content on provider failure. */ }
+        finally { if(alive)setEnriching(false); }
+      }
+    }).catch(()=>{if(alive)setError('Extra card details could not load. You can still rate this item.');});
+    return ()=>{alive=false;};
+  },[item.id,item.focus,item.lineText,attempt]);
+  const sections = useMemo(()=>card ? splitCardSections(card.html) : {},[card?.html]);
+  if (error) return <div role="status" className="text-sm text-muted">{error} <button className="text-accent" onClick={()=>setAttempt(n=>n+1)}>Retry details</button></div>;
+  if (!card) return <ReviewLoadingIndicator label="Loading readings and context… You can keep reviewing." />;
+  return <div className="space-y-4 border-t border-border pt-4">
+    <p className="text-xs text-muted">{card.source === 'anki' ? 'From your existing Anki Savi card' : card.enriched ? 'Dictionary readings and kanji · AI-generated explanations' : enriching ? 'Dictionary details · AI context is loading…' : 'Dictionary details · AI explanations unavailable'}</p>
+    {!enriching && !card.enriched && <button className="text-sm text-accent" onClick={()=>setAttempt(n=>n+1)}>Retry AI details</button>}
+    {(Object.keys(cardSections) as CardSection[]).filter(k=>display[k] || (k === 'meaning' && !item.meaning)).map(key=>{
+      const elements = sections[key] ?? [];
+      if (key === 'screenshot' && screenshot) return <section key={key}><h3 className="mb-2 font-medium">Screenshot</h3><img src={screenshot} alt="Saved episode moment" className="max-h-72 max-w-full rounded-xl object-contain" /></section>;
+      if (key === 'audio') {
+        const name = elements.map(el=>el.textContent).join('').match(/\[sound:([^\]]+)\]/)?.[1];
+        const src = name ? card.media[name] : undefined;
+        return src && /^data:audio\/mp4;base64,[A-Za-z0-9+/=]+$/.test(src) ? <section key={key}><h3 className="mb-2 font-medium">Original Anki audio</h3><audio controls src={src} className="w-full" /></section> : null;
+      }
+      if (!elements.length && key !== 'context') return key === 'screenshot' ? <p key={key} className="text-sm text-muted">No screenshot was captured for this moment.</p> : null;
+      return <section key={key} aria-label={cardSections[key]} className="space-y-2">{key === 'context' && <ReviewPromptEditor key={item.id} item={item} card={card} onRegenerated={setCard} disabled={enriching} />}<h3 className="font-medium">{cardSections[key]}{key === 'pitch' && card.source === 'savi' ? ' · AI suggestion' : ''}</h3>{key === 'context' && enriching && <ReviewLoadingIndicator label="AI is generating your explanation… You can keep reviewing." />}{elements.map((el,i)=>safeCardNode(el,card.media,i))}</section>;
+    })}
+  </div>;
+}

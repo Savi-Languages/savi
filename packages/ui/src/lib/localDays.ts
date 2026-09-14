@@ -53,6 +53,8 @@ export interface SpeechByKind {
 
 /** `GET /v2/stats/engagement`. */
 export interface EngagementReport {
+  /** Date-only imported runtime, separate from measured activity. */
+  importedDays?: { date: string; estimatedMs: number }[];
   buckets: EngagementBucket[];
   bucketMs: number;
   totals: EngagementByKind;

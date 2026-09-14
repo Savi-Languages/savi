@@ -116,6 +116,32 @@ pub struct CardInfo {
     /// Scheduler queue; see [`QUEUE_SUSPENDED`].
     #[serde(default)]
     pub queue: i64,
+    /// Number of completed reviews. Used by the read-only knowledge export;
+    /// older fixtures omit it and deserialize as zero.
+    #[serde(default)]
+    pub reps: i64,
+}
+
+/// One compact piece of Anki evidence sent to the cloud selector. A sentence
+/// remains a sentence: this never expands a prompt into claims about all of
+/// its component words.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KnowledgeEntry {
+    pub text: String,
+    pub method: String,
+    pub interval_days: i64,
+    pub suspended: bool,
+    pub reviewed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KnowledgeSnapshot {
+    pub lang: String,
+    pub observed_at_ms: i64,
+    pub entries: Vec<KnowledgeEntry>,
+    pub truncated: bool,
 }
 
 // ── Import configuration & outcome ───────────────────────────────────────
@@ -223,6 +249,173 @@ fn strip_html_tags(s: &str) -> String {
         }
     }
     out
+}
+
+fn highlighted_html_targets(raw: &str) -> Vec<String> {
+    let mut targets = Vec::new();
+    for (open, close) in [("<b", "</b>"), ("<strong", "</strong>")] {
+        let mut rest = raw;
+        while let Some(start) = rest.to_ascii_lowercase().find(open) {
+            let tag = &rest[start + open.len()..];
+            if !tag.starts_with('>')
+                && !tag.chars().next().is_some_and(char::is_whitespace)
+            {
+                let next = tag.char_indices().nth(1).map_or(tag.len(), |(index, _)| index);
+                rest = &tag[next..];
+                continue;
+            }
+            let Some(tag_end) = tag.find('>') else { break };
+            let after = &tag[tag_end + 1..];
+            let Some(end) = after.to_ascii_lowercase().find(close) else { break };
+            let target = clean_field(&after[..end]);
+            if !target.is_empty() {
+                targets.push(target);
+            }
+            rest = &after[end + close.len()..];
+        }
+    }
+    targets
+}
+
+fn cloze_targets(raw: &str) -> Vec<String> {
+    let mut targets = Vec::new();
+    let mut rest = raw;
+    while let Some(start) = rest.find("{{c") {
+        let candidate = &rest[start + 3..];
+        let Some(marker) = candidate.find("::") else { break };
+        if !candidate[..marker].chars().all(|c| c.is_ascii_digit()) {
+            rest = candidate;
+            continue;
+        }
+        let value = &candidate[marker + 2..];
+        let Some(end) = value.find("}}") else { break };
+        let raw_target = value[..end].split("::").next().unwrap_or("");
+        let target = clean_field(raw_target);
+        if !target.is_empty() {
+            targets.push(target);
+        }
+        rest = &value[end + 2..];
+    }
+    targets
+}
+
+fn field_candidates(
+    note: &NoteInfo,
+    reportable: &impl Fn(&str) -> Vec<String>,
+) -> Vec<(String, String)> {
+    const PREFERRED: [&str; 8] = [
+        "expression", "word", "vocabulary", "target word", "headword", "front", "sentence",
+        "text",
+    ];
+    for name in PREFERRED {
+        let Some(raw) = note
+            .fields
+            .iter()
+            .find(|(field, _)| field.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.value.as_str())
+        else {
+            continue;
+        };
+        let mut highlighted = highlighted_html_targets(raw);
+        highlighted.extend(cloze_targets(raw));
+        highlighted.retain(|text| text.chars().count() <= 500 && !reportable(text).is_empty());
+        highlighted.sort();
+        highlighted.dedup();
+        if !highlighted.is_empty() {
+            return highlighted
+                .into_iter()
+                .map(|text| (text, "highlighted target".to_string()))
+                .collect();
+        }
+        let whole = clean_field(raw);
+        if !whole.is_empty() && whole.chars().count() <= 500 && !reportable(&whole).is_empty() {
+            let method = if matches!(
+                name,
+                "expression" | "word" | "vocabulary" | "target word" | "headword"
+            ) {
+                "explicit expression"
+            } else {
+                "whole card prompt"
+            };
+            return vec![(whole, method.to_string())];
+        }
+    }
+    Vec::new()
+}
+
+/// Build the compact, read-only evidence snapshot used by watching review.
+/// `reportable` is the language analyzer gate: English-only glosses and media
+/// fields never enter a Japanese snapshot.
+pub fn build_knowledge_snapshot(
+    lang: &str,
+    observed_at_ms: i64,
+    notes: &[NoteInfo],
+    cards: &[CardInfo],
+    reportable: impl Fn(&str) -> Vec<String>,
+) -> KnowledgeSnapshot {
+    const MAX_ENTRIES: usize = 10_000;
+    const MAX_SERIALIZED_ENTRY_BYTES: usize = 1_400_000;
+    let by_id: HashMap<i64, &CardInfo> = cards.iter().map(|card| (card.card_id, card)).collect();
+    let mut by_text: HashMap<String, KnowledgeEntry> = HashMap::new();
+
+    for note in notes {
+        let note_cards: Vec<_> = note.cards.iter().filter_map(|id| by_id.get(id).copied()).collect();
+        if note_cards.is_empty() {
+            continue;
+        }
+        let active: Vec<_> = note_cards
+            .iter()
+            .copied()
+            .filter(|card| card.queue != QUEUE_SUSPENDED)
+            .collect();
+        let source = if active.is_empty() { &note_cards } else { &active };
+        let Some(best) = source
+            .iter()
+            .copied()
+            .max_by_key(|card| (card.reps > 0 && card.interval > 0, card.interval.max(0)))
+        else {
+            continue;
+        };
+
+        for (text, method) in field_candidates(note, &reportable) {
+            let entry = KnowledgeEntry {
+                text: text.clone(),
+                method,
+                interval_days: best.interval.max(0),
+                suspended: active.is_empty(),
+                reviewed: best.reps > 0 && best.interval > 0,
+            };
+            let replace = by_text.get(&text).is_none_or(|old| {
+                (entry.reviewed, !entry.suspended, entry.interval_days)
+                    > (old.reviewed, !old.suspended, old.interval_days)
+            });
+            if replace {
+                by_text.insert(text, entry);
+            }
+        }
+    }
+
+    let mut candidates: Vec<_> = by_text.into_values().collect();
+    candidates.sort_by(|a, b| {
+        (b.reviewed, !b.suspended, b.interval_days)
+            .cmp(&(a.reviewed, !a.suspended, a.interval_days))
+            .then_with(|| a.text.cmp(&b.text))
+    });
+    let candidate_count = candidates.len();
+    let mut serialized_bytes = 0usize;
+    let mut entries = Vec::new();
+    for entry in candidates {
+        let entry_bytes = serde_json::to_vec(&entry).map_or(0, |json| json.len() + 1);
+        if entries.len() == MAX_ENTRIES
+            || serialized_bytes + entry_bytes > MAX_SERIALIZED_ENTRY_BYTES
+        {
+            break;
+        }
+        serialized_bytes += entry_bytes;
+        entries.push(entry);
+    }
+    let truncated = entries.len() < candidate_count;
+    KnowledgeSnapshot { lang: lang.into(), observed_at_ms, entries, truncated }
 }
 
 /// Decode the entities Anki fields actually contain. `&amp;` goes LAST so
@@ -593,7 +786,7 @@ mod tests {
     }
 
     fn card(card_id: i64, note: i64, interval: i64, queue: i64) -> CardInfo {
-        CardInfo { card_id, note, interval, queue }
+        CardInfo { card_id, note, interval, queue, reps: 0 }
     }
 
     // ── Serde shapes ─────────────────────────────────────────────────────
@@ -619,7 +812,13 @@ mod tests {
         assert_eq!(cards.len(), 5);
         assert_eq!(
             cards[0],
-            CardInfo { card_id: 1714329600101, note: 1714329600001, interval: 60, queue: 2 }
+            CardInfo {
+                card_id: 1714329600101,
+                note: 1714329600001,
+                interval: 60,
+                queue: 2,
+                reps: 14,
+            }
         );
         assert_eq!(cards[2].queue, QUEUE_SUSPENDED);
         assert_eq!(cards[4].interval, -600);
@@ -986,5 +1185,169 @@ mod tests {
         // Unchanged lemmas keep their buckets.
         assert_eq!(store.bucket_of("ja", "黙秘").unwrap(), Some(Bucket::Known));
         assert_eq!(store.bucket_of("ja", "弊社").unwrap(), Some(Bucket::WordBox));
+    }
+
+    #[test]
+    fn knowledge_snapshot_prefers_highlighted_target() {
+        let notes = [NoteInfo {
+            note_id: 1,
+            model_name: "Mining".into(),
+            fields: HashMap::from([
+                (
+                    "Sentence".into(),
+                    NoteField {
+                        value: "彼は<b class=\"target\">黙秘を続ける</b>つもりだ。".into(),
+                        order: 0,
+                    },
+                ),
+                (
+                    "Text".into(),
+                    NoteField {
+                        value: "{{c1::取り締まり}}が強化された。".into(),
+                        order: 1,
+                    },
+                ),
+            ]),
+            tags: vec![],
+            cards: vec![10],
+        }];
+        let cards = [CardInfo {
+            card_id: 10,
+            note: 1,
+            interval: 45,
+            queue: 2,
+            reps: 8,
+        }];
+
+        let snapshot = build_knowledge_snapshot("ja", 1234, &notes, &cards, |text| {
+            if text.chars().any(|c| ('\u{3040}'..='\u{9fff}').contains(&c)) {
+                vec![text.to_string()]
+            } else {
+                vec![]
+            }
+        });
+
+        assert_eq!(snapshot.observed_at_ms, 1234);
+        assert_eq!(snapshot.entries.len(), 1);
+        assert_eq!(snapshot.entries[0].text, "黙秘を続ける");
+        assert_eq!(snapshot.entries[0].method, "highlighted target");
+        assert_eq!(snapshot.entries[0].interval_days, 45);
+        assert!(snapshot.entries[0].reviewed);
+        assert!(!snapshot.entries[0].suspended);
+    }
+
+    #[test]
+    fn knowledge_snapshot_uses_prompt_fallback_and_deduplicates_strongest_card() {
+        let notes = [
+            NoteInfo {
+                note_id: 1,
+                model_name: "Basic".into(),
+                fields: HashMap::from([(
+                    "Expression".into(),
+                    NoteField { value: "弊社".into(), order: 0 },
+                )]),
+                tags: vec![],
+                cards: vec![10],
+            },
+            NoteInfo {
+                note_id: 2,
+                model_name: "Basic".into(),
+                fields: HashMap::from([(
+                    "Front".into(),
+                    NoteField { value: "弊社".into(), order: 0 },
+                )]),
+                tags: vec![],
+                cards: vec![11],
+            },
+        ];
+        let cards = [
+            CardInfo { card_id: 10, note: 1, interval: 5, queue: -1, reps: 2 },
+            CardInfo { card_id: 11, note: 2, interval: 60, queue: 2, reps: 12 },
+        ];
+
+        let snapshot = build_knowledge_snapshot("ja", 99, &notes, &cards, |text| {
+            (!text.is_empty()).then(|| text.to_string()).into_iter().collect()
+        });
+
+        assert_eq!(snapshot.entries.len(), 1);
+        assert_eq!(snapshot.entries[0].text, "弊社");
+        assert_eq!(snapshot.entries[0].method, "whole card prompt");
+        assert_eq!(snapshot.entries[0].interval_days, 60);
+        assert!(snapshot.entries[0].reviewed);
+        assert!(!snapshot.entries[0].suspended);
+    }
+
+    #[test]
+    fn knowledge_snapshot_extracts_cloze_target_without_the_sentence() {
+        let notes = [NoteInfo {
+            note_id: 1,
+            model_name: "Cloze".into(),
+            fields: HashMap::from([(
+                "Text".into(),
+                NoteField {
+                    value: "{{c1::取り締まり::reading}}が強化された。".into(),
+                    order: 0,
+                },
+            )]),
+            tags: vec![],
+            cards: vec![10],
+        }];
+        let cards = [CardInfo { card_id: 10, note: 1, interval: 3, queue: 2, reps: 1 }];
+        let snapshot = build_knowledge_snapshot("ja", 1, &notes, &cards, |_| vec!["x".into()]);
+        assert_eq!(snapshot.entries[0].text, "取り締まり");
+        assert_eq!(snapshot.entries[0].method, "highlighted target");
+    }
+
+    #[test]
+    fn knowledge_snapshot_skips_english_preferred_field_for_japanese_text() {
+        let notes = [NoteInfo {
+            note_id: 1,
+            model_name: "Reversed".into(),
+            fields: HashMap::from([
+                ("Expression".into(), NoteField { value: "our company".into(), order: 0 }),
+                ("Sentence".into(), NoteField { value: "弊社です。".into(), order: 1 }),
+            ]),
+            tags: vec![],
+            cards: vec![10],
+        }];
+        let cards = [CardInfo { card_id: 10, note: 1, interval: 8, queue: 2, reps: 2 }];
+        let snapshot = build_knowledge_snapshot("ja", 1, &notes, &cards, |text| {
+            text.chars()
+                .any(|c| ('\u{3040}'..='\u{9fff}').contains(&c))
+                .then(|| text.to_string())
+                .into_iter()
+                .collect()
+        });
+        assert_eq!(snapshot.entries[0].text, "弊社です。");
+        assert_eq!(snapshot.entries[0].method, "whole card prompt");
+    }
+
+    #[test]
+    fn malformed_b_tag_never_panics_the_collection_snapshot() {
+        for malformed in ["<bあいう", "<b", "<body>本文</body>", "<br>本文"] {
+            let note = NoteInfo {
+                note_id: 1,
+                model_name: "Malformed".into(),
+                fields: HashMap::from([(
+                    "Expression".into(),
+                    NoteField { value: malformed.into(), order: 0 },
+                )]),
+                tags: vec![],
+                cards: vec![10],
+            };
+            let cards = [CardInfo { card_id: 10, note: 1, interval: 1, queue: 2, reps: 1 }];
+            let _ = build_knowledge_snapshot("ja", 1, &[note], &cards, |_| vec!["x".into()]);
+        }
+    }
+
+    #[test]
+    fn reviewed_card_in_relearning_or_buried_still_counts_as_reviewed() {
+        for queue in [1, -2, -3] {
+            let notes = [note(1, "黙秘", vec![10])];
+            let cards = [CardInfo { card_id: 10, note: 1, interval: 60, queue, reps: 8 }];
+            let snapshot = build_knowledge_snapshot("ja", 1, &notes, &cards, |_| vec!["x".into()]);
+            assert!(snapshot.entries[0].reviewed, "queue {queue}");
+            assert!(!snapshot.entries[0].suspended, "queue {queue}");
+        }
     }
 }

@@ -1,4 +1,5 @@
-//! OpenSubtitles subtitle fetch (SV-30 show selector).
+//! OpenSubtitles subtitle fetch (SV-30 show selector; SV-48 gained a film
+//! arm alongside the episode one).
 //!
 //! The credential is PER-USER (their own consumer key from the `api_keys`
 //! table), so unlike the TMDB/AI holders this is not an env-configured
@@ -6,9 +7,12 @@
 //! The provider itself is always present; only the transport is swappable
 //! (`UreqOpenSubtitles` / `FakeOpenSubtitles`, mirroring `posters.rs`).
 //!
-//! Flow per episode: `GET /subtitles?parent_tmdb_id&season_number&
-//! episode_number&languages` → best file (highest download count) →
-//! `POST /download` (this is what the daily quota meters) → fetch the link.
+//! Flow per title: `GET /subtitles?<query params>` → best file (highest
+//! download count) → `POST /download` (this is what the daily quota meters)
+//! → fetch the link. An episode's params are `parent_tmdb_id&season_number&
+//! episode_number&languages`; a film's are `tmdb_id&languages` only — no
+//! season/episode params at all, since OpenSubtitles treats `season_number=0`
+//! as a real filter that would match nothing rather than "not an episode".
 //! Quota semantics live in the caller (`shows.rs`): a [`FetchError::Quota`]
 //! marks the key exhausted until UTC midnight and rotates to the next one.
 
@@ -22,15 +26,35 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 /// can (the asbplayer fallback rides the browser's own UA instead).
 const USER_AGENT: &str = "savi-cloud v1.0";
 
-/// One episode to fetch subtitles for.
+/// One title to fetch subtitles for — a series episode (identified by the
+/// series' TMDB id plus season/episode number) or a whole film (identified
+/// by the film's own TMDB id alone).
 #[derive(Debug, Clone, PartialEq)]
-pub struct EpisodeQuery {
-    /// ISO 639-1 (`es`, `ja`) — OpenSubtitles' `languages` parameter.
-    pub lang: String,
-    /// TMDB SERIES id (`parent_tmdb_id` upstream).
-    pub tmdb_id: i64,
-    pub season_number: i32,
-    pub episode_number: i32,
+pub enum SubtitleQuery {
+    Episode {
+        /// ISO 639-1 (`es`, `ja`) — OpenSubtitles' `languages` parameter.
+        lang: String,
+        /// TMDB SERIES id (`parent_tmdb_id` upstream).
+        tmdb_id: i64,
+        season_number: i32,
+        episode_number: i32,
+    },
+    Movie {
+        /// ISO 639-1 (`es`, `ja`) — OpenSubtitles' `languages` parameter.
+        lang: String,
+        /// TMDB MOVIE id (`tmdb_id` upstream — films have no
+        /// `parent_tmdb_id`/season/episode concept).
+        tmdb_id: i64,
+    },
+}
+
+impl SubtitleQuery {
+    pub fn lang(&self) -> &str {
+        match self {
+            SubtitleQuery::Episode { lang, .. } => lang,
+            SubtitleQuery::Movie { lang, .. } => lang,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -64,7 +88,35 @@ impl std::fmt::Display for FetchError {
 
 /// The outbound-HTTP seam.
 pub trait SubtitleProvider: Send + Sync {
-    fn fetch(&self, api_key: &str, query: &EpisodeQuery) -> Result<SubtitleDownload, FetchError>;
+    fn fetch(&self, api_key: &str, query: &SubtitleQuery) -> Result<SubtitleDownload, FetchError>;
+}
+
+/// The `/subtitles` search query parameters for one query, in the exact
+/// order they're sent — pulled out of the request builder so tests can
+/// inspect exactly what would go over the wire without a network call. The
+/// `Movie` arm omits `season_number`/`episode_number` entirely rather than
+/// sending zeros: OpenSubtitles treats `season_number=0` as a real filter,
+/// which would match nothing.
+fn search_params(query: &SubtitleQuery) -> Vec<(&'static str, String)> {
+    match query {
+        SubtitleQuery::Episode {
+            lang,
+            tmdb_id,
+            season_number,
+            episode_number,
+        } => vec![
+            ("parent_tmdb_id", tmdb_id.to_string()),
+            ("season_number", season_number.to_string()),
+            ("episode_number", episode_number.to_string()),
+            ("languages", lang.trim().to_lowercase()),
+        ],
+        SubtitleQuery::Movie { lang, tmdb_id } => {
+            vec![
+                ("tmdb_id", tmdb_id.to_string()),
+                ("languages", lang.trim().to_lowercase()),
+            ]
+        }
+    }
 }
 
 /// Next UTC midnight after `now_ms` — OpenSubtitles' download-quota reset,
@@ -80,9 +132,18 @@ pub fn best_file(body: &serde_json::Value) -> Option<(i64, String, i64)> {
     let mut best: Option<(i64, String, i64)> = None;
     for item in body.get("data")?.as_array()? {
         let attributes = item.get("attributes")?;
-        let downloads = attributes.get("download_count").and_then(|v| v.as_i64()).unwrap_or(0);
-        for file in attributes.get("files").and_then(|v| v.as_array()).unwrap_or(&Vec::new()) {
-            let Some(file_id) = file.get("file_id").and_then(|v| v.as_i64()) else { continue };
+        let downloads = attributes
+            .get("download_count")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
+        for file in attributes
+            .get("files")
+            .and_then(|v| v.as_array())
+            .unwrap_or(&Vec::new())
+        {
+            let Some(file_id) = file.get("file_id").and_then(|v| v.as_i64()) else {
+                continue;
+            };
             let name = file
                 .get("file_name")
                 .and_then(|v| v.as_str())
@@ -101,16 +162,18 @@ pub fn best_file(body: &serde_json::Value) -> Option<(i64, String, i64)> {
 pub struct UreqOpenSubtitles;
 
 impl SubtitleProvider for UreqOpenSubtitles {
-    fn fetch(&self, api_key: &str, query: &EpisodeQuery) -> Result<SubtitleDownload, FetchError> {
-        let url = format!(
-            "{OPENSUBS_BASE}/subtitles?parent_tmdb_id={}&season_number={}&episode_number={}&languages={}",
-            query.tmdb_id,
-            query.season_number,
-            query.episode_number,
-            query.lang.trim().to_lowercase()
-        );
+    fn fetch(&self, api_key: &str, query: &SubtitleQuery) -> Result<SubtitleDownload, FetchError> {
+        let agent = opensubtitles_agent()?;
+        let params = search_params(query);
+        let query_string = params
+            .iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect::<Vec<_>>()
+            .join("&");
+        let url = format!("{OPENSUBS_BASE}/subtitles?{query_string}");
         let search = into_json(
-            ureq::get(&url)
+            agent
+                .get(&url)
                 .set("Api-Key", api_key)
                 .set("User-Agent", USER_AGENT)
                 .set("Accept", "application/json")
@@ -123,7 +186,8 @@ impl SubtitleProvider for UreqOpenSubtitles {
 
         // The download call is what the daily quota meters.
         let download = into_json(
-            ureq::post(&format!("{OPENSUBS_BASE}/download"))
+            agent
+                .post(&format!("{OPENSUBS_BASE}/download"))
                 .set("Api-Key", api_key)
                 .set("User-Agent", USER_AGENT)
                 .set("Accept", "application/json")
@@ -131,10 +195,13 @@ impl SubtitleProvider for UreqOpenSubtitles {
                 .send_json(serde_json::json!({ "file_id": file_id })),
         )?;
         let Some(link) = download.get("link").and_then(|v| v.as_str()) else {
-            return Err(FetchError::Upstream("download response carried no link".into()));
+            return Err(FetchError::Upstream(
+                "download response carried no link".into(),
+            ));
         };
 
-        let content = ureq::get(link)
+        let content = agent
+            .get(link)
             .timeout(REQUEST_TIMEOUT)
             .call()
             .map_err(|e| FetchError::Upstream(e.to_string()))?
@@ -144,18 +211,39 @@ impl SubtitleProvider for UreqOpenSubtitles {
     }
 }
 
+/// Build the OpenSubtitles-only HTTP agent. Production and ordinary local
+/// runs connect directly. A local test stack whose network blocks the provider
+/// can opt into an HTTP or SOCKS proxy without routing TMDB, AI, or any other
+/// backend traffic through it.
+fn opensubtitles_agent() -> Result<ureq::Agent, FetchError> {
+    let configured = std::env::var("SAVI_OPENSUBTITLES_PROXY").ok();
+    agent_with_proxy(configured.as_deref())
+}
+
+fn agent_with_proxy(proxy_url: Option<&str>) -> Result<ureq::Agent, FetchError> {
+    let mut builder = ureq::AgentBuilder::new();
+    if let Some(proxy_url) = proxy_url.map(str::trim).filter(|value| !value.is_empty()) {
+        let proxy = ureq::Proxy::new(proxy_url)
+            .map_err(|_| FetchError::Upstream("invalid SAVI_OPENSUBTITLES_PROXY".into()))?;
+        builder = builder.proxy(proxy);
+    }
+    Ok(builder.build())
+}
+
 /// Shared response handling: 406 and 429 are OpenSubtitles' quota signals;
 /// any other non-2xx (and transport failure) is an upstream error.
 fn into_json(result: Result<ureq::Response, ureq::Error>) -> Result<serde_json::Value, FetchError> {
     match result {
-        Ok(resp) => resp.into_json().map_err(|e| FetchError::Upstream(e.to_string())),
+        Ok(resp) => resp
+            .into_json()
+            .map_err(|e| FetchError::Upstream(e.to_string())),
         Err(ureq::Error::Status(406 | 429, _)) => Err(FetchError::Quota),
         Err(ureq::Error::Status(code, _)) => Err(FetchError::Upstream(format!("HTTP {code}"))),
         Err(e) => Err(FetchError::Upstream(e.to_string())),
     }
 }
 
-/// What a [`FakeOpenSubtitles`] episode is scripted to do.
+/// What a [`FakeOpenSubtitles`] title is scripted to do.
 #[derive(Debug, Clone)]
 pub enum FakeOutcome {
     Content(String),
@@ -164,13 +252,15 @@ pub enum FakeOutcome {
 }
 
 /// Scripted provider for tests. Quota is scripted per KEY (a key either has
-/// quota left or doesn't), outcomes per episode; every call is recorded so
-/// rotation order is assertable.
+/// quota left or doesn't), outcomes per title; every call is recorded so
+/// rotation order is assertable. The outcome key's `Option<(season,
+/// episode)>` mirrors [`SubtitleQuery`]'s two shapes — `None` for a film
+/// (keyed on tmdb_id alone), `Some` for a series episode.
 #[derive(Default)]
 pub struct FakeOpenSubtitles {
-    outcomes: HashMap<(i64, i32, i32), FakeOutcome>,
+    outcomes: HashMap<(i64, Option<(i32, i32)>), FakeOutcome>,
     quota_keys: HashSet<String>,
-    calls: Mutex<Vec<(String, EpisodeQuery)>>,
+    calls: Mutex<Vec<(String, SubtitleQuery)>>,
 }
 
 impl FakeOpenSubtitles {
@@ -178,8 +268,20 @@ impl FakeOpenSubtitles {
         Self::default()
     }
 
-    pub fn with_episode(mut self, tmdb_id: i64, season: i32, episode: i32, outcome: FakeOutcome) -> Self {
-        self.outcomes.insert((tmdb_id, season, episode), outcome);
+    pub fn with_episode(
+        mut self,
+        tmdb_id: i64,
+        season: i32,
+        episode: i32,
+        outcome: FakeOutcome,
+    ) -> Self {
+        self.outcomes
+            .insert((tmdb_id, Some((season, episode))), outcome);
+        self
+    }
+
+    pub fn with_movie(mut self, tmdb_id: i64, outcome: FakeOutcome) -> Self {
+        self.outcomes.insert((tmdb_id, None), outcome);
         self
     }
 
@@ -190,18 +292,30 @@ impl FakeOpenSubtitles {
     }
 
     /// Every (api_key, query) fetch, in order.
-    pub fn calls(&self) -> Vec<(String, EpisodeQuery)> {
+    pub fn calls(&self) -> Vec<(String, SubtitleQuery)> {
         self.calls.lock().unwrap().clone()
     }
 }
 
 impl SubtitleProvider for FakeOpenSubtitles {
-    fn fetch(&self, api_key: &str, query: &EpisodeQuery) -> Result<SubtitleDownload, FetchError> {
-        self.calls.lock().unwrap().push((api_key.to_string(), query.clone()));
+    fn fetch(&self, api_key: &str, query: &SubtitleQuery) -> Result<SubtitleDownload, FetchError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((api_key.to_string(), query.clone()));
         if self.quota_keys.contains(api_key) {
             return Err(FetchError::Quota);
         }
-        match self.outcomes.get(&(query.tmdb_id, query.season_number, query.episode_number)) {
+        let key = match query {
+            SubtitleQuery::Episode {
+                tmdb_id,
+                season_number,
+                episode_number,
+                ..
+            } => (*tmdb_id, Some((*season_number, *episode_number))),
+            SubtitleQuery::Movie { tmdb_id, .. } => (*tmdb_id, None),
+        };
+        match self.outcomes.get(&key) {
             Some(FakeOutcome::Content(content)) => Ok(SubtitleDownload {
                 file_name: "fake.srt".into(),
                 content: content.clone(),
@@ -215,6 +329,63 @@ impl SubtitleProvider for FakeOpenSubtitles {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn episode_query_still_sends_exactly_the_pre_movie_params() {
+        let query = SubtitleQuery::Episode {
+            lang: "ES".into(),
+            tmdb_id: 70523,
+            season_number: 1,
+            episode_number: 3,
+        };
+        assert_eq!(
+            search_params(&query),
+            vec![
+                ("parent_tmdb_id", "70523".to_string()),
+                ("season_number", "1".to_string()),
+                ("episode_number", "3".to_string()),
+                ("languages", "es".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn movie_query_omits_season_and_episode_entirely() {
+        let query = SubtitleQuery::Movie {
+            lang: "ES".into(),
+            tmdb_id: 1417,
+        };
+        let params = search_params(&query);
+        assert_eq!(
+            params,
+            vec![
+                ("tmdb_id", "1417".to_string()),
+                ("languages", "es".to_string())
+            ]
+        );
+        // The single most important property of this task: no zeros, no
+        // params at all — OpenSubtitles would treat season_number=0 as a
+        // real filter and match nothing.
+        assert!(!params
+            .iter()
+            .any(|(k, _)| *k == "season_number" || *k == "episode_number"));
+    }
+
+    #[test]
+    fn lang_reads_through_either_arm() {
+        let episode = SubtitleQuery::Episode {
+            lang: "ja".into(),
+            tmdb_id: 1,
+            season_number: 1,
+            episode_number: 1,
+        };
+        let movie = SubtitleQuery::Movie {
+            lang: "ja".into(),
+            tmdb_id: 1,
+        };
+        assert_eq!(episode.lang(), "ja");
+        assert_eq!(movie.lang(), "ja");
+    }
 
     #[test]
     fn next_utc_midnight_is_the_following_day_boundary() {
@@ -255,5 +426,15 @@ mod tests {
             "data": [{ "attributes": { "files": [{ "file_name": "x.srt" }] } }]
         }))
         .is_none());
+    }
+
+    #[test]
+    fn provider_proxy_is_optional_and_rejects_invalid_schemes() {
+        assert!(agent_with_proxy(None).is_ok());
+        assert!(agent_with_proxy(Some("  ")).is_ok());
+        assert!(matches!(
+            agent_with_proxy(Some("ftp://127.0.0.1:19080")),
+            Err(FetchError::Upstream(message)) if message == "invalid SAVI_OPENSUBTITLES_PROXY"
+        ));
     }
 }

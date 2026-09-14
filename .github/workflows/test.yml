@@ -23,6 +23,28 @@ permissions:
   contents: read
 
 jobs:
+  mobile-review:
+    name: mobile review (Chromium + WebKit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @savi/web exec playwright install --with-deps chromium webkit
+      - run: pnpm test:mobile
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mobile-review-screenshots-and-traces
+          path: .test-runtime/mobile-review/results
+          include-hidden-files: true
+          retention-days: 7
+
   rust:
     # BOTH shipping platforms, each on its own machine.
     #
@@ -84,6 +106,15 @@ jobs:
       - name: savi-core
         run: cargo test -p savi-core
 
+      # The SV-48 perf regression guard (crates/savi-core/tests/simulate_scale.rs)
+      # is #[ignore]d AND its assertion is #[cfg(not(debug_assertions))] — the
+      # test above never runs it, and a plain `--ignored` run without
+      # `--release` would silently compile the assertion away and pass green
+      # (it now panics loudly in that case instead). This is the only step
+      # that actually exercises the 60s ceiling this branch exists to guard.
+      - name: savi-core perf guard (simulate_scale, release)
+        run: cargo test -p savi-core --release --test simulate_scale -- --ignored
+
       # ffmpeg/yt-dlp are absent on the runner; the tests that need them skip
       # with a printed reason rather than failing, by design.
       - name: savi-daemon
@@ -100,3 +131,42 @@ jobs:
       - name: savi-cloud
         if: runner.os == 'macOS'
         run: cargo test -p savi-cloud --features postgres
+
+  typescript:
+    # Everything JS/TS in the workspace: packages/ui's vitest suite (the shared
+    # learning UI, ~540 tests) and apps/desktop's (~50), plus tsc across ui,
+    # web, and desktop. Until SV-48 NONE of this ran in CI — the rust job above
+    # was the whole of it, so a broken component render or a type error in the
+    # shared UI reached main unchallenged, and half of SV-48's own diff was UI.
+    #
+    # ONE runner, unlike the rust matrix: vitest and tsc are platform-
+    # independent, so a second OS would re-run identical work. And ubuntu
+    # specifically — the rust job avoids it because both capture backends are
+    # cfg'd out on Linux, which makes it compile strictly less of what ships.
+    # That reasoning is about Rust `cfg`, not TypeScript; here ubuntu is simply
+    # the cheapest runner (1× billing against macOS's 10×).
+    #
+    # `pnpm -r --if-present` rather than naming packages: a new workspace
+    # package with a `test` or `typecheck` script is picked up with no edit
+    # here, which is exactly how packages/ui went years without CI coverage.
+    name: typescript
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Tests (vitest)
+        run: pnpm test:ts
+
+      # Separate step so a type error and a failing test are distinguishable at
+      # a glance in the checks list, rather than one red "build" box.
+      - name: Typecheck (tsc --noEmit)
+        run: pnpm typecheck

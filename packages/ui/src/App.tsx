@@ -1,14 +1,19 @@
 import { useEffect } from "react";
+import {
+  resetAnkiKnowledgeStatus,
+  startAnkiKnowledgeSync,
+} from "./lib/ankiKnowledge";
+import { useAppLang } from "./lib/appLang";
 import { resetAudioSync } from "./lib/audioSyncSettings";
 import { drainSoon, drive } from "./lib/instances";
 import { goBack, isEpisodeView, navigate, resetRoute, useRoute } from "./lib/navigation";
 import AppShell from "./views/AppShell";
 import EpisodeList from "./views/EpisodeList";
+import MediaPage from "./views/MediaPage";
 import PlayerView from "./views/PlayerView";
 import RelistenPage from "./views/RelistenPage";
 import ReviewPage from "./views/ReviewPage";
 import SettingsPage from "./views/SettingsPage";
-import ShowsPage from "./views/ShowsPage";
 import StatsPage from "./views/StatsPage";
 import SynthesisView from "./views/SynthesisView";
 import TakesView from "./views/TakesView";
@@ -24,6 +29,7 @@ interface Props {
 
 export default function App({ onSignOut, openExternal }: Props = {}) {
   const route = useRoute();
+  const lang = useAppLang();
 
   // Drain anything queued from a previous offline session, and again
   // whenever connectivity returns.
@@ -34,6 +40,11 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
     return () => window.removeEventListener("online", onOnline);
   }, []);
 
+  // Desktop-only in practice: daemonApi has no configured base URL on web.
+  // Read AnkiConnect locally, upload only a compact study-evidence snapshot,
+  // and retry after Anki or connectivity becomes available.
+  useEffect(() => startAnkiKnowledgeSync(lang), [lang]);
+
   // The roaming audio-sync setting is loaded by <AuthGate> right after it sets
   // the auth token (loading here would race the token — see AuthGate). On
   // unmount (sign-out) drop the in-memory Drive token, reset the cached
@@ -43,6 +54,7 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
   useEffect(() => {
     return () => {
       drive.clearToken();
+      resetAnkiKnowledgeStatus();
       resetAudioSync();
       resetRoute();
     };
@@ -73,7 +85,10 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
   }
 
   return (
-    <AppShell route={route}>
+    // Remount the shell when its top-level destination changes. WKWebView can
+    // otherwise retain the previous button's painted selected state while the
+    // destination content has already changed.
+    <AppShell key={route.page} route={route}>
       {route.page === "relisten" &&
         ("showKey" in route ? (
           <EpisodeList
@@ -91,7 +106,7 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
         ))}
 
       {route.page === "review" && <ReviewPage />}
-      {route.page === "shows" && <ShowsPage />}
+      {route.page === "media" && <MediaPage tab={route.tab ?? "shows"} />}
       {route.page === "stats" && <StatsPage tab={route.tab ?? "time"} browse={route.browse} />}
       {route.page === "settings" && (
         <SettingsPage onSignOut={onSignOut} openExternal={openExternal} />

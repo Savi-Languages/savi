@@ -49,6 +49,11 @@ JSON body (`SelectTakesBody` — both fields optional):
 
 Applies `set_order` and/or `set_enabled` to the `EpisodeStore`, guards that at least one take stays enabled, then `rebuild_and_report` runs `episode_store::rebuild_deliverable` off the request thread (`spawn_blocking`). Rebuild stitches the enabled takes by priority (first take wins overlaps), condenses to `<library>/<show>/<episode>.m4a` + `.sidecar.json`, and patches sidecar title/lang from the store metadata. No event rows written.
 
+Rebuilding subtracts measured silence from each enabled take **before** resolving
+priority overlaps. An earlier silent take therefore leaves room for audible
+replacement audio from a rewatch. This also handles recordings made before this
+fix, without rewriting their take metadata.
+
 ## Related
 
 - [`GET /v2/episodes/{id}/takes`](./get-episodes-id-takes.md) — list takes

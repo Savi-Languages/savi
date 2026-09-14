@@ -1,12 +1,14 @@
-// The show selector (SV-30): a watchlist of simulated shows — how much
-// vocabulary each would teach, how comprehensible it is, how fast it talks —
-// with sort/filter and an add-simulation flow. Everything reads from the
-// cloud; the daemon plays no part here.
+// The media selector (SV-30; split into Shows/Movies sub-tabs at SV-48): a
+// watchlist of simulated shows and films — how much vocabulary each would
+// teach, how comprehensible it is, how fast it talks — with sort/filter and
+// an add-simulation flow. Everything reads from the cloud; the daemon plays
+// no part here.
 
 import { useCallback, useEffect, useState } from "react";
 import { useAppLang } from "../lib/appLang";
 import { describeError } from "../lib/api";
 import { api } from "../lib/instances";
+import { navigate, type MediaTab } from "../lib/navigation";
 import {
   allGenres,
   DEFAULT_WPM_THRESHOLD,
@@ -32,7 +34,16 @@ const SORT_LABELS: Record<SimSortKey, string> = {
   rating: "Rating",
 };
 
-export default function ShowsPage() {
+const TAB_LABELS: Record<MediaTab, string> = {
+  shows: "Shows",
+  movies: "Movies",
+};
+
+interface Props {
+  tab: MediaTab;
+}
+
+export default function MediaPage({ tab }: Props) {
   const lang = useAppLang();
   const library = useShowLibrary();
   const [sims, setSims] = useState<ShowSimulationSummary[] | null>(null);
@@ -49,6 +60,25 @@ export default function ShowsPage() {
     open: false,
     prefill: null,
   });
+
+  // The add-simulation panel belongs to the tab it was opened on, so a tab
+  // switch closes it. Without this the panel survived the switch while
+  // `mediaType` flipped underneath it: a picked film relabelled itself as a
+  // season, refetched its movie tmdbId as a TV season (a different title
+  // entirely), and a run finishing after the switch would have persisted a
+  // film as a TV row. A re-run's `prefill` is a row from the old tab too, so
+  // it goes with it.
+  //
+  // Adjusted during render rather than in an effect (React's documented
+  // "adjusting state when a prop changes" pattern): child effects run before
+  // the parent's, so an effect here would let the flow fire that wrong-media
+  // fetch first and only then be unmounted. Re-rendering before commit means
+  // the wrong-`mediaType` tree is never handed to a single effect.
+  const [flowTab, setFlowTab] = useState(tab);
+  if (flowTab !== tab) {
+    setFlowTab(tab);
+    if (flow.open) setFlow({ open: false, prefill: null });
+  }
 
   const load = useCallback(() => {
     setError(null);
@@ -110,22 +140,34 @@ export default function ShowsPage() {
     };
   }, [lang, sims, library.episodes]);
 
-  const genres = sims !== null ? allGenres(sims) : [];
-  const visible = sims !== null ? sortAndFilter(sims, sort, filters) : [];
-  const filtering = filters !== NO_FILTERS && sims !== null && visible.length !== sims.length;
+  // The wpm threshold and the "loading"/error states read the FULL watchlist
+  // — speaking speed is a property of what the user watches generally, not
+  // of whichever tab happens to be open. Only the visible list, its
+  // sort/filter controls, and the empty state are scoped to the active tab.
+  const tabMediaType: "tv" | "movie" = tab === "movies" ? "movie" : "tv";
+  const tabSims = sims !== null ? sims.filter((s) => s.mediaType === tabMediaType) : null;
+  const simulateLabel = tabMediaType === "movie" ? "Simulate a film" : "Simulate a show";
+
+  const genres = tabSims !== null ? allGenres(tabSims) : [];
+  const visible = tabSims !== null ? sortAndFilter(tabSims, sort, filters) : [];
+  const filtering = filters !== NO_FILTERS && tabSims !== null && visible.length !== tabSims.length;
 
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-6 p-4 md:p-6">
       <PageHeader
-        title="Shows"
-        subtitle="Simulate a season before you commit to it"
+        title="Media"
+        subtitle={
+          tabMediaType === "movie"
+            ? "Simulate a film's gain before you commit to it"
+            : "Simulate a TV show's gain before you commit to it"
+        }
         actions={
           <>
             <button
               type="button"
               onClick={() => setExplainerOpen((open) => !open)}
               aria-expanded={explainerOpen}
-              aria-controls="shows-explainer"
+              aria-controls="media-explainer"
               aria-label="What is a simulation?"
               title="What is a simulation?"
               className="flex min-h-11 min-w-11 items-center justify-center rounded-[10px] border border-border text-muted transition-colors hover:border-accent hover:text-accent"
@@ -151,16 +193,37 @@ export default function ShowsPage() {
               onClick={() => setFlow({ open: true, prefill: null })}
               className="rounded-[10px] bg-accent px-3 py-2 text-sm font-medium text-accent-ink transition-opacity hover:opacity-90"
             >
-              Simulate a show
+              {simulateLabel}
             </button>
           </>
         }
       />
 
-      {explainerOpen && <SimulationExplainer />}
+      {/* The Shows/Movies sub-tabs — mirrors the Stats page's section nav. */}
+      <nav className="flex gap-1 border-b border-border" aria-label="Media sections">
+        {(["shows", "movies"] as const).map((id) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => navigate({ page: "media", tab: id })}
+            aria-current={tab === id ? "true" : undefined}
+            className={
+              "-mb-px min-h-11 border-b-2 px-4 text-[15px] transition-colors " +
+              (tab === id
+                ? "border-accent text-accent"
+                : "border-transparent text-muted hover:text-text")
+            }
+          >
+            {TAB_LABELS[id]}
+          </button>
+        ))}
+      </nav>
+
+      {explainerOpen && <SimulationExplainer mediaType={tabMediaType} />}
 
       {flow.open && (
         <AddSimulationFlow
+          mediaType={tabMediaType}
           prefill={flow.prefill}
           onClose={() => setFlow({ open: false, prefill: null })}
           onDone={() => {
@@ -181,25 +244,25 @@ export default function ShowsPage() {
 
       {sims === null && error === null && <p className="text-sm text-muted">Loading…</p>}
 
-      {sims !== null && sims.length === 0 && !flow.open && (
+      {tabSims !== null && tabSims.length === 0 && !flow.open && (
         <div className="flex flex-col items-center gap-3 rounded-card border border-dashed border-border bg-surface p-10 text-center">
           <p className="text-[15px] text-text">Nothing simulated yet.</p>
           <p className="max-w-md text-sm text-muted">
-            Pick a show and season, and Savi will run your current vocabulary through its
-            subtitles — predicting how much you'd understand, how many words you'd gain per
-            hour, and how fast it talks.
+            {tabMediaType === "movie"
+              ? "Pick a film, and Savi will run your current vocabulary through its subtitles — predicting how much you'd understand, how many words you'd gain per hour, and how fast it talks."
+              : "Pick a show and season, and Savi will run your current vocabulary through its subtitles — predicting how much you'd understand, how many words you'd gain per hour, and how fast it talks."}
           </p>
           <button
             type="button"
             onClick={() => setFlow({ open: true, prefill: null })}
             className="rounded-[10px] bg-accent px-3 py-2 text-sm font-medium text-accent-ink"
           >
-            Simulate a show
+            {simulateLabel}
           </button>
         </div>
       )}
 
-      {sims !== null && sims.length > 0 && (
+      {tabSims !== null && tabSims.length > 0 && (
         <>
           <SortFilterBar
             sort={sort}
@@ -210,7 +273,7 @@ export default function ShowsPage() {
           />
           {filtering && (
             <p className="-mt-4 text-xs text-muted">
-              Showing {visible.length} of {sims.length}.
+              Showing {visible.length} of {tabSims.length}.
             </p>
           )}
           <ul className="flex flex-col gap-3">
@@ -242,21 +305,31 @@ export default function ShowsPage() {
  *  assumptions, because the numbers are a forecast about a deck that is still
  *  moving, and overselling them is the sort of ease-of-effort claim the brand
  *  deliberately avoids. */
-function SimulationExplainer() {
+// Exported for direct render-testing (SV-48) — MediaPage itself needs
+// several network mocks (listSimulations, engagementStats, the poster
+// round-trip) just to reach the point where this renders, and the copy fix
+// under test doesn't depend on any of that.
+export function SimulationExplainer({ mediaType }: { mediaType: "tv" | "movie" }) {
+  const isMovie = mediaType === "movie";
+  const unit = isMovie ? "film" : "season";
+  const sourceWord = isMovie ? "the film's" : "the season's";
+  const taughtBy = isMovie ? "words the film taught you" : "words the show taught you";
+  const segmentPhrase = isMovie ? "scene by scene" : "episode by episode";
   return (
     <section
-      id="shows-explainer"
+      id="media-explainer"
       className="flex flex-col gap-3 rounded-card border border-border bg-surface p-4 text-sm text-muted"
     >
       <p>
-        A simulation answers one question: <span className="text-text">what would this season
-        actually teach me?</span> Savi fetches the season's real subtitles and runs your current
-        vocabulary through them, episode by episode, day by day.
+        A simulation answers one question:{" "}
+        <span className="text-text">what would this {unit} actually teach me?</span> Savi fetches{" "}
+        {sourceWord} real subtitles and runs your current vocabulary through them, {segmentPhrase},
+        day by day.
       </p>
       <p>
         It runs the same spaced-repetition model your reviews use, twice — once for watching plus
-        reviewing, once for reviewing alone. Comparing the two is what separates words the show
-        taught you from words you would have learned anyway.
+        reviewing, once for reviewing alone. Comparing the two is what separates {taughtBy} from
+        words you would have learned anyway.
       </p>
       <ul className="flex flex-col gap-1.5">
         <li>
@@ -269,11 +342,12 @@ function SimulationExplainer() {
           today, without help.
         </li>
         <li>
-          <span className="text-text">Speaking speed</span> — words per minute, flagged when a
-          season talks faster than you have handled comfortably before.
+          <span className="text-text">Speaking speed</span> — words per minute, flagged when a{" "}
+          {unit} talks faster than you have handled comfortably before.
         </li>
         <li>
-          <span className="text-text">Seeded</span> — new words the show would put into your
+          <span className="text-text">Seeded</span> —{" "}
+          {isMovie ? "new words the film would put" : "new words the show would put"} into your
           review queue.
         </li>
       </ul>
@@ -283,8 +357,9 @@ function SimulationExplainer() {
         simulation and the numbers will have shifted.
       </p>
       <p>
-        Subtitles come from OpenSubtitles, so a season needs an API key in Settings; episodes it
-        does not carry can be uploaded by hand.
+        Subtitles come from OpenSubtitles, so a {unit} needs an API key in Settings;{" "}
+        {isMovie ? "a film it does not carry" : "episodes it does not carry"} can be uploaded by
+        hand.
       </p>
     </section>
   );

@@ -199,7 +199,16 @@ pub struct EngagementQuery {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ImportedDay {
+    date: String,
+    estimated_ms: i64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct EngagementReport {
+    /// Date-only runtime estimates; never part of measured buckets, speech, or streaks.
+    imported_days: Vec<ImportedDay>,
     /// Sparse `(bucketStart, kind)` totals — empty buckets are absent.
     buckets: Vec<EngagementBucket>,
     bucket_ms: i64,
@@ -216,7 +225,7 @@ pub struct EngagementReport {
 /// `GET /v2/stats/engagement` — engaged learning time, in **UTC buckets**.
 ///
 /// This endpoint deliberately performs no calendar arithmetic and returns no
-/// date strings. It takes a half-open window of UTC instants and answers with
+/// date arithmetic for measured time. It takes a half-open window of UTC instants and answers with
 /// fixed-width UTC buckets; the CLIENT cuts local days out of those with a real
 /// IANA timezone. That is the only layer that can get DST, half-hour zones, and
 /// historical rule changes right — and doing it here would mean shipping a
@@ -234,7 +243,7 @@ pub async fn get_stats_engagement(
     if q.to_ms <= q.from_ms {
         return Err(ApiError::bad_request("toMs must be greater than fromMs"));
     }
-    if q.to_ms - q.from_ms > MAX_STATS_WINDOW_MS {
+    if q.to_ms.checked_sub(q.from_ms).unwrap_or(i64::MAX) > MAX_STATS_WINDOW_MS {
         return Err(ApiError::bad_request("window too large (max 730 days)"));
     }
     let bucket_ms = q.bucket_ms.unwrap_or(DEFAULT_BUCKET_MS);
@@ -253,10 +262,27 @@ pub async fn get_stats_engagement(
     // of rows out of Postgres was. That is also why this is a query change and
     // not the rollup TABLE originally sketched: there is no CPU to save, and a
     // materialised table would have bought staleness and a migration for it.
-    let mut sessions = state
-        .store
-        .sessions_rolled_up(&user, q.lang.as_deref(), q.from_ms, q.to_ms, bucket_ms)
-        .await?;
+    let (measured, padded) = tokio::try_join!(
+        state.store.sessions_rolled_up(&user, q.lang.as_deref(), q.from_ms, q.to_ms, bucket_ms),
+        state.store.sessions_rolled_up(&user, q.lang.as_deref(), q.from_ms.saturating_sub(86_400_000), q.to_ms.saturating_add(86_400_000), bucket_ms),
+    )?;
+    // Apply the measured window BEFORE rollup; filtering synthetic bucket starts
+    // would drop valid sessions in a partial first bucket.
+    let mut sessions: Vec<_> = measured.into_iter().filter(|s| !s.source.as_deref()
+        .is_some_and(|source| source.starts_with("import:netflix:"))).collect();
+
+    // Read one day either side so date-only imports retain their recorded calendar
+    // date if the viewer changes timezone. Clients trim importedDays by DATE.
+    let mut imported: std::collections::BTreeMap<String, i64> = Default::default();
+    for s in &padded {
+        if s.source.as_deref().is_some_and(|source| source.starts_with("import:netflix:")) {
+            if let Some(date) = s.source.as_deref().and_then(|source| source.rsplit(':').nth(1)) {
+                if date.len() == 10 && date.as_bytes()[4] == b'-' && date.as_bytes()[7] == b'-' {
+                    *imported.entry(date.to_owned()).or_default() += s.engaged_ms;
+                }
+            }
+        }
+    }
 
     // Per-app reclassification (founder request). The OS tap cannot tell an
     // app that drills you from one playing background music — both are just
@@ -289,6 +315,7 @@ pub async fn get_stats_engagement(
     }
 
     Ok(Json(EngagementReport {
+        imported_days: imported.into_iter().map(|(date, estimated_ms)| ImportedDay { date, estimated_ms }).collect(),
         buckets: bucket_over(&sessions, bucket_ms),
         bucket_ms,
         totals: totals_over(&sessions),
@@ -298,6 +325,24 @@ pub async fn get_stats_engagement(
         // watch/relisten WPM average.
         speech: speech_over(&sessions),
     }))
+}
+
+/// Bounded raw session history for import reconciliation. No other user's data
+/// and no truncated success: an oversized window must be split by the caller.
+pub async fn get_session_history(
+    State(state): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Query(q): Query<EngagementQuery>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let span = q.to_ms.checked_sub(q.from_ms).unwrap_or(i64::MAX);
+    if span <= 0 || span > 31 * 86_400_000 {
+        return Err(ApiError::bad_request("history windows must be between 1 ms and 31 days"));
+    }
+    let sessions = state.store.sessions(&user, q.lang.as_deref(), q.from_ms, q.to_ms).await?;
+    if sessions.len() > 50_000 {
+        return Err(ApiError::bad_request("too many sessions; request a smaller date window"));
+    }
+    Ok(Json(serde_json::json!({ "sessions": sessions })))
 }
 
 #[derive(Deserialize)]

@@ -10,6 +10,7 @@ import { densifyBands } from "../lib/rankHistogram";
 import { formatRuntime, type WpmThreshold } from "../lib/showSim";
 import { generatedTile } from "../lib/showTile";
 import type { ShowSimulationDetail, ShowSimulationSummary } from "../lib/types";
+import type { SeasonTargets } from "../lib/targets";
 import RankHistogram from "./RankHistogram";
 
 interface Props {
@@ -26,14 +27,44 @@ export function knownPctClass(knownRatio: number): string {
   return knownRatio < KNOWN_RED_BELOW ? "text-danger" : "text-text";
 }
 
+/** The season/film chip text (SV-48): `"S<n>"` for a TV season, `"Film"`
+ *  when there is no season — a movie simulation has `seasonNumber: null`,
+ *  and rendering that unconditionally as `S${sim.seasonNumber}` produced a
+ *  bare "Snull" chip. */
+export function seasonLabel(seasonNumber: number | null): string {
+  return seasonNumber !== null ? `S${seasonNumber}` : "Film";
+}
+
 function wpmClass(wordsPerMinute: number, wpm: WpmThreshold): string {
   return wordsPerMinute > wpm.thresholdWpm ? "text-danger" : "text-text";
 }
 
 export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
+  const [targets, setTargets] = useState<SeasonTargets | null>(null);
+  const [targetEpisode, setTargetEpisode] = useState<number | null>(null);
   const [open, setOpen] = useState(false);
   const [detail, setDetail] = useState<ShowSimulationDetail | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    const token = api.token;
+    setTargets(null);
+    setTargetEpisode(null);
+    api
+      .getJson<SeasonTargets>(
+        `/v2/shows/${sim.tmdbId}/season/${sim.seasonNumber}/targets?lang=${encodeURIComponent(sim.lang)}`,
+      )
+      .then((result) => {
+        if (alive && api.token === token) setTargets(result);
+      })
+      .catch(() => {
+        /* Optional cached preview; no error or provider work on the watchlist. */
+      });
+    return () => {
+      alive = false;
+    };
+  }, [sim.tmdbId, sim.seasonNumber, sim.lang]);
 
   // The distribution loads on first expand — the list read stays light.
   useEffect(() => {
@@ -81,7 +112,7 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
         <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-baseline gap-x-2">
             <span className="truncate text-[15px] font-medium text-text">{sim.title}</span>
-            <span className="text-sm text-muted">S{sim.seasonNumber}</span>
+            <span className="text-sm text-muted">{seasonLabel(sim.seasonNumber)}</span>
             {/* Part of the row's IDENTITY, not a metric: a season can appear
                 twice, once per glossing choice, and the two answer different
                 questions. It also changes what the known-% means — glossed
@@ -99,11 +130,15 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
               {sim.watchGlossed ? "glossed" : "unglossed"}
             </span>
             {sim.rating !== null && (
-              <span className="text-sm text-muted">★ {sim.rating.toFixed(1)}</span>
+              <span className="text-sm text-muted">
+                ★ {sim.rating.toFixed(1)}
+              </span>
             )}
           </span>
           <span className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-sm">
-            <span className={knownPctClass(sim.knownRatio)}>{knownPct}% known</span>
+            <span className={knownPctClass(sim.knownRatio)}>
+              {knownPct}% known
+            </span>
             <span className={wpmClass(sim.wordsPerMinute, wpm)}>
               {Math.round(sim.wordsPerMinute)} wpm
             </span>
@@ -115,10 +150,19 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
           </span>
           <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted">
             <span>{formatRuntime(sim.totalRuntimeMinutes)}</span>
-            <span aria-hidden>·</span>
-            <span>{sim.episodeCount} episodes</span>
+            {sim.mediaType === "tv" && (
+              <>
+                <span aria-hidden>·</span>
+                <span>
+                  {sim.episodeCount} {sim.episodeCount === 1 ? "episode" : "episodes"}
+                </span>
+              </>
+            )}
             {sim.genres.slice(0, 3).map((genre) => (
-              <span key={genre} className="rounded-full border border-border px-1.5 py-px">
+              <span
+                key={genre}
+                className="rounded-full border border-border px-1.5 py-px"
+              >
                 {genre}
               </span>
             ))}
@@ -137,15 +181,77 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
         </span>
       </button>
 
+      {!!targets?.topWords.length && (
+        <p className="px-4 pb-3 text-sm text-muted">
+          Words this show could teach you:{" "}
+          <span className="text-text">
+            {targets.topWords.map((word, i) => (
+              <span key={word.lemma} className="inline-block whitespace-nowrap">
+                {i > 0 ? " · " : ""}
+                {word.lemma}
+              </span>
+            ))}
+          </span>
+        </p>
+      )}
       {open && (
         <div className="flex flex-col gap-4 border-t border-border p-4">
           {detailError !== null && (
-            <p className="text-sm text-danger">Couldn't load details — {detailError}</p>
+            <p className="text-sm text-danger">
+              Couldn't load details — {detailError}
+            </p>
           )}
           {detail === null && detailError === null && (
             <p className="text-sm text-muted">Loading details…</p>
           )}
           {detail !== null && <Expanded detail={detail} wpm={wpm} />}
+          {!!targets?.episodes.length && (
+            <section
+              aria-label="Season target words"
+              className="rounded-card border border-border p-3"
+            >
+              <label className="flex flex-wrap items-center gap-3 text-sm">
+                Words to prepare for
+                <select
+                  className="min-h-11 rounded border border-border bg-surface px-2"
+                  value={targetEpisode ?? targets.episodes[0].episode}
+                  onChange={(event) =>
+                    setTargetEpisode(Number(event.target.value))
+                  }
+                >
+                  {targets.episodes.map((row) => (
+                    <option key={row.episode} value={row.episode}>
+                      Episode {row.episode}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p className="mt-1 text-xs text-muted">
+                Based on prepared public subtitles. Words in later episodes
+                count less.
+              </p>
+              <ul className="mt-3 flex flex-col gap-2 text-sm">
+                {(
+                  targets.episodes.find(
+                    (row) => row.episode === targetEpisode,
+                  ) ?? targets.episodes[0]
+                ).targets.map((word) => (
+                  <li key={word.lemma}>
+                    <strong>{word.lemma}</strong>
+                    {word.reading && word.reading !== word.lemma
+                      ? ` (${word.reading})`
+                      : ""}{" "}
+                    <span className="text-muted">
+                      · {word.count}× ·{" "}
+                      {word.episodesAway === 0
+                        ? "this episode"
+                        : `in ${word.episodesAway} episode${word.episodesAway === 1 ? "" : "s"}`}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
           <div className="flex items-center gap-3">
             <button
@@ -163,7 +269,13 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
   );
 }
 
-function Expanded({ detail, wpm }: { detail: ShowSimulationDetail; wpm: WpmThreshold }) {
+function Expanded({
+  detail,
+  wpm,
+}: {
+  detail: ShowSimulationDetail;
+  wpm: WpmThreshold;
+}) {
   const ran = new Date(detail.createdAtMs);
   return (
     <>
@@ -171,9 +283,11 @@ function Expanded({ detail, wpm }: { detail: ShowSimulationDetail; wpm: WpmThres
         <div>
           <dt className="text-muted">Expected gain</dt>
           <dd className="text-text">
-            {detail.gainedCount} words learned ({detail.gainPerHour.toFixed(1)}/h runtime)
+            {detail.gainedCount} words learned ({detail.gainPerHour.toFixed(1)}
+            /h runtime)
             <span className="block text-xs text-muted">
-              matured within ~2 months of watching, beyond what reviews alone would teach
+              matured within ~2 months of watching, beyond what reviews alone
+              would teach
             </span>
           </dd>
         </div>
@@ -206,8 +320,10 @@ function Expanded({ detail, wpm }: { detail: ShowSimulationDetail; wpm: WpmThres
         <div>
           <dt className="text-muted">Simulated plan</dt>
           <dd className="text-text">
-            {Math.round(detail.viewMinutesPerDay)} min/day, {Math.round(detail.reviewsPerDay)}{" "}
-            reviews/day, {detail.watchGlossed ? "glossed" : "unglossed"} — {detail.simDays} days
+            {Math.round(detail.viewMinutesPerDay)} min/day,{" "}
+            {Math.round(detail.reviewsPerDay)} reviews/day,{" "}
+            {detail.watchGlossed ? "glossed" : "unglossed"} — {detail.simDays}{" "}
+            days
           </dd>
         </div>
         <div>
@@ -252,14 +368,22 @@ function GainDistribution({ detail }: { detail: ShowSimulationDetail }) {
   );
 
   if (bins.length === 0 && detail.gainOffList === 0) {
-    return <p className="text-sm text-muted">No predicted word gains to break down.</p>;
+    return (
+      <p className="text-sm text-muted">
+        No predicted word gains to break down.
+      </p>
+    );
   }
 
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-baseline gap-x-2">
-        <h3 className="text-sm font-medium text-text">Gained words by frequency band</h3>
-        <span className="text-xs text-muted/70">where on the frequency curve they sit</span>
+        <h3 className="text-sm font-medium text-text">
+          Gained words by frequency band
+        </h3>
+        <span className="text-xs text-muted/70">
+          where on the frequency curve they sit
+        </span>
       </div>
       {bins.length > 0 && (
         <RankHistogram
@@ -271,14 +395,18 @@ function GainDistribution({ detail }: { detail: ShowSimulationDetail }) {
       )}
       {detail.gainOffList > 0 && (
         <p className="text-xs text-muted">
-          Plus {detail.gainOffList} word{detail.gainOffList === 1 ? "" : "s"} rarer than the top{" "}
-          {bins.length * 1000 || 1000} — names, jargon, and the genuinely obscure.
+          Plus {detail.gainOffList} word{detail.gainOffList === 1 ? "" : "s"}{" "}
+          rarer than the top {bins.length * 1000 || 1000} — names, jargon, and
+          the genuinely obscure.
         </p>
       )}
       {detail.gainSupersenses.length > 0 && (
         <p className="flex flex-wrap gap-1.5 text-xs text-muted">
           {detail.gainSupersenses.slice(0, 8).map((s) => (
-            <span key={s.domain} className="rounded-full border border-border px-2 py-0.5">
+            <span
+              key={s.domain}
+              className="rounded-full border border-border px-2 py-0.5"
+            >
               {s.label} × {s.count}
             </span>
           ))}
@@ -291,11 +419,19 @@ function GainDistribution({ detail }: { detail: ShowSimulationDetail }) {
 /** Single series — these are all the same kind of word (predicted to reach
  *  Known), so the colour is the words tab's "known" green rather than the
  *  generic accent. */
-const GAIN_SERIES = [{ key: "gained", color: "var(--color-word-known)", label: "gained" }];
+const GAIN_SERIES = [
+  { key: "gained", color: "var(--color-word-known)", label: "gained" },
+];
 
 /** Two-click armed delete, mirroring the episode list's idiom: first click
  *  arms, a beat of inactivity disarms, the second click deletes. */
-function DeleteSimulationButton({ id, onDeleted }: { id: string; onDeleted(id: string): void }) {
+function DeleteSimulationButton({
+  id,
+  onDeleted,
+}: {
+  id: string;
+  onDeleted(id: string): void;
+}) {
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

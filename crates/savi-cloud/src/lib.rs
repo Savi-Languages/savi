@@ -30,6 +30,12 @@ pub mod supersense;
 /// SV-23: fitting the review depth weights to observed review outcomes.
 /// Pure math except for `train::extract`, which is `postgres`-gated.
 pub mod train;
+pub mod targets;
+pub mod watch_review;
+pub mod scene_coach;
+pub mod watch_selection;
+pub mod watch_discovery;
+mod target_dictionary;
 
 use std::sync::Arc;
 
@@ -53,6 +59,8 @@ pub struct AppState {
     /// because the expensive half of that endpoint is NOT the fold — it is the
     /// gains row, which asks about PAST cutoffs. See `read_cache`.
     pub distribution_cache: read_cache::ReadCache<routes::DistributionResponse>,
+    /// Bounded, instance-local single-flight locks for target profile and pick generation.
+    pub target_locks: targets::TargetLocks,
     /// Per-language analyzers (Level-2 lemmatization), built lazily on first
     /// use so a non-Japanese user never loads the Japanese dictionary.
     pub analyzers: AnalyzerRegistry,
@@ -67,9 +75,10 @@ pub struct AppState {
     /// Show-artwork lookup; `None` when TMDB_READ_TOKEN isn't set, in which
     /// case /v2/posters answers 501 and clients use generated tiles.
     pub posters: Option<Arc<posters::PosterState>>,
-    /// Show metadata (TMDB search/detail/season) for the show selector
-    /// (SV-30); `None` when TMDB_READ_TOKEN isn't set → those routes 501.
-    pub shows: Option<Arc<shows::ShowMetaState>>,
+    /// Media metadata (TMDB search/detail/season for TV, search/detail for
+    /// movies) for the show/movie selectors (SV-30, widened SV-48); `None`
+    /// when TMDB_READ_TOKEN isn't set → those routes 501.
+    pub media: Option<Arc<shows::MediaMetaState>>,
     /// OpenSubtitles transport for the show selector. Always present — the
     /// credential is per-user (`api_keys` table), so "unconfigured" is a
     /// per-user 412, never a deployment 501.
@@ -94,6 +103,16 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // through the same-origin Firebase `/v2/**` proxy (and matches the
         // daemon's `/v2/health`).
         .route("/v2/health", get(routes::health))
+        .route("/v2/watch-review", get(watch_review::list).post(watch_review::save))
+        .route("/v2/watch-review/discover", get(watch_discovery::status).post(watch_discovery::discover))
+        .route("/v2/watch-review/scene", post(scene_coach::coach))
+        .route("/v2/watch-review/knowledge", get(watch_selection::get_knowledge_status).put(watch_selection::put_knowledge))
+        .route("/v2/watch-review/{id}", put(watch_review::rate))
+        .route("/v2/watch-review/{id}/targets", post(watch_review::add_targets))
+        .route("/v2/watch-review/{id}/screenshot", get(watch_review::screenshot))
+        .route("/v2/episodes/{tmdb}/{season}/{episode}/targets", get(targets::get_episode_targets))
+        .route("/v2/targets/check", post(targets::check_targets))
+        .route("/v2/shows/{tmdb}/season/{season}/targets", get(targets::get_season_targets))
         .route("/v2/info", get(routes::info))
         // Sync: idempotent batch ingest (push-only — clients never pull).
         .route("/v2/events", post(routes::post_events))
@@ -128,6 +147,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // Engaged learning time (SV-21). UTC buckets only — day cutoffs are
         // the client's job, where the real timezone lives.
         .route("/v2/stats/engagement", get(routes::get_stats_engagement))
+        .route("/v2/history/sessions", get(routes::get_session_history))
         // Show artwork for the Re-listen grid (SV-22). Cached globally —
         // a poster is a fact about the show, not about a user.
         .route("/v2/posters", get(routes::get_posters))
@@ -140,10 +160,42 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // why GET returns the raw key and why this is not constraint #4.
         .route("/v2/api-keys", get(keys::get_api_keys).post(keys::post_api_key))
         .route("/v2/api-keys/{id}", delete(keys::delete_api_key))
-        // Show selector (SV-30): TMDB metadata for the picker, then the
-        // client-driven staging pipeline — one episode-subtitles call per
-        // episode (or a parse call for uploaded files), payloads held by the
-        // client and posted to /v2/shows/simulate. Nothing cached server-side.
+        // Media selector (SV-30, widened to films SV-48): TMDB metadata for
+        // the picker, then the client-driven staging pipeline — one
+        // subtitles call per episode/film (or a parse call for uploaded
+        // files), payloads held by the client and posted to
+        // /v2/media/simulate. Nothing cached server-side (subtitle text).
+        .route("/v2/media/search", get(shows::get_media_search))
+        .route("/v2/media/tv/{tmdb_id}/season/{season_number}", get(shows::get_show_season))
+        .route("/v2/media/movie/{tmdb_id}", get(shows::get_media_movie))
+        .route("/v2/media/subtitles", post(shows::post_media_subtitles))
+        .route(
+            "/v2/media/parse-subtitles",
+            post(shows::post_parse_subtitles)
+                .layer(axum::extract::DefaultBodyLimit::max(shows::PARSE_BODY_LIMIT)),
+        )
+        .route(
+            "/v2/media/simulate",
+            post(shows::post_simulate)
+                .layer(axum::extract::DefaultBodyLimit::max(shows::SIMULATE_BODY_LIMIT)),
+        )
+        .route("/v2/media/simulations", get(shows::get_simulations))
+        .route(
+            "/v2/media/simulations/{id}",
+            get(shows::get_simulation).delete(shows::delete_simulation),
+        )
+        // Legacy `/v2/shows/*` aliases (SV-30, pre-SV-48 shape). Shipped
+        // desktop builds call these and must keep working byte-identically —
+        // same handlers as their /v2/media/* equivalents (season/parse/
+        // simulate/simulations/delete are UNCHANGED shape, so they share the
+        // exact same handler function; search/subtitles differ in request
+        // shape — TV-only, no `mediaType` — so they get their own thin
+        // handlers that build the same query and delegate). Remove only once
+        // every such build is ≥ 0.53 — the release that introduced
+        // /v2/media/*, and so the first whose clients stop needing these
+        // aliases (tracked separately, see
+        // docs/superpowers/specs/2026-08-29-media-simulation-design.md's
+        // Risks section).
         .route("/v2/shows/search", get(shows::get_shows_search))
         .route("/v2/shows/{tmdb_id}/season/{season_number}", get(shows::get_show_season))
         .route("/v2/shows/episode-subtitles", post(shows::post_episode_subtitles))
@@ -167,6 +219,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // is the daemon's segmentation/enrichment transport; `translate` is the
         // DeepL-first path for glossing/single-word translation.
         .route("/v2/ai/chat", post(ai::chat))
+        .route("/v2/ai/research", post(ai::research))
         .route("/v2/ai/translate", post(ai::translate))
         // Google Drive token broker (audio sync). The callback is the second
         // UNauthenticated route: it is Google redirecting the user's browser,

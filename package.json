@@ -1,9 +1,10 @@
 {
   "name": "savi",
-  "version": "0.52.0",
+  "version": "0.59.1",
   "private": true,
   "packageManager": "pnpm@10.33.0",
   "scripts": {
+    "test:mobile": "pnpm --filter @savi/web test:mobile",
     "dev:remote:desktop": "node scripts/ensure-ffmpeg.mjs && node scripts/with-env.mjs --win-toolchain VITE_SAVI_API_URL=https://savi.tianxiaocao.com -- pnpm --filter @savi/desktop tauri dev",
     "dev:remote:web": "node scripts/with-env.mjs SAVI_CLOUD_PROXY=https://savi.tianxiaocao.com -- pnpm --filter @savi/web dev",
     "dev:local:desktop": "node scripts/ensure-ffmpeg.mjs && node scripts/run-sh.mjs --win-toolchain scripts/dev-local.sh desktop",
@@ -16,6 +17,8 @@
     "tauri": "pnpm --filter @savi/desktop tauri",
     "test:rust": "cargo test -p savi-core",
     "test:scripts": "node --test \"scripts/*.test.mjs\"",
+    "test:ts": "pnpm -r --if-present test",
+    "typecheck": "pnpm -r --if-present typecheck",
     "version:set": "node scripts/set-version.mjs",
     "version:check": "node scripts/set-version.mjs --check",
     "sync-env": "node scripts/run-sh.mjs scripts/sync-worktree-env.sh"
@@ -23,6 +26,9 @@
   "pnpm": {
     "onlyBuiltDependencies": [
       "esbuild"
+    ],
+    "ignoredBuiltDependencies": [
+      "core-js"
     ]
   }
 }

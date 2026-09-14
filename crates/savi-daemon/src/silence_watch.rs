@@ -49,9 +49,11 @@ const REARM_SILENCE_SECS: f32 = 300.0;
 /// Watches one capture session's samples for "this is recording nothing".
 #[derive(Debug, Default)]
 pub struct SilenceWatch {
-    /// Consecutive silent samples seen since the last audible one (or since
+    /// Consecutive silent seconds seen since the last audible one (or since
     /// the capture began).
-    silent_samples: u64,
+    silent_seconds: f64,
+    recovery_seconds: f64,
+    recovery_attempts: u8,
     /// Set by the first audible sample. Switches the watch from the "dead from
     /// the start" grace period to the far longer mid-capture threshold — and
     /// tells the caller which fault to raise.
@@ -75,15 +77,33 @@ impl SilenceWatch {
         }
         if samples.iter().any(|s| s.abs() > AUDIBLE_FLOOR) {
             self.heard_audio = true;
-            self.silent_samples = 0;
+            self.silent_seconds = 0.0;
+            self.recovery_seconds = 0.0;
             return false;
         }
-        self.silent_samples += samples.len() as u64;
+        self.silent_seconds += samples.len() as f64 / sample_rate_hz as f64;
+        self.recovery_seconds += samples.len() as f64 / sample_rate_hz as f64;
         let threshold = if self.heard_audio { REARM_SILENCE_SECS } else { GRACE_SECS };
-        if (self.silent_samples as f32) < threshold * sample_rate_hz as f32 {
+        if self.silent_seconds < threshold as f64 {
             return false;
         }
         self.reported = true;
+        true
+    }
+
+    /// At most three reconnects per recording, separated by 30 seconds of
+    /// captured silence. Call after observe, only while a segment is open.
+    /// Never reconnect just because the player is paused or before first audio.
+    pub fn take_recovery_request(&mut self) -> bool {
+        if !self.heard_audio
+            || self.reported
+            || self.recovery_attempts >= 3
+            || self.recovery_seconds < 30.0
+        {
+            return false;
+        }
+        self.recovery_attempts += 1;
+        self.recovery_seconds = 0.0;
         true
     }
 
@@ -133,6 +153,45 @@ mod tests {
     /// One second of digital silence.
     fn silence(secs: f32) -> Vec<f32> {
         vec![0.0; (RATE as f32 * secs) as usize]
+    }
+
+    #[test]
+    fn recovery_is_early_bounded_and_only_after_audio() {
+        let mut w = SilenceWatch::new();
+        w.observe(&silence(20.0), RATE);
+        assert!(!w.take_recovery_request());
+        w.observe(&[0.2], RATE);
+        w.observe(&silence(29.0), RATE);
+        assert!(!w.take_recovery_request());
+        w.observe(&silence(1.0), RATE);
+        assert!(
+            w.take_recovery_request(),
+            "reconnect before the five-minute warning"
+        );
+        assert!(
+            !w.take_recovery_request(),
+            "one attempt per silent interval"
+        );
+        for _ in 0..2 {
+            w.observe(&silence(30.0), RATE);
+            assert!(w.take_recovery_request());
+        }
+        w.observe(&silence(30.0), RATE);
+        assert!(!w.take_recovery_request(), "cap retries per capture");
+        assert!(
+            w.observe(&silence(180.0), RATE),
+            "retries must not suppress the alarm"
+        );
+    }
+
+    #[test]
+    fn intermittent_sound_resets_the_reconnect_delay() {
+        let mut w = SilenceWatch::new();
+        w.observe(&[0.2], RATE);
+        w.observe(&silence(29.0), RATE);
+        w.observe(&[0.2], RATE);
+        w.observe(&silence(29.0), RATE);
+        assert!(!w.take_recovery_request());
     }
 
     #[test]

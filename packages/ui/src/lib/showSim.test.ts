@@ -17,6 +17,7 @@ function sim(over: Partial<ShowSimulationSummary>): ShowSimulationSummary {
     id: "s1",
     lang: "es",
     tmdbId: 1,
+    mediaType: "tv",
     seasonNumber: 1,
     title: "Dark",
     posterUrl: null,

@@ -5,6 +5,8 @@ import {
   goBack,
   isEpisodeView,
   navigate,
+  PAGE_LABELS,
+  PAGES,
   resetRoute,
   subscribeRoute,
   type Route,
@@ -64,7 +66,7 @@ describe("backTarget", () => {
   it("has no target on the other four pages", () => {
     for (const route of [
       { page: "review" },
-      { page: "shows" },
+      { page: "media" },
       { page: "stats" },
       { page: "settings" },
     ] as Route[]) {
@@ -126,5 +128,20 @@ describe("the route store", () => {
     navigate({ page: "relisten", episode, view: "player" });
     resetRoute();
     expect(getRoute()).toEqual({ page: "relisten" });
+  });
+});
+
+describe("media navigation", () => {
+  it("replaces the shows destination with media", () => {
+    expect(PAGES).toContain("media");
+    expect(PAGES).not.toContain("shows");
+    expect(PAGE_LABELS.media).toBe("Media");
+  });
+
+  it("carries a sub-tab, defaulting to shows when absent", () => {
+    const route: Route = { page: "media", tab: "movies" };
+    expect(route.tab).toBe("movies");
+    const bare: Route = { page: "media" };
+    expect(bare.tab ?? "shows").toBe("shows");
   });
 });

@@ -136,6 +136,8 @@ export default function EngagementStats() {
         : [],
     [report, timeZone, fromMs, toMs],
   );
+  const importedByDay = useMemo(() => new Map((report?.importedDays ?? []).map(d => [d.date, d.estimatedMs])), [report]);
+  const importedTotal = days.reduce((total, day) => total + (importedByDay.get(day.day) ?? 0), 0);
   // Today's own hours. Computed unconditionally — this sits above the early
   // returns below because a hook behind a branch is a hook that sometimes
   // doesn't run.
@@ -213,7 +215,7 @@ export default function EngagementStats() {
         <Stat label="Streak" value={streak === 0 ? "—" : `${streak} day${streak === 1 ? "" : "s"}`} />
       </div>
 
-      {windowTotal === 0 ? (
+      {windowTotal + importedTotal === 0 ? (
         <Panel>
           {isToday
             ? "Nothing recorded today yet. Watching with the extension, or re-listening to an episode, starts filling this in."
@@ -224,12 +226,14 @@ export default function EngagementStats() {
           {/* One bar answers nothing, so Today is charted by HOUR — which also
               answers the question someone actually has about today: when did I
               do it, and is there still room left in the evening. */}
-          <Card title={isToday ? "Engaged time by hour" : "Engaged time per day"}>
-            {isToday ? <HourlyChart hours={hours} /> : <DailyChart days={days} />}
+          {importedTotal > 0 && <p className="rounded-card border border-border bg-surface p-3 text-sm text-muted">{formatDuration(importedTotal)} imported runtime estimate. Netflix supplies dates, so this time is excluded from hourly activity, streaks, and measured engagement.</p>}
+          <Card title={isToday ? "Engaged time by hour" : "Measured and imported time per day"}>
+            {isToday ? <HourlyChart hours={hours} /> : <DailyChart days={days} importedByDay={importedByDay} />}
+            {!isToday && importedTotal > 0 && <p className="text-xs text-muted">Gray bars: imported runtime estimates</p>}
           </Card>
-          <Card title="How that time was spent" hint="ordered deepest to shallowest">
+          {windowTotal > 0 && <Card title="How that time was spent" hint="ordered deepest to shallowest">
             <DepthMix days={days} />
-          </Card>
+          </Card>}
           {report && report.topSources.length > 0 && (
             <Card title="Where the time went">
               <TopSources report={report} names={names} />
@@ -372,13 +376,14 @@ function HourlyChart({ hours }: { hours: LocalHour[] }) {
   );
 }
 
-function DailyChart({ days }: { days: LocalDay[] }) {
+function DailyChart({ days, importedByDay }: { days: LocalDay[]; importedByDay: ReadonlyMap<string, number> }) {
   const colors = kindColors();
   const data = days.map((d) => ({
     day: d.day,
     label: d.day.slice(5), // MM-DD — the year is never in question here
     ...Object.fromEntries(KIND_ORDER.map((k) => [k, d.byKind[KIND_FIELD[k]] / 60_000])),
-    totalMs: d.totalMs,
+    imported: (importedByDay.get(d.day) ?? 0) / 60_000,
+    totalMs: d.totalMs + (importedByDay.get(d.day) ?? 0),
   }));
 
   return (
@@ -407,7 +412,7 @@ function DailyChart({ days }: { days: LocalDay[] }) {
             tickLine={false}
             width={58}
             label={{
-              value: "engaged time",
+              value: "time",
               angle: -90,
               position: "insideLeft",
               fill: "var(--color-muted)",
@@ -438,7 +443,7 @@ function DailyChart({ days }: { days: LocalDay[] }) {
                           style={{ background: p.color }}
                         />
                         <span className="text-muted">
-                          {KIND_META[p.dataKey as ActivityKind].label}
+                          {p.dataKey === "imported" ? "Imported (estimate)" : KIND_META[p.dataKey as ActivityKind].label}
                         </span>
                         <span className="ml-auto tabular-nums text-text">
                           {formatDuration((p.value as number) * 60_000)}
@@ -455,6 +460,7 @@ function DailyChart({ days }: { days: LocalDay[] }) {
           {KIND_ORDER.map((kind) => (
             <Bar key={kind} dataKey={kind} stackId="k" fill={colors[kind]} radius={0} />
           ))}
+          <Bar dataKey="imported" stackId="k" fill="var(--color-muted)" fillOpacity={0.5} />
         </BarChart>
       </ResponsiveContainer>
     </div>

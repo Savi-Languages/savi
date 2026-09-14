@@ -1,0 +1,67 @@
+import { daemonApi, drive } from "./instances";
+import { getAudioSync } from "./audioSyncSettings";
+import {
+  loadDriveLibrary,
+  mergeLibrary,
+  type LibraryEpisode,
+} from "./driveLibrary";
+import { compareEpisodesLatestFirst } from "./episodeDisplay";
+import type { SidecarLine } from "./types";
+export type ImmersionMode = "watch" | "explore" | "listen";
+export async function immersionLibrary(): Promise<{
+  episodes: LibraryEpisode[];
+  warnings: string[];
+}> {
+  const warnings: string[] = [];
+  const local = await daemonApi
+    .getEpisodes()
+    .then((r) => r.episodes)
+    .catch(() => {
+      warnings.push("Local recordings are unavailable.");
+      return [];
+    });
+  const remote = getAudioSync().enabled
+    ? await loadDriveLibrary(drive).catch(() => {
+        warnings.push("Drive recordings are unavailable.");
+        return [];
+      })
+    : [];
+  return { episodes: mergeLibrary(local, remote).sort((a,b)=>compareEpisodesLatestFirst(b,a)), warnings };
+}
+/** Keep actual dialogue on either side, never cross a large source-time gap. */
+export function coherentScene(
+  lines: SidecarLine[],
+  index: number,
+): SidecarLine[] {
+  if (!lines[index]) return [];
+  let lo = index,
+    hi = index;
+  const start = (l: SidecarLine) => l.sourceStartMs ?? l.startMs;
+  const end = (l: SidecarLine) =>
+    (l.sourceStartMs ?? l.startMs) + l.endMs - l.startMs;
+  while (
+    lo > 0 &&
+    index - lo < 2 &&
+    start(lines[lo]) - end(lines[lo - 1]) < 8000
+  )
+    lo--;
+  while (
+    hi < lines.length - 1 &&
+    hi - index < 2 &&
+    start(lines[hi + 1]) - end(lines[hi]) < 8000
+  )
+    hi++;
+  return lines.slice(lo, hi + 1);
+}
+export function relatedEpisodes(
+  episodes: LibraryEpisode[],
+  current: LibraryEpisode,
+): LibraryEpisode[] {
+  return episodes.filter(
+    (e) =>
+      e.id !== current.id &&
+      e.lang === current.lang &&
+      Boolean(current.show) &&
+      e.show === current.show,
+  );
+}

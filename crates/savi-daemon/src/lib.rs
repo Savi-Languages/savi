@@ -21,12 +21,15 @@
 // Level-1 + serving + dictionary modules, absorbed from savi-core in the strip.
 pub mod ambient;
 pub mod annotate;
+mod review_prompt;
+mod target_mining;
 pub mod anki;
 pub mod anki_client;
 pub mod auth_jwt;
 pub mod capture;
 pub mod capture_audio;
 pub mod card;
+mod library_sources;
 pub mod condense;
 pub mod dict;
 mod enrichment;
@@ -623,6 +626,16 @@ impl AppState {
         })
     }
 
+    fn read_library_root(&self, id: &str) -> PathBuf {
+        library_sources::root_for(&self.config.library_dir, id)
+    }
+    fn read_sidecar_path(&self, id: &str) -> PathBuf {
+        self.read_library_root(id).join(format!("{id}.sidecar.json"))
+    }
+    fn read_audio_path(&self, id: &str) -> PathBuf {
+        self.read_library_root(id).join(format!("{id}.m4a"))
+    }
+
     fn sidecar_path(&self, id: &str) -> PathBuf {
         self.config.library_dir.join(format!("{id}.sidecar.json"))
     }
@@ -639,7 +652,7 @@ impl AppState {
         if !valid_id(id) {
             return Err(ApiError::bad_request("invalid episode id"));
         }
-        let raw = std::fs::read_to_string(self.sidecar_path(id))
+        let raw = std::fs::read_to_string(self.read_sidecar_path(id))
             .map_err(|_| ApiError::not_found(format!("episode '{id}' not found")))?;
         serde_json::from_str(&raw)
             .map_err(|e| ApiError::internal(format!("corrupt sidecar for '{id}': {e}")))
@@ -799,8 +812,11 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v2/episodes/{id}/takes/{takeId}", delete(delete_take))
         .route("/v2/episodes/{id}/takes/{takeId}/audio", get(get_take_audio))
         .route("/v2/anki/decks", get(get_anki_decks))
+        .route("/v2/anki/knowledge", get(get_anki_knowledge))
         .route("/v2/anki/import", post(post_anki_import))
         .route("/v2/anki/mine", post(post_anki_mine))
+        .route("/v2/review/card", post(post_review_card))
+        .route("/v2/targets/mine", post(target_mining::mine_target))
         .layer(middleware::from_fn_with_state(state.clone(), auth))
         .with_state(state)
 }
@@ -1171,12 +1187,15 @@ pub struct EpisodeSummary {
 async fn list_episodes(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let library = &state.config.library_dir;
     let mut episodes = Vec::new();
+    for library in &library_sources::roots(&state.config.library_dir) {
     // takeCount + captureId per deliverable path, scanned once from the stores.
     let counts = episode_store::store_index(library);
-    let entries =
-        std::fs::read_dir(library).map_err(|e| ApiError::internal(format!("library dir: {e}")))?;
+    let entries = match std::fs::read_dir(library) {
+        Ok(entries) => entries,
+        Err(e) if library == &state.config.library_dir => return Err(ApiError::internal(format!("library dir: {e}"))),
+        Err(_) => continue,
+    };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
         // Skip the daemon's own dot-dirs (`.capture` in-flight working dirs,
@@ -1186,7 +1205,7 @@ async fn list_episodes(
         }
         if let Some(stem) = name.strip_suffix(".sidecar.json") {
             // Flat legacy episode: `<library>/<id>.sidecar.json`.
-            push_episode(&state, stem.to_string(), &counts, &mut episodes);
+            push_episode(&state, library, stem.to_string(), &counts, &mut episodes);
         } else if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
             // Per-show folder: `<library>/<show>/<ep>.sidecar.json` (one level
             // deep only — captures live exactly one folder under the root).
@@ -1194,9 +1213,10 @@ async fn list_episodes(
             for sub in inner.flatten() {
                 let sub_name = sub.file_name().to_string_lossy().to_string();
                 let Some(stem) = sub_name.strip_suffix(".sidecar.json") else { continue };
-                push_episode(&state, format!("{name}/{stem}"), &counts, &mut episodes);
+                push_episode(&state, library, format!("{name}/{stem}"), &counts, &mut episodes);
             }
         }
+    }
     }
     episodes.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(Json(serde_json::json!({ "episodes": episodes })))
@@ -1207,11 +1227,15 @@ async fn list_episodes(
 /// breaking the whole listing).
 fn push_episode(
     state: &AppState,
+    library: &std::path::Path,
     id: String,
     stores: &std::collections::HashMap<String, episode_store::StoreMeta>,
     episodes: &mut Vec<EpisodeSummary>,
 ) {
-    let Ok(sidecar) = state.load_sidecar(&id) else { return };
+    if !valid_id(&id) || episodes.iter().any(|e| e.id == id) || state.read_library_root(&id) != library { return; }
+    let path = library.join(format!("{id}.sidecar.json"));
+    let Ok(raw) = std::fs::read_to_string(&path) else { return };
+    let Ok(sidecar) = serde_json::from_str::<Sidecar>(&raw) else { return };
     // No store entry → legacy/ingested single-file episode → one take, no id.
     let meta = stores.get(&id);
     let take_count = meta.map(|m| m.take_count).unwrap_or(1).max(1);
@@ -1222,7 +1246,7 @@ fn push_episode(
     // with its show after a display-name change.
     let show = meta.and_then(|m| m.show.clone()).or_else(|| sidecar.show.clone());
     let show_id = meta.and_then(|m| m.show_id.clone()).or_else(|| sidecar.show_id.clone());
-    let created_at_ms = std::fs::metadata(state.sidecar_path(&id))
+    let created_at_ms = std::fs::metadata(&path)
         .and_then(|m| m.modified())
         .ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
@@ -1320,7 +1344,7 @@ async fn get_audio(
     if !valid_id(&id) {
         return Err(ApiError::bad_request("invalid episode id"));
     }
-    let path = state.audio_path(&id);
+    let path = state.read_audio_path(&id);
     if !path.exists() {
         return Err(ApiError::not_found(format!("audio for '{id}' not found")));
     }
@@ -1346,7 +1370,11 @@ async fn get_subtitles(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
-    let store = find_store(&state, &id)?;
+    if !valid_id(&id) { return Err(ApiError::bad_request("invalid episode id")); }
+    let root = library_sources::root_for(&state.config.library_dir, &id);
+    let store = episode_store::EpisodeStore::find_by_library_id(&root, &id)
+        .map_err(|_| ApiError::not_found("Full subtitles are unavailable for this recording"))?
+        .ok_or_else(|| ApiError::not_found("Full subtitles are unavailable for this recording"))?;
     let bytes = std::fs::read(store.subtitles_path())
         .map_err(|_| ApiError::not_found(format!("subtitles for '{id}' not found")))?;
     Ok(([(axum::http::header::CONTENT_TYPE, "text/plain; charset=utf-8")], bytes).into_response())
@@ -1362,7 +1390,7 @@ async fn get_sidecar_raw(
     if !valid_id(&id) {
         return Err(ApiError::bad_request("invalid episode id"));
     }
-    let bytes = std::fs::read(state.sidecar_path(&id))
+    let bytes = std::fs::read(state.read_sidecar_path(&id))
         .map_err(|_| ApiError::not_found(format!("episode '{id}' not found")))?;
     Ok(([(axum::http::header::CONTENT_TYPE, "application/json")], bytes).into_response())
 }
@@ -2165,12 +2193,14 @@ async fn post_tokenize(
     let lang_for_task = lang.clone();
     // Merge over-split compounds (e.g. IPADIC's 理事 + 長 → 理事長) so a hover
     // resolves the whole dictionary word, not a bare fragment.
-    let tokens = tokio::task::spawn_blocking(move || {
-        crate::dict::merge_compounds(&lang_for_task, annotate_line(analyzer.as_ref(), &text))
+    let (tokens, raw_tokens) = tokio::task::spawn_blocking(move || {
+        let raw = annotate_line(analyzer.as_ref(), &text);
+        let merged = crate::dict::merge_compounds(&lang_for_task, raw.clone());
+        (merged, raw)
     })
     .await
     .map_err(|e| ApiError::internal(format!("tokenize task: {e}")))?;
-    Ok(Json(serde_json::json!({ "lang": lang, "tokens": tokens })))
+    Ok(Json(serde_json::json!({ "lang": lang, "tokens": tokens, "rawTokens": raw_tokens })))
 }
 
 #[derive(Deserialize)]
@@ -2335,6 +2365,8 @@ async fn get_synthesis(
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AnnotatedTokenView {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    parts: Vec<AnnotatedToken>,
     text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     reading: Option<String>,
@@ -2371,10 +2403,22 @@ async fn get_annotated(
     let annotated = tokio::task::spawn_blocking(move || {
         // Tokenize all lines first (no store lock during lindera work), then
         // take the lock once for every bucket lookup.
-        let tokenized: Vec<(usize, Vec<AnnotatedToken>)> = lines
+        let tokenized: Vec<(usize, Vec<(AnnotatedToken, Vec<AnnotatedToken>)>)> = lines
             .into_iter()
             .map(|(idx, text)| {
-                (idx, crate::dict::merge_compounds(&lang2, annotate_line(analyzer.as_ref(), &text)))
+                let raw = annotate_line(analyzer.as_ref(), &text);
+                let merged = crate::dict::merge_compounds(&lang2, raw.clone());
+                let mut raw = raw.into_iter().peekable();
+                let tokens = merged.into_iter().map(|token| {
+                    let mut parts = Vec::new(); let mut bytes = 0;
+                    while bytes < token.text.len() {
+                        let Some(part) = raw.next() else { break; };
+                        bytes += part.text.len(); parts.push(part);
+                    }
+                    if parts.len() <= 1 { parts.clear(); }
+                    (token,parts)
+                }).collect();
+                (idx,tokens)
             })
             .collect();
         let store = state2.store.lock().unwrap();
@@ -2390,9 +2434,9 @@ async fn get_annotated(
             .map(|(index, toks)| {
                 let tokens = toks
                     .into_iter()
-                    .map(|t| {
+                    .map(|(t,parts)| {
                         let bucket = t.lemma.as_ref().and_then(|l| prior.get(l).copied());
-                        AnnotatedTokenView { text: t.text, reading: t.reading, lemma: t.lemma, bucket }
+                        AnnotatedTokenView { parts, text: t.text, reading: t.reading, lemma: t.lemma, bucket }
                     })
                     .collect();
                 AnnotatedLine { index, tokens }
@@ -2511,7 +2555,7 @@ async fn get_recap_audio(
     if !valid_id(&id) {
         return Err(ApiError::bad_request("invalid episode id"));
     }
-    let path = state.recap_audio_path(&id);
+    let path = state.read_library_root(&id).join(format!("{id}.recap.m4a"));
     if !path.exists() {
         return Err(ApiError::not_found(format!("recap audio for '{id}' not found")));
     }
@@ -3387,17 +3431,16 @@ async fn finish_capture_session(
                 // sweeper re-runs this same finish — same failure, same dialog —
                 // 90 idle minutes later, indefinitely.
                 capture::record_finish_failure(&session_dir, &e.to_string());
+                eprintln!("savi: capture {capture_id} finish failed: {e}");
+                let detail = capture::finish_failure_message(&e);
                 state.report_fault(CaptureFault {
                     code: "finish_failed".into(),
                     title: format!("Savi couldn't save \"{display_name}\""),
-                    detail: format!(
-                        "The recording finished but could not be written to your library ({e}). \
-                         The captured audio is still in Savi's working folder; watching the \
-                         episode again resumes it and retries — but it is not in your library \
-                         yet.",
-                    ),
+                    detail: detail.clone(),
                 });
-                Err(e.into())
+                let mut error = ApiError::from(e);
+                error.message = detail;
+                Err(error)
             }
         }
     })
@@ -3596,6 +3639,48 @@ async fn get_anki_decks(
     Ok(Json(serde_json::json!({ "decks": decks })))
 }
 
+#[derive(Deserialize)]
+struct AnkiKnowledgeQuery {
+    lang: String,
+}
+
+static ANKI_KNOWLEDGE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+async fn get_anki_knowledge(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<AnkiKnowledgeQuery>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if normalize_lang(&query.lang) != "ja" {
+        return Err(ApiError::bad_request(
+            "Automatic Anki evidence currently supports Japanese only",
+        ));
+    }
+    let _guard = ANKI_KNOWLEDGE_LOCK.lock().await;
+    let analyzer = state.analyzer(&query.lang)?;
+    let lang = query.lang;
+    let url = state.config.anki_url.clone();
+    let snapshot = tokio::task::spawn_blocking(move || {
+        let (notes, cards) = anki_client::fetch_collection(&url)?;
+        Ok::<_, String>(crate::anki::build_knowledge_snapshot(
+            &lang,
+            savi_core::event::now_ms(),
+            &notes,
+            &cards,
+            |text| {
+                analyzer
+                    .reportable_lemmas(text)
+                    .into_iter()
+                    .map(|token| token.lemma)
+                    .collect()
+            },
+        ))
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("anki task: {e}")))?
+    .map_err(|e| ApiError::upstream(format!("AnkiConnect: {e}")))?;
+    Ok(Json(serde_json::to_value(snapshot).unwrap()))
+}
+
 #[derive(Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct AnkiImportBody {
@@ -3686,7 +3771,7 @@ async fn post_anki_mine(
     // capture's episode.json so mining finds the audio + per-line timings.
     let resolved_id = resolve_library_id(&library_dir, &body.episode_id);
     let sidecar = state.load_sidecar(&resolved_id).ok();
-    let audio_path = state.audio_path(&resolved_id);
+    let audio_path = state.read_audio_path(&resolved_id);
     // The JP analyzer drives the furigana reading line — best-effort.
     let analyzer = state.analyzer("ja").ok();
 
@@ -3721,6 +3806,97 @@ async fn post_anki_mine(
     })))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReviewCardBody {
+    #[serde(default)]
+    enrich: bool,
+    #[serde(default)]
+    prompt_only: bool,
+    #[serde(default)]
+    default_prompt: bool,
+    prompt: Option<String>,
+    instructions: Option<String>,
+    episode_id: String,
+    line_text: String,
+    term: String,
+    #[serde(default)]
+    context: Vec<String>,
+}
+
+async fn post_review_card(
+    State(state): State<Arc<AppState>>,
+    Extension(OwnerJwt(jwt)): Extension<OwnerJwt>,
+    Json(body): Json<ReviewCardBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if !valid_id(&body.episode_id) || body.term.trim().is_empty() || body.term.len() > 500 || body.line_text.len() > 12000 || body.context.len() > 20 || body.context.iter().any(|line|line.len() > 4000) {
+        return Err(ApiError::bad_request("Review card is too large"));
+    }
+    if body.prompt.is_some() {
+        return Err(ApiError::bad_request("The full prompt is read-only. Edit teaching preferences instead."));
+    }
+    if let Some(instructions) = &body.instructions {
+        review_prompt::validate(instructions).map_err(ApiError::bad_request)?;
+        if body.enrich && jwt.is_empty() { return Err(ApiError::bad_request("Sign in to regenerate")); }
+    }
+    let result = tokio::task::spawn_blocking(move || -> Result<serde_json::Value, String> {
+        let saved_path = review_prompt::path(&state.config.library_dir, &jwt, &body.episode_id, &body.term, &body.line_text);
+        if body.instructions.is_none() && !body.default_prompt {
+            if let Some(saved) = saved_path.as_deref().and_then(review_prompt::load) { return Ok(saved); }
+        }
+        // An exact existing card keeps the learner's own explanations and captured media.
+        if !body.prompt_only && body.instructions.is_none() {
+        if let Some(saved) = anki_client::saved_review_card(&state.config.anki_url, &body.line_text, &body.term, &body.episode_id) {
+            return Ok(saved);
+        }
+        }
+        let source = library_sources::roots(&state.config.library_dir).into_iter().find_map(|root| {
+            let id = resolve_library_id(&root, &body.episode_id);
+            (valid_id(&id) && root.join(format!("{id}.sidecar.json")).is_file() && root.join(format!("{id}.m4a")).is_file()).then_some((root,id))
+        });
+        let sidecar = source.as_ref().and_then(|(root,id)|std::fs::read(root.join(format!("{id}.sidecar.json"))).ok())
+            .and_then(|raw|serde_json::from_slice::<Sidecar>(&raw).ok());
+        let matched = sidecar.as_ref().and_then(|s| s.lines.iter().position(|l| normalize_ws(&l.text) == normalize_ws(&body.line_text)));
+        let (prev, next) = match (sidecar.as_ref(), matched) {
+            (Some(s), Some(i)) => (
+                s.lines[i.saturating_sub(6)..i].iter().map(|l|l.text.clone()).collect(),
+                s.lines[i+1..(i+7).min(s.lines.len())].iter().map(|l|l.text.clone()).collect()),
+            _ => (body.context.clone(), Vec::new()),
+        };
+        let cloud = enrichment::Cloud { base_url: &state.config.cloud_url, jwt: if body.enrich && body.instructions.is_none() { &jwt } else { "" } };
+        let analyzer = state.analyzer("ja").ok();
+        let audio_path = source.as_ref().map(|(root,id)|root.join(format!("{id}.m4a"))).unwrap_or_default();
+        let args = MineArgs { anki_url: &state.config.anki_url, library_dir: &state.config.library_dir,
+            cloud: &cloud, audio_path: &audio_path, episode_id: &body.episode_id, sidecar: sidecar.as_ref(),
+            analyzer: analyzer.as_deref(), line_text: &body.line_text, surface: Some(&body.term),
+            term: &body.term, reading: None, image_base64: None, deck: "savi" };
+        let mut prepared = prepare_card(&args, &body.line_text, &prev, &next);
+        let prompt_status = if let Some(instructions) = &body.instructions {
+            prepared.ai_prompt = review_prompt::compose(&prepared.ai_prompt, instructions);
+            if body.enrich {
+                let cloud = enrichment::Cloud { base_url: &state.config.cloud_url, jwt: &jwt };
+                prepared.ai_enrichment = Some(enrichment::regenerate(&cloud, &prepared.ai_prompt).ok_or("AI could not generate valid details. Your previous explanation is unchanged.")?);
+                "sent"
+            } else { "prepared" }
+        } else { "prepared" };
+        let reading = prepared.entries.first().and_then(|e|e.readings.first()).map(String::as_str);
+        let card = crate::card::build_card(&crate::card::CardInput {
+            term: &body.term, surface: Some(&body.term), reading, sentence: &body.line_text,
+            entries: &prepared.entries, kanji: &prepared.kanji, furigana: &prepared.furigana,
+            enrichment: prepared.ai_enrichment.as_ref(), image_filename: None, audio_filename: None,
+        });
+        let result = serde_json::json!({"html":card.back, "source":"savi", "enriched":prepared.ai_enrichment.is_some(), "media":{},
+            "prompt":prepared.ai_prompt, "promptStatus":prompt_status, "instructions":body.instructions.as_deref().unwrap_or("")});
+        if body.instructions.is_some() && body.enrich {
+            let path = saved_path.ok_or("Could not identify the signed-in owner")?;
+            review_prompt::save(&path, &result).map_err(|_|"Could not save regenerated details")?;
+        }
+        Ok(result)
+    }).await.map_err(|e|ApiError::internal(format!("Review card: {e}")))?
+      .map_err(ApiError::internal)?;
+    Ok(Json(result))
+}
+
 struct MineArgs<'a> {
     anki_url: &'a str,
     library_dir: &'a std::path::Path,
@@ -3748,43 +3924,16 @@ struct MineOutcome {
     enriched: bool,
 }
 
-/// Synchronous mine pipeline (run under `spawn_blocking`): resolve the
-/// captured line + its audio window, look up the dictionary, clip the line's
-/// audio (best-effort), build the card, and create the Anki note. Audio is a
-/// bonus: a missing capture or an ffmpeg failure yields a text-only card, not
-/// a failed mine.
-fn mine_line_blocking(args: MineArgs) -> Result<MineOutcome, String> {
-    // 1. Resolve the canonical sentence + audio window. Prefer the captured
-    //    line (its text is exactly what was timed); fall back to on-screen text.
-    //    Keep the matched line's POSITION in the sidecar so we can pull the
-    //    surrounding lines (the scene) for the AI's in-context sections.
-    let matched_pos = args.sidecar.and_then(|s| {
-        let want = normalize_ws(args.line_text);
-        s.lines.iter().position(|l| normalize_ws(&l.text) == want)
-    });
-    let matched = match (args.sidecar, matched_pos) {
-        (Some(s), Some(i)) => Some(&s.lines[i]),
-        _ => None,
-    };
-    let sentence = matched.map(|l| l.text.as_str()).unwrap_or(args.line_text);
+struct PreparedCard {
+    entries: Vec<crate::card::CardEntry>,
+    kanji: Vec<crate::card::CardKanji>,
+    furigana: Vec<crate::card::CardFuriganaToken>,
+    ai_enrichment: Option<crate::card::CardEnrichment>,
+    ai_prompt: String,
+}
 
-    // 1b. Surrounding dialogue window (the scene): a few lines before/after the
-    //     target in spoken order, feeding the word-in-context and scene-subtext
-    //     sections. Empty when the line isn't in a captured sidecar (text-only
-    //     mine) — enrichment then works from the single line alone.
-    const SCENE_WINDOW: usize = 6;
-    let (prev_lines, next_lines): (Vec<String>, Vec<String>) = match (args.sidecar, matched_pos) {
-        (Some(s), Some(i)) => {
-            let lo = i.saturating_sub(SCENE_WINDOW);
-            let hi = (i + 1 + SCENE_WINDOW).min(s.lines.len());
-            (
-                s.lines[lo..i].iter().map(|l| l.text.clone()).collect(),
-                s.lines[i + 1..hi].iter().map(|l| l.text.clone()).collect(),
-            )
-        }
-        _ => (Vec::new(), Vec::new()),
-    };
-
+// Shared by Anki mining and Savi review; preparing content never writes an Anki note.
+fn prepare_card(args: &MineArgs, sentence: &str, prev_lines: &[String], next_lines: &[String]) -> PreparedCard {
     // 2. Dictionary glosses for the headword (offline JMdict).
     let entries: Vec<crate::card::CardEntry> = crate::dict::lookup(args.term)
         .into_iter()
@@ -3842,6 +3991,7 @@ fn mine_line_blocking(args: MineArgs) -> Result<MineOutcome, String> {
     //     chain (OpenRouter → Gemini → Groq → Cerebras → Anthropic). A pure
     //     enhancement, cached on disk by (term, sentence); no provider or an
     //     all-fail just leaves the card dictionary-only.
+    let ai_prompt;
     let ai_enrichment = {
         let glosses: Vec<String> = entries
             .iter()
@@ -3853,8 +4003,9 @@ fn mine_line_blocking(args: MineArgs) -> Result<MineOutcome, String> {
         // Whole-episode gist for the scene-level lens — read the FULL transcript
         // the capture stored (every line, not just the watched ones), summarized
         // once and cached per episode. None for a never-captured episode.
-        let episode_gist = episode_transcript(args.library_dir, args.episode_id)
+        let episode_gist = library_sources::roots(args.library_dir).iter().find_map(|root|episode_transcript(root, args.episode_id))
             .and_then(|lines| enrichment::episode_gist(args.cloud, &cache_dir, &lines));
+        ai_prompt = enrichment::build_prompt(args.term, args.reading, sentence, &glosses, &kanji_context, prev_lines, next_lines, episode_gist.as_deref());
         enrichment::enrich(
             args.cloud,
             &cache_dir,
@@ -3880,6 +4031,49 @@ fn mine_line_blocking(args: MineArgs) -> Result<MineOutcome, String> {
             .collect(),
         None => Vec::new(),
     };
+
+    PreparedCard { entries, kanji, furigana, ai_enrichment, ai_prompt }
+}
+
+/// Synchronous mine pipeline (run under `spawn_blocking`): resolve the
+/// captured line + its audio window, look up the dictionary, clip the line's
+/// audio (best-effort), build the card, and create the Anki note. Audio is a
+/// bonus: a missing capture or an ffmpeg failure yields a text-only card, not
+/// a failed mine.
+fn mine_line_blocking(args: MineArgs) -> Result<MineOutcome, String> {
+    // 1. Resolve the canonical sentence + audio window. Prefer the captured
+    //    line (its text is exactly what was timed); fall back to on-screen text.
+    //    Keep the matched line's POSITION in the sidecar so we can pull the
+    //    surrounding lines (the scene) for the AI's in-context sections.
+    let matched_pos = args.sidecar.and_then(|s| {
+        let want = normalize_ws(args.line_text);
+        s.lines.iter().position(|l| normalize_ws(&l.text) == want)
+    });
+    let matched = match (args.sidecar, matched_pos) {
+        (Some(s), Some(i)) => Some(&s.lines[i]),
+        _ => None,
+    };
+    let sentence = matched.map(|l| l.text.as_str()).unwrap_or(args.line_text);
+
+    // 1b. Surrounding dialogue window (the scene): a few lines before/after the
+    //     target in spoken order, feeding the word-in-context and scene-subtext
+    //     sections. Empty when the line isn't in a captured sidecar (text-only
+    //     mine) — enrichment then works from the single line alone.
+    const SCENE_WINDOW: usize = 6;
+    let (prev_lines, next_lines): (Vec<String>, Vec<String>) = match (args.sidecar, matched_pos) {
+        (Some(s), Some(i)) => {
+            let lo = i.saturating_sub(SCENE_WINDOW);
+            let hi = (i + 1 + SCENE_WINDOW).min(s.lines.len());
+            (
+                s.lines[lo..i].iter().map(|l| l.text.clone()).collect(),
+                s.lines[i + 1..hi].iter().map(|l| l.text.clone()).collect(),
+            )
+        }
+        _ => (Vec::new(), Vec::new()),
+    };
+
+    let PreparedCard { entries, kanji, furigana, ai_enrichment, .. } =
+        prepare_card(&args, sentence, &prev_lines, &next_lines);
 
     // A filesystem-safe stem shared by the line's audio + screenshot media.
     let stem = match matched {

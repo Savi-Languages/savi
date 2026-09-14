@@ -68,12 +68,13 @@ async fn live_auth_and_postgres_roundtrip() {
         store: store.clone(),
         deck_cache: Default::default(),
         distribution_cache: Default::default(),
+        target_locks: Default::default(),
         analyzers: AnalyzerRegistry::new(),
         auth: Auth::Supabase { secret: secret.clone(), audience: "authenticated".into() },
         drive: None,
         ai: None,
         posters: None,
-        shows: None,
+        media: None,
         subs: std::sync::Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
     });
     let app = build_router(state);
@@ -181,12 +182,13 @@ async fn live_engagement_grouping_preserves_totals() {
         store: store.clone(),
         deck_cache: Default::default(),
         distribution_cache: Default::default(),
+        target_locks: Default::default(),
         analyzers: AnalyzerRegistry::new(),
         auth: Auth::Supabase { secret: secret.clone(), audience: "authenticated".into() },
         drive: None,
         ai: None,
         posters: None,
-        shows: None,
+        media: None,
         subs: std::sync::Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
     });
     let app = build_router(state);
@@ -300,12 +302,13 @@ async fn live_lemma_state_round_trips_through_postgres() {
             store: store.clone(),
             deck_cache: Default::default(),
             distribution_cache: Default::default(),
+            target_locks: Default::default(),
             analyzers: AnalyzerRegistry::new(),
             auth: Auth::Supabase { secret: secret.clone(), audience: "authenticated".into() },
             drive: None,
             ai: None,
             posters: None,
-            shows: None,
+            media: None,
             subs: std::sync::Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
         });
         (build_router(state.clone()), state)

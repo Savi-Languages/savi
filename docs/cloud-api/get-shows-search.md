@@ -2,7 +2,7 @@
 
 > New here? See the [concepts primer](../README.md).
 
-> TMDB TV search for the show-selector's picker (SV-30). TV-only — a season selector has no meaning for films.
+> **Legacy alias (SV-30, kept for shipped desktop builds — SV-48).** TV-only TMDB search — the query param is `query` (not `q`), and there is no `type` param (always TV). Same lookup/shaping logic as [`GET /v2/media/search?type=tv`](./get-media-search.md), reached through its own thin handler because the request shape differs. New callers should use [`GET /v2/media/search`](./get-media-search.md). Removal tracked separately (see the [alias table](./README.md#legacy-v2shows-aliases-sv-48)).
 
 - **Surface:** cloud (savi-cloud)
 - **Auth:** Supabase JWT as `Authorization: Bearer <jwt>`
@@ -35,11 +35,9 @@
 
 ## Behaviour
 
-- Capped at **10** results — TMDB's first page is relevance-ranked and a picker wants a shortlist.
-- `posterUrl` is pre-joined with the w500 CDN base, same as [`GET /v2/posters`](./get-posters.md); never bytes.
-- The TMDB token never leaves the cloud (hard constraint #4); lookup runs on `spawn_blocking` like every outbound call.
-- Genres and rating are NOT here — TMDB search returns only genre ids. They come from [`GET /v2/shows/{tmdbId}/season/{n}`](./get-shows-season.md), whose detail call has the names.
+Identical to [`GET /v2/media/search?type=tv`](./get-media-search.md): capped at 10 results, CDN-joined poster URLs, no genres/rating (those come from [`GET /v2/shows/{tmdbId}/season/{n}`](./get-shows-season.md)).
 
 ## Related
 
+- [`GET /v2/media/search`](./get-media-search.md) — the canonical route (also handles movies)
 - [`GET /v2/shows/{tmdbId}/season/{n}`](./get-shows-season.md) — the next step of the add-simulation flow

@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;
 
 use async_trait::async_trait;
-use savi_core::encounter::{LearningAction, TokenEncounter};
+use savi_core::encounter::{ActionKind, LearningAction, TokenEncounter};
 use savi_core::engagement::EngagementSession;
 use savi_core::event::now_ms;
 use savi_core::review::ReviewEvent;
@@ -310,7 +310,12 @@ pub struct ShowSimulationRow {
     pub id: String,
     pub lang: String,
     pub tmdb_id: i64,
-    pub season_number: i32,
+    /// `"tv"` or `"movie"` (SV-48). Part of the identity: a film and a
+    /// series can share a TMDB id without colliding.
+    pub media_type: String,
+    /// `None` for a film, which has no season. `Some` for every row
+    /// simulated before SV-48 (all `"tv"`, backfilled by migration 0020).
+    pub season_number: Option<i32>,
     pub title: String,
     pub poster_url: Option<String>,
     pub rating: Option<f64>,
@@ -347,6 +352,22 @@ pub struct SimGainRow {
 
 #[async_trait]
 pub trait Store: Send + Sync {
+    async fn watch_context_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>>;
+    async fn watch_context_put(&self, user: &str, key: &str, payload: &str) -> anyhow::Result<()>;
+    async fn watch_context_recent(&self, user: &str) -> anyhow::Result<Vec<String>>;
+    async fn watch_review_list(&self,user:&str)->anyhow::Result<Vec<crate::watch_review::WatchItem>>;
+    async fn watch_review_save(&self,user:&str,item:crate::watch_review::WatchItem)->anyhow::Result<crate::watch_review::WatchItem>;
+    async fn watch_review_action(&self, user: &str, action: crate::watch_review::WatchAction, daily_limit: usize) -> anyhow::Result<Option<crate::watch_review::WatchItem>>;
+
+    /// Rebuildable public-provider profile and per-account target snapshot caches.
+    /// Show-scoped attention decisions, ordered by event time then UUID.
+    async fn target_feedback(&self, user: &str, lang: &str, tmdb: i64) -> anyhow::Result<Vec<LearningAction>>;
+    async fn target_season_profiles(&self, prefix: &str) -> anyhow::Result<Vec<(String, String)>>;
+    async fn target_profile_get(&self, key: &str) -> anyhow::Result<Option<String>>;
+    async fn target_profile_put(&self, key: &str, payload: &str) -> anyhow::Result<()>;
+    async fn target_pick_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>>;
+    async fn target_pick_put(&self, user: &str, key: &str, payload: &str) -> anyhow::Result<()>;
+
     /// Ingest a batch for a user. Idempotent on the client UUID; assigns a
     /// monotonic server `seq` to each newly stored row.
     async fn ingest(&self, user_id: &str, batch: EventBatch) -> anyhow::Result<PushResponse>;
@@ -561,8 +582,11 @@ pub trait Store: Send + Sync {
     ) -> anyhow::Result<Option<SubtitleUploadRow>>;
 
     /// REPLACE-upsert one simulation: any existing row for the same
-    /// (user, lang, tmdb_id, season) is deleted first — children cascade —
-    /// then the new row + genres + gains land in one transaction.
+    /// (user, lang, tmdb_id, media_type, season, watch_glossed) is deleted
+    /// first — children cascade — then the new row + genres + gains land in
+    /// one transaction. A film's season is `None`; two films collapse onto
+    /// the same identity via `COALESCE(season_number, -1)` (SV-48), so a
+    /// film and a series sharing a `tmdb_id` never collide.
     async fn simulation_put(
         &self,
         user_id: &str,
@@ -605,6 +629,11 @@ struct SavedProjection {
 
 #[derive(Default)]
 struct Inner {
+    watch_context: HashMap<(String,String),(String,i64)>,
+    watch_actions: HashMap<String, Vec<crate::watch_review::WatchAction>>,
+    watch_review: HashMap<(String,String),crate::watch_review::WatchItem>,
+    target_profiles: HashMap<String,String>,
+    target_picks: HashMap<(String,String),String>,
     /// (user_id, lang) → the materialised Level-2 projection (SV-26).
     lemma_state: HashMap<(String, String), SavedProjection>,
     seq: i64,
@@ -671,6 +700,78 @@ impl InMemoryStore {
 
 #[async_trait]
 impl Store for InMemoryStore {
+    async fn watch_context_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>> {
+        Ok(self
+            .inner
+            .lock()
+            .unwrap()
+            .watch_context
+            .get(&(user.into(), key.into()))
+            .map(|v| v.0.clone()))
+    }
+    async fn watch_context_put(&self, user: &str, key: &str, payload: &str) -> anyhow::Result<()> {
+        self.inner.lock().unwrap().watch_context.insert(
+            (user.into(), key.into()),
+            (payload.into(), savi_core::event::now_ms()),
+        );
+        Ok(())
+    }
+    async fn watch_context_recent(&self, user: &str) -> anyhow::Result<Vec<String>> {
+        let inner = self.inner.lock().unwrap();
+        let mut rows: Vec<_> = inner
+            .watch_context
+            .iter()
+            .filter(|((u, k), _)| u == user && k.starts_with("decision:"))
+            .map(|(_, v)| v.clone())
+            .collect();
+        rows.sort_by_key(|v| std::cmp::Reverse(v.1));
+        Ok(rows.into_iter().take(100).map(|v| v.0).collect())
+    }
+ async fn watch_review_list(&self, user: &str) -> anyhow::Result<Vec<crate::watch_review::WatchItem>> {
+    let inner = self.inner.lock().unwrap();
+    let mut rows: Vec<_> = inner.watch_review.iter().filter(|((u,_),_)| u == user).map(|(_,v)|v.clone()).collect();
+    crate::watch_review::fold_actions(&mut rows, inner.watch_actions.get(user).map(Vec::as_slice).unwrap_or(&[]));
+    rows.sort_by_key(|r|r.due_at_ms); Ok(rows)
+ }
+ async fn watch_review_save(&self,user:&str,item:crate::watch_review::WatchItem)->anyhow::Result<crate::watch_review::WatchItem>{
+    let mut inner=self.inner.lock().unwrap();
+    let mut saved=inner.watch_review.entry((user.into(),item.id.clone())).or_insert(item).clone();
+    crate::watch_review::fold_actions(std::slice::from_mut(&mut saved),inner.watch_actions.get(user).map(Vec::as_slice).unwrap_or(&[])); Ok(saved)
+ }
+ async fn watch_review_action(&self,user:&str,action:crate::watch_review::WatchAction,daily_limit:usize)->anyhow::Result<Option<crate::watch_review::WatchItem>> {
+    let mut inner=self.inner.lock().unwrap();
+    let mut rows:Vec<_>=inner.watch_review.iter().filter(|((u,_),_)|u==user).map(|(_,v)|v.clone()).collect();
+    let actions=inner.watch_actions.entry(user.into()).or_default();
+    crate::watch_review::fold_actions(&mut rows, actions);
+    let Some(index)=rows.iter().position(|i|i.id==action.item_id) else {return Ok(None)};
+    if let Some(old)=actions.iter().find(|a|a.id==action.id) {
+        anyhow::ensure!(old.item_id==action.item_id && old.action==action.action,"Action ID already used for a different action");
+        return Ok(Some(rows[index].clone()));
+    }
+    if action.action=="admit" && rows[index].state=="scheduled" && !rows[index].dismissed {return Ok(Some(rows[index].clone()));}
+    crate::watch_review::check_admission(&rows,actions,&action,daily_limit).map_err(anyhow::Error::msg)?;
+    crate::watch_review::apply_action(&mut rows[index],&action).map_err(anyhow::Error::msg)?;
+    actions.push(action); Ok(Some(rows[index].clone()))
+ }
+
+
+    async fn target_profile_get(&self, key: &str) -> anyhow::Result<Option<String>> { Ok(self.inner.lock().unwrap().target_profiles.get(key).cloned()) }
+    async fn target_profile_put(&self, key: &str, payload: &str) -> anyhow::Result<()> { self.inner.lock().unwrap().target_profiles.insert(key.into(),payload.into()); Ok(()) }
+    async fn target_season_profiles(&self, prefix: &str) -> anyhow::Result<Vec<(String, String)>> {
+        Ok(self.inner.lock().unwrap().target_profiles.iter().filter(|(key,_)| key.starts_with(prefix)).map(|(k,v)|(k.clone(),v.clone())).collect())
+    }
+    async fn target_feedback(&self, user: &str, lang: &str, tmdb: i64) -> anyhow::Result<Vec<LearningAction>> {
+        let prefix = format!("episode:{tmdb}:S");
+        let mut actions: Vec<_> = self.inner.lock().unwrap().actions.iter()
+            .filter(|(u, _, a)| u == user && a.lang == lang && a.source.as_deref().is_some_and(|s| s.starts_with(&prefix))
+                && a.kind == ActionKind::TargetDismissedNotThis)
+            .map(|(_, _, a)| a.clone()).collect();
+        actions.sort_by(|a,b| (a.occurred_at_ms, &a.id).cmp(&(b.occurred_at_ms, &b.id)));
+        Ok(actions)
+    }
+    async fn target_pick_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>> { Ok(self.inner.lock().unwrap().target_picks.get(&(user.into(),key.into())).cloned()) }
+    async fn target_pick_put(&self, user: &str, key: &str, payload: &str) -> anyhow::Result<()> { self.inner.lock().unwrap().target_picks.insert((user.into(),key.into()),payload.into()); Ok(()) }
+
     async fn ingest(&self, user_id: &str, batch: EventBatch) -> anyhow::Result<PushResponse> {
         let mut inner = self.inner.lock().unwrap();
         let mut stored = 0;
@@ -1137,15 +1238,19 @@ impl Store for InMemoryStore {
     ) -> anyhow::Result<()> {
         let mut inner = self.inner.lock().unwrap();
         // Same REPLACE semantics as Pg: the unique
-        // (user, lang, tmdb, season, watch_glossed) tuple evicts the old row
-        // and, with it, its embedded children. Glossing is part of the key —
-        // a glossed and an unglossed run are different simulations, so
-        // re-running one must not disturb the other.
+        // (user, lang, tmdb, media_type, season, watch_glossed) tuple evicts
+        // the old row and, with it, its embedded children. Glossing is part
+        // of the key — a glossed and an unglossed run are different
+        // simulations, so re-running one must not disturb the other.
+        // `unwrap_or(-1)` mirrors the Postgres index's
+        // `COALESCE(season_number, -1)` (SV-48) — two films (both `None`)
+        // must collide on rerun the same way two runs of the same season do.
         inner.simulations.retain(|(u, r, _, _)| {
             !(u == user_id
                 && r.lang == row.lang
                 && r.tmdb_id == row.tmdb_id
-                && r.season_number == row.season_number
+                && r.media_type == row.media_type
+                && r.season_number.unwrap_or(-1) == row.season_number.unwrap_or(-1)
                 && r.watch_glossed == row.watch_glossed)
         });
         let mut gains = gains.to_vec();
@@ -1218,8 +1323,9 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0006_show_posters.sql", include_str!("../migrations/0006_show_posters.sql")),
     // SV-20 authored this as 0005, colliding with SV-21's engagement_sessions —
     // the two branches never saw each other. Renumbered on merge, which is safe
-    // here because these are idempotent and re-applied in full on every boot
-    // (there is no applied-version table to confuse).
+    // because every migration here is idempotent — a rename before a database
+    // has recorded the old name under the `schema_migrations` ledger (see
+    // `migrate`, below) just applies it once under the new one instead.
     ("0007_review.sql", include_str!("../migrations/0007_review.sql")),
     ("0008_show_selector.sql", include_str!("../migrations/0008_show_selector.sql")),
     ("0009_simulation_seeded.sql", include_str!("../migrations/0009_simulation_seeded.sql")),
@@ -1270,6 +1376,19 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0019_hover_dwell.sql",
         include_str!("../migrations/0019_hover_dwell.sql"),
     ),
+    // Films join the watchlist (SV-48): a `media_type` discriminator joins
+    // the identity, and `season_number` — meaningless for a film — becomes
+    // nullable. See the file for why the identity moves from a UNIQUE
+    // constraint to a COALESCE-backed index.
+    (
+        "0020_media_simulations.sql",
+        include_str!("../migrations/0020_media_simulations.sql"),
+    ),
+    ("0021_targets.sql", include_str!("../migrations/0021_targets.sql")),
+    ("0022_watch_review.sql", include_str!("../migrations/0022_watch_review.sql")),
+    ("0023_watch_review_context.sql", include_str!("../migrations/0023_watch_review_context.sql")),
+    ("0024_watch_review_actions.sql", include_str!("../migrations/0024_watch_review_actions.sql")),
+    ("0025_watch_review_known.sql", include_str!("../migrations/0025_watch_review_known.sql")),
 ];
 
 #[cfg(feature = "postgres")]
@@ -1715,6 +1834,79 @@ mod pg {
 
     #[async_trait]
     impl Store for PgStore {
+        async fn watch_context_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>> {
+            Ok(sqlx::query_scalar(
+                "SELECT payload FROM watch_review_context WHERE user_id=$1 AND key=$2",
+            )
+            .bind(user)
+            .bind(key)
+            .fetch_optional(&self.pool)
+            .await?)
+        }
+        async fn watch_context_put(&self, user: &str, key: &str, payload: &str) -> anyhow::Result<()> {
+            sqlx::query("INSERT INTO watch_review_context(user_id,key,payload,updated_at_ms) VALUES($1,$2,$3,$4) ON CONFLICT(user_id,key) DO UPDATE SET payload=EXCLUDED.payload,updated_at_ms=EXCLUDED.updated_at_ms").bind(user).bind(key).bind(payload).bind(savi_core::event::now_ms()).execute(&self.pool).await?;
+            Ok(())
+        }
+        async fn watch_context_recent(&self, user: &str) -> anyhow::Result<Vec<String>> {
+            Ok(sqlx::query_scalar("SELECT payload FROM watch_review_context WHERE user_id=$1 AND key LIKE 'decision:%' ORDER BY updated_at_ms DESC LIMIT 100").bind(user).fetch_all(&self.pool).await?)
+        }
+ async fn watch_review_list(&self,user:&str)->anyhow::Result<Vec<crate::watch_review::WatchItem>> {
+    let rows=sqlx::query("SELECT payload,due_at_ms,dismissed FROM watch_review WHERE user_id=$1 ORDER BY due_at_ms").bind(user).fetch_all(&self.pool).await?;
+    let mut items:Vec<crate::watch_review::WatchItem>=rows.iter().map(|r| -> anyhow::Result<_> {let mut item=serde_json::from_str::<crate::watch_review::WatchItem>(r.get::<&str,_>("payload"))?;item.due_at_ms=r.get("due_at_ms");item.dismissed=r.get("dismissed");Ok(item)}).collect::<anyhow::Result<_>>()?;
+    let raw:Vec<String>=sqlx::query_scalar("SELECT payload FROM watch_review_actions WHERE user_id=$1 ORDER BY seq").bind(user).fetch_all(&self.pool).await?;
+    let actions=raw.iter().map(|r|serde_json::from_str(r)).collect::<Result<Vec<_>,_>>()?;
+    crate::watch_review::fold_actions(&mut items,&actions); Ok(items)
+ }
+ async fn watch_review_save(&self,user:&str,item:crate::watch_review::WatchItem)->anyhow::Result<crate::watch_review::WatchItem> {
+    sqlx::query("INSERT INTO watch_review(user_id,id,payload,due_at_ms,dismissed) VALUES($1,$2,$3,$4,false) ON CONFLICT(user_id,id) DO NOTHING").bind(user).bind(&item.id).bind(serde_json::to_string(&item)?).bind(item.due_at_ms).execute(&self.pool).await?;
+    self.watch_review_list(user).await?.into_iter().find(|i|i.id==item.id).ok_or_else(||anyhow::anyhow!("Review item unavailable"))
+ }
+ async fn watch_review_action(&self,user:&str,action:crate::watch_review::WatchAction,daily_limit:usize)->anyhow::Result<Option<crate::watch_review::WatchItem>> {
+    let mut tx=self.pool.begin().await?;
+    // Serialize admission and grading across cloud instances, not just processes.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 42))").bind(user).execute(&mut *tx).await?;
+    let rows=sqlx::query("SELECT payload,due_at_ms,dismissed FROM watch_review WHERE user_id=$1").bind(user).fetch_all(&mut *tx).await?;
+    let mut items:Vec<crate::watch_review::WatchItem>=rows.iter().map(|r|->anyhow::Result<_>{let mut i=serde_json::from_str::<crate::watch_review::WatchItem>(r.get::<&str,_>("payload"))?;i.due_at_ms=r.get("due_at_ms");i.dismissed=r.get("dismissed");Ok(i)}).collect::<anyhow::Result<_>>()?;
+    let raw:Vec<String>=sqlx::query_scalar("SELECT payload FROM watch_review_actions WHERE user_id=$1 ORDER BY seq").bind(user).fetch_all(&mut *tx).await?;
+    let actions=raw.iter().map(|r|serde_json::from_str::<crate::watch_review::WatchAction>(r)).collect::<Result<Vec<_>,_>>()?;
+    crate::watch_review::fold_actions(&mut items,&actions);
+    let Some(index)=items.iter().position(|i|i.id==action.item_id) else{return Ok(None)};
+    if let Some(old)=actions.iter().find(|a|a.id==action.id) {
+        anyhow::ensure!(old.item_id==action.item_id && old.action==action.action,"Action ID already used for a different action");
+        return Ok(Some(items[index].clone()));
+    }
+    if action.action=="admit" && items[index].state=="scheduled" && !items[index].dismissed {return Ok(Some(items[index].clone()));}
+    crate::watch_review::check_admission(&items,&actions,&action,daily_limit).map_err(anyhow::Error::msg)?;
+    crate::watch_review::apply_action(&mut items[index],&action).map_err(anyhow::Error::msg)?;
+    sqlx::query("INSERT INTO watch_review_actions(user_id,id,item_id,payload) VALUES($1,$2,$3,$4)").bind(user).bind(action.id.to_string()).bind(&action.item_id).bind(serde_json::to_string(&action)?).execute(&mut *tx).await?;
+    tx.commit().await?; Ok(Some(items[index].clone()))
+ }
+
+
+        async fn target_profile_get(&self, key: &str) -> anyhow::Result<Option<String>> {
+            Ok(sqlx::query_scalar("SELECT payload::text FROM episode_profiles WHERE profile_key=$1").bind(key).persistent(false).fetch_optional(&self.pool).await?)
+        }
+        async fn target_profile_put(&self, key: &str, payload: &str) -> anyhow::Result<()> {
+            sqlx::query("INSERT INTO episode_profiles(profile_key,payload) VALUES($1,$2::jsonb) ON CONFLICT(profile_key) DO UPDATE SET payload=EXCLUDED.payload")
+                .bind(key).bind(payload).persistent(false).execute(&self.pool).await?; Ok(())
+        }
+        async fn target_season_profiles(&self, prefix: &str) -> anyhow::Result<Vec<(String, String)>> {
+            Ok(sqlx::query_as("SELECT profile_key, payload::text FROM episode_profiles WHERE starts_with(profile_key, $1) ORDER BY profile_key LIMIT 1000").bind(prefix).persistent(false).fetch_all(&self.pool).await?)
+        }
+        async fn target_feedback(&self, user: &str, lang: &str, tmdb: i64) -> anyhow::Result<Vec<LearningAction>> {
+            let rows = sqlx::query("SELECT id, kind, lang, lemma, pos, source, interval_days, occurred_at_ms, created_at_ms FROM learning_actions WHERE user_id = $1 AND lang = $2 AND source LIKE $3 AND kind = 'target_dismissed_not_this' ORDER BY occurred_at_ms, id")
+                .bind(user).bind(lang).bind(format!("episode:{tmdb}:S%"))
+                .persistent(false).fetch_all(&self.pool).await?;
+            Ok(rows.iter().map(row_to_action).collect())
+        }
+        async fn target_pick_get(&self, user: &str, key: &str) -> anyhow::Result<Option<String>> {
+            Ok(sqlx::query_scalar("SELECT payload::text FROM episode_targets WHERE user_id=$1 AND episode_key=$2").bind(user).bind(key).persistent(false).fetch_optional(&self.pool).await?)
+        }
+        async fn target_pick_put(&self, user: &str, key: &str, payload: &str) -> anyhow::Result<()> {
+            sqlx::query("INSERT INTO episode_targets(user_id,episode_key,payload) VALUES($1,$2,$3::jsonb) ON CONFLICT(user_id,episode_key) DO UPDATE SET payload=EXCLUDED.payload")
+                .bind(user).bind(key).bind(payload).persistent(false).execute(&self.pool).await?; Ok(())
+        }
+
         /// One multi-row `UNNEST` INSERT per stream — not one INSERT per event.
         ///
         /// The per-row version was O(batch) sequential round trips on a link
@@ -3001,32 +3193,38 @@ mod pg {
             let mut tx = self.pool.begin().await?;
             // REPLACE on the unique tuple: children go with the old row via
             // ON DELETE CASCADE, then everything new lands atomically.
-            // watch_glossed is part of the identity (migration 0010), so a
-            // glossed re-run leaves the unglossed variant alone.
+            // watch_glossed is part of the identity (migration 0010), and
+            // media_type joins it in 0020 so a film and a series sharing a
+            // tmdb_id never collide. season_number is compared through
+            // COALESCE(-1) — same as the backing index — so two films (both
+            // NULL) still replace one another the way two runs of a season do.
             sqlx::query(
                 "DELETE FROM show_simulations
-                 WHERE user_id = $1 AND lang = $2 AND tmdb_id = $3 AND season_number = $4
-                   AND watch_glossed = $5",
+                 WHERE user_id = $1 AND lang = $2 AND tmdb_id = $3 AND media_type = $4
+                   AND COALESCE(season_number, -1) = COALESCE($5::int, -1)
+                   AND watch_glossed = $6",
             )
             .bind(user_id)
             .bind(&row.lang)
             .bind(row.tmdb_id)
+            .bind(&row.media_type)
             .bind(row.season_number)
             .bind(row.watch_glossed)
             .execute(&mut *tx)
             .await?;
             sqlx::query(
                 "INSERT INTO show_simulations
-                   (id, user_id, lang, tmdb_id, season_number, title, poster_url, rating,
-                    episode_count, total_runtime_minutes, known_ratio, gain_per_hour,
+                   (id, user_id, lang, tmdb_id, media_type, season_number, title, poster_url,
+                    rating, episode_count, total_runtime_minutes, known_ratio, gain_per_hour,
                     gained_count, seeded_count, words_per_minute, speaking_ms, token_count,
                     reviews_per_day, view_minutes_per_day, watch_glossed, sim_days, created_at_ms)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)",
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)",
             )
             .bind(&row.id)
             .bind(user_id)
             .bind(&row.lang)
             .bind(row.tmdb_id)
+            .bind(&row.media_type)
             .bind(row.season_number)
             .bind(&row.title)
             .bind(&row.poster_url)
@@ -3185,8 +3383,8 @@ mod pg {
 
     /// The `show_simulations` column list, shared by the list and get reads so
     /// the two can't drift.
-    const SIM_COLUMNS: &str = "id, lang, tmdb_id, season_number, title, poster_url, rating, \
-         episode_count, total_runtime_minutes, known_ratio, gain_per_hour, gained_count, \
+    const SIM_COLUMNS: &str = "id, lang, tmdb_id, media_type, season_number, title, poster_url, \
+         rating, episode_count, total_runtime_minutes, known_ratio, gain_per_hour, gained_count, \
          seeded_count, words_per_minute, speaking_ms, token_count, reviews_per_day, \
          view_minutes_per_day, watch_glossed, sim_days, created_at_ms";
 
@@ -3195,6 +3393,7 @@ mod pg {
             id: row.get("id"),
             lang: row.get("lang"),
             tmdb_id: row.get("tmdb_id"),
+            media_type: row.get("media_type"),
             season_number: row.get("season_number"),
             title: row.get("title"),
             poster_url: row.get("poster_url"),
@@ -3311,7 +3510,8 @@ mod tests {
             id: id.into(),
             lang: lang.into(),
             tmdb_id,
-            season_number: season,
+            media_type: "tv".into(),
+            season_number: Some(season),
             title: "Dark".into(),
             poster_url: None,
             rating: Some(8.4),
@@ -3330,6 +3530,23 @@ mod tests {
             sim_days: 9,
             created_at_ms,
         }
+    }
+
+    /// A film simulation (SV-48): no season, `media_type` "movie". Two calls
+    /// share `tmdb_id` 550 so they collide on the same identity — the point
+    /// of `simulation_put_replaces_the_same_movie` below.
+    fn movie_row(id: &str) -> ShowSimulationRow {
+        ShowSimulationRow {
+            media_type: "movie".into(),
+            season_number: None,
+            ..sim_row(id, "es", 550, 1, 1000)
+        }
+    }
+
+    /// A series simulation sharing `tmdb_id` 550 with `movie_row` — exercises
+    /// that `media_type` alone (not `tmdb_id`) tells a film and a series apart.
+    fn tv_row(id: &str, season: i32) -> ShowSimulationRow {
+        sim_row(id, "es", 550, season, 1000)
     }
 
     fn gain(lemma: &str) -> SimGainRow {
@@ -3404,6 +3621,32 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(store.simulations("u1", "es").await.unwrap().len(), 2);
+    }
+
+    /// SV-48: a film has no season, so two runs of the same movie must still
+    /// replace on rerun — the `season_number.unwrap_or(-1)` identity, not a
+    /// real season number, is what makes the two collide.
+    #[tokio::test]
+    async fn simulation_put_replaces_the_same_movie() {
+        let store = InMemoryStore::default();
+        let first = movie_row("a");
+        let second = movie_row("b"); // same user/lang/tmdb/media_type, no season
+        store.simulation_put("u", first, &[], &[]).await.unwrap();
+        store.simulation_put("u", second, &[], &[]).await.unwrap();
+        let rows = store.simulations("u", "es").await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0.id, "b");
+        assert_eq!(rows[0].0.season_number, None);
+    }
+
+    /// `media_type` is part of the identity (SV-48): a film and a series can
+    /// share a `tmdb_id` without colliding.
+    #[tokio::test]
+    async fn a_film_and_a_series_with_one_tmdb_id_are_two_rows() {
+        let store = InMemoryStore::default();
+        store.simulation_put("u", movie_row("m"), &[], &[]).await.unwrap();
+        store.simulation_put("u", tv_row("t", 1), &[], &[]).await.unwrap();
+        assert_eq!(store.simulations("u", "es").await.unwrap().len(), 2);
     }
 
     #[tokio::test]

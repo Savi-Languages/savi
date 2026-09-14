@@ -23,12 +23,13 @@ fn app() -> axum::Router {
         store: Arc::new(InMemoryStore::default()),
         deck_cache: Default::default(),
         distribution_cache: Default::default(),
+        target_locks: Default::default(),
         analyzers: AnalyzerRegistry::new(),
         auth: Auth::Dev,
         drive: None,
         ai: None,
         posters: None,
-        shows: None,
+        media: None,
         subs: std::sync::Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
     });
     build_router(state)

@@ -1242,6 +1242,7 @@ async fn annotated_returns_tokens_with_lemmas_and_buckets() {
     assert!(tokens[1].get("bucket").is_none(), "gap token has no bucket");
     // Flagged content word carries its bucket for coloring.
     assert_eq!(tokens[2]["text"], "shiranai");
+    assert_eq!(body["rawTokens"],body["tokens"]);
     assert_eq!(tokens[2]["bucket"], "word_box");
     // noise_ → 記号 → non-reportable: no lemma, no bucket.
     assert_eq!(tokens[4]["text"], "noise_x");
@@ -1327,6 +1328,7 @@ async fn tokenize_splits_a_line_into_tokens() {
     assert_eq!(tokens[0]["text"], "wakaru");
     assert_eq!(tokens[1]["text"], " ");
     assert_eq!(tokens[2]["text"], "shiranai");
+    assert_eq!(body["rawTokens"],body["tokens"]);
 
     // No analyzer for the language → 400, so the extension shows no popup.
     let (status, _) =
@@ -3706,6 +3708,18 @@ async fn subtitles_route_serves_the_raw_track() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
+#[tokio::test]
+async fn subtitles_route_reads_the_same_finalized_library_source_as_audio() {
+    let primary=test_env();let secondary=test_env();
+    seed_synced_episode(&secondary,"netflix:secondary","secondary_cap","Shared","Ep1");
+    std::fs::write(primary.state.config.library_dir.join(".library-sources.json"),serde_json::to_vec(&vec![&secondary.state.config.library_dir]).unwrap()).unwrap();
+    let response=build_router(primary.state.clone()).oneshot(get("/v2/episodes/Shared%2FEp1/subtitles")).await.unwrap();
+    assert_eq!(response.status(),StatusCode::OK);
+    let body=response.into_body().collect().await.unwrap().to_bytes();
+    assert!(String::from_utf8_lossy(&body).contains("hi"));
+    assert!(!primary.state.config.library_dir.join(".episodes/secondary_cap").exists());
+}
+
 /// A fully-enabled multi-take store IS reclaimed by the sync ack (0.44.8).
 ///
 /// The deliverable in Drive is rebuilt from the enabled takes, so it already
@@ -4204,4 +4218,101 @@ async fn the_fault_sink_is_installed_once() {
         .report_fault(crate::CaptureFault { code: "x".into(), title: "x".into(), detail: "y".into() });
     assert_eq!(*first.lock().unwrap(), 1);
     assert_eq!(*second.lock().unwrap(), 0);
+}
+
+#[tokio::test]
+async fn target_mining_requires_heard_evidence_and_is_durable_without_anki() {
+    let mut env = test_env();
+    let jwt = auth_jwt::test_keys::token("owner-sub");
+    env.state.trust.install(&auth_jwt::test_keys::jwks(), "owner-sub").unwrap();
+    let at = savi_core::event::now_ms();
+    let body = serde_json::json!({"account":"owner-sub","episodeId":"netflix:1","tmdb":1,"lineStartMs":1000,"occurredAtMs":at,"lang":"xx","lineText":"casa grande","surface":"casa","lemma":"casa","gloss":"house"});
+    let (status,_) = send(&env, post_json_split("/v2/targets/mine", &jwt, body.clone())).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let mut e=TokenEncounter::new("xx","casa",Some("watch:netflix:1:1000".into())); e.occurred_at_ms=at;
+    env.state.store.lock().unwrap().insert_encounter(&e).unwrap();
+    for _ in 0..2 {
+        Arc::get_mut(&mut env.state).unwrap().config.cloud_url = crate::test_http::one_shot_json_cloud(|request| {
+            assert!(request.contains("/v2/targets/check"));
+            r#"{"account":"owner-sub","eligible":["casa"],"autoMineToAnki":false}"#.into()
+        });
+        let (status,result) = send(&env, post_json_split("/v2/targets/mine", &jwt, body.clone())).await;
+        assert_eq!(status, StatusCode::OK,"{result}");
+        assert_eq!(result["ok"],true);
+        assert_eq!(result["noteId"],serde_json::Value::Null);
+    }
+    assert_eq!(env.state.store.lock().unwrap().pending_actions(100).unwrap().len(),1);
+    let actions=env.state.store.lock().unwrap().pending_actions(100).unwrap();
+    assert_eq!(actions[0].occurred_at_ms,at); // Later knowledge evidence must keep winning.
+    let reopened=EventStore::open(&env.state.config.db_path).unwrap();
+    assert!(reopened.target_mine_get(&actions[0].id,"owner-sub").unwrap().is_some());
+    assert!(reopened.target_mine_get(&actions[0].id,"another-user").unwrap().is_none());
+}
+
+#[tokio::test]
+async fn target_mining_rechecks_account_knowledge_and_reconciles_lost_anki_reply() {
+    let mut env = test_env();
+    let jwt = auth_jwt::test_keys::token("owner-sub");
+    env.state.trust.install(&auth_jwt::test_keys::jwks(), "owner-sub").unwrap();
+    let at = savi_core::event::now_ms();
+    let body = serde_json::json!({"account":"owner-sub","episodeId":"netflix:1","tmdb":1,"lineStartMs":1000,"occurredAtMs":at,"lang":"xx","lineText":"casa grande","surface":"casa","lemma":"casa","exportToAnki":true});
+    let mut e=TokenEncounter::new("xx","casa",Some("watch:netflix:1:1000".into())); e.occurred_at_ms=at;
+    env.state.store.lock().unwrap().insert_encounter(&e).unwrap();
+    for (account, expected) in [("other",StatusCode::FORBIDDEN),("owner-sub",StatusCode::OK)] {
+        Arc::get_mut(&mut env.state).unwrap().config.cloud_url = crate::test_http::one_shot_json_cloud(move |_| serde_json::json!({"account":account,"eligible":[],"autoMineToAnki":true}).to_string());
+        let (status,_) = send(&env, post_json_split("/v2/targets/mine", &jwt, body.clone())).await;
+        assert_eq!(status,expected);
+        assert!(env.state.store.lock().unwrap().pending_actions(100).unwrap().is_empty());
+    }
+    let mut added = false;
+    let (anki, server) = crate::test_http::json_exchanges(6, move |request| {
+        let json: serde_json::Value = serde_json::from_str(request.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        let result=match json["action"].as_str().unwrap() {
+            "findNotes" => if added {serde_json::json!([42])} else {serde_json::json!([])},
+            "createDeck" => serde_json::json!(1),
+            "modelNames" => serde_json::json!([]),
+            "createModel" => serde_json::json!({}),
+            "addNote" => {
+                assert!(!added, "must never submit another addNote");
+                assert_eq!(json["params"]["note"]["options"]["allowDuplicate"], false);
+                added=true;
+                return None; // Anki committed the note, but the response was lost.
+            },
+            other=>panic!("unexpected action {other}"),
+        };
+        Some(serde_json::json!({"result":result,"error":null}).to_string())
+    });
+    Arc::get_mut(&mut env.state).unwrap().config.anki_url=anki;
+    let (cloud, cloud_server)=crate::test_http::json_exchanges(2, |_| Some(serde_json::json!({"account":"owner-sub","eligible":["casa"],"autoMineToAnki":true}).to_string()));
+    Arc::get_mut(&mut env.state).unwrap().config.cloud_url=cloud;
+    // Concurrent replays exercise both the durable artifact and export serialization.
+    let (a,b)=tokio::join!(send(&env, post_json_split("/v2/targets/mine", &jwt, body.clone())), send(&env, post_json_split("/v2/targets/mine", &jwt, body)));
+    for (status,result) in [a,b] {
+        assert_eq!(status,StatusCode::OK,"{result}");
+        assert_eq!(result["noteId"],42); assert_eq!(result["ankiPending"],false);
+    }
+    assert_eq!(env.state.store.lock().unwrap().pending_actions(100).unwrap().len(),1);
+    server.join().unwrap(); cloud_server.join().unwrap();
+}
+
+#[tokio::test]
+async fn target_analysis_preserves_raw_compounds_for_hover_and_player() {
+    struct SplitJapanese;
+    impl Analyzer for SplitJapanese {
+        fn lang(&self) -> &'static str { "ja" }
+        fn analyze(&self, _: &str) -> Vec<AnalyzedToken> {
+            ["理事","長"].into_iter().map(|w|AnalyzedToken{surface:w.into(),lemma:w.into(),pos:"名詞".into(),pos_sub:"一般".into(),reading:None}).collect()
+        }
+    }
+    let env=test_env();env.state.analyzers.preload("ja",Arc::new(SplitJapanese));
+    let (status,body)=send(&env,post_json("/v2/tokenize",serde_json::json!({"lang":"ja","text":"理事長"}))).await;
+    assert_eq!(status,StatusCode::OK);
+    assert_eq!(body["tokens"][0]["lemma"],"理事長");
+    assert_eq!(body["rawTokens"][0]["lemma"],"理事");
+    assert_eq!(body["rawTokens"][1]["lemma"],"長");
+    write_sidecar(&env,"target-compound",Some("ja"),&[(0,"理事長",0,1000)]);
+    let (status,body)=send(&env,get("/v2/episodes/target-compound/annotated")).await;
+    assert_eq!(status,StatusCode::OK);
+    assert_eq!(body["lines"][0]["tokens"][0]["lemma"],"理事長");
+    assert_eq!(body["lines"][0]["tokens"][0]["parts"][0]["lemma"],"理事");
 }

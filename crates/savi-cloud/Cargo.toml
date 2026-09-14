@@ -28,11 +28,13 @@ async-trait = "0.1"
 anyhow = "1"
 jsonwebtoken = "9"
 # JWKS fetch for asymmetric JWT verification (matches the daemon's client).
-ureq = { version = "2", features = ["json"] }
+ureq = { version = "2", features = ["json", "socks-proxy"] }
 # Drive token broker: refresh tokens are AES-256-GCM sealed at rest; PKCE S256
 # for the OAuth dance; rand for nonces/state; url for consent-URL encoding.
 aes-gcm = "0.10"
 sha2 = "0.10"
+# Rules-only target glosses reuse the daemon's embedded Japanese dictionary.
+jmdict = { version = "2", default-features = false, features = ["translations-eng", "scope-uncommon"] }
 rand = "0.8"
 base64 = "0.22"
 url = "2"
@@ -68,3 +70,8 @@ required-features = ["postgres"]
 http-body-util = "0.1.3"
 tower = { version = "0.5.3", features = ["util"] }
 jsonwebtoken = "9"
+
+[[bin]]
+name = "savi-local-test"
+path = "src/bin/savi-local-test.rs"
+required-features = ["postgres"]

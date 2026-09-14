@@ -26,7 +26,7 @@ use savi_core::subtitle::{parse_subtitles, speaking_time_ms, SubtitleLine};
 
 use crate::auth::AuthUser;
 use crate::error::{ApiError, ApiResult};
-use crate::opensubs::{next_utc_midnight_ms, EpisodeQuery, FetchError};
+use crate::opensubs::{next_utc_midnight_ms, FetchError, SubtitleQuery};
 use crate::AppState;
 use crate::{savi_info, savi_notice};
 
@@ -57,14 +57,44 @@ pub struct ShowDetail {
     pub rating: Option<f64>,
     pub genres: Vec<String>,
     pub season_count: i32,
+    pub aliases: Vec<String>,
+    pub seasons: Vec<SeasonMeta>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SeasonMeta {
+    pub season_number: i32,
+    pub name: String,
+    pub episode_count: i32,
+    pub air_date: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct EpisodeMeta {
     pub episode_number: i32,
+    pub air_date: Option<String>,
+    pub overview: Option<String>,
     pub name: Option<String>,
     /// TMDB frequently omits runtimes; the client substitutes an editable
     /// default rather than the server guessing.
+    pub runtime_minutes: Option<f64>,
+}
+
+/// A film's full detail — the movie counterpart to `ShowDetail`. TMDB's
+/// `/search/movie` carries neither `runtime` nor genre NAMES (only ids), so
+/// (mirroring why `show_detail` is a separate call from `search_tv`) a movie
+/// pick needs its own `/movie/{id}` round trip before it can be simulated.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MovieDetail {
+    pub tmdb_id: i64,
+    pub title: String,
+    pub year: Option<i32>,
+    pub poster_path: Option<String>,
+    pub rating: Option<f64>,
+    pub genres: Vec<String>,
+    /// TMDB `runtime` — whole-film minutes, frequently null (same "let the
+    /// client substitute an editable default" posture as `EpisodeMeta`).
     pub runtime_minutes: Option<f64>,
 }
 
@@ -74,28 +104,30 @@ pub enum MetaError {
     Upstream(String),
 }
 
-pub trait ShowMetaProvider: Send + Sync {
+pub trait MediaMetaProvider: Send + Sync {
     fn search_tv(&self, token: &str, query: &str) -> Result<Vec<ShowHit>, MetaError>;
+    fn search_movie(&self, token: &str, query: &str) -> Result<Vec<ShowHit>, MetaError>;
     fn show_detail(&self, token: &str, tmdb_id: i64) -> Result<ShowDetail, MetaError>;
+    fn movie_detail(&self, token: &str, tmdb_id: i64) -> Result<MovieDetail, MetaError>;
     fn season(&self, token: &str, tmdb_id: i64, season_number: i32) -> Result<Vec<EpisodeMeta>, MetaError>;
 }
 
 /// Configured metadata lookup; `None` on `AppState` → the two `/v2/shows`
 /// metadata routes answer 501 (same degradation as posters).
-pub struct ShowMetaState {
+pub struct MediaMetaState {
     token: String,
-    provider: Arc<dyn ShowMetaProvider>,
+    provider: Arc<dyn MediaMetaProvider>,
 }
 
-impl ShowMetaState {
+impl MediaMetaState {
     pub fn from_env() -> Option<Arc<Self>> {
         let token = std::env::var("TMDB_READ_TOKEN").ok().filter(|t| !t.trim().is_empty())?;
         savi_notice!("shows: TMDB metadata configured");
-        Some(Arc::new(Self { token, provider: Arc::new(UreqShowMeta) }))
+        Some(Arc::new(Self { token, provider: Arc::new(UreqMediaMeta) }))
     }
 
     /// Assemble from parts — the test seam.
-    pub fn from_parts(token: &str, provider: Arc<dyn ShowMetaProvider>) -> Arc<Self> {
+    pub fn from_parts(token: &str, provider: Arc<dyn MediaMetaProvider>) -> Arc<Self> {
         Arc::new(Self { token: token.to_string(), provider })
     }
 
@@ -103,8 +135,16 @@ impl ShowMetaState {
         self.provider.search_tv(&self.token, query)
     }
 
-    fn show_detail(&self, tmdb_id: i64) -> Result<ShowDetail, MetaError> {
+    fn search_movie(&self, query: &str) -> Result<Vec<ShowHit>, MetaError> {
+        self.provider.search_movie(&self.token, query)
+    }
+
+    pub(crate) fn show_detail(&self, tmdb_id: i64) -> Result<ShowDetail, MetaError> {
         self.provider.show_detail(&self.token, tmdb_id)
+    }
+
+    fn movie_detail(&self, tmdb_id: i64) -> Result<MovieDetail, MetaError> {
+        self.provider.movie_detail(&self.token, tmdb_id)
     }
 
     fn season(&self, tmdb_id: i64, season_number: i32) -> Result<Vec<EpisodeMeta>, MetaError> {
@@ -113,9 +153,9 @@ impl ShowMetaState {
 }
 
 /// The real transport (blocking ureq; handlers wrap in `spawn_blocking`).
-pub struct UreqShowMeta;
+pub struct UreqMediaMeta;
 
-impl ShowMetaProvider for UreqShowMeta {
+impl MediaMetaProvider for UreqMediaMeta {
     fn search_tv(&self, token: &str, query: &str) -> Result<Vec<ShowHit>, MetaError> {
         let url = format!(
             "{TMDB_BASE}/search/tv?query={}&include_adult=false&page=1",
@@ -124,9 +164,22 @@ impl ShowMetaProvider for UreqShowMeta {
         Ok(parse_search(&tmdb_get(token, &url)?))
     }
 
+    fn search_movie(&self, token: &str, query: &str) -> Result<Vec<ShowHit>, MetaError> {
+        let url = format!(
+            "{TMDB_BASE}/search/movie?query={}&include_adult=false&page=1",
+            urlencode(query)
+        );
+        Ok(parse_movie_search(&tmdb_get(token, &url)?))
+    }
+
     fn show_detail(&self, token: &str, tmdb_id: i64) -> Result<ShowDetail, MetaError> {
-        let body = tmdb_get(token, &format!("{TMDB_BASE}/tv/{tmdb_id}"))?;
+        let body = tmdb_get(token, &format!("{TMDB_BASE}/tv/{tmdb_id}?append_to_response=alternative_titles"))?;
         parse_detail(&body).ok_or(MetaError::NotFound)
+    }
+
+    fn movie_detail(&self, token: &str, tmdb_id: i64) -> Result<MovieDetail, MetaError> {
+        let body = tmdb_get(token, &format!("{TMDB_BASE}/movie/{tmdb_id}"))?;
+        parse_movie_detail(&body).ok_or(MetaError::NotFound)
     }
 
     fn season(&self, token: &str, tmdb_id: i64, season_number: i32) -> Result<Vec<EpisodeMeta>, MetaError> {
@@ -166,6 +219,23 @@ pub fn parse_search(body: &serde_json::Value) -> Vec<ShowHit> {
         .collect()
 }
 
+/// TMDB movie search payload → hits (movie field names: `title` /
+/// `release_date`, vs. TV's `name` / `first_air_date`).
+pub fn parse_movie_search(body: &serde_json::Value) -> Vec<ShowHit> {
+    let Some(results) = body.get("results").and_then(|v| v.as_array()) else { return Vec::new() };
+    results
+        .iter()
+        .filter_map(|r| {
+            Some(ShowHit {
+                tmdb_id: r.get("id").and_then(|v| v.as_i64())?,
+                title: r.get("title").and_then(|v| v.as_str())?.to_string(),
+                year: year_of(r.get("release_date")),
+                poster_path: r.get("poster_path").and_then(|v| v.as_str()).map(str::to_string),
+            })
+        })
+        .collect()
+}
+
 /// TMDB `/tv/{id}` payload → detail (genre NAMES live here; search only has
 /// ids, which is why the season endpoint owns genres + rating).
 pub fn parse_detail(body: &serde_json::Value) -> Option<ShowDetail> {
@@ -187,6 +257,43 @@ pub fn parse_detail(body: &serde_json::Value) -> Option<ShowDetail> {
             })
             .unwrap_or_default(),
         season_count: body.get("number_of_seasons").and_then(|v| v.as_i64()).unwrap_or(0) as i32,
+        aliases: body.get("original_name").and_then(|v| v.as_str()).into_iter()
+            .chain(body.pointer("/alternative_titles/results").and_then(|v| v.as_array()).into_iter()
+                .flatten().filter_map(|v| v.get("title").and_then(|v| v.as_str())))
+            .map(str::to_string).collect(),
+        seasons: body.get("seasons").and_then(|v| v.as_array()).into_iter().flatten()
+            .filter_map(|v| Some(SeasonMeta {
+                season_number: v.get("season_number")?.as_i64()? as i32,
+                name: v.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                episode_count: v.get("episode_count").and_then(|v| v.as_i64()).unwrap_or(0) as i32,
+                air_date: v.get("air_date").and_then(|v| v.as_str()).map(str::to_string),
+            })).collect(),
+    })
+}
+
+/// TMDB `/movie/{id}` payload → detail (movie field names: `title` /
+/// `release_date` / `runtime`, vs. TV's `name` / `first_air_date` / a season
+/// list). `runtime` is minutes and frequently null, same posture as an
+/// episode's runtime.
+pub fn parse_movie_detail(body: &serde_json::Value) -> Option<MovieDetail> {
+    Some(MovieDetail {
+        tmdb_id: body.get("id").and_then(|v| v.as_i64())?,
+        title: body.get("title").and_then(|v| v.as_str())?.to_string(),
+        year: year_of(body.get("release_date")),
+        poster_path: body.get("poster_path").and_then(|v| v.as_str()).map(str::to_string),
+        rating: body.get("vote_average").and_then(|v| v.as_f64()).filter(|r| *r > 0.0),
+        genres: body
+            .get("genres")
+            .and_then(|v| v.as_array())
+            .map(|genres| {
+                genres
+                    .iter()
+                    .filter_map(|g| g.get("name").and_then(|v| v.as_str()))
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default(),
+        runtime_minutes: body.get("runtime").and_then(|v| v.as_f64()).filter(|r| *r > 0.0),
     })
 }
 
@@ -198,6 +305,8 @@ pub fn parse_season(body: &serde_json::Value) -> Vec<EpisodeMeta> {
         .filter_map(|e| {
             Some(EpisodeMeta {
                 episode_number: e.get("episode_number").and_then(|v| v.as_i64())? as i32,
+                air_date: e.get("air_date").and_then(|v| v.as_str()).map(str::to_string),
+                overview: e.get("overview").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()).map(str::to_string),
                 name: e.get("name").and_then(|v| v.as_str()).map(str::to_string),
                 runtime_minutes: e.get("runtime").and_then(|v| v.as_f64()).filter(|r| *r > 0.0),
             })
@@ -233,6 +342,8 @@ pub struct FakeShowMeta {
     hits: HashMap<String, Vec<ShowHit>>,
     shows: HashMap<i64, ShowDetail>,
     seasons: HashMap<(i64, i32), Vec<EpisodeMeta>>,
+    movie_hits: HashMap<String, Vec<ShowHit>>,
+    movies: HashMap<i64, MovieDetail>,
 }
 
 impl FakeShowMeta {
@@ -254,15 +365,33 @@ impl FakeShowMeta {
         self.seasons.insert((tmdb_id, season_number), episodes);
         self
     }
+
+    pub fn with_movie_hits(mut self, query: &str, hits: Vec<ShowHit>) -> Self {
+        self.movie_hits.insert(query.to_string(), hits);
+        self
+    }
+
+    pub fn with_movie(mut self, detail: MovieDetail) -> Self {
+        self.movies.insert(detail.tmdb_id, detail);
+        self
+    }
 }
 
-impl ShowMetaProvider for FakeShowMeta {
+impl MediaMetaProvider for FakeShowMeta {
     fn search_tv(&self, _token: &str, query: &str) -> Result<Vec<ShowHit>, MetaError> {
         Ok(self.hits.get(query).cloned().unwrap_or_default())
     }
 
+    fn search_movie(&self, _token: &str, query: &str) -> Result<Vec<ShowHit>, MetaError> {
+        Ok(self.movie_hits.get(query).cloned().unwrap_or_default())
+    }
+
     fn show_detail(&self, _token: &str, tmdb_id: i64) -> Result<ShowDetail, MetaError> {
         self.shows.get(&tmdb_id).cloned().ok_or(MetaError::NotFound)
+    }
+
+    fn movie_detail(&self, _token: &str, tmdb_id: i64) -> Result<MovieDetail, MetaError> {
+        self.movies.get(&tmdb_id).cloned().ok_or(MetaError::NotFound)
     }
 
     fn season(&self, _token: &str, tmdb_id: i64, season_number: i32) -> Result<Vec<EpisodeMeta>, MetaError> {
@@ -294,23 +423,60 @@ pub struct ShowHitDto {
 }
 
 /// `GET /v2/shows/search?query=` — TMDB TV search for the simulation picker.
-/// TV-only: a season selector has no meaning for films.
+/// TV-only: a season selector has no meaning for films. Kept byte-identical
+/// for shipped desktop builds (SV-48); delegates to the shared core below.
 pub async fn get_shows_search(
     State(state): State<Arc<AppState>>,
     AuthUser(_user): AuthUser,
     Query(q): Query<SearchQuery>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    let Some(shows) = state.shows.clone() else {
+    media_search(&state, &q.query, "tv").await
+}
+
+#[derive(Deserialize)]
+pub struct MediaSearchQuery {
+    q: String,
+    #[serde(rename = "type")]
+    media_type: String,
+}
+
+/// `GET /v2/media/search?q=&type=tv|movie` — TMDB search over either media
+/// type (SV-48). `type` is required: unlike the legacy TV-only route, there
+/// is no default worth guessing.
+pub async fn get_media_search(
+    State(state): State<Arc<AppState>>,
+    AuthUser(_user): AuthUser,
+    Query(q): Query<MediaSearchQuery>,
+) -> ApiResult<Json<serde_json::Value>> {
+    media_search(&state, &q.q, &q.media_type).await
+}
+
+/// Shared search core: TMDB TV or movie search, capped and CDN-joined. Both
+/// `get_shows_search` (fixed `"tv"`) and `get_media_search` (`type` from the
+/// query string) go through this so the lookup + shaping logic exists once.
+async fn media_search(
+    state: &Arc<AppState>,
+    query: &str,
+    media_type: &str,
+) -> ApiResult<Json<serde_json::Value>> {
+    let Some(media) = state.media.clone() else {
         return Err(ApiError::not_implemented("show search is not configured"));
     };
-    let query = q.query.trim().to_string();
+    let query = query.trim().to_string();
     if query.is_empty() {
         return Err(ApiError::bad_request("query is required"));
     }
-    let hits = tokio::task::spawn_blocking(move || shows.search_tv(&query))
-        .await
-        .map_err(|e| ApiError::internal(format!("show search task: {e}")))?
-        .map_err(meta_error)?;
+    let is_movie = match media_type {
+        "tv" => false,
+        "movie" => true,
+        other => return Err(ApiError::bad_request(format!("unknown type {other:?}"))),
+    };
+    let hits = tokio::task::spawn_blocking(move || {
+        if is_movie { media.search_movie(&query) } else { media.search_tv(&query) }
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("show search task: {e}")))?
+    .map_err(meta_error)?;
     let results: Vec<ShowHitDto> = hits
         .into_iter()
         .take(SEARCH_CAP)
@@ -341,6 +507,8 @@ pub struct ShowDto {
     rating: Option<f64>,
     genres: Vec<String>,
     season_count: i32,
+    aliases: Vec<String>,
+    seasons: Vec<SeasonMeta>,
 }
 
 #[derive(Serialize)]
@@ -354,6 +522,8 @@ pub struct SeasonDto {
 #[serde(rename_all = "camelCase")]
 pub struct EpisodeDto {
     episode_number: i32,
+    air_date: Option<String>,
+    overview: Option<String>,
     name: Option<String>,
     runtime_minutes: Option<f64>,
 }
@@ -366,7 +536,7 @@ pub async fn get_show_season(
     AuthUser(_user): AuthUser,
     Path((tmdb_id, season_number)): Path<(i64, i32)>,
 ) -> ApiResult<Json<SeasonResponse>> {
-    let Some(shows) = state.shows.clone() else {
+    let Some(shows) = state.media.clone() else {
         return Err(ApiError::not_implemented("show metadata is not configured"));
     };
     let (detail, episodes) = tokio::task::spawn_blocking(move || {
@@ -387,6 +557,8 @@ pub async fn get_show_season(
             rating: detail.rating,
             genres: detail.genres,
             season_count: detail.season_count,
+            aliases: detail.aliases,
+            seasons: detail.seasons,
         },
         season: SeasonDto {
             season_number,
@@ -394,11 +566,52 @@ pub async fn get_show_season(
                 .into_iter()
                 .map(|e| EpisodeDto {
                     episode_number: e.episode_number,
+                    air_date: e.air_date,
+                    overview: e.overview,
                     name: e.name,
                     runtime_minutes: e.runtime_minutes,
                 })
                 .collect(),
         },
+    }))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MovieDto {
+    tmdb_id: i64,
+    title: String,
+    year: Option<i32>,
+    poster_url: Option<String>,
+    rating: Option<f64>,
+    genres: Vec<String>,
+    runtime_minutes: Option<f64>,
+}
+
+/// `GET /v2/media/movie/{tmdbId}` — a film's full detail (SV-48): the movie
+/// counterpart to `GET /v2/shows/{tmdbId}/season/{n}`. One TMDB call — movie
+/// search carries neither runtime nor genre names, so detail always needs
+/// this round trip before a movie can be simulated.
+pub async fn get_media_movie(
+    State(state): State<Arc<AppState>>,
+    AuthUser(_user): AuthUser,
+    Path(tmdb_id): Path<i64>,
+) -> ApiResult<Json<MovieDto>> {
+    let Some(media) = state.media.clone() else {
+        return Err(ApiError::not_implemented("show metadata is not configured"));
+    };
+    let detail = tokio::task::spawn_blocking(move || media.movie_detail(tmdb_id))
+        .await
+        .map_err(|e| ApiError::internal(format!("movie detail task: {e}")))?
+        .map_err(meta_error)?;
+    Ok(Json(MovieDto {
+        tmdb_id: detail.tmdb_id,
+        title: detail.title,
+        year: detail.year,
+        poster_url: cdn_url(detail.poster_path.as_deref()),
+        rating: detail.rating,
+        genres: detail.genres,
+        runtime_minutes: detail.runtime_minutes,
     }))
 }
 
@@ -443,53 +656,7 @@ pub struct LemmaCount {
     pub mid_cue_upper: u32,
 }
 
-/// Strip closed-caption furniture before tokenizing: bracketed and
-/// parenthesised annotations (`[risas]`, `(SUSPIRA)`, `[Marcelo]` speaker
-/// attributions) and ALL-CAPS speaker labels (`LUPE:`). None of it is
-/// dialogue — counting it inflates exposure and known-% with words nobody
-/// spoke, and a real CC season carried 490 such annotations. Applied to the
-/// simulation corpus only; the player's display text is untouched.
-fn scrub_cc(text: &str) -> String {
-    // Bracketed/parenthesised runs → a space (unclosed ones stay literal,
-    // same posture as the subtitle parser's tag stripping).
-    let mut unbracketed = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(open) = rest.find(['[', '(']) {
-        unbracketed.push_str(&rest[..open]);
-        unbracketed.push(' ');
-        let closer = if rest.as_bytes()[open] == b'[' { ']' } else { ')' };
-        match rest[open + 1..].find(closer) {
-            Some(rel) => rest = &rest[open + 1 + rel + 1..],
-            None => break,
-        }
-    }
-    if !rest.is_empty() && !rest.starts_with(['[', '(']) {
-        unbracketed.push_str(rest);
-    } else if rest.starts_with(['[', '(']) {
-        unbracketed.push_str(rest); // the unclosed remainder, kept literal
-    }
-
-    // ALL-CAPS speaker labels: a colon-terminated word whose letters are all
-    // uppercase, plus any all-caps words directly before it ("TÍA MARTA:").
-    // "Dijo: hola" survives — "Dijo" isn't all-caps.
-    let all_caps = |word: &str| {
-        word.chars().any(char::is_alphabetic)
-            && word.chars().filter(|c| c.is_alphabetic()).count() >= 2
-            && word.chars().all(|c| c.is_uppercase() || !c.is_alphabetic())
-    };
-    let mut kept: Vec<&str> = Vec::new();
-    for word in unbracketed.split_whitespace() {
-        match word.strip_suffix(':') {
-            Some(label) if all_caps(label) => {
-                while kept.last().is_some_and(|prev| all_caps(prev)) {
-                    kept.pop();
-                }
-            }
-            _ => kept.push(word),
-        }
-    }
-    kept.join(" ")
-}
+use savi_core::subtitle::scrub_cc;
 
 /// Tokenize + lemmatize parsed cues into the per-episode payload. 501 when
 /// no analyzer exists for `lang` (same rule as every Level-2 route).
@@ -573,7 +740,8 @@ pub struct EpisodeSubtitlesBody {
 /// `POST /v2/shows/episode-subtitles` — fetch + process ONE episode's
 /// subtitles from OpenSubtitles under the user's own keys, rotating past
 /// quota-exhausted ones. Nothing is persisted; the payload goes back to the
-/// client (the staged pipeline's progress unit).
+/// client (the staged pipeline's progress unit). Kept byte-identical for
+/// shipped desktop builds (SV-48); delegates to `fetch_subtitles` below.
 ///
 /// Status vocabulary (the UI branches on these BEFORE its generic error
 /// copy): 412 = no key stored → settings prompt; 404 = no subtitles → upload
@@ -584,32 +752,101 @@ pub async fn post_episode_subtitles(
     AuthUser(user): AuthUser,
     Json(body): Json<EpisodeSubtitlesBody>,
 ) -> ApiResult<Json<EpisodePayload>> {
+    let query = SubtitleQuery::Episode {
+        lang: body.lang,
+        tmdb_id: body.tmdb_id,
+        season_number: body.season_number,
+        episode_number: body.episode_number,
+    };
+    fetch_subtitles(&state, &user, query).await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaSubtitlesBody {
+    lang: String,
+    #[serde(default = "default_media_type")]
+    media_type: String,
+    tmdb_id: i64,
+    #[serde(default)]
+    season_number: Option<i32>,
+    #[serde(default)]
+    episode_number: Option<i32>,
+}
+
+/// `POST /v2/media/subtitles` — the media-type-neutral fetch route (SV-48):
+/// same pipeline as `/v2/shows/episode-subtitles`, but the query can name a
+/// whole film instead of one episode. A `"tv"` request still needs
+/// `seasonNumber` + `episodeNumber`; a `"movie"` one needs neither — TMDB
+/// films have no season/episode concept, and OpenSubtitles' own `Movie` arm
+/// omits those params entirely rather than sending zeros (see opensubs.rs).
+pub async fn post_media_subtitles(
+    State(state): State<Arc<AppState>>,
+    AuthUser(user): AuthUser,
+    Json(body): Json<MediaSubtitlesBody>,
+) -> ApiResult<Json<EpisodePayload>> {
+    let query = match body.media_type.as_str() {
+        "tv" => {
+            let (Some(season_number), Some(episode_number)) =
+                (body.season_number, body.episode_number)
+            else {
+                return Err(ApiError::bad_request(
+                    "seasonNumber and episodeNumber are required for a series",
+                ));
+            };
+            SubtitleQuery::Episode {
+                lang: body.lang,
+                tmdb_id: body.tmdb_id,
+                season_number,
+                episode_number,
+            }
+        }
+        "movie" => SubtitleQuery::Movie { lang: body.lang, tmdb_id: body.tmdb_id },
+        other => return Err(ApiError::bad_request(format!("unknown mediaType {other:?}"))),
+    };
+    fetch_subtitles(&state, &user, query).await
+}
+
+/// Shared subtitle fetch/process pipeline (SV-48): analyzer check, then the
+/// user's own cached upload (Episode arm only — `subtitle_uploads`' primary
+/// key is `(user_id, lang, tmdb_id, season_number, episode_number)` with
+/// `season_number`/`episode_number` both `NOT NULL`, so a film — which has
+/// neither — has nowhere to cache to without a schema change; deferred, not
+/// declined), then key rotation across OpenSubtitles. A film's payload
+/// always reports `episodeNumber: 1` — the same "one element" convention
+/// `post_simulate` uses for a movie's `episodes` array.
+async fn fetch_subtitles(
+    state: &Arc<AppState>,
+    user: &str,
+    query: SubtitleQuery,
+) -> ApiResult<Json<EpisodePayload>> {
+    let lang = query.lang().to_string();
     // Analyzer check first: a missing language must not consume quota.
-    if state.analyzers.get(&body.lang).is_none() {
-        return Err(ApiError::not_implemented(format!("no analyzer for language {:?}", body.lang)));
+    if state.analyzers.get(&lang).is_none() {
+        return Err(ApiError::not_implemented(format!("no analyzer for language {lang:?}")));
     }
+
     // The user's own cached upload outranks OpenSubtitles: it is exactly the
     // file they chose, costs no quota, and answers even with no key stored —
     // so key checks come after. (Content was validated at upload time; a
     // parse failure here would mean a served-format regression, worth a 500.)
-    if let Some(upload) = state
-        .store
-        .subtitle_upload_get(&user, &body.lang, body.tmdb_id, body.season_number, body.episode_number)
-        .await?
-    {
+    let (episode_number, upload) = match &query {
+        SubtitleQuery::Episode { tmdb_id, season_number, episode_number, .. } => {
+            let upload = state
+                .store
+                .subtitle_upload_get(user, &lang, *tmdb_id, *season_number, *episode_number)
+                .await?;
+            (*episode_number, upload)
+        }
+        SubtitleQuery::Movie { .. } => (1, None),
+    };
+    if let Some(upload) = upload {
         let lines = parse_subtitles(&upload.content)
             .map_err(|e| ApiError::internal(format!("cached upload no longer parses: {e}")))?;
-        return process_lines(
-            &state,
-            &body.lang,
-            body.episode_number,
-            &lines,
-            upload.file_name,
-            SOURCE_UPLOAD,
-        )
-        .map(Json);
+        return process_lines(state, &lang, episode_number, &lines, upload.file_name, SOURCE_UPLOAD)
+            .map(Json);
     }
-    let keys = state.store.api_keys(&user, Some("opensubtitles")).await?;
+    let keys = state.store.api_keys(user, Some("opensubtitles")).await?;
     if keys.is_empty() {
         return Err(ApiError::new(
             StatusCode::PRECONDITION_FAILED,
@@ -622,12 +859,6 @@ pub async fn post_episode_subtitles(
         return Err(all_keys_exhausted(&keys));
     }
 
-    let query = EpisodeQuery {
-        lang: body.lang.clone(),
-        tmdb_id: body.tmdb_id,
-        season_number: body.season_number,
-        episode_number: body.episode_number,
-    };
     for key in usable {
         let subs = state.subs.clone();
         let api_key = key.key_value.clone();
@@ -644,9 +875,9 @@ pub async fn post_episode_subtitles(
                     return Err(ApiError::bad_gateway("OpenSubtitles file held no usable cues"));
                 }
                 return process_lines(
-                    &state,
-                    &body.lang,
-                    body.episode_number,
+                    state,
+                    &lang,
+                    episode_number,
                     &lines,
                     Some(download.file_name),
                     SOURCE_OPENSUBTITLES,
@@ -654,17 +885,18 @@ pub async fn post_episode_subtitles(
                 .map(Json);
             }
             Err(FetchError::NotFound) => {
+                let noun = match &query {
+                    SubtitleQuery::Movie { .. } => "film",
+                    SubtitleQuery::Episode { .. } => "episode",
+                };
                 return Err(ApiError::new(
                     StatusCode::NOT_FOUND,
-                    "no subtitles on OpenSubtitles for this episode — upload a file instead",
+                    format!("no subtitles on OpenSubtitles for this {noun} — upload a file instead"),
                 ));
             }
             Err(FetchError::Quota) => {
                 // Park the key until the provider's reset, try the next one.
-                state
-                    .store
-                    .api_key_mark_exhausted(&user, &key.id, next_utc_midnight_ms(now))
-                    .await?;
+                state.store.api_key_mark_exhausted(user, &key.id, next_utc_midnight_ms(now)).await?;
                 continue;
             }
             Err(FetchError::Upstream(message)) => {
@@ -672,7 +904,7 @@ pub async fn post_episode_subtitles(
             }
         }
     }
-    let keys = state.store.api_keys(&user, Some("opensubtitles")).await?;
+    let keys = state.store.api_keys(user, Some("opensubtitles")).await?;
     Err(all_keys_exhausted(&keys))
 }
 
@@ -760,7 +992,15 @@ pub const SIMULATE_BODY_LIMIT: usize = 8 * 1024 * 1024;
 pub struct SimulateShowBody {
     lang: String,
     tmdb_id: i64,
-    season_number: i32,
+    /// `"tv"` or `"movie"` (SV-48). Omitted = `"tv"`, so every pre-SV-48
+    /// client (which never sends this field) keeps simulating a series.
+    #[serde(default = "default_media_type")]
+    media_type: String,
+    /// Required for `"tv"`, absent for `"movie"` — validated in
+    /// `post_simulate`, not here: the store column is nullable, so nothing
+    /// downstream catches a missing season on its own.
+    #[serde(default)]
+    season_number: Option<i32>,
     title: String,
     #[serde(default)]
     poster_url: Option<String>,
@@ -783,6 +1023,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_media_type() -> String {
+    "tv".to_string()
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SimEpisodeIn {
@@ -800,7 +1044,10 @@ pub struct SimulationSummary {
     id: String,
     lang: String,
     tmdb_id: i64,
-    season_number: i32,
+    /// `"tv"` or `"movie"` (SV-48).
+    media_type: String,
+    /// `None` for a film, which has no season.
+    season_number: Option<i32>,
     title: String,
     poster_url: Option<String>,
     rating: Option<f64>,
@@ -863,6 +1110,7 @@ fn summary_dto(row: crate::store::ShowSimulationRow, genres: Vec<String>) -> Sim
         id: row.id,
         lang: row.lang,
         tmdb_id: row.tmdb_id,
+        media_type: row.media_type,
         season_number: row.season_number,
         title: row.title,
         poster_url: row.poster_url,
@@ -970,6 +1218,27 @@ pub async fn post_simulate(
     if title.is_empty() {
         return Err(ApiError::bad_request("title is required"));
     }
+    // SV-48: pair mediaType with what it implies. The store's season column
+    // is nullable now, so nothing below this catches a "tv" request that
+    // forgot seasonNumber on its own.
+    match body.media_type.as_str() {
+        "tv" => {
+            if body.season_number.is_none() {
+                return Err(ApiError::bad_request("seasonNumber is required for a series"));
+            }
+        }
+        "movie" => {
+            if body.episodes.len() != 1 {
+                return Err(ApiError::bad_request("a movie simulates exactly one episode"));
+            }
+            if body.season_number.is_some() {
+                return Err(ApiError::bad_request("seasonNumber must be absent for a movie"));
+            }
+        }
+        other => {
+            return Err(ApiError::bad_request(format!("unknown mediaType {other:?}")));
+        }
+    }
     let Some(analyzer) = state.analyzers.get(&body.lang) else {
         return Err(ApiError::not_implemented(format!("no analyzer for language {:?}", body.lang)));
     };
@@ -1055,6 +1324,7 @@ pub async fn post_simulate(
         id: uuid::Uuid::new_v4().to_string(),
         lang: body.lang.clone(),
         tmdb_id: body.tmdb_id,
+        media_type: body.media_type.clone(),
         season_number: body.season_number,
         title,
         poster_url: body.poster_url.clone(),
@@ -1103,11 +1373,20 @@ pub async fn post_simulate(
 /// Deterministic per-user-per-show seed, so a same-day re-run over unchanged
 /// word data reproduces its result exactly (std's SipHash keys are fixed for
 /// `DefaultHasher::new`, so this is stable across processes and builds of
-/// the same std).
-fn sim_seed(user: &str, tmdb_id: i64, season_number: i32) -> u64 {
+/// the same std). `season_number` is `None` for a film (SV-48) — folded to
+/// the plain `i32` sentinel `-1` (the same `COALESCE(season_number, -1)` the
+/// store's identity index uses, 0020) rather than hashed as `Option<i32>`
+/// directly: `Option::hash` writes a discriminant byte before the value, so
+/// hashing the `Option` would have shifted the seed for every TV season
+/// simulated before this change, breaking "a same-day re-run is
+/// byte-identical" across the upgrade. Hashing the unwrapped sentinel
+/// reproduces the exact pre-SV-48 seed for every `"tv"` row, and a movie
+/// (`-1`) never collides with a real season (TMDB seasons are never
+/// negative).
+fn sim_seed(user: &str, tmdb_id: i64, season_number: Option<i32>) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    (user, tmdb_id, season_number).hash(&mut hasher);
+    (user, tmdb_id, season_number.unwrap_or(-1)).hash(&mut hasher);
     hasher.finish()
 }
 
@@ -1209,5 +1488,164 @@ mod tests {
         assert_eq!(eps.len(), 2);
         assert_eq!(eps[0].runtime_minutes, Some(51.0));
         assert_eq!(eps[1].runtime_minutes, None);
+    }
+
+    #[test]
+    fn parses_catalog_aliases_season_labels_and_episode_dates() {
+        let body = serde_json::json!({
+            "id": 123, "name": "Catalog Title", "original_name": "原題",
+            "alternative_titles": {"results": [{"title": "Netflix Alias"}, {"iso_3166_1": "JP"}]},
+            "seasons": [{"season_number": 3, "name": "Forest Arc", "episode_count": 11, "air_date": "2024-04-01"}]
+        });
+        let show = parse_detail(&body).unwrap();
+        assert_eq!(show.aliases, vec!["原題", "Netflix Alias"]);
+        assert_eq!(show.seasons[0].season_number, 3);
+        assert_eq!(show.seasons[0].name, "Forest Arc");
+        assert_eq!(show.seasons[0].air_date.as_deref(), Some("2024-04-01"));
+        let episodes = parse_season(&serde_json::json!({"episodes": [
+            {"episode_number": 1, "air_date": "2024-04-01"}, {"episode_number": 2, "air_date": null}
+        ]}));
+        assert_eq!(episodes[0].air_date.as_deref(), Some("2024-04-01"));
+        assert_eq!(episodes[1].air_date, None);
+    }
+
+    // ── movies (SV-48) ────────────────────────────────────────────────────
+
+    #[test]
+    fn parses_a_tmdb_movie_search_payload() {
+        // Movie field names differ from TV: `title` not `name`,
+        // `release_date` not `first_air_date`.
+        let body = serde_json::json!({
+            "results": [
+                { "id": 1417, "title": "Pan's Labyrinth", "release_date": "2006-05-27",
+                  "poster_path": "/pan.jpg" },
+                { "title": "no id, skipped" }
+            ]
+        });
+        let hits = parse_movie_search(&body);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].tmdb_id, 1417);
+        assert_eq!(hits[0].title, "Pan's Labyrinth");
+        assert_eq!(hits[0].year, Some(2006));
+        assert_eq!(hits[0].poster_path, Some("/pan.jpg".to_string()));
+    }
+
+    #[test]
+    fn parses_a_tmdb_movie_detail() {
+        let body = serde_json::json!({
+            "id": 1417, "title": "Pan's Labyrinth", "release_date": "2006-05-27",
+            "poster_path": "/pan.jpg", "vote_average": 7.7, "runtime": 118,
+            "genres": [
+                { "id": 18, "name": "Drama" },
+                { "id": 14, "name": "Fantasy" },
+                { "id": 10752, "name": "War" }
+            ]
+        });
+        let detail = parse_movie_detail(&body).unwrap();
+        assert_eq!(detail.tmdb_id, 1417);
+        assert_eq!(detail.title, "Pan's Labyrinth");
+        assert_eq!(detail.year, Some(2006));
+        assert_eq!(detail.poster_path, Some("/pan.jpg".to_string()));
+        assert_eq!(detail.rating, Some(7.7));
+        assert_eq!(
+            detail.genres,
+            vec!["Drama".to_string(), "Fantasy".to_string(), "War".to_string()]
+        );
+        assert_eq!(detail.runtime_minutes, Some(118.0));
+    }
+
+    #[test]
+    fn parses_a_tmdb_movie_detail_with_missing_runtime_and_poster() {
+        // TMDB frequently omits both for less-cataloged films — the client,
+        // not the server, substitutes an editable runtime default (same
+        // posture as a missing episode runtime).
+        let body = serde_json::json!({
+            "id": 999, "title": "Obscure Film", "release_date": "2020-01-01",
+            "vote_average": 0.0, "runtime": null,
+            "genres": []
+        });
+        let detail = parse_movie_detail(&body).unwrap();
+        assert_eq!(detail.runtime_minutes, None);
+        assert_eq!(detail.poster_path, None);
+        assert_eq!(detail.rating, None, "a zero vote_average means unrated, not rated 0");
+        assert!(detail.genres.is_empty());
+    }
+
+    #[test]
+    fn media_meta_state_forwards_movie_search_and_detail_to_the_provider() {
+        let fake = FakeShowMeta::new()
+            .with_movie_hits(
+                "pan",
+                vec![ShowHit {
+                    tmdb_id: 1417,
+                    title: "Pan's Labyrinth".into(),
+                    year: Some(2006),
+                    poster_path: Some("/pan.jpg".into()),
+                }],
+            )
+            .with_movie(MovieDetail {
+                tmdb_id: 1417,
+                title: "Pan's Labyrinth".into(),
+                year: Some(2006),
+                poster_path: Some("/pan.jpg".into()),
+                rating: Some(7.7),
+                genres: vec!["Drama".into(), "Fantasy".into()],
+                runtime_minutes: Some(118.0),
+            });
+        let state = MediaMetaState::from_parts("tok", Arc::new(fake));
+
+        let hits = state.search_movie("pan").unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].tmdb_id, 1417);
+        assert_eq!(hits[0].title, "Pan's Labyrinth");
+
+        let detail = state.movie_detail(1417).unwrap();
+        assert_eq!(detail.title, "Pan's Labyrinth");
+        assert_eq!(detail.runtime_minutes, Some(118.0));
+
+        // An un-scripted id is a clean NotFound, not a panic — same contract
+        // as show_detail/season.
+        assert!(matches!(state.movie_detail(999), Err(MetaError::NotFound)));
+
+        // Movie hits are stored separately from TV hits under the same query
+        // string — no cross-contamination between the two searches.
+        assert!(
+            state.search_tv("pan").unwrap().is_empty(),
+            "movie search results must not leak into TV search"
+        );
+    }
+
+    // ── sim_seed (SV-48 regression: Option<i32> vs. plain i32) ─────────────
+
+    #[test]
+    fn sim_seed_matches_the_pre_sv48_seed_for_a_tv_season() {
+        // Before SV-48, sim_seed hashed a plain `i32` season_number
+        // directly. If it now hashed `Option<i32>` as-is instead of the
+        // unwrapped sentinel, every TV simulation from before this change
+        // would get a DIFFERENT seed on its next re-run — Option::hash
+        // writes a discriminant byte ahead of the value, so `Some(1).hash()`
+        // != `1.hash()`. That would silently break "a same-day re-run over
+        // unchanged data is byte-identical" for every pre-existing season.
+        fn old_seed(user: &str, tmdb_id: i64, season_number: i32) -> u64 {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            (user, tmdb_id, season_number).hash(&mut hasher);
+            hasher.finish()
+        }
+        assert_eq!(sim_seed("leon", 70523, Some(1)), old_seed("leon", 70523, 1));
+        assert_eq!(sim_seed("leon", 70523, Some(0)), old_seed("leon", 70523, 0));
+    }
+
+    #[test]
+    fn sim_seed_for_a_movie_never_collides_with_a_real_tv_season() {
+        // A movie's `None` folds to the sentinel `-1` — the same
+        // `COALESCE(season_number, -1)` the store's identity index uses
+        // (0020) — which is safe because TMDB season numbers are never
+        // negative, so it can't collide with any real season's seed for the
+        // same (user, tmdbId).
+        let movie_seed = sim_seed("leon", 1417, None);
+        for season in [0, 1, 2, 3, 10] {
+            assert_ne!(movie_seed, sim_seed("leon", 1417, Some(season)));
+        }
     }
 }

@@ -109,6 +109,11 @@ pub trait CaptureSource: Send {
     fn stop(&mut self);
     /// Returns `None` when no chunk is currently available.
     fn poll_chunk(&mut self) -> Option<AudioChunk>;
+    /// Rebuild a previously audible source after sustained silence. Returns
+    /// false when unsupported. The caller must re-anchor its media segment.
+    fn recover(&mut self) -> Result<bool, CaptureError> {
+        Ok(false)
+    }
 }
 
 // ── Browser process matching (SV-18 desktop audio capture) ───────────────

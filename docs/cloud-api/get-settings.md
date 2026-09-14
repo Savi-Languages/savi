@@ -46,6 +46,10 @@ Reads all rows of the [`settings`](../database/settings.md) table for the authen
 
 | Key | Value shape | Used by |
 | --- | --- | --- |
+| `saviImmersionMode` | `"watch"`, `"explore"`, or `"listen"` (default `"watch"`) | Shared desktop and extension immersion preference. Explore enables consented paused-hover selection; Listen hides dialogue until revealed. |
+| `saviDailyAdmissions` | integer 0–20 (default 3) | Maximum new sentence admissions per UTC day. A backlog of 20 due moments also pauses admission. |
+| `saviRecordedHistoryComplete` | boolean (default false) | For hover recommendations, treat recorded Anki/Savi history as the complete knowledge baseline. Unmatched reportable words become `new_to_baseline`; never writes vocabulary grades. Changes invalidate cached pending/skip assessments. |
+| `saviAutoAdmit` | boolean (default false) | Optionally admit AI-selected candidates within the same limits. Failure leaves a saved candidate. |
 | `audioSync` | `{ "enabled": bool, "vaultPath": string, "vaultFolderId": string \| null }` | Google Drive audio sync (settings drawer + the desktop upload loop). |
 | `targetLanguage` | string (BCP-47 code, e.g. `"es"`, `"ja"`) | The learner's target-language mode. One system-wide value shared by the desktop/web UI (`appLang`) and the browser extension's subtitle auto-load. |
 | `nativeLanguage` | string (BCP-47 code) | The language the learner already reads — the extension's second subtitle line. |

@@ -1,0 +1,80 @@
+// Development-only entry: real shared components, in-memory sample API responses.
+// Never imports App/AuthGate, calls AI, or writes the learner's actual history.
+import { createRoot } from 'react-dom/client';
+import { useState } from 'react';
+import '../src/index.css';
+import AppShell from '../../../packages/ui/src/views/AppShell';
+import WatchingReview from '../../../packages/ui/src/views/WatchingReview';
+import { api, daemonApi } from '../../../packages/ui/src/lib/instances';
+import type { WatchReviewItem } from '../../../packages/ui/src/lib/watchReview';
+import NetflixImportSection from '../../../packages/ui/src/views/NetflixImportSection';
+import NetflixImportPreview from '../../../packages/ui/src/views/NetflixImportPreview';
+import TargetWordsPanel from '../../../packages/ui/src/views/TargetWordsPanel';
+import { identitySettingKey } from '../../../packages/ui/src/lib/mediaIdentity';
+import type { NetflixPreviewRow } from '../../../packages/ui/src/lib/netflixPreview';
+
+const line = '弁護士の信用と秩序を\n著しく低下させたんだぞ';
+const base: WatchReviewItem = { id:'sample-1', lang:'ja', episodeId:'sample-ep2', show:'Antihero', episodeTitle:'S01E02 Episode 2', lineStartMs:852000, lineEndMs:857000, lineText:line, focus:'著しい', meaning:'Marked, striking, considerable; here, significantly undermining trust and order.', reason:'A useful expression in the dialogue you paused over.', kind:'hover', createdAtMs:1, dueAtMs:1, dismissed:false, state:'scheduled', context:['君たちのしたことは', line, '…ですよね？'] };
+let discoveriesEnabled=false;
+let discoveryUsed=0;
+let items = [base, {...base,id:'sample-2',focus:'秩序'}, {...base,id:'sample-long',episodeId:'sample-long-episode',show:'A show with a very long title that should still fit on a small phone',episodeTitle:'The unexpectedly long episode title — an investigation with many questions', focus:'国際連合教育科学文化機関'}];
+const canvas = document.createElement('canvas'); canvas.width=1600;canvas.height=900;
+const ctx=canvas.getContext('2d')!;ctx.fillStyle='#254653';ctx.fillRect(0,0,1600,900);ctx.fillStyle='#d8ecf4';ctx.font='64px sans-serif';ctx.fillText('Sample scene · mobile layout test',100,450);
+const shot=canvas.toDataURL('image/jpeg');
+const html=`<div class="reading">いちじるしい</div><div class="pitch">Dictionary pitch information</div>
+<div class="section"><div class="section-title">Kanji</div><div class="kanji-block"><span class="kanji-char">著</span><span class="kanji-meaning">renowned</span><div class="kanji-reading-row">音<div class="kanji-reading-chips">チョ</div></div><p class="kanji-story"><span class="kanji-story-src">RTK</span>Sample mnemonic text to check wrapping and spacing.</p></div></div>
+<div class="section"><div class="section-title">読み方</div><div class="furigana"><ruby>弁護士<rt>べんごし</rt></ruby>の<ruby>信用<rt>しんよう</rt></ruby>と<ruby>秩序<rt>ちつじょ</rt></ruby>を<br/><ruby>著<rt>いちじる</rt></ruby>しく<ruby>低下<rt>ていか</rt></ruby>させたんだぞ</div></div>
+<div class="section"><div class="section-title">Meaning</div><p>A noticeable or considerable change, often used in formal descriptions.</p></div>
+<div class="section"><div class="section-title">Examples</div><div class="example"><p class="example-jp">技術は著しく進歩した。</p><p class="example-reading">ぎじゅつはいちじるしくしんぽした。</p><p class="example-en">Technology advanced considerably.</p></div></div>
+<div class="section"><div class="section-title">In Context</div><p class="ctx-translation">You significantly undermined the trust and order of the legal profession.</p><div class="ctx-block"><span class="ctx-label">Word in context</span><p>著しく intensifies the accusation. The speaker stresses how serious the damage is.</p></div><div class="ctx-block"><span class="ctx-label">Scene &amp; subtext</span><p>This sample explanation checks long English text wrapping inside a narrow review card.</p></div></div>`;
+const prompt='You are a Japanese language card generator.\nWord: 著しい\nSubtitle: '+line+'\nOutput ONLY JSON with the protected fields.\n'+('Additional sample context for the read-only prompt.\n'.repeat(12));
+const respond = (body:unknown,status=200)=>Promise.resolve(new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json'}}));
+const identity={mediaType:'tv' as const,tmdbId:1,title:'Antihero',season:1,episode:2,runtimeMinutes:54};
+const identityKey=(await identitySettingKey('sample-targets')).split('.')[1];
+const sampleFetch:typeof fetch=async(input,init)=>{
+  const path=new URL(String(input),location.origin).pathname;
+  const body=typeof init?.body==='string'?JSON.parse(init.body):{};
+  if(path==='/v2/settings')return respond({settings:{saviDailyAdmissions:{value:20},saviRecordedHistoryComplete:{value:true},mediaIdentity:{value:{[identityKey]:{schema:1,source:'sample-targets',identity}}}}});
+  if(path==='/v2/settings/saviEpisodeDiscoveries')discoveriesEnabled=body.value;
+  if(path.startsWith('/v2/settings/'))return respond({value:body.value,updatedAtMs:body.updatedAtMs});
+  if(path==='/v2/episodes')return respond({episodes:new URLSearchParams(location.search).has('discover')?[{id:'sample-ep2',title:'S01E02 Episode 2',lang:'ja',lineCount:1,durationMs:5000,takeCount:1,show:'Antihero',createdAtMs:1}]:[]}); // Exercise the honest unavailable-audio state.
+  if(path==='/v2/episodes/1/1/2/targets')return respond({profileHash:'sample',deckVersion:'1',source:'rules',generatedAtMs:1,retryAfterMs:null,timing:'approximate-provider-cues',targets:[{lemma:'著しい',reading:'いちじるしい',gloss:'striking; remarkable; considerable',reason:'A useful formal expression in this episode.',count:2,firstAtMs:852000,firstCueIndex:1,exampleCue:line,band:1,recall:0,score:1,episodesAway:0}]});
+  if(path==='/v2/episodes/sample-ep2')return respond({lines:[{startMs:0,endMs:5000,sourceStartMs:852000,text:line}]});
+  if(path==='/v2/episodes/sample-ep2/subtitles')return new Response('1\n00:14:12,000 --> 00:14:17,000\n'+line+'\n');
+  if(path==='/v2/watch-review/discover'){
+    if(init?.method==='POST'){
+      await new Promise(resolve=>setTimeout(resolve,2500));discoveryUsed=1;
+      items.push({...base,id:'discovery-sample',kind:'discovery',focus:'信用'});
+      return respond({status:'complete',added:1,summary:'One useful gap found; no need to fill the allowance.',picks:[{id:'discovery-sample',rank:1,focus:'信用',reason:'Useful when discussing trust in people and institutions.',frequency:[{lemma:'信用',episodeCount:3,priorExposureDays:2,dictionary:{common:true,newspaperRankBand:[1001,1500]}}]}]});
+    }
+    return respond({enabled:discoveriesEnabled,used:discoveryUsed,limit:10,remaining:10-discoveryUsed,resetsAtMs:Date.now()+86400000});
+  }
+  if(path==='/v2/watch-review')return respond({items,savePausedHovers:true});
+  if(path.endsWith('/screenshot'))return respond({dataUrl:shot});
+  if(path==='/v2/review/card'){
+    if(new URLSearchParams(location.search).get('ai')==='slow'){
+      if(!body.enrich&&!body.promptOnly)return respond({html:'<div class="reading">いちじるしい</div>',media:{},enriched:false,source:'savi'});
+      if(body.enrich)await new Promise(resolve=>setTimeout(resolve,15000));
+    }
+    return respond({html,media:{},enriched:true,source:'savi',prompt,instructions:body.instructions??'',promptStatus:body.promptOnly?'prepared':'sent'});
+  }
+  if(path==='/v2/tokenize')return respond({tokens:['弁護士','の','信用','と','秩序','を','\n','著しく','低下','させた','んだぞ'].map(text=>({text,lemma:text==='著しく'?'著しい':text,reading:text==='秩序'?'ちつじょ':null}))});
+  if(path.startsWith('/v2/dict/'))return respond({kanji:[{kanji:'秩',keyword:'regularity',on:['チツ'],kun:[],components:['wheat','lose'],communityStory:'A sample RTK memory aid, shown only when expanded.'},{kanji:'序',keyword:'preface',on:['ジョ'],kun:[],components:['cave','beforehand']}],entries:[{readings:['ちつじょ'],senses:[{glosses:['order','discipline','regularity','system','method'],pos:['noun']}]}]});
+  if(path.endsWith('/targets')){
+    const added=body.targets.map((t:{focus:string},i:number)=>({...base,id:`added-${i}`,focus:t.focus}));items.push(...added);return respond({items:added});
+  }
+  if(path.startsWith('/v2/watch-review/')&&init?.method==='PUT'){
+    const old=items.find(i=>path.endsWith('/'+i.id));
+    if(old){const updated={...old,feedback:body.rating==='already_known'?'already_known':old.feedback,dueAtMs:Date.now()+600000};items=items.map(i=>i.id===old.id?updated as WatchReviewItem:i);return respond(updated);}
+  }
+  throw new Error(`Unexpected QA API call: ${init?.method??'GET'} ${path}`);
+};
+api.setBaseUrl(location.origin);daemonApi.setBaseUrl(location.origin);
+api.setToken('dev:mobile-qa');
+api.setFetchFn(sampleFetch);daemonApi.setFetchFn(sampleFetch);
+function ImportPreviewSample(){
+  const [rows,setRows]=useState<NetflixPreviewRow[]>([1,2].map(n=>({row:{title:`Antihero: Season 1: Episode ${n}`,date:'2026-09-01',ordinal:0,line:n+1},identity:{...identity,episode:n,runtimeMinutes:null},status:'needs-runtime'})));
+  return <NetflixImportPreview rows={rows} busy={false} onMatch={()=>{}} onRuntime={(index,minutes)=>setRows(old=>old.map((r,i)=>i===index?{...r,status:'ready',identity:{...r.identity!,runtimeMinutes:minutes}}:r))} onRuntimeBatch={(indices,minutes)=>setRows(old=>old.map((r,i)=>indices.includes(i)?{...r,status:'ready',identity:{...r.identity!,runtimeMinutes:minutes}}:r))} onSkip={(index,skip)=>setRows(old=>old.map((r,i)=>i===index?{...r,skip}:r))} onOverrideCapture={()=>{}}/>;
+}
+const surface=new URLSearchParams(location.search).get('surface');
+createRoot(document.getElementById('root')!).render(<AppShell route={{page:surface==='import'?'settings':'review'}}>{surface==='import'?<div className="mx-auto flex max-w-4xl flex-col gap-4 p-3"><NetflixImportSection/><ImportPreviewSample/></div>:surface==='targets'?<div className="mx-auto max-w-4xl p-3"><TargetWordsPanel source="sample-targets" title="Antihero: Season 1: Episode 2" lang="ja"/></div>:<WatchingReview onBack={()=>location.reload()}/>}</AppShell>);

@@ -342,6 +342,8 @@ export interface RecapResponse {
 // ── Annotated lines (GET /v2/episodes/{id}/annotated) ───────────────────
 
 export interface AnnotatedToken {
+  /** Raw analyzer components before dictionary compound merging. */
+  parts?: {text: string; lemma?: string | null; reading?: string | null}[];
   /** Surface text exactly as it appears in the line. */
   text: string;
   /** Hiragana furigana reading — present only on kanji tokens. */
@@ -591,6 +593,21 @@ export interface ShowSeasonEpisode {
   runtimeMinutes: number | null;
 }
 
+/** `GET /v2/media/movie/{tmdbId}` (SV-48) — a film's full detail, the movie
+ *  counterpart to `ShowSeasonResponse`. TMDB's movie search carries neither
+ *  runtime nor genre names, so this round trip always precedes a simulation.
+ *  `runtimeMinutes` is just as often missing as an episode's — the setup
+ *  screen substitutes the same editable default. */
+export interface MediaMovieDetail {
+  tmdbId: number;
+  title: string;
+  year: number | null;
+  posterUrl: string | null;
+  rating: number | null;
+  genres: string[];
+  runtimeMinutes: number | null;
+}
+
 export interface LemmaCountPayload {
   lemma: string;
   count: number;
@@ -628,10 +645,15 @@ export interface SimulateEpisodeIn {
   lemmaCounts: LemmaCountPayload[];
 }
 
-export interface SimulateShowRequest {
+/** SV-48: the media-neutral simulate request — was `SimulateShowRequest`.
+ *  `seasonNumber` is required for `"tv"` and MUST be omitted entirely for
+ *  `"movie"` — the server 400s a movie request that includes one (it would
+ *  fork the film's identity and duplicate the watchlist row on re-run). */
+export interface SimulateMediaRequest {
   lang: string;
   tmdbId: number;
-  seasonNumber: number;
+  mediaType: "tv" | "movie";
+  seasonNumber?: number;
   title: string;
   posterUrl?: string | null;
   rating?: number | null;
@@ -644,12 +666,16 @@ export interface SimulateShowRequest {
   episodes: SimulateEpisodeIn[];
 }
 
-/** One watchlist row (`GET /v2/shows/simulations`). */
+/** One watchlist row (`GET /v2/shows/simulations`, also served at
+ *  `GET /v2/media/simulations` — same handler, same shape). */
 export interface ShowSimulationSummary {
   id: string;
   lang: string;
   tmdbId: number;
-  seasonNumber: number;
+  /** SV-48: "tv" or "movie". */
+  mediaType: "tv" | "movie";
+  /** `null` for a film, which has no season. */
+  seasonNumber: number | null;
   title: string;
   posterUrl: string | null;
   rating: number | null;

@@ -63,12 +63,30 @@ export function showGroups(episodes: ShowGroupEpisode[]): ShowGroups {
     if (folder !== null && showId) aliases.set(folder, showId);
   }
 
+  // Drive restores and legacy imports may keep a flat id while retaining the
+  // show name. Join them to a uniquely identified show; never guess between
+  // different adaptations with the same label.
+  const namedKeys = new Map<string, Set<string>>();
+  for (const ep of episodes) {
+    const name = showOf(ep)?.toLocaleLowerCase();
+    const folder = showKeyOf(ep);
+    const key = ep.showId?.trim() || (folder ? aliases.get(folder) ?? folder : null);
+    if (name && key) {
+      const keys = namedKeys.get(name) ?? new Set<string>();
+      keys.add(key);
+      namedKeys.set(name, keys);
+    }
+  }
+
   const keyFor = (ep: ShowGroupEpisode): string | null => {
     const showId = ep.showId?.trim();
     if (showId) return showId;
     const folder = showKeyOf(ep);
-    if (folder === null) return null;
-    return aliases.get(folder) ?? folder;
+    if (folder !== null) return aliases.get(folder) ?? folder;
+    const name = showOf(ep);
+    if (!name) return null;
+    const keys = namedKeys.get(name.toLocaleLowerCase());
+    return keys?.size === 1 ? [...keys][0] : `legacy-show:${name.toLocaleLowerCase()}`;
   };
 
   // Best label per group, by precedence: a verbatim name from a showId-bearing

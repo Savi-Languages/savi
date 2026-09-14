@@ -8,7 +8,9 @@ Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API
 
 | Method | Path | Purpose | Doc |
 | --- | --- | --- | --- |
+| `POST` | `/v2/targets/check` | Fresh account-scoped mining eligibility. | [post-targets-check.md](./post-targets-check.md) |
 | `GET` | `/v2/health` | Liveness probe (no auth). | [get-health.md](./get-health.md) |
+| `GET` | `/v2/episodes/{tmdb}/{season}/{episode}/targets` | Prepare an account-specific attention list from public subtitles. | [get-episode-targets.md](./get-episode-targets.md) |
 | `GET` | `/v2/info` | Build info: global semver + git SHA + built-at (no auth). | [get-info.md](./get-info.md) |
 | `POST` | `/v2/events` | Idempotent batch ingest of encounters + actions + reviews (push-only). | [post-events.md](./post-events.md) |
 | `POST` | `/v2/events/heard` | Tokenize a line's text + record exposure (Drive-sourced playback). | [post-events-heard.md](./post-events-heard.md) |
@@ -17,6 +19,7 @@ Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API
 | `POST` | `/v2/words/{lang}/warm` | Fold this user+language's projection now, so the first gloss of a video doesn't pay for it. | [post-words-lang-warm.md](./post-words-lang-warm.md) |
 | `GET` | `/v2/words/{lang}/distribution` | Lexical coverage by frequency band (Nation). | [get-words-lang-distribution.md](./get-words-lang-distribution.md) |
 | `GET` | `/v2/words/{lang}/list` | Browsable word list — searched, filtered, sorted, paged. | [get-words-lang-list.md](./get-words-lang-list.md) |
+| `GET` | `/v2/history/sessions` | Account-scoped history for import deduplication, at most 31 days per request. | [get-history-sessions.md](./get-history-sessions.md) |
 | `GET` | `/v2/stats/engagement` | Engaged learning time in UTC buckets, by activity kind. | [get-stats-engagement.md](./get-stats-engagement.md) |
 | `GET` | `/v2/posters` | Cached show artwork (TMDB) for the Re-listen grid. | [get-posters.md](./get-posters.md) |
 | `GET` | `/v2/words/{lang}/proficiency` | Per-lemma proficiency `[0,1]` — the SV-20 glossing-decision signal. | [get-words-lang-proficiency.md](./get-words-lang-proficiency.md) |
@@ -25,17 +28,30 @@ Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API
 | `GET` | `/v2/review/{lang}/overview` | Review backlog + urgency histogram (SV-22 Review page). | [get-review-lang-overview.md](./get-review-lang-overview.md) |
 | `GET` | `/v2/settings` | All mutable per-user settings (LWW), e.g. `audioSync`. | [get-settings.md](./get-settings.md) |
 | `PUT` | `/v2/settings/{key}` | Last-write-wins upsert of one setting; returns the winning row. | [put-settings-key.md](./put-settings-key.md) |
+| `PUT` | `/v2/watch-review/knowledge` | Store a timestamped Anki evidence snapshot for AI watch-review decisions. | [put-watch-review-knowledge.md](./put-watch-review-knowledge.md) |
+| `GET` | `/v2/watch-review/knowledge?lang={lang}` | Read the timestamp and entry count of the current account snapshot. | [get-watch-review-knowledge.md](./get-watch-review-knowledge.md) |
 | `GET` | `/v2/api-keys` | The user's own third-party API keys (OpenSubtitles), raw, oldest first. | [get-api-keys.md](./get-api-keys.md) |
 | `POST` | `/v2/api-keys` | Store one user key (multiple per provider = quota rotation). | [post-api-keys.md](./post-api-keys.md) |
 | `DELETE` | `/v2/api-keys/{id}` | Remove one stored key. | [delete-api-keys-id.md](./delete-api-keys-id.md) |
-| `GET` | `/v2/shows/search` | TMDB TV search for the show-selector picker (SV-30). | [get-shows-search.md](./get-shows-search.md) |
-| `GET` | `/v2/shows/{tmdbId}/season/{n}` | Show detail (genres, rating) + one season's episodes/runtimes. | [get-shows-season.md](./get-shows-season.md) |
-| `POST` | `/v2/shows/episode-subtitles` | Fetch + process one episode's OpenSubtitles subtitles (key rotation; nothing persisted). | [post-shows-episode-subtitles.md](./post-shows-episode-subtitles.md) |
-| `POST` | `/v2/shows/parse-subtitles` | Process an uploaded SRT/VTT/TTML into the same per-episode payload. | [post-shows-parse-subtitles.md](./post-shows-parse-subtitles.md) |
-| `POST` | `/v2/shows/simulate` | Run the FSRS show simulation (combined + counterfactual); persist + answer detail. | [post-shows-simulate.md](./post-shows-simulate.md) |
-| `GET` | `/v2/shows/simulations` | The watchlist: simulation summaries for one language, newest first. | [get-shows-simulations.md](./get-shows-simulations.md) |
-| `GET` | `/v2/shows/simulations/{id}` | One simulation's full detail incl. gained-lemma distribution. | [get-shows-simulations-id.md](./get-shows-simulations-id.md) |
-| `DELETE` | `/v2/shows/simulations/{id}` | Remove one watchlist row (children cascade). | [delete-shows-simulations-id.md](./delete-shows-simulations-id.md) |
+| `GET` | `/v2/media/search` | TMDB search over TV or movie (`type=tv\|movie`) for the media-selector picker (SV-30, widened SV-48). | [get-media-search.md](./get-media-search.md) |
+| `GET` | `/v2/media/tv/{tmdbId}/season/{n}` | Show detail (genres, rating) + one season's episodes/runtimes. | [get-media-tv-season.md](./get-media-tv-season.md) |
+| `GET` | `/v2/media/movie/{tmdbId}` | A film's detail: title, runtime, genres, rating, poster (SV-48). | [get-media-movie.md](./get-media-movie.md) |
+| `POST` | `/v2/media/subtitles` | Fetch + process one episode's or film's OpenSubtitles subtitles (key rotation; nothing persisted). | [post-media-subtitles.md](./post-media-subtitles.md) |
+| `POST` | `/v2/media/parse-subtitles` | Process an uploaded SRT/VTT/TTML into the same per-title payload. | [post-media-parse-subtitles.md](./post-media-parse-subtitles.md) |
+| `POST` | `/v2/media/simulate` | Run the FSRS simulation (combined + counterfactual) for a show or film; persist + answer detail. | [post-media-simulate.md](./post-media-simulate.md) |
+| `GET` | `/v2/media/simulations` | The watchlist: simulation summaries for one language, newest first. | [get-media-simulations.md](./get-media-simulations.md) |
+| `GET` | `/v2/media/simulations/{id}` | One simulation's full detail incl. gained-lemma distribution. | [get-media-simulations-id.md](./get-media-simulations-id.md) |
+| `DELETE` | `/v2/media/simulations/{id}` | Remove one watchlist row (children cascade). | [delete-media-simulations-id.md](./delete-media-simulations-id.md) |
+| `GET` | `/v2/shows/search` | **Legacy alias** (TV-only, `query` not `q`) of `/v2/media/search`. | [get-shows-search.md](./get-shows-search.md) |
+| `GET` | `/v2/shows/{tmdbId}/season/{n}` | **Legacy alias** of `/v2/media/tv/{tmdbId}/season/{n}` — same handler. | [get-shows-season.md](./get-shows-season.md) |
+| `POST` | `/v2/shows/episode-subtitles` | **Legacy alias** (TV-only) of `/v2/media/subtitles`. | [post-shows-episode-subtitles.md](./post-shows-episode-subtitles.md) |
+| `POST` | `/v2/shows/parse-subtitles` | **Legacy alias** of `/v2/media/parse-subtitles` — same handler, unchanged shape. | [post-shows-parse-subtitles.md](./post-shows-parse-subtitles.md) |
+| `POST` | `/v2/shows/simulate` | **Legacy alias** of `/v2/media/simulate` — same handler; `mediaType` defaults to `"tv"` when omitted. | [post-shows-simulate.md](./post-shows-simulate.md) |
+| `GET` | `/v2/shows/simulations` | **Legacy alias** of `/v2/media/simulations` — same handler. | [get-shows-simulations.md](./get-shows-simulations.md) |
+| `GET` | `/v2/shows/simulations/{id}` | **Legacy alias** of `/v2/media/simulations/{id}` — same handler. | [get-shows-simulations-id.md](./get-shows-simulations-id.md) |
+| `DELETE` | `/v2/shows/simulations/{id}` | **Legacy alias** of `/v2/media/simulations/{id}` — same handler. | [delete-shows-simulations-id.md](./delete-shows-simulations-id.md) |
+| `GET` | `/v2/shows/{tmdb}/season/{season}/targets` | Rules-only cached season targets and five watchlist words. | [get-season-targets.md](./get-season-targets.md) |
+| `POST` | `/v2/ai/research` | Web research with provider citations for numbering review. | [post-ai-research.md](./post-ai-research.md) |
 | `POST` | `/v2/ai/chat` | Proxy an LLM completion through the multi-provider chain (cloud holds the keys). | [post-ai-chat.md](./post-ai-chat.md) |
 | `POST` | `/v2/ai/translate` | Translate text — DeepL first, LLM fallback (cloud holds the keys). | [post-ai-translate.md](./post-ai-translate.md) |
 | `POST` | `/v2/gloss` | Per-line glossing decision: lemmatize, decide vs. proficiency, translate survivors. | [post-gloss.md](./post-gloss.md) |
@@ -56,6 +72,22 @@ These two families are only the **overlapping** routes. The cloud is a small sub
 ## Auth
 
 Every endpoint except `/v2/health`, `/v2/info`, and `/v2/drive/oauth/callback` requires a Supabase-issued JWT forwarded as `Authorization: Bearer <jwt>`. (The OAuth callback is Google redirecting the user's *browser* — it is authenticated by its single-use `state` nonce instead; see [get-drive-oauth-callback.md](./get-drive-oauth-callback.md).) The cloud owns no sessions: it only **verifies** the token (HS256, via the Supabase project's JWT secret) and reads the `sub` claim as the user id (`crates/savi-cloud/src/auth.rs`, the `AuthUser` extractor). A missing or invalid token yields `401 Unauthorized` with a `{ "error": "<message>" }` body. (A `Dev` auth mode trusting `dev:<user-id>` tokens exists for tests/local dev only — never enabled in production.)
+
+## Legacy `/v2/shows/*` aliases (SV-48)
+
+The media selector was originally TV-only (`/v2/shows/*`, SV-30). SV-48 widened it to films under a media-type-neutral `/v2/media/*` namespace, and kept every `/v2/shows/*` route alive — shipped desktop builds call them and must keep working byte-identically. Most legacy routes are literally the **same handler function**, registered at both paths; only search and subtitles-fetch get their own thin legacy handler, because their request shape (`query` vs `q`+`type`, and TV-only vs `mediaType`) differs enough that one handler can't serve both without changing the old contract.
+
+| legacy | delegates to | same handler? |
+| --- | --- | --- |
+| `GET /v2/shows/search` | `GET /v2/media/search?type=tv` | no — different query param names |
+| `GET /v2/shows/{id}/season/{n}` | `GET /v2/media/tv/{id}/season/{n}` | **yes** |
+| `POST /v2/shows/episode-subtitles` | `POST /v2/media/subtitles` (`mediaType: "tv"`, `Episode` arm) | no — different body shape |
+| `POST /v2/shows/parse-subtitles` | `POST /v2/media/parse-subtitles` | **yes** — shape never changed |
+| `POST /v2/shows/simulate` | `POST /v2/media/simulate` | **yes** — literally the same handler at both paths; `mediaType` defaults to `"tv"` when the body omits it (every shipped client), but an explicit `mediaType: "movie"` posted to this path is honored too |
+| `GET /v2/shows/simulations[/{id}]` | `GET /v2/media/simulations[/{id}]` | **yes** |
+| `DELETE /v2/shows/simulations/{id}` | `DELETE /v2/media/simulations/{id}` | **yes** |
+
+Removal is tracked as its own issue, not left to memory (see `docs/superpowers/specs/2026-08-29-media-simulation-design.md`'s Risks section) — only once every shipped desktop build is ≥ 0.53 — the release that introduced `/v2/media/*`, and so the first whose clients no longer need these aliases.
 
 ## Caching
 

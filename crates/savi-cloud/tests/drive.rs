@@ -48,12 +48,13 @@ fn harness() -> Harness {
         store: store.clone(),
         deck_cache: Default::default(),
         distribution_cache: Default::default(),
+        target_locks: Default::default(),
         analyzers: AnalyzerRegistry::new(),
         auth: Auth::Dev,
         drive: Some(Arc::new(drive)),
         ai: None,
         posters: None,
-        shows: None,
+        media: None,
         subs: std::sync::Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
     });
     Harness { app: build_router(state), store, google }
@@ -64,12 +65,13 @@ fn unconfigured_app() -> axum::Router {
         store: Arc::new(InMemoryStore::default()),
         deck_cache: Default::default(),
         distribution_cache: Default::default(),
+        target_locks: Default::default(),
         analyzers: AnalyzerRegistry::new(),
         auth: Auth::Dev,
         drive: None,
         ai: None,
         posters: None,
-        shows: None,
+        media: None,
         subs: std::sync::Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
     });
     build_router(state)

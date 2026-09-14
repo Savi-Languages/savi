@@ -32,7 +32,9 @@ where
     let base = format!("http://{}", listener.local_addr().unwrap());
 
     std::thread::spawn(move || {
-        let Ok((mut stream, _)) = listener.accept() else { return };
+        let Ok((mut stream, _)) = listener.accept() else {
+            return;
+        };
         let request = read_full_request(&mut stream);
         let payload = respond(&String::from_utf8_lossy(&request));
         let _ = stream.write_all(
@@ -69,7 +71,9 @@ fn read_full_request(stream: &mut std::net::TcpStream) -> Vec<u8> {
         }
     };
 
-    let Some(start) = body_start else { return request };
+    let Some(start) = body_start else {
+        return request;
+    };
 
     let headers = String::from_utf8_lossy(&request[..start]).to_ascii_lowercase();
     let len = headers
@@ -87,4 +91,29 @@ fn read_full_request(stream: &mut std::net::TcpStream) -> Vec<u8> {
     }
 
     request
+}
+
+/// Serve a bounded series of JSON exchanges, including a deliberately lost reply.
+pub(crate) fn json_exchanges<F>(
+    count: usize,
+    mut respond: F,
+) -> (String, std::thread::JoinHandle<()>)
+where
+    F: FnMut(&str) -> Option<String> + Send + 'static,
+{
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let thread = std::thread::spawn(move || {
+        for _ in 0..count {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            let request = read_full_request(&mut stream);
+            if let Some(payload) = respond(&String::from_utf8_lossy(&request)) {
+                let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}", payload.len()).as_bytes());
+            }
+        }
+    });
+    (base, thread)
 }

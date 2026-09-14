@@ -327,7 +327,7 @@ pub fn aggregate_into(
         let Some(lemma) = lemmatize(e) else { continue };
         timeline.push((e.occurred_at_ms, Ev::Enc(lemma)));
     }
-    for a in actions.iter().filter(|a| a.lang == lang) {
+    for a in actions.iter().filter(|a| a.lang == lang && (a.is_known_evidence() || a.is_box_evidence())) {
         timeline.push((a.occurred_at_ms, Ev::Act(a)));
     }
     // Stable, so same-instant events keep stream order — encounters before

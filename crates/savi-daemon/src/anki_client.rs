@@ -17,6 +17,7 @@ fn call<T: serde::de::DeserializeOwned>(
 ) -> Result<T, String> {
     let body = serde_json::json!({ "action": action, "version": 6, "params": params });
     let resp: AnkiConnectResponse<T> = ureq::post(url)
+        .timeout(std::time::Duration::from_secs(15))
         .send_json(body)
         .map_err(|e| format!("{action}: {e}"))?
         .into_json()
@@ -30,6 +31,7 @@ fn call<T: serde::de::DeserializeOwned>(
 fn call_unit(url: &str, action: &str, params: serde_json::Value) -> Result<(), String> {
     let body = serde_json::json!({ "action": action, "version": 6, "params": params });
     let resp: AnkiConnectResponse<serde_json::Value> = ureq::post(url)
+        .timeout(std::time::Duration::from_secs(15))
         .send_json(body)
         .map_err(|e| format!("{action}: {e}"))?
         .into_json()
@@ -215,8 +217,18 @@ pub fn add_note(
 /// anywhere counts.
 pub fn fetch_deck(url: &str, deck: &str) -> Result<(Vec<NoteInfo>, Vec<CardInfo>), String> {
     let escaped = deck.replace('"', "\\\"");
-    let note_ids: Vec<i64> =
-        call(url, "findNotes", serde_json::json!({ "query": format!("deck:\"{escaped}\"") }))?;
+    fetch_query(url, &format!("deck:\"{escaped}\""))
+}
+
+/// Read the complete Anki collection without modifying it. The returned data
+/// is reduced to compact study evidence by the daemon before anything is sent
+/// to Savi cloud.
+pub fn fetch_collection(url: &str) -> Result<(Vec<NoteInfo>, Vec<CardInfo>), String> {
+    fetch_query(url, "deck:*")
+}
+
+fn fetch_query(url: &str, query: &str) -> Result<(Vec<NoteInfo>, Vec<CardInfo>), String> {
+    let note_ids: Vec<i64> = call(url, "findNotes", serde_json::json!({ "query": query }))?;
 
     let mut notes: Vec<NoteInfo> = Vec::with_capacity(note_ids.len());
     for chunk in note_ids.chunks(CHUNK) {
@@ -244,4 +256,55 @@ pub fn fetch_deck(url: &str, deck: &str) -> Result<(Vec<NoteInfo>, Vec<CardInfo>
     }
 
     Ok((notes, cards))
+}
+
+/// Stable target tag is a safe ASCII identifier, never an interpolated user query.
+pub fn find_target_note(url: &str, tag: &str) -> Result<Option<i64>, String> {
+    if !tag.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') { return Err("invalid target tag".into()); }
+    let notes: Vec<i64> = call(url, "findNotes", serde_json::json!({"query":format!("tag:{tag}")}))?;
+    Ok(notes.first().copied())
+}
+
+/// Read an exact Savi note and its referenced local media. No Anki mutations.
+/// Restrict the query to this sentence instead of copying the whole collection.
+pub fn saved_review_card(url: &str, sentence: &str, term: &str, episode_id: &str) -> Option<serde_json::Value> {
+    let escaped = term.replace('\\', "\\\\").replace('"', "\\\"");
+    let ids: Vec<i64> = call(url, "findNotes", serde_json::json!({"query":format!("note:savi \"Back:*{escaped}*\"")})).ok()?;
+    if ids.is_empty() { return None; }
+    let notes: Vec<NoteInfo> = call(url, "notesInfo", serde_json::json!({"notes":ids.into_iter().take(50).collect::<Vec<_>>()})).ok()?;
+    let norm = |s: &str| crate::anki::clean_field(s).split_whitespace().collect::<String>();
+    for note in notes {
+        let (Some(front), Some(back)) = (note.fields.get("Front"), note.fields.get("Back")) else { continue };
+        let (front, back) = (&front.value, &back.value);
+        let word = back.split("class=\"word\">").nth(1).and_then(|s|s.split("</div>").next()).unwrap_or("");
+        if norm(front) != norm(sentence) || norm(word) != norm(term) { continue; }
+        // Repeated dialogue can occur in different shows. Media provenance must
+        // identify this episode before reusing scene-specific explanations.
+        let stem = format!("savi_{}_", crate::capture::safe(episode_id));
+        if !back.contains(&stem) && episode_id != format!("anki:{}", note.note_id) { continue; }
+        let mut media = serde_json::Map::new();
+        let images = back.split("src=\"").skip(1).filter_map(|s|s.split('"').next());
+        let audio = back.split("[sound:").skip(1).filter_map(|s|s.split(']').next());
+        for filename in images.chain(audio).take(2) {
+            if !filename.chars().all(|c|c.is_ascii_alphanumeric() || "._-".contains(c)) || filename.contains("..") || !filename.starts_with("savi_") { continue; }
+            let mime = if filename.ends_with(".jpg") { "image/jpeg" } else if filename.ends_with(".png") { "image/png" } else if filename.ends_with(".m4a") { "audio/mp4" } else { continue };
+            if let Some(data) = small_media_file(url, filename) {
+                media.insert(filename.into(), format!("data:{mime};base64,{data}").into());
+            }
+        }
+        return Some(serde_json::json!({"html":back,"source":"anki","enriched":true,"media":media}));
+    }
+    None
+}
+
+// Cap before deserialization: an oversized note attachment must not allocate
+// its entire base64 representation in the Savi process.
+fn small_media_file(url: &str, filename: &str) -> Option<String> {
+    use std::io::Read;
+    let response = ureq::post(url).timeout(std::time::Duration::from_secs(10))
+        .send_json(serde_json::json!({"action":"retrieveMediaFile","version":6,"params":{"filename":filename}})).ok()?;
+    let mut bytes = Vec::new(); response.into_reader().take(4_004_097).read_to_end(&mut bytes).ok()?;
+    if bytes.len() > 4_004_096 { return None; }
+    let response: AnkiConnectResponse<String> = serde_json::from_slice(&bytes).ok()?;
+    response.into_result().ok().filter(|s|s.len() <= 4_000_000)
 }

@@ -1,0 +1,331 @@
+import { useEffect, useRef, useState } from "react";
+import { api, queue, drainSoon } from "../lib/instances";
+import { describeError } from "../lib/api";
+import { targetPreparationError } from "../lib/targetErrors";
+import {
+  readIdentity,
+  resolveIdentity,
+  saveIdentity,
+  type MediaIdentity,
+} from "../lib/mediaIdentity";
+import {
+  episodeTargetsPath,
+  type TargetResponse,
+  type TargetWord,
+} from "../lib/targets";
+import { accountSubject } from "../lib/accountSubject";
+import { targetAction, type TargetDecision } from "../lib/targets";
+import MediaIdentityPicker from "./MediaIdentityPicker";
+
+interface Props {
+  source: string;
+  title: string;
+  lang: string;
+  playing?: boolean;
+  onTargets?(targets: TargetWord[]): void;
+}
+export default function TargetWordsPanel({
+  source,
+  title,
+  lang,
+  playing = false,
+  onTargets,
+}: Props) {
+  const [identity, setIdentity] = useState<MediaIdentity | null>(null);
+  const [result, setResult] = useState<TargetResponse | null>(null);
+  const [accepted, setAccepted] = useState<Set<string>>(new Set());
+  const deciding = useRef(false);
+  const [decisionBusy, setDecisionBusy] = useState(false);
+  const resultAccount = useRef<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [matching, setMatching] = useState(false);
+  const revision = useRef(0);
+  const playingRef = useRef(playing);
+  playingRef.current = playing;
+  const callback = useRef(onTargets);
+  callback.current = onTargets;
+  useEffect(() => {
+    revision.current++;
+    setBusy(false);
+    setIdentity(null);
+    setResult(null);
+    setAccepted(new Set());
+    resultAccount.current = null;
+    setError("");
+    setMatching(false);
+    callback.current?.([]);
+    return () => {
+      revision.current++;
+    };
+  }, [source, lang]);
+  const prepare = async (chosen?: MediaIdentity, automatic = false) => {
+    if (playingRef.current) return;
+    const generation = ++revision.current;
+    const accountToken = api.token;
+    const stale = () =>
+      generation !== revision.current ||
+      api.token !== accountToken ||
+      playingRef.current;
+    const guardedApi = {
+      getJson<T>(path: string): Promise<T> {
+        if (stale())
+          return Promise.reject(
+            new Error("Episode or account changed. Prepare again."),
+          );
+        return api.getJson<T>(path);
+      },
+      putSetting: (...args: Parameters<typeof api.putSetting>) => {
+        if (stale())
+          return Promise.reject(
+            new Error("Episode or account changed. Prepare again."),
+          );
+        return api.putSetting(...args);
+      },
+    };
+    setBusy(true);
+    setError("");
+    try {
+      const settings = (await api.getSettings()).settings;
+      if (stale()) return;
+      let media =
+        chosen ??
+        identity ??
+        (await readIdentity(settings, source)) ??
+        (await resolveIdentity(guardedApi, title));
+      if (stale()) return;
+      if (!media || media.mediaType !== "tv") {
+        if (!automatic) setMatching(true);
+        return;
+      }
+      if (chosen) {
+        media = await saveIdentity(guardedApi, source, chosen);
+        if (stale()) return;
+        setResult(null);
+        callback.current?.([]);
+      }
+      if (stale()) return;
+      setIdentity(media);
+      setMatching(false);
+      const pendingBefore = await queue.pendingTargetDismissals(
+        accountSubject(accountToken),
+        lang,
+        media.tmdbId,
+      );
+      if (stale()) return;
+      const response = await guardedApi.getJson<TargetResponse>(
+        episodeTargetsPath(media, lang),
+      );
+      // Playback pins its current list, even if this request began while paused.
+      if (stale()) return;
+      const pendingAfter = await queue.pendingTargetDismissals(
+        accountSubject(accountToken),
+        lang,
+        media.tmdbId,
+      );
+      if (stale()) return;
+      response.targets = response.targets.filter(
+        (target) =>
+          !pendingBefore.has(target.lemma) && !pendingAfter.has(target.lemma),
+      );
+      resultAccount.current = accountSubject(accountToken);
+      setAccepted(new Set());
+      setResult(response);
+      callback.current?.(response.targets);
+    } catch (e) {
+      if (!stale() && !automatic) setError(targetPreparationError(e));
+    } finally {
+      if (generation === revision.current) setBusy(false);
+    }
+  };
+  useEffect(() => { void prepare(undefined, true); }, [source, lang]);
+  const decide = async (lemma: string, kind: TargetDecision) => {
+    if (!identity || !result || deciding.current) return;
+    deciding.current = true;
+    setDecisionBusy(true);
+    const generation = ++revision.current;
+    setBusy(false);
+    try {
+      const account = accountSubject(api.token);
+      if (account !== resultAccount.current)
+        throw new Error("Account changed. Prepare target words again.");
+      await queue.enqueue("targetFeedback", {
+        account,
+        actions: [targetAction(identity, lang, lemma, kind)],
+      });
+      if (
+        generation !== revision.current ||
+        accountSubject(api.token) !== account
+      )
+        return;
+      if (kind === "target_accepted")
+        setAccepted((previous) => new Set([...previous, lemma]));
+      else {
+        const targets = result.targets.filter((t) => t.lemma !== lemma);
+        setResult({ ...result, targets });
+        callback.current?.(targets);
+      }
+      drainSoon();
+    } catch (e) {
+      if (generation === revision.current) setError(describeError(e));
+    } finally {
+      deciding.current = false;
+      setDecisionBusy(false);
+    }
+  };
+  const playbackAccepted = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!playing || !result || !identity) return;
+    const snapshot = JSON.stringify([
+      source,
+      lang,
+      resultAccount.current,
+      result.profileHash,
+      result.deckVersion,
+    ]);
+    if (playbackAccepted.current.has(snapshot)) return;
+    let account: string;
+    try {
+      account = accountSubject(api.token);
+    } catch {
+      return;
+    }
+    if (account !== resultAccount.current) return;
+    playbackAccepted.current.add(snapshot);
+    const actions = result.targets
+      .filter((target) => !accepted.has(target.lemma))
+      .map((target) =>
+        targetAction(identity, lang, target.lemma, "target_accepted"),
+      );
+    if (!actions.length) return;
+    void queue
+      .enqueue("targetFeedback", { account, actions })
+      .then(() => {
+        drainSoon();
+      })
+      .catch((e) => {
+        playbackAccepted.current.delete(snapshot);
+        setError(describeError(e));
+      });
+  }, [playing, result, identity, lang, accepted, source]);
+  return (
+    <section
+      className="mb-4 min-w-0 [overflow-wrap:anywhere] rounded-card border border-border bg-surface p-4"
+      aria-label="Target words"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-medium">Words to listen for</h2>
+        <button
+          type="button"
+          className="min-h-11 text-sm text-accent disabled:opacity-50"
+          disabled={busy || playing}
+          onClick={() => void prepare()}
+        >
+          {busy
+            ? "Preparing…"
+            : result
+              ? "Refresh words"
+              : "Prepare target words"}
+        </button>
+      </div>
+      <p className="text-sm text-muted">
+        A short list for this episode, based on your vocabulary. Choose what
+        deserves your attention.
+      </p>
+      {playing && (
+        <p className="mt-2 text-xs text-muted">
+          This list stays fixed during playback. Pause to prepare or refresh it.
+        </p>
+      )}
+      {error && (
+        <p className="mt-2 text-sm text-muted" role="alert">
+          {error} Playback is still available.
+        </p>
+      )}
+      {matching && !playing && (
+        <MediaIdentityPicker
+          tvOnly
+          initialTitle={title}
+          onChoose={(media) => void prepare(media)}
+          onCancel={() => setMatching(false)}
+        />
+      )}
+      {identity && (
+        <p className="mt-2 text-xs text-muted">
+          {identity.title} · S{identity.season}E{identity.episode}
+          {!playing && (
+            <button
+              type="button"
+              disabled={busy}
+              className="ml-3 min-h-11 text-accent"
+              onClick={() => setMatching(true)}
+            >
+              Change episode
+            </button>
+          )}
+        </p>
+      )}
+      {result && (
+        <>
+          <p className="mt-2 text-xs text-muted">
+            {result.targets.length} words ·{" "}
+            {result.source === "ai"
+              ? "Context checked"
+              : "Ranked by expected comprehension"}
+            . Subtitle examples and timings may differ from your track.
+          </p>
+          {result.targets.length === 0 && (
+            <p className="mt-3 text-sm">
+              No useful new targets were found for this episode.
+            </p>
+          )}
+          <ul className="mt-3 divide-y divide-border">
+            {result.targets.map((target) => (
+              <li key={target.lemma} className="py-3">
+                <div className="flex flex-wrap items-baseline gap-2">
+                  <strong>{target.lemma}</strong>
+                  {target.reading && target.reading !== target.lemma && (
+                    <span className="text-sm text-muted">{target.reading}</span>
+                  )}
+                  <span className="text-xs text-muted">{target.count}×</span>
+                </div>
+                <p className="text-sm">{target.gloss ?? "Gloss unavailable"}</p>
+                <p className="mt-1 text-xs text-muted">{target.reason}</p>
+                <p className="mt-1 text-sm text-muted">{target.exampleCue}</p>
+                <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+                  <button
+                    className="min-h-11 text-accent"
+                    disabled={decisionBusy || accepted.has(target.lemma)}
+                    onClick={() => void decide(target.lemma, "target_accepted")}
+                  >
+                    {accepted.has(target.lemma)
+                      ? "Listening for this"
+                      : "Listen for this"}
+                  </button>
+                  <button
+                    disabled={decisionBusy}
+                    className="min-h-11 text-muted"
+                    onClick={() =>
+                      void decide(target.lemma, "target_dismissed_known")
+                    }
+                  >
+                    I know this
+                  </button>
+                  <button
+                    disabled={decisionBusy}
+                    className="min-h-11 text-muted"
+                    onClick={() =>
+                      void decide(target.lemma, "target_dismissed_not_this")
+                    }
+                  >
+                    Not for this show
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}

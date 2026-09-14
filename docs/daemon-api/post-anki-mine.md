@@ -75,3 +75,5 @@ Every layer is additive — any piece that's missing (no audio, no enrichment, n
 - [`GET /v2/anki/decks`](./get-anki-decks.md) — list decks
 - [`POST /v2/explain`](./post-explain.md) / [`segment`](./post-segment.md) — share the `.enrichment` episode-gist cache
 - [`POST /v2/episode/transcript`](./post-episode-transcript.md) — stores the full track the episode gist reads
+
+AnkiConnect HTTP calls have a 15-second per-request timeout. Automatic heard-target collection has its own [idempotent endpoint](./post-targets-mine.md); the manual mine contract is unchanged.

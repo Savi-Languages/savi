@@ -751,7 +751,28 @@ fn run_loop(
             // depends on history: never-audible is the permission story;
             // audible-then-dead is a tap that died mid-episode (the S01E09
             // 42 KB stub), where permission advice would be wrong.
-            if silence_watch.observe(&chunk.samples, chunk.sample_rate_hz) {
+            let warn = silence_watch.observe(&chunk.samples, chunk.sample_rate_hz);
+            if silence_watch.take_recovery_request() {
+                match source.recover() {
+                    Ok(false) => {} // adapter has no reconnect support
+                    result => {
+                        // Rebuilding drops queued samples and may change the clock.
+                        // Bank the old WAV; the existing keepalive response asks
+                        // the extension for a fresh id at the current playhead.
+                        close_segment(&mut open, &retired, &shared, &on_closed);
+                        eprintln!("savi: reconnecting silent capture; waiting for a fresh segment");
+                        if let Err(error) = result {
+                            announce(
+                                "capture_reconnect_failed",
+                                "Savi could not reconnect the recording audio",
+                                format!("Your earlier audio is saved. Pause playback and restart recording. {error}"),
+                            );
+                        }
+                        break;
+                    }
+                }
+            }
+            if warn {
                 let f = if silence_watch.heard_audio() {
                     crate::silence_watch::went_silent_fault()
                 } else {
@@ -1518,6 +1539,97 @@ mod tests {
         // Another capture's id never sees this one's state.
         assert_eq!(engine.open_segment("other"), None);
         engine.stop("cap1");
+    }
+
+    #[test]
+    fn silent_capture_reconnects_and_requires_a_fresh_segment() {
+        use std::sync::atomic::AtomicUsize;
+        struct RecoveringSource {
+            silent: Arc<AtomicBool>,
+            recovered: Arc<AtomicUsize>,
+        }
+        impl CaptureSource for RecoveringSource {
+            fn name(&self) -> &'static str {
+                "recovering"
+            }
+            fn start(&mut self) -> Result<(), CaptureError> {
+                Ok(())
+            }
+            fn stop(&mut self) {}
+            fn recover(&mut self) -> Result<bool, CaptureError> {
+                self.recovered.fetch_add(1, Ordering::SeqCst);
+                Ok(true)
+            }
+            fn poll_chunk(&mut self) -> Option<AudioChunk> {
+                Some(AudioChunk {
+                    samples: vec![
+                        if !self.silent.load(Ordering::SeqCst)
+                            || self.recovered.load(Ordering::SeqCst) > 0
+                        {
+                            0.25
+                        } else {
+                            0.0
+                        };
+                        1600
+                    ],
+                    sample_rate_hz: 1600,
+                    source_app: None,
+                    captured_at_ms: 0,
+                })
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let recovered = Arc::new(AtomicUsize::new(0));
+        let silent = Arc::new(AtomicBool::new(false));
+        let engine = AudioEngine::new();
+        engine
+            .start(
+                "cap1",
+                Box::new(RecoveringSource {
+                    silent: silent.clone(),
+                    recovered: recovered.clone(),
+                }),
+                Arc::new(|_, _| {}),
+            )
+            .unwrap();
+        let begin = |id: &str| EngineOp::Begin {
+            segment_id: id.into(),
+            path: dir.path().join(format!("{id}.wav")),
+        };
+        engine.apply_ops("cap1", 1, [begin("s0")]);
+        wait_for("initial audio", || {
+            std::fs::metadata(dir.path().join("s0.wav")).is_ok_and(|m| m.len() > 1000)
+        });
+        silent.store(true, Ordering::SeqCst);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while recovered.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        if recovered.load(Ordering::SeqCst) == 0 {
+            engine.stop("cap1");
+            panic!("sustained silence should rebuild the source");
+        }
+        wait_for("closed old segment", || {
+            engine.open_segment("cap1").is_none()
+        });
+        let before = std::fs::read(dir.path().join("s0.wav")).unwrap();
+        engine.apply_ops("cap1", 2, [begin("s0")]);
+        std::thread::sleep(Duration::from_millis(30));
+        assert!(
+            engine.open_segment("cap1").is_none(),
+            "late keepalive must not overwrite audio"
+        );
+        engine.apply_ops("cap1", 3, [begin("s1")]);
+        wait_for("recovered audio", || {
+            std::fs::metadata(dir.path().join("s1.wav")).is_ok_and(|m| m.len() > 1000)
+        });
+        engine.stop("cap1");
+        assert_eq!(std::fs::read(dir.path().join("s0.wav")).unwrap(), before);
+        let wav = std::fs::read(dir.path().join("s1.wav")).unwrap();
+        assert!(wav[44..]
+            .chunks_exact(2)
+            .any(|b| i16::from_le_bytes([b[0], b[1]]) > 100));
+        assert_eq!(recovered.load(Ordering::SeqCst), 1);
     }
 
     /// A capture that records SILENCE tells somebody too.

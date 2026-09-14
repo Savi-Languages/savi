@@ -174,6 +174,12 @@ pub enum ActionKind {
     AnkiSeed,
     /// Explicit known: one-tap "I know this" dismiss in the synthesis report.
     MarkedKnown,
+    /// Attention intent only; never exposure or failed recall.
+    TargetAccepted,
+    /// Explicit knowledge, equivalent to marked-known for the vocabulary fold.
+    TargetDismissedKnown,
+    /// Suppress recommendations for the source show only.
+    TargetDismissedNotThis,
 }
 
 impl ActionKind {
@@ -183,6 +189,9 @@ impl ActionKind {
             ActionKind::Flagged => "flagged",
             ActionKind::AnkiSeed => "anki_seed",
             ActionKind::MarkedKnown => "marked_known",
+            ActionKind::TargetAccepted => "target_accepted",
+            ActionKind::TargetDismissedKnown => "target_dismissed_known",
+            ActionKind::TargetDismissedNotThis => "target_dismissed_not_this",
         }
     }
 
@@ -192,6 +201,9 @@ impl ActionKind {
             "flagged" => ActionKind::Flagged,
             "anki_seed" => ActionKind::AnkiSeed,
             "marked_known" => ActionKind::MarkedKnown,
+            "target_accepted" => ActionKind::TargetAccepted,
+            "target_dismissed_known" => ActionKind::TargetDismissedKnown,
+            "target_dismissed_not_this" => ActionKind::TargetDismissedNotThis,
             _ => return None,
         })
     }
@@ -258,7 +270,7 @@ impl LearningAction {
     /// Known-evidence: mature Anki seed or explicit marked-known.
     pub fn is_known_evidence(&self) -> bool {
         match self.kind {
-            ActionKind::MarkedKnown => true,
+            ActionKind::MarkedKnown | ActionKind::TargetDismissedKnown => true,
             ActionKind::AnkiSeed => {
                 matches!(self.interval_days, Some(d) if d >= MATURE_INTERVAL_DAYS)
             }
@@ -271,7 +283,10 @@ impl LearningAction {
         match self.kind {
             ActionKind::Flagged | ActionKind::Mined => true,
             ActionKind::AnkiSeed => !self.is_known_evidence(),
-            ActionKind::MarkedKnown => false,
+            ActionKind::MarkedKnown
+            | ActionKind::TargetDismissedKnown
+            | ActionKind::TargetAccepted
+            | ActionKind::TargetDismissedNotThis => false,
         }
     }
 }
@@ -300,7 +315,10 @@ mod tests {
         let mut aided = TokenEncounter::new("es", "gato", None);
         aided.encounter_context = EncounterContext::HoverGlossed;
         let json = serde_json::to_string(&aided).unwrap();
-        assert!(json.contains(r#""encounterContext":"hover_glossed""#), "json: {json}");
+        assert!(
+            json.contains(r#""encounterContext":"hover_glossed""#),
+            "json: {json}"
+        );
         let round: TokenEncounter = serde_json::from_str(&json).unwrap();
         assert_eq!(round.encounter_context, EncounterContext::HoverGlossed);
     }
@@ -340,12 +358,32 @@ mod tests {
     }
 
     #[test]
+    fn attention_intent_does_not_create_vocabulary_evidence() {
+        for kind in [
+            ActionKind::TargetAccepted,
+            ActionKind::TargetDismissedNotThis,
+        ] {
+            let action = LearningAction::base(kind, "es", "casa");
+            let mut aggs = std::collections::HashMap::new();
+            crate::vocab::aggregate_into(&mut aggs, "es", &[], &[action], |_| None);
+            assert!(aggs.is_empty());
+        }
+        let action = LearningAction::base(ActionKind::TargetDismissedKnown, "es", "casa");
+        let mut aggs = std::collections::HashMap::new();
+        crate::vocab::aggregate_into(&mut aggs, "es", &[], &[action], |_| None);
+        assert_eq!(aggs["casa"].bucket(), Some(crate::vocab::Bucket::Known));
+    }
+
+    #[test]
     fn action_kind_strings_round_trip() {
         for kind in [
             ActionKind::Mined,
             ActionKind::Flagged,
             ActionKind::AnkiSeed,
             ActionKind::MarkedKnown,
+            ActionKind::TargetAccepted,
+            ActionKind::TargetDismissedKnown,
+            ActionKind::TargetDismissedNotThis,
         ] {
             assert_eq!(ActionKind::parse(kind.as_str()), Some(kind));
         }

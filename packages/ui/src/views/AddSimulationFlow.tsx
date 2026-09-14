@@ -26,13 +26,17 @@ import { navigate } from "../lib/navigation";
 import { etaMs } from "../lib/showSim";
 import type {
   ShowSearchResult,
-  ShowSeasonResponse,
+  ShowSeasonEpisode,
   ShowSimulationDetail,
   ShowSimulationSummary,
 } from "../lib/types";
 import { FakeProgressBar } from "./FakeProgressBar";
 
 interface Props {
+  /** "tv" renders the season picker and simulates one season; "movie" skips
+   *  straight to setup with a single synthetic episode and never sends
+   *  `seasonNumber` — the server 400s a movie request that includes one. */
+  mediaType: "tv" | "movie";
   /** Re-run: jump straight to the season/rates of an existing row. */
   prefill: ShowSimulationSummary | null;
   onClose(): void;
@@ -42,10 +46,25 @@ interface Props {
 
 type Phase = "search" | "setup" | "running";
 
-/** TMDB often omits episode runtimes; this stands in until the user edits. */
+/** TMDB often omits episode (or film) runtimes; this stands in until the
+ *  user edits it. */
 const FALLBACK_RUNTIME_MIN = 40;
 
-export default function AddSimulationFlow({ prefill, onClose, onDone }: Props) {
+/** The setup step's data, unified across a TV season and a film — a movie is
+ *  modeled as a single synthetic episode (`episodeNumber: 1`) so the rest of
+ *  the pipeline (runtime defaults, the staged fetch, the simulate call)
+ *  doesn't need to know which kind it's driving. */
+interface MediaSetup {
+  title: string;
+  posterUrl: string | null;
+  rating: number | null;
+  genres: string[];
+  /** TV only — how many seasons the show has, for the season selector. */
+  seasonCount: number;
+  episodes: ShowSeasonEpisode[];
+}
+
+export default function AddSimulationFlow({ mediaType, prefill, onClose, onDone }: Props) {
   const lang = useAppLang();
   const [phase, setPhase] = useState<Phase>(prefill !== null ? "setup" : "search");
 
@@ -62,8 +81,8 @@ export default function AddSimulationFlow({ prefill, onClose, onDone }: Props) {
     prefill !== null ? { tmdbId: prefill.tmdbId, title: prefill.title } : null,
   );
   const [seasonNumber, setSeasonNumber] = useState(prefill?.seasonNumber ?? 1);
-  const [season, setSeason] = useState<ShowSeasonResponse | null>(null);
-  const [seasonError, setSeasonError] = useState<string | null>(null);
+  const [setup, setSetup] = useState<MediaSetup | null>(null);
+  const [setupError, setSetupError] = useState<string | null>(null);
   const [defaultRuntime, setDefaultRuntime] = useState(FALLBACK_RUNTIME_MIN);
   const [reviewsPerDay, setReviewsPerDay] = useState(prefill?.reviewsPerDay ?? 20);
   const [reviewsEstimated, setReviewsEstimated] = useState(true);
@@ -92,20 +111,44 @@ export default function AddSimulationFlow({ prefill, onClose, onDone }: Props) {
     };
   }, []);
 
-  // Season detail — refetched when the show or season changes.
+  // Setup detail — a TV season (refetched when the show or season changes)
+  // or a film's detail (fetched once per pick; it has no season to vary).
   useEffect(() => {
     if (picked === null) return;
     let alive = true;
-    setSeason(null);
-    setSeasonError(null);
-    api
-      .showSeason(picked.tmdbId, seasonNumber)
-      .then((res) => alive && setSeason(res))
-      .catch((e) => alive && setSeasonError(describeError(e)));
+    setSetup(null);
+    setSetupError(null);
+    const request =
+      mediaType === "movie"
+        ? api.movieDetail(picked.tmdbId).then(
+            (detail): MediaSetup => ({
+              title: detail.title,
+              posterUrl: detail.posterUrl,
+              rating: detail.rating,
+              genres: detail.genres,
+              seasonCount: 1,
+              episodes: [
+                { episodeNumber: 1, name: null, runtimeMinutes: detail.runtimeMinutes },
+              ],
+            }),
+          )
+        : api.mediaSeason(picked.tmdbId, seasonNumber).then(
+            (res): MediaSetup => ({
+              title: res.show.title,
+              posterUrl: res.show.posterUrl,
+              rating: res.show.rating,
+              genres: res.show.genres,
+              seasonCount: res.show.seasonCount,
+              episodes: res.season.episodes,
+            }),
+          );
+    request
+      .then((next) => alive && setSetup(next))
+      .catch((e) => alive && setSetupError(describeError(e)));
     return () => {
       alive = false;
     };
-  }, [picked, seasonNumber]);
+  }, [picked, seasonNumber, mediaType]);
 
   // Rate prefills, once per open. The overview's throughput is the user's own
   // measured pace — unless it is the cold-start default, which must be
@@ -168,11 +211,11 @@ export default function AddSimulationFlow({ prefill, onClose, onDone }: Props) {
         apply({ type: "fetching", episode });
         const started = Date.now();
         try {
-          const payload = await api.fetchEpisodeSubtitles({
+          const payload = await api.fetchMediaSubtitles({
             lang,
+            mediaType,
             tmdbId: picked.tmdbId,
-            seasonNumber,
-            episodeNumber: episode,
+            ...(mediaType === "tv" ? { seasonNumber, episodeNumber: episode } : {}),
           });
           if (!aliveRef.current) return;
           apply({ type: "fetched", episode, payload, elapsedMs: Date.now() - started });
@@ -191,8 +234,8 @@ export default function AddSimulationFlow({ prefill, onClose, onDone }: Props) {
   };
 
   const startRun = () => {
-    if (season === null) return;
-    const numbers = season.season.episodes.map((e) => e.episodeNumber);
+    if (setup === null) return;
+    const numbers = setup.episodes.map((e) => e.episodeNumber);
     runRef.current = initialRun(numbers);
     setRun(runRef.current);
     setSimError(null);
@@ -205,24 +248,25 @@ export default function AddSimulationFlow({ prefill, onClose, onDone }: Props) {
   // came from the user's own files: those pause for a look first (see
   // `uploadsConfirmed`).
   useEffect(() => {
-    if (run === null || simulatingRef.current || season === null || picked === null) return;
+    if (run === null || simulatingRef.current || setup === null || picked === null) return;
     const eps = payloads(run);
     if (eps === null) return;
     if (cachedUploadEpisodes(run).length > 0 && !uploadsConfirmed) return;
     simulatingRef.current = true;
     setSimulating(true);
     const runtimeOf = (episodeNumber: number): number =>
-      season.season.episodes.find((e) => e.episodeNumber === episodeNumber)?.runtimeMinutes ??
+      setup.episodes.find((e) => e.episodeNumber === episodeNumber)?.runtimeMinutes ??
       defaultRuntime;
     api
-      .simulateShow({
+      .simulateMedia({
         lang,
         tmdbId: picked.tmdbId,
-        seasonNumber,
-        title: season.show.title,
-        posterUrl: season.show.posterUrl,
-        rating: season.show.rating,
-        genres: season.show.genres,
+        mediaType,
+        ...(mediaType === "tv" ? { seasonNumber } : {}),
+        title: setup.title,
+        posterUrl: setup.posterUrl,
+        rating: setup.rating,
+        genres: setup.genres,
         reviewsPerDay,
         viewMinutesPerDay,
         watchGlossed,
@@ -248,10 +292,14 @@ export default function AddSimulationFlow({ prefill, onClose, onDone }: Props) {
   }, [run, uploadsConfirmed]); // eslint-disable-line react-hooks/exhaustive-deps -- payload completion is the trigger
 
   return (
-    <div className="flex flex-col gap-4 rounded-card border border-accent/40 bg-surface p-4">
+    <div
+      data-testid="add-simulation-flow"
+      data-phase={phase}
+      className="flex flex-col gap-4 rounded-card border border-accent/40 bg-surface p-4"
+    >
       <div className="flex items-center justify-between">
         <h2 className="text-[15px] font-medium text-text">
-          {phase === "search" && "Simulate a show"}
+          {phase === "search" && (mediaType === "movie" ? "Simulate a film" : "Simulate a show")}
           {phase === "setup" && (picked?.title ?? "Set up the simulation")}
           {phase === "running" && `Simulating ${picked?.title ?? ""}`}
         </h2>
@@ -266,6 +314,7 @@ export default function AddSimulationFlow({ prefill, onClose, onDone }: Props) {
 
       {phase === "search" && (
         <SearchStep
+          mediaType={mediaType}
           query={query}
           setQuery={setQuery}
           results={results}
@@ -277,7 +326,7 @@ export default function AddSimulationFlow({ prefill, onClose, onDone }: Props) {
             setSearchState("busy");
             trackAnalyticsEvent({ event: "simulation_search_submitted" });
             api
-              .searchShows(q)
+              .mediaSearch(q, mediaType)
               .then((res) => {
                 setResults(res.results);
                 setSearchState("idle");
@@ -301,8 +350,9 @@ export default function AddSimulationFlow({ prefill, onClose, onDone }: Props) {
 
       {phase === "setup" && (
         <SetupStep
-          season={season}
-          seasonError={seasonError}
+          mediaType={mediaType}
+          setup={setup}
+          setupError={setupError}
           seasonNumber={seasonNumber}
           setSeasonNumber={setSeasonNumber}
           defaultRuntime={defaultRuntime}
@@ -322,6 +372,7 @@ export default function AddSimulationFlow({ prefill, onClose, onDone }: Props) {
 
       {phase === "running" && run !== null && (
         <RunningStep
+          mediaType={mediaType}
           run={run}
           lang={lang}
           simulating={simulating}
@@ -336,8 +387,12 @@ export default function AddSimulationFlow({ prefill, onClose, onDone }: Props) {
                   fileName: file.name,
                   content,
                   // Identity makes the upload stick server-side — a re-run of
-                  // this season fetches it instead of re-prompting.
-                  ...(picked !== null ? { tmdbId: picked.tmdbId, seasonNumber } : {}),
+                  // this season fetches it instead of re-prompting. TV only:
+                  // there is no per-film cache yet, so a movie's upload stays
+                  // one-shot.
+                  ...(picked !== null && mediaType === "tv"
+                    ? { tmdbId: picked.tmdbId, seasonNumber }
+                    : {}),
                 })
                 .then((payload) => apply({ type: "uploaded", episode, payload }))
                 .catch((e) =>
@@ -362,6 +417,7 @@ export default function AddSimulationFlow({ prefill, onClose, onDone }: Props) {
 }
 
 function SearchStep({
+  mediaType,
   query,
   setQuery,
   results,
@@ -370,6 +426,7 @@ function SearchStep({
   onSearch,
   onPick,
 }: {
+  mediaType: "tv" | "movie";
   query: string;
   setQuery(q: string): void;
   results: ShowSearchResult[] | null;
@@ -378,6 +435,7 @@ function SearchStep({
   onSearch(): void;
   onPick(hit: ShowSearchResult): void;
 }) {
+  const isTv = mediaType === "tv";
   return (
     <div className="flex flex-col gap-3">
       <form
@@ -390,7 +448,7 @@ function SearchStep({
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Show name…"
+          placeholder={isTv ? "Show name…" : "Film name…"}
           autoFocus
           className="min-w-0 flex-1 rounded-md border border-border bg-bg px-3 py-2 text-sm text-text"
         />
@@ -404,7 +462,9 @@ function SearchStep({
       </form>
 
       {state === "unavailable" && (
-        <p className="text-sm text-muted">Show search isn't configured on this server.</p>
+        <p className="text-sm text-muted">
+          {isTv ? "Show" : "Movie"} search isn't configured on this server.
+        </p>
       )}
       {state === "error" && <p className="text-sm text-danger">Search failed — {error}</p>}
       {results !== null && results.length === 0 && state === "idle" && (
@@ -437,8 +497,9 @@ function SearchStep({
 }
 
 function SetupStep(props: {
-  season: ShowSeasonResponse | null;
-  seasonError: string | null;
+  mediaType: "tv" | "movie";
+  setup: MediaSetup | null;
+  setupError: string | null;
   seasonNumber: number;
   setSeasonNumber(n: number): void;
   defaultRuntime: number;
@@ -454,47 +515,76 @@ function SetupStep(props: {
   onBack: (() => void) | null;
   onRun(): void;
 }) {
-  const { season } = props;
-  const missingRuntimes =
-    season?.season.episodes.filter((e) => e.runtimeMinutes === null).length ?? 0;
+  const { setup, mediaType } = props;
+  const isTv = mediaType === "tv";
+  const missingRuntimes = setup?.episodes.filter((e) => e.runtimeMinutes === null).length ?? 0;
+  const metaParts: string[] = [];
+  if (setup !== null) {
+    if (isTv) {
+      metaParts.push(`${setup.episodes.length} episode${setup.episodes.length === 1 ? "" : "s"}`);
+    } else {
+      // The design doc's own motivating comparison ("one film at 118
+      // minutes") — a film's length belongs on the setup screen, where the
+      // decision to simulate it gets made, not just on the finished
+      // watchlist row. Falls back to the same editable default the missing-
+      // runtime notice below offers, so the two never disagree.
+      const runtime = setup.episodes[0]?.runtimeMinutes ?? props.defaultRuntime;
+      metaParts.push(`${Math.round(runtime)} min`);
+    }
+    if (setup.rating !== null) metaParts.push(`★ ${setup.rating.toFixed(1)}`);
+    if (setup.genres.length > 0) metaParts.push(setup.genres.join(", "));
+  }
   return (
     <div className="flex flex-col gap-4">
-      {props.seasonError !== null && (
-        <p className="text-sm text-danger">Couldn't load the season — {props.seasonError}</p>
+      {props.setupError !== null && (
+        <p className="text-sm text-danger">
+          Couldn't load the {isTv ? "season" : "film"} — {props.setupError}
+        </p>
       )}
-      {season === null && props.seasonError === null && (
-        <p className="text-sm text-muted">Loading season…</p>
+      {setup === null && props.setupError === null && (
+        <p className="text-sm text-muted">Loading {isTv ? "season" : "film"}…</p>
       )}
 
-      {season !== null && (
+      {setup !== null && (
         <>
           <div className="flex flex-wrap items-center gap-4 text-sm">
-            <label className="flex items-center gap-1.5 text-muted">
-              Season
-              <select
-                value={props.seasonNumber}
-                onChange={(e) => props.setSeasonNumber(Number(e.target.value))}
-                className="rounded-md border border-border bg-surface px-2 py-1 text-text"
+            {isTv && (
+              <label
+                className="flex items-center gap-1.5 text-muted"
+                data-testid="season-picker"
               >
-                {Array.from({ length: Math.max(1, season.show.seasonCount) }, (_, i) => i + 1).map(
-                  (n) => (
+                Season
+                <select
+                  value={props.seasonNumber}
+                  onChange={(e) => props.setSeasonNumber(Number(e.target.value))}
+                  className="rounded-md border border-border bg-surface px-2 py-1 text-text"
+                >
+                  {Array.from(
+                    { length: Math.max(1, setup.seasonCount) },
+                    (_, i) => i + 1,
+                  ).map((n) => (
                     <option key={n} value={n}>
                       {n}
                     </option>
-                  ),
-                )}
-              </select>
-            </label>
-            <span className="text-muted">
-              {season.season.episodes.length} episodes
-              {season.show.rating !== null && <> · ★ {season.show.rating.toFixed(1)}</>}
-              {season.show.genres.length > 0 && <> · {season.show.genres.join(", ")}</>}
-            </span>
+                  ))}
+                </select>
+              </label>
+            )}
+            {metaParts.length > 0 && (
+              <span className="text-muted">{metaParts.join(" · ")}</span>
+            )}
           </div>
 
           {missingRuntimes > 0 && (
             <label className="flex items-center gap-1.5 text-sm text-muted">
-              {missingRuntimes} episodes have no listed runtime — assume
+              {isTv ? (
+                <>
+                  {missingRuntimes} episode{missingRuntimes === 1 ? "" : "s"}{" "}
+                  {missingRuntimes === 1 ? "has" : "have"} no listed runtime — assume
+                </>
+              ) : (
+                "TMDB lists no runtime for this film — assume"
+              )}
               <input
                 type="number"
                 min={5}
@@ -502,7 +592,7 @@ function SetupStep(props: {
                 onChange={(e) => props.setDefaultRuntime(Math.max(5, Number(e.target.value) || 5))}
                 className="w-16 rounded-md border border-border bg-surface px-2 py-1 text-text"
               />
-              minutes each.
+              minutes{isTv ? " each" : ""}.
             </label>
           )}
 
@@ -579,6 +669,7 @@ function SetupStep(props: {
 }
 
 function RunningStep({
+  mediaType,
   run,
   lang,
   simulating,
@@ -589,6 +680,7 @@ function RunningStep({
   onResume,
   onConfirmUploads,
 }: {
+  mediaType: "tv" | "movie";
   run: RunState;
   lang: string;
   simulating: boolean;
@@ -599,6 +691,7 @@ function RunningStep({
   onResume(): void;
   onConfirmUploads(): void;
 }) {
+  const isTv = mediaType === "tv";
   const done = doneCount(run);
   const total = run.order.length;
   const remaining = total - done;
@@ -612,7 +705,9 @@ function RunningStep({
         <>
           <div className="flex items-center justify-between text-sm text-muted">
             <span>
-              Fetching subtitles — {done}/{total} episodes
+              {isTv
+                ? `Fetching subtitles — ${done}/${total} episode${total === 1 ? "" : "s"}`
+                : "Fetching the film's subtitles"}
             </span>
             {eta !== null && remaining > 0 && run.halt === null && (
               <span>~{Math.max(1, Math.round(eta / 1000))}s left</span>
@@ -657,7 +752,7 @@ function RunningStep({
           const ep = run.episodes[n];
           return (
             <li key={n} className="flex flex-wrap items-center gap-2">
-              <span className="w-12 shrink-0 text-muted">E{n}</span>
+              <span className="w-12 shrink-0 text-muted">{isTv ? `E${n}` : ""}</span>
               {ep.status === "pending" && <span className="text-muted">queued</span>}
               {ep.status === "fetching" && <span className="text-text">fetching…</span>}
               {ep.status === "done" && (
@@ -726,12 +821,16 @@ function RunningStep({
       {awaitingConfirm && (
         <div className="flex flex-wrap items-center gap-3 rounded-md border border-border bg-bg p-3 text-sm">
           <span className="text-muted">
-            {fromYourFiles.length === 1
-              ? `Episode ${fromYourFiles[0]} uses subtitles you uploaded.`
-              : fromYourFiles.length === total
-                ? `All ${total} episodes use subtitles you uploaded.`
-                : `Episodes ${fromYourFiles.join(", ")} use subtitles you uploaded.`}{" "}
-            Wrong file? Replace it above — Savi remembers the last one you gave it.
+            {!isTv
+              ? "This film uses subtitles you uploaded."
+              : fromYourFiles.length === 1
+                ? `Episode ${fromYourFiles[0]} uses subtitles you uploaded.`
+                : fromYourFiles.length === total
+                  ? `All ${total} episodes use subtitles you uploaded.`
+                  : `Episodes ${fromYourFiles.join(", ")} use subtitles you uploaded.`}{" "}
+            {isTv
+              ? "Wrong file? Replace it above — Savi remembers the last one you gave it."
+              : "Wrong file? Replace it above."}
           </span>
           <button
             type="button"

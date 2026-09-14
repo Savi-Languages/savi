@@ -35,4 +35,4 @@
 ## Related
 
 - [`GET /v2/api-keys`](../cloud-api/get-api-keys.md), [`POST /v2/api-keys`](../cloud-api/post-api-keys.md), [`DELETE /v2/api-keys/{id}`](../cloud-api/delete-api-keys-id.md)
-- [`POST /v2/shows/episode-subtitles`](../cloud-api/post-shows-episode-subtitles.md) — the consumer (rotation)
+- [`POST /v2/media/subtitles`](../cloud-api/post-media-subtitles.md) — the consumer (rotation)

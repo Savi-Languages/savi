@@ -23,7 +23,7 @@ JSON body (`TokenizeBody`):
 
 | Status | Meaning |
 | --- | --- |
-| `200 OK` | Body `{ lang, tokens }`. |
+| `200 OK` | Body `{ lang, tokens, rawTokens }`. |
 | `400 Bad Request` | No analyzer registered for `lang`. Body: `{ "error": "<message>" }`. |
 | `401 Unauthorized` | Missing/wrong token. |
 | `500 Internal Server Error` | Tokenize task join failure. |
@@ -52,3 +52,5 @@ The extension's live-subtitle hover dictionary tokenizes each on-screen subtitle
 - [`POST /v2/segment`](./post-segment.md) — AI context-aware superset of this endpoint
 - [`POST /v2/explain`](./post-explain.md) — per-word in-context explanation
 - [`GET /v2/episodes/{id}/annotated`](./get-episodes-id-annotated.md) — same tokenization applied to a whole episode with bucket coloring
+
+Since 0.57, `rawTokens` contains the same exact-surface annotation before Japanese dictionary compound merging. Target decoration and mining use this array to match public profiles and heard encounters. Hover continues to use merged `tokens`. Both are returned by one local request and share the extension cache; no AI/network provider is involved. Older daemon responses lack rawTokens, so target decoration stays off until upgraded rather than using incompatible lemmas.

@@ -32,12 +32,13 @@ fn app_sharing(store: Arc<InMemoryStore>) -> (axum::Router, Arc<AppState>) {
         store,
         deck_cache: Default::default(),
         distribution_cache: Default::default(),
+        target_locks: Default::default(),
         analyzers: AnalyzerRegistry::new(),
         auth: Auth::Dev,
         drive: None,
         ai: None,
         posters: None,
-        shows: None,
+        media: None,
         subs: std::sync::Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
     });
     (build_router(state.clone()), state)
@@ -50,12 +51,13 @@ fn app_with_ai(transport: Arc<dyn savi_cloud::ai::LlmTransport>) -> axum::Router
         store: Arc::new(InMemoryStore::default()),
         deck_cache: Default::default(),
         distribution_cache: Default::default(),
+        target_locks: Default::default(),
         analyzers: AnalyzerRegistry::new(),
         auth: Auth::Dev,
         drive: None,
         ai: Some(savi_cloud::ai::AiState::from_parts(vec![], vec!["k".into()], transport)),
         posters: None,
-        shows: None,
+        media: None,
         subs: std::sync::Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
     });
     build_router(state)
@@ -616,12 +618,13 @@ fn poster_app(provider: Arc<FakePosters>) -> axum::Router {
         store: Arc::new(InMemoryStore::default()),
         deck_cache: Default::default(),
         distribution_cache: Default::default(),
+        target_locks: Default::default(),
         analyzers: AnalyzerRegistry::new(),
         auth: Auth::Dev,
         drive: None,
         ai: None,
         posters: Some(PosterState::from_parts("test-token", provider)),
-        shows: None,
+        media: None,
         subs: std::sync::Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
     });
     build_router(state)
@@ -2760,3 +2763,39 @@ async fn a_lines_words_are_translated_concurrently() {
     );
 }
 
+
+#[tokio::test]
+async fn netflix_estimates_stay_out_of_measured_buckets_and_history_is_account_scoped() {
+    let app = app();
+    let sessions = serde_json::json!([
+      {"id":"import-test", "kind":"watch", "lang":"ja", "source":"import:netflix:70523:S1E2:2026-09-01:record-a", "engagedMs":300000, "startedAtMs":1788321600000i64, "endedAtMs":1788321900000i64, "createdAtMs":1788321600000i64},
+      {"id":"watch-test", "kind":"watch", "lang":"ja", "source":"watch:netflix:123", "engagedMs":60000, "startedAtMs":1788321600000i64, "endedAtMs":1788321660000i64, "createdAtMs":1788321600000i64}
+    ]);
+    let (status, _) = send(&app, post("/v2/events", serde_json::json!({"sessions": sessions}))).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = send(&app, get("/v2/stats/engagement?fromMs=1788300000000&toMs=1788400000000&lang=ja")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["totals"]["watchMs"], 60000);
+    assert_eq!(body["importedDays"][0]["date"], "2026-09-01");
+    assert_eq!(body["importedDays"][0]["estimatedMs"], 300000);
+    let (status, history) = send(&app, get("/v2/history/sessions?fromMs=1788300000000&toMs=1788400000000")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(history["sessions"].as_array().unwrap().len(), 2);
+    let req = Request::builder().uri("/v2/history/sessions?fromMs=1788300000000&toMs=1788400000000")
+      .header(header::AUTHORIZATION, "Bearer dev:someone-else").body(Body::empty()).unwrap();
+    let (_, other) = send(&app, req).await;
+    assert!(other["sessions"].as_array().unwrap().is_empty());
+    let (status, _) = send(&app, get("/v2/history/sessions?fromMs=0&toMs=9999999999999")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn import_padding_does_not_change_partial_bucket_measured_totals() {
+    let app = app();
+    let (_, _) = send(&app, post("/v2/events", serde_json::json!({"sessions": [
+      {"id":"inside-partial", "kind":"watch", "lang":"ja", "engagedMs":100, "startedAtMs":1200, "endedAtMs":1300, "createdAtMs":1200},
+      {"id":"outside-partial", "kind":"watch", "lang":"ja", "engagedMs":200, "startedAtMs":1000, "endedAtMs":1200, "createdAtMs":1000}
+    ]}))).await;
+    let (_, body) = send(&app, get("/v2/stats/engagement?fromMs=1100&toMs=2000&bucketMs=1000")).await;
+    assert_eq!(body["totals"]["watchMs"], 100);
+}

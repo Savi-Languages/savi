@@ -2,7 +2,7 @@
 
 > New here? See the [concepts primer](../README.md).
 
-> Remove one simulation from the watchlist (SV-30). Its genres and gains cascade with it — derived data, freely deletable.
+> **Legacy alias (SV-30, kept for shipped desktop builds — SV-48).** Byte-identical to `DELETE /v2/media/simulations/{id}` — same handler (`crates/savi-cloud/src/shows.rs::delete_simulation`). New callers should use [`DELETE /v2/media/simulations/{id}`](./delete-media-simulations-id.md). Removal tracked separately (see the [alias table](./README.md#legacy-v2shows-aliases-sv-48)).
 
 - **Surface:** cloud (savi-cloud)
 - **Auth:** Supabase JWT as `Authorization: Bearer <jwt>`
@@ -18,5 +18,6 @@
 
 ## Related
 
+- [`DELETE /v2/media/simulations/{id}`](./delete-media-simulations-id.md) — the canonical route
 - [`GET /v2/shows/simulations`](./get-shows-simulations.md), [`POST /v2/shows/simulate`](./post-shows-simulate.md)
 - [`show_simulations`](../database/show_simulations.md)

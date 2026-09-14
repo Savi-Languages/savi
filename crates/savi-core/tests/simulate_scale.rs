@@ -95,12 +95,45 @@ fn dogfood_scale_timing() {
     };
     let started = Instant::now();
     let outcome = simulate_show(&deck, "es", &episodes, &params, |_| false);
+    let elapsed = started.elapsed();
     println!(
         "simulate_show: {:?}  (sim_days {}, seeded {}, gained {}, known {:.3})",
-        started.elapsed(),
+        elapsed,
         outcome.sim_days,
         outcome.seeded,
         outcome.gained.len(),
         outcome.known_ratio,
+    );
+
+    // SV-48 regression guard. This deck is larger than any real one, and the
+    // serving path has a HARD ceiling that is not ours to raise: Firebase
+    // Hosting kills a `/v2/**` rewrite at 60s and hands the browser a 502,
+    // while Cloud Run happily logs a 200 for the request nobody is listening
+    // to any more. SV-45's gain ranking took this probe from 2.1s to 171s and
+    // production from 3.4s to 64s, i.e. straight through that cap.
+    //
+    // The budget is deliberately loose — ~3× the 19s this takes after SV-48,
+    // so a slow or contended machine does not fail the build, while the 9×
+    // regression that caused the outage could not possibly slip through.
+    // Release build only; the debug build is far slower and not what ships.
+    #[cfg(not(debug_assertions))]
+    assert!(
+        elapsed.as_secs() < 60,
+        "simulate_show took {elapsed:?} at dogfooding scale — the serving path \
+         dies at 60s (Firebase Hosting rewrite cap). See SV-48."
+    );
+
+    // A debug build's timing says nothing about the 60s production ceiling —
+    // debug is far slower than release and the assertion above compiles out
+    // entirely under `debug_assertions`. Running `cargo test --test
+    // simulate_scale -- --ignored` without `--release` looks like it covers
+    // this guard and silently proves nothing: fail loudly instead of passing
+    // green. Re-run with `--release` (see this file's header, or
+    // `.github/workflows/test.yml`, for the real invocation).
+    #[cfg(debug_assertions)]
+    panic!(
+        "dogfood_scale_timing ran in a DEBUG build ({elapsed:?} elapsed) — this proves \
+         nothing about the 60s production ceiling (see SV-48). Re-run with: \
+         cargo test -p savi-core --release --test simulate_scale -- --ignored --nocapture"
     );
 }

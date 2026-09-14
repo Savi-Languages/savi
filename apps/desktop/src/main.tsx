@@ -1,3 +1,5 @@
+import { getIdentifier } from "@tauri-apps/api/app";
+import { desktopBackend } from "./backend";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
@@ -29,7 +31,12 @@ async function boot(): Promise<void> {
   // `undefined`, setBaseUrl does `url.trim()`, and the throw would reject boot()
   // before the render below — leaving an empty #root on a near-black body, and
   // hiding App.tsx's "Missing Supabase config" message behind a blank window.
-  api.setBaseUrl(import.meta.env.VITE_SAVI_API_URL ?? "");
+  api.setBaseUrl(
+    desktopBackend(
+      await getIdentifier(),
+      import.meta.env.VITE_SAVI_API_URL ?? "",
+    ),
+  );
   api.setFetchFn(tauriHttp);
   daemonApi.setFetchFn(tauriHttp);
   // Drive uploads/listing go Rust-side too (googleapis.com is on the Tauri HTTP
