@@ -113,3 +113,27 @@ test('target-word preparation and refresh fit a phone',async({page},info)=>{
   await activate(page.getByRole('button',{name:'Refresh words',exact:true}),info);
   await expect(page.getByText('いちじるしい',{exact:true})).toBeVisible();
 });
+
+test('AI generation and regeneration show a visible loading indicator',async({page},info)=>{
+  await page.clock.install();
+  await page.goto('/qa/?ai=slow');
+  await activate(page.getByRole('button',{name:/Review Antihero/}),info);
+  await activate(page.getByRole('button',{name:'Show answer',exact:true}),info);
+  const progress=page.getByRole('status').filter({hasText:'AI is generating'});
+  await expect(progress).toBeVisible();
+  await progress.scrollIntoViewIfNeeded();
+  await checkLayout(page,info,'ai-generating');
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await expect(progress.locator('[aria-hidden=true]')).toHaveCSS('animation-name','none');
+  await page.clock.fastForward(15000);
+  await expect(progress).toHaveCount(0);
+  await activate(page.getByRole('button',{name:/AI prompt & teaching preferences/}),info);
+  await activate(page.getByRole('button',{name:'Regenerate explanation'}),info);
+  const regeneration=page.getByRole('status').filter({hasText:'AI is regenerating'});
+  await expect(regeneration).toBeVisible();
+  await regeneration.scrollIntoViewIfNeeded();
+  await checkLayout(page,info,'ai-regenerating');
+  await page.clock.fastForward(15000);
+  await expect(regeneration).toHaveCount(0);
+  await expect(page.getByText(/Explanation updated/)).toBeVisible();
+});

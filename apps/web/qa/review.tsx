@@ -38,7 +38,13 @@ const sampleFetch:typeof fetch=async(input,init)=>{
   if(path==='/v2/episodes/1/1/2/targets')return respond({profileHash:'sample',deckVersion:'1',source:'rules',generatedAtMs:1,retryAfterMs:null,timing:'approximate-provider-cues',targets:[{lemma:'著しい',reading:'いちじるしい',gloss:'striking; remarkable; considerable',reason:'A useful formal expression in this episode.',count:2,firstAtMs:852000,firstCueIndex:1,exampleCue:line,band:1,recall:0,score:1,episodesAway:0}]});
   if(path==='/v2/watch-review')return respond({items,savePausedHovers:true});
   if(path.endsWith('/screenshot'))return respond({dataUrl:shot});
-  if(path==='/v2/review/card')return respond({html,media:{},enriched:true,source:'savi',prompt,instructions:body.instructions??'',promptStatus:body.promptOnly?'prepared':'sent'});
+  if(path==='/v2/review/card'){
+    if(new URLSearchParams(location.search).get('ai')==='slow'){
+      if(!body.enrich&&!body.promptOnly)return respond({html:'<div class="reading">いちじるしい</div>',media:{},enriched:false,source:'savi'});
+      if(body.enrich)await new Promise(resolve=>setTimeout(resolve,15000));
+    }
+    return respond({html,media:{},enriched:true,source:'savi',prompt,instructions:body.instructions??'',promptStatus:body.promptOnly?'prepared':'sent'});
+  }
   if(path==='/v2/tokenize')return respond({tokens:['弁護士','の','信用','と','秩序','を','\n','著しく','低下','させた','んだぞ'].map(text=>({text,lemma:text==='著しく'?'著しい':text,reading:text==='秩序'?'ちつじょ':null}))});
   if(path.startsWith('/v2/dict/'))return respond({entries:[{readings:['ちつじょ'],senses:[{glosses:['order','discipline','regularity','system','method'],pos:['noun']}]}]});
   if(path.endsWith('/targets')){

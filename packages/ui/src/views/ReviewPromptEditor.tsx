@@ -1,46 +1,48 @@
 import { useEffect, useRef, useState } from 'react';
 import { reviewCardPrompt, regenerateReviewCard, type RichReviewCard } from '../lib/reviewCard';
 import type { WatchReviewItem } from '../lib/watchReview';
+import ReviewLoadingIndicator from './ReviewLoadingIndicator';
 export default function ReviewPromptEditor({item,card,onRegenerated,disabled=false}:{item:WatchReviewItem;card:RichReviewCard;onRegenerated:(card:RichReviewCard)=>void;disabled?:boolean}) {
   const [open,setOpen]=useState(false);
   const [draft,setDraft]=useState('');
   const [prompt,setPrompt]=useState('');
   const [status,setStatus]=useState(card.promptStatus);
   const [dirty,setDirty]=useState(false);
-  const [busy,setBusy]=useState(false);
+  const [activity,setActivity]=useState<'preparing'|'generating'|null>(null);
+  const busy=activity!==null;
   const [error,setError]=useState('');
   const [message,setMessage]=useState('');
   const alive=useRef(true);
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
   async function load(reset=false) {
-    setBusy(true);setError('');setMessage('');
+    setActivity('preparing');setError('');setMessage('');
     try {
       const result=!reset&&card.prompt?card:await reviewCardPrompt(item,reset);
       if(!result.prompt)throw Error('A prompt could not be prepared. Try again.');
       if(alive.current){setDraft(reset?'':result.instructions??'');setPrompt(result.prompt);setStatus(result.promptStatus);setDirty(false);}
     }catch(e){if(alive.current)setError(String(e));}
-    finally{if(alive.current)setBusy(false);}
+    finally{if(alive.current)setActivity(null);}
   }
   async function preview() {
-    setBusy(true);setError('');
+    setActivity('preparing');setError('');
     try {
       const result=await reviewCardPrompt(item,true,draft);
       if(!result.prompt)throw Error('Preview unavailable. Try again.');
       if(alive.current){setPrompt(result.prompt);setStatus('prepared');setDirty(false);}
     }catch(e){if(alive.current)setError(String(e));}
-    finally{if(alive.current)setBusy(false);}
+    finally{if(alive.current)setActivity(null);}
   }
   async function regenerate() {
-    setBusy(true);setError('');setMessage('');
+    setActivity('generating');setError('');setMessage('');
     try {
       const result=await regenerateReviewCard(item,draft);
       if(alive.current){onRegenerated(result);setPrompt(result.prompt??'');setStatus('sent');setDirty(false);setMessage('Explanation updated. Preferences and the exact prompt are saved with this card on this device.');}
     }catch(e){if(alive.current)setError(String(e));}
-    finally{if(alive.current)setBusy(false);}
+    finally{if(alive.current)setActivity(null);}
   }
   return <div className="mb-3 rounded-xl border border-border p-3 text-sm">
     <button type="button" disabled={disabled||busy} className="flex w-full items-center justify-between gap-3 text-accent disabled:opacity-50" aria-expanded={open} onClick={()=>{setOpen(!open);if(!open&&!prompt)void load();}}>
-      <span>AI prompt &amp; teaching preferences</span><span>{open?'Collapse ▴':'Expand ▾'}</span>
+      <span className="min-w-0 text-left">AI prompt &amp; teaching preferences</span><span className="shrink-0 whitespace-nowrap">{open?'Collapse ▴':'Expand ▾'}</span>
     </button>
     {open&&<div className="mt-3 space-y-3">
       <p className="text-muted">The word, dictionary data, subtitle context, and JSON output format are locked. Customize how the AI teaches this card below.</p>
@@ -48,6 +50,7 @@ export default function ReviewPromptEditor({item,card,onRegenerated,disabled=fal
         <textarea aria-label="Teaching preferences" rows={4} disabled={busy} value={draft} maxLength={8000} spellCheck={false} autoCorrect="off" autoCapitalize="none" placeholder="For example: use simpler English, focus on grammar, or keep explanations shorter." onChange={e=>{setDraft(e.target.value);setDirty(true);setMessage('');}} className="mt-2 w-full rounded-lg border border-border bg-surface-2 p-3 text-base leading-relaxed"/>
       </label>
       <p className="text-xs text-muted">Applies to this card’s AI details. Leave blank for Savi’s defaults.</p>
+      {busy&&<ReviewLoadingIndicator label={activity==='generating'?'AI is regenerating your explanation…':'Preparing your prompt…'} />}
       <div className="flex flex-wrap gap-3">
         <button type="button" disabled={busy||!prompt} onClick={()=>void regenerate()} className="rounded-lg bg-accent px-4 py-2 font-medium text-accent-ink disabled:opacity-50">{busy?'Working…':'Regenerate explanation'}</button>
         <button type="button" disabled={busy} onClick={()=>void load(true)} className="rounded-lg border border-border px-3 py-2">Reset preferences</button>

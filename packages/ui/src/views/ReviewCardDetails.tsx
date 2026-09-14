@@ -1,4 +1,5 @@
 import ReviewPromptEditor from './ReviewPromptEditor';
+import ReviewLoadingIndicator from './ReviewLoadingIndicator';
 import { createElement, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { cardSections, loadReviewCard, splitCardSections, type CardDisplay, type CardSection, type RichReviewCard } from '../lib/reviewCard';
 import { watchReviewRequest, type WatchReviewItem } from '../lib/watchReview';
@@ -65,7 +66,7 @@ export default function ReviewCardDetails({item,display}:{item:WatchReviewItem;d
   },[item.id,item.focus,item.lineText,attempt]);
   const sections = useMemo(()=>card ? splitCardSections(card.html) : {},[card?.html]);
   if (error) return <div role="status" className="text-sm text-muted">{error} <button className="text-accent" onClick={()=>setAttempt(n=>n+1)}>Retry details</button></div>;
-  if (!card) return <p role="status" className="text-sm text-muted">Loading readings and context… You can keep reviewing.</p>;
+  if (!card) return <ReviewLoadingIndicator label="Loading readings and context… You can keep reviewing." />;
   return <div className="space-y-4 border-t border-border pt-4">
     <p className="text-xs text-muted">{card.source === 'anki' ? 'From your existing Anki Savi card' : card.enriched ? 'Dictionary readings and kanji · AI-generated explanations' : enriching ? 'Dictionary details · AI context is loading…' : 'Dictionary details · AI explanations unavailable'}</p>
     {!enriching && !card.enriched && <button className="text-sm text-accent" onClick={()=>setAttempt(n=>n+1)}>Retry AI details</button>}
@@ -78,7 +79,7 @@ export default function ReviewCardDetails({item,display}:{item:WatchReviewItem;d
         return src && /^data:audio\/mp4;base64,[A-Za-z0-9+/=]+$/.test(src) ? <section key={key}><h3 className="mb-2 font-medium">Original Anki audio</h3><audio controls src={src} className="w-full" /></section> : null;
       }
       if (!elements.length && key !== 'context') return key === 'screenshot' ? <p key={key} className="text-sm text-muted">No screenshot was captured for this moment.</p> : null;
-      return <section key={key} aria-label={cardSections[key]} className="space-y-2">{key === 'context' && <ReviewPromptEditor key={item.id} item={item} card={card} onRegenerated={setCard} disabled={enriching} />}<h3 className="font-medium">{cardSections[key]}{key === 'pitch' && card.source === 'savi' ? ' · AI suggestion' : ''}</h3>{elements.map((el,i)=>safeCardNode(el,card.media,i))}</section>;
+      return <section key={key} aria-label={cardSections[key]} className="space-y-2">{key === 'context' && <ReviewPromptEditor key={item.id} item={item} card={card} onRegenerated={setCard} disabled={enriching} />}<h3 className="font-medium">{cardSections[key]}{key === 'pitch' && card.source === 'savi' ? ' · AI suggestion' : ''}</h3>{key === 'context' && enriching && <ReviewLoadingIndicator label="AI is generating your explanation… You can keep reviewing." />}{elements.map((el,i)=>safeCardNode(el,card.media,i))}</section>;
     })}
   </div>;
 }

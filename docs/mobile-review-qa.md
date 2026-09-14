@@ -18,6 +18,8 @@ and open `http://127.0.0.1:5194/qa/`. The `?surface=import` and `?surface=target
 variants show the importer and target-word list. These are development-only entry
 points, absent from the normal production build.
 
+Use `?ai=slow` to exercise a simulated 15-second AI request and its loading indicator.
+
 The fixture mounts the real shared AppShell and learning components with sample
 API responses. It has no real account, captured media, AI access, or learner
 history. Ratings and regeneration modify only sample state. The automated browser
@@ -34,6 +36,8 @@ events. Each also exercises larger text with a 20px root font.
 - Tap-to-define, expanded word selection, screenshot layout, sentence readings,
   card-display preferences, editable teaching preferences and a locked full prompt.
 - Missing-audio feedback; this suite does not verify a real recording or playback.
+- AI generation and regeneration show a live loading status, clear it on completion,
+  and respect reduced motion. Component tests also verify provider-error cleanup.
 - Netflix profile/date/language/timezone/file controls, grouped records, expanded
   episode layouts, batch runtime estimates and filtering.
 - Prepared target-word list and refresh. Catalog search and AI matching correctness
@@ -76,3 +80,7 @@ the fixes. Afterward all **24 browser scenarios** passed, as did **33 focused UI
 tests**, UI/web typechecks, and the production web build. Screenshots were inspected
 from both Chromium and WebKit, with additional manual Codex-browser inspection of
 the 390px review and the 320px expanded importer. No real learner ratings were sent.
+
+Loading-state follow-up: all **30 browser scenarios** and **7 focused component
+tests** passed. Phone and desktop loading screenshots were visually inspected;
+the smallest phone exposed a cramped prompt disclosure label, which was fixed.
