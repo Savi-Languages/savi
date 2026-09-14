@@ -31,8 +31,16 @@ name: Tests
 # (the release workflow compiles both) rather than at review time. Label the
 # PR `platform tests` and re-run the workflow when that is a risk worth paying
 # ~55 billed minutes to rule out.
+#
+# Nothing here runs while a PR is a draft (the `if` on each job below) — a
+# draft is explicitly "not ready for review," and CI minutes spent on WIP
+# commits are the same 10×/2× cost as any other push. `ready_for_review` is
+# added to `types` so marking a PR ready re-triggers the workflow even with
+# no new commits — without it, that transition fires no `pull_request` event
+# at all and a draft-opened PR would stay unchecked until its next push.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
   workflow_dispatch: {}
@@ -50,6 +58,8 @@ permissions:
 jobs:
   mobile-review:
     name: mobile review (Chromium + WebKit)
+    # Not while the PR is a draft — see the header comment.
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -88,6 +98,8 @@ jobs:
     # (Linux) and has no `cfg(windows)` anywhere. It used to run on the macOS
     # leg — the wrong host at ten times the price.
     name: rust (ubuntu)
+    # Not while the PR is a draft — see the header comment.
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -160,6 +172,11 @@ jobs:
   # which apply to the whole workflow and could not look at file CONTENT.
   gate:
     name: platform gate
+    # Not while the PR is a draft — see the header comment. `rust-platforms`
+    # below needs this job, so skipping it here also skips that one: its
+    # own `if` reads `needs.gate.outputs.platforms`, which is empty (not
+    # `'true'`) whenever `gate` didn't run.
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -291,6 +308,8 @@ jobs:
     # package with a `test` or `typecheck` script is picked up with no edit
     # here, which is exactly how packages/ui went years without CI coverage.
     name: typescript
+    # Not while the PR is a draft — see the header comment.
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

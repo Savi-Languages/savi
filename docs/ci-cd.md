@@ -20,6 +20,16 @@ preserves the current revision's env vars, so `DATABASE_URL` / `SUPABASE_JWKS_UR
 are never handled by GitHub Actions. The web build needs no `VITE_SAVI_API_URL`
 (same-origin proxy). So CI only needs *deploy* credentials, below.
 
+**Scale-to-zero is explicit, not inherited (SV-51).** Both `gcloud run deploy`
+calls in `deploy-cloud.yml` (and the manual command in
+[`crates/savi-cloud/README.md`](../crates/savi-cloud/README.md)) pass
+`--min-instances=0`. Unlike env vars, an *unspecified* scaling flag doesn't
+reset to a platform default on redeploy — it carries forward whatever the
+previous revision had, so a one-off manual change (Console, `gcloud run
+services update`, anyone with project access) drifts the service away from
+scale-to-zero with nothing to catch it on the next merge. Pinning the flag
+makes every CI deploy actively re-assert it instead.
+
 ## Tests, and what they cost
 
 The free tier is 2,000 minutes a month, and on a private repo a minute is not
@@ -82,6 +92,17 @@ it was left out because it would fire on most weeks' work.
 Everything else in CI is already ubuntu and cheap: the web preview and the
 cloud `cargo check` are 1–2 real minutes each per push. Every job has a
 `timeout-minutes` so a hung runner cannot spend an hour of 10× time.
+
+**Draft PRs run nothing** (`test.yml`, `deploy-cloud.yml`, `deploy-web.yml` —
+SV-51). A draft is explicitly "not ready for review," and a WIP push there
+costs the same 10×/2× minutes as any other. Every job that would otherwise
+run on a `pull_request` event checks `github.event.pull_request.draft ==
+false`; `deploy-cloud`'s backend preview additionally requires it in
+`IS_PREVIEW`, so a PR labeled `backend preview` while still a draft does not
+get one built until it's marked ready. All three workflows add
+`ready_for_review` to `types` so marking a PR ready re-triggers them even
+with no new commit — without it, that transition fires no `pull_request`
+event at all, and a draft-opened PR would sit unchecked until its next push.
 
 ## Backend previews
 

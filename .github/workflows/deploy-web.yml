@@ -18,7 +18,10 @@ on:
   pull_request:
     # labeled/unlabeled so toggling `backend preview` re-runs and re-points the
     # web preview at (or away from) this PR's tagged backend revision.
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    # ready_for_review (SV-51): the `deploy` job skips while the PR is a
+    # draft, and this is what re-triggers it once the PR is marked ready,
+    # even with no new commit.
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
     paths:
       - "apps/web/**"
       - "packages/ui/**"
@@ -39,6 +42,10 @@ permissions:
 
 jobs:
   deploy:
+    # Not while the PR is a draft (SV-51) — a preview channel for WIP commits
+    # is the same billed build as any other push, and drafts are explicitly
+    # not ready for anyone to look at.
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     env:
       # Wire the web PREVIEW to THIS PR's tagged backend revision when the PR
@@ -85,7 +92,10 @@ jobs:
       # Tell the dev the preview talks to the PR backend, not prod — once, when
       # the label is first added (mirrors deploy-cloud's preview-URL comment).
       - name: Note backend wiring
-        if: env.WIRE_BACKEND_PREVIEW == 'true' && github.event.action == 'labeled'
+        # `ready_for_review` covers a PR labeled while still a draft: the
+        # whole job was skipped then, so this is the first run to see the
+        # wiring at all.
+        if: env.WIRE_BACKEND_PREVIEW == 'true' && (github.event.action == 'labeled' || github.event.action == 'ready_for_review')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

@@ -31,7 +31,10 @@ on:
       - "cloudbuild.yaml"
       - ".github/workflows/deploy-cloud.yml"
   pull_request:
-    types: [opened, synchronize, reopened, labeled, closed]
+    # `ready_for_review` re-fires this on a draft→ready transition with no
+    # new commit — the `check` and `deploy` (preview) jobs otherwise skip
+    # while `draft: true` (SV-51), and nothing else would re-trigger them.
+    types: [opened, synchronize, reopened, ready_for_review, labeled, closed]
     paths:
       - "crates/**"
       - "Cargo.toml"
@@ -59,7 +62,9 @@ jobs:
   # wait several minutes on a Rust compile it does not need.
   check:
     name: cargo check (both feature sets)
-    if: github.event.action != 'closed'
+    # Not `closed`, and not while the PR is a draft (SV-51) — `ready_for_review`
+    # in `types` above re-triggers this once the PR is actually up for review.
+    if: github.event.action != 'closed' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: ubuntu-latest
     concurrency:
       group: check-cloud-${{ github.event.pull_request.number || github.ref }}
@@ -89,7 +94,10 @@ jobs:
       # `true` when this event actually deploys/cleans (so we skip auth + the
       # rest on, e.g., an unlabeled PR — the job still reports green).
       IS_PROD: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
-      IS_PREVIEW: ${{ github.event_name == 'pull_request' && github.event.action != 'closed' && contains(github.event.pull_request.labels.*.name, 'backend preview') }}
+      # `draft == false` (SV-51): a draft PR does not get a backend preview
+      # even if already labeled — building one is the same 1× compute either
+      # way, but the point of a draft is "not ready for anyone to look at yet."
+      IS_PREVIEW: ${{ github.event_name == 'pull_request' && github.event.action != 'closed' && github.event.pull_request.draft == false && contains(github.event.pull_request.labels.*.name, 'backend preview') }}
       IS_CLEANUP: ${{ github.event_name == 'pull_request' && github.event.action == 'closed' && contains(github.event.pull_request.labels.*.name, 'backend preview') }}
     steps:
       - name: Checkout
@@ -111,7 +119,18 @@ jobs:
         run: |
           gcloud builds submit --config cloudbuild.yaml \
             --substitutions _IMAGE="$IMAGE_BASE:$GITHUB_SHA",_GIT_SHA="$GITHUB_SHA" --project "$PROJECT_ID"
+          # --min-instances=0 EXPLICIT (SV-51): `gcloud run deploy` otherwise
+          # just carries forward whatever the previous revision had — it
+          # neither sets scale-to-zero nor breaks it, so a one-off manual
+          # change (Console, `gcloud run services update`, anyone with
+          # project access) drifts the service away from it with nothing to
+          # catch or revert that on the next merge. Pinning it here makes
+          # every production deploy actively re-assert scale-to-zero instead
+          # of passively inheriting drift. This is a personal-scale service
+          # (two users) — the trade is an occasional cold start after idle,
+          # not a latency budget worth paying an always-warm instance for.
           gcloud run deploy "$SERVICE" --image "$IMAGE_BASE:$GITHUB_SHA" \
+            --min-instances=0 \
             --region "$REGION" --project "$PROJECT_ID" --platform managed --quiet
           URL=$(gcloud run services describe "$SERVICE" --region "$REGION" \
             --project "$PROJECT_ID" --format='value(status.url)')
@@ -122,12 +141,20 @@ jobs:
         run: |
           gcloud builds submit --config cloudbuild.yaml \
             --substitutions _IMAGE="$IMAGE_BASE:pr-$PR_NUM-$GITHUB_SHA",_GIT_SHA="$GITHUB_SHA" --project "$PROJECT_ID"
+          # --min-instances=0: a no-traffic preview idling warm would be pure
+          # waste (nobody's requests reach it by default), and see the
+          # production deploy step above for why this is pinned rather than
+          # inherited.
           gcloud run deploy "$SERVICE" --image "$IMAGE_BASE:pr-$PR_NUM-$GITHUB_SHA" \
-            --tag "pr-$PR_NUM" --no-traffic --region "$REGION" --project "$PROJECT_ID" --quiet
+            --tag "pr-$PR_NUM" --no-traffic --min-instances=0 \
+            --region "$REGION" --project "$PROJECT_ID" --quiet
 
       # Comment only when the preview is first set up (the tagged URL is stable).
       - name: Comment preview URL
-        if: env.IS_PREVIEW == 'true' && (github.event.action == 'labeled' || github.event.action == 'opened' || github.event.action == 'reopened')
+        # `ready_for_review` covers a PR that was labeled while still a
+        # draft: IS_PREVIEW was false then (nothing deployed, no comment), so
+        # this is the first time the preview actually goes up.
+        if: env.IS_PREVIEW == 'true' && (github.event.action == 'labeled' || github.event.action == 'opened' || github.event.action == 'reopened' || github.event.action == 'ready_for_review')
         run: |
           BASE=$(gcloud run services describe "$SERVICE" --region "$REGION" \
             --project "$PROJECT_ID" --format='value(status.url)')

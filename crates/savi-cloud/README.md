@@ -186,9 +186,12 @@ gcloud builds submit --config cloudbuild.yaml --substitutions _IMAGE="$IMG"
 #    (local alternative:  docker build -f crates/savi-cloud/Dockerfile -t "$IMG" . && docker push "$IMG")
 
 # 2. Deploy. The `^@@^` sets `@@` as the delimiter so the DATABASE_URL's commas/
-#    special chars don't break --set-env-vars:
+#    special chars don't break --set-env-vars. --min-instances=0 is explicit
+#    (SV-51) — CI pins it on every deploy for the same reason: an unspecified
+#    value just carries forward whatever the previous revision had, so a
+#    manual deploy that omits this silently reintroduces scale-to-zero drift.
 gcloud run deploy savi-cloud \
-  --image "$IMG" --region "$RUN_REGION" --allow-unauthenticated --port 8080 \
+  --image "$IMG" --region "$RUN_REGION" --allow-unauthenticated --port 8080 --min-instances=0 \
   --set-env-vars "^@@^SUPABASE_JWT_AUD=authenticated@@SUPABASE_JWKS_URL=$SUPABASE_JWKS_URL@@DATABASE_URL=$DATABASE_URL"
 
 # 2b. (OPTIONAL) Google Drive audio sync. Add these four — all or none; the
