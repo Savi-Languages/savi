@@ -39,6 +39,8 @@ export default function ReadingDialog({
       className={`reading-dialog ${sheet ? "reading-dialog-sheet" : ""}`}
       aria-label={title}
       onCancel={(e) => {
+        // File-input cancellation bubbles too; only a dialog dismissal closes the sheet.
+        if (e.target !== e.currentTarget) return;
         e.preventDefault();
         onClose();
       }}
