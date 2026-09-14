@@ -158,39 +158,18 @@ export function CardDisplayOptions({
     </details>
   );
 }
-export default function ReviewCardDetails({
-  item,
-  display,
-}: {
-  item: WatchReviewItem;
-  display: CardDisplay;
-}) {
-  const [screenshot, setScreenshot] = useState<string | null>(null);
-  useEffect(() => {
-    let alive = true;
-    setScreenshot(null);
-    if (display.screenshot)
-      void watchReviewRequest<{ dataUrl?: string }>(`/${item.id}/screenshot`)
-        .then((r) => {
-          if (
-            alive &&
-            typeof r.dataUrl === "string" &&
-            r.dataUrl.length <= 240000 &&
-            /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(r.dataUrl)
-          )
-            setScreenshot(r.dataUrl);
-        })
-        .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [item.id, display.screenshot]);
-  const [card, setCard] = useState<RichReviewCard | null>(null);
-  const [error, setError] = useState("");
-  const [attempt, setAttempt] = useState(0);
-  const [enriching, setEnriching] = useState(false);
-  const [editing, setEditing] = useState(false);
-  const [generationError, setGenerationError] = useState("");
+export default function ReviewCardDetails({item,display}:{item:WatchReviewItem;display:CardDisplay}) {
+  const [screenshot,setScreenshot] = useState<string|null>(null);
+  useEffect(()=>{
+    let alive=true;setScreenshot(null);
+    if(display.screenshot) void watchReviewRequest<{dataUrl?:string}>(`/${item.id}/screenshot`).then(r=>{if(alive && typeof r.dataUrl==='string' && r.dataUrl.length<=240000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(r.dataUrl))setScreenshot(r.dataUrl);}).catch(()=>{});
+    return()=>{alive=false;};
+  },[item.id,display.screenshot]);
+  const [card,setCard] = useState<RichReviewCard|null>(null);
+  const [error,setError] = useState(''); const [attempt,setAttempt] = useState(0);
+  const [enriching,setEnriching] = useState(false);
+  const [editing,setEditing] = useState(false);
+  const [generationError,setGenerationError] = useState('');
   const generation = useRef(0);
   const generating = useRef(false);
   useEffect(() => {
@@ -244,129 +223,24 @@ export default function ReviewCardDetails({
       }
     }
   }
-  const sections = useMemo(
-    () => (card ? splitCardSections(card.html) : {}),
-    [card?.html],
-  );
-  if (error)
-    return (
-      <div role="status" className="text-sm text-muted">
-        {error}{" "}
-        <button
-          className="text-accent"
-          onClick={() => setAttempt((n) => n + 1)}
-        >
-          Retry details
-        </button>
-      </div>
-    );
-  if (!card)
-    return (
-      <ReviewLoadingIndicator
-        label={"Loading saved card and dictionary details…"}
-      />
-    );
-  return (
-    <div className="space-y-4 border-t border-border pt-4">
-      <p className="text-xs text-muted">
-        {card.source === "anki"
-          ? "From your existing Anki Savi card"
-          : card.enriched
-            ? "Dictionary readings and kanji · AI-generated explanations"
-            : "Dictionary details · Generate AI explanations when you want " +
-              "them"}
-      </p>
-      {card.source === "savi" && !card.enriched && !display.context && (
-        <button
-          type="button"
-          disabled={enriching || editing}
-          onClick={() => void generateDetails()}
-          className={
-            "w-full rounded-xl bg-accent px-4 py-3 font-medium " +
-            "text-accent-ink disabled:opacity-50 sm:w-auto"
-          }
-        >
-          {enriching
-            ? "Generating AI details…"
-            : generationError
-              ? "Retry AI details"
-              : "Generate AI details"}
-        </button>
-      )}
-      {enriching && (
-        <ReviewLoadingIndicator
-          label={"AI is generating your explanation… You can keep reviewing."}
-        />
-      )}
-      {generationError && (
-        <p role="alert" className="text-sm text-red-300">
-          {generationError}
-        </p>
-      )}
-      {(Object.keys(cardSections) as CardSection[])
-        .filter((k) => display[k] || (k === "meaning" && !item.meaning))
-        .map((key) => {
-          const elements = sections[key] ?? [];
-          if (key === "screenshot" && screenshot)
-            return (
-              <section key={key}>
-                <h3 className="mb-2 font-medium">Screenshot</h3>
-                <img
-                  src={screenshot}
-                  alt="Saved episode moment"
-                  className="max-h-72 max-w-full rounded-xl object-contain"
-                />
-              </section>
-            );
-          if (key === "audio") {
-            const name = elements
-              .map((el) => el.textContent)
-              .join("")
-              .match(/\[sound:([^\]]+)\]/)?.[1];
-            const src = name ? card.media[name] : undefined;
-            return src &&
-              /^data:audio\/mp4;base64,[A-Za-z0-9+/=]+$/.test(src) ? (
-              <section key={key}>
-                <h3 className="mb-2 font-medium">Original Anki audio</h3>
-                <audio controls src={src} className="w-full" />
-              </section>
-            ) : null;
-          }
-          if (!elements.length && key !== "context")
-            return key === "screenshot" ? (
-              <p key={key} className="text-sm text-muted">
-                No screenshot was captured for this moment.
-              </p>
-            ) : null;
-          return (
-            <section
-              key={key}
-              aria-label={cardSections[key]}
-              className="space-y-2"
-            >
-              {key === "context" && (
-                <ReviewPromptEditor
-                  key={item.id}
-                  item={item}
-                  card={card}
-                  onRegenerated={(next) => {
-                    setGenerationError("");
-                    setCard(next);
-                  }}
-                  disabled={enriching}
-                  onBusyChange={setEditing}
-                />
-              )}
-              <h3 className="font-medium">
-                {cardSections[key]}
-                {key === "pitch" && card.source === "savi"
-                  ? " · AI suggestion"
-                  : ""}
-              </h3>
-              {elements.map((el, i) => safeCardNode(el, card.media, i))}
-            </section>
-          );
-        })}
-    </div>
-  );
+  const sections = useMemo(()=>card ? splitCardSections(card.html) : {},[card?.html]);
+  if (error) return <div role="status" className="text-sm text-muted">{error} <button className="text-accent" onClick={()=>setAttempt(n=>n+1)}>Retry details</button></div>;
+  if (!card) return <ReviewLoadingIndicator label="Loading saved card and dictionary details…" />;
+  return <div className="space-y-4 border-t border-border pt-4">
+    <p className="text-xs text-muted">{card.source === 'anki' ? 'From your existing Anki Savi card' : card.enriched ? 'Dictionary readings and kanji · AI-generated explanations' : 'Dictionary details · Generate AI explanations when you want them'}</p>
+    {card.source==='savi' && !card.enriched && <button type="button" disabled={enriching||editing} onClick={()=>void generateDetails()} className="w-full rounded-xl bg-accent px-4 py-3 font-medium text-accent-ink disabled:opacity-50 sm:w-auto">{enriching?'Generating AI details…':generationError?'Retry AI details':'Generate AI details'}</button>}
+    {enriching && <ReviewLoadingIndicator label="AI is generating your explanation… You can keep reviewing." />}
+    {generationError && <p role="alert" className="text-sm text-red-300">{generationError}</p>}
+    {(Object.keys(cardSections) as CardSection[]).filter(k=>display[k] || (k === 'meaning' && !item.meaning)).map(key=>{
+      const elements = sections[key] ?? [];
+      if (key === 'screenshot' && screenshot) return <section key={key}><h3 className="mb-2 font-medium">Screenshot</h3><img src={screenshot} alt="Saved episode moment" className="max-h-72 max-w-full rounded-xl object-contain" /></section>;
+      if (key === 'audio') {
+        const name = elements.map(el=>el.textContent).join('').match(/\[sound:([^\]]+)\]/)?.[1];
+        const src = name ? card.media[name] : undefined;
+        return src && /^data:audio\/mp4;base64,[A-Za-z0-9+/=]+$/.test(src) ? <section key={key}><h3 className="mb-2 font-medium">Original Anki audio</h3><audio controls src={src} className="w-full" /></section> : null;
+      }
+      if (!elements.length && key !== 'context') return key === 'screenshot' ? <p key={key} className="text-sm text-muted">No screenshot was captured for this moment.</p> : null;
+      return <section key={key} aria-label={cardSections[key]} className="space-y-2">{key === 'context' && <ReviewPromptEditor key={item.id} item={item} card={card} onRegenerated={setCard} disabled={enriching} onBusyChange={setEditing} />}<h3 className="font-medium">{cardSections[key]}{key === 'pitch' && card.source === 'savi' ? ' · AI suggestion' : ''}</h3>{elements.map((el,i)=>safeCardNode(el,card.media,i))}</section>;
+    })}
+  </div>;
 }
