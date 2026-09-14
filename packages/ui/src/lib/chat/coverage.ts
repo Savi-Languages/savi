@@ -8,8 +8,8 @@
 // against a lemma-keyed set — is what SV-40 was written to fix for glossing,
 // and it would be just as wrong here.
 //
-// What the scene holds itself to changed twice, and the second change is the
-// one to understand. It began as a COMMITMENT: six specific lemmas, chosen
+// What the scene holds itself to changed twice on this branch, and the second
+// change is the one to understand. It began as a COMMITMENT: six lemmas, chosen
 // before a line of dialogue existed, all of which had to land before the
 // scene could end. Three at a time went to each character as "work these in
 // if they fit" — picked blind against a line the model was about to write

@@ -59,7 +59,7 @@ A message with `cache: true` ends a **cacheable prefix**: everything up to and i
 - **OpenAI-compatible providers**: ignored — OpenAI caches any stable ≥1024-token prefix automatically, so the same prompt structure benefits with no flag. Others have no caching.
 - Additive: clients that omit the field behave exactly as before.
 
-The numbers, for a scene turn (measured 0.63.0): the character prompt's system message — persona, rules, reply shape, worked examples — is ~1300 tokens and byte-identical across turns; ~400 tokens of transcript and vocabulary change. Write costs 1.25×, read 0.1×, so a 20-turn scene's ~25 character calls spend ~4,800 tokens on that prefix instead of ~32,800.
+The numbers, for a scene turn (measured on SV-10): the character prompt's system message — persona, rules, reply shape, worked examples — is ~1300 tokens and byte-identical across turns; ~400 tokens of transcript and vocabulary change. Write costs 1.25×, read 0.1×, so a 20-turn scene's ~25 character calls spend ~4,800 tokens on that prefix instead of ~32,800.
 
 ### Reasoning models and `maxTokens`
 

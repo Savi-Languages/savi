@@ -34,7 +34,7 @@ So the intent goes to the **narrator only**. It can weigh a stale beat against w
 
 **The vocabulary is chosen from what the scene still OWES** (`steerFor`), not read off `beats[i].pull`. Reading the pull directly nudged characters toward words already said and — far worse — handed them *nothing at all* once the scene outlived its planned beats, which is most of a five-minute scene. The plan writes a handful of beats; a real scene plays many more. This is the mechanism behind a counter that sat at 0/6 while the conversation went on around it.
 
-### There is no commitment — a lexicon, a count, and nothing owed (0.62.0 → 0.64.0)
+### There is no commitment — a lexicon, a count, and nothing owed 
 
 It was a list: six specific lemmas, chosen before a line of dialogue existed, every one of which had to land. Three of them went to each character as *"work these in if they fit"* — picked blind against a line the model was about to write anyway, with a strong permission to skip them. So they were skipped, every turn (count stays at 0/6), or forced (a line bent around a word). The founder's diagnosis: the narrator never knows what a character is about to say, so a small blind pick either misses or twists the dialogue.
 
@@ -42,7 +42,7 @@ The fix is not a bigger checklist — that gets *more* contrived with every word
 
 So the **planner** writes a `lexicon` — every due word from the pool that could plausibly come up in the situation it just invented, typically 15–30. The planner is the one component that saw both the pool and the situation, so the list is scene-coherent by construction; the raw pool is where "aubergine" lives. Characters get the outstanding part of it as `<vocabulary>`, framed as *this person's register* — thirty bare lemmas is ~70 tokens — and **any** of them landing counts. The narrator gets the head of the same list, since it shapes the situation rather than saying the words.
 
-**And no denominator.** For one version (0.62.0) the count had a *quota* — "land any N" where N was the number of words the planner wrote beats around — on the argument that the old commitment's *size* was honest even if its membership was a guess. The founder's question was the right one: why commit to a number at all? A register is not a debt, and a scene owes nobody N words. The header now reads `7 words`: how many due words have come up, full stop. Every word in every NPC line was already an encounter (`npcReadPayload` sends the whole line), so the register pays into the word data whether or not anyone is counting.
+**And no denominator.** For one iteration the count had a *quota* — "land any N" where N was the number of words the planner wrote beats around — on the argument that the old commitment's *size* was honest even if its membership was a guess. The founder's question was the right one: why commit to a number at all? A register is not a debt, and a scene owes nobody N words. The header now reads `7 words`: how many due words have come up, full stop. Every word in every NPC line was already an encounter (`npcReadPayload` sends the whole line), so the register pays into the word data whether or not anyone is counting.
 
 **The difficulty gate is the real brake**, not any list size: it rewrites any line over 40% unrecallable content words, and due words are by definition unrecallable, so roughly two per line is the ceiling — on the gain, and on the incoherence.
 
@@ -52,7 +52,7 @@ The debrief lost its *"Didn't come up"* row: the lexicon is thirty candidates th
 
 The just-spoken line is also no longer printed twice. It was the last line of the transcript *and* the whole of `<just_now>`, and "is everything all right?" is a sensible reply to hearing the same sentence twice.
 
-### Stable first, volatile last — the prompts are shaped for caching (0.63.0)
+### Stable first, volatile last — the prompts are shaped for caching 
 
 Everything that is the same on every turn of a character's scene — who they are, the rules, the reply shape, the worked examples — is the **system** message; everything that changes turn to turn is the **user** message. That is the ordering the prompting guidance recommends anyway, and it is what prompt caching needs: a provider caches a *prefix*, and the reply shape and examples were uncacheable for as long as they sat below the transcript. Measured: the character's system message alone was 549 tokens, under Anthropic's 1024 minimum; with the format and examples in it, ~1300 — read from cache from the second beat on. The system message carries `cache: true` on [`POST /v2/ai/chat`](cloud-api/post-ai-chat.md); the planner's does not, since it runs once per scene.
 
@@ -60,7 +60,7 @@ The narrator's acted/spoke rule moved out of the system message for the same rea
 
 Two caveats worth knowing. Anthropic is **last** in savi's own chain and `profile: "fast"` sorts Groq/Cerebras ahead, so this pays off for a user whose *own* key tier is Anthropic — and the reordering itself pays off everywhere, because OpenAI caches the same prefix automatically.
 
-### The log is turned around for whoever is reading it (0.65.0)
+### The log is turned around for whoever is reading it 
 
 Every narrator line and every other character's gesture is written to the **learner**: "you" is the player, and a character is a name. That is right for the learner and wrong for the character reading the same text. Observed live in *The Fever in the Night*: Martín's own log read *"Martín sits up slightly, gripping **your** wrist"*, *"Rosa moves toward Martín, but **he** sits up"* — and then `<just_now>` said the player was asking *you* to help get someone to the car. A model told "you are Martín" while reading a log where Martín is "he" and "you" is somebody else resolved the contradiction the obvious way: it answered as the helper, and its gesture said so — *"reaches toward Martín's shoulder"*.
 
@@ -72,7 +72,7 @@ Two structural checks back it up. **A gesture that names its own actor anywhere*
 
 ## 2. Characters know only what they heard — and only if they were there
 
-**Presence (0.66.0).** Observed in *The Flooded Apartment*: the learner climbed to the third floor and the superintendent went on answering from the lobby — *"¡Espera! Cierra el agua…"*, gesture *"glances back up at the cascading water"*. Nothing tracked where anyone was. Every line went to every character on the `scene` channel, and any character could be named as a speaker on any turn.
+**Presence.** Observed in *The Flooded Apartment*: the learner climbed to the third floor and the superintendent went on answering from the lobby — *"¡Espera! Cierra el agua…"*, gesture *"glances back up at the cascading water"*. Nothing tracked where anyone was. Every line went to every character on the `scene` channel, and any character could be named as a speaker on any turn.
 
 `SceneState.present` is who is with the learner right now. The **narrator** is the only component that knows where people are, so it says: its reply carries `present` — everyone with the learner *after* this turn — and the prompt tells it who is here and who is elsewhere at the start of each turn. The **planner** says who is there at the opening (`brief.present`), so a cast member written to arrive later is in the cast and not in the room. Then the code holds the narrator to it:
 
@@ -273,7 +273,7 @@ The two halves are different kinds of thing on the wire — reviews carry lemmas
 | `goal` | the goal resolved, won or lost | **a pause.** The closing line finishes being spoken, then the banner: *see how it went*, *keep going*, *new scene*. Keep going is the re-plan — a **new goal** that follows from what just happened — and the learner takes that decision, not the loop |
 | `words` | the register is used up, goal still open | **silent.** Fresh beats and fresh words toward the **same goal**, re-planned in place behind the closing line; the goal is copied forward in code whatever the planner wrote, because a header that changes under a learner mid-errand is not something to leave to a prompt |
 
-A resolved goal briefly re-planned by itself (0.64.0 as first cut), on the reasoning that the loop should keep going. But a resolved goal is a *moment* — the last line is usually the one that says whether it worked — and taking the next step for the learner threw that away. Nothing is owed after a goal resolves, so there is nothing for the loop to be in a hurry about. `carryCoverage` keeps everything already produced and only ever widens the lexicon; there is no longer a `grow` flag because there is no longer a target to grow.
+A resolved goal briefly re-planned by itself (an earlier cut of this branch), on the reasoning that the loop should keep going. But a resolved goal is a *moment* — the last line is usually the one that says whether it worked — and taking the next step for the learner threw that away. Nothing is owed after a goal resolves, so there is nothing for the loop to be in a hurry about. `carryCoverage` keeps everything already produced and only ever widens the lexicon; there is no longer a `grow` flag because there is no longer a target to grow.
 
 Three things that used to end or steer a scene are gone, and the reasons are worth keeping:
 
