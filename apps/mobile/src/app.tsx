@@ -12,12 +12,7 @@ import { Network } from "@capacitor/network";
 import { cachedNativeFetch } from "./nativeFetch";
 import { sessionStorage } from "./sessionStorage";
 import { useEffect, useState } from "react";
-import {
-  backTarget,
-  getRoute,
-  goBack,
-  navigate,
-} from "../../../packages/ui/src/lib/navigation";
+import { installNativeBack } from "./nativeBack";
 import { configureHostAudio } from "../../../packages/ui/src/lib/audioSource";
 import { mobileAudio, mobileSidecar, libraryCache } from "./mediaCache";
 import { configureLibraryCache } from "../../../packages/ui/src/lib/driveLibrary";
@@ -103,17 +98,7 @@ function MobileApp() {
         window.dispatchEvent(new Event("online"));
       } else auth?.auth.stopAutoRefresh();
     });
-    const back = NativeApp.addListener("backButton", () => {
-      if (
-        !window.dispatchEvent(
-          new Event("savi:native-back", { cancelable: true }),
-        )
-      )
-        return;
-      if (backTarget(getRoute())) goBack();
-      else if (getRoute().page !== "relisten") navigate({ page: "relisten" });
-      else void NativeApp.minimizeApp();
-    });
+    const back = installNativeBack();
     void Network.getStatus().then(({ connected }) => setOffline(!connected));
     const net = Network.addListener("networkStatusChange", ({ connected }) => {
       setOffline(!connected);

@@ -13,6 +13,11 @@ appId: com.savilanguages.mobile.qa
     centerElement: true
     visibilityPercentage: 100
 - tapOn: "(?s)Review Antihero.*"
+- scrollUntilVisible:
+    element: "Show answer"
+    direction: DOWN
+    centerElement: true
+    visibilityPercentage: 100
 - tapOn: "Show answer"
 - scrollUntilVisible:
     element: "Other words I don’t know"
@@ -49,6 +54,6 @@ appId: com.savilanguages.mobile.qa
 - tapOn: "Regenerate explanation"
 - scrollUntilVisible:
     element: "Explanation updated.*"
-    direction: DOWN
+    direction: UP
     centerElement: true
 - takeScreenshot: teaching-preferences

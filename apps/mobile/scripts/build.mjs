@@ -8,10 +8,12 @@ const root = fileURLToPath(new URL("../../../", import.meta.url));
 const args = process.argv.slice(2),
   qa = args.includes("--qa");
 const target = args.find((a) => !a.startsWith("--")) ?? "all";
-if (!["ios", "android", "all"].includes(target))
+if (!["ios", "ios-device", "android", "all"].includes(target))
   throw Error(
-    "Usage: node apps/mobile/scripts/build.mjs [ios|android|all] [--qa]",
+    "Usage: node apps/mobile/scripts/build.mjs [ios|ios-device|android|all] [--qa]",
   );
+if (target === "ios-device" && !process.env.SAVI_DEVELOPMENT_TEAM)
+  throw Error("Set SAVI_DEVELOPMENT_TEAM to an existing Apple development team.");
 const mode = qa ? "qa" : "app",
   bundle = "com.savilanguages.mobile" + (qa ? ".qa" : "");
 const output = resolve(root, "artifacts/mobile", mode);
@@ -37,8 +39,9 @@ if (target === "android" || target === "all") {
     resolve(output, "Savi-" + mode + "-debug.apk"),
   );
 }
-if (target === "ios" || target === "all") {
-  const derived = resolve(root, ".test-runtime/native-" + mode);
+if (target === "ios" || target === "ios-device" || target === "all") {
+  const device = target === "ios-device";
+  const derived = resolve(root, ".test-runtime/native-" + (device ? (qa ? "qa-device" : "device") : mode));
   run("xcodebuild", [
     "-project",
     "apps/mobile/ios/App/App.xcodeproj",
@@ -47,17 +50,22 @@ if (target === "ios" || target === "all") {
     "-configuration",
     "Debug",
     "-sdk",
-    "iphonesimulator",
+    device ? "iphoneos" : "iphonesimulator",
     "-derivedDataPath",
     derived,
     "CODE_SIGNING_ALLOWED=YES",
-    "CODE_SIGN_IDENTITY=-",
+    ...(device ? ["CODE_SIGN_IDENTITY=Apple Development", "DEVELOPMENT_TEAM=" + env.SAVI_DEVELOPMENT_TEAM] : ["CODE_SIGN_IDENTITY=-"]),
     "PRODUCT_BUNDLE_IDENTIFIER=" + bundle,
     "SAVI_APP_NAME=" + (qa ? "Savi QA" : "Savi"),
     "SAVI_URL_SCHEME=" + (qa ? "savi-qa" : "savi"),
     "build",
   ]);
-  run("ditto", [
+  if (device) {
+    const payload = resolve(derived, "ipa/Payload");
+    mkdirSync(payload, { recursive: true });
+    run("ditto", [resolve(derived, "Build/Products/Debug-iphoneos/App.app"), resolve(payload, "Savi.app")]);
+    run("ditto", ["-c", "-k", "--keepParent", payload, resolve(output, "Savi-" + mode + "-development.ipa")]);
+  } else run("ditto", [
     "-c",
     "-k",
     "--keepParent",

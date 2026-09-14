@@ -1,7 +1,11 @@
 appId: com.savilanguages.mobile.qa
 ---
-- launchApp
-- tapOn: "reading"
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Open reading QA"
+    timeout: 30000
+- tapOn: "Open reading QA"
 - extendedWaitUntil:
     visible: "(?s).*雨上がりの散歩.*"
     timeout: 15000
@@ -20,8 +24,10 @@ appId: com.savilanguages.mobile.qa
     timeout: 10000
 - takeScreenshot: native-reading-sentence-end
 - tapOn: "Continue to next sentence"
-- assertVisible: "Pause"
-- tapOn: "Pause"
+- extendedWaitUntil:
+    visible: "0:07"
+    timeout: 10000
+- assertVisible: "Continue to next sentence"
 - tapOn: "Reader settings"
 - scrollUntilVisible:
     element: "Warm night colors"
@@ -30,3 +36,11 @@ appId: com.savilanguages.mobile.qa
 - tapOn: "Warm night colors"
 - tapOn: "Close Reader settings"
 - takeScreenshot: native-reading-night
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - tapOn: "Reader settings"
+      - pressKey: Back
+      - assertNotVisible: "Close Reader settings"
+      - assertVisible: "Continue to next sentence"

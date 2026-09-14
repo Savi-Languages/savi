@@ -3,5 +3,7 @@ import { configurePlaybackElement } from "../../../packages/ui/src/lib/playbackE
 import { nativeAudio } from "./nativeAudio";
 import "./style.css";
 configurePlaybackElement(nativeAudio);
+const { installNativeBack } = await import("./nativeBack");
+void installNativeBack();
 await import("../../web/qa/reading");
 export {};

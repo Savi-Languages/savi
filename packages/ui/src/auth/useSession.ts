@@ -20,8 +20,9 @@ export function useSession(client: SupabaseClient): {
   useEffect(() => {
     let active = true;
     setError(null);
-    client.auth.getSession().then(({ data }) => {
+    client.auth.getSession().then(({ data, error: restoreError }) => {
       if (!active) return;
+      if (restoreError) throw restoreError;
       setSession(data.session);
       setReady(true);
     }).catch(()=>{if(active){setError("Your saved sign-in could not be restored. Please retry.");setReady(true);}});

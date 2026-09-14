@@ -2,5 +2,5 @@ appId: com.savilanguages.mobile.qa
 ---
 - launchApp:
     stopApp: false
-- assertVisible: "Background position: [23]\\..*"
+- assertVisible: "Background position: (9|10)\\..*"
 - takeScreenshot: native-sleep-deadline

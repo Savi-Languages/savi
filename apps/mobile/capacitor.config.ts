@@ -6,6 +6,7 @@ const config: CapacitorConfig = {
       : "com.savilanguages.mobile",
   appName: process.env.VITE_SAVI_MOBILE_QA === "1" ? "Savi QA" : "Savi",
   loggingBehavior: "none",
+  backgroundColor: "#101318",
   webDir: "dist",
   // Ship bundled assets. Never a remote server URL or a desktop localhost API.
   ios: { contentInset: "never", preferredContentMode: "mobile" },

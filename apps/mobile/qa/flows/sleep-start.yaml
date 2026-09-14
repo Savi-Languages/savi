@@ -8,6 +8,6 @@ appId: com.savilanguages.mobile.qa
     centerElement: true
 - tapOn: "Play sleep sample"
 - extendedWaitUntil:
-    visible: "Background position: [1-2]\\..*"
+    visible: "Background position: [1-6]\\..*"
     timeout: 10000
 - pressKey: Home

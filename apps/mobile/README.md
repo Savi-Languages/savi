@@ -11,6 +11,7 @@ These are public client configuration; never put provider keys or a service-role
 key in the app. Cloud URL is fixed to `https://savi.tianxiaocao.com`.
 
 Requirements: Node 22+, pnpm, Xcode with iOS Simulator, Android SDK 36, JDK 21+.
+Runtime minimums: iOS15 and Android8.0 (API26).
 Set `JAVA_HOME` and `ANDROID_HOME` for your installation. On this Mac:
 
 ```sh
@@ -28,7 +29,8 @@ Normal app: `com.savilanguages.mobile`, **Savi**. QA app:
 `com.savilanguages.mobile.qa`, **Savi QA**. QA is compiled separately, uses
 synthetic local review data and spoken media, and never authenticates or writes
 the personal account. Its only public request is the read-only health check.
-Do not manually mix QA web assets with a normal native bundle ID.
+Normal auth uses `savi://`; QA uses `savi-qa://` so it cannot steal normal callbacks.
+Both native builds reject a mismatch between the synced bundle and app identity.
 
 ## Install
 
@@ -39,8 +41,11 @@ xcrun simctl install booted /absolute/path/App.app
 xcrun simctl launch booted com.savilanguages.mobile
 ```
 
-The iOS ZIP is for Simulator, not an iPhone IPA. Device distribution requires
-an Apple development team and provisioning; use the checked-in Xcode project.
+The iOS ZIP is for Simulator. To produce a development IPA using an existing
+team and provisioning profile, set `SAVI_DEVELOPMENT_TEAM` and run
+`node apps/mobile/scripts/build.mjs ios-device`. The script does not register
+devices, change provisioning or accept agreements. The existing profile must
+include the target phone; a successful signature alone does not establish that.
 No store signing or publishing is automated. Android APKs use the local debug
 certificate, suitable for development installs rather than a store release.
 
