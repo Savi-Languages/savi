@@ -33,7 +33,7 @@ export function readingTokens(
   words: ReadingWord[] | undefined,
   evidence: ReadingToken[] | undefined,
 ): ReadingToken[] {
-  if (evidence?.map((t) => t.text).join("") === text) {
+  if (evidence?.some((t) => t.lemma) && evidence.map((t) => t.text).join("") === text) {
     let wordCursor = 0;
     const spans = (words ?? []).flatMap((word) => {
       const start = text.indexOf(word.text, wordCursor);
