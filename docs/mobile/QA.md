@@ -167,3 +167,24 @@ checks a 12.5-second initial seek, stopping at 14.5 seconds, a second seek to
 It failed on the old engine (`/tmp/savi-native-cmaf-baseline.log`) and passed on
 Media3 (`/tmp/savi-native-cmaf-media3.log`). Unfragmented imported audio and the
 native reader/study flow also passed (`/tmp/savi-native-media3-regression.log`).
+
+Final functional build `fdf1e144` passed Android fragmented playback, timed clips
+and reader/study (3/3 flows), plus 12-second background clip and ~10-second sleep
+(`/tmp/savi-native-media3-final.log`, `/tmp/savi-native-media3-background.log`).
+iOS fragmented playback and reader/study passed 2/2
+(`/tmp/savi-native-cmaf-ios-final.log`). Android four JVM tests and lint pass;
+13 native TypeScript tests and the integrated Reading repository/browser retry
+regressions pass (6 + 6). The normal Android/iOS builds, both QA builds and the
+existing-profile development IPA were regenerated; strict IPA app signature
+verification passes. The local artifact manifest records their hashes and source.
+
+The original downloaded Android recording also passed a direct native-engine
+probe from the Library screen, outside the learning-event-producing player view:
+50.002-second duration, initial position 12.500, stop at 14.665, second seek
+25.500, stop at 27.642. Native state reported playback; this is emulator engine
+verification, not physical-speaker acceptance. The probe made no network
+requests and left the learning-event queue at zero. The file's decoded PCM was
+independently verified nonsilent above. iOS downloaded and loaded the current
+real episode and transcript without error; sign-in survived replacement builds
+on both platforms. The updated Reading unavailable state was visually checked
+on signed-in iOS. Production Reading sync still requires the separate rollout.
