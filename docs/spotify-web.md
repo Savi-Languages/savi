@@ -29,6 +29,47 @@ A read-only Claude CLI critique identified footer/media transition skew, multipl
 - Netflix capture initially failed while writing its sidecar. Raw segments and the prior app bundle were backed up before replacement. A retry on the updated app produced the episode audio and sidecar; Netflix playback and capture were restored, with an advancing on-disk WAV confirmed. The original backup remains available for recovery.
 - The extension artifact is prepared at the companion checkout's `extension/.output/chrome-mv3-dev`. It has **not** been loaded into the user's installed extension. Edge extension-management access was rejected by browser security policy; updating/reloading the existing installation requires the user's folder location and manual reload.
 
-### Acceptance still blocked
+## September 14 implementation and verification update
 
-Spotify is signed out in Edge. The user must finish signing in and reload the prepared extension before real track/podcast playback, native text delivery, captured Spotify audio, source reopening and saved-item review can be accepted. The PRs remain draft. DOM/media guards intentionally disable unsupported clock topologies; fixture success is not evidence that the current Spotify player exposes a usable local media element. Missing provider text has an explicit user-import/text-only fallback; automatic speech transcription is not implemented.
+The user signed in to Spotify and the extension build was installed into the
+existing Edge installation, preserving its key, version and permissions. Previous
+artifacts are retained as rollback backups. Live podcast audio was captured,
+saved into the normal Savi library and played back; live English translations
+were also verified. The earlier sign-in and installation blockers are resolved.
+
+The companion extension now integrates dictionary lookup into native transcript
+text, adds English beneath each line, follows timed text and offers a compact
+caption when native text is out of view. The menu has a minimize control, larger
+subtitle text and no duplicate word strip. Hover pause targets actual text only.
+The shared dictionary popup leaves neighboring rows accessible on Spotify and
+video sites including Netflix; its gap does not intercept mouse events.
+
+Automatic recording follows the existing settings and a verified local playback
+clock. A missing provider transcript can fall back to the matching episode's
+native timestamp groups. Groups retain their displayed boundaries; individual
+sentences do not acquire guessed timestamps. The final group without a known end
+is excluded from timed capture text. The recorded audio uses the existing media
+segments, save flow, account and library.
+
+Latest extension validation: 687 feature-branch tests and TypeScript pass.
+The combined installed rollout, which also preserves separate Netflix hover
+positioning/prefetch fixes, passes 700 tests, TypeScript and the production build.
+Isolated rendered checks cover bilingual text, dictionary lookup, minimize,
+caption fallback and the larger pointer-transparent hover gap.
+
+### Remaining live acceptance
+
+- Verify automatic capture after reloading the latest extension build.
+- Verify recording episode A, switching directly to B, saving A and automatically
+  starting B with B's transcript and source identity.
+- Verify native grouped highlight/scroll and direct neighboring-word hovering on
+  the updated live Spotify and Netflix tabs.
+- Authenticated production web review remains unverified; the earlier fixture
+  checks used synthetic review data.
+
+Browser security policy prevents agent access to extension management; the user
+performs the extension reload. The PRs remain draft while these live checks are
+outstanding. Automatic speech transcription is not implemented.
+
+Companion PRs: [Savi app #59](https://github.com/Savi-Languages/savi/pull/59) and
+[extension #38](https://github.com/Savi-Languages/asbplayer/pull/38).
