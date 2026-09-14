@@ -8,6 +8,7 @@ vi.mock('../lib/instances', () => ({ daemonApi:{baseUrl:'http://daemon',token:'t
 vi.mock('../lib/immersion', () => ({ immersionLibrary: mocks.library }));
 vi.mock('../lib/watchReview', async original => ({ ...(await original<typeof import('../lib/watchReview')>()), watchReviewRequest: mocks.request, reviewAudio: mocks.reviewAudio }));
 vi.mock('../lib/reviewCard', async original => ({ ...(await original<typeof import('../lib/reviewCard')>()), loadReviewCard: async () => ({ html:'',source:'savi',enriched:false,media:{} }) }));
+vi.mock('./EpisodeDiscoveryPanel', () => ({ default: () => null }));
 import WatchingReview from './WatchingReview';
 const first = { id: 'first', focus: 'First moment', lang: 'ja', episodeId: 'ep10', show: 'Trillion Game', episodeTitle: 'Episode 10', lineStartMs: 0, lineEndMs: 1000, lineText: 'こんにちは', meaning: 'Hello', reason: 'Practice', kind: 'learn', createdAtMs: 1, dueAtMs: 1, dismissed: false, state: 'scheduled' };
 const second = { ...first, id: 'second', focus: 'Second moment', lineStartMs: 2000, dueAtMs: 1 };

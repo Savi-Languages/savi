@@ -15,6 +15,8 @@ import type { NetflixPreviewRow } from '../../../packages/ui/src/lib/netflixPrev
 
 const line = '弁護士の信用と秩序を\n著しく低下させたんだぞ';
 const base: WatchReviewItem = { id:'sample-1', lang:'ja', episodeId:'sample-ep2', show:'Antihero', episodeTitle:'S01E02 Episode 2', lineStartMs:852000, lineEndMs:857000, lineText:line, focus:'著しい', meaning:'Marked, striking, considerable; here, significantly undermining trust and order.', reason:'A useful expression in the dialogue you paused over.', kind:'hover', createdAtMs:1, dueAtMs:1, dismissed:false, state:'scheduled', context:['君たちのしたことは', line, '…ですよね？'] };
+let discoveriesEnabled=false;
+let discoveryUsed=0;
 let items = [base, {...base,id:'sample-2',focus:'秩序'}, {...base,id:'sample-long',episodeId:'sample-long-episode',show:'A show with a very long title that should still fit on a small phone',episodeTitle:'The unexpectedly long episode title — an investigation with many questions', focus:'国際連合教育科学文化機関'}];
 const canvas = document.createElement('canvas'); canvas.width=1600;canvas.height=900;
 const ctx=canvas.getContext('2d')!;ctx.fillStyle='#254653';ctx.fillRect(0,0,1600,900);ctx.fillStyle='#d8ecf4';ctx.font='64px sans-serif';ctx.fillText('Sample scene · mobile layout test',100,450);
@@ -33,9 +35,20 @@ const sampleFetch:typeof fetch=async(input,init)=>{
   const path=new URL(String(input),location.origin).pathname;
   const body=typeof init?.body==='string'?JSON.parse(init.body):{};
   if(path==='/v2/settings')return respond({settings:{saviDailyAdmissions:{value:20},saviRecordedHistoryComplete:{value:true},mediaIdentity:{value:{[identityKey]:{schema:1,source:'sample-targets',identity}}}}});
+  if(path==='/v2/settings/saviEpisodeDiscoveries')discoveriesEnabled=body.value;
   if(path.startsWith('/v2/settings/'))return respond({value:body.value,updatedAtMs:body.updatedAtMs});
-  if(path==='/v2/episodes')return respond({episodes:[]}); // Exercise the honest unavailable-audio state.
+  if(path==='/v2/episodes')return respond({episodes:new URLSearchParams(location.search).has('discover')?[{id:'sample-ep2',title:'S01E02 Episode 2',lang:'ja',lineCount:1,durationMs:5000,takeCount:1,show:'Antihero',createdAtMs:1}]:[]}); // Exercise the honest unavailable-audio state.
   if(path==='/v2/episodes/1/1/2/targets')return respond({profileHash:'sample',deckVersion:'1',source:'rules',generatedAtMs:1,retryAfterMs:null,timing:'approximate-provider-cues',targets:[{lemma:'著しい',reading:'いちじるしい',gloss:'striking; remarkable; considerable',reason:'A useful formal expression in this episode.',count:2,firstAtMs:852000,firstCueIndex:1,exampleCue:line,band:1,recall:0,score:1,episodesAway:0}]});
+  if(path==='/v2/episodes/sample-ep2')return respond({lines:[{startMs:0,endMs:5000,sourceStartMs:852000,text:line}]});
+  if(path==='/v2/episodes/sample-ep2/subtitles')return new Response('1\n00:14:12,000 --> 00:14:17,000\n'+line+'\n');
+  if(path==='/v2/watch-review/discover'){
+    if(init?.method==='POST'){
+      await new Promise(resolve=>setTimeout(resolve,2500));discoveryUsed=1;
+      items.push({...base,id:'discovery-sample',kind:'discovery',focus:'信用'});
+      return respond({status:'complete',added:1,summary:'One useful gap found; no need to fill the allowance.',picks:[{id:'discovery-sample',rank:1,focus:'信用',reason:'Useful when discussing trust in people and institutions.',frequency:[{lemma:'信用',episodeCount:3,priorExposureDays:2,dictionary:{common:true,newspaperRankBand:[1001,1500]}}]}]});
+    }
+    return respond({enabled:discoveriesEnabled,used:discoveryUsed,limit:10,remaining:10-discoveryUsed,resetsAtMs:Date.now()+86400000});
+  }
   if(path==='/v2/watch-review')return respond({items,savePausedHovers:true});
   if(path.endsWith('/screenshot'))return respond({dataUrl:shot});
   if(path==='/v2/review/card'){

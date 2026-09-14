@@ -110,3 +110,11 @@ fn commonness_key(entry: &jmdict::Entry, term: &str) -> (bool, bool, u32) {
         || entry.reading_elements().next().map(|r| r.text) == Some(term);
     (!common, !primary, bucket)
 }
+
+/// Verified matched-spelling evidence, not a spoken-frequency estimate.
+pub fn frequency_evidence(term: &str) -> serde_json::Value {
+    let best = index().get(term).and_then(|entries| entries.iter().min_by_key(|e| commonness_key(e, term)));
+    let Some(entry) = best else { return serde_json::json!({"source":"JMdict","available":false}); };
+    let (not_common, _, bucket) = commonness_key(entry, term);
+    serde_json::json!({"source":"JMdict priority tags","sourceUrl":"https://www.edrdg.org/wiki/JMdict-EDICT_Dictionary_Project.html","common":!not_common,"newspaperRankBand":if bucket==u32::MAX {None}else{Some([(bucket-1)*500+1,bucket*500])},"limitation":"Rough matched-spelling commonness; newspaper band is not spoken or sense-specific frequency."})
+}

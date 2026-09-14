@@ -33,8 +33,8 @@ test('episode review works with touch, expanded details and saved preferences',a
   await expect(page.getByRole('button',{name:/Review Antihero/})).toBeVisible();
   await checkLayout(page,info,'episodes');
   await activate(page.getByText('Review preferences',{exact:true}),info);
-  await page.getByLabel('New items per day').selectOption('10');
-  await expect(page.getByLabel('New items per day')).toHaveValue('10');
+  await page.getByLabel('New hover items per day').selectOption('10');
+  await expect(page.getByLabel('New hover items per day')).toHaveValue('10');
   await checkLayout(page,info,'preferences');
   await activate(page.getByRole('button',{name:/Review Antihero/}),info);
   await expect(page.getByRole('button',{name:'I already know this'})).toBeVisible();
@@ -163,4 +163,18 @@ test('remembered cards stay out of episode review until their due time',async({p
   await checkLayout(page,info,'waiting-until-due');
   await page.clock.fastForward(615000);
   await expect(page.getByRole('button',{name:/Review Antihero/})).toBeEnabled();
+});
+
+
+test('extra discoveries show opt-in, pending and ranked source evidence',async({page},info)=>{
+  await page.goto('/qa/?discover=1');
+  await page.getByRole('checkbox',{name:/Find extra words when I open/}).check();
+  await expect(page.getByText(/AI is comparing the episode/)).toBeVisible();
+  await checkLayout(page,info,'discovering');
+  await expect(page.getByText('1 extra item saved')).toBeVisible();
+  await activate(page.getByText('See ranked picks and frequency evidence'),info);
+  await expect(page.getByText('1. 信用',{exact:true})).toBeVisible();
+  await expect(page.getByText(/Newspaper rank band 1001–1500/)).toBeVisible();
+  await page.getByText('1. 信用',{exact:true}).scrollIntoViewIfNeeded();
+  await checkLayout(page,info,'discovered');
 });

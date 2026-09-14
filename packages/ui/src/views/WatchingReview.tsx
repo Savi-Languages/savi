@@ -1,3 +1,4 @@
+import EpisodeDiscoveryPanel from './EpisodeDiscoveryPanel';
 import ReviewSentence from './ReviewSentence';
 import ReviewTargetPicker from './ReviewTargetPicker';
 import ReviewCardDetails, { CardDisplayOptions } from "./ReviewCardDetails";
@@ -160,7 +161,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   // Keep explicit knowledge across episode sessions, including repeated targets.
   const knownFocuses = new Set(items.filter(i => i.lang === lang && i.feedback === "already_known").map(i => i.focus.trim()).filter(Boolean));
   const savedItems = items.filter(i => i.lang === lang && !i.dismissed && i.feedback !== "already_known" && !knownFocuses.has(i.focus.trim()));
-  const ready = (i: WatchReviewItem) => (i.state ?? "scheduled") !== "scheduled" || i.dueAtMs <= now;
+  const ready = (i: WatchReviewItem) => i.kind === "discovery" ? i.state === "scheduled" && i.dueAtMs <= now : (i.state ?? "scheduled") !== "scheduled" || i.dueAtMs <= now;
   const filteredItems = savedItems.filter(ready);
   const remaining = session?.lang === lang
     ? session.ids.filter(id => !completed.includes(id) && filteredItems.some(i => i.id === id))
@@ -443,6 +444,8 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       )}
 
       {!session ? (
+        <>
+        {lang === "ja" && <EpisodeDiscoveryPanel episodes={recordedEpisodes} items={items} onAdded={() => void load(true)} />}
         <section aria-label="Episodes" className="flex flex-col gap-4">
           <div className="flex items-center justify-between gap-3">
             <p className="text-sm text-muted">{groupedItems.reduce((n, show) => n + show.episodes.length, 0)} episodes · {filteredItems.length} items ready</p>
@@ -478,6 +481,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
             </div>
           ))}
         </section>
+        </>
       ) : (
       <section ref={practicePanel} className="scroll-mt-4 overflow-hidden rounded-2xl border border-border bg-surface shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-surface-2 px-5 py-4">
@@ -499,7 +503,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2 text-xs font-medium">
                 <span className="rounded-full bg-accent-dim px-3 py-1 text-accent">
-                  {item.kind === "hover"
+                  {item.kind === "discovery" ? "AI discovery" : item.kind === "hover"
                     ? "Paused moment"
                     : item.kind === "refresh"
                       ? "Brush up"
@@ -659,11 +663,11 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         <div className="flex flex-col gap-6 border-t border-border p-5">
           <label className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <span>
-              <strong className="block text-sm">New items per day</strong>
-              <span className="text-xs text-muted">How many AI picks may enter your queue each day</span>
+              <strong className="block text-sm">New hover items per day</strong>
+              <span className="text-xs text-muted">Up to 20 hover picks, plus a separate allowance of 10 episode discoveries</span>
             </span>
             <select
-              aria-label="New items per day"
+              aria-label="New hover items per day"
               className={`savi-select ${secondaryButton}`}
               style={{ fontSize: '1rem' }}
               value={dailyLimit}

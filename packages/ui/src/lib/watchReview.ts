@@ -14,7 +14,7 @@ export interface WatchReviewItem {
   focus: string;
   meaning: string;
   reason: string;
-  kind: "learn" | "refresh" | "hover" | "bookmark";
+  kind: "learn" | "refresh" | "hover" | "bookmark" | "discovery";
   feedback?: "already_known" | "too_hard" | "interesting" | null;
   state?: "scheduled" | "candidate" | "bookmark";
   learningKind?: "vocabulary" | "listening";

@@ -34,6 +34,7 @@ pub mod targets;
 pub mod watch_review;
 pub mod scene_coach;
 pub mod watch_selection;
+pub mod watch_discovery;
 mod target_dictionary;
 
 use std::sync::Arc;
@@ -103,6 +104,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // daemon's `/v2/health`).
         .route("/v2/health", get(routes::health))
         .route("/v2/watch-review", get(watch_review::list).post(watch_review::save))
+        .route("/v2/watch-review/discover", get(watch_discovery::status).post(watch_discovery::discover))
         .route("/v2/watch-review/scene", post(scene_coach::coach))
         .route("/v2/watch-review/knowledge", get(watch_selection::get_knowledge_status).put(watch_selection::put_knowledge))
         .route("/v2/watch-review/{id}", put(watch_review::rate))

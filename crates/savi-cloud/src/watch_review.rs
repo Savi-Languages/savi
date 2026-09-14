@@ -431,7 +431,8 @@ pub fn check_admission(
     action: &WatchAction,
     daily_limit: usize,
 ) -> Result<(), &'static str> {
-    if action.action != "admit" {
+    let discovery = items.iter().any(|i|i.id==action.item_id && i.kind=="discovery");
+    if action.action != "admit" && !(discovery && matches!(action.action.as_str(),"episode_good"|"episode_again")) {
         return Ok(());
     }
     if items
@@ -468,19 +469,15 @@ pub fn check_admission(
         }
     }
     let start = action.at_ms.div_euclid(86_400_000) * 86_400_000;
-    let admissions = actions
-        .iter()
-        .filter(|a| a.action == "admit" && a.at_ms >= start)
-        .count();
-    let due = items
-        .iter()
-        .filter(|i| i.state == "scheduled" && !i.dismissed && i.due_at_ms <= action.at_ms)
-        .count();
-    if admissions >= daily_limit {
-        return Err("Daily admission limit reached. This moment remains saved for later (budget resets at 00:00 UTC).");
-    }
-    if due >= 20 {
-        return Err("Review some of your 20 due moments before adding more.");
+    let admissions = actions.iter().filter(|a| {
+        (a.action == "admit" || (discovery && matches!(a.action.as_str(),"episode_good"|"episode_again") && items.iter().any(|i|i.id==a.item_id && i.admitted_at_ms==Some(a.at_ms)))) && a.at_ms >= start && a.at_ms < start + 86_400_000
+            && items.iter().any(|i|i.id==a.item_id && (i.kind=="discovery")==discovery)
+    }).count();
+    // Discovery candidates cannot bypass their automatic allowance through an
+    // episode grade. Existing scheduled reviews are handled above and are free.
+    let limit = if discovery { 10 } else { daily_limit.min(20) };
+    if admissions >= limit {
+        return Err(if discovery { "Today's 10 extra discoveries are already admitted (resets at 00:00 UTC)." } else { "Daily hover admission limit reached. This moment remains saved for later (resets at 00:00 UTC)." });
     }
     Ok(())
 }

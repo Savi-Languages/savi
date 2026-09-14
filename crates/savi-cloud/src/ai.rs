@@ -852,6 +852,7 @@ pub struct FakeLlm {
     chat_truncated: std::collections::HashSet<String>,
     deepl: std::collections::HashMap<String, Result<(String, Option<String>), u16>>,
     chat_log: std::sync::Mutex<Vec<String>>,
+    chat_inputs: std::sync::Mutex<Vec<Vec<ChatMessage>>>,
     deepl_log: std::sync::Mutex<Vec<String>>,
     /// The `context` argument of each `translate` call, in order (proves the
     /// request's context reaches DeepL).
@@ -889,6 +890,8 @@ impl FakeLlm {
         self.chat_log.lock().unwrap().clone()
     }
 
+    pub fn chat_inputs(&self) -> Vec<Vec<ChatMessage>> { self.chat_inputs.lock().unwrap().clone() }
+
     /// DeepL keys in the order `translate` was called.
     pub fn deepl_calls(&self) -> Vec<String> {
         self.deepl_log.lock().unwrap().clone()
@@ -901,8 +904,9 @@ impl FakeLlm {
 }
 
 impl LlmTransport for FakeLlm {
-    fn chat(&self, p: &ChatProvider, _messages: &[ChatMessage], _max_tokens: u32) -> Result<Completion, LlmError> {
+    fn chat(&self, p: &ChatProvider, messages: &[ChatMessage], _max_tokens: u32) -> Result<Completion, LlmError> {
         self.chat_log.lock().unwrap().push(p.name.clone());
+        self.chat_inputs.lock().unwrap().push(messages.to_vec());
         match self.chat.get(&p.name) {
             Some(Ok(t)) => Ok(Completion {
                 text: t.clone(),
@@ -1347,4 +1351,9 @@ fn strong_learning_chat(ai:&AiState,messages:&[ChatMessage],max_tokens:u32,prefi
         }
     }
     None
+}
+
+/// Whole-episode discovery produces a bounded ranked set, using strong providers.
+pub fn select_episode_discoveries(ai:&AiState,messages:&[ChatMessage])->Option<ChatResponse> {
+    strong_learning_chat(ai,messages,8192,"episode-discovery")
 }

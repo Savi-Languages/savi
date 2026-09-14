@@ -3708,6 +3708,18 @@ async fn subtitles_route_serves_the_raw_track() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
+#[tokio::test]
+async fn subtitles_route_reads_the_same_finalized_library_source_as_audio() {
+    let primary=test_env();let secondary=test_env();
+    seed_synced_episode(&secondary,"netflix:secondary","secondary_cap","Shared","Ep1");
+    std::fs::write(primary.state.config.library_dir.join(".library-sources.json"),serde_json::to_vec(&vec![&secondary.state.config.library_dir]).unwrap()).unwrap();
+    let response=build_router(primary.state.clone()).oneshot(get("/v2/episodes/Shared%2FEp1/subtitles")).await.unwrap();
+    assert_eq!(response.status(),StatusCode::OK);
+    let body=response.into_body().collect().await.unwrap().to_bytes();
+    assert!(String::from_utf8_lossy(&body).contains("hi"));
+    assert!(!primary.state.config.library_dir.join(".episodes/secondary_cap").exists());
+}
+
 /// A fully-enabled multi-take store IS reclaimed by the sync ack (0.44.8).
 ///
 /// The deliverable in Drive is rebuilt from the enabled takes, so it already

@@ -1370,7 +1370,11 @@ async fn get_subtitles(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
-    let store = find_store(&state, &id)?;
+    if !valid_id(&id) { return Err(ApiError::bad_request("invalid episode id")); }
+    let root = library_sources::root_for(&state.config.library_dir, &id);
+    let store = episode_store::EpisodeStore::find_by_library_id(&root, &id)
+        .map_err(|_| ApiError::not_found("Full subtitles are unavailable for this recording"))?
+        .ok_or_else(|| ApiError::not_found("Full subtitles are unavailable for this recording"))?;
     let bytes = std::fs::read(store.subtitles_path())
         .map_err(|_| ApiError::not_found(format!("subtitles for '{id}' not found")))?;
     Ok(([(axum::http::header::CONTENT_TYPE, "text/plain; charset=utf-8")], bytes).into_response())
