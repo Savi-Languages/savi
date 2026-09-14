@@ -1,0 +1,35 @@
+appId: com.savilanguages.mobile.qa
+---
+- launchApp
+- tapOn: "native"
+- tapOn: "Reset synthetic review"
+- tapOn: "review"
+- assertVisible: "Review by episode"
+- scrollUntilVisible:
+    element: "(?s)Review Antihero.*"
+    direction: DOWN
+- tapOn: "(?s)Review Antihero.*"
+- assertVisible: "I already know this"
+- tapOn: "Show answer"
+- scrollUntilVisible:
+    element: "Generate AI details"
+    direction: DOWN
+- tapOn: "Generate AI details"
+- extendedWaitUntil:
+    visible: "Dictionary readings and kanji.*"
+    timeout: 15000
+- scrollUntilVisible:
+    element: "Look up 秩序"
+    direction: UP
+- tapOn: "Look up 秩序"
+- assertVisible: "order.*"
+- scrollUntilVisible:
+    element: "Close word definition"
+    direction: UP
+- tapOn: "Close word definition"
+- scrollUntilVisible:
+    element: "I already know this"
+    direction: UP
+- tapOn: "I already know this"
+- assertVisible: "秩序"
+- takeScreenshot: review-known

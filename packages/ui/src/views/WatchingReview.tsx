@@ -1,3 +1,4 @@
+import { createPlaybackAudio, disposePlaybackAudio } from "../lib/playbackElement";
 import EpisodeDiscoveryPanel from './EpisodeDiscoveryPanel';
 import ReviewSentence from './ReviewSentence';
 import ReviewTargetPicker from './ReviewTargetPicker';
@@ -123,7 +124,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
     return () => {
       alive.current = false;
       requestGeneration.current++;
-      player.current?.pause();
+      disposePlaybackAudio(player.current);
       audioRevoke.current?.();
     };
   }, []);
@@ -237,10 +238,10 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         );
         return;
       }
-      player.current?.pause();
+      disposePlaybackAudio(player.current);
       audioRevoke.current?.();
       audioRevoke.current = clip.revoke;
-      const audio = new Audio(clip.url);
+      const audio = createPlaybackAudio(clip.url,{startMs:clip.startMs,endMs:clip.endMs});
       player.current = audio;
       const active = () => alive.current && generation === playGeneration.current;
       audio.addEventListener("playing", () => { if (active()) setAudioState("playing"); });
@@ -461,7 +462,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
             <div key={show.show} className="overflow-hidden rounded-2xl border border-border bg-surface">
               <div className="flex items-center justify-between gap-3 bg-surface-2 px-5 py-4">
                 <h2 className="font-semibold">{show.show}</h2>
-                <span className="text-sm text-muted">{show.episodes.length} {show.episodes.length === 1 ? "episode" : "episodes"}</span>
+                <span className="shrink-0 whitespace-nowrap text-sm text-muted">{show.episodes.length} {show.episodes.length === 1 ? "episode" : "episodes"}</span>
               </div>
               <div className="divide-y divide-border">
                 {show.episodes.map(episode => (

@@ -34,12 +34,12 @@ export class PlaybackPositions {
   private readonly storage: PositionStore | null;
 
   // Pass `null` to disable persistence; omit to use localStorage.
-  constructor(storage?: PositionStore | null) {
+  constructor(storage?: PositionStore | null, private readonly account?: () => string | null) {
     this.storage = storage === undefined ? defaultStorage() : storage;
   }
 
   private key(episodeId: string): string {
-    return KEY_PREFIX + episodeId;
+    return KEY_PREFIX + (this.account ? encodeURIComponent(this.account() ?? "signed-out") + ":" : "") + episodeId;
   }
 
   /** Persist a position. Positions below {@link MIN_RESUME_MS} clear any stored

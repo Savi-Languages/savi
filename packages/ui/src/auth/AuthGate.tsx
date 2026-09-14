@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { Session, SupabaseClient } from "@supabase/supabase-js";
 import { loadAudioSync } from "../lib/audioSyncSettings";
 import { loadCaptureConsent, resetCaptureConsent, useConsentState } from "../lib/captureConsent";
@@ -23,12 +23,14 @@ interface Props {
  * hosts, so the auth structure is never duplicated per platform.
  */
 export default function AuthGate({ client, signedIn }: Props) {
-  const { session, ready } = useSession(client);
+  const { session, ready, error, retry } = useSession(client);
   const consent = useConsentState();
+  const [configuredAccount,setConfiguredAccount] = useState<string|null>(null);
 
   useEffect(() => {
     const token = session?.access_token ?? "";
     api.setToken(token);
+    setConfiguredAccount(session?.user.id ?? "");
     if (!token) {
       // Signing out clears the record so the next account is asked on its own
       // terms rather than inheriting this one's answer.
@@ -46,11 +48,12 @@ export default function AuthGate({ client, signedIn }: Props) {
       // Play-time condensation toggle (skip gaps between dialogue).
       void loadCondensedPlayback(api);
       // Whether this account has been told what Savi listens to (SV-37).
-      void loadCaptureConsent(api);
+      if (configuredAccount !== session?.user.id) void loadCaptureConsent(api);
     }
   }, [session]);
 
-  if (!ready) {
+  if(error) return <div className="auth"><p role="alert">{error}</p><button onClick={retry}>Retry sign-in</button></div>;
+  if (!ready || (session && configuredAccount !== session.user.id)) {
     return (
       <div className="auth">
         <p className="auth-sub">Loading…</p>

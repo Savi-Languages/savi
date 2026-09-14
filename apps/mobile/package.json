@@ -1,0 +1,6 @@
+{
+  "name":"@savi/mobile","private":true,"version":"0.59.1","type":"module",
+  "scripts":{"dev":"vite --host 127.0.0.1 --port 5196","build":"tsc --noEmit && vite build","sync":"pnpm build && cap sync","ios":"cap open ios","android":"cap open android","test":"vitest run","typecheck":"tsc --noEmit"},
+  "dependencies":{"@savi/ui":"workspace:*","react":"^19.1.0","react-dom":"^19.1.0","@capacitor/core":"^8.0.0","@capacitor/ios":"^8.0.0","@capacitor/android":"^8.0.0","@capacitor/app":"^8.0.0","@capacitor/browser":"^8.0.0","@capacitor/keyboard":"^8.0.0","@capacitor/network":"^8.0.0","@capacitor/preferences":"^8.0.0","@capacitor/filesystem":"^8.0.0","@capacitor/file-transfer":"^2.0.0"},
+  "devDependencies":{"@capacitor/cli":"^8.0.0","@tailwindcss/vite":"^4.3.0","@types/react":"^19.1.8","@types/react-dom":"^19.1.6","@vitejs/plugin-react":"^4.6.0","tailwindcss":"^4.3.0","typescript":"~5.8.3","vite":"^7.0.4","vitest":"^3.2.4"}
+}

@@ -9,6 +9,7 @@ import DriveSyncSection from "./DriveSyncSection";
 import PageHeader from "./PageHeader";
 
 interface Props {
+  mobile?: boolean;
   /** When provided (the web/desktop hosts pass it), render a sign-out action. */
   onSignOut?(): void;
   /** Open a URL in the system browser (Drive OAuth consent). Desktop passes the
@@ -29,8 +30,9 @@ const DEFAULT_GLOSS_THRESHOLD = 0.8;
 // auto-configures its daemon at boot, web has no daemon yet, and a hand-edited
 // token was a foot-gun. DriveSyncSection is reused verbatim; it brings its own
 // styles.css classes.
-export default function SettingsPage({ onSignOut, openExternal }: Props) {
+export default function SettingsPage({ onSignOut, openExternal, mobile }: Props) {
   const [queued, setQueued] = useState(0);
+  const [retained, setRetained] = useState(0);
   const [status, setStatus] = useState<string | null>(null);
   const [glossThreshold, setGlossThreshold] = useState(DEFAULT_GLOSS_THRESHOLD);
   const [deliberateApps, setDeliberateApps] = useState("");
@@ -43,6 +45,7 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
 
   useEffect(() => {
     void queue.count().then(setQueued);
+    void queue.retainedCount().then(setRetained);
     // Roaming SV-20 gloss threshold (LWW KV) — best-effort read.
     api
       .getSettings()
@@ -150,6 +153,7 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
         </p>
       </section>
 
+      {!mobile && (
       <section className="flex flex-col gap-2 rounded-card border border-border bg-surface p-4">
         <label htmlFor="savi-deliberate-apps" className="text-sm font-medium">
           Apps that count as deliberate practice
@@ -191,9 +195,12 @@ export default function SettingsPage({ onSignOut, openExternal }: Props) {
           }}
         />
       </section>
+      )}
+      {mobile && <section className="rounded-card border border-border bg-surface p-4 space-y-2"><h2 className="font-medium">Savi on your phone</h2><p>Your account, knowledge, history, and synced recordings are shared with desktop Savi.</p><p>Capture streaming playback and refresh Anki evidence on your computer. Sync recordings in desktop settings to listen here. Phones do not record other apps or connect to AnkiConnect.</p><p>Played recordings are cached on this device. The operating system may reclaim cached files; reconnect to download them again.</p></section>}
 
       <section className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-border bg-surface p-4">
         <span className="text-[15px]">
+          {retained > 0 && <span className="block text-sm">{retained} older or other-account events remain safely stored on this device. Their ownership must be established before syncing.</span>}
           {queued} event{queued === 1 ? "" : "s"} queued offline
         </span>
         <button

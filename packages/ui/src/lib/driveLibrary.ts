@@ -90,9 +90,23 @@ export function assembleDriveEpisodes(files: DriveFile[]): DriveEpisode[] {
   return episodes;
 }
 
+let hostCache: { scope():string; read(scope:string):Promise<DriveEpisode[]>; write(episodes:DriveEpisode[],scope:string):Promise<void> } | null = null;
+export function configureLibraryCache(cache:typeof hostCache):void {hostCache=cache;}
 /** Fetch + assemble in one call. */
 export async function loadDriveLibrary(drive: Pick<DriveClient, "listSaviFiles">): Promise<DriveEpisode[]> {
-  return assembleDriveEpisodes(await drive.listSaviFiles());
+  const cache=hostCache;
+  const scope=cache?.scope();
+  try {
+    const episodes=assembleDriveEpisodes(await drive.listSaviFiles());
+    if(cache && scope) await cache.write(episodes,scope);
+    return episodes;
+  } catch(error) {
+    // Auth and permission failures must never reveal a previous account's cache.
+    if(cache && scope && cache.scope()===scope && !(error && typeof error === 'object' && 'status' in error && [401,403].includes(Number(error.status)))) {
+      const cached=await cache.read(scope); if(cached.length) return cached;
+    }
+    throw error;
+  }
 }
 
 /** A library item — an EpisodeSummary tagged with where its audio lives. The

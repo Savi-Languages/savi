@@ -52,6 +52,7 @@ export type QueuedEventKind = keyof QueuePayloadMap;
 export type QueuedEvent = {
   [K in QueuedEventKind]: {
     id: string;
+    account?: string;
     ts: number;
     kind: K;
     payload: QueuePayloadMap[K];
@@ -202,14 +203,17 @@ export interface DrainResult {
 export class OfflineQueue {
   private draining = false;
 
-  constructor(private readonly store: QueueStore) {}
+  constructor(private readonly store: QueueStore, private readonly account?: () => string | null) {}
 
   async enqueue<K extends QueuedEventKind>(
     kind: K,
     payload: QueuePayloadMap[K],
     options: { id?: string; ts?: number } = {},
   ): Promise<QueuedEvent> {
+    const owner = this.account?.();
+    if (this.account && !owner) throw new Error("Sign in before saving activity");
     const event = {
+      ...(owner ? { account:owner } : {}),
       id: options.id ?? randomId(),
       ts: options.ts ?? Date.now(),
       kind,
@@ -245,8 +249,15 @@ export class OfflineQueue {
     return hidden;
   }
 
-  count(): Promise<number> {
-    return this.store.count();
+  async count(): Promise<number> {
+    if (!this.account) return this.store.count();
+    const owner=this.account();
+    return (await this.store.getAll()).filter(event=>owner && event.account===owner).length;
+  }
+
+  /** Preserved events with unknown ownership or belonging to another account. */
+  async retainedCount(): Promise<number> {
+    return (await this.store.count())-(await this.count());
   }
 
   /**
@@ -259,13 +270,15 @@ export class OfflineQueue {
     daemonApi: EventPoster,
   ): Promise<DrainResult> {
     if (this.draining) {
-      return { posted: 0, remaining: await this.store.count() };
+      return { posted: 0, remaining: await this.count() };
     }
     this.draining = true;
     try {
       const events = await this.store.getAll();
       let posted = 0;
       for (const event of events) {
+        // Legacy unowned events are retained but never attributed to a new user.
+        if (this.account && (!event.account || event.account !== this.account())) continue;
         if (event.kind === "netflixImport") {
           try { if (importAccount(cloudApi.token ?? "") !== event.payload.account) continue; }
           catch { continue; } // Keep another account's batch without blocking this one.
@@ -286,7 +299,7 @@ export class OfflineQueue {
         await this.store.delete(event.id);
         posted += 1;
       }
-      return { posted, remaining: await this.store.count() };
+      return { posted, remaining: await this.count() };
     } finally {
       this.draining = false;
     }
