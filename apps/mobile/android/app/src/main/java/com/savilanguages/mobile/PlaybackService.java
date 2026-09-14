@@ -222,7 +222,9 @@ public class PlaybackService extends Service {
           endMs = call.getDouble("endMs", -1d).longValue();
           break;
         case "sleep":
-          sleepDeadline = call.getDouble("deadline", -1d).longValue();
+          // JSON epoch milliseconds arrive as Long. Capacitor getDouble only
+          // accepts Integer/Float/Double and silently returns its fallback.
+          sleepDeadline = PlaybackDeadline.read(call.getData().opt("deadline"));
           break;
         case "stop":
           releasePlayer();

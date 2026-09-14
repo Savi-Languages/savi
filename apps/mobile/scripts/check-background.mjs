@@ -6,7 +6,9 @@ import { fileURLToPath } from 'node:url';
 const device = process.argv[2];
 if (!device) throw Error('Usage: node apps/mobile/scripts/check-background.mjs DEVICE_ID');
 const root = fileURLToPath(new URL('../../../', import.meta.url));
-for (const name of ['boundary', 'sleep']) {
+const checks = process.argv[3] ? [process.argv[3]] : ['boundary', 'sleep'];
+if (checks.some(name => !['boundary', 'sleep'].includes(name))) throw Error('Choose boundary or sleep');
+for (const name of checks) {
   for (const stage of ['start', 'finish']) {
     if (stage === 'finish') await setTimeout(12000);
     const result = spawnSync('maestro', ['--device', device, 'test',
