@@ -11,7 +11,10 @@ module workers, custom asset schemes and IndexedDB persistence were exercised.
 
 Long Reader settings previously scrolled their close action outside the viewport.
 A shared sticky-header fix fails before/passes after in desktop, small-phone
-Chromium and iPhone WebKit; transcript-preview regressions also pass.
+Chromium and iPhone WebKit; transcript-preview regressions also pass. Native
+iOS/Android scrolled to the dictionary settings and closed directly using the
+visible header. Final checks: 767 shared UI tests, 37 mobile tests and all host
+typechecks; normal/QA iOS/Android builds and signed development IPA pass.
 
 ## Native transcription milestone — 0.64.0
 
