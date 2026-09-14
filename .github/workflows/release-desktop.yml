@@ -26,8 +26,9 @@ name: Release desktop app (macOS + Windows)
 # are productization tasks (docs/immersion-loop-design.md). The release body
 # tells the user how to get past Gatekeeper and SmartScreen.
 #
-# Three architectures, each pinned in the matrix below rather than inherited
-# from whatever a `-latest` runner happens to be:
+# Three architectures, each pinned in the `gate` job's leg list rather than
+# inherited from whatever a `-latest` runner happens to be (Windows on Arm is
+# opt-in — see there):
 #   • aarch64-apple-darwin    — Apple Silicon
 #   • x86_64-pc-windows-msvc  — Windows x64
 #   • aarch64-pc-windows-msvc — Windows on Arm (Snapdragon X, Surface Pro 11…)
@@ -42,7 +43,12 @@ on:
   pull_request:
     types: [closed]
     branches: [main]
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      include_arm:
+        description: "Also build Windows on Arm (aarch64-pc-windows-msvc). Off by default: that leg has never produced a good build, and each attempt is ~30 billed minutes (SV-51)."
+        type: boolean
+        default: false
 
 concurrency:
   group: release-desktop
@@ -61,6 +67,11 @@ jobs:
       version: ${{ steps.decide.outputs.version }}
       tag: ${{ steps.decide.outputs.tag }}
       release: ${{ steps.decide.outputs.release }}
+      # Windows on Arm is opt-in: only a manual run that asked for it.
+      # `inputs.include_arm` is a real boolean on workflow_dispatch and empty
+      # on a merge, so this is 'true' or 'false', never blank.
+      arm: ${{ github.event_name == 'workflow_dispatch' && inputs.include_arm == true }}
+      matrix: ${{ steps.legs.outputs.matrix }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -89,6 +100,64 @@ jobs:
             echo "::notice::Releasing $tag."
           fi
 
+      # The build matrix, decided here rather than written under `strategy`
+      # because one leg is conditional and a matrix in YAML cannot drop an
+      # entry: a job-level `if` cannot see `matrix`, and `exclude` is undone
+      # by an `include` for the same target (GitHub applies include AFTER
+      # exclude, and an include that matches no remaining combination creates
+      # a new one). So the legs are listed here, `#` lines stripped, and
+      # filtered with jq into the JSON that `build` reads via fromJSON.
+      #
+      # Three architectures, each pinned rather than inherited from whatever a
+      # `-latest` runner happens to be.
+      - name: Which legs build
+        id: legs
+        env:
+          ARM: ${{ github.event_name == 'workflow_dispatch' && inputs.include_arm == true }}
+        run: |
+          grep -vE '^\s*#' > legs.json <<'EOF'
+          [
+            {"target": "aarch64-apple-darwin", "os": "macos-latest",
+             "name": "macOS (Apple Silicon)", "bundleArgs": "", "optional": false},
+
+            {"target": "x86_64-pc-windows-msvc", "os": "windows-latest",
+             "name": "Windows (x64)", "bundleArgs": "", "optional": false},
+
+            # Windows on Arm — ONLY when a manual run asked for it (`include_arm`).
+            # It has failed on every release so far while costing ~15 minutes of
+            # a 2× runner each time (SV-51); a leg that is `optional` anyway is
+            # not worth paying for on every merge.
+            #
+            # Built NATIVELY rather than cross-compiled from the x64 runner:
+            # whisper.cpp is a C++ build, and a native toolchain is one less
+            # thing to be wrong. `windows-11-arm` reached private repos in
+            # January 2026; its image carries CMake and VS 2022's ARM64 MSVC
+            # tools.
+            #
+            # But NOT the MSVC compiler: ggml refuses it outright on ARM
+            # ("MSVC is not supported for ARM, use clang",
+            # ggml/src/ggml-cpu/CMakeLists.txt), which is what failed the v0.49.0
+            # release after a 14-minute compile. The build step points CC/CXX at
+            # clang-cl; see it for why that is safe with an `-msvc` Rust target.
+            #
+            # NSIS only — MSI is built by WiX v3, which has no ARM64 support, and
+            # leaving it in would fail the job at the bundling step after the
+            # whole thing had already compiled.
+            #
+            # `optional`: tolerated, for now. This leg has never run green; the
+            # other two have to be able to ship without it. A failure here is
+            # loud in the Actions UI but does not hold back the release. Flip
+            # to false — and stop filtering it out below — once it has produced
+            # a good build.
+            {"target": "aarch64-pc-windows-msvc", "os": "windows-11-arm",
+             "name": "Windows (arm64)", "bundleArgs": "--bundles nsis", "optional": true}
+          ]
+          EOF
+          matrix="$(jq -c --argjson arm "$ARM" \
+            '{include: map(select(.target != "aarch64-pc-windows-msvc" or $arm))}' legs.json)"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "Legs: $(jq -r '[.include[].name] | join(", ")' <<<"$matrix")"
+
   build:
     needs: gate
     if: needs.gate.outputs.release == 'true'
@@ -96,42 +165,7 @@ jobs:
       # One platform failing must not throw away the other's 20-minute build;
       # the draft keeps whatever landed and `publish` will not run.
       fail-fast: false
-      matrix:
-        include:
-          - os: macos-latest
-            name: macOS (Apple Silicon)
-            target: aarch64-apple-darwin
-            bundleArgs: ""
-            optional: false
-          - os: windows-latest
-            name: Windows (x64)
-            target: x86_64-pc-windows-msvc
-            bundleArgs: ""
-            optional: false
-          # Built NATIVELY rather than cross-compiled from the x64 runner:
-          # whisper.cpp is a C++ build, and a native toolchain is one less
-          # thing to be wrong. `windows-11-arm` reached private repos in
-          # January 2026; its image carries CMake and VS 2022's ARM64 MSVC
-          # tools.
-          #
-          # But NOT the MSVC compiler: ggml refuses it outright on ARM
-          # ("MSVC is not supported for ARM, use clang",
-          # ggml/src/ggml-cpu/CMakeLists.txt), which is what failed the v0.49.0
-          # release after a 14-minute compile. The step below points CC/CXX at
-          # clang-cl; see it for why that is safe with an `-msvc` Rust target.
-          #
-          # NSIS only — MSI is built by WiX v3, which has no ARM64 support, and
-          # leaving it in would fail the job at the bundling step after the
-          # whole thing had already compiled.
-          - os: windows-11-arm
-            name: Windows (arm64)
-            target: aarch64-pc-windows-msvc
-            bundleArgs: "--bundles nsis"
-            # Tolerated, for now. This leg has never run; the other two have
-            # to be able to ship without it. A failure here is loud in the
-            # Actions UI but does not hold back the release. Flip to `false`
-            # once it has produced a good build.
-            optional: true
+      matrix: ${{ fromJSON(needs.gate.outputs.matrix) }}
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     # See the `optional` note in the matrix: an unproven platform must not be
@@ -338,13 +372,17 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.gate.outputs.tag }}
+          ARM: ${{ needs.gate.outputs.arm }}
         run: |
           assets="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
           echo "Assets in $TAG:"
           echo "$assets" | sed 's/^/  /'
           missing=""
-          # Substring, not exact: the version is in every filename.
-          for expected in "aarch64.dmg" "x64-setup.exe" "arm64-setup.exe"; do
+          # Substring, not exact: the version is in every filename. The Arm
+          # bundle is only expected when its leg was asked for.
+          expected_all="aarch64.dmg x64-setup.exe"
+          [ "$ARM" = "true" ] && expected_all="$expected_all arm64-setup.exe"
+          for expected in $expected_all; do
             case "$assets" in
               *"$expected"*) ;;
               *) missing="$missing $expected" ;;
@@ -352,6 +390,9 @@ jobs:
           done
           if [ -n "$missing" ]; then
             echo "::warning title=Incomplete release::$TAG is missing:$missing — the matrix leg that builds it failed. It is marked optional, so the release still went out."
+          fi
+          if [ "$ARM" != "true" ]; then
+            echo "::notice title=No Windows-on-Arm bundle::$TAG was built without the Arm leg (opt-in via Run workflow → include_arm, SV-51)."
           fi
 
       # No checkout: `gh --repo` needs the token and the name, nothing on disk.

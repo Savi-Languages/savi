@@ -6,6 +6,31 @@ name: Tests
 # another PR's branch is normal (see the misc/asbplayer pairing), and a filter
 # on `main` silently skips exactly those, which is the moment the checks are
 # most wanted: the stacked branch is the one nobody has run locally.
+#
+# Two tiers (SV-51). A private repo is billed 10× for macOS minutes and 2× for
+# Windows, and before the split every push cost ~65 billed minutes — the free
+# 2,000 were gone by mid-month. Now:
+#
+#   • `rust (ubuntu)`, `typescript`, `mobile-review` run on EVERY push, all on
+#     1× runners: savi-core (with its perf guard), savi-cloud, the version and
+#     script checks, plus a cross-check of savi-daemon for
+#     x86_64-pc-windows-gnu so it — and every `cfg(windows)` arm — keeps
+#     compiling. (The daemon's TESTS cannot run on Linux; see the job.)
+#   • `rust (macos-latest)` / `rust (windows-latest)` — savi-core and
+#     savi-daemon tests on the two shipping hosts — run only when `gate` says
+#     the change could behave differently per host: a platform-sensitive
+#     path, a file with a platform `cfg` on either side of the diff, the
+#     `platform tests` label, or a manual run. The rule is
+#     .github/scripts/platform-gate.sh, and it applies to merges into main as
+#     well as to PRs — a merge whose diff never touched platform code does not
+#     pay for both hosts either.
+#
+# The trade named in docs/ci-cd.md: on an ordinary push the daemon is
+# compiled but its tests are not run, and a change OUTSIDE the gate's paths
+# that breaks only on a real macOS or Windows host is found at release time
+# (the release workflow compiles both) rather than at review time. Label the
+# PR `platform tests` and re-run the workflow when that is a risk worth paying
+# ~55 billed minutes to rule out.
 on:
   pull_request:
   push:
@@ -46,14 +71,155 @@ jobs:
           retention-days: 7
 
   rust:
-    # BOTH shipping platforms, each on its own machine.
+    # savi-core and savi-cloud, on the cheapest runner, every push.
     #
-    # Not ubuntu, and not for cost reasons: on Linux BOTH capture backends are
-    # cfg'd out (`tap/hub.rs` falls back to "no tap on this OS"), so a Linux run
-    # compiles strictly less of the code that ships. macOS compiles the real
-    # Core Audio tap; Windows compiles the WASAPI one in `tap/windows.rs`, which
-    # nothing in CI compiled at all before this matrix existed — along with
-    # `proc::tool`'s CREATE_NO_WINDOW path and every other `cfg(windows)` arm.
+    # NOT savi-daemon: it does not compile on Linux — ambient.rs gates
+    # `host_tz_offset_min` on `cfg(unix)` while `libc` is a macOS-only
+    # dependency (found by SV-51, left as is: the daemon has no Linux target).
+    # Its tests run on the two shipping hosts in `rust-platforms` below, when
+    # the gate says so; on every other push it is still COMPILED here, for
+    # Windows, by the cross-check at the end: `whisper` is an optional
+    # non-default feature, so the daemon type-checks for x86_64-pc-windows-gnu
+    # with nothing but mingw's gcc (docs/windows.md — the same check that
+    # verified the port before any Windows machine saw it), which covers every
+    # `cfg(windows)` arm and everything shared.
+    #
+    # savi-cloud belongs here and nowhere else: it deploys to Cloud Run
+    # (Linux) and has no `cfg(windows)` anywhere. It used to run on the macOS
+    # leg — the wrong host at ten times the price.
+    name: rust (ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: tests-ubuntu
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      # Cheap and catches a whole class of merge accident: the lockfile and the
+      # component manifests drifting apart from the root version. A stale entry
+      # dirties the worktree on every cargo run.
+      - name: Versions are in sync
+        run: pnpm version:check
+
+      - run: pnpm test:scripts
+
+      # Per-crate, never `--workspace`: that pulls in apps/desktop, whose
+      # `generate_context!` needs a built frontend at COMPILE time.
+      - name: savi-core
+        run: cargo test -p savi-core
+
+      # The SV-48 perf regression guard (crates/savi-core/tests/simulate_scale.rs)
+      # is #[ignore]d AND its assertion is #[cfg(not(debug_assertions))] — the
+      # test above never runs it, and a plain `--ignored` run without
+      # `--release` would silently compile the assertion away and pass green
+      # (it now panics loudly in that case instead). This is the only step
+      # that actually exercises the 60s ceiling.
+      #
+      # Here only, not on the platform legs: a release build of savi-core is
+      # the single most expensive step in this workflow, and the ceiling it
+      # guards is about the algorithm, not the host.
+      - name: savi-core perf guard (simulate_scale, release)
+        run: cargo test -p savi-core --release --test simulate_scale -- --ignored
+
+      # `--features postgres` on purpose: without it the Postgres store —
+      # migrations, the encounter SQL — is not even compiled, which is where
+      # schema changes land. The tests needing a live database skip themselves.
+      - name: savi-cloud
+        run: cargo test -p savi-cloud --features postgres
+
+      # The daemon's only appearance on an ordinary push (see the job
+      # comment). `cargo check` links nothing, but rusqlite's bundled SQLite
+      # is C that the build script compiles FOR THE TARGET, so it needs
+      # mingw's gcc. --all-targets: tests and examples too, not just the lib —
+      # an import only a test uses is otherwise reported "unused" on the host
+      # and never compiled for the target at all.
+      - name: savi-daemon Windows cross-check (x86_64-pc-windows-gnu)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
+          cargo check -p savi-daemon --all-targets --target x86_64-pc-windows-gnu
+
+  # Decides whether `rust-platforms` runs. ~10 seconds on ubuntu, so the
+  # decision itself costs nothing worth counting. The rule lives in the script
+  # (with its own tests, run right here) rather than in `paths:` filters,
+  # which apply to the whole workflow and could not look at file CONTENT.
+  gate:
+    name: platform gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read # the live label list
+    outputs:
+      platforms: ${{ steps.decide.outputs.platforms }}
+      reason: ${{ steps.decide.outputs.reason }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Full history: the gate diffs against the merge-base with the PR's
+          # base branch (or the pre-push commit on main) — a shallow checkout
+          # has neither. The repo is small; this is seconds.
+          fetch-depth: 0
+
+      - name: Gate self-test
+        run: bash .github/scripts/platform-gate.test.sh
+
+      # Read LIVE, not from the trigger payload, so "add the label, then
+      # re-run the workflow" works — the payload would still show the old
+      # labels. No `labeled` trigger on purpose: it would re-run the whole
+      # cheap tier for every label anyone adds.
+      - name: Current PR labels
+        id: labels
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUM: ${{ github.event.pull_request.number }}
+        run: |
+          # A failed lookup must not fail the gate: warn, and decide on the
+          # diff alone — the label is an override, not the only route in.
+          labels="$(gh pr view "$PR_NUM" --repo "$GITHUB_REPOSITORY" --json labels --jq '.labels[].name')" \
+            || { echo "::warning title=Platform gate::could not read PR labels; deciding on the diff alone."; labels=""; }
+          {
+            echo 'labels<<EOF'
+            echo "$labels"
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Do the shipping hosts need to run?
+        id: decide
+        env:
+          GATE_EVENT: ${{ github.event_name }}
+          GATE_LABELS: ${{ steps.labels.outputs.labels }}
+          # PR: the base branch tip and the PR head (the script takes their
+          # merge-base). Push: the commit before the push and the pushed one.
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          bash .github/scripts/platform-gate.sh "$BASE" "$HEAD"
+          echo "::notice title=Platform gate::$(sed -n 's/^reason=//p' "$GITHUB_OUTPUT" | tail -1)"
+
+  rust-platforms:
+    # BOTH shipping platforms, each on its own machine — when `gate` says so.
+    #
+    # macOS compiles the real Core Audio tap; Windows compiles the WASAPI one
+    # in `tap/windows.rs` — along with `proc::tool`'s CREATE_NO_WINDOW path and
+    # every other `cfg(windows)` arm — on MSVC, which the mingw cross-check
+    # above approximates but is not.
     #
     # Cheap, because `whisper` is an optional non-default feature: `cargo test`
     # pulls no whisper.cpp and no bindgen, so the Windows leg needs none of the
@@ -64,6 +230,8 @@ jobs:
     # win-arm-toolchain.mjs asserted Windows-shaped paths and failed on macOS,
     # and running those tests on the other platform is exactly what caught it.
     # Host-dependence is only visible from more than one host.
+    needs: gate
+    if: needs.gate.outputs.platforms == 'true'
     strategy:
       # One platform failing must not cancel the other's result: which platforms
       # a change breaks IS the information wanted here.
@@ -72,6 +240,10 @@ jobs:
         os: [macos-latest, windows-latest]
     name: rust (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # Windows has taken ~10 minutes with a warm cache; a cold one is longer.
+    # Bounded either way — a hung runner on a 2× or 10× machine is the one
+    # thing this workflow must never leave running.
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
@@ -92,45 +264,18 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      # Cheap and catches a whole class of merge accident: the lockfile and the
-      # component manifests drifting apart from the root version. A stale entry
-      # dirties the worktree on every cargo run.
       - name: Versions are in sync
         run: pnpm version:check
 
       - run: pnpm test:scripts
 
-      # Per-crate, never `--workspace`: that pulls in apps/desktop, whose
-      # `generate_context!` needs a built frontend at COMPILE time. These three
-      # are the whole Rust surface anyway.
       - name: savi-core
         run: cargo test -p savi-core
-
-      # The SV-48 perf regression guard (crates/savi-core/tests/simulate_scale.rs)
-      # is #[ignore]d AND its assertion is #[cfg(not(debug_assertions))] — the
-      # test above never runs it, and a plain `--ignored` run without
-      # `--release` would silently compile the assertion away and pass green
-      # (it now panics loudly in that case instead). This is the only step
-      # that actually exercises the 60s ceiling this branch exists to guard.
-      - name: savi-core perf guard (simulate_scale, release)
-        run: cargo test -p savi-core --release --test simulate_scale -- --ignored
 
       # ffmpeg/yt-dlp are absent on the runner; the tests that need them skip
       # with a printed reason rather than failing, by design.
       - name: savi-daemon
         run: cargo test -p savi-daemon
-
-      # `--features postgres` on purpose: without it the Postgres store —
-      # migrations, the encounter SQL — is not even compiled, which is where
-      # schema changes land. The tests needing a live database skip themselves.
-      #
-      # One platform only. savi-cloud is deployed to Cloud Run and has no
-      # `cfg(windows)` anywhere, so a second platform would re-run identical
-      # code while adding a way for the Windows leg to fail on something the
-      # service will never meet.
-      - name: savi-cloud
-        if: runner.os == 'macOS'
-        run: cargo test -p savi-cloud --features postgres
 
   typescript:
     # Everything JS/TS in the workspace: packages/ui's vitest suite (the shared
@@ -139,18 +284,15 @@ jobs:
     # was the whole of it, so a broken component render or a type error in the
     # shared UI reached main unchallenged, and half of SV-48's own diff was UI.
     #
-    # ONE runner, unlike the rust matrix: vitest and tsc are platform-
-    # independent, so a second OS would re-run identical work. And ubuntu
-    # specifically — the rust job avoids it because both capture backends are
-    # cfg'd out on Linux, which makes it compile strictly less of what ships.
-    # That reasoning is about Rust `cfg`, not TypeScript; here ubuntu is simply
-    # the cheapest runner (1× billing against macOS's 10×).
+    # ONE runner: vitest and tsc are platform-independent, so a second OS would
+    # re-run identical work.
     #
     # `pnpm -r --if-present` rather than naming packages: a new workspace
     # package with a `test` or `typecheck` script is picked up with no edit
     # here, which is exactly how packages/ui went years without CI coverage.
     name: typescript
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
