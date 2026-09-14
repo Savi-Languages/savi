@@ -5830,3 +5830,28 @@ async fn audio_fragment_indexes_old_fragmented_input_and_keeps_indexed_input() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(again, indexed);
 }
+
+#[tokio::test]
+async fn reading_tools_require_verified_owner_and_isolate_jobs() {
+    let env = test_env();
+    provision_owner(&env, "reader-one").await;
+    let jwt = auth_jwt::test_keys::token("reader-one");
+    assert_eq!(send(&env, get("/v2/reading/tools")).await.0, StatusCode::FORBIDDEN);
+    let (status, body) = send(&env, get_split("/v2/reading/tools", &jwt)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["alignment"], false);
+    let id = uuid::Uuid::new_v4().to_string();
+    let owner = uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, b"reader-one");
+    let dir = env.state.config.library_dir.join(".reading-tools/jobs").join(owner.to_string()).join(&id);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("status.json"), r#"{"state":"done"}"#).unwrap();
+    std::fs::write(dir.join("result.json"), r#"{"sentences":[{"text":"private text"}],"aligned":0,"total":1}"#).unwrap();
+    let path = format!("/v2/reading/align/{id}");
+    assert_eq!(send(&env, get_split(&path, &jwt)).await.1["result"]["sentences"][0]["text"], "private text");
+    provision_owner(&env, "reader-two").await;
+    let second = auth_jwt::test_keys::token("reader-two");
+    assert_eq!(send(&env, get_split(&path, &second)).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(send(&env, get_split(&path, &jwt)).await.0, StatusCode::FORBIDDEN);
+    let bad = serde_json::json!({"episodeId":"reading:bad","lineText":"猫。","term":"猫","deck":"savi","cardType":"word","audioBase64":"eA=="});
+    assert_eq!(send(&env, post_json_split("/v2/reading/anki", &second, bad)).await.0, StatusCode::BAD_REQUEST);
+}

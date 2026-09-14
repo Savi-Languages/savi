@@ -68,9 +68,18 @@ export async function reviewAudio(item: WatchReviewItem): Promise<{
   endMs: number;
   revoke?: () => void;
 } | null> {
-  const matches = (e: { id: string; captureId?: string | null }) =>
-    e.id === item.episodeId ||
-    e.captureId === item.episodeId.replace(/[^a-zA-Z0-9._-]+/g, "_");
+  const reading=item.episodeId.match(/^reading:([0-9a-f-]{36}):(\d+)$/i);
+  if(reading){
+    const {ReadingRepository}=await import('./readingRepository');
+    const {loadReadingAudio}=await import('./readingAudio');
+    const repository=new ReadingRepository();const {record}=await repository.open(reading[1]);
+    const sentence=record.document.sentences[Number(reading[2])];
+    if(!sentence||sentence.text!==item.lineText||sentence.startMs===undefined||sentence.endMs===undefined)return null;
+    const blob=await loadReadingAudio(repository,record);if(!blob)return null;
+    const url=URL.createObjectURL(blob);return {url,startMs:sentence.startMs,endMs:sentence.endMs,revoke:()=>URL.revokeObjectURL(url)};
+  }
+  const matches = (e: {id: string; captureId?: string | null}) =>
+    e.id === item.episodeId || e.captureId === item.episodeId.replace(/[^a-zA-Z0-9._-]+/g, "_");
   // A local clip must not wait on an unavailable Drive account.
   const local = await daemonApi
     .getEpisodes()

@@ -1,0 +1,214 @@
+// Synthetic QA surface only. Its API cannot reach personal Savi or AI services.
+import { createRoot } from "react-dom/client";
+import "../src/index.css";
+import { api, daemonApi } from "../../../packages/ui/src/lib/instances";
+import { useRoute, goBack } from "../../../packages/ui/src/lib/navigation";
+import { ReadingRepository } from "../../../packages/ui/src/lib/readingRepository";
+import {
+  emptyReadingProgress,
+  readingSummary,
+  type ReadingRecord,
+} from "../../../packages/ui/src/lib/reading";
+import ReadingPage from "../../../packages/ui/src/views/ReadingPage";
+import ReaderView from "../../../packages/ui/src/views/ReaderView";
+import AppShell from "../../../packages/ui/src/views/AppShell";
+const ID = "11111111-1111-4111-8111-111111111111";
+const makeRecord = (): ReadingRecord => ({
+  document: {
+    id: ID,
+    title: "雨上がりの散歩",
+    author: "Savi · Original QA fixture",
+    lang: "ja",
+    sentences: [
+      {
+        text: "雨が止んだ。",
+        startMs: 0,
+        endMs: 3000,
+        words: [
+          { text: "雨", reading: "あめ", startMs: 0, endMs: 1000 },
+          { text: "が", startMs: 1000, endMs: 1500 },
+          { text: "止んだ", reading: "やんだ", startMs: 1500, endMs: 2700 },
+        ],
+      },
+      {
+        text: "猫が静かな道を歩いている。",
+        startMs: 4000,
+        endMs: 7000,
+        words: [{ text: "猫", reading: "ねこ", startMs: 4000, endMs: 5000 }],
+      },
+      ...Array.from({ length: 58 }, (_, i) => ({
+        text: `木の葉に、小さな水の玉が光っていた。私はゆっくり歩いて、朝の空気を吸い込んだ。${i + 1}`,
+      })),
+    ],
+  },
+  progress: emptyReadingProgress(),
+  version: 1,
+  updatedAtMs: 1,
+});
+let records: ReadingRecord[] = JSON.parse(
+  localStorage.getItem("savi.qa.reading.remote") ?? "null",
+) ?? [makeRecord()];
+let settings: Record<string, { value: unknown; updatedAtMs: number }> =
+  JSON.parse(localStorage.getItem("savi.qa.reading.settings") ?? "{}");
+const items: unknown[] = [];
+const respond = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+const sampleFetch: typeof fetch = async (input, init) => {
+  const url = new URL(String(input), location.origin),
+    path = url.pathname,
+    body = typeof init?.body === "string" ? JSON.parse(init.body) : {},
+    method = init?.method ?? "GET";
+  if (path === "/v2/reading/tools") return respond({alignment:false,anki:false});
+  if (path === "/v2/settings") return respond({ settings });
+  if (path.startsWith("/v2/settings/") && method === "PUT") {
+    const key = decodeURIComponent(path.split("/").pop()!);
+    settings[key] = body;
+    localStorage.setItem("savi.qa.reading.settings", JSON.stringify(settings));
+    return respond(body);
+  }
+  if (path === "/v2/reading" && method === "GET")
+    return respond({ books: records.map(readingSummary) });
+  if (path === "/v2/reading" && method === "POST") {
+    const old = records.find((r) => r.document.id === body.id);
+    if (old) return respond(old);
+    const r = {
+      document: body,
+      progress: emptyReadingProgress(),
+      version: 1,
+      updatedAtMs: Date.now(),
+    };
+    records.push(r);
+    localStorage.setItem("savi.qa.reading.remote", JSON.stringify(records));
+    return respond(r, 201);
+  }
+  if (path.startsWith("/v2/reading/")) {
+    const id = path.split("/")[3];
+    const record = records.find((r) => r.document.id === id);
+    if (!record) return respond({ error: "Not found" }, 404);
+    if (path.endsWith("/evidence")) {
+      const offset = Number(url.searchParams.get("offset")),
+        count = Number(url.searchParams.get("count"));
+      return respond({
+        sentences: record.document.sentences
+          .slice(offset, offset + count)
+          .map((s, i) => ({
+            index: offset + i,
+            tokens: s.words?.length
+              ? [
+                  {
+                    text: s.words[0].text,
+                    lemma: s.words[0].text,
+                    reading: s.words[0].reading,
+                    status: "known",
+                    reportable: true,
+                  },
+                  { text: s.text.slice(s.words[0].text.length) },
+                ]
+              : [{ text: s.text }],
+          })),
+        baseline: "recorded_history_complete",
+        ankiObservedAtMs: Date.now(),
+      });
+    }
+    if (method === "PUT") {
+      if (body.expectedVersion !== record.version)
+        return respond(
+          {
+            error: "Progress changed on another device. Reload before saving.",
+          },
+          409,
+        );
+      record.progress = body.progress;
+      record.version++;
+      record.updatedAtMs = Date.now();
+      localStorage.setItem("savi.qa.reading.remote", JSON.stringify(records));
+    }
+    return respond(record);
+  }
+  if (path.startsWith("/v2/dict/"))
+    return respond({
+      lang: "ja",
+      term: "雨",
+      entries: [
+        {
+          kanji: ["雨"],
+          readings: ["あめ"],
+          senses: [{ pos: ["noun"], glosses: ["rain"] }],
+        },
+      ],
+    });
+  if (path === "/v2/review/card")
+    return respond({
+      html: '<div class="reading">あめ</div><div class="section"><div class="section-title">Dictionary</div><span class="gloss">Rain.</span></div>',
+      enriched: body.enrich === true,
+      source: "savi",
+      media: {},
+      prompt: "Synthetic prompt",
+      instructions: "",
+    });
+  if (path === "/v2/ai/translate")
+    return respond({ text: "The rain stopped.", provider: "fixture" });
+  if (path === "/v2/watch-review" && method === "POST") {
+    const item = { ...body, id: "fixture-saved", state: "bookmark" };
+    items.push(item);
+    return respond(item);
+  }
+  if (path.startsWith("/v2/watch-review/") && method === "PUT")
+    return respond({
+      ...(items[items.length - 1] as object),
+      state: "scheduled",
+    });
+  if (path === "/v2/ambient/self-audio") return respond({ ok: true });
+  throw Error(`Unexpected synthetic API call: ${method} ${path}`);
+};
+api.setBaseUrl(location.origin);
+api.setToken("dev:reading-qa");
+api.setFetchFn(sampleFetch);
+daemonApi.setBaseUrl(location.origin);
+daemonApi.setFetchFn(sampleFetch);
+function wav() {
+  const rate = 16000,
+    length = 12 * rate,
+    buffer = new ArrayBuffer(44 + length * 2),
+    v = new DataView(buffer),
+    write = (offset: number, text: string) => {
+      for (let i = 0; i < text.length; i++)
+        v.setUint8(offset + i, text.charCodeAt(i));
+    };
+  write(0, "RIFF");
+  v.setUint32(4, 36 + length * 2, true);
+  write(8, "WAVEfmt ");
+  v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true);
+  v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true);
+  v.setUint32(28, rate * 2, true);
+  v.setUint16(32, 2, true);
+  v.setUint16(34, 16, true);
+  write(36, "data");
+  v.setUint32(40, length * 2, true);
+  for (let i = 0; i < length; i++)
+    v.setInt16(
+      44 + i * 2,
+      Math.sin((i / rate) * Math.PI * 2 * 440) * 1000,
+      true,
+    );
+  return new Blob([buffer], { type: "audio/wav" });
+}
+function App() {
+  const route = useRoute();
+  return route.page === "reading" && route.bookId ? (
+    <ReaderView id={route.bookId} onBack={goBack} />
+  ) : (
+    <AppShell route={{ page: "reading" }}>
+      <ReadingPage />
+    </AppShell>
+  );
+}
+const repository = new ReadingRepository();
+void repository
+  .setAudio(ID, wav())
+  .then(() => createRoot(document.getElementById("root")!).render(<App />));
