@@ -1,5 +1,21 @@
 # Native mobile acceptance
 
+## Native CSV import and duplicate detection — 0.69.0
+
+Both iOS Files and Android Downloads selected the original 49-byte CSV fixture.
+Preview resolved its stored fixture identity, import preserved all 54 minutes in
+11 unique chunks, and a second preview showed one imported record with the
+Import 0 action disabled. Screenshots were inspected. All history stayed in the
+isolated QA store; no personal Netflix or Savi history was imported.
+
+iOS also recovered an existing queued import after the QA server gained the
+missing `/v2/events/heard` and `/v2/events/flag` fixture handlers. Earlier playback
+checks had blocked the shared queue at an unhandled QA route. Data was retained
+through the rebuild and drained without clearing the app. Android's field test
+now targets the input rather than its separate label. iOS Files selection uses
+the document icon rather than the caption. These were QA harness issues, not
+changes to the production import or queue contract.
+
 ## iOS Anki collection evidence — 0.69.0
 
 The official-Anki synthetic modern collection loaded through native Files and

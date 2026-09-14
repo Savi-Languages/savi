@@ -90,6 +90,8 @@ Version 0.69.0 adds iOS full-collection Anki evidence import with native Files,
 local modern/legacy package parsing, evidence-date preview and explicit use.
 The native isolated import passed; physical AnkiMobile export remains unverified.
 iOS SRS comprehension and production also pass native fixture acceptance.
+Native CSV selection, full 54-minute runtime import and repeat-preview duplicate
+detection now pass on both platforms using isolated history.
 Capture, long transcription, forced alignment, additional speech models, raw
 takes and the remaining native action matrix are still active work.
 

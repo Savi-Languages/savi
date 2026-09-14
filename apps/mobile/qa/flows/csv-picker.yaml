@@ -7,7 +7,9 @@ appId: com.savilanguages.mobile.qa
     element: "Netflix profile"
     direction: DOWN
     centerElement: true
-- tapOn: "Netflix profile"
+- tapOn:
+    text: "Netflix profile"
+    index: 1
 - inputText: "Native QA"
 - hideKeyboard
 - scrollUntilVisible:
