@@ -7,7 +7,10 @@ the bundled worker. Its preview showed one note, one card and the original
 evidence date; explicit confirmation produced one compact entry in QA memory.
 Cancelling Files retained the importer. Unit checks cover legacy packages,
 scheduling preservation, malformed files, worker cancellation and account races.
-55 mobile tests, 805 shared UI tests and all host typechecks pass.
+55 mobile tests, 805 shared UI tests and all host typechecks pass. Normal and
+QA iOS/Android builds and the signed development IPA pass from `7d85faa8`.
+Both normal 0.69 apps are installed with signed-in sessions preserved. No
+personal Anki refresh was performed.
 
 Native iOS comprehension and production SRS acceptance also passed: reveal,
 Good/Easy grading and session completion used only isolated fixture history.
