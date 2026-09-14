@@ -36,6 +36,7 @@ pub mod scene_coach;
 pub mod watch_selection;
 pub mod watch_discovery;
 mod target_dictionary;
+pub mod study;
 
 use std::sync::Arc;
 
@@ -103,6 +104,9 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // through the same-origin Firebase `/v2/**` proxy (and matches the
         // daemon's `/v2/health`).
         .route("/v2/health", get(routes::health))
+        .route("/v2/tokenize", post(study::tokenize))
+        .route("/v2/dict/{lang}/{term}", get(study::dictionary))
+        .route("/v2/review/card", post(study::review_card))
         .route("/v2/watch-review", get(watch_review::list).post(watch_review::save))
         .route("/v2/watch-review/discover", get(watch_discovery::status).post(watch_discovery::discover))
         .route("/v2/watch-review/scene", post(scene_coach::coach))

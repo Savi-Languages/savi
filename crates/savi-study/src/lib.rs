@@ -1,0 +1,6 @@
+//! Shared, pure study presentation. No filesystem, capture, credentials or network.
+pub mod card;
+pub mod kanji;
+pub mod dict;
+pub mod annotate;
+pub mod prompt;

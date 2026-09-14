@@ -5,6 +5,7 @@ description = "Savi daemon: loopback-only API for Level-1 capture, episode media
 edition.workspace = true
 
 [dependencies]
+savi-study = { path = "../savi-study", features = ["dict"] }
 axum = "0.8.9"
 axum-server = { version = "0.8.0", features = ["tls-rustls"] }
 savi-core = { path = "../savi-core", features = ["ja", "fr", "de"] }

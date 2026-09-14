@@ -1,4 +1,4 @@
-import { daemonApi } from './instances';
+import { studyApi } from './studyApi';
 import type { WatchReviewItem } from './watchReview';
 export interface RichReviewCard { html: string; source: 'savi' | 'anki'; enriched: boolean; media: Record<string, string>; prompt?: string; promptStatus?: 'sent' | 'prepared'; instructions?: string }
 export const cardSections = {
@@ -19,6 +19,7 @@ export function saveCardDisplay(display: CardDisplay): void {
   try { localStorage.setItem('savi.reviewCardDisplay', JSON.stringify(display)); } catch { /* usable for this session even without storage */ }
 }
 async function fetchReviewCard(item: WatchReviewItem, enrich = false, options: {instructions?:string;promptOnly?:boolean;defaultPrompt?:boolean} = {}): Promise<RichReviewCard> {
+  const daemonApi = studyApi();
   const response = await daemonApi.fetchRaw(`${daemonApi.baseUrl}/v2/review/card`, {
     method:'POST', headers:{authorization:`Bearer ${daemonApi.token ?? ''}`, 'content-type':'application/json'},
     body:JSON.stringify({...options,enrich,episodeId:item.episodeId,lineText:item.lineText,term:item.focus,context:item.context ?? []}),
@@ -44,6 +45,7 @@ export function splitCardSections(html: string): Partial<Record<CardSection, Ele
 // is retained in a bounded, account-scoped memory cache, never browser storage.
 const requests = new Map<string, Promise<RichReviewCard>>();
 export function loadReviewCard(item: WatchReviewItem, enrich = false): Promise<RichReviewCard> {
+  const daemonApi = studyApi();
   const identity = [daemonApi.baseUrl,daemonApi.token,item.episodeId,item.focus,item.lineText,item.context];
   const key = JSON.stringify([...identity,enrich]);
   const pending = requests.get(key); if (pending) return pending;
