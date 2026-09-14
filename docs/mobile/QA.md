@@ -30,14 +30,24 @@ both native builds reject a mismatch with the synced web bundle identity.
 | Android native helpers | 4 JVM tests pass: sandbox aliases/escapes and large JSON epoch deadlines |
 | Android lint | Pass after minimum API and theme fixes; `/tmp/savi-native-deadline-checks.log` |
 | Bundle identity guards | Both platforms build the matching QA identity; mismatched normal identity is rejected |
-| Browser mobile review | 42 Playwright checks passed across 320px phone, iPhone WebKit, Android, landscape, tablet and desktop; `/tmp/savi-mobile-webqa2.log` |
+| Final combined browser suite | 144 Playwright checks pass across 320px phone, iPhone WebKit, Android, landscape, tablet and desktop; 12 opt-in local-audio/model cases skipped; `/tmp/savi-native-final-browser-suite.log` |
 
-The initial browser review suite predates the final Reading integration. The
+The final combined browser suite includes the integrated reader. The separately
 completed [Reading visual audit](../reading-visual-qa.md) adds 109 distinct passing
 browser checks across six viewports: reader state, imports, PDF extraction, JSON
 export/audio replacement, and one real desktop Tiny Japanese transcription. Five
 non-desktop transcription cases were skipped. These are not claims that desktop
 alignment or transcription was verified on a phone.
+
+## CI availability
+
+The final push (`46d7f8f7`) was blocked before execution by GitHub Actions:
+“recent account payments have failed or your spending limit needs to be
+increased.” The annotation appears on the native, TypeScript, browser, Rust and
+cloud jobs. Billing was not changed. Earlier integrated commits passed native
+iOS/Android, TypeScript, browser, macOS Rust and cloud checks. The Windows run did not
+finish before the final push superseded it, so final Windows CI is unverified.
+Local final native builds and the acceptance results below remain valid.
 
 ## Native rendered acceptance
 
