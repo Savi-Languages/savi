@@ -62,6 +62,12 @@ const makeRecord = (): ReadingRecord => ({
 let records: ReadingRecord[] = JSON.parse(
   localStorage.getItem("savi.qa.reading.remote") ?? "null",
 ) ?? [makeRecord()];
+if (new URLSearchParams(location.search).has("expression") && records[0]?.document.id === ID) {
+  records[0].document.sentences[0] = {
+    text: "屋根裏の散歩者。", startMs: 0, endMs: 3000,
+    words: [{ text: "屋根", reading: "やね", startMs: 0, endMs: 1000 }, { text: "裏", reading: "うら", startMs: 1000, endMs: 1500 }],
+  };
+}
 let settings: Record<string, { value: unknown; updatedAtMs: number }> =
   JSON.parse(localStorage.getItem("savi.qa.reading.settings") ?? "{}");
 const items: unknown[] = [];

@@ -3,6 +3,11 @@ import { studyApi } from "./studyApi";
 import { watchReviewRequest, type WatchReviewItem } from "./watchReview";
 import type { ReadingDocument, ReadingWord } from "./reading";
 export interface ReadingToken extends ReadingWord {
+  /** UTF-16 offset in the unchanged passage; identifies repeated occurrences. */
+  textOffset?: number;
+  /** Original tap retained so the reader can undo a longer-expression match. */
+  expressionBase?: ReadingToken;
+  exactLookup?: boolean;
   lemma?: string;
   status?:
     | "known"
