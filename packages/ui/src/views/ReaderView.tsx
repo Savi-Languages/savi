@@ -1136,11 +1136,14 @@ function ReadingDictionary({
   );
   const [error, setError] = useState(""),
     [success, setSuccess] = useState(""),
+    [dictionaryError, setDictionaryError] = useState(false),
+    [lookupRevision, setLookupRevision] = useState(0),
     [busy, setBusy] = useState(false),
     [translation, setTranslation] = useState(""),
     [dictionary, setDictionary] = useState<DictResponse | null>(null);
   useEffect(() => {
     let alive = true;
+    setDictionaryError(false);
     if (token)
       readingStudyApi()
         .getDict(doc.lang, token.lemma ?? token.text)
@@ -1148,12 +1151,12 @@ function ReadingDictionary({
           if (alive) setDictionary(r);
         })
         .catch(() => {
-          if (alive) setError("Dictionary unavailable. Retry when connected.");
+          if (alive) setDictionaryError(true);
         });
     return () => {
       alive = false;
     };
-  }, [doc.lang, token]);
+  }, [doc.lang, token, lookupRevision]);
   async function run(task: () => Promise<unknown>) {
     if (busy) return;
     setBusy(true);
@@ -1219,6 +1222,12 @@ function ReadingDictionary({
           </button>
         </div>
         {translation && <p>{translation}</p>}
+        {dictionaryError && <p role="alert" className="reading-error">
+          Dictionary unavailable. Check your connection. {" "}
+          <button onClick={() => setLookupRevision((n) => n + 1)}>Retry dictionary</button>
+        </p>}
+        {token && !dictionary && !dictionaryError && <p role="status">Looking up word…</p>}
+        {dictionary?.entries.length === 0 && <p className="reading-small">No dictionary entry found for this word.</p>}
         {dictionary?.metadata && (
           <div className="reading-small">
             {dictionary.metadata.common && <p>Common word · JMdict</p>}

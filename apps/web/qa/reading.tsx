@@ -51,6 +51,7 @@ let records: ReadingRecord[] = JSON.parse(
 let settings: Record<string, { value: unknown; updatedAtMs: number }> =
   JSON.parse(localStorage.getItem("savi.qa.reading.settings") ?? "{}");
 const items: unknown[] = [];
+let failDictionaryOnce = new URLSearchParams(location.search).get("failDictionary") === "once";
 const dictionarySamples: Record<string, { reading: string; gloss: string; pos: string }> = {
   雨: { reading: "あめ", gloss: "rain", pos: "noun" },
   猫: { reading: "ねこ", gloss: "cat", pos: "noun" },
@@ -135,6 +136,10 @@ const sampleFetch: typeof fetch = async (input, init) => {
     return respond(record);
   }
   if (path.startsWith("/v2/dict/")) {
+    if (failDictionaryOnce) {
+      failDictionaryOnce = false;
+      return respond({ error: "QA dictionary temporarily unavailable" }, 503);
+    }
     const term = decodeURIComponent(path.split("/").pop()!);
     const sample = dictionarySamples[term];
     return respond({
