@@ -122,6 +122,17 @@ const sampleFetch: typeof fetch = async (input, init) => {
     path = url.pathname,
     body = typeof init?.body === "string" ? JSON.parse(init.body) : {},
     method = init?.method ?? "GET";
+  if (new URLSearchParams(location.search).has("alignmentRecovery")) {
+    if (path === "/v2/reading/tools") return respond({alignment:true,anki:false});
+    if (path === "/v2/reading/align" && method === "POST") {
+      const ids: string[] = JSON.parse(sessionStorage.getItem("savi.qa.alignment-starts") ?? "[]");
+      ids.push(body.id);
+      sessionStorage.setItem("savi.qa.alignment-starts", JSON.stringify(ids));
+      if (ids.length === 1) return respond({error:"Another audiobook is still aligning on this computer. Try again later."},429);
+      return respond({state:"done",message:"QA alignment complete",result:{sentences:body.sentences.map((text:string,i:number)=>({text,startMs:i*1000,endMs:(i+1)*1000})),aligned:body.sentences.length,total:body.sentences.length}});
+    }
+    if (path.startsWith("/v2/reading/align/")) return respond({error:"Alignment job not found"},404);
+  }
   if (path === "/v2/reading/tools")
     return respond({ alignment: false, anki: false });
   if (path === "/v2/reading/anki")

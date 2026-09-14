@@ -16,6 +16,7 @@ import {
   readingTools,
   startReadingAlignment,
   readingAlignmentStatus,
+  resumeReadingAlignment,
 } from "../lib/readingLocalTools";
 import ReadingDialog from "./ReadingDialog";
 interface SavedFile {
@@ -172,7 +173,13 @@ export default function ReadingImport({
         setPhase("Starting local acoustic alignment…");
         let job =
           saved.jobId === draft?.jobId
-            ? await readingAlignmentStatus(id)
+            ? await resumeReadingAlignment(
+                id,
+                doc,
+                audio,
+                model.includes("large") ? "turbo" : model.split("-").pop()!,
+                controller.signal,
+              )
             : await startReadingAlignment(
                 id,
                 doc,
@@ -241,7 +248,7 @@ export default function ReadingImport({
       {draft && (
         <p className="reading-small">
           An unfinished import is saved on this device.{" "}
-          {draft.jobId ? "Local alignment continues in the background." : ""}
+          {draft.jobId ? "Your saved alignment will be checked when you resume." : ""}
         </p>
       )}
       <div
