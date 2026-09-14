@@ -531,7 +531,7 @@ export function ReaderSession({
         </div>
         <span>
           {knownPercent === null
-            ? "Your knowledge, in context"
+            ? "Tap a word to study"
             : `${knownPercent}% known · this page`}
         </span>
         <button onClick={() => void sync()} disabled={syncing}>
@@ -782,11 +782,12 @@ export function ReaderSession({
               </button>
               <button
                 aria-label="Replay previous sentence"
+                title="Replay previous sentence"
                 onClick={() =>
                   void run(() => controller.current!.replay(false, true))
                 }
               >
-                ↤
+                Previous
               </button>
               <button
                 className="reading-play"
@@ -807,15 +808,17 @@ export function ReaderSession({
               </button>
               <button
                 aria-label="Replay sentence"
+                title="Replay current sentence"
                 onClick={() => void run(() => controller.current!.replay())}
               >
-                ↻
+                Replay
               </button>
               <button
                 aria-label="Replay sentence at half speed"
+                title="Replay once at half speed, then restore your speed"
                 onClick={() => void run(() => controller.current!.replay(true))}
               >
-                ½↻
+                ½ replay
               </button>
               <select
                 aria-label="Playback speed"
@@ -829,6 +832,11 @@ export function ReaderSession({
                 ))}
               </select>
             </div>
+            <label className="reading-intensive-toggle">
+              <input type="checkbox" aria-label="Sentence mode" checked={prefs.intensive}
+                onChange={(e) => preferences({ intensive: e.target.checked })} />
+              Pause after each sentence
+            </label>
             {playback.sleepUntil && (
               <p className="reading-sleep">
                 Sleep in {time(playback.sleepUntil - Date.now())}{" "}
