@@ -1271,22 +1271,28 @@ function ReadingDictionary({
   const [error, setError] = useState(""),
     [success, setSuccess] = useState(""),
     [showDetails, setShowDetails] = useState(false),
-    [dictionaryError, setDictionaryError] = useState(false),
+    [dictionaryError, setDictionaryError] = useState(""),
     [lookupRevision, setLookupRevision] = useState(0),
     [busy, setBusy] = useState(false),
     [translation, setTranslation] = useState(""),
     [dictionary, setDictionary] = useState<DictResponse | null>(null);
   useEffect(() => {
     let alive = true;
-    setDictionaryError(false);
+    setDictionaryError("");
+    setDictionary(null);
     if (token)
       readingStudyApi()
         .getDict(doc.lang, token.lemma ?? token.text)
         .then((r) => {
           if (alive) setDictionary(r);
         })
-        .catch(() => {
-          if (alive) setDictionaryError(true);
+        .catch((error) => {
+          if (alive)
+            setDictionaryError(
+              error instanceof Error
+                ? error.message
+                : "Check your connection and retry.",
+            );
         });
     return () => {
       alive = false;
@@ -1389,7 +1395,7 @@ function ReadingDictionary({
         {translation && <p>{translation}</p>}
         {dictionaryError && (
           <p role="alert" className="reading-error">
-            Dictionary unavailable. Check your connection.{" "}
+            Dictionary unavailable. {dictionaryError}{" "}
             <button onClick={() => setLookupRevision((n) => n + 1)}>
               Retry dictionary
             </button>
@@ -1403,8 +1409,31 @@ function ReadingDictionary({
             No dictionary entry found for this word.
           </p>
         )}
+        {dictionary?.entries.map((entry, i) => (
+          <section key={i}>
+            <p className="reading-dict-reading">{entry.readings.join(" · ")}</p>
+            {entry.senses.slice(0, 10).map((sense, j) => (
+              <p key={j}>
+                <small className="reading-dict-pos">
+                  {sense.pos
+                    .map((pos) =>
+                      pos === "CommonNoun"
+                        ? "noun"
+                        : pos === "SuruVerb"
+                          ? "する verb"
+                          : pos
+                              .replace(/([a-z])([A-Z])/g, "$1 $2")
+                              .toLowerCase(),
+                    )
+                    .join(" · ")}{" "}
+                </small>
+                {sense.glosses.join("; ")}
+              </p>
+            ))}
+          </section>
+        ))}
         {dictionary?.metadata && (
-          <div className="reading-small">
+          <div className="reading-dictionary-metadata reading-small">
             {dictionary.metadata.common && <p>Common word · JMdict</p>}
             {dictionary.metadata.frequencyBand && (
               <p>
@@ -1424,17 +1453,6 @@ function ReadingDictionary({
             )}
           </div>
         )}
-        {dictionary?.entries.map((entry, i) => (
-          <section key={i}>
-            <p className="reading-dict-reading">{entry.readings.join(" · ")}</p>
-            {entry.senses.slice(0, 10).map((sense, j) => (
-              <p key={j}>
-                <small>{sense.pos.join(", ")} </small>
-                {sense.glosses.join("; ")}
-              </p>
-            ))}
-          </section>
-        ))}
         <div className="reading-dictionary-actions">
           {!token && (
             <button
@@ -1478,30 +1496,34 @@ function ReadingDictionary({
         </div>
         {token && (
           <>
-            <details>
+            <details className="reading-study-disclosure">
               <summary>Export to Anki</summary>
-              <label>
-                Card front
-                <select
-                  value={preferences.cardType}
-                  onChange={(e) =>
-                    onPreferences({
-                      cardType: e.target.value as "word" | "sentence",
-                    })
-                  }
-                >
-                  <option value="sentence">Sentence</option>
-                  <option value="word">Word</option>
-                </select>
-              </label>
-              <label>
-                Anki deck
-                <input
-                  value={preferences.ankiDeck}
-                  onChange={(e) => onPreferences({ ankiDeck: e.target.value })}
-                  maxLength={200}
-                />
-              </label>
+              <div className="reading-anki-fields">
+                <label>
+                  Card front
+                  <select
+                    value={preferences.cardType}
+                    onChange={(e) =>
+                      onPreferences({
+                        cardType: e.target.value as "word" | "sentence",
+                      })
+                    }
+                  >
+                    <option value="sentence">Sentence</option>
+                    <option value="word">Word</option>
+                  </select>
+                </label>
+                <label>
+                  Anki deck
+                  <input
+                    value={preferences.ankiDeck}
+                    onChange={(e) =>
+                      onPreferences({ ankiDeck: e.target.value })
+                    }
+                    maxLength={200}
+                  />
+                </label>
+              </div>
               <label className="reading-inline-label">
                 <input
                   type="checkbox"
@@ -1509,7 +1531,7 @@ function ReadingDictionary({
                   disabled={!player || sentence.startMs === undefined}
                   onChange={(e) => setIncludeAudio(e.target.checked)}
                 />
-                Original sentence audio on the back
+                <span>Original sentence audio on the back</span>
               </label>
               <button
                 disabled={busy || !daemonApi.hasBaseUrl}
@@ -1549,6 +1571,7 @@ function ReadingDictionary({
               )}
             </details>
             <details
+              className="reading-study-disclosure"
               onToggle={(event) => setShowDetails(event.currentTarget.open)}
             >
               <summary>Kanji, examples and AI explanation</summary>

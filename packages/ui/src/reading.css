@@ -509,6 +509,60 @@ button.reading-primary,
   gap: 8px;
   margin: 14px 0;
 }
+.reading-dialog label.reading-inline-label {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  cursor: pointer;
+}
+.reading-inline-label input[type="checkbox"] {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--accent, #4cc2ff);
+}
+.reading-inline-label span {
+  min-width: 0;
+  color: var(--text, #e8eaed);
+  line-height: 1.5;
+}
+.reading-anki-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: 12px;
+}
+.reading-anki-fields label {
+  min-width: 0;
+  margin: 12px 0 0;
+}
+.reading-study-disclosure {
+  border-top: 1px solid var(--border, #2a313c);
+  padding-top: 6px;
+}
+.reading-study-disclosure > summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--text, #e8eaed);
+}
+.reading-study-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+.reading-study-disclosure > summary::after {
+  content: "⌄";
+  flex-shrink: 0;
+  font-size: 18px;
+  color: var(--muted, #98a0ab);
+}
+.reading-study-disclosure[open] > summary::after {
+  transform: rotate(180deg);
+}
 .reading-dialog small,
 .reading-small {
   font-size: 12px;
@@ -605,6 +659,15 @@ button.reading-primary,
 }
 .reading-dictionary-actions button {
   font-size: 13px;
+}
+.reading-dict-pos {
+  display: block;
+  margin-bottom: 3px;
+}
+.reading-dictionary-metadata {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
 }
 .reading-dict-reading {
   color: var(--accent, #4cc2ff);
@@ -1271,7 +1334,16 @@ button.reading-primary,
 .reading-dialog-sheet .reading-dictionary {
   gap: 16px;
 }
-.reading-dialog-sheet .reading-dict-reading {
+.reading-dialog-sheet .reading-dict-pos {
+  display: block;
+  margin-bottom: 3px;
+}
+.reading-dictionary-metadata {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+.reading-dict-reading {
   margin: 0 0 8px;
 }
 .reading-dialog-footer {
