@@ -7,6 +7,8 @@ import {
 } from "../lib/reading";
 import {
   READING_MODELS,
+  readingDefaultModel,
+  readingModelDescription,
   extractReadingPdf,
   transcribeReadingAudio,
 } from "../lib/readingImportMedia";
@@ -55,7 +57,7 @@ export default function ReadingImport({
     [author, setAuthor] = useState(""),
     [error, setError] = useState(""),
     [phase, setPhase] = useState(""),
-    [model, setModel] = useState("Xenova/whisper-small"),
+    [model, setModel] = useState(readingDefaultModel),
     [align, setAlign] = useState(false),
     [alignment, setAlignment] = useState(false),
     [draft, setDraft] = useState<Draft | null>(null),
@@ -73,7 +75,11 @@ export default function ReadingImport({
           setAudio(unpack(saved.audio));
           setTitle(saved.title);
           setAuthor(saved.author);
-          setModel(saved.model);
+          setModel(
+            READING_MODELS.some((m) => m.id === saved.model)
+              ? saved.model
+              : readingDefaultModel(),
+          );
           setAlign(saved.align);
         }
       })
@@ -146,6 +152,13 @@ export default function ReadingImport({
         title: title.trim() || doc.title,
         author: author.trim() || doc.author,
       };
+      if (!text && !saved.document) {
+        // Generated text remains a local draft until the learner reviews it.
+        const preview = { ...saved, document: doc };
+        await repository.cache.put(key, preview);
+        setDraft(preview);
+        return;
+      }
       if (align && audio && text) {
         const id = saved.jobId ?? crypto.randomUUID();
         saved = { ...saved, document: doc, jobId: id };
@@ -293,11 +306,7 @@ export default function ReadingImport({
               ))}
             </select>
           </label>
-          <p className="reading-small">
-            The first run downloads and caches a model. Larger models can need
-            several GB of memory. Your audio is processed locally. Machine
-            transcripts and timings may need correction.
-          </p>
+          <p className="reading-small">{readingModelDescription()}</p>
         </>
       )}
       {text && audio && (
@@ -317,6 +326,49 @@ export default function ReadingImport({
           )}
         </label>
       )}
+      {!text && draft?.document && (
+        <section aria-label="Transcript preview">
+          <h3>Review transcript</h3>
+          <p className="reading-small">
+            Check each passage before saving. Your transcript stays on this
+            device until you save it to your library.
+          </p>
+          {draft.document.sentences.map((sentence, index) => (
+            <label key={index}>
+              Passage {index + 1}
+              {sentence.startMs === undefined
+                ? ""
+                : ` · ${(sentence.startMs / 1000).toFixed(1)}s`}
+              <textarea
+                value={sentence.text}
+                disabled={busy}
+                rows={2}
+                maxLength={10000}
+                onChange={(event) => {
+                  const document = draft.document!;
+                  const next = {
+                    ...draft,
+                    document: {
+                      ...document,
+                      sentences: document.sentences.map((s, n) =>
+                        n === index ? { ...s, text: event.target.value } : s,
+                      ),
+                    },
+                  };
+                  setDraft(next);
+                  void repository.cache
+                    .put(key, next)
+                    .catch(() =>
+                      setError(
+                        "Could not save your correction on this device. Keep this import open and retry.",
+                      ),
+                    );
+                }}
+              />
+            </label>
+          ))}
+        </section>
+      )}
       {error && (
         <p role="alert" className="reading-error">
           {error}
@@ -329,7 +381,15 @@ export default function ReadingImport({
           disabled={busy || restoring}
           onClick={() => void add()}
         >
-          {busy ? "Adding…" : draft ? "Resume import" : "Add to my library"}
+          {busy
+            ? "Working…"
+            : !text && draft?.document
+              ? "Save reviewed transcript"
+              : !text && audio
+                ? "Transcribe and preview"
+                : draft
+                  ? "Resume import"
+                  : "Add to my library"}
         </button>
         {busy && (
           <button onClick={() => abort.current?.abort()}>Pause import</button>

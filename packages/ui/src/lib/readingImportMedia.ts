@@ -4,7 +4,7 @@ import {
   type ReadingDocument,
   type ReadingSentence,
 } from "./reading";
-export const READING_MODELS = [
+export let READING_MODELS = [
   { id: "Xenova/whisper-tiny", label: "Tiny · fastest" },
   { id: "Xenova/whisper-small", label: "Small · balanced" },
   { id: "Xenova/whisper-medium", label: "Medium · higher accuracy" },
@@ -13,6 +13,30 @@ export const READING_MODELS = [
     label: "Large Turbo · most memory",
   },
 ];
+export interface ReadingTranscriptionHost {
+  models: { id: string; label: string }[];
+  description: string;
+  transcribe(
+    file: File,
+    lang: string,
+    model: string,
+    onProgress: (status: string) => void,
+    signal: AbortSignal,
+  ): Promise<ReadingDocument>;
+}
+let transcriptionHost: ReadingTranscriptionHost | null = null;
+const browserModels = READING_MODELS;
+export function configureReadingTranscription(
+  host: ReadingTranscriptionHost | null,
+) {
+  transcriptionHost = host;
+  READING_MODELS = host?.models ?? browserModels;
+}
+export const readingDefaultModel = () =>
+  transcriptionHost?.models[0]?.id ?? "Xenova/whisper-small";
+export const readingModelDescription = () =>
+  transcriptionHost?.description ??
+  "The first run downloads and caches a model. Larger models can need several GB of memory. Your audio is processed locally. Machine transcripts and timings may need correction.";
 export async function extractReadingPdf(
   file: File,
   lang: string,
@@ -105,6 +129,8 @@ export async function transcribeReadingAudio(
   onProgress: (status: string) => void,
   signal: AbortSignal,
 ): Promise<ReadingDocument> {
+  if (transcriptionHost)
+    return transcriptionHost.transcribe(file, lang, model, onProgress, signal);
   if (file.size > 20 * 1024 * 1024)
     throw Error(
       "On-device transcription supports audio up to 20 MB. Import an aligned transcript for larger audiobooks.",

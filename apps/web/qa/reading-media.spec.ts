@@ -70,7 +70,15 @@ test("transcribes real Japanese audio locally using the downloaded Tiny model", 
     .nth(1)
     .setInputFiles(path.resolve("../../.test-runtime/reading/speech.wav"));
   await page.getByLabel("On-device model").selectOption("Xenova/whisper-tiny");
-  await page.getByRole("button", { name: "Add to my library" }).click();
+  await page.getByRole("button", { name: "Transcribe and preview" }).click();
+  await expect(
+    page
+      .getByRole("heading", { name: "Review transcript" })
+      .or(page.getByRole("alert")),
+  ).toBeVisible({ timeout: 220000 });
+  if (await page.getByRole("alert").count())
+    throw Error(await page.getByRole("alert").innerText());
+  await page.getByRole("button", { name: "Save reviewed transcript" }).click();
   await expect(
     page
       .getByRole("heading", { name: "speech", exact: true })
