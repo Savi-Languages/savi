@@ -1,3 +1,4 @@
+import { hasReviewTiming } from "./spotifySource";
 import { api, daemonApi } from "./instances";
 import { immersionLibrary } from "./immersion";
 import { resolveAudioUrl, resolveSidecar } from "./audioSource";
@@ -11,6 +12,7 @@ export interface WatchReviewItem {
   lineStartMs: number;
   lineEndMs: number;
   lineText: string;
+  textTiming?: "timed" | "untimed";
   focus: string;
   meaning: string;
   reason: string;
@@ -65,6 +67,7 @@ export async function reviewAudio(item: WatchReviewItem): Promise<{
   endMs: number;
   revoke?: () => void;
 } | null> {
+  if (!hasReviewTiming(item)) return null;
   const matches = (e: {id: string; captureId?: string | null}) =>
     e.id === item.episodeId || e.captureId === item.episodeId.replace(/[^a-zA-Z0-9._-]+/g, "_");
   // A local clip must not wait on an unavailable Drive account.
