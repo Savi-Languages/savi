@@ -12,9 +12,12 @@ import {
 import { exportFile } from "../lib/fileExport";
 import { hasAnkiFileExport } from "../lib/ankiFileExport";
 import { exportReadingAnki } from "../lib/readingAnkiExport";
-import { ReadingRepository } from "../lib/readingRepository";
+import { ReadingRepository, readingAccountScope } from "../lib/readingRepository";
 import { ReadingStudyCache } from "../lib/readingStudyCache";
 import { readingCardAudio } from "../lib/readingCardAudio";
+import { offlineReadingDictionary } from "../lib/offlineReadingDictionary";
+import ReadingOfflineDictionary from "./ReadingOfflineDictionary";
+import { readingExpression } from "../lib/readingExpression";
 import {
   activeReadingIndex,
   type ReadingProgress,
@@ -966,7 +969,7 @@ export function ReaderSession({
       )}
       {selection && (
         <ReadingDictionary
-          key={`${selection.index}:${selection.token?.text}`}
+          key={`${selection.index}:${selection.token?.text}:${selection.token?.textOffset}`}
           doc={doc}
           selection={selection}
           tokens={readingTokens(
@@ -1077,6 +1080,7 @@ export function ReaderSession({
                 ))}
               </select>
             </label>
+            <ReadingOfflineDictionary />
             <div className="reading-settings-section">
               <h3>Anki exports</h3>
               {hasAnkiFileExport() ? (
@@ -1280,12 +1284,18 @@ function ReadingDictionary({
       [doc, index, token],
     );
   const cardAudio = readingCardAudio(sentence, token, preferences.cardType);
+  const tokenOffsets = useMemo(() => {
+    let offset = 0;
+    return tokens.map(word => { const start = offset; offset += word.text.length; return start; });
+  }, [tokens]);
+  const selectionStart = token?.textOffset ?? (token ? sentence.text.indexOf(token.text) : -1);
   const [includeAudio, setIncludeAudio] = useState(!!player && !!cardAudio);
   const studyCache = useMemo(
     () => new ReadingStudyCache(repository),
     [repository],
   );
   const [dictionarySaved, setDictionarySaved] = useState(false);
+  const [dictionaryOffline, setDictionaryOffline] = useState(false);
   const [translationSaved, setTranslationSaved] = useState(false);
   const [showTranslation, setShowTranslation] = useState(true);
   const [error, setError] = useState(""),
@@ -1301,9 +1311,18 @@ function ReadingDictionary({
     setDictionaryError("");
     setDictionary(null);
     setDictionarySaved(false);
+    setDictionaryOffline(false);
     if (token) {
       const word = token.lemma ?? token.text;
       void (async () => {
+        if (doc.lang === "ja" && token.textOffset !== undefined && !token.exactLookup) {
+          const match = await offlineReadingDictionary.longest(sentence.text.slice(token.textOffset)).catch(() => null);
+          if (!alive || readingAccountScope() !== repository.scope) return;
+          if (match && match.term.startsWith(token.text) && match.term.length > token.text.length) {
+            onSelect({ ...readingExpression(match.term, token.textOffset, tokens), expressionBase: token, reading: match.entries[0]?.readings[0] });
+            return;
+          }
+        }
         const cached = await studyCache.dictionary(doc.lang, word);
         if (!alive) return;
         if (cached) {
@@ -1311,11 +1330,20 @@ function ReadingDictionary({
           setDictionarySaved(true);
           if (!lookupRevision) return;
         }
+        const offline = await offlineReadingDictionary.lookup(doc.lang, word).catch(() => null);
+        if (!alive) return;
+        if (offline?.entries.length) {
+          setDictionary(offline);
+          setDictionaryOffline(true);
+          if (!lookupRevision) return;
+        }
         const result = await readingStudyApi().getDict(doc.lang, word);
+        if (!alive || readingAccountScope() !== repository.scope) return;
         const saved = await studyCache.saveDictionary(doc.lang, word, result);
         if (alive) {
           setDictionary(result);
           setDictionarySaved(saved);
+          setDictionaryOffline(false);
         }
       })().catch((error) => {
         if (alive)
@@ -1419,9 +1447,9 @@ function ReadingDictionary({
             word.lemma ? (
               <button
                 key={i}
-                className={`reading-word ${word.text === token?.text ? "reading-selected-word" : ""}`}
+                className={`reading-word ${token && tokenOffsets[i] >= selectionStart && tokenOffsets[i] + word.text.length <= selectionStart + token.text.length ? "reading-selected-word" : ""}`}
                 aria-label={`${word.text}${word.reading ? ` (${word.reading})` : ""}: look up`}
-                onClick={() => onSelect(word)}
+                onClick={() => onSelect({ ...word, textOffset: tokenOffsets[i] })}
               >
                 {word.text}
               </button>
@@ -1430,6 +1458,12 @@ function ReadingDictionary({
             ),
           )}
         </p>
+        {token?.expressionBase && (
+          <p className="reading-small">
+            Matched a longer expression. {" "}
+            <button onClick={() => onSelect({ ...token.expressionBase!, exactLookup: true })}>Look up only {token.expressionBase.text}</button>
+          </p>
+        )}
         {!!item.context?.length && (
           <details>
             <summary>Preceding context</summary>
@@ -1448,7 +1482,7 @@ function ReadingDictionary({
         )}
         {dictionaryError && (
           <p role="alert" className="reading-error">
-            {dictionarySaved ? "Could not refresh. Your saved definition is still available." : "Dictionary unavailable."}{" "}
+            {dictionarySaved || dictionaryOffline ? "Could not refresh. Your saved definition is still available." : "Dictionary unavailable."}{" "}
             {dictionaryError}{" "}
             <button onClick={() => setLookupRevision((n) => n + 1)}>
               Retry dictionary
@@ -1492,6 +1526,7 @@ function ReadingDictionary({
             <button disabled={busy} onClick={() => setLookupRevision((n) => n + 1)}>Refresh definition</button>
           </div>
         )}
+        {dictionaryOffline && <p className="reading-small" role="status">From your offline Japanese dictionary · JMdict / EDRDG</p>}
         {dictionary?.metadata && (
           <div className="reading-dictionary-metadata reading-small">
             {dictionary.metadata.common && <p>Common word · JMdict</p>}
@@ -1767,7 +1802,7 @@ const ReadingPassage = memo(function ReadingPassage({
                     : undefined
                 }
                 className={`reading-word ${token.status ? `word-${token.status}` : ""} ${wordIndex === i ? "word-speaking" : ""}`}
-                onClick={() => onOpen(index, token)}
+                onClick={() => onOpen(index, { ...token, textOffset: tokens.slice(0, i).reduce((n, t) => n + t.text.length, 0) })}
                 aria-label={`${token.text}${reading ? ` (${reading})` : ""}: look up`}
               >
                 {text}
