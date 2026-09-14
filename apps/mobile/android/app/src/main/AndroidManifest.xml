@@ -30,6 +30,8 @@
             </intent-filter>
         </activity>
 
+        <service android:name=".CaptureService" android:exported="false" android:foregroundServiceType="mediaProjection" />
+
         <service android:name=".PlaybackService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
 
         <provider
@@ -47,6 +49,9 @@
 
     <!-- Permissions -->
 
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />

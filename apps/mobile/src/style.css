@@ -91,3 +91,9 @@ html .reading-dialog {
   bottom: env(safe-area-inset-bottom);
   max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24px);
 }
+
+.native-capture-section {border:1px solid var(--color-border);border-radius:12px;padding:16px;display:grid;gap:10px}
+.native-capture-section h2 {font-weight:600}
+.native-capture-section button {border:1px solid var(--color-border);border-radius:8px;padding:8px 12px}
+.native-capture-entry {padding:12px 0;border-top:1px solid var(--color-border);margin-top:12px}
+.native-capture-entry > div {display:flex;gap:8px;flex-wrap:wrap}

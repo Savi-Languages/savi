@@ -1,0 +1,26 @@
+appId: com.savilanguages.mobile.qa
+---
+- launchApp:
+    clearState: true
+- tapOn: "Open reading QA"
+- assertVisible: ".*Audio on this device.*"
+- tapOn: "(?s).*雨上がりの散歩.*"
+- tapOn: "Sleep timer"
+- tapOn: "5 minutes"
+- tapOn: "Sleep timer, .* remaining"
+- tapOn: "1 hour"
+- assertVisible: "Sleep timer, (59:|60:).*"
+- tapOn: "Sleep timer, .* remaining"
+- tapOn: "Cancel sleep timer"
+- assertVisible: "Sleep timer"
+- tapOn: "Replay options"
+- takeScreenshot: native-reading-replay-options
+- tapOn: "Back 10 seconds"
+- assertVisible: "Pause"
+- tapOn: "Pause"
+- tapOn: "Replay options"
+- tapOn: "Replay sentence at half speed"
+- extendedWaitUntil:
+    visible: "Play"
+    timeout: 15000
+- takeScreenshot: native-reading-replay-complete

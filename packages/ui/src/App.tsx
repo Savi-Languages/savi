@@ -21,6 +21,7 @@ import SynthesisView from "./views/SynthesisView";
 import TakesView from "./views/TakesView";
 
 interface Props {
+  mobileCapture?: import("react").ReactNode;
   mobile?: boolean;
   /** Optional sign-out action, surfaced on the settings page (hosts pass it;
    *  the standalone dev entry omits it). */
@@ -30,7 +31,7 @@ interface Props {
   openExternal?(url: string): void;
 }
 
-export default function App({ onSignOut, openExternal, mobile }: Props = {}) {
+export default function App({ onSignOut, openExternal, mobile, mobileCapture }: Props = {}) {
   const route = useRoute();
   const lang = useAppLang();
 
@@ -115,7 +116,7 @@ export default function App({ onSignOut, openExternal, mobile }: Props = {}) {
       {route.page === "media" && <MediaPage tab={route.tab ?? "shows"} />}
       {route.page === "stats" && <StatsPage tab={route.tab ?? "time"} browse={route.browse} />}
       {route.page === "settings" && (
-        <SettingsPage mobile={mobile} onSignOut={onSignOut} openExternal={openExternal} />
+        <SettingsPage mobileCapture={mobileCapture} mobile={mobile} onSignOut={onSignOut} openExternal={openExternal} />
       )}
     </AppShell>
   );

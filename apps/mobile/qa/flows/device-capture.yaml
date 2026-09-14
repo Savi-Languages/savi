@@ -1,0 +1,47 @@
+# Android-only; the QA bundle captures only its original synthetic playback.
+appId: com.savilanguages.mobile.qa
+---
+- launchApp:
+    clearState: true
+- tapOn: "native"
+- tapOn: "Prepare device capture QA"
+- tapOn: "Record device audio"
+- tapOn: "Start recording"
+- tapOn: "Cancel"
+- assertVisible: "Recording was cancelled"
+- assertVisible: "No recordings yet."
+- tapOn: "Start recording"
+- tapOn: "Share one app"
+- tapOn: "Share entire screen"
+- tapOn: "Share screen"
+- extendedWaitUntil:
+    visible: "Stop recording"
+    timeout: 15000
+- tapOn: "Close Device audio"
+- scrollUntilVisible:
+    element: "Play background sample"
+    direction: DOWN
+- tapOn: "Play background sample"
+- extendedWaitUntil:
+    visible: "Background position: [5-9].*"
+    timeout: 20000
+- scrollUntilVisible:
+    element: "Recording.*Open controls"
+    direction: UP
+- tapOn: "Recording.*Open controls"
+- tapOn: "Stop recording"
+- extendedWaitUntil:
+    visible: ".*Ready for review"
+    timeout: 20000
+- takeScreenshot: native-capture-ready
+- tapOn: "Review recording"
+- assertVisible: "Device recording.wav"
+- tapOn: "Transcribe and preview"
+- extendedWaitUntil:
+    visible: "Review transcript"
+    timeout: 240000
+- scrollUntilVisible:
+    element: "Review transcript"
+    direction: DOWN
+- takeScreenshot: native-capture-transcript
+- assertVisible: "Save reviewed transcript"

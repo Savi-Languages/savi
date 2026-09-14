@@ -1,0 +1,183 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import ReadingDialog from "../../../packages/ui/src/views/ReadingDialog";
+import ReadingImport from "../../../packages/ui/src/views/ReadingImport";
+import { ReadingRepository } from "../../../packages/ui/src/lib/readingRepository";
+import { useAppLang } from "../../../packages/ui/src/lib/appLang";
+import { navigate } from "../../../packages/ui/src/lib/navigation";
+import {
+  capture,
+  captureFile,
+  type CaptureEntry,
+  type CaptureStatus,
+} from "./nativeCapture";
+const time = (ms: number) =>
+  `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
+export default function NativeCapturePanel({ owner }: { owner: string }) {
+  const [open, setOpen] = useState(false),
+    [state, setState] = useState<CaptureStatus | null>(null),
+    [error, setError] = useState(""),
+    [busy, setBusy] = useState(false),
+    [review, setReview] = useState<{ id: string; file: File } | null>(null);
+  const lang = useAppLang(),
+    controller = useRef<AbortController | null>(null),
+    alive = useRef(true);
+  const repository = useMemo(() => new ReadingRepository(), [owner]);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      controller.current?.abort();
+    };
+  }, []);
+  async function refresh() {
+    try {
+      const next = await capture.status({ owner });
+      if (alive.current) setState(next);
+    } catch (e) {
+      if (alive.current) setError(String(e));
+    }
+  }
+  useEffect(() => {
+    void refresh();
+    if (!open && !state?.recording) return;
+    const timer = setInterval(() => void refresh(), 1000);
+    return () => clearInterval(timer);
+  }, [owner, open, state?.recording]);
+  async function action(fn: () => Promise<unknown>) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await fn();
+      await refresh();
+    } catch (e) {
+      if (alive.current) setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (alive.current) setBusy(false);
+    }
+  }
+  async function reviewEntry(entry: CaptureEntry) {
+    await action(async () => {
+      const abort = new AbortController();
+      controller.current = abort;
+      const file = await captureFile(owner, entry.id, abort.signal);
+      if (alive.current) setReview({ id: entry.id, file });
+    });
+  }
+  return (
+    <section className="native-capture-section">
+      <h2>Device audio</h2>
+      <p>
+        Record permitted playback on this Android device, then review a local
+        transcript.
+      </p>
+      <button onClick={() => setOpen(true)}>
+        {state?.recording
+          ? `Recording · ${time(state.durationMs)} · Open controls`
+          : "Record device audio"}
+      </button>
+      {open && !review && (
+        <ReadingDialog title="Device audio" onClose={() => setOpen(false)}>
+          <p>
+            Start here, approve Android’s prompt, then switch to the app you
+            want to listen to. Only audio is saved; no screen video or
+            microphone audio is recorded.
+          </p>
+          <p className="reading-small">
+            Recordings stay on this device. Each recording stops after 10
+            minutes. Some apps block audio capture; Savi’s own playback is
+            excluded. Allow notifications for a Stop control in the notification
+            tray, or return here to stop.
+          </p>
+          {state && !state.supported ? (
+            <p>
+              Device audio recording needs Android 10 or later. You can still
+              import audio files in Reading.
+            </p>
+          ) : state?.recording ? (
+            <>
+              <p role="status">
+                Recording device audio · {time(state.durationMs)}
+              </p>
+              <button
+                className="reading-primary"
+                disabled={busy}
+                onClick={() => void action(() => capture.stop({ owner }))}
+              >
+                Stop recording
+              </button>
+            </>
+          ) : (
+            <button
+              className="reading-primary"
+              disabled={!state || busy || state.requesting}
+              onClick={() => void action(() => capture.start({ owner }))}
+            >
+              {busy ? "Opening Android consent…" : "Start recording"}
+            </button>
+          )}
+          {(error || state?.error) && (
+            <p role="alert">{error || state?.error}</p>
+          )}
+          <h3>Recordings on this device</h3>
+          {!state?.entries.length && <p>No recordings yet.</p>}
+          {state?.entries.map((entry) => (
+            <article className="native-capture-entry" key={entry.id}>
+              <strong>{new Date(entry.createdAt).toLocaleString()}</strong>
+              <p>
+                {entry.state === "recording"
+                  ? "Recording"
+                  : entry.state === "ready"
+                    ? `${time(entry.durationMs)} · Ready for review`
+                    : entry.state === "silent"
+                      ? "No audible audio. The source may block capture or was not playing."
+                      : entry.state === "interrupted"
+                        ? "Interrupted before completion. Any recoverable audio remains here."
+                        : entry.error || "Recording could not finish."}
+              </p>
+              {entry.state !== "recording" && (
+                <div>
+                  <button
+                    disabled={busy || entry.state === "silent"}
+                    onClick={() => void reviewEntry(entry)}
+                  >
+                    Review recording
+                  </button>
+                  <button
+                    disabled={busy}
+                    onClick={() =>
+                      void action(async () => {
+                        await repository.cache.put(
+                          `account:${repository.scope}:import-draft:capture-${entry.id}`,
+                          null,
+                        );
+                        await capture.remove({ owner, id: entry.id });
+                      })
+                    }
+                  >
+                    Delete recording
+                  </button>
+                </div>
+              )}
+            </article>
+          ))}
+        </ReadingDialog>
+      )}
+      {open && review && (
+        <ReadingImport
+          key={review.id}
+          repository={repository}
+          lang={lang}
+          initialAudio={review.file}
+          draftId={"capture-" + review.id}
+          onClose={() => setReview(null)}
+          onAdded={(id) => {
+            setReview(null);
+            setOpen(false);
+            navigate({ page: "reading", bookId: id });
+          }}
+        />
+      )}
+    </section>
+  );
+}

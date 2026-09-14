@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.67.0
+
+- Record permitted device playback on Android 10+ with explicit system consent, foreground Stop controls, bounded private audio and account isolation. Review local transcripts in separate resumable drafts.
+- Add direct Reading replay and sleep-timer menus, and show whether each book has on-device audio, a Drive link, missing audio or text only.
+
 ## 0.66.0
 
 - Select exact characters or phrases across Reading tokens, with precise occurrence highlighting and the separate native Anki deck export flow.
