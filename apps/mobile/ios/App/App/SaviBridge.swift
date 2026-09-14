@@ -102,6 +102,9 @@ class SaviBridge: CAPBridgeViewController {
       self, selector: #selector(interrupted), name: AVAudioSession.interruptionNotification,
       object: nil)
     NotificationCenter.default.addObserver(
+      self, selector: #selector(routeChanged), name: AVAudioSession.routeChangeNotification,
+      object: nil)
+    NotificationCenter.default.addObserver(
       self, selector: #selector(didEnd), name: .AVPlayerItemDidPlayToEndTime, object: nil)
     MPRemoteCommandCenter.shared().playCommand.addTarget { [weak self] _ in
       self?.player?.rate = self?.speed ?? 1
@@ -117,6 +120,14 @@ class SaviBridge: CAPBridgeViewController {
   @objc private func interrupted(_ notification: Notification) {
     if let type = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
       type == AVAudioSession.InterruptionType.began.rawValue
+    {
+      player?.pause()
+      publish()
+    }
+  }
+  @objc private func routeChanged(_ notification: Notification) {
+    if let reason = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+      reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue
     {
       player?.pause()
       publish()

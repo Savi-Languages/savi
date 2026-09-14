@@ -54,6 +54,7 @@ if (target === "ios" || target === "all") {
     "CODE_SIGN_IDENTITY=-",
     "PRODUCT_BUNDLE_IDENTIFIER=" + bundle,
     "SAVI_APP_NAME=" + (qa ? "Savi QA" : "Savi"),
+    "SAVI_URL_SCHEME=" + (qa ? "savi-qa" : "savi"),
     "build",
   ]);
   run("ditto", [

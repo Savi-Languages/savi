@@ -10,8 +10,10 @@ export async function materializeAudio(
   if (!src.startsWith("blob:")) return { url: src, dispose: async () => {} };
   // Capacitor 8 proxies external GETs to native HTTP, which cannot resolve
   // browser-owned blob URLs. Use the original WebView fetch retained by the bridge.
-  const localFetch = (globalThis as typeof globalThis & {CapacitorWebFetch?:typeof fetch}).CapacitorWebFetch ?? fetch;
-  const blob = await (await localFetch(src)).blob();
+  const localFetch =
+    (globalThis as typeof globalThis & { CapacitorWebFetch?: typeof fetch })
+      .CapacitorWebFetch ?? fetch;
+  const blob = await (await localFetch.call(globalThis, src)).blob();
   const extension = blob.type.includes("mpeg")
     ? "mp3"
     : blob.type.includes("wav")

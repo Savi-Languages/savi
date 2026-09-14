@@ -20,11 +20,23 @@ public class PlaybackService extends Service {
   private float speed = 1;
   private final Handler timer = new Handler(Looper.getMainLooper());
   private AudioFocusRequest focus;
+  private final android.content.BroadcastReceiver noisy =
+      new android.content.BroadcastReceiver() {
+        @Override
+        public void onReceive(android.content.Context context, Intent intent) {
+          pause();
+        }
+      };
 
   @Override
   public void onCreate() {
     super.onCreate();
     instance = this;
+    androidx.core.content.ContextCompat.registerReceiver(
+        this,
+        noisy,
+        new android.content.IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+        androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);
     NotificationManager nm = getSystemService(NotificationManager.class);
     nm.createNotificationChannel(
         new NotificationChannel(
@@ -126,8 +138,7 @@ public class PlaybackService extends Service {
             marker >= 0
                 ? android.net.Uri.decode(raw.substring(marker + "/_capacitor_file_".length()))
                 : android.net.Uri.parse(raw).getPath();
-        File file = new File(path).getCanonicalFile();
-        if (!file.getPath().startsWith(getApplicationInfo().dataDir + "/")) throw new Exception();
+        File file = AudioSandbox.resolve(getApplicationInfo().dataDir, path);
         player.setDataSource(file.getPath());
       } else if (android.net.Uri.parse(raw).getPath().equals("/qa-audio.m4a")) {
         android.content.res.AssetFileDescriptor asset = getAssets().openFd("public/qa-audio.m4a");
@@ -150,14 +161,23 @@ public class PlaybackService extends Service {
           });
       player.setOnErrorListener(
           (p, a, b) -> {
+            ready = false;
             publish("Recording could not be decoded");
+            releasePlayer();
+            stopForeground(STOP_FOREGROUND_REMOVE);
+            stopSelf();
             return true;
           });
       player.prepareAsync();
       call.resolve();
     } catch (Exception e) {
+      if (getPackageName().endsWith(".qa"))
+        android.util.Log.e("SaviQAMedia", "Native load failed", e);
       call.reject("Download this recording before playback");
       publish("Recording could not load");
+      releasePlayer();
+      stopForeground(STOP_FOREGROUND_REMOVE);
+      stopSelf();
     }
   }
 
@@ -260,6 +280,7 @@ public class PlaybackService extends Service {
 
   @Override
   public void onDestroy() {
+    unregisterReceiver(noisy);
     timer.removeCallbacks(tick);
     releasePlayer();
     if (session != null) session.release();

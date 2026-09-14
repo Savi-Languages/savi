@@ -358,7 +358,7 @@ function NativeChecks() {
     element.addEventListener(
       "error",
       () => {
-        setBlobStatus("FAIL: imported audio");
+        setBlobStatus("FAIL: imported audio: "+(element as any).diagnostic);
         cleanup();
       },
       { once: true },
@@ -582,6 +582,13 @@ function QAShell() {
     <>
       <div className="qa-toolbar">
         <strong>Savi QA</strong>
+        <button
+          onClick={() => {
+            location.href = "/?readingQA=1";
+          }}
+        >
+          reading
+        </button>
         {["review", "native", "import", "targets"].map((t) => (
           <button key={t} onClick={() => setTab(t)}>
             {t}

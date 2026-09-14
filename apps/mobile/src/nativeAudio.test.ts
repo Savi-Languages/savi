@@ -96,3 +96,21 @@ it("forwards native sentence boundaries and sleep deadlines", async () => {
   expect(mock.boundary).toHaveBeenLastCalledWith({ id: audio.id, endMs: -1 });
   expect(mock.sleep).toHaveBeenLastCalledWith({ id: audio.id, deadline: -1 });
 });
+it("queues an early Play until native decoding is ready", async () => {
+  const audio = nativeAudio("file:///synthetic.m4a");
+  audio.load();
+  const pending = audio.play();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(mock.play).not.toHaveBeenCalled();
+  const id = mock.load.mock.calls.at(-1)![0].id;
+  mock.callback!({
+    id,
+    position: 0,
+    duration: 10,
+    ready: true,
+    playing: false,
+    ended: false,
+  });
+  await pending;
+  expect(mock.play).toHaveBeenCalledWith({ id });
+});

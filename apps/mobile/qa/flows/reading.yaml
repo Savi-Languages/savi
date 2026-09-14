@@ -1,0 +1,32 @@
+appId: com.savilanguages.mobile.qa
+---
+- launchApp
+- tapOn: "reading"
+- extendedWaitUntil:
+    visible: "(?s).*雨上がりの散歩.*"
+    timeout: 15000
+- tapOn: "(?s).*雨上がりの散歩.*"
+- assertVisible: "Play"
+- tapOn: "Reader settings"
+- scrollUntilVisible:
+    element: "Pause after each sentence"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Pause after each sentence"
+- tapOn: "Close Reader settings"
+- tapOn: "Play"
+- extendedWaitUntil:
+    visible: "Continue to next sentence"
+    timeout: 10000
+- takeScreenshot: native-reading-sentence-end
+- tapOn: "Continue to next sentence"
+- assertVisible: "Pause"
+- tapOn: "Pause"
+- tapOn: "Reader settings"
+- scrollUntilVisible:
+    element: "Warm night colors"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Warm night colors"
+- tapOn: "Close Reader settings"
+- takeScreenshot: native-reading-night
