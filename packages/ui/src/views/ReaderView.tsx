@@ -9,6 +9,7 @@ import {
   useState,
   type CSSProperties,
 } from "react";
+import { exportFile } from "../lib/fileExport";
 import { ReadingRepository } from "../lib/readingRepository";
 import {
   activeReadingIndex,
@@ -130,7 +131,8 @@ export function ReaderSession({
   const [record, setRecord] = useState(initial),
     [pending, setPending] = useState(initialPending),
     [error, setError] = useState(""),
-    [syncing, setSyncing] = useState(false);
+    [syncing, setSyncing] = useState(false),
+    [exporting, setExporting] = useState(false);
   const progress = useRef(initial.progress),
     saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null),
     mounted = useRef(true),
@@ -522,6 +524,25 @@ export function ReaderSession({
       changeProgress({ audioFileId: null }, true);
       setAudioRevision((n) => n + 1);
     });
+  }
+  async function exportText() {
+    if (exporting) return;
+    setExporting(true);
+    await run(async () => {
+      const filename =
+        Array.from(doc.title.replace(/[\\/:*?"<>|]/g, "_"))
+          .slice(0, 60)
+          .join("") + ".json";
+      await exportFile({
+        filename,
+        mime: "application/json",
+        blob: new Blob([JSON.stringify(doc, null, 2)], {
+          type: "application/json",
+        }),
+      });
+      setNotice("Reading export prepared.");
+    }, setSettingsError);
+    setExporting(false);
   }
   async function cloudAudio() {
     setSyncing(true);
@@ -1098,20 +1119,8 @@ export function ReaderSession({
               )}
             </div>
             <div className="reading-settings-section">
-              <button
-                onClick={() => {
-                  const blob = new Blob([JSON.stringify(doc, null, 2)], {
-                      type: "application/json",
-                    }),
-                    url = URL.createObjectURL(blob),
-                    link = document.createElement("a");
-                  link.href = url;
-                  link.download = `${doc.title.replace(/[\\/:*?"<>|]/g, "_")}.json`;
-                  link.click();
-                  setTimeout(() => URL.revokeObjectURL(url), 1000);
-                }}
-              >
-                Export text and alignment
+              <button disabled={exporting} onClick={() => void exportText()}>
+                {exporting ? "Preparing export…" : "Export text and alignment"}
               </button>
               <button
                 onClick={() =>

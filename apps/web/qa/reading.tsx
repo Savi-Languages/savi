@@ -1,4 +1,5 @@
 // Synthetic QA surface only. Its API cannot reach personal Savi or AI services.
+import { configureFileExport } from "../../../packages/ui/src/lib/fileExport";
 import { createRoot } from "react-dom/client";
 import "../src/index.css";
 import { api, daemonApi } from "../../../packages/ui/src/lib/instances";
@@ -12,6 +13,12 @@ import {
 import ReadingPage from "../../../packages/ui/src/views/ReadingPage";
 import ReaderView from "../../../packages/ui/src/views/ReaderView";
 import AppShell from "../../../packages/ui/src/views/AppShell";
+if (new URLSearchParams(location.search).get("failFileExport") === "once") {
+  configureFileExport(async () => {
+    configureFileExport(null);
+    throw new Error("Could not open the save sheet. Try exporting again.");
+  });
+}
 const ID = "11111111-1111-4111-8111-111111111111";
 const makeRecord = (): ReadingRecord => ({
   document: {
