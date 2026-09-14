@@ -474,6 +474,21 @@ button.reading-primary,
   line-height: 1.65;
   color: var(--text, #e8eaed);
 }
+.reading-dialog:not(.reading-dialog-sheet) {
+  padding: 0;
+}
+.reading-dialog:not(.reading-dialog-sheet) > div > header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin: 0;
+  padding: 16px 24px;
+  background: var(--surface, #171b22);
+  border-bottom: 1px solid var(--border, #2a313c);
+}
+.reading-dialog:not(.reading-dialog-sheet) .reading-dialog-body {
+  padding: 0 24px 24px;
+}
 .reading-dialog::backdrop {
   background: #06090cc4;
   backdrop-filter: blur(5px);
