@@ -5,6 +5,7 @@ import { type ReadingSummary } from "../lib/reading";
 import { navigate } from "../lib/navigation";
 import "../reading.css";
 import ReadingImport from "./ReadingImport";
+import ReadingAudioStatus from "./ReadingAudioStatus";
 import { readingSample } from "../lib/readingSample";
 export default function ReadingPage() {
   const repository = useMemo(() => new ReadingRepository(), []),
@@ -146,11 +147,12 @@ export default function ReadingPage() {
               <div className="reading-cover" aria-hidden="true">
                 <span>{book.lang.toUpperCase()}</span>
                 <strong>{book.title}</strong>
-                <span>{book.durationMs ? "READ + LISTEN" : "READ"}</span>
+                <span>READ</span>
               </div>
               <div className="reading-book-info">
                 <h2>{book.title}</h2>
                 <p>{book.author || "Your library"}</p>
+                <ReadingAudioStatus repository={repository} book={book} />
                 <progress
                   aria-label={`Reading progress for ${book.title}`}
                   value={
@@ -164,7 +166,7 @@ export default function ReadingPage() {
                   {book.progress.finished
                     ? "Finished"
                     : `${Math.round((book.progress.sentence / book.sentenceCount) * 100)}% read`}{" "}
-                  · {book.sentenceCount.toLocaleString()} passages
+                  · {book.sentenceCount.toLocaleString()} {book.sentenceCount === 1 ? "passage" : "passages"}
                 </small>
               </div>
             </button>
