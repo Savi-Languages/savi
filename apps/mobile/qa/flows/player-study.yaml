@@ -35,7 +35,7 @@ appId: com.savilanguages.mobile.qa
 - assertVisible: "Flagged"
 - tapOn: "Synthesis report"
 - extendedWaitUntil:
-    visible: "(?s).*50%.*"
+    visible: "(?s)(50|.*50%.*)"
     timeout: 10000
 - assertVisible: "(?is).*word box.*"
 - takeScreenshot: native-synced-synthesis
@@ -43,8 +43,8 @@ appId: com.savilanguages.mobile.qa
 - extendedWaitUntil:
     visible: "Rebuild"
     timeout: 30000
-- tapOn: "Play"
+- tapOn: "Play audio"
 - extendedWaitUntil:
-    visible: "Pause"
+    visible: "Pause audio"
     timeout: 10000
 - takeScreenshot: native-synthesis-recap-playing

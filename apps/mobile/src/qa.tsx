@@ -1,3 +1,6 @@
+import {configureAnkiFileExport} from '../../../packages/ui/src/lib/ankiFileExport';
+import {nativeAnkiExport} from './nativeAnkiExport';
+configureAnkiFileExport(nativeAnkiExport);
 import ReviewView from '../../../packages/ui/src/views/ReviewView';
 import {configureRecapHost} from '../../../packages/ui/src/lib/recapSource';
 import PlayerView from '../../../packages/ui/src/views/PlayerView';
@@ -584,6 +587,7 @@ function NativeChecks() {
       <button onClick={() => void testBlob()}>Test imported audio</button>
       <button onClick={() => void testFragmented()}>Test fragmented capture</button>
       <button onClick={testRecap}>Test native recap export</button>
+      <button onClick={()=>void nativeAnkiExport({key:"fixture-only",deck:"Savi QA",front:"秩序を守る。",back:"Keep order.",reading:"ちつじょ"}).catch(e=>setBlobStatus(String(e)))}>Test Anki deck export</button>
       <button onClick={testRemote}>Test native line controls</button>
       <button onClick={testSpeech}>Test native speech</button>
       <button onClick={()=>void nativeFileExport({filename:'savi-qa-export.json',mime:'application/json',blob:new Blob(['{"fixture":true}'],{type:'application/json'})}).catch(e=>setBlobStatus(String(e)))}>Test native export</button>

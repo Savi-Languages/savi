@@ -1,6 +1,10 @@
 import { Filesystem, Directory } from "@capacitor/filesystem";
 import { Share } from "@capacitor/share";
+import { Capacitor, registerPlugin } from "@capacitor/core";
 import type { FileExport } from "../../../packages/ui/src/lib/fileExport";
+const AndroidShare = registerPlugin<{
+  shareFile(input: { url: string; mime: string; title: string }): Promise<void>;
+}>("SaviShare");
 /** Share copies live in the OS-evictable cache. A unique directory preserves
  * the learner's filename without allowing it to select a filesystem path. */
 export async function nativeFileExport(file: FileExport): Promise<void> {
@@ -48,11 +52,18 @@ export async function nativeFileExport(file: FileExport): Promise<void> {
       path,
       directory: Directory.Cache,
     });
-    await Share.share({
-      title: filename,
-      dialogTitle: "Save or share " + filename,
-      files: [uri],
-    });
+    if (Capacitor.getPlatform() === "android")
+      await AndroidShare.shareFile({
+        url: uri,
+        mime: file.mime,
+        title: filename,
+      });
+    else
+      await Share.share({
+        title: filename,
+        dialogTitle: "Save or share " + filename,
+        files: [uri],
+      });
   } catch (error) {
     await Filesystem.rmdir({
       path: folder,

@@ -1,4 +1,41 @@
-# Native mobile acceptance — 0.61.0
+# Native mobile acceptance
+
+## September 14 parity milestones — 0.62.0 / 0.63.0
+
+This section supersedes earlier deployment and feature-gap statements below.
+Normal native apps remained signed in throughout testing. No synthetic records,
+Anki cards or grades were added to the personal Savi account.
+
+- 0.62.0: both native apps passed synced-player annotation/dictionary/flagging,
+  synthesis, native recap generation and playback; SRS comprehension and
+  production directions, grading and summary; native sentence controls and
+  installed-voice speech; Reading intensive playback, audio tail and night theme.
+- Production Reading: imported the real four-sentence Episode 193 excerpt through
+  Android Downloads with its WAV. Native sentence playback stopped at 4,960 ms;
+  the cloud persisted that position. The normal iOS app synced and reopened all
+  four sentences. Audio remained Android-local; iOS correctly requested audio.
+- 0.63.0: native Reading generated an Anki `.apkg` with Japanese sentence,
+  dictionary meaning, source title and a 96,044-byte, three-second PCM WAV.
+  iOS system sharing passed; official Anki 26.9 imported its package into an
+  isolated collection, preserved exact media bytes and created no duplicate on
+  reimport. Android shared directly to AnkiDroid 2.24.1; its import overview
+  confirmed one new note. The editor and card preview displayed the imported
+  sentence, meaning, source and audio field. AnkiDroid uses only the QA emulator
+  collection, with no AnkiWeb login.
+- Automated checks: 756 shared tests passed before one additional desktop-export
+  regression was added (all four focused export tests pass); 28 mobile tests,
+  mobile typecheck and Android JVM/lint pass. Both QA native builds pass.
+- Android HTML modal sheets render correctly but Maestro can retain the
+  underlying WebView accessibility tree. Reading Anki controls were exercised
+  using screenshot-observed coordinates; iOS passed text selectors. This is an
+  unresolved accessibility acceptance limitation, not a full pass.
+
+Evidence is retained locally under `.test-runtime/mobile-parity-evidence/`;
+reproducible Anki importer check is `apps/mobile/scripts/verify-anki-package.py`.
+Build source/hash/install provenance remains in `artifacts/mobile/manifest.json`.
+The final 0.63.0 normal builds are recorded there once rebuilt.
+
+## Earlier 0.61.0 acceptance
 
 Tested September 13–14, 2026 in `codex/native-mobile`. This branch integrates the
 Reading work (PR 60), Spotify app changes (PR 59), and visible AI-generation action

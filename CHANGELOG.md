@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.63.0
+
+- Export Reading cards as native Anki deck files, including dictionary meanings, source context and optional original audio. Preserve duplicate identity and keep file preparation distinct from confirmed Anki import.
+- Show cloud-synced Anki knowledge on phones without a local daemon.
+- Fix Android file sharing for Anki packages by supplying the correct MIME type.
+
 ## 0.62.0
 
 - Extend native iOS/Android study with synced-transcript furigana, knowledge colors,
