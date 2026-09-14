@@ -144,3 +144,34 @@ it("keeps intensive study and replay on the sentence just heard at an adjacent b
   expect(p.snapshot()).toMatchObject({ active: 1, waiting: true });
   p.dispose();
 });
+
+it("continues untimed audio after the final aligned sentence", async () => {
+  const audio = new AudioStub();
+  const p = new ReadingPlayer(audio as unknown as HTMLAudioElement, [
+    { text: "A", startMs: 0, endMs: 1000 },
+  ]);
+  p.setIntensive(true);
+  await p.play();
+  audio.currentTime = 1.05;
+  p.tick();
+  expect(audio.paused).toBe(true);
+  await p.play();
+  expect(audio.paused).toBe(false);
+  expect(audio.currentTime).toBe(1);
+  p.dispose();
+});
+it("finishes intensive listening at the end of the file without restarting audio", async () => {
+  const audio = new AudioStub();
+  audio.duration = 1;
+  const p = new ReadingPlayer(audio as unknown as HTMLAudioElement, [
+    { text: "A", startMs: 0, endMs: 1000 },
+  ]);
+  p.setIntensive(true);
+  await p.play();
+  audio.currentTime = 1;
+  p.tick();
+  await p.play();
+  expect(audio.paused).toBe(true);
+  expect(p.snapshot().waiting).toBe(false);
+  p.dispose();
+});
