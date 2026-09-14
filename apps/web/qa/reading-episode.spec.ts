@@ -130,4 +130,13 @@ test("episode example contains decoded sound and pauses at its sentence boundary
   await expect(
     page.getByRole("dialog", { name: "Passage 2", exact: true }),
   ).toBeVisible();
+  await page.getByRole("button", { name: "Close Passage 2", exact: true }).click();
+  for (let i = 2; i < transcript.sentences.length; i++) {
+    await page.getByRole("button", { name: "Continue to next sentence", exact: true }).click();
+    await expect.poll(() => page.locator("audio").evaluate((a: HTMLAudioElement) => a.currentTime), { timeout: 10000 }).toBeGreaterThanOrEqual(transcript.sentences[i].endMs / 1000 - .01);
+    await expect(page.getByRole("group", { name: "Sentence study" })).toBeVisible();
+  }
+  await page.getByRole("button", { name: "Finish listening", exact: true }).click();
+  await expect(page.getByRole("group", { name: "Sentence study" })).toHaveCount(0);
+  expect(await page.locator("audio").evaluate((a: HTMLAudioElement) => a.paused)).toBe(true);
 });
