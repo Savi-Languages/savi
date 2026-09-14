@@ -9,6 +9,17 @@ export default function ReadingDialog({
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    const back = (event: Event) => {
+      if (event.defaultPrevented || !ref.current?.open) return;
+      event.preventDefault();
+      close.current();
+    };
+    window.addEventListener("savi:native-back", back);
+    return () => window.removeEventListener("savi:native-back", back);
+  }, []);
   useEffect(() => {
     const el = ref.current;
     const previous = document.activeElement as HTMLElement | null;
