@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.68.0
+
+- Refresh Japanese Anki study evidence directly from AnkiDroid after explicit access, preserving card contents and scheduling. Analyze cleaned study text and sync bounded evidence through existing cloud services.
+- Preserve account isolation during refresh and display the newer server snapshot when an older upload is ignored.
+- Show Reading kanji and mnemonics immediately, and recover expired alignment jobs using their saved source.
+
 ## 0.67.0
 
 - Record permitted device playback on Android 10+ with explicit system consent, foreground Stop controls, bounded private audio and account isolation. Review local transcripts in separate resumable drafts.

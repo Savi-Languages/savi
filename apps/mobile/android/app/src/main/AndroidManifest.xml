@@ -45,9 +45,10 @@
         </provider>
     </application>
 
-    <queries><intent><action android:name="android.intent.action.TTS_SERVICE" /></intent></queries>
+    <queries><provider android:authorities="com.ichi2.anki.flashcards" /><intent><action android:name="android.intent.action.TTS_SERVICE" /></intent></queries>
 
     <!-- Permissions -->
+    <uses-permission android:name="com.ichi2.anki.permission.READ_WRITE_DATABASE" />
 
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />

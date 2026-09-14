@@ -79,6 +79,13 @@ continuous capture/transcription, forced alignment, other speech models, raw-
 take transfer/edit/rebuild, mobile Anki evidence refresh and remaining native
 feature-matrix acceptance are still open.
 
+Version 0.68.0 adds explicit Android AnkiDroid evidence refresh through its
+read-only provider queries, shared Japanese analysis and compact snapshot sync.
+The isolated native permission/read/reduction flow passed without changing cards.
+It also integrates Reading alignment-job recovery and immediately visible kanji.
+iOS collection evidence import and the other platform/resource gaps above remain
+open. See [Anki evidence](ANKI-EVIDENCE.md).
+
 ## Baseline inventory
 
 | Desktop capability / source | Native state at audit | Required acceptance |

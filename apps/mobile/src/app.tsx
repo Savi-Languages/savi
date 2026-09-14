@@ -1,3 +1,6 @@
+import {configureAnkiKnowledgeReader} from "../../../packages/ui/src/lib/ankiKnowledge";
+import {nativeAnkiEvidence} from "./nativeAnkiEvidence";
+configureAnkiKnowledgeReader(nativeAnkiEvidence);
 import NativeCapturePanel from "./NativeCapturePanel";
 import {capture, captureAvailable} from "./nativeCapture";
 import {configureReadingTranscription} from '../../../packages/ui/src/lib/readingImportMedia';

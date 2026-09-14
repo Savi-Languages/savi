@@ -235,7 +235,7 @@ export default function SettingsPage({ onSignOut, openExternal, mobile, mobileCa
         />
       </section>
       {mobileCapture}
-      {mobile && <section className="rounded-card border border-border bg-surface p-4 space-y-2"><h2 className="font-medium">Savi on your phone</h2><p>Your account, knowledge, history, and synced recordings are shared with desktop Savi.</p><p>Refresh Anki evidence on your computer. Sync recordings in desktop settings to listen here. Desktop capture and local Anki evidence need the computer running.</p><p>Played recordings are cached on this device. Use Download for offline on an episode to keep a copy until you remove it.</p></section>}
+      {mobile && <section className="rounded-card border border-border bg-surface p-4 space-y-2"><h2 className="font-medium">Savi on your phone</h2><p>Your account, knowledge, history, and synced recordings are shared with desktop Savi.</p><p>Anki evidence refresh options appear in Watch & Review. Sync recordings in desktop settings to listen here. Recording options available on this phone appear below.</p><p>Played recordings are cached on this device. Use Download for offline on an episode to keep a copy until you remove it.</p></section>}
 
       <section
         className={

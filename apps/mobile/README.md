@@ -68,7 +68,8 @@ certificate, suitable for development installs rather than a store release.
 - Played media uses an evictable cache. Explicit episode downloads persist in
   app storage until removed; changed Drive revisions download fresh copies.
   Recordings must first be synced from desktop using the existing Drive setup.
-  Desktop capture and local AnkiConnect stay on desktop.
+  Android can also record permitted device playback and refresh AnkiDroid study
+  evidence after explicit consent. Desktop AnkiConnect remains a separate source.
 - iOS required-reason API declarations cover app-only preferences and file
   metadata, following the [Preferences](https://capacitorjs.com/docs/apis/preferences)
   and [Filesystem](https://github.com/ionic-team/capacitor-filesystem/blob/main/README.md)
@@ -76,8 +77,8 @@ certificate, suitable for development installs rather than a store release.
 
 See [acceptance plan](../../docs/mobile/PLAN.md) and [QA report](../../docs/mobile/QA.md)
 for exact tested and remaining boundaries. Cloud study endpoints are additive
-include dictionary/card support deployed with Reading on September 14. The newer
-`POST /v2/study/episode` still requires a separate rollout for synced episode analysis.
+include dictionary/card support deployed with Reading on September 14. The
+`POST /v2/study/episode` rollout is verified in [cloud rollout](../../docs/mobile/CLOUD-ROLLOUT.md).
 
 ## Emulator handoff on this Mac
 
