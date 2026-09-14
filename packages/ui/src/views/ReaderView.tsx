@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useEffect,
   useMemo,
   useRef,
@@ -590,16 +591,16 @@ export function ReaderSession({
                 ? activeReadingIndex(tokens, playback.timeMs)
                 : -1;
             return (
-              <section
-                key={index}
-                data-sentence={index}
-                className={`reading-passage ${active ? "is-active" : ""}`}
-              >
+              <Fragment key={index}>
                 {doc.chapters?.find((c) => c.sentence === index) && (
                   <h2 className="reading-chapter">
                     {doc.chapters.find((c) => c.sentence === index)!.title}
                   </h2>
                 )}
+              <section
+                data-sentence={index}
+                className={`reading-passage ${active ? "is-active" : ""}`}
+              >
                 <div className="reading-line-tools">
                   <button
                     aria-label={`Open passage ${index + 1}`}
@@ -678,6 +679,7 @@ export function ReaderSession({
                   })}
                 </p>
               </section>
+              </Fragment>
             );
           })}
           <nav className="reading-pagination" aria-label="Book pages">
