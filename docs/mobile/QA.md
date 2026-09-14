@@ -10,6 +10,9 @@ synthetic local records and audio; it cannot write the personal cloud account.
 
 See [mobile README](../../apps/mobile/README.md) for reproducible builds and
 installation. Outputs are under `artifacts/mobile/app` and `artifacts/mobile/qa`.
+The artifact SHA256s, source revisions and distribution limits are recorded in
+`artifacts/mobile/manifest.json`. Final mobile functional source is `e480a92f`; the desktop artifact uses
+`bcd370c3` because subsequent changes only affect native styling and QA reports.
 Android APKs use a development debug certificate. iOS Simulator ZIPs use ad-hoc
 signing, required for working Keychain writes in the simulator. Neither is a
 store release. Normal and QA packages use different bundle IDs and URL schemes;
@@ -19,9 +22,9 @@ both native builds reject a mismatch with the synced web bundle identity.
 
 | Check | Result and evidence |
 |---|---|
-| Shared UI after Reading integration | 736 tests / 79 files pass; `/tmp/savi-mobile-final-ui.log` |
+| Shared UI after Reading integration | 739 tests / 81 files pass on final candidate; `/tmp/savi-native-candidate-ui.log` |
 | Returned session-restore error and retry | 1 additional test passes; `/tmp/savi-native-auth-restore.log` |
-| Native TypeScript layer | 13 tests / 4 files pass; `/tmp/savi-mobile-final-unit.log` |
+| Native TypeScript layer | 13 tests / 4 files pass; `/tmp/savi-native-final-candidate-unit.log` |
 | Cloud mobile study + Reading | 8 integration tests pass; `/tmp/savi-native-final-cloud.log` |
 | Desktop Drive sync | 29 tests pass after excluding Reading audio from the capture index; `/tmp/savi-native-drivesync-test.log` |
 | Android native helpers | 4 JVM tests pass: sandbox aliases/escapes and large JSON epoch deadlines |
@@ -29,11 +32,12 @@ both native builds reject a mismatch with the synced web bundle identity.
 | Bundle identity guards | Both platforms build the matching QA identity; mismatched normal identity is rejected |
 | Browser mobile review | 42 Playwright checks passed across 320px phone, iPhone WebKit, Android, landscape, tablet and desktop; `/tmp/savi-mobile-webqa2.log` |
 
-The browser suite above predates the final Reading integration. The Reading task
-separately reports 18 reader viewport checks, six actual PDF viewport checks,
-real browser Tiny Japanese ASR, and optional desktop alignment smoke tests. See
-[Reading parity and limitations](../ondoku-reading-parity.md); these are not
-claims that desktop-only tools ran on a phone.
+The initial browser review suite predates the final Reading integration. The
+completed [Reading visual audit](../reading-visual-qa.md) adds 109 distinct passing
+browser checks across six viewports: reader state, imports, PDF extraction, JSON
+export/audio replacement, and one real desktop Tiny Japanese transcription. Five
+non-desktop transcription cases were skipped. These are not claims that desktop
+alignment or transcription was verified on a phone.
 
 ## Native rendered acceptance
 
@@ -51,12 +55,19 @@ phone acceptance is claimed.
 | Review | Native show-answer, dictionary-rich details, synthetic learning transitions and review selection pass on both platforms |
 | Teaching preferences | Additional unknown word, text entry, keyboard dismissal, regeneration and saved success message pass on both; final flows `/tmp/savi-final-ios-ui2.log`, `/tmp/savi-final-android-review4.log` |
 | Reader on both platforms | Native WAV, pause at 3s, continue to 7s, night colors pass; Android hardware Back closes settings. `/tmp/savi-final-ios-ui2.log`, `/tmp/savi-final-android3.log` |
+| Final iOS safe-area/reader acceptance | Compact header, study sheet below status bar, sentence mode and in-sheet Save confirmation pass; `/tmp/savi-native-safearea2-ios.log` |
+| Final Android reader visual fixes | Sentence mode, 3s/7s native boundaries, night colors, narrow Next, Back dismissal and in-sheet Save confirmation pass; `/tmp/savi-native-safearea2-android.log` |
+| Final Android power/deadline regression | Wake-lock/idle bridge build preserves the 12s background boundary and sleep near 10s; `/tmp/savi-native-candidate-android-background.log` |
+| Android CSV picker | System Downloads selection, loaded synthetic filename and enabled Preview import pass; `/tmp/savi-native-final-csv-retry.log` |
 | Rotation | Landscape renders and returns to portrait on both platforms; `/tmp/savi-final-ios-timers.log`, `/tmp/savi-final-android3.log` |
 | Background deadlines on both platforms | After Home and 12s in background: dynamic boundary stops at 12.0s; native sleep stops near 10s; `/tmp/savi-native-ios-background-final.log`, `/tmp/savi-native-android-sleep-fixed2.log` (Android boundary in `/tmp/savi-native-android-background-final.log`) |
 
 Selected rendered evidence: [Android 320px reader](screenshots/android-reader-320.png),
 [iOS reader](screenshots/ios-reader.png),
-[iOS teaching preferences](screenshots/ios-teaching-preferences.png).
+[iOS teaching preferences](screenshots/ios-teaching-preferences.png),
+[Android word-save confirmation](screenshots/android-reader-word-saved.png),
+[iOS word-save confirmation](screenshots/ios-reader-word-saved.png),
+and [Android CSV loaded](screenshots/android-csv-loaded.png).
 
 Screenshots and Maestro command traces are retained under
 `.test-runtime/native-qa/`. Executable flows live in `apps/mobile/qa/flows/`.
@@ -85,15 +96,17 @@ establish background deadline behavior.
   failures with retry. Native caches and queued activity remain account-scoped.
 - Used a compact Next label at 320px so the reader continuation control does not
   clip its text; its full accessibility label is unchanged.
+- Removed duplicate native reader header safe-area padding and constrained tall
+  top-layer study dialogs below the iOS status bar. Native overrides take
+  precedence over lazy-loaded shared reader CSS.
 - Corrected automation that scrolled away from the preferences success message,
   or looked for transient Pause after a short sentence had already ended.
 
 ## Remaining external acceptance
 
-- Android native CSV selection reached the system Downloads picker and selected
-  the synthetic file; its final loaded-file assertion was interrupted when the
-  emulator stopped. The CSV flow needs a clean rerun. iOS native CSV selection
-  is unverified; the shared preview UI has browser coverage.
+- iOS native CSV selection remains unverified; Android native selection and the
+  shared preview UI passed. Native JSON export and long imported-document
+  performance still need device acceptance.
 - **Live account sync is unverified.** The normal apps are installed for the user
   to sign in. No credentials were copied and no synthetic activity was written
   to the personal account. Real authenticated Drive downloads, cross-device
@@ -107,8 +120,6 @@ establish background deadline behavior.
   memory/CPU pressure and other system-app ANRs. The parent task corrected hardware/soft-IME settings and increased guest RAM
   to 3GB, with no subsequent ANR observed in its check. The emulator is reserved
   for the user; actual typing and sign-in acceptance remain open.
-- Additional Reading visual QA is in progress in the Reading task; integrated
-  reader visual acceptance stays open until its focused followup commits land.
 - Headphones, real incoming-call interruptions, OS eviction, long background
   sessions and physical-phone battery behavior remain device acceptance work.
 - Imported Reading audio is a local disposable native playback copy; desktop
