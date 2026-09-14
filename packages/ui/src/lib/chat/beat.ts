@@ -343,9 +343,9 @@ export async function resolveTurn(
   // cast. A character left in the lobby does not hear the third floor. The
   // recipients are written onto the line so a restored scene rebuilds the
   // same channels rather than handing everyone everything.
-  const emit = (line0: TranscriptLine) => {
-    const channel = withThePlayer(state.present);
-    const l: TranscriptLine = { ...line0, heardBy: channel.participants };
+  const emitTo = (line0: TranscriptLine, participants: CharacterId[]) => {
+    const channel = { kind: "private" as const, participants };
+    const l: TranscriptLine = { ...line0, heardBy: participants };
     beats.push(l);
     state = {
       ...state,
@@ -353,6 +353,21 @@ export async function resolveTurn(
       transcript: [...state.transcript, l],
     };
     onBeat?.(l);
+  };
+  const emit = (line0: TranscriptLine) => emitTo(line0, withThePlayer(state.present).participants);
+
+  // Time passed for whoever was away. On the turn they are back, the
+  // narrator's one line about what they did meanwhile goes to THEM alone —
+  // in the transcript, so it survives a reopen; not to the learner, who was
+  // not there for it. It is what the character knows when they next speak.
+  const before = new Set(state.present);
+  const offstage = (notes: Record<CharacterId, string>) => {
+    for (const id of state.present) {
+      if (before.has(id)) continue;
+      const note = notes[id]?.trim();
+      if (!note) continue;
+      emitTo(line(ports, NARRATOR, "", note), [id]);
+    }
   };
 
   // The learner's own act is a beat like any other, and it must be delivered
@@ -429,6 +444,7 @@ export async function resolveTurn(
     goal = parsed?.goal ?? "open";
     state = withArrivals(state, parsed?.enter ?? []);
     state = withPresent(state, parsed?.present ?? null);
+    offstage(parsed?.meanwhile ?? {});
     if (spoken) {
       fastLine = spoken.line;
       glossed[spoken.line.id] = spoken.gloss;
@@ -445,6 +461,7 @@ export async function resolveTurn(
     // someone who just left does not.
     state = withArrivals(state, parsed?.enter ?? []);
     state = withPresent(state, parsed?.present ?? null);
+    offstage(parsed?.meanwhile ?? {});
   }
 
   // A turn that produces nothing is a dead scene — but the cure depends on
@@ -467,6 +484,7 @@ export async function resolveTurn(
       speakers = parsed.speakers;
       state = withArrivals(state, parsed.enter);
       state = withPresent(state, parsed.present);
+      offstage(parsed.meanwhile);
     }
   }
 

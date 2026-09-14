@@ -105,6 +105,8 @@ export function buildNarratorPrompt(input: NarratorPromptInput): LlmRequest {
 
 "present" is everyone with the player once this turn has happened. Usually it is the same list you were given; it changes when the player moves, or someone leaves or arrives. A speaker must be present.
 
+When someone who was ELSEWHERE is with the player again, add "meanwhile": {"<their id>": "<one sentence, in ${input.narrationLangName}, about them by name — what they did while they were away>"}. Time passed for them too: a superintendent who went to the basement checked the basement; a neighbour who went upstairs found something there. The player does not see this line — only that character does — so it is what they KNOW when they speak next, not what the player is told. Leave it out when nobody has come back.
+
 "enter" is almost always []. When the scene brings on someone who is not listed in the cast, put their whole sheet there — {"id": "<lowercase-slug>", "name": "<name>", "role": "<what they are in this scene>", "voice": "<how they speak, a few words>", "knows": "<what they already know, one sentence>", "wants": "<what they want, one sentence>"} — and name them in "speakers" too if they say something this turn.`;
 
   // Conditional, and it has to be. Stated flatly — "narration is often none
@@ -179,6 +181,11 @@ export interface NarratorReply {
   /** Who is with the learner after this turn, or `null` for "unchanged" —
    *  the narrator did not say, and silence is not everyone leaving. */
   present: CharacterId[] | null;
+  /** What a character who is BACK with the learner did while they were away,
+   *  by id. Written to that character alone — see `heardByPlayer`. Without
+   *  it a character who stepped out and came back had simply been paused,
+   *  and played their return as though no time had passed. */
+  meanwhile: Record<CharacterId, string>;
   goal: "open" | "succeeded" | "failed";
 }
 
@@ -309,6 +316,17 @@ export function parseNarratorReply(text: string, known: KnownCast): NarratorRepl
                 .filter((s) => voiced.includes(s)),
             ),
           ];
-    return { narration: toSecondPerson(asText(o.narration) ?? ""), speakers, enter, present, goal };
+    // Offstage notes, keyed by character. Any known id is accepted here; the
+    // loop only delivers them to characters who actually came back this turn.
+    const meanwhile: Record<CharacterId, string> = {};
+    const mw = asRecord(o.meanwhile);
+    if (mw) {
+      for (const [id, v] of Object.entries(mw)) {
+        const who = alias.get(id) ?? id;
+        const text = asText(v)?.trim() ?? "";
+        if (voiced.includes(who) && text !== "") meanwhile[who] = text;
+      }
+    }
+    return { narration: toSecondPerson(asText(o.narration) ?? ""), speakers, enter, present, meanwhile, goal };
   });
 }

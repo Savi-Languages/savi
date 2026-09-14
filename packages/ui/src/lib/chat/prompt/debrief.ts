@@ -13,7 +13,7 @@
 import { asArray, asRecord, asText, parseLlmJson } from "../../llmJson";
 import type { LlmRequest } from "../llm";
 import type { Coverage, SceneBrief, TranscriptLine } from "../types";
-import { NARRATOR, PLAYER } from "../types";
+import { NARRATOR, PLAYER, heardByPlayer } from "../types";
 import { JSON_ONLY_RULE, rules } from "./rules";
 
 export const DEBRIEF_MAX_TOKENS = 1400;
@@ -58,6 +58,9 @@ export interface Debrief {
 function conversation(transcript: TranscriptLine[], cast: SceneBrief["cast"]): string {
   const nameOf = (id: string) => cast.find((c) => c.id === id)?.name ?? id;
   const lines = transcript
+    // The learner is graded on the conversation they were in, not on notes
+    // the narrator passed to a character behind their back.
+    .filter(heardByPlayer)
     .map((l) => {
       const who =
         l.speaker === PLAYER ? "LEARNER" : l.speaker === NARRATOR ? "" : nameOf(l.speaker);

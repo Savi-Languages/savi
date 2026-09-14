@@ -14,7 +14,7 @@
 import { asArray, asRecord, asText, parseLlmJson } from "../../llmJson";
 import type { LlmRequest } from "../llm";
 import type { TranscriptLine } from "../types";
-import { PLAYER } from "../types";
+import { PLAYER, heardByPlayer } from "../types";
 import { JSON_ONLY_RULE, rules } from "./rules";
 
 export const CORRECTION_MAX_TOKENS = 350;
@@ -39,6 +39,7 @@ export interface Correction {
 
 export function buildCorrectionPrompt(input: CorrectionInput): LlmRequest {
   const recent = input.transcript
+    .filter(heardByPlayer)
     .slice(-6)
     .map((l) => `${l.speaker === PLAYER ? "PLAYER" : l.speaker.toUpperCase()}: ${l.say || `(${l.did})`}`)
     .join("\n");

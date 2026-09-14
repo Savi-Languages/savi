@@ -9,6 +9,7 @@
 // that produced the answer. Scroll-following lives in `chat/autoscroll.ts`,
 // and follows only a reader who is already at the bottom.
 
+import { heardByPlayer } from "../../lib/chat/types";
 import { useState } from "react";
 import { autoGlossed, glossFor, speakerName, tokenize, toneOf } from "./chatPresentation";
 import { SpeakerIcon } from "./icons";
@@ -38,7 +39,9 @@ export default function SceneTranscript({
 }: Props) {
   return (
     <ol className="flex flex-col gap-3">
-      {beats.map((line) => (
+      {/* Only what the learner witnessed. A line the narrator wrote to one
+          character about their time away is theirs, not the learner's. */}
+      {beats.filter(heardByPlayer).map((line) => (
         <Beat
           key={line.id}
           scene={scene}

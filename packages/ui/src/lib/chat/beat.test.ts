@@ -767,3 +767,67 @@ describe("where people are", () => {
     expect(prompt).toMatch(/Elsewhere: Mariana \(mariana\)/);
   });
 });
+
+describe("what someone did while they were away", () => {
+  const two = () => scene([persona("jorge", "Jorge"), persona("mariana", "Mariana")]);
+
+  it("reaches the returning character and nobody else", async () => {
+    // Jorge went to the basement; now he is back. Without this he had simply
+    // been paused, and played his return as though no time had passed.
+    const llm = new FakeLlm()
+      .on(
+        "narrator",
+        JSON.stringify({
+          narration: "Jorge comes back up the stairs.",
+          speakers: ["jorge"],
+          present: ["jorge"],
+          meanwhile: { jorge: "Jorge checked the basement and found the main valve shut." },
+          goal: "open",
+        }),
+      )
+      .on("character", JSON.stringify({ say: "Ya cerré la llave.", gesture: "" }));
+    const st = { ...two(), present: [] as string[] };
+    const r = await resolveTurn(input(llm, st, "espero", "action"));
+
+    const note = r.beats.find((b) => b.did.includes("found the main valve"))!;
+    expect(note.speaker).toBe(NARRATOR);
+    expect(note.heardBy).toEqual(["jorge"]);
+    expect(r.state.cast.channels.jorge.some((l) => l.id === note.id)).toBe(true);
+    expect(r.state.cast.channels[PLAYER].some((l) => l.id === note.id)).toBe(false);
+    expect(r.state.cast.channels.mariana.some((l) => l.id === note.id)).toBe(false);
+    // And Jorge's spawn read it, turned around to his own perspective.
+    expect(llm.promptsFor("character:jorge").join()).toMatch(/You checked the basement/);
+  });
+
+  it("is delivered before the character speaks, so they can act on it", async () => {
+    const llm = new FakeLlm()
+      .on(
+        "narrator",
+        JSON.stringify({ narration: "", speakers: ["jorge"], present: ["jorge"], meanwhile: { jorge: "Jorge called the plumber." }, goal: "open" }),
+      )
+      .on("character", JSON.stringify({ say: "Ya viene.", gesture: "" }));
+    const r = await resolveTurn(input(llm, { ...two(), present: [] as string[] }, "¿y?"));
+    const ids = r.beats.map((b) => b.id);
+    const note = r.beats.find((b) => b.did.includes("plumber"))!;
+    const line = r.beats.find((b) => b.speaker === "jorge")!;
+    expect(ids.indexOf(note.id)).toBeLessThan(ids.indexOf(line.id));
+  });
+
+  it("is ignored for someone who never left, or who is not back", async () => {
+    const llm = new FakeLlm()
+      .on(
+        "narrator",
+        JSON.stringify({
+          narration: "",
+          speakers: ["jorge"],
+          present: ["jorge"],
+          meanwhile: { jorge: "Jorge did something.", mariana: "Mariana did something." },
+          goal: "open",
+        }),
+      )
+      .on("character", JSON.stringify({ say: "Sí.", gesture: "" }));
+    // Jorge was here all along; Mariana is still elsewhere.
+    const r = await resolveTurn(input(llm, { ...two(), present: ["jorge"] }, "hola"));
+    expect(r.beats.some((b) => b.did.includes("did something"))).toBe(false);
+  });
+});

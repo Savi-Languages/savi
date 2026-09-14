@@ -82,6 +82,7 @@ describe("repairNarration", () => {
     speakers,
     enter: [],
     present: null,
+    meanwhile: {},
     goal: "open" as const,
   });
 
@@ -234,5 +235,34 @@ describe("an arrival who is already here", () => {
       cast,
     )!;
     expect(out.enter).toEqual([]);
+  });
+});
+
+describe("meanwhile", () => {
+  const cast = [{ id: "jorge", name: "Jorge" }, { id: "vecina", name: "Rosa" }];
+  it("is read per character and trimmed", () => {
+    const out = parseNarratorReply(
+      JSON.stringify({ narration: "", speakers: [], meanwhile: { jorge: "  Jorge checked the basement. " }, goal: "open" }),
+      cast,
+    )!;
+    expect(out.meanwhile).toEqual({ jorge: "Jorge checked the basement." });
+  });
+  it("drops an unknown character and an empty note", () => {
+    const out = parseNarratorReply(
+      JSON.stringify({ narration: "", speakers: [], meanwhile: { ghost: "x", jorge: "" }, goal: "open" }),
+      cast,
+    )!;
+    expect(out.meanwhile).toEqual({});
+  });
+  it("routes a duplicate arrival's note to the original", () => {
+    const rosaAgain = { id: "rosa", name: "Rosa", role: "r", voice: "v", knows: "k", wants: "w" };
+    const out = parseNarratorReply(
+      JSON.stringify({ narration: "", speakers: [], enter: [rosaAgain], meanwhile: { rosa: "Rosa fetched her kit." }, goal: "open" }),
+      cast,
+    )!;
+    expect(out.meanwhile).toEqual({ vecina: "Rosa fetched her kit." });
+  });
+  it("is empty when absent", () => {
+    expect(parseNarratorReply(JSON.stringify({ narration: "", speakers: [], goal: "open" }), cast)!.meanwhile).toEqual({});
   });
 });

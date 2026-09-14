@@ -25,7 +25,7 @@ import type { ReplanReason } from "./scene";
 import type { Ending } from "./scene";
 import type { ChatSettings } from "./settings";
 import type { CharacterId, LearnerAct, SceneState, TranscriptLine } from "./types";
-import { NARRATOR, PLAYER } from "./types";
+import { NARRATOR, PLAYER, heardByPlayer } from "./types";
 import { assignVoices } from "./voices";
 
 export interface UseChatScene {
@@ -140,6 +140,9 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
   const land = useCallback(
     (state: SceneState, line: TranscriptLine, auto: boolean) => {
       if (line.speaker === PLAYER || line.speaker === NARRATOR) return;
+      // Not shown, not spoken, not counted: a line the learner was not there
+      // for is not an encounter they had.
+      if (!heardByPlayer(line)) return;
       const read = npcReadPayload(state.lang, state.id, line);
       // Only when the text was actually on screen. In audio-only mode the
       // learner did not read it, and claiming they did would inflate exactly

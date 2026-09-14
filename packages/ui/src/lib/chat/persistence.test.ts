@@ -246,3 +246,14 @@ describe("where people were", () => {
     expect(restored.scene.cast.channels.officer.some((l) => l.id === "l9")).toBe(true);
   });
 });
+
+describe("a note to one character", () => {
+  it("survives a reopen and still reaches only them", () => {
+    const note = { id: "n1", speaker: "narrator", say: "", did: "Ruiz checked the list.", atMs: 40, heardBy: ["officer"] };
+    const part = toTurnBody(scene, 3, [note], {}, null).part;
+    const restored = fromSaveBody(toSaveBody(scene, {}, null), [part])!;
+    expect(restored.scene.cast.channels.officer.some((l) => l.id === "n1")).toBe(true);
+    expect(restored.scene.cast.channels.agent.some((l) => l.id === "n1")).toBe(false);
+    expect(restored.scene.cast.channels.player.some((l) => l.id === "n1")).toBe(false);
+  });
+});

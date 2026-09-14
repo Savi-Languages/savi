@@ -182,3 +182,21 @@ describe("correction", () => {
     expect(parseCorrection(JSON.stringify({ why: "because" }))).toBeNull();
   });
 });
+
+describe("what the learner was not there for", () => {
+  it("is left out of the debrief's conversation", () => {
+    const withNote = [
+      ...transcript,
+      { id: "n1", speaker: "narrator", say: "", did: "Lucía checked the manifest.", atMs: 5, heardBy: ["agent"] },
+    ];
+    const req = buildDebriefPrompt({
+      brief,
+      coverage,
+      transcript: withNote,
+      outcome: "succeeded" as const,
+      targetLangName: "Spanish",
+      narrationLangName: "English",
+    });
+    expect(req.messages.map((m) => m.content).join()).not.toContain("manifest");
+  });
+});

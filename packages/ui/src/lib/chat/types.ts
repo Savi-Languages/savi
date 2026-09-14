@@ -76,6 +76,17 @@ export interface SceneBrief {
 
 export type Speaker = CharacterId;
 
+/** Did the learner witness this line?
+ *
+ *  Nearly always. The exception is a line the narrator writes to ONE character
+ *  about what they did while they were away from the learner — it is in the
+ *  transcript so it survives a reopen, and it is nobody else's: not shown,
+ *  not spoken aloud, not counted as something the learner read. Every
+ *  consumer that renders, voices, grades or writes back a line asks this. */
+export function heardByPlayer(line: Pick<TranscriptLine, "heardBy">): boolean {
+  return !line.heardBy || line.heardBy.includes(PLAYER);
+}
+
 export interface TranscriptLine {
   id: string;
   speaker: Speaker;
