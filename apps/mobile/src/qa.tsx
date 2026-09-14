@@ -1,3 +1,7 @@
+import {ankiDroid,nativeAnkiEvidence} from "./nativeAnkiEvidence";
+import {configureAnkiKnowledgeReader,refreshAnkiKnowledge,resetAnkiKnowledgeStatus,type KnowledgeSnapshot} from "../../../packages/ui/src/lib/ankiKnowledge";
+configureAnkiKnowledgeReader(nativeAnkiEvidence);
+let qaAnkiSnapshot:KnowledgeSnapshot|null=null;
 import {setAppLang} from "../../../packages/ui/src/lib/appLang";
 import NativeCapturePanel from "./NativeCapturePanel";
 import {capture,captureAvailable} from "./nativeCapture";
@@ -122,6 +126,11 @@ const identityKey = (await identitySettingKey("sample-targets")).split(".")[1];
 const sampleFetch: typeof fetch = async (input, init) => {
   const path = new URL(String(input), location.origin).pathname;
   const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+  if(path==='/v2/watch-review/knowledge'){
+    if(init?.method==='PUT'){qaAnkiSnapshot=body;return respond({saved:true});}
+    return respond(qaAnkiSnapshot?{available:true,observedAtMs:qaAnkiSnapshot.observedAtMs,entries:qaAnkiSnapshot.entries.length}:{available:false});
+  }
+  if(path==='/v2/study/episode'&&body.episodeId==='anki-evidence')return respond({annotated:{lang:'ja',lines:body.lines.map((line:{index:number;text:string})=>({index:line.index,tokens:[{text:line.text,lemma:line.text.includes('秩序')?'秩序':line.text.includes('雨')?'雨':null}]}))},synthesis:{}});
   if(path==='/v2/study/episode')return respond({
     annotated:{lang:'ja',lines:[{index:0,flagLemmas:['秩序'],tokens:[{text:'秩序',lemma:'秩序',reading:'ちつじょ',bucket:'word_box'},{text:'を守る。',lemma:null}]}]},
     synthesis:{episodeId:'sample-synced',lang:'ja',reportableTokens:2,knownTokens:1,new:[],wordBox:[{lemma:'秩序',reading:'ちつじょ',pos:'noun',bucket:'word_box',occurrences:1,lineIndexes:[0]}]},
@@ -617,6 +626,18 @@ function NativeChecks() {
       <button onClick={() => void testBlob()}>Test imported audio</button>
       <button onClick={() => void testFragmented()}>Test fragmented capture</button>
       <button onClick={testRecap}>Test native recap export</button>
+      {nativeAnkiEvidence&&<><button onClick={()=>void(async()=>{
+        setBlobStatus('Reading isolated AnkiDroid QA collection…');
+        const before=await ankiDroid.read();
+        resetAnkiKnowledgeStatus();
+        const status=await refreshAnkiKnowledge('ja',{force:true});
+        if(status.state!=='ready')throw Error(status.note??'Anki evidence refresh failed');
+        const after=await ankiDroid.read();
+        if(JSON.stringify(before.notes)!==JSON.stringify(after.notes))throw Error('Anki collection changed during the read');
+        const cards=before.notes.flatMap(n=>n.cards);
+        if(!qaAnkiSnapshot?.entries.length||!cards.length)throw Error('Isolated Japanese Anki QA fixture is missing');
+        setBlobStatus(`PASS: AnkiDroid ${before.notes.length} notes, ${cards.length} cards unchanged; ${qaAnkiSnapshot.entries.length} evidence entries saved only to QA memory`);
+      })().catch(e=>setBlobStatus('FAIL: '+String(e)))}>Test AnkiDroid evidence</button></>}
       <button onClick={()=>void nativeAnkiExport({key:"fixture-only",deck:"Savi QA",front:"秩序を守る。",back:"Keep order.",reading:"ちつじょ"}).catch(e=>setBlobStatus(String(e)))}>Test Anki deck export</button>
       <button onClick={()=>void(async()=>{
         setBlobStatus("Transcribing original QA speech locally…");
