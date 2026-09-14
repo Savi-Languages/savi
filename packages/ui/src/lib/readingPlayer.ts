@@ -147,12 +147,15 @@ export class ReadingPlayer {
       const next = this.sentences.findIndex(
         (s, i) => i > this.waitingAfter && s.startMs !== undefined,
       );
-      if (next < 0) {
-        this.update({ waiting: false });
-        return;
-      }
-      this.audio.currentTime = this.sentences[next].startMs! / 1000;
       this.update({ waiting: false });
+      if (next >= 0)
+        this.audio.currentTime = this.sentences[next].startMs! / 1000;
+      else if (
+        this.audio.ended ||
+        (Number.isFinite(this.audio.duration) &&
+          this.audio.currentTime >= this.audio.duration)
+      )
+        return;
     }
     if (this.stopAt === null) this.armIntensive();
     try {

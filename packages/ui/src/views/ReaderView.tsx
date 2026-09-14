@@ -557,6 +557,24 @@ export function ReaderSession({
     () => new Map(doc.chapters?.map((c) => [c.sentence, c.title])),
     [doc.chapters],
   );
+  const continueLabel = useMemo(() => {
+    if (!playback.waiting) return "Continue to next sentence";
+    if (
+      doc.sentences.some(
+        (s, i) => i > playback.active && s.startMs !== undefined,
+      )
+    )
+      return "Continue to next sentence";
+    return playback.timeMs >= playback.durationMs
+      ? "Finish listening"
+      : "Continue audio";
+  }, [
+    doc,
+    playback.active,
+    playback.waiting,
+    playback.durationMs,
+    playback.timeMs,
+  ]);
   const rendered = doc.sentences.slice(range.start, range.end),
     known =
       evidence?.sentences
@@ -777,10 +795,10 @@ export function ReaderSession({
             </button>
             <button
               className="reading-primary"
-              aria-label="Continue to next sentence"
+              aria-label={continueLabel}
               onClick={() => void run(() => controller.current!.play())}
             >
-              Continue →
+              {continueLabel === "Finish listening" ? "Done" : "Continue →"}
             </button>
             <button
               onClick={() => openDictionary(Math.max(0, playback.active))}
