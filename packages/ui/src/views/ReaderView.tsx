@@ -48,6 +48,7 @@ import { loadReadingAudio, uploadReadingAudio } from "../lib/readingAudio";
 import { useAudioSync } from "../lib/audioSyncSettings";
 import { readCardDisplay } from "../lib/reviewCard";
 import ReadingDialog from "./ReadingDialog";
+import ReadingPlaybackTools from "./ReadingPlaybackTools";
 import ReadingWordButton from "./ReadingWordButton";
 import ReviewCardDetails from "./ReviewCardDetails";
 import "../reading.css";
@@ -874,23 +875,6 @@ export function ReaderSession({
               <span>{time(playback.durationMs)}</span>
             </div>
             <div className="reading-controls">
-              <button
-                aria-label="Back 10 seconds"
-                onClick={() =>
-                  controller.current?.seek(playback.timeMs - 10000)
-                }
-              >
-                −10s
-              </button>
-              <button
-                aria-label="Replay previous sentence"
-                title="Replay previous sentence"
-                onClick={() =>
-                  void run(() => controller.current!.replay(false, true))
-                }
-              >
-                Previous
-              </button>
               {!playback.waiting && (
                 <button
                   className="reading-play"
@@ -910,22 +894,6 @@ export function ReaderSession({
                   {playback.playing ? "Ⅱ" : "▶"}
                 </button>
               )}
-              {!playback.waiting && (
-                <button
-                  aria-label="Replay sentence"
-                  title="Replay current sentence"
-                  onClick={() => void run(() => controller.current!.replay())}
-                >
-                  Replay
-                </button>
-              )}
-              <button
-                aria-label="Replay sentence at half speed"
-                title="Replay once at half speed, then restore your speed"
-                onClick={() => void run(() => controller.current!.replay(true))}
-              >
-                ½ replay
-              </button>
               <select
                 aria-label="Playback speed"
                 value={prefs.rate}
@@ -937,6 +905,16 @@ export function ReaderSession({
                   </option>
                 ))}
               </select>
+              <ReadingPlaybackTools
+                remaining={playback.sleepUntil ? time(playback.sleepUntil - Date.now()) : null}
+                onSleep={(minutes) => controller.current?.setSleep(minutes)}
+                onReplay={(slow, previous) => void run(() => controller.current!.replay(slow, previous))}
+                onBack={() => void run(async () => {
+                  const player = controller.current!;
+                  player.seek(player.snapshot().timeMs - 10000);
+                  await player.play();
+                })}
+              />
             </div>
             <label className="reading-intensive-toggle">
               <input
@@ -947,14 +925,6 @@ export function ReaderSession({
               />
               Pause after each sentence
             </label>
-            {playback.sleepUntil && (
-              <p className="reading-sleep">
-                Sleep in {time(playback.sleepUntil - Date.now())}{" "}
-                <button onClick={() => controller.current?.setSleep(null)}>
-                  Cancel
-                </button>
-              </p>
-            )}
             {playback.error && (
               <p role="alert" className="reading-error">
                 {playback.error}
