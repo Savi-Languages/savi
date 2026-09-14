@@ -156,9 +156,17 @@ pub async fn align(
     Json(body): Json<AlignBody>,
 ) -> Result<Json<Value>, ApiError> {
     let account = owner(identity)?;
+    tokio::task::spawn_blocking(move || start_alignment(&s, &account, body))
+        .await
+        .map_err(io)?
+}
+fn start_alignment(s: &AppState, account: &str, body: AlignBody) -> Result<Json<Value>, ApiError> {
     body.validate()?;
     static START: OnceLock<Mutex<()>> = OnceLock::new();
-    let _start = START.get_or_init(|| Mutex::new(())).lock().map_err(io)?;
+    let _start = START
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let dir = job(&s, &account, &body.id)?;
     if dir.join("status.json").is_file() {
         return Ok(Json(status(&dir)?));
@@ -281,8 +289,15 @@ fn html(s: &str) -> String {
 fn card_id(account: &str, b: &AnkiBody) -> String {
     uuid::Uuid::new_v5(
         &uuid::Uuid::NAMESPACE_OID,
-        &serde_json::to_vec(&(account, &b.episode_id, &b.line_text, &b.term, &b.card_type))
-            .unwrap(),
+        &serde_json::to_vec(&(
+            account,
+            &b.episode_id,
+            &b.line_text,
+            &b.term,
+            &b.card_type,
+            b.deck.trim(),
+        ))
+        .unwrap(),
     )
     .to_string()
     .replace('-', "")
@@ -319,7 +334,10 @@ fn export(
     audio: Option<&[u8]>,
 ) -> Result<Value, ApiError> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    let _guard = LOCK.get_or_init(|| Mutex::new(())).lock().map_err(io)?;
+    let _guard = LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let id = card_id(account, b);
     let tag = format!("savi_reading_{id}");
     let url = &s.config.anki_url;
@@ -361,7 +379,13 @@ fn export(
             components: k.components,
             story: None,
             community_story: k.community_story,
-            examples: vec![],
+            examples: savi_study::dict::words_with_kanji(k.kanji.chars().next().unwrap_or(' '), 4)
+                .into_iter()
+                .map(|e| savi_study::card::CardKanjiExample {
+                    word: e.word,
+                    reading: e.reading,
+                })
+                .collect(),
         })
         .collect();
     let furigana = s
@@ -446,5 +470,8 @@ mod tests {
         assert_eq!(card_id("a", &b), card_id("a", &b));
         assert_ne!(card_id("a", &b), card_id("b", &b));
         assert_eq!(html("<script>"), "&lt;script&gt;");
+        let mut other = b.clone();
+        other.deck = "Other".into();
+        assert_ne!(card_id("a", &b), card_id("a", &other));
     }
 }

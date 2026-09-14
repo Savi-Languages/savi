@@ -19,6 +19,7 @@ import {
   readingReviewItem,
   readingStudyApi,
   saveReadingTarget,
+  markReadingKnown,
   type ReadingEvidence,
   type ReadingToken,
 } from "../lib/readingStudy";
@@ -32,6 +33,7 @@ import { loadReadingAudio, uploadReadingAudio } from "../lib/readingAudio";
 import { useAudioSync } from "../lib/audioSyncSettings";
 import { readCardDisplay } from "../lib/reviewCard";
 import ReadingDialog from "./ReadingDialog";
+import ReadingWordButton from "./ReadingWordButton";
 import ReviewCardDetails from "./ReviewCardDetails";
 import "../reading.css";
 const PAGE_SIZE = 24;
@@ -593,6 +595,11 @@ export function ReaderSession({
                 data-sentence={index}
                 className={`reading-passage ${active ? "is-active" : ""}`}
               >
+                {doc.chapters?.find((c) => c.sentence === index) && (
+                  <h2 className="reading-chapter">
+                    {doc.chapters.find((c) => c.sentence === index)!.title}
+                  </h2>
+                )}
                 <div className="reading-line-tools">
                   <button
                     aria-label={`Open passage ${index + 1}`}
@@ -645,14 +652,26 @@ export function ReaderSession({
                         token.text
                       );
                     return token.lemma ? (
-                      <button
+                      <ReadingWordButton
                         key={i}
+                        onHold={
+                          audioUrl &&
+                          (token.startMs ?? sentence.startMs) !== undefined
+                            ? () =>
+                                void run(async () => {
+                                  controller.current?.seek(
+                                    token.startMs ?? sentence.startMs!,
+                                  );
+                                  await controller.current?.play();
+                                })
+                            : undefined
+                        }
                         className={`reading-word ${token.status ? `word-${token.status}` : ""} ${wordIndex === i ? "word-speaking" : ""}`}
                         onClick={() => openDictionary(index, token)}
                         aria-label={`${token.text}${reading ? ` (${reading})` : ""}: look up`}
                       >
                         {text}
-                      </button>
+                      </ReadingWordButton>
                     ) : (
                       <span key={i}>{text}</span>
                     );
@@ -1012,6 +1031,17 @@ export function ReaderSession({
       {contents && (
         <ReadingDialog title="Book contents" onClose={() => setContents(false)}>
           <div className="reading-contents">
+            {doc.chapters?.map((c) => (
+              <button
+                key={c.sentence}
+                onClick={() => {
+                  jump(c.sentence, prefs.mode === "listen");
+                  setContents(false);
+                }}
+              >
+                {c.title}
+              </button>
+            ))}
             <p>
               {doc.sentences.length.toLocaleString()} passages ·{" "}
               {record.progress.bookmarks.length} bookmarks
@@ -1227,6 +1257,18 @@ function ReadingDictionary({
                 }
               >
                 Learn this word
+              </button>
+              <button
+                disabled={busy}
+                onClick={() =>
+                  void run(async () => {
+                    await markReadingKnown(item);
+                    onSaved("Marked known in your Savi vocabulary.");
+                    onClose();
+                  })
+                }
+              >
+                Already know this word
               </button>
             </div>
             <p className="reading-small">

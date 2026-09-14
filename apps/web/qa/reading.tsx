@@ -61,7 +61,8 @@ const sampleFetch: typeof fetch = async (input, init) => {
     path = url.pathname,
     body = typeof init?.body === "string" ? JSON.parse(init.body) : {},
     method = init?.method ?? "GET";
-  if (path === "/v2/reading/tools") return respond({alignment:false,anki:false});
+  if (path === "/v2/reading/tools")
+    return respond({ alignment: false, anki: false });
   if (path === "/v2/settings") return respond({ settings });
   if (path.startsWith("/v2/settings/") && method === "PUT") {
     const key = decodeURIComponent(path.split("/").pop()!);

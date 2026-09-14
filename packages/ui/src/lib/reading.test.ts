@@ -129,3 +129,24 @@ it("rejects coerced times and malformed word arrays", () => {
       ),
     ).toThrow();
 });
+
+it("retains named chapter boundaries and rejects ambiguous chapter ordering", () => {
+  const raw = {
+    title: "Book",
+    sentences: [{ text: "一。" }, { text: "二。" }],
+    chapters: [
+      { title: "First", sentence: 0 },
+      { title: "Second", sentence: 1 },
+    ],
+  };
+  expect(
+    parseReadingImport("book.json", JSON.stringify(raw), "ja").chapters,
+  ).toEqual(raw.chapters);
+  expect(() =>
+    parseReadingImport(
+      "book.json",
+      JSON.stringify({ ...raw, chapters: [{ title: "Bad", sentence: 2 }] }),
+      "ja",
+    ),
+  ).toThrow(/chapter/i);
+});

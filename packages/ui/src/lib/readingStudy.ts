@@ -34,23 +34,36 @@ export function readingTokens(
   evidence: ReadingToken[] | undefined,
 ): ReadingToken[] {
   if (evidence?.map((t) => t.text).join("") === text) {
+    let wordCursor = 0;
+    const spans = (words ?? []).flatMap((word) => {
+      const start = text.indexOf(word.text, wordCursor);
+      if (start < 0) return [];
+      wordCursor = start + word.text.length;
+      return [{ ...word, start, end: wordCursor }];
+    });
     let cursor = 0;
     return evidence.map((token) => {
-      const at = cursor;
+      const start = cursor;
       cursor += token.text.length;
-      let wordCursor = 0;
-      const w = words?.find((w) => {
-        const i = text.indexOf(w.text, wordCursor);
-        wordCursor = i + w.text.length;
-        return i === at && w.text === token.text;
-      });
+      const matched = spans.filter((w) => w.start >= start && w.end <= cursor);
+      const complete =
+        matched.length > 0 &&
+        matched.map((w) => w.text).join("") === token.text;
+      const first = matched[0],
+        last = matched[matched.length - 1];
       return {
         ...token,
-        ...(w
+        ...(complete
           ? {
-              reading: w.reading ?? token.reading,
-              startMs: w.startMs,
-              endMs: w.endMs,
+              reading:
+                matched.length === 1
+                  ? (first.reading ?? token.reading)
+                  : token.reading,
+              ...(matched.every(
+                (w) => w.startMs !== undefined && w.endMs !== undefined,
+              )
+                ? { startMs: first.startMs, endMs: last.endMs }
+                : {}),
             }
           : {}),
       };
@@ -103,8 +116,9 @@ export function readingReviewItem(
     episodeId: `reading:${doc.id}:${index}`,
     show: doc.author || "Reading",
     episodeTitle: doc.title,
-    lineStartMs: s.startMs ?? index,
-    lineEndMs: s.endMs ?? index + 1,
+    lineStartMs: s.startMs ?? 0,
+    lineEndMs: s.endMs ?? 0,
+    textTiming: s.startMs === undefined ? "untimed" : "timed",
     lineText: s.text,
     focus: token?.lemma ?? token?.text ?? "",
     meaning: "",
@@ -130,6 +144,16 @@ export async function saveReadingTarget(
   if (!admit) return saved;
   return watchReviewRequest<WatchReviewItem>(`/${saved.id}`, "PUT", {
     rating: "admit",
+    actionId: crypto.randomUUID(),
+  });
+}
+
+export async function markReadingKnown(
+  item: WatchReviewItem,
+): Promise<WatchReviewItem> {
+  const saved = await saveReadingTarget(item, false);
+  return watchReviewRequest<WatchReviewItem>(`/${saved.id}`, "PUT", {
+    rating: "already_known",
     actionId: crypto.randomUUID(),
   });
 }

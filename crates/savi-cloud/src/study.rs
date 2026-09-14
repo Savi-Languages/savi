@@ -30,7 +30,7 @@ pub async fn review_card(State(s):State<Arc<AppState>>,AuthUser(user):AuthUser,J
  if b.instructions.is_none() && !b.default_prompt {if let Some(saved)=s.store.watch_context_get(&user,&key).await? { if let Ok(card)=serde_json::from_str(&saved) {return Ok(Json(card));} }}
  let analyzer=s.analyzers.get("ja").ok_or_else(||ApiError::internal("Japanese analyzer unavailable"))?;
  let entries:Vec<CardEntry>=dict::lookup(&b.term).into_iter().map(|e|CardEntry{kanji:e.kanji,readings:e.readings,senses:e.senses.into_iter().map(|s|CardSense{pos:s.pos,glosses:s.glosses}).collect()}).collect();
- let ks:Vec<CardKanji>=kanji::breakdown(&b.term).into_iter().map(|k|CardKanji{ch:k.kanji.chars().next().unwrap_or(' '),keyword:k.keyword,on:k.on,kun:k.kun,meanings:k.meanings,components:k.components,story:k.story,community_story:k.community_story,examples:vec![]}).collect();
+ let ks:Vec<CardKanji>=kanji::breakdown(&b.term).into_iter().map(|k|CardKanji{ch:k.kanji.chars().next().unwrap_or(' '),keyword:k.keyword,on:k.on,kun:k.kun,meanings:k.meanings,components:k.components,story:k.story,community_story:k.community_story,examples:savi_study::dict::words_with_kanji(k.kanji.chars().next().unwrap_or(' '),4).into_iter().map(|e|savi_study::card::CardKanjiExample{word:e.word,reading:e.reading}).collect()}).collect();
  let furigana=annotate::annotate_line(analyzer.as_ref(),&b.line_text).into_iter().map(|t|CardFuriganaToken{is_target:t.lemma.as_deref()==Some(&b.term)||t.text==b.term,text:t.text,reading:t.reading}).collect::<Vec<_>>();
  let glosses=entries.iter().flat_map(|e|e.senses.iter().flat_map(|s|s.glosses.clone())).collect::<Vec<_>>();
  let reading=entries.first().and_then(|e|e.readings.first()).map(String::as_str);

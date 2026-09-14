@@ -11,3 +11,29 @@ it("encodes bounded original PCM samples as a playable mono WAV", () => {
   expect(v.getInt16(50, true)).toBe(16384);
   expect(v.getUint32(40, true)).toBe(12);
 });
+
+it("keeps concurrent exports and treats a different destination deck as a new export", async () => {
+  const { ReadingRepository } = await import("./readingRepository");
+  const { ReadingAnkiQueue } = await import("./readingLocalTools");
+  const { readingReviewItem } = await import("./readingStudy");
+  const { readingSample } = await import("./readingSample");
+  const values = new Map<string, unknown>();
+  const cache = {
+    get: async <T>(k: string) => values.get(k) as T | undefined,
+    put: async <T>(k: string, v: T) => {
+      values.set(k, v);
+    },
+    all: async <T>() => [] as T[],
+  };
+  const queue = new ReadingAnkiQueue(new ReadingRepository("queue", cache));
+  const item = readingReviewItem(readingSample(), 0, {
+    text: "雨",
+    lemma: "雨",
+  });
+  const [a, b] = await Promise.all([
+    queue.prepare(item, "Reading", "word"),
+    queue.prepare(item, "Reading::Later", "word"),
+  ]);
+  expect(a.key).not.toBe(b.key);
+  expect(await queue.list()).toHaveLength(2);
+});

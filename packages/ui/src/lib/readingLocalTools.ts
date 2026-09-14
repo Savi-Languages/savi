@@ -1,5 +1,9 @@
 import { api, daemonApi } from "./instances";
-import { ReadingRepository, readingAccountScope } from "./readingRepository";
+import {
+  ReadingRepository,
+  readingAccountScope,
+  withReadingLock,
+} from "./readingRepository";
 import type { ReadingDocument, ReadingSentence } from "./reading";
 import type { WatchReviewItem } from "./watchReview";
 export async function readingLocal<T>(
@@ -103,7 +107,7 @@ export async function readingClip(
     throw Error(
       "This audiobook is too large to decode for Anki on this device. Export a shorter chapter or choose a text-only card.",
     );
-  if (endMs <= startMs || endMs - startMs > 120000)
+  if (!Number.isFinite(startMs)||!Number.isFinite(endMs)||startMs<0||endMs <= startMs || endMs - startMs > 120000)
     throw Error("Choose a clip shorter than two minutes.");
   const decoder = new OfflineAudioContext(1, 1, 16000),
     decoded = await decoder.decodeAudioData(await blob.arrayBuffer());
@@ -111,6 +115,8 @@ export async function readingClip(
     throw Error(
       "The audio ends before this passage. Choose the matching audiobook.",
     );
+  if (decoded.sampleRate !== 16000 || startMs >= decoded.duration * 1000)
+    throw Error("Cannot extract this passage from the selected audio.");
   const start = Math.floor((startMs / 1000) * 16000),
     end = Math.min(decoded.length, Math.ceil((endMs / 1000) * 16000)),
     samples = new Float32Array(end - start);
@@ -151,69 +157,90 @@ export class ReadingAnkiQueue {
     clip?: string,
     reading?: string,
   ): Promise<PendingCard> {
-    const key = JSON.stringify([
-        item.episodeId,
-        item.lineText,
-        item.focus,
-        cardType,
-      ]),
-      cards = await this.list(),
-      old = cards.find((c) => c.key === key);
-    if (old) return old;
-    const next = {
-      key,
-      term: item.focus,
-      body: {
-        episodeId: item.episodeId,
-        lineText: item.lineText,
+    return withReadingLock(this.key, async () => {
+      const key = JSON.stringify([
+          item.episodeId,
+          item.lineText,
+          item.focus,
+          cardType,
+          deck.trim(),
+        ]),
+        cards = await this.list(),
+        old = cards.find((c) => c.key === key);
+      if (old) return old;
+      if (cards.filter((c) => !c.noteId).length >= 30)
+        throw Error("Finish pending Anki exports before adding more cards.");
+      const next = {
+        key,
         term: item.focus,
-        deck,
-        cardType,
-        audioBase64: clip,
-        reading,
-      },
-    };
-    await this.repository.cache.put(this.key, [...cards, next]);
-    return next;
+        body: {
+          episodeId: item.episodeId,
+          lineText: item.lineText,
+          term: item.focus,
+          deck: deck.trim(),
+          cardType,
+          audioBase64: clip,
+          reading,
+        },
+      };
+      await this.repository.cache.put(this.key, [...cards, next]);
+      return next;
+    });
   }
   async send(card: PendingCard): Promise<number> {
-    if (card.noteId) return card.noteId;
-    if (readingAccountScope() !== this.repository.scope)
-      throw Error("Account changed. Reopen this book.");
-    try {
-      const result = await readingLocal<{ noteId: number }>(
-        "/anki",
-        "POST",
-        card.body,
-      );
+    return withReadingLock(this.key, async () => {
+      if (card.noteId) return card.noteId;
       if (readingAccountScope() !== this.repository.scope)
-        throw Error("Account changed.");
-      const latest = await this.list();
-      await this.repository.cache.put(
-        this.key,
-        latest.map((c) =>
-          c.key === card.key
-            ? {
-                ...c,
-                body: { ...c.body, audioBase64: undefined },
-                noteId: result.noteId,
-                error: undefined,
-              }
-            : c,
-        ),
-      );
-      return result.noteId;
-    } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
-      const latest = await this.list();
-      await this.repository.cache.put(
-        this.key,
-        latest.map((c) => (c.key === card.key ? { ...c, error: message } : c)),
-      );
-      throw Error(`${message} Your export is saved here for retry.`);
-    }
+        throw Error("Account changed. Reopen this book.");
+      try {
+        const result = await readingLocal<{ noteId: number }>(
+          "/anki",
+          "POST",
+          card.body,
+        );
+        if (readingAccountScope() !== this.repository.scope)
+          throw Error("Account changed.");
+        const latest = await this.list();
+        await this.repository.cache.put(
+          this.key,
+          latest.map((c) =>
+            c.key === card.key
+              ? {
+                  ...c,
+                  body: { ...c.body, audioBase64: undefined },
+                  noteId: result.noteId,
+                  error: undefined,
+                }
+              : c,
+          ),
+        );
+        return result.noteId;
+      } catch (e) {
+        const message = e instanceof Error ? e.message : String(e);
+        const latest = await this.list();
+        await this.repository.cache.put(
+          this.key,
+          latest.map((c) =>
+            c.key === card.key ? { ...c, error: message } : c,
+          ),
+        );
+        throw Error(`${message} Your export is saved here for retry.`);
+      }
+    });
   }
   async retryAll(): Promise<void> {
-    for (const c of await this.list()) if (!c.noteId) await this.send(c);
+    const failures: string[] = [];
+    for (const c of await this.list())
+      if (!c.noteId) {
+        try {
+          await this.send(c);
+        } catch (e) {
+          failures.push(String(e));
+        }
+      }
+    if (failures.length)
+      throw Error(
+        `${failures.length} export(s) still need attention. ${failures[0]}`,
+      );
   }
 }
