@@ -15,3 +15,7 @@ jmdict = { version = "2", optional = true, default-features = false, features = 
 
 [dev-dependencies]
 savi-core = { path = "../savi-core", features = ["ja"] }
+
+[[example]]
+name = "export-reading-dictionary"
+required-features = ["dict"]
