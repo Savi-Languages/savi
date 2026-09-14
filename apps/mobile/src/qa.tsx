@@ -46,6 +46,7 @@ import NetflixImportSection from "../../../packages/ui/src/views/NetflixImportSe
 import NetflixImportPreview from "../../../packages/ui/src/views/NetflixImportPreview";
 import TargetWordsPanel from "../../../packages/ui/src/views/TargetWordsPanel";
 import { identitySettingKey } from "../../../packages/ui/src/lib/mediaIdentity";
+import type { EngagementSessionPayload } from "../../../packages/ui/src/lib/types";
 import type { NetflixPreviewRow } from "../../../packages/ui/src/lib/netflixPreview";
 
 const line = "弁護士の信用と秩序を\n著しく低下させたんだぞ";
@@ -125,6 +126,9 @@ const identity = {
   runtimeMinutes: 54,
 };
 const identityKey = (await identitySettingKey("sample-targets")).split(".")[1];
+const netflixFixtureSource = "netflix-title:Antihero: Season 1: Episode 1";
+const netflixFixtureKey = (await identitySettingKey(netflixFixtureSource)).split(".")[1];
+const qaImportedSessions = new Map<string, EngagementSessionPayload>();
 const sampleFetch: typeof fetch = async (input, init) => {
   const path = new URL(String(input), location.origin).pathname;
   const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
@@ -140,7 +144,18 @@ const sampleFetch: typeof fetch = async (input, init) => {
   if(path==='/v2/words/ja/report')return respond({lang:'ja',new:[],wordBox:[]});
   if(path==='/v2/review/ja/session')return respond({cards:[{lemma:'秩序',direction:new URL(String(input),location.origin).searchParams.get('mode')??'comprehension',urgency:1,senses:[{senseKey:'order',gloss:'order; discipline',generated:false,urgency:1,retrievability:0.5}],context:{surface:'秩序',source:'episode:sample-ep2:line:0',atMs:1}}],backlogSize:1,throughputPerDay:1,generatedAt:Date.now()});
   if(path==='/v2/reviews'||path==='/v2/review/rate'||path==='/v2/encounters'||path==='/v2/heard-text')return respond({ok:true});
-  if(path==='/v2/events')return respond({acceptedEncounters:body.encounters?.length??0,acceptedActions:body.actions?.length??0,acceptedReviews:body.reviews?.length??0});
+  if(path==='/v2/history/sessions') {
+    const params=new URL(String(input),location.origin).searchParams;
+    return respond({sessions:[...qaImportedSessions.values()].filter(s=>s.startedAtMs>=Number(params.get('fromMs'))&&s.startedAtMs<Number(params.get('toMs')))});
+  }
+  if(path==='/v2/events') {
+    for(const session of body.sessions??[]) {
+      if(!session.source?.startsWith('import:netflix:')) continue;
+      if(session.engagedMs<=0||session.engagedMs>300000) throw Error('CSV QA received an invalid runtime chunk');
+      qaImportedSessions.set(session.id,session);
+    }
+    return respond({stored:(body.sessions?.length??0)+(body.actions?.length??0),maxSeq:qaImportedSessions.size});
+  }
   if(path==='/v2/words/mark-known')return respond({ok:true});
   if (path === "/v2/settings")
     return respond({
@@ -150,6 +165,7 @@ const sampleFetch: typeof fetch = async (input, init) => {
         mediaIdentity: {
           value: {
             [identityKey]: { schema: 1, source: "sample-targets", identity },
+            [netflixFixtureKey]: {schema:1,source:netflixFixtureSource,identity:{...identity,episode:1}},
           },
         },
       },
@@ -762,6 +778,14 @@ function NativeChecks() {
     </div>
   );
 }
+function ImportHistoryCheck() {
+  const [status,setStatus]=useState("");
+  return <><button className="min-h-11" onClick={()=>{
+    const sessions=[...qaImportedSessions.values()];
+    const minutes=sessions.reduce((n,s)=>n+s.engagedMs,0)/60000;
+    setStatus(`${sessions.length===11&&minutes===54?'PASS':'FAIL'}: ${minutes} imported minutes in ${sessions.length} unique chunks; QA memory only.`);
+  }}>Check imported runtime</button><p role="status">{status}</p></>;
+}
 function ImportPreviewSample() {
   const [rows, setRows] = useState<NetflixPreviewRow[]>(
     [1, 2].map((n) => ({
@@ -844,6 +868,7 @@ function QAShell() {
         ) : tab === "import" ? (
           <div className="p-3">
             <NetflixImportSection />
+            <ImportHistoryCheck />
             <ImportPreviewSample />
           </div>
         ) : tab === "targets" ? (
