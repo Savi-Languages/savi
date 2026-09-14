@@ -27,3 +27,9 @@ Interop acceptance uses `verify-anki-package.py` with official `anki==26.9` in a
 temporary collection: import produces one note/card, a second import preserves
 one note/card, and repetitions remain zero. Native sharing and AnkiDroid visual
 acceptance are recorded in the main QA report when completed.
+
+Native acceptance: iOS Reader generated a three-second WAV in the package; the
+same file passed official Anki import and repeat-import checks. Android's
+explicit MIME handoff offered AnkiDroid 2.24.1, which confirmed one new note
+imported. Android import/editor/card-preview screenshots and the iOS package
+are retained under `.test-runtime/mobile-parity-evidence/` and `.test-runtime/`.

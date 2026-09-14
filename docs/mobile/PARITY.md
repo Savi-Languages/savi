@@ -43,7 +43,16 @@ Broader native action acceptance and live cross-device Reading are still active.
 
 Production Reading and dictionary authenticated reads returned 200 on the
 September 14 e6dba3bf deployment, performed by the separately authorized Reading
-task. `/v2/study/episode` is newer and remains undeployed. No full parity claim.
+task. After explicit approval, `/v2/study/episode` deployed in revision
+`savi-cloud-mobile-d5a601c0`. Authenticated Reading/dictionary/analysis returned
+200 on the tagged revision and normal domain; the real four-line excerpt was
+preserved exactly. No full parity claim.
+
+Version 0.63.0 adds native Anki deck exports with dictionary meaning, source
+context and optional original audio. iOS exported packages pass official Anki
+import and duplicate checks; Android shared them to AnkiDroid and confirmed an
+actual note import. Phones now display already-synced cloud Anki evidence.
+Refreshing evidence from a device-local Anki collection remains separate.
 
 ## Baseline inventory
 

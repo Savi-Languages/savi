@@ -103,12 +103,13 @@ export function refreshAnkiKnowledge(
     });
     return Promise.resolve(current);
   }
-  if (!daemonApi.hasBaseUrl || !daemonApi.token || !api.token) {
+  if (!api.token) {
     publish({ state: "idle", note: null });
     return Promise.resolve(current);
   }
   const cloudToken = api.token;
   const daemonToken = daemonApi.token;
+  const localAvailable = daemonApi.hasBaseUrl && !!daemonToken;
   const cloudBaseUrl = api.baseUrl;
   const daemonBaseUrl = daemonApi.baseUrl;
   if (
@@ -146,8 +147,8 @@ export function refreshAnkiKnowledge(
           `?lang=${encodeURIComponent(lang)}`,
         { headers: authHeaders(cloudToken) },
       );
-      if (requestGeneration !== generation || api.token !== cloudToken)
-        return current;
+      if (requestGeneration !== generation || api.token !== cloudToken) return current;
+      let hasSnapshot = false;
       if (previous.ok) {
         const status = (await previous.json()) as {
           available?: boolean;
@@ -160,12 +161,26 @@ export function refreshAnkiKnowledge(
           Number.isSafeInteger(status.entries) &&
           status.entries! >= 0
         ) {
+          hasSnapshot = true;
           publish({
             lastUpdatedMs: status.observedAtMs!,
             entries: status.entries!,
             truncated: false,
           });
         }
+      }
+      if (!localAvailable) {
+        if (!previous.ok) throw new Error(await detail(previous));
+        lastLang = lang;
+        lastCloudToken = cloudToken;
+        publish({
+          state: hasSnapshot ? "ready" : "unavailable",
+          ...(hasSnapshot ? {} : { lastUpdatedMs: null, entries: 0 }),
+          note: hasSnapshot
+            ? "Using your synced Anki evidence. Refresh it from Anki on your computer."
+            : "Open Anki and Savi on your computer to sync study evidence.",
+        });
+        return current;
       }
       const local = await daemonApi.fetchRaw(
         `${daemonBaseUrl}/v2/anki/knowledge?lang=${encodeURIComponent(lang)}`,

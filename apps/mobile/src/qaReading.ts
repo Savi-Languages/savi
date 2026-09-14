@@ -1,3 +1,6 @@
+import {configureAnkiFileExport} from '../../../packages/ui/src/lib/ankiFileExport';
+import {nativeAnkiExport} from './nativeAnkiExport';
+configureAnkiFileExport(nativeAnkiExport);
 import {configureFileExport} from '../../../packages/ui/src/lib/fileExport';
 import {nativeFileExport} from './nativeFileExport';
 import {configureSpeechHost} from '../../../packages/ui/src/lib/speech';
