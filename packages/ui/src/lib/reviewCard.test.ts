@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { WatchReviewItem } from './watchReview';
-const daemon=vi.hoisted(()=>({baseUrl:'http://daemon',token:'account-a',fetchRaw:vi.fn()}));
+const daemon=vi.hoisted(()=>({hasBaseUrl:true,baseUrl:'http://daemon',token:'account-a',fetchRaw:vi.fn()}));
 vi.mock('./instances',()=>({daemonApi:daemon}));
 const item={id:'one',episodeId:'episode',focus:'著しい',lineText:'著しく低下した',context:[]} as unknown as WatchReviewItem;
 const dictionary={html:'dictionary',source:'savi',enriched:false,media:{}};
