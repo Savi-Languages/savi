@@ -1038,3 +1038,6 @@ button.reading-primary,
   .reading-modebar { padding-top: 2px; padding-bottom: 2px; }
   .reading-modebar .reading-tabs button { min-height: 30px; padding: 4px 12px; }
 }
+
+/* WebKit native selects otherwise collapse to a small desktop control. */
+.reading-dialog select { min-height: 44px; }
