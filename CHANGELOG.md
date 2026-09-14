@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.64.0
+
+- Transcribe imported audio on iOS and Android using native Whisper, with a verified downloadable multilingual model, foreground cancellation and account guards.
+- Review and edit generated passages before explicitly saving a Reading book; preserve unfinished corrections locally.
+- Include persistent Reading study aids and precise original word audio in native builds.
+
 ## 0.63.0
 
 - Export Reading cards as native Anki deck files, including dictionary meanings, source context and optional original audio. Preserve duplicate identity and keep file preparation distinct from confirmed Anki import.

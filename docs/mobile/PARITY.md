@@ -54,6 +54,13 @@ import and duplicate checks; Android shared them to AnkiDroid and confirmed an
 actual note import. Phones now display already-synced cloud Anki evidence.
 Refreshing evidence from a device-local Anki collection remains separate.
 
+Version 0.64.0 adds actual native Whisper transcription for imported audio,
+verified model download, cancellation/account guards, and an editable local
+preview before explicit Reading save. Native iOS/Android inference and
+import/preview/save passed with original fixtures. Tiny only, 15-minute/20 MB
+limits; forced alignment, other model sizes, capture and raw-take rebuild are
+still incomplete. See [local transcription](LOCAL-TRANSCRIPTION.md).
+
 ## Baseline inventory
 
 | Desktop capability / source | Native state at audit | Required acceptance |

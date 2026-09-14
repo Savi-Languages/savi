@@ -2,6 +2,7 @@ import AVFoundation
 import Capacitor
 import MediaPlayer
 import Security
+import SaviTranscription
 
 class SaviBridge: CAPBridgeViewController {
   override func capacitorDidLoad() {
@@ -9,10 +10,55 @@ class SaviBridge: CAPBridgeViewController {
     bridge?.registerPluginInstance(SaviPlayback())
     bridge?.registerPluginInstance(SaviMedia())
     bridge?.registerPluginInstance(SaviSpeech())
+    bridge?.registerPluginInstance(SaviLocalTranscription())
     // Native AVPlayer owns audio in the foreground and background.
     try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
     try? AVAudioSession.sharedInstance().setActive(true)
   }
+}
+@objc(SaviLocalTranscription) public class SaviLocalTranscription: CAPPlugin, CAPBridgedPlugin {
+  public let identifier = "SaviLocalTranscription"
+  public let jsName = "SaviTranscription"
+  public let pluginMethods: [CAPPluginMethod] = ["transcribe", "cancel", "verifyModel"].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
+  private var running: TranscriptionCancellation?
+  public override func load() {
+    NotificationCenter.default.addObserver(self, selector: #selector(pauseTranscription), name: UIApplication.didEnterBackgroundNotification, object: nil)
+  }
+  @objc private func pauseTranscription() { running?.cancel() }
+  deinit { NotificationCenter.default.removeObserver(self) }
+  private func local(_ raw: String?) -> URL? {
+    guard let raw, let url = URL(string: raw), url.isFileURL else { return nil }
+    let path = url.resolvingSymlinksInPath().standardizedFileURL.path
+    let root = URL(fileURLWithPath: NSHomeDirectory()).resolvingSymlinksInPath().standardizedFileURL.path + "/"
+    return path.hasPrefix(root) ? URL(fileURLWithPath: path) : nil
+  }
+  @objc func transcribe(_ call: CAPPluginCall) {
+    DispatchQueue.main.async {
+      guard self.running == nil else { call.reject("A transcription is already running"); return }
+      guard let model = self.local(call.getString("modelUrl")), let audio = self.local(call.getString("audioUrl")),
+            let lang = call.getString("lang"), lang.range(of: "^[a-z]{2,3}$", options: .regularExpression) != nil
+      else { call.reject("Choose valid downloaded audio, model and language"); return }
+      let token = TranscriptionCancellation(); self.running = token
+      DispatchQueue.global(qos: .userInitiated).async {
+        do {
+          guard try ModelVerification.valid(model) else { throw TranscriptionFailure.invalidModel }
+          let segments = try LocalTranscription.transcribe(model: model.path, wav: audio, language: lang, cancellation: token)
+          call.resolve(["segments": segments.map { ["text": $0.text, "startMs": $0.startMs, "endMs": $0.endMs] as [String: Any] }])
+        } catch { call.reject(token.isCancelled ? "Transcription cancelled" : "Local transcription failed. Check the audio and downloaded model.") }
+        DispatchQueue.main.async { self.running = nil }
+      }
+    }
+  }
+  @objc func verifyModel(_ call: CAPPluginCall) {
+    guard let model = local(call.getString("modelUrl")) else { call.resolve(["valid": false]); return }
+    DispatchQueue.global(qos: .utility).async {
+      var modelFile = model
+      var values = URLResourceValues(); values.isExcludedFromBackup = true
+      try? modelFile.setResourceValues(values)
+      call.resolve(["valid": (try? ModelVerification.valid(model)) ?? false])
+    }
+  }
+  @objc func cancel(_ call: CAPPluginCall) { DispatchQueue.main.async { self.running?.cancel(); call.resolve() } }
 }
 @objc(SaviCredentials) public class SaviCredentials: CAPPlugin, CAPBridgedPlugin {
   public let identifier = "SaviCredentials"

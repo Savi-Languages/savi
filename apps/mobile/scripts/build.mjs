@@ -26,6 +26,7 @@ function run(cmd, args, cwd = root) {
 }
 run("pnpm", ["--filter", "@savi/mobile", "sync"]);
 if (target === "android" || target === "all") {
+  run("node", ["apps/mobile/scripts/ensure-whisper.mjs"]);
   run(
     "./gradlew",
     [...(qa ? ["-PsaviQa"] : []), "assembleDebug"],

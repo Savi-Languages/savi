@@ -1,3 +1,6 @@
+import {configureReadingTranscription} from '../../../packages/ui/src/lib/readingImportMedia';
+import {nativeTranscription} from './nativeTranscription';
+configureReadingTranscription(nativeTranscription);
 import {configureAnkiFileExport} from '../../../packages/ui/src/lib/ankiFileExport';
 import {nativeAnkiExport} from './nativeAnkiExport';
 configureAnkiFileExport(nativeAnkiExport);
@@ -588,6 +591,40 @@ function NativeChecks() {
       <button onClick={() => void testFragmented()}>Test fragmented capture</button>
       <button onClick={testRecap}>Test native recap export</button>
       <button onClick={()=>void nativeAnkiExport({key:"fixture-only",deck:"Savi QA",front:"秩序を守る。",back:"Keep order.",reading:"ちつじょ"}).catch(e=>setBlobStatus(String(e)))}>Test Anki deck export</button>
+      <button onClick={()=>void(async()=>{
+        setBlobStatus("Transcribing original QA speech locally…");
+        const {readingClip}=await import('../../../packages/ui/src/lib/readingLocalTools');
+        const blob=await(await fetch('/qa-audio.m4a')).blob();
+        const data=await readingClip(blob,0,10000);
+        await Filesystem.writeFile({path:'transcription-qa.wav',directory:Directory.Cache,data});
+        const file=new File([Uint8Array.from(atob(data),c=>c.charCodeAt(0))],'original-speech.wav',{type:'audio/wav'});
+        const result=await nativeTranscription.transcribe(file,'en','native-tiny',setBlobStatus,new AbortController().signal);
+        setBlobStatus('Local transcript: '+result.sentences.map(s=>s.text).join(' '));
+      })().catch(e=>setBlobStatus(String(e)))}>Test on-device transcription</button>
+      <button onClick={()=>void(async()=>{
+        const {ReadingRepository}=await import('../../../packages/ui/src/lib/readingRepository');
+        const {readingClip}=await import('../../../packages/ui/src/lib/readingLocalTools');
+        const data=await readingClip(await(await fetch('/qa-audio.m4a')).blob(),0,10000);
+        const repository=new ReadingRepository(`${location.origin}|dev:reading-qa`);
+        await repository.cache.put(`account:${repository.scope}:import-draft`,{text:null,audio:{name:'Original English speech.wav',type:'audio/wav',bytes:Uint8Array.from(atob(data),c=>c.charCodeAt(0)).buffer},title:'Original speech transcription',author:'Savi QA',model:'native-tiny',align:false});
+        const {setAppLang}=await import('../../../packages/ui/src/lib/appLang');
+        setAppLang('en');
+        setBlobStatus('Transcription import prepared. Open Reading, choose English, then Add a book.');
+      })().catch(e=>setBlobStatus(String(e)))}>Prepare transcription import</button>
+      <button onClick={()=>void(async()=>{
+        const blob=await(await fetch('/qa-audio.m4a')).blob();
+        const controller=new AbortController();let timer:ReturnType<typeof setTimeout>|undefined;let inferenceStart=0;
+        try {
+          await nativeTranscription.transcribe(new File([blob],'cancel-original.m4a',{type:blob.type}),'en','native-tiny',status=>{
+            setBlobStatus(status);
+            if(status.startsWith('Transcribing on this device')){inferenceStart=performance.now();timer=setTimeout(()=>controller.abort(),250);}
+          },controller.signal);
+          throw Error('Inference finished before cancellation was exercised');
+        }catch(error){
+          if(!controller.signal.aborted||!inferenceStart||performance.now()-inferenceStart>10000)throw error;
+          setBlobStatus('PASS: native transcription cancelled');
+        }finally{if(timer)clearTimeout(timer);}
+      })().catch(e=>setBlobStatus(String(e)))}>Test native transcription cancellation</button>
       <button onClick={testRemote}>Test native line controls</button>
       <button onClick={testSpeech}>Test native speech</button>
       <button onClick={()=>void nativeFileExport({filename:'savi-qa-export.json',mime:'application/json',blob:new Blob(['{"fixture":true}'],{type:'application/json'})}).catch(e=>setBlobStatus(String(e)))}>Test native export</button>
