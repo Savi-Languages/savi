@@ -69,3 +69,15 @@ After these gates, traffic switched to `savi-cloud-reading-e6dba3bf` at 100%. Th
 The native task is checking normal-domain import/progress/reopen with a real Savi episode separately from the already-passed authenticated route checks.
 
 Rollout mechanism follows the [Cloud Run tagged revision and traffic migration workflow](https://cloud.google.com/run/docs/rollouts-rollbacks-traffic-migration).
+
+### Real native import and playback
+
+On the normal authenticated Android app, the user-authorized real JSON and WAV were selected through the system Downloads picker. Production created `7d27aa3b-91eb-4d35-a55c-3a85bb57ab07` (パリ旅行 · Episode 193 excerpt), four sentences, 13,090 ms, version2 after initial save. Original audio remains local (`audioFileId: null`).
+
+Native playback reached the first intensive boundary at 4,960 ms and presented Continue to next sentence. A fresh production GET confirmed `progress.audioMs=4960`, sentence0, version4. Cloud request logs independently show POST201 and PUT200. No grades, finished state or synthetic learning events were created. Cross-device reopening subsequently passed as recorded below.
+
+### Cross-device acceptance complete
+
+The normal signed-in iOS app opened Reading, synced the library, listed the real episode and reopened all four sentences with Synced status. Production retained the Android 4,960ms/version4 progress before iOS opening. iOS correctly offered Choose audio because the original file stayed on Android and `audioFileId` was null. Native screenshot: `native-real-reading-ios-reopen.png` (native task artifact).
+
+The requested production route, real import, saved progress and cross-device text-reopen gates are complete. The post-playback error-log check still returned no errors. This rollout does not certify physical-device audio, store distribution, unrelated newer native episode-analysis endpoints, or full Ondoku parity.
