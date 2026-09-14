@@ -127,7 +127,7 @@ export async function readingClip(
   }
   return base64(encodeReadingWav(samples));
 }
-interface PendingCard {
+export interface PendingCard {
   key: string;
   term: string;
   body: {
@@ -142,105 +142,89 @@ interface PendingCard {
   noteId?: number;
   error?: string;
 }
+const queueListeners = new Set<() => void>();
+export function subscribeReadingExports(listener: () => void) {
+  queueListeners.add(listener);
+  return () => { queueListeners.delete(listener); };
+}
 export class ReadingAnkiQueue {
   private key: string;
   constructor(readonly repository: ReadingRepository) {
     this.key = `account:${repository.scope}:anki-exports`;
   }
-  async list(): Promise<PendingCard[]> {
-    return (await this.repository.cache.get<PendingCard[]>(this.key)) ?? [];
+  private checkAccount() {
+    if (readingAccountScope() !== this.repository.scope) throw Error("Account changed. Reopen this book.");
   }
-  async prepare(
-    item: WatchReviewItem,
-    deck: string,
-    cardType: "word" | "sentence",
-    clip?: string,
-    reading?: string,
-  ): Promise<PendingCard> {
+  async list(): Promise<PendingCard[]> {
+    this.checkAccount();
+    const cards = (await this.repository.cache.get<PendingCard[]>(this.key)) ?? [];
+    this.checkAccount();
+    return cards;
+  }
+  private async save(cards: PendingCard[]) {
+    this.checkAccount();
+    await this.repository.cache.put(this.key, cards);
+    this.checkAccount();
+    for (const listener of queueListeners) {
+      try { listener(); } catch { /* A view notification cannot undo a stored export. */ }
+    }
+  }
+  async prepare(item: WatchReviewItem, deck: string, cardType: "word" | "sentence", clip?: string, reading?: string): Promise<PendingCard> {
     return withReadingLock(this.key, async () => {
-      const key = JSON.stringify([
-          item.episodeId,
-          item.lineText,
-          item.focus,
-          cardType,
-          deck.trim(),
-        ]),
-        cards = await this.list(),
-        old = cards.find((c) => c.key === key);
-      if (old) return old;
-      if (cards.filter((c) => !c.noteId).length >= 30)
-        throw Error("Finish pending Anki exports before adding more cards.");
-      const next = {
-        key,
-        term: item.focus,
-        body: {
-          episodeId: item.episodeId,
-          lineText: item.lineText,
-          term: item.focus,
-          deck: deck.trim(),
-          cardType,
-          audioBase64: clip,
-          reading,
-        },
-      };
-      await this.repository.cache.put(this.key, [...cards, next]);
+      const key = JSON.stringify([item.episodeId,item.lineText,item.focus,cardType,deck.trim()]);
+      const cards = await this.list(), old = cards.find(c => c.key === key);
+      if (old?.noteId) return old;
+      if (old) {
+        const updated = {...old, error: undefined, body: {...old.body, audioBase64: clip, reading}};
+        await this.save(cards.map(card => card.key === key ? updated : card));
+        return updated;
+      }
+      if (cards.filter(c => !c.noteId).length >= 30) throw Error("Finish pending Anki exports before adding more cards.");
+      const next: PendingCard = { key, term:item.focus, body:{episodeId:item.episodeId,lineText:item.lineText,term:item.focus,deck:deck.trim(),cardType,audioBase64:clip,reading} };
+      await this.save([...cards,next]);
       return next;
     });
   }
-  async send(card: PendingCard): Promise<number> {
+  async remove(key: string): Promise<PendingCard | undefined> {
     return withReadingLock(this.key, async () => {
+      const cards=await this.list(), card=cards.find(c=>c.key===key);
+      if (card?.noteId) throw Error("This card is already exported. Manage it in Anki.");
+      if (card) await this.save(cards.filter(c=>c.key!==key));
+      return card;
+    });
+  }
+  async restore(card: PendingCard) {
+    return withReadingLock(this.key, async () => {
+      const cards=await this.list();
+      if (cards.some(c=>c.key===card.key)) return;
+      if (cards.filter(c=>!c.noteId).length >= 30) throw Error("Finish pending Anki exports before restoring this card.");
+      await this.save([...cards,card]);
+    });
+  }
+  async send(requested: PendingCard): Promise<number> {
+    return withReadingLock(this.key, async () => {
+      // Another view may have removed or sent the same card while this request waited.
+      const card=(await this.list()).find(c=>c.key===requested.key);
+      if (!card) throw Error("This export was removed from the queue.");
       if (card.noteId) return card.noteId;
-      if (readingAccountScope() !== this.repository.scope)
-        throw Error("Account changed. Reopen this book.");
       try {
-        const result = await readingLocal<{ noteId: number }>(
-          "/anki",
-          "POST",
-          card.body,
-        );
-        if (readingAccountScope() !== this.repository.scope)
-          throw Error("Account changed.");
-        const latest = await this.list();
-        await this.repository.cache.put(
-          this.key,
-          latest.map((c) =>
-            c.key === card.key
-              ? {
-                  ...c,
-                  body: { ...c.body, audioBase64: undefined },
-                  noteId: result.noteId,
-                  error: undefined,
-                }
-              : c,
-          ),
-        );
+        const result=await readingLocal<{noteId:number}>("/anki","POST",card.body);
+        this.checkAccount();
+        await this.save((await this.list()).map(c=>c.key===card.key ? {...c,body:{...c.body,audioBase64:undefined},noteId:result.noteId,error:undefined} : c));
         return result.noteId;
-      } catch (e) {
-        const message = e instanceof Error ? e.message : String(e);
-        const latest = await this.list();
-        await this.repository.cache.put(
-          this.key,
-          latest.map((c) =>
-            c.key === card.key ? { ...c, error: message } : c,
-          ),
-        );
+      } catch(error) {
+        this.checkAccount();
+        const message=error instanceof Error ? error.message : String(error);
+        await this.save((await this.list()).map(c=>c.key===card.key ? {...c,error:message} : c));
         throw Error(`${message} Your export is saved here for retry.`);
       }
     });
   }
   async retryAll(): Promise<void> {
-    const failures: string[] = [];
-    for (const c of await this.list())
-      if (!c.noteId) {
-        try {
-          await this.send(c);
-        } catch (e) {
-          failures.push(String(e));
-        }
-      }
-    if (failures.length)
-      throw Error(
-        `${failures.length} export(s) still need attention. ${failures[0]}`,
-      );
+    const failures:string[]=[];
+    for (const card of await this.list()) if (!card.noteId) {
+      try { await this.send(card); } catch(error) { failures.push(error instanceof Error ? error.message : String(error)); }
+    }
+    if (failures.length) throw Error(`${failures.length} export(s) still need attention. ${failures[0]}`);
   }
 }
