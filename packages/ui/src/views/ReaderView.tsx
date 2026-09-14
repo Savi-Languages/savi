@@ -145,6 +145,11 @@ export function ReaderSession({
       token?: ReadingToken;
     } | null>(null),
     [notice, setNotice] = useState("");
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(""), 5000);
+    return () => clearTimeout(timer);
+  }, [notice]);
   const [evidence, setEvidence] = useState<ReadingEvidence | null>(null),
     [evidenceError, setEvidenceError] = useState(""),
     [evidenceRevision, setEvidenceRevision] = useState(0);
@@ -1288,6 +1293,7 @@ function ReadingDictionary({
                 Learn this word
               </button>
               <button
+                aria-label="Already know this word"
                 disabled={busy}
                 onClick={() =>
                   void run(async () => {
@@ -1297,7 +1303,7 @@ function ReadingDictionary({
                   })
                 }
               >
-                Already know this word
+                Mark known
               </button>
             </div>
             <p className="reading-small">

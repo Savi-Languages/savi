@@ -974,3 +974,16 @@ button.reading-primary,
 .reading-study-success { position: sticky; top: 0; z-index: 1; padding: 10px 12px; margin: 0 0 12px; border: 1px solid var(--accent, #4cc2ff); border-radius: 8px; background: var(--surface, #171b22); color: var(--text, #e8eaed); }
 .reading-notice { display: flex; align-items: center; gap: 12px; }
 .reading-notice > button { flex: 0 0 28px; min-height: 28px; padding: 0; }
+.reading-notice { pointer-events: none; }
+.reading-notice > button { pointer-events: auto; }
+
+/* Keep controls available on touch screens without hover-driven layout shifts. */
+.reading-line-tools { display: grid; grid-template-columns: 24px 24px; align-content: start; width: 48px; }
+.reading-line-tools button { width: 24px; height: 24px; min-height: 24px; }
+.reading-line-tools button:first-child { grid-column: 1 / -1; width: 48px; }
+.reading-line-tools button:not(:first-child),
+.reading-passage:not(.is-active):not(:hover):not(:focus-within) .reading-line-tools button[aria-pressed="true"] { display: block; height: 24px; min-height: 24px; }
+.reading-paper > .reading-eyebrow, .reading-chapter { margin-left: 60px; }
+@media (max-width: 700px) {
+  .reading-paper > .reading-eyebrow, .reading-chapter { margin-left: 56px; }
+}
