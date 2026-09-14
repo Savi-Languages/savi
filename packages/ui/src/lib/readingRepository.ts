@@ -373,9 +373,15 @@ async function readingRequest<T>(
     throw new ApiError(401, "Account changed. Reopen your reading library.");
   if (!response.ok) {
     const detail = await response.json().catch(() => null);
+    // A missing collection route means this server has not enabled reading.
+    // Preserve individual-book 404s and all auth/conflict errors as failures.
+    const missingService =
+      path === "" && (response.status === 404 || response.status === 405);
     throw new ApiError(
       response.status,
-      detail?.error ?? "Could not sync reading.",
+      missingService
+        ? "Reading sync isn’t available yet. Please try again later."
+        : detail?.error ?? "Could not sync reading.",
     );
   }
   try {
