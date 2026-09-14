@@ -103,6 +103,7 @@ public class PlaybackService extends Service {
       new Runnable() {
         public void run() {
           if (player != null && ready) {
+            boolean wasPlaying = player.isPlaying();
             if (sleepDeadline >= 0 && System.currentTimeMillis() >= sleepDeadline) {
               sleepDeadline = -1;
               pause();
@@ -111,7 +112,9 @@ public class PlaybackService extends Service {
               player.pause();
               ended = true;
             }
-            publish(null);
+            // Paused positions do not change. Keep the native deadline check,
+            // but do not force the WebView/React tree to update 20 times/sec.
+            if (wasPlaying) publish(null);
           }
           timer.postDelayed(this, 50);
         }
@@ -127,6 +130,9 @@ public class PlaybackService extends Service {
       endMs = call.getDouble("endMs", -1d).longValue();
       long start = call.getDouble("startMs", 0d).longValue();
       player = new MediaPlayer();
+      // MediaPlayer releases this automatically on pause/stop/release. Native
+      // sentence and sleep timers must keep running while the screen is off.
+      player.setWakeMode(getApplicationContext(), PowerManager.PARTIAL_WAKE_LOCK);
       player.setAudioAttributes(
           new AudioAttributes.Builder()
               .setUsage(AudioAttributes.USAGE_MEDIA)
