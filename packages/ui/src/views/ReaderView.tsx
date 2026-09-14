@@ -1135,6 +1135,7 @@ function ReadingDictionary({
     !!player && sentence.startMs !== undefined,
   );
   const [error, setError] = useState(""),
+    [success, setSuccess] = useState(""),
     [busy, setBusy] = useState(false),
     [translation, setTranslation] = useState(""),
     [dictionary, setDictionary] = useState<DictResponse | null>(null);
@@ -1171,6 +1172,7 @@ function ReadingDictionary({
       onClose={onClose}
     >
       <div className="reading-dictionary">
+        {success && <p role="status" className="reading-study-success">{success}</p>}
         <p lang={doc.lang} className="reading-quote">
           {sentence.text}
         </p>
@@ -1257,6 +1259,7 @@ function ReadingDictionary({
                 onClick={() =>
                   void run(async () => {
                     await saveReadingTarget(item, false);
+                    setSuccess("Saved to your Savi bookmarks.");
                     onSaved("Saved to your Savi bookmarks.");
                   })
                 }
@@ -1269,6 +1272,7 @@ function ReadingDictionary({
                 onClick={() =>
                   void run(async () => {
                     await saveReadingTarget(item, true);
+                    setSuccess("Added to Savi review.");
                     onSaved("Added to Savi review.");
                   })
                 }
@@ -1350,6 +1354,7 @@ function ReadingDictionary({
                       token.reading,
                     );
                     const note = await queue.send(pending);
+                    setSuccess(`Exported to Anki · note ${note}`);
                     onSaved(`Exported to Anki · note ${note}`);
                   })
                 }
