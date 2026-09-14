@@ -137,7 +137,9 @@ export class ReadingPlayer {
         ? Math.round(this.audio.duration * 1000)
         : 0,
       playing: !this.audio.paused && !this.audio.ended,
-      active: activeReadingIndex(this.sentences, this.audio.currentTime * 1000),
+      active: this.state.waiting
+        ? this.waitingAfter
+        : activeReadingIndex(this.sentences, this.audio.currentTime * 1000),
     });
   };
   async play() {
@@ -209,7 +211,9 @@ export class ReadingPlayer {
   }
   async replay(slow = false, previous = false) {
     const time = this.audio.currentTime * 1000;
-    let i = activeReadingIndex(this.sentences, time);
+    let i = this.state.waiting
+      ? this.waitingAfter
+      : activeReadingIndex(this.sentences, time);
     if (i < 0) {
       for (let n = 0; n < this.sentences.length; n++)
         if ((this.sentences[n].startMs ?? Infinity) <= time) i = n;
