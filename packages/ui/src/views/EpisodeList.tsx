@@ -4,6 +4,7 @@ import { trackAnalyticsEvent } from "../lib/analytics";
 import { useAudioSync } from "../lib/audioSyncSettings";
 import {
   driveCopyOf,
+  driveLibraryEpisode,
   loadDriveLibrary,
   mergeLibrary,
   trashDriveEpisode,
@@ -18,6 +19,7 @@ import {
   showGroups,
 } from "../lib/episodeDisplay";
 import { singleEpisodeId } from "../lib/showLibrary";
+import { nativeEpisodeDownloads } from "../lib/episodeDownloads";
 import PageHeader from "./PageHeader";
 import Icon from "./Icon";
 import { formatDuration } from "../lib/format";
@@ -50,7 +52,9 @@ export default function EpisodeList({
   // library has no local episodes, so gating the empty state on the daemon
   // fetch alone flashed "No episodes" before Drive arrived.
   const [driveEps, setDriveEps] = useState<DriveEpisode[] | null>(null);
-  const [error, setError] = useState<SaviError | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const nativeDownloads = nativeEpisodeDownloads();
   const [offline, setOffline] = useState(false);
   const [downloads, setDownloads] = useState<
     ReadonlyMap<string, DownloadState>
@@ -143,17 +147,31 @@ export default function EpisodeList({
     }
     let alive = true;
     setDriveEps(null);
-    loadDriveLibrary(drive)
-      .then((eps) => {
-        if (alive) setDriveEps(eps);
-      })
-      .catch(() => {
-        if (alive) setDriveEps([]);
-      });
-    return () => {
-      alive = false;
-    };
+    const refreshDrive = () => void loadDriveLibrary(drive)
+      .then(eps=>{if(alive)setDriveEps(eps);})
+      .catch(()=>{if(alive)setDriveEps(prev=>prev??[]);});
+    refreshDrive();
+    const wake=()=>{if(!document.hidden)refreshDrive();};
+    const timer=window.setInterval(wake,20000);
+    window.addEventListener('focus',wake);
+    document.addEventListener('visibilitychange',wake);
+    return ()=>{alive=false;window.clearInterval(timer);window.removeEventListener('focus',wake);document.removeEventListener('visibilitychange',wake);};
   }, [audioSync.enabled]);
+
+
+  useEffect(()=>{
+    if(!nativeDownloads || !driveEps)return;
+    let active=true;
+    void Promise.all(driveEps.map(async ep=>[ep.episodeId,await nativeDownloads.has(driveLibraryEpisode(ep))] as const))
+      .then(states=>{if(active)setDownloads(prev=>{
+        const next=new Map(prev);
+        for(const [id,saved] of states)if(next.get(id)!=='downloading') {
+          if(saved)next.set(id,'downloaded');else next.delete(id);
+        }
+        return next;
+      });});
+    return()=>{active=false;};
+  },[driveEps,nativeDownloads]);
 
   // Auto-tag null-lang episodes with the CURRENT language mode (founder call:
   // you're normally in the language you're capturing). Durable on the daemon
@@ -270,29 +288,26 @@ export default function EpisodeList({
     };
   }, [refresh]);
 
-  const download = (ep: EpisodeSummary) => {
+  const download = (ep: LibraryEpisode) => {
     setDownload(ep.id, "downloading");
-    episodeCache
-      .downloadEpisode(ep.id)
+    setDownloadError(null);
+    (nativeDownloads && ep.source === 'drive' ? nativeDownloads.download(ep) : episodeCache.downloadEpisode(ep.id))
       .then(() => setDownload(ep.id, "downloaded"))
       .catch((e: unknown) => {
-        console.warn("[savi] episode download failed", e);
+        setDownloadError(`Download failed: ${describeError(e)}`);
         setDownload(ep.id, null);
       });
   };
 
-  const remove = (ep: EpisodeSummary) => {
-    if (
-      !window.confirm(`Remove the offline download of “${displayTitle(ep)}”?`)
-    )
-      return;
-    void episodeCache
-      .removeDownload(ep.id)
+  const remove = (ep: LibraryEpisode) => {
+    if (!window.confirm(`Remove the offline download of “${displayTitle(ep)}”?`)) return;
+    setDownloadError(null);
+    void (nativeDownloads && ep.source === 'drive' ? nativeDownloads.remove(ep) : episodeCache.removeDownload(ep.id))
       .then(() => setDownload(ep.id, null))
-      .catch(() => {});
+      .catch((e:unknown) => setDownloadError(`Download could not be removed: ${describeError(e)}`));
   };
 
-  const downloadButton = (ep: EpisodeSummary) => {
+  const downloadButton = (ep: LibraryEpisode) => {
     const state = downloads.get(ep.id);
     if (state === "downloading") {
       return (
@@ -330,6 +345,7 @@ export default function EpisodeList({
 
   return (
     <div className="screen">
+      {downloadError && <p className="state-detail" role="alert">{downloadError}</p>}
       {/* The shell owns the app chrome now (SV-22); this header is just the
           drill-down's own title + back. */}
       <div className="p-4 pb-2">
@@ -434,9 +450,7 @@ export default function EpisodeList({
                   <span className="takes-n">{ep.takeCount}</span>
                 </button>
               )}
-              {ep.source === "daemon" &&
-                episodeCache.available &&
-                downloadButton(ep)}
+              {((ep.source === "daemon" && episodeCache.available) || (ep.source === "drive" && nativeDownloads)) && downloadButton(ep)}
               <DeleteEpisodeButton
                 episode={ep}
                 driveCopy={driveCopyOf(ep, driveEps ?? [])}

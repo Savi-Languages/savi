@@ -325,14 +325,14 @@ AB1111111111111111111111 /* SaviBridge.swift in Sources */,
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 61000;
+				CURRENT_PROJECT_VERSION = 62000;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.61.0;
+				MARKETING_VERSION = 0.62.0;
                 SAVI_APP_NAME = Savi;
                 SAVI_URL_SCHEME = savi;
 				OTHER_SWIFT_FLAGS = "$(inherited) \"-D\" \"COCOAPODS\" \"-DDEBUG\"";
@@ -350,14 +350,14 @@ CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 61000;
+				CURRENT_PROJECT_VERSION = 62000;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.61.0;
+				MARKETING_VERSION = 0.62.0;
                 SAVI_APP_NAME = Savi;
                 SAVI_URL_SCHEME = savi;
 				PRODUCT_BUNDLE_IDENTIFIER = com.savilanguages.mobile;

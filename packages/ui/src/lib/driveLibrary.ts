@@ -34,6 +34,10 @@ export interface DriveEpisode {
   sidecarFileId: string;
   subtitlesFileId: string | null;
   recapFileId: string | null;
+  /** Content revisions, not creation time: Drive updates existing IDs in place. */
+  audioRevision?: string;
+  sidecarRevision?: string;
+  recapRevision?: string;
 }
 
 /** Oldest-`createdTime` wins per (captureId, kind) — a concurrent-create race
@@ -140,6 +144,9 @@ export function assembleDriveEpisodes(files: DriveFile[]): DriveEpisode[] {
       sidecarFileId: sidecar.id,
       subtitlesFileId: kinds.get("subtitles")?.id ?? null,
       recapFileId: kinds.get("recap")?.id ?? null,
+      audioRevision: audio.md5Checksum ?? audio.modifiedTime,
+      sidecarRevision: sidecar.md5Checksum ?? sidecar.modifiedTime,
+      recapRevision: kinds.get("recap")?.md5Checksum ?? kinds.get("recap")?.modifiedTime,
     });
   }
   episodes.sort((a, b) => a.episodeId.localeCompare(b.episodeId));

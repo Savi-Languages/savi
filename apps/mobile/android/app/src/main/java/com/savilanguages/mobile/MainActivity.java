@@ -11,6 +11,8 @@ public class MainActivity extends BridgeActivity {
   public void onCreate(Bundle state) {
     registerPlugin(SaviCredentials.class);
     registerPlugin(SaviPlayback.class);
+    registerPlugin(SaviMedia.class);
+    registerPlugin(SaviSpeech.class);
     super.onCreate(state);
     getWindow().setBackgroundDrawable(new ColorDrawable(Color.rgb(16, 19, 24)));
     WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView())

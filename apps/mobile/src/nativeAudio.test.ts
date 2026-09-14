@@ -8,6 +8,7 @@ const mock = vi.hoisted(() => ({
   rate: vi.fn().mockResolvedValue(undefined),
   stop: vi.fn().mockResolvedValue(undefined),
   boundary: vi.fn().mockResolvedValue(undefined),
+  info: vi.fn().mockResolvedValue(undefined),
   sleep: vi.fn().mockResolvedValue(undefined),
   remove: vi.fn(),
 }));
@@ -113,4 +114,39 @@ it("queues an early Play until native decoding is ready", async () => {
   });
   await pending;
   expect(mock.play).toHaveBeenCalledWith({ id });
+});
+it("keeps episode metadata across a pending native load", async () => {
+  const audio = nativeAudio("file:///synthetic.m4a") as any;
+  audio.setMediaInfo({ title: "Episode 2", lineStartsMs: [1000, 3000] });
+  audio.load();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(mock.info).toHaveBeenLastCalledWith({
+    id: mock.load.mock.calls.at(-1)![0].id,
+    title: "Episode 2",
+    lineStartsMs: [1000, 3000],
+  });
+});
+it("restarts an ended clip at its start but respects an explicit seek", async () => {
+  const audio = nativeAudio("file:///synthetic.m4a", {
+    startMs: 2000,
+    endMs: 5000,
+  });
+  audio.load();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const id = mock.load.mock.calls.at(-1)![0].id;
+  const state = {
+    id,
+    position: 5,
+    duration: 10,
+    ready: true,
+    playing: false,
+    ended: true,
+  };
+  mock.callback!(state);
+  await audio.play();
+  expect(mock.seek).toHaveBeenLastCalledWith({ id, position: 2 });
+  mock.callback!(state);
+  audio.currentTime = 3;
+  await audio.play();
+  expect(mock.seek).toHaveBeenLastCalledWith({ id, position: 3 });
 });

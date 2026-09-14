@@ -1,3 +1,8 @@
+import {configureFileExport} from '../../../packages/ui/src/lib/fileExport';
+import {nativeFileExport} from './nativeFileExport';
+import {configureSpeechHost} from '../../../packages/ui/src/lib/speech';
+import {nativeSpeech} from './nativeSpeech';
+configureFileExport(nativeFileExport);configureSpeechHost(nativeSpeech);
 // QA-only reuse of the reading task's original local fixture and real views.
 import { configurePlaybackElement } from "../../../packages/ui/src/lib/playbackElement";
 import { nativeAudio } from "./nativeAudio";

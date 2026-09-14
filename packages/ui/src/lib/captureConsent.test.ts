@@ -180,32 +180,10 @@ describe("resetCaptureConsent", () => {
   });
 });
 
-it("ignores an accepted response after sign-out", async () => {
-  let reply!: (r: Response) => void;
-  const api = new ApiClient({
-    defaultOrigin: "https://cloud.test",
-    storage: new MemoryStorage(),
-    fetchFn: () =>
-      new Promise((resolve) => {
-        reply = resolve;
-      }),
-  });
-  api.setToken("alice");
-  const loading = loadCaptureConsent(api);
-  resetCaptureConsent();
-  api.setToken("bob");
-  reply(
-    new Response(
-      JSON.stringify({
-        settings: {
-          captureConsent: {
-            value: { version: CONSENT_VERSION, acceptedAtMs: 1 },
-          },
-        },
-      }),
-      { headers: { "content-type": "application/json" } },
-    ),
-  );
-  await loading;
-  expect(getConsentState().status).toBe("unknown");
+it('ignores an accepted response after sign-out',async()=>{
+ let reply!:(r:Response)=>void;
+ const api=new ApiClient({defaultOrigin:'https://cloud.test',storage:new MemoryStorage(),fetchFn:()=>new Promise(resolve=>{reply=resolve;})});
+ api.setToken('alice');const loading=loadCaptureConsent(api);resetCaptureConsent();api.setToken('bob');
+ reply(new Response(JSON.stringify({settings:{captureConsent:{value:{version:CONSENT_VERSION,acceptedAtMs:1}}}}),{headers:{'content-type':'application/json'}}));
+ await loading;expect(getConsentState().status).toBe('unknown');
 });

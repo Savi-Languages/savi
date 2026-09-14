@@ -45,6 +45,10 @@ public class SaviPlayback extends Plugin {
             });
   }
 
+  @PluginMethod public void info(PluginCall call) {action(call,"info");}
+  @PluginMethod public void next(PluginCall call) {action(call,"next");}
+  @PluginMethod public void previous(PluginCall call) {action(call,"previous");}
+
   @PluginMethod
   public void play(PluginCall call) {
     action(call, "play");

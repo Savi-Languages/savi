@@ -300,7 +300,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [item, session, audioState]);
   async function play(restart = false) {
-    if (!item || audioState === "loading") return;
+    if (!item || (audioState === "loading" && !restart)) return;
     if (audioState === "playing" && !restart) {
       player.current?.pause();
       return;
@@ -673,10 +673,11 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
               </h2>
             </div>
 
-            {hasReviewTiming(item) && <button className={`${primaryButton} w-full sm:w-fit`} disabled={audioState === "loading"} onClick={() => void play()} aria-keyshortcuts="s" title="Press S to replay this card’s audio">
+            {hasReviewTiming(item) && <div className="flex flex-wrap gap-2"><button className={`${primaryButton} w-full sm:w-fit`} disabled={audioState === "loading"} onClick={() => void play()} aria-keyshortcuts="s" title="Press S to replay this card’s audio">
               {audioState === "loading" ? "Loading audio…" : audioState === "playing" ? "Pause audio" : "▶ Play episode audio"}
               <kbd aria-hidden="true" className="review-shortcut ml-3 rounded border border-current/30 px-1.5 py-0.5 text-xs font-normal">S</kbd>
-            </button>}
+            </button>
+            <button className={secondaryButton} onClick={()=>void play(true)} aria-label="Replay from start">Replay from start</button></div>}
             {!hasReviewTiming(item) && <p className="text-sm text-muted">Untimed text · exact line replay is unavailable. Open the source to listen.</p>}
             {reviewSourceLink(item) && <a className="text-accent underline py-2" href={reviewSourceLink(item)!.url} target="_blank" rel="noreferrer">{reviewSourceLink(item)!.label}</a>}
             {audioMessage && (

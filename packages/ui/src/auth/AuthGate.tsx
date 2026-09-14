@@ -107,50 +107,12 @@ export default function AuthGate({ client, signedIn }: Props) {
     );
   }
   if (!session) return <LoginForm client={client} />;
-  if (consent.status === "error" || (preferences === "error" && !admitted)) {
-    return (
-      <div className="auth">
-        <section
-          className="auth-card"
-          aria-labelledby="settings-recovery-title"
-          aria-busy={retrying}
-        >
-          <h1 className="auth-title" id="settings-recovery-title">
-            Let’s reconnect
-          </h1>
-          <p className="auth-sub" role="alert">
-            Your account settings could not load.
-          </p>
-          <p className="auth-notice">
-            Your local recordings are still on this device. Sync is paused until
-            we can verify your settings.
-          </p>
-          <p className="auth-notice" role="status">
-            {retrying
-              ? "Checking your connection…"
-              : "We’ll retry automatically. You can also try again now."}
-          </p>
-          <button
-            className="auth-button"
-            disabled={retrying}
-            onClick={() => retrySettings.current()}
-          >
-            {retrying ? "Retrying…" : "Retry now"}
-          </button>
-          <button
-            className="auth-switch auth-recovery-signout"
-            onClick={() => void signOut()}
-          >
-            Sign out
-          </button>
-          {signOutError && (
-            <p role="alert">
-              Sign out could not finish. Check your connection and try again.
-            </p>
-          )}
-        </section>
-      </div>
-    );
+  if (consent.status === "error") {
+    return <div className="auth">
+      <p role="alert">Your account settings could not load. Check your connection and try again.</p>
+      <button onClick={() => void loadCaptureConsent(api)}>Retry loading settings</button>
+      <button onClick={() => void client.auth.signOut()}>Sign out</button>
+    </div>;
   }
   // Consent is loaded by the effect above, which runs AFTER the first render —
   // so `unknown` is the normal state for a moment on every boot, not an error.

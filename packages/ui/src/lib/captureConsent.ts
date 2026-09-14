@@ -88,18 +88,12 @@ function parse(value: unknown): CaptureConsent | null {
  * network blip must not re-ask somebody who already agreed, and it must not
  * silently let capture proceed either.
  */
-export async function loadCaptureConsent(
-  api: ApiClient,
-  options: { retry?: boolean } = {},
-): Promise<void> {
+export async function loadCaptureConsent(api: ApiClient): Promise<void> {
   const request = ++generation;
-  // Keep the recovery card mounted during retries instead of flashing a blank
-  // loading screen. This preserves an ERROR, never an accepted consent record.
-  if (!options.retry || current.status !== "error")
-    current = { status: "unknown" };
+  current = { status: "unknown" };
   emit();
   try {
-    const res = await api.getSettings("captureConsent");
+    const res = await api.getSettings();
     if (request !== generation) return;
     const consent = parse(res.settings[SETTING_KEY]?.value);
     current = consent ? { status: "accepted", consent } : { status: "needed" };
@@ -120,14 +114,10 @@ export async function loadCaptureConsent(
  * failed write throws so the screen can say so and keep blocking.
  */
 export async function acceptCaptureConsent(api: ApiClient): Promise<void> {
-  const request = ++generation;
-  const consent: CaptureConsent = {
-    acceptedAtMs: Date.now(),
-    version: CONSENT_VERSION,
-  };
+  const request = generation;
+  const consent: CaptureConsent = { acceptedAtMs: Date.now(), version: CONSENT_VERSION };
   await api.putSetting(SETTING_KEY, consent, consent.acceptedAtMs);
-  if (request !== generation)
-    throw new Error("Account changed. Please try again.");
+  if (request !== generation) throw new Error("Account changed. Please try again.");
   current = { status: "accepted", consent };
   emit();
 }
