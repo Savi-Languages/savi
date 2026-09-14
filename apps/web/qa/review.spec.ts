@@ -138,6 +138,14 @@ test('AI generation and regeneration show a visible loading indicator',async({pa
   await expect(progress.locator('[aria-hidden=true]')).toHaveCSS('animation-name','none');
   await page.clock.fastForward(15000);
   await expect(progress).toHaveCount(0);
+  const quickGenerate=page.getByRole('button',{name:'Generate explanation with AI',exact:true});
+  await quickGenerate.scrollIntoViewIfNeeded();
+  await checkLayout(page,info,'explanation-action-collapsed');
+  await activate(quickGenerate,info);
+  await expect(page.getByRole('textbox',{name:'Teaching preferences',exact:true})).toHaveCount(0);
+  await expect(page.getByRole('status').filter({hasText:'AI is regenerating'})).toBeVisible();
+  await page.clock.fastForward(15000);
+  await expect(page.getByText(/Explanation updated/)).toBeVisible();
   await activate(page.getByRole('button',{name:/AI prompt & teaching preferences/}),info);
   await activate(page.getByRole('button',{name:'Regenerate explanation'}),info);
   const regeneration=page.getByRole('status').filter({hasText:'AI is regenerating'});

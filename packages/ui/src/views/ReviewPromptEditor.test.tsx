@@ -8,6 +8,29 @@ import type { WatchReviewItem } from '../lib/watchReview';
 const item={id:'one',focus:'教授',lineText:'教授を目指してる',episodeId:'ep'} as WatchReviewItem;
 const card={html:'original',source:'savi' as const,enriched:true,media:{},prompt:'Original prompt',promptStatus:'prepared' as const,instructions:'Use simple English'};
 afterEach(()=>{cleanup();vi.resetAllMocks();});
+it('generates from the collapsed panel with saved preferences and visible progress',async()=>{
+ let finish!:(value:typeof card)=>void;
+ mocks.regenerate.mockImplementation(()=>new Promise(resolve=>{finish=resolve;}));
+ const updated=vi.fn();
+ render(<ReviewPromptEditor item={item} card={card} onRegenerated={updated}/>);
+ expect(mocks.regenerate).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole('button',{name:'Generate explanation with AI'}));
+ expect(screen.queryByRole('textbox')).toBeNull();
+ expect(mocks.regenerate).toHaveBeenCalledWith(item,'Use simple English');
+ expect(screen.getByRole('status').textContent).toContain('AI is regenerating');
+ await act(async()=>finish({...card,html:'updated'}));
+ expect(updated).toHaveBeenCalledOnce();
+ expect(screen.getByText(/Explanation updated/)).toBeTruthy();
+});
+it('shows failure and allows retry without expanding the panel',async()=>{
+ mocks.regenerate.mockRejectedValueOnce(Error('Provider unavailable')).mockResolvedValueOnce(card);
+ render(<ReviewPromptEditor item={item} card={card} onRegenerated={vi.fn()}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Generate explanation with AI'}));
+ expect((await screen.findByRole('alert')).textContent).toContain('Provider unavailable');
+ fireEvent.click(screen.getByRole('button',{name:'Generate explanation with AI'}));
+ await screen.findByText(/Explanation updated/);
+ expect(mocks.regenerate).toHaveBeenCalledTimes(2);
+});
 it('sends the edited prompt verbatim only after explicit regeneration',async()=>{
  const onRegenerated=vi.fn();mocks.regenerate.mockResolvedValue({...card,html:'new',prompt:'Edited prompt',promptStatus:'sent'});
  render(<ReviewPromptEditor item={item} card={card} onRegenerated={onRegenerated}/>);
