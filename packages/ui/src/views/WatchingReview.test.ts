@@ -1,95 +1,20 @@
 // @vitest-environment jsdom
-import { createElement } from "react";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({
-  request: vi.fn(),
-  putSetting: vi.fn(),
-  reviewAudio: vi.fn(),
-  library: vi.fn(),
-  fetch: vi.fn(),
-}));
-vi.mock("../lib/appLang", () => ({ useAppLang: () => "ja" }));
-vi.mock("../lib/instances", () => ({
-  daemonApi: {
-    hasBaseUrl: true,
-    baseUrl: "http://daemon",
-    token: "test",
-    fetchRaw: mocks.fetch,
-  },
-  api: {
-    getSettings: async () => ({
-      settings: { saviRecordedHistoryComplete: { value: true } },
-    }),
-    putSetting: mocks.putSetting,
-  },
-}));
-vi.mock("../lib/immersion", () => ({ immersionLibrary: mocks.library }));
-vi.mock("../lib/watchReview", async (original) => ({
-  ...(await original<typeof import("../lib/watchReview")>()),
-  watchReviewRequest: mocks.request,
-  reviewAudio: mocks.reviewAudio,
-}));
-vi.mock("../lib/reviewCard", async (original) => ({
-  ...(await original<typeof import("../lib/reviewCard")>()),
-  loadReviewCard: async () => ({
-    html: "",
-    source: "savi",
-    enriched: false,
-    media: {},
-  }),
-}));
-vi.mock("./EpisodeDiscoveryPanel", () => ({ default: () => null }));
-import WatchingReview from "./WatchingReview";
-const first = {
-  id: "first",
-  focus: "First moment",
-  lang: "ja",
-  episodeId: "ep10",
-  show: "Trillion Game",
-  episodeTitle: "Episode 10",
-  lineStartMs: 0,
-  lineEndMs: 1000,
-  lineText: "こんにちは",
-  meaning: "Hello",
-  reason: "Practice",
-  kind: "learn",
-  createdAtMs: 1,
-  dueAtMs: 1,
-  dismissed: false,
-  state: "scheduled",
-};
-const second = {
-  ...first,
-  id: "second",
-  focus: "Second moment",
-  lineStartMs: 2000,
-  dueAtMs: 1,
-};
-const other = {
-  ...first,
-  id: "other",
-  episodeId: "ep2",
-  episodeTitle: "Episode 2",
-  focus: "Other episode",
-};
-beforeEach(() => {
-  HTMLElement.prototype.scrollIntoView = vi.fn();
-  mocks.library.mockResolvedValue({ episodes: [], warnings: [] });
-});
-afterEach(() => {
-  cleanup();
-  vi.resetAllMocks();
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-});
+import { createElement } from 'react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+const mocks = vi.hoisted(() => ({ request: vi.fn(), putSetting: vi.fn(), reviewAudio: vi.fn(), library: vi.fn(), fetch: vi.fn() }));
+vi.mock('../lib/appLang', () => ({ useAppLang: () => 'ja' }));
+vi.mock('../lib/instances', () => ({ daemonApi:{hasBaseUrl:true,baseUrl:'http://daemon',token:'test',fetchRaw:mocks.fetch}, api: { getSettings: async () => ({ settings: { saviRecordedHistoryComplete: { value: true } } }), putSetting: mocks.putSetting } }));
+vi.mock('../lib/immersion', () => ({ immersionLibrary: mocks.library }));
+vi.mock('../lib/watchReview', async original => ({ ...(await original<typeof import('../lib/watchReview')>()), watchReviewRequest: mocks.request, reviewAudio: mocks.reviewAudio }));
+vi.mock('../lib/reviewCard', async original => ({ ...(await original<typeof import('../lib/reviewCard')>()), loadReviewCard: async () => ({ html:'',source:'savi',enriched:false,media:{} }) }));
+vi.mock('./EpisodeDiscoveryPanel', () => ({ default: () => null }));
+import WatchingReview from './WatchingReview';
+const first = { id: 'first', focus: 'First moment', lang: 'ja', episodeId: 'ep10', show: 'Trillion Game', episodeTitle: 'Episode 10', lineStartMs: 0, lineEndMs: 1000, lineText: 'こんにちは', meaning: 'Hello', reason: 'Practice', kind: 'learn', createdAtMs: 1, dueAtMs: 1, dismissed: false, state: 'scheduled' };
+const second = { ...first, id: 'second', focus: 'Second moment', lineStartMs: 2000, dueAtMs: 1 };
+const other = { ...first, id: 'other', episodeId: 'ep2', episodeTitle: 'Episode 2', focus: 'Other episode' };
+beforeEach(() => { HTMLElement.prototype.scrollIntoView = vi.fn(); mocks.library.mockResolvedValue({ episodes: [], warnings: [] }); });
+afterEach(() => { cleanup(); vi.resetAllMocks(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 function setup(items = [first, second, other]) {
   mocks.request.mockImplementation(async (path = "", method = "GET") =>
     method === "PUT"

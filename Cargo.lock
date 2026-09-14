@@ -4454,7 +4454,7 @@ dependencies = [
 
 [[package]]
 name = "savi-study"
-version = "0.79.0"
+version = "0.59.1"
 dependencies = [
  "jmdict",
  "savi-core",
