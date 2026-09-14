@@ -3,6 +3,8 @@ import { daemonApi } from '../lib/instances';
 
 type Token = { text: string; lemma?: string | null; reading?: string | null };
 type Entry = { readings: string[]; senses: { glosses: string[]; pos: string[] }[] };
+type Kanji = { kanji: string; keyword: string; on: string[]; kun: string[]; components: string[]; communityStory?: string | null };
+type Lookup = { entries: Entry[]; kanji: Kanji[] };
 async function request(path: string, body?: unknown) {
   const response = await daemonApi.fetchRaw(`${daemonApi.baseUrl}/v2/${path}`, {
     method: body === undefined ? 'GET' : 'POST',
@@ -17,12 +19,13 @@ async function request(path: string, body?: unknown) {
 export default function ReviewSentence({ text, lang }: { text: string; lang: string }) {
   const [tokens, setTokens] = useState<Token[]>([]);
   const [active, setActive] = useState<number | null>(null);
-  const [entries, setEntries] = useState<Entry[] | null>(null);
+  const [lookup, setLookup] = useState<Lookup | null>(null);
+  const entries = lookup?.entries ?? null;
   const [error, setError] = useState('');
   const [tokenError, setTokenError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [lookupAttempt, setLookupAttempt] = useState(0);
-  const cache = useRef(new Map<string, Entry[]>());
+  const cache = useRef(new Map<string, Lookup>());
   const panelId = useId();
   useEffect(() => {
     let current = true;
@@ -37,13 +40,16 @@ export default function ReviewSentence({ text, lang }: { text: string; lang: str
   const term = token?.lemma || token?.text;
   useEffect(() => {
     let current = true;
-    setError(''); setEntries(null);
+    setError(''); setLookup(null);
     if (!term) return;
     const cached = cache.current.get(term);
-    if (cached) { setEntries(cached); return; }
+    if (cached) { setLookup(cached); return; }
     request(`dict/${encodeURIComponent(lang)}/${encodeURIComponent(term)}`).then(result => {
       if (!Array.isArray(result.entries)) throw Error();
-      if (current) { cache.current.set(term, result.entries); setEntries(result.entries); }
+      if (current) {
+        const found = { entries: result.entries, kanji: Array.isArray(result.kanji) ? result.kanji : [] };
+        cache.current.set(term, found); setLookup(found);
+      }
     }).catch(() => { if (current) setError('Definition could not load. Select the word again to retry.'); });
     return () => { current = false; };
   }, [term, lang, active, lookupAttempt]);
@@ -67,6 +73,18 @@ export default function ReviewSentence({ text, lang }: { text: string; lang: str
         </div>)}
       </div>
       <p className="mt-2 text-xs text-muted">Dictionary meanings · choose the sense that fits the sentence.</p>
+      {!!lookup?.kanji.length && <section aria-label="Kanji breakdown" className="mt-3 border-t border-border pt-3">
+        <h3 className="mb-2 text-sm font-medium">Kanji breakdown</h3>
+        <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+          {lookup.kanji.map(k => <div key={k.kanji} className="min-w-0 space-y-2 rounded-lg bg-surface-2 p-3 text-sm [overflow-wrap:anywhere]">
+            <div className="flex items-baseline gap-3"><strong lang="ja" className="text-2xl">{k.kanji}</strong><span>{k.keyword}</span></div>
+            {!!k.on?.length && <p><span className="text-muted">On reading: </span><span lang="ja">{k.on.join(' · ')}</span></p>}
+            {!!k.kun?.length && <p><span className="text-muted">Kun reading: </span><span lang="ja">{k.kun.join(' · ')}</span></p>}
+            {!!k.components?.length && <p><span className="text-muted">Components: </span>{k.components.join(' · ')}</p>}
+            {k.communityStory && <details><summary className="cursor-pointer text-accent">RTK story</summary><p className="mt-2 leading-relaxed">{k.communityStory}</p></details>}
+          </div>)}
+        </div>
+      </section>}
     </aside>}
   </div>;
 }

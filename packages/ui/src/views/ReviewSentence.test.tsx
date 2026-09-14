@@ -44,3 +44,24 @@ it('reports lookup failures and lets the same word retry',async()=>{
  await screen.findByText(/Definition could not load/);fireEvent.click(word);
  await waitFor(()=>expect(screen.getByText('recovered')).toBeTruthy());
 });
+
+it('shows kanji meanings, readings and components with RTK stories only, including cached lookups',async()=>{
+ const result={...entry('superior'),kanji:[
+  {kanji:'優',keyword:'tenderness',on:['ユウ'],kun:['すぐ.れる'],components:['person','melancholy'],story:'Private Mine story',communityStory:'RTK memory aid'},
+  {kanji:'秀',keyword:'excel',on:['シュウ'],kun:['ひい.でる'],components:[]}
+ ]};
+ fetchRaw.mockImplementation(async(url:string)=>response(url.endsWith('tokenize')?{tokens:[{text:'優秀'}]}:result));
+ render(<ReviewSentence text="優秀" lang="ja"/>);
+ const word=await screen.findByRole('button',{name:'Look up 優秀'});
+ fireEvent.click(word);
+ expect(await screen.findByRole('heading',{name:'Kanji breakdown'})).toBeTruthy();
+ expect(screen.getByText('tenderness')).toBeTruthy();
+ expect(screen.getByText('excel')).toBeTruthy();
+ expect(screen.getByText(/person · melancholy/)).toBeTruthy();
+ expect(screen.getByText(/すぐ.れる/)).toBeTruthy();
+ expect(screen.getByText('RTK memory aid')).toBeTruthy();
+ expect(screen.queryByText('Private Mine story')).toBeNull();
+ fireEvent.click(screen.getByRole('button',{name:'Close word definition'}));fireEvent.click(word);
+ expect(await screen.findByText('tenderness')).toBeTruthy();
+ expect(fetchRaw).toHaveBeenCalledTimes(2);
+});

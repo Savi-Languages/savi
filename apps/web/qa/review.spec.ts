@@ -43,8 +43,12 @@ test('episode review works with touch, expanded details and saved preferences',a
   await activate(page.getByRole('button',{name:/Play episode audio/}),info);
   await expect(page.getByText(/This line has no saved audio/)).toBeVisible();
   await activate(page.getByRole('button',{name:'Look up 秩序',exact:true}),info);
+  if(!info.project.use.hasTouch)await page.mouse.move(0,0);
   await expect(page.getByRole('complementary',{name:'Word definition'})).toContainText('discipline');
   await page.getByRole('complementary',{name:'Word definition'}).scrollIntoViewIfNeeded();
+  await expect(page.getByRole('heading',{name:'Kanji breakdown'})).toBeVisible();
+  await activate(page.getByText('RTK story',{exact:true}),info);
+  await expect(page.getByText('A sample RTK memory aid, shown only when expanded.')).toBeVisible();
   await checkLayout(page,info,'definition');
   await activate(page.getByRole('button',{name:'Close word definition'}),info);
   await activate(page.getByRole('button',{name:'Other words I don’t know',exact:true}),info);

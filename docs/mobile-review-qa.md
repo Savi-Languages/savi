@@ -35,6 +35,8 @@ events. Each also exercises larger text with a 20px root font.
   review-again feedback, skipping, added targets and completion.
 - Tap-to-define, expanded word selection, screenshot layout, sentence readings,
   card-display preferences, editable teaching preferences and a locked full prompt.
+- Word-lookup kanji meanings, readings, components and expandable RTK stories.
+  Kanji stack on phones and use two columns on wider screens.
 - Missing-audio feedback; this suite does not verify a real recording or playback.
 - AI generation and regeneration show a live loading status, clear it on completion,
   and respect reduced motion. Component tests also verify provider-error cleanup.
