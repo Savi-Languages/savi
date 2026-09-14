@@ -6,6 +6,11 @@ import {
 } from "./readingRepository";
 import type { ReadingDocument, ReadingSentence } from "./reading";
 import type { WatchReviewItem } from "./watchReview";
+class ReadingLocalError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
 export async function readingLocal<T>(
   path: string,
   method = "GET",
@@ -27,8 +32,9 @@ export async function readingLocal<T>(
   );
   if (!response.ok) {
     const detail = await response.json().catch(() => null);
-    throw Error(
+    throw new ReadingLocalError(
       detail?.error ?? `Local reading tool unavailable (${response.status})`,
+      response.status,
     );
   }
   return response.json();
@@ -67,6 +73,24 @@ export async function startReadingAlignment(
 }
 export const readingAlignmentStatus = (id: string) =>
   readingLocal<AlignmentJob>(`/align/${id}`);
+/** A saved ID may precede a rejected/lost start request. The daemon's POST is
+ * idempotent for that ID; only a confirmed missing job permits another upload. */
+export async function resumeReadingAlignment(
+  id: string,
+  doc: ReadingDocument,
+  audio: File,
+  model: string,
+  signal?: AbortSignal,
+): Promise<AlignmentJob> {
+  signal?.throwIfAborted();
+  try {
+    return await readingAlignmentStatus(id);
+  } catch (error) {
+    if (!(error instanceof ReadingLocalError) || error.status !== 404) throw error;
+    signal?.throwIfAborted();
+    return startReadingAlignment(id, doc, audio, model);
+  }
+}
 /** PCM WAV: one channel, 16-bit, 16kHz. The original clip belongs on the answer. */
 export function encodeReadingWav(
   samples: Float32Array,
