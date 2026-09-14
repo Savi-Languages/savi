@@ -27,7 +27,7 @@ export class ReadingStudyCache {
         this.checkAccount();
         const rows = [...old.filter((row) => row.key !== id), { key: id, value }].slice(-limit);
         // Bound bytes as well as entry count; unusually long entries remain online-only.
-        if (JSON.stringify(rows.at(-1)).length > 100_000) return false;
+        if (JSON.stringify(rows[rows.length - 1]).length > 100_000) return false;
         while (JSON.stringify(rows).length > 1_000_000) rows.shift();
         await this.repository.cache.put(key, rows);
         this.checkAccount();
