@@ -9,6 +9,7 @@ test.beforeEach(async ({ page }) => {
 async function shot(page: Page, info: TestInfo, name: string) {
   const dir = path.resolve("../../.test-runtime/reading/visual", info.project.name);
   await mkdir(dir, { recursive: true });
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   await page.screenshot({ path: path.join(dir, `${name}.png`) });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 }
@@ -75,12 +76,14 @@ test("study actions, empty search, finished filter, archive and restore", async 
   await page.getByRole("button", { name: "Back to reading library" }).click();
   await page.getByRole("group", { name: "Reading status" }).getByRole("button", { name: "Finished", exact: true }).click();
   await expect(page.getByRole("button", { name: /雨上がりの散歩/ })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Reading status" }).getByRole("button", { name: "Finished", exact: true })).toHaveAttribute("aria-pressed", "true");
   await shot(page, info, "finished-library");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
   await page.getByRole("button", { name: "Reader settings", exact: true }).click();
   await page.getByRole("button", { name: "Archive book", exact: true }).click();
   await page.getByRole("button", { name: "Archived", exact: true }).click();
   await expect(page.getByRole("button", { name: "Restore to library", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Archived", exact: true })).toHaveAttribute("aria-pressed", "true");
   await shot(page, info, "archived-library");
   await page.getByRole("button", { name: "Restore to library", exact: true }).click();
   await page.getByRole("group", { name: "Reading status" }).getByRole("button", { name: "All", exact: true }).click();
