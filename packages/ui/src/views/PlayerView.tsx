@@ -1,3 +1,4 @@
+import { PlaybackElement } from "../lib/playbackElement";
 import type { TargetWord } from "../lib/targets";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -1646,7 +1647,7 @@ export default function PlayerView({
         </div>
       </footer>
 
-      <audio
+      <PlaybackElement
         ref={audioRef}
         src={audioSrc ?? undefined}
         preload="metadata"

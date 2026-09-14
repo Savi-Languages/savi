@@ -28,6 +28,7 @@ import SynthesisView from "./views/SynthesisView";
 import TakesView from "./views/TakesView";
 
 interface Props {
+  mobile?: boolean;
   /** Optional sign-out action, surfaced on the settings page (hosts pass it;
    *  the standalone dev entry omits it). */
   onSignOut?(): void;
@@ -36,7 +37,7 @@ interface Props {
   openExternal?(url: string): void;
 }
 
-export default function App({ onSignOut, openExternal }: Props = {}) {
+export default function App({ onSignOut, openExternal, mobile }: Props = {}) {
   const route = useRoute();
   const lang = useAppLang();
 
@@ -157,7 +158,7 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
         <StatsPage tab={route.tab ?? "time"} browse={route.browse} />
       )}
       {route.page === "settings" && (
-        <SettingsPage onSignOut={onSignOut} openExternal={openExternal} />
+        <SettingsPage mobile={mobile} onSignOut={onSignOut} openExternal={openExternal} />
       )}
     </AppShell>
   );

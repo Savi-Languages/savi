@@ -26,3 +26,7 @@ apps/web/public/sw.js
 # Bundled ffmpeg/ffprobe sidecars — ~70MB, fetched by scripts/fetch-ffmpeg.mjs
 # (LGPL builds; see that script before changing where they come from).
 apps/desktop/src-tauri/binaries/
+
+# Native build and QA outputs
+/.test-runtime/native-*/
+/artifacts/mobile/

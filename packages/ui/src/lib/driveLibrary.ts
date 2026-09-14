@@ -146,28 +146,23 @@ export function assembleDriveEpisodes(files: DriveFile[]): DriveEpisode[] {
   return episodes;
 }
 
+let hostCache: { scope():string; read(scope:string):Promise<DriveEpisode[]>; write(episodes:DriveEpisode[],scope:string):Promise<void> } | null = null;
+export function configureLibraryCache(cache:typeof hostCache):void {hostCache=cache;}
 /** Fetch + assemble in one call. */
-export async function loadDriveLibrary(
-  drive: Pick<DriveClient, "listSaviFiles" | "updateMetadata">,
-): Promise<DriveEpisode[]> {
-  const files = await drive.listSaviFiles();
-  // Restoration already works from the reconstructed legacy identity. The
-  // metadata repair is best-effort: a transient Drive write failure must not
-  // hide an otherwise readable episode from the library.
-  await Promise.allSettled(
-    files.flatMap((file) => {
-      if (file.description) return [];
-      const episodeId = legacyEpisodeId(file);
-      return episodeId
-        ? [
-            drive.updateMetadata(file.id, {
-              description: JSON.stringify({ saviEpisodeId: episodeId }),
-            }),
-          ]
-        : [];
-    }),
-  );
-  return assembleDriveEpisodes(files);
+export async function loadDriveLibrary(drive: Pick<DriveClient, "listSaviFiles">): Promise<DriveEpisode[]> {
+  const cache=hostCache;
+  const scope=cache?.scope();
+  try {
+    const episodes=assembleDriveEpisodes(await drive.listSaviFiles());
+    if(cache && scope) await cache.write(episodes,scope);
+    return episodes;
+  } catch(error) {
+    // Auth and permission failures must never reveal a previous account's cache.
+    if(cache && scope && cache.scope()===scope && !(error && typeof error === 'object' && 'status' in error && [401,403].includes(Number(error.status)))) {
+      const cached=await cache.read(scope); if(cached.length) return cached;
+    }
+    throw error;
+  }
 }
 
 /** A library item — an EpisodeSummary tagged with where its audio lives. The

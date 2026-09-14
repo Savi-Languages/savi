@@ -1,6 +1,7 @@
 // App-wide singletons (module-level, never recreated on re-render — same
 // posture as ondoku's audioPlayer singleton).
 
+import { accountSubject } from "./accountSubject";
 import { ApiClient } from "./api";
 import { DriveClient } from "./drive";
 import { EpisodeCache } from "./episodeCache";
@@ -19,7 +20,7 @@ export const api = new ApiClient();
 // Own storage namespace — sharing keys with `api` clobbered the daemon's LAN
 // token with the cloud JWT (daemon then 401'd every re-listen call).
 export const daemonApi = new ApiClient({ storagePrefix: "savi.daemon." });
-export const queue = new OfflineQueue(createQueueStore());
+export const queue = new OfflineQueue(createQueueStore(), () => { try { return accountSubject(api.token); } catch { return null; } });
 
 /** The user's own Google Drive, for audio sync. The access token is minted by
  *  the cloud broker (`api.getDriveToken`) and held only in memory. The desktop
@@ -30,32 +31,9 @@ export const drive = new DriveClient({
   fetchFn: (input, init) => fetch(input, init),
 });
 
-/** Per-episode resume points, so a reload picks up where the listener left off
- *  instead of restarting at 0. Local storage first; the cloud copy (LWW) lets
- *  another device pick up from here too. */
-export const positions = new PlaybackPositions(undefined, {
-  remote: noticeMissingRoute(
-    {
-      get: (key) => api.getPlaybackPosition(key),
-      put: (key, row, opts) => api.putPlaybackPosition(key, row, opts),
-    },
-    () => {
-      // Resume still works on each device; only the cross-device half is off.
-      // Most likely the cloud is older than this app — compare /v2/info.
-      console.warn(
-        "savi: playback positions are NOT syncing across devices — the " +
-          "cloud has no /v2/playback-positions (HTTP 404). " +
-          "Resume works per device only. Check /v2/info: the cloud is " +
-          "probably older than this app (a PR web preview talks to the " +
-          "live cloud).",
-      );
-      trackAnalyticsEvent({
-        event: "playback_position_sync_unavailable",
-        properties: { status: 404 },
-      });
-    },
-  ),
-});
+/** Per-episode resume points (localStorage), so a reload picks up where the
+ *  listener left off instead of restarting at 0. */
+export const positions = new PlaybackPositions(undefined, () => { try { return accountSubject(api.token); } catch { return null; } });
 
 /**
  * Offline episode downloads (Cache API). Audio lives on the daemon, so

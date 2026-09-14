@@ -1,0 +1,26 @@
+import { beforeEach,expect,it,vi } from 'vitest';
+const data=vi.hoisted(()=>new Map<string,string>());
+vi.mock('@capacitor/preferences',()=>({Preferences:{get:vi.fn(async({key})=>({value:data.get(key)??null})),set:vi.fn(async({key,value})=>{data.set(key,value);}),remove:vi.fn(async({key})=>{data.delete(key);}),keys:vi.fn(async()=>({keys:[...data.keys()]}))}}));
+import { cachedNativeFetch } from './nativeFetch';
+beforeEach(()=>data.clear());
+const request=(owner='alice',method='GET')=>new Request('https://savi.example/v2/watch-review',{method,headers:{authorization:`Bearer dev:${owner}`}});
+it('partitions offline responses and refuses auth fallback or fake successful writes',async()=>{
+ const transport=vi.fn().mockResolvedValue(Response.json({items:['a']}));const fetch=cachedNativeFetch(transport);
+ await fetch(request());transport.mockRejectedValue(Error('offline'));
+ expect(await (await fetch(request())).json()).toEqual({items:['a']});
+ await expect(fetch(request('bob'))).rejects.toThrow('offline');
+ await expect(fetch(request('alice','PUT'))).rejects.toThrow('offline');
+ transport.mockResolvedValue(new Response(null,{status:401}));expect((await fetch(request())).status).toBe(401);
+});
+it('never resurrects a dismissed review from a stale offline response after a successful write',async()=>{
+ const transport=vi.fn().mockImplementation(async()=>Response.json({items:['a']}));const fetch=cachedNativeFetch(transport);
+ await fetch(request());await fetch(request('alice','PUT'));transport.mockRejectedValue(Error('offline'));
+ await expect(fetch(request())).rejects.toThrow('offline');
+});
+it('keeps explicitly generated details for offline reads without pretending offline generation succeeded',async()=>{
+ const transport=vi.fn().mockImplementation(async()=>Response.json({html:'saved meaning',enriched:true}));const fetch=cachedNativeFetch(transport);
+ const card=(enrich=false)=>new Request('https://savi.example/v2/review/card',{method:'POST',headers:{authorization:'Bearer dev:alice','content-type':'application/json'},body:JSON.stringify({episodeId:'ep',term:'言葉',lineText:'言葉',context:[],enrich})});
+ await fetch(card(true));transport.mockRejectedValue(Error('offline'));
+ expect(await (await fetch(card())).json()).toEqual({html:'saved meaning',enriched:true});
+ await expect(fetch(card(true))).rejects.toThrow('offline');
+});

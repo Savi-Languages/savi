@@ -15,7 +15,7 @@ export async function immersionLibrary(): Promise<{
   warnings: string[];
 }> {
   const warnings: string[] = [];
-  const local = await daemonApi
+  const local = !daemonApi.hasBaseUrl ? [] : await daemonApi
     .getEpisodes()
     .then((r) => r.episodes)
     .catch(() => {

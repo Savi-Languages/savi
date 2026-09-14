@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { Session, SupabaseClient } from "@supabase/supabase-js";
 import { loadAudioSync, resetAudioSync } from "../lib/audioSyncSettings";
 import {
@@ -43,24 +43,9 @@ async function loadPreferences() {
  * across hosts, so the auth structure is never duplicated per platform.
  */
 export default function AuthGate({ client, signedIn }: Props) {
-  const { session, ready } = useSession(client);
+  const { session, ready, error, retry } = useSession(client);
   const consent = useConsentState();
-  const [configuredAccount, setConfiguredAccount] = useState<string | null>(
-    null,
-  );
-  const [preferences, setPreferences] = useState<"loading" | "ready" | "error">(
-    "loading",
-  );
-  const [admitted, setAdmitted] = useState(false);
-  const [signOutError, setSignOutError] = useState(false);
-  const [retrying, setRetrying] = useState(false);
-  const retrySettings = useRef<() => void>(() => {});
-  const settingsGeneration = useRef(0);
-
-  // Was someone signed in? Distinguishes a SIGN-OUT (reset the route, so the
-  // next account doesn't open inside this one's episode) from a signed-out
-  // BOOT on a deep link (keep it: that's where they land after logging in).
-  const hadTokenRef = useRef(false);
+  const [configuredAccount,setConfiguredAccount] = useState<string|null>(null);
 
   useEffect(() => {
     if (!ready) return;
@@ -70,9 +55,9 @@ export default function AuthGate({ client, signedIn }: Props) {
     const accountChanged = configuredAccount !== (session?.user.id ?? "");
     api.setToken(token);
     setConfiguredAccount(session?.user.id ?? "");
-    if (accountChanged) {
-      // Account-scoped values must neither remain visible nor be repopulated by
-      // an old request while signed out or while the next account is loading.
+    if (!token) {
+      // Signing out clears the record so the next account is asked on its own
+      // terms rather than inheriting this one's answer.
       resetCaptureConsent();
       resetAudioSync();
       if (configuredAccount !== null) resetAppLang();
@@ -107,99 +92,14 @@ export default function AuthGate({ client, signedIn }: Props) {
       });
       // Whether this account has been told what Savi listens to (SV-37).
       if (configuredAccount !== session?.user.id) void loadCaptureConsent(api);
-      else if (consent.status === "error") {
-        // A refreshed credential can recover consent immediately without
-        // launching a second, racing preferences request.
-        void loadCaptureConsent(api, { retry: true });
-      }
     }
     return () => {
       if (isCurrent()) settingsGeneration.current++;
     };
   }, [session?.access_token, session?.user.id, ready]);
 
-  useEffect(() => {
-    if (
-      !session ||
-      configuredAccount !== session.user.id ||
-      (consent.status !== "error" && preferences !== "error")
-    )
-      return;
-    let stopped = false;
-    let busy = false;
-    let delay = 5_000;
-    let timer: ReturnType<typeof setTimeout>;
-    setRetrying(false);
-    const schedule = () => {
-      if (stopped) return;
-      clearTimeout(timer);
-      timer = setTimeout(() => void retry(), delay);
-      delay = Math.min(delay * 2, 30_000);
-    };
-    const retry = async () => {
-      if (stopped || busy) return;
-      clearTimeout(timer);
-      if (navigator.onLine === false) {
-        schedule();
-        return;
-      }
-      busy = true;
-      setRetrying(true);
-      try {
-        const result = await loadPreferences();
-        if (!stopped) {
-          setPreferences(result === "loaded" ? "ready" : "error");
-          if (result === "loaded") setAdmitted(true);
-        }
-        if (!stopped && consent.status === "error") {
-          await loadCaptureConsent(api, { retry: true });
-        }
-      } finally {
-        if (!stopped) {
-          busy = false;
-          setRetrying(false);
-          schedule();
-        }
-      }
-    };
-    let lastWake = -Infinity;
-    const onOnline = () => {
-      if (Date.now() - lastWake < 5_000) return;
-      lastWake = Date.now();
-      void retry();
-    };
-    const onWake = () => {
-      if (!document.hidden) onOnline();
-    };
-    retrySettings.current = () => void retry();
-    window.addEventListener("online", onOnline);
-    window.addEventListener("focus", onWake);
-    document.addEventListener("visibilitychange", onWake);
-    schedule();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-      retrySettings.current = () => {};
-      window.removeEventListener("online", onOnline);
-      window.removeEventListener("focus", onWake);
-      document.removeEventListener("visibilitychange", onWake);
-    };
-  }, [configuredAccount, session?.user.id, consent.status, preferences]);
-
-  const signOut = async () => {
-    try {
-      const result = await client.auth.signOut();
-      setSignOutError(Boolean(result?.error));
-    } catch {
-      setSignOutError(true);
-    }
-  };
-
-  if (
-    !ready ||
-    (session && configuredAccount !== session.user.id) ||
-    (session && preferences === "loading")
-  ) {
+  if(error) return <div className="auth"><p role="alert">{error}</p><button onClick={retry}>Retry sign-in</button></div>;
+  if (!ready || (session && configuredAccount !== session.user.id)) {
     return (
       <div className="auth">
         <p className="auth-sub">Loading…</p>

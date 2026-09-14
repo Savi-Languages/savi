@@ -161,6 +161,7 @@ export class DriveClient {
   private uploadFetchFn: typeof fetch | null = null;
   /** In-memory only — never persisted. */
   private cached: MintedToken | null = null;
+  private generation = 0;
 
   constructor(options: DriveClientOptions) {
     this.mintToken = options.mintToken;
@@ -187,6 +188,7 @@ export class DriveClient {
 
   /** Drop the cached token (on sign-out / disconnect). */
   clearToken(): void {
+    this.generation++;
     this.cached = null;
   }
 
@@ -195,8 +197,11 @@ export class DriveClient {
     if (this.cached && this.cached.expiresAtMs - TOKEN_SLACK_MS > now) {
       return this.cached.accessToken;
     }
-    this.cached = await this.mintToken();
-    return this.cached.accessToken;
+    const generation = this.generation;
+    const minted = await this.mintToken();
+    if (generation !== this.generation) throw new Error("Account changed while connecting Drive");
+    this.cached = minted;
+    return minted.accessToken;
   }
 
   private async authHeader(): Promise<Record<string, string>> {

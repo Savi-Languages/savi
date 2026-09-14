@@ -308,26 +308,16 @@ export class PlaybackPositions {
   /** The signed-in account whose local rows these are (null: unscoped). */
   private user: string | null = null;
 
-  // Pass `null` storage to disable persistence; omit to use localStorage.
-  constructor(
-    storage?: PositionStore | null,
-    opts: {
-      remote?: RemotePositions | null;
-      now?: () => number;
-      hash?: (identity: string) => Promise<string | null>;
-    } = {},
-  ) {
+  // Pass `null` to disable persistence; omit to use localStorage.
+  constructor(storage?: PositionStore | null, private readonly account?: () => string | null) {
     this.storage = storage === undefined ? defaultStorage() : storage;
     this.remote = opts.remote ?? null;
     this.now = opts.now ?? Date.now;
     this.hash = opts.hash ?? playbackKeyHash;
   }
 
-  /** Attach (or detach) the cloud half after construction. */
-  setRemote(remote: RemotePositions | null): void {
-    this.remote = remote;
-    this.lastRemoteAt.clear();
-    this.held.clear();
+  private key(episodeId: string): string {
+    return KEY_PREFIX + (this.account ? encodeURIComponent(this.account() ?? "signed-out") + ":" : "") + episodeId;
   }
 
   /** Whose local rows to read and write — the auth gate sets it on sign-in

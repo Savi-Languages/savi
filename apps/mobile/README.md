@@ -1,0 +1,70 @@
+# Savi mobile
+
+Bundled React UI in native Capacitor hosts for iOS and Android. Uses the same Savi
+cloud and Supabase account as desktop. No localhost service is required.
+
+## Build
+
+From the repository root, `pnpm install --frozen-lockfile`. Supply the existing
+public `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in gitignored `apps/.env`.
+These are public client configuration; never put provider keys or a service-role
+key in the app. Cloud URL is fixed to `https://savi.tianxiaocao.com`.
+
+Requirements: Node 22+, pnpm, Xcode with iOS Simulator, Android SDK 36, JDK 21+.
+Set `JAVA_HOME` and `ANDROID_HOME` for your installation. On this Mac:
+
+```sh
+export JAVA_HOME='/Applications/Android Studio.app/Contents/jbr/Contents/Home'
+export ANDROID_HOME="$HOME/Library/Android/sdk"
+node apps/mobile/scripts/build.mjs all
+node apps/mobile/scripts/build.mjs all --qa
+```
+
+Use `ios` or `android` instead of `all` to build one platform. The script syncs
+bundled assets before compiling, produces debug APKs and ad-hoc signed simulator
+ZIPs in `artifacts/mobile/{app,qa}`, and propagates build failures.
+
+Normal app: `com.savilanguages.mobile`, **Savi**. QA app:
+`com.savilanguages.mobile.qa`, **Savi QA**. QA is compiled separately, uses
+synthetic local review data and spoken media, and never authenticates or writes
+the personal account. Its only public request is the read-only health check.
+Do not manually mix QA web assets with a normal native bundle ID.
+
+## Install
+
+```sh
+adb install -r artifacts/mobile/app/Savi-app-debug.apk
+# Unzip Savi-app-simulator.zip, then:
+xcrun simctl install booted /absolute/path/App.app
+xcrun simctl launch booted com.savilanguages.mobile
+```
+
+The iOS ZIP is for Simulator, not an iPhone IPA. Device distribution requires
+an Apple development team and provisioning; use the checked-in Xcode project.
+No store signing or publishing is automated. Android APKs use the local debug
+certificate, suitable for development installs rather than a store release.
+
+## Runtime
+
+- Supabase refresh sessions: iOS Keychain; Android KeyStore AES-GCM. PKCE callback
+  accepts only `savi://auth/callback?code=...`, never arbitrary redirect tokens.
+  Password sign-in does not require the callback; email/OAuth callbacks need
+  the existing Supabase project's redirect allowlist configured before use.
+- Native AVPlayer / Android foreground MediaPlayer service own playback timing,
+  sentence endpoints, media controls and interruption handling. Shared React
+  views retain the learning flow, progress, speed and review semantics.
+- Drive recordings download through FileTransfer with bearer headers into
+  account-scoped native cache files. Transcripts/library/API reads are cached;
+  offline activity uses the existing idempotent outbox. Explicit AI calls need
+  a connection. Previously loaded/generated card details can reopen offline.
+- Saved media is a disposable cache. OS eviction requires a fresh download.
+  Recordings must first be synced from desktop using the existing Drive setup.
+  Desktop capture and local AnkiConnect stay on desktop.
+- iOS required-reason API declarations cover app-only preferences and file
+  metadata, following the [Preferences](https://capacitorjs.com/docs/apis/preferences)
+  and [Filesystem](https://github.com/ionic-team/capacitor-filesystem/blob/main/README.md)
+  plugin requirements. Store privacy disclosures still require release review.
+
+See [acceptance plan](../../docs/mobile/PLAN.md) and [QA report](../../docs/mobile/QA.md)
+for exact tested and remaining boundaries. Cloud study endpoints are additive
+but must land/deploy before public mobile dictionary/card support is available.
