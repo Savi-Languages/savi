@@ -194,13 +194,26 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       reviewCard.current?.focus({ preventScroll: true });
     }
   }, [item?.id, session === null]);
-  async function play() {
-    if (!item) return;
-    if (audioState === "playing") {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!item || !session || event.defaultPrevented || event.repeat || event.isComposing
+        || event.ctrlKey || event.metaKey || event.altKey || event.key.toLowerCase() !== "s") return;
+      const target = event.target;
+      if (target instanceof Element && target.closest('input, textarea, select, [role="textbox"], [contenteditable]:not([contenteditable="false"])')) return;
+      event.preventDefault();
+      void play(true);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [item, session, audioState]);
+  async function play(restart = false) {
+    if (!item || audioState === "loading") return;
+    if (audioState === "playing" && !restart) {
       player.current?.pause();
       return;
     }
     const generation = ++playGeneration.current;
+    if (restart) player.current?.pause();
     setAudioMessage("");
     setAudioState("loading");
     try {
@@ -503,8 +516,9 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
               </h2>
             </div>
 
-            <button className={`${primaryButton} w-full sm:w-fit`} disabled={audioState === "loading"} onClick={() => void play()}>
+            <button className={`${primaryButton} w-full sm:w-fit`} disabled={audioState === "loading"} onClick={() => void play()} aria-keyshortcuts="s" title="Press S to replay this card’s audio">
               {audioState === "loading" ? "Loading audio…" : audioState === "playing" ? "Pause audio" : "▶ Play episode audio"}
+              <kbd aria-hidden="true" className="ml-3 rounded border border-current/30 px-1.5 py-0.5 text-xs font-normal">S</kbd>
             </button>
             {audioMessage && (
               <p role="status" className="text-sm text-muted">{audioMessage}</p>

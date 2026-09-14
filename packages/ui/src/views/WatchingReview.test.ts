@@ -123,3 +123,31 @@ it('excludes previously known targets on initial load but retains ordinary bookm
  await enter(); expect(screen.getByRole('heading',{name:'Second moment'})).toBeTruthy();
  expect(screen.getByText('Item 1 of 1')).toBeTruthy();
 });
+
+it('S replays current card audio from its start even while playing',async()=>{
+ const audios: Array<{currentTime:number;pause:()=>void}>=[];
+ class FakeAudio extends EventTarget {
+  currentTime=0;
+  constructor(){super();audios.push(this);}
+  load(){this.dispatchEvent(new Event('loadedmetadata'));}
+  play(){this.dispatchEvent(new Event('playing'));return Promise.resolve();}
+  pause(){this.dispatchEvent(new Event('pause'));}
+ }
+ vi.stubGlobal('Audio',FakeAudio);
+ mocks.reviewAudio.mockResolvedValue({url:'clip',startMs:4000,endMs:6000});
+ setup([first]);await enter();fireEvent.keyDown(window,{key:'s'});
+ await waitFor(()=>expect(audios).toHaveLength(1));expect(audios[0].currentTime).toBe(4);
+ audios[0].currentTime=5;fireEvent.keyDown(window,{key:'s'});
+ await waitFor(()=>expect(audios).toHaveLength(2));expect(audios[1].currentTime).toBe(4);
+ expect(screen.getByText('Item 1 of 1')).toBeTruthy();expect(screen.getByRole('button',{name:'Show answer'})).toBeTruthy();
+});
+it('ignores S in editors, during composition, repeats and modified shortcuts',async()=>{
+ setup([first]);await enter();
+ for(const tag of ['input','textarea','select','div']) {
+  const editor=document.createElement(tag);if(tag==='div')editor.setAttribute('contenteditable','true');document.body.append(editor);
+  fireEvent.keyDown(editor,{key:'s'});editor.remove();
+ }
+ for(const options of [{ctrlKey:true},{metaKey:true},{altKey:true},{repeat:true},{isComposing:true}])fireEvent.keyDown(window,{key:'s',...options});
+ expect(mocks.reviewAudio).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole('button',{name:'Back to episodes'}));fireEvent.keyDown(window,{key:'s'});expect(mocks.reviewAudio).not.toHaveBeenCalled();
+});

@@ -139,3 +139,17 @@ recordings and the ongoing normal daemon were not modified by this change.
   not an official synopsis or externally verified plot report.
 - Checks: four prompt-editor UI tests, three prompt-storage/contract tests,
   typecheck, and whitespace checks passed.
+
+## Episode audio replay shortcut
+
+- Plain S on an active episode review replays the current card's bounded audio
+  from its start, including when already playing. The mouse button retains its
+  play/pause behavior; an S hint and `aria-keyshortcuts` expose the shortcut.
+- Ignores input/textarea/select/contenteditable controls, composition, held-key
+  repeats, and Cmd/Ctrl/Alt combinations. No action outside a card session.
+- Regression first failed without the handler, then all 15 WatchingReview tests
+  passed, including replay-while-playing and editing/shortcut exclusions.
+  Typecheck and whitespace checks passed.
+- Desktop build/install succeeded. Restored 権威 in Antihero E2 and pressed S
+  through native keyboard control: the audio button changed to Pause audio and
+  the card displayed its episode timestamp 21:15. No learning ratings submitted.
