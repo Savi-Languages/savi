@@ -11,7 +11,7 @@ These are public client configuration; never put provider keys or a service-role
 key in the app. Cloud URL is fixed to `https://savi.tianxiaocao.com`.
 
 Requirements: Node 22+, pnpm, Xcode with iOS Simulator, Android SDK 36, JDK 21+.
-Runtime minimums: iOS15 and Android8.0 (API26).
+Runtime minimums: iOS 15 and Android 8.0 (API 26).
 Set `JAVA_HOME` and `ANDROID_HOME` for your installation. On this Mac:
 
 ```sh
@@ -79,14 +79,14 @@ but must land/deploy before public mobile dictionary/card support is available.
 
 ## Emulator handoff on this Mac
 
-`Savi_Mobile_QA` / emulator5554 is reserved for the user's normal sign-in.
-Keep its AVD configuration at 3072MB RAM and `hw.keyboard=yes`; Android's secure
+`Savi_Mobile_QA` / emulator 5554 is reserved for the user's normal sign-in.
+Keep its AVD configuration at 3072 MB RAM and `hw.keyboard=yes`; Android's secure
 `show_ime_with_hard_keyboard` setting must be 1 so the soft keyboard is available
-as well. The earlier 2GB configuration produced system-app and Savi ANRs during
+as well. The earlier 2 GB configuration produced system-app and Savi ANRs during
 IME animation under severe guest memory pressure. These settings were corrected
 without clearing app data. Verify real typing after boot before a user handoff.
 
-Use the separate `Savi_Mobile_Small_QA` / emulator5556 for synthetic tests. Shut
+Use the separate `Savi_Mobile_Small_QA` / emulator 5556 for synthetic tests. Shut
 it down when finished to reduce resource contention. Never run QA flows or
-replace/restart emulator5554 while the user is signing in. Do not change another
+replace/restart emulator 5554 while the user is signing in. Do not change another
 simulator or the global GitHub account to run this lane.
