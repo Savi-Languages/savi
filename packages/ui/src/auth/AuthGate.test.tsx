@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import React, { useEffect } from "react";
+import { useEffect } from "react";
 import { render, act, cleanup } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
