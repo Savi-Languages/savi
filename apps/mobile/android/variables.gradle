@@ -1,7 +1,8 @@
 ext {
-    minSdkVersion = 26 // Native MediaPlayer focus, precise seek and foreground service APIs.
+    minSdkVersion = 26 // Native audio focus and foreground service APIs.
     compileSdkVersion = 36
     targetSdkVersion = 36
+    media3Version = '1.11.0'
     androidxActivityVersion = '1.11.0'
     androidxAppCompatVersion = '1.7.1'
     androidxCoordinatorLayoutVersion = '1.3.0'

@@ -58,7 +58,7 @@ certificate, suitable for development installs rather than a store release.
   accepts only `savi://auth/callback?code=...`, never arbitrary redirect tokens.
   Password sign-in does not require the callback; email/OAuth callbacks need
   the existing Supabase project's redirect allowlist configured before use.
-- Native AVPlayer / Android foreground MediaPlayer service own playback timing,
+- Native AVPlayer / Android foreground Media3 ExoPlayer service own playback timing,
   sentence endpoints, media controls and interruption handling. Shared React
   views retain the learning flow, progress, speed and review semantics.
 - Drive recordings download through FileTransfer with bearer headers into
@@ -79,14 +79,16 @@ but must land/deploy before public mobile dictionary/card support is available.
 
 ## Emulator handoff on this Mac
 
-`Savi_Mobile_QA` / emulator 5554 is reserved for the user's normal sign-in.
+`Savi_Mobile_QA` / emulator 5554 holds the user's normal signed-in app.
+The user authorized authenticated QA there on September 14; preserve its data.
 Keep its AVD configuration at 3072 MB RAM and `hw.keyboard=yes`; Android's secure
 `show_ime_with_hard_keyboard` setting must be 1 so the soft keyboard is available
 as well. The earlier 2 GB configuration produced system-app and Savi ANRs during
 IME animation under severe guest memory pressure. These settings were corrected
 without clearing app data. Verify real typing after boot before a user handoff.
 
-Use the separate `Savi_Mobile_Small_QA` / emulator 5556 for synthetic tests. Shut
+Prefer the separate `Savi_Mobile_Small_QA` / emulator 5556 for synthetic tests
+unless the user authorizes QA on 5554. The QA bundle has separate app data. Shut
 it down when finished to reduce resource contention. Never run QA flows or
 replace/restart emulator 5554 while the user is signing in. Do not change another
 simulator or the global GitHub account to run this lane.

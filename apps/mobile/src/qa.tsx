@@ -366,6 +366,39 @@ function NativeChecks() {
     element.load();
   }
 
+  async function testFragmented() {
+    setBlobStatus("Checking fragmented capture…");
+    const blob = await (await fetch("/qa-fragmented-audio.m4a")).blob();
+    const url = URL.createObjectURL(blob);
+    const element = nativeAudio(url, { startMs: 12500, endMs: 14500 });
+    let started = false, phase = 0;
+    const cleanup = () => { (element as any).dispose?.(); URL.revokeObjectURL(url); };
+    element.addEventListener("loadedmetadata", () => {
+      if (Math.abs(element.duration - 30.26) > 0.1 || Math.abs(element.currentTime - 12.5) > 0.05) {
+        setBlobStatus("FAIL: fragmented capture duration or seek"); cleanup(); return;
+      }
+      started = true;
+      void element.play().catch(() => { setBlobStatus("FAIL: fragmented capture play"); cleanup(); });
+    }, { once: true });
+    element.addEventListener("ended", () => {
+      const boundary = phase === 0 ? 14.5 : 23.5;
+      if (!started || element.currentTime < boundary || element.currentTime > boundary + 0.2) {
+        setBlobStatus("FAIL: fragmented capture boundary"); cleanup(); return;
+      }
+      if (phase++ === 0) {
+        (element as any).setPlaybackBoundary(23500);
+        element.currentTime = 21.5;
+        void element.play().catch(() => { setBlobStatus("FAIL: fragmented capture replay"); cleanup(); });
+      } else {
+        setBlobStatus("PASS: fragmented capture decoded, sought and clipped"); cleanup();
+      }
+    });
+    element.addEventListener("error", () => {
+      setBlobStatus("FAIL: fragmented capture: " + (element as any).diagnostic); cleanup();
+    }, { once: true });
+    element.load();
+  }
+
   const [audio] = useState(() =>
     nativeAudio(new URL("/qa-audio.m4a", location.href).href, {
       startMs: 2000,
@@ -451,6 +484,7 @@ function NativeChecks() {
     <div className="p-3 space-y-3 native-checks">
       <h1>Native verification</h1>
       <button onClick={() => void testBlob()}>Test imported audio</button>
+      <button onClick={() => void testFragmented()}>Test fragmented capture</button>
       <p role="status">{blobStatus}</p>
       <p>Isolated synthetic QA. No personal account activity.</p>
       <button onClick={() => void check()}>Run native checks</button>

@@ -5,15 +5,21 @@ import android.content.Intent;
 import android.media.*;
 import android.media.session.*;
 import android.os.*;
+import androidx.media3.common.C;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.exoplayer.ExoPlayer;
 import com.getcapacitor.*;
-import java.io.File;
 import java.util.function.Consumer;
 
+@androidx.annotation.OptIn(markerClass = UnstableApi.class)
 public class PlaybackService extends Service {
   public static PlaybackService instance;
   public static Consumer<JSObject> events;
   public String id = "";
-  private MediaPlayer player;
+  private ExoPlayer player;
   private MediaSession session;
   private boolean ready = false, ended = false;
   private long endMs = -1, sleepDeadline = -1;
@@ -109,8 +115,8 @@ public class PlaybackService extends Service {
               pause();
             }
             if (endMs >= 0 && player.isPlaying() && player.getCurrentPosition() >= endMs) {
-              player.pause();
               ended = true;
+              player.pause();
             }
             // Paused positions do not change. Keep the native deadline check,
             // but do not force the WebView/React tree to update 20 times/sec.
@@ -129,52 +135,54 @@ public class PlaybackService extends Service {
       ended = false;
       endMs = call.getDouble("endMs", -1d).longValue();
       long start = call.getDouble("startMs", 0d).longValue();
-      player = new MediaPlayer();
-      // MediaPlayer releases this automatically on pause/stop/release. Native
-      // sentence and sleep timers must keep running while the screen is off.
-      player.setWakeMode(getApplicationContext(), PowerManager.PARTIAL_WAKE_LOCK);
-      player.setAudioAttributes(
-          new AudioAttributes.Builder()
-              .setUsage(AudioAttributes.USAGE_MEDIA)
-              .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-              .build());
+      // Savi captures are CMAF/fMP4. Framework MediaPlayer cannot discover
+      // their duration/seek map; Media3 reads the trailing mfra index.
+      android.net.Uri uri;
       int marker = raw.indexOf("/_capacitor_file_");
       if (marker >= 0 || raw.startsWith("file:")) {
-        String path =
-            marker >= 0
-                ? android.net.Uri.decode(raw.substring(marker + "/_capacitor_file_".length()))
-                : android.net.Uri.parse(raw).getPath();
-        File file = AudioSandbox.resolve(getApplicationInfo().dataDir, path);
-        player.setDataSource(file.getPath());
-      } else if (android.net.Uri.parse(raw).getPath().equals("/qa-audio.m4a")) {
-        android.content.res.AssetFileDescriptor asset = getAssets().openFd("public/qa-audio.m4a");
-        player.setDataSource(asset.getFileDescriptor(), asset.getStartOffset(), asset.getLength());
-        asset.close();
+        String path = marker >= 0
+            ? android.net.Uri.decode(raw.substring(marker + "/_capacitor_file_".length()))
+            : android.net.Uri.parse(raw).getPath();
+        uri = android.net.Uri.fromFile(AudioSandbox.resolve(getApplicationInfo().dataDir, path));
+      } else if (getPackageName().endsWith(".qa")
+          && "/qa-audio.m4a".equals(android.net.Uri.parse(raw).getPath())) {
+        uri = android.net.Uri.parse("asset:///public/qa-audio.m4a");
       } else throw new Exception();
-      player.setOnPreparedListener(
-          p -> {
-            p.setOnSeekCompleteListener(
-                m -> {
-                  ready = true;
-                  publish(null);
-                });
-            p.seekTo(start, MediaPlayer.SEEK_CLOSEST);
-          });
-      player.setOnCompletionListener(
-          p -> {
-            ended = true;
+      final ExoPlayer candidate = new ExoPlayer.Builder(this).build();
+      player = candidate;
+      candidate.setWakeMode(C.WAKE_MODE_LOCAL);
+      candidate.setAudioAttributes(new androidx.media3.common.AudioAttributes.Builder()
+          .setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(), false);
+      candidate.addListener(new Player.Listener() {
+        @Override public void onPlaybackStateChanged(int state) {
+          if (player != candidate) return;
+          if (state == Player.STATE_READY || state == Player.STATE_ENDED) {
+            ready = true;
+            if (state == Player.STATE_ENDED) ended = true;
             publish(null);
-          });
-      player.setOnErrorListener(
-          (p, a, b) -> {
-            ready = false;
-            publish("Recording could not be decoded");
-            releasePlayer();
-            stopForeground(STOP_FOREGROUND_REMOVE);
-            stopSelf();
-            return true;
-          });
-      player.prepareAsync();
+          }
+        }
+        @Override public void onIsPlayingChanged(boolean playing) {
+          if (player == candidate && ready) publish(null);
+        }
+        @Override public void onPositionDiscontinuity(
+            Player.PositionInfo oldPosition, Player.PositionInfo newPosition, int reason) {
+          if (player == candidate && ready) publish(null);
+        }
+        @Override public void onPlayerError(PlaybackException error) {
+          if (player != candidate) return;
+          ready = false;
+          publish("Recording could not be decoded");
+          releasePlayer();
+          stopForeground(STOP_FOREGROUND_REMOVE);
+          stopSelf();
+        }
+      });
+      // Preparing at the initial position keeps ready=false until that seek
+      // has resolved, so an early Play cannot leak audio from the beginning.
+      candidate.setMediaItem(MediaItem.fromUri(uri), Math.max(0, start));
+      candidate.setPlaybackSpeed(speed);
+      candidate.prepare();
       call.resolve();
     } catch (Exception e) {
       if (getPackageName().endsWith(".qa"))
@@ -191,14 +199,17 @@ public class PlaybackService extends Service {
     if (player == null || !ready) return;
     if (getSystemService(AudioManager.class).requestAudioFocus(focus)
         != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return;
+    if (player.getPlaybackState() == Player.STATE_ENDED) player.seekTo(0);
     ended = false;
-    player.setPlaybackParams(new PlaybackParams().setSpeed(speed));
-    player.start();
+    player.setPlaybackSpeed(speed);
+    player.play();
     publish(null);
   }
 
   private void pause() {
-    if (player != null && ready && player.isPlaying()) player.pause();
+    // A seek can buffer while playWhenReady is still true. Pause must also
+    // cancel that pending playback when audio focus/headphones are lost.
+    if (player != null) player.pause();
     publish(null);
   }
 
@@ -214,15 +225,12 @@ public class PlaybackService extends Service {
         case "seek":
           if (player != null && ready) {
             ended = false;
-            player.seekTo(
-                (long) (Math.max(0, call.getDouble("position", 0d)) * 1000),
-                MediaPlayer.SEEK_CLOSEST);
+            player.seekTo((long) (Math.max(0, call.getDouble("position", 0d)) * 1000));
           }
           break;
         case "rate":
           speed = call.getDouble("value", 1d).floatValue();
-          if (player != null && ready && player.isPlaying())
-            player.setPlaybackParams(new PlaybackParams().setSpeed(speed));
+          if (player != null) player.setPlaybackSpeed(speed);
           break;
         case "boundary":
           endMs = call.getDouble("endMs", -1d).longValue();
@@ -248,7 +256,7 @@ public class PlaybackService extends Service {
     JSObject data = new JSObject();
     data.put("id", id);
     data.put("position", player != null && ready ? player.getCurrentPosition() / 1000d : 0);
-    data.put("duration", player != null && ready ? player.getDuration() / 1000d : 0);
+    data.put("duration", player != null && ready ? Math.max(0, player.getDuration()) / 1000d : 0);
     data.put("playing", player != null && ready && player.isPlaying());
     data.put("ended", ended);
     data.put("ready", ready);
@@ -275,8 +283,9 @@ public class PlaybackService extends Service {
     ready = false;
     sleepDeadline = -1;
     if (player != null) {
-      player.release();
+      ExoPlayer old = player;
       player = null;
+      old.release();
     }
   }
 
