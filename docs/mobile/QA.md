@@ -1,5 +1,27 @@
 # Native mobile acceptance
 
+## AnkiDroid evidence and direct kanji — 0.68.0
+
+Android passed native AnkiDroid permission denial/retry and the complete isolated
+read/analyze/reduce/sync flow. One Reading fixture note and its one new card
+remained unchanged across three reads; one entry reached QA memory only. The
+production account was never used for a fixture evidence upload. Shared tests
+cover account switches, delayed cloud JSON, stale snapshot rejection, scheduling
+semantics, analysis completeness, byte limits and supplementary-kanji ordering.
+
+Kanji and mnemonics render outside the examples disclosure on both Android and
+iOS. Each native flow verified hidden examples, expanded them, and inspected
+the resulting layout. Reading alignment-job recovery is integrated from its
+separate task and covered by shared regression tests.
+
+Validation: 803 shared UI tests plus the additional Unicode-order regression,
+43 mobile tests, all host typechecks and Android JVM/lint pass. Normal and QA
+Android/iOS builds and the signed development IPA pass from `3515f5ae`. Both
+normal 0.68 installs preserve signed-in sessions; Android still shows an empty
+personal capture library. No personal Anki cards or learning history changed.
+iOS evidence import, large collection acceptance and the broader parity gaps
+remain open. See [Anki evidence](ANKI-EVIDENCE.md).
+
 ## Android device capture and Reading controls — 0.67.0
 
 Android passed explicit projection consent/cancellation, audio permission denial
