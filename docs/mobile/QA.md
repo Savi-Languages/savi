@@ -19,7 +19,10 @@ Quick sleep set/change/cancel, rewind-resumes-playback and half-speed sentence
 replay pass on both iOS and Android.
 Library on-device audio availability is checked in the same native flow. Shared
 validation: 778 UI tests, 37 mobile tests, all host typechecks, Android JVM/lint,
-and three Swift package tests pass. Physical devices, iOS cross-app recording,
+and three Swift package tests pass. Normal/QA native builds and the signed
+development IPA pass on committed source `45ba131a`. Both normal 0.67 installs
+preserve authentication; Android shows an empty personal capture library while
+QA recordings remain isolated. Physical devices, iOS cross-app recording,
 protected streaming sources and long continuous transcription remain open.
 
 
