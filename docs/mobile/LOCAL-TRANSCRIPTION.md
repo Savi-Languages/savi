@@ -1,5 +1,8 @@
 # Native local transcription
 
+The bundled official Whisper iOS binary requires iOS 16.4 or later; the app and
+local Swift package declare that same minimum.
+
 The mobile Reading import uses native whisper.cpp rather than a JavaScript
 inference worker. Choose audio, then **Transcribe and preview**. Review and edit
 each timed passage before **Save reviewed transcript**. Import files and preview

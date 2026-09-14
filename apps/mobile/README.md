@@ -11,7 +11,7 @@ These are public client configuration; never put provider keys or a service-role
 key in the app. Cloud URL is fixed to `https://savi.tianxiaocao.com`.
 
 Requirements: Node 22+, pnpm, Xcode with iOS Simulator, Android SDK 36, JDK 21+.
-Runtime minimums: iOS 15 and Android 8.0 (API 26).
+Runtime minimums: iOS 16.4 (the bundled native speech engine minimum) and Android 8.0 (API 26).
 Set `JAVA_HOME` and `ANDROID_HOME` for your installation. On this Mac:
 
 ```sh
