@@ -1,9 +1,35 @@
 # Native capture implementation plan
 
-Status: next parity increment, not implemented in the released native builds.
+Status: Android implementation for 0.67.0; iOS cross-app recording remains open.
 
-1. Baseline: desktop captures audio locally; mobile currently imports files and
-   runs local Whisper. There is no native system-playback recording service.
+Android Settings → Device audio starts an explicit MediaProjection consent flow.
+The audio permission enables playback capture; notification permission is optional
+and exposes a Stop action in the notification tray. Recording uses only permitted
+media/game/unknown-usage playback. Product builds exclude Savi's UID; the isolated
+QA build captures only its own original fixture. No microphone or screen-video
+source is opened. A visible in-app Stop remains available.
+
+Files are private to an account hash, bounded at ten minutes / 19.2 MB mono 16 kHz
+PCM, with both sample and wall-clock limits. Background recording ends on Stop,
+projection revocation, account change, task removal or process death. Incomplete
+files remain labelled interrupted; silent output is not offered as successful
+speech. Review opens the existing local Whisper preview. Saving a book is an
+explicit separate action; raw audio is never automatically uploaded. Deleting a
+recording also removes its unfinished capture-import draft.
+
+Native acceptance so far: OS consent cancellation, permission denial/retry,
+38.176 seconds of audible fixture PCM with exact saved duration, actual eight-
+passage English transcript preview, background capture, notification Stop,
+silent-source state, account-change isolation and interrupted-file recovery. No real personal recordings
+or learning events were created. Physical-device/source-app acceptance is open.
+
+The mobile Whisper helper's macOS test package minimum is 13.3, matching its
+bundled official binary; this does not change desktop Savi's own runtime target.
+
+## Implementation plan and remaining platform work
+
+1. Baseline: desktop captures audio locally; mobile imports files and runs local
+   Whisper. Android now has a native playback recording service; iOS does not.
 2. Acceptance: explicit user start/OS consent, visible recording state and Stop,
    owner-scoped local audio, stop on permission revocation, and review before any
    Reading save. Capturing must not upload raw audio or invent learning events.

@@ -1,5 +1,28 @@
 # Native mobile acceptance
 
+## Android device capture and Reading controls — 0.67.0
+
+Android passed explicit projection consent/cancellation, audio permission denial
+and retry, original fixture playback capture, in-app Stop, background recording,
+notification Stop, silent-source detection and account-change isolation. Captured
+PCM is mono 16 kHz and 38.176 seconds, exactly matching saved metadata. Native
+Whisper produced eight English preview passages, including the original fixture
+speech. Tiny recognition errors remain visible for correction. No capture text
+or audio was uploaded during acceptance.
+
+Terminating the QA process while recording left an Interrupted entry on reopen,
+with a playable 62.464-second checkpoint. A follow-on scroll to the background
+fixture timed out after the permission assertions passed; this did not invalidate
+the separate successful fixture/background/notification flows.
+
+Quick sleep set/change/cancel, rewind-resumes-playback and half-speed sentence
+replay pass on both iOS and Android.
+Library on-device audio availability is checked in the same native flow. Shared
+validation: 778 UI tests, 37 mobile tests, all host typechecks, Android JVM/lint,
+and three Swift package tests pass. Physical devices, iOS cross-app recording,
+protected streaming sources and long continuous transcription remain open.
+
+
 ## Precise native Reading selection — 0.66.0
 
 Android and iOS selected 雨が止 across analyzer tokens, highlighted only those

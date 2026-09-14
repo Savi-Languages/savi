@@ -14,6 +14,7 @@ import DriveSyncSection from "./DriveSyncSection";
 import PageHeader from "./PageHeader";
 
 interface Props {
+  mobileCapture?: import("react").ReactNode;
   mobile?: boolean;
   /** When provided (the web/desktop hosts pass it), render a sign-out action. */
   onSignOut?(): void;
@@ -35,7 +36,7 @@ const DEFAULT_GLOSS_THRESHOLD = 0.8;
 // auto-configures its daemon at boot, web has no daemon yet, and a hand-edited
 // token was a foot-gun. DriveSyncSection is reused verbatim; it brings its own
 // styles.css classes.
-export default function SettingsPage({ onSignOut, openExternal, mobile }: Props) {
+export default function SettingsPage({ onSignOut, openExternal, mobile, mobileCapture }: Props) {
   const [queued, setQueued] = useState(0);
   const [retained, setRetained] = useState(0);
   const [status, setStatus] = useState<string | null>(null);
@@ -233,7 +234,8 @@ export default function SettingsPage({ onSignOut, openExternal, mobile }: Props)
           }}
         />
       </section>
-      {mobile && <section className="rounded-card border border-border bg-surface p-4 space-y-2"><h2 className="font-medium">Savi on your phone</h2><p>Your account, knowledge, history, and synced recordings are shared with desktop Savi.</p><p>Capture streaming playback and refresh Anki evidence on your computer. Sync recordings in desktop settings to listen here. Desktop capture and local Anki evidence need the computer running.</p><p>Played recordings are cached on this device. Use Download for offline on an episode to keep a copy until you remove it.</p></section>}
+      {mobileCapture}
+      {mobile && <section className="rounded-card border border-border bg-surface p-4 space-y-2"><h2 className="font-medium">Savi on your phone</h2><p>Your account, knowledge, history, and synced recordings are shared with desktop Savi.</p><p>Refresh Anki evidence on your computer. Sync recordings in desktop settings to listen here. Desktop capture and local Anki evidence need the computer running.</p><p>Played recordings are cached on this device. Use Download for offline on an episode to keep a copy until you remove it.</p></section>}
 
       <section
         className={

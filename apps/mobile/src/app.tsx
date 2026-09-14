@@ -1,3 +1,5 @@
+import NativeCapturePanel from "./NativeCapturePanel";
+import {capture, captureAvailable} from "./nativeCapture";
 import {configureReadingTranscription} from '../../../packages/ui/src/lib/readingImportMedia';
 import {nativeTranscription} from './nativeTranscription';
 configureReadingTranscription(nativeTranscription);
@@ -75,6 +77,10 @@ function AccountApp({
   const [ready, setReady] = useState(false);
   const [error, setError] = useState(false);
   useEffect(() => {
+    if(captureAvailable) void capture.selectOwner({owner}).catch(()=>{});
+    return ()=>{if(captureAvailable) void capture.selectOwner({owner:""}).catch(()=>{})};
+  },[owner]);
+  useEffect(() => {
     identifyMobileAnalytics(owner);
     return () => identifyMobileAnalytics(null);
   }, [owner]);
@@ -103,6 +109,7 @@ function AccountApp({
   return (
     <SaviApp
       mobile
+      mobileCapture={captureAvailable?<NativeCapturePanel owner={owner}/>:undefined}
       onSignOut={signOut}
       openExternal={(url) => void Browser.open({ url })}
     />

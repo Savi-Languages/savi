@@ -1,0 +1,18 @@
+appId: com.savilanguages.mobile.qa
+---
+- launchApp
+- tapOn: "native"
+- tapOn: "Record device audio"
+- tapOn: "Start recording"
+- tapOn: "Share one app"
+- tapOn: "Share entire screen"
+- tapOn: "Share screen"
+- extendedWaitUntil:
+    visible: "Stop recording"
+    timeout: 15000
+- tapOn: "Close Device audio"
+- tapOn: "Check capture account isolation"
+- extendedWaitUntil:
+    visible: "PASS: account change stopped recording and isolated its audio"
+    timeout: 15000
+- takeScreenshot: native-capture-account-isolation

@@ -67,6 +67,18 @@ fallback, restart persistence and removal pass on both native platforms with
 online dictionary access disabled. The data is public JMdict; personal study
 caches remain separate. Long settings retain their close action while scrolling.
 
+Version 0.66.0 adds exact character/phrase selection and native occurrence
+highlighting. Both platforms pass. The declared iOS minimum now matches the
+bundled Whisper binary at 16.4.
+
+Version 0.67.0 adds Android playback capture with explicit OS consent, private
+bounded recordings, Stop controls and separate local transcript review. It also
+integrates Reading replay/sleep shortcuts and library audio availability. See
+[capture](CAPTURE.md) for evidence and source/platform limits. iOS capture, long
+continuous capture/transcription, forced alignment, other speech models, raw-
+take transfer/edit/rebuild, mobile Anki evidence refresh and remaining native
+feature-matrix acceptance are still open.
+
 ## Baseline inventory
 
 | Desktop capability / source | Native state at audit | Required acceptance |

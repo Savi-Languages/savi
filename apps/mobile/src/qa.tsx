@@ -1,3 +1,6 @@
+import {setAppLang} from "../../../packages/ui/src/lib/appLang";
+import NativeCapturePanel from "./NativeCapturePanel";
+import {capture,captureAvailable} from "./nativeCapture";
 import {configureReadingTranscription} from '../../../packages/ui/src/lib/readingImportMedia';
 import {nativeTranscription} from './nativeTranscription';
 configureReadingTranscription(nativeTranscription);
@@ -360,6 +363,7 @@ configureHostAudio({
 api.setBaseUrl(location.origin);
 daemonApi.setBaseUrl(location.origin);
 api.setToken("dev:mobile-qa");
+if(captureAvailable) void capture.selectOwner({owner:"dev:mobile-qa"});
 api.setFetchFn(sampleFetch);
 daemonApi.setFetchFn(sampleFetch);
 let qaRecapUrl:string|null=null;
@@ -377,6 +381,27 @@ configureRecapHost({
  }
 });
 function NativeChecks() {
+  const [captureCheck,setCaptureCheck]=useState("");
+  async function checkCaptureOwner(){
+    try{
+      const before=await capture.status({owner:"dev:mobile-qa"});
+      if(!before.recording)throw Error("Start an isolated recording first");
+      const previous=before.entries.find(e=>e.state==="recording");
+      if(!previous)throw Error("Recording did not start");
+      await capture.selectOwner({owner:"dev:other-capture-qa"});
+      const other=await capture.status({owner:"dev:other-capture-qa"});
+      if(other.recording||other.entries.length)throw Error("Other account could see a recording");
+      let rejected=false;
+      try{await capture.audio({owner:"dev:other-capture-qa",id:previous.id})}catch{rejected=true}
+      if(!rejected)throw Error("Other account could open audio");
+      await capture.selectOwner({owner:"dev:mobile-qa"});
+      const deadline=Date.now()+10000;
+      while((await capture.status({owner:"dev:mobile-qa"})).recording){if(Date.now()>deadline)throw Error("Recording did not stop on account change");await new Promise(r=>setTimeout(r,100))}
+      setCaptureCheck("PASS: account change stopped recording and isolated its audio");
+    }catch(e){setCaptureCheck("FAIL: "+String(e))}
+    finally{await capture.selectOwner({owner:"dev:mobile-qa"})}
+  }
+
   const [status, setStatus] = useState("");
   const [blobStatus, setBlobStatus] = useState("");
   async function testBlob() {
@@ -587,6 +612,7 @@ function NativeChecks() {
   return (
     <div className="p-3 space-y-3 native-checks">
       <h1>Native verification</h1>
+      {captureAvailable&&<><button onClick={()=>setAppLang("en")}>Prepare device capture QA</button><NativeCapturePanel owner="dev:mobile-qa"/><button onClick={()=>void checkCaptureOwner()}>Check capture account isolation</button><p role="status">{captureCheck}</p></>}
       <button onClick={()=>{location.href='/?readingQA=1&expression=1&studyOffline=1'}}>Open offline dictionary QA</button>
       <button onClick={() => void testBlob()}>Test imported audio</button>
       <button onClick={() => void testFragmented()}>Test fragmented capture</button>
