@@ -1,4 +1,10 @@
 import { test, expect } from "@playwright/test";
+test.beforeEach(async ({ page }) => {
+  await page.routeWebSocket(
+    (url) => url.hostname === "127.0.0.1",
+    (ws) => ws.close(),
+  );
+});
 test("reading library, dictionary, playback and persistent resume fit the viewport", async ({
   page,
 }) => {
@@ -113,4 +119,46 @@ test("imports text without fabricated audio timing and exports unchanged text", 
   await expect(
     page.getByRole("button", { name: "Play passage 1", exact: true }),
   ).toHaveCount(0);
+});
+
+test("word hold seeks without opening a dictionary; original story keeps chapter navigation", async ({
+  page,
+}) => {
+  await page.goto("/qa/reading.html");
+  await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
+  const word = page.getByRole("button", {
+    name: "猫 (ねこ): look up",
+    exact: true,
+  });
+  await word.scrollIntoViewIfNeeded();
+  await word.dispatchEvent("pointerdown", {
+    button: 0,
+    clientX: 20,
+    clientY: 20,
+  });
+  await page.waitForTimeout(550);
+  await word.dispatchEvent("pointerup");
+  await word.dispatchEvent("click");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect
+    .poll(() =>
+      page.locator("audio").evaluate((el: HTMLAudioElement) => el.currentTime),
+    )
+    .toBeGreaterThan(4);
+  await page.getByRole("button", { name: "Back to reading library" }).click();
+  await page
+    .getByRole("button", { name: "Read an original Savi short story" })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "雨の日の手紙", exact: true }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Book contents", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "二 · 駅までの道", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "二 · 駅までの道", exact: true }),
+  ).toBeVisible();
 });

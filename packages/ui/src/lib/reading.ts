@@ -18,6 +18,7 @@ export interface ReadingDocument {
   author: string;
   lang: string;
   sentences: ReadingSentence[];
+  chapters?: { title: string; sentence: number }[];
 }
 export interface ReadingProgress {
   sentence: number;
@@ -89,6 +90,23 @@ export function validateReadingDocument(value: unknown): ReadingDocument {
     d.sentences.length > 50000
   )
     throw Error("A reading needs 1–50,000 sentences.");
+  if (
+    d.chapters !== undefined &&
+    (!Array.isArray(d.chapters) ||
+      d.chapters.length > 1000 ||
+      d.chapters.some(
+        (c, i) =>
+          !c ||
+          typeof c.title !== "string" ||
+          !c.title.trim() ||
+          new TextEncoder().encode(c.title).length > 512 ||
+          !Number.isInteger(c.sentence) ||
+          c.sentence < 0 ||
+          c.sentence >= d.sentences.length ||
+          (i > 0 && c.sentence <= d.chapters![i - 1].sentence),
+      ))
+  )
+    throw Error("Invalid chapter boundaries.");
   let total = 0,
     last = -1;
   for (const s of d.sentences) {
@@ -193,10 +211,12 @@ export function parseReadingImport(
   if (raw.length > 16 * 1024 * 1024) throw Error("Reading file exceeds 16 MB.");
   let title = filename.replace(/\.[^.]+$/, ""),
     author = "",
-    sentences: ReadingSentence[];
+    sentences: ReadingSentence[],
+    chapters: ReadingDocument["chapters"];
   const text = raw.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
   if (/\.json$/i.test(filename)) {
     const source = object(JSON.parse(text));
+    chapters = source.chapters as ReadingDocument["chapters"];
     if (typeof source.title === "string" && source.title.trim())
       title = source.title;
     if (typeof source.author === "string") author = source.author;
@@ -272,6 +292,11 @@ export function parseReadingImport(
     author,
     lang,
     sentences,
+    ...(chapters?.length
+      ? { chapters }
+      : chapters !== undefined
+        ? { chapters }
+        : {}),
   });
 }
 // Immutable document arrays are indexed once; lookups stay logarithmic for long books.
@@ -299,7 +324,7 @@ export function activeReadingIndex(
   return i !== undefined && time < spans[i].endMs! ? i : -1;
 }
 export function readingSummary(r: ReadingRecord): ReadingSummary {
-  const { sentences, ...meta } = r.document;
+  const { sentences, chapters: _chapters, ...meta } = r.document;
   return {
     ...meta,
     sentenceCount: sentences.length,

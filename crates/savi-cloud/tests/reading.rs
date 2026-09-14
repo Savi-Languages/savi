@@ -5,9 +5,10 @@ use tower::ServiceExt;
 use savi_cloud::{AppState, build_router, auth::Auth, store::InMemoryStore};
 use serde_json::{json, Value};
 
-fn app() -> axum::Router {
+fn app()->axum::Router{app_with_store(Arc::new(InMemoryStore::default()))}
+fn app_with_store(store:Arc<InMemoryStore>) -> axum::Router {
     build_router(Arc::new(AppState {
-        store: Arc::new(InMemoryStore::default()), deck_cache: Default::default(),
+        store, deck_cache: Default::default(),
         distribution_cache: Default::default(), target_locks: Default::default(),
         analyzers: savi_core::analyzer::AnalyzerRegistry::new(), auth: Auth::Dev,
         drive: None, ai: None, posters: None, media: None,
@@ -62,4 +63,26 @@ async fn reading_rejects_invalid_documents_and_progress() {
     }
     call(&app,"a","POST","/v2/reading",book()).await;
     assert_eq!(call(&app,"a","PUT",&format!("/v2/reading/{ID}"),json!({"expectedVersion":1,"progress":{"sentence":999,"audioMs":0}})).await.0,StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn reading_preserves_and_validates_chapter_boundaries() {
+ let app=app();let mut b=book();b["chapters"]=json!([{"title":"First","sentence":0}]);
+ let (status,saved)=call(&app,"chapters","POST","/v2/reading",b.clone()).await;assert_eq!(status,StatusCode::CREATED);assert_eq!(saved["document"]["chapters"],b["chapters"]);
+ b["chapters"]=json!([{"title":"Outside","sentence":1}]);assert_eq!(call(&app,"bad","POST","/v2/reading",b).await.0,StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn reading_evidence_uses_existing_anki_and_never_creates_learning_events(){
+ use savi_cloud::store::Store;
+ let store=Arc::new(InMemoryStore::default());let app=app_with_store(store.clone());
+ let snapshot=json!({"lang":"ja","observedAtMs":savi_core::event::now_ms(),"entries":[{"text":"猫","method":"fixture","intervalDays":30,"suspended":false,"reviewed":true}]});
+ store.watch_context_put("evidence","anki:ja",&snapshot.to_string()).await.unwrap();
+ let mut b=book();b["sentences"][0]["text"]=json!("猫が 歩く。
+");
+ assert_eq!(call(&app,"evidence","POST","/v2/reading",b.clone()).await.0,StatusCode::CREATED);
+ let (status,result)=call(&app,"evidence","GET",&format!("/v2/reading/{ID}/evidence"),Value::Null).await;assert_eq!(status,StatusCode::OK,"{result}");
+ let tokens=result["sentences"][0]["tokens"].as_array().unwrap();assert_eq!(tokens.iter().map(|t|t["text"].as_str().unwrap()).collect::<String>(),b["sentences"][0]["text"].as_str().unwrap());assert_eq!(tokens.iter().find(|t|t["text"]=="猫").unwrap()["status"],"known");
+ assert_eq!(store.event_watermark("evidence","ja").await.unwrap().0,None);
+ assert_eq!(call(&app,"other","GET",&format!("/v2/reading/{ID}/evidence"),Value::Null).await.0,StatusCode::NOT_FOUND);
 }

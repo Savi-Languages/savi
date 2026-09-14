@@ -139,3 +139,58 @@ describe("reading persistence", () => {
     await expect(writeFails.sync(doc.id)).rejects.toThrow("disk full");
   });
 });
+
+it("reopening the bundled story never resets existing progress or overwrites immutable text", async () => {
+  const cache = new Cache(),
+    s = server(),
+    r = new ReadingRepository("sample", cache, s.request);
+  await r.add(doc);
+  await r.save(doc.id, {
+    ...emptyReadingProgress(),
+    sentence: 1,
+    audioMs: 800,
+  });
+  const again = await r.add(doc);
+  expect(again.record.progress.sentence).toBe(1);
+  expect(s.remote?.progress.audioMs).toBe(800);
+  const anotherDevice = new ReadingRepository("sample", new Cache(), s.request);
+  expect((await anotherDevice.add(doc)).record.progress.sentence).toBe(1);
+  await expect(r.add({ ...doc, title: "different" })).rejects.toThrow(
+    /different content/i,
+  );
+});
+it("a conflicting book does not block syncing another import", async () => {
+  const cache = new Cache(),
+    s = server();
+  let offline = true;
+  const r = new ReadingRepository(
+    "batch",
+    cache,
+    async <T>(path: string, method: string, body: unknown) => {
+      if (offline) throw new ApiError(0, "offline");
+      if ((body as ReadingDocument)?.id === doc.id || path.includes(doc.id))
+        throw new ApiError(409, "another device");
+      return s.request<T>(path, method, body);
+    },
+  );
+  await r.add(doc);
+  const other = { ...doc, id: "22222222-2222-4222-8222-222222222222" };
+  await r.add(other);
+  offline = false;
+  await expect(r.syncAll()).rejects.toThrow();
+  expect(s.remote?.document.id).toBe(other.id);
+});
+it("uses the local book during a cloud outage but still reports an expired account", async () => {
+  const cache = new Cache(),
+    s = server(),
+    r = new ReadingRepository("outage", cache, s.request);
+  await r.add(doc);
+  const unavailable = new ReadingRepository("outage", cache, async () => {
+    throw new ApiError(503, "maintenance");
+  });
+  expect((await unavailable.open(doc.id)).record.document.id).toBe(doc.id);
+  const expired = new ReadingRepository("outage", cache, async () => {
+    throw new ApiError(401, "expired");
+  });
+  await expect(expired.open(doc.id)).rejects.toMatchObject({ status: 401 });
+});
