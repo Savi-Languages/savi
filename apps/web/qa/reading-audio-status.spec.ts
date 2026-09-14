@@ -1,0 +1,17 @@
+import { test, expect } from "@playwright/test";
+
+test("library distinguishes local audio, a timed transcript needing audio and text-only books", async ({page}) => {
+  await page.goto("/qa/reading.html");
+  await expect(page.getByRole("button", {name:/雨上がりの散歩/})).toContainText("Audio on this device", {timeout:2000});
+  for (const [title, sentences, label] of [
+    ["Timed without audio", [{text:"雨です。",startMs:0,endMs:3000}], "Audio needed"],
+    ["Text without audio", [{text:"雨です。"}], "Text only"],
+  ] as const) {
+    await page.getByRole("button", {name:"＋ Add a book",exact:true}).click();
+    await page.getByLabel("Text or aligned transcript", {exact:true}).setInputFiles({name:`${title}.json`,mimeType:"application/json",buffer:Buffer.from(JSON.stringify({title,lang:"ja",sentences}))});
+    await page.getByRole("button", {name:"Add to my library",exact:true}).click();
+    await page.getByRole("button", {name:"Back to reading library",exact:true}).click();
+    await expect(page.getByRole("button", {name:new RegExp(title)})).toContainText(label);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
