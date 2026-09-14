@@ -1272,7 +1272,6 @@ function ReadingDictionary({
   const [showTranslation, setShowTranslation] = useState(true);
   const [error, setError] = useState(""),
     [success, setSuccess] = useState(""),
-    [showDetails, setShowDetails] = useState(false),
     [dictionaryError, setDictionaryError] = useState(""),
     [lookupRevision, setLookupRevision] = useState(0),
     [busy, setBusy] = useState(false),
@@ -1659,25 +1658,18 @@ function ReadingDictionary({
                 <p>Open Savi on your computer to export to AnkiConnect.</p>
               )}
             </details>
-            <details
-              className="reading-study-disclosure"
-              onToggle={(event) => setShowDetails(event.currentTarget.open)}
-            >
-              <summary>Kanji, examples and AI explanation</summary>
-              {showDetails && (
-                <ReviewCardDetails
-                  item={item}
-                  display={{
-                    ...readCardDisplay(),
-                    screenshot: false,
-                    audio: false,
-                    meaning: true,
-                    kanji: true,
-                    examples: true,
-                  }}
-                />
-              )}
-            </details>
+            <ReviewCardDetails
+              item={item}
+              kanjiFirst
+              display={{
+                ...readCardDisplay(),
+                screenshot: false,
+                audio: false,
+                meaning: true,
+                kanji: true,
+                examples: true,
+              }}
+            />
           </>
         )}
         {!token && (

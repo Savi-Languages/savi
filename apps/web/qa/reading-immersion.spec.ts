@@ -83,7 +83,7 @@ test("jumping into a long book loads nearby text and preserves the viewport when
   await expect(page.locator('[data-sentence="346"]')).toBeAttached();
 });
 
-test("kanji and examples expand without hiding the dictionary study actions", async ({
+test("kanji is visible directly while examples and AI stay expandable", async ({
   page,
 }) => {
   await page.goto("/qa/reading.html");
@@ -91,12 +91,12 @@ test("kanji and examples expand without hiding the dictionary study actions", as
   await page
     .getByRole("button", { name: "雨 (あめ): look up", exact: true })
     .click();
-  await page
-    .getByText("Kanji, examples and AI explanation", { exact: true })
-    .click();
   await expect(
     page.getByRole("region", { name: "Kanji and mnemonics" }),
   ).toContainText("雨 · あめ / ウ · rain");
+  await expect(page.locator("details").getByRole("region", { name: "Kanji and mnemonics" })).toHaveCount(0);
+  await expect(page.getByRole("region", {name:"Example sentences"})).not.toBeVisible();
+  await page.getByText("Examples and AI explanation", {exact:true}).click();
   await expect(
     page.getByRole("region", { name: "Example sentences" }),
   ).toContainText("It is raining.");
