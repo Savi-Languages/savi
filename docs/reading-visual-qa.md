@@ -57,6 +57,7 @@ The reference offered sign-in and reported its audio clip server offline. No rea
 
 ## Limits that remain explicit
 
+- Live native follow-up found `GET` and `POST /v2/reading` returning 404 on `savi.tianxiaocao.com`, while sign-in and existing account services succeeded. The deployed backend was `fe13e492` (`savi-cloud-00033-wm5`), which lacks the reading routes. Local QA success does not mean these routes are deployed. The shared UI now distinguishes missing reading service from a missing book, hides the misleading empty-library onboarding after load failure, avoids duplicate sync actions, and supports retry. Six new failure/recovery browser checks passed after reproducing the original failure. Production reading still requires deployment of the backend in this branch.
 - The local QA surface isolates account writes, AI and dictionary services. It proves UI behavior and recovery, not live provider quality, production learning records, multi-device sync or a real Anki export. Its dictionary includes only a few labeled test samples; unavailable examples are not fabricated.
 - Browser fallback Japanese segmentation is approximate when the server supplies no lexical annotations. It cannot provide true morphological lemmas or word timing.
 - Local acoustic alignment had already been exercised in the reading implementation work; this visual pass inspected its unavailable-runtime state rather than restarting the normal capture daemon.

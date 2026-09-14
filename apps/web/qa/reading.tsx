@@ -52,6 +52,7 @@ let settings: Record<string, { value: unknown; updatedAtMs: number }> =
   JSON.parse(localStorage.getItem("savi.qa.reading.settings") ?? "{}");
 const items: unknown[] = [];
 let failDictionaryOnce = new URLSearchParams(location.search).get("failDictionary") === "once";
+let failReadingOnce = new URLSearchParams(location.search).get("failReading") === "once";
 const dictionarySamples: Record<string, { reading: string; gloss: string; pos: string }> = {
   雨: { reading: "あめ", gloss: "rain", pos: "noun" },
   猫: { reading: "ねこ", gloss: "cat", pos: "noun" },
@@ -77,6 +78,10 @@ const sampleFetch: typeof fetch = async (input, init) => {
     settings[key] = body;
     localStorage.setItem("savi.qa.reading.settings", JSON.stringify(settings));
     return respond(body);
+  }
+  if (path === "/v2/reading" && method === "GET" && failReadingOnce) {
+    failReadingOnce = false;
+    return new Response(null, { status: 404 });
   }
   if (path === "/v2/reading" && method === "GET")
     return respond({ books: records.map(readingSummary) });

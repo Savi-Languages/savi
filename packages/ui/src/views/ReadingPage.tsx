@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useAppLang } from "../lib/appLang";
 import { ReadingRepository } from "../lib/readingRepository";
 import { type ReadingSummary } from "../lib/reading";
@@ -13,9 +13,17 @@ export default function ReadingPage() {
     [filter, setFilter] = useState("all"),
     [query, setQuery] = useState(""),
     [error, setError] = useState(""),
+    [loading, setLoading] = useState(true),
     [status, setStatus] = useState("Loading your reading library…"),
     [adding, setAdding] = useState(false);
+  const loadInFlight = useRef(false);
   async function load(sync = false) {
+    if (loadInFlight.current) return;
+    loadInFlight.current = true;
+    setLoading(true);
+    setStatus(
+      sync ? "Syncing your reading library…" : "Loading your reading library…",
+    );
     setError("");
     try {
       if (sync) await repository.syncAll();
@@ -33,6 +41,9 @@ export default function ReadingPage() {
         e instanceof Error ? e.message : "Could not open your reading library.",
       );
       setStatus("");
+    } finally {
+      loadInFlight.current = false;
+      setLoading(false);
     }
   }
   useEffect(() => {
@@ -109,14 +120,21 @@ export default function ReadingPage() {
           Read an original Savi short story
         </button>
       )}
-      <div className="reading-sync">
-        <span role="status">{status}</span>
-        <button onClick={() => void load(true)}>Sync now</button>
-      </div>
+      {!error && (
+        <div className="reading-sync">
+          <span role="status">{status}</span>
+          <button disabled={loading} onClick={() => void load(true)}>
+            Sync now
+          </button>
+        </div>
+      )}
       {error && (
-        <p role="alert" className="reading-error">
-          {error} <button onClick={() => void load()}>Retry</button>
-        </p>
+        <div role="alert" className="reading-error reading-library-error">
+          <p>{error}</p>
+          <button disabled={loading} onClick={() => void load(true)}>
+            Retry
+          </button>
+        </div>
       )}
       <div className="reading-grid">
         {visible.map((book) => (
@@ -161,7 +179,7 @@ export default function ReadingPage() {
           </article>
         ))}
       </div>
-      {!visible.length && !status.startsWith("Loading") && (
+      {!visible.length && !loading && !error && (
         <div className="reading-empty">
           <span aria-hidden="true">本</span>
           <h2>
