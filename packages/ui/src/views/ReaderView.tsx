@@ -1048,21 +1048,27 @@ export function ReaderSession({
               {doc.sentences.length.toLocaleString()} passages ·{" "}
               {record.progress.bookmarks.length} bookmarks
             </p>
+            <form className="reading-jump" onSubmit={(e) => {
+              e.preventDefault();
+              const value = Number(new FormData(e.currentTarget).get("passage"));
+              if (!Number.isInteger(value) || value < 1 || value > doc.sentences.length) return;
+              jump(value - 1);
+              setContents(false);
+            }}>
             <label>
               Go to passage
               <input
+                name="passage"
                 type="number"
+                required
+                step="1"
                 min="1"
                 max={doc.sentences.length}
                 defaultValue={record.progress.sentence + 1}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    jump(Number(e.currentTarget.value) - 1);
-                    setContents(false);
-                  }
-                }}
               />
             </label>
+            <button type="submit">Go</button>
+            </form>
             <button
               onClick={() => {
                 jump(record.progress.sentence);
