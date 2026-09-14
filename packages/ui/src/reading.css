@@ -934,3 +934,24 @@ button.reading-primary,
     transition: none !important;
   }
 }
+
+/* Reading text stays aligned independently of chapter headings and controls. */
+.reading-paper { max-width: 760px; padding: 24px 28px 48px; }
+.reading-paper > .reading-eyebrow { margin: 0 0 18px 44px; }
+.reading-chapter { margin: 24px 0 12px 44px; font-size: 14px; line-height: 1.5; font-weight: 600; color: var(--muted, #98a0ab); }
+.reading-passage { gap: 12px; padding: 10px 12px 10px 0; }
+.reading-passage > p { line-height: 1.9; letter-spacing: .015em; }
+.reading-line-tools { position: relative; width: 32px; padding-top: 0; opacity: 1; }
+.reading-line-tools button { min-height: 28px; height: 28px; color: var(--muted, #98a0ab); }
+.reading-line-tools button:not(:first-child) { display: none; }
+.reading-passage:is(.is-active, :hover, :focus-within) .reading-line-tools button:not(:first-child),
+.reading-line-tools button[aria-pressed="true"] { display: block; }
+.reading-passage:not(.is-active):not(:hover):not(:focus-within) .reading-line-tools button[aria-pressed="true"] { height: 20px; min-height: 20px; }
+@media (max-width: 700px) {
+  .reading-paper { padding: 18px 18px 36px 12px; }
+  .reading-paper > .reading-eyebrow, .reading-chapter { margin-left: 38px; }
+  .reading-chapter { margin-top: 16px; font-size: 12px; }
+  .reading-passage { gap: 8px; padding: 10px 8px 10px 0; }
+  .reading-line-tools { width: 30px; }
+  .reading-passage > p { line-height: 1.9; }
+}
