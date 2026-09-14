@@ -1,6 +1,6 @@
 # Reading parity audit and delivery evidence
 
-Status: active parity work. The September 14 follow-up replaces transcript pagination and crowded controls with continuous reading and a focused study sheet. Local browser evidence does not establish production or native parity; the production Reading service still needs its authorized rollout. Differences and untested behavior are explicit.
+Status: active parity work. The September 14 follow-up replaces transcript pagination and crowded controls with continuous reading and a focused study sheet. The approved production Reading backend rollout is live; authenticated Reading/dictionary checks pass. Native rendered reader/playback/theme checks also pass on iOS and Android. Full parity still depends on the remaining acceptance items below. Differences and untested behavior are explicit.
 Baseline: Savi `63c144ec` (main, PR #57), checked 2026-09-13.
 Reference: [Ondoku reader](https://ondoku-khaki.vercel.app), [owner repository](https://github.com/Gentle-mann/ondoku), local `codex/reading-mode` at `45565c0`. Remote main is `a7c4465`. Product identity is corroborated by Savi `docs/immersion-loop-design.md:54`. This is not ondoku3.com or ondoku.biz.
 
@@ -12,7 +12,7 @@ Reference: [Ondoku reader](https://ondoku-khaki.vercel.app), [owner repository](
 4. Risks: append/prepend scroll movement, stale jump targets, intensive boundary equality, partial imported token coverage, and short landscape viewports. Rendering a whole 50,000-passage document at once was rejected; opening/jumping loads nearby text and memoization limits audio-tick rendering to the active passage.
 5. Verification: failing regressions first for continuous flow, per-line clutter, adjacent sentence boundaries, and missing lookup in partially timed text; then multi-viewport browser checks and the real local episode's decoded audio. Native integration and production authentication remain separate verification steps. Revert this frontend milestone to restore the preceding reader without migrating data.
 
-The dictionary now places meanings before utility actions, keeps Save/Learn/Mark known reachable, and expands kanji/AI detail on request. Original text, word timings, furigana, bookmarks, review actions, and Anki export remain available. The production 404 is not resolved by these interface changes.
+The dictionary now places meanings before utility actions, keeps Save/Learn/Mark known reachable, and expands kanji/AI detail on request. Original text, word timings, furigana, bookmarks, review actions, and Anki export remain available. These interface changes alone did not resolve the production404; the separately approved backend deployment now resolves it (see [rollout evidence](reading-cloud-rollout.md)).
 
 ## Implementation plan and constraints
 
@@ -62,7 +62,7 @@ Not found in inspected reference: EPUB/DOCX import, generic TTS voice catalog, p
 - Confirmed clean isolated worktree; branch `codex/ondoku-reading` pushed with same-name upstream.
 - Inspected public library, add-book dialog, and reader controls; did not modify known-word state or submit reviews.
 - Native-mobile task owns cloud `/v2/tokenize`, `/v2/dict/...`, `/v2/review/card`; interface coordination sent.
-- Unit and synthetic account route tests plus real browser audio/PDF checks completed as itemized above. Deployment and normal-app restart verification remain pending.
+- Unit and synthetic account route tests plus real browser audio/PDF checks completed as itemized above. The backend deployed after explicit approval, with authenticated route checks before traffic switching. Normal-app import/progress/reopen verification is underway.
 - Local alignment runtime installed under the existing library `.reading-tools`; no recording processes restarted. Active Netflix capture preserved.
 - Native task owns the next global version bump and combined rollout. Spotify 0.60.0 and PR58 integration are required before final acceptance.
 
