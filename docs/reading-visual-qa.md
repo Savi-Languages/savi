@@ -19,7 +19,9 @@ The shared reader was exercised in the local QA app, with the public Ondoku read
 
 Six browser configurations: 320×740 Chromium, 390×844 WebKit, 412×915 Chromium, 844×390 Chromium, 768×1024 WebKit and 1280×900 Chromium.
 
-The real episode example is a locally imported Trillion Game S01E02 excerpt with 65 subtitle passages and 178.778 seconds of audio. Its first sentence played and paused at 2.369 seconds in sentence mode. Episode files remain local and are not committed.
+The initial layout example was a locally imported Trillion Game S01E02 excerpt with 65 subtitle passages and a 178.778-second audio container. **Correction after the user reported no sound:** that clip decoded to digital silence. Its timer advanced and paused at 2.369 seconds, which demonstrated timing behavior but did not prove audible playback. The source capture segment was also silent; no reader playback defect was identified from this report.
+
+The silent QA import was archived and replaced with a 13.090-second, four-passage excerpt from Nihongo Storytime episode 193, パリ旅行. Its source is the saved Savi Spotify capture `spotify_episode_6j82LdlvAIfl8HMzk2Cw8B/s6.wav`: original media position 358.647 seconds, capture rate 1.0, trimmed from source offset 0.823 through 13.913 seconds. The matching subtitle interval is 359.470–372.560 seconds, rebased to zero; only inter-character spaces were removed from the supplied Japanese subtitle text. FFmpeg measured mean volume −20.6 dBFS and peak −4.9 dBFS. Local Whisper Tiny recovered the spoken Japanese with recognition errors, independently confirming speech content. Episode audio, aligned JSON and ASR output remain local under `.test-runtime/reading/episode-example/` and are not committed.
 
 | Feature | Evidence from this audit |
 | --- | --- |
@@ -27,7 +29,7 @@ The real episode example is a locally imported Trillion Game S01E02 excerpt with
 | Read/Listen modes, independent position, page navigation and resume | Browser interaction checks, including reopening persisted progress |
 | Contents, bookmarks, chapter navigation and passage Go | Browser checks, invalid-input regression, original short-story navigation |
 | Play/pause, previous/current replay, back 10 seconds, half-speed replay | Browser interaction checks; half speed restores the chosen 1.5× rate after replay |
-| Sentence pause/Continue | Browser checks and real episode boundary verification |
+| Sentence pause/Continue | Browser timing checks; replacement podcast decoded-signal and sentence-boundary regression |
 | Sleep timer and cancellation | Browser interaction checks, five-minute activation and cancellation |
 | Furigana, night colors and separate font sizes | Browser checks and screenshots; preferences survive reopening |
 | Word lookup and original-text preservation | Imported-episode interaction, dictionary regression checks, unit tests |
@@ -44,6 +46,8 @@ The real episode example is a locally imported Trillion Game S01E02 excerpt with
 | Accessibility and responsive operation | Labeled controls, keyboard-capable form submission, native dialog focus behavior and viewport checks |
 
 Across the completed runs, 109 distinct browser checks passed: 72 reader/state checks, 18 format imports, 6 PDF extractions, 12 export/audio-replacement checks and 1 desktop transcription check. Five non-desktop transcription cases were intentionally skipped. The browser suites cover the reader, import, export and failure states. Screenshot artifacts are local under `.test-runtime/reading/visual/<project>/`. The behavioral regressions were first observed failing before the corresponding fixes. The UI suite passed 732 tests with two workers; UI/web typechecks and the production web build passed. An earlier full-suite run under heavier parallel load timed out in an unrelated Immersion Studio test; both its isolated rerun and the complete two-worker rerun passed.
+
+The audio correction adds an opt-in episode regression that decodes the actual blob loaded by the browser and requires both a nontrivial peak and sustained RMS signal before testing sentence playback. The original Trillion Game file fails with a decoded peak of zero; the replacement passes in all six browser configurations, including its first sentence pausing at 4.960 seconds. These six additional checks bring the completed distinct browser checks to 115. Web typecheck also passed after the correction. This guards against silent QA media; it does not certify physical speaker output or the original capture pipeline. The replacement was also imported and played in the user's open in-app browser, then verified to persist after reload.
 
 ## Ondoku reference explored
 
@@ -72,3 +76,12 @@ pnpm --filter @savi/web build
 ```
 
 The transcription and replacement-audio checks require the original local speech fixture and `RUN_READING_MODEL_QA=1`. They are opt-in so ordinary CI does not depend on a model download or a private workstation path.
+
+Run the decoded-signal regression against local episode files (paths must be absolute):
+
+```sh
+SAVI_QA_PORT=5297 \
+SAVI_READING_EPISODE_AUDIO="$PWD/.test-runtime/reading/episode-example/paris-trip.wav" \
+SAVI_READING_EPISODE_TRANSCRIPT="$PWD/.test-runtime/reading/episode-example/paris-trip.json" \
+pnpm --filter @savi/web exec playwright test reading-episode.spec.ts
+```
