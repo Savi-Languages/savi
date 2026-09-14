@@ -1,0 +1,25 @@
+# Android only. Push qa/fixtures/Savi-native.csv to /sdcard/Download/ first.
+appId: com.savilanguages.mobile.qa
+---
+- launchApp
+- tapOn: "import"
+- scrollUntilVisible:
+    element: "Netflix profile"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Netflix profile"
+- inputText: "Native QA"
+- hideKeyboard
+- scrollUntilVisible:
+    element: "Viewing activity CSV"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Viewing activity CSV"
+- tapOn: "Show roots"
+- tapOn: "Downloads"
+- tapOn: "Savi-native.csv"
+- assertVisible: "(?s).*Savi-native\\.csv.*"
+- assertVisible:
+    text: "Preview import"
+    enabled: true
+- takeScreenshot: native-csv-loaded

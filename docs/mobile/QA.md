@@ -24,8 +24,8 @@ both native builds reject a mismatch with the synced web bundle identity.
 | Native TypeScript layer | 13 tests / 4 files pass; `/tmp/savi-mobile-final-unit.log` |
 | Cloud mobile study + Reading | 8 integration tests pass; `/tmp/savi-native-final-cloud.log` |
 | Desktop Drive sync | 29 tests pass after excluding Reading audio from the capture index; `/tmp/savi-native-drivesync-test.log` |
-| Android file sandbox | 2 JVM tests pass: canonical aliases accepted; sibling and symlink escapes rejected |
-| Android lint | Pass after minimum API and theme fixes; `/tmp/savi-native-android-checks3.log` |
+| Android native helpers | 4 JVM tests pass: sandbox aliases/escapes and large JSON epoch deadlines |
+| Android lint | Pass after minimum API and theme fixes; `/tmp/savi-native-deadline-checks.log` |
 | Bundle identity guards | Both platforms build the matching QA identity; mismatched normal identity is rejected |
 | Browser mobile review | 42 Playwright checks passed across 320px phone, iPhone WebKit, Android, landscape, tablet and desktop; `/tmp/savi-mobile-webqa2.log` |
 
@@ -49,10 +49,14 @@ phone acceptance is claimed.
 | Foreground clip | Native bounded clip stops near 5s on both platforms |
 | Background playback | 30.26s spoken sample continues with app backgrounded and ends on both platforms |
 | Review | Native show-answer, dictionary-rich details, synthetic learning transitions and review selection pass on both platforms |
-| Teaching preferences | Additional unknown word, text entry, keyboard dismissal, regeneration and saved success message pass on both; iOS final flow `/tmp/savi-final-ios-ui2.log` |
+| Teaching preferences | Additional unknown word, text entry, keyboard dismissal, regeneration and saved success message pass on both; final flows `/tmp/savi-final-ios-ui2.log`, `/tmp/savi-final-android-review4.log` |
 | Reader on both platforms | Native WAV, pause at 3s, continue to 7s, night colors pass; Android hardware Back closes settings. `/tmp/savi-final-ios-ui2.log`, `/tmp/savi-final-android3.log` |
 | Rotation | Landscape renders and returns to portrait on both platforms; `/tmp/savi-final-ios-timers.log`, `/tmp/savi-final-android3.log` |
-| iOS background deadlines | After Home and 12s in background: dynamic boundary stops at 12.0s; native sleep stops near 10s; `/tmp/savi-native-ios-background-final.log` |
+| Background deadlines on both platforms | After Home and 12s in background: dynamic boundary stops at 12.0s; native sleep stops near 10s; `/tmp/savi-native-ios-background-final.log`, `/tmp/savi-native-android-sleep-fixed2.log` (Android boundary in `/tmp/savi-native-android-background-final.log`) |
+
+Selected rendered evidence: [Android320px reader](screenshots/android-reader-320.png),
+[iOS reader](screenshots/ios-reader.png),
+[iOS teaching preferences](screenshots/ios-teaching-preferences.png).
 
 Screenshots and Maestro command traces are retained under
 `.test-runtime/native-qa/`. Executable flows live in `apps/mobile/qa/flows/`.
@@ -69,7 +73,14 @@ establish background deadline behavior.
   cannot resolve those URLs.
 - Canonicalized both Android app-data root and media path before sandbox checks.
 - Waited for native decoding/initial seek before an early Play request.
-- Kept sentence endpoints and sleep deadlines in native playback engines.
+- Kept sentence endpoints and sleep deadlines in native playback engines. The
+  Android epoch-millisecond bridge regression was found by actual playback:
+  Capacitor getDouble ignores JSON Long values; deadline decoding now accepts
+  finite Numbers and preserves large timestamps.
+- Avoided unchanged position updates from paused Android playback. A
+  [MediaPlayer-managed wake lock](https://developer.android.com/media/platform/mediaplayer/background)
+  keeps the CPU available only while playing for native boundaries/deadlines;
+  physical-screen-off acceptance is still required.
 - Kept authenticated children mounted during token refresh and surfaced restore
   failures with retry. Native caches and queued activity remain account-scoped.
 - Used a compact Next label at320px so the reader continuation control does not
@@ -79,6 +90,10 @@ establish background deadline behavior.
 
 ## Remaining external acceptance
 
+- Android native CSV selection reached the system Downloads picker and selected
+  the synthetic file; its final loaded-file assertion was interrupted when the
+  emulator stopped. The CSV flow needs a clean rerun. iOS native CSV selection
+  is unverified; the shared preview UI has browser coverage.
 - **Live account sync is unverified.** The normal apps are installed for the user
   to sign in. No credentials were copied and no synthetic activity was written
   to the personal account. Real authenticated Drive downloads, cross-device
@@ -87,6 +102,13 @@ establish background deadline behavior.
 - The public cloud was 0.60.0 at inspection. New authenticated study/Reading
   endpoints must be merged/deployed before the public apps can use them. Fixture
   success is not production endpoint verification.
+- A later user-input check found Android sign-in keyboard/ANR trouble in the
+  2GB emulator. Parent-task trace identified IME animation under severe guest
+  memory/CPU pressure and other system-app ANRs. The parent task corrected hardware/soft-IME settings and increased guest RAM
+  to3GB, with no subsequent ANR observed in its check. The emulator is reserved
+  for the user; actual typing and sign-in acceptance remain open.
+- Additional Reading visual QA is in progress in the Reading task; integrated
+  reader visual acceptance stays open until its focused followup commits land.
 - Headphones, real incoming-call interruptions, OS eviction, long background
   sessions and physical-phone battery behavior remain device acceptance work.
 - Imported Reading audio is a local disposable native playback copy; desktop

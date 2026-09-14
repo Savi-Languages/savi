@@ -34,11 +34,14 @@ Both native builds reject a mismatch between the synced bundle and app identity.
 
 ## Install
 
+Use the intended device from `adb devices`; set `SAVI_SIMULATOR_ID` from
+`xcrun simctl list devices`. Explicit IDs avoid disturbing another running app.
+
 ```sh
-adb install -r artifacts/mobile/app/Savi-app-debug.apk
+adb -s emulator-5554 install -r artifacts/mobile/app/Savi-app-debug.apk
 # Unzip Savi-app-simulator.zip, then:
-xcrun simctl install booted /absolute/path/App.app
-xcrun simctl launch booted com.savilanguages.mobile
+xcrun simctl install "$SAVI_SIMULATOR_ID" /absolute/path/App.app
+xcrun simctl launch "$SAVI_SIMULATOR_ID" com.savilanguages.mobile
 ```
 
 The iOS ZIP is for Simulator. To produce a development IPA using an existing
@@ -73,3 +76,17 @@ certificate, suitable for development installs rather than a store release.
 See [acceptance plan](../../docs/mobile/PLAN.md) and [QA report](../../docs/mobile/QA.md)
 for exact tested and remaining boundaries. Cloud study endpoints are additive
 but must land/deploy before public mobile dictionary/card support is available.
+
+## Emulator handoff on this Mac
+
+`Savi_Mobile_QA` / emulator5554 is reserved for the user's normal sign-in.
+Keep its AVD configuration at 3072MB RAM and `hw.keyboard=yes`; Android's secure
+`show_ime_with_hard_keyboard` setting must be 1 so the soft keyboard is available
+as well. The earlier 2GB configuration produced system-app and Savi ANRs during
+IME animation under severe guest memory pressure. These settings were corrected
+without clearing app data. Verify real typing after boot before a user handoff.
+
+Use the separate `Savi_Mobile_Small_QA` / emulator5556 for synthetic tests. Shut
+it down when finished to reduce resource contention. Never run QA flows or
+replace/restart emulator5554 while the user is signing in. Do not change another
+simulator or the global GitHub account to run this lane.
