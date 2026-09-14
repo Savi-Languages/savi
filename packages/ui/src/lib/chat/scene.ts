@@ -8,7 +8,7 @@
 import { carryCoverage, exhausted, noteSurfaced, startCoverage, steerFor } from "./coverage";
 import type { ScenePorts, TurnResult, TurnSettings } from "./beat";
 import { resolveTurn } from "./beat";
-import { createCast } from "./cast";
+import { appendToChannel, createCast, withThePlayer } from "./cast";
 import {
   buildPlannerPrompt,
   GOAL_BUDGET,
@@ -18,7 +18,7 @@ import {
 } from "./prompt/planner";
 import { truncateAtSentence } from "./brevity";
 import type { PlannerInput } from "./prompt/planner";
-import type { LearnerAct, SceneBrief, SceneState, TranscriptLine } from "./types";
+import type { CharacterId, LearnerAct, SceneBrief, SceneState, TranscriptLine } from "./types";
 import { NARRATOR, PLAYER } from "./types";
 
 /** How a scene ended. Only the learner ends one — see `replanReason` for
@@ -67,6 +67,9 @@ export async function planScene(
 
 export function sceneFrom(brief: SceneBrief, lang: string, ports: ScenePorts): SceneState {
   const cast = createCast(brief.cast);
+  // Who is there as the curtain rises. The planner says; a brief from before
+  // it could say means everyone.
+  const present = openingPresence(brief);
   const state: SceneState = {
     id: ports.id(),
     lang,
@@ -74,28 +77,32 @@ export function sceneFrom(brief: SceneBrief, lang: string, ports: ScenePorts): S
     cast,
     transcript: [],
     coverage: startCoverage(brief),
+    present,
     turn: 0,
     planFrom: 0,
     outcome: null,
     startedAtMs: ports.now(),
   };
   // The opening is a narrator beat like any other, so it appears in the
-  // transcript, reaches every character's channel, and is saved and restored
-  // with the scene rather than being re-derived from the brief.
+  // transcript, reaches the channel of everyone who was there for it, and is
+  // saved and restored with the scene rather than re-derived from the brief.
+  const channel = withThePlayer(present);
   const opening: TranscriptLine = {
     id: ports.id(),
     speaker: NARRATOR,
     say: "",
     did: brief.opening,
     atMs: ports.now(),
+    heardBy: channel.participants,
   };
-  return { ...state, transcript: [opening], cast: castWith(state, opening) };
+  return { ...state, transcript: [opening], cast: appendToChannel(cast, channel, opening) };
 }
 
-function castWith(state: SceneState, line: TranscriptLine): SceneState["cast"] {
-  const channels = { ...state.cast.channels };
-  for (const id of Object.keys(channels)) channels[id] = [...channels[id], line];
-  return { personas: state.cast.personas, channels };
+/** The brief's word on who is there at the start, restricted to its cast. */
+export function openingPresence(brief: SceneBrief): CharacterId[] {
+  const ids = brief.cast.map((c) => c.id);
+  if (!brief.present) return ids;
+  return brief.present.filter((id) => ids.includes(id));
 }
 
 export interface AppliedTurn extends TurnResult {
@@ -237,6 +244,14 @@ export async function continueScene(
     planFrom: state.turn,
     transcript: [...state.transcript, ...next.transcript],
     cast: { personas: cast.personas, channels },
+    // People are where they are. A brand-new cast member the new brief puts
+    // in the room joins; nobody already here is moved by a re-plan.
+    present: [
+      ...state.present,
+      ...openingPresence(next.brief).filter(
+        (id) => !state.present.includes(id) && !state.brief.cast.some((c) => c.id === id),
+      ),
+    ],
     // Carried, not restarted. Adopting the new brief's coverage wholesale
     // wiped what the learner had already produced and reset the counter to
     // zero — which is most of why an extension read as a different situation

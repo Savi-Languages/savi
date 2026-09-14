@@ -92,6 +92,7 @@ export function buildPlannerPrompt(input: PlannerInput, mode: "new" | "continue"
   "setting": "<one sentence, ${input.narrationLangName}>",
   "goal": "<what YOU — addressing the learner — are trying to achieve, ${input.narrationLangName}. ONE sentence, at most ${GOAL_BUDGET.maxWords} words — it sits above every line of the scene. Concrete enough to say plainly whether it happened>",
   "opening": "<the situation you find yourself in, addressed to the learner as \"you\", ${input.narrationLangName}, 2 sentences max>",
+  "present": ["<ids of the cast members who are WITH the learner as the scene opens — not the ones who arrive later>"],
   "cast": [
     {
       "id": "<lowercase-slug>",
@@ -109,7 +110,9 @@ export function buildPlannerPrompt(input: PlannerInput, mode: "new" | "continue"
   "lexicon": ["<every lemma from the list above that could plausibly come up in THIS situation — as many as genuinely belong, typically 15–30. Include the targets>"]
 }`;
 
-  const vocab = `Words this learner owes review on. Choose the ones that fit ONE coherent situation and can appear naturally; ignore the rest. There is no quota and no minimum — a scene that uses eleven of them well is better than one that forces in thirty. Words marked [aim to elicit] are ones the learner should be pushed to SAY; the others they mainly need to understand.
+  const vocab = input.pool.length === 0
+    ? `No words are due for this learner right now. Write the scene without a vocabulary: leave "lexicon" and "targets" empty and give every beat an empty "pull". Do not invent words.`
+    : `Words this learner owes review on. Choose the ones that fit ONE coherent situation and can appear naturally; ignore the rest. There is no quota and no minimum — a scene that uses eleven of them well is better than one that forces in thirty. Words marked [aim to elicit] are ones the learner should be pushed to SAY; the others they mainly need to understand.
 
 Two lists come out of this, and they do different jobs.
 
@@ -282,9 +285,16 @@ export function parseSceneBrief(value: unknown, pool?: TargetWord[]): SceneBrief
   const o = asRecord(value);
   if (!o) return null;
 
-  // Absent in tests and on the resume path, where there is no pool to check
-  // against and the stored brief is already whatever it is.
-  const idx = pool && pool.length > 0 ? lemmaIndex(pool) : null;
+  // `undefined` — no pool to check against (tests; a stored brief on the
+  // resume path is already whatever it is) — passes words through. An EMPTY
+  // pool is different and must not: a scene planned before the review
+  // session had loaded got a pool of `[]`, the planner invented words in the
+  // narration language ("burst", "pipe", "water"), and because an empty pool
+  // was treated as no pool they went through unchecked — twenty-one English
+  // "lemmas" no Spanish gloss could ever match, and a counter at 0 for the
+  // life of the scene. With an empty pool every word resolves to nothing,
+  // which is the truth.
+  const idx = pool === undefined ? null : lemmaIndex(pool);
   const target = (raw: string): string | null =>
     idx ? resolveTarget(raw, idx) : raw.trim().toLowerCase() || null;
 
@@ -341,6 +351,12 @@ export function parseSceneBrief(value: unknown, pool?: TargetWord[]): SceneBrief
     beats,
     targets: [...planned],
     lexicon: [...lexicon],
+    // Who is there at the curtain. Filtered to the cast; absent means all.
+    present: o.present === undefined ? undefined : asArray(o.present)
+      .map(asText)
+      .filter((s): s is string => s !== null)
+      .map((s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""))
+      .filter((s) => cast.some((c) => c.id === s)),
   };
 }
 

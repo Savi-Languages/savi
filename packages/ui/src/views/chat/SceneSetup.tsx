@@ -102,12 +102,15 @@ export default function SceneSetup({
 
         {error !== null && <p className="text-sm text-danger">{error}</p>}
 
+        {/* Not before the words are here. A scene begun while the review
+            session was still loading was planned from an empty pool, and the
+            planner invented English "lemmas" nothing could ever match. */}
         <button
           type="submit"
-          disabled={busy}
+          disabled={busy || poolSize === null}
           className="min-h-11 self-start rounded-[10px] bg-accent px-4 text-[15px] font-medium text-accent-ink transition-opacity hover:opacity-90 disabled:opacity-50"
         >
-          {busy ? "Setting the scene…" : "Begin"}
+          {busy ? "Setting the scene…" : poolSize === null ? "Loading your words…" : "Begin"}
         </button>
       </form>
 

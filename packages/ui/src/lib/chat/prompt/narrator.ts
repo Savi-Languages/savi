@@ -38,6 +38,8 @@ export interface NarratorPromptInput {
   /** The scene-level transcript (what everyone present witnessed). */
   transcript: TranscriptLine[];
   act: LearnerAct;
+  /** Who is with the learner as this turn begins. */
+  present: CharacterId[];
   /** Planner beat intent for this point in the scene, if any. */
   intent?: string | null;
   /** Target lemmas not yet surfaced. */
@@ -76,6 +78,13 @@ export function buildNarratorPrompt(input: NarratorPromptInput): LlmRequest {
     // Observed live: a woman joined the scene, acted for several turns, and
     // never spoke once. Telling the narrator not to invent people would have
     // been the wrong fix; scenes legitimately send you to somebody else.
+    // The superintendent kept talking from the lobby after the player had
+    // climbed to the third floor. Nothing tracked where anyone was: every
+    // line went to every character, and any character could answer any
+    // turn. The narrator is the only thing that knows where people are, so
+    // it says — and the code holds it to that: only "present" hear, only
+    // "present" speak.
+    `You keep track of WHERE people are. Only the characters with the player hear what is said and can answer. When the player moves — up a floor, into another room, out to the street — say who goes with them and who stays; anyone who stays cannot hear the next exchange or speak in it until the story brings them back together, and when it does, say so. "present" is the list of characters with the player AFTER this turn.`,
     `People can arrive, and HOW you bring them on decides whether they can ever speak. Someone you only describe is scenery: the player can watch them and will never hear a word from them, because only the characters listed above have a voice. So anyone the scene genuinely brings on — the player is sent to another window, a neighbour comes out, the technician finally turns up — goes in "enter" with a full sheet, and from that moment they are a real person who can answer. This is for someone the story actually produces; most turns bring nobody on.`,
     languageRule(input.targetLangName, input.narrationLangName),
     ONE_BEAT_RULE,
@@ -92,7 +101,9 @@ export function buildNarratorPrompt(input: NarratorPromptInput): LlmRequest {
   // with the rules — the cacheable prefix — rather than under the transcript.
   // The one turn-dependent clause (whether narration may be empty) moved to
   // the user message with the rest of what depends on the act.
-  const shape = `Reply as JSON: {"narration": "<one short sentence in ${input.narrationLangName}>", "speakers": ["<character id>", "..."], "enter": [], "goal": "open" | "succeeded" | "failed"}
+  const shape = `Reply as JSON: {"narration": "<one short sentence in ${input.narrationLangName}>", "speakers": ["<character id>", "..."], "present": ["<character id>", "..."], "enter": [], "goal": "open" | "succeeded" | "failed"}
+
+"present" is everyone with the player once this turn has happened. Usually it is the same list you were given; it changes when the player moves, or someone leaves or arrives. A speaker must be present.
 
 "enter" is almost always []. When the scene brings on someone who is not listed in the cast, put their whole sheet there — {"id": "<lowercase-slug>", "name": "<name>", "role": "<what they are in this scene>", "voice": "<how they speak, a few words>", "knows": "<what they already know, one sentence>", "wants": "<what they want, one sentence>"} — and name them in "speakers" too if they say something this turn.`;
 
@@ -125,7 +136,16 @@ The player's goal: ${input.brief.goal}
 Characters present:
 ${cast}`;
 
-  const user = `What has happened:
+  const name = (id: CharacterId) => input.brief.cast.find((c) => c.id === id)?.name ?? id;
+  const here = input.present;
+  const elsewhere = input.brief.cast.map((c) => c.id).filter((id) => !here.includes(id));
+  const where = `With the player right now: ${here.length > 0 ? here.map((id) => `${name(id)} (${id})`).join(", ") : "nobody"}.${
+    elsewhere.length > 0 ? ` Elsewhere: ${elsewhere.map((id) => `${name(id)} (${id})`).join(", ")}.` : ""
+  }`;
+
+  const user = `${where}
+
+What has happened:
 ${renderScene(input.transcript)}
 
 The player ${describeAct(input.act)}
@@ -156,6 +176,9 @@ export interface NarratorReply {
    *  persona, no channel and no voice — visible for the rest of the scene and
    *  permanently mute. */
   enter: PersonaSheet[];
+  /** Who is with the learner after this turn, or `null` for "unchanged" —
+   *  the narrator did not say, and silence is not everyone leaving. */
+  present: CharacterId[] | null;
   goal: "open" | "succeeded" | "failed";
 }
 
@@ -271,6 +294,21 @@ export function parseNarratorReply(text: string, known: KnownCast): NarratorRepl
     // Narration is read by the learner, so it is addressed to them. Fixed
     // here rather than retried: it is cosmetic, and a substitution costs
     // nothing where a round trip would be paid on every turn.
-    return { narration: toSecondPerson(asText(o.narration) ?? ""), speakers, enter, goal };
+    // Presence, filtered like speakers: an id that is not in the cast is not
+    // somewhere, it is nowhere. A missing field means unchanged; an EMPTY
+    // list means the player is alone, which is a real answer.
+    const present =
+      o.present === undefined || o.present === null
+        ? null
+        : [
+            ...new Set(
+              asArray(o.present)
+                .map(asText)
+                .filter((s): s is string => s !== null)
+                .map((s) => alias.get(s) ?? s)
+                .filter((s) => voiced.includes(s)),
+            ),
+          ];
+    return { narration: toSecondPerson(asText(o.narration) ?? ""), speakers, enter, present, goal };
   });
 }

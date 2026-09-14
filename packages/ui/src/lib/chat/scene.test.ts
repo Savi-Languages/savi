@@ -336,3 +336,25 @@ describe("diagnostics with hits", () => {
     expect(r.diagnostics[0].hits).toEqual(["maleta"]);
   });
 });
+
+describe("who is there at the opening", () => {
+  it("delivers the opening only to those the planner put in the room", () => {
+    const two: SceneBrief = {
+      ...brief,
+      cast: [
+        { id: "jorge", name: "Jorge", role: "super", voice: "v", knows: "k", wants: "w" },
+        { id: "mariana", name: "Mariana", role: "tenant", voice: "v", knows: "k", wants: "w" },
+      ],
+      present: ["jorge"],
+    };
+    const state = sceneFrom(two, "es", ports(new FakeLlm()));
+    expect(state.present).toEqual(["jorge"]);
+    expect(state.cast.channels.jorge).toHaveLength(1);
+    expect(state.cast.channels.mariana).toHaveLength(0);
+  });
+
+  it("means everyone when the brief does not say", () => {
+    const state = sceneFrom(brief, "es", ports(new FakeLlm()));
+    expect(state.present).toEqual(["agent"]);
+  });
+});

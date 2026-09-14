@@ -10,7 +10,7 @@
 // the entire latency story, since nothing here streams.
 
 import { truncateAtSentence, withinBudget } from "./brevity";
-import { admit, appendToChannel, CAST_CEILING, spawnBriefFor } from "./cast";
+import { admit, appendToChannel, CAST_CEILING, spawnBriefFor, withThePlayer } from "./cast";
 import { steerFor } from "./coverage";
 import type { DifficultyThresholds } from "./difficulty";
 import { DEFAULT_THRESHOLDS, tooHard } from "./difficulty";
@@ -268,13 +268,15 @@ async function glossLine(
  *  silent scene is the bug, and three characters all answering at once is a
  *  different one. */
 function defaultResponder(state: SceneState): CharacterId | null {
-  const cast = state.brief.cast.map((c) => c.id);
-  if (cast.length === 0) return null;
+  // Among those PRESENT. A learner alone on the third floor who says
+  // something is not answered by the superintendent in the lobby.
+  const here = state.present;
+  if (here.length === 0) return null;
   for (let i = state.transcript.length - 1; i >= 0; i -= 1) {
     const speaker = state.transcript[i].speaker;
-    if (cast.includes(speaker)) return speaker;
+    if (here.includes(speaker)) return speaker;
   }
-  return cast[0];
+  return here[0];
 }
 
 /** Parse a narrator reply and put it back in its lane.
@@ -313,7 +315,16 @@ function withArrivals(state: SceneState, arrivals: PersonaSheet[]): SceneState {
     ...state,
     brief: { ...state.brief, cast: [...state.brief.cast, ...entering] },
     cast: admit(state.cast, entering),
+    // Someone who has just walked in is, by definition, here.
+    present: [...state.present, ...entering.map((p) => p.id)],
   };
+}
+
+/** Apply the narrator's word on who is with the learner after this turn.
+ *  `null` is "unchanged". Ids are already filtered to the cast by the parser. */
+function withPresent(state: SceneState, present: CharacterId[] | null): SceneState {
+  if (present === null) return state;
+  return { ...state, present };
 }
 
 /** Resolve one learner turn. */
@@ -328,11 +339,17 @@ export async function resolveTurn(
   const failures = { failed: false };
   let state = input.state;
 
-  const emit = (l: TranscriptLine, toScene = true) => {
+  // Delivered to the learner and whoever is WITH them — not to the whole
+  // cast. A character left in the lobby does not hear the third floor. The
+  // recipients are written onto the line so a restored scene rebuilds the
+  // same channels rather than handing everyone everything.
+  const emit = (line0: TranscriptLine) => {
+    const channel = withThePlayer(state.present);
+    const l: TranscriptLine = { ...line0, heardBy: channel.participants };
     beats.push(l);
     state = {
       ...state,
-      cast: toScene ? appendToChannel(state.cast, { kind: "scene" }, l) : state.cast,
+      cast: appendToChannel(state.cast, channel, l),
       transcript: [...state.transcript, l],
     };
     onBeat?.(l);
@@ -387,6 +404,7 @@ export async function resolveTurn(
     narrationLangName: input.settings.narrationLangName,
     transcript: input.state.transcript,
     act,
+    present: state.present,
     intent,
     remaining,
   });
@@ -410,6 +428,7 @@ export async function resolveTurn(
     narration = parsed?.narration ?? "";
     goal = parsed?.goal ?? "open";
     state = withArrivals(state, parsed?.enter ?? []);
+    state = withPresent(state, parsed?.present ?? null);
     if (spoken) {
       fastLine = spoken.line;
       glossed[spoken.line.id] = spoken.gloss;
@@ -422,8 +441,10 @@ export async function resolveTurn(
     goal = parsed?.goal ?? "open";
     speakers = parsed?.speakers ?? [];
     // Before the narration is emitted, so an arrival witnesses the line that
-    // brings them on rather than starting from the turn after it.
+    // brings them on rather than starting from the turn after it — and so
+    // someone who just left does not.
     state = withArrivals(state, parsed?.enter ?? []);
+    state = withPresent(state, parsed?.present ?? null);
   }
 
   // A turn that produces nothing is a dead scene — but the cure depends on
@@ -445,6 +466,7 @@ export async function resolveTurn(
       goal = parsed.goal;
       speakers = parsed.speakers;
       state = withArrivals(state, parsed.enter);
+      state = withPresent(state, parsed.present);
     }
   }
 
@@ -457,6 +479,11 @@ export async function resolveTurn(
   //
   // `!fastLine` matters — on the single-character fast path somebody has
   // already answered, and firing this there would spawn them twice.
+  // Held to in code, whatever the narrator said: a speaker who is not with
+  // the learner cannot be heard. This is the line that used to let the
+  // superintendent answer from the lobby.
+  speakers = speakers.filter((id) => state.present.includes(id));
+
   const unanswered = act.mode === "speech" && act.text.trim() !== "";
   if (!fastLine && speakers.length === 0 && (unanswered || narration === "")) {
     const fallback = defaultResponder(state);

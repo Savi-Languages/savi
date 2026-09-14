@@ -39,6 +39,7 @@ function scene(cast: PersonaSheet[]): SceneState {
     cast: createCast(cast),
     transcript: [],
     coverage: { lexicon: ["maleta"], surfaced: {} },
+    present: cast.map((c) => c.id),
     turn: 0,
     outcome: null,
     startedAtMs: 0,
@@ -689,5 +690,80 @@ describe("diagnostics", () => {
     const r = await resolveTurn(input(llm, scene([persona("agent", "Lucía")]), "Hola"));
     expect(r.diagnostics[0].faults).toContain("named_actor");
     expect(r.diagnostics[0].retried).toBe(true);
+  });
+});
+
+describe("where people are", () => {
+  // The superintendent kept answering from the lobby after the learner had
+  // climbed to the third floor. Nothing tracked where anyone was: every line
+  // reached every character, and any character could answer any turn.
+  const two = () => scene([persona("jorge", "Jorge"), persona("mariana", "Mariana")]);
+
+  it("delivers a line only to whoever is with the learner", async () => {
+    const llm = new FakeLlm()
+      .on("narrator", JSON.stringify({ narration: "", speakers: ["jorge"], goal: "open" }))
+      .on("character", JSON.stringify({ say: "Sí.", gesture: "" }));
+    const st = { ...two(), present: ["jorge"] };
+    const r = await resolveTurn(input(llm, st, "el tubo se rompió"));
+    expect(r.state.cast.channels.jorge.some((l) => l.say.includes("rompió"))).toBe(true);
+    expect(r.state.cast.channels.mariana.some((l) => l.say.includes("rompió"))).toBe(false);
+    expect(r.beats[0].heardBy).toEqual([PLAYER, "jorge"]);
+  });
+
+  it("will not let someone who is elsewhere speak, whatever the narrator said", async () => {
+    const llm = new FakeLlm()
+      .on("narrator", JSON.stringify({ narration: "You climb to the third floor.", speakers: ["jorge"], present: [], goal: "open" }))
+      .on("character", JSON.stringify({ say: "¡Espera!", gesture: "" }));
+    const st = two();
+    const r = await resolveTurn(input(llm, st, "voy arriba", "action"));
+    expect(r.beats.some((b) => b.speaker === "jorge")).toBe(false);
+    expect(r.state.present).toEqual([]);
+    expect(llm.labels()).not.toContain("character:jorge");
+  });
+
+  it("does not conscript a default responder from another floor", async () => {
+    // Alone on the third floor, the learner says something. Nobody is there.
+    const llm = new FakeLlm()
+      .on("narrator", JSON.stringify({ narration: "Your voice echoes in the stairwell.", speakers: [], goal: "open" }));
+    const st = { ...two(), present: [] as string[] };
+    const r = await resolveTurn(input(llm, st, "¿Hola?"));
+    expect(r.beats.filter((b) => b.speaker !== PLAYER && b.speaker !== NARRATOR)).toEqual([]);
+  });
+
+  it("brings someone along when the narrator says so", async () => {
+    const llm = new FakeLlm()
+      .on("narrator", JSON.stringify({ narration: "Jorge follows you up.", speakers: ["jorge"], present: ["jorge"], goal: "open" }))
+      .on("character", JSON.stringify({ say: "Mira.", gesture: "" }));
+    const st = { ...two(), present: ["jorge", "mariana"] };
+    const r = await resolveTurn(input(llm, st, "subo", "action"));
+    expect(r.state.present).toEqual(["jorge"]);
+    expect(r.beats.some((b) => b.speaker === "jorge")).toBe(true);
+    // The narration reached Jorge and not Mariana, who stayed.
+    const narration = r.beats.find((b) => b.speaker === NARRATOR)!;
+    expect(narration.heardBy).toEqual([PLAYER, "jorge"]);
+  });
+
+  it("leaves presence alone when the narrator does not mention it", async () => {
+    const llm = new FakeLlm()
+      .on("narrator", JSON.stringify({ narration: "", speakers: ["jorge"], goal: "open" }))
+      .on("character", JSON.stringify({ say: "Sí.", gesture: "" }));
+    const st = { ...two(), present: ["jorge"] };
+    const r = await resolveTurn(input(llm, st, "hola"));
+    expect(r.state.present).toEqual(["jorge"]);
+  });
+
+  it("takes the one-hop path when one person is HERE, however many are in the cast", () => {
+    const st = { ...two(), present: ["jorge"] };
+    expect(planTurnCalls(st, { mode: "speech", text: "hola" }).stages[0].kind).toBe("narrator+character");
+  });
+
+  it("tells the narrator who is with the learner and who is elsewhere", async () => {
+    const llm = new FakeLlm()
+      .on("narrator", narratorOk)
+      .on("character", JSON.stringify({ say: "Sí.", gesture: "" }));
+    await resolveTurn(input(llm, { ...two(), present: ["jorge"] }, "hola"));
+    const prompt = llm.promptsFor("narrator").join();
+    expect(prompt).toMatch(/With the player right now: Jorge \(jorge\)/);
+    expect(prompt).toMatch(/Elsewhere: Mariana \(mariana\)/);
   });
 });

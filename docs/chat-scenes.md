@@ -70,7 +70,25 @@ Two structural checks back it up. **A gesture that names its own actor anywhere*
 
 **Each character call leaves a record** (`TurnDiagnostic`, saved on the turn part): register size offered, shape faults, whether the retry won, whether the difficulty gate fired and whether its rewrite was kept, and which lexicon lemmas the line finally carried. Counts and flags, never text. It exists because a stored transcript cannot say *why* a line carried no words — the model declined them, or the gate rewrote a line that had them — and those need opposite fixes.
 
-## 2. Characters know only what they heard
+## 2. Characters know only what they heard — and only if they were there
+
+**Presence (0.66.0).** Observed in *The Flooded Apartment*: the learner climbed to the third floor and the superintendent went on answering from the lobby — *"¡Espera! Cierra el agua…"*, gesture *"glances back up at the cascading water"*. Nothing tracked where anyone was. Every line went to every character on the `scene` channel, and any character could be named as a speaker on any turn.
+
+`SceneState.present` is who is with the learner right now. The **narrator** is the only component that knows where people are, so it says: its reply carries `present` — everyone with the learner *after* this turn — and the prompt tells it who is here and who is elsewhere at the start of each turn. The **planner** says who is there at the opening (`brief.present`), so a cast member written to arrive later is in the cast and not in the room. Then the code holds the narrator to it:
+
+- every line is delivered on `withThePlayer(present)` — the learner and whoever is with them — never scene-wide; the recipients are written onto the line (`heardBy`) so a restored scene rebuilds the same channels
+- a speaker who is not present is dropped after parsing, whatever the narrator said
+- the default responder is chosen among the present; a learner alone in a stairwell is answered by nobody
+- an arrival is present by definition; a re-plan leaves people where they are
+- the one-hop fast path counts who is *here*, not the cast — a three-person scene with one person in the room is a one-person exchange
+
+A character who stayed behind has a gap in their log where the third floor happened. That is `KNOWLEDGE_RULE` doing its job with a channel that finally means something: the private-channel machinery in `cast.ts` was built for exactly this and had never been used.
+
+**The empty pool.** The same scene's lexicon was `["burst", "pipe", "water", …]` — English. It had been planned before the review session loaded, from a pool of `[]`, and `parseSceneBrief` treated an empty pool as *no* pool and passed the words through. Twenty-one lemmas no Spanish gloss could match; a counter at 0 for the life of the scene. Now an empty pool resolves every word to nothing, the planner is told not to invent any, and **Begin is disabled until the words have loaded**.
+
+The diagnostics from that scene also settled the Fever question: nine character calls, the difficulty gate fired once. The low word rate there was scene design, not the gate.
+
+### Characters know only what they heard
 
 Straight from the aviation-sim pattern, and the thing most likely to fail. Each speaking character is a **separate LLM call** briefed with its persona sheet and its own verbatim transcript — nothing else. A model holding every character's lines in one context has no way to *unknow* them, so prose discipline ("remember, Maria wasn't there") is exactly what leaks.
 

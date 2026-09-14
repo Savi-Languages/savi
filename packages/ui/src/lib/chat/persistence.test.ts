@@ -28,6 +28,7 @@ const scene: SceneState = {
     { id: "l2", speaker: PLAYER, say: "Aquí tiene", did: "", atMs: 20 },
   ],
   coverage: { lexicon: ["maleta", "facturar"], surfaced: { maleta: "player" } },
+  present: ["agent", "officer"],
   turn: 3,
   outcome: null,
   startedAtMs: 5,
@@ -220,5 +221,28 @@ describe("a scene that was extended", () => {
 
     const restored = fromSaveBody(toSaveBody(afterExtension, {}, null), [part0])!;
     expect(restored.scene.transcript.map((l) => l.id)).toEqual(["l0", "l1", "l2"]);
+  });
+});
+
+describe("where people were", () => {
+  it("rebuilds each character's channel from who actually heard each line", () => {
+    // Before presence, a restored scene handed every character every line.
+    const heardByAgent = { id: "l3", speaker: PLAYER, say: "solo para el agente", did: "", atMs: 30, heardBy: [PLAYER, "agent"] };
+    const part = toTurnBody({ ...scene, present: ["agent"] }, 3, [heardByAgent], {}, null).part;
+    const restored = fromSaveBody(toSaveBody(scene, {}, null), [part])!;
+    expect(restored.scene.cast.channels.agent.some((l) => l.id === "l3")).toBe(true);
+    expect(restored.scene.cast.channels.officer.some((l) => l.id === "l3")).toBe(false);
+  });
+
+  it("reopens with people where they were at the last save", () => {
+    const part = toTurnBody({ ...scene, present: ["officer"] }, 3, [], {}, null).part;
+    expect(fromSaveBody(toSaveBody(scene, {}, null), [part])!.scene.present).toEqual(["officer"]);
+  });
+
+  it("treats a scene saved before presence existed as everyone present, hearing everything", () => {
+    const old = { lines: [{ id: "l9", speaker: PLAYER, say: "x", did: "", atMs: 9 }], surfaced: {}, glossed: {} };
+    const restored = fromSaveBody(toSaveBody(scene, {}, null), [old])!;
+    expect(restored.scene.present.sort()).toEqual(["agent", "officer"]);
+    expect(restored.scene.cast.channels.officer.some((l) => l.id === "l9")).toBe(true);
   });
 });

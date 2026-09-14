@@ -26,9 +26,11 @@ export interface TurnPlan {
   reason: string;
 }
 
-/** The NPCs in the scene (everyone but the learner). */
+/** The NPCs with the learner right now. Not the whole cast: a three-person
+ *  scene with one person in the room is a one-person exchange, and takes the
+ *  one-hop path. */
 export function npcIds(state: SceneState): CharacterId[] {
-  return state.brief.cast.map((c) => c.id);
+  return state.present;
 }
 
 /**

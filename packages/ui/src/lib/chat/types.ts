@@ -68,6 +68,10 @@ export interface SceneBrief {
   lexicon: string[];
   /** The opening situation handed to the learner. */
   opening: string;
+  /** Who is with the learner as the scene opens. A cast member the planner
+   *  wrote to arrive later ("Mariana rushes in from the stairwell") is in the
+   *  cast and not here. Absent means everyone. */
+  present?: CharacterId[];
 }
 
 export type Speaker = CharacterId;
@@ -80,6 +84,11 @@ export interface TranscriptLine {
   /** Stage direction — what was done, or what the narrator reports. Rendered
    *  in the native language unless the learner turned that off. */
   did: string;
+  /** Who this line reached — the learner and whoever was with them. Recorded
+   *  so a restored scene rebuilds the same channels a live one had, rather
+   *  than handing every character every line. Absent on lines saved before
+   *  presence existed, which read as everyone. */
+  heardBy?: CharacterId[];
   /** Whether `did` happened BEFORE `say` rather than after it.
    *
    *  Order is not decoration: a clerk who checks the schedule and then quotes
@@ -144,6 +153,12 @@ export interface SceneState {
   cast: Cast;
   transcript: TranscriptLine[];
   coverage: Coverage;
+  /** Who is with the learner right now — the characters who hear what is
+   *  said and can answer. The narrator moves people in and out; a character
+   *  left on the ground floor when the learner climbs to the third does not
+   *  hear the third floor and cannot speak from it. That is the failure this
+   *  exists for: the superintendent kept talking from the lobby. */
+  present: CharacterId[];
   /** Completed learner turns. */
   turn: number;
   /** The turn at which the CURRENT brief was adopted.

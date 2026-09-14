@@ -229,3 +229,34 @@ describe("the lexicon", () => {
     expect(parseSceneBrief(brief, pool)!.lexicon).toEqual([]);
   });
 });
+
+describe("an empty pool", () => {
+  it("resolves every word to nothing — an empty pool is not no pool", () => {
+    // Observed: a scene begun before the review session loaded was planned
+    // from `[]`, the planner wrote "burst", "pipe", "water", and they went
+    // through unchecked because empty was treated as absent.
+    const out = parseSceneBrief(
+      { ...brief, beats: [{ intent: "i", pull: ["burst", "pipe"] }], lexicon: ["water"] },
+      [],
+    )!;
+    expect(out.targets).toEqual([]);
+    expect(out.lexicon).toEqual([]);
+    expect(out.beats[0].pull).toEqual([]);
+  });
+
+  it("tells the planner not to invent words", () => {
+    const text = buildPlannerPrompt({ ...input, pool: [] }).messages.map((m) => m.content).join("\n");
+    expect(text).toMatch(/No words are due/);
+    expect(text).toMatch(/Do not invent words/);
+  });
+});
+
+describe("who is there at the opening", () => {
+  it("reads the planner's list, restricted to the cast", () => {
+    const out = parseSceneBrief({ ...brief, present: ["agent", "Ghost"] }, pool)!;
+    expect(out.present).toEqual(["agent"]);
+  });
+  it("is absent when the planner did not say", () => {
+    expect(parseSceneBrief(brief, pool)!.present).toBeUndefined();
+  });
+});

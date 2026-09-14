@@ -12,9 +12,10 @@
 // kind that hide.
 
 import { appendToChannel, createCast } from "./cast";
+import { openingPresence } from "./scene";
 import type { GlossWord } from "../types";
 import type { TurnDiagnostic } from "./beat";
-import type { Outcome, PersonaSheet, SceneBrief, SceneState, TranscriptLine } from "./types";
+import type { CharacterId, Outcome, PersonaSheet, SceneBrief, SceneState, TranscriptLine } from "./types";
 
 /** The part of a scene that is written once and rewritten only on a re-plan. */
 export interface TranscriptHead {
@@ -50,6 +51,8 @@ export interface TranscriptPart {
    *  Counts and flags, never text. Stored so a scene that lands few words
    *  can say whether the model declined them or the gate removed them. */
   diagnostics?: TurnDiagnostic[];
+  /** Who was with the learner at the end of this turn. */
+  present?: CharacterId[];
 }
 
 export interface SaveBody {
@@ -123,7 +126,14 @@ export function toTurnBody(
 ): TurnBody {
   return {
     seq,
-    part: { lines, surfaced: scene.coverage.surfaced, glossed, cast: scene.brief.cast, diagnostics },
+    part: {
+      lines,
+      surfaced: scene.coverage.surfaced,
+      glossed,
+      cast: scene.brief.cast,
+      diagnostics,
+      present: scene.present,
+    },
     coveredLemmas: Object.keys(scene.coverage.surfaced),
     turnCount: scene.turn,
     outcome: scene.outcome,
@@ -195,11 +205,21 @@ export function fromSaveBody(
   const fullBrief = { ...brief, cast: people };
 
   // Replay through the ONE transcript writer, so a restored scene's isolation
-  // is built by the same code as a live one's.
+  // is built by the same code as a live one's. A line that recorded who
+  // heard it goes to exactly them; one from before presence existed goes to
+  // everyone, which is what it did at the time.
   let cast = createCast(fullBrief.cast);
   for (const line of lines) {
-    cast = appendToChannel(cast, { kind: "scene" }, line);
+    const channel = line.heardBy
+      ? { kind: "private" as const, participants: line.heardBy }
+      : { kind: "scene" as const };
+    cast = appendToChannel(cast, channel, line);
   }
+  // Where everyone was when the scene was last saved.
+  const lastPresent = [...usable].reverse().find((p) => Array.isArray(p.present))?.present;
+  const present = (lastPresent ?? openingPresence(fullBrief)).filter((id) =>
+    fullBrief.cast.some((c) => c.id === id),
+  );
 
   return {
     scene: {
@@ -209,6 +229,7 @@ export function fromSaveBody(
       cast,
       transcript: lines,
       coverage: { lexicon: body.targetLemmas ?? [], surfaced: mergedSurfaced },
+      present,
       turn: body.turnCount ?? 0,
       planFrom: body.transcript.planFrom ?? 0,
       outcome: body.outcome ?? null,

@@ -24,6 +24,7 @@ const prompt = (act: LearnerAct) =>
     narrationLangName: "English",
     transcript: [],
     act,
+    present: brief.cast.map((c) => c.id),
     intent: null,
     remaining: [],
   })
@@ -80,6 +81,7 @@ describe("repairNarration", () => {
     narration,
     speakers,
     enter: [],
+    present: null,
     goal: "open" as const,
   });
 
@@ -179,6 +181,7 @@ describe("the cacheable prefix", () => {
     targetLangName: "Spanish",
     narrationLangName: "English",
     transcript: [],
+    present: brief.cast.map((c) => c.id),
     intent: null,
     remaining: [],
   };

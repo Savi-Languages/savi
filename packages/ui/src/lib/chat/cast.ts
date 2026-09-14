@@ -26,9 +26,17 @@ export function createCast(personas: PersonaSheet[]): Cast {
   return cast;
 }
 
-/** Everyone who can currently witness a scene-level line. */
+/** Everyone with a channel — the whole cast plus the learner. A line on the
+ *  `scene` channel reaches all of them; whether that is right depends on
+ *  whether they are all in the room, which is what `withThePlayer` is for. */
 export function present(cast: Cast): CharacterId[] {
   return Object.keys(cast.channels);
+}
+
+/** The channel a line spoken in the learner's presence goes on: the learner
+ *  and whoever is with them. Everybody else is somewhere else. */
+export function withThePlayer(here: readonly CharacterId[]): Extract<Channel, { kind: "private" }> {
+  return { kind: "private", participants: [PLAYER, ...here] };
 }
 
 /** Deliver one line, appending it verbatim to exactly its recipients.

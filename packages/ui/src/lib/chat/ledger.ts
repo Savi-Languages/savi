@@ -17,9 +17,10 @@
 // parenthetical, and that the block is framed as what is true rather than as
 // something that was said. Both survive here.
 //
-// PUBLIC by construction: built from the SPAWNED character's channel, which is
-// what they personally witnessed. If private channels are ever used, this
-// keeps honouring them for free.
+// Built from the SPAWNED character's channel, which is what they personally
+// witnessed — and since presence (0.66.0) that is a real subset: a line said
+// on the third floor never reached the character in the lobby, and their log
+// has a gap where it happened.
 
 import { toCharacterPerspective } from "./prompt/person";
 import type { PersonaSheet, TranscriptLine } from "./types";
