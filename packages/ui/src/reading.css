@@ -487,6 +487,7 @@ button.reading-primary,
   border-bottom: 1px solid var(--border, #2a313c);
 }
 .reading-dialog:not(.reading-dialog-sheet) .reading-dialog-body {
+  display: block;
   padding: 0 24px 24px;
 }
 .reading-dialog::backdrop {
@@ -1417,3 +1418,17 @@ button.reading-primary,
   gap: 8px;
 }
 .reading-cache-status button { font-size: 12px; min-height: 36px; padding: 6px 10px; }
+
+/* Exact text selection stays usable with touch, keyboard and long passages. */
+.reading-character-grid { display:flex; flex-wrap:wrap; gap:4px; margin:12px 0; }
+.reading-character-grid button { min-width:36px; min-height:44px; padding:6px; font-size:20px; }
+.reading-dialog .reading-character-grid button[aria-pressed="true"] { background:var(--accent, #4cc2ff); color:var(--accent-ink, #06222e); }
+.reading-selection-pages { display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:12px; }
+.reading-selection-preview { overflow-wrap:anywhere; }
+
+.reading-export-card { padding:14px 0; border-bottom:1px solid var(--border, #2b333d); overflow-wrap:anywhere; }
+.reading-export-card p { margin:8px 0; }
+.reading-export-actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
+.reading-export-queue > small { display:block; margin-top:16px; }
+
+.reading-queue-notice { margin:4px 16px; padding:8px 12px; font-size:12px; text-align:left; }

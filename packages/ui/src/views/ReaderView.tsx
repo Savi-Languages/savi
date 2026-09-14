@@ -16,6 +16,8 @@ import { ReadingRepository, readingAccountScope } from "../lib/readingRepository
 import { ReadingStudyCache } from "../lib/readingStudyCache";
 import { readingCardAudio } from "../lib/readingCardAudio";
 import { offlineReadingDictionary } from "../lib/offlineReadingDictionary";
+import ReadingExportQueue from "./ReadingExportQueue";
+import ReadingTextSelection from "./ReadingTextSelection";
 import ReadingOfflineDictionary from "./ReadingOfflineDictionary";
 import { readingExpression } from "../lib/readingExpression";
 import {
@@ -40,7 +42,7 @@ import type { DictResponse } from "../lib/types";
 import { PlaybackElement } from "../lib/playbackElement";
 import { holdSelfAudio } from "../lib/selfAudio";
 import { api, daemonApi } from "../lib/instances";
-import { ReadingAnkiQueue, readingClip } from "../lib/readingLocalTools";
+import { readingClip } from "../lib/readingLocalTools";
 import type { ReadingPreferences } from "../lib/readingPreferences";
 import { loadReadingAudio, uploadReadingAudio } from "../lib/readingAudio";
 import { useAudioSync } from "../lib/audioSyncSettings";
@@ -166,6 +168,7 @@ export function ReaderSession({
     }),
     [follow, setFollow] = useState(true),
     [settings, setSettings] = useState(false),
+    [exportQueue, setExportQueue] = useState(false),
     [contents, setContents] = useState(false);
   const [selection, setSelection] = useState<{
       index: number;
@@ -679,6 +682,7 @@ export function ReaderSession({
           {syncing ? "Syncing…" : pending ? "Sync pending" : "Synced"}
         </button>
       </div>
+      {!hasAnkiFileExport() && <ReadingExportQueue repository={repository} onOpen={() => setExportQueue(true)} />}
       {(error || preferenceStatus) && (
         <div role="alert" className="reading-error">
           {error || preferenceStatus}
@@ -997,6 +1001,11 @@ export function ReaderSession({
           onSaved={setNotice}
         />
       )}
+      {exportQueue && (
+        <ReadingDialog title="Anki exports" onClose={() => setExportQueue(false)}>
+          <ReadingExportQueue repository={repository} />
+        </ReadingDialog>
+      )}
       {settings && (
         <ReadingDialog
           title="Reader settings"
@@ -1090,21 +1099,7 @@ export function ReaderSession({
                   again if the share sheet was closed.
                 </p>
               ) : (
-                <>
-                  <button
-                    onClick={() =>
-                      void run(async () => {
-                        await new ReadingAnkiQueue(repository).retryAll();
-                        setNotice("Pending Anki exports completed.");
-                      }, setSettingsError)
-                    }
-                  >
-                    Retry pending exports
-                  </button>
-                  <small>
-                    Exports stay on this device until AnkiConnect is available.
-                  </small>
-                </>
+                <ReadingExportQueue repository={repository} />
               )}
             </div>
             <div className="reading-settings-section">
@@ -1289,6 +1284,13 @@ function ReadingDictionary({
     return tokens.map(word => { const start = offset; offset += word.text.length; return start; });
   }, [tokens]);
   const selectionStart = token?.textOffset ?? (token ? sentence.text.indexOf(token.text) : -1);
+  const quoteText = (word: ReadingToken, i: number) => {
+    if (!token) return word.text;
+    const from = Math.max(0, selectionStart - tokenOffsets[i]);
+    const to = Math.min(word.text.length, selectionStart + token.text.length - tokenOffsets[i]);
+    if (to <= from) return word.text;
+    return <>{word.text.slice(0, from)}<span className="reading-selected-word">{word.text.slice(from, to)}</span>{word.text.slice(to)}</>;
+  };
   const [includeAudio, setIncludeAudio] = useState(!!player && !!cardAudio);
   const studyCache = useMemo(
     () => new ReadingStudyCache(repository),
@@ -1447,14 +1449,14 @@ function ReadingDictionary({
             word.lemma ? (
               <button
                 key={i}
-                className={`reading-word ${token && tokenOffsets[i] >= selectionStart && tokenOffsets[i] + word.text.length <= selectionStart + token.text.length ? "reading-selected-word" : ""}`}
+                className="reading-word"
                 aria-label={`${word.text}${word.reading ? ` (${word.reading})` : ""}: look up`}
                 onClick={() => onSelect({ ...word, textOffset: tokenOffsets[i] })}
               >
-                {word.text}
+                {quoteText(word, i)}
               </button>
             ) : (
-              <span key={i}>{word.text}</span>
+              <span key={i}>{quoteText(word, i)}</span>
             ),
           )}
         </p>
@@ -1464,6 +1466,7 @@ function ReadingDictionary({
             <button onClick={() => onSelect({ ...token.expressionBase!, exactLookup: true })}>Look up only {token.expressionBase.text}</button>
           </p>
         )}
+        <ReadingTextSelection text={sentence.text} lang={doc.lang} tokens={tokens} token={token} onSelect={onSelect} />
         {!!item.context?.length && (
           <details>
             <summary>Preceding context</summary>

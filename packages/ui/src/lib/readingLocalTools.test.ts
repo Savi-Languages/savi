@@ -13,7 +13,7 @@ it("encodes bounded original PCM samples as a playable mono WAV", () => {
 });
 
 it("keeps concurrent exports and treats a different destination deck as a new export", async () => {
-  const { ReadingRepository } = await import("./readingRepository");
+  const { ReadingRepository, readingAccountScope } = await import("./readingRepository");
   const { ReadingAnkiQueue } = await import("./readingLocalTools");
   const { readingReviewItem } = await import("./readingStudy");
   const { readingSample } = await import("./readingSample");
@@ -25,7 +25,9 @@ it("keeps concurrent exports and treats a different destination deck as a new ex
     },
     all: async <T>() => [] as T[],
   };
-  const queue = new ReadingAnkiQueue(new ReadingRepository("queue", cache));
+  const { api } = await import("./instances");
+  api.setToken("dev:queue-test");
+  const queue = new ReadingAnkiQueue(new ReadingRepository(readingAccountScope(), cache));
   const item = readingReviewItem(readingSample(), 0, {
     text: "雨",
     lemma: "雨",
