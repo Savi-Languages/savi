@@ -27,7 +27,7 @@
 			<string>com.savilanguages.mobile.auth</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>savi</string>
+				<string>$(SAVI_URL_SCHEME)</string>
 			</array>
 		</dict>
 	</array>

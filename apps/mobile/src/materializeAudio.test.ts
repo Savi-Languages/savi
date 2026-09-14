@@ -67,9 +67,15 @@ it("removes incomplete media when a source is replaced during import", async () 
   expect(mocks.remove).toHaveBeenCalledTimes(1);
   vi.unstubAllGlobals();
 });
-it('bypasses native HTTP for a WebView-owned blob URL',async()=>{
- const native=vi.fn().mockRejectedValue(Error('unsupported blob protocol'));
- const browser=vi.fn().mockResolvedValue(new Response(new Blob(['test'])));
- vi.stubGlobal('fetch',native);vi.stubGlobal('CapacitorWebFetch',browser);
- const source=await materializeAudio('blob:local');expect(native).not.toHaveBeenCalled();expect(browser).toHaveBeenCalledWith('blob:local');await source.dispose();vi.unstubAllGlobals();
+it("bypasses native HTTP for a WebView-owned blob URL", async () => {
+  const native = vi.fn().mockRejectedValue(Error("unsupported blob protocol"));
+  const browser = vi.fn().mockResolvedValue(new Response(new Blob(["test"])));
+  vi.stubGlobal("fetch", native);
+  vi.stubGlobal("CapacitorWebFetch", browser);
+  const source = await materializeAudio("blob:local");
+  expect(native).not.toHaveBeenCalled();
+  expect(browser).toHaveBeenCalledWith("blob:local");
+  expect(browser.mock.contexts[0]).toBe(globalThis);
+  await source.dispose();
+  vi.unstubAllGlobals();
 });

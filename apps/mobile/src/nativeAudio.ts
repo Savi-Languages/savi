@@ -45,10 +45,15 @@ class NativeAudio extends EventTarget {
   ended = false;
   readyState = 0;
   error: { code: number; message: string } | null = null;
+  diagnostic = "";
   private everPlayed = false;
   private listener: Promise<PluginListenerHandle>;
   private generation = 0;
   private loading = Promise.resolve();
+  private readiness = Promise.resolve();
+  private resolveReady: (() => void) | null = null;
+  private rejectReady: ((error: Error) => void) | null = null;
+  private playIntent = 0;
   constructor(src: string, options: AudioOptions = {}) {
     super();
     this.src = src;
@@ -87,11 +92,16 @@ class NativeAudio extends EventTarget {
     this.ended = s.ended;
     this.readyState = s.ready ? 4 : 0;
     if (s.error) {
+      this.diagnostic = s.error;
+      this.rejectReady?.(new Error(s.error));
       this.error = { code: 3, message: s.error };
       this.dispatchEvent(new Event("error"));
       return;
     }
-    if (!wasReady && s.ready) this.dispatchEvent(new Event("loadedmetadata"));
+    if (!wasReady && s.ready) {
+      this.resolveReady?.();
+      this.dispatchEvent(new Event("loadedmetadata"));
+    }
     if (wasPaused && s.playing) {
       this.everPlayed = true;
       this.dispatchEvent(new Event("play"));
@@ -104,12 +114,20 @@ class NativeAudio extends EventTarget {
   private materialized: { dispose(): Promise<void> } | null = null;
   load() {
     const gen = ++this.generation;
+    this.playIntent++;
+    this.rejectReady?.(new Error("Playback source changed"));
+    this.readiness = new Promise<void>((resolve, reject) => {
+      this.resolveReady = resolve;
+      this.rejectReady = reject;
+    });
+    void this.readiness.catch(() => {});
     const oldId = this.id,
       oldFile = this.materialized;
     this.materialized = null;
     if (!this.src) {
       void player.stop({ id: this.id });
-      void this.listener.then((h) => h.remove());
+      this.rejectReady?.(new Error("No recording selected"));
+      void oldFile?.dispose();
       return;
     }
     this.id = crypto.randomUUID();
@@ -140,26 +158,37 @@ class NativeAudio extends EventTarget {
         if (this.sleepDeadline !== null)
           await player.sleep({ id: this.id, deadline: this.sleepDeadline });
       })
-      .catch(() => {
+      .catch((error) => {
         if (gen === this.generation) {
+          this.diagnostic =
+            (error as { message?: string })?.message ?? String(error);
           this.error = { code: 3, message: "Recording could not load" };
+          this.rejectReady?.(new Error(this.error.message));
           this.dispatchEvent(new Event("error"));
         }
       });
   }
   async play() {
+    if (this.generation === 0 && this.src) this.load();
+    const generation = this.generation,
+      intent = this.playIntent;
     await this.loading;
     if (this.error) throw Error(this.error.message);
+    await this.readiness;
+    if (generation !== this.generation || intent !== this.playIntent)
+      throw Error("Playback was cancelled");
     await player.play({ id: this.id });
   }
   dispose() {
     this.generation++;
+    this.playIntent++;
+    this.rejectReady?.(new Error("Playback was closed"));
     const file = this.materialized;
     this.materialized = null;
     void player
       .stop({ id: this.id })
       .then(() => file?.dispose())
-      .catch(() => {});
+      .catch((error) => {});
     void this.listener.then((h) => h.remove());
   }
   setPlaybackBoundary(endMs: number | null) {
@@ -171,6 +200,7 @@ class NativeAudio extends EventTarget {
     void player.sleep({ id: this.id, deadline: epochMs ?? -1 }).catch(() => {});
   }
   pause() {
+    this.playIntent++;
     void player.pause({ id: this.id }).catch(() => {});
   }
   removeAttribute(name: string) {
