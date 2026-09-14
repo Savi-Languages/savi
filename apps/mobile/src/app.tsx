@@ -1,3 +1,4 @@
+import NativeAnkiImportDialog from "./NativeAnkiImportDialog";
 import {configureAnkiKnowledgeReader} from "../../../packages/ui/src/lib/ankiKnowledge";
 import {nativeAnkiEvidence} from "./nativeAnkiEvidence";
 configureAnkiKnowledgeReader(nativeAnkiEvidence);
@@ -109,14 +110,15 @@ function AccountApp({
       </div>
     );
   if (!ready) return <div className="auth">Opening your library…</div>;
-  return (
+  return (<>
+    <NativeAnkiImportDialog owner={owner}/>
     <SaviApp
       mobile
       mobileCapture={captureAvailable?<NativeCapturePanel owner={owner}/>:undefined}
       onSignOut={signOut}
       openExternal={(url) => void Browser.open({ url })}
     />
-  );
+  </>);
 }
 function MobileApp() {
   const [offline, setOffline] = useState(!navigator.onLine);

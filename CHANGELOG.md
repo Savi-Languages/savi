@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.69.0
+
+- Import full Anki collection exports on iOS, preview their original evidence date and confirm before analyzing study text and syncing compact evidence. Read both modern and legacy packages locally without changing cards or uploading the collection.
+- Keep Reading dialogs open when the native file chooser is cancelled.
+
 ## 0.68.0
 
 - Refresh Japanese Anki study evidence directly from AnkiDroid after explicit access, preserving card contents and scheduling. Analyze cleaned study text and sync bounded evidence through existing cloud services.
