@@ -13,6 +13,8 @@ import { exportFile } from "../lib/fileExport";
 import { hasAnkiFileExport } from "../lib/ankiFileExport";
 import { exportReadingAnki } from "../lib/readingAnkiExport";
 import { ReadingRepository } from "../lib/readingRepository";
+import { ReadingStudyCache } from "../lib/readingStudyCache";
+import { readingCardAudio } from "../lib/readingCardAudio";
 import {
   activeReadingIndex,
   type ReadingProgress,
@@ -1277,9 +1279,15 @@ function ReadingDictionary({
       () => readingReviewItem(doc, index, token),
       [doc, index, token],
     );
-  const [includeAudio, setIncludeAudio] = useState(
-    !!player && sentence.startMs !== undefined,
+  const cardAudio = readingCardAudio(sentence, token, preferences.cardType);
+  const [includeAudio, setIncludeAudio] = useState(!!player && !!cardAudio);
+  const studyCache = useMemo(
+    () => new ReadingStudyCache(repository),
+    [repository],
   );
+  const [dictionarySaved, setDictionarySaved] = useState(false);
+  const [translationSaved, setTranslationSaved] = useState(false);
+  const [showTranslation, setShowTranslation] = useState(true);
   const [error, setError] = useState(""),
     [success, setSuccess] = useState(""),
     [showDetails, setShowDetails] = useState(false),
@@ -1292,24 +1300,52 @@ function ReadingDictionary({
     let alive = true;
     setDictionaryError("");
     setDictionary(null);
-    if (token)
-      readingStudyApi()
-        .getDict(doc.lang, token.lemma ?? token.text)
-        .then((r) => {
-          if (alive) setDictionary(r);
-        })
-        .catch((error) => {
-          if (alive)
-            setDictionaryError(
-              error instanceof Error
-                ? error.message
-                : "Check your connection and retry.",
-            );
-        });
+    setDictionarySaved(false);
+    if (token) {
+      const word = token.lemma ?? token.text;
+      void (async () => {
+        const cached = await studyCache.dictionary(doc.lang, word);
+        if (!alive) return;
+        if (cached) {
+          setDictionary(cached);
+          setDictionarySaved(true);
+          if (!lookupRevision) return;
+        }
+        const result = await readingStudyApi().getDict(doc.lang, word);
+        const saved = await studyCache.saveDictionary(doc.lang, word, result);
+        if (alive) {
+          setDictionary(result);
+          setDictionarySaved(saved);
+        }
+      })().catch((error) => {
+        if (alive)
+          setDictionaryError(
+            error instanceof Error
+              ? error.message
+              : "Check your connection and retry.",
+          );
+      });
+    }
     return () => {
       alive = false;
     };
-  }, [doc.lang, token, lookupRevision]);
+  }, [doc.lang, token, lookupRevision, studyCache]);
+  useEffect(() => {
+    let alive = true;
+    setTranslation("");
+    setTranslationSaved(false);
+    setShowTranslation(true);
+    void studyCache.translation(doc.lang, "en", sentence.text)
+      .then((saved) => {
+        if (alive && saved) {
+          setTranslation(saved);
+          setTranslationSaved(true);
+        }
+      }).catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [studyCache, doc.lang, sentence.text]);
   async function run(task: () => Promise<unknown>) {
     if (busy) return;
     setBusy(true);
@@ -1404,10 +1440,16 @@ function ReadingDictionary({
             ))}
           </details>
         )}
-        {translation && <p>{translation}</p>}
+        {translation && showTranslation && (
+          <section className="reading-translation" aria-label="Sentence translation">
+            <p lang="en">{translation}</p>
+            <p className="reading-small">{translationSaved ? "Translation saved on this device" : "Translation available for this session"}</p>
+          </section>
+        )}
         {dictionaryError && (
           <p role="alert" className="reading-error">
-            Dictionary unavailable. {dictionaryError}{" "}
+            {dictionarySaved ? "Could not refresh. Your saved definition is still available." : "Dictionary unavailable."}{" "}
+            {dictionaryError}{" "}
             <button onClick={() => setLookupRevision((n) => n + 1)}>
               Retry dictionary
             </button>
@@ -1444,6 +1486,12 @@ function ReadingDictionary({
             ))}
           </section>
         ))}
+        {dictionarySaved && (
+          <div className="reading-cache-status reading-small">
+            <span>Definition saved for offline use</span>
+            <button disabled={busy} onClick={() => setLookupRevision((n) => n + 1)}>Refresh definition</button>
+          </div>
+        )}
         {dictionary?.metadata && (
           <div className="reading-dictionary-metadata reading-small">
             {dictionary.metadata.common && <p>Common word · JMdict</p>}
@@ -1496,15 +1544,21 @@ function ReadingDictionary({
           <button
             disabled={busy}
             onClick={() =>
-              void run(async () =>
-                setTranslation(
-                  (await api.translate(sentence.text, "en", doc.lang)).text,
-                ),
-              )
+              void run(async () => {
+                const result = await api.translate(sentence.text, "en", doc.lang);
+                if (!result.text.trim()) throw Error("No translation returned. Try again.");
+                const saved = await studyCache.saveTranslation(
+                  doc.lang, "en", sentence.text, result.text,
+                );
+                setTranslation(result.text);
+                setTranslationSaved(saved);
+                setShowTranslation(true);
+              })
             }
           >
-            {translation ? "Translate again" : "Translate sentence"}
+            {translation ? "Update translation" : "Translate sentence"}
           </button>
+          {translation && <button onClick={() => setShowTranslation((show) => !show)}>{showTranslation ? "Hide translation" : "Show translation"}</button>}
         </div>
         {token && (
           <>
@@ -1514,6 +1568,7 @@ function ReadingDictionary({
                 <label>
                   Card front
                   <select
+                    aria-label="Card front"
                     value={preferences.cardType}
                     onChange={(e) =>
                       onPreferences({
@@ -1539,12 +1594,15 @@ function ReadingDictionary({
               <label className="reading-inline-label">
                 <input
                   type="checkbox"
-                  checked={includeAudio}
-                  disabled={!player || sentence.startMs === undefined}
+                  checked={includeAudio && !!cardAudio}
+                  disabled={!player || !cardAudio}
                   onChange={(e) => setIncludeAudio(e.target.checked)}
                 />
-                <span>Original sentence audio on the back</span>
+                <span>Original {cardAudio?.kind ?? "sentence"} audio on the back</span>
               </label>
+              {preferences.cardType === "word" && cardAudio?.kind === "sentence" && (
+                <p className="reading-small">Word timing is unavailable. The audio option uses the original sentence.</p>
+              )}
               <button
                 disabled={
                   busy || (!daemonApi.hasBaseUrl && !hasAnkiFileExport())
@@ -1552,7 +1610,7 @@ function ReadingDictionary({
                 onClick={() =>
                   void run(async () => {
                     let clip: string | undefined;
-                    if (includeAudio) {
+                    if (includeAudio && cardAudio) {
                       const blob = await repository.audio(doc.id);
                       if (!blob)
                         throw Error(
@@ -1560,8 +1618,8 @@ function ReadingDictionary({
                         );
                       clip = await readingClip(
                         blob,
-                        sentence.startMs!,
-                        sentence.endMs!,
+                        cardAudio.startMs,
+                        cardAudio.endMs,
                       );
                     }
                     const message = await exportReadingAnki({
