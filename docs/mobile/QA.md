@@ -1,5 +1,21 @@
 # Native mobile acceptance
 
+## iOS Anki collection evidence — 0.69.0
+
+The official-Anki synthetic modern collection loaded through native Files and
+the bundled worker. Its preview showed one note, one card and the original
+evidence date; explicit confirmation produced one compact entry in QA memory.
+Cancelling Files retained the importer. Unit checks cover legacy packages,
+scheduling preservation, malformed files, worker cancellation and account races.
+55 mobile tests, 805 shared UI tests and all host typechecks pass.
+
+Native iOS comprehension and production SRS acceptance also passed: reveal,
+Good/Easy grading and session completion used only isolated fixture history.
+The rendered answer and production screens were inspected.
+
+These checks do not establish physical AnkiMobile export, large collection
+performance or full desktop parity. See [Anki evidence](ANKI-EVIDENCE.md).
+
 ## AnkiDroid evidence and direct kanji — 0.68.0
 
 Android passed native AnkiDroid permission denial/retry and the complete isolated

@@ -1,3 +1,5 @@
+import modernAnkiCollectionUrl from "../qa/fixtures/anki-modern.colpkg?url";
+import NativeAnkiImportDialog from "./NativeAnkiImportDialog";
 import {ankiDroid,nativeAnkiEvidence} from "./nativeAnkiEvidence";
 import {configureAnkiKnowledgeReader,refreshAnkiKnowledge,resetAnkiKnowledgeStatus,type KnowledgeSnapshot} from "../../../packages/ui/src/lib/ankiKnowledge";
 configureAnkiKnowledgeReader(nativeAnkiEvidence);
@@ -621,12 +623,22 @@ function NativeChecks() {
   return (
     <div className="p-3 space-y-3 native-checks">
       <h1>Native verification</h1>
+      <button onClick={()=>void(async()=>{
+        const blob=await(await fetch(modernAnkiCollectionUrl)).blob();
+        await nativeFileExport({filename:'Savi-QA-collection.colpkg',mime:'application/octet-stream',blob});
+      })().catch(e=>setBlobStatus(String(e)))}>Save Anki collection QA fixture</button>
+      {Capacitor.getPlatform()==="ios"&&<button onClick={()=>void(async()=>{
+        resetAnkiKnowledgeStatus();
+        const status=await refreshAnkiKnowledge('ja',{force:true});
+        if(status.state!=='ready')throw Error(status.note??'Import failed');
+        setBlobStatus(`PASS: ${status.entries} imported Anki evidence entries saved only to QA memory`);
+      })().catch(e=>setBlobStatus(String(e)))}>Import Anki evidence</button>}
       {captureAvailable&&<><button onClick={()=>setAppLang("en")}>Prepare device capture QA</button><NativeCapturePanel owner="dev:mobile-qa"/><button onClick={()=>void checkCaptureOwner()}>Check capture account isolation</button><p role="status">{captureCheck}</p></>}
       <button onClick={()=>{location.href='/?readingQA=1&expression=1&studyOffline=1'}}>Open offline dictionary QA</button>
       <button onClick={() => void testBlob()}>Test imported audio</button>
       <button onClick={() => void testFragmented()}>Test fragmented capture</button>
       <button onClick={testRecap}>Test native recap export</button>
-      {nativeAnkiEvidence&&<><button onClick={()=>void(async()=>{
+      {Capacitor.getPlatform()==="android"&&<><button onClick={()=>void(async()=>{
         setBlobStatus('Reading isolated AnkiDroid QA collection…');
         const before=await ankiDroid.read();
         resetAnkiKnowledgeStatus();
@@ -847,4 +859,4 @@ function QAShell() {
     </>
   );
 }
-createRoot(document.getElementById("root")!).render(<QAShell />);
+createRoot(document.getElementById("root")!).render(<><NativeAnkiImportDialog owner="dev:mobile-qa"/><QAShell /></>);
