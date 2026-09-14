@@ -3812,6 +3812,7 @@ struct ReviewCardBody {
     #[serde(default)]
     default_prompt: bool,
     prompt: Option<String>,
+    instructions: Option<String>,
     episode_id: String,
     line_text: String,
     term: String,
@@ -3827,17 +3828,20 @@ async fn post_review_card(
     if !valid_id(&body.episode_id) || body.term.trim().is_empty() || body.term.len() > 500 || body.line_text.len() > 12000 || body.context.len() > 20 || body.context.iter().any(|line|line.len() > 4000) {
         return Err(ApiError::bad_request("Review card is too large"));
     }
-    if let Some(prompt) = &body.prompt {
-        review_prompt::validate(prompt).map_err(ApiError::bad_request)?;
-        if !body.enrich || jwt.is_empty() { return Err(ApiError::bad_request("Sign in and regenerate to apply a prompt")); }
+    if body.prompt.is_some() {
+        return Err(ApiError::bad_request("The full prompt is read-only. Edit teaching preferences instead."));
+    }
+    if let Some(instructions) = &body.instructions {
+        review_prompt::validate(instructions).map_err(ApiError::bad_request)?;
+        if body.enrich && jwt.is_empty() { return Err(ApiError::bad_request("Sign in to regenerate")); }
     }
     let result = tokio::task::spawn_blocking(move || -> Result<serde_json::Value, String> {
         let saved_path = review_prompt::path(&state.config.library_dir, &jwt, &body.episode_id, &body.term, &body.line_text);
-        if body.prompt.is_none() && !body.default_prompt {
+        if body.instructions.is_none() && !body.default_prompt {
             if let Some(saved) = saved_path.as_deref().and_then(review_prompt::load) { return Ok(saved); }
         }
         // An exact existing card keeps the learner's own explanations and captured media.
-        if !body.prompt_only && body.prompt.is_none() {
+        if !body.prompt_only && body.instructions.is_none() {
         if let Some(saved) = anki_client::saved_review_card(&state.config.anki_url, &body.line_text, &body.term, &body.episode_id) {
             return Ok(saved);
         }
@@ -3855,7 +3859,7 @@ async fn post_review_card(
                 s.lines[i+1..(i+7).min(s.lines.len())].iter().map(|l|l.text.clone()).collect()),
             _ => (body.context.clone(), Vec::new()),
         };
-        let cloud = enrichment::Cloud { base_url: &state.config.cloud_url, jwt: if body.enrich && body.prompt.is_none() { &jwt } else { "" } };
+        let cloud = enrichment::Cloud { base_url: &state.config.cloud_url, jwt: if body.enrich && body.instructions.is_none() { &jwt } else { "" } };
         let analyzer = state.analyzer("ja").ok();
         let audio_path = source.as_ref().map(|(root,id)|root.join(format!("{id}.m4a"))).unwrap_or_default();
         let args = MineArgs { anki_url: &state.config.anki_url, library_dir: &state.config.library_dir,
@@ -3863,11 +3867,13 @@ async fn post_review_card(
             analyzer: analyzer.as_deref(), line_text: &body.line_text, surface: Some(&body.term),
             term: &body.term, reading: None, image_base64: None, deck: "savi" };
         let mut prepared = prepare_card(&args, &body.line_text, &prev, &next);
-        let prompt_status = if let Some(prompt) = &body.prompt {
-            let cloud = enrichment::Cloud { base_url: &state.config.cloud_url, jwt: &jwt };
-            prepared.ai_enrichment = Some(enrichment::regenerate(&cloud, prompt).ok_or("AI could not generate valid details. Your previous explanation is unchanged.")?);
-            prepared.ai_prompt = prompt.clone();
-            "sent"
+        let prompt_status = if let Some(instructions) = &body.instructions {
+            prepared.ai_prompt = review_prompt::compose(&prepared.ai_prompt, instructions);
+            if body.enrich {
+                let cloud = enrichment::Cloud { base_url: &state.config.cloud_url, jwt: &jwt };
+                prepared.ai_enrichment = Some(enrichment::regenerate(&cloud, &prepared.ai_prompt).ok_or("AI could not generate valid details. Your previous explanation is unchanged.")?);
+                "sent"
+            } else { "prepared" }
         } else { "prepared" };
         let reading = prepared.entries.first().and_then(|e|e.readings.first()).map(String::as_str);
         let card = crate::card::build_card(&crate::card::CardInput {
@@ -3876,8 +3882,8 @@ async fn post_review_card(
             enrichment: prepared.ai_enrichment.as_ref(), image_filename: None, audio_filename: None,
         });
         let result = serde_json::json!({"html":card.back, "source":"savi", "enriched":prepared.ai_enrichment.is_some(), "media":{},
-            "prompt":prepared.ai_prompt, "promptStatus":prompt_status});
-        if body.prompt.is_some() {
+            "prompt":prepared.ai_prompt, "promptStatus":prompt_status, "instructions":body.instructions.as_deref().unwrap_or("")});
+        if body.instructions.is_some() && body.enrich {
             let path = saved_path.ok_or("Could not identify the signed-in owner")?;
             review_prompt::save(&path, &result).map_err(|_|"Could not save regenerated details")?;
         }

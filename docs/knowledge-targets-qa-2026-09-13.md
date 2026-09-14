@@ -121,3 +121,21 @@ recordings and the ongoing normal daemon were not modified by this change.
   the changed contextual explanation plus success message. Left/reopened the
   episode/card and confirmed both the new explanation and exact edited prompt
   persisted. No learning ratings were submitted.
+
+## Protected prompt structure and summary provenance
+
+- Replaced full-prompt editing with Teaching preferences. Word/dictionary data,
+  source dialogue, episode gist, output schema and evidence rules are read-only.
+  Server rejects the legacy raw `prompt` write field; accepts bounded preferences
+  and constructs the full message itself. Preferences are quoted before the fixed
+  contract, and invalid AI output still leaves the previous card intact.
+- Full prompt remains inspectable/copyable, with preview refresh, exact-sent vs
+  prepared labels, and a note explaining episode-summary provenance. Empty
+  preferences restore defaults. Legacy saved prompts remain readable unchanged.
+- Verified quoted Antihero E2 gist matches the local cache
+  `gist-learning-v2-206f712d5c00f4e9.txt`. Source resolver reads the recorded
+  `.episodes/netflix_81766263/subtitles.srt`; 923 cues / about 14.6k text characters,
+  below the 16k character sampling threshold. Summary is AI-generated context,
+  not an official synopsis or externally verified plot report.
+- Checks: four prompt-editor UI tests, three prompt-storage/contract tests,
+  typecheck, and whitespace checks passed.

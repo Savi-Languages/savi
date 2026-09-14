@@ -4,6 +4,7 @@ import type { WatchReviewItem } from '../lib/watchReview';
 export default function ReviewPromptEditor({item,card,onRegenerated,disabled=false}:{item:WatchReviewItem;card:RichReviewCard;onRegenerated:(card:RichReviewCard)=>void;disabled?:boolean}) {
   const [open,setOpen]=useState(false);
   const [draft,setDraft]=useState('');
+  const [prompt,setPrompt]=useState('');
   const [status,setStatus]=useState(card.promptStatus);
   const [dirty,setDirty]=useState(false);
   const [busy,setBusy]=useState(false);
@@ -16,7 +17,16 @@ export default function ReviewPromptEditor({item,card,onRegenerated,disabled=fal
     try {
       const result=!reset&&card.prompt?card:await reviewCardPrompt(item,reset);
       if(!result.prompt)throw Error('A prompt could not be prepared. Try again.');
-      if(alive.current){setDraft(result.prompt);setStatus(result.promptStatus);setDirty(false);}
+      if(alive.current){setDraft(reset?'':result.instructions??'');setPrompt(result.prompt);setStatus(result.promptStatus);setDirty(false);}
+    }catch(e){if(alive.current)setError(String(e));}
+    finally{if(alive.current)setBusy(false);}
+  }
+  async function preview() {
+    setBusy(true);setError('');
+    try {
+      const result=await reviewCardPrompt(item,true,draft);
+      if(!result.prompt)throw Error('Preview unavailable. Try again.');
+      if(alive.current){setPrompt(result.prompt);setStatus('prepared');setDirty(false);}
     }catch(e){if(alive.current)setError(String(e));}
     finally{if(alive.current)setBusy(false);}
   }
@@ -24,22 +34,31 @@ export default function ReviewPromptEditor({item,card,onRegenerated,disabled=fal
     setBusy(true);setError('');setMessage('');
     try {
       const result=await regenerateReviewCard(item,draft);
-      if(alive.current){onRegenerated(result);setStatus('sent');setDirty(false);setMessage('Explanation updated. This prompt is saved with this card on this device.');}
+      if(alive.current){onRegenerated(result);setPrompt(result.prompt??'');setStatus('sent');setDirty(false);setMessage('Explanation updated. Preferences and the exact prompt are saved with this card on this device.');}
     }catch(e){if(alive.current)setError(String(e));}
     finally{if(alive.current)setBusy(false);}
   }
   return <div className="mb-3 rounded-xl border border-border p-3 text-sm">
-    <button type="button" disabled={disabled||busy} className="flex w-full items-center justify-between gap-3 text-accent disabled:opacity-50" aria-expanded={open} onClick={()=>{setOpen(!open);if(!open&&!draft)void load();}}>
-      <span>View / edit AI prompt</span><span>{open?'Collapse ▴':'Expand ▾'}</span>
+    <button type="button" disabled={disabled||busy} className="flex w-full items-center justify-between gap-3 text-accent disabled:opacity-50" aria-expanded={open} onClick={()=>{setOpen(!open);if(!open&&!prompt)void load();}}>
+      <span>AI prompt &amp; teaching preferences</span><span>{open?'Collapse ▴':'Expand ▾'}</span>
     </button>
     {open&&<div className="mt-3 space-y-3">
-      <p className="text-muted">{dirty?'Edited draft — not sent yet.':status==='sent'?'Exact user-message prompt used for this explanation.':'The original prompt was not saved with this explanation. This is the prompt prepared for regeneration.'}</p>
-      <p className="text-muted">Edits apply to this card. Keep the JSON output instructions so Savi can display the result. Regeneration also updates this card’s other AI details.</p>
-      <label className="block font-medium">AI prompt<textarea aria-label="AI prompt" rows={16} disabled={busy} value={draft} maxLength={60000} onChange={e=>{setDraft(e.target.value);setDirty(true);setMessage('');}} className="mt-2 w-full rounded-lg border border-border bg-surface-2 p-3 font-mono text-sm leading-relaxed"/></label>
+      <p className="text-muted">The word, dictionary data, subtitle context, and JSON output format are locked. Customize how the AI teaches this card below.</p>
+      <label className="block font-medium">Teaching preferences <span className="font-normal text-muted">(editable)</span>
+        <textarea aria-label="Teaching preferences" rows={4} disabled={busy} value={draft} maxLength={8000} spellCheck={false} autoCorrect="off" autoCapitalize="none" placeholder="For example: use simpler English, focus on grammar, or keep explanations shorter." onChange={e=>{setDraft(e.target.value);setDirty(true);setMessage('');}} className="mt-2 w-full rounded-lg border border-border bg-surface-2 p-3 text-sm leading-relaxed"/>
+      </label>
+      <p className="text-xs text-muted">Applies to this card’s AI details. Leave blank for Savi’s defaults.</p>
       <div className="flex flex-wrap gap-3">
-        <button type="button" disabled={busy||!draft.trim()} onClick={()=>void regenerate()} className="rounded-lg bg-accent px-4 py-2 font-medium text-background disabled:opacity-50">{busy?'Working…':'Regenerate explanation'}</button>
-        <button type="button" disabled={busy} onClick={()=>void load(true)} className="rounded-lg border border-border px-3 py-2">Reset to default</button>
+        <button type="button" disabled={busy||!prompt} onClick={()=>void regenerate()} className="rounded-lg bg-accent px-4 py-2 font-medium text-background disabled:opacity-50">{busy?'Working…':'Regenerate explanation'}</button>
+        <button type="button" disabled={busy} onClick={()=>void load(true)} className="rounded-lg border border-border px-3 py-2">Reset preferences</button>
       </div>
+      <details className="rounded-lg border border-border p-3">
+        <summary className="cursor-pointer font-medium">Full AI prompt · read-only</summary>
+        <p className="my-2 text-muted">{dirty?'Preferences changed. Update the preview to see the new full prompt.':status==='sent'?'Exact user-message prompt used for this explanation.':'Prepared prompt for the next generation. Older explanations may not have their original prompt recorded.'}</p>
+        <p className="mb-2 text-xs text-muted">Episode context is an AI summary of the saved subtitle transcript, not an official synopsis. Nearby dialogue takes priority over this approximate summary.</p>
+        <textarea aria-label="Full AI prompt" readOnly rows={14} value={prompt} className="w-full rounded-lg border border-border bg-surface-2 p-3 font-mono text-xs leading-relaxed"/>
+        <button type="button" disabled={busy} onClick={()=>void preview()} className="mt-2 text-accent">Update prompt preview</button>
+      </details>
       {error&&<p role="alert" className="text-red-300">{error}</p>}
       {message&&<p role="status" className="text-accent">{message}</p>}
     </div>}

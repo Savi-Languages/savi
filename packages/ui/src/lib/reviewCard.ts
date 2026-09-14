@@ -1,6 +1,6 @@
 import { daemonApi } from './instances';
 import type { WatchReviewItem } from './watchReview';
-export interface RichReviewCard { html: string; source: 'savi' | 'anki'; enriched: boolean; media: Record<string, string>; prompt?: string; promptStatus?: 'sent' | 'prepared' }
+export interface RichReviewCard { html: string; source: 'savi' | 'anki'; enriched: boolean; media: Record<string, string>; prompt?: string; promptStatus?: 'sent' | 'prepared'; instructions?: string }
 export const cardSections = {
   reading: 'Word reading', pitch: 'Pitch accent', screenshot: 'Screenshot', audio: 'Original Anki audio',
   meaning: 'Meaning and usage', kanji: 'Kanji and mnemonics', examples: 'Example sentences',
@@ -18,7 +18,7 @@ export function readCardDisplay(): CardDisplay {
 export function saveCardDisplay(display: CardDisplay): void {
   try { localStorage.setItem('savi.reviewCardDisplay', JSON.stringify(display)); } catch { /* usable for this session even without storage */ }
 }
-async function fetchReviewCard(item: WatchReviewItem, enrich = false, options: {prompt?:string;promptOnly?:boolean;defaultPrompt?:boolean} = {}): Promise<RichReviewCard> {
+async function fetchReviewCard(item: WatchReviewItem, enrich = false, options: {instructions?:string;promptOnly?:boolean;defaultPrompt?:boolean} = {}): Promise<RichReviewCard> {
   const response = await daemonApi.fetchRaw(`${daemonApi.baseUrl}/v2/review/card`, {
     method:'POST', headers:{authorization:`Bearer ${daemonApi.token ?? ''}`, 'content-type':'application/json'},
     body:JSON.stringify({...options,enrich,episodeId:item.episodeId,lineText:item.lineText,term:item.focus,context:item.context ?? []}),
@@ -55,11 +55,11 @@ export function loadReviewCard(item: WatchReviewItem, enrich = false): Promise<R
   return request;
 }
 
-export function reviewCardPrompt(item: WatchReviewItem, reset = false): Promise<RichReviewCard> {
-  return fetchReviewCard(item, false, {promptOnly:true,defaultPrompt:reset});
+export function reviewCardPrompt(item: WatchReviewItem, reset = false, instructions?: string): Promise<RichReviewCard> {
+  return fetchReviewCard(item, false, {promptOnly:true,defaultPrompt:reset,instructions});
 }
-export async function regenerateReviewCard(item: WatchReviewItem, prompt: string): Promise<RichReviewCard> {
-  const card = await fetchReviewCard(item, true, {prompt});
+export async function regenerateReviewCard(item: WatchReviewItem, instructions: string): Promise<RichReviewCard> {
+  const card = await fetchReviewCard(item, true, {instructions});
   // Invalidate pending/cached default results so reopening uses the saved revision.
   requests.clear();
   return card;
