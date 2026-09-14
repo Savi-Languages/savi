@@ -61,6 +61,25 @@ export default function MediaPage({ tab }: Props) {
     prefill: null,
   });
 
+  // The add-simulation panel belongs to the tab it was opened on, so a tab
+  // switch closes it. Without this the panel survived the switch while
+  // `mediaType` flipped underneath it: a picked film relabelled itself as a
+  // season, refetched its movie tmdbId as a TV season (a different title
+  // entirely), and a run finishing after the switch would have persisted a
+  // film as a TV row. A re-run's `prefill` is a row from the old tab too, so
+  // it goes with it.
+  //
+  // Adjusted during render rather than in an effect (React's documented
+  // "adjusting state when a prop changes" pattern): child effects run before
+  // the parent's, so an effect here would let the flow fire that wrong-media
+  // fetch first and only then be unmounted. Re-rendering before commit means
+  // the wrong-`mediaType` tree is never handed to a single effect.
+  const [flowTab, setFlowTab] = useState(tab);
+  if (flowTab !== tab) {
+    setFlowTab(tab);
+    if (flow.open) setFlow({ open: false, prefill: null });
+  }
+
   const load = useCallback(() => {
     setError(null);
     api

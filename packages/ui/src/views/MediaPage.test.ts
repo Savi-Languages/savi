@@ -13,12 +13,21 @@
 // avoids the node-matching question entirely.
 
 import { createElement } from "react";
-import { cleanup, render } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
-import { SimulationExplainer } from "./MediaPage";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { api } from "../lib/instances";
+import type { MediaTab } from "../lib/navigation";
+import MediaPage, { SimulationExplainer } from "./MediaPage";
+
+// MediaPage pulls the watch library through the daemon; the add-simulation
+// tests below care only about the panel, so the hook is stubbed out whole.
+vi.mock("../lib/showLibrary", () => ({
+  useShowLibrary: () => ({ shows: [], episodes: [], loading: false, unwired: true, error: null }),
+}));
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
 });
 
 describe("SimulationExplainer", () => {
@@ -50,5 +59,66 @@ describe("SimulationExplainer", () => {
     expect(content).toMatch(/a season needs an API key/);
     expect(content).toMatch(/episodes it does not carry/);
     expect(content).not.toMatch(/\bfilm\b/i);
+  });
+});
+
+// SV-48 review: the add-simulation panel used to survive a Shows↔Movies tab
+// switch. `flow` is MediaPage state and nothing reset it on `tab` change, so
+// the panel stayed open while `mediaType` flipped underneath it — the film
+// you had picked relabelled itself as a season, refetched the movie's tmdbId
+// as `GET /v2/media/tv/<id>/season/1`, and a run completing after the switch
+// would have persisted a film as a TV row (or a one-episode season as a
+// movie). The panel belongs to the tab it was opened on, so switching tabs
+// closes it — the prefill of a re-run belongs to that tab too.
+describe("MediaPage — the add-simulation flow is scoped to its tab", () => {
+  function renderPage(tab: MediaTab) {
+    vi.spyOn(api, "listSimulations").mockResolvedValue({ simulations: [] });
+    return render(createElement(MediaPage, { tab }));
+  }
+
+  it("closes the panel when the tab changes", async () => {
+    const { rerender } = renderPage("movies");
+    fireEvent.click(await screen.findByRole("button", { name: "Simulate a film" }));
+    expect(screen.getByTestId("add-simulation-flow")).toBeTruthy();
+
+    rerender(createElement(MediaPage, { tab: "shows" }));
+
+    expect(screen.queryByTestId("add-simulation-flow")).toBeNull();
+  });
+
+  it("never refetches a picked film's tmdbId as a TV season", async () => {
+    vi.spyOn(api, "mediaSearch").mockResolvedValue({
+      results: [{ tmdbId: 1417, title: "Pan's Labyrinth", year: 2006, posterUrl: null }],
+    });
+    vi.spyOn(api, "movieDetail").mockResolvedValue({
+      tmdbId: 1417,
+      title: "Pan's Labyrinth",
+      year: 2006,
+      posterUrl: null,
+      rating: 8.2,
+      genres: ["Fantasy", "Drama"],
+      runtimeMinutes: 118,
+    });
+    // Rejecting rather than calling through: a regression here must fail on
+    // the assertion below, not by reaching for a real server.
+    const mediaSeason = vi
+      .spyOn(api, "mediaSeason")
+      .mockRejectedValue(new Error("a film must never be fetched as a season"));
+
+    const { rerender } = renderPage("movies");
+    fireEvent.click(await screen.findByRole("button", { name: "Simulate a film" }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "pan's labyrinth" } });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    fireEvent.click(await screen.findByText("Pan's Labyrinth"));
+    await waitFor(() =>
+      expect(screen.getByTestId("add-simulation-flow").getAttribute("data-phase")).toBe("setup"),
+    );
+
+    rerender(createElement(MediaPage, { tab: "shows" }));
+
+    // The flow's detail effect keys on `mediaType`; left mounted, the flip
+    // fired a season fetch for a movie id against a different title.
+    await waitFor(() => expect(screen.queryByTestId("add-simulation-flow")).toBeNull());
+    expect(mediaSeason).not.toHaveBeenCalled();
   });
 });
