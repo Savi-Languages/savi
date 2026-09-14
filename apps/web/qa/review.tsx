@@ -5,6 +5,7 @@ import { useState } from 'react';
 import '../src/index.css';
 import AppShell from '../../../packages/ui/src/views/AppShell';
 import WatchingReview from '../../../packages/ui/src/views/WatchingReview';
+import ReviewPage from '../../../packages/ui/src/views/ReviewPage';
 import { api, daemonApi } from '../../../packages/ui/src/lib/instances';
 import type { WatchReviewItem } from '../../../packages/ui/src/lib/watchReview';
 import NetflixImportSection from '../../../packages/ui/src/views/NetflixImportSection';
@@ -77,4 +78,4 @@ function ImportPreviewSample(){
   return <NetflixImportPreview rows={rows} busy={false} onMatch={()=>{}} onRuntime={(index,minutes)=>setRows(old=>old.map((r,i)=>i===index?{...r,status:'ready',identity:{...r.identity!,runtimeMinutes:minutes}}:r))} onRuntimeBatch={(indices,minutes)=>setRows(old=>old.map((r,i)=>indices.includes(i)?{...r,status:'ready',identity:{...r.identity!,runtimeMinutes:minutes}}:r))} onSkip={(index,skip)=>setRows(old=>old.map((r,i)=>i===index?{...r,skip}:r))} onOverrideCapture={()=>{}}/>;
 }
 const surface=new URLSearchParams(location.search).get('surface');
-createRoot(document.getElementById('root')!).render(<AppShell route={{page:surface==='import'?'settings':'review'}}>{surface==='import'?<div className="mx-auto flex max-w-4xl flex-col gap-4 p-3"><NetflixImportSection/><ImportPreviewSample/></div>:surface==='targets'?<div className="mx-auto max-w-4xl p-3"><TargetWordsPanel source="sample-targets" title="Antihero: Season 1: Episode 2" lang="ja"/></div>:<WatchingReview onBack={()=>location.reload()}/>}</AppShell>);
+createRoot(document.getElementById('root')!).render(<AppShell route={{page:surface==='import'?'settings':'review'}}>{surface==='menu'?<ReviewPage/>:surface==='import'?<div className="mx-auto flex max-w-4xl flex-col gap-4 p-3"><NetflixImportSection/><ImportPreviewSample/></div>:surface==='targets'?<div className="mx-auto max-w-4xl p-3"><TargetWordsPanel source="sample-targets" title="Antihero: Season 1: Episode 2" lang="ja"/></div>:<WatchingReview onBack={()=>location.reload()}/>}</AppShell>);
