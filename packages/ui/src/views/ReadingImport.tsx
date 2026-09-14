@@ -44,15 +44,20 @@ export default function ReadingImport({
   repository,
   onClose,
   onAdded,
+  initialAudio,
+  draftId,
 }: {
   lang: string;
   repository: ReadingRepository;
   onClose: () => void;
   onAdded: (id: string) => void;
+  /** Native captures keep their corrections separate from ordinary imports. */
+  initialAudio?: File;
+  draftId?: string;
 }) {
-  const key = `account:${repository.scope}:import-draft`;
+  const key = `account:${repository.scope}:import-draft${draftId ? ":" + encodeURIComponent(draftId) : ""}`;
   const [text, setText] = useState<File | null>(null),
-    [audio, setAudio] = useState<File | null>(null),
+    [audio, setAudio] = useState<File | null>(initialAudio ?? null),
     [title, setTitle] = useState(""),
     [author, setAuthor] = useState(""),
     [error, setError] = useState(""),
