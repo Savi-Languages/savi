@@ -1,5 +1,32 @@
 /* savi player — dark, mobile-first (390px), thumb-sized targets. */
 
+/* Watching review is shared by desktop and web. Long imported titles and AI
+ * text must wrap; controls remain usable on narrow phones and touch tablets.
+ * Inline dictionary words keep natural sentence spacing instead of becoming
+ * a grid of oversized buttons. The containing line provides vertical space. */
+.watching-review {
+  overflow-wrap: anywhere;
+}
+@media (pointer: coarse), (max-width: 639px) {
+  .watching-review button:not(.review-word),
+  .watching-review summary,
+  .watching-review label:has(input[type="checkbox"]) {
+    min-height: 44px;
+    align-content: center;
+  }
+  .watching-review button {
+    max-width: 100%;
+  }
+  .watching-review input[type="checkbox"] {
+    width: 20px;
+    height: 20px;
+    flex-shrink: 0;
+  }
+}
+@media (hover: none) {
+  .watching-review .review-shortcut { display: none; }
+}
+
 :root {
   --bg: #0f1115;
   --surface: #171b22;

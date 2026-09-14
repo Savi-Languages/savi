@@ -31,7 +31,7 @@ export default function NetflixImportSection() {
   const revision = useRef(0);
   const ai = useRef<ReturnType<typeof createNetflixAi> | null>(null);
   const reset = () => { revision.current++; ai.current = null; setRows([]); setOptions(null); setMatching(null); setStatus(""); setErrors([]); };
-  const input = "min-h-11 rounded-[10px] border border-border bg-surface-2 px-3 text-text";
+  const input = "min-h-11 min-w-0 max-w-full rounded-[10px] border border-border bg-surface-2 px-3 text-base text-text";
   const optionsNow = (): ImportOptions => ({ account: importAccount(api.token), profile, lang, timeZone: zone, now: Date.now() });
 
   const preview = async () => {
@@ -146,17 +146,17 @@ export default function NetflixImportSection() {
     finally { setBusy(false); }
   };
   const ready = rows.filter(r => !r.skip && (r.status === "ready" || (["needs-capture-match", "already-captured"].includes(r.status) && r.overrideCapture))).length;
-  return <section className="flex flex-col gap-3 rounded-card border border-border bg-surface p-4" aria-label="Import Netflix history">
+  return <section className="flex min-w-0 flex-col gap-3 rounded-card border border-border bg-surface p-4" aria-label="Import Netflix history">
     <h2 className="font-medium">Import Netflix history</h2>
     <p className="text-sm text-muted">Download your profile’s viewing activity from Netflix, then choose the CSV here. This adds estimated runtime, without changing your vocabulary or review queue.</p>
-    <a className="text-sm text-accent" href="https://help.netflix.com/en/node/101917" target="_blank" rel="noreferrer">How to download viewing activity</a>
-    <fieldset disabled={busy} className="flex flex-col gap-3">
+    <a className="flex min-h-11 items-center text-sm text-accent" href="https://help.netflix.com/en/node/101917" target="_blank" rel="noreferrer">How to download viewing activity</a>
+    <fieldset disabled={busy} className="flex min-w-0 flex-col gap-3">
       <label className="flex flex-col gap-1 text-sm">Netflix profile<input className={input} placeholder="Profile name used for this file" value={profile} onChange={e => { reset(); setProfile(e.target.value); }} /></label>
       <div className="grid gap-3 sm:grid-cols-2"><label className="flex flex-col gap-1 text-sm">Date format<select className={`savi-select ${input}`} value={order} onChange={e => { reset(); setOrder(e.target.value as DateOrder); }}><option value="mdy">Month / day / year</option><option value="dmy">Day / month / year</option><option value="ymd">Year / month / day</option></select></label>
       <label className="flex flex-col gap-1 text-sm">Language you watched<select className={`savi-select ${input}`} value={lang} onChange={e => { reset(); setLang(e.target.value); }}>{LANGS.map(code => <option key={code} value={code}>{langName(code)}</option>)}</select></label></div>
       <label className="flex flex-col gap-1 text-sm">Timezone for this history<input className={input} value={zone} onChange={e => { reset(); setZone(e.target.value); }} /></label>
       <p className="text-xs text-muted">Use the same profile name when importing again. Choose a file or subset watched in one language. Runtime is an estimate; repeated rows may reflect a replay or a resumed watch.</p>
-      <label className="flex flex-col gap-2 text-sm">Viewing activity CSV<input type="file" accept=".csv,text/csv" onChange={e => { reset(); setCsv(""); const file = e.target.files?.[0]; if (file) { const generation = revision.current; if (file.size > 10_000_000) { setErrors(["Choose a CSV smaller than 10 MB."]); return; } void file.text().then(text => { if (generation === revision.current) setCsv(text); }).catch(() => setErrors(["Could not read the file."])); } }} /></label>
+      <label className="flex flex-col gap-2 text-sm">Viewing activity CSV<input className="min-h-11 w-full min-w-0 max-w-full text-base" type="file" accept=".csv,text/csv" onChange={e => { reset(); setCsv(""); const file = e.target.files?.[0]; if (file) { const generation = revision.current; if (file.size > 10_000_000) { setErrors(["Choose a CSV smaller than 10 MB."]); return; } void file.text().then(text => { if (generation === revision.current) setCsv(text); }).catch(() => setErrors(["Could not read the file."])); } }} /></label>
       <button type="button" className={input} disabled={!csv || !profile.trim()} onClick={() => void preview()}>Preview import</button>
     </fieldset>
     {status && <p role="status" className="text-sm text-muted">{status}</p>}

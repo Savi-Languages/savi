@@ -399,7 +399,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   const primaryButton =
     "rounded-xl bg-accent px-5 py-3 font-semibold text-accent-ink transition-opacity hover:opacity-90 disabled:opacity-50";
   return (
-    <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-4 py-6 sm:px-8 sm:py-8">
+    <div className="watching-review mx-auto flex w-full min-w-0 max-w-4xl flex-col gap-6 px-3 py-6 sm:px-8 sm:py-8">
       <header className="flex flex-col gap-4">
         <button
           className="self-start text-sm font-medium text-muted hover:text-text"
@@ -484,7 +484,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
             key={item.id}
             ref={reviewCard}
             tabIndex={-1}
-            className="flex scroll-mt-4 flex-col gap-4 p-5 outline-none sm:p-6"
+            className="flex min-w-0 scroll-mt-4 flex-col gap-4 p-4 outline-none sm:p-6"
           >
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2 text-xs font-medium">
@@ -518,7 +518,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
 
             <button className={`${primaryButton} w-full sm:w-fit`} disabled={audioState === "loading"} onClick={() => void play()} aria-keyshortcuts="s" title="Press S to replay this card’s audio">
               {audioState === "loading" ? "Loading audio…" : audioState === "playing" ? "Pause audio" : "▶ Play episode audio"}
-              <kbd aria-hidden="true" className="ml-3 rounded border border-current/30 px-1.5 py-0.5 text-xs font-normal">S</kbd>
+              <kbd aria-hidden="true" className="review-shortcut ml-3 rounded border border-current/30 px-1.5 py-0.5 text-xs font-normal">S</kbd>
             </button>
             {audioMessage && (
               <p role="status" className="text-sm text-muted">{audioMessage}</p>
@@ -539,7 +539,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
               </div>
             ) : (
               <div className="flex flex-col gap-4 border-t border-border pt-4">
-                <div className="rounded-xl bg-surface-2 p-4">
+                <div className="rounded-xl bg-surface-2 p-3 sm:p-4">
                   <ReviewSentence key={item.id} text={item.lineText} lang={item.lang} />
                   <p className="mt-3 leading-relaxed text-muted">
                     {item.meaning || translation || (busy ? "Translating…" : "")}
@@ -655,6 +655,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
             <select
               aria-label="New items per day"
               className={`savi-select ${secondaryButton}`}
+              style={{ fontSize: '1rem' }}
               value={dailyLimit}
               disabled={busy}
               onChange={async (event) => {

@@ -1,0 +1,115 @@
+import { test, expect, type Page, type TestInfo, type Locator } from '@playwright/test';
+
+test.beforeEach(async({page})=>{
+  // Fail closed: fixtures cannot contact a real account/provider if an API path
+  // accidentally escapes the in-memory client.
+  await page.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort());
+});
+
+async function activate(control:Locator, info:TestInfo) {
+  if (info.project.use.hasTouch) await control.tap(); else await control.click();
+}
+
+async function checkLayout(page:Page, info:TestInfo, name:string) {
+  await page.screenshot({path:info.outputPath(`${name}.png`),fullPage:true});
+  const overflow=await page.locator('main').evaluate(main=>Array.from(main.querySelectorAll<HTMLElement>('*')).filter(el=>{
+    if(!el.getClientRects().length||el.closest('textarea'))return false;
+    const box=el.getBoundingClientRect();const parent=main.getBoundingClientRect();
+    return box.width>0&&(box.left<parent.left-1||box.right>parent.right+1);
+  }).map(el=>`${el.tagName}: ${el.textContent?.slice(0,60)}`));
+  expect(overflow,`${name}: content should fit the viewport`).toEqual([]);
+  if (info.project.use.hasTouch) {
+    const small = await page.locator('main button:not([aria-label^="Look up "]), main summary, main label:has(input[type=checkbox])').evaluateAll(elements => elements.filter(el=>el.getClientRects().length && el.getBoundingClientRect().height < 44).map(el=>el.textContent?.slice(0,60)));
+    expect(small,`${name}: touch controls need 44px hit areas`).toEqual([]);
+    for (const input of await page.locator('main textarea:not([readonly]), main input:not([type=checkbox]), main select').all()) {
+      if (await input.isVisible()) expect(await input.evaluate(el=>parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(16);
+    }
+  }
+}
+
+test('episode review works with touch, expanded details and saved preferences',async({page},info)=>{
+  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
+  await page.goto('/qa/');
+  await expect(page.getByRole('button',{name:/Review Antihero/})).toBeVisible();
+  await checkLayout(page,info,'episodes');
+  await activate(page.getByText('Review preferences',{exact:true}),info);
+  await page.getByLabel('New items per day').selectOption('10');
+  await expect(page.getByLabel('New items per day')).toHaveValue('10');
+  await checkLayout(page,info,'preferences');
+  await activate(page.getByRole('button',{name:/Review Antihero/}),info);
+  await expect(page.getByRole('button',{name:'I already know this'})).toBeVisible();
+  await checkLayout(page,info,'question');
+  await activate(page.getByRole('button',{name:'Show answer',exact:true}),info);
+  await activate(page.getByRole('button',{name:/Play episode audio/}),info);
+  await expect(page.getByText(/This line has no saved audio/)).toBeVisible();
+  await activate(page.getByRole('button',{name:'Look up 秩序',exact:true}),info);
+  await expect(page.getByRole('complementary',{name:'Word definition'})).toContainText('discipline');
+  await page.getByRole('complementary',{name:'Word definition'}).scrollIntoViewIfNeeded();
+  await checkLayout(page,info,'definition');
+  await activate(page.getByRole('button',{name:'Close word definition'}),info);
+  await activate(page.getByRole('button',{name:'Other words I don’t know',exact:true}),info);
+  await activate(page.getByRole('checkbox',{name:'信用',exact:true}),info);
+  await page.getByRole('button',{name:'Add 1 to this session'}).scrollIntoViewIfNeeded();
+  await checkLayout(page,info,'unknown-words');
+  await activate(page.getByRole('button',{name:'Add 1 to this session'}),info);
+  await expect(page.getByText(/Saved to this episode/)).toBeVisible();
+  await activate(page.getByText('Card display',{exact:true}),info);
+  await page.getByLabel('Kanji and mnemonics',{exact:true}).check();
+  await page.getByLabel('Example sentences',{exact:true}).check();
+  await page.getByLabel('Meaning and usage',{exact:true}).check();
+  await checkLayout(page,info,'display-options');
+  await page.getByRole('heading',{name:'Screenshot',exact:true}).scrollIntoViewIfNeeded();
+  await checkLayout(page,info,'screenshot');
+  await page.getByRole('heading',{name:'Sentence reading',exact:true}).scrollIntoViewIfNeeded();
+  await checkLayout(page,info,'sentence-reading');
+  await activate(page.getByRole('button',{name:/AI prompt & teaching preferences/}),info);
+  await page.getByRole('textbox',{name:'Teaching preferences',exact:true}).fill('Use concise English.');
+  await activate(page.getByRole('button',{name:'Regenerate explanation'}),info);
+  await expect(page.getByText(/Explanation updated/)).toBeVisible();
+  await activate(page.getByText('Full AI prompt · read-only',{exact:true}),info);
+  await expect(page.getByRole('textbox',{name:'Full AI prompt',exact:true})).toHaveAttribute('readonly','');
+  await checkLayout(page,info,'prompt');
+  await activate(page.getByRole('button',{name:'I already know this'}),info);
+  await expect(page.getByRole('heading',{name:'信用',exact:true})).toBeVisible();
+  await activate(page.getByRole('button',{name:'Show answer',exact:true}),info);
+  await activate(page.getByRole('button',{name:'Review again soon',exact:false}),info);
+  await expect(page.getByRole('heading',{name:'秩序',exact:true})).toBeVisible();
+  await activate(page.getByRole('button',{name:'Skip for now',exact:true}),info);
+  await expect(page.getByRole('heading',{name:'Episode complete'})).toBeVisible();
+  await checkLayout(page,info,'complete');
+  await activate(page.getByRole('button',{name:'Choose another episode'}),info);
+  await activate(page.getByRole('button',{name:/Review A show with/}),info);
+  await checkLayout(page,info,'long-title');
+  expect(errors).toEqual([]);
+});
+
+test('long titles and revealed Japanese remain usable with larger text',async({page},info)=>{
+  await page.goto('/qa/');
+  await page.addStyleTag({content:'html { font-size: 20px; }'});
+  await activate(page.getByRole('button',{name:/Review Antihero/}),info);
+  await activate(page.getByRole('button',{name:'Show answer',exact:true}),info);
+  await checkLayout(page,info,'larger-text');
+});
+
+test('Netflix history form and grouped episode estimates fit a phone',async({page},info)=>{
+  await page.goto('/qa/?surface=import');
+  await page.getByLabel('Netflix profile',{exact:true}).fill('Sample profile');
+  await checkLayout(page,info,'netflix-form');
+  await activate(page.getByRole('button',{name:/Antihero.*2 viewing records/}),info);
+  await page.getByRole('spinbutton',{name:'Runtime in minutes',exact:true}).first().scrollIntoViewIfNeeded();
+  await checkLayout(page,info,'netflix-expanded');
+  await page.getByRole('spinbutton',{name:'Estimate per episode (minutes)'}).fill('54');
+  await activate(page.getByRole('button',{name:'Apply estimate to 2 episodes'}),info);
+  await expect(page.getByText('Ready',{exact:true})).toHaveCount(2);
+  await page.getByLabel('Needs review only',{exact:true}).check();
+  await expect(page.getByText('No shows match this filter.')).toBeVisible();
+});
+
+test('target-word preparation and refresh fit a phone',async({page},info)=>{
+  await page.goto('/qa/?surface=targets');
+  await expect(page.getByRole('button',{name:'Refresh words',exact:true})).toBeVisible();
+  await expect(page.getByText('いちじるしい',{exact:true})).toBeVisible();
+  await checkLayout(page,info,'target-words');
+  await activate(page.getByRole('button',{name:'Refresh words',exact:true}),info);
+  await expect(page.getByText('いちじるしい',{exact:true})).toBeVisible();
+});

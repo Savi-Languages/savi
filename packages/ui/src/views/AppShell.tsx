@@ -120,7 +120,7 @@ export default function AppShell({ route, badges, children }: Props) {
         {PAGES.map((p) => item(p, "side"))}
       </nav>
 
-      <main className="min-h-0 flex-1 overflow-y-auto">
+      <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
         {/* Keyed on the route so navigating away from a broken page clears the
             error rather than stranding the user on it. */}
         <ErrorBoundary resetKey={route.page}>{children}</ErrorBoundary>

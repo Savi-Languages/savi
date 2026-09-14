@@ -210,7 +210,7 @@ export default function TargetWordsPanel({
   }, [playing, result, identity, lang, accepted, source]);
   return (
     <section
-      className="mb-4 rounded-card border border-border bg-surface p-4"
+      className="mb-4 min-w-0 [overflow-wrap:anywhere] rounded-card border border-border bg-surface p-4"
       aria-label="Target words"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -257,7 +257,7 @@ export default function TargetWordsPanel({
             <button
               type="button"
               disabled={busy}
-              className="ml-3 min-h-10 text-accent"
+              className="ml-3 min-h-11 text-accent"
               onClick={() => setMatching(true)}
             >
               Change episode

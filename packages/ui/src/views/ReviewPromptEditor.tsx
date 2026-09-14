@@ -45,18 +45,18 @@ export default function ReviewPromptEditor({item,card,onRegenerated,disabled=fal
     {open&&<div className="mt-3 space-y-3">
       <p className="text-muted">The word, dictionary data, subtitle context, and JSON output format are locked. Customize how the AI teaches this card below.</p>
       <label className="block font-medium">Teaching preferences <span className="font-normal text-muted">(editable)</span>
-        <textarea aria-label="Teaching preferences" rows={4} disabled={busy} value={draft} maxLength={8000} spellCheck={false} autoCorrect="off" autoCapitalize="none" placeholder="For example: use simpler English, focus on grammar, or keep explanations shorter." onChange={e=>{setDraft(e.target.value);setDirty(true);setMessage('');}} className="mt-2 w-full rounded-lg border border-border bg-surface-2 p-3 text-sm leading-relaxed"/>
+        <textarea aria-label="Teaching preferences" rows={4} disabled={busy} value={draft} maxLength={8000} spellCheck={false} autoCorrect="off" autoCapitalize="none" placeholder="For example: use simpler English, focus on grammar, or keep explanations shorter." onChange={e=>{setDraft(e.target.value);setDirty(true);setMessage('');}} className="mt-2 w-full rounded-lg border border-border bg-surface-2 p-3 text-base leading-relaxed"/>
       </label>
       <p className="text-xs text-muted">Applies to this card’s AI details. Leave blank for Savi’s defaults.</p>
       <div className="flex flex-wrap gap-3">
-        <button type="button" disabled={busy||!prompt} onClick={()=>void regenerate()} className="rounded-lg bg-accent px-4 py-2 font-medium text-background disabled:opacity-50">{busy?'Working…':'Regenerate explanation'}</button>
+        <button type="button" disabled={busy||!prompt} onClick={()=>void regenerate()} className="rounded-lg bg-accent px-4 py-2 font-medium text-accent-ink disabled:opacity-50">{busy?'Working…':'Regenerate explanation'}</button>
         <button type="button" disabled={busy} onClick={()=>void load(true)} className="rounded-lg border border-border px-3 py-2">Reset preferences</button>
       </div>
       <details className="rounded-lg border border-border p-3">
         <summary className="cursor-pointer font-medium">Full AI prompt · read-only</summary>
         <p className="my-2 text-muted">{dirty?'Preferences changed. Update the preview to see the new full prompt.':status==='sent'?'Exact user-message prompt used for this explanation.':'Prepared prompt for the next generation. Older explanations may not have their original prompt recorded.'}</p>
         <p className="mb-2 text-xs text-muted">Episode context is an AI summary of the saved subtitle transcript, not an official synopsis. Nearby dialogue takes priority over this approximate summary.</p>
-        <textarea aria-label="Full AI prompt" readOnly rows={14} value={prompt} className="w-full rounded-lg border border-border bg-surface-2 p-3 font-mono text-xs leading-relaxed"/>
+        <textarea aria-label="Full AI prompt" readOnly rows={14} value={prompt} className="w-full rounded-lg border border-border bg-surface-2 p-3 font-mono text-base leading-relaxed"/>
         <button type="button" disabled={busy} onClick={()=>void preview()} className="mt-2 text-accent">Update prompt preview</button>
       </details>
       {error&&<p role="alert" className="text-red-300">{error}</p>}

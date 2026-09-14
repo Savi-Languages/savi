@@ -57,11 +57,11 @@ export default function ReviewTargetPicker({item,onAdded}:{item:WatchReviewItem;
     {open&&<div id={panelId} className="space-y-3 rounded-xl border border-border p-4">
       <p className="text-sm text-muted">Select every unfamiliar part. Each gets a separate review with this sentence and audio. Up to eight at a time.</p>
       <div className="flex flex-wrap gap-2">{choices.map(target=><button key={target.focus} type="button" role="checkbox" aria-checked={selected.some(t=>t.focus===target.focus)} disabled={busy} onClick={()=>toggle(target)} className={`rounded-lg border px-3 py-2 ${selected.some(t=>t.focus===target.focus)?'border-accent bg-accent/15 text-accent':'border-border bg-surface-2'}`}>{target.quote}</button>)}</div>
-      <label className="block text-sm">Another word or expression<input className="mt-1 w-full rounded-lg border border-border bg-surface-2 p-2" value={phrase} disabled={busy} onChange={e=>setPhrase(e.target.value)} placeholder="Copy an exact phrase from the subtitle"/></label>
+      <label className="block text-sm">Another word or expression<input className="mt-1 w-full rounded-lg border border-border bg-surface-2 p-2 text-base" value={phrase} disabled={busy} onChange={e=>setPhrase(e.target.value)} placeholder="Copy an exact phrase from the subtitle"/></label>
       <button type="button" className="text-sm text-accent" disabled={busy||!phrase.trim()} onClick={selectPhrase}>Select expression</button>
       {error&&<p role="alert" className="text-sm text-red-300">{error}</p>}
       {message&&<p role="status" className="text-sm text-muted">{message}</p>}
-      <button type="button" className="block rounded-lg bg-accent px-4 py-2 font-medium text-background disabled:opacity-50" disabled={busy||!selected.length} onClick={()=>void save()}>{busy?'Saving…':`Add ${selected.length} to this session`}</button>
+      <button type="button" className="block rounded-lg bg-accent px-4 py-2 font-medium text-accent-ink disabled:opacity-50" disabled={busy||!selected.length} onClick={()=>void save()}>{busy?'Saving…':`Add ${selected.length} to this session`}</button>
     </div>}
   </section>;
 }
