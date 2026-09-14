@@ -717,6 +717,22 @@ button.reading-primary,
   text-decoration: underline;
   padding: 0 8px;
 }
+.reading-library-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 20px 0;
+  border: 1px solid #754840;
+  border-radius: 12px;
+  line-height: 1.6;
+}
+.reading-library-error p {
+  margin: 0;
+}
+.reading-library-error button {
+  flex-shrink: 0;
+}
 .reading-evidence-status {
   font-size: 12px;
   color: var(--muted, #98a0ab);
