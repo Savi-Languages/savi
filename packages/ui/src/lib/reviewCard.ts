@@ -44,10 +44,18 @@ export function splitCardSections(html: string): Partial<Record<CardSection, Ele
 // is retained in a bounded, account-scoped memory cache, never browser storage.
 const requests = new Map<string, Promise<RichReviewCard>>();
 export function loadReviewCard(item: WatchReviewItem, enrich = false): Promise<RichReviewCard> {
-  const key = JSON.stringify([daemonApi.baseUrl,daemonApi.token,item.episodeId,item.focus,item.lineText,item.context,enrich]);
+  const identity = [daemonApi.baseUrl,daemonApi.token,item.episodeId,item.focus,item.lineText,item.context];
+  const key = JSON.stringify([...identity,enrich]);
   const pending = requests.get(key); if (pending) return pending;
   const request = fetchReviewCard(item,enrich).then(result=>{
     if (enrich && !result.enriched && requests.get(key) === request) requests.delete(key);
+    if (enrich && result.enriched && requests.get(key) === request) {
+      // Reopening should display the details the learner just requested, without
+      // requiring another generation click or reverting to cached dictionary data.
+      const savedKey = JSON.stringify([...identity,false]);
+      requests.set(savedKey,request);
+      if(requests.size>8) requests.delete(requests.keys().next().value!);
+    }
     return result;
   }).catch(error=>{if(requests.get(key) === request)requests.delete(key);throw error;});
   requests.set(key,request);

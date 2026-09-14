@@ -124,6 +124,13 @@ test('AI generation and regeneration show a visible loading indicator',async({pa
   await activate(page.getByRole('button',{name:/Review Antihero/}),info);
   await activate(page.getByRole('button',{name:'Show answer',exact:true}),info);
   const progress=page.getByRole('status').filter({hasText:'AI is generating'});
+  const generate=page.getByRole('button',{name:'Generate AI details',exact:true});
+  await expect(generate).toBeVisible();
+  await page.clock.fastForward(15000);
+  await expect(progress).toHaveCount(0);
+  await generate.scrollIntoViewIfNeeded();
+  await checkLayout(page,info,'ai-ready-to-generate');
+  await activate(generate,info);
   await expect(progress).toBeVisible();
   await progress.scrollIntoViewIfNeeded();
   await checkLayout(page,info,'ai-generating');

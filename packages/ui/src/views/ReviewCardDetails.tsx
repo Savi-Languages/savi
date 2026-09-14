@@ -1,6 +1,6 @@
 import ReviewPromptEditor from './ReviewPromptEditor';
 import ReviewLoadingIndicator from './ReviewLoadingIndicator';
-import { createElement, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createElement, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { cardSections, loadReviewCard, splitCardSections, type CardDisplay, type CardSection, type RichReviewCard } from '../lib/reviewCard';
 import { watchReviewRequest, type WatchReviewItem } from '../lib/watchReview';
 const styles: Record<string,string> = {
@@ -50,26 +50,41 @@ export default function ReviewCardDetails({item,display}:{item:WatchReviewItem;d
   const [card,setCard] = useState<RichReviewCard|null>(null);
   const [error,setError] = useState(''); const [attempt,setAttempt] = useState(0);
   const [enriching,setEnriching] = useState(false);
+  const [generationError,setGenerationError] = useState('');
+  const generation = useRef(0);
+  const generating = useRef(false);
   useEffect(()=>{
-    let alive = true; setCard(null); setError(''); setEnriching(false);
+    let alive = true; ++generation.current; generating.current=false;
+    setCard(null); setError(''); setEnriching(false); setGenerationError('');
     if (item.lang !== 'ja') { setError('Rich card details are currently available for Japanese.'); return; }
-    loadReviewCard(item).then(async r=>{
-      if (!alive) return; setCard(r);
-      if (!r.enriched && r.source === 'savi') {
-        setEnriching(true);
-        try { const enriched = await loadReviewCard(item,true); if(alive)setCard(enriched); }
-        catch { /* Keep the dictionary content on provider failure. */ }
-        finally { if(alive)setEnriching(false); }
-      }
+    loadReviewCard(item).then(r=>{
+      if (alive) setCard(r);
     }).catch(()=>{if(alive)setError('Extra card details could not load. You can still rate this item.');});
-    return ()=>{alive=false;};
+    return ()=>{alive=false;++generation.current;};
   },[item.id,item.focus,item.lineText,attempt]);
+  async function generateDetails() {
+    if (generating.current) return;
+    const requestGeneration=generation.current;
+    generating.current=true;setEnriching(true);setGenerationError('');
+    try {
+      const result=await loadReviewCard(item,true);
+      if(requestGeneration!==generation.current)return;
+      if(!result.enriched)throw Error('No AI details returned');
+      setCard(result);
+    } catch {
+      if(requestGeneration===generation.current)setGenerationError('AI could not generate these details. Your dictionary details are still available.');
+    } finally {
+      if(requestGeneration===generation.current){generating.current=false;setEnriching(false);}
+    }
+  }
   const sections = useMemo(()=>card ? splitCardSections(card.html) : {},[card?.html]);
   if (error) return <div role="status" className="text-sm text-muted">{error} <button className="text-accent" onClick={()=>setAttempt(n=>n+1)}>Retry details</button></div>;
-  if (!card) return <ReviewLoadingIndicator label="Loading readings and context… You can keep reviewing." />;
+  if (!card) return <ReviewLoadingIndicator label="Loading saved card and dictionary details…" />;
   return <div className="space-y-4 border-t border-border pt-4">
-    <p className="text-xs text-muted">{card.source === 'anki' ? 'From your existing Anki Savi card' : card.enriched ? 'Dictionary readings and kanji · AI-generated explanations' : enriching ? 'Dictionary details · AI context is loading…' : 'Dictionary details · AI explanations unavailable'}</p>
-    {!enriching && !card.enriched && <button className="text-sm text-accent" onClick={()=>setAttempt(n=>n+1)}>Retry AI details</button>}
+    <p className="text-xs text-muted">{card.source === 'anki' ? 'From your existing Anki Savi card' : card.enriched ? 'Dictionary readings and kanji · AI-generated explanations' : 'Dictionary details · Generate AI explanations when you want them'}</p>
+    {card.source==='savi' && !card.enriched && <button type="button" disabled={enriching} onClick={()=>void generateDetails()} className="w-full rounded-xl bg-accent px-4 py-3 font-medium text-accent-ink disabled:opacity-50 sm:w-auto">{enriching?'Generating AI details…':generationError?'Retry AI details':'Generate AI details'}</button>}
+    {enriching && <ReviewLoadingIndicator label="AI is generating your explanation… You can keep reviewing." />}
+    {generationError && <p role="alert" className="text-sm text-red-300">{generationError}</p>}
     {(Object.keys(cardSections) as CardSection[]).filter(k=>display[k] || (k === 'meaning' && !item.meaning)).map(key=>{
       const elements = sections[key] ?? [];
       if (key === 'screenshot' && screenshot) return <section key={key}><h3 className="mb-2 font-medium">Screenshot</h3><img src={screenshot} alt="Saved episode moment" className="max-h-72 max-w-full rounded-xl object-contain" /></section>;
@@ -79,7 +94,7 @@ export default function ReviewCardDetails({item,display}:{item:WatchReviewItem;d
         return src && /^data:audio\/mp4;base64,[A-Za-z0-9+/=]+$/.test(src) ? <section key={key}><h3 className="mb-2 font-medium">Original Anki audio</h3><audio controls src={src} className="w-full" /></section> : null;
       }
       if (!elements.length && key !== 'context') return key === 'screenshot' ? <p key={key} className="text-sm text-muted">No screenshot was captured for this moment.</p> : null;
-      return <section key={key} aria-label={cardSections[key]} className="space-y-2">{key === 'context' && <ReviewPromptEditor key={item.id} item={item} card={card} onRegenerated={setCard} disabled={enriching} />}<h3 className="font-medium">{cardSections[key]}{key === 'pitch' && card.source === 'savi' ? ' · AI suggestion' : ''}</h3>{key === 'context' && enriching && <ReviewLoadingIndicator label="AI is generating your explanation… You can keep reviewing." />}{elements.map((el,i)=>safeCardNode(el,card.media,i))}</section>;
+      return <section key={key} aria-label={cardSections[key]} className="space-y-2">{key === 'context' && <ReviewPromptEditor key={item.id} item={item} card={card} onRegenerated={setCard} disabled={enriching} />}<h3 className="font-medium">{cardSections[key]}{key === 'pitch' && card.source === 'savi' ? ' · AI suggestion' : ''}</h3>{elements.map((el,i)=>safeCardNode(el,card.media,i))}</section>;
     })}
   </div>;
 }

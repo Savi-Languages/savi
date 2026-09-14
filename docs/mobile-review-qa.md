@@ -18,7 +18,8 @@ and open `http://127.0.0.1:5194/qa/`. The `?surface=import` and `?surface=target
 variants show the importer and target-word list. These are development-only entry
 points, absent from the normal production build.
 
-Use `?ai=slow` to exercise a simulated 15-second AI request and its loading indicator.
+Use `?ai=slow` to exercise the Generate AI details button and a simulated 15-second
+AI request. Revealing an answer must not start generation; click the button first.
 
 The fixture mounts the real shared AppShell and learning components with sample
 API responses. It has no real account, captured media, AI access, or learner
@@ -38,7 +39,8 @@ events. Each also exercises larger text with a 20px root font.
 - Word-lookup kanji meanings, readings, components and expandable RTK stories.
   Kanji stack on phones and use two columns on wider screens.
 - Missing-audio feedback; this suite does not verify a real recording or playback.
-- AI generation and regeneration show a live loading status, clear it on completion,
+- AI details are generated only on an explicit click, even after waiting on an
+  open card. Generation and regeneration show a live loading status, clear it on completion,
   and respect reduced motion. Component tests also verify provider-error cleanup.
 - Netflix profile/date/language/timezone/file controls, grouped records, expanded
   episode layouts, batch runtime estimates and filtering.
