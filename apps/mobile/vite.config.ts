@@ -4,7 +4,13 @@ import tailwindcss from "@tailwindcss/vite";
 import { readFileSync } from "node:fs";
 export default defineConfig({
   publicDir: process.env.VITE_SAVI_MOBILE_QA === "1" ? "public" : false,
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), {
+    name: "native-third-party-notices",
+    generateBundle() {
+      const source=["whisper.cpp-LICENSE.txt","whisper-model-LICENSE.txt"].map(name => name+"\n\n"+readFileSync(new URL("../../docs/mobile/licenses/"+name,import.meta.url),"utf8")).join("\n\n");
+      this.emitFile({type:"asset",fileName:"THIRD_PARTY_NOTICES.txt",source});
+    },
+  }],
   envDir: "../",
   define: {
     "import.meta.env.VITE_APP_VERSION":JSON.stringify(JSON.parse(readFileSync(new URL("./package.json",import.meta.url),"utf8")).version),

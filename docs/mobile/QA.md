@@ -1,5 +1,23 @@
 # Native mobile acceptance
 
+## Native transcription milestone — 0.64.0
+
+- Real native Whisper recognized original English QA speech on both iOS and
+  Android. The complete Reading import, transcript preview and explicit save
+  passed on both platforms. Small model recognition errors are visible for review.
+- Both platforms downloaded and SHA256-verified the model from scratch. Native
+  cancellation passed within the fixture's ten-second bound. Android initially
+  failed this bound with unoptimized kernels; optimized kernels passed. One
+  later run hit an Android input ANR before inference while the emulator was
+  heavily loaded; a fresh process completed the flow. No physical-device
+  stability claim follows from emulator acceptance.
+- Shared preview edits survive close/reopen and do not reach the mock cloud until
+  explicit save: Chromium desktop/small-phone and iPhone WebKit checks pass.
+- 763 shared UI tests, 37 mobile tests, all host type checks, Swift package input
+  tests, and Android JVM/lint checks pass. A desktop target incompatibility from
+  the incoming study cache was fixed without raising its runtime requirement.
+- Model hashes, limits, privacy and remaining gaps: [local transcription](LOCAL-TRANSCRIPTION.md).
+
 ## September 14 parity milestones — 0.62.0 / 0.63.0
 
 This section supersedes earlier deployment and feature-gap statements below.

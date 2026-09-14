@@ -1,3 +1,6 @@
+import {configureReadingTranscription} from '../../../packages/ui/src/lib/readingImportMedia';
+import {nativeTranscription} from './nativeTranscription';
+configureReadingTranscription(nativeTranscription);
 import {configureAnkiFileExport} from '../../../packages/ui/src/lib/ankiFileExport';
 import {nativeAnkiExport} from './nativeAnkiExport';
 configureAnkiFileExport(nativeAnkiExport);

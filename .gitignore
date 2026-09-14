@@ -30,3 +30,5 @@ apps/desktop/src-tauri/binaries/
 # Native build and QA outputs
 /.test-runtime/native-*/
 /artifacts/mobile/
+/apps/mobile/ios/SaviTranscription/.build/
+/apps/mobile/native/vendor/

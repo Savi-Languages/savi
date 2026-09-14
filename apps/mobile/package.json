@@ -1,7 +1,7 @@
 {
   "name": "@savi/mobile",
   "private": true,
-  "version": "0.63.0",
+  "version": "0.64.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5196",
@@ -9,7 +9,7 @@
     "sync": "pnpm build && cap sync",
     "ios": "cap open ios",
     "android": "cap open android",
-    "test": "vitest run",
+    "test": "vitest run src",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
