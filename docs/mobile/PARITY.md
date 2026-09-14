@@ -61,6 +61,12 @@ import/preview/save passed with original fixtures. Tiny only, 15-minute/20 MB
 limits; forced alignment, other model sizes, capture and raw-take rebuild are
 still incomplete. See [local transcription](LOCAL-TRANSCRIPTION.md).
 
+Version 0.65.0 integrates the optional full offline Japanese dictionary and
+longest-expression matching. Installation, new compound lookup, exact-token
+fallback, restart persistence and removal pass on both native platforms with
+online dictionary access disabled. The data is public JMdict; personal study
+caches remain separate. Long settings retain their close action while scrolling.
+
 ## Baseline inventory
 
 | Desktop capability / source | Native state at audit | Required acceptance |

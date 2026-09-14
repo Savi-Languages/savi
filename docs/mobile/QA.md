@@ -1,5 +1,18 @@
 # Native mobile acceptance
 
+## Native offline dictionary milestone — 0.65.0
+
+Both native platforms installed the verified 8.8 MB JMdict dictionary, resolved
+屋根裏 across adjacent analyzer tokens as “attic; loft”, and switched back to
+屋根 (“roof”). The online dictionary was disabled in the isolated QA fixture.
+After terminating and reopening the app, both loaded the stored pack and removed
+it successfully while the book and its playback remained available. Native
+module workers, custom asset schemes and IndexedDB persistence were exercised.
+
+Long Reader settings previously scrolled their close action outside the viewport.
+A shared sticky-header fix fails before/passes after in desktop, small-phone
+Chromium and iPhone WebKit; transcript-preview regressions also pass.
+
 ## Native transcription milestone — 0.64.0
 
 - Real native Whisper recognized original English QA speech on both iOS and

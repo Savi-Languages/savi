@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.65.0
+
+- Bring the complete optional Japanese offline dictionary to native Reading, with verified installation, removal, and longer-expression lookup across adjacent tokens.
+- Preserve an exact-token lookup action and original word timings when a complete expression is available.
+
 ## 0.64.0
 
 - Transcribe imported audio on iOS and Android using native Whisper, with a verified downloadable multilingual model, foreground cancellation and account guards.
