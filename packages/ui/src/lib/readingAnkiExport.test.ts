@@ -16,41 +16,37 @@ afterEach(() => {
   configureAnkiFileExport(null);
   vi.restoreAllMocks();
 });
-it(
-  "exports dictionary meaning, sentence and optional audio without writing " +
-    "the desktop queue or claiming an import",
-  async () => {
-    const host = vi.fn().mockResolvedValue(undefined),
-      put = vi.fn();
-    configureAnkiFileExport(host);
-    const repository = new ReadingRepository(readingAccountScope(), {
-      get: async () => undefined,
-      put,
-      all: async () => [],
-    });
-    const message = await exportReadingAnki({
-      repository,
-      item,
-      deck: "Savi",
-      cardType: "word",
+it("exports dictionary meaning, sentence and optional audio without writing the desktop queue or claiming an import", async () => {
+  const host = vi.fn().mockResolvedValue(undefined),
+    put = vi.fn();
+  configureAnkiFileExport(host);
+  const repository = new ReadingRepository(readingAccountScope(), {
+    get: async () => undefined,
+    put,
+    all: async () => [],
+  });
+  const message = await exportReadingAnki({
+    repository,
+    item,
+    deck: "Savi",
+    cardType: "word",
+    reading: "あめ",
+    audioBase64: "wav",
+    sourceTitle: "Rain",
+    dictionary: { entries: [{ senses: [{ glosses: ["rain"] }] }] } as never,
+  });
+  expect(host).toHaveBeenCalledWith(
+    expect.objectContaining({
+      front: "雨",
+      back: expect.stringContaining("rain"),
       reading: "あめ",
       audioBase64: "wav",
-      sourceTitle: "Rain",
-      dictionary: { entries: [{ senses: [{ glosses: ["rain"] }] }] } as never,
-    });
-    expect(host).toHaveBeenCalledWith(
-      expect.objectContaining({
-        front: "雨",
-        back: expect.stringContaining("rain"),
-        reading: "あめ",
-        audioBase64: "wav",
-      }),
-    );
-    expect(message).toContain("deck prepared");
-    expect(message).not.toContain("note ");
-    expect(put).not.toHaveBeenCalled();
-  },
-);
+    }),
+  );
+  expect(message).toContain("deck prepared");
+  expect(message).not.toContain("note ");
+  expect(put).not.toHaveBeenCalled();
+});
 it("does not export a blank answer when dictionary lookup failed", async () => {
   const host = vi.fn();
   configureAnkiFileExport(host);

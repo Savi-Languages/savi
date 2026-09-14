@@ -10,6 +10,8 @@ import {
   type CSSProperties,
 } from "react";
 import { exportFile } from "../lib/fileExport";
+import { hasAnkiFileExport } from "../lib/ankiFileExport";
+import { exportReadingAnki } from "../lib/readingAnkiExport";
 import { ReadingRepository } from "../lib/readingRepository";
 import {
   activeReadingIndex,
@@ -1075,19 +1077,29 @@ export function ReaderSession({
             </label>
             <div className="reading-settings-section">
               <h3>Anki exports</h3>
-              <button
-                onClick={() =>
-                  void run(async () => {
-                    await new ReadingAnkiQueue(repository).retryAll();
-                    setNotice("Pending Anki exports completed.");
-                  }, setSettingsError)
-                }
-              >
-                Retry pending exports
-              </button>
-              <small>
-                Exports stay on this device until AnkiConnect is available.
-              </small>
+              {hasAnkiFileExport() ? (
+                <p>
+                  Look up a word and choose Export to Anki to create a deck
+                  file. Open the file in Anki to import it. You can export it
+                  again if the share sheet was closed.
+                </p>
+              ) : (
+                <>
+                  <button
+                    onClick={() =>
+                      void run(async () => {
+                        await new ReadingAnkiQueue(repository).retryAll();
+                        setNotice("Pending Anki exports completed.");
+                      }, setSettingsError)
+                    }
+                  >
+                    Retry pending exports
+                  </button>
+                  <small>
+                    Exports stay on this device until AnkiConnect is available.
+                  </small>
+                </>
+              )}
             </div>
             <div className="reading-settings-section">
               <h3>Audiobook</h3>
@@ -1534,7 +1546,9 @@ function ReadingDictionary({
                 <span>Original sentence audio on the back</span>
               </label>
               <button
-                disabled={busy || !daemonApi.hasBaseUrl}
+                disabled={
+                  busy || (!daemonApi.hasBaseUrl && !hasAnkiFileExport())
+                }
                 onClick={() =>
                   void run(async () => {
                     let clip: string | undefined;
@@ -1550,23 +1564,32 @@ function ReadingDictionary({
                         sentence.endMs!,
                       );
                     }
-                    const queue = new ReadingAnkiQueue(repository);
-                    const pending = await queue.prepare(
+                    const message = await exportReadingAnki({
+                      repository,
                       item,
-                      preferences.ankiDeck,
-                      preferences.cardType,
-                      clip,
-                      token.reading,
-                    );
-                    const note = await queue.send(pending);
-                    setSuccess(`Exported to Anki · note ${note}`);
-                    onSaved(`Exported to Anki · note ${note}`);
+                      deck: preferences.ankiDeck,
+                      cardType: preferences.cardType,
+                      audioBase64: clip,
+                      reading: token.reading,
+                      dictionary,
+                      sourceTitle: doc.title,
+                    });
+                    setSuccess(message);
+                    onSaved(message);
                   })
                 }
               >
-                Export card to Anki
+                {hasAnkiFileExport()
+                  ? "Create Anki deck file"
+                  : "Export card to Anki"}
               </button>
-              {!daemonApi.hasBaseUrl && (
+              {hasAnkiFileExport() && (
+                <p>
+                  Save or open the deck file in Anki. Importing it adds a new
+                  card without a review history.
+                </p>
+              )}
+              {!daemonApi.hasBaseUrl && !hasAnkiFileExport() && (
                 <p>Open Savi on your computer to export to AnkiConnect.</p>
               )}
             </details>
