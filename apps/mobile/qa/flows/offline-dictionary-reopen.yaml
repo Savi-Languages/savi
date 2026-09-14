@@ -1,0 +1,24 @@
+# Run after offline-dictionary.yaml, preserving QA storage.
+appId: com.savilanguages.mobile.qa
+---
+- launchApp
+- tapOn: "native"
+- tapOn: "Open offline dictionary QA"
+- tapOn: "(?s).*雨上がりの散歩.*"
+- tapOn: "Reader settings"
+- scrollUntilVisible:
+    element: "Japanese dictionary available offline"
+    direction: DOWN
+    centerElement: true
+- takeScreenshot: native-offline-dictionary-reopened
+- tapOn: "Remove offline dictionary"
+- extendedWaitUntil:
+    visible: "Download Japanese dictionary"
+    timeout: 15000
+- takeScreenshot: native-offline-dictionary-removed
+- scrollUntilVisible:
+    element: "Close Reader settings"
+    direction: UP
+    centerElement: true
+- tapOn: "Close Reader settings"
+- assertVisible: "Play"

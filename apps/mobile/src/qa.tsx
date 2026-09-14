@@ -587,6 +587,7 @@ function NativeChecks() {
   return (
     <div className="p-3 space-y-3 native-checks">
       <h1>Native verification</h1>
+      <button onClick={()=>{location.href='/?readingQA=1&expression=1&studyOffline=1'}}>Open offline dictionary QA</button>
       <button onClick={() => void testBlob()}>Test imported audio</button>
       <button onClick={() => void testFragmented()}>Test fragmented capture</button>
       <button onClick={testRecap}>Test native recap export</button>
