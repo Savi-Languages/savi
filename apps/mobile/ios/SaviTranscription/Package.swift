@@ -2,7 +2,7 @@
 import PackageDescription
 let package = Package(
   name: "SaviTranscription",
-  platforms: [.iOS(.v15), .macOS(.v12)],
+  platforms: [.iOS("16.4"), .macOS(.v12)],
   products: [.library(name: "SaviTranscription", targets: ["SaviTranscription"])],
   targets: [
     .binaryTarget(name: "whisper", url: "https://github.com/ggml-org/whisper.cpp/releases/download/v1.7.6/whisper-v1.7.6-xcframework.zip", checksum: "9fcb28106d0b94a525e59bec057e35b57033195ac7408d7e1ab8e4b597cdfeb5"),

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.66.0
+
+- Select exact characters or phrases across Reading tokens, with precise occurrence highlighting and the separate native Anki deck export flow.
+- Keep Reader dialog content inset on small screens.
+- Correct the native iOS minimum to 16.4 to match the bundled speech engine.
+
 ## 0.65.0
 
 - Bring the complete optional Japanese offline dictionary to native Reading, with verified installation, removal, and longer-expression lookup across adjacent tokens.
