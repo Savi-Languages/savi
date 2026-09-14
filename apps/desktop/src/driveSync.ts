@@ -506,7 +506,7 @@ function buildIndex(files: DriveFile[]): Map<string, DriveFile> {
   for (const f of files) {
     const captureId = f.appProperties?.saviCaptureId;
     const kind = f.appProperties?.saviType;
-    if (!captureId || !kind) continue;
+    if (!captureId || !kind || kind === "reading-audio") continue;
     const key = indexKey(captureId, kind);
     const prev = index.get(key);
     if (!prev || (f.createdTime ?? "") < (prev.createdTime ?? "")) index.set(key, f);

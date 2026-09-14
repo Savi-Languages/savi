@@ -16,6 +16,11 @@ appId: com.savilanguages.mobile.qa
     visibilityPercentage: 100
 - tapOn: "(?s)Review Antihero.*"
 - assertVisible: "I already know this"
+- scrollUntilVisible:
+    element: "Show answer"
+    direction: DOWN
+    centerElement: true
+    visibilityPercentage: 100
 - tapOn: "Show answer"
 - scrollUntilVisible:
     element: "Generate AI details"

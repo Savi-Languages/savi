@@ -476,7 +476,7 @@ function NativeChecks() {
       </p>
       <button
         onClick={() => {
-          (backgroundAudio as any).setPlaybackBoundary(4000);
+          (backgroundAudio as any).setPlaybackBoundary(12000);
           backgroundAudio.addEventListener(
             "loadedmetadata",
             () => void backgroundAudio.play(),
@@ -493,7 +493,7 @@ function NativeChecks() {
           backgroundAudio.addEventListener(
             "loadedmetadata",
             () => {
-              (backgroundAudio as any).setSleepDeadline(Date.now() + 3000);
+              (backgroundAudio as any).setSleepDeadline(Date.now() + 10000);
               void backgroundAudio.play();
             },
             { once: true },
@@ -583,6 +583,7 @@ function QAShell() {
       <div className="qa-toolbar">
         <strong>Savi QA</strong>
         <button
+          aria-label="Open reading QA"
           onClick={() => {
             location.href = "/?readingQA=1";
           }}

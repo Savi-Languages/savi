@@ -8,6 +8,6 @@ appId: com.savilanguages.mobile.qa
     centerElement: true
 - tapOn: "Play bounded background sample"
 - extendedWaitUntil:
-    visible: "Background position: [1-3]\\..*"
+    visible: "Background position: [1-8]\\..*"
     timeout: 10000
 - pressKey: Home

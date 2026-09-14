@@ -788,6 +788,7 @@ export function ReaderSession({
               </button>
               <button
                 className="reading-play"
+                data-waiting={playback.waiting || undefined}
                 aria-label={
                   playback.playing
                     ? "Pause"
