@@ -186,6 +186,11 @@ pub struct EngagementQuery {
     bucket_ms: Option<i64>,
 }
 
+/// `source` prefix of a date-only Netflix import session
+/// (`import:netflix:<tmdb>:<episode>:<YYYY-MM-DD>:<record>`). Never a
+/// measured bucket — see `EngagementReport::imported_days`.
+const IMPORT_SOURCE_PREFIX: &str = "import:netflix:";
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportedDay {
@@ -251,24 +256,36 @@ pub async fn get_stats_engagement(
     // of rows out of Postgres was. That is also why this is a query change and
     // not the rollup TABLE originally sketched: there is no CPU to save, and a
     // materialised table would have bought staleness and a migration for it.
-    let (measured, padded) = tokio::try_join!(
+    //
+    // Two reads, not one: the imports are read over a window padded a day
+    // either side, so a date-only import keeps its recorded calendar date when
+    // the viewer changes timezone (clients trim `importedDays` by DATE). The
+    // measured window cannot be cut out of that padded rollup after the fact —
+    // filtering on synthetic bucket starts would drop valid sessions in a
+    // partial first bucket — and the padded read must not transfer the whole
+    // rollup a second time to keep a handful of import groups (SV-49), so it
+    // is filtered to the import prefix in the STORE.
+    let (measured, imported_groups) = tokio::try_join!(
         state.store.sessions_rolled_up(&user, q.lang.as_deref(), q.from_ms, q.to_ms, bucket_ms),
-        state.store.sessions_rolled_up(&user, q.lang.as_deref(), q.from_ms.saturating_sub(86_400_000), q.to_ms.saturating_add(86_400_000), bucket_ms),
+        state.store.sessions_rolled_up_by_source_prefix(
+            &user,
+            q.lang.as_deref(),
+            q.from_ms.saturating_sub(86_400_000),
+            q.to_ms.saturating_add(86_400_000),
+            bucket_ms,
+            IMPORT_SOURCE_PREFIX,
+        ),
     )?;
-    // Apply the measured window BEFORE rollup; filtering synthetic bucket starts
-    // would drop valid sessions in a partial first bucket.
-    let mut sessions: Vec<_> = measured.into_iter().filter(|s| !s.source.as_deref()
-        .is_some_and(|source| source.starts_with("import:netflix:"))).collect();
+    let mut sessions: Vec<_> = measured
+        .into_iter()
+        .filter(|s| !s.source.as_deref().is_some_and(|source| source.starts_with(IMPORT_SOURCE_PREFIX)))
+        .collect();
 
-    // Read one day either side so date-only imports retain their recorded calendar
-    // date if the viewer changes timezone. Clients trim importedDays by DATE.
     let mut imported: std::collections::BTreeMap<String, i64> = Default::default();
-    for s in &padded {
-        if s.source.as_deref().is_some_and(|source| source.starts_with("import:netflix:")) {
-            if let Some(date) = s.source.as_deref().and_then(|source| source.rsplit(':').nth(1)) {
-                if date.len() == 10 && date.as_bytes()[4] == b'-' && date.as_bytes()[7] == b'-' {
-                    *imported.entry(date.to_owned()).or_default() += s.engaged_ms;
-                }
+    for s in &imported_groups {
+        if let Some(date) = s.source.as_deref().and_then(|source| source.rsplit(':').nth(1)) {
+            if date.len() == 10 && date.as_bytes()[4] == b'-' && date.as_bytes()[7] == b'-' {
+                *imported.entry(date.to_owned()).or_default() += s.engaged_ms;
             }
         }
     }

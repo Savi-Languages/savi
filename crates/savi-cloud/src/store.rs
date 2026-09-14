@@ -90,6 +90,13 @@ pub fn is_deliberate_bundle(bundle: &str, deliberate: &[String]) -> bool {
         .any(|app| bundle.starts_with(app.as_str()) || unwrapped.starts_with(app.as_str()))
 }
 
+/// The `source` prefix test behind [`Store::sessions_rolled_up_by_source_prefix`]
+/// — case-sensitive, like the SQL's `starts_with`. A session with no source
+/// never matches.
+fn source_has_prefix(s: &EngagementSession, prefix: &str) -> bool {
+    s.source.as_deref().is_some_and(|source| source.starts_with(prefix))
+}
+
 /// Row predicate for [`Store::deliberate_ambient_sessions`]: an `ambient:`
 /// source whose bundle matches one of the (already-lowercased) deliberate
 /// apps. Deliberately says nothing about `kind` — see the trait method's doc.
@@ -509,6 +516,35 @@ pub trait Store: Send + Sync {
         to_ms: i64,
         bucket_ms: i64,
     ) -> anyhow::Result<Vec<EngagementSession>>;
+
+    /// [`Self::sessions_rolled_up`] restricted to sessions whose `source`
+    /// starts with `source_prefix` — the `import:netflix:` rows the stats
+    /// read turns into `importedDays`.
+    ///
+    /// Those rows are read over a window padded a day either side of the
+    /// measured one, so that a date-only import keeps its recorded calendar
+    /// date when the viewer changes timezone. Reading that padded window with
+    /// the plain rollup transferred the ENTIRE measured rollup a second time
+    /// (a superset of it, in fact) on every stats read, to keep the handful of
+    /// import groups — the same shape of waste SV-49 removed from the
+    /// gap-bridging path with [`Self::deliberate_ambient_sessions`].
+    ///
+    /// This default impl IS the reference semantics, over
+    /// [`Self::sessions_rolled_up`]. `PgStore` overrides it to filter in SQL —
+    /// the entire point — and the in-memory store overrides it to keep its
+    /// transfer counter honest.
+    async fn sessions_rolled_up_by_source_prefix(
+        &self,
+        user_id: &str,
+        lang: Option<&str>,
+        from_ms: i64,
+        to_ms: i64,
+        bucket_ms: i64,
+        source_prefix: &str,
+    ) -> anyhow::Result<Vec<EngagementSession>> {
+        let rolled = self.sessions_rolled_up(user_id, lang, from_ms, to_ms, bucket_ms).await?;
+        Ok(rolled.into_iter().filter(|s| source_has_prefix(s, source_prefix)).collect())
+    }
 
     /// Engagement sessions started in `[from_ms, to_ms)`, optionally one
     /// language, ordered by `started_at_ms`.
@@ -943,6 +979,27 @@ impl Store for InMemoryStore {
         // Served-rows are charged for the GROUPS, matching what Postgres
         // returns over the wire.
         let raw = self.sessions_scan(user_id, lang, from_ms, to_ms);
+        let rolled = roll_up_sessions(&raw, bucket_ms);
+        self.count_served(rolled.len());
+        Ok(rolled)
+    }
+
+    async fn sessions_rolled_up_by_source_prefix(
+        &self,
+        user_id: &str,
+        lang: Option<&str>,
+        from_ms: i64,
+        to_ms: i64,
+        bucket_ms: i64,
+        source_prefix: &str,
+    ) -> anyhow::Result<Vec<EngagementSession>> {
+        // Same rule as the trait default; overridden only so the counter
+        // charges the FILTERED groups — the number Postgres would transfer.
+        let raw: Vec<EngagementSession> = self
+            .sessions_scan(user_id, lang, from_ms, to_ms)
+            .into_iter()
+            .filter(|s| source_has_prefix(s, source_prefix))
+            .collect();
         let rolled = roll_up_sessions(&raw, bucket_ms);
         self.count_served(rolled.len());
         Ok(rolled)
@@ -1667,6 +1724,94 @@ mod pg {
         async fn deallocate_all(&self) -> anyhow::Result<()> {
             sqlx::raw_sql("DEALLOCATE ALL").execute(&self.pool).await?;
             Ok(())
+        }
+
+        /// The one rollup query behind both `sessions_rolled_up` and
+        /// `sessions_rolled_up_by_source_prefix`; `source_prefix` is the
+        /// only difference between them, so it is one statement, not two.
+        async fn rolled_up_query(
+            &self,
+            user_id: &str,
+            lang: Option<&str>,
+            from_ms: i64,
+            to_ms: i64,
+            bucket_ms: i64,
+            source_prefix: Option<&str>,
+        ) -> anyhow::Result<Vec<EngagementSession>> {
+            self.deallocate_all().await?;
+            // The whole point: Postgres returns one row per
+            // (bucket, kind, source) instead of every session. Folding was
+            // never the cost (21ms for 200k rows) — moving them was.
+            //
+            // `lang` is grouped too, so a language-agnostic read still yields
+            // rows whose `lang` is truthful rather than an arbitrary member's.
+            let rows = sqlx::query(
+                // FLOOR division, matching savi-core's `div_euclid` — SQL `/`
+                // truncates toward ZERO, which for a negative instant would
+                // fold the last bucket of 1969 into the first of 1970. The
+                // Rust reference (`roll_up_sessions`) floors, so plain `/`
+                // here made the two backends disagree on exactly the case
+                // savi-core documents twice. Integer-only, so no float
+                // rounding on epoch milliseconds.
+                "SELECT started_at_ms - (((started_at_ms % $5) + $5) % $5) AS bucket_start,
+                        kind, lang, source,
+                        -- ::bigint because SUM(bigint) yields NUMERIC in
+                        -- Postgres (it widens to avoid overflow), and decoding
+                        -- NUMERIC as i64 panics. MAX keeps its argument's type,
+                        -- so ended_at_ms needs no cast.
+                        SUM(engaged_ms)::bigint             AS engaged_ms,
+                        MAX(ended_at_ms)                    AS ended_at_ms,
+                        SUM(speaking_ms)::bigint            AS speaking_ms,
+                        SUM(spoken_token_count)::bigint     AS spoken_token_count
+                 FROM engagement_sessions
+                 WHERE user_id = $1
+                   AND started_at_ms >= $2 AND started_at_ms < $3
+                   AND ($4::text IS NULL OR lang = $4)
+                   -- `starts_with(NULL, …)` is NULL, so a prefix never
+                   -- matches a source-less row — same as the Rust rule.
+                   AND ($6::text IS NULL OR starts_with(source, $6))
+                 GROUP BY bucket_start, kind, lang, source
+                 ORDER BY bucket_start ASC",
+            )
+            .bind(user_id)
+            .bind(from_ms)
+            .bind(to_ms)
+            .bind(lang)
+            .bind(bucket_ms)
+            .bind(source_prefix)
+            .fetch_all(&self.pool)
+            .await?;
+
+            Ok(rows
+                .iter()
+                .map(|r| {
+                    let started_at_ms: i64 = r.get("bucket_start");
+                    // An unknown kind (a row written by a newer deploy) degrades
+                    // to the shallowest bucket rather than failing the whole
+                    // stats read — same rule as `row_to_session`.
+                    let kind_str: String = r.get("kind");
+                    let kind =
+                        ActivityKind::parse(&kind_str).unwrap_or(ActivityKind::Ambient);
+                    let mut s = EngagementSession::new(
+                        kind,
+                        r.get("lang"),
+                        r.get::<Option<i64>, _>("engaged_ms").unwrap_or(0),
+                        r.get("source"),
+                    );
+                    s.started_at_ms = started_at_ms;
+                    s.ended_at_ms = r.get::<Option<i64>, _>("ended_at_ms").unwrap_or(started_at_ms);
+                    // Both-or-neither, matching `sanitize`: SUM over a group
+                    // where nobody measured speech is NULL, not 0, so the pair
+                    // stays absent rather than claiming zero WPM.
+                    let speaking_ms: Option<i64> = r.get("speaking_ms");
+                    let tokens: Option<i64> = r.get("spoken_token_count");
+                    if let (Some(ms), Some(t)) = (speaking_ms, tokens) {
+                        s.speaking_ms = Some(ms);
+                        s.spoken_token_count = Some(t);
+                    }
+                    s
+                })
+                .collect())
         }
     }
 
@@ -2506,76 +2651,20 @@ mod pg {
             to_ms: i64,
             bucket_ms: i64,
         ) -> anyhow::Result<Vec<EngagementSession>> {
-            self.deallocate_all().await?;
-            // The whole point: Postgres returns one row per
-            // (bucket, kind, source) instead of every session. Folding was
-            // never the cost (21ms for 200k rows) — moving them was.
-            //
-            // `lang` is grouped too, so a language-agnostic read still yields
-            // rows whose `lang` is truthful rather than an arbitrary member's.
-            let rows = sqlx::query(
-                // FLOOR division, matching savi-core's `div_euclid` — SQL `/`
-                // truncates toward ZERO, which for a negative instant would
-                // fold the last bucket of 1969 into the first of 1970. The
-                // Rust reference (`roll_up_sessions`) floors, so plain `/`
-                // here made the two backends disagree on exactly the case
-                // savi-core documents twice. Integer-only, so no float
-                // rounding on epoch milliseconds.
-                "SELECT started_at_ms - (((started_at_ms % $5) + $5) % $5) AS bucket_start,
-                        kind, lang, source,
-                        -- ::bigint because SUM(bigint) yields NUMERIC in
-                        -- Postgres (it widens to avoid overflow), and decoding
-                        -- NUMERIC as i64 panics. MAX keeps its argument's type,
-                        -- so ended_at_ms needs no cast.
-                        SUM(engaged_ms)::bigint             AS engaged_ms,
-                        MAX(ended_at_ms)                    AS ended_at_ms,
-                        SUM(speaking_ms)::bigint            AS speaking_ms,
-                        SUM(spoken_token_count)::bigint     AS spoken_token_count
-                 FROM engagement_sessions
-                 WHERE user_id = $1
-                   AND started_at_ms >= $2 AND started_at_ms < $3
-                   AND ($4::text IS NULL OR lang = $4)
-                 GROUP BY bucket_start, kind, lang, source
-                 ORDER BY bucket_start ASC",
-            )
-            .bind(user_id)
-            .bind(from_ms)
-            .bind(to_ms)
-            .bind(lang)
-            .bind(bucket_ms)
-            .fetch_all(&self.pool)
-            .await?;
+            self.rolled_up_query(user_id, lang, from_ms, to_ms, bucket_ms, None).await
+        }
 
-            Ok(rows
-                .iter()
-                .map(|r| {
-                    let started_at_ms: i64 = r.get("bucket_start");
-                    // An unknown kind (a row written by a newer deploy) degrades
-                    // to the shallowest bucket rather than failing the whole
-                    // stats read — same rule as `row_to_session`.
-                    let kind_str: String = r.get("kind");
-                    let kind =
-                        ActivityKind::parse(&kind_str).unwrap_or(ActivityKind::Ambient);
-                    let mut s = EngagementSession::new(
-                        kind,
-                        r.get("lang"),
-                        r.get::<Option<i64>, _>("engaged_ms").unwrap_or(0),
-                        r.get("source"),
-                    );
-                    s.started_at_ms = started_at_ms;
-                    s.ended_at_ms = r.get::<Option<i64>, _>("ended_at_ms").unwrap_or(started_at_ms);
-                    // Both-or-neither, matching `sanitize`: SUM over a group
-                    // where nobody measured speech is NULL, not 0, so the pair
-                    // stays absent rather than claiming zero WPM.
-                    let speaking_ms: Option<i64> = r.get("speaking_ms");
-                    let tokens: Option<i64> = r.get("spoken_token_count");
-                    if let (Some(ms), Some(t)) = (speaking_ms, tokens) {
-                        s.speaking_ms = Some(ms);
-                        s.spoken_token_count = Some(t);
-                    }
-                    s
-                })
-                .collect())
+        async fn sessions_rolled_up_by_source_prefix(
+            &self,
+            user_id: &str,
+            lang: Option<&str>,
+            from_ms: i64,
+            to_ms: i64,
+            bucket_ms: i64,
+            source_prefix: &str,
+        ) -> anyhow::Result<Vec<EngagementSession>> {
+            // Filtered in SQL — the entire point (see the trait doc).
+            self.rolled_up_query(user_id, lang, from_ms, to_ms, bucket_ms, Some(source_prefix)).await
         }
 
         async fn lemma_state_load(
