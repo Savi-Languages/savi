@@ -955,3 +955,8 @@ button.reading-primary,
   .reading-line-tools { width: 30px; }
   .reading-passage > p { line-height: 1.9; }
 }
+
+.reading-jump { display: flex; align-items: end; gap: 12px; }
+.reading-jump label { flex: 1; min-width: 0; }
+.reading-jump input { width: 100%; min-width: 0; }
+.reading-jump > button { flex: 0 0 auto; }
