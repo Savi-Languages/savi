@@ -1,21 +1,25 @@
 // @vitest-environment jsdom
-import {
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  cleanup,
-  act,
-} from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
-const fetchRaw = vi.hoisted(() => vi.fn());
-vi.mock("../lib/instances", () => ({
-  daemonApi: { baseUrl: "http://daemon", token: "test", fetchRaw },
-}));
-import ReviewSentence from "./ReviewSentence";
-afterEach(() => {
-  cleanup();
-  vi.resetAllMocks();
+import { fireEvent, render, screen, waitFor, cleanup, act } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+const fetchRaw=vi.hoisted(()=>vi.fn());
+vi.mock('../lib/instances',()=>({daemonApi:{hasBaseUrl:true,baseUrl:'http://daemon',token:'test',fetchRaw}}));
+import ReviewSentence from './ReviewSentence';
+afterEach(()=>{cleanup();vi.resetAllMocks();});
+const tokens=[{text:'手中',lemma:'手中',reading:'しゅちゅう'},{text:'に'},{text:' '},{text:'ある',lemma:'ある'},{text:'？'}];
+const entry=(meaning:string)=>({entries:[{readings:['しゅちゅう'],senses:[{pos:[],glosses:[meaning]}]}]});
+const response=(value:unknown)=>({ok:true,json:async()=>value});
+it('preserves sentence spaces and provides hover, keyboard and tap lookup without grading',async()=>{
+ fetchRaw.mockImplementation(async(url:string)=>response(url.endsWith('tokenize')?{tokens}:entry('in one’s hands')));
+ render(<ReviewSentence text="手中に ある？" lang="ja"/>);
+ const word=await screen.findByRole('button',{name:'Look up 手中'});
+ expect(word.closest('p')?.textContent).toBe('手中に ある？');
+ fireEvent.mouseEnter(word);expect(await screen.findByText('in one’s hands')).toBeTruthy();
+ expect(fetchRaw.mock.calls[1][0]).toContain('/dict/ja/');
+ fireEvent.keyDown(word,{key:'Escape'});expect(screen.queryByLabelText('Word definition')).toBeNull();
+ fireEvent.focus(word);expect(await screen.findByText('in one’s hands')).toBeTruthy();
+ fireEvent.click(screen.getByRole('button',{name:'Close word definition'}));
+ fireEvent.click(word);expect(await screen.findByText('in one’s hands')).toBeTruthy();
+ expect(fetchRaw).toHaveBeenCalledTimes(2);
 });
 const tokens = [
   { text: "手中", lemma: "手中", reading: "しゅちゅう" },

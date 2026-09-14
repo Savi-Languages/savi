@@ -4437,6 +4437,7 @@ dependencies = [
  "mime",
  "rusqlite",
  "savi-core",
+ "savi-study",
  "serde",
  "serde_json",
  "tempfile",
@@ -4453,7 +4454,7 @@ dependencies = [
 
 [[package]]
 name = "savi-study"
-version = "0.78.0"
+version = "0.59.1"
 dependencies = [
  "jmdict",
  "savi-core",

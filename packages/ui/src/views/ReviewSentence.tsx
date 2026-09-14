@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef, useState } from "react";
-import { daemonApi } from "../lib/instances";
+import { useEffect, useId, useRef, useState } from 'react';
+import { studyApi } from '../lib/studyApi';
 
 type Token = { text: string; lemma?: string | null; reading?: string | null };
 type Entry = {
@@ -16,6 +16,7 @@ type Kanji = {
 };
 type Lookup = { entries: Entry[]; kanji: Kanji[] };
 async function request(path: string, body?: unknown) {
+  const daemonApi = studyApi();
   const response = await daemonApi.fetchRaw(`${daemonApi.baseUrl}/v2/${path}`, {
     method: body === undefined ? "GET" : "POST",
     headers: {
