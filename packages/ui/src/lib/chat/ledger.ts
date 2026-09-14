@@ -21,6 +21,7 @@
 // what they personally witnessed. If private channels are ever used, this
 // keeps honouring them for free.
 
+import { toCharacterPerspective } from "./prompt/person";
 import type { PersonaSheet, TranscriptLine } from "./types";
 import { NARRATOR, PLAYER } from "./types";
 
@@ -57,14 +58,24 @@ export function sceneLog(
   cast: PersonaSheet[],
   selfId: string,
   upTo = transcript.length,
+  /** Rewrite stage directions into the reader's own perspective. Only when
+   *  the narration language is English — see `toCharacterPerspective`. */
+  opts: { perspective?: boolean } = {},
 ): string {
   const rows: string[] = [];
+  const selfName = cast.find((c) => c.id === selfId)?.name ?? "";
   for (const line of transcript.slice(0, Math.max(0, upTo))) {
     const stamp = clock(line.atMs);
     const prefix = stamp === "" ? "" : `${stamp} — `;
     const who = actor(line.speaker, selfId, cast);
     const said = line.say.trim();
-    const did = line.did.trim();
+    // Directions are written to the LEARNER — "you" is the player, and the
+    // reader is a name. Turned around before the row is built, so the "you"
+    // this ledger prefixes to the reader's own rows is the only "you" left.
+    const did =
+      opts.perspective && selfName !== ""
+        ? toCharacterPerspective(line.did.trim(), selfName)
+        : line.did.trim();
 
     const speech = said === "" ? null : `${prefix}${who === "" ? "" : `${who}: `}"${said}"`;
     const body = did === "" ? null : `${prefix}${who === "" ? did : `${who} ${did}`}`;

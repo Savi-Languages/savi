@@ -13,6 +13,7 @@
 
 import { appendToChannel, createCast } from "./cast";
 import type { GlossWord } from "../types";
+import type { TurnDiagnostic } from "./beat";
 import type { Outcome, PersonaSheet, SceneBrief, SceneState, TranscriptLine } from "./types";
 
 /** The part of a scene that is written once and rewritten only on a re-plan. */
@@ -45,6 +46,10 @@ export interface TranscriptPart {
    *  The whole list, not a delta. It is a handful of small objects next to a
    *  turn's lines and glosses, and a union needs no ordering to be got right. */
   cast?: PersonaSheet[];
+  /** What happened inside each character call — see `TurnDiagnostic`.
+   *  Counts and flags, never text. Stored so a scene that lands few words
+   *  can say whether the model declined them or the gate removed them. */
+  diagnostics?: TurnDiagnostic[];
 }
 
 export interface SaveBody {
@@ -114,10 +119,11 @@ export function toTurnBody(
   lines: TranscriptLine[],
   glossed: Record<string, GlossWord[]>,
   endedAtMs: number | null,
+  diagnostics: TurnDiagnostic[] = [],
 ): TurnBody {
   return {
     seq,
-    part: { lines, surfaced: scene.coverage.surfaced, glossed, cast: scene.brief.cast },
+    part: { lines, surfaced: scene.coverage.surfaced, glossed, cast: scene.brief.cast, diagnostics },
     coveredLemmas: Object.keys(scene.coverage.surfaced),
     turnCount: scene.turn,
     outcome: scene.outcome,

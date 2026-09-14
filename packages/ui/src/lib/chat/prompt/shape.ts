@@ -130,12 +130,25 @@ function wordCount(text: string): number {
  *  reaches for what was said. Matching the NAME rather than a part of speech
  *  keeps it language-independent: no verb list, no noun bank. */
 export function namesOwnActor(gesture: string, speakerName: string): boolean {
+  return ownName(gesture, speakerName) !== null;
+}
+
+/** Where a gesture names its own actor, if it does.
+ *
+ *  Two different faults wear the same name. As the FIRST word — "María hands
+ *  the form over" — it is narration: a sentence about her, with the gesture
+ *  hiding inside it. Anywhere else — "reaches toward Martín's shoulder",
+ *  written by Martín — it is somebody else's gesture: nobody reaches for
+ *  their own shoulder by name, so a character who wrote that has slipped
+ *  into another character's shoes. Observed live, in a scene where Martín's
+ *  spawn answered as the neighbour. Both are caught; the repair differs. */
+export function ownName(gesture: string, speakerName: string): "subject" | "mention" | null {
   const name = speakerName.trim();
-  if (name.length < 2) return false;
-  // First word only. "hands the form to María" is a body doing something TO
-  // somebody; "María hands the form over" is a sentence about her.
+  if (name.length < 2) return null;
+  const esc = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (!new RegExp(`(?<!\\p{L})${esc}(?!\\p{L})`, "iu").test(gesture)) return null;
   const first = gesture.trim().split(/\s+/)[0] ?? "";
-  return first.replace(/[^\p{L}]/gu, "").toLowerCase() === name.toLowerCase();
+  return first.replace(/[^\p{L}]/gu, "").toLowerCase() === name.toLowerCase() ? "subject" : "mention";
 }
 
 /** Where one clause of a stage direction ends and the next begins. */
@@ -250,11 +263,13 @@ export function problems(reply: CharacterReply, opts: ShapeOptions = {}): ShapeP
   // catch the failure that prompted them twice over: "María asks you to hand
   // over any form of identification and the required documents for the
   // procedure" names its actor AND runs to sixteen words.
-  if (opts.speakerName && namesOwnActor(did, opts.speakerName)) {
+  if (opts.speakerName && ownName(did, opts.speakerName) !== null) {
     out.push({
       code: "named_actor",
       instruction:
-        'Your "gesture" named you. Nobody else could be doing it, so a name there means you have written a sentence about yourself instead of an action: drop the name and give the verb phrase alone — "looks up", "hands over the form".',
+        ownName(did, opts.speakerName) === "subject"
+          ? 'Your "gesture" named you. Nobody else could be doing it, so a name there means you have written a sentence about yourself instead of an action: drop the name and give the verb phrase alone — "looks up", "hands over the form".'
+          : `Your "gesture" mentions ${opts.speakerName} — but you ARE ${opts.speakerName}. A body does not reach for its own shoulder by name. You have answered as somebody else. Answer again as ${opts.speakerName}, from inside their situation: what ${opts.speakerName} says, and what ${opts.speakerName}'s body does.`,
     });
   }
   if (wordCount(did) > GESTURE_MAX_WORDS) {
@@ -366,11 +381,17 @@ export function repair(reply: CharacterReply, opts: ShapeOptions = {}): Characte
     }
   }
 
-  // 2a. The gesture naming its own actor. Stripping the name leaves the verb
-  //     phrase that was hiding inside the sentence — and when the sentence was
-  //     reported speech, step 3 then removes what is left of it.
-  if (opts.speakerName && namesOwnActor(did, opts.speakerName)) {
-    did = did.trim().split(/\s+/).slice(1).join(" ");
+  // 2a. The gesture naming its own actor. As the subject, stripping the name
+  //     leaves the verb phrase that was hiding inside the sentence — and when
+  //     the sentence was reported speech, step 3 then removes what is left of
+  //     it. As a MENTION, it is not this character's gesture at all, and there
+  //     is nothing to salvage: it goes. (The line stays — it may be wrong the
+  //     same way, but that is not something a regex can know, and the retry
+  //     was its chance.)
+  if (opts.speakerName) {
+    const where = ownName(did, opts.speakerName);
+    if (where === "subject") did = did.trim().split(/\s+/).slice(1).join(" ");
+    else if (where === "mention") did = "";
   }
 
   // 2. A script's speaker prefix. Same bound as ATTRIBUTION — a repair that

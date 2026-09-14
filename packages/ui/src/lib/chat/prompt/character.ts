@@ -238,7 +238,9 @@ ${EXAMPLES}`;
   // and once as a row. What does the work is that a gesture gets its OWN row
   // rather than hiding inside a line, and that the block is framed as what is
   // true; neither needs a second copy of the conversation. See ledger.ts.
-  const log = sceneLog(transcript, input.cast ?? [persona], persona.id, transcript.length - 1);
+  const log = sceneLog(transcript, input.cast ?? [persona], persona.id, transcript.length - 1, {
+    perspective: input.narrationLangName === "English",
+  });
 
   const user = `<scene_so_far>
 ${log === "" ? "(nothing yet)" : log}

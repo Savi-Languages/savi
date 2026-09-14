@@ -68,7 +68,7 @@ describe("parseNarratorReply", () => {
   it("drops a character the scene does not have", () => {
     const out = parseNarratorReply(
       JSON.stringify({ narration: "n", speakers: ["roberto", "ghost"], goal: "open" }),
-      ["roberto"],
+      [{ id: "roberto", name: "Roberto" }],
     );
     expect(out?.speakers).toEqual(["roberto"]);
   });
@@ -131,7 +131,7 @@ describe("bringing someone on", () => {
     // stripped out of the very reply that introduced them.
     const out = parseNarratorReply(
       JSON.stringify({ narration: "She steps out.", speakers: ["sofia"], enter: [sheet], goal: "open" }),
-      ["agent"],
+      [{ id: "agent", name: "Lucía" }],
     )!;
     expect(out.enter.map((p) => p.id)).toEqual(["sofia"]);
     expect(out.speakers).toEqual(["sofia"]);
@@ -140,7 +140,7 @@ describe("bringing someone on", () => {
   it("still drops a speaker who arrives with no sheet", () => {
     const out = parseNarratorReply(
       JSON.stringify({ narration: "", speakers: ["ghost"], enter: [], goal: "open" }),
-      ["agent"],
+      [{ id: "agent", name: "Lucía" }],
     )!;
     expect(out.speakers).toEqual([]);
   });
@@ -148,7 +148,7 @@ describe("bringing someone on", () => {
   it("ignores an arrival who is already in the scene", () => {
     const out = parseNarratorReply(
       JSON.stringify({ narration: "", speakers: [], enter: [{ ...sheet, id: "agent" }], goal: "open" }),
-      ["agent"],
+      [{ id: "agent", name: "Lucía" }],
     )!;
     expect(out.enter).toEqual([]);
   });
@@ -162,7 +162,7 @@ describe("bringing someone on", () => {
         enter: [{ ...sheet, id: "player" }, { ...sheet, id: "narrator" }],
         goal: "open",
       }),
-      ["agent"],
+      [{ id: "agent", name: "Lucía" }],
     )!;
     expect(out.enter).toEqual([]);
   });
@@ -198,5 +198,38 @@ describe("the cacheable prefix", () => {
     const req = buildNarratorPrompt({ ...base, act: { mode: "speech", text: "hola" } });
     expect(req.messages[0].cache).toBe(true);
     expect(req.messages[0].content).toContain("Reply as JSON");
+  });
+});
+
+describe("an arrival who is already here", () => {
+  // Observed live: the cast listed `vecina — Rosa, your neighbour`, and when
+  // Rosa knocked the narrator entered her again as `rosa`. Two Rosas, one
+  // with an empty memory. Matched by name; the narrator's `rosa` routes to
+  // the Rosa who was already here.
+  const cast = [{ id: "vecina", name: "Rosa" }, { id: "esposo", name: "Martín" }];
+  const rosaAgain = { id: "rosa", name: "Rosa", role: "nurse", voice: "v", knows: "k", wants: "w" };
+
+  it("is not entered twice", () => {
+    const out = parseNarratorReply(
+      JSON.stringify({ narration: "", speakers: [], enter: [rosaAgain], goal: "open" }),
+      cast,
+    )!;
+    expect(out.enter).toEqual([]);
+  });
+
+  it("has what was said about the duplicate routed to the original", () => {
+    const out = parseNarratorReply(
+      JSON.stringify({ narration: "", speakers: ["rosa"], enter: [rosaAgain], goal: "open" }),
+      cast,
+    )!;
+    expect(out.speakers).toEqual(["vecina"]);
+  });
+
+  it("matches the name regardless of case or spacing", () => {
+    const out = parseNarratorReply(
+      JSON.stringify({ narration: "", speakers: [], enter: [{ ...rosaAgain, name: " rosa " }], goal: "open" }),
+      cast,
+    )!;
+    expect(out.enter).toEqual([]);
   });
 });

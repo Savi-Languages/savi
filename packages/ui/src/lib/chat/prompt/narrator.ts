@@ -217,32 +217,57 @@ export function repairNarration(reply: NarratorReply, cast: PersonaSheet[]): Nar
   return { ...reply, narration: kept, speakers };
 }
 
-export function parseNarratorReply(text: string, known: CharacterId[]): NarratorReply | null {
+/** What the parser needs to know about who is already here: ids, and names,
+ *  because the narrator matches on either. */
+export type KnownCast = readonly { id: CharacterId; name: string }[];
+
+export function parseNarratorReply(text: string, known: KnownCast): NarratorReply | null {
   return parseLlmJson<NarratorReply>(text, (v) => {
     const o = asRecord(v);
     if (!o) return null;
     const goalRaw = asText(o.goal);
     const goal: NarratorReply["goal"] =
       goalRaw === "succeeded" || goalRaw === "failed" ? goalRaw : "open";
+    const ids = known.map((c) => c.id);
+    const byName = (name: string) =>
+      known.find((c) => c.name.trim().toLowerCase() === name.trim().toLowerCase());
+
     // Arrivals are read BEFORE speakers, and that order is the fix: someone
     // who walks in this turn very often speaks in the same turn, and filtering
     // speakers against a cast that does not yet contain them is precisely how
     // a newcomer ends up mute.
+    //
+    // Matched by NAME as well as id. Observed live: the cast listed
+    // `vecina — Rosa, your neighbour`, and when Rosa knocked, the narrator
+    // entered her again as `rosa` — a second Rosa with an empty memory. The
+    // arrival is dropped, and anything the narrator said about `rosa` this
+    // turn is routed to the Rosa who was already here.
     const enter: PersonaSheet[] = [];
+    const alias = new Map<string, CharacterId>();
     for (const arrival of asArray(o.enter).map(asPersona)) {
       if (!arrival || arrival.id === PLAYER || arrival.id === NARRATOR) continue;
-      if (known.includes(arrival.id)) continue;
-      if (enter.some((e) => e.id === arrival.id)) continue;
+      if (ids.includes(arrival.id)) continue;
+      const existing = byName(arrival.name);
+      if (existing) {
+        alias.set(arrival.id, existing.id);
+        continue;
+      }
+      if (enter.some((e) => e.id === arrival.id || e.name.toLowerCase() === arrival.name.toLowerCase())) continue;
       enter.push(arrival);
     }
-    const voiced = [...known, ...enter.map((e) => e.id)];
-    const speakers = asArray(o.speakers)
-      .map(asText)
-      .filter((s): s is string => s !== null)
-      // A hallucinated character has no persona and no channel, so it could
-      // only ever produce an unscripted spawn. Drop it rather than invent one
-      // — the way to add someone is `enter`, which comes with a sheet.
-      .filter((s) => voiced.includes(s));
+    const voiced = [...ids, ...enter.map((e) => e.id)];
+    const speakers = [
+      ...new Set(
+        asArray(o.speakers)
+          .map(asText)
+          .filter((s): s is string => s !== null)
+          .map((s) => alias.get(s) ?? s)
+          // A hallucinated character has no persona and no channel, so it
+          // could only ever produce an unscripted spawn. Drop it rather than
+          // invent one — the way to add someone is `enter`, with a sheet.
+          .filter((s) => voiced.includes(s)),
+      ),
+    ];
     // Narration is read by the learner, so it is addressed to them. Fixed
     // here rather than retried: it is cosmetic, and a substitution costs
     // nothing where a round trip would be paid on every turn.

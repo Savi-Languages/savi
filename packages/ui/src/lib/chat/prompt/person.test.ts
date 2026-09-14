@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mentionsThePlayer, toSecondPerson } from "./person";
+import { mentionsThePlayer, toCharacterPerspective, toSecondPerson } from "./person";
 
 describe("toSecondPerson", () => {
   it("rewrites the sentence that prompted this", () => {
@@ -79,5 +79,45 @@ describe("toSecondPerson", () => {
     expect(mentionsThePlayer("The player waits.")).toBe(true);
     expect(mentionsThePlayer("the player waits.")).toBe(true);
     expect(mentionsThePlayer("You wait.")).toBe(false);
+  });
+});
+
+describe("toCharacterPerspective", () => {
+  // The log every character reads is written to the LEARNER. Turned around,
+  // or a model told "you are Martín" reads a log where Martín is "he" and
+  // "you" is somebody else — and answers as somebody else.
+  it("turns the player's 'you' into 'the player'", () => {
+    expect(toCharacterPerspective("turns to face you", "Rosa")).toBe("turns to face the player");
+    expect(toCharacterPerspective("gripping your wrist", "Rosa")).toBe("gripping the player's wrist");
+    expect(toCharacterPerspective("You open the door", "Rosa")).toBe("The player open the door");
+  });
+
+  it("turns the reader's own name into 'you', with agreement", () => {
+    expect(toCharacterPerspective("Martín turns his face to the wall", "Martín")).toBe(
+      "You turn his face to the wall",
+    );
+    expect(toCharacterPerspective("Martín's shoulder tenses", "Martín")).toBe("Your shoulder tenses");
+    expect(toCharacterPerspective("nods at Martín", "Martín")).toBe("nods at you");
+  });
+
+  it("does both, in the order that keeps them apart", () => {
+    // The line that produced the slip. "you" here is the player; Martín is
+    // the reader. Run the other way round, the new "you" would become "the
+    // player" and the reader would vanish from their own log.
+    expect(toCharacterPerspective("Martín sits up slightly, eyes wide, gripping your wrist", "Martín")).toBe(
+      "You sit up slightly, eyes wide, gripping the player's wrist",
+    );
+    expect(toCharacterPerspective("Rosa nods and moves toward Martín, but he sits up", "Martín")).toBe(
+      "Rosa nods and moves toward you, but he sits up",
+    );
+  });
+
+  it("leaves other people's names and a name inside a longer word alone", () => {
+    expect(toCharacterPerspective("Rosa takes the thermometer", "Martín")).toBe("Rosa takes the thermometer");
+    expect(toCharacterPerspective("Mariana waves", "Ana")).toBe("Mariana waves");
+  });
+
+  it("capitalises at the start of a sentence", () => {
+    expect(toCharacterPerspective("She nods. Martín looks away.", "Martín")).toBe("She nods. You look away.");
   });
 });

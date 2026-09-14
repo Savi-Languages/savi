@@ -325,3 +325,14 @@ describe("a words-only re-plan", () => {
     expect(llm.promptsFor("planner").join()).toMatch(/a NEW goal/);
   });
 });
+
+describe("diagnostics with hits", () => {
+  it("names the lexicon lemmas each line carried", async () => {
+    const llm = new FakeLlm()
+      .on("narrator", narratorOpen)
+      .on("character", JSON.stringify({ say: "¿Y su maleta?", do: "" }));
+    const state = sceneFrom(brief, "es", ports(llm));
+    const r = await applyTurn(state, { mode: "speech", text: "Hola" }, settings, ports(llm));
+    expect(r.diagnostics[0].hits).toEqual(["maleta"]);
+  });
+});

@@ -19,6 +19,7 @@ import { settledWithin, SPEECH_GRACE_MS } from "./pacing";
 import { fromSaveBody, shouldSave, toSaveBody, toTurnBody } from "./persistence";
 import type { TranscriptPart } from "./persistence";
 import type { PlannerInput } from "./prompt/planner";
+import type { TurnDiagnostic } from "./beat";
 import { applyTurn, continueScene, planScene, steer } from "./scene";
 import type { ReplanReason } from "./scene";
 import type { Ending } from "./scene";
@@ -189,10 +190,11 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
       lines: TranscriptLine[],
       glosses: Record<string, GlossWord[]>,
       ended: boolean,
+      diagnostics: TurnDiagnostic[] = [],
     ) => {
       if (!shouldSave(state.turn, ended)) return;
       const body = () =>
-        toTurnBody(state, seq, lines, glosses, ended ? Date.now() : null) as unknown as Record<
+        toTurnBody(state, seq, lines, glosses, ended ? Date.now() : null, diagnostics) as unknown as Record<
           string,
           unknown
         >;
@@ -364,7 +366,14 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
         // and sending the whole conversation again is what this replaced.
         // A resolved goal stamps the row ended, as the loop's endings always
         // did; a turn after Keep going carries null and clears it again.
-        void saveTurn(result.state, scene.turn, result.beats, result.glossed, result.replan === "goal");
+        void saveTurn(
+          result.state,
+          scene.turn,
+          result.beats,
+          result.glossed,
+          result.replan === "goal",
+          result.diagnostics,
+        );
       } catch (e) {
         setError(describeError(e));
       } finally {

@@ -658,3 +658,36 @@ describe("the words a character is nudged toward", () => {
     expect(prompt.split("<vocabulary>")[1] ?? "").not.toContain("maleta");
   });
 });
+
+describe("diagnostics", () => {
+  it("records what happened inside each character call, without any text", async () => {
+    // A stored transcript cannot say WHY a line carried no words — the model
+    // declined them, or the gate rewrote a line that had them. This can.
+    const llm = new FakeLlm()
+      .on("narrator", narratorOk)
+      .on("character", JSON.stringify({ say: "Claro.", gesture: "" }));
+    const st = scene([persona("agent", "Lucía")]);
+    const r = await resolveTurn(input(llm, { ...st, coverage: { lexicon: ["maleta", "vuelo"], surfaced: {} } }, "Hola"));
+    expect(r.diagnostics).toHaveLength(1);
+    const d = r.diagnostics[0];
+    expect(d.speaker).toBe("agent");
+    expect(d.offered).toBe(2);
+    expect(d.faults).toEqual([]);
+    expect(d.retried).toBe(false);
+    expect(d.tooHard).toBe(false);
+    expect(Object.keys(d).sort()).toEqual(["faults", "hits", "offered", "retried", "simplified", "speaker", "tooHard"]);
+  });
+
+  it("notes the faults and whether the retry won", async () => {
+    const llm = new FakeLlm()
+      .on("narrator", narratorOk)
+      .on(
+        "character",
+        JSON.stringify({ say: "Sí.", gesture: "Lucía looks up" }),
+        JSON.stringify({ say: "Sí.", gesture: "looks up" }),
+      );
+    const r = await resolveTurn(input(llm, scene([persona("agent", "Lucía")]), "Hola"));
+    expect(r.diagnostics[0].faults).toContain("named_actor");
+    expect(r.diagnostics[0].retried).toBe(true);
+  });
+});

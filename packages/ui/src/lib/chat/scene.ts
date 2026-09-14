@@ -123,8 +123,17 @@ export async function applyTurn(
     coverage = noteSurfaced(coverage, words, beat.speaker === PLAYER ? "player" : "npc");
   }
 
+  // Which lexicon lemmas each character's line carried, for the record.
+  const lexicon = new Set(coverage.lexicon);
+  const diagnostics = turn.diagnostics.map((d) => {
+    const line = turn.beats.find((b) => b.speaker === d.speaker);
+    const words = line ? (turn.glossed[line.id] ?? []) : [];
+    const hits = [...new Set(words.map((w) => (w.lemma ?? w.word).toLowerCase()).filter((l) => lexicon.has(l)))];
+    return { ...d, hits };
+  });
+
   const next = { ...turn.state, coverage };
-  return { ...turn, state: next, replan: replanReason(next) };
+  return { ...turn, diagnostics, state: next, replan: replanReason(next) };
 }
 
 /** Why the scene needs a new plan.

@@ -134,7 +134,8 @@ export default function SceneSetup({
                   <span className="truncate text-text">{session.title}</span>
                   <span className="shrink-0 text-xs text-muted">{whenLabel(session.startedAtMs)}</span>
                   <span className="ml-auto shrink-0 text-xs tabular-nums text-muted">
-                    {session.coveredLemmas.length}/{session.targetLemmas.length} ·{" "}
+                    {session.coveredLemmas.length}{" "}
+                    {session.coveredLemmas.length === 1 ? "word" : "words"} ·{" "}
                     {session.outcome ?? "unfinished"}
                   </span>
                 </button>

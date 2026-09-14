@@ -60,6 +60,16 @@ The narrator's acted/spoke rule moved out of the system message for the same rea
 
 Two caveats worth knowing. Anthropic is **last** in savi's own chain and `profile: "fast"` sorts Groq/Cerebras ahead, so this pays off for a user whose *own* key tier is Anthropic — and the reordering itself pays off everywhere, because OpenAI caches the same prefix automatically.
 
+### The log is turned around for whoever is reading it (0.65.0)
+
+Every narrator line and every other character's gesture is written to the **learner**: "you" is the player, and a character is a name. That is right for the learner and wrong for the character reading the same text. Observed live in *The Fever in the Night*: Martín's own log read *"Martín sits up slightly, gripping **your** wrist"*, *"Rosa moves toward Martín, but **he** sits up"* — and then `<just_now>` said the player was asking *you* to help get someone to the car. A model told "you are Martín" while reading a log where Martín is "he" and "you" is somebody else resolved the contradiction the obvious way: it answered as the helper, and its gesture said so — *"reaches toward Martín's shoulder"*.
+
+`toCharacterPerspective` rewrites each direction before the ledger row is built: the player's "you"/"your" becomes "the player"/"the player's" first, then the reader's own name becomes "you"/"your" with the same one-word agreement fix `toSecondPerson` uses. In that order, or the second would eat the first. A dangling "he" after a rewritten name stays; the anchor is what matters. English only, like the rest of `person.ts`.
+
+Two structural checks back it up. **A gesture that names its own actor anywhere** is now a fault, not only as the first word — as the subject it is narration with the gesture hiding inside (strip the name); as a *mention* it is somebody else's gesture (drop it, and the retry says *you ARE Martín*). And **an arrival is matched by name as well as id**: the same scene had the narrator enter Rosa a second time as `rosa` when `vecina — Rosa` was already listed. The duplicate is dropped and anything the narrator said about `rosa` that turn is routed to the Rosa who was already there.
+
+**Each character call leaves a record** (`TurnDiagnostic`, saved on the turn part): register size offered, shape faults, whether the retry won, whether the difficulty gate fired and whether its rewrite was kept, and which lexicon lemmas the line finally carried. Counts and flags, never text. It exists because a stored transcript cannot say *why* a line carried no words — the model declined them, or the gate rewrote a line that had them — and those need opposite fixes.
+
 ## 2. Characters know only what they heard
 
 Straight from the aviation-sim pattern, and the thing most likely to fail. Each speaking character is a **separate LLM call** briefed with its persona sheet and its own verbatim transcript — nothing else. A model holding every character's lines in one context has no way to *unknow* them, so prose discipline ("remember, Maria wasn't there") is exactly what leaks.

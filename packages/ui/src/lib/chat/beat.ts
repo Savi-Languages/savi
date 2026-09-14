@@ -67,8 +67,33 @@ export interface TurnInput {
   ports: ScenePorts;
 }
 
+/** What happened inside one character call, for the record.
+ *
+ *  Saved with the turn (see `TranscriptPart.diagnostics`), because the one
+ *  question a stored transcript cannot answer is WHY a line carried no words:
+ *  the model chose not to, or the difficulty gate rewrote a line that did.
+ *  Those need opposite fixes, and a scene at "2 words" after ten turns did
+ *  not say which. Counts and flags only — no prompt text, no reply text. */
+export interface TurnDiagnostic {
+  speaker: CharacterId;
+  /** Register size the character was shown. */
+  offered: number;
+  /** Shape faults in the first reply, if any. */
+  faults: string[];
+  /** The retry's reply was kept over the first. */
+  retried: boolean;
+  /** The difficulty gate fired on the line. */
+  tooHard: boolean;
+  /** …and its simpler rewrite was kept. */
+  simplified: boolean;
+  /** Lexicon lemmas in the line as finally spoken. Filled in by `applyTurn`. */
+  hits: string[];
+}
+
 export interface TurnResult {
   state: SceneState;
+  /** One per character call this turn. */
+  diagnostics: TurnDiagnostic[];
   /** Lines produced this turn, in order — the learner's own act first. */
   beats: TranscriptLine[];
   /** Whether the narrator called the goal this turn. */
@@ -118,9 +143,18 @@ async function speak(
   heard: string,
   steer: string[],
   failures: { failed: boolean },
-): Promise<{ line: TranscriptLine; gloss: GlossWord[] } | null> {
+): Promise<{ line: TranscriptLine; gloss: GlossWord[]; diag: TurnDiagnostic } | null> {
   const spawn = spawnBriefFor(input.state.cast, id);
   if (!spawn) return null;
+  const diag: TurnDiagnostic = {
+    speaker: id,
+    offered: steer.length,
+    faults: [],
+    retried: false,
+    tooHard: false,
+    simplified: false,
+    hits: [],
+  };
 
   const req = buildCharacterPrompt({
     spawn,
@@ -142,6 +176,7 @@ async function speak(
     shapeProblems(r, { ...shapeOpts, withinBudget: withinBudget(r.say, input.state.lang) });
 
   const found = faults(parsed);
+  diag.faults = found.map((f) => f.code);
   if (found.length > 0) {
     const retry = await input.ports.llm.complete(withRepairAsk(req, reply.text, repairAsk(found)));
     const second = parseCharacterReply(retry.text);
@@ -151,6 +186,7 @@ async function speak(
     if (second && faults(second).length < found.length) {
       reply = retry;
       parsed = second;
+      diag.retried = true;
     }
   }
 
@@ -168,6 +204,7 @@ async function speak(
   let gloss = await glossLine(input, say, failures);
   const thresholds = input.settings.thresholds ?? DEFAULT_THRESHOLDS;
   if (tooHard(gloss, thresholds)) {
+    diag.tooHard = true;
     const simpler = await input.ports.llm.complete({
       ...req,
       label: `${req.label}:simplify`,
@@ -190,11 +227,12 @@ async function speak(
         say = easierSay;
         gloss = easierGloss;
         parsed = easier;
+        diag.simplified = true;
       }
     }
   }
 
-  return { line: line(input.ports, id, say, parsed.did, parsed.didFirst), gloss };
+  return { line: line(input.ports, id, say, parsed.did, parsed.didFirst), gloss, diag };
 }
 
 /** One gloss call for one line. Never throws: glossing is an aid, and a scene
@@ -246,10 +284,7 @@ function defaultResponder(state: SceneState): CharacterId | null {
  *  `repairNarration`.
  */
 function narrate(text: string, state: SceneState) {
-  const parsed = parseNarratorReply(
-    text,
-    state.brief.cast.map((c) => c.id),
-  );
+  const parsed = parseNarratorReply(text, state.brief.cast);
   // Arrivals count as cast for the repair: if the narrator reported the line
   // of someone who walks in this turn, that line should be routed to them
   // rather than stranded in the narration.
@@ -269,8 +304,9 @@ function narrate(text: string, state: SceneState) {
  *  which is survivable; an unbounded cast is a per-turn cost multiplier. */
 function withArrivals(state: SceneState, arrivals: PersonaSheet[]): SceneState {
   const room = Math.max(0, CAST_CEILING - state.brief.cast.length);
+  const names = new Set(state.brief.cast.map((c) => c.name.trim().toLowerCase()));
   const entering = arrivals
-    .filter((p) => !(p.id in state.cast.personas))
+    .filter((p) => !(p.id in state.cast.personas) && !names.has(p.name.trim().toLowerCase()))
     .slice(0, room);
   if (entering.length === 0) return state;
   return {
@@ -288,6 +324,7 @@ export async function resolveTurn(
   const { act, ports } = input;
   const beats: TranscriptLine[] = [];
   const glossed: Record<string, GlossWord[]> = {};
+  const diagnostics: TurnDiagnostic[] = [];
   const failures = { failed: false };
   let state = input.state;
 
@@ -376,6 +413,7 @@ export async function resolveTurn(
     if (spoken) {
       fastLine = spoken.line;
       glossed[spoken.line.id] = spoken.gloss;
+      diagnostics.push(spoken.diag);
     }
   } else {
     const narratorReply = await ports.llm.complete(narratorReq);
@@ -436,6 +474,7 @@ export async function resolveTurn(
     for (const s of spoken) {
       if (!s) continue;
       glossed[s.line.id] = s.gloss;
+      diagnostics.push(s.diag);
       emit(s.line);
     }
   }
@@ -445,6 +484,7 @@ export async function resolveTurn(
   return {
     state: { ...state, turn: state.turn + 1, outcome: goal === "open" ? null : goal },
     beats,
+    diagnostics,
     goal,
     glossed,
     glossFailed: failures.failed,

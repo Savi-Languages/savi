@@ -128,3 +128,52 @@ export const SECOND_PERSON_RULE = `Write to the learner as "you", never "the pla
 export function scaffoldLanguageRule(narrationLangName: string): string {
   return `The title, the goal and the opening are written in ${narrationLangName}, and ONLY ${narrationLangName} — never in the language being learned, and never a mix of the two. They are what the learner reads before the scene starts.`;
 }
+
+/**
+ * Rewrite a stage direction from the PLAYER's perspective into a CHARACTER's.
+ *
+ * Every narrator line and every other character's gesture is written to the
+ * learner: "you" is the player, and a character is a name. That is right for
+ * the learner and wrong for the character reading the same text. A model told
+ * "you are Martín" and then shown a log where Martín is "he" and "you" is
+ * someone else — *"Martín sits up, gripping your wrist"*, *"Rosa moves toward
+ * Martín, but he sits up"* — has been handed two contradictory identities,
+ * and it resolved them the obvious way: asked to help get "him" to the car,
+ * Martín's spawn answered as the helper. Observed live, and structural.
+ *
+ * Two substitutions, in this order, because the second would otherwise eat
+ * the first's output:
+ *   1. the player's "you"/"your" → "the player"/"the player's";
+ *   2. the character's own name → "you"/"your", with the same one-word
+ *      agreement fix `toSecondPerson` uses.
+ *
+ * A dangling "he" after a rewritten name stays; the anchor is what matters.
+ * English only, like everything else in this file, for the same reason.
+ */
+export function toCharacterPerspective(text: string, selfName: string): string {
+  let out = text
+    .replace(/\b(Y|y)ourself\b/g, (_m, y: string) => (y === "Y" ? "Themselves" : "themselves"))
+    .replace(/\b(Y|y)ours?\b/g, (_m, y: string) => (y === "Y" ? "The player's" : "the player's"))
+    .replace(/\b(Y|y)ou\b/g, (_m, y: string) => (y === "Y" ? "The player" : "the player"));
+
+  const name = selfName.trim();
+  if (name.length < 2) return out;
+  const esc = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // Possessive first: "Martín's shoulder" → "your shoulder".
+  out = out.replace(new RegExp(`(?<!\\p{L})${esc}['’]s(?!\\p{L})`, "gu"), (_m, off: number, s: string) =>
+    sentenceInitial(s, off) ? "Your" : "your",
+  );
+  // Then the bare name, de-inflecting the verb directly after it.
+  out = out.replace(
+    new RegExp(`(?<!\\p{L})${esc}(?!\\p{L})(?:([ \\t]+)([A-Za-z']+))?`, "gu"),
+    (_m: string, gap: string | undefined, next: string | undefined, off: number, s: string) => {
+      const you = sentenceInitial(s, off) ? "You" : "you";
+      return next === undefined ? you : `${you}${gap}${deconjugate(next)}`;
+    },
+  );
+  return out;
+}
+
+function sentenceInitial(s: string, offset: number): boolean {
+  return offset === 0 || /[.!?]\s+$/.test(s.slice(0, offset));
+}

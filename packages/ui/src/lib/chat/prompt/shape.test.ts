@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import { GESTURE_MAX_WORDS } from "./character";
-import { namesOwnActor, problems, repair, repairAsk, reportsSpeech } from "./shape";
+import { namesOwnActor, ownName, problems, repair, repairAsk, reportsSpeech } from "./shape";
 import type { CharacterReply } from "./character";
 
 const reply = (over: Partial<CharacterReply> = {}): CharacterReply => ({
@@ -185,18 +185,46 @@ describe("the gesture's shape", () => {
     }
   });
 
-  it("only reads a name in FIRST position as the actor", () => {
-    // "hands the form to María" is a body doing something TO somebody.
-    expect(namesOwnActor("hands the form to María", "María")).toBe(false);
-    expect(namesOwnActor("María hands the form over", "María")).toBe(true);
+  it("reads its own name anywhere in the gesture as a fault, and tells the two apart", () => {
+    // This used to assert that "hands the form to María" was fine for María —
+    // "a body doing something TO somebody". But the somebody is herself.
+    // Observed live: Martín's spawn wrote "reaches toward Martín's shoulder"
+    // and answered as the neighbour. A name in object position is not
+    // narration; it is somebody else's gesture.
+    expect(ownName("hands the form to María", "María")).toBe("mention");
+    expect(ownName("reaches toward Martín's shoulder", "Martín")).toBe("mention");
+    expect(ownName("María hands the form over", "María")).toBe("subject");
     // Punctuation and case do not hide it.
-    expect(namesOwnActor("María, still typing, nods", "María")).toBe(true);
-    expect(namesOwnActor("maría nods", "María")).toBe(true);
+    expect(ownName("María, still typing, nods", "María")).toBe("subject");
+    expect(ownName("maría nods", "María")).toBe("subject");
+    // Somebody else's name is fine, and so is a name inside a longer word.
+    expect(ownName("hands the form to Rosa", "María")).toBeNull();
+    expect(ownName("waves at Mariana", "Ana")).toBeNull();
+    expect(namesOwnActor("María nods", "María")).toBe(true);
   });
 
   it("strips the name, leaving the verb phrase that was inside the sentence", () => {
     const out = repair(reply({ say: "Sí.", did: "María looks up from the screen" }), MARIA);
     expect(out.did).toBe("looks up from the screen");
+  });
+
+  it("drops a gesture that was somebody else's", () => {
+    // Nothing to salvage: "reaches toward Martín's shoulder" is not a thing
+    // Martín's body did. The line stays — the retry was its chance.
+    const out = repair(reply({ say: "Sí, vamos.", did: "reaches toward Martín's shoulder" }), {
+      speakerName: "Martín",
+    });
+    expect(out.did).toBe("");
+    expect(out.say).toBe("Sí, vamos.");
+  });
+
+  it("asks the model to answer as itself when it slipped", () => {
+    const found = problems(reply({ say: "Sí, vamos.", did: "reaches toward Martín's shoulder" }), {
+      speakerName: "Martín",
+      withinBudget: true,
+    });
+    expect(found.map((f) => f.code)).toContain("named_actor");
+    expect(repairAsk(found)).toMatch(/you ARE Martín/);
   });
 
   it("strips the name and then the reported speech under it", () => {
