@@ -175,3 +175,73 @@ async fn explicit_generation_is_cached_per_account_and_failed_revision_preserves
         card
     );
 }
+
+#[tokio::test]
+async fn episode_analysis_restores_synced_annotations_and_synthesis_without_exposure() {
+    use savi_cloud::store::Store;
+    let store = Arc::new(InMemoryStore::default());
+    let router = app_with(store.clone(), None);
+    let body = serde_json::json!({"episodeId":"synced-ep","lang":"ja","lines":[{"index":7,"text":"秩序を 守る。"},{"index":12,"text":"秩序。"}]});
+    let (status, analysis) = request(router.clone(), "/v2/study/episode", body.clone()).await;
+    assert_eq!(status, 200, "{analysis}");
+    assert_eq!(analysis["annotated"]["lines"][0]["index"], 7);
+    let tokens = analysis["annotated"]["lines"][0]["tokens"]
+        .as_array()
+        .unwrap();
+    assert_eq!(
+        tokens
+            .iter()
+            .map(|t| t["text"].as_str().unwrap())
+            .collect::<String>(),
+        "秩序を 守る。"
+    );
+    assert!(tokens.iter().any(|t| t["reading"] == "ちつじょ"));
+    assert_eq!(analysis["synthesis"]["knownTokens"], 0);
+    let words = analysis["synthesis"]["new"].as_array().unwrap();
+    let word = words.iter().find(|w| w["lemma"] == "秩序").unwrap();
+    assert_eq!(word["occurrences"], 2);
+    assert_eq!(word["lineIndexes"], serde_json::json!([7, 12]));
+    let streams = store.streams("learner-a", "ja").await.unwrap();
+    assert!(streams.0.is_empty());
+    assert!(streams.1.is_empty());
+    assert_eq!(
+        request(
+            router.clone(),
+            "/v2/words/mark-known",
+            serde_json::json!({"lang":"ja","lemma":"秩序"})
+        )
+        .await
+        .0,
+        200
+    );
+    let (_, known) = request(router.clone(), "/v2/study/episode", body.clone()).await;
+    assert_eq!(known["synthesis"]["knownTokens"], 2);
+    assert!(known["annotated"]["lines"][0]["tokens"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["lemma"] == "秩序" && t["bucket"] == "known"));
+    assert!(!known["annotated"]["lines"][0]["flagLemmas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|l| l == "秩序"));
+    let count = store.streams("learner-a", "ja").await.unwrap();
+    assert!(count.0.is_empty());
+    assert_eq!(count.1.len(), 1);
+    assert!(store.streams("learner-b", "ja").await.unwrap().1.is_empty());
+    let (status,_)=request(router.clone(),"/v2/study/episode",serde_json::json!({"episodeId":"ep","lang":"ja","lines":[{"index":1,"text":"x"},{"index":1,"text":"y"}]})).await;
+    assert_eq!(status, 400);
+    let r = router
+        .oneshot(
+            Request::builder()
+                .uri("/v2/study/episode")
+                .method("POST")
+                .header("content-type", "application/json")
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401);
+}
