@@ -1,8 +1,5 @@
 import type { ReadingDocument } from "./reading";
-/**
- * Original Savi example. Importing it is presentation state, never learning
- * evidence.
- */
+/** Original Savi example. Importing it is presentation state, never learning evidence. */
 export function readingSample(): ReadingDocument {
   return {
     id: "1049364a-850a-4518-992c-8a1cacff45a8",

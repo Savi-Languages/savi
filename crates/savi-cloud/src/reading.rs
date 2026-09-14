@@ -43,8 +43,15 @@ pub struct Sentence {
     pub furigana: Vec<Ruby>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Chapter {
+    pub title: String,
+    pub sentence: usize,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Document {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chapters: Vec<Chapter>,
     pub id: String,
     pub title: String,
     #[serde(default)]
@@ -124,6 +131,16 @@ impl Document {
         }
         if self.sentences.is_empty() || self.sentences.len() > 50000 {
             return Err("A document needs 1–50,000 sentences");
+        }
+        if self.chapters.len() > 1000
+            || self.chapters.iter().enumerate().any(|(i, c)| {
+                c.title.trim().is_empty()
+                    || c.title.len() > 512
+                    || c.sentence >= self.sentences.len()
+                    || (i > 0 && c.sentence <= self.chapters[i - 1].sentence)
+            })
+        {
+            return Err("Invalid chapter boundaries");
         }
         let mut chars = 0;
         let mut last_start = -1;

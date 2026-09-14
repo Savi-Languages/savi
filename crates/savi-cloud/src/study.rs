@@ -143,7 +143,13 @@ pub async fn review_card(
             components: k.components,
             story: k.story,
             community_story: k.community_story,
-            examples: vec![],
+            examples: savi_study::dict::words_with_kanji(k.kanji.chars().next().unwrap_or(' '), 4)
+                .into_iter()
+                .map(|e| savi_study::card::CardKanjiExample {
+                    word: e.word,
+                    reading: e.reading,
+                })
+                .collect(),
         })
         .collect();
     let furigana = annotate::annotate_line(analyzer.as_ref(), &b.line_text)

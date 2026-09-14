@@ -595,7 +595,7 @@ button.reading-primary,
 .reading-dialog > div > p {
   color: var(--muted, #98a0ab);
 }
-.reading-dialog button:not(.reading-primary) {
+.reading-dialog button:not(.reading-primary):not(.bg-accent) {
   padding: 8px 12px;
   background: var(--surface-2, #20262f);
 }
