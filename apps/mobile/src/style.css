@@ -74,3 +74,20 @@ summary {
   border: 1px solid var(--color-border);
   border-radius: 8px;
 }
+
+/* The native root already reserves the status bar; avoid reserving it twice. */
+.reading-reader-head {
+  padding-top: 14px;
+}
+@media (max-width: 600px) {
+  .reading-reader-head { padding-top: 10px; }
+}
+@media (max-height: 500px) {
+  .reading-reader-head { padding-top: 4px; }
+}
+/* Modal dialogs live in the top layer, outside the root's safe-area padding. */
+.reading-dialog {
+  top: env(safe-area-inset-top);
+  bottom: env(safe-area-inset-bottom);
+  max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24px);
+}
