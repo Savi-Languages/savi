@@ -1,113 +1,612 @@
 // Development-only entry: real shared components, in-memory sample API responses.
 // Never imports App/AuthGate, calls AI, or writes the learner's actual history.
-import { createRoot } from 'react-dom/client';
-import { useState,useEffect } from 'react';
-import './style.css';
-import { nativeAudio } from './nativeAudio';
-import { configurePlaybackElement } from '../../../packages/ui/src/lib/playbackElement';
+import { createRoot } from "react-dom/client";
+import { useState, useEffect } from "react";
+import "./style.css";
+import { nativeAudio } from "./nativeAudio";
+import { configurePlaybackElement } from "../../../packages/ui/src/lib/playbackElement";
 configurePlaybackElement(nativeAudio);
-import { configureHostAudio } from '../../../packages/ui/src/lib/audioSource';
-import { sessionStorage } from './sessionStorage';
-import { Filesystem,Directory,Encoding } from '@capacitor/filesystem';
-import { Capacitor } from '@capacitor/core';
-import AppShell from '../../../packages/ui/src/views/AppShell';
-import WatchingReview from '../../../packages/ui/src/views/WatchingReview';
-import { api, daemonApi } from '../../../packages/ui/src/lib/instances';
-import type { WatchReviewItem } from '../../../packages/ui/src/lib/watchReview';
-import NetflixImportSection from '../../../packages/ui/src/views/NetflixImportSection';
-import NetflixImportPreview from '../../../packages/ui/src/views/NetflixImportPreview';
-import TargetWordsPanel from '../../../packages/ui/src/views/TargetWordsPanel';
-import { identitySettingKey } from '../../../packages/ui/src/lib/mediaIdentity';
-import type { NetflixPreviewRow } from '../../../packages/ui/src/lib/netflixPreview';
+import { configureHostAudio } from "../../../packages/ui/src/lib/audioSource";
+import { sessionStorage } from "./sessionStorage";
+import { Filesystem, Directory, Encoding } from "@capacitor/filesystem";
+import { FileTransfer } from "@capacitor/file-transfer";
+import AppShell from "../../../packages/ui/src/views/AppShell";
+import WatchingReview from "../../../packages/ui/src/views/WatchingReview";
+import { api, daemonApi } from "../../../packages/ui/src/lib/instances";
+import type { WatchReviewItem } from "../../../packages/ui/src/lib/watchReview";
+import NetflixImportSection from "../../../packages/ui/src/views/NetflixImportSection";
+import NetflixImportPreview from "../../../packages/ui/src/views/NetflixImportPreview";
+import TargetWordsPanel from "../../../packages/ui/src/views/TargetWordsPanel";
+import { identitySettingKey } from "../../../packages/ui/src/lib/mediaIdentity";
+import type { NetflixPreviewRow } from "../../../packages/ui/src/lib/netflixPreview";
 
-const line = '弁護士の信用と秩序を\n著しく低下させたんだぞ';
-const base: WatchReviewItem = { id:'sample-1', lang:'ja', episodeId:'sample-ep2', show:'Antihero', episodeTitle:'S01E02 Episode 2', lineStartMs:852000, lineEndMs:857000, lineText:line, focus:'著しい', meaning:'Marked, striking, considerable; here, significantly undermining trust and order.', reason:'A useful expression in the dialogue you paused over.', kind:'hover', createdAtMs:1, dueAtMs:1, dismissed:false, state:'scheduled', context:['君たちのしたことは', line, '…ですよね？'] };
-let discoveriesEnabled=false;
-let discoveryUsed=0;
-let items: WatchReviewItem[] = [base, {...base,id:'sample-2',focus:'秩序'}, {...base,id:'sample-long',episodeId:'sample-long-episode',show:'A show with a very long title that should still fit on a small phone',episodeTitle:'The unexpectedly long episode title — an investigation with many questions', focus:'国際連合教育科学文化機関'}];
-try { const saved=JSON.parse(localStorage.getItem('native-qa-items')??'null'); if(Array.isArray(saved))items=saved;}catch{}
-const canvas = document.createElement('canvas'); canvas.width=1600;canvas.height=900;
-const ctx=canvas.getContext('2d')!;ctx.fillStyle='#254653';ctx.fillRect(0,0,1600,900);ctx.fillStyle='#d8ecf4';ctx.font='64px sans-serif';ctx.fillText('Sample scene · mobile layout test',100,450);
-const shot=canvas.toDataURL('image/jpeg');
-const html=`<div class="reading">いちじるしい</div><div class="pitch">Dictionary pitch information</div>
+const line = "弁護士の信用と秩序を\n著しく低下させたんだぞ";
+const base: WatchReviewItem = {
+  id: "sample-1",
+  lang: "ja",
+  episodeId: "sample-ep2",
+  show: "Antihero",
+  episodeTitle: "S01E02 Episode 2",
+  lineStartMs: 852000,
+  lineEndMs: 857000,
+  lineText: line,
+  focus: "著しい",
+  meaning:
+    "Marked, striking, considerable; here, significantly undermining trust and order.",
+  reason: "A useful expression in the dialogue you paused over.",
+  kind: "hover",
+  createdAtMs: 1,
+  dueAtMs: 1,
+  dismissed: false,
+  state: "scheduled",
+  context: ["君たちのしたことは", line, "…ですよね？"],
+};
+let discoveriesEnabled = false;
+let discoveryUsed = 0;
+let items: WatchReviewItem[] = [
+  base,
+  { ...base, id: "sample-2", focus: "秩序" },
+  {
+    ...base,
+    id: "sample-long",
+    episodeId: "sample-long-episode",
+    show: "A show with a very long title that should still fit on a small phone",
+    episodeTitle:
+      "The unexpectedly long episode title — an investigation with many questions",
+    focus: "国際連合教育科学文化機関",
+  },
+];
+try {
+  const saved = JSON.parse(localStorage.getItem("native-qa-items") ?? "null");
+  if (Array.isArray(saved)) items = saved;
+} catch {}
+const canvas = document.createElement("canvas");
+canvas.width = 1600;
+canvas.height = 900;
+const ctx = canvas.getContext("2d")!;
+ctx.fillStyle = "#254653";
+ctx.fillRect(0, 0, 1600, 900);
+ctx.fillStyle = "#d8ecf4";
+ctx.font = "64px sans-serif";
+ctx.fillText("Sample scene · mobile layout test", 100, 450);
+const shot = canvas.toDataURL("image/jpeg");
+const html = `<div class="reading">いちじるしい</div><div class="pitch">Dictionary pitch information</div>
 <div class="section"><div class="section-title">Kanji</div><div class="kanji-block"><span class="kanji-char">著</span><span class="kanji-meaning">renowned</span><div class="kanji-reading-row">音<div class="kanji-reading-chips">チョ</div></div><p class="kanji-story"><span class="kanji-story-src">RTK</span>Sample mnemonic text to check wrapping and spacing.</p></div></div>
 <div class="section"><div class="section-title">読み方</div><div class="furigana"><ruby>弁護士<rt>べんごし</rt></ruby>の<ruby>信用<rt>しんよう</rt></ruby>と<ruby>秩序<rt>ちつじょ</rt></ruby>を<br/><ruby>著<rt>いちじる</rt></ruby>しく<ruby>低下<rt>ていか</rt></ruby>させたんだぞ</div></div>
 <div class="section"><div class="section-title">Meaning</div><p>A noticeable or considerable change, often used in formal descriptions.</p></div>
 <div class="section"><div class="section-title">Examples</div><div class="example"><p class="example-jp">技術は著しく進歩した。</p><p class="example-reading">ぎじゅつはいちじるしくしんぽした。</p><p class="example-en">Technology advanced considerably.</p></div></div>
 <div class="section"><div class="section-title">In Context</div><p class="ctx-translation">You significantly undermined the trust and order of the legal profession.</p><div class="ctx-block"><span class="ctx-label">Word in context</span><p>著しく intensifies the accusation. The speaker stresses how serious the damage is.</p></div><div class="ctx-block"><span class="ctx-label">Scene &amp; subtext</span><p>This sample explanation checks long English text wrapping inside a narrow review card.</p></div></div>`;
-const prompt='You are a Japanese language card generator.\nWord: 著しい\nSubtitle: '+line+'\nOutput ONLY JSON with the protected fields.\n'+('Additional sample context for the read-only prompt.\n'.repeat(12));
-const respond = (body:unknown,status=200)=>Promise.resolve(new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json'}}));
-const identity={mediaType:'tv' as const,tmdbId:1,title:'Antihero',season:1,episode:2,runtimeMinutes:54};
-const identityKey=(await identitySettingKey('sample-targets')).split('.')[1];
-const sampleFetch:typeof fetch=async(input,init)=>{
-  const path=new URL(String(input),location.origin).pathname;
-  const body=typeof init?.body==='string'?JSON.parse(init.body):{};
-  if(path==='/v2/settings')return respond({settings:{saviDailyAdmissions:{value:20},saviRecordedHistoryComplete:{value:true},mediaIdentity:{value:{[identityKey]:{schema:1,source:'sample-targets',identity}}}}});
-  if(path==='/v2/settings/saviEpisodeDiscoveries')discoveriesEnabled=body.value;
-  if(path.startsWith('/v2/settings/'))return respond({value:body.value,updatedAtMs:body.updatedAtMs});
-  if(path==='/v2/episodes')return respond({episodes:[{id:'sample-ep2',title:'S01E02 Episode 2',lang:'ja',lineCount:1,durationMs:5000,takeCount:1,show:'Antihero',createdAtMs:1}]});
-  if(path==='/v2/episodes/1/1/2/targets')return respond({profileHash:'sample',deckVersion:'1',source:'rules',generatedAtMs:1,retryAfterMs:null,timing:'approximate-provider-cues',targets:[{lemma:'著しい',reading:'いちじるしい',gloss:'striking; remarkable; considerable',reason:'A useful formal expression in this episode.',count:2,firstAtMs:852000,firstCueIndex:1,exampleCue:line,band:1,recall:0,score:1,episodesAway:0}]});
-  if(path==='/v2/episodes/sample-ep2')return respond({lines:[{startMs:0,endMs:5000,sourceStartMs:852000,text:line}]});
-  if(path==='/v2/episodes/sample-ep2/subtitles')return new Response('1\n00:14:12,000 --> 00:14:17,000\n'+line+'\n');
-  if(path==='/v2/watch-review/discover'){
-    if(init?.method==='POST'){
-      await new Promise(resolve=>setTimeout(resolve,2500));discoveryUsed=1;
-      items.push({...base,id:'discovery-sample',kind:'discovery',focus:'信用'});
-      return respond({status:'complete',added:1,summary:'One useful gap found; no need to fill the allowance.',picks:[{id:'discovery-sample',rank:1,focus:'信用',reason:'Useful when discussing trust in people and institutions.',frequency:[{lemma:'信用',episodeCount:3,priorExposureDays:2,dictionary:{common:true,newspaperRankBand:[1001,1500]}}]}]});
-    }
-    return respond({enabled:discoveriesEnabled,used:discoveryUsed,limit:10,remaining:10-discoveryUsed,resetsAtMs:Date.now()+86400000});
-  }
-  if(path==='/v2/watch-review')return respond({items,savePausedHovers:true});
-  if(path.endsWith('/screenshot'))return respond({dataUrl:shot});
-  if(path==='/v2/review/card'){
-    {
-      if(!body.enrich&&!body.promptOnly)return respond({html:'<div class="reading">いちじるしい</div>',media:{},enriched:false,source:'savi'});
-      if(body.enrich)await new Promise(resolve=>setTimeout(resolve,700));
-    }
-    return respond({html,media:{},enriched:true,source:'savi',prompt,instructions:body.instructions??'',promptStatus:body.promptOnly?'prepared':'sent'});
-  }
-  if(path==='/v2/tokenize')return respond({tokens:['弁護士','の','信用','と','秩序','を','\n','著しく','低下','させた','んだぞ'].map(text=>({text,lemma:text==='著しく'?'著しい':text,reading:text==='秩序'?'ちつじょ':null}))});
-  if(path.startsWith('/v2/dict/'))return respond({kanji:[{kanji:'秩',keyword:'regularity',on:['チツ'],kun:[],components:['wheat','lose'],communityStory:'A sample RTK memory aid, shown only when expanded.'},{kanji:'序',keyword:'preface',on:['ジョ'],kun:[],components:['cave','beforehand']}],entries:[{readings:['ちつじょ'],senses:[{glosses:['order','discipline','regularity','system','method'],pos:['noun']}]}]});
-  if(path.endsWith('/targets')){
-    const added=body.targets.map((t:{focus:string},i:number)=>({...base,id:`added-${i}`,focus:t.focus}));items.push(...added);return respond({items:added});
-  }
-  if(path.startsWith('/v2/watch-review/')&&init?.method==='PUT'){
-    const old=items.find(i=>path.endsWith('/'+i.id));
-    if(old){const updated={...old,feedback:body.rating==='already_known'?'already_known':old.feedback,dueAtMs:Date.now()+600000};items=items.map(i=>i.id===old.id?updated as WatchReviewItem:i);localStorage.setItem('native-qa-items',JSON.stringify(items));return respond(updated);}
-  }
-  throw new Error(`Unexpected QA API call: ${init?.method??'GET'} ${path}`);
+const prompt =
+  "You are a Japanese language card generator.\nWord: 著しい\nSubtitle: " +
+  line +
+  "\nOutput ONLY JSON with the protected fields.\n" +
+  "Additional sample context for the read-only prompt.\n".repeat(12);
+const respond = (body: unknown, status = 200) =>
+  Promise.resolve(
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json" },
+    }),
+  );
+const identity = {
+  mediaType: "tv" as const,
+  tmdbId: 1,
+  title: "Antihero",
+  season: 1,
+  episode: 2,
+  runtimeMinutes: 54,
 };
-configureHostAudio({audio:async()=>({url:new URL('/qa-audio.m4a',location.href).href}),sidecar:async()=>({title:'Synthetic audio',source:'qa',lang:'ja',spans:[],lines:[{index:0,startMs:2000,endMs:5000,sourceStartMs:852000,text:line}]})});
-api.setBaseUrl(location.origin);daemonApi.setBaseUrl(location.origin);
-api.setToken('dev:mobile-qa');
-api.setFetchFn(sampleFetch);daemonApi.setFetchFn(sampleFetch);
-function NativeChecks(){
- const [status,setStatus]=useState('');
- const [audio]=useState(()=>nativeAudio(new URL('/qa-audio.m4a',location.href).href,{startMs:2000,endMs:5000}));
- const [position,setPosition]=useState(0);
- const [backgroundAudio]=useState(()=>nativeAudio(new URL("/qa-audio.m4a",location.href).href,{startMs:0,endMs:30000}));
- const [backgroundPosition,setBackgroundPosition]=useState(0);
- useEffect(()=>{const update=()=>setBackgroundPosition(backgroundAudio.currentTime);backgroundAudio.addEventListener("timeupdate",update);return()=>{(backgroundAudio as any).dispose?.();};},[backgroundAudio]);
- useEffect(()=>{const update=()=>setPosition(audio.currentTime);audio.addEventListener('timeupdate',update);return()=>{audio.removeEventListener('timeupdate',update);(audio as any).dispose?.();};},[audio]);
- async function playNative(){audio.addEventListener('loadedmetadata',()=>void audio.play(),{once:true});audio.load();}
- async function check(){try{
-  await sessionStorage.setItem('qa-probe','synthetic-session');
-  if(await sessionStorage.getItem('qa-probe')!=='synthetic-session')throw Error('Credential round trip');
-  await sessionStorage.removeItem('qa-probe');
-  if(await sessionStorage.getItem('qa-probe')!==null)throw Error('Credential removal');
-  await Filesystem.writeFile({path:'qa-probe.txt',directory:Directory.Cache,encoding:Encoding.UTF8,data:'synthetic-file'});
-  const read=await Filesystem.readFile({path:'qa-probe.txt',directory:Directory.Cache,encoding:Encoding.UTF8});
-  if(read.data!=='synthetic-file')throw Error('Native file round trip');
-  await Filesystem.deleteFile({path:'qa-probe.txt',directory:Directory.Cache});
-  const r=await fetch('https://savi.tianxiaocao.com/v2/health');if(!r.ok)throw Error('Native HTTPS');
-  setStatus('PASS: secure storage, native files, HTTPS');
- }catch(e){setStatus('FAIL: '+String(e));}}
- return <div className="p-3 space-y-3"><h1>Native verification</h1><p>Isolated synthetic QA. No personal account activity.</p><button onClick={()=>void check()}>Run native checks</button><p role="status">{status}</p><button onClick={()=>void playNative()}>Play native timed clip</button><p aria-label={"Native position: "+position.toFixed(2)}>Native position: {position.toFixed(2)}</p><button onClick={()=>{backgroundAudio.addEventListener("loadedmetadata",()=>void backgroundAudio.play(),{once:true});backgroundAudio.load();}}>Play background sample</button><p aria-label={"Background position: "+backgroundPosition.toFixed(1)}>Background position: {backgroundPosition.toFixed(1)}</p><button onClick={()=>backgroundAudio.pause()}>Pause background sample</button><audio controls src="/qa-audio.m4a" onTimeUpdate={e=>{if(e.currentTarget.currentTime>2)setStatus('PASS: native media advanced beyond 2 seconds');}}/><button onClick={()=>{localStorage.removeItem('native-qa-items');location.reload();}}>Reset synthetic review</button></div>;
+const identityKey = (await identitySettingKey("sample-targets")).split(".")[1];
+const sampleFetch: typeof fetch = async (input, init) => {
+  const path = new URL(String(input), location.origin).pathname;
+  const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+  if (path === "/v2/settings")
+    return respond({
+      settings: {
+        saviDailyAdmissions: { value: 20 },
+        saviRecordedHistoryComplete: { value: true },
+        mediaIdentity: {
+          value: {
+            [identityKey]: { schema: 1, source: "sample-targets", identity },
+          },
+        },
+      },
+    });
+  if (path === "/v2/settings/saviEpisodeDiscoveries")
+    discoveriesEnabled = body.value;
+  if (path.startsWith("/v2/settings/"))
+    return respond({ value: body.value, updatedAtMs: body.updatedAtMs });
+  if (path === "/v2/episodes")
+    return respond({
+      episodes: [
+        {
+          id: "sample-ep2",
+          title: "S01E02 Episode 2",
+          lang: "ja",
+          lineCount: 1,
+          durationMs: 5000,
+          takeCount: 1,
+          show: "Antihero",
+          createdAtMs: 1,
+        },
+      ],
+    });
+  if (path === "/v2/episodes/1/1/2/targets")
+    return respond({
+      profileHash: "sample",
+      deckVersion: "1",
+      source: "rules",
+      generatedAtMs: 1,
+      retryAfterMs: null,
+      timing: "approximate-provider-cues",
+      targets: [
+        {
+          lemma: "著しい",
+          reading: "いちじるしい",
+          gloss: "striking; remarkable; considerable",
+          reason: "A useful formal expression in this episode.",
+          count: 2,
+          firstAtMs: 852000,
+          firstCueIndex: 1,
+          exampleCue: line,
+          band: 1,
+          recall: 0,
+          score: 1,
+          episodesAway: 0,
+        },
+      ],
+    });
+  if (path === "/v2/episodes/sample-ep2")
+    return respond({
+      lines: [{ startMs: 0, endMs: 5000, sourceStartMs: 852000, text: line }],
+    });
+  if (path === "/v2/episodes/sample-ep2/subtitles")
+    return new Response("1\n00:14:12,000 --> 00:14:17,000\n" + line + "\n");
+  if (path === "/v2/watch-review/discover") {
+    if (init?.method === "POST") {
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+      discoveryUsed = 1;
+      items.push({
+        ...base,
+        id: "discovery-sample",
+        kind: "discovery",
+        focus: "信用",
+      });
+      return respond({
+        status: "complete",
+        added: 1,
+        summary: "One useful gap found; no need to fill the allowance.",
+        picks: [
+          {
+            id: "discovery-sample",
+            rank: 1,
+            focus: "信用",
+            reason: "Useful when discussing trust in people and institutions.",
+            frequency: [
+              {
+                lemma: "信用",
+                episodeCount: 3,
+                priorExposureDays: 2,
+                dictionary: { common: true, newspaperRankBand: [1001, 1500] },
+              },
+            ],
+          },
+        ],
+      });
+    }
+    return respond({
+      enabled: discoveriesEnabled,
+      used: discoveryUsed,
+      limit: 10,
+      remaining: 10 - discoveryUsed,
+      resetsAtMs: Date.now() + 86400000,
+    });
+  }
+  if (path === "/v2/watch-review")
+    return respond({ items, savePausedHovers: true });
+  if (path.endsWith("/screenshot")) return respond({ dataUrl: shot });
+  if (path === "/v2/review/card") {
+    {
+      if (!body.enrich && !body.promptOnly)
+        return respond({
+          html: '<div class="reading">いちじるしい</div>',
+          media: {},
+          enriched: false,
+          source: "savi",
+        });
+      if (body.enrich) await new Promise((resolve) => setTimeout(resolve, 700));
+    }
+    return respond({
+      html,
+      media: {},
+      enriched: true,
+      source: "savi",
+      prompt,
+      instructions: body.instructions ?? "",
+      promptStatus: body.promptOnly ? "prepared" : "sent",
+    });
+  }
+  if (path === "/v2/tokenize")
+    return respond({
+      tokens: [
+        "弁護士",
+        "の",
+        "信用",
+        "と",
+        "秩序",
+        "を",
+        "\n",
+        "著しく",
+        "低下",
+        "させた",
+        "んだぞ",
+      ].map((text) => ({
+        text,
+        lemma: text === "著しく" ? "著しい" : text,
+        reading: text === "秩序" ? "ちつじょ" : null,
+      })),
+    });
+  if (path.startsWith("/v2/dict/"))
+    return respond({
+      kanji: [
+        {
+          kanji: "秩",
+          keyword: "regularity",
+          on: ["チツ"],
+          kun: [],
+          components: ["wheat", "lose"],
+          communityStory: "A sample RTK memory aid, shown only when expanded.",
+        },
+        {
+          kanji: "序",
+          keyword: "preface",
+          on: ["ジョ"],
+          kun: [],
+          components: ["cave", "beforehand"],
+        },
+      ],
+      entries: [
+        {
+          readings: ["ちつじょ"],
+          senses: [
+            {
+              glosses: [
+                "order",
+                "discipline",
+                "regularity",
+                "system",
+                "method",
+              ],
+              pos: ["noun"],
+            },
+          ],
+        },
+      ],
+    });
+  if (path.endsWith("/targets")) {
+    const added = body.targets.map((t: { focus: string }, i: number) => ({
+      ...base,
+      id: `added-${i}`,
+      focus: t.focus,
+    }));
+    items.push(...added);
+    return respond({ items: added });
+  }
+  if (path.startsWith("/v2/watch-review/") && init?.method === "PUT") {
+    const old = items.find((i) => path.endsWith("/" + i.id));
+    if (old) {
+      const updated = {
+        ...old,
+        feedback:
+          body.rating === "already_known" ? "already_known" : old.feedback,
+        dueAtMs: Date.now() + 600000,
+      };
+      items = items.map((i) =>
+        i.id === old.id ? (updated as WatchReviewItem) : i,
+      );
+      localStorage.setItem("native-qa-items", JSON.stringify(items));
+      return respond(updated);
+    }
+  }
+  throw new Error(`Unexpected QA API call: ${init?.method ?? "GET"} ${path}`);
+};
+configureHostAudio({
+  audio: async () => ({ url: new URL("/qa-audio.m4a", location.href).href }),
+  sidecar: async () => ({
+    title: "Synthetic audio",
+    source: "qa",
+    lang: "ja",
+    spans: [],
+    lines: [
+      {
+        index: 0,
+        startMs: 2000,
+        endMs: 5000,
+        sourceStartMs: 852000,
+        text: line,
+      },
+    ],
+  }),
+});
+api.setBaseUrl(location.origin);
+daemonApi.setBaseUrl(location.origin);
+api.setToken("dev:mobile-qa");
+api.setFetchFn(sampleFetch);
+daemonApi.setFetchFn(sampleFetch);
+function NativeChecks() {
+  const [status, setStatus] = useState("");
+  const [blobStatus, setBlobStatus] = useState("");
+  async function testBlob() {
+    const blob = await (await fetch("/qa-audio.m4a")).blob();
+    const url = URL.createObjectURL(blob);
+    const element = nativeAudio(url, { startMs: 2000, endMs: 5000 });
+    const cleanup = () => {
+      (element as any).dispose?.();
+      URL.revokeObjectURL(url);
+    };
+    element.addEventListener("loadedmetadata", () => void element.play(), {
+      once: true,
+    });
+    element.addEventListener(
+      "ended",
+      () => {
+        setBlobStatus("PASS: imported audio decoded and clipped");
+        cleanup();
+      },
+      { once: true },
+    );
+    element.addEventListener(
+      "error",
+      () => {
+        setBlobStatus("FAIL: imported audio");
+        cleanup();
+      },
+      { once: true },
+    );
+    element.load();
+  }
+
+  const [audio] = useState(() =>
+    nativeAudio(new URL("/qa-audio.m4a", location.href).href, {
+      startMs: 2000,
+      endMs: 5000,
+    }),
+  );
+  const [position, setPosition] = useState(0);
+  const [backgroundAudio] = useState(() =>
+    nativeAudio(new URL("/qa-audio.m4a", location.href).href, {
+      startMs: 0,
+      endMs: 30000,
+    }),
+  );
+  const [backgroundPosition, setBackgroundPosition] = useState(0);
+  useEffect(() => {
+    const update = () => setBackgroundPosition(backgroundAudio.currentTime);
+    backgroundAudio.addEventListener("timeupdate", update);
+    return () => {
+      (backgroundAudio as any).dispose?.();
+    };
+  }, [backgroundAudio]);
+  useEffect(() => {
+    const update = () => setPosition(audio.currentTime);
+    audio.addEventListener("timeupdate", update);
+    return () => {
+      audio.removeEventListener("timeupdate", update);
+      (audio as any).dispose?.();
+    };
+  }, [audio]);
+  async function playNative() {
+    audio.addEventListener("loadedmetadata", () => void audio.play(), {
+      once: true,
+    });
+    audio.load();
+  }
+  async function check() {
+    try {
+      await sessionStorage.setItem("qa-probe", "synthetic-session");
+      if ((await sessionStorage.getItem("qa-probe")) !== "synthetic-session")
+        throw Error("Credential round trip");
+      await sessionStorage.removeItem("qa-probe");
+      if ((await sessionStorage.getItem("qa-probe")) !== null)
+        throw Error("Credential removal");
+      await Filesystem.writeFile({
+        path: "qa-probe.txt",
+        directory: Directory.Cache,
+        encoding: Encoding.UTF8,
+        data: "synthetic-file",
+      });
+      const read = await Filesystem.readFile({
+        path: "qa-probe.txt",
+        directory: Directory.Cache,
+        encoding: Encoding.UTF8,
+      });
+      if (read.data !== "synthetic-file") throw Error("Native file round trip");
+      await Filesystem.deleteFile({
+        path: "qa-probe.txt",
+        directory: Directory.Cache,
+      });
+      const r = await fetch("https://savi.tianxiaocao.com/v2/health");
+      if (!r.ok) throw Error("Native HTTPS");
+      const target = await Filesystem.getUri({
+        path: "qa-transfer.json",
+        directory: Directory.Cache,
+      });
+      await FileTransfer.downloadFile({
+        url: "https://savi.tianxiaocao.com/v2/health",
+        path: target.uri,
+      });
+      const saved = await Filesystem.readFile({
+        path: target.uri,
+        encoding: Encoding.UTF8,
+      });
+      if (String(saved.data).trim() !== "ok")
+        throw Error("Native file transfer returned unexpected bytes");
+      await Filesystem.deleteFile({ path: target.uri });
+      setStatus("PASS: secure storage, native files, HTTPS");
+    } catch (e) {
+      setStatus("FAIL: " + String(e));
+    }
+  }
+  return (
+    <div className="p-3 space-y-3">
+      <h1>Native verification</h1>
+      <button onClick={() => void testBlob()}>Test imported audio</button>
+      <p role="status">{blobStatus}</p>
+      <p>Isolated synthetic QA. No personal account activity.</p>
+      <button onClick={() => void check()}>Run native checks</button>
+      <p role="status">{status}</p>
+      <button onClick={() => void playNative()}>Play native timed clip</button>
+      <p aria-label={"Native position: " + position.toFixed(2)}>
+        Native position: {position.toFixed(2)}
+      </p>
+      <button
+        onClick={() => {
+          backgroundAudio.addEventListener(
+            "loadedmetadata",
+            () => void backgroundAudio.play(),
+            { once: true },
+          );
+          backgroundAudio.load();
+        }}
+      >
+        Play background sample
+      </button>
+      <p aria-label={"Background position: " + backgroundPosition.toFixed(1)}>
+        Background position: {backgroundPosition.toFixed(1)}
+      </p>
+      <button
+        onClick={() => {
+          (backgroundAudio as any).setPlaybackBoundary(4000);
+          backgroundAudio.addEventListener(
+            "loadedmetadata",
+            () => void backgroundAudio.play(),
+            { once: true },
+          );
+          backgroundAudio.load();
+        }}
+      >
+        Play bounded background sample
+      </button>
+      <button
+        onClick={() => {
+          (backgroundAudio as any).setPlaybackBoundary(null);
+          backgroundAudio.addEventListener(
+            "loadedmetadata",
+            () => {
+              (backgroundAudio as any).setSleepDeadline(Date.now() + 3000);
+              void backgroundAudio.play();
+            },
+            { once: true },
+          );
+          backgroundAudio.load();
+        }}
+      >
+        Play sleep sample
+      </button>
+      <button onClick={() => backgroundAudio.pause()}>
+        Pause background sample
+      </button>
+      <audio
+        controls
+        src="/qa-audio.m4a"
+        onTimeUpdate={(e) => {
+          if (e.currentTarget.currentTime > 2)
+            setStatus("PASS: native media advanced beyond 2 seconds");
+        }}
+      />
+      <button
+        onClick={() => {
+          localStorage.removeItem("native-qa-items");
+          location.reload();
+        }}
+      >
+        Reset synthetic review
+      </button>
+    </div>
+  );
 }
-function ImportPreviewSample(){
-  const [rows,setRows]=useState<NetflixPreviewRow[]>([1,2].map(n=>({row:{title:`Antihero: Season 1: Episode ${n}`,date:'2026-09-01',ordinal:0,line:n+1},identity:{...identity,episode:n,runtimeMinutes:null},status:'needs-runtime'})));
-  return <NetflixImportPreview rows={rows} busy={false} onMatch={()=>{}} onRuntime={(index,minutes)=>setRows(old=>old.map((r,i)=>i===index?{...r,status:'ready',identity:{...r.identity!,runtimeMinutes:minutes}}:r))} onRuntimeBatch={(indices,minutes)=>setRows(old=>old.map((r,i)=>indices.includes(i)?{...r,status:'ready',identity:{...r.identity!,runtimeMinutes:minutes}}:r))} onSkip={(index,skip)=>setRows(old=>old.map((r,i)=>i===index?{...r,skip}:r))} onOverrideCapture={()=>{}}/>;
+function ImportPreviewSample() {
+  const [rows, setRows] = useState<NetflixPreviewRow[]>(
+    [1, 2].map((n) => ({
+      row: {
+        title: `Antihero: Season 1: Episode ${n}`,
+        date: "2026-09-01",
+        ordinal: 0,
+        line: n + 1,
+      },
+      identity: { ...identity, episode: n, runtimeMinutes: null },
+      status: "needs-runtime",
+    })),
+  );
+  return (
+    <NetflixImportPreview
+      rows={rows}
+      busy={false}
+      onMatch={() => {}}
+      onRuntime={(index, minutes) =>
+        setRows((old) =>
+          old.map((r, i) =>
+            i === index
+              ? {
+                  ...r,
+                  status: "ready",
+                  identity: { ...r.identity!, runtimeMinutes: minutes },
+                }
+              : r,
+          ),
+        )
+      }
+      onRuntimeBatch={(indices, minutes) =>
+        setRows((old) =>
+          old.map((r, i) =>
+            indices.includes(i)
+              ? {
+                  ...r,
+                  status: "ready",
+                  identity: { ...r.identity!, runtimeMinutes: minutes },
+                }
+              : r,
+          ),
+        )
+      }
+      onSkip={(index, skip) =>
+        setRows((old) => old.map((r, i) => (i === index ? { ...r, skip } : r)))
+      }
+      onOverrideCapture={() => {}}
+    />
+  );
 }
-const surface=new URLSearchParams(location.search).get('surface');
-function QAShell(){const[tab,setTab]=useState('review');return <><div className="qa-toolbar"><strong>Savi QA</strong>{['review','native','import','targets'].map(t=><button key={t} onClick={()=>setTab(t)}>{t}</button>)}</div><AppShell route={{page:'review'}}>{tab==='native'?<NativeChecks/>:tab==='import'?<div className="p-3"><NetflixImportSection/><ImportPreviewSample/></div>:tab==='targets'?<TargetWordsPanel source="sample-targets" title="Sample show" lang="ja"/>:<WatchingReview onBack={()=>location.reload()}/>}</AppShell></>;}
-createRoot(document.getElementById('root')!).render(<QAShell/>);
+function QAShell() {
+  const [tab, setTab] = useState("review");
+  return (
+    <>
+      <div className="qa-toolbar">
+        <strong>Savi QA</strong>
+        {["review", "native", "import", "targets"].map((t) => (
+          <button key={t} onClick={() => setTab(t)}>
+            {t}
+          </button>
+        ))}
+      </div>
+      <AppShell route={{ page: "review" }}>
+        {tab === "native" ? (
+          <NativeChecks />
+        ) : tab === "import" ? (
+          <div className="p-3">
+            <NetflixImportSection />
+            <ImportPreviewSample />
+          </div>
+        ) : tab === "targets" ? (
+          <TargetWordsPanel
+            source="sample-targets"
+            title="Sample show"
+            lang="ja"
+          />
+        ) : (
+          <WatchingReview onBack={() => location.reload()} />
+        )}
+      </AppShell>
+    </>
+  );
+}
+createRoot(document.getElementById("root")!).render(<QAShell />);
