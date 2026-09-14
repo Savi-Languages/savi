@@ -86,3 +86,12 @@ the 390px review and the 320px expanded importer. No real learner ratings were s
 Loading-state follow-up: all **30 browser scenarios** and **7 focused component
 tests** passed. Phone and desktop loading screenshots were visually inspected;
 the smallest phone exposed a cramped prompt disclosure label, which was fixed.
+
+### Due-date regression
+
+Episode sessions now include new items and scheduled items whose due time has
+arrived. Saved future items remain listed in episode totals with the next review
+time, but cannot start another session early. Regression coverage checks rating,
+returning to the episode, sync, remount, elapsed due time, and stale refresh races.
+All 18 focused session tests and 36 browser scenarios passed; phone and desktop
+waiting-state screenshots were inspected. QA ratings use sample data only.

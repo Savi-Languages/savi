@@ -141,3 +141,26 @@ test('AI generation and regeneration show a visible loading indicator',async({pa
   await expect(regeneration).toHaveCount(0);
   await expect(page.getByText(/Explanation updated/)).toBeVisible();
 });
+
+test('remembered cards stay out of episode review until their due time',async({page},info)=>{
+  await page.clock.install();
+  await page.goto('/qa/');
+  await activate(page.getByRole('button',{name:/Review Antihero/}),info);
+  await activate(page.getByRole('button',{name:'Show answer',exact:true}),info);
+  await activate(page.getByRole('button',{name:/I remembered it/}),info);
+  await expect(page.getByRole('heading',{name:'秩序',exact:true})).toBeVisible();
+  await activate(page.getByRole('button',{name:'Back to episodes'}),info);
+  await expect(page.getByRole('button',{name:/Review Antihero/})).toHaveAccessibleName(/1 items ready/);
+  await activate(page.getByRole('button',{name:'Sync now'}),info);
+  await activate(page.getByRole('button',{name:/Review Antihero/}),info);
+  await expect(page.getByRole('heading',{name:'秩序',exact:true})).toBeVisible();
+  await activate(page.getByRole('button',{name:'Show answer',exact:true}),info);
+  await activate(page.getByRole('button',{name:/I remembered it/}),info);
+  await expect(page.getByRole('heading',{name:'Episode complete'})).toBeVisible();
+  await activate(page.getByRole('button',{name:'Choose another episode'}),info);
+  await expect(page.getByRole('button',{name:/Review Antihero/})).toBeDisabled();
+  await expect(page.getByRole('button',{name:/Review Antihero/})).toContainText('Next review');
+  await checkLayout(page,info,'waiting-until-due');
+  await page.clock.fastForward(615000);
+  await expect(page.getByRole('button',{name:/Review Antihero/})).toBeEnabled();
+});

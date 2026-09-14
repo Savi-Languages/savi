@@ -21,6 +21,8 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   const lang = useAppLang();
   const [cardDisplay, setCardDisplay] = useState(readCardDisplay);
   const ankiKnowledge = useAnkiKnowledgeStatus();
+  const [now, setNow] = useState(Date.now);
+  const reviewRevision = useRef(0);
   const [items, setItems] = useState<WatchReviewItem[]>([]);
   const [decisions, setDecisions] = useState<
     Array<{
@@ -69,6 +71,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   const load = async (background = false) => {
     if (reviewLoadInFlight.current || (background && busyRef.current)) return;
     reviewLoadInFlight.current = true;
+    const revision = reviewRevision.current;
     if (!background) setLoading(true);
     try {
       const reviewPromise = watchReviewRequest<{
@@ -82,7 +85,8 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       ]);
       if (reviewResult.status === "rejected") throw reviewResult.reason;
       const r = reviewResult.value;
-      if (alive.current) {
+      if (alive.current && revision === reviewRevision.current) {
+        setNow(Date.now());
         setItems(r.items);
         setDecisions(r.aiDecisions ?? []);
         setHoverEnabled(r.savePausedHovers);
@@ -124,6 +128,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   }, []);
   useEffect(() => {
     const refresh = () => {
+      setNow(Date.now());
       if (document.visibilityState !== "hidden") void load(true);
     };
     const timer = window.setInterval(refresh, 15_000);
@@ -154,7 +159,9 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   }, [lang]);
   // Keep explicit knowledge across episode sessions, including repeated targets.
   const knownFocuses = new Set(items.filter(i => i.lang === lang && i.feedback === "already_known").map(i => i.focus.trim()).filter(Boolean));
-  const filteredItems = items.filter(i => i.lang === lang && !i.dismissed && i.feedback !== "already_known" && !knownFocuses.has(i.focus.trim()));
+  const savedItems = items.filter(i => i.lang === lang && !i.dismissed && i.feedback !== "already_known" && !knownFocuses.has(i.focus.trim()));
+  const ready = (i: WatchReviewItem) => (i.state ?? "scheduled") !== "scheduled" || i.dueAtMs <= now;
+  const filteredItems = savedItems.filter(ready);
   const remaining = session?.lang === lang
     ? session.ids.filter(id => !completed.includes(id) && filteredItems.some(i => i.id === id))
     : [];
@@ -285,12 +292,14 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
           rating,
           id: crypto.randomUUID(),
         };
+      reviewRevision.current++;
       const updated = await watchReviewRequest<WatchReviewItem>(
         `/${encodeURIComponent(item.id)}`,
         "PUT",
         { rating, actionId: pendingAction.current.id },
       );
       pendingAction.current = null;
+      setNow(Date.now());
       setItems((old) =>
         old.some((i) => i.id === updated.id)
           ? old.map((i) => (i.id === updated.id ? updated : i))
@@ -353,7 +362,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       string,
       Map<string, { title: string; items: WatchReviewItem[] }>
     >();
-    for (const candidate of filteredItems) {
+    for (const candidate of savedItems) {
       const show = candidate.show || "Other watching";
       const episodeKey = candidate.episodeId || candidate.episodeTitle;
       if (!shows.has(show)) shows.set(show, new Map());
@@ -379,7 +388,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       .map(([show, episodes]) => ({
         show,
         episodes: [...episodes.entries()]
-          .map(([id, episode]) => ({ id, ...episode, items: [...episode.items].sort((a, b) => a.lineStartMs - b.lineStartMs || a.createdAtMs - b.createdAtMs || a.id.localeCompare(b.id)) }))
+          .map(([id, episode]) => ({ id, ...episode, ready: episode.items.filter(ready), nextDue: Math.min(...episode.items.filter(i => !ready(i)).map(i => i.dueAtMs)), items: [...episode.items].sort((a, b) => a.lineStartMs - b.lineStartMs || a.createdAtMs - b.createdAtMs || a.id.localeCompare(b.id)) }))
           .sort((left, right) =>
             left.title.localeCompare(right.title, undefined, {
               numeric: true,
@@ -393,7 +402,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
           sensitivity: "base",
         }),
       );
-  }, [items, lang, recordedEpisodes]);
+  }, [items, lang, recordedEpisodes, now]);
   const secondaryButton =
     "rounded-xl border border-border bg-surface-2 px-4 py-2.5 text-sm font-medium text-text transition-colors hover:border-accent disabled:opacity-50";
   const primaryButton =
@@ -414,7 +423,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
               {session ? session.title : "Review by episode"}
             </h1>
             <p className="mt-2 text-muted">
-              {session ? session.show : "Choose an episode and work through its saved words and expressions."}
+              {session ? session.show : "Choose an episode to review its new and due items."}
             </p>
           </div>
 
@@ -436,7 +445,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
       {!session ? (
         <section aria-label="Episodes" className="flex flex-col gap-4">
           <div className="flex items-center justify-between gap-3">
-            <p className="text-sm text-muted">{groupedItems.reduce((n, show) => n + show.episodes.length, 0)} episodes · {filteredItems.length} items</p>
+            <p className="text-sm text-muted">{groupedItems.reduce((n, show) => n + show.episodes.length, 0)} episodes · {filteredItems.length} items ready</p>
             <button className={secondaryButton} disabled={busy || loading} onClick={() => { void load(); refreshLibrary(); }}>Sync now</button>
           </div>
           {libraryWarning && <p className="text-sm text-muted">{libraryWarning}</p>}
@@ -453,15 +462,16 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
               </div>
               <div className="divide-y divide-border">
                 {show.episodes.map(episode => (
-                  <button key={episode.id} aria-label={`Review ${show.show}, ${episode.title}, ${episode.items.length} items`}
+                  <button key={episode.id} aria-label={`Review ${show.show}, ${episode.title}, ${episode.ready.length} items ready`}
                     className="flex min-h-20 w-full items-center justify-between gap-4 px-5 py-4 text-left transition-colors hover:bg-surface-2 disabled:cursor-default disabled:opacity-60"
-                    disabled={busy || episode.items.length === 0}
-                    onClick={() => startEpisode(show.show, episode.title, episode.items)}>
+                    disabled={busy || episode.ready.length === 0}
+                    onClick={() => startEpisode(show.show, episode.title, episode.items.filter(ready))}>
                     <span className="min-w-0">
                       <span className="block font-medium">{episode.title}</span>
-                      <span className="mt-1 block text-sm text-muted">{episode.items.length} {episode.items.length === 1 ? "item" : "items"}{episode.items.length === 0 ? " · No saved review items yet" : " · Review the whole episode"}</span>
+                      <span className="mt-1 block text-sm text-muted">{episode.ready.length} {episode.ready.length === 1 ? "item" : "items"} ready{episode.items.length === 0 ? " · No saved review items yet" : ` · ${episode.items.length} saved`}</span>
+                      {Number.isFinite(episode.nextDue) && <span className="mt-1 block text-xs text-muted">Next review {new Date(episode.nextDue).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>}
                     </span>
-                    {episode.items.length > 0 && <span aria-hidden="true" className="shrink-0 text-accent">Start →</span>}
+                    {episode.ready.length > 0 && <span aria-hidden="true" className="shrink-0 text-accent">Start →</span>}
                   </button>
                 ))}
               </div>

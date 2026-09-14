@@ -10,7 +10,7 @@ vi.mock('../lib/watchReview', async original => ({ ...(await original<typeof imp
 vi.mock('../lib/reviewCard', async original => ({ ...(await original<typeof import('../lib/reviewCard')>()), loadReviewCard: async () => ({ html:'',source:'savi',enriched:false,media:{} }) }));
 import WatchingReview from './WatchingReview';
 const first = { id: 'first', focus: 'First moment', lang: 'ja', episodeId: 'ep10', show: 'Trillion Game', episodeTitle: 'Episode 10', lineStartMs: 0, lineEndMs: 1000, lineText: 'こんにちは', meaning: 'Hello', reason: 'Practice', kind: 'learn', createdAtMs: 1, dueAtMs: 1, dismissed: false, state: 'scheduled' };
-const second = { ...first, id: 'second', focus: 'Second moment', lineStartMs: 2000, dueAtMs: Date.now() + 86400000 };
+const second = { ...first, id: 'second', focus: 'Second moment', lineStartMs: 2000, dueAtMs: 1 };
 const other = { ...first, id: 'other', episodeId: 'ep2', episodeTitle: 'Episode 2', focus: 'Other episode' };
 beforeEach(() => { HTMLElement.prototype.scrollIntoView = vi.fn(); mocks.library.mockResolvedValue({ episodes: [], warnings: [] }); });
 afterEach(() => { cleanup(); vi.resetAllMocks(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -36,7 +36,7 @@ it('starts with naturally sorted episodes and counts instead of a global practic
  expect(rows[0].textContent).toContain('Episode 2'); expect(rows[1].textContent).toContain('2 items');
  expect(screen.queryByRole('article')).toBeNull(); expect(screen.queryByText('Today’s practice')).toBeNull(); expect(screen.queryByText('Saved from watching')).toBeNull();
 });
-it('reviews every episode item once including future-due items, without crossing into another episode', async () => {
+it('reviews each ready episode item once without crossing into another episode', async () => {
  setup(); await enter(); expect(screen.getByText('Item 1 of 2')).toBeTruthy(); grade();
  await screen.findByRole('heading', { name: 'Second moment' }); expect(screen.getByText('Item 2 of 2')).toBeTruthy(); grade();
  await screen.findByRole('heading', { name: 'Episode complete' }); expect(screen.getAllByText(/2 reviewed/).length).toBeGreaterThan(0);
@@ -150,4 +150,44 @@ it('ignores S in editors, during composition, repeats and modified shortcuts',as
  for(const options of [{ctrlKey:true},{metaKey:true},{altKey:true},{repeat:true},{isComposing:true}])fireEvent.keyDown(window,{key:'s',...options});
  expect(mocks.reviewAudio).not.toHaveBeenCalled();
  fireEvent.click(screen.getByRole('button',{name:'Back to episodes'}));fireEvent.keyDown(window,{key:'s'});expect(mocks.reviewAudio).not.toHaveBeenCalled();
+});
+
+it('keeps a remembered card out after leaving, syncing and remounting until it is due',async()=>{
+ let now=Date.now();vi.spyOn(Date,'now').mockImplementation(()=>now);
+ let rows=[first];
+ mocks.request.mockImplementation(async(_path='',method='GET')=>{
+  if(method==='PUT'){rows=[{...first,dueAtMs:now+86400000}];return rows[0];}
+  return {items:rows,savePausedHovers:false};
+ });
+ const view=render(createElement(WatchingReview,{onBack:()=>{}}));
+ await enter();grade();await screen.findByRole('heading',{name:'Episode complete'});
+ fireEvent.click(screen.getByRole('button',{name:'Choose another episode'}));
+ const row=screen.getByRole('button',{name:/Review Trillion Game.*Episode 10/});
+ expect((row as HTMLButtonElement).disabled).toBe(true);
+ expect(row.textContent).toContain('Next review');
+ fireEvent.click(screen.getByRole('button',{name:'Sync now'}));
+ await waitFor(()=>expect((row as HTMLButtonElement).disabled).toBe(true));
+ view.unmount();const reloaded=render(createElement(WatchingReview,{onBack:()=>{}}));
+ await waitFor(()=>expect((screen.getByRole('button',{name:/Review Trillion Game.*Episode 10/}) as HTMLButtonElement).disabled).toBe(true));
+ reloaded.unmount();now+=86400000;
+ render(createElement(WatchingReview,{onBack:()=>{}}));await enter();
+ expect(screen.getByRole('heading',{name:'First moment'})).toBeTruthy();
+});
+it('excludes future scheduled cards but includes new candidates',async()=>{
+ setup([{...first,dueAtMs:Date.now()+86400000},{...second,state:'candidate',dueAtMs:8e15}]);await enter();
+ expect(screen.queryByRole('heading',{name:'First moment'})).toBeNull();
+ expect(screen.getByRole('heading',{name:'Second moment'})).toBeTruthy();
+ expect(screen.getByText('Item 1 of 1')).toBeTruthy();
+});
+
+it('does not let an older background refresh overwrite a saved rating',async()=>{
+ let refresh:(()=>void)|undefined;
+ vi.spyOn(window,'setInterval').mockImplementation(((cb:TimerHandler,delay?:number)=>{if(delay===15000)refresh=cb as ()=>void;return 1;}) as typeof window.setInterval);
+ setup([first]);await enter();
+ let resolve!:(v:unknown)=>void;
+ mocks.request.mockImplementation(async(_path='',method='GET')=>method==='PUT'?{...first,dueAtMs:Date.now()+86400000}:new Promise(r=>{resolve=r;}));
+ act(()=>refresh?.());grade();await screen.findByRole('heading',{name:'Episode complete'});
+ await act(async()=>resolve({items:[first],savePausedHovers:false}));
+ fireEvent.click(screen.getByRole('button',{name:'Choose another episode'}));
+ expect((screen.getByRole('button',{name:/Review Trillion Game.*Episode 10/}) as HTMLButtonElement).disabled).toBe(true);
 });
