@@ -56,6 +56,12 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
     lang: string;
   } | null>(null);
   const [completed, setCompleted] = useState<string[]>([]);
+  useEffect(() => {
+    if (!session) return;
+    const back = (event: Event) => { event.preventDefault(); setSession(null); };
+    window.addEventListener('savi:native-back', back);
+    return () => window.removeEventListener('savi:native-back', back);
+  }, [session]);
   const [sessionReviewed, setSessionReviewed] = useState(0);
   const [sessionAgain, setSessionAgain] = useState(0);
   const [sessionSkipped, setSessionSkipped] = useState(0);

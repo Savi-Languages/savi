@@ -154,6 +154,7 @@ export async function loadDriveLibrary(drive: Pick<DriveClient, "listSaviFiles">
   const scope=cache?.scope();
   try {
     const episodes=assembleDriveEpisodes(await drive.listSaviFiles());
+    if(cache && scope && cache.scope()!==scope) throw new Error("Account changed while loading the library");
     if(cache && scope) await cache.write(episodes,scope);
     return episodes;
   } catch(error) {

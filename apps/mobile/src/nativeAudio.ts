@@ -1,41 +1,188 @@
-import { registerPlugin,type PluginListenerHandle } from '@capacitor/core';
-import type { AudioOptions } from '../../../packages/ui/src/lib/playbackElement';
-type State={id:string;position:number;duration:number;playing:boolean;ended:boolean;ready:boolean;error?:string};
+import { materializeAudio } from "./materializeAudio";
+import { registerPlugin, type PluginListenerHandle } from "@capacitor/core";
+import type { AudioOptions } from "../../../packages/ui/src/lib/playbackElement";
+type State = {
+  id: string;
+  position: number;
+  duration: number;
+  playing: boolean;
+  ended: boolean;
+  ready: boolean;
+  error?: string;
+};
 interface Player {
- load(options:{id:string;url:string;startMs:number;endMs?:number}):Promise<void>;
- play(options:{id:string}):Promise<void>;pause(options:{id:string}):Promise<void>;
- seek(options:{id:string;position:number}):Promise<void>;rate(options:{id:string;value:number}):Promise<void>;
- stop(options:{id:string}):Promise<void>;
- addListener(event:'state',cb:(state:State)=>void):Promise<PluginListenerHandle>;
+  load(options: {
+    id: string;
+    url: string;
+    startMs: number;
+    endMs?: number;
+  }): Promise<void>;
+  play(options: { id: string }): Promise<void>;
+  pause(options: { id: string }): Promise<void>;
+  seek(options: { id: string; position: number }): Promise<void>;
+  rate(options: { id: string; value: number }): Promise<void>;
+  stop(options: { id: string }): Promise<void>;
+  boundary(options: { id: string; endMs: number }): Promise<void>;
+  sleep(options: { id: string; deadline: number }): Promise<void>;
+  addListener(
+    event: "state",
+    cb: (state: State) => void,
+  ): Promise<PluginListenerHandle>;
 }
-const player=registerPlugin<Player>('SaviPlayback');
+const player = registerPlugin<Player>("SaviPlayback");
 /** Minimal HTMLAudioElement interface used by the shared player. Native engines
  * own position, clipping, focus/interruption and background playback. */
 class NativeAudio extends EventTarget {
- id=crypto.randomUUID();src:string;private options:AudioOptions;
- private position=0;private speed=1;duration=0;paused=true;ended=false;readyState=0;
- error:{code:number;message:string}|null=null;private everPlayed=false;
- private listener:Promise<PluginListenerHandle>;private generation=0;private loading=Promise.resolve();
- constructor(src:string,options:AudioOptions={}){super();this.src=src;this.options=options;this.listener=player.addListener('state',s=>this.update(s));}
- get currentTime(){return this.position;}
- set currentTime(value:number){this.position=value;void player.seek({id:this.id,position:value}).catch(()=>{});}
- get playbackRate(){return this.speed;}
- set playbackRate(value:number){this.speed=value;void player.rate({id:this.id,value}).catch(()=>{});}
- get played(){return {length:this.everPlayed?1:0,start:()=>0,end:()=>this.position} as TimeRanges;}
- private update(s:State){if(s.id!==this.id)return;const wasReady=this.readyState>0;const wasPaused=this.paused;const wasEnded=this.ended;this.position=s.position;this.duration=s.duration;this.paused=!s.playing;this.ended=s.ended;this.readyState=s.ready?4:0;
-  if(s.error){this.error={code:3,message:s.error};this.dispatchEvent(new Event('error'));return;}
-  if(!wasReady&&s.ready)this.dispatchEvent(new Event('loadedmetadata'));
-  if(wasPaused&&s.playing){this.everPlayed=true;this.dispatchEvent(new Event('play'));this.dispatchEvent(new Event('playing'));}
-  if(!wasPaused&&!s.playing)this.dispatchEvent(new Event('pause'));
-  this.dispatchEvent(new Event('timeupdate'));if(s.ended&&!wasEnded)this.dispatchEvent(new Event('ended'));
- }
- load(){const gen=++this.generation;if(!this.src){void player.stop({id:this.id});void this.listener.then(h=>h.remove());return;}
-  this.id=crypto.randomUUID();this.ended=false;this.readyState=0;this.error=null;this.loading=this.listener.then(()=>player.load({id:this.id,url:this.src,startMs:this.options.startMs??0,endMs:this.options.endMs})).catch(()=>{if(gen===this.generation){this.error={code:3,message:'Recording could not load'};this.dispatchEvent(new Event('error'));}});
- }
- async play(){await this.loading;if(this.error)throw Error(this.error.message);await player.play({id:this.id});}
- dispose(){this.generation++;void player.stop({id:this.id});void this.listener.then(h=>h.remove());}
- pause(){void player.pause({id:this.id}).catch(()=>{});}
- removeAttribute(name:string){if(name==='src')this.src='';}
- setAttribute(){/* no webview media attributes needed */}
+  id = crypto.randomUUID();
+  src: string;
+  private options: AudioOptions;
+  private position = 0;
+  private speed = 1;
+  private boundary: number | null = null;
+  private sleepDeadline: number | null = null;
+  duration = 0;
+  paused = true;
+  ended = false;
+  readyState = 0;
+  error: { code: number; message: string } | null = null;
+  private everPlayed = false;
+  private listener: Promise<PluginListenerHandle>;
+  private generation = 0;
+  private loading = Promise.resolve();
+  constructor(src: string, options: AudioOptions = {}) {
+    super();
+    this.src = src;
+    this.options = options;
+    this.listener = player.addListener("state", (s) => this.update(s));
+  }
+  get currentTime() {
+    return this.position;
+  }
+  set currentTime(value: number) {
+    this.position = value;
+    void player.seek({ id: this.id, position: value }).catch(() => {});
+  }
+  get playbackRate() {
+    return this.speed;
+  }
+  set playbackRate(value: number) {
+    this.speed = value;
+    void player.rate({ id: this.id, value }).catch(() => {});
+  }
+  get played() {
+    return {
+      length: this.everPlayed ? 1 : 0,
+      start: () => 0,
+      end: () => this.position,
+    } as TimeRanges;
+  }
+  private update(s: State) {
+    if (s.id !== this.id) return;
+    const wasReady = this.readyState > 0;
+    const wasPaused = this.paused;
+    const wasEnded = this.ended;
+    this.position = s.position;
+    this.duration = s.duration;
+    this.paused = !s.playing;
+    this.ended = s.ended;
+    this.readyState = s.ready ? 4 : 0;
+    if (s.error) {
+      this.error = { code: 3, message: s.error };
+      this.dispatchEvent(new Event("error"));
+      return;
+    }
+    if (!wasReady && s.ready) this.dispatchEvent(new Event("loadedmetadata"));
+    if (wasPaused && s.playing) {
+      this.everPlayed = true;
+      this.dispatchEvent(new Event("play"));
+      this.dispatchEvent(new Event("playing"));
+    }
+    if (!wasPaused && !s.playing) this.dispatchEvent(new Event("pause"));
+    this.dispatchEvent(new Event("timeupdate"));
+    if (s.ended && !wasEnded) this.dispatchEvent(new Event("ended"));
+  }
+  private materialized: { dispose(): Promise<void> } | null = null;
+  load() {
+    const gen = ++this.generation;
+    const oldId = this.id,
+      oldFile = this.materialized;
+    this.materialized = null;
+    if (!this.src) {
+      void player.stop({ id: this.id });
+      void this.listener.then((h) => h.remove());
+      return;
+    }
+    this.id = crypto.randomUUID();
+    this.ended = false;
+    this.readyState = 0;
+    this.error = null;
+    this.loading = this.listener
+      .then(async () => {
+        if (gen !== this.generation) return;
+        await player.stop({ id: oldId });
+        await oldFile?.dispose();
+        const source = await materializeAudio(
+          this.src,
+          () => gen === this.generation,
+        );
+        if (gen !== this.generation) {
+          await source.dispose();
+          return;
+        }
+        this.materialized = source;
+        await player.load({
+          id: this.id,
+          url: source.url,
+          startMs: this.options.startMs ?? 0,
+          endMs: this.boundary ?? this.options.endMs,
+        });
+        await player.rate({ id: this.id, value: this.speed });
+        if (this.sleepDeadline !== null)
+          await player.sleep({ id: this.id, deadline: this.sleepDeadline });
+      })
+      .catch(() => {
+        if (gen === this.generation) {
+          this.error = { code: 3, message: "Recording could not load" };
+          this.dispatchEvent(new Event("error"));
+        }
+      });
+  }
+  async play() {
+    await this.loading;
+    if (this.error) throw Error(this.error.message);
+    await player.play({ id: this.id });
+  }
+  dispose() {
+    this.generation++;
+    const file = this.materialized;
+    this.materialized = null;
+    void player
+      .stop({ id: this.id })
+      .then(() => file?.dispose())
+      .catch(() => {});
+    void this.listener.then((h) => h.remove());
+  }
+  setPlaybackBoundary(endMs: number | null) {
+    this.boundary = endMs;
+    void player.boundary({ id: this.id, endMs: endMs ?? -1 }).catch(() => {});
+  }
+  setSleepDeadline(epochMs: number | null) {
+    this.sleepDeadline = epochMs;
+    void player.sleep({ id: this.id, deadline: epochMs ?? -1 }).catch(() => {});
+  }
+  pause() {
+    void player.pause({ id: this.id }).catch(() => {});
+  }
+  removeAttribute(name: string) {
+    if (name === "src") this.src = "";
+  }
+  setAttribute() {
+    /* no webview media attributes needed */
+  }
 }
-export function nativeAudio(src:string,options?:AudioOptions):HTMLAudioElement {return new NativeAudio(src,options) as unknown as HTMLAudioElement;}
+export function nativeAudio(
+  src: string,
+  options?: AudioOptions,
+): HTMLAudioElement {
+  return new NativeAudio(src, options) as unknown as HTMLAudioElement;
+}
