@@ -65,3 +65,5 @@ summary {
   min-height: 0;
   height: auto !important;
 }
+
+.native-checks > button { display:block; width:100%; text-align:left; padding:8px; border:1px solid var(--color-border); border-radius:8px; }

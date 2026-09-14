@@ -448,7 +448,7 @@ function NativeChecks() {
     }
   }
   return (
-    <div className="p-3 space-y-3">
+    <div className="p-3 space-y-3 native-checks">
       <h1>Native verification</h1>
       <button onClick={() => void testBlob()}>Test imported audio</button>
       <p role="status">{blobStatus}</p>
