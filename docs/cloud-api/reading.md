@@ -3,7 +3,7 @@
 Authenticated by the existing Savi Supabase JWT. All records are owned by the current user in the same Postgres database as learning events.
 
 - `GET /v2/reading`: `{books: Summary[]}`, newest first. Summaries contain identity/title/author/language, sentence count, optional duration, progress, version and update time. Never returns full text in the list.
-- `POST /v2/reading`: immutable `{id: UUID,title,author,lang,sentences,chapters?}`. Optional chapters `[{title,sentence}]` name ordered zero-based sentence boundaries (max 1,000); continuous audiobook playback crosses these boundaries naturally. Sentence `{text,startMs?,endMs?,words?,furigana?}`; word `{text,reading?,startMs?,endMs?}`; ruby `{word,reading}`. Returns 201 and `{document,progress,version,updatedAtMs}`; retrying the same UUID/content returns 200. Different content under that UUID returns 409.
+- `POST /v2/reading`: immutable `{id: UUID,title,author,lang,sentences}`. Sentence `{text,startMs?,endMs?,words?,furigana?}`; word `{text,reading?,startMs?,endMs?}`; ruby `{word,reading}`. Returns 201 and `{document,progress,version,updatedAtMs}`; retrying the same UUID/content returns 200. Different content under that UUID returns 409.
 - `GET /v2/reading/{id}`: full record or 404 (including other users' records).
 - `PUT /v2/reading/{id}`: `{expectedVersion,progress}`. Progress `{sentence,audioMs,finished,archived,bookmarks,audioFileId}`. Compare-and-swap returns updated record or 409 on conflict. Archive is reversible; no hard-delete route. Device-local audio is never uploaded through this API; an optional file ID references the user's authorized Drive.
 

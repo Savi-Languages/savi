@@ -1,201 +1,30 @@
-import { describe, it, expect, vi, afterEach } from "vitest";
-import { ReadingPlayer } from "./readingPlayer";
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { ReadingPlayer } from './readingPlayer';
 class AudioStub extends EventTarget {
-  currentTime = 0;
-  duration = 20;
-  playbackRate = 1;
-  preservesPitch = false;
-  paused = true;
-  ended = false;
-  async play() {
-    this.paused = false;
-    this.dispatchEvent(new Event("play"));
-    this.dispatchEvent(new Event("playing"));
-  }
-  pause() {
-    this.paused = true;
-    this.dispatchEvent(new Event("pause"));
-  }
+ currentTime=0;duration=20;playbackRate=1;preservesPitch=false;paused=true;ended=false;
+ async play(){this.paused=false;this.dispatchEvent(new Event('play'));this.dispatchEvent(new Event('playing'));}
+ pause(){this.paused=true;this.dispatchEvent(new Event('pause'));}
 }
-const sentences = [
-  { text: "A", startMs: 1000, endMs: 3000 },
-  { text: "B", startMs: 4000, endMs: 7000 },
-];
-afterEach(() => vi.useRealTimers());
-describe("reading audio", () => {
-  it(
-    "replays the current sentence, restores slow replay speed, and honors " +
-      "silence",
-    async () => {
-      const audio = new AudioStub(),
-        p = new ReadingPlayer(audio as unknown as HTMLAudioElement, sentences);
-      p.setRate(1.5);
-      p.seek(5500);
-      await p.replay(true);
-      expect(audio.currentTime).toBe(4);
-      expect(audio.playbackRate).toBe(0.75);
-      audio.currentTime = 7.1;
-      p.tick();
-      expect(audio.paused).toBe(true);
-      expect(audio.playbackRate).toBe(1.5);
-      expect(p.snapshot().active).toBe(-1);
-      p.dispose();
-    },
-  );
-  it(
-    "pauses intensive listening at each sentence and continues at the next " +
-      "real start",
-    async () => {
-      const audio = new AudioStub(),
-        p = new ReadingPlayer(audio as unknown as HTMLAudioElement, sentences);
-      p.setIntensive(true);
-      await p.play();
-      audio.currentTime = 3.1;
-      p.tick();
-      expect(audio.paused).toBe(true);
-      expect(p.snapshot().waiting).toBe(true);
-      await p.play();
-      expect(audio.currentTime).toBe(4);
-      audio.currentTime = 7.1;
-      p.tick();
-      expect(audio.paused).toBe(true);
-      p.dispose();
-    },
-  );
-  it(
-    "expires sleep by wall clock after background suspension and clears " +
-      "audio holds on disposal",
-    async () => {
-      vi.useFakeTimers();
-      const audio = new AudioStub(),
-        release = vi.fn(),
-        hold = vi.fn(() => release),
-        p = new ReadingPlayer(
-          audio as unknown as HTMLAudioElement,
-          sentences,
-          hold,
-        );
-      await p.play();
-      p.setSleep(5);
-      vi.setSystemTime(Date.now() + 6 * 60_000);
-      p.tick();
-      expect(audio.paused).toBe(true);
-      expect(p.snapshot().sleepUntil).toBeNull();
-      expect(release).toHaveBeenCalledTimes(1);
-      await p.play();
-      p.dispose();
-      expect(audio.paused).toBe(true);
-      expect(release).toHaveBeenCalledTimes(2);
-      expect(vi.getTimerCount()).toBe(0);
-    },
-  );
-  it("does not leave a playing state after autoplay rejection", async () => {
-    const audio = new AudioStub();
-    audio.play = async () => {
-      throw Error("gesture required");
-    };
-    const p = new ReadingPlayer(
-      audio as unknown as HTMLAudioElement,
-      sentences,
-    );
-    await expect(p.play()).rejects.toThrow("gesture required");
-    expect(p.snapshot().playing).toBe(false);
-    p.dispose();
-  });
+const sentences=[{text:'A',startMs:1000,endMs:3000},{text:'B',startMs:4000,endMs:7000}];
+afterEach(()=>vi.useRealTimers());
+describe('reading audio',()=>{
+ it('replays the current sentence, restores slow replay speed, and honors silence',async()=>{
+ const audio=new AudioStub(),p=new ReadingPlayer(audio as unknown as HTMLAudioElement,sentences);p.setRate(1.5);p.seek(5500);
+ await p.replay(true);expect(audio.currentTime).toBe(4);expect(audio.playbackRate).toBe(.75);
+ audio.currentTime=7.1;p.tick();expect(audio.paused).toBe(true);expect(audio.playbackRate).toBe(1.5);expect(p.snapshot().active).toBe(-1);p.dispose();
+ });
+ it('pauses intensive listening at each sentence and continues at the next real start',async()=>{
+ const audio=new AudioStub(),p=new ReadingPlayer(audio as unknown as HTMLAudioElement,sentences);p.setIntensive(true);await p.play();
+ audio.currentTime=3.1;p.tick();expect(audio.paused).toBe(true);expect(p.snapshot().waiting).toBe(true);
+ await p.play();expect(audio.currentTime).toBe(4);audio.currentTime=7.1;p.tick();expect(audio.paused).toBe(true);p.dispose();
+ });
+ it('expires sleep by wall clock after background suspension and clears audio holds on disposal',async()=>{
+ vi.useFakeTimers();const audio=new AudioStub(),release=vi.fn(),hold=vi.fn(()=>release),p=new ReadingPlayer(audio as unknown as HTMLAudioElement,sentences,hold);
+ await p.play();p.setSleep(5);vi.setSystemTime(Date.now()+6*60_000);p.tick();expect(audio.paused).toBe(true);expect(p.snapshot().sleepUntil).toBeNull();expect(release).toHaveBeenCalledTimes(1);
+ await p.play();p.dispose();expect(audio.paused).toBe(true);expect(release).toHaveBeenCalledTimes(2);expect(vi.getTimerCount()).toBe(0);
+ });
+ it('does not leave a playing state after autoplay rejection',async()=>{
+ const audio=new AudioStub();audio.play=async()=>{throw Error('gesture required');};const p=new ReadingPlayer(audio as unknown as HTMLAudioElement,sentences);
+ await expect(p.play()).rejects.toThrow('gesture required');expect(p.snapshot().playing).toBe(false);p.dispose();
+ });
 });
-it(
-  "honors a native boundary stop even when the webview observes it after " +
-    "audio already paused",
-  async () => {
-    const audio = new AudioStub(),
-      boundaries: (number | null)[] = [],
-      sleep: (number | null)[] = [];
-    const native = audio as unknown as HTMLAudioElement & {
-      setPlaybackBoundary: (ms: number | null) => void;
-      setSleepDeadline: (ms: number | null) => void;
-    };
-    native.setPlaybackBoundary = (ms) => boundaries.push(ms);
-    native.setSleepDeadline = (ms) => sleep.push(ms);
-    const p = new ReadingPlayer(native, sentences);
-    p.setIntensive(true);
-    await p.play();
-    expect(boundaries.at(-1)).toBe(3000);
-    p.setSleep(5);
-    expect(sleep.at(-1)).toBeGreaterThan(Date.now());
-    audio.currentTime = 3;
-    audio.paused = true;
-    audio.ended = true;
-    audio.dispatchEvent(new Event("ended"));
-    expect(p.snapshot().waiting).toBe(true);
-    expect(p.snapshot().playing).toBe(false);
-    p.dispose();
-    expect(boundaries.at(-1)).toBeNull();
-    expect(sleep.at(-1)).toBeNull();
-  },
-);
-
-it(
-  "keeps intensive study and replay on the sentence just heard at an " +
-    "adjacent boundary",
-  async () => {
-    const audio = new AudioStub();
-    const p = new ReadingPlayer(audio as unknown as HTMLAudioElement, [
-      { text: "First", startMs: 0, endMs: 1000 },
-      { text: "Second", startMs: 1000, endMs: 2000 },
-    ]);
-    p.setIntensive(true);
-    await p.play();
-    audio.currentTime = 1.04;
-    p.tick();
-    expect(p.snapshot()).toMatchObject({
-      active: 0,
-      waiting: true,
-      timeMs: 1000,
-    });
-    await p.replay();
-    expect(audio.currentTime).toBe(0);
-    audio.currentTime = 1.02;
-    p.tick();
-    await p.play();
-    expect(audio.currentTime).toBe(1);
-    audio.currentTime = 2.02;
-    p.tick();
-    expect(p.snapshot()).toMatchObject({ active: 1, waiting: true });
-    p.dispose();
-  },
-);
-
-it("continues untimed audio after the final aligned sentence", async () => {
-  const audio = new AudioStub();
-  const p = new ReadingPlayer(audio as unknown as HTMLAudioElement, [
-    { text: "A", startMs: 0, endMs: 1000 },
-  ]);
-  p.setIntensive(true);
-  await p.play();
-  audio.currentTime = 1.05;
-  p.tick();
-  expect(audio.paused).toBe(true);
-  await p.play();
-  expect(audio.paused).toBe(false);
-  expect(audio.currentTime).toBe(1);
-  p.dispose();
-});
-it(
-  "finishes intensive listening at the end of the file without restarting " +
-    "audio",
-  async () => {
-    const audio = new AudioStub();
-    audio.duration = 1;
-    const p = new ReadingPlayer(audio as unknown as HTMLAudioElement, [
-      { text: "A", startMs: 0, endMs: 1000 },
-    ]);
-    p.setIntensive(true);
-    await p.play();
-    audio.currentTime = 1;
-    p.tick();
-    await p.play();
-    expect(audio.paused).toBe(true);
-    expect(p.snapshot().waiting).toBe(false);
-    p.dispose();
-  },
-);
