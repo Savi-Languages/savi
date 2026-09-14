@@ -102,13 +102,45 @@ export function readingAccountScope(): string {
   }
   return `${api.baseUrl}|${owner}`;
 }
+const readingTasks = new Map<string, Promise<unknown>>();
+/** Serializes cache/network mutations across repositories and, where supported, tabs. */
+export function withReadingLock<T>(
+  key: string,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const previous = readingTasks.get(key) ?? Promise.resolve();
+  const next = previous
+    .catch(() => {})
+    .then(() =>
+      typeof navigator !== "undefined" && navigator.locks
+        ? navigator.locks.request("savi-reading:" + key, fn)
+        : fn(),
+    );
+  readingTasks.set(key, next);
+  void next
+    .finally(() => {
+      if (readingTasks.get(key) === next) readingTasks.delete(key);
+    })
+    .catch(() => {});
+  return next;
+}
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_key, v) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(
+          Object.entries(v).sort(([a], [b]) => a.localeCompare(b)),
+        )
+      : v,
+  );
+}
+const unavailable = (e: unknown) =>
+  e instanceof ApiError && (e.status === 0 || e.status >= 500);
 interface Cached {
   record: ReadingRecord;
   pending: boolean;
 }
 export class ReadingRepository {
   private prefix: string;
-  private tasks = new Map<string, Promise<unknown>>();
   constructor(
     readonly scope = readingAccountScope(),
     readonly cache: ReadingCache = new IndexedReadingCache(),
@@ -120,16 +152,9 @@ export class ReadingRepository {
     return this.prefix + "book:" + id;
   }
   private serial<T>(id: string, fn: () => Promise<T>): Promise<T> {
-    const previous = this.tasks.get(id) ?? Promise.resolve();
-    const next = previous.catch(() => {}).then(fn);
-    this.tasks.set(id, next);
-    void next
-      .finally(() => {
-        if (this.tasks.get(id) === next) this.tasks.delete(id);
-      })
-      .catch(() => {});
-    return next;
+    return withReadingLock(this.key(id), fn);
   }
+
   async list(): Promise<{
     books: ReadingSummary[];
     offline: boolean;
@@ -153,7 +178,7 @@ export class ReadingRepository {
         pending: cached.filter((c) => c.pending).length,
       };
     } catch (e) {
-      if (!(e instanceof ApiError) || e.status !== 0) throw e;
+      if (!unavailable(e)) throw e;
       const index =
         (await this.cache.get<ReadingSummary[]>(this.prefix + "index")) ?? [];
       const map = new Map(index.map((b) => [b.id, b]));
@@ -167,33 +192,49 @@ export class ReadingRepository {
     }
   }
   async open(id: string): Promise<Cached> {
-    const cached = await this.cache.get<Cached>(this.key(id));
-    if (cached?.pending) return cached;
-    try {
-      const record = await this.requestFn<ReadingRecord>(
-        "/" + id,
-        "GET",
-        undefined,
-        this.scope,
-      );
-      await this.cache.put(this.key(id), { record, pending: false });
-      return { record, pending: false };
-    } catch (e) {
-      if (cached && e instanceof ApiError && e.status === 0) return cached;
-      throw e;
-    }
+    return this.serial(id, async () => {
+      const cached = await this.cache.get<Cached>(this.key(id));
+      if (cached?.pending) return cached;
+      try {
+        const record = await this.requestFn<ReadingRecord>(
+          "/" + id,
+          "GET",
+          undefined,
+          this.scope,
+        );
+        await this.cache.put(this.key(id), { record, pending: false });
+        return { record, pending: false };
+      } catch (e) {
+        if (cached && unavailable(e)) return cached;
+        throw e;
+      }
+    });
   }
   async add(document: ReadingDocument, audio?: Blob): Promise<Cached> {
-    if (audio) await this.setAudio(document.id, audio);
-    const record: ReadingRecord = {
-      document,
-      progress: emptyReadingProgress(),
-      version: 0,
-      updatedAtMs: Date.now(),
-    };
-    await this.cache.put(this.key(document.id), { record, pending: true });
-    return this.sync(document.id);
+    return this.serial(document.id, async () => {
+      const existing = await this.cache.get<Cached>(this.key(document.id));
+      if (
+        existing &&
+        canonical(existing.record.document) !== canonical(document)
+      )
+        throw new ApiError(
+          409,
+          "This document ID already has different content.",
+        );
+      if (audio) await this.setAudio(document.id, audio);
+      if (existing) return this.flush(existing);
+      const record: ReadingRecord = {
+        document,
+        progress: emptyReadingProgress(),
+        version: 0,
+        updatedAtMs: Date.now(),
+      };
+      const next = { record, pending: true };
+      await this.cache.put(this.key(document.id), next);
+      return this.flush(next);
+    });
   }
+
   async save(id: string, progress: ReadingProgress): Promise<Cached> {
     return this.serial(id, async () => {
       const old = await this.cache.get<Cached>(this.key(id));
@@ -214,9 +255,20 @@ export class ReadingRepository {
     });
   }
   async syncAll(): Promise<void> {
+    const failures: string[] = [];
     for (const c of await this.cache.all<Cached>(this.prefix + "book:"))
-      if (c.pending) await this.sync(c.record.document.id);
+      if (c.pending) {
+        try {
+          await this.sync(c.record.document.id);
+        } catch (e) {
+          failures.push(
+            `${c.record.document.title}: ${e instanceof Error ? e.message : String(e)}`,
+          );
+        }
+      }
+    if (failures.length) throw Error(failures.join("\n"));
   }
+
   private async flush(c: Cached): Promise<Cached> {
     if (!c.pending) return c;
     let record = c.record;
@@ -228,7 +280,22 @@ export class ReadingRepository {
           record.document,
           this.scope,
         );
-        record = { ...created, progress: record.progress };
+        if (
+          created.version > 1 &&
+          canonical(record.progress) !== canonical(emptyReadingProgress()) &&
+          canonical(record.progress) !== canonical(created.progress)
+        )
+          throw new ApiError(
+            409,
+            "Progress changed on another device. Reload before saving.",
+          );
+        record = {
+          ...created,
+          progress:
+            canonical(record.progress) === canonical(emptyReadingProgress())
+              ? created.progress
+              : record.progress,
+        };
         await this.cache.put(this.key(record.document.id), {
           record,
           pending: true,
@@ -244,7 +311,7 @@ export class ReadingRepository {
       await this.cache.put(this.key(record.document.id), clean);
       return clean;
     } catch (e) {
-      if (!(e instanceof ApiError) || e.status !== 0) throw e;
+      if (!unavailable(e)) throw e;
       return { record, pending: true };
     }
   }
@@ -311,5 +378,12 @@ async function readingRequest<T>(
       detail?.error ?? "Could not sync reading.",
     );
   }
-  return response.json();
+  try {
+    return await response.json();
+  } catch {
+    throw new ApiError(
+      0,
+      "Reading service returned an unreadable response. Showing local data.",
+    );
+  }
 }

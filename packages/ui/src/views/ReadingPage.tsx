@@ -5,6 +5,7 @@ import { type ReadingSummary } from "../lib/reading";
 import { navigate } from "../lib/navigation";
 import "../reading.css";
 import ReadingImport from "./ReadingImport";
+import { readingSample } from "../lib/readingSample";
 export default function ReadingPage() {
   const repository = useMemo(() => new ReadingRepository(), []),
     lang = useAppLang();
@@ -90,6 +91,24 @@ export default function ReadingPage() {
           onChange={(e) => setQuery(e.target.value)}
         />
       </div>
+      {lang === "ja" && (
+        <button
+          className="reading-sample"
+          onClick={() =>
+            void (async () => {
+              try {
+                const sample = readingSample();
+                await repository.add(sample);
+                navigate({ page: "reading", bookId: sample.id });
+              } catch (e) {
+                setError(String(e));
+              }
+            })()
+          }
+        >
+          Read an original Savi short story
+        </button>
+      )}
       <div className="reading-sync">
         <span role="status">{status}</span>
         <button onClick={() => void load(true)}>Sync now</button>
