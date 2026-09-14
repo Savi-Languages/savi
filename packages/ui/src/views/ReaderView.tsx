@@ -144,7 +144,8 @@ export function ReaderSession({
       index: number;
       token?: ReadingToken;
     } | null>(null),
-    [notice, setNotice] = useState("");
+    [notice, setNotice] = useState(""),
+    [settingsError, setSettingsError] = useState("");
   useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(() => setNotice(""), 5000);
@@ -422,12 +423,12 @@ export function ReaderSession({
       root.removeEventListener("scroll", update);
     };
   }, [page, prefs.mode]);
-  async function run(task: () => Promise<unknown>) {
-    setError("");
+  async function run(task: () => Promise<unknown>, reportError: (message: string) => void = setError) {
+    reportError("");
     try {
       await task();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      reportError(e instanceof Error ? e.message : String(e));
     }
   }
   async function sync() {
@@ -888,6 +889,8 @@ export function ReaderSession({
           onClose={() => setSettings(false)}
         >
           <div className="reading-settings">
+            {(settingsError || error) && <p role="alert" className="reading-study-success reading-error">{settingsError || error}</p>}
+            {notice && <p role="status" className="reading-study-success">{notice}</p>}
             <label>
               <input
                 type="checkbox"
@@ -977,7 +980,7 @@ export function ReaderSession({
                   void run(async () => {
                     await new ReadingAnkiQueue(repository).retryAll();
                     setNotice("Pending Anki exports completed.");
-                  })
+                  }, setSettingsError)
                 }
               >
                 Retry pending exports
