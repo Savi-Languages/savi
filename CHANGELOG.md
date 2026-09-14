@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.60.0
+
+- Add Spotify song/podcast review source links and explicit untimed-text cards, shared with the Spotify Web extension adapter. Untimed text never pretends to have exact line audio. Existing knowledge, schedules, and manual AI details remain shared across devices.
+
+
 ## 0.58.1 — Relevant Anki evidence
 
 - Rank exact Anki targets ahead of subtitle phrases and broader examples when assessing a deliberate subtitle hover.
