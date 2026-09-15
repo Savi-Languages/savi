@@ -125,8 +125,8 @@ export default function ReadingImport({
       if (!text && !audio) throw Error("Choose a text or audio file.");
       if (text && text.size > 16 * 1024 * 1024)
         throw Error("Text file must be smaller than 16 MB.");
-      if (audio && audio.size > 500 * 1024 * 1024)
-        throw Error("Audio file must be smaller than 500 MB.");
+      if (audio && audio.size > 64 * 1024 * 1024)
+        throw Error("Audio file must be smaller than 64 MB.");
       setPhase("Saving import files on this device…");
       let saved: Draft = draft ?? {
         text: await pack(text),
@@ -217,7 +217,12 @@ export default function ReadingImport({
       validateReadingDocument(doc);
       await repository.cache.put(key, { ...saved, document: doc });
       setPhase("Saving your reading library…");
-      await repository.add(doc, audio ?? undefined);
+      await repository.add(
+        doc,
+        saved.audio
+          ? { bytes: saved.audio.bytes, type: saved.audio.type }
+          : undefined,
+      );
       await repository.cache.put(key, null);
       if (!controller.signal.aborted) onAdded(doc.id);
     } catch (e) {

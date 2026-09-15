@@ -121,6 +121,31 @@ fn job(s: &AppState, owner: &str, id: &str) -> Result<PathBuf, ApiError> {
     }
     Ok(root(s).join("jobs").join(owner).join(id))
 }
+const JOB_RETENTION_SECS: u64 = 30 * 24 * 60 * 60;
+fn cleanup_job_inputs(dir: &FsPath) {
+    for name in ["audio", "request.json", "worker.py", "worker.log"] {
+        let _ = std::fs::remove_file(dir.join(name));
+    }
+}
+fn prune_old_jobs(jobs: &FsPath) {
+    for account in std::fs::read_dir(jobs).into_iter().flatten().flatten() {
+        for entry in std::fs::read_dir(account.path())
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let expired = std::fs::metadata(entry.path().join("status.json"))
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|time| time.elapsed().ok())
+                .is_some_and(|age| age.as_secs() > JOB_RETENTION_SECS);
+            if expired {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+        let _ = std::fs::remove_dir(account.path());
+    }
+}
 fn status(dir: &FsPath) -> Result<Value, ApiError> {
     let bytes = std::fs::read(dir.join("status.json")).map_err(|_| ApiError {
         status: StatusCode::NOT_FOUND,
@@ -135,6 +160,11 @@ fn status(dir: &FsPath) -> Result<Value, ApiError> {
             .is_some_and(|elapsed| elapsed.as_secs() > 4 * 3600)
     {
         value = json!({"state":"failed","message":"Alignment has not reported progress in four hours. Check the local runtime and retry."});
+        let _ = write(
+            &dir.join("status.json"),
+            br#"{"state":"failed","message":"Alignment has not reported progress in four hours. Check the local runtime and retry."}"#,
+        );
+        cleanup_job_inputs(dir);
     }
     if value["state"] == "done" {
         value["result"] =
@@ -167,6 +197,7 @@ fn start_alignment(s: &AppState, account: &str, body: AlignBody) -> Result<Json<
         .get_or_init(|| Mutex::new(()))
         .lock()
         .unwrap_or_else(|e| e.into_inner());
+    prune_old_jobs(&root(s).join("jobs"));
     let dir = job(&s, &account, &body.id)?;
     if dir.join("status.json").is_file() {
         return Ok(Json(status(&dir)?));
@@ -234,6 +265,7 @@ fn start_alignment(s: &AppState, account: &str, body: AlignBody) -> Result<Json<
                         let _=write(&saved.join("status.json"),br#"{"state":"failed","message":"Alignment worker stopped. Check the local reading runtime and retry."}"#);
                     }
                 }
+                cleanup_job_inputs(&saved);
             });
         }
         Err(_) => {
@@ -241,6 +273,7 @@ fn start_alignment(s: &AppState, account: &str, body: AlignBody) -> Result<Json<
                 &dir.join("status.json"),
                 br#"{"state":"failed","message":"Could not start the local alignment runtime"}"#,
             )?;
+            cleanup_job_inputs(&dir);
         }
     }
     Ok(Json(status(&dir)?))
@@ -454,6 +487,21 @@ mod tests {
         assert!(b.validate().is_ok());
         b.model = "../../escape".into();
         assert!(b.validate().is_err());
+    }
+    #[test]
+    fn completed_alignment_removes_private_inputs_but_keeps_resume_results() {
+        let temp = tempfile::tempdir().unwrap();
+        for name in ["audio", "request.json", "worker.py", "worker.log"] {
+            std::fs::write(temp.path().join(name), b"private").unwrap();
+        }
+        std::fs::write(temp.path().join("status.json"), br#"{"state":"done"}"#).unwrap();
+        std::fs::write(temp.path().join("result.json"), br#"{"sentences":[]}"#).unwrap();
+        cleanup_job_inputs(temp.path());
+        for name in ["audio", "request.json", "worker.py", "worker.log"] {
+            assert!(!temp.path().join(name).exists());
+        }
+        assert!(temp.path().join("status.json").is_file());
+        assert!(temp.path().join("result.json").is_file());
     }
     #[test]
     fn anki_identity_and_escaping() {
