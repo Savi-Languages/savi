@@ -84,7 +84,9 @@ This is functionality evidence, not a physical-device speed benchmark.
 
 Use `qa/flows/transcription-model.yaml` with `MODEL_LABEL` and `MODEL_ID` overrides
 to exercise an individual model from the native picker. The Japanese flow uses
-an original 3.716-second fixture; its final native acceptance is pending.
+an original 3.716-second fixture (clipped to 3.7 seconds); Small produced the
+expected Japanese sentence on both native platforms. Normal and QA 0.70 builds
+and the development IPA pass from `4da0d657`; normal sign-in is preserved.
 
 ## Initial Tiny evidence
 

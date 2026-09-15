@@ -95,7 +95,8 @@ detection now pass on both platforms using isolated history.
 Version 0.70.0 adds all four native speech model families with separate verified
 weights and resource guards. Each model passed original English inference on
 both platforms; Turbo cancellation and its iOS Reading import/save/playback pass.
-Final Japanese checks and installed 0.70 builds are pending.
+Japanese Small inference passes on both platforms. Normal 0.70 apps are installed
+with authenticated libraries preserved; the development IPA signature passes.
 Capture, long transcription, forced alignment, raw takes and the remaining
 native action matrix are still active work.
 

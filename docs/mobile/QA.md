@@ -1,6 +1,6 @@
 # Native mobile acceptance
 
-## Expanded speech models — 0.70.0 candidate
+## Expanded speech models — 0.70.0
 
 Tiny, Small Q5, Medium Q5 and Large v3 Turbo Q5 each produced an original
 English transcript through the native iOS and Android engines. Separate
@@ -18,8 +18,20 @@ Physical devices retain the per-process capacity guard.
 
 62 mobile tests, Android JVM/lint, four Swift package tests and native candidate
 builds pass. Model selection/download tests cover each immutable URL and cache;
-resource tests reject low memory/storage before inference. Japanese fixture
-acceptance and final 0.70 installed artifact checks are pending.
+resource tests reject low memory/storage before inference. The original Japanese
+fixture produced the expected sentence, including 公園, on both platforms using
+Small. The harness clips its actual 3.7-second duration; the initial ten-second
+request was correctly rejected before inference.
+
+Normal/QA iOS and Android builds and the signed development IPA pass from
+`4da0d657`; the device signature and 0.70 privacy manifest were verified. Both
+normal apps are installed with signed-in libraries visibly preserved. Android
+is back at its usual 3 GiB allocation. After the cold restart it initially
+reported `pkg=null`; reinstalling the identical APK in place and flushing guest
+storage restored launch without clearing app data. The iOS launch screenshot
+caught a transition; a fresh screenshot verified the fully rendered library.
+No synthetic fixture entered personal history. Physical-device performance,
+provisioning and full desktop parity remain unverified.
 
 
 ## Native CSV import and duplicate detection — 0.69.0
