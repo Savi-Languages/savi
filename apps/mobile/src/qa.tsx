@@ -890,7 +890,7 @@ function QAShell() {
     <>
       <div className="qa-toolbar">
         <strong>Savi QA</strong>
-        <button onClick={()=>{location.href="/?statsQA=1";}}>stats</button>
+        <button aria-label="Open Stats display QA" onClick={()=>{location.href="/?statsQA=1";}}>stats</button>
         <button onClick={()=>{location.href="/?downloadsQA=1";}}>downloads</button>
         <button
           aria-label="Open reading QA"
