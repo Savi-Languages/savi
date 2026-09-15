@@ -1068,7 +1068,7 @@ pub async fn chat(
         if req.profile == Profile::Learning {
             // SV-49's strong-model path reports no per-provider reasons, so one
             // attempt row stands in and the 502 still names what was tried.
-            strong_learning_chat(&ai, &req.messages, max_tokens, "learning-card").ok_or_else(|| ChainFailure {
+            strong_learning_chat(&ai, &user_ai, &req.messages, max_tokens, "learning-card").ok_or_else(|| ChainFailure {
                 attempts: vec![(
                     "learning-card".into(),
                     "strong".into(),
@@ -1352,8 +1352,53 @@ mod tests {
     fn learning_cards_use_the_strong_chain_without_repeating_failed_generic_models() {
         let fake = Arc::new(FakeLlm::new().with_chat("learning-card-anthropic", Ok("card details")));
         let ai = AiState::from_parts(vec![ChatProvider::new("groq", false, "old"), ChatProvider::new("anthropic", true, "small")], vec![], fake.clone());
-        let reply = strong_learning_chat(&ai, &msgs(), 3000, "learning-card").unwrap();
+        let reply = strong_learning_chat(&ai, &UserAi::default(), &msgs(), 3000, "learning-card").unwrap();
         assert_eq!(reply.model, "claude-opus-5");
+        assert_eq!(fake.chat_calls(), vec!["learning-card-anthropic"]);
+    }
+
+    #[test]
+    fn the_strong_chain_spends_the_users_own_key_first() {
+        // SV-10's promise for every AI path. The Learning profile arrived on
+        // sv-49 building its chain from savi's env keys alone, so a user who
+        // had brought an Anthropic key still had savi's spent for their
+        // learning cards. The user's key leads; savi's is the fallback; the
+        // MODEL is still this path's strong choice, not the key's.
+        let fake = Arc::new(FakeLlm::new().with_chat("learning-card-anthropic", Ok("card")));
+        let ai = AiState::from_parts(vec![ChatProvider::new("anthropic", true, "small")], vec![], fake.clone());
+        let mut mine = ChatProvider::new("anthropic", true, "claude-haiku-4-5-20251001");
+        mine.key = "sk-user".into();
+        let user = UserAi { chat: vec![mine], deepl: vec![] };
+
+        let reply = strong_learning_chat(&ai, &user, &msgs(), 3000, "learning-card").unwrap();
+        assert_eq!(reply.model, "claude-opus-5");
+        let specs = fake.chat_specs();
+        assert_eq!(specs.len(), 1);
+        assert_eq!(specs[0].1, "sk-user", "the user's credential, not savi's");
+        assert_eq!(specs[0].2, "claude-opus-5", "the strong model, not the key's own");
+    }
+
+    #[test]
+    fn the_strong_chain_falls_back_to_savis_key_after_the_users() {
+        let fake = Arc::new(FakeLlm::new().with_chat("learning-card-anthropic", Err(529)));
+        let ai = AiState::from_parts(vec![ChatProvider::new("anthropic", true, "small")], vec![], fake.clone());
+        let mut mine = ChatProvider::new("anthropic", true, "x");
+        mine.key = "sk-user".into();
+        let user = UserAi { chat: vec![mine], deepl: vec![] };
+
+        assert!(strong_learning_chat(&ai, &user, &msgs(), 3000, "learning-card").is_none());
+        let keys: Vec<_> = fake.chat_specs().into_iter().map(|s| s.1).collect();
+        assert_eq!(keys, vec!["sk-user".to_string(), "test-key".to_string()], "user first, then savi");
+    }
+
+    #[test]
+    fn a_users_weak_provider_is_not_promoted_into_the_strong_chain() {
+        // The user's Groq key is spent on fast paths; it is not a strong model
+        // and does not become one by being theirs.
+        let fake = Arc::new(FakeLlm::new().with_chat("learning-card-anthropic", Ok("card")));
+        let ai = AiState::from_parts(vec![ChatProvider::new("anthropic", true, "small")], vec![], fake.clone());
+        let user = UserAi { chat: vec![ChatProvider::new("groq", false, "llama")], deepl: vec![] };
+        strong_learning_chat(&ai, &user, &msgs(), 3000, "learning-card").unwrap();
         assert_eq!(fake.chat_calls(), vec!["learning-card-anthropic"]);
     }
 
@@ -1361,7 +1406,7 @@ mod tests {
     fn watch_selection_uses_anthropic_with_a_strong_model() {
         let fake = Arc::new(FakeLlm::new().with_chat("watch-review-anthropic", Ok("{\"decision\":\"save\"}")));
         let ai = AiState::from_parts(vec![ChatProvider::new("anthropic", true, "claude-haiku-4-5-20251001")], vec![], fake.clone());
-        let reply = select_watch_line(&ai, &msgs()).expect("a configured Anthropic key must be usable for hover review");
+        let reply = select_watch_line(&ai, &UserAi::default(), &msgs()).expect("a configured Anthropic key must be usable for hover review");
         assert_eq!(reply.model, "claude-opus-5");
         assert_eq!(fake.chat_calls(), vec!["watch-review-anthropic"]);
     }
@@ -1373,7 +1418,7 @@ mod tests {
             .with_chat("watch-review-gemini", Ok("complete"))
             .with_chat("groq", Ok("cheap answer")));
         let ai = AiState::from_parts(vec![ChatProvider::new("groq", false, "small"), ChatProvider::new("anthropic", true, "small"), ChatProvider::new("gemini", false, "small")], vec![], fake.clone());
-        let reply = select_watch_line(&ai, &msgs()).unwrap();
+        let reply = select_watch_line(&ai, &UserAi::default(), &msgs()).unwrap();
         assert_eq!(reply.model, "gemini-3.1-pro-preview");
         assert_eq!(fake.chat_calls(), vec!["watch-review-anthropic", "watch-review-gemini"]);
     }
@@ -1826,19 +1871,34 @@ mod research_tests {
 
 /// Hover selection deliberately avoids the generic/free fallback chain.
 /// Same configured keys, explicit capable model, no tools, bounded JSON reply.
-pub fn select_watch_line(ai:&AiState,messages:&[ChatMessage])->Option<ChatResponse> {
-    strong_learning_chat(ai, messages, 4096, "watch-review")
+pub fn select_watch_line(ai:&AiState,user:&UserAi,messages:&[ChatMessage])->Option<ChatResponse> {
+    strong_learning_chat(ai, user, messages, 4096, "watch-review")
 }
-fn strong_learning_chat(ai:&AiState,messages:&[ChatMessage],max_tokens:u32,prefix:&str)->Option<ChatResponse> {
-    let providers:Vec<_>=["anthropic","openrouter","gemini"].into_iter().filter_map(|name|{
-        let mut p=ai.chat_providers.iter().find(|p|p.name==name)?.clone();
-        p.model=match name {
+/// The strong-model chain, for learning cards, watch review and discovery.
+///
+/// Same rule as every other AI path (SV-10): **the user's own keys are spent
+/// before savi's.** For each strong provider the user's key comes first and
+/// savi's is the fallback. The MODEL is this path's choice, not the key's —
+/// a learning card is the one place quality is the point, and the per-key
+/// model a user picks in settings governs the fast/quality paths, not this
+/// one. Whose credential is spent is the promise; which model is the
+/// preference, exactly as `for_profile` treats latency.
+fn strong_learning_chat(ai:&AiState,user:&UserAi,messages:&[ChatMessage],max_tokens:u32,prefix:&str)->Option<ChatResponse> {
+    let strong = |name: &str| -> &'static str {
+        match name {
             "anthropic" => "claude-opus-5",
             "openrouter" => "google/gemini-3.1-pro-preview",
             _ => "gemini-3.1-pro-preview",
-        }.into();
-        p.name=format!("{prefix}-{name}");p.timeout=Duration::from_secs(40);Some(p)
-    }).collect();
+        }
+    };
+    let pick = |pool: &[ChatProvider]| -> Vec<ChatProvider> {
+        ["anthropic","openrouter","gemini"].into_iter().filter_map(|name|{
+            let mut p=pool.iter().find(|p|p.name==name)?.clone();
+            p.model=strong(name).into();
+            p.name=format!("{prefix}-{name}");p.timeout=Duration::from_secs(40);Some(p)
+        }).collect()
+    };
+    let providers:Vec<_>=[pick(&user.chat), pick(&ai.chat_providers)].concat();
     // One call per endpoint; transient errors are retried by the durable outbox,
     // rather than exhausting its 90-second request deadline here.
     let started = Instant::now();
@@ -1859,6 +1919,6 @@ fn strong_learning_chat(ai:&AiState,messages:&[ChatMessage],max_tokens:u32,prefi
 }
 
 /// Whole-episode discovery produces a bounded ranked set, using strong providers.
-pub fn select_episode_discoveries(ai:&AiState,messages:&[ChatMessage])->Option<ChatResponse> {
-    strong_learning_chat(ai,messages,8192,"episode-discovery")
+pub fn select_episode_discoveries(ai:&AiState,user:&UserAi,messages:&[ChatMessage])->Option<ChatResponse> {
+    strong_learning_chat(ai,user,messages,8192,"episode-discovery")
 }

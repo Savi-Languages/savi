@@ -356,8 +356,9 @@ async fn run(s: Arc<AppState>, user: String, b: Request) -> ApiResult<Json<Value
             cache: false,
         },
     ];
+    let user_keys = ai::user_ai(&s, &user).await;
     let response =
-        tokio::task::spawn_blocking(move || ai::select_episode_discoveries(&ai, &messages))
+        tokio::task::spawn_blocking(move || ai::select_episode_discoveries(&ai, &user_keys, &messages))
             .await
             .map_err(|_| ApiError::internal("Discovery AI worker failed"))?
             .ok_or_else(|| {

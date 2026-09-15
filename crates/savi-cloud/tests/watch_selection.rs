@@ -73,6 +73,7 @@ fn strong_lane_never_uses_a_generic_free_or_fast_provider() {
     );
     assert!(select_watch_line(
         &ai,
+        &savi_cloud::ai::UserAi::default(),
         &[ChatMessage {
             role: "user".into(),
             content: "test".into(),

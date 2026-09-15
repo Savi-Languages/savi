@@ -547,7 +547,8 @@ pub async fn assess(
         ChatMessage { role: "system".into(), content: SYSTEM_PROMPT.into(), cache: false },
         ChatMessage { role: "user".into(), content: context.to_string(), cache: false },
     ];
-    let reply = tokio::task::spawn_blocking(move || ai::select_watch_line(&ai, &messages))
+    let user_keys = ai::user_ai(&s, &user).await;
+    let reply = tokio::task::spawn_blocking(move || ai::select_watch_line(&ai, &user_keys, &messages))
         .await
         .map_err(|_| ApiError::internal("AI worker failed"))?;
     let Some(reply) = reply else {
