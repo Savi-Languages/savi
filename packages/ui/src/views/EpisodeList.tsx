@@ -7,7 +7,6 @@ import {
   driveLibraryEpisode,
   loadDriveLibrary,
   mergeLibrary,
-  trashDriveEpisode,
   type DriveEpisode,
   type LibraryEpisode,
 } from "../lib/driveLibrary";
@@ -20,13 +19,14 @@ import {
 } from "../lib/episodeDisplay";
 import { singleEpisodeId } from "../lib/showLibrary";
 import { useSavedEpisodeLibrary } from "../lib/savedEpisodeLibrary";
+import { accountSubject } from "../lib/accountSubject";
+import { deleteLibraryEpisode } from "../lib/deleteLibraryEpisode";
 import { nativeEpisodeDownloads, withSavedEpisodes } from "../lib/episodeDownloads";
 import PageHeader from "./PageHeader";
 import Icon from "./Icon";
 import { formatDuration } from "../lib/format";
-import { toSaviError } from "../lib/saviError";
-import type { SaviError } from "../lib/saviError";
-import { daemonApi as api, drive, episodeCache } from "../lib/instances";
+import { describeError } from "../lib/api";
+import { api as cloudApi, daemonApi as api, drive, episodeCache } from "../lib/instances";
 import type { EpisodeSummary } from "../lib/types";
 import FaultNotice from "./FaultNotice";
 import { faultHeadline } from "./faultPresentation";
@@ -541,14 +541,10 @@ function DeleteEpisodeButton({
         className="episode-delete"
         aria-label={
           driveCopy
-            ? `Delete ${episode.title} from this computer and Google Drive`
-            : `Delete ${episode.title} from this computer`
+            ? `Delete ${episode.title} from this device and Google Drive`
+            : `Delete ${episode.title} from this device`
         }
-        title={
-          driveCopy
-            ? "Delete here and from Google Drive"
-            : "Delete from this computer"
-        }
+        title={driveCopy ? "Delete here and from Google Drive" : "Delete from this device"}
         onClick={() => setArmed(true)}
       >
         <Icon name="trash" />
@@ -572,23 +568,11 @@ function DeleteEpisodeButton({
         setBusy(true);
         void (async () => {
           try {
-            // Local first. If the Drive half then fails, the episode is still
-            // listed (from the cloud) and can be retried — whereas trashing
-            // the cloud copy first and failing locally would let the sync loop
-            // re-upload it, and the delete would silently undo itself.
-            if (episode.source === "daemon") {
-              await api.deleteEpisode(episode.id);
-            }
-            if (driveCopy) {
-              const { failed } = await trashDriveEpisode(drive, driveCopy);
-              if (failed.length > 0) {
-                throw new Error(
-                  `local copy deleted, but ${failed.length} Drive file${
-                    failed.length === 1 ? "" : "s"
-                  } could not be trashed`,
-                );
-              }
-            }
+            const owner=accountSubject(cloudApi.token);
+            await deleteLibraryEpisode(episode,driveCopy,{
+              daemon:api,drive,downloads:nativeEpisodeDownloads(),
+              check:()=>{if(accountSubject(cloudApi.token)!==owner)throw Error("Account changed during deletion");},
+            });
             onDeleted(driveCopy?.captureId ?? episode.captureId ?? undefined);
           } catch (e: unknown) {
             setBusy(false);

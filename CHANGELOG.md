@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.71.1
+
+- Remove a native episode’s saved files and index when its Drive deletion succeeds. Keep the local download available if Drive deletion fails, and prevent late deletions from crossing accounts.
+
 ## 0.71.0
 
 - Keep downloaded mobile recordings visible and playable after disabling Drive sync or disconnecting. Preserve their transcripts and synced recaps in account-specific storage.

@@ -257,10 +257,11 @@ export function driveCopyOf(
   episode: LibraryEpisode,
   driveEpisodes: readonly DriveEpisode[],
 ): DriveEpisode | undefined {
-  if (episode.drive) return episode.drive;
-  const captureId = episode.captureId;
-  if (!captureId) return undefined;
-  return driveEpisodes.find((d) => d.captureId === captureId);
+  // A native download may intentionally hold an older revision. Use the
+  // currently listed remote twin for cloud actions and its own payload for
+  // local playback/removal. Durable identity, never the recyclable display path.
+  const captureId = episode.captureId ?? episode.drive?.captureId;
+  return (captureId ? driveEpisodes.find((d) => d.captureId === captureId) : undefined) ?? episode.drive;
 }
 
 /** Every Drive file that makes up one synced episode. */
