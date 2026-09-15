@@ -20,6 +20,7 @@ import ReadingExportQueue from "./ReadingExportQueue";
 import ReadingTextSelection from "./ReadingTextSelection";
 import ReadingOfflineDictionary from "./ReadingOfflineDictionary";
 import { readingExpression } from "../lib/readingExpression";
+import { hiraganaReading } from "../lib/readingFurigana";
 import {
   activeReadingIndex,
   type ReadingProgress,
@@ -1746,9 +1747,10 @@ const ReadingPassage = memo(function ReadingPassage({
         </div>
         <p lang={lang}>
           {tokens.map((token, i) => {
-            const reading =
+            const rawReading =
               token.reading ??
               sentence.furigana?.find((r) => r.word === token.text)?.reading;
+            const reading = rawReading && lang === "ja" ? hiraganaReading(rawReading) : rawReading;
             const text =
               furigana && reading && reading !== token.text ? (
                 <ruby>
