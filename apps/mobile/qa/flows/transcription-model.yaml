@@ -17,6 +17,7 @@ env:
     direction: DOWN
     centerElement: true
 - extendedWaitUntil:
-    visible: "(?s).*Local transcript:.*${MODEL_ID}.*"
+    visible: "(?s).*(Local transcript:|Error:).*"
     timeout: 600000
+- assertVisible: "(?s).*Local transcript:.*${MODEL_ID}.*"
 - takeScreenshot: native-model-${MODEL_ID}
