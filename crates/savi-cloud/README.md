@@ -165,65 +165,16 @@ curl -H "authorization: Bearer $JWT" localhost:8080/v2/words/ja/report
 
 ## Deploy (Google Cloud Run)
 
-The image builds savi-cloud from source (it embeds the IPADIC dictionary — no
-external NLP runtime). Run everything from the **repo root**; first load your
-Supabase creds so they're in the shell:
+Production releases go through a PR merged into `main` and the repository's
+[Cloud Run workflow](../../.github/workflows/deploy-cloud.yml). Follow the
+[production deployment policy](../../docs/production-deployment.md).
 
-```bash
-set -a && . ./crates/savi-cloud/.env && set +a        # SUPABASE_JWKS_URL, DATABASE_URL
+Do not submit a local checkout to Cloud Build, run a local production deploy,
+or move traffic to an unmerged revision. Manual workflow dispatch is limited
+to retrying current `main`; failed CI must be fixed through a PR.
 
-# 0. Project/regions + one-time setup. TWO regions: IMG_REGION is where the
-#    Artifact Registry repo lives (ours: asia-southeast1 — the only `savi` repo),
-#    RUN_REGION is where the Cloud Run service runs (ours: asia-northeast2).
-export PROJECT=savi-languages-prod  IMG_REGION=asia-southeast1  RUN_REGION=asia-northeast2
-gcloud config set project "$PROJECT"
-gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com
-gcloud artifacts repositories create savi --repository-format=docker --location="$IMG_REGION" 2>/dev/null || true
-export IMG="$IMG_REGION-docker.pkg.dev/$PROJECT/savi/savi-cloud"
-
-# 1. Build + push the image, server-side (no local Docker needed):
-gcloud builds submit --config cloudbuild.yaml --substitutions _IMAGE="$IMG"
-#    (local alternative:  docker build -f crates/savi-cloud/Dockerfile -t "$IMG" . && docker push "$IMG")
-
-# 2. Deploy. The `^@@^` sets `@@` as the delimiter so the DATABASE_URL's commas/
-#    special chars don't break --set-env-vars. --min-instances=0 is explicit
-#    (SV-51) — CI pins it on every deploy for the same reason: an unspecified
-#    value just carries forward whatever the previous revision had, so a
-#    manual deploy that omits this silently reintroduces scale-to-zero drift.
-gcloud run deploy savi-cloud \
-  --image "$IMG" --region "$RUN_REGION" --allow-unauthenticated --port 8080 --min-instances=0 \
-  --set-env-vars "^@@^SUPABASE_JWT_AUD=authenticated@@SUPABASE_JWKS_URL=$SUPABASE_JWKS_URL@@DATABASE_URL=$DATABASE_URL"
-
-# 2b. (OPTIONAL) Google Drive audio sync. Add these four — all or none; the
-#     service boots without them (the /v2/drive/* routes just answer 501).
-#     Client id/redirect are non-sensitive; the secret + key belong in Secret
-#     Manager (--set-secrets), shown here inline only for brevity:
-#   gcloud run services update savi-cloud --region "$RUN_REGION" \
-#     --update-env-vars "GOOGLE_OAUTH_CLIENT_ID=$GOOGLE_OAUTH_CLIENT_ID,GOOGLE_OAUTH_REDIRECT_URL=https://savi.tianxiaocao.com/v2/drive/oauth/callback" \
-#     --update-secrets "GOOGLE_OAUTH_CLIENT_SECRET=google-oauth-secret:latest,DRIVE_TOKEN_KEY=drive-token-key:latest"
-
-# 2c. (OPTIONAL) AI proxy keys (SV-16) — the cloud is the SOLE holder of AI keys.
-#     Any subset; a provider is used only when its key is present, else /v2/ai
-#     answers 501. These are SECRETS — Secret Manager, never plain env vars:
-#   gcloud run services update savi-cloud --region "$RUN_REGION" \
-#     --update-secrets "OPENROUTER_API_KEY=openrouter-key:latest,GROQ_API_KEY=groq-key:latest,GEMINI_API_KEY=gemini-key:latest,DEEPL_API_KEYS=deepl-keys:latest"
-
-# 2d. (OPTIONAL) OpenSubtitles-only network proxy. This affects only the
-#     provider requests made for subtitle preparation/simulation; other cloud
-#     traffic remains direct. HTTP and SOCKS URLs are supported:
-#   SAVI_OPENSUBTITLES_PROXY=socks5://127.0.0.1:19080
-
-# 3. Verify (the URL is printed by deploy):
-export URL=$(gcloud run services describe savi-cloud --region "$RUN_REGION" --format='value(status.url)')
-curl "$URL/v2/health"                                              # -> ok
-curl -H "authorization: Bearer $JWT" "$URL/v2/words/ja/report"  # $JWT = a real Supabase access token
-```
-
-`--allow-unauthenticated` only opens Cloud Run's network layer; **app auth is
-the Supabase JWT on every `/v2/*` route** (the service fails to boot without
-`SUPABASE_JWKS_URL` or `SUPABASE_JWT_SECRET`). The JWKS URL is **public**, so
-it's safe as a plain env var; the sensitive value is now `DATABASE_URL` — for a
-hardened setup, move it to Secret Manager (`--set-secrets
-DATABASE_URL=...:latest`) instead of an env var. Then point clients at `$URL`:
-build the web app with `VITE_SAVI_API_URL="$URL"`, and configure the daemon's
-sync client with the same base URL.
+The workflow preserves existing runtime environment and secrets. Runtime
+configuration, secret changes, provisioning, rollbacks and emergency exceptions
+require a separately scoped infrastructure change under the deployment policy.
+App authentication remains Supabase JWT verification; public network access
+to Cloud Run does not bypass application authentication.

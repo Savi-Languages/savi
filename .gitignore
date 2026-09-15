@@ -20,6 +20,9 @@ apps/web/public/sw.js
 
 .DS_Store
 
+# Ephemeral google-github-actions/auth credentials; never source or build input.
+gha-creds-*.json
+
 # Isolated mobile browser QA screenshots, traces, and build logs.
 /.test-runtime/mobile-review/
 

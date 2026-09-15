@@ -1,12 +1,7 @@
-# Build the savi-cloud image server-side (no local Docker needed) and push it
-# to Artifact Registry, using the crate's Dockerfile against the repo root as
-# build context. Run from the repo root:
-#
-#   gcloud builds submit --config cloudbuild.yaml \
-#     --substitutions _IMAGE=<region>-docker.pkg.dev/<project>/savi/savi-cloud
-#
-# Then deploy the resulting image with `gcloud run deploy` (see
-# crates/savi-cloud/README.md → Deploy).
+# CI-only image build for savi-cloud. Production source must be a verified
+# merged-main commit, supplied as a git archive by deploy-cloud.yml.
+# Do not use this config to ship local/unmerged code to production.
+# See docs/production-deployment.md.
 
 steps:
   - name: gcr.io/cloud-builders/docker

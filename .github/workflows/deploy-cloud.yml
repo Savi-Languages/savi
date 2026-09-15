@@ -1,7 +1,7 @@
 name: Deploy savi-cloud (Cloud Run)
 
-# Two jobs. `check` compiles the crate on every PR that touches Rust; `deploy`
-# mirrors deploy-web.yml, reporting a single green check (never "skipped").
+# Two jobs. `check` compiles the crate for ready PRs that touch Rust; `deploy`
+# requires a successful check except when only cleaning up a closed PR's tag.
 #
 # `check` exists because building the image is LABEL-gated, so an ordinary PR
 # compiled no Rust at all — a build that only breaks under `--features postgres`
@@ -10,7 +10,7 @@ name: Deploy savi-cloud (Cloud Run)
 # built, because a clean default build says nothing about the deployed one.
 #
 # The branching in `deploy` is at the STEP level:
-#   • push to main / manual          → build + deploy to production + /v2/health
+#   • merged PR on current main / manual retry from main → production
 #   • PR w/ `backend preview` label   → build + deploy a tagged, NO-TRAFFIC
 #                                        preview revision (pr-N---…run.app)
 #   • PR closed (still labeled)        → remove the preview tag
@@ -30,6 +30,7 @@ on:
       - "Cargo.lock"
       - "cloudbuild.yaml"
       - ".github/workflows/deploy-cloud.yml"
+      - "scripts/production-deploy-guard*.mjs"
   pull_request:
     # `ready_for_review` re-fires this on a draft→ready transition with no
     # new commit — the `check` and `deploy` (preview) jobs otherwise skip
@@ -41,6 +42,7 @@ on:
       - "Cargo.lock"
       - "cloudbuild.yaml"
       - ".github/workflows/deploy-cloud.yml"
+      - "scripts/production-deploy-guard*.mjs"
   workflow_dispatch: {}
 
 permissions:
@@ -57,9 +59,8 @@ env:
   IMAGE_BASE: asia-southeast1-docker.pkg.dev/savi-languages-prod/savi/savi-cloud
 
 jobs:
-  # Compile-only, and deliberately not a dependency of `deploy`: a broken build
-  # fails the image build anyway, and gating would make the PR-closed cleanup
-  # wait several minutes on a Rust compile it does not need.
+  # Deployments require both feature checks. Closed-PR cleanup remains available
+  # when this job is skipped, without building or releasing anything.
   check:
     name: cargo check (both feature sets)
     # Not `closed`, and not while the PR is a draft (SV-51) — `ready_for_review`
@@ -71,6 +72,11 @@ jobs:
       cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Production guard regression tests
+        run: node --test scripts/production-deploy-guard.test.mjs
       - uses: Swatinem/rust-cache@v2
         with:
           # Two configurations share one cache; the key must not collapse them.
@@ -84,6 +90,8 @@ jobs:
         run: cargo check -p savi-cloud --features postgres --all-targets
 
   deploy:
+    needs: check
+    if: ${{ always() && !cancelled() && (needs.check.result == 'success' || (github.event_name == 'pull_request' && github.event.action == 'closed')) }}
     runs-on: ubuntu-latest
     concurrency:
       group: ${{ github.event_name == 'pull_request' && format('deploy-cloud-pr-{0}', github.event.pull_request.number) || 'deploy-cloud-production' }}
@@ -104,6 +112,18 @@ jobs:
         if: env.IS_PROD == 'true' || env.IS_PREVIEW == 'true'
         uses: actions/checkout@v4
 
+      - name: Set up production guard
+        if: env.IS_PROD == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # Verify BEFORE acquiring Google credentials. Manual dispatch on a feature
+      # branch, direct pushes, stale reruns and GitHub lookup errors fail closed.
+      - name: Require current main and a merged PR
+        if: env.IS_PROD == 'true'
+        run: node scripts/production-deploy-guard.mjs
+
       - name: Authenticate to Google Cloud
         if: env.IS_PROD == 'true' || env.IS_PREVIEW == 'true' || env.IS_CLEANUP == 'true'
         uses: google-github-actions/auth@v2
@@ -117,8 +137,14 @@ jobs:
       - name: Deploy production
         if: env.IS_PROD == 'true'
         run: |
-          gcloud builds submit --config cloudbuild.yaml \
+          # Build only tracked files from the verified commit. Auth credentials
+          # and other runner files must never enter the Docker build context.
+          SOURCE_DIR=$(mktemp -d "$RUNNER_TEMP/savi-production.XXXXXX")
+          git archive "$GITHUB_SHA" | tar -x -C "$SOURCE_DIR"
+          gcloud builds submit "$SOURCE_DIR" --config "$SOURCE_DIR/cloudbuild.yaml" \
             --substitutions _IMAGE="$IMAGE_BASE:$GITHUB_SHA",_GIT_SHA="$GITHUB_SHA" --project "$PROJECT_ID"
+          # Builds take minutes: reject an obsolete source again before release.
+          node scripts/production-deploy-guard.mjs
           # --min-instances=0 EXPLICIT (SV-51): `gcloud run deploy` otherwise
           # just carries forward whatever the previous revision had — it
           # neither sets scale-to-zero nor breaks it, so a one-off manual

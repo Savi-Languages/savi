@@ -82,6 +82,16 @@ First dogfooding languages: **Spanish** (Leon — learning it ahead of ~8-month 
 ## Explicit Confirmation
 When planning to perform changes to the database structure or the API endpoints, always explicitly get the developer's confirmation, whether by putting them in the plan or asking them directly.
 
+## Production deployment boundary
+
+Follow [AGENTS.md](AGENTS.md#production-deployment-boundary) and
+[docs/production-deployment.md](docs/production-deployment.md). Production
+deploys require a PR merged into `main` and the repository deployment workflow.
+Approval to change or deploy an endpoint does **not** authorize a local deploy,
+an unmerged branch, or promotion of a preview. Failed CI must be fixed through
+a PR; do not bypass it with `gcloud`, the Console, or an API. The user controls
+merging. Emergency exceptions must explicitly name the bypass and target.
+
 ## Minimizing Permission Prompts
 
 `.claude/settings.local.json` and `.claude/settings.json` pre-approves a specific set of bash patterns. **Always shape your commands to match an allowlisted pattern when one exists** — every prompt interrupts the user, and most prompts are caused by avoidable formatting (extra flags, redirects, pipes) rather than by the underlying command being unsafe. Before running a non-trivial bash command, mentally check it against the allowlist and rewrite if needed. The currently allowed forms (check the file for the authoritative list) include:
