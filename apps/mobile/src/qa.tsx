@@ -411,6 +411,8 @@ configureRecapHost({
 function NativeChecks() {
   const [speechModelId,setSpeechModelId]=useState("native-tiny");
   const [speechLang,setSpeechLang]=useState<"en"|"ja">("en");
+  // Japanese fixture is 3.716s; leave a small margin for decoder rounding.
+  const speechClipEndMs=speechLang==="ja"?3700:10000;
   const [captureCheck,setCaptureCheck]=useState("");
   async function checkCaptureOwner(){
     try{
@@ -676,7 +678,7 @@ function NativeChecks() {
         setBlobStatus("Transcribing original QA speech locally…");
         const {readingClip}=await import('../../../packages/ui/src/lib/readingLocalTools');
         const blob=await(await fetch(speechLang==='ja'?'/qa-speech-ja.m4a':'/qa-audio.m4a')).blob();
-        const data=await readingClip(blob,0,10000);
+        const data=await readingClip(blob,0,speechClipEndMs);
         await Filesystem.writeFile({path:'transcription-qa.wav',directory:Directory.Cache,data});
         const file=new File([Uint8Array.from(atob(data),c=>c.charCodeAt(0))],'original-speech.wav',{type:'audio/wav'});
         const result=await nativeTranscription.transcribe(file,speechLang,speechModelId,setBlobStatus,new AbortController().signal);
@@ -685,7 +687,7 @@ function NativeChecks() {
       <button onClick={()=>void(async()=>{
         const {ReadingRepository}=await import('../../../packages/ui/src/lib/readingRepository');
         const {readingClip}=await import('../../../packages/ui/src/lib/readingLocalTools');
-        const data=await readingClip(await(await fetch(speechLang==='ja'?'/qa-speech-ja.m4a':'/qa-audio.m4a')).blob(),0,10000);
+        const data=await readingClip(await(await fetch(speechLang==='ja'?'/qa-speech-ja.m4a':'/qa-audio.m4a')).blob(),0,speechClipEndMs);
         const repository=new ReadingRepository(`${location.origin}|dev:reading-qa`);
         await repository.cache.put(`account:${repository.scope}:import-draft`,{text:null,audio:{name:`Original ${speechLang} speech.wav`,type:'audio/wav',bytes:Uint8Array.from(atob(data),c=>c.charCodeAt(0)).buffer},title:'Original speech transcription',author:'Savi QA',model:speechModelId,align:false});
         const {setAppLang}=await import('../../../packages/ui/src/lib/appLang');
