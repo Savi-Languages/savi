@@ -24,6 +24,22 @@ Android/iOS acceptance. Reading changes are coordinated with its existing task.
    live checks without fabricated learning. Rebuild/install, update PR and
    record any deployment/hardware blockers separately.
 
+## iOS recording implementation — 0.73.0
+
+An iOS ReplayKit extension and a local capture store are implemented. The app and
+extension use separate, account-scoped normal/QA App Groups, one-time consent,
+streaming mono PCM conversion, ten-minute parts, a four-hour cap and exclusive
+file locks. Starting Savi playback revokes capture; sign-out still revokes it if
+a full disk prevents writing replacement control metadata. Seventeen Swift tests
+cover this storage/conversion behavior, including a separate process killed while
+holding a recording lock. Four mobile regressions cover local iOS media reads,
+Android compatibility, truncated WAVs and cancellation.
+
+Native QA has verified original audio conversion into four parts, persistence
+after app restart, local transcript preview and native picker cancellation/retry. Cross-app capture on a physical iPhone is **not yet verified**:
+the existing signing profiles lack App Groups. The normal simulator app explains
+that cross-app recording needs a physical device. See [iOS capture](IOS-CAPTURE.md).
+
 ## Stats source names — 0.72.1
 
 The learning-time view now derives show and episode names from the same current

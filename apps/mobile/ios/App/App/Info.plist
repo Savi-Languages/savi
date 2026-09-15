@@ -81,5 +81,7 @@
 	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
+	<key>SaviCaptureGroup</key>
+	<string>$(SAVI_CAPTURE_GROUP)</string>
 </dict>
 </plist>

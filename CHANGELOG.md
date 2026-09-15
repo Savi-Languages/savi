@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.73.0
+
+- Add an iOS broadcast extension for explicitly approved, local device-audio recordings, with numbered parts, account isolation, recoverable interruptions and local transcript review. Physical-device capture acceptance requires App Group provisioning.
+- Stop iOS capture before Savi playback or speech, revoke consent even when a full disk prevents control-file updates, and reject incomplete recording files during review.
+
 ## 0.72.1
 
 - Name Stats sources from the current local, synced and downloaded library on every device, and refresh labels as that library changes. Correct the unavailable frequency-chart message.

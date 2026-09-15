@@ -1,5 +1,50 @@
 # Native mobile acceptance
 
+## iOS device-audio implementation — 0.73.0
+
+Implemented a ReplayKit broadcast extension and shared local storage. Seventeen
+Swift tests pass, including one-time consent, sample-exact part boundaries,
+account isolation, active-file locking in a separate process, kill recovery,
+silence, full-disk revocation and streaming audio conversion. All 74 mobile tests
+and all host typechecks pass. The complete shared UI suite, including the
+hiragana display regression, passes all 824 tests with two workers.
+
+Both 0.73.0 QA native builds pass. The final iOS QA build also passes the complete
+native consent cancellation/retry flow. Normal installed apps and the signed
+development IPA remain at the previously verified 0.72.1; normal 0.73.0 packaging
+and physical-device signing are pending.
+
+On iPhone 17e / iOS 26.5 Simulator, the original 30.261-second QA recording was
+converted into four accelerated ten-second parts. Every part's PCM length and
+numbering were verified, then verified again after process restart. Part 3 opened
+in Reading and produced a two-passage Tiny-model transcript preview. The Save
+reviewed transcript button was left untouched. Native broadcast-picker
+presentation, cancellation of its pending intent, and retry also passed.
+
+The native test found a real iOS read bug: Capacitor's local media response lacks
+an HTTP status unless Range is requested. The review reader now requests an
+explicit range on iOS and validates the complete WAV header and byte count.
+Previously failing regressions cover status-less media, truncated files and
+cancellation, while preserving the Android read path.
+
+Evidence is under `.test-runtime/mobile-parity-evidence/073-ios-capture/`, including
+`logs/`, `fixture-files.json` and `screenshots/native-ios-capture-*.png`. The initial
+Maestro run used stale tap positions after layout changes; state-sensitive taps
+now retry only when nothing changes. Its restart connection was lost once while
+the app remained running, so storage and post-restart review use separate driver
+sessions. Consent text was split into separate accessibility nodes; the test
+asserts the actual Cancel recording request control. None of these runner failures
+is counted as a passing run.
+
+This is **not** physical cross-app capture acceptance. The simulator's broadcast
+button does not establish that OS recording session. Normal simulator builds show
+an explicit physical-device requirement; QA-only fixture code is compiled out of
+normal builds. The signed device build failed because the existing team profiles
+lack App Groups. No provisioning changes, raw-audio uploads, learning-history
+writes, database migrations or endpoint changes were performed. See
+[the implementation and signing requirements](IOS-CAPTURE.md).
+
+
 ## Stats source names — 0.72.1
 
 Both native Maestro flows show names from a simulated Drive library with the
