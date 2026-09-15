@@ -1,5 +1,23 @@
 # Native mobile acceptance
 
+## Download deletion — 0.71.1
+
+Both native Maestro flows downloaded the original fixture, rejected a simulated
+Drive-trash failure while preserving verified local audio/transcript/recap,
+retried deletion, verified an empty saved index and confirmed the recording was
+absent after process restart. These are isolated cloud mutations, not deletions
+from the personal account. Current-remote versus older-saved file IDs and
+account-switch guards have regression coverage. 820 shared UI tests pass; the
+70 mobile tests remain unchanged from 0.71.
+
+Normal/QA Android and iOS builds and the signed development IPA use source
+`380861e6`. Both normal 0.71.1 apps are installed with their authenticated
+15-show library preserved; strict device signature verification passes. Normal
+artifacts exclude QA fixtures. Artifact hashes and source/install status are in
+the ignored mobile manifest. No provisioning, store publication or main merge
+was performed. This completes Drive download/disconnect/deletion acceptance,
+not the remaining desktop feature parity work.
+
 ## Drive preservation — 0.71.0
 
 Both native platforms completed an interrupted audio/transcript download without
