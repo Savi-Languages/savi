@@ -31,9 +31,10 @@ Drive confirms deletion. A failed Drive deletion keeps the downloaded copy
 available; desktop retains its local-first order to prevent re-upload. Every
 asynchronous stage checks the account. When the saved revision is older, cloud
 actions resolve the currently listed twin by capture ID while local removal uses
-the saved file IDs. Regression tests cover these paths, and iOS native fixture
-acceptance covers failure, retained-file verification, retry and absence after
-process restart. Android acceptance and final installation are tracked in QA.md.
+the saved file IDs. Regression tests cover these paths, and native fixture
+acceptance on both platforms covers failure, retained-file verification, retry
+and absence after process restart. Normal 0.71.1 installation and source
+`380861e6` are recorded in QA.md.
 
 ## Drive preservation — 0.71.0
 
