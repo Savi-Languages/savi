@@ -5,7 +5,7 @@ import { api } from "@savi/ui";
 import { accountSubject } from "../../../packages/ui/src/lib/accountSubject";
 import type { LibraryEpisode } from "../../../packages/ui/src/lib/driveLibrary";
 import type { RecapSegment } from "../../../packages/ui/src/lib/recapSource";
-import { localFile, mobileAudio } from "./mediaCache";
+import { savedOrCached, mobileAudio } from "./mediaCache";
 function guard(owner: string) {
   if (accountSubject(api.token) !== owner)
     throw Error("Account changed while building the recap");
@@ -48,7 +48,7 @@ export const nativeRecap = {
     if (!ep.drive?.recapFileId) return null;
     return {
       url: Capacitor.convertFileSrc(
-        await localFile(ep.drive.recapFileId, ".m4a", ep.drive.recapRevision),
+        await savedOrCached(ep.drive.recapFileId, ".m4a", ep.drive.recapRevision),
       ),
     };
   },

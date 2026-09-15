@@ -15,6 +15,23 @@ import org.json.*;
 @CapacitorPlugin(name="SaviMedia")
 @androidx.annotation.OptIn(markerClass=UnstableApi.class)
 public class SaviMedia extends Plugin {
+  @PluginMethod public void inspectFile(PluginCall call) {
+    new Thread(()->{
+      try {
+        Uri uri=Uri.parse(call.getString("url",""));
+        if(!"file".equals(uri.getScheme()))throw new Exception();
+        File file=AudioSandbox.resolve(getContext().getApplicationInfo().dataDir,uri.getPath());
+        java.security.MessageDigest digest=java.security.MessageDigest.getInstance("MD5");
+        long bytes=0;
+        try(java.io.FileInputStream input=new java.io.FileInputStream(file)) {
+          byte[] chunk=new byte[65536];int count;
+          while((count=input.read(chunk))!=-1){digest.update(chunk,0,count);bytes+=count;}
+        }
+        StringBuilder hash=new StringBuilder();for(byte b:digest.digest())hash.append(String.format("%02x",b&255));
+        JSObject result=new JSObject();result.put("bytes",bytes);result.put("md5",hash.toString());call.resolve(result);
+      }catch(Exception error){call.reject("The downloaded file could not be verified");}
+    },"savi-file-integrity").start();
+  }
   private Transformer exporting;
   private File output;
   @PluginMethod public void buildReel(PluginCall call) {

@@ -4,6 +4,7 @@ const m = vi.hoisted(() => ({
   download: vi.fn(),
   removeError: null as Error | null,
   owner: "alice",
+  preferences: new Map<string, string>(),
 }));
 vi.mock("@savi/ui", () => ({
   api: {
@@ -18,9 +19,10 @@ vi.mock("../../../packages/ui/src/lib/accountSubject", () => ({
 }));
 vi.mock("@capacitor/core", () => ({
   Capacitor: { convertFileSrc: (s: string) => s },
+  registerPlugin: () => ({ inspectFile: async ({url}: {url:string}) => ({bytes: m.files.get(url.replace("file:///", ""))?.length ?? 0, md5: "a".repeat(32)}) }),
 }));
 vi.mock("@capacitor/preferences", () => ({
-  Preferences: { get: async () => ({ value: null }), set: async () => {} },
+  Preferences: { get: async ({key}: {key:string}) => ({ value: m.preferences.get(key) ?? null }), set: async ({key,value}: {key:string,value:string}) => { m.preferences.set(key,value); } },
 }));
 vi.mock("@capacitor/file-transfer", () => ({
   FileTransfer: { downloadFile: (...args: unknown[]) => m.download(...args) },
@@ -73,13 +75,14 @@ vi.mock("@capacitor/filesystem", () => ({
     }),
   },
 }));
-import { mobileAudio, mobileDownloads } from "./mediaCache";
+import { mobileAudio, mobileDownloads, libraryCache } from "./mediaCache";
 import type { LibraryEpisode } from "../../../packages/ui/src/lib/driveLibrary";
 const ep = {
   id: "ep",
   lang: "ja",
   source: "drive",
   drive: {
+    captureId: "capture-ep", episodeId: "ep", title: "Saved episode", lang: "ja",
     audioFileId: "audio",
     audioRevision: "v1",
     sidecarFileId: "sidecar",
@@ -88,12 +91,13 @@ const ep = {
 } as LibraryEpisode;
 beforeEach(() => {
   m.files.clear();
+  m.preferences.clear();
   m.removeError = null;
   m.owner = "alice";
   m.download
     .mockReset()
     .mockImplementation(async ({ path }: { path: string }) =>
-      m.files.set(path.replace("file:///", ""), "valid recording"),
+      m.files.set(path.replace("file:///", ""), path.endsWith(".json.partial") ? JSON.stringify({lines:[]}) : "valid recording"),
     );
 });
 it("refreshes a changed Drive recording even when its file ID is unchanged", async () => {
@@ -148,4 +152,66 @@ it("reports a failed removal instead of displaying a false success", async () =>
   m.removeError = Error("disk unavailable");
   await expect(mobileDownloads.remove(ep)).rejects.toThrow("disk unavailable");
   expect(await mobileDownloads.has(ep)).toBe(true);
+});
+
+it("keeps a durable list without a Drive token or the last online cache", async () => {
+  await mobileDownloads.download(ep);
+  await libraryCache.write([], "alice");
+  m.download.mockRejectedValue(Error("disconnected"));
+  expect(await mobileDownloads.list()).toEqual([ep.drive]);
+  expect((await mobileAudio(ep)).url).toContain("/DATA/");
+  m.owner = "bob";
+  expect(await mobileDownloads.list()).toEqual([]);
+  m.owner = "alice";
+  expect(await mobileDownloads.list()).toEqual([ep.drive]);
+});
+it("migrates existing pinned files from this account's old library cache", async () => {
+  await mobileDownloads.download(ep);
+  m.preferences.clear(); // pre-index installation, files remain
+  await libraryCache.write([ep.drive!], "alice");
+  expect(await mobileDownloads.list()).toEqual([ep.drive]);
+  await libraryCache.write([], "alice");
+  expect(await mobileDownloads.list()).toEqual([ep.drive]);
+});
+it("does not publish a partial download", async () => {
+  m.download.mockResolvedValueOnce(undefined).mockRejectedValueOnce(Error("network"));
+  await expect(mobileDownloads.download(ep)).rejects.toThrow();
+  expect(await mobileDownloads.list()).toEqual([]);
+});
+it("does not lose simultaneous downloads or resurrect a removed download", async () => {
+  const other = {...ep, id:"other", drive:{...ep.drive!, captureId:"other",episodeId:"other",audioFileId:"other-a",sidecarFileId:"other-s"}};
+  await Promise.all([mobileDownloads.download(ep), mobileDownloads.download(other)]);
+  expect(await mobileDownloads.list()).toHaveLength(2);
+  await Promise.all([mobileDownloads.download(ep), mobileDownloads.remove(ep)]);
+  expect(await mobileDownloads.list()).toEqual([other.drive]);
+});
+it("hides a truncated saved recording without discarding its index", async () => {
+  await mobileDownloads.download(ep);
+  const key = [...m.files.keys()].find(k=>k.endsWith(".m4a"))!;
+  const original=m.files.get(key)!;
+  m.files.set(key,"x");
+  expect(await mobileDownloads.list()).toEqual([]);
+  m.files.set(key,original);
+  expect(await mobileDownloads.list()).toEqual([ep.drive]);
+});
+it("refuses a checksum mismatch before publishing a saved episode", async () => {
+  const corrupt={...ep,drive:{...ep.drive!,audioRevision:"b".repeat(32)}};
+  await expect(mobileDownloads.download(corrupt)).rejects.toThrow(/changed|match|integrity/i);
+  expect(await mobileDownloads.list()).toEqual([]);
+  expect([...m.files.keys()].some(k=>k.endsWith(".partial"))).toBe(false);
+});
+it("preserves a synced recap alongside its episode before disconnecting", async () => {
+  const withRecap={...ep,drive:{...ep.drive!,recapFileId:'recap',recapRevision:'a'.repeat(32),audioRevision:'a'.repeat(32),sidecarRevision:'a'.repeat(32)}};
+  await mobileDownloads.download(withRecap);
+  expect([...m.files.keys()].filter(k=>k.startsWith('DATA/'))).toHaveLength(3);
+  expect(await mobileDownloads.verify(withRecap)).toBe(true);
+  m.download.mockRejectedValue(Error('disconnected'));
+  const {savedOrCached}=await import('./mediaCache');
+  expect(await savedOrCached('recap','.m4a','a'.repeat(32))).toContain('/DATA/');
+});
+
+it("does not publish a recording whose verified sidecar cannot be read", async()=>{
+  m.download.mockImplementation(async({path}:{path:string})=>m.files.set(path.replace("file:///",""),"not a transcript"));
+  await expect(mobileDownloads.download(ep)).rejects.toThrow();
+  expect(await mobileDownloads.list()).toEqual([]);
 });

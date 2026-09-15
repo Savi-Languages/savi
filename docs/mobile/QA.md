@@ -1,5 +1,34 @@
 # Native mobile acceptance
 
+## Drive preservation — 0.71.0
+
+Both native platforms completed an interrupted audio/transcript download without
+disconnecting, then retried successfully. Their persistent audio, transcript and
+synced recap passed native checksum verification and remained available after a
+full process restart with the fixture connection and sync disabled. Opening the
+saved episode played for 10 seconds on iOS and 17 seconds on Android. Switching
+the fixture account did not expose the saved library. Both platforms rejected a
+bad checksum and kept the connection when a fresh inventory failed.
+
+These checks use original bundled media and an isolated broker/transfer fixture.
+Native filesystem, hashing, playback and the real shared library/disconnect UI
+are exercised; no personal Google connection or learning history is changed.
+This does not establish a real Google full-vault restore or physical-device
+performance. The earlier native HTTPS/FileTransfer check remains separate.
+
+The iOS Maestro preservation and integrity flows pass. Android's UIAutomator
+omits the dynamic error paragraph even while it is visible and present in the
+WebView accessibility tree. Errors now have an assertive alert role, verified in
+the browser AX tree. Android acceptance continued with the QA WebView's rendered
+controls/text, native process restart and inspected screenshots; its Maestro
+flow is not reported as passing. The initial iOS title selector was corrected to
+include the episode button's metadata. Native screenshots live in the ignored
+`.test-runtime/mobile-parity-evidence/071-*` folders.
+
+70 mobile and 814 shared UI tests pass. Android JVM/lint and both native QA
+builds pass. Native file hashing uses bounded 64 KiB reads and app-sandbox paths.
+
+
 ## Expanded speech models — 0.70.0
 
 Tiny, Small Q5, Medium Q5 and Large v3 Turbo Q5 each produced an original

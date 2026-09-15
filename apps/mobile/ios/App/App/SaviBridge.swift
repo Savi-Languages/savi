@@ -1,3 +1,4 @@
+import CryptoKit
 import os
 import AVFoundation
 import Capacitor
@@ -421,7 +422,21 @@ class SaviBridge: CAPBridgeViewController {
 @objc(SaviMedia) public class SaviMedia: CAPPlugin, CAPBridgedPlugin {
   public let identifier = "SaviMedia"
   public let jsName = "SaviMedia"
-  public let pluginMethods: [CAPPluginMethod] = [CAPPluginMethod(name:"buildReel",returnType:CAPPluginReturnPromise)]
+  public let pluginMethods: [CAPPluginMethod] = ["buildReel","inspectFile"].map {CAPPluginMethod(name:$0,returnType:CAPPluginReturnPromise)}
+  @objc func inspectFile(_ call: CAPPluginCall) {
+    DispatchQueue.global(qos:.utility).async {
+      do {
+        guard let raw=call.getString("url"),let url=URL(string:raw),url.isFileURL else {throw NSError(domain:"Savi",code:1)}
+        let path=url.resolvingSymlinksInPath().standardizedFileURL.path
+        let root=URL(fileURLWithPath:NSHomeDirectory()).resolvingSymlinksInPath().standardizedFileURL.path+"/"
+        guard path.hasPrefix(root) else {throw NSError(domain:"Savi",code:2)}
+        let file=try FileHandle(forReadingFrom:URL(fileURLWithPath:path));defer {try? file.close()}
+        var hash=Insecure.MD5(),bytes=0
+        while let chunk=try file.read(upToCount:65536),!chunk.isEmpty {hash.update(data:chunk);bytes+=chunk.count}
+        call.resolve(["bytes":bytes,"md5":hash.finalize().map{String(format:"%02x",$0)}.joined()])
+      } catch {call.reject("The downloaded file could not be verified")}
+    }
+  }
   private var busy = false
   @objc func buildReel(_ call: CAPPluginCall) {
     DispatchQueue.main.async {
