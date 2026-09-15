@@ -1,6 +1,7 @@
 name: Native mobile builds
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'apps/mobile/**'
       - 'packages/ui/**'
@@ -16,6 +17,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   android:
+    # Match main's CI policy: draft work must not consume build minutes.
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -36,6 +39,7 @@ jobs:
       - run: ./gradlew -PsaviQa testDebugUnitTest lintDebug assembleDebug
         working-directory: apps/mobile/android
   ios:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
