@@ -201,3 +201,14 @@ test('the review menu renders every option in one card style',async({page},info)
   await checkLayout(page,info,'review-menu');
   expect(errors).toEqual([]);
 });
+
+test('the player draws its controls as icons, not glyphs',async({page},info)=>{
+  await page.goto('/qa/?surface=player');
+  await expect(page.getByRole('button',{name:'Play',exact:true})).toBeVisible();
+  for(const name of ['Previous line','Play','Next line','Synthesis report','Takes — choose which capture to keep']){
+    const control=page.getByRole('button',{name,exact:true});
+    await expect(control.locator('svg[aria-hidden]'),name).toHaveCount(1);
+    expect((await control.textContent())?.trim(),name).toBe('');
+  }
+  await page.screenshot({path:info.outputPath('player.png'),fullPage:true});
+});

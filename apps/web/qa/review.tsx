@@ -6,6 +6,8 @@ import '../src/index.css';
 import AppShell from '../../../packages/ui/src/views/AppShell';
 import WatchingReview from '../../../packages/ui/src/views/WatchingReview';
 import ReviewPage from '../../../packages/ui/src/views/ReviewPage';
+import PlayerView from '../../../packages/ui/src/views/PlayerView';
+import type { LibraryEpisode } from '../../../packages/ui/src/lib/driveLibrary';
 import { api, daemonApi } from '../../../packages/ui/src/lib/instances';
 import type { WatchReviewItem } from '../../../packages/ui/src/lib/watchReview';
 import NetflixImportSection from '../../../packages/ui/src/views/NetflixImportSection';
@@ -40,7 +42,7 @@ const sampleFetch:typeof fetch=async(input,init)=>{
   if(path.startsWith('/v2/settings/'))return respond({value:body.value,updatedAtMs:body.updatedAtMs});
   if(path==='/v2/episodes')return respond({episodes:new URLSearchParams(location.search).has('discover')?[{id:'sample-ep2',title:'S01E02 Episode 2',lang:'ja',lineCount:1,durationMs:5000,takeCount:1,show:'Antihero',createdAtMs:1}]:[]}); // Exercise the honest unavailable-audio state.
   if(path==='/v2/episodes/1/1/2/targets')return respond({profileHash:'sample',deckVersion:'1',source:'rules',generatedAtMs:1,retryAfterMs:null,timing:'approximate-provider-cues',targets:[{lemma:'著しい',reading:'いちじるしい',gloss:'striking; remarkable; considerable',reason:'A useful formal expression in this episode.',count:2,firstAtMs:852000,firstCueIndex:1,exampleCue:line,band:1,recall:0,score:1,episodesAway:0}]});
-  if(path==='/v2/episodes/sample-ep2')return respond({lines:[{startMs:0,endMs:5000,sourceStartMs:852000,text:line}]});
+  if(path==='/v2/episodes/sample-ep2')return respond({title:'S01E02 Episode 2',source:'sample',lang:'ja',show:'Antihero',spans:[],lines:[{index:0,startMs:0,endMs:5000,sourceStartMs:852000,text:line}]});
   if(path==='/v2/episodes/sample-ep2/subtitles')return new Response('1\n00:14:12,000 --> 00:14:17,000\n'+line+'\n');
   if(path==='/v2/watch-review/discover'){
     if(init?.method==='POST'){
@@ -78,4 +80,5 @@ function ImportPreviewSample(){
   return <NetflixImportPreview rows={rows} busy={false} onMatch={()=>{}} onRuntime={(index,minutes)=>setRows(old=>old.map((r,i)=>i===index?{...r,status:'ready',identity:{...r.identity!,runtimeMinutes:minutes}}:r))} onRuntimeBatch={(indices,minutes)=>setRows(old=>old.map((r,i)=>indices.includes(i)?{...r,status:'ready',identity:{...r.identity!,runtimeMinutes:minutes}}:r))} onSkip={(index,skip)=>setRows(old=>old.map((r,i)=>i===index?{...r,skip}:r))} onOverrideCapture={()=>{}}/>;
 }
 const surface=new URLSearchParams(location.search).get('surface');
-createRoot(document.getElementById('root')!).render(<AppShell route={{page:surface==='import'?'settings':'review'}}>{surface==='menu'?<ReviewPage/>:surface==='import'?<div className="mx-auto flex max-w-4xl flex-col gap-4 p-3"><NetflixImportSection/><ImportPreviewSample/></div>:surface==='targets'?<div className="mx-auto max-w-4xl p-3"><TargetWordsPanel source="sample-targets" title="Antihero: Season 1: Episode 2" lang="ja"/></div>:<WatchingReview onBack={()=>location.reload()}/>}</AppShell>);
+const playerEpisode:LibraryEpisode={id:'sample-ep2',title:'S01E02 Episode 2',lang:'ja',lineCount:1,durationMs:5000,takeCount:2,show:'Antihero',createdAtMs:1,source:'daemon'};
+createRoot(document.getElementById('root')!).render(surface==='player'?<PlayerView episode={playerEpisode} onBack={()=>location.reload()} onSynthesis={()=>{}} onTakes={()=>{}}/>:<AppShell route={{page:surface==='import'?'settings':'review'}}>{surface==='menu'?<ReviewPage/>:surface==='import'?<div className="mx-auto flex max-w-4xl flex-col gap-4 p-3"><NetflixImportSection/><ImportPreviewSample/></div>:surface==='targets'?<div className="mx-auto max-w-4xl p-3"><TargetWordsPanel source="sample-targets" title="Antihero: Season 1: Episode 2" lang="ja"/></div>:<WatchingReview onBack={()=>location.reload()}/>}</AppShell>);

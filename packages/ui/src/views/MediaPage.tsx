@@ -26,6 +26,7 @@ import type { ShowSimulationSummary } from "../lib/types";
 import AddSimulationFlow from "./AddSimulationFlow";
 import PageHeader from "./PageHeader";
 import SimulationRow from "./SimulationRow";
+import Icon from "./Icon";
 
 const SORT_LABELS: Record<SimSortKey, string> = {
   gainPerHour: "Gain per hour",
@@ -457,7 +458,7 @@ function SortFilterBar({
       </label>
 
       <label className="flex items-center gap-1.5 text-muted">
-        Min ★
+        Min <Icon name="star" size={14} />
         <input
           type="number"
           min={0}

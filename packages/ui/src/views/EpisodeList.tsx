@@ -19,6 +19,7 @@ import {
 } from "../lib/episodeDisplay";
 import { singleEpisodeId } from "../lib/showLibrary";
 import PageHeader from "./PageHeader";
+import Icon from "./Icon";
 import { formatDuration } from "../lib/format";
 import { describeError } from "../lib/api";
 import { daemonApi as api, drive, episodeCache } from "../lib/instances";
@@ -264,20 +265,20 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
     if (state === "downloading") {
       return (
         <button className="dl-btn downloading" aria-label="Downloading…" aria-busy="true" disabled>
-          ↓
+          <Icon name="download" />
         </button>
       );
     }
     if (state === "downloaded") {
       return (
         <button className="dl-btn downloaded" aria-label="Downloaded — tap to remove" onClick={() => remove(ep)}>
-          ✓
+          <Icon name="check" />
         </button>
       );
     }
     return (
       <button className="dl-btn" aria-label="Download for offline" onClick={() => download(ep)}>
-        ↓
+        <Icon name="download" />
       </button>
     );
   };
@@ -355,7 +356,7 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
                   <span>{formatDuration(ep.durationMs)}</span>
                   {ep.source === "drive" && (
                     <span className="cloud-chip" title="Synced to your Google Drive">
-                      ☁︎
+                      <Icon name="cloud" size={14} />
                     </span>
                   )}
                 </span>
@@ -369,7 +370,7 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
                   onClick={() => onOpenTakes(ep)}
                 >
                   <span className="takes-ico" aria-hidden="true">
-                    ⧉
+                    <Icon name="copies" size={16} />
                   </span>
                   <span className="takes-n">{ep.takeCount}</span>
                 </button>
@@ -466,7 +467,7 @@ function DeleteEpisodeButton({
         title={driveCopy ? "Delete here and from Google Drive" : "Delete from this computer"}
         onClick={() => setArmed(true)}
       >
-        🗑
+        <Icon name="trash" />
       </button>
     );
   }

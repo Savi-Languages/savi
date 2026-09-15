@@ -7,6 +7,7 @@
 
 import type { ReactNode } from "react";
 import ErrorBoundary from "./ErrorBoundary";
+import Icon, { type IconName } from "./Icon";
 import { navigate, PAGE_LABELS, PAGES, type PageId, type Route } from "../lib/navigation";
 
 interface Props {
@@ -16,62 +17,14 @@ interface Props {
   children: ReactNode;
 }
 
-/** Inline SVG rather than an icon dependency — five glyphs, and the emoji the
- *  old topbars used render inconsistently across the three webviews we ship on. */
-function PageIcon({ page }: { page: PageId }): ReactNode {
-  const common = {
-    width: 20,
-    height: 20,
-    viewBox: "0 0 24 24",
-    fill: "none",
-    stroke: "currentColor",
-    strokeWidth: 1.8,
-    strokeLinecap: "round" as const,
-    strokeLinejoin: "round" as const,
-    "aria-hidden": true,
-  };
-  switch (page) {
-    case "relisten":
-      return (
-        <svg {...common}>
-          <path d="M3 18v-6a9 9 0 0 1 18 0v6" />
-          <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z" />
-        </svg>
-      );
-    case "review":
-      return (
-        <svg {...common}>
-          <rect x="3" y="5" width="14" height="14" rx="2" />
-          <path d="M7 9h6M7 13h4" />
-          <path d="M17 3h4v4" />
-        </svg>
-      );
-    case "media":
-      return (
-        <svg {...common}>
-          <rect x="2" y="4" width="20" height="13" rx="2" />
-          <path d="M8 21h8M12 17v4" />
-          <path d="m10 8 4.5 2.5-4.5 2.5z" />
-        </svg>
-      );
-    case "stats":
-      return (
-        <svg {...common}>
-          <path d="M3 21h18" />
-          <rect x="5" y="12" width="3.5" height="6" rx="1" />
-          <rect x="10.25" y="7" width="3.5" height="11" rx="1" />
-          <rect x="15.5" y="3" width="3.5" height="15" rx="1" />
-        </svg>
-      );
-    case "settings":
-      return (
-        <svg {...common}>
-          <circle cx="12" cy="12" r="3" />
-          <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.88-.34 1.7 1.7 0 0 0-1 1.56V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.88.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.88 1.7 1.7 0 0 0-1.56-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.56-1.11 1.7 1.7 0 0 0-.34-1.88l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.88.34H9a1.7 1.7 0 0 0 1-1.56V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.56 1.7 1.7 0 0 0 1.88-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.88V9a1.7 1.7 0 0 0 1.56 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z" />
-        </svg>
-      );
-  }
-}
+/** The nav glyph for each page — see `Icon` for why these are inline SVG. */
+const PAGE_ICONS: Record<PageId, IconName> = {
+  relisten: "headphones",
+  review: "review",
+  media: "media",
+  stats: "stats",
+  settings: "settings",
+};
 
 function Badge({ count }: { count: number }): ReactNode {
   if (count <= 0) return null;
@@ -102,7 +55,7 @@ export default function AppShell({ route, badges, children }: Props) {
             : `${shared} min-h-[52px] flex-1 flex-col justify-center gap-0.5 px-1 text-[11px]`
         }
       >
-        <PageIcon page={page} />
+        <Icon name={PAGE_ICONS[page]} />
         <span className={layout === "bottom" ? "leading-none" : undefined}>{PAGE_LABELS[page]}</span>
         {layout === "side" && <Badge count={badges?.[page] ?? 0} />}
       </button>

@@ -6,7 +6,7 @@
 // key → Settings) and 429 (quota) halts — then one blocking simulate call
 // under the fake progress bar (its sanctioned use: no progress channel).
 
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { useAppLang } from "../lib/appLang";
 import {
   cachedUploadEpisodes,
@@ -31,6 +31,7 @@ import type {
   ShowSimulationSummary,
 } from "../lib/types";
 import { FakeProgressBar } from "./FakeProgressBar";
+import Icon from "./Icon";
 
 interface Props {
   /** "tv" renders the season picker and simulates one season; "movie" skips
@@ -518,7 +519,7 @@ function SetupStep(props: {
   const { setup, mediaType } = props;
   const isTv = mediaType === "tv";
   const missingRuntimes = setup?.episodes.filter((e) => e.runtimeMinutes === null).length ?? 0;
-  const metaParts: string[] = [];
+  const metaParts: ReactNode[] = [];
   if (setup !== null) {
     if (isTv) {
       metaParts.push(`${setup.episodes.length} episode${setup.episodes.length === 1 ? "" : "s"}`);
@@ -531,7 +532,14 @@ function SetupStep(props: {
       const runtime = setup.episodes[0]?.runtimeMinutes ?? props.defaultRuntime;
       metaParts.push(`${Math.round(runtime)} min`);
     }
-    if (setup.rating !== null) metaParts.push(`★ ${setup.rating.toFixed(1)}`);
+    if (setup.rating !== null) {
+      metaParts.push(
+        <span className="inline-flex items-center gap-1">
+          <Icon name="star" size={14} />
+          {setup.rating.toFixed(1)}
+        </span>,
+      );
+    }
     if (setup.genres.length > 0) metaParts.push(setup.genres.join(", "));
   }
   return (
@@ -571,7 +579,14 @@ function SetupStep(props: {
               </label>
             )}
             {metaParts.length > 0 && (
-              <span className="text-muted">{metaParts.join(" · ")}</span>
+              <span className="text-muted">
+                {metaParts.map((part, i) => (
+                  <Fragment key={i}>
+                    {i > 0 && " · "}
+                    {part}
+                  </Fragment>
+                ))}
+              </span>
             )}
           </div>
 
@@ -756,8 +771,9 @@ function RunningStep({
               {ep.status === "pending" && <span className="text-muted">queued</span>}
               {ep.status === "fetching" && <span className="text-text">fetching…</span>}
               {ep.status === "done" && (
-                <span className="text-muted">
-                  ✓ {ep.payload.lemmaCounts.length} words · {ep.payload.cueCount} cues
+                <span className="inline-flex items-center gap-1 text-muted">
+                  <Icon name="check" size={14} />
+                  {ep.payload.lemmaCounts.length} words · {ep.payload.cueCount} cues
                 </span>
               )}
               {/* Your own file — from this run's upload or the server-side
