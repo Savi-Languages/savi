@@ -18,7 +18,8 @@ import './style.css';
 const ep:DriveEpisode={captureId:'qa-download-original',episodeId:'qa-download-original',title:'Original downloaded recording',lang:'en',lineCount:1,durationMs:30000,show:null,showId:null,audioFileId:'qa-download-audio',sidecarFileId:'qa-download-sidecar',audioRevision:'4d0b063978467c79dde6d19f61e5f07d',sidecarRevision:'ccacd183c88decacc1ca23ab413fc7c0',subtitlesFileId:null,recapFileId:'qa-download-recap',recapRevision:'4d0b063978467c79dde6d19f61e5f07d'};
 let connected=localStorage.getItem('qa.drive.connected')!=='false';
 let enabled=localStorage.getItem('qa.drive.enabled')!=='false';
-let fail=false, inventoryFail=false,transfers=0,disconnects=0;
+let fail=false, inventoryFail=false, trashFail=false,transfers=0,disconnects=0;
+const deletedFiles=new Set<string>(JSON.parse(localStorage.getItem("qa.drive.deleted")??"[]"));
 const response=(body:unknown,status=200)=>Promise.resolve(new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json'}}));
 api.setBaseUrl(location.origin);api.setToken('dev:mobile-download-qa');daemonApi.setBaseUrl('');
 api.setFetchFn(async(input,init)=>{
@@ -30,10 +31,11 @@ api.setFetchFn(async(input,init)=>{
  if(path==='/v2/settings/audioSync'&&init?.method==='PUT') {const body=JSON.parse(String(init.body));enabled=body.value.enabled;localStorage.setItem('qa.drive.enabled',String(enabled));return response(body);}
  throw Error('Unexpected QA request '+path);
 });
-drive.setFetchFn(async()=>{
+drive.setFetchFn(async(input,init)=>{
  if(inventoryFail)throw Error('Fixture inventory unavailable');
  if(!connected)return response({error:'Fixture disconnected'},401);
- return response({files:['audio','sidecar','recap'].map(kind=>({id:kind==='audio'?ep.audioFileId:kind==='recap'?ep.recapFileId:ep.sidecarFileId,md5Checksum:kind==='sidecar'?ep.sidecarRevision:ep.audioRevision,appProperties:{saviCaptureId:ep.captureId,saviEpisodeId:ep.episodeId,saviTitle:ep.title,saviLang:'en',saviDurationMs:'30000',saviLineCount:'1',saviType:kind}}))});
+ if(init?.method==='PATCH') {if(trashFail)return response({error:'Fixture trash failed'},500);deletedFiles.add(decodeURIComponent(new URL(String(input)).pathname.split('/').pop()!));localStorage.setItem('qa.drive.deleted',JSON.stringify([...deletedFiles]));return response({ok:true});}
+ return response({files:['audio','sidecar','recap'].map(kind=>({id:kind==='audio'?ep.audioFileId:kind==='recap'?ep.recapFileId:ep.sidecarFileId,md5Checksum:kind==='sidecar'?ep.sidecarRevision:ep.audioRevision,appProperties:{saviCaptureId:ep.captureId,saviEpisodeId:ep.episodeId,saviTitle:ep.title,saviLang:'en',saviDurationMs:'30000',saviLineCount:'1',saviType:kind}})).filter(file=>!deletedFiles.has(file.id!))});
 });
 const downloads=createMobileDownloads(async(id,path,check)=>{
  if(!connected)throw Error('Fixture disconnected');
@@ -54,7 +56,7 @@ function App(){
  async function run(fn:()=>Promise<string>){setStatus('Working');try{setStatus(await fn());setTick(t=>t+1);bumpLibrary();}catch(e){setStatus('Error: '+String(e));}}
  async function prepare(interrupt=false){
   player?.pause();await downloads.remove(driveLibraryEpisode(ep));
-  connected=true;enabled=true;fail=interrupt;inventoryFail=false;transfers=0;disconnects=0;
+  connected=true;enabled=true;fail=interrupt;inventoryFail=false;trashFail=false;transfers=0;disconnects=0;deletedFiles.clear();localStorage.removeItem("qa.drive.deleted");
   localStorage.setItem('qa.drive.connected','true');localStorage.setItem('qa.drive.enabled','true');drive.clearToken();await loadAudioSync(api);
   return interrupt?'Ready: interrupted download fixture':'Ready: complete download fixture';
  }
@@ -64,7 +66,9 @@ function App(){
   <button onClick={()=>void run(()=>prepare())}>Prepare complete fixture</button>
   <button onClick={()=>void run(()=>prepare(true))}>Prepare interrupted fixture</button>
   <button onClick={()=>{inventoryFail=true;setTick(t=>t+1);}}>Fail inventory</button>
-  <button onClick={()=>void run(async()=>{fail=false;inventoryFail=false;return 'Retry enabled';})}>Allow retry</button>
+  <button onClick={()=>{trashFail=true;setTick(t=>t+1);}}>Fail Drive deletion</button>
+  <button onClick={()=>void run(async()=>{if((await downloads.list()).length!==0)throw Error("Downloaded index still contains an episode");return "PASS: downloaded index empty";})}>Check empty downloads</button>
+  <button onClick={()=>void run(async()=>{fail=false;inventoryFail=false;trashFail=false;return 'Retry enabled';})}>Allow retry</button>
   <button onClick={()=>void run(async()=>{
     const invalid={...ep,captureId:'qa-corrupt',audioRevision:'b'.repeat(32)};
     try{await downloads.download(driveLibraryEpisode(invalid));throw Error('Bad checksum accepted');}
