@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.71.0
+
+- Keep downloaded mobile recordings visible and playable after disabling Drive sync or disconnecting. Preserve their transcripts and synced recaps in account-specific storage.
+- Offer Download & disconnect on iOS and Android, verify native files against Drive checksums, and keep the connection available when the inventory or a download fails.
+
 ## 0.70.0
 
 - Add Small, Medium and Large Turbo native speech models alongside Tiny, with explicit quantization labels, separate verified caches and immutable downloads.

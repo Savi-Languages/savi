@@ -24,6 +24,37 @@ Android/iOS acceptance. Reading changes are coordinated with its existing task.
    live checks without fabricated learning. Rebuild/install, update PR and
    record any deployment/hardware blockers separately.
 
+## Drive preservation — 0.71.0
+
+Mobile now maintains a durable per-account index after downloading audio,
+sidecar and any synced recap. Both library views merge these saved copies even
+when Drive sync is disabled or its token is unavailable. A saved copy keeps its
+exact revision; remove it and download again to replace it with a newer Drive
+revision. Upgrading older installations recovers persistent audio/sidecar pairs
+from that same account's last online manifest. Temporary file failures hide
+unavailable rows without erasing the index. Downloads and removals are serialized
+per owner; account changes reject late operations.
+
+The shared Drive dialog offers native Download & disconnect. Its inventory must
+come from a fresh Drive listing. Each saved file is read through the native
+streaming MD5 bridge, compared with Drive's content checksum, and its sidecar
+must parse before publication. Disconnect only follows successful verification
+of the whole selected inventory. Missing checksums, interrupted downloads,
+corruption and account changes leave the connection available. This uses existing
+HTTP endpoints and does not add database structures. Desktop restore remains on
+the daemon; neither mobile platform contacts localhost.
+
+70 mobile and 814 shared UI tests pass, including previously failing persistence,
+concurrent removal, incomplete/corrupt files, malformed transcripts, saved recaps,
+disabled-sync library, inventory error, and late-account-disconnect regressions.
+The separate native QA fixture exercises real files, hashes and playback with
+an original bundled recording and a simulated Drive broker/transfer source.
+It must not be described as a production Google disconnect or a full-vault
+transfer test. Claude CLI critique was unavailable after a 55-second timeout.
+
+Checksum contract: [Google Drive files reference](https://developers.google.com/workspace/drive/api/reference/rest/v3/files).
+MD5 here checks transport integrity against Drive, not hostile-content identity.
+
 ## Current implementation milestone
 
 Version 0.62.0 adds native downloads/removal, revision-aware caching, shared cloud

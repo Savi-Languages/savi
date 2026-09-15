@@ -11,6 +11,8 @@
 // EpisodeList's `load`/`refresh` into one hook then.)
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { withSavedEpisodes } from "./episodeDownloads";
+import { useSavedEpisodeLibrary } from "./savedEpisodeLibrary";
 import { useAppLang } from "./appLang";
 import { useAudioSync } from "./audioSyncSettings";
 import { displayTitle, showGroups } from "./episodeDisplay";
@@ -137,6 +139,7 @@ function byNewest(a: { newestAtMs: number | null }, b: { newestAtMs: number | nu
 
 export function useShowLibrary(): ShowLibrary {
   const lang = useAppLang();
+  const saved = useSavedEpisodeLibrary();
   const audioSync = useAudioSync();
   const revision = useLibraryRevision();
   const unwired = !daemonApi.hasBaseUrl;
@@ -233,7 +236,7 @@ export function useShowLibrary(): ShowLibrary {
   }, [audioSync.enabled]);
 
   return useMemo(() => {
-    const merged = mergeLibrary(local ?? [], driveEps ?? []);
+    const merged = mergeLibrary(local ?? [], withSavedEpisodes(driveEps ?? [], saved ?? []));
     // Episodes with no language yet are shown under every language — they're
     // tagged on first open, and hiding them would make them unreachable.
     const inLang = merged.filter((ep) => ep.lang == null || ep.lang === lang);
@@ -243,9 +246,9 @@ export function useShowLibrary(): ShowLibrary {
     return {
       shows,
       episodes: inLang,
-      loading: local === null || driveEps === null,
+      loading: local === null || driveEps === null || saved === null,
       unwired,
       error,
     };
-  }, [local, driveEps, lang, unwired, error]);
+  }, [local, driveEps, saved, lang, unwired, error]);
 }

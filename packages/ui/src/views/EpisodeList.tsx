@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useMemo } from "react";
 import { useAppLang } from "../lib/appLang";
 import { trackAnalyticsEvent } from "../lib/analytics";
 import { useAudioSync } from "../lib/audioSyncSettings";
@@ -19,7 +19,8 @@ import {
   showGroups,
 } from "../lib/episodeDisplay";
 import { singleEpisodeId } from "../lib/showLibrary";
-import { nativeEpisodeDownloads } from "../lib/episodeDownloads";
+import { useSavedEpisodeLibrary } from "../lib/savedEpisodeLibrary";
+import { nativeEpisodeDownloads, withSavedEpisodes } from "../lib/episodeDownloads";
 import PageHeader from "./PageHeader";
 import { formatDuration } from "../lib/format";
 import { describeError } from "../lib/api";
@@ -46,6 +47,8 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
   const [error, setError] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const nativeDownloads = nativeEpisodeDownloads();
+  const saved = useSavedEpisodeLibrary();
+  const availableDrive = useMemo(()=>withSavedEpisodes(driveEps ?? [], saved ?? []),[driveEps,saved]);
   const [offline, setOffline] = useState(false);
   const [downloads, setDownloads] = useState<ReadonlyMap<string, DownloadState>>(new Map());
   const aliveRef = useRef(true);
@@ -81,8 +84,8 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
   const lang = useAppLang();
   // Merge local (daemon) + Drive episodes; local wins on a display-id
   // collision (a re-captured episode hides its still-present Drive copy).
-  const merged = mergeLibrary(episodes ?? [], driveEps ?? []);
-  const settled = episodes !== null && driveEps !== null;
+  const merged = mergeLibrary(episodes ?? [], availableDrive);
+  const settled = episodes !== null && driveEps !== null && saved !== null;
   const langEpisodes = merged.filter((ep) => ep.lang == null || ep.lang === lang);
 
   // Scope comes from the route: a show key (the shows grid is the navigation
@@ -143,9 +146,9 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
 
 
   useEffect(()=>{
-    if(!nativeDownloads || !driveEps)return;
+    if(!nativeDownloads)return;
     let active=true;
-    void Promise.all(driveEps.map(async ep=>[ep.episodeId,await nativeDownloads.has(driveLibraryEpisode(ep))] as const))
+    void Promise.all(availableDrive.map(async ep=>[ep.episodeId,await nativeDownloads.has(driveLibraryEpisode(ep))] as const))
       .then(states=>{if(active)setDownloads(prev=>{
         const next=new Map(prev);
         for(const [id,saved] of states)if(next.get(id)!=='downloading') {
@@ -154,7 +157,7 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
         return next;
       });});
     return()=>{active=false;};
-  },[driveEps,nativeDownloads]);
+  },[availableDrive,nativeDownloads]);
 
   // Auto-tag null-lang episodes with the CURRENT language mode (founder call:
   // you're normally in the language you're capturing). Durable on the daemon
@@ -262,7 +265,7 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
     setDownload(ep.id, "downloading");
     setDownloadError(null);
     (nativeDownloads && ep.source === 'drive' ? nativeDownloads.download(ep) : episodeCache.downloadEpisode(ep.id))
-      .then(() => setDownload(ep.id, "downloaded"))
+      .then(() => {setDownload(ep.id, "downloaded");bumpLibrary();})
       .catch((e: unknown) => {
         setDownloadError(`Download failed: ${describeError(e)}`);
         setDownload(ep.id, null);
@@ -273,7 +276,7 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
     if (!window.confirm(`Remove the offline download of “${displayTitle(ep)}”?`)) return;
     setDownloadError(null);
     void (nativeDownloads && ep.source === 'drive' ? nativeDownloads.remove(ep) : episodeCache.removeDownload(ep.id))
-      .then(() => setDownload(ep.id, null))
+      .then(() => {setDownload(ep.id, null);bumpLibrary();})
       .catch((e:unknown) => setDownloadError(`Download could not be removed: ${describeError(e)}`));
   };
 

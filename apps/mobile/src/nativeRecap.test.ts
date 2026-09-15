@@ -34,7 +34,7 @@ vi.mock("@capacitor/preferences", () => ({
 }));
 vi.mock("./mediaCache", () => ({
   mobileAudio: async () => ({ url: "file:///source.m4a" }),
-  localFile: async () => "",
+  savedOrCached: async () => "",
 }));
 import { nativeRecap } from "./nativeRecap";
 beforeEach(() => {
