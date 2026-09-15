@@ -27,6 +27,17 @@ include the episode button's metadata. Native screenshots live in the ignored
 
 70 mobile and 814 shared UI tests pass. Android JVM/lint and both native QA
 builds pass. Native file hashing uses bounded 64 KiB reads and app-sandbox paths.
+Normal iOS/Android builds and the signed development IPA pass from `7bfee172`.
+Both normal apps are installed with the authenticated 15-show library intact;
+the device bundle passes strict signature verification and declares 0.71.0.
+All three normal artifacts were checked to exclude QA fixture assets.
+
+A final normal Android check downloaded the real 4:49 / 66-line episode 193
+through authenticated Google Drive, native FileTransfer, checksum verification
+and persistent index publication. Its button changed to Downloaded. Only a local
+copy was added: no playback, Drive disconnect, source deletion or learning event
+was performed. This verifies the real transfer path separately from the isolated
+disconnect checks. The manifest records all five artifact hashes and source.
 
 
 ## Expanded speech models — 0.70.0
