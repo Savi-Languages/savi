@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.70.0
+
+- Add Small, Medium and Large Turbo native speech models alongside Tiny, with explicit quantization labels, separate verified caches and immutable downloads.
+- Check available memory and storage before local transcription; report resource shortages without silently switching models.
+
 ## 0.69.0
 
 - Import full Anki collection exports on iOS, preview their original evidence date and confirm before analyzing study text and syncing compact evidence. Read both modern and legacy packages locally without changing cards or uploading the collection.

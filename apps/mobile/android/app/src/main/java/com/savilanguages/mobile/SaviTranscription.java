@@ -1,5 +1,7 @@
 package com.savilanguages.mobile;
 import android.net.Uri;
+import android.app.ActivityManager;
+import android.os.StatFs;
 import com.getcapacitor.*;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.File;
@@ -18,15 +20,25 @@ public class SaviTranscription extends Plugin {
     File file=AudioSandbox.resolve(getContext().getApplicationInfo().dataDir,uri.getPath());
     if(!file.isFile())throw new Exception();return file;
   }
+  private void capacity(String id,boolean download) {
+    ActivityManager manager=getContext().getSystemService(ActivityManager.class);
+    ActivityManager.MemoryInfo memory=new ActivityManager.MemoryInfo();manager.getMemoryInfo(memory);
+    long disk=new StatFs(getContext().getFilesDir().getPath()).getAvailableBytes();
+    TranscriptionModel.requireCapacity(id,memory.availMem,disk,download);
+  }
+  @PluginMethod public void ensureCapacity(PluginCall call) {
+    try {capacity(call.getString("modelId","native-tiny"),call.getBoolean("download",false));call.resolve();}
+    catch(Exception error){call.reject(error.getMessage());}
+  }
   @PluginMethod public void transcribe(PluginCall call) {
     if(!busy.compareAndSet(false,true)){call.reject("A transcription is already running");return;}
     try {
       File model=local(call.getString("modelUrl","")),audio=local(call.getString("audioUrl",""));
-      String lang=call.getString("lang","");
+      String lang=call.getString("lang",""),modelId=call.getString("modelId","native-tiny");
       if(!lang.matches("[a-z]{2,3}"))throw new Exception();
       WhisperNative.prepare();
       worker.execute(()->{
-        try {if(!TranscriptionModel.valid(model))throw new Exception("Speech model verification failed. Download it again.");call.resolve(new JSObject(new String(WhisperNative.run(model.getPath(),audio.getPath(),lang),StandardCharsets.UTF_8)));}
+        try {capacity(modelId,false);if(!TranscriptionModel.valid(model,modelId))throw new Exception("Speech model verification failed. Download it again.");call.resolve(new JSObject(new String(WhisperNative.run(model.getPath(),audio.getPath(),lang),StandardCharsets.UTF_8)));}
         catch(Exception error){call.reject(error.getMessage());}
         finally {busy.set(false);}
       });
@@ -35,7 +47,7 @@ public class SaviTranscription extends Plugin {
   @PluginMethod public void verifyModel(PluginCall call) {
     worker.execute(()->{
       boolean valid=false;
-      try {valid=TranscriptionModel.valid(local(call.getString("modelUrl","")));}catch(Exception ignored){}
+      try {valid=TranscriptionModel.valid(local(call.getString("modelUrl","")),call.getString("modelId","native-tiny"));}catch(Exception ignored){}
       JSObject result=new JSObject();result.put("valid",valid);call.resolve(result);
     });
   }

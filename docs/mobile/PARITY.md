@@ -92,8 +92,12 @@ The native isolated import passed; physical AnkiMobile export remains unverified
 iOS SRS comprehension and production also pass native fixture acceptance.
 Native CSV selection, full 54-minute runtime import and repeat-preview duplicate
 detection now pass on both platforms using isolated history.
-Capture, long transcription, forced alignment, additional speech models, raw
-takes and the remaining native action matrix are still active work.
+Version 0.70.0 adds all four native speech model families with separate verified
+weights and resource guards. Each model passed original English inference on
+both platforms; Turbo cancellation and its iOS Reading import/save/playback pass.
+Final Japanese checks and installed 0.70 builds are pending.
+Capture, long transcription, forced alignment, raw takes and the remaining
+native action matrix are still active work.
 
 ## Baseline inventory
 

@@ -1,3 +1,8 @@
+import {
+  speechModels,
+  speechModel,
+  SPEECH_MODEL_REVISION,
+} from "./speechModels";
 import { registerPlugin } from "@capacitor/core";
 import { Directory, Filesystem } from "@capacitor/filesystem";
 import { FileTransfer } from "@capacitor/file-transfer";
@@ -11,29 +16,32 @@ import {
   type NativeSegment,
 } from "./transcriptionResult";
 const engine = registerPlugin<{
-  verifyModel(input: { modelUrl: string }): Promise<{ valid: boolean }>;
+  ensureCapacity(input: { modelId: string; download: boolean }): Promise<void>;
+  verifyModel(input: {
+    modelUrl: string;
+    modelId: string;
+  }): Promise<{ valid: boolean }>;
   transcribe(input: {
     modelUrl: string;
+    modelId: string;
     audioUrl: string;
     lang: string;
   }): Promise<{ segments: NativeSegment[] }>;
   cancel(): Promise<void>;
 }>("SaviTranscription");
-const MODEL_URL =
-  "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin";
 let busy = false;
 export const nativeTranscription: ReadingTranscriptionHost = {
-  models: [{ id: "native-tiny", label: "Tiny multilingual · 75 MB" }],
+  models: [...speechModels],
   description:
-    "The first import downloads a verified 75 MB speech model. Audio stays on this device. Use a chapter under 15 minutes and 20 MB, and keep Savi open while it transcribes. Review the machine transcript and timings. Pausing stops transcription; a model download already started may finish in the background.",
+    "First use downloads the selected multilingual model. Q5 models use quantized weights to reduce size; larger models need more memory and time. Audio stays on this device. Use a chapter under 15 minutes and 20 MB, and keep Savi open while it transcribes. Review the machine transcript and timings. Pausing stops transcription; a model download already started may finish in the background.",
   async transcribe(file, lang, model, onProgress, signal) {
     signal.throwIfAborted();
     if (busy)
       throw Error(
         "A local transcription or model download is still finishing. Try again shortly.",
       );
-    if (model !== "native-tiny")
-      throw Error("Choose the Tiny multilingual model for this device.");
+    const selected = speechModel(model);
+    const modelUrlRemote = `https://huggingface.co/ggerganov/whisper.cpp/resolve/${SPEECH_MODEL_REVISION}/${selected.filename}`;
     if (file.size > 20 * 1024 * 1024)
       throw Error("Choose an audio file smaller than 20 MB.");
     const owner = accountSubject(api.token);
@@ -62,6 +70,8 @@ export const nativeTranscription: ReadingTranscriptionHost = {
     signal.addEventListener("abort", cancel, { once: true });
     document.addEventListener("visibilitychange", visibility);
     try {
+      await engine.ensureCapacity({ modelId: model, download: false });
+      check();
       onProgress("Decoding audio on this device…");
       const decoded = await new OfflineAudioContext(
         1,
@@ -75,7 +85,7 @@ export const nativeTranscription: ReadingTranscriptionHost = {
         ),
         decoded.sampleRate,
       );
-      const modelPath = "models/ggml-tiny.bin";
+      const modelPath = `models/${selected.filename}`;
       await Filesystem.mkdir({
         path: "models",
         directory: Directory.Data,
@@ -86,7 +96,9 @@ export const nativeTranscription: ReadingTranscriptionHost = {
         directory: Directory.Data,
       });
       onProgress("Checking the downloaded speech model…");
-      if (!(await engine.verifyModel({ modelUrl })).valid) {
+      if (!(await engine.verifyModel({ modelUrl, modelId: model })).valid) {
+        check();
+        await engine.ensureCapacity({ modelId: model, download: true });
         check();
         const partial = `models/${crypto.randomUUID()}.partial`;
         const { uri: partialUrl } = await Filesystem.getUri({
@@ -94,15 +106,15 @@ export const nativeTranscription: ReadingTranscriptionHost = {
           directory: Directory.Data,
         });
         const listener = await FileTransfer.addListener("progress", (event) => {
-          if (!signal.aborted && !hidden && event.url === MODEL_URL)
+          if (!signal.aborted && !hidden && event.url === modelUrlRemote)
             onProgress(
-              `Downloading speech model · ${Math.min(100, Math.round((event.bytes / 77691713) * 100))}% of 75 MB`,
+              `Downloading speech model · ${Math.min(100, Math.round((event.bytes / selected.bytes) * 100))}% · ${selected.label}`,
             );
         });
         try {
-          onProgress("Downloading speech model · 75 MB…");
+          onProgress(`Downloading ${selected.label}…`);
           await FileTransfer.downloadFile({
-            url: MODEL_URL,
+            url: modelUrlRemote,
             path: partialUrl,
             progress: true,
             connectTimeout: 20000,
@@ -110,7 +122,11 @@ export const nativeTranscription: ReadingTranscriptionHost = {
           });
           check();
           onProgress("Verifying speech model…");
-          if (!(await engine.verifyModel({ modelUrl: partialUrl })).valid)
+          if (
+            !(
+              await engine.verifyModel({ modelUrl: partialUrl, modelId: model })
+            ).valid
+          )
             throw Error(
               "Speech model verification failed. Check your connection and retry.",
             );
@@ -163,7 +179,12 @@ export const nativeTranscription: ReadingTranscriptionHost = {
       check();
       onProgress("Transcribing on this device · keep Savi open…");
       started = true;
-      const result = await engine.transcribe({ audioUrl, modelUrl, lang });
+      const result = await engine.transcribe({
+        audioUrl,
+        modelUrl,
+        modelId: model,
+        lang,
+      });
       check();
       return transcriptDocument(
         result.segments,

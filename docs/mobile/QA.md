@@ -1,5 +1,27 @@
 # Native mobile acceptance
 
+## Expanded speech models — 0.70.0 candidate
+
+Tiny, Small Q5, Medium Q5 and Large v3 Turbo Q5 each produced an original
+English transcript through the native iOS and Android engines. Separate
+selected-weight downloads and native verification completed for all four.
+Turbo cancellation passed on both platforms. iOS also preserved Turbo in the
+Reading import draft, previewed and saved its transcript, and played the saved
+10-second audio with the expected duration. Native screenshots were inspected.
+
+The 3 GiB Android emulator rejected Medium before download with a visible
+memory error. The successful Medium and Turbo runs used the same emulator with
+a temporary 4 GiB allocation and preserved app data. Their CPU inference is
+slow; these checks do not establish physical-device performance. iOS simulator
+memory accounting was corrected after the per-process iOS API returned zero.
+Physical devices retain the per-process capacity guard.
+
+62 mobile tests, Android JVM/lint, four Swift package tests and native candidate
+builds pass. Model selection/download tests cover each immutable URL and cache;
+resource tests reject low memory/storage before inference. Japanese fixture
+acceptance and final 0.70 installed artifact checks are pending.
+
+
 ## Native CSV import and duplicate detection — 0.69.0
 
 Both iOS Files and Android Downloads selected the original 49-byte CSV fixture.
