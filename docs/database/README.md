@@ -19,6 +19,7 @@ Almost everything is an **append-only event log**: captured exposures and delibe
 | [`show_posters`](./show_posters.md) | cloud Postgres only | active | Cached TMDB artwork lookups, shared across users (SV-22). A cache, not an event stream. |
 | [`lemma_state`](./lemma_state.md) | cloud Postgres only | active | The materialised Level-2 projection, one row per lemma, plus `lemma_state_cursor` (SV-26). **A cache** — derivable from the log, safe to drop; the log wins on disagreement. |
 | [`review_events`](./review_events.md) | cloud Postgres only | active | SV-20 reviewer ratings (FSRS grades per word-sense-direction card); scheduling state is replayed, never stored. |
+| [`reading_documents`](./reading_documents.md) | cloud Postgres only | active | Account-owned immutable Reading content with versioned mutable progress, bookmarks, archive state, and optional Drive audio reference. |
 | [`settings`](./settings.md) | cloud Postgres only | active | Mutable per-user profile/settings; last-write-wins (the one non-event store). |
 | [`api_keys`](./api_keys.md) | cloud Postgres only | active | The user's own third-party API keys (OpenSubtitles), multiple per provider for quota rotation (SV-30). |
 | [`show_simulations`](./show_simulations.md) | cloud Postgres only | active | Persisted show-selector results, one per user+lang+show+season; replaced on re-run (SV-30). Derived, not an event stream. |

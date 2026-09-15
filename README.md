@@ -2,9 +2,12 @@
 
 Language-learning app for self-directed adult learners. The desktop app passively captures system audio, transcribes it on device, and turns what you actually listen to into learning data. It also closes the loop the other way: subtitle-fidelity capture of what you watch (browser extension), condensed into dialogue-only audio you re-listen to on your phone — with passive listening counted back into your vocabulary model. See [CLAUDE.md](CLAUDE.md) for architecture, hard constraints, and decided-against tech paths, and [docs/immersion-loop-design.md](docs/immersion-loop-design.md) for the approved capture + re-listen design (2026-06-10).
 
+The Reading library accepts text, PDF, subtitle/JSON, and original-audio imports. Its Japanese reader combines hiragana furigana, offline JMdict lookup, RTK kanji stories, sentence playback and translation, known-word actions, and Anki/JSON export while keeping reading and listening positions in the same Savi account. See the [Reading parity and delivery record](docs/ondoku-reading-parity.md) for the feature matrix, verification evidence, and explicit limits.
+
 ## Layout
 
 - `crates/savi-core` — plain Rust library: event types, per-language analyzers, Level-2 projections (never depends on Tauri/UI)
+- `crates/savi-study` — shared dictionary, kanji, card-rendering, and study-prompt logic used by the daemon and cloud
 - `crates/savi-daemon` — the daemon: localhost API, Level-1 capture, a local SQLite outbox the client drains to the cloud (holds no cloud credential)
 - `crates/savi-cloud` — all-Rust (axum) cloud: Postgres source-of-truth, Level-2 via savi-core, Supabase JWT auth
 - `apps/desktop` — Tauri 2 shell: the shared UI as a cloud client + the embedded daemon (re-listen + outbox push)

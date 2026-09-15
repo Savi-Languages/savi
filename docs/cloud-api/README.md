@@ -2,7 +2,7 @@
 
 > New here? See the [concepts primer](../README.md) for the vocabulary (Level 1/2, surface vs lemma, encounters/actions, buckets, the `seq` cursor, the two backends).
 
-Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API defined in `crates/savi-cloud`. Routes are registered in `crates/savi-cloud/src/lib.rs::build_router`; handlers live in `crates/savi-cloud/src/routes.rs`.
+Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API defined in `crates/savi-cloud`. Routes are registered in `crates/savi-cloud/src/lib.rs::build_router`; general handlers live in `crates/savi-cloud/src/routes.rs`, with feature modules such as `reading.rs` owning their route logic.
 
 ## Endpoints
 
@@ -26,6 +26,11 @@ Per-endpoint reference for the all-Rust (axum) cloud — the source-of-truth API
 | `POST` | `/v2/words/mark-known` | Record a one-tap "I know this" as a `marked_known` action. | [post-words-mark-known.md](./post-words-mark-known.md) |
 | `GET` | `/v2/review/{lang}/session` | Assemble an urgency-ranked review session (SV-20 reviewer). | [get-review-lang-session.md](./get-review-lang-session.md) |
 | `GET` | `/v2/review/{lang}/overview` | Review backlog + urgency histogram (SV-22 Review page). | [get-review-lang-overview.md](./get-review-lang-overview.md) |
+| `GET` | `/v2/reading` | List the current account's Reading library summaries. | [reading.md](./reading.md) |
+| `POST` | `/v2/reading` | Create an immutable account-owned Reading document. | [reading.md](./reading.md) |
+| `GET` | `/v2/reading/{id}` | Read one owned document and its progress. | [reading.md](./reading.md) |
+| `PUT` | `/v2/reading/{id}` | Save Reading progress with optimistic version checks. | [reading.md](./reading.md) |
+| `GET` | `/v2/reading/{id}/evidence` | Analyze a bounded passage page against current learning evidence. | [reading.md](./reading.md) |
 | `GET` | `/v2/settings` | All mutable per-user settings (LWW), e.g. `audioSync`. | [get-settings.md](./get-settings.md) |
 | `PUT` | `/v2/settings/{key}` | Last-write-wins upsert of one setting; returns the winning row. | [put-settings-key.md](./put-settings-key.md) |
 | `PUT` | `/v2/watch-review/knowledge` | Store a timestamped Anki evidence snapshot for AI watch-review decisions. | [put-watch-review-knowledge.md](./put-watch-review-knowledge.md) |
