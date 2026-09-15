@@ -39,4 +39,3 @@ test("Anki audio option stays beside its label and toggles as one row", async ({
   await label.click();
   await expect(checkbox).not.toBeChecked();
 });
-

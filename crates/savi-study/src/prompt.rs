@@ -50,7 +50,6 @@ pub fn build_prompt(
          If the speaker or implication cannot be supported by the supplied dialogue, say it is uncertain."
     )
 }
-
 /// Format the target line plus its surrounding lines (the scene) for the
 /// prompt, marking the target with ▶ so the model knows which line the word was
 /// mined from. With no neighbors (text-only mine) it degrades to a single
@@ -69,4 +68,3 @@ pub fn format_dialogue(sentence: &str, prev_lines: &[String], next_lines: &[Stri
     }
     d.trim_end().to_string()
 }
-
