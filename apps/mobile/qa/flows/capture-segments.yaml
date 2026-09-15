@@ -1,0 +1,39 @@
+# Android-only. Preserve existing QA models and recordings. No personal data.
+appId: com.savilanguages.mobile.qa
+---
+- launchApp
+- tapOn: "native"
+- tapOn: "Prepare device capture QA"
+- tapOn: "Start 10-second capture parts"
+- tapOn: "Share one app"
+- tapOn: "Share entire screen"
+- tapOn: "Share screen"
+- tapOn: "Record device audio"
+- extendedWaitUntil:
+    visible: "Stop recording"
+    timeout: 15000
+- tapOn: "Close Device audio"
+- scrollUntilVisible:
+    element: "Play background sample"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Play background sample"
+- extendedWaitUntil:
+    visible: "Background position: (2[5-9]|30).*"
+    timeout: 45000
+- scrollUntilVisible:
+    element: "Recording.*Open controls"
+    direction: UP
+    centerElement: true
+- tapOn: "Recording.*Open controls"
+- tapOn: "Stop recording"
+- extendedWaitUntil:
+    visible: "Start recording"
+    timeout: 15000
+- takeScreenshot: capture-parts-ready
+- tapOn: "Close Device audio"
+- tapOn: "Verify capture parts"
+- extendedWaitUntil:
+    visible: "PASS: .* numbered parts.*"
+    timeout: 15000
+- takeScreenshot: capture-parts-verified

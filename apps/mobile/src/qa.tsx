@@ -414,6 +414,40 @@ function NativeChecks() {
   // Japanese fixture is 3.716s; leave a small margin for decoder rounding.
   const speechClipEndMs=speechLang==="ja"?3700:10000;
   const [captureCheck,setCaptureCheck]=useState("");
+  async function startSegmentCapture(){
+    try {
+      setCaptureCheck("Opening consent for 10-second fixture parts");
+      const options={owner:"dev:mobile-qa",qaPartSeconds:10};
+      await capture.start(options);
+      setCaptureCheck("Started accelerated capture. Play the original background sample, then stop after 30 seconds.");
+    } catch(e){setCaptureCheck("FAIL: "+String(e))}
+  }
+  async function checkCaptureSegments(){
+    try {
+      const state=await capture.status({owner:"dev:mobile-qa"});
+      if(state.recording)throw Error("Stop capture before checking all parts");
+      const latest=state.entries.find(e=>e.sessionId);
+      if(!latest)throw Error("No segmented session found");
+      const parts=state.entries.filter(e=>e.sessionId===latest.sessionId).sort((a,b)=>a.partNumber!-b.partNumber!);
+      if(parts.length<3)throw Error("Record at least three parts");
+      let total=0,audible=0;
+      for(let i=0;i<parts.length;i++){
+        const part=parts[i];
+        if(part.partNumber!==i+1)throw Error("Part numbering has a gap");
+        const {url}=await capture.audio({owner:"dev:mobile-qa",id:part.id});
+        const data=await(await fetch(Capacitor.convertFileSrc(url))).arrayBuffer();
+        const wav=new DataView(data),bytes=wav.getUint32(40,true);
+        if(bytes!==data.byteLength-44||bytes>320000||!bytes)throw Error("Invalid part WAV size");
+        if(i<parts.length-1&&bytes!==320000)throw Error("A completed part is short");
+        if(part.durationMs!==Math.floor(bytes/32))throw Error("Part duration does not match PCM");
+        let energy=0;for(let n=44;n<data.byteLength;n+=2)energy+=Math.pow(wav.getInt16(n,true)/32768,2);
+        if(Math.sqrt(energy/(bytes/2))>=0.0001)audible++;
+        total+=bytes/32;
+      }
+      if(audible<2)throw Error("At least two parts must contain the original audio");
+      setCaptureCheck(`PASS: ${parts.length} numbered parts, ${total} ms exact PCM, ${audible} audible parts, one session`);
+    } catch(e){setCaptureCheck("FAIL: "+String(e))}
+  }
   async function checkCaptureOwner(){
     try{
       const before=await capture.status({owner:"dev:mobile-qa"});
@@ -656,7 +690,7 @@ function NativeChecks() {
         if(status.state!=='ready')throw Error(status.note??'Import failed');
         setBlobStatus(`PASS: ${status.entries} imported Anki evidence entries saved only to QA memory`);
       })().catch(e=>setBlobStatus(String(e)))}>Import Anki evidence</button>}
-      {captureAvailable&&<><button onClick={()=>setAppLang("en")}>Prepare device capture QA</button><NativeCapturePanel owner="dev:mobile-qa"/><button onClick={()=>void checkCaptureOwner()}>Check capture account isolation</button><p role="status">{captureCheck}</p></>}
+      {captureAvailable&&<><button onClick={()=>setAppLang("en")}>Prepare device capture QA</button><button onClick={()=>void startSegmentCapture()}>Start 10-second capture parts</button><button onClick={()=>void checkCaptureSegments()}>Verify capture parts</button><NativeCapturePanel owner="dev:mobile-qa"/><button onClick={()=>void checkCaptureOwner()}>Check capture account isolation</button><p role="status">{captureCheck}</p></>}
       <button onClick={()=>{location.href='/?readingQA=1&expression=1&studyOffline=1'}}>Open offline dictionary QA</button>
       <button onClick={() => void testBlob()}>Test imported audio</button>
       <button onClick={() => void testFragmented()}>Test fragmented capture</button>

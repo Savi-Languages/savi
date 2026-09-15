@@ -10,7 +10,8 @@ final class CaptureStore {
   static final int MAX_BYTES = 16000 * 2 * 60 * 10;
   final File directory;
   static final class Entry {
-    final String id, state, error;
+    final String id, state, error, sessionId;
+    final int partNumber;
     final long createdAt, durationMs;
     Entry(String id, Properties p, String active) {
       this.id=id; String saved=p.getProperty("state","interrupted");
@@ -18,6 +19,8 @@ final class CaptureStore {
       error=p.getProperty("error","");
       createdAt=Long.parseLong(p.getProperty("createdAt","0"));
       durationMs=Long.parseLong(p.getProperty("durationMs","0"));
+      sessionId=p.getProperty("sessionId","");
+      partNumber=Integer.parseInt(p.getProperty("partNumber","0"));
     }
   }
   CaptureStore(File root,String owner) throws Exception {
@@ -33,6 +36,13 @@ final class CaptureStore {
   synchronized String create() throws IOException {
     String id=UUID.randomUUID().toString();Properties p=new Properties();
     p.setProperty("createdAt",Long.toString(System.currentTimeMillis()));p.setProperty("state","recording");save(id,p);return id;
+  }
+  synchronized void createPart(String id,String sessionId,int partNumber) throws IOException {
+    validate(id);validate(sessionId);
+    if(partNumber<1)throw new IllegalArgumentException("Invalid recording part");
+    Properties p=new Properties();p.setProperty("createdAt",Long.toString(System.currentTimeMillis()));
+    p.setProperty("state","recording");p.setProperty("sessionId",sessionId);
+    p.setProperty("partNumber",Integer.toString(partNumber));save(id,p);
   }
   private Properties read(String id) throws IOException {Properties p=new Properties();try(InputStream in=new FileInputStream(metadata(id))){p.load(in);}return p;}
   private void save(String id,Properties p) throws IOException {

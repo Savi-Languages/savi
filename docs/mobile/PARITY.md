@@ -24,6 +24,18 @@ Android/iOS acceptance. Reading changes are coordinated with its existing task.
    live checks without fabricated learning. Rebuild/install, update PR and
    record any deployment/hardware blockers separately.
 
+## Continuous Android capture — 0.72.0
+
+Android recordings now continue for up to four hours in numbered ten-minute
+parts under one session. Each part stays within the native transcription limit.
+Boundaries retain every accepted sample; a failure opening a later file preserves
+completed parts. Existing single-file recordings remain readable. Native QA uses
+accelerated ten-second parts, real MediaProjection consent, original audio,
+background recording, Stop, process restart and local transcript review.
+No HTTP endpoint, schema or production history changes. Automatic transcription
+of an entire recording and iOS cross-app capture remain open; this milestone does
+not claim either behavior or a physical four-hour endurance test.
+
 ## Download deletion — 0.71.1
 
 Deleting a Drive episode also removes its native files and saved index after

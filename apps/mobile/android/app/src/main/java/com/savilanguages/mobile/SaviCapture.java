@@ -53,7 +53,8 @@ public class SaviCapture extends Plugin {
     if(result.getResultCode()!=Activity.RESULT_OK||result.getData()==null){call.reject("Recording was cancelled");return;}
     try{
       CaptureService.pendingOwner=selectedOwner;
-      getContext().startForegroundService(new Intent(getContext(),CaptureService.class).putExtra("owner",selectedOwner).putExtra("consent",result.getData()));
+      getContext().startForegroundService(new Intent(getContext(),CaptureService.class).putExtra("owner",selectedOwner).putExtra("consent",result.getData())
+        .putExtra("qaPartSeconds",getContext().getPackageName().endsWith(".qa")?call.getInt("qaPartSeconds",0):0));
       call.resolve();
     }catch(Exception e){CaptureService.pendingOwner=null;call.reject("Device recording could not start. Keep Savi open and retry.");}
   }
@@ -67,13 +68,13 @@ public class SaviCapture extends Plugin {
       if(!ownerMatches(call))throw new Exception("Account changed");
       String owner=call.getString("owner");CaptureService active=CaptureService.instance;
       boolean recording=active!=null&&owner.equals(active.owner);
-      String id=recording?active.id:null;
+      String id=recording?active.activeId():null;
       JSObject result=new JSObject();result.put("supported",Build.VERSION.SDK_INT>=29);result.put("recording",recording);result.put("requesting",requesting);
       result.put("durationMs",recording?active.durationMs:0);
       result.put("error",owner.equals(CaptureService.failureOwner)?CaptureService.lastFailure:"");
       JSArray entries=new JSArray();
       for(CaptureStore.Entry e:new CaptureStore(getContext().getFilesDir(),owner).list(id)){
-        JSObject item=new JSObject();item.put("id",e.id);item.put("state",e.state);item.put("createdAt",e.createdAt);item.put("durationMs",e.durationMs);item.put("error",e.error);entries.put(item);
+        JSObject item=new JSObject();item.put("id",e.id);item.put("state",e.state);item.put("createdAt",e.createdAt);item.put("durationMs",e.durationMs);item.put("error",e.error);item.put("sessionId",e.sessionId);item.put("partNumber",e.partNumber);entries.put(item);
       }
       result.put("entries",entries);
       if(!ownerMatches(call))throw new Exception("Account changed");call.resolve(result);
@@ -83,7 +84,7 @@ public class SaviCapture extends Plugin {
     try{
       if(!ownerMatches(call))throw new Exception("Account changed");
       String id=call.getString("id","");CaptureService active=CaptureService.instance;
-      if(active!=null&&id.equals(active.id))throw new Exception("Stop recording before reviewing it");
+      if(active!=null&&id.equals(active.activeId()))throw new Exception("Stop recording before reviewing it");
       File audio=new CaptureStore(getContext().getFilesDir(),call.getString("owner")).audio(id);
       if(!audio.isFile()||audio.length()<=44||audio.length()>CaptureStore.MAX_BYTES+44)throw new Exception("This recording has no usable audio");
       JSObject result=new JSObject();result.put("url",android.net.Uri.fromFile(audio).toString());if(!ownerMatches(call))throw new Exception("Account changed");call.resolve(result);
@@ -92,7 +93,7 @@ public class SaviCapture extends Plugin {
   @PluginMethod public void remove(PluginCall call){files.execute(()->{
     try{
       if(!ownerMatches(call))throw new Exception("Account changed");CaptureService active=CaptureService.instance;
-      new CaptureStore(getContext().getFilesDir(),call.getString("owner")).remove(call.getString("id",""),active==null?null:active.id);call.resolve();
+      new CaptureStore(getContext().getFilesDir(),call.getString("owner")).remove(call.getString("id",""),active==null?null:active.activeId());call.resolve();
     }catch(Exception error){call.reject(error.getMessage());}
   });}
   @Override protected void handleOnDestroy(){files.shutdown();}

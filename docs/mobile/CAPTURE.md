@@ -1,6 +1,6 @@
 # Native capture implementation plan
 
-Status: Android implementation for 0.67.0; iOS cross-app recording remains open.
+Status: segmented Android recording for 0.72.0; iOS cross-app recording remains open.
 
 Android Settings → Device audio starts an explicit MediaProjection consent flow.
 The audio permission enables playback capture; notification permission is optional
@@ -9,8 +9,15 @@ media/game/unknown-usage playback. Product builds exclude Savi's UID; the isolat
 QA build captures only its own original fixture. No microphone or screen-video
 source is opened. A visible in-app Stop remains available.
 
-Files are private to an account hash, bounded at ten minutes / 19.2 MB mono 16 kHz
-PCM, with both sample and wall-clock limits. Background recording ends on Stop,
+Files are private to an account hash. One consent session records continuously
+for up to four hours, bounded by both sample and wall-clock limits. It rotates
+through numbered ten-minute / 19.2 MB mono 16 kHz PCM parts without restarting
+AudioRecord or losing the remainder of a buffer at a file boundary. Each part
+has a session UUID and number; older single-file recordings remain readable.
+Completed parts are finalized independently, and opening another part checks
+free storage. Stop finalizes the current partial part without creating an empty
+trailing file. Each part can be reviewed separately through the existing bounded
+local Whisper flow. Background recording ends on Stop,
 projection revocation, account change, task removal or process death. Incomplete
 files remain labelled interrupted; silent output is not offered as successful
 speech. Review opens the existing local Whisper preview. Saving a book is an
@@ -21,7 +28,16 @@ Native acceptance so far: OS consent cancellation, permission denial/retry,
 38.176 seconds of audible fixture PCM with exact saved duration, actual eight-
 passage English transcript preview, background capture, notification Stop,
 silent-source state, account-change isolation and interrupted-file recovery. No real personal recordings
-or learning events were created. Physical-device/source-app acceptance is open.
+or learning events were created. Physical-device/source-app acceptance is open. The 0.72 accelerated fixture
+uses ten-second parts only in the isolated QA bundle; normal builds always use
+ten-minute parts. Seven segmentation tests cover exact PCM across boundaries,
+whole-session bounds, file-open failure, interruption, legacy metadata and active
+file/account guards. Native acceptance produced five parts totaling 40.8 seconds,
+continued in the background, retained identical durations after process restart,
+and opened Part 2 in local Whisper as a two-passage transcript preview. The
+transcript was not saved to a personal account. A first Maestro playback attempt
+did not start its fixture; actual audible acceptance used the rendered QA button
+and native system consent, with subsequent restart/transcript Maestro checks.
 
 The mobile Whisper helper's macOS test package minimum is 13.3, matching its
 bundled official binary; this does not change desktop Savi's own runtime target.

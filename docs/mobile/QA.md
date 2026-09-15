@@ -1,5 +1,28 @@
 # Native mobile acceptance
 
+## Continuous Android capture — 0.72.0
+
+Seven new segmentation regressions bring native JVM coverage to 20 passing tests;
+Android lint, 70 mobile tests and mobile type checking pass. Tests cover exact PCM
+order, no empty trailing file, whole-session bounds, a failed later file open,
+interruption, legacy metadata and active-file/account guards.
+
+Actual Android fixture capture produced five numbered ten-second parts totaling
+40.8 seconds, four audible, including 24 seconds with Savi in the background.
+Stop finalized the partial file. A native Maestro restart check verified all five
+parts again; Part 2 then produced a two-passage local Whisper preview. No transcript
+was saved to personal history. In a separate forced-process-interruption check,
+five completed parts remained byte-identical and the sixth retained a valid
+1.2-second WAV checkpoint (1.456 seconds of PCM on disk). The app correctly
+labelled the unfinished part interrupted.
+
+The first Maestro playback attempt did not start the fixture. Audible acceptance
+used the rendered QA button through WebView automation plus native OS consent;
+restart, transcript and interrupted-state assertions passed Maestro. Evidence is
+in `.test-runtime/mobile-parity-evidence/072-capture`. This is accelerated emulator
+acceptance, not a physical four-hour endurance test. iOS cross-app capture and
+automatic whole-session transcription remain open.
+
 ## Download deletion — 0.71.1
 
 Both native Maestro flows downloaded the original fixture, rejected a simulated

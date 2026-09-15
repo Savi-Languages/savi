@@ -36,14 +36,18 @@ final class CaptureWavWriter {
   }
 
   int write(short[] samples, int count) throws IOException {
+    return write(samples, 0, count);
+  }
+
+  int write(short[] samples, int offset, int count) throws IOException {
     if (finished || discarded) throw new IOException("Recording has ended");
-    if (count < 0 || count > samples.length) throw new IllegalArgumentException("Invalid sample count");
+    if (offset < 0 || count < 0 || offset > samples.length - count) throw new IllegalArgumentException("Invalid sample range");
     int accepted = Math.min(count, (limit - written) / 2);
     byte[] bytes = new byte[accepted * 2];
     for (int i = 0; i < accepted; i++) {
-      bytes[i * 2] = (byte) samples[i];
-      bytes[i * 2 + 1] = (byte) (samples[i] >> 8);
-      double normalized = samples[i] / 32768.0;
+      bytes[i * 2] = (byte) samples[offset + i];
+      bytes[i * 2 + 1] = (byte) (samples[offset + i] >> 8);
+      double normalized = samples[offset + i] / 32768.0;
       energy += normalized * normalized;
     }
     output.write(bytes);
