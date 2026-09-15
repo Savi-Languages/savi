@@ -30,10 +30,8 @@ export const EMPTY_SOURCE_NAMES: SourceNames = {
   episodes: new Map(),
 };
 
-/** Build the lookups from an episode list (the daemon's `GET /v2/episodes`). */
-export function buildSourceNames(
-  episodes: readonly EpisodeSummary[],
-): SourceNames {
+/** Build display lookups from local, synced or saved library episodes. */
+export function buildSourceNames(episodes: readonly EpisodeSummary[]): SourceNames {
   const groups = showGroups([...episodes]);
   const shows = new Map<string, string>();
   const episodeTitles = new Map<string, string>();
@@ -96,8 +94,8 @@ function prettyBundleId(bundle: string): string {
  * A human label for an engagement session's `source`.
  *
  * Falls back progressively rather than ever showing a raw key: known show →
- * platform + id → the bare id. `names` is empty on web (no daemon to ask), so
- * the platform fallback is the common path there, not an error case.
+ * platform + id → the bare id. A source can outlive its library episode, so
+ * the platform fallback remains useful on every host.
  */
 export function sourceLabel(
   source: string,

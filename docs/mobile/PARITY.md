@@ -24,6 +24,16 @@ Android/iOS acceptance. Reading changes are coordinated with its existing task.
    live checks without fabricated learning. Rebuild/install, update PR and
    record any deployment/hardware blockers separately.
 
+## Stats source names — 0.72.1
+
+The learning-time view now derives show and episode names from the same current
+library as Re-listen, including Drive and native saved copies. Previously it only
+queried the desktop daemon and left phones with raw IDs. Labels update as the
+library arrives or changes; unavailable source metadata retains readable fallback
+labels. Three previously failing regressions cover these paths. All 823 shared UI
+tests pass. The frequency-chart message no longer incorrectly says only Spanish
+is supported; Japanese has no shipped frequency list on either host.
+
 ## Continuous Android capture — 0.72.0
 
 Android recordings now continue for up to four hours in numbered ten-minute

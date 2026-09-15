@@ -1,6 +1,8 @@
 // QA is compiled out of ordinary builds; no runtime switch bypasses auth.
 if (import.meta.env.VITE_SAVI_MOBILE_QA === "1") {
-  if (new URLSearchParams(location.search).has("downloadsQA"))
+  if (new URLSearchParams(location.search).has("statsQA"))
+    await import("./qaStats");
+  else if (new URLSearchParams(location.search).has("downloadsQA"))
     await import("./qaDownloads");
   else if (new URLSearchParams(location.search).has("readingQA"))
     await import("./qaReading");
