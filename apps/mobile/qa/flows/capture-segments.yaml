@@ -32,6 +32,14 @@ appId: com.savilanguages.mobile.qa
     timeout: 15000
 - takeScreenshot: capture-parts-ready
 - tapOn: "Close Device audio"
+# Restart also refreshes Android WebView's stale post-dialog accessibility tree.
+- stopApp
+- launchApp
+- tapOn: "native"
+- scrollUntilVisible:
+    element: "Verify capture parts"
+    direction: DOWN
+    centerElement: true
 - tapOn: "Verify capture parts"
 - extendedWaitUntil:
     visible: "PASS: .* numbered parts.*"
