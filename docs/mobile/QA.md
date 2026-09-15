@@ -1,5 +1,23 @@
 # Native mobile acceptance
 
+## Stats source names — 0.72.1
+
+Both native Maestro flows show names from a simulated Drive library with the
+desktop daemon disabled, update show/episode labels after a rename, and remove
+stale names when the fixture library disappears. Three new regression tests
+bring shared UI coverage to 823 passing tests. All host typechecks and 70 mobile
+tests pass. Signed-in Android word browsing and an unmatched search also passed
+without learning-history writes. Japanese frequency bands correctly remain
+unavailable on the shared backend; the old Spanish-only explanation was fixed.
+
+Normal/QA builds and the strict-signature-verified development IPA use source
+`e73d1751`. Both normal 0.72.1 apps are installed with their signed-in 15-show
+libraries preserved; normal packages exclude QA fixtures. Native evidence is in
+`.test-runtime/mobile-parity-evidence/0721-stats-{android,ios}` and `0721-normal`.
+Android text assertions account for WebView combining each source row into one
+accessibility node. Initial navigation and exact-span selectors failed before
+being corrected; the final full flows passed on both platforms.
+
 ## Continuous Android capture — 0.72.0
 
 Seven new segmentation regressions bring native JVM coverage to 20 passing tests;
