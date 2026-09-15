@@ -16,6 +16,9 @@ class Cache implements ReadingCache {
     if (this.fail) throw Error("disk full");
     this.values.set(key, structuredClone(value));
   }
+  async delete(key: string) {
+    this.values.delete(key);
+  }
   async all<T>(prefix: string) {
     return [...this.values]
       .filter(([k]) => k.startsWith(prefix))
@@ -179,6 +182,63 @@ it("a conflicting book does not block syncing another import", async () => {
   offline = false;
   await expect(r.syncAll()).rejects.toThrow();
   expect(s.remote?.document.id).toBe(other.id);
+});
+it("removes a rejected new import instead of leaving it permanently pending", async () => {
+  const cache = new Cache();
+  const r = new ReadingRepository("rejected", cache, async <T>() => {
+    throw new ApiError(400, "invalid reading");
+    return undefined as T;
+  });
+  await expect(r.add(doc, new Blob(["audio"]))).rejects.toMatchObject({
+    status: 400,
+  });
+  expect(await cache.all("account:rejected:book:")).toEqual([]);
+  expect(await cache.get("account:rejected:audio:" + doc.id)).toBeUndefined();
+});
+it.each([401, 409])(
+  "preserves a pending import and its audio after status %s",
+  async (status) => {
+    const cache = new Cache();
+    const r = new ReadingRepository("recoverable", cache, async <T>() => {
+      throw new ApiError(status, "recoverable account state");
+      return undefined as T;
+    });
+    await expect(r.add(doc, new Blob(["audio"]))).rejects.toMatchObject({
+      status,
+    });
+    expect(await cache.all("account:recoverable:book:")).toHaveLength(1);
+    expect(await cache.get("account:recoverable:audio:" + doc.id)).toBeDefined();
+  },
+);
+it("reconciles a committed write whose response was lost before saving newer progress", async () => {
+  const cache = new Cache(),
+    s = server(),
+    r = new ReadingRepository("reconcile", cache, s.request);
+  await r.add(doc);
+  let loseResponse = true;
+  const uncertain = new ReadingRepository(
+    "reconcile",
+    cache,
+    async <T>(...args: Parameters<typeof s.request>) => {
+      const result = await s.request<T>(...args);
+      if (args[1] === "PUT" && loseResponse) {
+        loseResponse = false;
+        throw new ApiError(0, "response lost");
+      }
+      return result;
+    },
+  );
+  expect(
+    (await uncertain.save(doc.id, { ...emptyReadingProgress(), audioMs: 100 }))
+      .pending,
+  ).toBe(true);
+  const saved = await uncertain.save(doc.id, {
+    ...emptyReadingProgress(),
+    audioMs: 200,
+  });
+  expect(saved.pending).toBe(false);
+  expect(saved.record.progress.audioMs).toBe(200);
+  expect(s.remote?.progress.audioMs).toBe(200);
 });
 it("uses the local book during a cloud outage but still reports an expired account", async () => {
   const cache = new Cache(),

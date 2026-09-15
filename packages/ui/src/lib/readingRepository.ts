@@ -3,6 +3,7 @@ import { ApiError } from "./api";
 import {
   emptyReadingProgress,
   readingSummary,
+  validateReadingDocument,
   type ReadingDocument,
   type ReadingRecord,
   type ReadingProgress,
@@ -13,6 +14,7 @@ export interface ReadingCache {
   has?(key: string): Promise<boolean>;
   get<T>(key: string): Promise<T | undefined>;
   put<T>(key: string, value: T): Promise<void>;
+  delete?(key: string): Promise<void>;
   all<T>(prefix: string): Promise<T[]>;
 }
 export class IndexedReadingCache implements ReadingCache {
@@ -65,6 +67,21 @@ export class IndexedReadingCache implements ReadingCache {
             "Could not save reading on this device. Check available storage.",
           ),
         );
+      };
+    });
+  }
+  async delete(key: string): Promise<void> {
+    const db = await this.db();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("cache", "readwrite");
+      tx.objectStore("cache").delete(key);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onabort = tx.onerror = () => {
+        db.close();
+        reject(Error("Could not remove reading from this device."));
       };
     });
   }
@@ -148,6 +165,11 @@ const unavailable = (e: unknown) =>
 interface Cached {
   record: ReadingRecord;
   pending: boolean;
+  lastAttempt?: { version: number; progress: ReadingProgress };
+}
+export interface StoredReadingAudio {
+  bytes: ArrayBuffer;
+  type: string;
 }
 export class ReadingRepository {
   private prefix: string;
@@ -220,7 +242,11 @@ export class ReadingRepository {
       }
     });
   }
-  async add(document: ReadingDocument, audio?: Blob): Promise<Cached> {
+  async add(
+    document: ReadingDocument,
+    audio?: Blob | StoredReadingAudio,
+  ): Promise<Cached> {
+    validateReadingDocument(document);
     return this.serial(document.id, async () => {
       const existing = await this.cache.get<Cached>(this.key(document.id));
       if (
@@ -252,6 +278,7 @@ export class ReadingRepository {
       const next = {
         record: { ...old.record, progress, updatedAtMs: Date.now() },
         pending: true,
+        lastAttempt: old.lastAttempt,
       };
       await this.cache.put(this.key(id), next);
       return this.flush(next);
@@ -311,16 +338,72 @@ export class ReadingRepository {
           pending: true,
         });
       }
-      const saved = await this.requestFn<ReadingRecord>(
-        "/" + record.document.id,
-        "PUT",
-        { expectedVersion: record.version, progress: record.progress },
-        this.scope,
-      );
+      let saved: ReadingRecord;
+      try {
+        saved = await this.requestFn<ReadingRecord>(
+          "/" + record.document.id,
+          "PUT",
+          { expectedVersion: record.version, progress: record.progress },
+          this.scope,
+        );
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 409 && c.lastAttempt) {
+          const remote = await this.requestFn<ReadingRecord>(
+            "/" + record.document.id,
+            "GET",
+            undefined,
+            this.scope,
+          );
+          const committed =
+            remote.version === c.lastAttempt.version + 1 &&
+            canonical(remote.progress) === canonical(c.lastAttempt.progress);
+          if (!committed) throw e;
+          if (canonical(remote.progress) === canonical(record.progress)) {
+            saved = remote;
+          } else {
+            record = { ...record, version: remote.version };
+            try {
+              saved = await this.requestFn<ReadingRecord>(
+                "/" + record.document.id,
+                "PUT",
+                { expectedVersion: record.version, progress: record.progress },
+                this.scope,
+              );
+            } catch (retryError) {
+              if (unavailable(retryError))
+                await this.cache.put(this.key(record.document.id), {
+                  record,
+                  pending: true,
+                  lastAttempt: {
+                    version: record.version,
+                    progress: record.progress,
+                  },
+                });
+              throw retryError;
+            }
+          }
+        } else {
+          if (unavailable(e))
+            await this.cache.put(this.key(record.document.id), {
+              record,
+              pending: true,
+              lastAttempt: { version: record.version, progress: record.progress },
+            });
+          throw e;
+        }
+      }
       const clean = { record: saved, pending: false };
       await this.cache.put(this.key(record.document.id), clean);
       return clean;
     } catch (e) {
+      if (
+        record.version === 0 &&
+        e instanceof ApiError &&
+        [400, 413, 422].includes(e.status)
+      ) {
+        await this.cache.delete?.(this.key(record.document.id));
+        await this.cache.delete?.(this.prefix + "audio:" + record.document.id);
+      }
       if (!unavailable(e)) throw e;
       return { record, pending: true };
     }
@@ -353,11 +436,13 @@ export class ReadingRepository {
         ? new Blob([saved.bytes], { type: saved.type })
         : undefined;
   }
-  async setAudio(id: string, audio: Blob): Promise<void> {
-    await this.cache.put(this.prefix + "audio:" + id, {
-      bytes: await audio.arrayBuffer(),
-      type: audio.type,
-    });
+  async setAudio(id: string, audio: Blob | StoredReadingAudio): Promise<void> {
+    await this.cache.put(
+      this.prefix + "audio:" + id,
+      audio instanceof Blob
+        ? { bytes: await audio.arrayBuffer(), type: audio.type }
+        : audio,
+    );
   }
 }
 async function readingRequest<T>(

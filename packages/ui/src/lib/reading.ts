@@ -55,6 +55,7 @@ export const emptyReadingProgress = (): ReadingProgress => ({
 });
 export const MAX_READING_CHARACTERS = 2_000_000;
 const MAX_TIME = 604800000;
+const utf8Length = (value: string) => new TextEncoder().encode(value).length;
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw Error("Expected a reading document object.");
@@ -77,9 +78,9 @@ export function validateReadingDocument(value: unknown): ReadingDocument {
     !d.id.match(/^[0-9a-f]{8}-[0-9a-f-]{27}$/i) ||
     typeof d.title !== "string" ||
     !d.title.trim() ||
-    d.title.length > 512 ||
+    utf8Length(d.title) > 512 ||
     typeof d.author !== "string" ||
-    d.author.length > 512 ||
+    utf8Length(d.author) > 512 ||
     typeof d.lang !== "string" ||
     !d.lang.match(/^[a-z0-9-]{1,20}$/i)
   )
@@ -99,7 +100,7 @@ export function validateReadingDocument(value: unknown): ReadingDocument {
           !c ||
           typeof c.title !== "string" ||
           !c.title.trim() ||
-          new TextEncoder().encode(c.title).length > 512 ||
+          utf8Length(c.title) > 512 ||
           !Number.isInteger(c.sentence) ||
           c.sentence < 0 ||
           c.sentence >= d.sentences.length ||
@@ -114,7 +115,7 @@ export function validateReadingDocument(value: unknown): ReadingDocument {
       !s ||
       typeof s.text !== "string" ||
       !s.text.trim() ||
-      new TextEncoder().encode(s.text).length > 16000 ||
+      utf8Length(s.text) > 16000 ||
       !timePair(s)
     )
       throw Error("Invalid sentence or timestamps.");
@@ -134,9 +135,10 @@ export function validateReadingDocument(value: unknown): ReadingDocument {
         !w ||
         typeof w.text !== "string" ||
         !w.text ||
-        w.text.length > 1024 ||
+        utf8Length(w.text) > 1024 ||
         !timePair(w) ||
-        (w.reading !== undefined && typeof w.reading !== "string")
+        (w.reading !== undefined &&
+          (typeof w.reading !== "string" || utf8Length(w.reading) > 1024))
       )
         throw Error("Invalid word annotation.");
       const at = s.text.indexOf(w.text, cursor);
@@ -164,8 +166,10 @@ export function validateReadingDocument(value: unknown): ReadingDocument {
             !r ||
             typeof r.word !== "string" ||
             !r.word ||
+            utf8Length(r.word) > 1024 ||
             typeof r.reading !== "string" ||
             !r.reading ||
+            utf8Length(r.reading) > 1024 ||
             !s.text.includes(r.word),
         ))
     )

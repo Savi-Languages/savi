@@ -7,6 +7,7 @@ class Cache implements ReadingCache {
   rows = new Map<string, unknown>();
   async get<T>(key: string) { return this.rows.get(key) as T | undefined; }
   async put<T>(key: string, value: T) { this.rows.set(key, value); }
+  async delete(key: string) { this.rows.delete(key); }
   async all<T>() { return [...this.rows.values()] as T[]; }
 }
 beforeEach(() => { api.setToken("dev:alice"); });
