@@ -1414,22 +1414,36 @@ function ReadingDictionary({
             {success}
           </p>
         )}
-        <p lang={doc.lang} className="reading-quote">
-          {tokens.map((word, i) =>
-            word.lemma ? (
-              <button
-                key={i}
-                className="reading-word"
-                aria-label={`${word.text}${word.reading ? ` (${word.reading})` : ""}: look up`}
-                onClick={() => onSelect({ ...word, textOffset: tokenOffsets[i] })}
-              >
-                {quoteText(word, i)}
-              </button>
-            ) : (
-              <span key={i}>{quoteText(word, i)}</span>
-            ),
+        <div className="reading-quote-card">
+          <p lang={doc.lang} className="reading-quote">
+            {tokens.map((word, i) =>
+              word.lemma ? (
+                <button
+                  key={i}
+                  className="reading-word"
+                  aria-label={`${word.text}${word.reading ? ` (${word.reading})` : ""}: look up`}
+                  onClick={() => onSelect({ ...word, textOffset: tokenOffsets[i] })}
+                >
+                  {quoteText(word, i)}
+                </button>
+              ) : (
+                <span key={i}>{quoteText(word, i)}</span>
+              ),
+            )}
+          </p>
+          {player && sentence.startMs !== undefined && (
+            <button
+              className="reading-quote-play bg-accent"
+              aria-label="Play sentence"
+              disabled={busy}
+              onClick={() =>
+                void run(() => player.clip(sentence.startMs!, sentence.endMs!))
+              }
+            >
+              <span aria-hidden="true">▶</span>
+            </button>
           )}
-        </p>
+        </div>
         {token?.expressionBase && (
           <p className="reading-small">
             Matched a longer expression. {" "}
@@ -1529,15 +1543,6 @@ function ReadingDictionary({
               onClick={onBookmark}
             >
               {bookmarked ? "★ Bookmarked" : "☆ Bookmark"}
-            </button>
-          )}
-          {player && sentence.startMs !== undefined && (
-            <button
-              onClick={() =>
-                void run(() => player.clip(sentence.startMs!, sentence.endMs!))
-              }
-            >
-              Play sentence
             </button>
           )}
           {player && token?.startMs !== undefined && (
