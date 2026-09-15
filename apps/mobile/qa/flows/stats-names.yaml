@@ -1,0 +1,40 @@
+appId: com.savilanguages.mobile.qa
+---
+- launchApp
+- tapOn: "stats"
+- assertVisible: "Original fixture only. Desktop daemon disabled."
+- scrollUntilVisible:
+    element: "Where the time went"
+    direction: DOWN
+    centerElement: true
+- assertVisible: "Original QA Show"
+- assertVisible: "Original QA Show S01E02"
+- takeScreenshot: native-stats-synced-names
+- scrollUntilVisible:
+    element: "Rename fixture show"
+    direction: UP
+    centerElement: true
+- tapOn: "Rename fixture show"
+- scrollUntilVisible:
+    element: "Where the time went"
+    direction: DOWN
+    centerElement: true
+- extendedWaitUntil:
+    visible: "Updated QA Show S01E02"
+    timeout: 15000
+- assertVisible: "Updated QA Show"
+- takeScreenshot: native-stats-renamed-source
+- scrollUntilVisible:
+    element: "Remove fixture library"
+    direction: UP
+    centerElement: true
+- tapOn: "Remove fixture library"
+- scrollUntilVisible:
+    element: "Where the time went"
+    direction: DOWN
+    centerElement: true
+- extendedWaitUntil:
+    visible: "Netflix · 123456"
+    timeout: 15000
+- assertNotVisible: "Updated QA Show"
+- takeScreenshot: native-stats-removed-source

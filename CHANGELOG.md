@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.72.1
+
+- Name Stats sources from the current local, synced and downloaded library on every device, and refresh labels as that library changes. Correct the unavailable frequency-chart message.
+
 ## 0.72.0
 
 - Continue Android device recording for up to four hours in numbered ten-minute parts, preserving audio buffers across file boundaries and completed parts after interruption. Review each part locally before saving a transcript.

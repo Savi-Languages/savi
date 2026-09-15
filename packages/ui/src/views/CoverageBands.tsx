@@ -84,8 +84,8 @@ export default function CoverageBands() {
   if (state === "unavailable") {
     return (
       <Note>
-        Frequency bands aren't available for this language yet — they need a word-frequency
-        list, and only Spanish ships one so far.
+        Frequency bands aren't available for this language yet. You can still browse
+        your tracked words below.
       </Note>
     );
   }
