@@ -1785,6 +1785,12 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0025_watch_review_known.sql", include_str!("../migrations/0025_watch_review_known.sql")),
     // Per-episode resume points (SV-59 follow-up): mutable LWW, not events.
     ("0026_playback_positions.sql", include_str!("../migrations/0026_playback_positions.sql")),
+    // SV-10's four were authored as 0021–0024 and collided with SV-49's
+    // 0021–0025 — the two branches never saw each other. Renumbered on rebase,
+    // as 0005 → 0007 was: every one is `IF NOT EXISTS` DDL, so a database that
+    // recorded the old name in `schema_migrations` just applies it once more,
+    // harmlessly, under the new one.
+    //
     // Bring-your-own LLM keys (SV-10): a marker for rows whose `key_value` is
     // ciphertext. Additive with a DEFAULT, so an older cloud reads a migrated
     // database unchanged.
@@ -1795,19 +1801,19 @@ const MIGRATIONS: &[(&str, &str)] = &[
     // Which model a user's own provider key is spent on (SV-10). Nullable, so
     // "my billing, savi's model choice" is the default posture.
     (
-        "0022_api_keys_model.sql",
-        include_str!("../migrations/0022_api_keys_model.sql"),
+        "0027_api_keys_model.sql",
+        include_str!("../migrations/0027_api_keys_model.sql"),
     ),
     // Saved situation-practice scenes (SV-10). Metadata only — the transcript
     // lives in object storage; see the file for why this is not an event table.
     (
-        "0023_chat_sessions.sql",
-        include_str!("../migrations/0023_chat_sessions.sql"),
+        "0028_chat_sessions.sql",
+        include_str!("../migrations/0028_chat_sessions.sql"),
     ),
     // Per-turn transcript objects (SV-10).
     (
-        "0024_chat_session_parts.sql",
-        include_str!("../migrations/0024_chat_session_parts.sql"),
+        "0029_chat_session_parts.sql",
+        include_str!("../migrations/0029_chat_session_parts.sql"),
     ),
 ];
 

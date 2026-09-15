@@ -348,10 +348,12 @@ async fn run(s: Arc<AppState>, user: String, b: Request) -> ApiResult<Json<Value
         ChatMessage {
             role: "system".into(),
             content: SYSTEM.into(),
+            cache: false,
         },
         ChatMessage {
             role: "user".into(),
             content: payload.to_string(),
+            cache: false,
         },
     ];
     let response =

@@ -110,6 +110,9 @@ async fn main() -> Result<()> {
         posters: savi_cloud::posters::PosterState::from_env(),
         media: savi_cloud::shows::MediaMetaState::from_env(),
         subs: Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
+        objects: None,
+        stt: None,
+        seal_key: None,
     });
     let port: u16 = std::env::var("PORT")
         .unwrap_or_else(|_| "8080".into())

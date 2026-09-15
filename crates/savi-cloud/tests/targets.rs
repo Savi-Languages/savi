@@ -26,6 +26,9 @@ fn state(store: Arc<InMemoryStore>) -> Arc<AppState> {
         posters: None,
         media: None,
         subs: Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
+        objects: None,
+        stt: None,
+        seal_key: None,
     })
 }
 async fn seed(store: &InMemoryStore) {
@@ -171,6 +174,8 @@ async fn provider_profile_is_singleflight_shared_and_never_uses_private_uploads(
                 label: None,
                 exhausted_until_ms: 0,
                 created_at_ms: 0,
+                model: None,
+                sealed: false,
             },
         )
         .await

@@ -75,7 +75,8 @@ fn strong_lane_never_uses_a_generic_free_or_fast_provider() {
         &ai,
         &[ChatMessage {
             role: "user".into(),
-            content: "test".into()
+            content: "test".into(),
+            cache: false,
         }]
     )
     .is_none());

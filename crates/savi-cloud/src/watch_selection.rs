@@ -544,14 +544,8 @@ pub async fn assess(
         return Ok(result);
     };
     let messages = vec![
-        ChatMessage {
-            role: "system".into(),
-            content: SYSTEM_PROMPT.into(),
-        },
-        ChatMessage {
-            role: "user".into(),
-            content: context.to_string(),
-        },
+        ChatMessage { role: "system".into(), content: SYSTEM_PROMPT.into(), cache: false },
+        ChatMessage { role: "user".into(), content: context.to_string(), cache: false },
     ];
     let reply = tokio::task::spawn_blocking(move || ai::select_watch_line(&ai, &messages))
         .await

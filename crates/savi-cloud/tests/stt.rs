@@ -31,6 +31,7 @@ fn app(stt: Option<Arc<SttState>>) -> axum::Router {
         objects: None,
         stt,
         seal_key: None,
+        target_locks: Default::default(),
     });
     build_router(state)
 }

@@ -32,6 +32,7 @@ fn app_with(objects: Option<Arc<dyn ObjectStore>>) -> axum::Router {
         objects,
         stt: None,
         seal_key: None,
+        target_locks: Default::default(),
     });
     build_router(state)
 }

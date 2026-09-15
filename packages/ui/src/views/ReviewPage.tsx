@@ -63,8 +63,6 @@ export default function ReviewPage() {
   if (open === "watching")
     return <WatchingReview onBack={() => setOpen("menu")} />;
 
-  if (open === "chat") return <ChatPage lang={lang} onBack={() => setOpen("menu")} />;
-
   if (open === "words") {
     return <ReviewView embedded onBack={() => setOpen("menu")} />;
   }

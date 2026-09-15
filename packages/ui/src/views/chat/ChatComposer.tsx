@@ -19,6 +19,7 @@ import { startRecording, MicError } from "../../lib/chat/mic";
 import { createPushToTalk } from "../../lib/chat/pushToTalk";
 import { canSpeak, composeAct } from "./chatPresentation";
 import { MicIcon, RecordingIcon } from "./icons";
+import Icon from "../Icon";
 import type { LearnerAct } from "../../lib/chat/types";
 
 interface Props {
@@ -267,7 +268,7 @@ export default function ChatComposer({
               aria-label="Drop it"
               className="min-h-11 rounded-[10px] px-2 text-sm text-muted transition-colors hover:text-danger"
             >
-              ✕
+              <Icon name="x" size={16} />
             </button>
           </div>
         )}

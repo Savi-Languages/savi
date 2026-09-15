@@ -5,7 +5,7 @@
 > Saved situation-practice scenes (SV-10) — **metadata only**. The transcript itself lives in object storage under `object_key`.
 
 - **Lives in:** cloud Postgres only (savi-cloud)
-- **Defined in:** `crates/savi-cloud/migrations/0023_chat_sessions.sql`
+- **Defined in:** `crates/savi-cloud/migrations/0028_chat_sessions.sql`
 - **Status:** active
 - **Append-only / mutable:** **mutable** — a scene is saved repeatedly as it is played. See Semantics for why that does not conflict with hard constraint #3.
 
@@ -23,7 +23,7 @@
 | `turn_count` | INTEGER | no (default `0`) | Completed learner turns. |
 | `outcome` | TEXT | yes | `succeeded` \| `failed` \| `abandoned`. `NULL` while the scene is still in play. |
 | `object_key` | TEXT | no | Where the scene's HEAD lives: `chat/<user_id>/<id>/head.json`. Rows written before the transcript was split point at a single whole-transcript object (`chat/<user_id>/<id>.json`) and carry `part_count = 0`, so the same read path serves both. |
-| `part_count` | INTEGER | no (default `0`) | How many per-turn objects sit beside the head under the scene's prefix (`t0.json`, `t1.json`, …). Added by `0024_chat_session_parts.sql`. |
+| `part_count` | INTEGER | no (default `0`) | How many per-turn objects sit beside the head under the scene's prefix (`t0.json`, `t1.json`, …). Added by `0029_chat_session_parts.sql`. |
 | `started_at_ms` | BIGINT | no | When the scene opened. The resume list's sort key. |
 | `ended_at_ms` | BIGINT | yes | `NULL` until it ends. |
 | `updated_at_ms` | BIGINT | no | Server-stamped on every save. |

@@ -68,7 +68,7 @@ fn main() -> anyhow::Result<()> {
     ];
     let mut results = vec![];
     for (name, line, words, study, expected) in cases {
-        let messages=vec![ChatMessage{role:"system".into(),content:SYSTEM_PROMPT.into()},ChatMessage{role:"user".into(),content:json!({"language":"ja","line":line,"nearbyDialogue":[],"wordEvidence":words,"relatedAnkiStudyExamples":study,"existingReviewTargets":[]}).to_string()}];
+        let messages=vec![ChatMessage{role:"system".into(),content:SYSTEM_PROMPT.into(),cache:false},ChatMessage{role:"user".into(),content:json!({"language":"ja","line":line,"nearbyDialogue":[],"wordEvidence":words,"relatedAnkiStudyExamples":study,"existingReviewTargets":[]}).to_string(),cache:false}];
         let response = select_watch_line(&ai, &messages)
             .ok_or_else(|| anyhow::anyhow!("Strong AI unavailable for {name}"))?;
         let reply = serde_json::to_value(response)?;

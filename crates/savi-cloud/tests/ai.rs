@@ -70,6 +70,7 @@ fn app_byok(fake: Arc<FakeLlm>, savi_chat: Vec<ChatProvider>, savi_deepl: Vec<St
         seal_key: Some(Arc::new(
             savi_cloud::crypto::TokenKey::from_base64_named(&secret, "SAVI_KEY_SEAL_SECRET").unwrap(),
         )),
+        target_locks: Default::default(),
     });
     build_router(state)
 }
@@ -225,6 +226,7 @@ async fn research_preserves_sources_and_rejects_oversized_input() {
     assert_eq!(body["sources"][0]["url"], "https://example.com/guide");
     let (status, _) = send(&app, post("/v2/ai/research",serde_json::json!({"messages":[{"role":"user","content":"x".repeat(60001)}]}))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
 
 // ── SV-10: the user's own keys come first ────────────────────────────────────
 

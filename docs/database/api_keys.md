@@ -5,7 +5,7 @@
 > The user's own keys for third-party services — OpenSubtitles (SV-30) and, since SV-10, their own LLM provider keys. Provider-typed rows, NOT the settings KV: multiple keys per provider with per-key quota state, which a key-value pair couldn't express.
 
 - **Lives in:** cloud Postgres only (savi-cloud)
-- **Defined in:** `crates/savi-cloud/migrations/0008_show_selector.sql` (+ `0021_api_keys_sealed.sql`, `0022_api_keys_model.sql`)
+- **Defined in:** `crates/savi-cloud/migrations/0008_show_selector.sql` (+ `0026_api_keys_sealed.sql`, `0027_api_keys_model.sql`)
 - **Status:** active
 - **Append-only / mutable:** **mutable** — user-managed credentials (add/delete), plus one server-written field (`exhausted_until_ms`, quota bookkeeping). Not an event stream; hard constraint #3 doesn't apply.
 

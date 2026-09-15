@@ -20,6 +20,7 @@ it("renders every review option through one card style, with an SVG icon and no 
     expect.stringContaining("Review by episode"),
     expect.stringContaining("Flashcards"),
     expect.stringContaining("Keep the language close"),
+    expect.stringContaining("Situation practice"),
   ]);
 
   // One layout, one border, one hover treatment — the #56 cards had drifted

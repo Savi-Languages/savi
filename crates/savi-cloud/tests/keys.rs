@@ -62,6 +62,7 @@ fn app_with_seal() -> axum::Router {
         seal_key: Some(Arc::new(
             savi_cloud::crypto::TokenKey::from_base64_named(&secret, "SAVI_KEY_SEAL_SECRET").unwrap(),
         )),
+        target_locks: Default::default(),
     });
     build_router(state)
 }

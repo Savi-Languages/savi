@@ -23,6 +23,9 @@ fn app_with_ai(ai: Option<Arc<savi_cloud::ai::AiState>>) -> axum::Router {
         posters: None,
         media: None,
         subs: Arc::new(savi_cloud::opensubs::UreqOpenSubtitles),
+        objects: None,
+        stt: None,
+        seal_key: None,
     }))
 }
 async fn req(
