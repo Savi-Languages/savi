@@ -7,6 +7,7 @@ const m = vi.hoisted(() => ({
   remove: vi.fn(),
   download: vi.fn(),
   cancel: vi.fn(),
+  capacity: vi.fn(),
 }));
 vi.mock("@savi/ui", () => ({
   api: {
@@ -23,6 +24,7 @@ vi.mock("@capacitor/core", () => ({
     transcribe: (...a: unknown[]) => m.transcribe(...a),
     verifyModel: (...a: unknown[]) => m.verify(...a),
     cancel: () => m.cancel(),
+    ensureCapacity: (...a: unknown[]) => m.capacity(...a),
   }),
 }));
 vi.mock("@capacitor/filesystem", () => ({
@@ -49,6 +51,7 @@ beforeEach(() => {
   m.valid = true;
   m.remove.mockResolvedValue(undefined);
   m.cancel.mockResolvedValue(undefined);
+  m.capacity.mockResolvedValue(undefined);
   m.verify.mockImplementation(async () => ({ valid: m.valid }));
   m.transcribe.mockResolvedValue({
     segments: [{ text: "Hello.", startMs: 0, endMs: 1000 }],
@@ -148,4 +151,64 @@ it("does no work for an already cancelled import", async () => {
   ).rejects.toThrow();
   expect(m.verify).not.toHaveBeenCalled();
   expect(m.transcribe).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["native-small", "ggml-small-q5_1.bin"],
+  ["native-medium", "ggml-medium-q5_0.bin"],
+  ["native-turbo", "ggml-large-v3-turbo-q5_0.bin"],
+])(
+  "uses the selected %s model and verifies its own cached file",
+  async (id, file) => {
+    await nativeTranscription.transcribe(
+      audio(),
+      "ja",
+      id,
+      () => {},
+      new AbortController().signal,
+    );
+    expect(m.verify).toHaveBeenCalledWith({
+      modelId: id,
+      modelUrl: `file:///models/${file}`,
+    });
+    expect(m.transcribe).toHaveBeenCalledWith(
+      expect.objectContaining({
+        modelId: id,
+        modelUrl: `file:///models/${file}`,
+        lang: "ja",
+      }),
+    );
+    expect(m.download).not.toHaveBeenCalled();
+  },
+);
+it("fails low-memory capacity checks before downloading or running a model", async () => {
+  m.valid = false;
+  m.capacity.mockRejectedValue(Error("Not enough available memory"));
+  await expect(
+    nativeTranscription.transcribe(
+      audio(),
+      "ja",
+      "native-medium",
+      () => {},
+      new AbortController().signal,
+    ),
+  ).rejects.toThrow(/memory/);
+  expect(m.download).not.toHaveBeenCalled();
+  expect(m.transcribe).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["native-small", "ggml-small-q5_1.bin"],
+  ["native-medium", "ggml-medium-q5_0.bin"],
+  ["native-turbo", "ggml-large-v3-turbo-q5_0.bin"],
+])("downloads immutable weights for %s and verifies before inference", async (id, file) => {
+  m.verify.mockResolvedValueOnce({valid:false}).mockResolvedValue({valid:true});
+  m.download.mockResolvedValue({});
+  await nativeTranscription.transcribe(audio(), "ja", id, () => {}, new AbortController().signal);
+  expect(m.capacity).toHaveBeenCalledWith({modelId:id,download:true});
+  expect(m.download).toHaveBeenCalledWith(expect.objectContaining({
+    url:`https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/${file}`,
+  }));
+  expect(m.verify).toHaveBeenLastCalledWith({modelId:id,modelUrl:expect.stringMatching(/\.partial$/)});
+  expect(m.transcribe).toHaveBeenCalledWith(expect.objectContaining({modelId:id,modelUrl:`file:///models/${file}`}));
 });

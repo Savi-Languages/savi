@@ -10,6 +10,12 @@ final class InputTests: XCTestCase {
       guard case TranscriptionFailure.invalidAudio = error else { return XCTFail("Unexpected error") }
     }
   }
+  func testInsufficientModelResources() throws {
+    XCTAssertThrowsError(try ModelVerification.spec("../../model"))
+    XCTAssertThrowsError(try ModelVerification.requireCapacity("native-medium", memory: 1024, disk: .max, download: false))
+    XCTAssertThrowsError(try ModelVerification.requireCapacity("native-small", memory: .max, disk: 1024, download: true))
+    XCTAssertNoThrow(try ModelVerification.requireCapacity("native-small", memory: .max, disk: 0, download: false))
+  }
   func testCorruptModelIsRejected() throws {
     let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: file) }

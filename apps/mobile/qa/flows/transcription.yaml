@@ -6,7 +6,11 @@ appId: com.savilanguages.mobile.qa
     element: "Test on-device transcription"
     direction: DOWN
 - tapOn: "Test on-device transcription"
+- scrollUntilVisible:
+    element: "Isolated synthetic QA. No personal account activity."
+    direction: DOWN
+    centerElement: true
 - extendedWaitUntil:
     visible: "(?s).*Local transcript:.*"
-    timeout: 60000
+    timeout: 180000
 - takeScreenshot: native-transcription

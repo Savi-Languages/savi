@@ -409,6 +409,8 @@ configureRecapHost({
  }
 });
 function NativeChecks() {
+  const [speechModelId,setSpeechModelId]=useState("native-tiny");
+  const [speechLang,setSpeechLang]=useState<"en"|"ja">("en");
   const [captureCheck,setCaptureCheck]=useState("");
   async function checkCaptureOwner(){
     try{
@@ -640,6 +642,8 @@ function NativeChecks() {
   return (
     <div className="p-3 space-y-3 native-checks">
       <h1>Native verification</h1>
+      <label className="block">QA speech model<select className="block min-h-11 w-full" value={speechModelId} onChange={e=>setSpeechModelId(e.target.value)}>{nativeTranscription.models.map(m=><option key={m.id} value={m.id}>{m.label}</option>)}</select></label>
+      <label className="block">QA speech language<select className="block min-h-11 w-full" value={speechLang} onChange={e=>setSpeechLang(e.target.value as "en"|"ja")}><option value="en">English</option><option value="ja">Japanese</option></select></label>
       <button onClick={()=>void(async()=>{
         const blob=await(await fetch(modernAnkiCollectionUrl)).blob();
         await nativeFileExport({filename:'Savi-QA-collection.colpkg',mime:'application/octet-stream',blob});
@@ -671,28 +675,28 @@ function NativeChecks() {
       <button onClick={()=>void(async()=>{
         setBlobStatus("Transcribing original QA speech locally…");
         const {readingClip}=await import('../../../packages/ui/src/lib/readingLocalTools');
-        const blob=await(await fetch('/qa-audio.m4a')).blob();
+        const blob=await(await fetch(speechLang==='ja'?'/qa-speech-ja.m4a':'/qa-audio.m4a')).blob();
         const data=await readingClip(blob,0,10000);
         await Filesystem.writeFile({path:'transcription-qa.wav',directory:Directory.Cache,data});
         const file=new File([Uint8Array.from(atob(data),c=>c.charCodeAt(0))],'original-speech.wav',{type:'audio/wav'});
-        const result=await nativeTranscription.transcribe(file,'en','native-tiny',setBlobStatus,new AbortController().signal);
-        setBlobStatus('Local transcript: '+result.sentences.map(s=>s.text).join(' '));
+        const result=await nativeTranscription.transcribe(file,speechLang,speechModelId,setBlobStatus,new AbortController().signal);
+        setBlobStatus('Local transcript: ['+speechModelId+'] ['+speechLang+'] '+result.sentences.map(s=>s.text).join(' '));
       })().catch(e=>setBlobStatus(String(e)))}>Test on-device transcription</button>
       <button onClick={()=>void(async()=>{
         const {ReadingRepository}=await import('../../../packages/ui/src/lib/readingRepository');
         const {readingClip}=await import('../../../packages/ui/src/lib/readingLocalTools');
-        const data=await readingClip(await(await fetch('/qa-audio.m4a')).blob(),0,10000);
+        const data=await readingClip(await(await fetch(speechLang==='ja'?'/qa-speech-ja.m4a':'/qa-audio.m4a')).blob(),0,10000);
         const repository=new ReadingRepository(`${location.origin}|dev:reading-qa`);
-        await repository.cache.put(`account:${repository.scope}:import-draft`,{text:null,audio:{name:'Original English speech.wav',type:'audio/wav',bytes:Uint8Array.from(atob(data),c=>c.charCodeAt(0)).buffer},title:'Original speech transcription',author:'Savi QA',model:'native-tiny',align:false});
+        await repository.cache.put(`account:${repository.scope}:import-draft`,{text:null,audio:{name:`Original ${speechLang} speech.wav`,type:'audio/wav',bytes:Uint8Array.from(atob(data),c=>c.charCodeAt(0)).buffer},title:'Original speech transcription',author:'Savi QA',model:speechModelId,align:false});
         const {setAppLang}=await import('../../../packages/ui/src/lib/appLang');
-        setAppLang('en');
-        setBlobStatus('Transcription import prepared. Open Reading, choose English, then Add a book.');
+        setAppLang(speechLang);
+        setBlobStatus('Transcription import prepared. Open Reading, then Add a book.');
       })().catch(e=>setBlobStatus(String(e)))}>Prepare transcription import</button>
       <button onClick={()=>void(async()=>{
         const blob=await(await fetch('/qa-audio.m4a')).blob();
         const controller=new AbortController();let timer:ReturnType<typeof setTimeout>|undefined;let inferenceStart=0;
         try {
-          await nativeTranscription.transcribe(new File([blob],'cancel-original.m4a',{type:blob.type}),'en','native-tiny',status=>{
+          await nativeTranscription.transcribe(new File([blob],'cancel-original.m4a',{type:blob.type}),'en',speechModelId,status=>{
             setBlobStatus(status);
             if(status.startsWith('Transcribing on this device')){inferenceStart=performance.now();timer=setTimeout(()=>controller.abort(),250);}
           },controller.signal);

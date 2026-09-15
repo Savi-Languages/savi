@@ -1,0 +1,24 @@
+appId: com.savilanguages.mobile.qa
+env:
+  MODEL_LABEL: "Small.*"
+  MODEL_ID: "native-small"
+---
+- launchApp
+- tapOn: "native"
+- tapOn: "English"
+- tapOn: "Japanese"
+- tapOn: "Tiny.*"
+- tapOn: "${MODEL_LABEL}"
+- scrollUntilVisible:
+    element: "Test on-device transcription"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Test on-device transcription"
+- scrollUntilVisible:
+    element: "Isolated synthetic QA. No personal account activity."
+    direction: DOWN
+    centerElement: true
+- extendedWaitUntil:
+    visible: "(?s).*Local transcript:.*${MODEL_ID}.*公園.*"
+    timeout: 600000
+- takeScreenshot: native-japanese-${MODEL_ID}

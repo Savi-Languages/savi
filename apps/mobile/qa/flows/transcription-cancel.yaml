@@ -6,6 +6,10 @@ appId: com.savilanguages.mobile.qa
     element: "Test native transcription cancellation"
     direction: DOWN
 - tapOn: "Test native transcription cancellation"
+- scrollUntilVisible:
+    element: "Isolated synthetic QA. No personal account activity."
+    direction: DOWN
+    centerElement: true
 - extendedWaitUntil:
     visible: "PASS: native transcription cancelled"
     timeout: 25000
