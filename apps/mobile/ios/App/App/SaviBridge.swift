@@ -13,6 +13,7 @@ class SaviBridge: CAPBridgeViewController {
     bridge?.registerPluginInstance(SaviMedia())
     bridge?.registerPluginInstance(SaviSpeech())
     bridge?.registerPluginInstance(SaviLocalTranscription())
+    bridge?.registerPluginInstance(SaviCapture())
     // Native AVPlayer owns audio in the foreground and background.
     try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
     try? AVAudioSession.sharedInstance().setActive(true)
@@ -209,10 +210,11 @@ class SaviBridge: CAPBridgeViewController {
     }
     remote.togglePlayPauseCommand.addTarget { [weak self] _ in
       guard let self,self.ready else {return .commandFailed}
-      if (self.player?.rate ?? 0)>0 {self.player?.pause()} else {self.player?.rate=self.speed}
+      if (self.player?.rate ?? 0)>0 {self.player?.pause()} else {do {try SaviCapture.beforePlayback()} catch {return .commandFailed};self.player?.rate=self.speed}
       self.publish();return .success
     }
     MPRemoteCommandCenter.shared().playCommand.addTarget { [weak self] _ in
+      do {try SaviCapture.beforePlayback()} catch {return .commandFailed}
       self?.player?.rate = self?.speed ?? 1
       self?.publish()
       return .success
@@ -337,13 +339,13 @@ class SaviBridge: CAPBridgeViewController {
       call.resolve()
     }
   }
-  private func run(_ call: CAPPluginCall, _ action: @escaping () -> Void) {
+  private func run(_ call: CAPPluginCall, _ action: @escaping () throws -> Void) {
     DispatchQueue.main.async {
       guard call.getString("id") == self.id else {
         call.resolve()
         return
       }
-      action()
+      do { try action() } catch { call.reject(error.localizedDescription); return }
       self.publish()
       call.resolve()
     }
@@ -374,6 +376,7 @@ class SaviBridge: CAPBridgeViewController {
   @objc func previous(_ call:CAPPluginCall) {run(call){self.navigate(false)}}
   @objc func play(_ call: CAPPluginCall) {
     run(call) {
+      try SaviCapture.beforePlayback()
       try? AVAudioSession.sharedInstance().setActive(true)
       self.ended = false
       self.player?.rate = self.speed
@@ -501,6 +504,8 @@ class SaviBridge: CAPBridgeViewController {
  public let identifier="SaviSpeech"
  public let jsName="SaviSpeech"
  public let pluginMethods:[CAPPluginMethod]=["voices","speak","stop"].map{CAPPluginMethod(name:$0,returnType:CAPPluginReturnPromise)}
+ private static weak var active:SaviSpeech?
+ static func pauseForCapture(){active?.cancel()}
  private let synth=AVSpeechSynthesizer()
  private var pending:CAPPluginCall?
  private var current:AVSpeechUtterance?
@@ -519,6 +524,8 @@ class SaviBridge: CAPBridgeViewController {
    let voices=AVSpeechSynthesisVoice.speechVoices()
    let voice=voices.first{$0.language.caseInsensitiveCompare(lang) == .orderedSame} ?? voices.first{$0.language.split(separator:"-").first?.lowercased()==lang.split(separator:"-").first?.lowercased()}
    guard let voice else {call.reject("No installed voice for this language");return}
+   do {try SaviCapture.beforePlayback()} catch {call.reject(error.localizedDescription);return}
+   Self.active=self
    cancel();SaviPlayback.pauseForSpeech();synth.delegate=self
    try? AVAudioSession.sharedInstance().setActive(true)
    let utterance=AVSpeechUtterance(string:text);utterance.voice=voice

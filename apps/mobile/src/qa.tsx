@@ -408,12 +408,16 @@ configureRecapHost({
   } finally {await source.dispose();URL.revokeObjectURL(blobUrl);}
  }
 });
-function NativeChecks() {
-  const [speechModelId,setSpeechModelId]=useState("native-tiny");
-  const [speechLang,setSpeechLang]=useState<"en"|"ja">("en");
-  // Japanese fixture is 3.716s; leave a small margin for decoder rounding.
-  const speechClipEndMs=speechLang==="ja"?3700:10000;
+function CaptureChecks(){
   const [captureCheck,setCaptureCheck]=useState("");
+  async function iosRecordingFixture(){
+    try {
+      setCaptureCheck("Preparing original local recording fixture");
+      const plugin=registerPlugin<{qaFixture(input:{owner:string}):Promise<{durationMs:number}>}>("SaviCapture");
+      const result=await plugin.qaFixture({owner:"dev:mobile-qa"});
+      setCaptureCheck(`PASS: original local recording fixture · ${result.durationMs}ms · not a cross-app capture test`);
+    } catch(e){setCaptureCheck("FAIL: "+String(e))}
+  }
   async function startSegmentCapture(){
     try {
       setCaptureCheck("Opening consent for 10-second fixture parts");
@@ -468,6 +472,13 @@ function NativeChecks() {
     finally{await capture.selectOwner({owner:"dev:mobile-qa"})}
   }
 
+  return <section className="p-3 space-y-3 native-checks"><p role="status">{captureCheck}</p><button onClick={()=>setAppLang("en")}>Prepare device capture QA</button>{Capacitor.getPlatform()==="ios"?<button onClick={()=>void iosRecordingFixture()}>Prepare iOS local recording fixture</button>:<button onClick={()=>void startSegmentCapture()}>Start 10-second capture parts</button>}<button onClick={()=>void checkCaptureSegments()}>Verify capture parts</button><NativeCapturePanel owner="dev:mobile-qa"/><button onClick={()=>void checkCaptureOwner()}>Check capture account isolation</button></section>;
+}
+function NativeChecks() {
+  const [speechModelId,setSpeechModelId]=useState("native-tiny");
+  const [speechLang,setSpeechLang]=useState<"en"|"ja">("en");
+  // Japanese fixture is 3.716s; leave a small margin for decoder rounding.
+  const speechClipEndMs=speechLang==="ja"?3700:10000;
   const [status, setStatus] = useState("");
   const [blobStatus, setBlobStatus] = useState("");
   async function testBlob() {
@@ -690,7 +701,7 @@ function NativeChecks() {
         if(status.state!=='ready')throw Error(status.note??'Import failed');
         setBlobStatus(`PASS: ${status.entries} imported Anki evidence entries saved only to QA memory`);
       })().catch(e=>setBlobStatus(String(e)))}>Import Anki evidence</button>}
-      {captureAvailable&&<><button onClick={()=>setAppLang("en")}>Prepare device capture QA</button><button onClick={()=>void startSegmentCapture()}>Start 10-second capture parts</button><button onClick={()=>void checkCaptureSegments()}>Verify capture parts</button><NativeCapturePanel owner="dev:mobile-qa"/><button onClick={()=>void checkCaptureOwner()}>Check capture account isolation</button><p role="status">{captureCheck}</p></>}
+      {captureAvailable&&<CaptureChecks/>}
       <button onClick={()=>{location.href='/?readingQA=1&expression=1&studyOffline=1'}}>Open offline dictionary QA</button>
       <button onClick={() => void testBlob()}>Test imported audio</button>
       <button onClick={() => void testFragmented()}>Test fragmented capture</button>
@@ -900,14 +911,14 @@ function QAShell() {
         >
           reading
         </button>
-        {["review", "native", "import", "targets", "player", "SRS"].map((t) => (
+        {["review", "native", "capture", "import", "targets", "player", "SRS"].map((t) => (
           <button key={t} onClick={() => setTab(t)}>
             {t}
           </button>
         ))}
       </div>
       <AppShell route={{ page: "review" }}>
-        {tab === "SRS" ? <ReviewView embedded/> : tab === "player" ? <PlayerSample/> : tab === "native" ? (
+        {tab === "capture" ? <CaptureChecks/> : tab === "SRS" ? <ReviewView embedded/> : tab === "player" ? <PlayerSample/> : tab === "native" ? (
           <NativeChecks />
         ) : tab === "import" ? (
           <div className="p-3">

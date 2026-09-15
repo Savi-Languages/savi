@@ -114,7 +114,7 @@ function AccountApp({
     <NativeAnkiImportDialog owner={owner}/>
     <SaviApp
       mobile
-      mobileCapture={captureAvailable?<NativeCapturePanel owner={owner}/>:undefined}
+      mobileCapture={captureAvailable?<NativeCapturePanel key={owner} owner={owner}/>:undefined}
       onSignOut={signOut}
       openExternal={(url) => void Browser.open({ url })}
     />

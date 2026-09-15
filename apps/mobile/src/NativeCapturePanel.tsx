@@ -7,12 +7,14 @@ import { navigate } from "../../../packages/ui/src/lib/navigation";
 import {
   capture,
   captureFile,
+  capturePlatform,
   type CaptureEntry,
   type CaptureStatus,
 } from "./nativeCapture";
 const time = (ms: number) =>
   `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
 export default function NativeCapturePanel({ owner }: { owner: string }) {
+  const ios = capturePlatform === "ios";
   const [open, setOpen] = useState(false),
     [state, setState] = useState<CaptureStatus | null>(null),
     [error, setError] = useState(""),
@@ -68,7 +70,7 @@ export default function NativeCapturePanel({ owner }: { owner: string }) {
     <section className="native-capture-section">
       <h2>Device audio</h2>
       <p>
-        Record permitted playback on this Android device, then review a local
+        Record permitted playback on this device, then review a local
         transcript.
       </p>
       <button onClick={() => setOpen(true)}>
@@ -79,19 +81,20 @@ export default function NativeCapturePanel({ owner }: { owner: string }) {
       {open && !review && (
         <ReadingDialog title="Device audio" onClose={() => setOpen(false)}>
           <p>
-            Start here, approve Android’s prompt, then switch to the app you
+            Start here, approve {ios ? "iOS’s broadcast prompt" : "Android’s prompt"}, then switch to the app you
             want to listen to. Only audio is saved; no screen video or
             microphone audio is recorded.
           </p>
           <p className="reading-small">
             Recordings stay on this device. Record for up to four hours,
             saved as ten-minute parts that you can review separately. Some apps block audio capture; Savi’s own playback is
-            excluded. Allow notifications for a Stop control in the notification
-            tray, or return here to stop.
+            excluded. {ios
+              ? "Starting Savi playback stops recording. Stop from iOS’s broadcast indicator or return here to stop. iOS asks for broadcast permission; screen video is discarded."
+              : "Allow notifications for a Stop control in the notification tray, or return here to stop."}
           </p>
           {state && !state.supported ? (
             <p>
-              Device audio recording needs Android 10 or later. You can still
+              {ios ? "Device audio recording is unavailable in this installation." : "Device audio recording needs Android 10 or later."} You can still
               import audio files in Reading.
             </p>
           ) : state?.recording ? (
@@ -107,13 +110,18 @@ export default function NativeCapturePanel({ owner }: { owner: string }) {
                 Stop recording
               </button>
             </>
+          ) : ios && state?.requesting ? (
+            <>
+              <p role="status">Waiting for {ios ? "iOS broadcast" : "Android recording"} consent…</p>
+              <button disabled={busy} onClick={() => void action(() => capture.stop({ owner }))}>Cancel recording request</button>
+            </>
           ) : (
             <button
               className="reading-primary"
               disabled={!state || busy || state.requesting}
               onClick={() => void action(() => capture.start({ owner }))}
             >
-              {busy ? "Opening Android consent…" : "Start recording"}
+              {busy ? `Opening ${ios ? "iOS" : "Android"} consent…` : "Start recording"}
             </button>
           )}
           {(error || state?.error) && (
