@@ -11,7 +11,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class CaptureService extends Service {
   static volatile CaptureService instance;
   static volatile String pendingOwner, desiredOwner="", failureOwner="", lastFailure="";
-  volatile String owner="", id="", error="";
+  volatile String owner="", error="";
+  private volatile CaptureSegments segments;
   volatile long durationMs;
   private final AtomicBoolean stopping=new AtomicBoolean(false);
   private volatile AudioRecord recorder;
@@ -37,10 +38,15 @@ public class CaptureService extends Service {
       PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
       Notification notification=new Notification.Builder(this,"savi-capture")
         .setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("Savi is recording device audio")
-        .setContentText("Audio stays on this device · maximum 10 minutes")
+        .setContentText("Audio stays on this device · 10-minute parts · up to 4 hours")
         .setContentIntent(open).setOngoing(true).addAction(new Notification.Action.Builder(null,"Stop recording",stop).build()).build();
       startForeground(4032,notification,android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
-      store=new CaptureStore(getFilesDir(),owner);id=store.create();
+      store=new CaptureStore(getFilesDir(),owner);
+      int partBytes=CaptureStore.MAX_BYTES;
+      // Accelerated rollover is available only in the isolated fixture bundle.
+      int qaSeconds=intent.getIntExtra("qaPartSeconds",0);
+      if(getPackageName().endsWith(".qa")&&qaSeconds>=2&&qaSeconds<=60)partBytes=qaSeconds*16000*2;
+      segments=new CaptureSegments(store,partBytes,CaptureSegments.SESSION_BYTES);
       Intent consent=Build.VERSION.SDK_INT>=33?intent.getParcelableExtra("consent",Intent.class):intent.getParcelableExtra("consent");
       projection=getSystemService(MediaProjectionManager.class).getMediaProjection(Activity.RESULT_OK,consent);
       projection.registerCallback(new MediaProjection.Callback(){@Override public void onStop(){stopCapture();}},main);
@@ -58,34 +64,32 @@ public class CaptureService extends Service {
         .setBufferSizeInBytes(Math.max(buffer,32000)).setAudioPlaybackCaptureConfig(capture.build()).build();
       if(recorder.getState()!=AudioRecord.STATE_INITIALIZED)throw new Exception("Device audio recording is unavailable");
       recorder.startRecording();
-      main.postDelayed(deadline,10*60*1000L);
+      main.postDelayed(deadline,CaptureSegments.SESSION_MS);
       new Thread(this::record,"savi-device-capture").start();
     }catch(Exception failure){error="Recording could not start. Check audio permission and try again.";finishFailure();}
     return START_NOT_STICKY;
   }
+  String activeId(){CaptureSegments current=segments;return current==null?"":current.currentId();}
   private void record(){
-    CaptureWavWriter writer=null;boolean audible=false;
     try {
-      writer=new CaptureWavWriter(store.audio(id),CaptureStore.MAX_BYTES);
       short[] samples=new short[4096];
-      while(!stopping.get()&&!writer.full()){
+      while(!stopping.get()&&!segments.full()){
         int n=recorder.read(samples,0,samples.length,AudioRecord.READ_BLOCKING);
         if(n<0){if(stopping.get())break;throw new Exception("Device audio stopped unexpectedly");}
-        if(n>0){writer.write(samples,n);durationMs=writer.durationMs();}
+        if(n>0){segments.write(samples,n);durationMs=segments.durationMs();}
         else Thread.sleep(10);
       }
-      audible=writer.hasAudibleAudio();writer.finish();
-    }catch(Exception failure){error="Recording was interrupted. Check available device storage and try again.";}
+    }catch(Exception failure){error="Recording was interrupted. Completed parts are saved. Check available device storage and try again.";}
     finally {
       stopping.set(true);
-      if(writer!=null)try{writer.finish();}catch(Exception ignored){}
-      try{store.finish(id,durationMs,audible,error);}catch(Exception failure){error="Recording details could not be saved. Check device storage.";}
+      durationMs=segments.durationMs();
+      try{segments.finish(error);}catch(Exception failure){error="Recording details could not be saved. Check device storage.";}
       main.post(this::release);
     }
   }
   void stopCapture(){stopping.set(true);AudioRecord current=recorder;if(current!=null)try{current.stop();}catch(IllegalStateException ignored){}}
   private void finishFailure(){
-    if(store!=null&&!id.isEmpty())try{store.finish(id,durationMs,false,error);}catch(Exception ignored){}
+    if(segments!=null)try{segments.finish(error);}catch(Exception ignored){}
     release();
   }
   private void release(){

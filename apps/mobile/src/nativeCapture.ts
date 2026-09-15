@@ -1,6 +1,8 @@
 import { Capacitor, registerPlugin } from "@capacitor/core";
 export interface CaptureEntry {
   id: string;
+  sessionId?: string;
+  partNumber?: number;
   state: "recording" | "ready" | "silent" | "interrupted" | "error";
   createdAt: number;
   durationMs: number;
@@ -28,6 +30,7 @@ export async function captureFile(
   owner: string,
   id: string,
   signal: AbortSignal,
+  partNumber?: number,
 ): Promise<File> {
   const { url } = await capture.audio({ owner, id });
   signal.throwIfAborted();
@@ -37,5 +40,5 @@ export async function captureFile(
   signal.throwIfAborted();
   if (bytes.byteLength <= 44 || bytes.byteLength > 19_200_044)
     throw Error("This recording has no usable audio");
-  return new File([bytes], "Device recording.wav", { type: "audio/wav" });
+  return new File([bytes], partNumber ? `Device recording - Part ${partNumber}.wav` : "Device recording.wav", { type: "audio/wav" });
 }

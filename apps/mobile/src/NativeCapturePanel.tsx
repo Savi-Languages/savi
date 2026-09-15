@@ -60,7 +60,7 @@ export default function NativeCapturePanel({ owner }: { owner: string }) {
     await action(async () => {
       const abort = new AbortController();
       controller.current = abort;
-      const file = await captureFile(owner, entry.id, abort.signal);
+      const file = await captureFile(owner, entry.id, abort.signal, entry.partNumber);
       if (alive.current) setReview({ id: entry.id, file });
     });
   }
@@ -84,8 +84,8 @@ export default function NativeCapturePanel({ owner }: { owner: string }) {
             microphone audio is recorded.
           </p>
           <p className="reading-small">
-            Recordings stay on this device. Each recording stops after 10
-            minutes. Some apps block audio capture; Savi’s own playback is
+            Recordings stay on this device. Record for up to four hours,
+            saved as ten-minute parts that you can review separately. Some apps block audio capture; Savi’s own playback is
             excluded. Allow notifications for a Stop control in the notification
             tray, or return here to stop.
           </p>
@@ -123,7 +123,7 @@ export default function NativeCapturePanel({ owner }: { owner: string }) {
           {!state?.entries.length && <p>No recordings yet.</p>}
           {state?.entries.map((entry) => (
             <article className="native-capture-entry" key={entry.id}>
-              <strong>{new Date(entry.createdAt).toLocaleString()}</strong>
+              <strong>{new Date(entry.createdAt).toLocaleString()}{entry.partNumber ? ` · Part ${entry.partNumber}` : ""}</strong>
               <p>
                 {entry.state === "recording"
                   ? "Recording"
