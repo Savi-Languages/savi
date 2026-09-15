@@ -23,6 +23,15 @@ in `.test-runtime/mobile-parity-evidence/072-capture`. This is accelerated emula
 acceptance, not a physical four-hour endurance test. iOS cross-app capture and
 automatic whole-session transcription remain open.
 
+Final 0.72.0 acceptance: the complete `capture-segments.yaml` Android Maestro
+flow passed consent, audible playback, rollover, Stop, process restart and native
+file verification. Restart also avoids Android WebView's stale post-dialog
+accessibility tree. Normal/QA builds and the signed development IPA use source
+`91aec94d`; strict device signature and absence of QA fixtures in normal artifacts
+were verified. Both normal apps were installed in place with the signed-in
+15-show libraries retained. No personal recording, transcript save, provisioning,
+store publication or desktop-daemon restart was performed.
+
 ## Download deletion — 0.71.1
 
 Both native Maestro flows downloaded the original fixture, rejected a simulated
