@@ -1295,6 +1295,16 @@ pub fn finish_session(
     // Append the take to the durable episode store (keyed by the STABLE
     // episode id, so a re-watch resumes the same store), then rebuild the
     // condensed deliverable from every enabled take.
+    //
+    // Everything from here down is ONE read-modify-write of the store, and it
+    // is held under the store's lock because a second finish of the same
+    // episode is routine, not exotic: the extension's service worker gets torn
+    // down, restarts, finds its session gone, resumes this same working
+    // directory and finishes again — while this finish is still condensing.
+    // Without the lock the two interleave and one of the takes is dropped from
+    // `take_order`, orphaning its audio. See `episode_store::store_lock`.
+    let lock = crate::episode_store::store_lock(&session.capture_id);
+    let _serialized = lock.lock();
     let mut store = EpisodeStore::open_or_create(
         library_dir,
         &session.episode_id,

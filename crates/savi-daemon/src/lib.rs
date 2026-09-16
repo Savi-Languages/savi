@@ -1676,8 +1676,16 @@ async fn post_take_import(
     let source_md5 = body.source_md5.clone();
 
     let mut store = store;
+    let lock_key = store.capture_id().to_string();
     let (take_id, covered) = tokio::task::spawn_blocking(
         move || -> Result<(String, Vec<(i64, i64)>), capture::CaptureError> {
+            // Appending the imported take and rebuilding is one read-modify-
+            // write of the store, so it takes the store's lock like a finish
+            // does — the 409 above only rules out a capture session that is
+            // still OPEN, and a finish outlives its session by the length of a
+            // condense. See `episode_store::store_lock`.
+            let lock = episode_store::store_lock(&lock_key);
+            let _serialized = lock.lock();
             let scratch = library.join(format!(".import-{}", uuid::Uuid::new_v4()));
             std::fs::create_dir_all(&scratch)?;
             let result = (|| {
@@ -3573,19 +3581,22 @@ async fn post_select_takes(
     Path(id): Path<String>,
     Json(body): Json<SelectTakesBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let mut store = find_store(&state, &id)?;
-    if let Some(order) = body.order {
-        store.set_order(order)?;
-    }
-    if let Some(enabled) = body.enabled {
-        for (take_id, on) in enabled {
-            store.set_enabled(&take_id, on)?;
+    let store = find_store(&state, &id)?;
+    mutate_and_rebuild(store, state.config.library_dir.clone(), move |store| {
+        if let Some(order) = body.order {
+            store.set_order(order)?;
         }
-    }
-    if !store.takes()?.iter().any(|t| t.enabled) {
-        return Err(ApiError::bad_request("at least one take must stay enabled"));
-    }
-    rebuild_and_report(store, state.config.library_dir.clone()).await
+        if let Some(enabled) = body.enabled {
+            for (take_id, on) in enabled {
+                store.set_enabled(&take_id, on)?;
+            }
+        }
+        if !store.takes()?.iter().any(|t| t.enabled) {
+            return Err(ApiError::bad_request("at least one take must stay enabled"));
+        }
+        Ok(())
+    })
+    .await
 }
 
 /// Delete a take, then rebuild. Refuses to remove the only take, or the last
@@ -3597,28 +3608,54 @@ async fn delete_take(
     if !valid_take_id(&take_id) {
         return Err(ApiError::bad_request("invalid take id"));
     }
-    let mut store = find_store(&state, &id)?;
-    let remaining: Vec<_> =
-        store.takes()?.into_iter().filter(|t| t.take_id != take_id).collect();
-    if remaining.is_empty() {
-        return Err(ApiError::bad_request("can't delete the only take"));
-    }
-    if !remaining.iter().any(|t| t.enabled) {
-        return Err(ApiError::bad_request("enable another take before deleting the last enabled one"));
-    }
-    store.delete_take(&take_id)?;
-    rebuild_and_report(store, state.config.library_dir.clone()).await
+    let store = find_store(&state, &id)?;
+    mutate_and_rebuild(store, state.config.library_dir.clone(), move |store| {
+        // Counted from the record as re-read under the lock, not from the one
+        // the handler saw: a finish that landed in between adds a take, and
+        // "this is the only one" must not be decided from a stale list.
+        let remaining: Vec<_> =
+            store.takes()?.into_iter().filter(|t| t.take_id != take_id).collect();
+        if remaining.is_empty() {
+            return Err(ApiError::bad_request("can't delete the only take"));
+        }
+        if !remaining.iter().any(|t| t.enabled) {
+            return Err(ApiError::bad_request(
+                "enable another take before deleting the last enabled one",
+            ));
+        }
+        store.delete_take(&take_id)?;
+        Ok(())
+    })
+    .await
 }
 
-/// Run [`episode_store::rebuild_deliverable`] off the request thread and
-/// report the resulting line/duration counts.
-async fn rebuild_and_report(
+/// Apply a dashboard edit to a take store and rebuild the deliverable — off
+/// the request thread, and both under the store's lock.
+///
+/// `store` is used only to address the store; the record `mutate` sees is
+/// RE-READ from disk once the lock is held. That matters because a finish of
+/// the same episode can land between the handler's `find_store` and this
+/// call — a finish runs detached and outlives its capture session by the
+/// length of a condense — and a reorder written from the earlier snapshot
+/// would drop the take it appended. See [`episode_store::store_lock`].
+async fn mutate_and_rebuild(
     store: episode_store::EpisodeStore,
     library: PathBuf,
+    mutate: impl FnOnce(&mut episode_store::EpisodeStore) -> Result<(), ApiError> + Send + 'static,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let out = tokio::task::spawn_blocking(move || episode_store::rebuild_deliverable(&store, &library))
-        .await
-        .map_err(|e| ApiError::internal(format!("rebuild task: {e}")))??;
+    let capture_id = store.capture_id().to_string();
+    let out = tokio::task::spawn_blocking(
+        move || -> Result<condense::CondenseOutput, ApiError> {
+            let lock = episode_store::store_lock(&capture_id);
+            let _serialized = lock.lock();
+            let mut store = episode_store::EpisodeStore::open(&library, &capture_id)?
+                .ok_or_else(|| ApiError::not_found(format!("no take store for '{capture_id}'")))?;
+            mutate(&mut store)?;
+            Ok(episode_store::rebuild_deliverable(&store, &library)?)
+        },
+    )
+    .await
+    .map_err(|e| ApiError::internal(format!("rebuild task: {e}")))??;
     Ok(Json(serde_json::json!({
         "ok": true,
         "totalLines": out.total_lines,
