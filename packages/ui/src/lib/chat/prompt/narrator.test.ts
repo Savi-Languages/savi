@@ -83,6 +83,7 @@ describe("repairNarration", () => {
     enter: [],
     present: null,
     meanwhile: {},
+    focus: {},
     goal: "open" as const,
   });
 
@@ -264,5 +265,53 @@ describe("meanwhile", () => {
   });
   it("is empty when absent", () => {
     expect(parseNarratorReply(JSON.stringify({ narration: "", speakers: [], goal: "open" }), cast)!.meanwhile).toEqual({});
+  });
+});
+
+describe("focus", () => {
+  const cast = [{ id: "jorge", name: "Jorge" }, { id: "maria", name: "María" }];
+  const register = ["riesgo", "medida", "cubrir"];
+
+  it("is one register word per named speaker", () => {
+    const out = parseNarratorReply(
+      JSON.stringify({ narration: "", speakers: ["jorge"], focus: { jorge: "Medida" }, goal: "open" }),
+      cast,
+      register,
+    )!;
+    expect(out.focus).toEqual({ jorge: "medida" });
+  });
+
+  it("drops a word outside the register, and a speaker who was not named", () => {
+    const out = parseNarratorReply(
+      JSON.stringify({ narration: "", speakers: ["jorge"], focus: { jorge: "tubería", maria: "riesgo" }, goal: "open" }),
+      cast,
+      register,
+    )!;
+    expect(out.focus).toEqual({});
+  });
+
+  it("is empty when absent", () => {
+    expect(parseNarratorReply(JSON.stringify({ narration: "", speakers: ["jorge"], goal: "open" }), cast, register)!.focus).toEqual({});
+  });
+});
+
+describe("who the player is answering", () => {
+  const base = {
+    brief,
+    targetLangName: "Spanish",
+    narrationLangName: "English",
+    transcript: [],
+    present: brief.cast.map((c) => c.id),
+    intent: null,
+    remaining: [],
+  };
+  it("names the last speaker, and whether they asked something", () => {
+    const req = buildNarratorPrompt({
+      ...base,
+      act: { mode: "speech", text: "No, la del sótano" },
+      lastSpeaker: { id: brief.cast[0].id, asked: true },
+    });
+    expect(req.messages[1].content).toMatch(/Last to speak to the player: .* — who asked them something/);
+    expect(req.messages[0].content).toMatch(/A reply goes to whoever the player is answering/);
   });
 });

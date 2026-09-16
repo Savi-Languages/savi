@@ -94,6 +94,10 @@ export interface CharacterPromptInput {
    *  these says it, use that one", and a word that does not fit the line is
    *  meant to be ignored. See coverage.ts for why this stopped being three. */
   steer?: string[];
+  /** The one register word the narrator judged this moment gives this
+   *  character a reason to say. Optional; a nudge with a reason behind it,
+   *  where the register alone was thirty words and no reason. */
+  focus?: string;
 }
 
 /**
@@ -134,6 +138,9 @@ Reply with ONE JSON object and nothing else:
                A phrase, never a sentence: at most ${GESTURE_MAX_WORDS} words.
                Written in ${narrationLangName}, and never ${targetLangName} —
                not one word of it, not even a word you just said.
+               "you"/"your" in a gesture is always the PLAYER. You are
+               "his"/"her": "points at his own door", never "your door", when
+               the door is yours.
                Empty is fine and common — most beats are just a line.
 
   "when"     — "before" if you do it before speaking, "after" if after.
@@ -228,9 +235,21 @@ ${EXAMPLES}`;
   // is the whole situational vocabulary, framed as the words this person
   // would use here: a word gets used because it fit the line, not because
   // the line was bent around it.
+  //
+  // Measured on a real scene, the register alone landed one word in nine
+  // lines: "when you would naturally reach for a word" only ever swaps a
+  // synonym in, and most of these words are not synonyms for anything — they
+  // are ANGLES (`riesgo`, `medida`, `cubrir`) that the line has to be about.
+  // So: aim for one per line, and the narrator, having read the moment, names
+  // the one that fits it.
+  const rest = (input.steer ?? []).filter((w) => w !== input.focus);
   const steer =
     input.steer && input.steer.length > 0
-      ? `\n\n<vocabulary>\nWords the person you are talking to is practising. All of them belong in this situation:\n${input.steer.join(", ")}\n\nThis is your register, not a list to work through. When you would naturally reach for a word and one of these says it, use that one. Never bend a line to fit one in — a sentence that sounds like a vocabulary exercise is worse than one that uses none of them.\n</vocabulary>`
+      ? `\n\n<vocabulary>\nWords the person you are talking to is practising. All of them belong in this situation.${
+          input.focus
+            ? `\n\nThe one this moment calls for: ${input.focus}. Say what you were going to say in a way that uses it, if that is at all natural.`
+            : ""
+        }${rest.length > 0 ? `\n\nThe rest of your register: ${rest.join(", ")}` : ""}\n\nAim to use one of these in each line — choose the angle that lets you, since these are the words this situation is made of. Never bend a line to fit one in: a sentence that sounds like a vocabulary exercise is worse than one that uses none of them.\n</vocabulary>`
       : "";
 
   // ONE chronology. This was two blocks — a prose transcript and a separate

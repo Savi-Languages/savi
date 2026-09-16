@@ -19,6 +19,11 @@ export interface AiProviderSpec {
    *  savi-cloud test reads THIS file and asserts exactly that (it lives on
    *  the Rust side because that is where the constants are). */
   defaultModel: string;
+  /** What the STRONG chain — learning cards, watch review, discovery — spends
+   *  on this provider when the user names nothing (`ai.learningModel`). Only
+   *  the providers in that chain have one. The same promise as
+   *  `defaultModel`, held to `ai.rs`'s `STRONG_*_MODEL` by the same test. */
+  learningModel?: string;
   /** Models offered in the settings dropdown, best-known first.
    *
    *  A short hand-kept list, and it WILL rot — that is the nature of model
@@ -44,6 +49,7 @@ export const AI_PROVIDERS: AiProviderSpec[] = [
     models: ["claude-opus-5", "claude-sonnet-5", "claude-haiku-4-5-20251001"],
     name: "Anthropic",
     defaultModel: "claude-haiku-4-5-20251001",
+    learningModel: "claude-opus-5",
     modelHint: "claude-opus-5, claude-sonnet-5",
     keysUrl: "console.anthropic.com",
     kind: "chat",
@@ -62,6 +68,7 @@ export const AI_PROVIDERS: AiProviderSpec[] = [
     models: ["qwen/qwen-2.5-72b-instruct", "meta-llama/llama-3.3-70b-instruct", "deepseek/deepseek-chat"],
     name: "OpenRouter",
     defaultModel: "qwen/qwen-2.5-72b-instruct",
+    learningModel: "google/gemini-3.1-pro-preview",
     modelHint: "vendor/model",
     keysUrl: "openrouter.ai",
     kind: "chat",
@@ -71,6 +78,7 @@ export const AI_PROVIDERS: AiProviderSpec[] = [
     models: ["gemini-flash-latest", "gemini-pro-latest"],
     name: "Google Gemini",
     defaultModel: "gemini-flash-latest",
+    learningModel: "gemini-3.1-pro-preview",
     modelHint: "gemini-flash-latest",
     keysUrl: "aistudio.google.com",
     kind: "chat",
@@ -164,9 +172,15 @@ export function reachableProviders(keys: readonly UserApiKey[]): AiProviderSpec[
  *
  *  Model ids rot, and a dropdown that silently drops the id someone is
  *  currently using would change their model by rendering. */
-export function modelChoices(spec: AiProviderSpec, chosen: string | undefined): string[] {
+export function modelChoices(
+  spec: AiProviderSpec,
+  chosen: string | undefined,
+  /** Which default leads the list: the everyday one, or the strong chain's. */
+  lead: "default" | "learning" = "default",
+): string[] {
   const current = chosen?.trim();
-  const known = [spec.defaultModel, ...spec.models];
+  const first = lead === "learning" ? (spec.learningModel ?? spec.defaultModel) : spec.defaultModel;
+  const known = [first, spec.defaultModel, ...spec.models];
   const out = [...new Set(known)];
   if (current && !out.includes(current)) out.unshift(current);
   return out;

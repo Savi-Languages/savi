@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readModelChoices, withModel } from "./aiSettings";
+import { readAiModelSettings, readModelChoices, withModel } from "./aiSettings";
 import { AI_PROVIDERS, modelChoices, reachableProviders, findProvider } from "./aiProviders";
 import type { UserApiKey } from "./types";
 
@@ -87,5 +87,19 @@ describe("a model id typed by hand", () => {
         expect(m, `${p.id}: ${m}`).not.toContain(" ");
       }
     }
+  });
+});
+
+describe("readAiModelSettings", () => {
+  it("reads both maps, and each is empty when absent", () => {
+    expect(readAiModelSettings({ model: { anthropic: "a" }, learningModel: { anthropic: "b" } })).toEqual({
+      model: { anthropic: "a" },
+      learningModel: { anthropic: "b" },
+    });
+    expect(readAiModelSettings({ model: { anthropic: "a" } })).toEqual({
+      model: { anthropic: "a" },
+      learningModel: {},
+    });
+    expect(readAiModelSettings(undefined)).toEqual({ model: {}, learningModel: {} });
   });
 });

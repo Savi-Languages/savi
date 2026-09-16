@@ -831,3 +831,25 @@ describe("what someone did while they were away", () => {
     expect(r.beats.some((b) => b.did.includes("did something"))).toBe(false);
   });
 });
+
+describe("the focus word through a turn", () => {
+  it("reaches the character the narrator picked it for, and the diagnostic", async () => {
+    const llm = new FakeLlm()
+      .on("narrator", JSON.stringify({ narration: "", speakers: ["a"], focus: { a: "maleta" }, goal: "open" }))
+      .on("character", JSON.stringify({ say: "¿Y su maleta?", gesture: "" }));
+    const st = scene([persona("a", "A"), persona("b", "B")]);
+    const r = await resolveTurn(input(llm, st, "hola"));
+    expect(llm.promptsFor("character:a").join()).toMatch(/The one this moment calls for: maleta/);
+    expect(r.diagnostics.find((d) => d.speaker === "a")?.focus).toBe("maleta");
+  });
+
+  it("tells the narrator who spoke last and whether they asked", async () => {
+    const llm = new FakeLlm()
+      .on("narrator", JSON.stringify({ narration: "", speakers: ["a"], goal: "open" }))
+      .on("character", JSON.stringify({ say: "Sí.", gesture: "" }));
+    let st = scene([persona("a", "A"), persona("b", "B")]);
+    st = { ...st, transcript: [{ id: "q", speaker: "b", say: "¿La llave de qué?", did: "", atMs: 1 }] };
+    await resolveTurn(input(llm, st, "la del sótano"));
+    expect(llm.promptsFor("narrator").join()).toMatch(/Last to speak to the player: B \(b\) — who asked them something/);
+  });
+});

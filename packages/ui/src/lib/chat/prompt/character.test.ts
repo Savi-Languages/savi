@@ -239,3 +239,41 @@ describe("the cacheable prefix", () => {
     expect(req.messages.slice(1).every((m) => !m.cache)).toBe(true);
   });
 });
+
+describe("the focus word", () => {
+  const persona = { id: "agent", name: "Lucía", role: "agent", voice: "v", knows: "k", wants: "w" };
+  const build = (focus?: string) =>
+    buildCharacterPrompt({
+      spawn: { persona, transcript: [] },
+      targetLangName: "Spanish",
+      narrationLangName: "English",
+      input: "the player says hola",
+      steer: ["riesgo", "medida", "cubrir"],
+      focus,
+    }).messages[1].content;
+
+  it("is named ahead of the rest of the register", () => {
+    const block = build("medida").split("<vocabulary>")[1] ?? "";
+    expect(block).toMatch(/The one this moment calls for: medida/);
+    expect(block.indexOf("medida")).toBeLessThan(block.indexOf("riesgo"));
+    // Not repeated in the list below it.
+    expect(block.split("The rest of your register")[1]).not.toContain("medida");
+  });
+
+  it("asks for one word per line, where the angle allows it", () => {
+    expect(build()).toMatch(/Aim to use one of these in each line/);
+    expect(build()).not.toMatch(/The one this moment calls for/);
+  });
+
+  it("tells the character that 'your' in a gesture means the player", () => {
+    // Observed: Héctor, pointing at his own flooded door, wrote "your own
+    // apartment door".
+    const system = buildCharacterPrompt({
+      spawn: { persona, transcript: [] },
+      targetLangName: "Spanish",
+      narrationLangName: "English",
+      input: "x",
+    }).messages[0].content;
+    expect(system).toMatch(/"you"\/"your" in a gesture is always the PLAYER/);
+  });
+});

@@ -42,8 +42,11 @@ export interface NarratorPromptInput {
   present: CharacterId[];
   /** Planner beat intent for this point in the scene, if any. */
   intent?: string | null;
-  /** Target lemmas not yet surfaced. */
+  /** The register still outstanding — what characters may be nudged toward. */
   remaining: string[];
+  /** The character who last spoke to the learner, and whether they asked
+   *  something. A reply goes to whoever the learner is answering. */
+  lastSpeaker?: { id: CharacterId; asked: boolean } | null;
 }
 
 function renderScene(lines: TranscriptLine[]): string {
@@ -84,6 +87,10 @@ export function buildNarratorPrompt(input: NarratorPromptInput): LlmRequest {
     // turn. The narrator is the only thing that knows where people are, so
     // it says — and the code holds it to that: only "present" hear, only
     // "present" speak.
+    // Observed: María asked "¿La llave de qué?", the player answered her,
+    // and the narrator sent the answer to Don Carlos. The narrator is told
+    // each turn who spoke last and whether they asked something.
+    `A reply goes to whoever the player is answering. By default that is the last character who spoke to them — above all if that character asked them something — unless the player names someone else or the words are plainly for someone else. Others may add a line after, but the person addressed answers first.`,
     `You keep track of WHERE people are. Only the characters with the player hear what is said and can answer. When the player moves — up a floor, into another room, out to the street — say who goes with them and who stays; anyone who stays cannot hear the next exchange or speak in it until the story brings them back together, and when it does, say so. "present" is the list of characters with the player AFTER this turn.`,
     `People can arrive, and HOW you bring them on decides whether they can ever speak. Someone you only describe is scenery: the player can watch them and will never hear a word from them, because only the characters listed above have a voice. So anyone the scene genuinely brings on — the player is sent to another window, a neighbour comes out, the technician finally turns up — goes in "enter" with a full sheet, and from that moment they are a real person who can answer. This is for someone the story actually produces; most turns bring nobody on.`,
     languageRule(input.targetLangName, input.narrationLangName),
@@ -101,7 +108,9 @@ export function buildNarratorPrompt(input: NarratorPromptInput): LlmRequest {
   // with the rules — the cacheable prefix — rather than under the transcript.
   // The one turn-dependent clause (whether narration may be empty) moved to
   // the user message with the rest of what depends on the act.
-  const shape = `Reply as JSON: {"narration": "<one short sentence in ${input.narrationLangName}>", "speakers": ["<character id>", "..."], "present": ["<character id>", "..."], "enter": [], "goal": "open" | "succeeded" | "failed"}
+  const shape = `Reply as JSON: {"narration": "<one short sentence in ${input.narrationLangName}>", "speakers": ["<character id>", "..."], "focus": {}, "present": ["<character id>", "..."], "enter": [], "goal": "open" | "succeeded" | "failed"}
+
+"focus" — for each speaker you name, ONE word from the register that this moment gives them a natural reason to say: {"<speaker id>": "<word>"}. Read what just happened and pick the word the line was going to be about anyway; the character will try to say it that way. Leave a speaker out when nothing fits — a word forced in is worse than none.
 
 "present" is everyone with the player once this turn has happened. Usually it is the same list you were given; it changes when the player moves, or someone leaves or arrives. A speaker must be present.
 
@@ -150,9 +159,13 @@ ${cast}`;
 What has happened:
 ${renderScene(input.transcript)}
 
-The player ${describeAct(input.act)}
+The player ${describeAct(input.act)}${
+    input.lastSpeaker
+      ? `\nLast to speak to the player: ${name(input.lastSpeaker.id)} (${input.lastSpeaker.id})${input.lastSpeaker.asked ? " — who asked them something" : ""}.`
+      : ""
+  }
 
-${thisTurn}${input.intent ? `\n\nPlanned for this moment: ${input.intent}` : ""}${input.remaining.length > 0 ? `\n\nStill worth working in naturally: ${input.remaining.join(", ")}` : ""}
+${thisTurn}${input.intent ? `\n\nPlanned for this moment: ${input.intent}` : ""}${input.remaining.length > 0 ? `\n\nThe register — words the player is practising, all of which belong here: ${input.remaining.join(", ")}` : ""}
 
 Decide: what the world does in response, which characters (if any) react now, and whether the player's goal has been reached or definitively lost.`;
 
@@ -181,6 +194,10 @@ export interface NarratorReply {
   /** Who is with the learner after this turn, or `null` for "unchanged" —
    *  the narrator did not say, and silence is not everyone leaving. */
   present: CharacterId[] | null;
+  /** One register word per named speaker that this moment gives them a reason
+   *  to say. The old three-word nudge was picked blind, before the line
+   *  existed; this is picked by the one component that has read the moment. */
+  focus: Record<CharacterId, string>;
   /** What a character who is BACK with the learner did while they were away,
    *  by id. Written to that character alone — see `heardByPlayer`. Without
    *  it a character who stepped out and came back had simply been paused,
@@ -251,7 +268,13 @@ export function repairNarration(reply: NarratorReply, cast: PersonaSheet[]): Nar
  *  because the narrator matches on either. */
 export type KnownCast = readonly { id: CharacterId; name: string }[];
 
-export function parseNarratorReply(text: string, known: KnownCast): NarratorReply | null {
+export function parseNarratorReply(
+  text: string,
+  known: KnownCast,
+  /** The register the narrator was shown, so a focus word can be checked. */
+  remaining: readonly string[] = [],
+): NarratorReply | null {
+  const register = new Set(remaining.map((w) => w.toLowerCase()));
   return parseLlmJson<NarratorReply>(text, (v) => {
     const o = asRecord(v);
     if (!o) return null;
@@ -327,6 +350,17 @@ export function parseNarratorReply(text: string, known: KnownCast): NarratorRepl
         if (voiced.includes(who) && text !== "") meanwhile[who] = text;
       }
     }
-    return { narration: toSecondPerson(asText(o.narration) ?? ""), speakers, enter, present, meanwhile, goal };
+    // The focus word, per speaker: must be a real speaker and a real register
+    // word (matched case-insensitively — the register is lemmas, lowercased).
+    const focus: Record<CharacterId, string> = {};
+    const fo = asRecord(o.focus);
+    if (fo) {
+      for (const [id, v] of Object.entries(fo)) {
+        const who = alias.get(id) ?? id;
+        const word = asText(v)?.trim().toLowerCase() ?? "";
+        if (speakers.includes(who) && word !== "" && register.has(word)) focus[who] = word;
+      }
+    }
+    return { narration: toSecondPerson(asText(o.narration) ?? ""), speakers, enter, present, meanwhile, focus, goal };
   });
 }

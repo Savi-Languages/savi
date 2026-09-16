@@ -42,9 +42,6 @@ import type {
 } from "./types";
 import { NARRATOR, PLAYER } from "./types";
 
-/** How much of the lexicon the narrator is shown. See where it is used. */
-const NARRATOR_STEER = 8;
-
 export interface ScenePorts {
   llm: LlmPort;
   gloss: GlossPort;
@@ -88,6 +85,8 @@ export interface TurnDiagnostic {
   simplified: boolean;
   /** Lexicon lemmas in the line as finally spoken. Filled in by `applyTurn`. */
   hits: string[];
+  /** The one word the narrator picked for this speaker this turn, if any. */
+  focus?: string;
 }
 
 export interface TurnResult {
@@ -143,6 +142,7 @@ async function speak(
   heard: string,
   steer: string[],
   failures: { failed: boolean },
+  focus?: string,
 ): Promise<{ line: TranscriptLine; gloss: GlossWord[]; diag: TurnDiagnostic } | null> {
   const spawn = spawnBriefFor(input.state.cast, id);
   if (!spawn) return null;
@@ -154,6 +154,7 @@ async function speak(
     tooHard: false,
     simplified: false,
     hits: [],
+    ...(focus ? { focus } : {}),
   };
 
   const req = buildCharacterPrompt({
@@ -163,6 +164,7 @@ async function speak(
     narrationLangName: input.settings.narrationLangName,
     input: heard,
     steer,
+    focus,
   });
 
   let reply = await input.ports.llm.complete(req);
@@ -285,8 +287,8 @@ function defaultResponder(state: SceneState): CharacterId | null {
  *  here rather than only forbidding: the repair has somewhere to send it. See
  *  `repairNarration`.
  */
-function narrate(text: string, state: SceneState) {
-  const parsed = parseNarratorReply(text, state.brief.cast);
+function narrate(text: string, state: SceneState, register: readonly string[]) {
+  const parsed = parseNarratorReply(text, state.brief.cast, register);
   // Arrivals count as cast for the repair: if the narrator reported the line
   // of someone who walks in this turn, that line should be routed to them
   // rather than stranded in the narration.
@@ -406,11 +408,17 @@ export async function resolveTurn(
   // own words first and tops up from whatever the scene still owes, so the
   // nudge never runs dry while a word is outstanding.
   const steer = steerFor(input.state.coverage, planIndex, input.state.brief);
-  // The narrator shapes the SITUATION toward words — it cannot say them, the
-  // narration is in the learner's language — and thirty is too diffuse to
-  // shape anything toward. It gets the head of the list: this beat's own
-  // pull, then whatever is most outstanding.
-  const remaining = steer.slice(0, NARRATOR_STEER);
+  // The narrator sees the whole register, because it now picks from it: one
+  // word per speaker that THIS moment gives them a reason to say. It used to
+  // see only the head of the list, back when its only job with words was to
+  // shape the situation toward them.
+  const remaining = steer;
+  // Who the learner is answering. The last character to speak to them, and
+  // whether that line asked something — the narrator routes replies on it.
+  const lastLine = [...input.state.transcript]
+    .reverse()
+    .find((l) => l.speaker !== PLAYER && l.speaker !== NARRATOR && l.say.trim() !== "");
+  const lastSpeaker = lastLine ? { id: lastLine.speaker, asked: /[?？]\s*$/.test(lastLine.say.trim()) } : null;
   const heard = `the player ${describeAct(act)}`;
 
   const narratorReq = buildNarratorPrompt({
@@ -422,6 +430,7 @@ export async function resolveTurn(
     present: state.present,
     intent,
     remaining,
+    lastSpeaker,
   });
 
   const plan = planTurnCalls(input.state, act);
@@ -429,6 +438,7 @@ export async function resolveTurn(
   let narration = "";
   let goal: TurnResult["goal"] = "open";
   let speakers: CharacterId[] = [];
+  let focus: Record<CharacterId, string> = {};
   let fastLine: TranscriptLine | null = null;
 
   if (plan.stages[0].kind === "narrator+character") {
@@ -439,7 +449,7 @@ export async function resolveTurn(
       ports.llm.complete(narratorReq),
       speak({ ...input, state }, only, heard, steer, failures),
     ]);
-    const parsed = narrate(narratorReply.text, state);
+    const parsed = narrate(narratorReply.text, state, steer);
     narration = parsed?.narration ?? "";
     goal = parsed?.goal ?? "open";
     state = withArrivals(state, parsed?.enter ?? []);
@@ -452,10 +462,11 @@ export async function resolveTurn(
     }
   } else {
     const narratorReply = await ports.llm.complete(narratorReq);
-    const parsed = narrate(narratorReply.text, state);
+    const parsed = narrate(narratorReply.text, state, steer);
     narration = parsed?.narration ?? "";
     goal = parsed?.goal ?? "open";
     speakers = parsed?.speakers ?? [];
+    focus = parsed?.focus ?? {};
     // Before the narration is emitted, so an arrival witnesses the line that
     // brings them on rather than starting from the turn after it — and so
     // someone who just left does not.
@@ -477,11 +488,12 @@ export async function resolveTurn(
   // is asked to cover for it.
   if (!fastLine && speakers.length === 0 && narration === "") {
     const retry = await ports.llm.complete(withNarratorNudge(narratorReq));
-    const parsed = narrate(retry.text, state);
+    const parsed = narrate(retry.text, state, steer);
     if (parsed) {
       narration = parsed.narration;
       goal = parsed.goal;
       speakers = parsed.speakers;
+      focus = parsed.focus;
       state = withArrivals(state, parsed.enter);
       state = withPresent(state, parsed.present);
       offstage(parsed.meanwhile);
@@ -514,7 +526,7 @@ export async function resolveTurn(
   if (speakers.length > 0) {
     // Concurrently: three characters reacting is one wait, not three.
     const spoken = await Promise.all(
-      speakers.map((id) => speak({ ...input, state }, id, heard, steer, failures)),
+      speakers.map((id) => speak({ ...input, state }, id, heard, steer, failures, focus[id])),
     );
     for (const s of spoken) {
       if (!s) continue;

@@ -508,6 +508,12 @@ pub struct UserAi {
     pub chat: Vec<ChatProvider>,
     /// DeepL keys, tried ahead of savi's for the same reason.
     pub deepl: Vec<String>,
+    /// The user's choice of model for the STRONG chain, per provider
+    /// (`ai.learningModel.<provider>`). Separate from `ai.model.<provider>`,
+    /// which governs the fast/quality paths: a learner may well want Haiku for
+    /// every scene beat and Opus for the cards the scene produces. Applied to
+    /// whichever key serves — theirs or savi's — since it is their account.
+    pub learning_models: HashMap<String, String>,
 }
 
 impl UserAi {
@@ -646,17 +652,22 @@ fn user_chat_provider(name: &str, key: String, model: Option<String>) -> Option<
 ///
 /// Never an error: an unreadable settings row means "no preference", and the
 /// caller falls back to what the key row carries and then to savi's default.
-async fn chosen_models(state: &AppState, user: &str) -> HashMap<String, String> {
-    let mut out = HashMap::new();
-    let Ok(settings) = state.store.settings(user).await else { return out };
-    let Some(row) = settings.get("ai") else { return out };
-    let Some(models) = row.value.get("model").and_then(|v| v.as_object()) else { return out };
-    for (provider, value) in models {
-        if let Some(model) = value.as_str().map(str::trim).filter(|m| !m.is_empty()) {
-            out.insert(provider.clone(), model.to_string());
+/// `ai.model.<provider>` and `ai.learningModel.<provider>`, as two maps.
+async fn chosen_models(state: &AppState, user: &str) -> (HashMap<String, String>, HashMap<String, String>) {
+    let read = |field: &str, value: &serde_json::Value| -> HashMap<String, String> {
+        let mut out = HashMap::new();
+        if let Some(models) = value.get(field).and_then(|v| v.as_object()) {
+            for (provider, value) in models {
+                if let Some(model) = value.as_str().map(str::trim).filter(|m| !m.is_empty()) {
+                    out.insert(provider.clone(), model.to_string());
+                }
+            }
         }
-    }
-    out
+        out
+    };
+    let Ok(settings) = state.store.settings(user).await else { return Default::default() };
+    let Some(row) = settings.get("ai") else { return Default::default() };
+    (read("model", &row.value), read("learningModel", &row.value))
 }
 
 /// This user's own providers, from `api_keys`, cached for [`USER_CHAIN_TTL`].
@@ -672,7 +683,8 @@ pub async fn user_ai(state: &AppState, user: &str) -> UserAi {
         return hit;
     }
     let mut out = UserAi::default();
-    let chosen = chosen_models(state, user).await;
+    let (chosen, learning) = chosen_models(state, user).await;
+    out.learning_models = learning;
     if let Some(seal) = state.seal_key.as_ref() {
         match state.store.api_keys(user, None).await {
             Ok(rows) => {
@@ -1368,7 +1380,7 @@ mod tests {
         let ai = AiState::from_parts(vec![ChatProvider::new("anthropic", true, "small")], vec![], fake.clone());
         let mut mine = ChatProvider::new("anthropic", true, "claude-haiku-4-5-20251001");
         mine.key = "sk-user".into();
-        let user = UserAi { chat: vec![mine], deepl: vec![] };
+        let user = UserAi { chat: vec![mine], ..UserAi::default() };
 
         let reply = strong_learning_chat(&ai, &user, &msgs(), 3000, "learning-card").unwrap();
         assert_eq!(reply.model, "claude-opus-5");
@@ -1384,7 +1396,7 @@ mod tests {
         let ai = AiState::from_parts(vec![ChatProvider::new("anthropic", true, "small")], vec![], fake.clone());
         let mut mine = ChatProvider::new("anthropic", true, "x");
         mine.key = "sk-user".into();
-        let user = UserAi { chat: vec![mine], deepl: vec![] };
+        let user = UserAi { chat: vec![mine], ..UserAi::default() };
 
         assert!(strong_learning_chat(&ai, &user, &msgs(), 3000, "learning-card").is_none());
         let keys: Vec<_> = fake.chat_specs().into_iter().map(|s| s.1).collect();
@@ -1397,7 +1409,7 @@ mod tests {
         // and does not become one by being theirs.
         let fake = Arc::new(FakeLlm::new().with_chat("learning-card-anthropic", Ok("card")));
         let ai = AiState::from_parts(vec![ChatProvider::new("anthropic", true, "small")], vec![], fake.clone());
-        let user = UserAi { chat: vec![ChatProvider::new("groq", false, "llama")], deepl: vec![] };
+        let user = UserAi { chat: vec![ChatProvider::new("groq", false, "llama")], ..UserAi::default() };
         strong_learning_chat(&ai, &user, &msgs(), 3000, "learning-card").unwrap();
         assert_eq!(fake.chat_calls(), vec!["learning-card-anthropic"]);
     }
@@ -1653,6 +1665,32 @@ mod tests {
         assert_eq!(claimed("cerebras"), DEFAULT_CEREBRAS_MODEL);
         assert_eq!(claimed("openai"), DEFAULT_OPENAI_MODEL);
         assert_eq!(claimed("anthropic"), DEFAULT_ANTHROPIC_MODEL);
+
+        // And the learning defaults: `learningModel: "…"` after the id.
+        let learning = |id: &str| -> String {
+            let at = src.find(&format!("id: \"{id}\",")).unwrap();
+            let key = "learningModel: \"";
+            let start = src[at..].find(key).unwrap_or_else(|| panic!("no learningModel after {id}")) + at + key.len();
+            let end = src[start..].find('"').unwrap() + start;
+            src[start..end].to_string()
+        };
+        assert_eq!(learning("anthropic"), STRONG_ANTHROPIC_MODEL);
+        assert_eq!(learning("openrouter"), STRONG_OPENROUTER_MODEL);
+        assert_eq!(learning("gemini"), STRONG_GEMINI_MODEL);
+    }
+
+    #[test]
+    fn the_users_learning_model_overrides_the_chains() {
+        // `ai.learningModel.anthropic` is the learner saying what the cards
+        // are worth to them. It wins on whichever key serves.
+        let fake = Arc::new(FakeLlm::new().with_chat("learning-card-anthropic", Ok("card")));
+        let ai = AiState::from_parts(vec![ChatProvider::new("anthropic", true, "small")], vec![], fake.clone());
+        let user = UserAi {
+            learning_models: HashMap::from([("anthropic".to_string(), "claude-sonnet-5".to_string())]),
+            ..UserAi::default()
+        };
+        let reply = strong_learning_chat(&ai, &user, &msgs(), 3000, "learning-card").unwrap();
+        assert_eq!(reply.model, "claude-sonnet-5");
     }
 
     #[test]
@@ -1883,18 +1921,29 @@ pub fn select_watch_line(ai:&AiState,user:&UserAi,messages:&[ChatMessage])->Opti
 /// model a user picks in settings governs the fast/quality paths, not this
 /// one. Whose credential is spent is the promise; which model is the
 /// preference, exactly as `for_profile` treats latency.
+/// The strong chain's models, per provider. Shown in settings as the learning
+/// default, so a savi-cloud test holds `aiProviders.ts` to these.
+pub const STRONG_ANTHROPIC_MODEL: &str = "claude-opus-5";
+pub const STRONG_OPENROUTER_MODEL: &str = "google/gemini-3.1-pro-preview";
+pub const STRONG_GEMINI_MODEL: &str = "gemini-3.1-pro-preview";
+
 fn strong_learning_chat(ai:&AiState,user:&UserAi,messages:&[ChatMessage],max_tokens:u32,prefix:&str)->Option<ChatResponse> {
-    let strong = |name: &str| -> &'static str {
-        match name {
-            "anthropic" => "claude-opus-5",
-            "openrouter" => "google/gemini-3.1-pro-preview",
-            _ => "gemini-3.1-pro-preview",
+    let strong = |name: &str| -> String {
+        // The user's own learning-model choice first, then the chain's.
+        if let Some(m) = user.learning_models.get(name) {
+            return m.clone();
         }
+        match name {
+            "anthropic" => STRONG_ANTHROPIC_MODEL,
+            "openrouter" => STRONG_OPENROUTER_MODEL,
+            _ => STRONG_GEMINI_MODEL,
+        }
+        .into()
     };
     let pick = |pool: &[ChatProvider]| -> Vec<ChatProvider> {
         ["anthropic","openrouter","gemini"].into_iter().filter_map(|name|{
             let mut p=pool.iter().find(|p|p.name==name)?.clone();
-            p.model=strong(name).into();
+            p.model=strong(name);
             p.name=format!("{prefix}-{name}");p.timeout=Duration::from_secs(40);Some(p)
         }).collect()
     };

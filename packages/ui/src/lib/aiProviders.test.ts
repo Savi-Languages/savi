@@ -1,14 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  acceptsModel,
-  AI_PROVIDERS,
-  effectiveModel,
-  findProvider,
-  inPrecedenceOrder,
-  isAiProvider,
-  providerIds,
-  providerName,
-} from "./aiProviders";
+import { AI_PROVIDERS, acceptsModel, effectiveModel, findProvider, inPrecedenceOrder, isAiProvider, modelChoices, providerIds, providerName } from "./aiProviders";
 
 describe("aiProviders", () => {
   it("mirrors savi-cloud's SEALED_PROVIDERS exactly", () => {
@@ -67,5 +58,17 @@ describe("aiProviders", () => {
       expect(p.keysUrl, `${p.id} has no keysUrl`).not.toBe("");
       expect(p.name, `${p.id} has no name`).not.toBe("");
     }
+  });
+});
+
+describe("modelChoices for the learning chain", () => {
+  it("leads with the strong default, and still offers the everyday list", () => {
+    const anthropic = AI_PROVIDERS.find((p) => p.id === "anthropic")!;
+    const out = modelChoices(anthropic, undefined, "learning");
+    expect(out[0]).toBe("claude-opus-5");
+    expect(out).toContain(anthropic.defaultModel);
+  });
+  it("only the strong chain's providers have a learning default", () => {
+    expect(AI_PROVIDERS.filter((p) => p.learningModel).map((p) => p.id).sort()).toEqual(["anthropic", "gemini", "openrouter"]);
   });
 });

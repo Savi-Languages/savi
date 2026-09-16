@@ -27,7 +27,8 @@ export default function AiProvidersSection() {
   const [provider, setProvider] = useState(AI_PROVIDERS[0].id);
   const [newKey, setNewKey] = useState("");
   const [adding, setAdding] = useState(false);
-  const { choices, choose } = useModelChoices(api);
+  const { choices, choose, learning, chooseLearning } = useModelChoices(api);
+  const [typingLearning, setTypingLearning] = useState<string | null>(null);
   /** Which provider's model is being typed rather than picked. */
   const [typing, setTyping] = useState<string | null>(null);
 
@@ -164,6 +165,53 @@ export default function AiProvidersSection() {
             </div>
           ))}
           <p className="text-xs text-muted">Model ids change — if one stops working, the error names it.</p>
+        </div>
+      )}
+
+      {/* The strong chain — learning cards, watch review, episode discovery —
+          runs a stronger model than a scene beat needs. It is a separate
+          choice, because a learner may well want Haiku for every beat and
+          Opus for the cards the scene produces. Only providers in that chain
+          are listed; a key for another is spent on the everyday paths alone. */}
+      {keys !== null && reachableProviders(keys).some((p) => p.learningModel) && (
+        <div className="flex flex-col gap-2 border-t border-border pt-3">
+          <p className="text-sm text-text">Learning model</p>
+          <p className="text-xs text-muted">
+            For learning cards, watch review and discovery — the calls where quality matters most.
+          </p>
+          {reachableProviders(keys)
+            .filter((p) => p.learningModel)
+            .map((p) => (
+              <div key={p.id} className="flex items-center gap-2 text-sm">
+                <span className="w-28 shrink-0 text-muted">{p.name}</span>
+                {typingLearning === p.id ? (
+                  <ModelInput
+                    onDone={(m) => {
+                      if (m !== "") chooseLearning(p.id, m);
+                      setTypingLearning(null);
+                    }}
+                  />
+                ) : (
+                  <select
+                    value={learning[p.id] ?? p.learningModel}
+                    onChange={(e) =>
+                      e.target.value === CUSTOM
+                        ? setTypingLearning(p.id)
+                        : chooseLearning(p.id, e.target.value)
+                    }
+                    className="min-w-0 flex-1 rounded-md border border-border bg-bg px-2 py-1.5 text-sm text-text"
+                  >
+                    {modelChoices(p, learning[p.id], "learning").map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                        {m === p.learningModel ? " (default)" : ""}
+                      </option>
+                    ))}
+                    <option value={CUSTOM}>Other</option>
+                  </select>
+                )}
+              </div>
+            ))}
         </div>
       )}
 

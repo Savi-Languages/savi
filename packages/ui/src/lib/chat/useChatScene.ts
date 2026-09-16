@@ -9,6 +9,7 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { describeError } from "../api";
 import { api, queue } from "../instances";
 import { speak, stopSpeaking } from "../speech";
+import { voiceQueue } from "./voiceQueue";
 import type { GlossWord } from "../types";
 import type { ScenePorts, TurnSettings } from "./beat";
 import { cloudGloss } from "./gloss";
@@ -107,19 +108,30 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
     [scene],
   );
 
-  /** Speak, and remember when it stops.
-   *
-   *  Every utterance in a scene goes through here: `speak` cancels whatever
-   *  came before it, so the latest call is always the one that is audible, and
-   *  its completion is the moment the scene actually falls silent. */
+  /** The scene's one voice queue. Lines play in order — two characters
+   *  answering in one turn used to cancel each other, since `speak` silences
+   *  whatever is sounding — and `settled` is when the last falls silent. */
+  const spoken = useRef(
+    voiceQueue<{ lang: string } & Parameters<typeof speak>[2] & object>(
+      (text, { lang, ...opts }) => speak(text, lang, opts),
+      stopSpeaking,
+    ),
+  );
+
+  /** Speak, in turn, and remember when the scene falls silent. */
   const voice = useCallback(
     (text: string, lang: string, speaker: CharacterId) => {
-      speechSettled.current = new Promise<void>((resolve) => {
-        speak(text, lang, { ...voices[speaker], onDone: resolve });
-      });
+      void spoken.current.say(text, { ...voices[speaker], lang });
+      speechSettled.current = spoken.current.settled();
     },
     [voices],
   );
+
+  /** Silence the current line and drop any still queued. Every place the
+   *  scene goes quiet on purpose — the learner acts, ends, leaves — comes
+   *  through here, never `stopSpeaking` directly: that would end one line and
+   *  let the next queued one start. */
+  const silence = useCallback(() => spoken.current.stop(), []);
 
   /** Speak one line, and record the HEARING as its own encounter.
    *
@@ -129,11 +141,14 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
   const say = useCallback(
     (line: TranscriptLine) => {
       if (!scene || line.say.trim() === "" || line.speaker === PLAYER) return;
+      // A replay tap interrupts — that is what the tap is for. Only a turn's
+      // own lines wait for one another.
+      silence();
       voice(line.say, scene.lang, line.speaker);
       const payload = npcHeardPayload(scene.lang, scene.id, line, Date.now());
       if (payload) queue.enqueue("heardText", payload);
     },
-    [scene, voice],
+    [scene, voice, silence],
   );
 
   /** Record what a beat means for the learning log, and voice it if asked. */
@@ -293,7 +308,7 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
       if (!scene || busy) return;
       setBusy(true);
       setError(null);
-      stopSpeaking();
+      silence();
       try {
         const result = await applyTurn(scene, learnerAct, turnSettings, ports, (line) => {
           // Progressive render: the narrator's line appears while a character
@@ -465,7 +480,7 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
   }, []);
 
   const finish = useCallback(() => {
-    stopSpeaking();
+    silence();
     setSettling(false);
     // The learner's call, and the only way a scene ends. `outcome` is the
     // state of whichever goal was in play: a resolved one re-plans within a
@@ -480,7 +495,7 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
   }, [scene, saveTurn]);
 
   const reset = useCallback(() => {
-    stopSpeaking();
+    silence();
     setScene(null);
     setBeats([]);
     setGlossed({});
