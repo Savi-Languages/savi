@@ -5,7 +5,7 @@
 // network. The adapter is four lines; the interface is the point.
 
 import type { ApiClient } from "../api";
-import type { AiChatMessage } from "../types";
+import type { AiChatMessage, AiUsage } from "../types";
 
 export type LlmProfile = "fast" | "quality";
 
@@ -24,6 +24,7 @@ export interface LlmReply {
   truncated: boolean;
   provider: string;
   model: string;
+  usage?: AiUsage;
 }
 
 export interface LlmPort {

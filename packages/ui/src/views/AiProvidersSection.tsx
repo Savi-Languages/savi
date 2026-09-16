@@ -165,6 +165,18 @@ export default function AiProvidersSection() {
             </div>
           ))}
           <p className="text-xs text-muted">Model ids change — if one stops working, the error names it.</p>
+          {/* The one non-obvious cost fact. Prompt caching is per-model, and
+              the minimum prefix on Haiku 4.5 (4096 tokens) is above what a
+              scene call sends (~1300), so on Haiku the cache never fires.
+              With cache reads at a tenth of the price, a cached Sonnet 5 beat
+              costs about what an uncached Haiku one does. */}
+          {reachableProviders(keys).some((p) => p.id === "anthropic") && (
+            <p className="text-xs text-muted">
+              Scene prompts are cached on Sonnet 5 and Opus 5, not on Haiku 4.5 (its cache needs a
+              longer prompt than a scene sends) — a cached Sonnet 5 beat costs about the same as
+              an uncached Haiku one.
+            </p>
+          )}
         </div>
       )}
 

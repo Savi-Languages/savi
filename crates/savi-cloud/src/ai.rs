@@ -156,6 +156,9 @@ pub struct ChatResponse {
     /// not cache a truncated one — see the daemon's `explain_word`, where a
     /// cached fragment would otherwise be served for that word forever.
     truncated: bool,
+    /// Token accounting from the serving provider, when it reported any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    usage: Option<Usage>,
 }
 
 /// One provider completion, plus why it stopped.
@@ -168,18 +171,71 @@ pub struct ChatResponse {
 pub struct Completion {
     pub text: String,
     pub truncated: bool,
+    /// What the provider said it billed, when it said. `None` for a provider
+    /// or a fake that reports nothing.
+    pub usage: Option<Usage>,
+}
+
+/// Token accounting as the provider reported it.
+///
+/// Surfaced because prompt caching is otherwise invisible: a `cache_control`
+/// marker below the model's minimum prefix is silently ignored — no error,
+/// nothing in the console — and it was, for every scene call on Haiku 4.5
+/// (4096-token floor against a ~1300-token prefix) until someone looked. The
+/// counts on the wire let a client record, per call, whether the cache was
+/// read at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Usage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    /// Served from the prompt cache (Anthropic `cache_read_input_tokens`;
+    /// OpenAI-compatible `prompt_tokens_details.cached_tokens`).
+    pub cache_read_tokens: u64,
+    /// Written to the prompt cache (Anthropic `cache_creation_input_tokens`;
+    /// zero on providers that do not report writes).
+    pub cache_write_tokens: u64,
 }
 
 impl Completion {
     /// A completion that ended on its own terms.
     pub fn finished(text: impl Into<String>) -> Self {
-        Self { text: text.into(), truncated: false }
+        Self { text: text.into(), truncated: false, usage: None }
     }
 
     /// A completion cut short by the token budget.
     pub fn truncated(text: impl Into<String>) -> Self {
-        Self { text: text.into(), truncated: true }
+        Self { text: text.into(), truncated: true, usage: None }
     }
+}
+
+/// Anthropic's `usage` block.
+fn anthropic_usage(resp: &serde_json::Value) -> Option<Usage> {
+    let u = resp.get("usage")?;
+    let n = |k: &str| u.get(k).and_then(|v| v.as_u64()).unwrap_or(0);
+    Some(Usage {
+        input_tokens: n("input_tokens"),
+        output_tokens: n("output_tokens"),
+        cache_read_tokens: n("cache_read_input_tokens"),
+        cache_write_tokens: n("cache_creation_input_tokens"),
+    })
+}
+
+/// The OpenAI-compatible `usage` block. Cached tokens live under
+/// `prompt_tokens_details.cached_tokens` where the provider reports them.
+fn openai_usage(resp: &serde_json::Value) -> Option<Usage> {
+    let u = resp.get("usage")?;
+    let n = |k: &str| u.get(k).and_then(|v| v.as_u64()).unwrap_or(0);
+    Some(Usage {
+        input_tokens: n("prompt_tokens"),
+        output_tokens: n("completion_tokens"),
+        cache_read_tokens: u
+            .get("prompt_tokens_details")
+            .and_then(|d| d.get("cached_tokens"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0),
+        cache_write_tokens: 0,
+    })
 }
 
 #[derive(Debug, Deserialize)]
@@ -391,7 +447,7 @@ fn call_openai(p: &ChatProvider, messages: &[ChatMessage], max_tokens: u32) -> R
         .as_str()
         .map(str::to_string)
         .ok_or_else(|| LlmError::Other(snippet(&p.name, &resp)))?;
-    Ok(Completion { text, truncated: openai_truncated(&resp) })
+    Ok(Completion { text, truncated: openai_truncated(&resp), usage: openai_usage(&resp) })
 }
 
 /// Anthropic `/v1/messages` wire — system messages go in a top-level `system`
@@ -456,7 +512,7 @@ fn parse_anthropic_completion(resp: &serde_json::Value) -> Result<Completion, Ll
     if text.trim().is_empty() {
         return Err(LlmError::Other("Anthropic response has no answer text".into()));
     }
-    Ok(Completion { text, truncated: anthropic_truncated(resp) })
+    Ok(Completion { text, truncated: anthropic_truncated(resp), usage: anthropic_usage(resp) })
 }
 
 /// Did an OpenAI-compatible reply stop because it hit the token ceiling?
@@ -900,6 +956,7 @@ fn run_chat(
                     provider: p.name.clone(),
                     model: p.model.clone(),
                     truncated: completion.truncated,
+                    usage: completion.usage,
                 });
             }
             if completion.truncated {
@@ -1302,6 +1359,7 @@ impl LlmTransport for FakeLlm {
             Some(Ok(t)) => Ok(Completion {
                 text: t.clone(),
                 truncated: self.chat_truncated.contains(&p.name),
+                usage: None,
             }),
             Some(Err(s)) => Err(LlmError::Status(*s, "fake".into())),
             None => Err(LlmError::Other(format!("fake: unscripted provider {}", p.name))),
@@ -1558,6 +1616,30 @@ mod tests {
     }
 
     #[test]
+    fn anthropic_usage_is_read_including_the_cache_counters() {
+        let resp = serde_json::json!({ "usage": {
+            "input_tokens": 400, "output_tokens": 90,
+            "cache_read_input_tokens": 1300, "cache_creation_input_tokens": 0
+        }});
+        assert_eq!(
+            anthropic_usage(&resp),
+            Some(Usage { input_tokens: 400, output_tokens: 90, cache_read_tokens: 1300, cache_write_tokens: 0 })
+        );
+        assert_eq!(anthropic_usage(&serde_json::json!({})), None);
+    }
+
+    #[test]
+    fn openai_usage_reads_cached_tokens_where_reported() {
+        let resp = serde_json::json!({ "usage": {
+            "prompt_tokens": 1700, "completion_tokens": 90,
+            "prompt_tokens_details": { "cached_tokens": 1280 }
+        }});
+        assert_eq!(openai_usage(&resp).unwrap().cache_read_tokens, 1280);
+        let bare = serde_json::json!({ "usage": { "prompt_tokens": 10, "completion_tokens": 2 } });
+        assert_eq!(openai_usage(&bare).unwrap().cache_read_tokens, 0);
+    }
+
+    #[test]
     fn anthropic_max_tokens_stop_reason_is_truncation() {
         let cut = serde_json::json!({
             "content": [{ "text": "half" }], "stop_reason": "max_tokens"
@@ -1626,8 +1708,8 @@ mod tests {
 
     #[test]
     fn completion_constructors_match_struct_literals() {
-        assert_eq!(Completion::finished("done"), Completion { text: "done".into(), truncated: false });
-        assert_eq!(Completion::truncated("cut"), Completion { text: "cut".into(), truncated: true });
+        assert_eq!(Completion::finished("done"), Completion { text: "done".into(), truncated: false, usage: None });
+        assert_eq!(Completion::truncated("cut"), Completion { text: "cut".into(), truncated: true, usage: None });
     }
 
     #[test]
@@ -1957,7 +2039,7 @@ fn strong_learning_chat(ai:&AiState,user:&UserAi,messages:&[ChatMessage],max_tok
         p.timeout = p.timeout.min(remaining);
         match ai.transport.chat(&p, messages, max_tokens) {
             Ok(c) if !c.truncated && !c.text.trim().is_empty() => {
-                return Some(ChatResponse { text: c.text, provider: p.name, model: p.model, truncated: false });
+                return Some(ChatResponse { text: c.text, provider: p.name, model: p.model, truncated: false, usage: c.usage });
             }
             Ok(c) => eprintln!("[warn] {}: incomplete response (truncated={})", p.name, c.truncated),
             Err(LlmError::Status(status, _)) => eprintln!("[warn] {}: HTTP {}", p.name, status),

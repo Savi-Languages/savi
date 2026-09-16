@@ -26,7 +26,7 @@ Path params: None. Query params: None. JSON body:
 
 | Status | Meaning |
 | --- | --- |
-| `200 OK` | `{ "text": "…", "provider": "groq", "model": "llama-3.3-70b-versatile", "truncated": false }`. `provider`/`model` identify which key served it; `truncated` is the stop reason (below). |
+| `200 OK` | `{ "text": "…", "provider": "groq", "model": "llama-3.3-70b-versatile", "truncated": false, "usage": { "inputTokens": 1700, "outputTokens": 90, "cacheReadTokens": 1300, "cacheWriteTokens": 0 } }`. `provider`/`model` identify which key served it; `truncated` is the stop reason (below); `usage` is the provider's own token accounting, present when it reported any (Anthropic and OpenAI-compatible providers do). `cacheReadTokens` is the only way to know a cache marker did anything. |
 | `400 Bad Request` | `messages` is empty. |
 | `401 Unauthorized` | Missing/invalid JWT. |
 | `502 Bad Gateway` | Every configured provider failed (or none is configured). |
@@ -56,7 +56,8 @@ A failure names every provider, the model it was asked for, and what it said —
 
 A message with `cache: true` ends a **cacheable prefix**: everything up to and including it — system blocks first, then messages, in order — is served from the provider's prompt cache on the next request that starts with the same bytes. The **client** marks it, because only the client knows which prompts repeat: a scene's character and narrator prompts share a large stable head across every turn, while the planner runs once per scene, and caching a one-shot prompt is a write nobody reads back (1.25× the input price for nothing).
 
-- **Anthropic**: honoured explicitly. Content is sent as text blocks and the marked block carries `cache_control: {"type": "ephemeral"}`. Below the model's minimum prefix (1024 tokens on Sonnet/Opus, 2048 on Haiku) the marker is ignored at no cost, so marking is never worse than not marking. At most 4 markers per request; extras are dropped, not rejected.
+- **Anthropic**: honoured explicitly. Content is sent as text blocks and the marked block carries `cache_control: {"type": "ephemeral"}`. Below the model's minimum prefix the marker is ignored at no cost — and **silently**: no error, `cacheReadTokens: 0`, nothing in the console. The minimum is per model and not monotonic: **512 on Opus 5, 1024 on Sonnet 5 / Opus 4.8, 4096 on Haiku 4.5.** A scene's character prompt has a ~1300-token stable prefix, so it caches on Sonnet 5 and Opus 5 and never on Haiku 4.5 — the catalogue default — which is why the first measurement of this feature showed nothing. At most 4 markers per request; extras are dropped, not rejected.
+- **Is it working?** Read `usage.cacheReadTokens` on the response. Zero on every call with an identical prefix means either the model's floor is above the prefix or the provider serving the call is not one that caches — `provider` says which.
 - **OpenAI-compatible providers**: ignored — OpenAI caches any stable ≥1024-token prefix automatically, so the same prompt structure benefits with no flag. Others have no caching.
 - Additive: clients that omit the field behave exactly as before.
 

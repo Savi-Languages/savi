@@ -411,6 +411,18 @@ export interface AiChatResponse {
   model: string;
   /** Stopped at `maxTokens` rather than finishing. Never cache one. */
   truncated: boolean;
+  /** Token accounting as the provider reported it, when it did. `cacheRead`
+   *  is what prompt caching actually served — the only way to know a cache
+   *  marker did anything, since one below the model's minimum prefix is
+   *  ignored without a word. */
+  usage?: AiUsage;
+}
+
+export interface AiUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
 }
 
 /** A saved scene's metadata (SV-10) — no transcript; see `getChatSession`. */

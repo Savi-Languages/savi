@@ -622,6 +622,7 @@ impl savi_cloud::ai::LlmTransport for BaselineTutor {
         Ok(savi_cloud::ai::Completion {
             text: answer.to_string(),
             truncated: false,
+            usage: None,
         })
     }
     fn translate(

@@ -60,7 +60,7 @@ Everything that is the same on every turn of a character's scene — who they ar
 
 The narrator's acted/spoke rule moved out of the system message for the same reason: it flipped the prefix between two texts turn to turn. Its prefix is ~940 tokens with the scene header in it — borderline against the floor, accepted rather than fought, since the narrator is one call a turn and a character is one to three.
 
-Two caveats worth knowing. Anthropic is **last** in savi's own chain and `profile: "fast"` sorts Groq/Cerebras ahead, so this pays off for a user whose *own* key tier is Anthropic — and the reordering itself pays off everywhere, because OpenAI caches the same prefix automatically.
+Three caveats worth knowing. Anthropic is **last** in savi's own chain and `profile: "fast"` sorts Groq/Cerebras ahead, so this pays off for a user whose *own* key tier is Anthropic — and the reordering itself pays off everywhere, because OpenAI caches the same prefix automatically. **The minimum cacheable prefix is per model**: 512 on Opus 5, 1024 on Sonnet 5, **4096 on Haiku 4.5** — the catalogue default — so on Haiku the ~1300-token prefix never caches, silently. The first real measurement of this feature was a console showing no cache activity at all, for exactly that reason. And so it is never invisible again, every character call's diagnostic now records `provider`, `model` and the provider's `cacheRead`/`cacheWrite` counts, read off `usage` on the chat response.
 
 ### The log is turned around for whoever is reading it 
 

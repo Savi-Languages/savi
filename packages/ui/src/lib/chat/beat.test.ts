@@ -676,7 +676,26 @@ describe("diagnostics", () => {
     expect(d.faults).toEqual([]);
     expect(d.retried).toBe(false);
     expect(d.tooHard).toBe(false);
-    expect(Object.keys(d).sort()).toEqual(["faults", "hits", "offered", "retried", "simplified", "speaker", "tooHard"]);
+    expect(Object.keys(d).sort()).toEqual([
+      "faults", "hits", "model", "offered", "provider", "retried", "simplified", "speaker", "tooHard",
+    ]);
+    expect(d.provider).toBe("fake");
+  });
+
+  it("records what the prompt cache did, when the provider said", async () => {
+    // Zero on every call is the signature of a marker below the model's
+    // minimum prefix — every Haiku 4.5 call, unseen, until this existed.
+    const llm = new FakeLlm()
+      .on("narrator", narratorOk)
+      .on("character", JSON.stringify({ say: "Claro.", gesture: "" }));
+    const withUsage: typeof llm.complete = async (req) => ({
+      ...(await FakeLlm.prototype.complete.call(llm, req)),
+      usage: { inputTokens: 400, outputTokens: 30, cacheReadTokens: 1300, cacheWriteTokens: 0 },
+    });
+    const st = scene([persona("agent", "Lucía")]);
+    const r = await resolveTurn({ ...input(llm, st, "Hola"), ports: { ...ports(llm), llm: { complete: withUsage } } });
+    expect(r.diagnostics[0].cacheRead).toBe(1300);
+    expect(r.diagnostics[0].cacheWrite).toBe(0);
   });
 
   it("notes the faults and whether the retry won", async () => {

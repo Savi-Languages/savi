@@ -87,6 +87,14 @@ export interface TurnDiagnostic {
   hits: string[];
   /** The one word the narrator picked for this speaker this turn, if any. */
   focus?: string;
+  /** Who served the line that was kept, and what the prompt cache did for
+   *  it. `cacheRead` of zero on every call is the signature of a marker
+   *  below the model's minimum prefix — which is what every Haiku 4.5 call
+   *  had been, unseen, until this was recorded. */
+  provider?: string;
+  model?: string;
+  cacheRead?: number;
+  cacheWrite?: number;
 }
 
 export interface TurnResult {
@@ -232,6 +240,14 @@ async function speak(
         diag.simplified = true;
       }
     }
+  }
+
+  // The reply the line came from: provider, model, and what the cache did.
+  diag.provider = reply.provider;
+  diag.model = reply.model;
+  if (reply.usage) {
+    diag.cacheRead = reply.usage.cacheReadTokens;
+    diag.cacheWrite = reply.usage.cacheWriteTokens;
   }
 
   return { line: line(input.ports, id, say, parsed.did, parsed.didFirst), gloss, diag };
