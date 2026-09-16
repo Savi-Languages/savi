@@ -12,11 +12,11 @@ import {
   findProvider,
   inPrecedenceOrder,
   isAiProvider,
-  modelChoices,
   providerName,
   reachableProviders,
 } from "../lib/aiProviders";
 import { useModelChoices } from "../lib/aiSettings";
+import ModelPicker from "./ModelPicker";
 import { describeError } from "../lib/api";
 import { api } from "../lib/instances";
 import type { UserApiKey } from "../lib/types";
@@ -28,9 +28,6 @@ export default function AiProvidersSection() {
   const [newKey, setNewKey] = useState("");
   const [adding, setAdding] = useState(false);
   const { choices, choose, learning, chooseLearning } = useModelChoices(api);
-  const [typingLearning, setTypingLearning] = useState<string | null>(null);
-  /** Which provider's model is being typed rather than picked. */
-  const [typing, setTyping] = useState<string | null>(null);
 
   // One list call, filtered here: the endpoint takes a single provider, and
   // seven round trips to render one section would be silly.
@@ -136,32 +133,7 @@ export default function AiProvidersSection() {
           {reachableProviders(keys).map((p) => (
             <div key={p.id} className="flex items-center gap-2 text-sm">
               <span className="w-28 shrink-0 text-muted">{p.name}</span>
-              {typing === p.id ? (
-                <ModelInput
-                  onDone={(m) => {
-                    if (m !== "") choose(p.id, m);
-                    setTyping(null);
-                  }}
-                />
-              ) : (
-                <select
-                  value={choices[p.id] ?? p.defaultModel}
-                  onChange={(e) =>
-                    e.target.value === CUSTOM ? setTyping(p.id) : choose(p.id, e.target.value)
-                  }
-                  className="min-w-0 flex-1 rounded-md border border-border bg-bg px-2 py-1.5 text-sm text-text"
-                >
-                  {modelChoices(p, choices[p.id]).map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                      {m === p.defaultModel ? " (default)" : ""}
-                    </option>
-                  ))}
-                  {/* The catalogue is hand-kept and always behind. A model
-                      released this week is reachable the day it ships. */}
-                  <option value={CUSTOM}>Other</option>
-                </select>
-              )}
+              <ModelPicker spec={p} value={choices[p.id]} onChoose={(m) => choose(p.id, m)} />
             </div>
           ))}
           <p className="text-xs text-muted">Model ids change — if one stops working, the error names it.</p>
@@ -196,32 +168,12 @@ export default function AiProvidersSection() {
             .map((p) => (
               <div key={p.id} className="flex items-center gap-2 text-sm">
                 <span className="w-28 shrink-0 text-muted">{p.name}</span>
-                {typingLearning === p.id ? (
-                  <ModelInput
-                    onDone={(m) => {
-                      if (m !== "") chooseLearning(p.id, m);
-                      setTypingLearning(null);
-                    }}
-                  />
-                ) : (
-                  <select
-                    value={learning[p.id] ?? p.learningModel}
-                    onChange={(e) =>
-                      e.target.value === CUSTOM
-                        ? setTypingLearning(p.id)
-                        : chooseLearning(p.id, e.target.value)
-                    }
-                    className="min-w-0 flex-1 rounded-md border border-border bg-bg px-2 py-1.5 text-sm text-text"
-                  >
-                    {modelChoices(p, learning[p.id], "learning").map((m) => (
-                      <option key={m} value={m}>
-                        {m}
-                        {m === p.learningModel ? " (default)" : ""}
-                      </option>
-                    ))}
-                    <option value={CUSTOM}>Other</option>
-                  </select>
-                )}
+                <ModelPicker
+                  spec={p}
+                  value={learning[p.id]}
+                  lead="learning"
+                  onChoose={(m) => chooseLearning(p.id, m)}
+                />
               </div>
             ))}
         </div>
@@ -268,34 +220,5 @@ function DeleteKeyButton({ id, onDeleted }: { id: string; onDeleted(): void }) {
     >
       {busy ? "…" : armed ? "really?" : "remove"}
     </button>
-  );
-}
-
-/** Sentinel for the dropdown's "Other" row. Not a model id, and it
- *  cannot collide with one: no provider uses a space. */
-const CUSTOM = "custom model";
-
-/** A one-shot field for a model id the catalogue does not know.
- *
- *  Commits on Enter or blur and cancels on Escape, so it behaves like the
- *  select it replaced — one interaction, no save button. */
-function ModelInput({ onDone }: { onDone(model: string): void }) {
-  const [value, setValue] = useState("");
-  return (
-    <input
-      autoFocus
-      value={value}
-      onChange={(e) => setValue(e.target.value)}
-      onBlur={() => onDone(value.trim())}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") {
-          e.preventDefault();
-          onDone(value.trim());
-        }
-        if (e.key === "Escape") onDone("");
-      }}
-      placeholder="model id"
-      className="min-w-0 flex-1 rounded-md border border-accent bg-bg px-2 py-1.5 text-sm text-text"
-    />
   );
 }

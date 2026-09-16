@@ -31,8 +31,12 @@ export interface LlmPort {
   complete(req: LlmRequest): Promise<LlmReply>;
 }
 
-/** The real port, over `POST /v2/ai/chat`. */
-export function cloudLlm(client: ApiClient): LlmPort {
+/** The real port, over `POST /v2/ai/chat`.
+ *
+ *  `model` is the scene's own per-provider choice (`ChatSettings.model`),
+ *  sent on every call this port makes. The cloud does not know a scene call
+ *  from any other; this is how the scene keeps its own model. */
+export function cloudLlm(client: ApiClient, model: Record<string, string> = {}): LlmPort {
   return {
     async complete(req) {
       return client.aiChat({
@@ -43,6 +47,7 @@ export function cloudLlm(client: ApiClient): LlmPort {
         // could not be planned or one character could not answer. Those look
         // identical otherwise, and they are very different problems.
         label: req.label,
+        ...(Object.keys(model).length > 0 ? { model } : {}),
       });
     },
   };

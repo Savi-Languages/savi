@@ -128,7 +128,7 @@ export default function ChatPage({ lang, onBack }: { lang: string; onBack(): voi
   const askHow = (intent: string) => {
     if (!chat.scene || intent === "") return;
     setCorrection(null);
-    cloudLlm(api)
+    cloudLlm(api, settings.model)
       .complete(
         buildCorrectionPrompt({
           intent,
@@ -180,6 +180,7 @@ export default function ChatPage({ lang, onBack }: { lang: string; onBack(): voi
           ending={chat.ending}
           targetLangName={langNames.targetLangName}
           narrationLangName={langNames.narrationLangName}
+          model={settings.model}
           busy={chat.busy}
           onKeepGoing={() => void chat.keepGoing(plannerInput)}
           onNewScene={chat.reset}

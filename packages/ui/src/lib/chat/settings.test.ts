@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_THRESHOLDS } from "./difficulty";
-import {
-  DEFAULT_CHAT_SETTINGS,
-  DEFAULT_NATIVE_LANGUAGE,
-  parseChatSettings,
-  parseNativeLanguage,
-} from "./settings";
+import { DEFAULT_CHAT_SETTINGS, DEFAULT_NATIVE_LANGUAGE, parseChatSettings, parseNativeLanguage } from "./settings";
 import { CHAT_CONSENT_VERSION, parseChatConsent } from "./chatConsent";
 
 describe("parseChatSettings", () => {
@@ -82,5 +77,16 @@ describe("parseChatConsent", () => {
     expect(parseChatConsent(undefined)).toBeNull();
     expect(parseChatConsent({ version: CHAT_CONSENT_VERSION })).toBeNull();
     expect(parseChatConsent({ acceptedAtMs: "yesterday", version: 1 })).toBeNull();
+  });
+});
+
+describe("the scene's own model", () => {
+  it("is read per provider, trimmed, blanks dropped", () => {
+    const s = parseChatSettings({ model: { anthropic: " claude-sonnet-5 ", groq: "" } });
+    expect(s.model).toEqual({ anthropic: "claude-sonnet-5" });
+  });
+  it("defaults to no choice — the everyday model serves", () => {
+    expect(parseChatSettings({}).model).toEqual({});
+    expect(parseChatSettings({ model: "nope" }).model).toEqual({});
   });
 });

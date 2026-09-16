@@ -39,6 +39,12 @@ export interface ChatSettings {
   /** Read NPC lines aloud at all. */
   voiceOut: boolean;
   thresholds: DifficultyThresholds;
+  /** The model scenes run on, per provider (`chat.model.<provider>`) —
+   *  separate from the everyday `ai.model.<provider>`. Scenes are the one
+   *  place a prompt cache pays: a cached Sonnet 5 beat costs about what an
+   *  uncached Haiku one does, so a learner can run scenes on Sonnet and leave
+   *  everything else on Haiku. Sent on every scene call as `model`. */
+  model: Record<string, string>;
 }
 
 export const DEFAULT_CHAT_SETTINGS: ChatSettings = {
@@ -52,6 +58,7 @@ export const DEFAULT_CHAT_SETTINGS: ChatSettings = {
   speakByDefault: false,
   voiceOut: true,
   thresholds: DEFAULT_THRESHOLDS,
+  model: {},
 };
 
 const KEY = "chat";
@@ -82,7 +89,17 @@ export function parseChatSettings(value: unknown): ChatSettings {
       unknownRatio: clamp01(t.unknownRatio, DEFAULT_THRESHOLDS.unknownRatio),
       autoGloss: bool(t.autoGloss, DEFAULT_THRESHOLDS.autoGloss),
     },
+    model: modelMap(v.model),
   };
+}
+
+function modelMap(v: unknown): Record<string, string> {
+  if (!v || typeof v !== "object") return {};
+  const out: Record<string, string> = {};
+  for (const [provider, m] of Object.entries(v as Record<string, unknown>)) {
+    if (typeof m === "string" && m.trim() !== "") out[provider] = m.trim();
+  }
+  return out;
 }
 
 export async function loadChatSettings(api: ApiClient): Promise<ChatSettings> {

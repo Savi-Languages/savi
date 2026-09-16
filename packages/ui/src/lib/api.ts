@@ -578,6 +578,8 @@ export class ApiClient {
     /** What this call is for ("planner", "narrator"). Never sent to a
      *  provider — echoed back in a failure so the error says which call died. */
     label?: string;
+    /** Per-provider model for this call — the scene's own choice. */
+    model?: Record<string, string>;
   }): Promise<AiChatResponse> {
     return this.postJson<AiChatResponse>("/v2/ai/chat", body);
   }

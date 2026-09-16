@@ -17,6 +17,7 @@ Path params: None. Query params: None. JSON body:
 | `messages` | `{ role, content, cache? }[]` | Required, non-empty. `role` is `system` / `user` / `assistant`. `cache` (optional, default `false`) ends a prompt-cache prefix after this message — see below. |
 | `maxTokens` | number? | Completion budget (default 2048, hard cap 4096). |
 | `profile` | `"quality"` \| `"fast"`? | Provider ordering. `fast` pulls Groq/Cerebras first (sub-second, for interactive segment/explain); `quality` (default) keeps the configured order — OpenRouter's Qwen first — for card enrichment + the episode gist. |
+| `model` | `{ "<provider>": "<model id>" }`? | Per-provider model for **this call**: when the named provider serves it, it uses this model instead of the everyday one (`ai.model.<provider>`). A provider not named keeps its usual model; blanks are ignored. The client's choice for a purpose the cloud knows nothing about — scene practice keeps its own model (`chat.model.<provider>`), so scenes can run on Sonnet 5, where the prompt cache works, while everything else stays on Haiku. |
 
 ```json
 { "messages": [{ "role": "user", "content": "Explain は in 猫は寝る" }], "profile": "fast" }

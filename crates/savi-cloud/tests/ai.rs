@@ -308,6 +308,27 @@ fn put_setting(provider: &str, model: &str) -> Request<Body> {
 }
 
 #[tokio::test]
+async fn a_request_may_name_its_own_model_per_provider() {
+    // Scene practice runs on its own model without touching the everyday
+    // default: the request says which model each provider should use, and
+    // it wins over the roaming setting for that call only.
+    let fake = Arc::new(FakeLlm::new().with_chat("anthropic", Ok("ok")));
+    let app = app_byok(fake.clone(), vec![], vec![]);
+    add_user_key(&app, "anthropic", "sk-ant-1", None).await;
+    send(&app, put_setting("anthropic", "claude-haiku-4-5-20251001")).await;
+
+    let mut body = chat_body();
+    body["model"] = serde_json::json!({ "anthropic": "claude-sonnet-5" });
+    let (status, _) = send(&app, post("/v2/ai/chat", body)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(fake.chat_specs()[0].2, "claude-sonnet-5");
+
+    // Without it, the everyday setting serves.
+    send(&app, post("/v2/ai/chat", chat_body())).await;
+    assert_eq!(fake.chat_specs()[1].2, "claude-haiku-4-5-20251001");
+}
+
+#[tokio::test]
 async fn the_roaming_setting_picks_the_model_without_touching_the_key() {
     // The model is a CHOICE; the key is a CREDENTIAL. Storing them on the same
     // row meant changing your mind about a model required pasting the

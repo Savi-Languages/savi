@@ -22,6 +22,8 @@ interface Props {
   ending: Ending;
   targetLangName: string;
   narrationLangName: string;
+  /** The scene's own model choice — the debrief is a scene call too. */
+  model?: Record<string, string>;
   busy: boolean;
   onKeepGoing(): void;
   onNewScene(): void;
@@ -32,6 +34,7 @@ export default function SceneDebrief({
   ending,
   targetLangName,
   narrationLangName,
+  model,
   busy,
   onKeepGoing,
   onNewScene,
@@ -43,7 +46,7 @@ export default function SceneDebrief({
 
   useEffect(() => {
     let alive = true;
-    cloudLlm(api)
+    cloudLlm(api, model)
       .complete(
         buildDebriefPrompt({
           brief: scene.brief,
@@ -60,7 +63,7 @@ export default function SceneDebrief({
     return () => {
       alive = false;
     };
-  }, [scene, ending.outcome, targetLangName, narrationLangName]);
+  }, [scene, ending.outcome, targetLangName, narrationLangName, model]);
 
   return (
     <div className="flex flex-col gap-5">

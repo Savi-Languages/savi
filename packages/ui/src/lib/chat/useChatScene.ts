@@ -81,12 +81,12 @@ export function useChatScene(settings: ChatSettings, langNames: TurnSettings): U
 
   const ports: ScenePorts = useMemo(
     () => ({
-      llm: cloudLlm(api),
+      llm: cloudLlm(api, settings.model),
       gloss: cloudGloss(api),
       now: () => Date.now(),
       id: () => crypto.randomUUID(),
     }),
-    [],
+    [settings.model],
   );
 
   const turnSettings: TurnSettings = useMemo(

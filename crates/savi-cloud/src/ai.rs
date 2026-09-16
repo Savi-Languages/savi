@@ -142,6 +142,15 @@ pub struct ChatRequest {
     /// truncated and never trusted for anything but the message.
     #[serde(default)]
     label: Option<String>,
+    /// Per-provider model for THIS call: `{"anthropic": "claude-sonnet-5"}`.
+    ///
+    /// The client's choice for a purpose the cloud knows nothing about —
+    /// scene practice keeps its own model (`chat.model.<provider>` in the
+    /// roaming settings) so a learner can run scenes on Sonnet, where the
+    /// prompt cache works, and leave the everyday default on Haiku. Applied
+    /// to whichever tier serves; a provider not named keeps its usual model.
+    #[serde(default)]
+    model: HashMap<String, String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -207,6 +216,23 @@ impl Completion {
     pub fn truncated(text: impl Into<String>) -> Self {
         Self { text: text.into(), truncated: true, usage: None }
     }
+}
+
+/// The chain with the request's per-provider model choices applied. A
+/// provider the request does not name keeps the model it had.
+fn with_models(chain: Vec<ChatProvider>, model: &HashMap<String, String>) -> Vec<ChatProvider> {
+    if model.is_empty() {
+        return chain;
+    }
+    chain
+        .into_iter()
+        .map(|mut p| {
+            if let Some(m) = model.get(&p.name).map(|m| m.trim()).filter(|m| !m.is_empty()) {
+                p.model = m.to_string();
+            }
+            p
+        })
+        .collect()
 }
 
 /// Anthropic's `usage` block.
@@ -1145,7 +1171,8 @@ pub async fn chat(
                 )],
             })
         } else {
-            run_chat(ai.transport.as_ref(), &ai.ordered_with(&user_ai, req.profile), &req.messages, max_tokens)
+            let chain = with_models(ai.ordered_with(&user_ai, req.profile), &req.model);
+            run_chat(ai.transport.as_ref(), &chain, &req.messages, max_tokens)
         }
     })
     .await
@@ -1613,6 +1640,20 @@ mod tests {
         assert!(!m.cache);
         let m: ChatMessage = serde_json::from_str(r#"{"role":"system","content":"x","cache":true}"#).unwrap();
         assert!(m.cache);
+    }
+
+    #[test]
+    fn a_request_can_name_the_model_per_provider() {
+        // Scene practice runs on its own model without touching the everyday
+        // default: the request says which model each provider should use.
+        let chain = vec![ChatProvider::new("groq", false, "fast"), ChatProvider::new("anthropic", true, "claude-haiku-4-5-20251001")];
+        let chosen = HashMap::from([("anthropic".to_string(), "claude-sonnet-5".to_string())]);
+        let out = with_models(chain.clone(), &chosen);
+        assert_eq!(out[0].model, "fast", "an unnamed provider keeps its model");
+        assert_eq!(out[1].model, "claude-sonnet-5");
+        // Blank is not a choice.
+        let blank = HashMap::from([("anthropic".to_string(), "  ".to_string())]);
+        assert_eq!(with_models(chain, &blank)[1].model, "claude-haiku-4-5-20251001");
     }
 
     #[test]

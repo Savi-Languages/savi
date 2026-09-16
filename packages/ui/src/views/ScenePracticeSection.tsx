@@ -9,15 +9,27 @@
 // a <details> because most people should never need it and the two who do will
 // go looking.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { describeError } from "../lib/api";
 import { api } from "../lib/instances";
 import { useChatSettings } from "../lib/chat/settings";
+import { isAiProvider, reachableProviders } from "../lib/aiProviders";
+import type { UserApiKey } from "../lib/types";
+import ModelPicker from "./ModelPicker";
 import type { ChatSettings } from "../lib/chat/settings";
 
 export default function ScenePracticeSection() {
   const { settings, loaded, update } = useChatSettings(api);
   const [error, setError] = useState<string | null>(null);
+  // The providers the learner holds a key for, so the model rows below are
+  // only the ones that could actually serve a scene.
+  const [keys, setKeys] = useState<UserApiKey[] | null>(null);
+  useEffect(() => {
+    api
+      .listApiKeys()
+      .then((res) => setKeys(res.keys.filter((k) => isAiProvider(k.provider))))
+      .catch(() => setKeys([]));
+  }, []);
 
   const set = (patch: Partial<ChatSettings>) => {
     update({ ...settings, ...patch }).catch((e) => setError(describeError(e)));
@@ -37,6 +49,32 @@ export default function ScenePracticeSection() {
       </div>
 
       {error !== null && <p className="text-sm text-danger">{error}</p>}
+
+      {/* The scene's own model, apart from the everyday one. Scenes are the
+          one place a prompt cache pays — the character prompt has a ~1300-
+          token stable prefix — and the cache floor is per model: Sonnet 5
+          and Opus 5 clear it, Haiku 4.5 (4096) does not. A cached Sonnet 5
+          beat costs about what an uncached Haiku one does, so this lets a
+          learner run scenes on Sonnet and leave everything else alone. */}
+      {keys !== null && reachableProviders(keys).length > 0 && (
+        <div className="flex flex-col gap-2">
+          <p className="text-sm text-text">Model for scenes</p>
+          {reachableProviders(keys).map((p) => (
+            <div key={p.id} className="flex items-center gap-2 text-sm">
+              <span className="w-28 shrink-0 text-muted">{p.name}</span>
+              <ModelPicker
+                spec={p}
+                value={settings.model[p.id]}
+                onChoose={(m) => set({ model: { ...settings.model, [p.id]: m } })}
+              />
+            </div>
+          ))}
+          <p className="text-xs text-muted">
+            Scenes only; other AI calls keep the model under Your AI keys. Sonnet 5 and Opus 5
+            cache scene prompts; Haiku 4.5 does not.
+          </p>
+        </div>
+      )}
 
       <Toggle
         label="Show what characters say"
