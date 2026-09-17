@@ -463,15 +463,15 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   }, [goPrev, goNext, togglePlay]);
 
   useEffect(()=>{
-    setPlaybackMediaInfo(audioRef.current,{title:sidecar?.title??episode.title,lineStartsMs:(sidecar?.lines??[]).map(l=>l.startMs)});
-  },[audioSrc,sidecar,episode.title]);
+    setPlaybackMediaInfo(audioRef.current,{title:sidecar?.title??episode.title,artist:episode.show||undefined,durationMs:episode.durationMs,lineStartsMs:(sidecar?.lines??[]).map(l=>l.startMs)});
+  },[audioSrc,sidecar,episode.title,episode.show,episode.durationMs]);
 
   // ── Lock-screen / earbud controls ──────────────────────────────────────
   useEffect(() => {
     if (!("mediaSession" in navigator)) return;
     navigator.mediaSession.metadata = new MediaMetadata({
       title: sidecar?.title ?? episode.title,
-      artist: "savi",
+      artist: episode.show || "Savi",
     });
     navigator.mediaSession.setActionHandler("play", () => {
       void audioRef.current?.play().catch(() => {});
@@ -767,7 +767,14 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         }}
         onLoadedMetadata={(e) => {
           const audio = e.currentTarget;
-          const durMs = audio.duration * 1000;
+          // An engine that cannot read the container's duration reports 0 —
+          // and 0 is finite, so it used to be taken at face value. That
+          // collapsed the seek bar to a 1 ms range (every drag restarted the
+          // episode) and made resume clamp to the start. Keep what the library
+          // already knows.
+          const reported = audio.duration * 1000;
+          const durMs =
+            Number.isFinite(reported) && reported > 0 ? reported : episode.durationMs;
           setDurationMs(durMs);
           // Some browsers reset the rate on load() — reapply (ondoku gotcha).
           audio.playbackRate = speed;
@@ -787,8 +794,13 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
           updatePositionState();
         }}
         onDurationChange={(e) => {
-          if (Number.isFinite(e.currentTarget.duration)) {
-            setDurationMs(e.currentTarget.duration * 1000);
+          // An engine that cannot read the container's duration reports 0, not
+          // NaN — and 0 is finite. Taking it overwrote the catalog duration,
+          // which collapsed the seek bar to a 1 ms range, so every drag
+          // restarted the episode. Keep what the library already knows.
+          const seconds = e.currentTarget.duration;
+          if (Number.isFinite(seconds) && seconds > 0) {
+            setDurationMs(seconds * 1000);
             updatePositionState();
           }
         }}
