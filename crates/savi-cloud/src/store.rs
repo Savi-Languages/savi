@@ -72,41 +72,6 @@ pub fn roll_up_sessions(sessions: &[EngagementSession], bucket_ms: i64) -> Vec<E
     groups.into_values().collect()
 }
 
-/// A prefix match — but against the app's REAL reverse-DNS id. An iPad app
-/// running on Apple silicon carries a `maccatalyst.` wrapper
-/// (`maccatalyst.com.rosettastone.totale.companionhd`), and the stats UI's
-/// pretty-printer happens to hide that wrapper — so the user reads
-/// "…Rosettastone Totale Companionhd", lists `com.rosettastone` exactly as the
-/// settings help suggests, and the raw prefix test silently never matched.
-///
-/// Lives here rather than in `routes` because it is ALSO the reference
-/// semantics for [`Store::deliberate_ambient_sessions`] — the SQL that filter
-/// pushes into Postgres mirrors this function, and keeping them in one module
-/// is what keeps them one rule.
-pub fn is_deliberate_bundle(bundle: &str, deliberate: &[String]) -> bool {
-    let unwrapped = bundle.strip_prefix("maccatalyst.").unwrap_or(bundle);
-    deliberate
-        .iter()
-        .any(|app| bundle.starts_with(app.as_str()) || unwrapped.starts_with(app.as_str()))
-}
-
-/// The `source` prefix test behind [`Store::sessions_rolled_up_by_source_prefix`]
-/// — case-sensitive, like the SQL's `starts_with`. A session with no source
-/// never matches.
-fn source_has_prefix(s: &EngagementSession, prefix: &str) -> bool {
-    s.source.as_deref().is_some_and(|source| source.starts_with(prefix))
-}
-
-/// Row predicate for [`Store::deliberate_ambient_sessions`]: an `ambient:`
-/// source whose bundle matches one of the (already-lowercased) deliberate
-/// apps. Deliberately says nothing about `kind` — see the trait method's doc.
-fn session_is_deliberate_ambient(s: &EngagementSession, bundles: &[String]) -> bool {
-    s.source
-        .as_deref()
-        .and_then(|src| src.strip_prefix("ambient:"))
-        .is_some_and(|bundle| is_deliberate_bundle(&bundle.to_ascii_lowercase(), bundles))
-}
-
 /// A folded Level-2 projection as it crosses the store boundary (SV-26) —
 /// the per-lemma rows plus the watermark that says how far the log they were
 /// folded from extends.
@@ -517,35 +482,6 @@ pub trait Store: Send + Sync {
         bucket_ms: i64,
     ) -> anyhow::Result<Vec<EngagementSession>>;
 
-    /// [`Self::sessions_rolled_up`] restricted to sessions whose `source`
-    /// starts with `source_prefix` — the `import:netflix:` rows the stats
-    /// read turns into `importedDays`.
-    ///
-    /// Those rows are read over a window padded a day either side of the
-    /// measured one, so that a date-only import keeps its recorded calendar
-    /// date when the viewer changes timezone. Reading that padded window with
-    /// the plain rollup transferred the ENTIRE measured rollup a second time
-    /// (a superset of it, in fact) on every stats read, to keep the handful of
-    /// import groups — the same shape of waste SV-49 removed from the
-    /// gap-bridging path with [`Self::deliberate_ambient_sessions`].
-    ///
-    /// This default impl IS the reference semantics, over
-    /// [`Self::sessions_rolled_up`]. `PgStore` overrides it to filter in SQL —
-    /// the entire point — and the in-memory store overrides it to keep its
-    /// transfer counter honest.
-    async fn sessions_rolled_up_by_source_prefix(
-        &self,
-        user_id: &str,
-        lang: Option<&str>,
-        from_ms: i64,
-        to_ms: i64,
-        bucket_ms: i64,
-        source_prefix: &str,
-    ) -> anyhow::Result<Vec<EngagementSession>> {
-        let rolled = self.sessions_rolled_up(user_id, lang, from_ms, to_ms, bucket_ms).await?;
-        Ok(rolled.into_iter().filter(|s| source_has_prefix(s, source_prefix)).collect())
-    }
-
     /// Engagement sessions started in `[from_ms, to_ms)`, optionally one
     /// language, ordered by `started_at_ms`.
     ///
@@ -560,36 +496,6 @@ pub trait Store: Send + Sync {
         from_ms: i64,
         to_ms: i64,
     ) -> anyhow::Result<Vec<EngagementSession>>;
-
-    /// The `ambient:` sessions of the user's deliberate-practice apps only —
-    /// the raw rows the stats read's gap-bridging needs (SV-49).
-    ///
-    /// The bridging path used to call [`Self::sessions`] and filter in the
-    /// handler, which transferred EVERY session in the window to keep a
-    /// handful: ~100 stats reads/day × ~1,050 rows was ~24 MB/day of Supabase
-    /// egress for a feature that only ever looks at the named apps' rows.
-    ///
-    /// The filter is a superset of what bridging keeps, by design: it matches
-    /// on the `ambient:` source prefix and [`is_deliberate_bundle`], but NOT
-    /// on `kind` — an unknown kind degrades to `Ambient` at read time (see
-    /// `row_to_session`), and re-deriving that fallback in SQL would fork the
-    /// rule. `bridge_deliberate_gaps` stays the arbiter; a few extra rows cost
-    /// nothing, a missing row silently loses practice time.
-    ///
-    /// This default impl IS the reference semantics, over [`Self::sessions`].
-    /// `PgStore` overrides it to filter in SQL — the entire point — and the
-    /// in-memory store overrides it to keep its transfer counter honest.
-    async fn deliberate_ambient_sessions(
-        &self,
-        user_id: &str,
-        lang: Option<&str>,
-        from_ms: i64,
-        to_ms: i64,
-        bundles: &[String],
-    ) -> anyhow::Result<Vec<EngagementSession>> {
-        let raw = self.sessions(user_id, lang, from_ms, to_ms).await?;
-        Ok(raw.into_iter().filter(|s| session_is_deliberate_ambient(s, bundles)).collect())
-    }
 
     /// All settings rows for one user, keyed by setting name.
     async fn settings(&self, user_id: &str) -> anyhow::Result<BTreeMap<String, SettingRow>>;
@@ -771,15 +677,6 @@ pub struct InMemoryStore {
     /// Test-only: make [`Store::streams_since`] panic, so a test can prove a
     /// panicking fold reaches the caller as an error rather than hanging it.
     panic_on_streams: std::sync::atomic::AtomicBool,
-    /// Engagement rows RETURNED across the three session reads, for tests.
-    ///
-    /// Models the wire: on Postgres every returned row is transferred egress,
-    /// and SV-49's whole point is that the gap-bridging read stops paying for
-    /// rows it discards. That is invisible in a response body — a correct
-    /// implementation that fetched everything returns exactly the same JSON —
-    /// so the rows served are counted, the same reason `streams_since` calls
-    /// are.
-    session_rows_served: std::sync::atomic::AtomicU64,
 }
 
 impl InMemoryStore {
@@ -798,41 +695,6 @@ impl InMemoryStore {
     /// See [`Self::panic_on_streams`]. Test-only knob.
     pub fn set_panic_on_streams(&self, panic: bool) {
         self.panic_on_streams.store(panic, std::sync::atomic::Ordering::Relaxed);
-    }
-
-    /// Engagement rows returned by the session reads so far. See the field.
-    pub fn session_rows_served(&self) -> u64 {
-        self.session_rows_served.load(std::sync::atomic::Ordering::Relaxed)
-    }
-
-    /// The window/lang scan behind every session read — uncounted, so each
-    /// trait method charges [`Self::session_rows_served`] for exactly the rows
-    /// IT returns rather than for this shared intermediate.
-    fn sessions_scan(
-        &self,
-        user_id: &str,
-        lang: Option<&str>,
-        from_ms: i64,
-        to_ms: i64,
-    ) -> Vec<EngagementSession> {
-        let inner = self.inner.lock().unwrap();
-        let mut out: Vec<EngagementSession> = inner
-            .sessions
-            .iter()
-            .filter(|(u, _, s)| {
-                u == user_id
-                    && s.started_at_ms >= from_ms
-                    && s.started_at_ms < to_ms
-                    && lang.is_none_or(|l| s.lang == l)
-            })
-            .map(|(_, _, s)| s.clone())
-            .collect();
-        out.sort_by_key(|s| s.started_at_ms);
-        out
-    }
-
-    fn count_served(&self, rows: usize) {
-        self.session_rows_served.fetch_add(rows as u64, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -961,8 +823,19 @@ impl Store for InMemoryStore {
         from_ms: i64,
         to_ms: i64,
     ) -> anyhow::Result<Vec<EngagementSession>> {
-        let out = self.sessions_scan(user_id, lang, from_ms, to_ms);
-        self.count_served(out.len());
+        let inner = self.inner.lock().unwrap();
+        let mut out: Vec<EngagementSession> = inner
+            .sessions
+            .iter()
+            .filter(|(u, _, s)| {
+                u == user_id
+                    && s.started_at_ms >= from_ms
+                    && s.started_at_ms < to_ms
+                    && lang.is_none_or(|l| s.lang == l)
+            })
+            .map(|(_, _, s)| s.clone())
+            .collect();
+        out.sort_by_key(|s| s.started_at_ms);
         Ok(out)
     }
 
@@ -976,52 +849,8 @@ impl Store for InMemoryStore {
     ) -> anyhow::Result<Vec<EngagementSession>> {
         // No transfer to save in memory — grouping here anyway so both
         // backends return the same shape and the tests exercise the real path.
-        // Served-rows are charged for the GROUPS, matching what Postgres
-        // returns over the wire.
-        let raw = self.sessions_scan(user_id, lang, from_ms, to_ms);
-        let rolled = roll_up_sessions(&raw, bucket_ms);
-        self.count_served(rolled.len());
-        Ok(rolled)
-    }
-
-    async fn sessions_rolled_up_by_source_prefix(
-        &self,
-        user_id: &str,
-        lang: Option<&str>,
-        from_ms: i64,
-        to_ms: i64,
-        bucket_ms: i64,
-        source_prefix: &str,
-    ) -> anyhow::Result<Vec<EngagementSession>> {
-        // Same rule as the trait default; overridden only so the counter
-        // charges the FILTERED groups — the number Postgres would transfer.
-        let raw: Vec<EngagementSession> = self
-            .sessions_scan(user_id, lang, from_ms, to_ms)
-            .into_iter()
-            .filter(|s| source_has_prefix(s, source_prefix))
-            .collect();
-        let rolled = roll_up_sessions(&raw, bucket_ms);
-        self.count_served(rolled.len());
-        Ok(rolled)
-    }
-
-    async fn deliberate_ambient_sessions(
-        &self,
-        user_id: &str,
-        lang: Option<&str>,
-        from_ms: i64,
-        to_ms: i64,
-        bundles: &[String],
-    ) -> anyhow::Result<Vec<EngagementSession>> {
-        // Same rule as the trait default; overridden only so the counter
-        // charges the FILTERED rows — the number Postgres would transfer.
-        let out: Vec<EngagementSession> = self
-            .sessions_scan(user_id, lang, from_ms, to_ms)
-            .into_iter()
-            .filter(|s| session_is_deliberate_ambient(s, bundles))
-            .collect();
-        self.count_served(out.len());
-        Ok(out)
+        let raw = self.sessions(user_id, lang, from_ms, to_ms).await?;
+        Ok(roll_up_sessions(&raw, bucket_ms))
     }
 
     async fn lemma_state_load(
@@ -1724,94 +1553,6 @@ mod pg {
         async fn deallocate_all(&self) -> anyhow::Result<()> {
             sqlx::raw_sql("DEALLOCATE ALL").execute(&self.pool).await?;
             Ok(())
-        }
-
-        /// The one rollup query behind both `sessions_rolled_up` and
-        /// `sessions_rolled_up_by_source_prefix`; `source_prefix` is the
-        /// only difference between them, so it is one statement, not two.
-        async fn rolled_up_query(
-            &self,
-            user_id: &str,
-            lang: Option<&str>,
-            from_ms: i64,
-            to_ms: i64,
-            bucket_ms: i64,
-            source_prefix: Option<&str>,
-        ) -> anyhow::Result<Vec<EngagementSession>> {
-            self.deallocate_all().await?;
-            // The whole point: Postgres returns one row per
-            // (bucket, kind, source) instead of every session. Folding was
-            // never the cost (21ms for 200k rows) — moving them was.
-            //
-            // `lang` is grouped too, so a language-agnostic read still yields
-            // rows whose `lang` is truthful rather than an arbitrary member's.
-            let rows = sqlx::query(
-                // FLOOR division, matching savi-core's `div_euclid` — SQL `/`
-                // truncates toward ZERO, which for a negative instant would
-                // fold the last bucket of 1969 into the first of 1970. The
-                // Rust reference (`roll_up_sessions`) floors, so plain `/`
-                // here made the two backends disagree on exactly the case
-                // savi-core documents twice. Integer-only, so no float
-                // rounding on epoch milliseconds.
-                "SELECT started_at_ms - (((started_at_ms % $5) + $5) % $5) AS bucket_start,
-                        kind, lang, source,
-                        -- ::bigint because SUM(bigint) yields NUMERIC in
-                        -- Postgres (it widens to avoid overflow), and decoding
-                        -- NUMERIC as i64 panics. MAX keeps its argument's type,
-                        -- so ended_at_ms needs no cast.
-                        SUM(engaged_ms)::bigint             AS engaged_ms,
-                        MAX(ended_at_ms)                    AS ended_at_ms,
-                        SUM(speaking_ms)::bigint            AS speaking_ms,
-                        SUM(spoken_token_count)::bigint     AS spoken_token_count
-                 FROM engagement_sessions
-                 WHERE user_id = $1
-                   AND started_at_ms >= $2 AND started_at_ms < $3
-                   AND ($4::text IS NULL OR lang = $4)
-                   -- `starts_with(NULL, …)` is NULL, so a prefix never
-                   -- matches a source-less row — same as the Rust rule.
-                   AND ($6::text IS NULL OR starts_with(source, $6))
-                 GROUP BY bucket_start, kind, lang, source
-                 ORDER BY bucket_start ASC",
-            )
-            .bind(user_id)
-            .bind(from_ms)
-            .bind(to_ms)
-            .bind(lang)
-            .bind(bucket_ms)
-            .bind(source_prefix)
-            .fetch_all(&self.pool)
-            .await?;
-
-            Ok(rows
-                .iter()
-                .map(|r| {
-                    let started_at_ms: i64 = r.get("bucket_start");
-                    // An unknown kind (a row written by a newer deploy) degrades
-                    // to the shallowest bucket rather than failing the whole
-                    // stats read — same rule as `row_to_session`.
-                    let kind_str: String = r.get("kind");
-                    let kind =
-                        ActivityKind::parse(&kind_str).unwrap_or(ActivityKind::Ambient);
-                    let mut s = EngagementSession::new(
-                        kind,
-                        r.get("lang"),
-                        r.get::<Option<i64>, _>("engaged_ms").unwrap_or(0),
-                        r.get("source"),
-                    );
-                    s.started_at_ms = started_at_ms;
-                    s.ended_at_ms = r.get::<Option<i64>, _>("ended_at_ms").unwrap_or(started_at_ms);
-                    // Both-or-neither, matching `sanitize`: SUM over a group
-                    // where nobody measured speech is NULL, not 0, so the pair
-                    // stays absent rather than claiming zero WPM.
-                    let speaking_ms: Option<i64> = r.get("speaking_ms");
-                    let tokens: Option<i64> = r.get("spoken_token_count");
-                    if let (Some(ms), Some(t)) = (speaking_ms, tokens) {
-                        s.speaking_ms = Some(ms);
-                        s.spoken_token_count = Some(t);
-                    }
-                    s
-                })
-                .collect())
         }
     }
 
@@ -2596,53 +2337,6 @@ mod pg {
             Ok(rows.iter().map(row_to_session).collect())
         }
 
-        async fn deliberate_ambient_sessions(
-            &self,
-            user_id: &str,
-            lang: Option<&str>,
-            from_ms: i64,
-            to_ms: i64,
-            bundles: &[String],
-        ) -> anyhow::Result<Vec<EngagementSession>> {
-            if bundles.is_empty() {
-                return Ok(Vec::new());
-            }
-            self.deallocate_all().await?;
-            // Mirrors `is_deliberate_bundle` + the `ambient:` strip, clause
-            // for clause. `starts_with(source, 'ambient:')` keeps the prefix
-            // strip case-sensitive like the Rust; the two lowered
-            // `starts_with` are the raw and `maccatalyst.`-unwrapped prefix
-            // tests (when no wrapper is present the second collapses into the
-            // first). No `kind` filter — see the trait doc: the handler's
-            // bridge re-checks kind on the PARSED value, unknown-kind rows
-            // degrade to ambient there, and forking that fallback into SQL is
-            // how the two rules would drift apart.
-            let rows = sqlx::query(
-                "SELECT id, kind, lang, source, engaged_ms, started_at_ms, ended_at_ms, tz_offset_min,
-                        speaking_ms, spoken_token_count, gloss_mode, created_at_ms
-                 FROM engagement_sessions
-                 WHERE user_id = $1
-                   AND started_at_ms >= $2 AND started_at_ms < $3
-                   AND ($4::text IS NULL OR lang = $4)
-                   AND source IS NOT NULL
-                   AND starts_with(source, 'ambient:')
-                   AND EXISTS (
-                         SELECT 1 FROM UNNEST($5::text[]) AS d(app)
-                         WHERE starts_with(lower(source), 'ambient:' || d.app)
-                            OR starts_with(lower(source), 'ambient:maccatalyst.' || d.app)
-                       )
-                 ORDER BY started_at_ms ASC",
-            )
-            .bind(user_id)
-            .bind(from_ms)
-            .bind(to_ms)
-            .bind(lang)
-            .bind(bundles)
-            .fetch_all(&self.pool)
-            .await?;
-            Ok(rows.iter().map(row_to_session).collect())
-        }
-
         async fn sessions_rolled_up(
             &self,
             user_id: &str,
@@ -2651,20 +2345,76 @@ mod pg {
             to_ms: i64,
             bucket_ms: i64,
         ) -> anyhow::Result<Vec<EngagementSession>> {
-            self.rolled_up_query(user_id, lang, from_ms, to_ms, bucket_ms, None).await
-        }
+            self.deallocate_all().await?;
+            // The whole point: Postgres returns one row per
+            // (bucket, kind, source) instead of every session. Folding was
+            // never the cost (21ms for 200k rows) — moving them was.
+            //
+            // `lang` is grouped too, so a language-agnostic read still yields
+            // rows whose `lang` is truthful rather than an arbitrary member's.
+            let rows = sqlx::query(
+                // FLOOR division, matching savi-core's `div_euclid` — SQL `/`
+                // truncates toward ZERO, which for a negative instant would
+                // fold the last bucket of 1969 into the first of 1970. The
+                // Rust reference (`roll_up_sessions`) floors, so plain `/`
+                // here made the two backends disagree on exactly the case
+                // savi-core documents twice. Integer-only, so no float
+                // rounding on epoch milliseconds.
+                "SELECT started_at_ms - (((started_at_ms % $5) + $5) % $5) AS bucket_start,
+                        kind, lang, source,
+                        -- ::bigint because SUM(bigint) yields NUMERIC in
+                        -- Postgres (it widens to avoid overflow), and decoding
+                        -- NUMERIC as i64 panics. MAX keeps its argument's type,
+                        -- so ended_at_ms needs no cast.
+                        SUM(engaged_ms)::bigint             AS engaged_ms,
+                        MAX(ended_at_ms)                    AS ended_at_ms,
+                        SUM(speaking_ms)::bigint            AS speaking_ms,
+                        SUM(spoken_token_count)::bigint     AS spoken_token_count
+                 FROM engagement_sessions
+                 WHERE user_id = $1
+                   AND started_at_ms >= $2 AND started_at_ms < $3
+                   AND ($4::text IS NULL OR lang = $4)
+                 GROUP BY bucket_start, kind, lang, source
+                 ORDER BY bucket_start ASC",
+            )
+            .bind(user_id)
+            .bind(from_ms)
+            .bind(to_ms)
+            .bind(lang)
+            .bind(bucket_ms)
+            .fetch_all(&self.pool)
+            .await?;
 
-        async fn sessions_rolled_up_by_source_prefix(
-            &self,
-            user_id: &str,
-            lang: Option<&str>,
-            from_ms: i64,
-            to_ms: i64,
-            bucket_ms: i64,
-            source_prefix: &str,
-        ) -> anyhow::Result<Vec<EngagementSession>> {
-            // Filtered in SQL — the entire point (see the trait doc).
-            self.rolled_up_query(user_id, lang, from_ms, to_ms, bucket_ms, Some(source_prefix)).await
+            Ok(rows
+                .iter()
+                .map(|r| {
+                    let started_at_ms: i64 = r.get("bucket_start");
+                    // An unknown kind (a row written by a newer deploy) degrades
+                    // to the shallowest bucket rather than failing the whole
+                    // stats read — same rule as `row_to_session`.
+                    let kind_str: String = r.get("kind");
+                    let kind =
+                        ActivityKind::parse(&kind_str).unwrap_or(ActivityKind::Ambient);
+                    let mut s = EngagementSession::new(
+                        kind,
+                        r.get("lang"),
+                        r.get::<Option<i64>, _>("engaged_ms").unwrap_or(0),
+                        r.get("source"),
+                    );
+                    s.started_at_ms = started_at_ms;
+                    s.ended_at_ms = r.get::<Option<i64>, _>("ended_at_ms").unwrap_or(started_at_ms);
+                    // Both-or-neither, matching `sanitize`: SUM over a group
+                    // where nobody measured speech is NULL, not 0, so the pair
+                    // stays absent rather than claiming zero WPM.
+                    let speaking_ms: Option<i64> = r.get("speaking_ms");
+                    let tokens: Option<i64> = r.get("spoken_token_count");
+                    if let (Some(ms), Some(t)) = (speaking_ms, tokens) {
+                        s.speaking_ms = Some(ms);
+                        s.spoken_token_count = Some(t);
+                    }
+                    s
+                })
+                .collect())
         }
 
         async fn lemma_state_load(
@@ -4029,71 +3779,6 @@ mod tests {
 
         // Another user sees none of it.
         assert!(store.sessions("u2", None, 0, i64::MAX).await.unwrap().is_empty());
-    }
-
-    /// SV-49: the store-side filter behind the gap-bridging read. One rule
-    /// with `is_deliberate_bundle` — prefix match, and the `maccatalyst.`
-    /// wrapper unwrapped — plus the `ambient:` source shape; rows the
-    /// bridging could never use stay in the store.
-    #[tokio::test]
-    async fn deliberate_ambient_sessions_filter_in_the_store() {
-        use savi_core::engagement::{ActivityKind, EngagementSession};
-
-        let store = InMemoryStore::default();
-        let base = 1_700_000_000_000i64;
-        let mk = |id: &str, kind: ActivityKind, source: Option<&str>| EngagementSession {
-            id: id.into(),
-            kind,
-            lang: "es".into(),
-            source: source.map(String::from),
-            engaged_ms: 60_000,
-            started_at_ms: base,
-            ended_at_ms: base + 60_000,
-            tz_offset_min: 0,
-            speaking_ms: None,
-            spoken_token_count: None,
-            gloss_mode: None,
-            created_at_ms: base,
-        };
-        let batch = EventBatch {
-            sessions: vec![
-                mk("hit", ActivityKind::Ambient, Some("ambient:com.rosettastone.Learn")),
-                // The Catalyst wrapper must not hide a named app.
-                mk(
-                    "wrapped",
-                    ActivityKind::Ambient,
-                    Some("ambient:maccatalyst.com.rosettastone.totale.companionhd"),
-                ),
-                // A prefix match is case-insensitive on the bundle.
-                mk("cased", ActivityKind::Ambient, Some("ambient:com.Rosettastone.Other")),
-                mk("other-app", ActivityKind::Ambient, Some("ambient:com.spotify.client")),
-                // Not an `ambient:` source — bridging strips that prefix, so a
-                // row without it can never be used.
-                mk("not-ambient-src", ActivityKind::Watch, Some("watch:ep1")),
-                mk("no-src", ActivityKind::Ambient, None),
-            ],
-            ..Default::default()
-        };
-        store.ingest("u1", batch).await.unwrap();
-
-        let bundles = vec!["com.rosettastone".to_string()];
-        let got = store
-            .deliberate_ambient_sessions("u1", Some("es"), base - 1, base + 3_600_000, &bundles)
-            .await
-            .unwrap();
-        let mut ids: Vec<&str> = got.iter().map(|s| s.id.as_str()).collect();
-        ids.sort_unstable();
-        assert_eq!(ids, ["cased", "hit", "wrapped"], "exactly the named app's ambient rows");
-
-        // The counter models the wire: only the rows RETURNED are charged.
-        assert_eq!(store.session_rows_served(), 3, "unreturned rows must not be charged");
-
-        // No named apps, no rows — the un-named path never pays at all.
-        let none = store
-            .deliberate_ambient_sessions("u1", Some("es"), base - 1, base + 3_600_000, &[])
-            .await
-            .unwrap();
-        assert!(none.is_empty());
     }
 
     #[tokio::test]

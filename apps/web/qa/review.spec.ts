@@ -185,30 +185,3 @@ test('extra discoveries show opt-in, pending and ranked source evidence',async({
   await page.getByText('1. 信用',{exact:true}).scrollIntoViewIfNeeded();
   await checkLayout(page,info,'discovered');
 });
-
-test('the review menu renders every option in one card style',async({page},info)=>{
-  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
-  await page.goto('/qa/?surface=menu');
-  const options=page.getByRole('list').getByRole('button');
-  await expect(options).toHaveText([/Review by episode/,/Flashcards/,/Keep the language close/]);
-  // One class list across the three cards, an inline SVG icon in each, and no
-  // emoji — emoji render with a different font on each webview we ship on.
-  expect(new Set(await options.evaluateAll(els=>els.map(el=>el.className))).size).toBe(1);
-  for(const option of await options.all()){
-    await expect(option.locator('svg[aria-hidden]')).toHaveCount(1);
-    expect(await option.textContent()).not.toMatch(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u);
-  }
-  await checkLayout(page,info,'review-menu');
-  expect(errors).toEqual([]);
-});
-
-test('the player draws its controls as icons, not glyphs',async({page},info)=>{
-  await page.goto('/qa/?surface=player');
-  await expect(page.getByRole('button',{name:'Play',exact:true})).toBeVisible();
-  for(const name of ['Previous line','Play','Next line','Synthesis report','Takes — choose which capture to keep']){
-    const control=page.getByRole('button',{name,exact:true});
-    await expect(control.locator('svg[aria-hidden]'),name).toHaveCount(1);
-    expect((await control.textContent())?.trim(),name).toBe('');
-  }
-  await page.screenshot({path:info.outputPath('player.png'),fullPage:true});
-});

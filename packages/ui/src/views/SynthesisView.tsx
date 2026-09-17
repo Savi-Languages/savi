@@ -5,7 +5,6 @@ import { useFakeProgress } from "../lib/fakeProgress";
 import { FakeProgressBar } from "./FakeProgressBar";
 import { daemonApi as api, drainSoon, queue } from "../lib/instances";
 import type { EpisodeSummary, SynthesisEntry, SynthesisReport } from "../lib/types";
-import Icon from "./Icon";
 
 interface Props {
   episode: EpisodeSummary;
@@ -177,12 +176,7 @@ export default function SynthesisView({ episode, onBack }: Props) {
           />
 
           {visible(report.new).length === 0 && visible(report.wordBox).length === 0 && (
-            <div className="center-state">
-              <span className="inline-flex items-center gap-2">
-                <Icon name="sparkles" size={18} className="text-accent" />
-                Nothing unknown left in this episode.
-              </span>
-            </div>
+            <div className="center-state">Nothing unknown left in this episode. 🎉</div>
           )}
         </main>
       )}

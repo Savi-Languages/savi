@@ -5,55 +5,13 @@ import ImmersionStudio from "./ImmersionStudio";
 import WatchingReview from "./WatchingReview";
 import ReviewView from "./ReviewView";
 import UrgencyCurve from "./UrgencyCurve";
-import Icon, { type IconName } from "./Icon";
-
-type ReviewOptionId = "watching" | "words" | "immersion";
-
-const OPTION_ICONS: Record<ReviewOptionId, IconName> = {
-  watching: "captions",
-  words: "cards",
-  immersion: "waveform",
-};
-
-/** One card style for every review option: icon, title + description, and a
- *  trailing chevron, with the accent edge reserved for hover. */
-function ReviewOption({
-  option,
-  title,
-  description,
-  onClick,
-}: {
-  option: ReviewOptionId;
-  title: string;
-  description: string;
-  onClick: () => void;
-}) {
-  return (
-    <li>
-      <button
-        type="button"
-        onClick={onClick}
-        className="flex w-full items-center gap-4 rounded-card border border-border bg-surface p-4 text-left transition-colors hover:border-accent hover:bg-surface-2"
-      >
-        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent-dim text-accent">
-          <Icon name={OPTION_ICONS[option]} size={24} />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block text-[15px] font-medium text-text">{title}</span>
-          <span className="block text-sm text-muted">{description}</span>
-        </span>
-        <span className="text-xl text-muted" aria-hidden>
-          ›
-        </span>
-      </button>
-    </li>
-  );
-}
 
 /** Review options: contextual watching review and the existing word scheduler. */
 export default function ReviewPage() {
   const lang = useAppLang();
-  const [open, setOpen] = useState<"menu" | ReviewOptionId>("menu");
+  const [open, setOpen] = useState<"menu" | "words" | "watching" | "immersion">(
+    "menu",
+  );
 
   if (open === "immersion")
     return <ImmersionStudio onBack={() => setOpen("menu")} />;
@@ -72,24 +30,57 @@ export default function ReviewPage() {
       <UrgencyCurve lang={lang} mode="comprehension" />
 
       <ul className="flex flex-col gap-3">
-        <ReviewOption
-          option="watching"
-          title="Review by episode"
-          description="Choose an episode and practice its saved words, expressions, and subtitle moments."
-          onClick={() => setOpen("watching")}
-        />
-        <ReviewOption
-          option="words"
-          title="Flashcards"
-          description="Anki-style flashcards over the words you've met, scheduled by urgency."
-          onClick={() => setOpen("words")}
-        />
-        <ReviewOption
-          option="immersion"
-          title="Keep the language close"
-          description="Familiar audio, scene search, connected watching, and optional speaking practice."
-          onClick={() => setOpen("immersion")}
-        />
+        <li>
+          <button
+            type="button"
+            onClick={() => setOpen("watching")}
+            className="flex w-full flex-col gap-2 rounded-card border border-accent bg-surface p-4 text-left"
+          >
+            <span className="text-[15px] font-medium text-text">
+              Review by episode
+            </span>
+            <span className="text-sm text-muted">
+              Choose an episode and practice its saved words, expressions, and subtitle moments.
+            </span>
+          </button>
+        </li>
+        <li>
+          <button
+            type="button"
+            onClick={() => setOpen("words")}
+            className="flex w-full items-center gap-4 rounded-card border border-border bg-surface p-4 text-left transition-colors hover:border-accent hover:bg-surface-2"
+          >
+            <span className="text-2xl" aria-hidden>
+              🗂
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[15px] font-medium text-text">
+                Flashcards
+              </span>
+              <span className="block text-sm text-muted">
+                Anki-style flashcards over the words you've met, scheduled by
+                urgency.
+              </span>
+            </span>
+            <span className="text-xl text-muted" aria-hidden>
+              ›
+            </span>
+          </button>
+        </li>
+        <li>
+          <button
+            className="flex w-full flex-col gap-2 rounded-card border border-border bg-surface p-4 text-left"
+            onClick={() => setOpen("immersion")}
+          >
+            <span className="text-[15px] font-medium text-text">
+              Keep the language close
+            </span>
+            <span className="text-sm text-muted">
+              Familiar audio, scene search, connected watching, and optional
+              speaking practice.
+            </span>
+          </button>
+        </li>
       </ul>
     </div>
   );

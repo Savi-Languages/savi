@@ -18,7 +18,6 @@ import { bumpLibrary } from "../lib/libraryRevision";
 import { api, daemonApi, drive } from "../lib/instances";
 import { restoreEpisodeFromDrive } from "../lib/restoreFromDrive";
 import type { DriveStatus } from "../lib/types";
-import Icon from "./Icon";
 
 interface Props {
   /** Open a URL in the system browser. Desktop injects the Tauri opener; web
@@ -336,7 +335,7 @@ export default function DriveSyncSection({ openExternal }: Props) {
           ) : hasVault && !canSaveVault ? (
             // Saved + unchanged: the clear "it worked / where it's going" state.
             <p className="drive-saved">
-              <Icon name="check" size={16} /> Syncing to <strong>{settings.vaultPath}</strong> in your Drive.{" "}
+              ✓ Syncing to <strong>{settings.vaultPath}</strong> in your Drive.{" "}
               <button className="linklike inline" onClick={() => setVaultDraft(`${settings.vaultPath}/`)}>
                 Change
               </button>
