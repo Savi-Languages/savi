@@ -25,6 +25,10 @@ public class PlaybackService extends Service {
   private long endMs = -1, sleepDeadline = -1;
   private float speed = 1;
   private String title="Savi";
+  private String artist="Savi";
+  /** The duration the library already knows for this episode. Our fragmented
+   *  MP4 captures carry no mehd box, so ExoPlayer never resolves one itself. */
+  private long catalogDurationMs=0;
   private long[] lineStarts=new long[0];
   private boolean notifiedPlaying=false;
   private final Handler timer = new Handler(Looper.getMainLooper());
@@ -123,17 +127,21 @@ public class PlaybackService extends Service {
   private void seek(long position) {
     if(player==null||!ready)return;
     ended=false;
-    player.seekTo(Math.max(0,Math.min(position,Math.max(0,player.getDuration()))));
+    player.seekTo(PlaybackSeek.target(position,player.getDuration()));
   }
   private void navigate(boolean next) {
     if(player==null||!ready)return;
     long target=next?LineNavigation.next(lineStarts,player.getCurrentPosition()):LineNavigation.previous(lineStarts,player.getCurrentPosition());
     if(target>=0)seek(target);
   }
+  /** The lock screen names the show, and falls back to the catalog duration
+   *  the library already knows when the engine cannot read one. */
   private void metadata() {
+    long engine=player!=null&&ready?player.getDuration():C.TIME_UNSET;
+    long duration=engine!=C.TIME_UNSET&&engine>0?engine:catalogDurationMs;
     session.setMetadata(new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,title)
-      .putString(MediaMetadata.METADATA_KEY_ARTIST,"Savi")
-      .putLong(MediaMetadata.METADATA_KEY_DURATION,player!=null&&ready?Math.max(0,player.getDuration()):0).build());
+      .putString(MediaMetadata.METADATA_KEY_ARTIST,artist)
+      .putLong(MediaMetadata.METADATA_KEY_DURATION,Math.max(0,duration)).build());
   }
   private final Runnable tick =
       new Runnable() {
@@ -162,7 +170,7 @@ public class PlaybackService extends Service {
       if (raw == null || next == null) throw new Exception();
       releasePlayer();
       id = next;
-      title="Savi";lineStarts=new long[0];
+      title="Savi";artist="Savi";catalogDurationMs=0;lineStarts=new long[0];
       ended = false;
       endMs = call.getDouble("endMs", -1d).longValue();
       long start = call.getDouble("startMs", 0d).longValue();
@@ -251,6 +259,10 @@ public class PlaybackService extends Service {
       switch (action) {
         case "info":
           title=call.getString("title","Savi");
+          String show=call.getString("artist","");
+          artist=show==null||show.isEmpty()?"Savi":show;
+          Double known=call.getDouble("durationMs",0d);
+          catalogDurationMs=known==null||!Double.isFinite(known)||known<0?0:known.longValue();
           org.json.JSONArray starts=call.getArray("lineStartsMs",new JSArray());
           java.util.ArrayList<Long> clean=new java.util.ArrayList<>();
           for(int n=0;n<Math.min(starts.length(),10000);n++) {

@@ -6,7 +6,10 @@ import {
   useState,
   type AudioHTMLAttributes,
 } from "react";
-export interface PlaybackMediaInfo {title:string;lineStartsMs:number[]}
+/** `artist` names the show on the lock screen; `durationMs` is the catalog
+ *  duration a native engine falls back to when the container declares none
+ *  (our fragmented-MP4 captures carry no mehd box). */
+export interface PlaybackMediaInfo {title:string;artist?:string;durationMs?:number;lineStartsMs:number[]}
 export function setPlaybackMediaInfo(audio:HTMLAudioElement|null,info:PlaybackMediaInfo):void {
  (audio as (HTMLAudioElement & {setMediaInfo?:(info:PlaybackMediaInfo)=>void})|null)?.setMediaInfo?.(info);
 }
