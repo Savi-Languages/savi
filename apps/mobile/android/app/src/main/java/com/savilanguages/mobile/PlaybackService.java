@@ -13,6 +13,8 @@ import androidx.media3.common.util.UnstableApi;
 import androidx.media3.exoplayer.ExoPlayer;
 import com.getcapacitor.*;
 import java.util.function.Consumer;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 
 @androidx.annotation.OptIn(markerClass = UnstableApi.class)
 public class PlaybackService extends Service {
@@ -26,6 +28,17 @@ public class PlaybackService extends Service {
   private float speed = 1;
   private String title="Savi";
   private String artist="Savi";
+  /** Show artwork for Now Playing, or "" when the library resolved none.
+   *  Decoration only: the lock screen simply draws no art without it. */
+  private String artworkUri="";
+  /** SystemUI does not fetch remote art URIs — it draws METADATA_KEY_ALBUM_ART,
+   *  a Bitmap — so the URI above is resolved once per episode off the main
+   *  thread. `artUri` records which URI `art` belongs to, so a stale fetch
+   *  landing after the user opened another episode is discarded. */
+  private Bitmap art;
+  private String artUri="";
+  private static final java.util.concurrent.ExecutorService ARTWORK =
+      java.util.concurrent.Executors.newSingleThreadExecutor();
   /** The duration the library already knows for this episode. Our fragmented
    *  MP4 captures carry no mehd box, so ExoPlayer never resolves one itself. */
   private long catalogDurationMs=0;
@@ -99,10 +112,14 @@ public class PlaybackService extends Service {
             1,
             new Intent(this, MainActivity.class),
             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-    return new Notification.Builder(this, "savi-playback")
+    Notification.Builder note = new Notification.Builder(this, "savi-playback")
         .setContentTitle(title)
-        .setContentText("Episode playback")
-        .setSmallIcon(android.R.drawable.ic_media_play)
+        // The show, not the generic "Episode playback" — this line is the only
+        // place the notification could say what is actually playing.
+        .setContentText(artist)
+        .setSmallIcon(android.R.drawable.ic_media_play);
+    if(art!=null&&artUri.equals(artworkUri))note.setLargeIcon(art);
+    return note
         .setContentIntent(open)
         .setOngoing(player != null && ready && player.isPlaying())
         .addAction(
@@ -139,10 +156,48 @@ public class PlaybackService extends Service {
   private void metadata() {
     long engine=player!=null&&ready?player.getDuration():C.TIME_UNSET;
     long duration=engine!=C.TIME_UNSET&&engine>0?engine:catalogDurationMs;
-    session.setMetadata(new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,title)
+    MediaMetadata.Builder meta=new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,title)
       .putString(MediaMetadata.METADATA_KEY_ARTIST,artist)
-      .putLong(MediaMetadata.METADATA_KEY_DURATION,Math.max(0,duration)).build());
+      .putLong(MediaMetadata.METADATA_KEY_DURATION,Math.max(0,duration));
+    if(!artworkUri.isEmpty()) {
+      meta.putString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI,artworkUri)
+        .putString(MediaMetadata.METADATA_KEY_ART_URI,artworkUri);
+      if(art!=null&&artUri.equals(artworkUri))
+        meta.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART,art);
+      else fetchArtwork(artworkUri);
+    }
+    session.setMetadata(meta.build());
   }
+  /** Resolve a poster URL to a Bitmap once, off the main thread. Artwork is
+   *  decoration: every failure path leaves `art` null and Now Playing simply
+   *  draws none, so nothing here can interrupt playback. */
+  private void fetchArtwork(final String uri) {
+    if(uri.equals(artUri))return; // Already fetched, or already in flight.
+    artUri=uri;
+    ARTWORK.execute(() -> {
+      Bitmap loaded=null;
+      try {
+        java.net.HttpURLConnection c=(java.net.HttpURLConnection)new java.net.URL(uri).openConnection();
+        c.setConnectTimeout(10000);c.setReadTimeout(10000);
+        try(java.io.InputStream in=c.getInputStream()) {
+          BitmapFactory.Options o=new BitmapFactory.Options();
+          // Lock-screen art is a thumbnail; a full TMDB poster is wasted heap.
+          o.inSampleSize=2;
+          loaded=BitmapFactory.decodeStream(in,null,o);
+        } finally { c.disconnect(); }
+      } catch(Throwable ignored) {}
+      final Bitmap result=loaded;
+      if(result==null)return;
+      timer.post(() -> {
+        // Discard a fetch the user has already navigated away from.
+        if(!uri.equals(artworkUri))return;
+        art=result;
+        metadata();
+        updateNotification();
+      });
+    });
+  }
+
   private final Runnable tick =
       new Runnable() {
         public void run() {
@@ -170,7 +225,7 @@ public class PlaybackService extends Service {
       if (raw == null || next == null) throw new Exception();
       releasePlayer();
       id = next;
-      title="Savi";artist="Savi";catalogDurationMs=0;lineStarts=new long[0];
+      title="Savi";artist="Savi";artworkUri="";art=null;artUri="";catalogDurationMs=0;lineStarts=new long[0];
       ended = false;
       endMs = call.getDouble("endMs", -1d).longValue();
       long start = call.getDouble("startMs", 0d).longValue();
@@ -261,6 +316,8 @@ public class PlaybackService extends Service {
           title=call.getString("title","Savi");
           String show=call.getString("artist","");
           artist=show==null||show.isEmpty()?"Savi":show;
+          String art=call.getString("artworkUrl","");
+          artworkUri=art==null?"":art;
           Double known=call.getDouble("durationMs",0d);
           catalogDurationMs=known==null||!Double.isFinite(known)||known<0?0:known.longValue();
           org.json.JSONArray starts=call.getArray("lineStartsMs",new JSArray());

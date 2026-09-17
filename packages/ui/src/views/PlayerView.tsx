@@ -22,16 +22,9 @@ import { SpeechAccumulator } from "../lib/speechStats";
 import { holdSelfAudio } from "../lib/selfAudio";
 import { markEpisodeOpen } from "../lib/openEpisodes";
 import { skipTarget, useCondensedPlayback } from "../lib/condensedPlayback";
-import {
-  decidedUpdatedAtMs,
-  followsCloud,
-  openingPosition,
-  END_GUARD_MS,
-  resumePositionMs,
-  type Provisional,
-  type SaveOptions,
-  type StoredPosition,
-} from "../lib/playbackPosition";
+import { resumePositionMs } from "../lib/playbackPosition";
+import { usePoster } from "../lib/usePoster";
+import { youtubeThumbnail } from "../lib/showTile";
 import { wordClass } from "../lib/annotation";
 import {
   findActiveLineIndex,
@@ -119,9 +112,23 @@ export default function PlayerView({
   const currentMsRef = useRef(0);
   currentMsRef.current = currentMs;
   const [durationMs, setDurationMs] = useState(episode.durationMs);
-  const [flagged, setFlagged] = useState<ReadonlySet<number>>(
-    new Set<number>(),
-  );
+  // Lock-screen artwork. Same key the grid memoises on (`showGroups.keyFor`
+  // prefers the stable showId), so opening an episode reuses the lookup the
+  // grid already made rather than asking the cloud again. Artwork is
+  // decoration: every failure path here is `undefined`, and Now Playing simply
+  // shows none.
+  const episodeThumb = youtubeThumbnail(episode.captureId);
+  // showId where the platform gave one, else the show name — the same
+  // precedence `showGroups.keyFor` uses. Keying on showId alone left Drive
+  // episodes without one asking for artwork under an empty key, which
+  // `usePoster` skips entirely.
+  const showKey = episode.showId?.trim() || episode.show?.trim() || "";
+  const showArt = usePoster(showKey, episode.show ?? "", episodeThumb === null);
+  // Now Playing draws a square-ish tile, so the portrait poster reads better
+  // here than the 16:9 backdrop the grid prefers.
+  const artworkUrl =
+    showArt?.posterUrl ?? showArt?.backdropUrl ?? episodeThumb ?? undefined;
+  const [flagged, setFlagged] = useState<ReadonlySet<number>>(new Set<number>());
   // Furigana + word-status coloring (Japanese episodes with an analyzer).
   const [studyEnabled, setStudyEnabled] = useState(episode.source === "daemon");
   const [flagLemmas,setFlagLemmas] = useState<ReadonlyMap<number,string[]>>(new Map());
@@ -1269,8 +1276,8 @@ export default function PlayerView({
   }, [goPrev, goNext, togglePlay]);
 
   useEffect(()=>{
-    setPlaybackMediaInfo(audioRef.current,{title:sidecar?.title??episode.title,artist:episode.show||undefined,durationMs:episode.durationMs,lineStartsMs:(sidecar?.lines??[]).map(l=>l.startMs)});
-  },[audioSrc,sidecar,episode.title,episode.show,episode.durationMs]);
+    setPlaybackMediaInfo(audioRef.current,{title:sidecar?.title??episode.title,artist:episode.show||undefined,artworkUrl,durationMs:episode.durationMs,lineStartsMs:(sidecar?.lines??[]).map(l=>l.startMs)});
+  },[audioSrc,sidecar,episode.title,episode.show,episode.durationMs,artworkUrl]);
 
   // ── Lock-screen / earbud controls ──────────────────────────────────────
   useEffect(() => {
@@ -1278,6 +1285,7 @@ export default function PlayerView({
     navigator.mediaSession.metadata = new MediaMetadata({
       title: sidecar?.title ?? episode.title,
       artist: episode.show || "Savi",
+      artwork: artworkUrl ? [{ src: artworkUrl }] : undefined,
     });
     navigator.mediaSession.setActionHandler("play", () => {
       // Resuming from the lock screen after a long pause is exactly when the

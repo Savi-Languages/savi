@@ -88,3 +88,48 @@ it("bounds sequential analysis requests by UTF-8 bytes and preserves every candi
   expect(analyze.mock.calls.length).toBeGreaterThan(1);
   expect(result.entries.length).toBe(1000);
 });
+
+it("treats an empty parts array as an undivided token, not as parts that rebuild nothing", async () => {
+  // The analyzer sends `parts: []` for a token it did not split. [] is truthy,
+  // so the rebuild check ran against "" and every refresh on this device died
+  // at line 0 with "Anki text analysis was incomplete".
+  const analyze = vi.fn(async (lines: { index: number; text: string }[]) => ({
+    lang: "ja",
+    lines: lines.map((l) => ({
+      index: l.index,
+      tokens: [{ text: l.text, lemma: "学校", parts: [] }],
+    })),
+  }));
+  const result = await analyzeAnkiEvidence([note], 1000, analyze);
+  // Not merely "does not throw": the token's own lemma must still make the
+  // note reportable, which `parts ?? [t]` also got wrong for an empty array.
+  expect(result.entries).toEqual([
+    {
+      text: "学校に行く",
+      method: "explicit expression",
+      intervalDays: 21,
+      reviewed: true,
+      suspended: false,
+    },
+  ]);
+});
+
+it("still rejects parts that genuinely fail to rebuild their token, and says how", async () => {
+  const analyze = vi.fn(async (lines: { index: number; text: string }[]) => ({
+    lang: "ja",
+    lines: lines.map((l) => ({
+      index: l.index,
+      tokens: [{ text: l.text, lemma: "x", parts: [{ text: "学" }] }],
+    })),
+  }));
+  await expect(analyzeAnkiEvidence([note], 1000, analyze)).rejects.toThrow(
+    /1 parts rebuilt 1 chars, token has 5/,
+  );
+});
+
+it("names a dropped line rather than failing anonymously", async () => {
+  const analyze = vi.fn(async () => ({ lang: "ja", lines: [] }));
+  await expect(analyzeAnkiEvidence([note], 1000, analyze)).rejects.toThrow(
+    /0 lines returned for 1 sent/,
+  );
+});

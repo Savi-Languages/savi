@@ -42,19 +42,11 @@ export default function PageHeader({
         </button>
       )}
       <div className="min-w-0 flex-1">
-        <h1 className="truncate text-xl font-semibold tracking-tight">
-          {title}
-        </h1>
-        {subtitle && (
-          <p
-            className={
-              `text-sm text-muted ` +
-              `${wrapSubtitle ? "text-pretty" : "truncate"}`
-            }
-          >
-            {subtitle}
-          </p>
-        )}
+        <h1 className="truncate text-xl font-semibold tracking-tight">{title}</h1>
+        {/* Wraps rather than truncates: a subtitle is a whole sentence, and on
+            a phone the actions leave it too little room to survive one line —
+            Media's read "Simulate a TV show's gain b…". */}
+        {subtitle && <p className="text-sm text-muted">{subtitle}</p>}
       </div>
       {actions}
     </header>

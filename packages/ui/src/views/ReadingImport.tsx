@@ -47,6 +47,7 @@ export default function ReadingImport({
   onAdded,
   initialAudio,
   draftId,
+  heading = "Add a book",
 }: {
   lang: string;
   repository: ReadingRepository;
@@ -55,6 +56,9 @@ export default function ReadingImport({
   /** Native captures keep their corrections separate from ordinary imports. */
   initialAudio?: File;
   draftId?: string;
+  /** What the dialog calls itself. A device recording arrives here to be
+   *  reviewed, so "Add a book" does not describe what the user just tapped. */
+  heading?: string;
 }) {
   const key = `account:${repository.scope}:import-draft${draftId ? ":" + encodeURIComponent(draftId) : ""}`;
   const [text, setText] = useState<File | null>(null),
@@ -235,7 +239,7 @@ export default function ReadingImport({
   }
   return (
     <ReadingDialog
-      title="Add a book"
+      title={heading}
       onClose={() => {
         abort.current?.abort();
         onClose();
