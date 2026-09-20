@@ -214,12 +214,13 @@ export function ReaderSession({
     prependAnchor = useRef<{ index: number; top: number } | null>(null),
     loadMore = useRef<HTMLButtonElement>(null),
     jumpTo = useRef<number | null>(initial.progress.sentence),
-    lastAudioSave = useRef(initial.progress.audioMs);
+    lastAudioSave = useRef(initial.progress.audioMs),
+    audioResumed = useRef(false);
   const audioSync = useAudioSync();
   const scrollCheckpoint = useRef<(() => void) | null>(null);
   async function flush() {
     scrollCheckpoint.current?.();
-    const position = controller.current?.snapshot().timeMs;
+    const position = audioResumed.current ? controller.current?.snapshot().timeMs : undefined;
     if (position !== undefined && position !== progress.current.audioMs) {
       progress.current = { ...progress.current, audioMs: position };
       progressRevision.current++;
@@ -347,16 +348,21 @@ export function ReaderSession({
     controller.current = player;
     player.setRate(prefs.rate);
     player.setIntensive(prefs.intensive);
-    const resume = () => player.seek(progress.current.audioMs);
+    audioResumed.current = false;
+    const savedAudioMs = progress.current.audioMs;
+    const resume = () => {
+      player.seek(savedAudioMs);
+      audioResumed.current = true;
+    };
     element.addEventListener("loadedmetadata", resume, { once: true });
     if (element.readyState >= 1) resume();
     const unsub = player.subscribe(() => {
       const state = player.snapshot();
       setPlayback(state);
-      if (
+      if (audioResumed.current && (
         Math.abs(state.timeMs - lastAudioSave.current) >= 3000 ||
         (!state.playing && state.timeMs !== lastAudioSave.current)
-      ) {
+      )) {
         lastAudioSave.current = state.timeMs;
         changeProgress({ audioMs: state.timeMs });
       }
@@ -396,10 +402,11 @@ export function ReaderSession({
       });
     }
     return () => {
-      progress.current = {
+      if (audioResumed.current) progress.current = {
         ...progress.current,
         audioMs: player.snapshot().timeMs,
       };
+      audioResumed.current = false;
       unsub();
       player.dispose();
       controller.current = null;

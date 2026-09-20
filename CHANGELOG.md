@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.75.1 — Native show-reading fixes
+
+- Keep saved mobile recordings available in Reading after Drive disconnects.
+- Preserve the saved audio timestamp while the original audio loads.
+- Supply reader title and passage timing to native playback controls.
+
 ## 0.75.0 — Read from your shows
 
 - Browse saved shows and episodes directly from Reading; turn original subtitle tracks into readable, resumable transcripts.
