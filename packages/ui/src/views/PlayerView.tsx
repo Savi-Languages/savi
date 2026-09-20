@@ -1,3 +1,5 @@
+import {setPlaybackMediaInfo} from '../lib/playbackElement';
+import { PlaybackElement } from "../lib/playbackElement";
 import type { TargetWord } from "../lib/targets";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { resolveAudioUrl, resolveSidecar } from "../lib/audioSource";
@@ -5,7 +7,7 @@ import { trackAnalyticsEvent } from "../lib/analytics";
 import type { LibraryEpisode } from "../lib/driveLibrary";
 import { formatDuration } from "../lib/format";
 import { describeError } from "../lib/api";
-import { daemonApi as api, drainSoon, positions, queue } from "../lib/instances";
+import { api as cloudApi, drainSoon, positions, queue } from "../lib/instances";
 import { useAppLang } from "../lib/appLang";
 import { useEngagementClock } from "../lib/useEngagementClock";
 import { PlaybackTracker } from "../lib/playbackTracker";
@@ -14,6 +16,8 @@ import { holdSelfAudio } from "../lib/selfAudio";
 import { markEpisodeOpen } from "../lib/openEpisodes";
 import { skipTarget, useCondensedPlayback } from "../lib/condensedPlayback";
 import { resumePositionMs } from "../lib/playbackPosition";
+import { usePoster } from "../lib/usePoster";
+import { youtubeThumbnail } from "../lib/showTile";
 import { wordClass } from "../lib/annotation";
 import { findActiveLineIndex, nextLineStart, prevLineStart } from "../lib/sidecarSync";
 import type {
@@ -23,8 +27,13 @@ import type {
   SidecarLine,
 } from "../lib/types";
 
+import { studyEpisode, flaggedActions } from "../lib/episodeStudy";
+import { studyApi } from "../lib/studyApi";
+import { accountSubject } from "../lib/accountSubject";
+
 import TargetWordsPanel from "./TargetWordsPanel";
 import Icon from "./Icon";
+import SleepTimerControl from "./SleepTimerControl";
 
 const SPEED_KEY = "savi.speed";
 const FURIGANA_KEY = "savi.furigana";
@@ -69,8 +78,29 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   const [speed, setSpeed] = useState(storedSpeed);
   const [currentMs, setCurrentMs] = useState(0);
   const [durationMs, setDurationMs] = useState(episode.durationMs);
+  // Lock-screen artwork. Same key the grid memoises on (`showGroups.keyFor`
+  // prefers the stable showId), so opening an episode reuses the lookup the
+  // grid already made rather than asking the cloud again. Artwork is
+  // decoration: every failure path here is `undefined`, and Now Playing simply
+  // shows none.
+  const episodeThumb = youtubeThumbnail(episode.captureId);
+  // showId where the platform gave one, else the show name — the same
+  // precedence `showGroups.keyFor` uses. Keying on showId alone left Drive
+  // episodes without one asking for artwork under an empty key, which
+  // `usePoster` skips entirely.
+  const showKey = episode.showId?.trim() || episode.show?.trim() || "";
+  const showArt = usePoster(showKey, episode.show ?? "", episodeThumb === null);
+  // Now Playing draws a square-ish tile, so the portrait poster reads better
+  // here than the 16:9 backdrop the grid prefers.
+  const artworkUrl =
+    showArt?.posterUrl ?? showArt?.backdropUrl ?? episodeThumb ?? undefined;
   const [flagged, setFlagged] = useState<ReadonlySet<number>>(new Set<number>());
   // Furigana + word-status coloring (Japanese episodes with an analyzer).
+  const [studyEnabled, setStudyEnabled] = useState(episode.source === "daemon");
+  const [flagLemmas,setFlagLemmas] = useState<ReadonlyMap<number,string[]>>(new Map());
+  const [studyError, setStudyError] = useState<string | null>(null);
+  const [studyRevision, setStudyRevision] = useState(0);
+  const [flagNotice, setFlagNotice] = useState<string | null>(null);
   const [annotated, setAnnotated] = useState<ReadonlyMap<number, AnnotatedToken[]>>(new Map());
   const [furigana, setFurigana] = useState(() => storedBool(FURIGANA_KEY, true));
   const [wordColor, setWordColor] = useState(() => storedBool(WORD_COLOR_KEY, true));
@@ -79,6 +109,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     term: string;
     loading: boolean;
     entries: DictEntry[];
+    error?:boolean;
   } | null>(null);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -307,30 +338,25 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     }
   }, [speed]);
 
-  // ── Annotated lines (furigana + bucket coloring) ───────────────────────
-  // Enhances the transcript when the episode language has an analyzer; any
-  // failure (no analyzer for the language, offline) falls back to plain text.
-  // Daemon-only: a Drive-sourced episode has no daemon to annotate against, so
-  // it falls back to plain text (dict tap-to-define is likewise disabled).
+  // Synced and local episodes use the same analyzer and learning buckets.
   const daemonBacked = episode.source === "daemon";
   useEffect(() => {
-    if (!daemonBacked) {
-      setAnnotated(new Map());
-      return;
-    }
+    if (!sidecar || !studyEnabled) return;
     let cancelled = false;
-    api
-      .getAnnotated(episode.id)
-      .then((r) => {
-        if (!cancelled) setAnnotated(new Map(r.lines.map((l) => [l.index, l.tokens])));
+    setStudyError(null);
+    studyEpisode(episode, sidecar)
+      .then(({annotated:r}) => {
+        if (!cancelled) {
+          setAnnotated(new Map(r.lines.map(l=>[l.index,l.tokens])));
+          setFlagLemmas(new Map(r.lines.map(l=>[l.index,l.flagLemmas ?? []])));
+        }
       })
-      .catch(() => {
-        if (!cancelled) setAnnotated(new Map());
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [episode.id, daemonBacked]);
+      .catch(() => { if (!cancelled) {
+        setAnnotated(new Map());
+        setStudyError("Word tools could not load. You can still listen to the recording.");
+      }});
+    return ()=>{cancelled=true;};
+  }, [episode, sidecar, studyRevision, studyEnabled]);
 
   useEffect(() => {
     try {
@@ -417,24 +443,31 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   const cycleSpeed = () =>
     setSpeed((s) => SPEEDS[(SPEEDS.indexOf(s) + 1) % SPEEDS.length]);
 
-  const flagLine = (line: SidecarLine) => {
-    // Flagging fans out per-lemma actions on the daemon (it needs the sidecar +
-    // Known projection). A Drive-sourced episode has no daemon here, so a
-    // daemon-bound flag would sit un-postable and block the ordered queue
-    // drain — skip it. (Flag-from-Drive can revisit with a cloud flag route.)
-    if (!daemonBacked) return;
-    setFlagged((prev) => {
-      const next = new Set(prev);
-      next.add(line.index);
-      return next;
-    });
-    void queue.enqueue("flag", { episodeId: episode.id, lineId: line.index }).then(drainSoon);
+  const flagPending = useRef(new Set<number>());
+  const flagLine = async (line: SidecarLine) => {
+    if (flagged.has(line.index) || flagPending.current.has(line.index)) return;
+    flagPending.current.add(line.index);
+    setFlagNotice(null);
+    try {
+      if (daemonBacked) await queue.enqueue("flag", {episodeId:episode.id,lineId:line.index});
+      else {
+        const lemmas = flagLemmas.get(line.index);
+        if (!lemmas) { setFlagNotice("Load word tools before flagging this line."); return; }
+        const actions = flaggedActions(episode.lang ?? sidecar?.lang ?? appLang,episode.id,line.index,lemmas);
+        if (!actions.length) {setFlagNotice("No unknown content words in this line.");return;}
+        await queue.enqueue("flaggedWords", {account:accountSubject(cloudApi.token),actions});
+      }
+      setFlagged(prev=>new Set(prev).add(line.index));
+      drainSoon();
+    } catch {setFlagNotice("This line could not be saved. Try again.");}
+    finally {flagPending.current.delete(line.index);}
   };
 
   // ── Keyboard navigation (desktop dev convenience) ──────────────────────
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement) return;
+      if (e.defaultPrevented || (e.target instanceof Element &&
+        e.target.closest("button, input, select, textarea, [contenteditable=true]"))) return;
       if (e.key === "ArrowLeft") {
         e.preventDefault();
         goPrev();
@@ -450,12 +483,17 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     return () => window.removeEventListener("keydown", onKey);
   }, [goPrev, goNext, togglePlay]);
 
+  useEffect(()=>{
+    setPlaybackMediaInfo(audioRef.current,{title:sidecar?.title??episode.title,artist:episode.show||undefined,artworkUrl,durationMs:episode.durationMs,lineStartsMs:(sidecar?.lines??[]).map(l=>l.startMs)});
+  },[audioSrc,sidecar,episode.title,episode.show,episode.durationMs,artworkUrl]);
+
   // ── Lock-screen / earbud controls ──────────────────────────────────────
   useEffect(() => {
     if (!("mediaSession" in navigator)) return;
     navigator.mediaSession.metadata = new MediaMetadata({
       title: sidecar?.title ?? episode.title,
-      artist: "savi",
+      artist: episode.show || "Savi",
+      artwork: artworkUrl ? [{ src: artworkUrl }] : undefined,
     });
     navigator.mediaSession.setActionHandler("play", () => {
       void audioRef.current?.play().catch(() => {});
@@ -502,15 +540,15 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   // Tap a content word → look up its definition (the lemma, or the surface for
   // function words) and open the popup.
   const define = (token: AnnotatedToken) => {
-    if (episode.lang == null || !daemonBacked) {
-      return; // no language, or Drive-sourced (no daemon dictionary)
+    if (!(episode.lang ?? sidecar?.lang)) {
+      return;
     }
     const term = token.lemma ?? token.text;
     setDefinition({ term, loading: true, entries: [] });
-    api
-      .getDict(episode.lang, term)
-      .then((r) => setDefinition({ term, loading: false, entries: r.entries }))
-      .catch(() => setDefinition({ term, loading: false, entries: [] }));
+    studyApi()
+      .getDict(episode.lang ?? sidecar!.lang, term)
+      .then((r) => setDefinition(current=>current?.term===term?{ term, loading: false, entries: r.entries }:current))
+      .catch(() => setDefinition(current=>current?.term===term?{ term, loading: false, entries: [],error:true }:current));
   };
 
   // Render a line as plain text, or — when the daemon annotated it — as
@@ -566,13 +604,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
             <Icon name="copies" />
           </button>
         )}
-        {/* Synthesis is a daemon Level-2 projection — unavailable for a
-            Drive-sourced episode (no local daemon to compute it). */}
-        {daemonBacked && (
-          <button className="icon-btn synthesis-btn" aria-label="Synthesis report" onClick={onSynthesis}>
-            <Icon name="book" />
-          </button>
-        )}
+        <button className="icon-btn synthesis-btn" aria-label="Synthesis report" onClick={onSynthesis}><Icon name="book" /></button>
       </header>
 
       {error !== null && (
@@ -610,6 +642,9 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
               </button>
             </div>
           )}
+          {!studyEnabled && <div className="transcript-hint"><p>Analyze this synced transcript with Savi for furigana, definitions and word status. This does not record listening activity.</p><button className="chip" onClick={()=>setStudyEnabled(true)}>Load word tools</button></div>}
+          {studyError && <div className="transcript-hint" role="status">{studyError} <button className="linklike" onClick={()=>setStudyRevision(n=>n+1)}>Retry word tools</button></div>}
+          {flagNotice && <p className="transcript-hint" role="status">{flagNotice}</p>}
           <p className="transcript-hint">Tap a word for its meaning · tap the time to flag the line.</p>
           {sidecar.lines.map((line, i) => (
             <div
@@ -646,15 +681,16 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
 
       {definition && (
         <div className="def-backdrop" onClick={() => setDefinition(null)}>
-          <div className="def-sheet" onClick={(e) => e.stopPropagation()}>
+          <div className="def-sheet" role="dialog" aria-modal="true" aria-label={`Definition of ${definition.term}`} onClick={(e) => e.stopPropagation()}>
             <div className="def-head">
               <span className="def-term">{definition.term}</span>
-              <button className="icon-btn" aria-label="Close" onClick={() => setDefinition(null)}>
+              <button autoFocus className="icon-btn" aria-label="Close" onClick={() => setDefinition(null)}>
                 <Icon name="x" />
               </button>
             </div>
             {definition.loading && <p className="def-status">Looking up…</p>}
-            {!definition.loading && definition.entries.length === 0 && (
+            {definition.error && <p role="alert">Dictionary could not load. Close this sheet and tap the word to retry.</p>}
+            {!definition.loading && !definition.error && definition.entries.length === 0 && (
               <p className="def-status">No dictionary entry.</p>
             )}
             {definition.entries.map((entry, ei) => (
@@ -705,11 +741,11 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
           <button className="ctl-btn" onClick={goNext} aria-label="Next line">
             <Icon name="skip-forward" size={22} />
           </button>
-          <span className="speed-btn spacer" aria-hidden="true" />
+          <SleepTimerControl audioRef={audioRef} />
         </div>
       </footer>
 
-      <audio
+      <PlaybackElement
         ref={audioRef}
         src={audioSrc ?? undefined}
         preload="metadata"
@@ -753,7 +789,14 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         }}
         onLoadedMetadata={(e) => {
           const audio = e.currentTarget;
-          const durMs = audio.duration * 1000;
+          // An engine that cannot read the container's duration reports 0 —
+          // and 0 is finite, so it used to be taken at face value. That
+          // collapsed the seek bar to a 1 ms range (every drag restarted the
+          // episode) and made resume clamp to the start. Keep what the library
+          // already knows.
+          const reported = audio.duration * 1000;
+          const durMs =
+            Number.isFinite(reported) && reported > 0 ? reported : episode.durationMs;
           setDurationMs(durMs);
           // Some browsers reset the rate on load() — reapply (ondoku gotcha).
           audio.playbackRate = speed;
@@ -773,8 +816,13 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
           updatePositionState();
         }}
         onDurationChange={(e) => {
-          if (Number.isFinite(e.currentTarget.duration)) {
-            setDurationMs(e.currentTarget.duration * 1000);
+          // An engine that cannot read the container's duration reports 0, not
+          // NaN — and 0 is finite. Taking it overwrote the catalog duration,
+          // which collapsed the seek bar to a 1 ms range, so every drag
+          // restarted the episode. Keep what the library already knows.
+          const seconds = e.currentTarget.duration;
+          if (Number.isFinite(seconds) && seconds > 0) {
+            setDurationMs(seconds * 1000);
             updatePositionState();
           }
         }}

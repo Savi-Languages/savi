@@ -1,0 +1,307 @@
+import { Filesystem, Directory, Encoding } from "@capacitor/filesystem";
+import { FileTransfer } from "@capacitor/file-transfer";
+import { Capacitor, registerPlugin } from "@capacitor/core";
+import { Preferences } from "@capacitor/preferences";
+import { driveLibraryEpisode, type DriveEpisode } from "../../../packages/ui/src/lib/driveLibrary";
+import { api, drive } from "@savi/ui";
+import { accountSubject } from "../../../packages/ui/src/lib/accountSubject";
+import type { LibraryEpisode } from "../../../packages/ui/src/lib/driveLibrary";
+import type { Sidecar } from "../../../packages/ui/src/lib/types";
+
+const media = registerPlugin<{inspectFile(input:{url:string}):Promise<{bytes:number;md5:string}>}>("SaviMedia");
+async function inspectFile(uri:string, revision?:string) {
+  const result=await media.inspectFile({url:uri});
+  if(result.bytes<=0) throw Error("The downloaded file is empty");
+  if(revision && /^[a-f0-9]{32}$/i.test(revision) && result.md5.toLowerCase()!==revision.toLowerCase())
+    throw Error("The downloaded file does not match Drive. It may have changed; refresh the library and try again.");
+  return result.bytes;
+}
+
+async function pathFor(fileId: string, owner = accountSubject(api.token)) {
+  const bytes = new TextEncoder().encode(JSON.stringify([owner, fileId]));
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return (
+    "media/" +
+    Array.from(new Uint8Array(digest), (b) =>
+      b.toString(16).padStart(2, "0"),
+    ).join("")
+  );
+}
+function accountGuard() {
+  const owner = accountSubject(api.token);
+  return () => {
+    if (accountSubject(api.token) !== owner)
+      throw Error("Account changed during download");
+  };
+}
+type Transfer = (fileId:string,path:string,check:()=>void)=>Promise<void>;
+const transferFromDrive:Transfer=async(fileId,path,check)=>{
+  check();const token=await drive.accessToken();check();
+  await FileTransfer.downloadFile({url:`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,path,headers:{Authorization:`Bearer ${token}`}});
+};
+const pending = new Map<string, Promise<string>>();
+export async function localFile(
+  fileId: string,
+  extension: ".m4a" | ".json",
+  revision?: string,
+  directory = Directory.Cache,
+  transfer:Transfer = transferFromDrive,
+): Promise<string> {
+  const owner = accountSubject(api.token);
+  const path = await mediaPath(fileId, extension, revision, owner);
+  const sameAccount = () => {
+    if (accountSubject(api.token) !== owner)
+      throw Error("Account changed during download");
+  };
+  const pendingKey = directory + path;
+  const job = pending.get(pendingKey);
+  if (job) {
+    const result = await job;
+    sameAccount();
+    return result;
+  }
+  const task = (async () => {
+    const { uri } = await Filesystem.getUri({
+      path,
+      directory,
+    });
+    try {
+      const stat = await Filesystem.stat({ path, directory });
+      if (stat.size > 0) {
+        if(directory===Directory.Data) await inspectFile(uri, revision);
+        sameAccount();
+        return uri;
+      }
+    } catch {
+      /* download */
+    }
+    await Filesystem.mkdir({
+      path: path.slice(0, path.lastIndexOf("/")),
+      directory,
+      recursive: true,
+    }).catch(() => {});
+    const temp = await Filesystem.getUri({
+      path: path + ".partial",
+      directory,
+    });
+    try {
+      sameAccount();
+      await transfer(fileId,temp.uri,sameAccount);
+      if (accountSubject(api.token) !== owner)
+        throw Error("Account changed during download");
+      const stat = await Filesystem.stat({
+        path: path + ".partial",
+        directory,
+      });
+      if (stat.size === 0) throw Error("The downloaded recording is empty");
+      if(directory===Directory.Data) await inspectFile(temp.uri, revision);
+      sameAccount();
+      await Filesystem.rename({
+        from: path + ".partial",
+        to: path,
+        directory,
+      });
+      sameAccount();
+      return uri;
+    } catch (error) {
+      await Filesystem.deleteFile({
+        path: path + ".partial",
+        directory,
+      }).catch(() => {});
+      throw error;
+    }
+  })().finally(() => pending.delete(pendingKey));
+  pending.set(pendingKey, task);
+  return task;
+}
+export async function mobileAudio(episode: LibraryEpisode) {
+  if (!episode.drive)
+    throw Error("This recording must be synced from Savi desktop first.");
+  return {
+    url: Capacitor.convertFileSrc(
+      await savedOrCached(
+        episode.drive.audioFileId,
+        ".m4a",
+        episode.drive.audioRevision,
+      ),
+    ),
+  };
+}
+export async function mobileSidecar(episode: LibraryEpisode): Promise<Sidecar> {
+  const check = accountGuard();
+  if (!episode.drive)
+    throw Error("This transcript must be synced from Savi desktop first.");
+  const uri = await savedOrCached(
+    episode.drive.sidecarFileId,
+    ".json",
+    episode.drive.sidecarRevision,
+  );
+  const { data } = await Filesystem.readFile({
+    path: uri,
+    encoding: Encoding.UTF8,
+  });
+  check();
+  const parsed = JSON.parse(String(data));
+  if (!Array.isArray(parsed.lines))
+    throw Error("The saved transcript is invalid");
+  return parsed;
+}
+
+export const libraryCache = {
+  scope: () => accountSubject(api.token),
+  async read(owner: string): Promise<DriveEpisode[]> {
+    const key = await pathFor("library", owner);
+    const { value } = await Preferences.get({ key });
+    return value ? JSON.parse(value) : [];
+  },
+  async write(episodes: DriveEpisode[], owner: string): Promise<void> {
+    const key = await pathFor("library", owner);
+    await Preferences.set({ key, value: JSON.stringify(episodes) });
+  },
+};
+
+async function mediaPath(
+  fileId: string,
+  extension: string,
+  revision?: string,
+  owner = accountSubject(api.token),
+) {
+  const folder = await pathFor(fileId, owner);
+  const version = await pathFor(
+    JSON.stringify([fileId, revision ?? "legacy"]),
+    owner,
+  );
+  return folder + "/" + version.slice(version.lastIndexOf("/") + 1) + extension;
+}
+export async function savedOrCached(
+  fileId: string,
+  extension: ".m4a" | ".json",
+  revision?: string,
+) {
+  const check = accountGuard();
+  const path = await mediaPath(fileId, extension, revision);
+  let saved: string | undefined;
+  try {
+    if ((await Filesystem.stat({ path, directory: Directory.Data })).size > 0)
+      saved = (await Filesystem.getUri({ path, directory: Directory.Data }))
+        .uri;
+  } catch {
+    /* Not explicitly saved. */
+  }
+  check();
+  const uri = saved ?? (await localFile(fileId, extension, revision));
+  check();
+  return uri;
+}
+function episodeFiles(
+  ep: LibraryEpisode,
+): [string, ".m4a" | ".json", string | undefined][] {
+  if (!ep.drive) throw Error("Sync this recording before downloading it");
+  return [
+    [ep.drive.audioFileId, ".m4a", ep.drive.audioRevision],
+    [ep.drive.sidecarFileId, ".json", ep.drive.sidecarRevision],
+    ...(ep.drive.recapFileId ? [[ep.drive.recapFileId,".m4a",ep.drive.recapRevision] as [string,".m4a",string|undefined]] : []),
+  ];
+}
+function ignoreMissing(error: unknown) {
+  if ((error as { code?: string })?.code !== "OS-PLUG-FILE-0008") throw error;
+}
+// A per-owner queue covers file publication, index changes, migration and removal.
+// Queued work rechecks its owner before touching files; an account switch never
+// redirects an old operation to the new account's namespace.
+const operations = new Map<string, Promise<unknown>>();
+function serial<T>(fn:(owner:string,check:()=>void)=>Promise<T>):Promise<T> {
+  const owner=accountSubject(api.token), check=accountGuard();
+  const job=(operations.get(owner)??Promise.resolve()).catch(()=>{}).then(()=>{check();return fn(owner,check);});
+  operations.set(owner,job);
+  void job.finally(()=>{if(operations.get(owner)===job)operations.delete(owner);}).catch(()=>{});
+  return job;
+}
+type SavedEpisode = {episode:DriveEpisode; sizes:number[]};
+async function fileSizes(ep:LibraryEpisode, owner:string, coreOnly=false):Promise<number[]> {
+  const sizes:number[]=[];
+  for(const [id,ext,rev] of (coreOnly?episodeFiles(ep).slice(0,2):episodeFiles(ep))) {
+    const stat=await Filesystem.stat({path:await mediaPath(id,ext,rev,owner),directory:Directory.Data});
+    if(stat.size<=0)throw Error("The saved recording is incomplete");
+    sizes.push(stat.size);
+  }
+  return sizes;
+}
+async function readSaved(owner:string):Promise<SavedEpisode[]> {
+  const {value}=await Preferences.get({key:await pathFor("saved-library-v1",owner)});
+  if(value!==null) {
+    const entries:unknown=JSON.parse(value);
+    if(!Array.isArray(entries))throw Error("The downloaded library index could not be read");
+    return entries;
+  }
+  // Upgrade pre-index installations using only this owner's old manifest and
+  // persistent files. A later empty online cache cannot erase these entries.
+  const entries:SavedEpisode[]=[];
+  for(const episode of await libraryCache.read(owner)) {
+    try {entries.push({episode,sizes:await fileSizes(driveLibraryEpisode(episode),owner,true)});} catch { /* not downloaded */ }
+  }
+  await writeSaved(entries,owner);
+  return entries;
+}
+async function writeSaved(entries:SavedEpisode[],owner:string) {
+  await Preferences.set({key:await pathFor("saved-library-v1",owner),value:JSON.stringify(entries)});
+}
+export function createMobileDownloads(transfer:Transfer=transferFromDrive) {return {
+  list():Promise<DriveEpisode[]> {
+    return serial(async(owner,check)=>{
+      const entries=await readSaved(owner), available:DriveEpisode[]=[];
+      for(const entry of entries) {
+        try {
+          const sizes=await fileSizes(driveLibraryEpisode(entry.episode),owner,true);
+          if(sizes.every((n,i)=>n===entry.sizes[i])) available.push(entry.episode);
+        } catch { /* Keep metadata for retry if the disk is temporarily unavailable. */ }
+        check();
+      }
+      check();return available;
+    });
+  },
+  async has(ep:LibraryEpisode) {
+    const owner=accountSubject(api.token),check=accountGuard();
+    try {await fileSizes(ep,owner);check();return true;}catch{return false;}
+  },
+  // Full verification is used before disconnect. Routine list refreshes only
+  // stat the exact saved revisions instead of rehashing the entire library.
+  verify(ep:LibraryEpisode):Promise<boolean> {
+    return serial(async(owner,check)=>{
+      for(const [id,ext,rev] of episodeFiles(ep)) {
+        if(!rev || !/^[a-f0-9]{32}$/i.test(rev))
+          throw Error("Drive did not provide a checksum for this recording. Staying connected; refresh the library and try again.");
+        const {uri}=await Filesystem.getUri({path:await mediaPath(id,ext,rev,owner),directory:Directory.Data});
+        await inspectFile(uri,rev);check();
+      }
+      const saved=await readSaved(owner);check();
+      return saved.some(entry=>entry.episode.captureId===ep.drive!.captureId &&
+        entry.episode.audioRevision===ep.drive!.audioRevision && entry.episode.sidecarRevision===ep.drive!.sidecarRevision);
+    });
+  },
+  download(ep:LibraryEpisode):Promise<void> {
+    return serial(async(owner,check)=>{
+      const entries=await readSaved(owner);check();
+      for(const [id,ext,rev] of episodeFiles(ep)) {
+        await localFile(id,ext,rev,Directory.Data,transfer);check();
+      }
+      await mobileSidecar(ep);check();
+      const sizes=await fileSizes(ep,owner);check();
+      await writeSaved([...entries.filter(e=>e.episode.captureId!==ep.drive!.captureId),{episode:ep.drive!,sizes}],owner);
+      check();
+    });
+  },
+  remove(ep:LibraryEpisode):Promise<void> {
+    return serial(async(owner,check)=>{
+      const entries=await readSaved(owner);check();
+      for(const [id,ext] of episodeFiles(ep)) for(const directory of [Directory.Data,Directory.Cache]) {
+        const path=await pathFor(id,owner);check();
+        await Filesystem.rmdir({path,directory,recursive:true}).catch(ignoreMissing);
+        await Filesystem.deleteFile({path:path+ext,directory}).catch(ignoreMissing);
+      }
+      check();
+      await writeSaved(entries.filter(e=>e.episode.captureId!==ep.drive!.captureId),owner);check();
+    });
+  },
+};}
+export const mobileDownloads=createMobileDownloads();

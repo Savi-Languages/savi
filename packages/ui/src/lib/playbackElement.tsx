@@ -1,0 +1,94 @@
+import {
+  forwardRef,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type AudioHTMLAttributes,
+} from "react";
+/** `artist` names the show on the lock screen; `durationMs` is the catalog
+ *  duration a native engine falls back to when the container declares none
+ *  (our fragmented-MP4 captures carry no mehd box). */
+export interface PlaybackMediaInfo {title:string;artist?:string;artworkUrl?:string;durationMs?:number;lineStartsMs:number[]}
+export function setPlaybackMediaInfo(audio:HTMLAudioElement|null,info:PlaybackMediaInfo):void {
+ (audio as (HTMLAudioElement & {setMediaInfo?:(info:PlaybackMediaInfo)=>void})|null)?.setMediaInfo?.(info);
+}
+export type AudioOptions = { startMs?: number; endMs?: number };
+type Factory = (src: string, options?: AudioOptions) => HTMLAudioElement;
+let factory: Factory | null = null;
+/** Mobile supplies a native media-session-backed element. Other hosts retain HTML audio. */
+export function configurePlaybackElement(next: Factory | null): void {
+  factory = next;
+}
+export function hasNativePlayback(): boolean { return factory !== null; }
+export function createPlaybackAudio(
+  src: string,
+  options?: AudioOptions,
+): HTMLAudioElement {
+  return factory ? factory(src, options) : new Audio(src);
+}
+export function disposePlaybackAudio(audio: HTMLAudioElement | null): void {
+  audio?.pause();
+  (audio as (HTMLAudioElement & { dispose?: () => void }) | null)?.dispose?.();
+}
+const NativeElement = forwardRef<
+  HTMLAudioElement,
+  AudioHTMLAttributes<HTMLAudioElement>
+>(function NativeElement(props, ref) {
+  const [audio] = useState(() => factory!("", {}));
+  const callbacks = useRef(props);
+  const [state, setState] = useState({playing:false,position:0,duration:0,error:false});
+  callbacks.current = props;
+  useImperativeHandle(ref, () => audio, [audio]);
+  useEffect(() => {
+    const mapping = {
+      play: "onPlay",
+      pause: "onPause",
+      ended: "onEnded",
+      error: "onError",
+      loadedmetadata: "onLoadedMetadata",
+      durationchange: "onDurationChange",
+      timeupdate: "onTimeUpdate",
+    } as const;
+    const clean = Object.entries(mapping).map(([event, key]) => {
+      const listener = () => {
+        if (callbacks.current.controls) setState({playing:!audio.paused,position:audio.currentTime,duration:audio.duration,error:!!audio.error});
+        const fn = callbacks.current[key];
+        fn?.({ currentTarget: audio, target: audio } as never);
+      };
+      audio.addEventListener(event, listener);
+      return () => audio.removeEventListener(event, listener);
+    });
+    return () => {
+      clean.forEach((c) => c());
+      disposePlaybackAudio(audio);
+    };
+  }, [audio]);
+  useEffect(() => {
+    if (props.src) {
+      audio.src = String(props.src);
+      audio.load();
+    }
+  }, [audio, props.src]);
+  if (!props.controls) return null;
+  return <div className={props.className}>
+    <button type="button" className="primary-btn" aria-label={state.playing?'Pause audio':'Play audio'}
+      onClick={()=>state.playing?audio.pause():void audio.play().catch(()=>setState(s=>({...s,error:true})))}>
+      {state.playing?'Pause':'Play'}
+    </button>
+    <input aria-label="Audio position" type="range" min={0} max={Number.isFinite(state.duration)?state.duration:0}
+      step={0.1} value={state.position} onChange={e=>{audio.currentTime=Number(e.target.value);}} />
+    <span>{Math.floor(state.position)} / {Math.floor(state.duration||0)}s</span>
+    {state.error&&<p role="alert">Audio could not play.</p>}
+  </div>;
+});
+export const PlaybackElement = forwardRef<
+  HTMLAudioElement,
+  AudioHTMLAttributes<HTMLAudioElement>
+>(function PlaybackElement(props, ref) {
+  return factory ? (
+    <NativeElement {...props} ref={ref} />
+  ) : (
+    <audio {...props} ref={ref} />
+  );
+});

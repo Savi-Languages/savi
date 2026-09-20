@@ -1,0 +1,9 @@
+appId: com.savilanguages.mobile.qa
+---
+- launchApp
+- tapOn: "native"
+- tapOn: "Play background sample"
+- extendedWaitUntil:
+    visible: "Background position: [1-9]\\..*"
+    timeout: 10000
+- pressKey: Home

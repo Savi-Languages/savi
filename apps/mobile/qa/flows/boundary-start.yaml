@@ -1,0 +1,13 @@
+appId: com.savilanguages.mobile.qa
+---
+- launchApp
+- tapOn: "native"
+- scrollUntilVisible:
+    element: "Play bounded background sample"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Play bounded background sample"
+- extendedWaitUntil:
+    visible: "Background position: [1-8]\\..*"
+    timeout: 10000
+- pressKey: Home

@@ -1,0 +1,42 @@
+# Isolated synthetic account only. Original 3-second fixture audio stays enabled.
+appId: com.savilanguages.mobile.qa
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Open reading QA"
+    timeout: 30000
+- tapOn: "Open reading QA"
+- tapOn: "(?s).*雨上がりの散歩.*"
+- tapOn: "雨 (あめ): look up"
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - scrollUntilVisible:
+          element: "Export to Anki"
+          direction: DOWN
+          centerElement: true
+      - tapOn: "Export to Anki"
+      - scrollUntilVisible:
+          element: "Create Anki deck file"
+          direction: DOWN
+          centerElement: true
+      - takeScreenshot: native-reader-anki-fields-ios
+      - tapOn: "Create Anki deck file"
+# Current Android WebView modal AX tree remains stale. These points were
+# observed in the API36 emulator screenshots; do not infer text-selector QA.
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - takeScreenshot: native-reader-anki-dialog-android
+      - tapOn:
+          point: "30%,47%"
+      - takeScreenshot: native-reader-anki-fields-android
+      - tapOn:
+          point: "24%,80%"
+- extendedWaitUntil:
+    visible: "(?is).*Savi-card.*"
+    timeout: 20000
+- takeScreenshot: native-reader-anki-share

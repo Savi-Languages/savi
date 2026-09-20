@@ -1,0 +1,90 @@
+package com.savilanguages.mobile;
+
+import android.content.Intent;
+import android.os.Handler;
+import android.os.Looper;
+import com.getcapacitor.*;
+import com.getcapacitor.annotation.CapacitorPlugin;
+
+@CapacitorPlugin(name = "SaviPlayback")
+public class SaviPlayback extends Plugin {
+  @Override
+  public void load() {
+    PlaybackService.events = value -> notifyListeners("state", value);
+  }
+
+  @PluginMethod
+  public void load(PluginCall call) {
+    getActivity()
+        .runOnUiThread(
+            () -> {
+              getContext().startForegroundService(new Intent(getContext(), PlaybackService.class));
+              waitService(call, 0);
+            });
+  }
+
+  private void waitService(PluginCall call, int n) {
+    if (PlaybackService.instance != null) {
+      PlaybackService.instance.load(call);
+      return;
+    }
+    if (n > 40) {
+      call.reject("Player could not start");
+      return;
+    }
+    new Handler(Looper.getMainLooper()).postDelayed(() -> waitService(call, n + 1), 50);
+  }
+
+  private void action(PluginCall call, String action) {
+    getActivity()
+        .runOnUiThread(
+            () -> {
+              PlaybackService s = PlaybackService.instance;
+              if (s != null && s.id.equals(call.getString("id"))) s.action(action, call);
+              else if (s == null && "play".equals(action))
+                call.reject("Playback service needs to restart", "PLAYER_UNAVAILABLE");
+              else if ("play".equals(action))
+                call.reject("Another recording replaced this player", "PLAYER_REPLACED");
+              else call.resolve();
+            });
+  }
+
+  @PluginMethod public void info(PluginCall call) {action(call,"info");}
+  @PluginMethod public void next(PluginCall call) {action(call,"next");}
+  @PluginMethod public void previous(PluginCall call) {action(call,"previous");}
+
+  @PluginMethod
+  public void play(PluginCall call) {
+    action(call, "play");
+  }
+
+  @PluginMethod
+  public void pause(PluginCall call) {
+    action(call, "pause");
+  }
+
+  @PluginMethod
+  public void seek(PluginCall call) {
+    action(call, "seek");
+  }
+
+  @PluginMethod
+  public void rate(PluginCall call) {
+    action(call, "rate");
+  }
+
+  @PluginMethod
+  public void boundary(PluginCall call) {
+    action(call, "boundary");
+  }
+
+  @PluginMethod
+  public void sleep(PluginCall call) {
+    action(call, "sleep");
+  }
+
+  @PluginMethod
+  public void stop(PluginCall call) {
+    action(call, "stop");
+  }
+}
