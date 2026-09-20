@@ -25,6 +25,7 @@ import type {
 
 import TargetWordsPanel from "./TargetWordsPanel";
 import Icon from "./Icon";
+import SleepTimerControl from "./SleepTimerControl";
 
 const SPEED_KEY = "savi.speed";
 const FURIGANA_KEY = "savi.furigana";
@@ -434,7 +435,8 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   // ── Keyboard navigation (desktop dev convenience) ──────────────────────
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement) return;
+      if (e.defaultPrevented || (e.target instanceof Element &&
+        e.target.closest("button, input, select, textarea, [contenteditable=true]"))) return;
       if (e.key === "ArrowLeft") {
         e.preventDefault();
         goPrev();
@@ -705,7 +707,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
           <button className="ctl-btn" onClick={goNext} aria-label="Next line">
             <Icon name="skip-forward" size={22} />
           </button>
-          <span className="speed-btn spacer" aria-hidden="true" />
+          <SleepTimerControl audioRef={audioRef} />
         </div>
       </footer>
 
