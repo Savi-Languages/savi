@@ -42,6 +42,17 @@ stays isolated from the personal account.
    of the separate normal app and was explicitly locked again. This was a real
    five-minute timer run with locked-screen expiry, not an uninterrupted
    five-minute screen-off measurement.
+6. After unlocking, the player showed **5:00**, a Play button, and the cleared
+   timer with "Sleep timer finished. Playback paused." Persisted position was
+   **300359 ms** in the account-scoped position store.
+
+The follow-up resume test found an Android lifecycle bug. Logcat reported
+"Stopping service due to app idle" after the timer had paused playback. The
+WebView retained its player, but the native plugin silently ignored Play when
+its service no longer existed. The plugin now reports that specific state, and
+the adapter reloads once at the retained position before playing. It preserves
+metadata, playback speed and active deadlines, and respects a pause or close
+during recovery. Unit regression coverage verifies recovery and cancellation.
 
 The hook now forwards start/replacement/cancellation/cleanup deadlines to the
 native adapter's existing `setSleepDeadline` method. This is required: relying
@@ -62,7 +73,7 @@ deadline expiry and saved-position behavior have browser integration coverage.
 ## Automated checks
 
 - 14 focused timer hook/control tests passed, including native deadline forwarding.
-- All 77 mobile TypeScript tests passed.
+- All 80 mobile TypeScript tests passed after adding service-recovery regressions.
 - Android `PlaybackDeadlineTest` passed.
 - Shared UI typecheck and Android/desktop builds passed; global versions match.
 - Native-branch full shared UI suite: 837/838 passed on the first run. The existing
@@ -74,9 +85,8 @@ deadline expiry and saved-position behavior have browser integration coverage.
 
 ## Remaining boundaries
 
-- Returning to the phone UI to confirm displayed saved position and deliberate
-  resume, and inspecting the normal Android app's player, require the user to
-  unlock the phone after the locked-screen test.
+- Physical verification of service recovery and the normal Android app's player
+  is pending an uninterrupted foreground test; both rebuilt APKs are installed.
 - No physical iPhone was connected. Existing iOS native deadline support is wired
   through the same adapter, but this task does not establish physical iOS behavior.
 - No overnight/Doze stress run, interruptions from calls/headphones, or desktop

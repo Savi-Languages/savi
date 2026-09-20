@@ -41,6 +41,10 @@ public class SaviPlayback extends Plugin {
             () -> {
               PlaybackService s = PlaybackService.instance;
               if (s != null && s.id.equals(call.getString("id"))) s.action(action, call);
+              else if (s == null && "play".equals(action))
+                call.reject("Playback service needs to restart", "PLAYER_UNAVAILABLE");
+              else if ("play".equals(action))
+                call.reject("Another recording replaced this player", "PLAYER_REPLACED");
               else call.resolve();
             });
   }

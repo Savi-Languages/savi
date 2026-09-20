@@ -6,6 +6,7 @@
 - Keep counting during pauses; save the playback position on expiry; clear the timer when the episode ends or closes.
 - Forward deadlines to the native audio adapter so the Android/iOS audio engine can pause independently of WebView timers. Browser playback also checks deadlines on media and page-resume events.
 - Include a seven-minute isolated audio fixture for real-device sleep-timer checks in the separate QA app (`?sleepTimerQA=1`).
+- Recover Android playback at the saved position when the system retires the paused audio service after a timer expires.
 
 ## 0.73.0
 
