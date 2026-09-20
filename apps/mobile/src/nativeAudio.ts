@@ -122,7 +122,7 @@ class NativeAudio extends EventTarget {
     if (s.ended && !wasEnded) this.dispatchEvent(new Event("ended"));
   }
   private materialized: { dispose(): Promise<void> } | null = null;
-  load() {
+  load(resumeMs?: number) {
     const gen = ++this.generation;
     this.playIntent++;
     this.rejectReady?.(new Error("Playback source changed"));
@@ -161,7 +161,7 @@ class NativeAudio extends EventTarget {
         await player.load({
           id: this.id,
           url: source.url,
-          startMs: this.options.startMs ?? 0,
+          startMs: resumeMs ?? this.options.startMs ?? 0,
           endMs: this.boundary ?? this.options.endMs,
         });
         if (this.mediaInfo)
@@ -181,6 +181,9 @@ class NativeAudio extends EventTarget {
       });
   }
   async play() {
+    return this.playNative(true);
+  }
+  private async playNative(allowRecovery: boolean): Promise<void> {
     if (this.generation === 0 && this.src) this.load();
     const generation = this.generation,
       intent = this.playIntent;
@@ -198,7 +201,19 @@ class NativeAudio extends EventTarget {
         throw Error("Playback was cancelled");
       this.ended = false;
     }
-    await player.play({ id: this.id });
+    try {
+      await player.play({ id: this.id });
+    } catch (error) {
+      // Android may retire a paused service while the WebView stays alive.
+      // Reload only on an explicit missing-service response, and preserve the
+      // saved position, metadata, speed and any still-active sleep deadline.
+      if (!allowRecovery || (error as { code?: string })?.code !== "PLAYER_UNAVAILABLE")
+        throw error;
+      if (generation !== this.generation || intent !== this.playIntent)
+        throw Error("Playback was cancelled");
+      this.load(this.currentTime * 1000);
+      await this.playNative(false);
+    }
   }
   dispose() {
     this.generation++;

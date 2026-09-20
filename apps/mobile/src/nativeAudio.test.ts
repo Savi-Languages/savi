@@ -150,3 +150,56 @@ it("restarts an ended clip at its start but respects an explicit seek", async ()
   await audio.play();
   expect(mock.seek).toHaveBeenLastCalledWith({ id, position: 3 });
 });
+
+it("recovers a retired Android service at the paused position without rearming an expired timer", async () => {
+  const audio = nativeAudio("file:///synthetic.m4a") as any;
+  audio.setMediaInfo({ title: "Episode", lineStartsMs: [2000] });
+  audio.playbackRate = 1.25;
+  audio.load();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const oldId = mock.load.mock.calls.at(-1)![0].id;
+  mock.callback!({ id: oldId, position: 300.359, duration: 420, ready: true, playing: false, ended: false });
+  audio.setSleepDeadline(null);
+  mock.sleep.mockClear();
+  mock.play.mockRejectedValueOnce(Object.assign(new Error("Service retired"), { code: "PLAYER_UNAVAILABLE" }));
+  const resumed = audio.play();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const loaded = mock.load.mock.calls.at(-1)![0];
+  expect(loaded.id).not.toBe(oldId);
+  expect(loaded.startMs).toBe(300359);
+  expect(mock.play).toHaveBeenCalledTimes(1);
+  mock.callback!({ id: loaded.id, position: 300.359, duration: 420, ready: true, playing: false, ended: false });
+  await resumed;
+  expect(mock.play).toHaveBeenLastCalledWith({ id: loaded.id });
+  expect(mock.info).toHaveBeenLastCalledWith({ id: loaded.id, title: "Episode", lineStartsMs: [2000] });
+  expect(mock.rate).toHaveBeenLastCalledWith({ id: loaded.id, value: 1.25 });
+  expect(mock.sleep).not.toHaveBeenCalled();
+});
+
+it("does not resume a retired service if the user pauses while it reloads", async () => {
+  const audio = nativeAudio("file:///synthetic.m4a");
+  audio.load();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const oldId = mock.load.mock.calls.at(-1)![0].id;
+  mock.callback!({ id: oldId, position: 300, duration: 420, ready: true, playing: false, ended: false });
+  mock.play.mockRejectedValueOnce(Object.assign(new Error("Service retired"), { code: "PLAYER_UNAVAILABLE" }));
+  const resumed = audio.play();
+  const rejected = expect(resumed).rejects.toThrow("Playback was cancelled");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  audio.pause();
+  const newId = mock.load.mock.calls.at(-1)![0].id;
+  mock.callback!({ id: newId, position: 300, duration: 420, ready: true, playing: false, ended: false });
+  await rejected;
+  expect(mock.play).toHaveBeenCalledTimes(1);
+});
+
+it("does not take over another native player when its recording was replaced", async () => {
+  const audio = nativeAudio("file:///synthetic.m4a");
+  audio.load();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const id = mock.load.mock.calls.at(-1)![0].id;
+  mock.callback!({ id, position: 10, duration: 420, ready: true, playing: false, ended: false });
+  mock.play.mockRejectedValueOnce(Object.assign(new Error("Replaced"), { code: "PLAYER_REPLACED" }));
+  await expect(audio.play()).rejects.toThrow("Replaced");
+  expect(mock.load).toHaveBeenCalledTimes(1);
+});
