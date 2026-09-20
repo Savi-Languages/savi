@@ -1,24 +1,11 @@
 // @vitest-environment jsdom
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  renderHook,
-} from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useRef } from "react";
 import { useSleepTimer } from "./useSleepTimer";
 
-beforeEach(() => {
-  vi.useFakeTimers();
-  vi.setSystemTime(1_000_000);
-});
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
-  vi.useRealTimers();
-});
+beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(1_000_000); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
 function setup() {
   const audio = document.createElement("audio");
@@ -29,28 +16,24 @@ function setup() {
 }
 
 describe("sleep timer", () => {
-  it(
-    "arms, replaces and clears native deadlines so the OS can pause while " +
-      "JS is suspended",
-    () => {
-      const { result, audio, unmount } = setup();
-      const setSleepDeadline = vi.fn();
-      Object.assign(audio, { setSleepDeadline });
-      act(() => result.current.start(5));
-      expect(setSleepDeadline).toHaveBeenLastCalledWith(Date.now() + 300_000);
-      act(() => result.current.start(15));
-      expect(setSleepDeadline).toHaveBeenLastCalledWith(Date.now() + 900_000);
-      act(() => result.current.cancel());
-      expect(setSleepDeadline).toHaveBeenLastCalledWith(null);
-      act(() => result.current.start(5));
-      vi.setSystemTime(Date.now() + 301_000);
-      fireEvent.timeUpdate(audio);
-      expect(setSleepDeadline).toHaveBeenLastCalledWith(null);
-      act(() => result.current.start(5));
-      unmount();
-      expect(setSleepDeadline).toHaveBeenLastCalledWith(null);
-    },
-  );
+  it("arms, replaces and clears native deadlines so the OS can pause while JS is suspended", () => {
+    const { result, audio, unmount } = setup();
+    const setSleepDeadline = vi.fn();
+    Object.assign(audio, { setSleepDeadline });
+    act(() => result.current.start(5));
+    expect(setSleepDeadline).toHaveBeenLastCalledWith(Date.now() + 300_000);
+    act(() => result.current.start(15));
+    expect(setSleepDeadline).toHaveBeenLastCalledWith(Date.now() + 900_000);
+    act(() => result.current.cancel());
+    expect(setSleepDeadline).toHaveBeenLastCalledWith(null);
+    act(() => result.current.start(5));
+    vi.setSystemTime(Date.now() + 301_000);
+    fireEvent.timeUpdate(audio);
+    expect(setSleepDeadline).toHaveBeenLastCalledWith(null);
+    act(() => result.current.start(5));
+    unmount();
+    expect(setSleepDeadline).toHaveBeenLastCalledWith(null);
+  });
 
   it("pauses once at the deadline and allows later playback", () => {
     const { result, audio, pause } = setup();
@@ -61,9 +44,7 @@ describe("sleep timer", () => {
     act(() => vi.advanceTimersByTime(1));
     expect(pause).toHaveBeenCalledOnce();
     expect(result.current.active).toBe(false);
-    expect(result.current.message).toBe(
-      "Sleep timer finished. Playback paused.",
-    );
+    expect(result.current.message).toBe("Sleep timer finished. Playback paused.");
     fireEvent.play(audio);
     act(() => vi.advanceTimersByTime(60_000));
     expect(pause).toHaveBeenCalledOnce();
@@ -103,38 +84,17 @@ describe("sleep timer", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  for (const event of ["timeupdate", "visibilitychange", "pageshow"]) {
-    it(
-      `checks the wall-clock deadline on ${event} when timers were ` +
-        `suspended`,
-      () => {
-        const { result, audio, pause } = setup();
-        act(() => result.current.start(5));
-        // Advance the clock without executing interval/timeout callbacks.
-        vi.setSystemTime(Date.now() + 301_000);
-        fireEvent(
-          event === "visibilitychange"
-            ? document
-            : event === "pageshow"
-              ? window
-              : audio,
-          new Event(event),
-        );
-        expect(pause).toHaveBeenCalledOnce();
-        expect(result.current.active).toBe(false);
-      },
-    );
+  for (const event of ["timeupdate", "play", "visibilitychange", "pageshow"]) {
+    it(`checks the wall-clock deadline on ${event} when timers were suspended`, () => {
+      const { result, audio, pause } = setup();
+      act(() => result.current.start(5));
+      // Advance the clock without executing interval/timeout callbacks.
+      vi.setSystemTime(Date.now() + 301_000);
+      fireEvent(event === "visibilitychange" ? document : event === "pageshow" ? window : audio, new Event(event));
+      expect(pause).toHaveBeenCalledOnce();
+      expect(result.current.active).toBe(false);
+    });
   }
-
-  it("silently clears an expired timer on the next deliberate play", () => {
-    const { result, audio, pause } = setup();
-    act(() => result.current.start(5));
-    vi.setSystemTime(Date.now() + 301_000);
-    fireEvent.play(audio);
-    expect(pause).not.toHaveBeenCalled();
-    expect(result.current.active).toBe(false);
-    expect(result.current.message).toBe("");
-  });
 
   it("clears the timer when the episode finishes", () => {
     const { result, audio, pause } = setup();
