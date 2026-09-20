@@ -44,7 +44,7 @@ import {
   type ReadingToken,
 } from "../lib/readingStudy";
 import type { DictResponse } from "../lib/types";
-import { PlaybackElement } from "../lib/playbackElement";
+import { PlaybackElement, setPlaybackMediaInfo } from "../lib/playbackElement";
 import { holdSelfAudio } from "../lib/selfAudio";
 import { api, daemonApi } from "../lib/instances";
 import { readingClip } from "../lib/readingLocalTools";
@@ -337,6 +337,12 @@ export function ReaderSession({
   useEffect(() => {
     const element = audio.current;
     if (!element || !audioUrl) return;
+    setPlaybackMediaInfo(element, {
+      title: doc.title,
+      artist: doc.author || "Savi Reading",
+      durationMs: Math.max(0, ...doc.sentences.map(s => s.endMs ?? 0)),
+      lineStartsMs: doc.sentences.flatMap(s => s.startMs === undefined ? [] : [s.startMs]),
+    });
     const player = new ReadingPlayer(element, doc.sentences, holdSelfAudio);
     controller.current = player;
     player.setRate(prefs.rate);

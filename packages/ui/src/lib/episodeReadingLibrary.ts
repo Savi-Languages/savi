@@ -1,4 +1,5 @@
 import { daemonApi, drive } from "./instances";
+import { nativeEpisodeDownloads, withSavedEpisodes } from "./episodeDownloads";
 import { getAudioSync } from "./audioSyncSettings";
 import {
   loadDriveLibrary,
@@ -34,6 +35,7 @@ export async function loadReadingCatalog(repository: ReadingRepository) {
       ? daemonApi.getEpisodes().then((r) => r.episodes)
       : Promise.resolve([]),
     getAudioSync().enabled ? loadDriveLibrary(drive) : Promise.resolve([]),
+    nativeEpisodeDownloads()?.list?.() ?? Promise.resolve([]),
   ]);
   check(repository);
   const warnings: string[] = [];
@@ -51,9 +53,13 @@ export async function loadReadingCatalog(repository: ReadingRepository) {
     warnings.push("Computer library unavailable. Showing saved entries.");
   if (results[1].status === "rejected")
     warnings.push("Drive library unavailable. Showing saved entries.");
-  const episodes: LibraryEpisode[] = mergeLibrary(local, remote).map((ep) => ({
+  const saved = results[2].status === "fulfilled" ? results[2].value : [];
+  if (results[2].status === "rejected")
+    warnings.push("Saved mobile library unavailable. Try again.");
+  const available = withSavedEpisodes(remote, saved);
+  const episodes: LibraryEpisode[] = mergeLibrary(local, available).map((ep) => ({
     ...ep,
-    drive: driveCopyOf(ep, remote),
+    drive: driveCopyOf(ep, available),
   }));
   check(repository);
   await repository.cache.put(cacheKey(repository), episodes);
@@ -74,8 +80,17 @@ async function daemonResponse(ep: LibraryEpisode, suffix: string) {
   return response;
 }
 async function audioRevision(ep: LibraryEpisode): Promise<string | null> {
-  if (ep.source === "drive")
+  if (ep.source === "drive") {
+    const saved = nativeEpisodeDownloads();
+    // A persisted native download owns an immutable, verified revision even
+    // after Drive is disconnected. Never substitute current remote metadata.
+    if (saved?.verify && await saved.has(ep)) {
+      const revision = ep.drive!.audioRevision;
+      if (revision && /^[a-f0-9]{32}$/i.test(revision) && await saved.verify(ep))
+        return revision.toLowerCase();
+    }
     return (await drive.getMetadata(ep.drive!.audioFileId)).md5Checksum ?? null;
+  }
   const m: SyncManifest = await (
     await daemonResponse(ep, "/sync-manifest")
   ).json();
