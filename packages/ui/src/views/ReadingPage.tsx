@@ -6,6 +6,7 @@ import { navigate } from "../lib/navigation";
 import "../reading.css";
 import ReadingImport from "./ReadingImport";
 import ReadingAudioStatus from "./ReadingAudioStatus";
+import { latestEpisodeReadings } from "../lib/episodeReading";
 import { readingSample } from "../lib/readingSample";
 export default function ReadingPage() {
   const repository = useMemo(() => new ReadingRepository(), []),
@@ -29,12 +30,14 @@ export default function ReadingPage() {
     try {
       if (sync) await repository.syncAll();
       const r = await repository.list();
-      setBooks(r.books.sort((a, b) => b.updatedAtMs - a.updatedAtMs));
+      setBooks(latestEpisodeReadings(r.books));
       setStatus(
         r.offline
           ? "Offline · showing books saved on this device"
           : r.pending
-            ? `${r.pending} change${r.pending === 1 ? "" : "s"} waiting to sync`
+            ? r.episodeSyncAvailable === false && r.books.some((b) => b.source)
+              ? "Show reading saved on this device · cloud sync needs a server update"
+              : `${r.pending} change${r.pending === 1 ? "" : "s"} waiting to sync`
             : "Library synced",
       );
     } catch (e) {
@@ -72,6 +75,17 @@ export default function ReadingPage() {
         .toLocaleLowerCase()
         .includes(query.toLocaleLowerCase()),
   );
+  const continuing = books.filter(
+    (b) =>
+      !b.progress.finished &&
+      !b.progress.archived &&
+      `${b.title} ${b.author}`
+        .toLocaleLowerCase()
+        .includes(query.toLocaleLowerCase()) &&
+      (b.progress.startedAtMs !== undefined ||
+        b.progress.sentence > 0 ||
+        b.progress.audioMs > 0),
+  );
   return (
     <section className="reading-library">
       <header className="reading-library-head">
@@ -84,6 +98,44 @@ export default function ReadingPage() {
           ＋ Add a book
         </button>
       </header>
+      {continuing.length > 0 &&
+        filter !== "finished" &&
+        filter !== "archived" && (
+          <section aria-label="Continue reading" className="reading-continue">
+            <h2>Continue reading</h2>
+            <div className="reading-continue-grid">
+              {continuing.map((book) => (
+                <button
+                  className="reading-resume-card"
+                  key={book.id}
+                  onClick={() => navigate({ page: "reading", bookId: book.id })}
+                >
+                  <strong>{book.title}</strong>
+                  <small>
+                    {book.author} ·{" "}
+                    {Math.round(
+                      (book.progress.sentence / book.sentenceCount) * 100,
+                    )}
+                    % read
+                  </small>
+                  {book.preview && <p>{book.preview}</p>}
+                  <span>Continue reading →</span>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+      <button
+        className="reading-from-shows"
+        onClick={() => navigate({ page: "reading", shows: true })}
+      >
+        <span>
+          <strong>Read from your shows</strong>
+          <small>Your saved shows and episodes, ready to read.</small>
+        </span>
+        <span aria-hidden="true">→</span>
+      </button>
+      <h2>Your library</h2>
       <div className="reading-toolbar">
         <div className="reading-tabs" role="group" aria-label="Reading status">
           {["all", "reading", "finished", "archived"].map((f) => (
@@ -138,50 +190,53 @@ export default function ReadingPage() {
         </div>
       )}
       <div className="reading-grid">
-        {visible.map((book) => (
-          <article key={book.id} className="reading-book">
-            <button
-              className="reading-book-open"
-              onClick={() => navigate({ page: "reading", bookId: book.id })}
-            >
-              <div className="reading-cover" aria-hidden="true">
-                <span>{book.lang.toUpperCase()}</span>
-                <strong>{book.title}</strong>
-                <span>READ</span>
-              </div>
-              <div className="reading-book-info">
-                <h2>{book.title}</h2>
-                <p>{book.author || "Your library"}</p>
-                <ReadingAudioStatus repository={repository} book={book} />
-                <progress
-                  aria-label={`Reading progress for ${book.title}`}
-                  value={
-                    book.progress.finished
-                      ? book.sentenceCount
-                      : book.progress.sentence
-                  }
-                  max={book.sentenceCount}
-                />
-                <small>
-                  {book.progress.finished
-                    ? "Finished"
-                    : `${Math.round((book.progress.sentence / book.sentenceCount) * 100)}% read`}{" "}
-                  · {book.sentenceCount.toLocaleString()} {book.sentenceCount === 1 ? "passage" : "passages"}
-                </small>
-              </div>
-            </button>
-            {filter === "archived" && (
+        {visible
+          .filter((book) => !continuing.some((c) => c.id === book.id))
+          .map((book) => (
+            <article key={book.id} className="reading-book">
               <button
-                className="reading-restore"
-                onClick={() => void restore(book)}
+                className="reading-book-open"
+                onClick={() => navigate({ page: "reading", bookId: book.id })}
               >
-                Restore to library
+                <div className="reading-cover" aria-hidden="true">
+                  <span>{book.lang.toUpperCase()}</span>
+                  <strong>{book.title}</strong>
+                  <span>READ</span>
+                </div>
+                <div className="reading-book-info">
+                  <h2>{book.title}</h2>
+                  <p>{book.author || "Your library"}</p>
+                  <ReadingAudioStatus repository={repository} book={book} />
+                  <progress
+                    aria-label={`Reading progress for ${book.title}`}
+                    value={
+                      book.progress.finished
+                        ? book.sentenceCount
+                        : book.progress.sentence
+                    }
+                    max={book.sentenceCount}
+                  />
+                  <small>
+                    {book.progress.finished
+                      ? "Finished"
+                      : `${Math.round((book.progress.sentence / book.sentenceCount) * 100)}% read`}{" "}
+                    · {book.sentenceCount.toLocaleString()}{" "}
+                    {book.sentenceCount === 1 ? "passage" : "passages"}
+                  </small>
+                </div>
               </button>
-            )}
-          </article>
-        ))}
+              {filter === "archived" && (
+                <button
+                  className="reading-restore"
+                  onClick={() => void restore(book)}
+                >
+                  Restore to library
+                </button>
+              )}
+            </article>
+          ))}
       </div>
-      {!visible.length && !loading && !error && (
+      {!visible.length && !continuing.length && !loading && !error && (
         <div className="reading-empty">
           <span aria-hidden="true">本</span>
           <h2>

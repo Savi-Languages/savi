@@ -13,6 +13,7 @@ import MediaPage from "./views/MediaPage";
 import PlayerView from "./views/PlayerView";
 import RelistenPage from "./views/RelistenPage";
 import ReviewPage from "./views/ReviewPage";
+import ReadingShowsPage from "./views/ReadingShowsPage";
 import ReadingPage from "./views/ReadingPage";
 import ReaderView from "./views/ReaderView";
 import SettingsPage from "./views/SettingsPage";
@@ -111,7 +112,7 @@ export default function App({ onSignOut, openExternal, mobile, mobileCapture }: 
           <RelistenPage onOpenShow={(showKey) => navigate({ page: "relisten", showKey })} />
         ))}
 
-      {route.page === "reading" && <ReadingPage />}
+      {route.page === "reading" && (route.shows ? <ReadingShowsPage showKey={route.showKey} /> : <ReadingPage />)}
       {route.page === "review" && <ReviewPage />}
       {route.page === "media" && <MediaPage tab={route.tab ?? "shows"} />}
       {route.page === "stats" && <StatsPage tab={route.tab ?? "time"} browse={route.browse} />}

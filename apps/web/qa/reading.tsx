@@ -11,6 +11,7 @@ import {
   readingSummary,
   type ReadingRecord,
 } from "../../../packages/ui/src/lib/reading";
+import ReadingShowsPage from "../../../packages/ui/src/views/ReadingShowsPage";
 import ReadingPage from "../../../packages/ui/src/views/ReadingPage";
 import ReaderView from "../../../packages/ui/src/views/ReaderView";
 import AppShell from "../../../packages/ui/src/views/AppShell";
@@ -25,6 +26,12 @@ if (new URLSearchParams(location.search).has("ankiFilePreview")) {
     window.dispatchEvent(new CustomEvent("savi.qa.anki-file", { detail: payload }));
   });
 }
+const showFixture = new URLSearchParams(location.search).has("shows");
+const showLanguage=new URLSearchParams(location.search).get('showLanguage')??'ja';
+const showEpisodes = [1,2,10].map(n=>({id:`QA Show/S01E${String(n).padStart(2,'0')}`, title:`S01E${String(n).padStart(2,'0')} · A walk after rain`, show:'QA Show', showId:'qa-show', captureId:`qa-capture-${n}`,lang:showLanguage,lineCount:2,durationMs:12000,takeCount:1}));
+const cueText=(n:number)=>`第${n+1}節。雨が止んだ。猫が静かな道を歩いている。`;
+const showSidecar={title:'QA episode',source:'fixture',lang:'ja',spans:[],lines:[{index:0,text:cueText(0),sourceStartMs:10000,startMs:0,endMs:3000},{index:2,text:cueText(2),sourceStartMs:18000,startMs:4000,endMs:7000}]};
+const showSubtitles='WEBVTT\n\n'+Array.from({length:60},(_,i)=>{const time=(t:number)=>`00:${String(Math.floor(t/60)).padStart(2,'0')}:${String(t%60).padStart(2,'0')}.000`;return `${time(10+i*4)} --> ${time(13+i*4)}\n${cueText(i)}`;}).join('\n\n');
 const ID = "11111111-1111-4111-8111-111111111111";
 const makeRecord = (): ReadingRecord => ({
   document: {
@@ -94,6 +101,16 @@ const sampleFetch: typeof fetch = async (input, init) => {
     path = url.pathname,
     body = typeof init?.body === "string" ? JSON.parse(init.body) : {},
     method = init?.method ?? "GET";
+  if (path === '/v2/episodes') {
+    if(new URLSearchParams(location.search).has('libraryOffline')) throw Error('Library offline');
+    return respond({episodes:showFixture?showEpisodes:[]});
+  }
+  if (showFixture && path.startsWith('/v2/episodes/')) {
+    if(new URLSearchParams(location.search).has('libraryOffline')) throw Error('Library offline');
+    if(path.split('/').length===4)return respond(showSidecar);
+    if(path.endsWith('/subtitles'))return new Response(showSubtitles);
+    if(path.endsWith('/sync-manifest'))return respond({capturing:false,files:[{kind:'audio',md5:'a'.repeat(32)}]});
+  }
   if (new URLSearchParams(location.search).has("alignmentRecovery")) {
     if (path === "/v2/reading/tools") return respond({alignment:true,anki:false});
     if (path === "/v2/reading/align" && method === "POST") {
@@ -124,7 +141,7 @@ const sampleFetch: typeof fetch = async (input, init) => {
     return new Response(null, { status: 404 });
   }
   if (path === "/v2/reading" && method === "GET")
-    return respond({ books: records.map(readingSummary) });
+    return respond({ books: records.map(readingSummary), capabilities:new URLSearchParams(location.search).has("oldReadingServer")?[]:["episode-reading-v1"] });
   if (path === "/v2/reading" && method === "POST") {
     const old = records.find((r) => r.document.id === body.id);
     if (old) return respond(old);
@@ -290,10 +307,11 @@ function App() {
     <ReaderView id={route.bookId} onBack={goBack} />
   ) : (
     <AppShell route={{ page: "reading" }}>
-      <ReadingPage />
+      {route.page === "reading" && route.shows ? <ReadingShowsPage showKey={route.showKey}/> : <ReadingPage />}
     </AppShell>
   );
 }
+if(showFixture) daemonApi.audioUrl=()=>URL.createObjectURL(wav());
 const repository = new ReadingRepository();
 void repository
   .setAudio(ID, wav())

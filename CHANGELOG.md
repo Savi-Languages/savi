@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.75.0 — Read from your shows
+
+- Browse saved shows and episodes directly from Reading; turn original subtitle tracks into readable, resumable transcripts.
+- Show a passage preview in Continue reading, preserve progress locally during slow sync, and continue to the next available episode.
+- Link verified original audio, distinguish partial recordings, and explicitly save episode audio offline.
+- Add backward-compatible episode provenance and reading recency; retain local documents until the server supports episode sync.
+
 ## 0.74.0 — Re-listen sleep timer
 
 - Add a moon button with 5–90 minute presets, a remaining-time display, restart and cancel actions to the re-listen player.

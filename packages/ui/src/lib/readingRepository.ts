@@ -3,6 +3,7 @@ import { ApiError } from "./api";
 import {
   emptyReadingProgress,
   readingSummary,
+  validateReadingDocument,
   type ReadingDocument,
   type ReadingRecord,
   type ReadingProgress,
@@ -13,6 +14,7 @@ export interface ReadingCache {
   has?(key: string): Promise<boolean>;
   get<T>(key: string): Promise<T | undefined>;
   put<T>(key: string, value: T): Promise<void>;
+  delete?(key: string): Promise<void>;
   all<T>(prefix: string): Promise<T[]>;
 }
 export class IndexedReadingCache implements ReadingCache {
@@ -32,8 +34,16 @@ export class IndexedReadingCache implements ReadingCache {
     return new Promise((resolve, reject) => {
       const tx = db.transaction("cache");
       const req = tx.objectStore("cache").getKey(key);
-      tx.oncomplete = () => { db.close(); resolve(req.result !== undefined); };
-      tx.onabort = tx.onerror = () => { db.close(); reject(Error("Audio availability could not be checked on this device.")); };
+      tx.oncomplete = () => {
+        db.close();
+        resolve(req.result !== undefined);
+      };
+      tx.onabort = tx.onerror = () => {
+        db.close();
+        reject(
+          Error("Audio availability could not be checked on this device."),
+        );
+      };
     });
   }
   async get<T>(key: string): Promise<T | undefined> {
@@ -65,6 +75,21 @@ export class IndexedReadingCache implements ReadingCache {
             "Could not save reading on this device. Check available storage.",
           ),
         );
+      };
+    });
+  }
+  async delete(key: string): Promise<void> {
+    const db = await this.db();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("cache", "readwrite");
+      tx.objectStore("cache").delete(key);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onabort = tx.onerror = () => {
+        db.close();
+        reject(Error("Could not remove reading from this device."));
       };
     });
   }
@@ -148,6 +173,11 @@ const unavailable = (e: unknown) =>
 interface Cached {
   record: ReadingRecord;
   pending: boolean;
+  lastAttempt?: { version: number; progress: ReadingProgress };
+}
+export interface StoredReadingAudio {
+  bytes: ArrayBuffer;
+  type: string;
 }
 export class ReadingRepository {
   private prefix: string;
@@ -169,21 +199,22 @@ export class ReadingRepository {
     books: ReadingSummary[];
     offline: boolean;
     pending: number;
+    episodeSyncAvailable?: boolean;
   }> {
     const cached = await this.cache.all<Cached>(this.prefix + "book:");
     try {
-      const remote = await this.requestFn<{ books: ReadingSummary[] }>(
-        "",
-        "GET",
-        undefined,
-        this.scope,
-      );
+      const remote = await this.requestFn<{
+        books: ReadingSummary[];
+        capabilities?: string[];
+      }>("", "GET", undefined, this.scope);
       const map = new Map(remote.books.map((b) => [b.id, b]));
       for (const c of cached)
         if (c.pending) map.set(c.record.document.id, readingSummary(c.record));
       await this.cache.put(this.prefix + "index", remote.books);
       return {
         books: [...map.values()],
+        episodeSyncAvailable:
+          remote.capabilities?.includes("episode-reading-v1") ?? false,
         offline: false,
         pending: cached.filter((c) => c.pending).length,
       };
@@ -212,15 +243,23 @@ export class ReadingRepository {
           undefined,
           this.scope,
         );
-        await this.cache.put(this.key(id), { record, pending: false });
-        return { record, pending: false };
+        return withReadingLock(this.key(id) + ":local", async () => {
+          const latest = await this.cache.get<Cached>(this.key(id));
+          if (latest?.pending) return latest;
+          await this.cache.put(this.key(id), { record, pending: false });
+          return { record, pending: false };
+        });
       } catch (e) {
         if (cached && unavailable(e)) return cached;
         throw e;
       }
     });
   }
-  async add(document: ReadingDocument, audio?: Blob): Promise<Cached> {
+  async add(
+    document: ReadingDocument,
+    audio?: Blob | StoredReadingAudio,
+  ): Promise<Cached> {
+    validateReadingDocument(document);
     return this.serial(document.id, async () => {
       const existing = await this.cache.get<Cached>(this.key(document.id));
       if (
@@ -245,17 +284,26 @@ export class ReadingRepository {
     });
   }
 
-  async save(id: string, progress: ReadingProgress): Promise<Cached> {
-    return this.serial(id, async () => {
+  async save(
+    id: string,
+    progress: ReadingProgress,
+    localOnly = false,
+  ): Promise<Cached> {
+    const write = async () => {
       const old = await this.cache.get<Cached>(this.key(id));
       if (!old) throw Error("Reading is not cached. Reopen it before saving.");
       const next = {
         record: { ...old.record, progress, updatedAtMs: Date.now() },
         pending: true,
+        lastAttempt: old.lastAttempt,
       };
       await this.cache.put(this.key(id), next);
-      return this.flush(next);
-    });
+      return next;
+    };
+    if (localOnly) return withReadingLock(this.key(id) + ":local", write);
+    return this.serial(id, async () =>
+      this.flush(await withReadingLock(this.key(id) + ":local", write)),
+    );
   }
   async sync(id: string): Promise<Cached> {
     return this.serial(id, async () => {
@@ -283,6 +331,18 @@ export class ReadingRepository {
     if (!c.pending) return c;
     let record = c.record;
     try {
+      if (record.document.source) {
+        const capabilities = await this.requestFn<{ capabilities?: string[] }>(
+          "",
+          "GET",
+          undefined,
+          this.scope,
+        );
+        // Do not send episode documents to an older server which would silently
+        // strip their provenance. Keep the full local reading usable until rollout.
+        if (!capabilities.capabilities?.includes("episode-reading-v1"))
+          return { record, pending: true };
+      }
       if (record.version === 0) {
         const created = await this.requestFn<ReadingRecord>(
           "",
@@ -306,24 +366,118 @@ export class ReadingRepository {
               ? created.progress
               : record.progress,
         };
-        await this.cache.put(this.key(record.document.id), {
+        await withReadingLock(
+          this.key(record.document.id) + ":local",
+          async () => {
+            const latest = await this.cache.get<Cached>(
+              this.key(record.document.id),
+            );
+            if (
+              latest &&
+              canonical(latest.record.progress) !== canonical(c.record.progress)
+            )
+              record = { ...record, progress: latest.record.progress };
+            await this.cache.put(this.key(record.document.id), {
+              record,
+              pending: true,
+            });
+          },
+        );
+      }
+      let saved: ReadingRecord;
+      try {
+        saved = await this.requestFn<ReadingRecord>(
+          "/" + record.document.id,
+          "PUT",
+          { expectedVersion: record.version, progress: record.progress },
+          this.scope,
+        );
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 409 && c.lastAttempt) {
+          const remote = await this.requestFn<ReadingRecord>(
+            "/" + record.document.id,
+            "GET",
+            undefined,
+            this.scope,
+          );
+          const committed =
+            remote.version === c.lastAttempt.version + 1 &&
+            canonical(remote.progress) === canonical(c.lastAttempt.progress);
+          if (!committed) throw e;
+          if (canonical(remote.progress) === canonical(record.progress)) {
+            saved = remote;
+          } else {
+            record = { ...record, version: remote.version };
+            try {
+              saved = await this.requestFn<ReadingRecord>(
+                "/" + record.document.id,
+                "PUT",
+                { expectedVersion: record.version, progress: record.progress },
+                this.scope,
+              );
+            } catch (retryError) {
+              if (unavailable(retryError)) await this.rememberAttempt(record);
+              throw retryError;
+            }
+          }
+        } else {
+          if (unavailable(e)) await this.rememberAttempt(record);
+          throw e;
+        }
+      }
+      return withReadingLock(
+        this.key(record.document.id) + ":local",
+        async () => {
+          const latest = await this.cache.get<Cached>(
+            this.key(record.document.id),
+          );
+          const changed =
+            latest &&
+            canonical(latest.record.progress) !== canonical(record.progress);
+          const clean: Cached = changed
+            ? {
+                record: {
+                  ...saved,
+                  progress: latest.record.progress,
+                  updatedAtMs: latest.record.updatedAtMs,
+                },
+                pending: true,
+              }
+            : { record: saved, pending: false };
+          await this.cache.put(this.key(record.document.id), clean);
+          return clean;
+        },
+      );
+    } catch (e) {
+      if (
+        record.version === 0 &&
+        e instanceof ApiError &&
+        [400, 413, 422].includes(e.status)
+      ) {
+        await this.cache.delete?.(this.key(record.document.id));
+        await this.cache.delete?.(this.prefix + "audio:" + record.document.id);
+      }
+      if (!unavailable(e)) throw e;
+      return (
+        (await this.cache.get<Cached>(this.key(record.document.id))) ?? {
           record,
           pending: true,
-        });
-      }
-      const saved = await this.requestFn<ReadingRecord>(
-        "/" + record.document.id,
-        "PUT",
-        { expectedVersion: record.version, progress: record.progress },
-        this.scope,
+        }
       );
-      const clean = { record: saved, pending: false };
-      await this.cache.put(this.key(record.document.id), clean);
-      return clean;
-    } catch (e) {
-      if (!unavailable(e)) throw e;
-      return { record, pending: true };
     }
+  }
+  private async rememberAttempt(record: ReadingRecord): Promise<void> {
+    await withReadingLock(this.key(record.document.id) + ":local", async () => {
+      const latest = await this.cache.get<Cached>(this.key(record.document.id));
+      await this.cache.put(this.key(record.document.id), {
+        record: {
+          ...record,
+          progress: latest?.record.progress ?? record.progress,
+        },
+        pending: true,
+        lastAttempt: { version: record.version, progress: record.progress },
+      });
+    });
   }
   /** Conflict resolution is explicit. Do not silently overwrite a newer device. */
   async useCloudVersion(id: string): Promise<ReadingRecord> {
@@ -341,7 +495,9 @@ export class ReadingRepository {
   async hasAudio(id: string): Promise<boolean> {
     const key = this.prefix + "audio:" + id;
     // IndexedDB checks the key without materializing hundreds of MB of audio.
-    return this.cache.has ? this.cache.has(key) : (await this.cache.get(key)) !== undefined;
+    return this.cache.has
+      ? this.cache.has(key)
+      : (await this.cache.get(key)) !== undefined;
   }
   async audio(id: string): Promise<Blob | undefined> {
     const saved = await this.cache.get<
@@ -353,11 +509,13 @@ export class ReadingRepository {
         ? new Blob([saved.bytes], { type: saved.type })
         : undefined;
   }
-  async setAudio(id: string, audio: Blob): Promise<void> {
-    await this.cache.put(this.prefix + "audio:" + id, {
-      bytes: await audio.arrayBuffer(),
-      type: audio.type,
-    });
+  async setAudio(id: string, audio: Blob | StoredReadingAudio): Promise<void> {
+    await this.cache.put(
+      this.prefix + "audio:" + id,
+      audio instanceof Blob
+        ? { bytes: await audio.arrayBuffer(), type: audio.type }
+        : audio,
+    );
   }
 }
 async function readingRequest<T>(
@@ -372,6 +530,7 @@ async function readingRequest<T>(
   try {
     response = await api.fetchRaw(`${api.baseUrl}/v2/reading${path}`, {
       method,
+      signal: AbortSignal.timeout(15000),
       headers: {
         authorization: `Bearer ${api.token}`,
         "content-type": "application/json",
@@ -396,7 +555,7 @@ async function readingRequest<T>(
       response.status,
       missingService
         ? "Reading sync isn’t available yet. Please try again later."
-        : detail?.error ?? "Could not sync reading.",
+        : (detail?.error ?? "Could not sync reading."),
     );
   }
   try {
