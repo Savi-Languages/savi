@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, it, expect, vi } from "vitest";
+import { afterEach, beforeEach, it, expect, vi } from "vitest";
 import { webcrypto } from "node:crypto";
 import { buildEpisodeReading } from "./episodeReading";
 import { emptyReadingProgress, type ReadingRecord } from "./reading";
@@ -21,6 +21,7 @@ const state = vi.hoisted(() => ({
   episodes: [] as unknown[],
   resolve: vi.fn(),
   fetch: vi.fn(),
+  metadata: vi.fn(),
 }));
 vi.mock("./readingRepository", () => ({
   readingAccountScope: () => state.scope,
@@ -38,7 +39,7 @@ vi.mock("./instances", () => ({
   },
   drive: {
     listSaviFiles: async () => [],
-    getMetadata: async () => ({ md5Checksum: "a".repeat(32) }),
+    getMetadata: state.metadata,
   },
 }));
 vi.mock("./audioSource", () => ({
@@ -77,6 +78,7 @@ const repository = {
   },
 } as unknown as ReadingRepository;
 beforeEach(async () => {
+  state.metadata.mockReset().mockResolvedValue({md5Checksum:"a".repeat(32)});
   state.scope = "test";
   state.enabled = false;
   state.md5 = "a".repeat(32);
@@ -178,4 +180,26 @@ it("keeps a previously verified snapshot during a temporary metadata outage", as
   const {prepareEpisodeReading}=await import('./episodeReadingLibrary');
   expect((await prepareEpisodeReading(existing,ep)).document.id).toBe(record.document.id);
   expect(add).not.toHaveBeenCalled();
+});
+
+import { configureEpisodeDownloads } from "./episodeDownloads";
+import { driveLibraryEpisode } from "./driveLibrary";
+import { loadReadingCatalog } from "./episodeReadingLibrary";
+afterEach(() => configureEpisodeDownloads(null));
+it("includes saved native shows with Drive disabled", async () => {
+  const remote = {captureId:"saved",episodeId:"Saved/one",title:"S01E01",lang:"ja",show:"Saved",showId:"saved",lineCount:1,durationMs:1000,audioFileId:"audio",sidecarFileId:"sidecar",subtitlesFileId:null,recapFileId:null,audioRevision:state.md5,sidecarRevision:state.md5};
+  configureEpisodeDownloads({list:async()=>[remote],has:async()=>true,verify:async()=>true,download:async()=>{},remove:async()=>{}});
+  state.episodes=[];
+  const catalog=await loadReadingCatalog(repository);
+  expect(catalog.episodes.map(e=>e.captureId)).toEqual(["saved"]);
+});
+it("uses the verified saved native audio revision without a Drive connection", async () => {
+  const remote = {captureId:"cap",episodeId:ep.id,title:ep.title,lang:"ja",show:"Show",showId:"show",lineCount:1,durationMs:1000,audioFileId:"audio",sidecarFileId:"sidecar",subtitlesFileId:null,recapFileId:null,audioRevision:state.md5,sidecarRevision:state.md5};
+  configureEpisodeDownloads({list:async()=>[remote],has:async()=>true,verify:async()=>true,download:async()=>{},remove:async()=>{}});
+  state.episodes=[];
+  state.resolve.mockResolvedValue({url:"https://localhost/_capacitor_file_/saved.m4a"});
+  const document=await buildEpisodeReading(driveLibraryEpisode(remote),state.sidecar,null,state.md5);
+  const nativeRecord={...record,document};
+  state.metadata.mockRejectedValue(Error("Drive disconnected"));
+  expect((await resolveEpisodeReadingAudio(repository,nativeRecord)).url).toContain("saved.m4a");
 });
