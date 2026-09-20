@@ -9,10 +9,14 @@ import {
   useState,
   type CSSProperties,
 } from "react";
+import Icon from "./Icon";
 import { exportFile } from "../lib/fileExport";
 import { hasAnkiFileExport } from "../lib/ankiFileExport";
 import { exportReadingAnki } from "../lib/readingAnkiExport";
-import { ReadingRepository, readingAccountScope } from "../lib/readingRepository";
+import {
+  ReadingRepository,
+  readingAccountScope,
+} from "../lib/readingRepository";
 import { ReadingStudyCache } from "../lib/readingStudyCache";
 import { readingCardAudio } from "../lib/readingCardAudio";
 import { offlineReadingDictionary } from "../lib/offlineReadingDictionary";
@@ -46,6 +50,11 @@ import { api, daemonApi } from "../lib/instances";
 import { readingClip } from "../lib/readingLocalTools";
 import type { ReadingPreferences } from "../lib/readingPreferences";
 import { loadReadingAudio, uploadReadingAudio } from "../lib/readingAudio";
+import ReadingEpisodeNext from "./ReadingEpisodeNext";
+import {
+  cacheEpisodeReadingAudio,
+  resolveEpisodeReadingAudio,
+} from "../lib/episodeReadingLibrary";
 import { useAudioSync } from "../lib/audioSyncSettings";
 import { readCardDisplay } from "../lib/reviewCard";
 import ReadingDialog from "./ReadingDialog";
@@ -149,10 +158,19 @@ export function ReaderSession({
     mounted = useRef(true),
     progressRevision = useRef(0);
   const {
-    preferences: prefs,
-    update: preferences,
+    preferences: savedPrefs,
+    update: savePreferences,
     status: preferenceStatus,
   } = useReadingPreferences(repository.scope);
+  const [episodeMode, setEpisodeMode] = useState<"read" | "listen">("read");
+  const prefs = doc.source ? { ...savedPrefs, mode: episodeMode } : savedPrefs;
+  function preferences(patch: Partial<ReadingPreferences>) {
+    if (doc.source && patch.mode) {
+      setEpisodeMode(patch.mode);
+      const { mode: _, ...rest } = patch;
+      if (Object.keys(rest).length) savePreferences(rest);
+    } else savePreferences(patch);
+  }
   const [page, setPage] = useState(
       Math.floor(initial.progress.sentence / PAGE_SIZE),
     ),
@@ -198,7 +216,9 @@ export function ReaderSession({
     jumpTo = useRef<number | null>(initial.progress.sentence),
     lastAudioSave = useRef(initial.progress.audioMs);
   const audioSync = useAudioSync();
+  const scrollCheckpoint = useRef<(() => void) | null>(null);
   async function flush() {
+    scrollCheckpoint.current?.();
     const position = controller.current?.snapshot().timeMs;
     if (position !== undefined && position !== progress.current.audioMs) {
       progress.current = { ...progress.current, audioMs: position };
@@ -209,7 +229,19 @@ export function ReaderSession({
       clearTimeout(saveTimer.current);
       saveTimer.current = null;
     }
-    const saved = await repository.save(doc.id, progress.current);
+    const saved = await repository.save(doc.id, progress.current, true);
+    void repository
+      .sync(doc.id)
+      .then((result) => {
+        if (mounted.current && progressRevision.current === revision) {
+          setPending(result.pending);
+          if (result.pending && doc.source)
+            setNotice("Saved on this device. Cloud sync is pending.");
+        }
+      })
+      .catch((e) => {
+        if (mounted.current) setError(String(e));
+      });
     if (mounted.current) {
       setRecord({ ...saved.record, progress: progress.current });
       if (progressRevision.current === revision) setPending(saved.pending);
@@ -219,7 +251,11 @@ export function ReaderSession({
   }
   function changeProgress(patch: Partial<ReadingProgress>, immediate = false) {
     progressRevision.current++;
-    progress.current = { ...progress.current, ...patch };
+    progress.current = {
+      ...progress.current,
+      ...patch,
+      ...(patch.sentence === undefined ? {} : { lastReadAtMs: Date.now() }),
+    };
     setRecord((r) => ({ ...r, progress: progress.current }));
     setPending(true);
     if (saveTimer.current) clearTimeout(saveTimer.current);
@@ -231,6 +267,15 @@ export function ReaderSession({
       immediate ? 0 : 750,
     );
   }
+  useEffect(() => {
+    changeProgress(
+      {
+        startedAtMs: progress.current.startedAtMs ?? Date.now(),
+        lastReadAtMs: Date.now(),
+      },
+      true,
+    );
+  }, [doc.id]);
   useEffect(() => {
     mounted.current = true;
     const save = () =>
@@ -256,27 +301,37 @@ export function ReaderSession({
     };
   }, [repository, doc.id]);
   useEffect(() => {
-    let alive = true,
-      url = "";
+    let alive = true;
+    let revoke: (() => void) | undefined;
     setAudioStatus("Looking for audio…");
-    void loadReadingAudio(repository, record)
-      .then((blob) => {
-        if (!alive) return;
-        if (blob) {
-          url = URL.createObjectURL(blob);
-          setAudioUrl(url);
-          setAudioStatus("");
-        } else {
-          setAudioUrl("");
-          setAudioStatus("Add the audiobook on this device to listen.");
+    const resolve = async () => {
+      if (doc.source) return resolveEpisodeReadingAudio(repository, record);
+      const blob = await loadReadingAudio(repository, record);
+      if (!blob) return null;
+      const url = URL.createObjectURL(blob);
+      return { url, revoke: () => URL.revokeObjectURL(url) };
+    };
+    void resolve()
+      .then((source) => {
+        if (!alive) {
+          source?.revoke?.();
+          return;
         }
+        revoke = source?.revoke;
+        setAudioUrl(source?.url ?? "");
+        setAudioStatus(
+          source ? "" : "Add the audiobook on this device to listen.",
+        );
       })
       .catch((e) => {
-        if (alive) setAudioStatus(String(e));
+        if (alive) {
+          setAudioUrl("");
+          setAudioStatus(String(e));
+        }
       });
     return () => {
       alive = false;
-      if (url) URL.revokeObjectURL(url);
+      revoke?.();
     };
   }, [repository, doc.id, audioRevision]);
   useEffect(() => {
@@ -488,22 +543,30 @@ export function ReaderSession({
     const root = scroll.current;
     if (!root) return;
     let timer: ReturnType<typeof setTimeout>;
+    let dirty = false;
+    const checkpoint = () => {
+      if (!dirty) return;
+      dirty = false;
+      const top = root.getBoundingClientRect().top;
+      const visible = Array.from(
+        root.querySelectorAll<HTMLElement>("[data-sentence]"),
+      ).find((el) => el.getBoundingClientRect().bottom > top + 40);
+      if (!visible) return;
+      const index = Number(visible.dataset.sentence);
+      if (prefs.mode === "read") changeProgress({ sentence: index });
+      if (prefs.mode === "read" || !follow)
+        setPage(Math.floor(index / PAGE_SIZE));
+    };
+    scrollCheckpoint.current = checkpoint;
     const update = () => {
+      dirty = true;
       clearTimeout(timer);
-      timer = setTimeout(() => {
-        const top = root.getBoundingClientRect().top;
-        const visible = Array.from(
-          root.querySelectorAll<HTMLElement>("[data-sentence]"),
-        ).find((el) => el.getBoundingClientRect().bottom > top + 40);
-        if (!visible) return;
-        const index = Number(visible.dataset.sentence);
-        if (prefs.mode === "read") changeProgress({ sentence: index });
-        if (prefs.mode === "read" || !follow)
-          setPage(Math.floor(index / PAGE_SIZE));
-      }, 250);
+      timer = setTimeout(checkpoint, 250);
     };
     root.addEventListener("scroll", update, { passive: true });
     return () => {
+      checkpoint();
+      scrollCheckpoint.current = null;
       clearTimeout(timer);
       root.removeEventListener("scroll", update);
     };
@@ -648,7 +711,7 @@ export function ReaderSession({
           <h1>{doc.title}</h1>
         </div>
         <button aria-label="Book contents" onClick={() => setContents(true)}>
-          <span aria-hidden="true">☷</span>
+          <Icon name="book" />
         </button>
         <button aria-label="Reader settings" onClick={() => setSettings(true)}>
           Aa
@@ -684,7 +747,25 @@ export function ReaderSession({
           {syncing ? "Syncing…" : pending ? "Sync pending" : "Synced"}
         </button>
       </div>
-      {!hasAnkiFileExport() && <ReadingExportQueue repository={repository} onOpen={() => setExportQueue(true)} />}
+      {doc.source && (
+        <p className="reading-source-note">
+          {doc.source.transcriptScope === "captured-only"
+            ? "Available captured transcript"
+            : "Original subtitle transcript"}{" "}
+          ·{" "}
+          {doc.source.audioCoverage === "partial"
+            ? "Original audio is available for some passages"
+            : doc.source.audioCoverage === "none"
+              ? "Text only"
+              : "Original episode audio"}
+        </p>
+      )}
+      {!hasAnkiFileExport() && (
+        <ReadingExportQueue
+          repository={repository}
+          onOpen={() => setExportQueue(true)}
+        />
+      )}
       {(error || preferenceStatus) && (
         <div role="alert" className="reading-error">
           {error || preferenceStatus}
@@ -794,9 +875,18 @@ export function ReaderSession({
               }
             >
               {record.progress.finished
-                ? "✓ Finished · Mark as reading"
-                : "Mark book as finished"}
+                ? "Finished · Mark as reading"
+                : doc.source
+                  ? "Finish episode"
+                  : "Mark book as finished"}
             </button>
+          )}
+          {doc.source && record.progress.finished && (
+            <ReadingEpisodeNext
+              document={doc}
+              repository={repository}
+              beforeOpen={flush}
+            />
           )}
         </article>
       </div>
@@ -849,14 +939,21 @@ export function ReaderSession({
         {!audioUrl ? (
           <div className="reading-audio-missing">
             <span role="status">{audioStatus}</span>
-            <label className="reading-file-button">
-              Choose audio
-              <input
-                type="file"
-                accept="audio/*,.m4a,.flac"
-                onChange={(e) => void replace(e.target.files?.[0])}
-              />
-            </label>
+            {!doc.source && (
+              <label className="reading-file-button">
+                Choose audio
+                <input
+                  type="file"
+                  accept="audio/*,.m4a,.flac"
+                  onChange={(e) => void replace(e.target.files?.[0])}
+                />
+              </label>
+            )}
+            {doc.source && (
+              <button onClick={() => setAudioRevision((n) => n + 1)}>
+                Retry original audio
+              </button>
+            )}
           </div>
         ) : (
           <>
@@ -892,7 +989,7 @@ export function ReaderSession({
                       : void run(() => controller.current!.play())
                   }
                 >
-                  {playback.playing ? "Ⅱ" : "▶"}
+                  <Icon name={playback.playing ? "pause" : "play"} />
                 </button>
               )}
               <select
@@ -907,14 +1004,22 @@ export function ReaderSession({
                 ))}
               </select>
               <ReadingPlaybackTools
-                remaining={playback.sleepUntil ? time(playback.sleepUntil - Date.now()) : null}
+                remaining={
+                  playback.sleepUntil
+                    ? time(playback.sleepUntil - Date.now())
+                    : null
+                }
                 onSleep={(minutes) => controller.current?.setSleep(minutes)}
-                onReplay={(slow, previous) => void run(() => controller.current!.replay(slow, previous))}
-                onBack={() => void run(async () => {
-                  const player = controller.current!;
-                  player.seek(player.snapshot().timeMs - 10000);
-                  await player.play();
-                })}
+                onReplay={(slow, previous) =>
+                  void run(() => controller.current!.replay(slow, previous))
+                }
+                onBack={() =>
+                  void run(async () => {
+                    const player = controller.current!;
+                    player.seek(player.snapshot().timeMs - 10000);
+                    await player.play();
+                  })
+                }
               />
             </div>
             <label className="reading-intensive-toggle">
@@ -973,7 +1078,10 @@ export function ReaderSession({
         />
       )}
       {exportQueue && (
-        <ReadingDialog title="Anki exports" onClose={() => setExportQueue(false)}>
+        <ReadingDialog
+          title="Anki exports"
+          onClose={() => setExportQueue(false)}
+        >
           <ReadingExportQueue repository={repository} />
         </ReadingDialog>
       )}
@@ -1079,22 +1187,47 @@ export function ReaderSession({
                 {doc.title}
                 {doc.author ? ` · ${doc.author}` : ""}
               </p>
-              <label className="reading-file-button">
-                Replace audio on this device
-                <input
-                  type="file"
-                  accept="audio/*,.m4a,.flac"
-                  onChange={(e) => void replace(e.target.files?.[0])}
-                />
-              </label>
-              <button
-                disabled={!audioUrl || syncing || !audioSync.enabled}
-                onClick={() => void cloudAudio()}
-              >
-                {record.progress.audioFileId
-                  ? "Audio saved to Drive"
-                  : "Save audio to Drive"}
-              </button>
+              {!doc.source && (
+                <>
+                  <label className="reading-file-button">
+                    Replace audio on this device
+                    <input
+                      type="file"
+                      accept="audio/*,.m4a,.flac"
+                      onChange={(e) => void replace(e.target.files?.[0])}
+                    />
+                  </label>
+                  <button
+                    disabled={!audioUrl || syncing || !audioSync.enabled}
+                    onClick={() => void cloudAudio()}
+                  >
+                    {record.progress.audioFileId
+                      ? "Audio saved to Drive"
+                      : "Save audio to Drive"}
+                  </button>
+                </>
+              )}
+              {doc.source && (
+                <>
+                  <p>Audio is linked to your saved episode.</p>
+                  <button
+                    disabled={!audioUrl || syncing}
+                    onClick={() => {
+                      setSyncing(true);
+                      void cacheEpisodeReadingAudio(repository, record)
+                        .then(() =>
+                          setNotice(
+                            "Episode audio saved for offline listening.",
+                          ),
+                        )
+                        .catch((e) => setError(String(e)))
+                        .finally(() => setSyncing(false));
+                    }}
+                  >
+                    {syncing ? "Saving…" : "Save episode audio offline"}
+                  </button>
+                </>
+              )}
               {!audioSync.enabled && (
                 <small>
                   Enable audio sync in Savi Settings to listen on your other
@@ -1207,7 +1340,8 @@ export function ReaderSession({
                     setContents(false);
                   }}
                 >
-                  ★ {index + 1} · {doc.sentences[index].text.slice(0, 70)}
+                  <Icon name="star" /> {index + 1} ·{" "}
+                  {doc.sentences[index].text.slice(0, 70)}
                 </button>
               ))}
           </div>
@@ -1252,15 +1386,31 @@ function ReadingDictionary({
   const cardAudio = readingCardAudio(sentence, token, preferences.cardType);
   const tokenOffsets = useMemo(() => {
     let offset = 0;
-    return tokens.map(word => { const start = offset; offset += word.text.length; return start; });
+    return tokens.map((word) => {
+      const start = offset;
+      offset += word.text.length;
+      return start;
+    });
   }, [tokens]);
-  const selectionStart = token?.textOffset ?? (token ? sentence.text.indexOf(token.text) : -1);
+  const selectionStart =
+    token?.textOffset ?? (token ? sentence.text.indexOf(token.text) : -1);
   const quoteText = (word: ReadingToken, i: number) => {
     if (!token) return word.text;
     const from = Math.max(0, selectionStart - tokenOffsets[i]);
-    const to = Math.min(word.text.length, selectionStart + token.text.length - tokenOffsets[i]);
+    const to = Math.min(
+      word.text.length,
+      selectionStart + token.text.length - tokenOffsets[i],
+    );
     if (to <= from) return word.text;
-    return <>{word.text.slice(0, from)}<span className="reading-selected-word">{word.text.slice(from, to)}</span>{word.text.slice(to)}</>;
+    return (
+      <>
+        {word.text.slice(0, from)}
+        <span className="reading-selected-word">
+          {word.text.slice(from, to)}
+        </span>
+        {word.text.slice(to)}
+      </>
+    );
   };
   const [includeAudio, setIncludeAudio] = useState(!!player && !!cardAudio);
   const studyCache = useMemo(
@@ -1287,11 +1437,25 @@ function ReadingDictionary({
     if (token) {
       const word = token.lemma ?? token.text;
       void (async () => {
-        if (doc.lang === "ja" && token.textOffset !== undefined && !token.exactLookup) {
-          const match = await offlineReadingDictionary.longest(sentence.text.slice(token.textOffset)).catch(() => null);
+        if (
+          doc.lang === "ja" &&
+          token.textOffset !== undefined &&
+          !token.exactLookup
+        ) {
+          const match = await offlineReadingDictionary
+            .longest(sentence.text.slice(token.textOffset))
+            .catch(() => null);
           if (!alive || readingAccountScope() !== repository.scope) return;
-          if (match && match.term.startsWith(token.text) && match.term.length > token.text.length) {
-            onSelect({ ...readingExpression(match.term, token.textOffset, tokens), expressionBase: token, reading: match.entries[0]?.readings[0] });
+          if (
+            match &&
+            match.term.startsWith(token.text) &&
+            match.term.length > token.text.length
+          ) {
+            onSelect({
+              ...readingExpression(match.term, token.textOffset, tokens),
+              expressionBase: token,
+              reading: match.entries[0]?.readings[0],
+            });
             return;
           }
         }
@@ -1302,7 +1466,9 @@ function ReadingDictionary({
           setDictionarySaved(true);
           if (!lookupRevision) return;
         }
-        const offline = await offlineReadingDictionary.lookup(doc.lang, word).catch(() => null);
+        const offline = await offlineReadingDictionary
+          .lookup(doc.lang, word)
+          .catch(() => null);
         if (!alive) return;
         if (offline?.entries.length) {
           setDictionary(offline);
@@ -1335,13 +1501,15 @@ function ReadingDictionary({
     setTranslation("");
     setTranslationSaved(false);
     setShowTranslation(true);
-    void studyCache.translation(doc.lang, "en", sentence.text)
+    void studyCache
+      .translation(doc.lang, "en", sentence.text)
       .then((saved) => {
         if (alive && saved) {
           setTranslation(saved);
           setTranslationSaved(true);
         }
-      }).catch(() => {});
+      })
+      .catch(() => {});
     return () => {
       alive = false;
     };
@@ -1422,7 +1590,9 @@ function ReadingDictionary({
                   key={i}
                   className="reading-word"
                   aria-label={`${word.text}${word.reading ? ` (${word.reading})` : ""}: look up`}
-                  onClick={() => onSelect({ ...word, textOffset: tokenOffsets[i] })}
+                  onClick={() =>
+                    onSelect({ ...word, textOffset: tokenOffsets[i] })
+                  }
                 >
                   {quoteText(word, i)}
                 </button>
@@ -1440,17 +1610,29 @@ function ReadingDictionary({
                 void run(() => player.clip(sentence.startMs!, sentence.endMs!))
               }
             >
-              <span aria-hidden="true">▶</span>
+              <Icon name="play" />
             </button>
           )}
         </div>
         {token?.expressionBase && (
           <p className="reading-small">
-            Matched a longer expression. {" "}
-            <button onClick={() => onSelect({ ...token.expressionBase!, exactLookup: true })}>Look up only {token.expressionBase.text}</button>
+            Matched a longer expression.{" "}
+            <button
+              onClick={() =>
+                onSelect({ ...token.expressionBase!, exactLookup: true })
+              }
+            >
+              Look up only {token.expressionBase.text}
+            </button>
           </p>
         )}
-        <ReadingTextSelection text={sentence.text} lang={doc.lang} tokens={tokens} token={token} onSelect={onSelect} />
+        <ReadingTextSelection
+          text={sentence.text}
+          lang={doc.lang}
+          tokens={tokens}
+          token={token}
+          onSelect={onSelect}
+        />
         {!!item.context?.length && (
           <details>
             <summary>Preceding context</summary>
@@ -1462,14 +1644,23 @@ function ReadingDictionary({
           </details>
         )}
         {translation && showTranslation && (
-          <section className="reading-translation" aria-label="Sentence translation">
+          <section
+            className="reading-translation"
+            aria-label="Sentence translation"
+          >
             <p lang="en">{translation}</p>
-            <p className="reading-small">{translationSaved ? "Translation saved on this device" : "Translation available for this session"}</p>
+            <p className="reading-small">
+              {translationSaved
+                ? "Translation saved on this device"
+                : "Translation available for this session"}
+            </p>
           </section>
         )}
         {dictionaryError && (
           <p role="alert" className="reading-error">
-            {dictionarySaved || dictionaryOffline ? "Could not refresh. Your saved definition is still available." : "Dictionary unavailable."}{" "}
+            {dictionarySaved || dictionaryOffline
+              ? "Could not refresh. Your saved definition is still available."
+              : "Dictionary unavailable."}{" "}
             {dictionaryError}{" "}
             <button onClick={() => setLookupRevision((n) => n + 1)}>
               Retry dictionary
@@ -1510,10 +1701,19 @@ function ReadingDictionary({
         {dictionarySaved && (
           <div className="reading-cache-status reading-small">
             <span>Definition saved for offline use</span>
-            <button disabled={busy} onClick={() => setLookupRevision((n) => n + 1)}>Refresh definition</button>
+            <button
+              disabled={busy}
+              onClick={() => setLookupRevision((n) => n + 1)}
+            >
+              Refresh definition
+            </button>
           </div>
         )}
-        {dictionaryOffline && <p className="reading-small" role="status">From your offline Japanese dictionary · JMdict / EDRDG</p>}
+        {dictionaryOffline && (
+          <p className="reading-small" role="status">
+            From your offline Japanese dictionary · JMdict / EDRDG
+          </p>
+        )}
         {dictionary?.metadata && (
           <div className="reading-dictionary-metadata reading-small">
             {dictionary.metadata.common && <p>Common word · JMdict</p>}
@@ -1542,7 +1742,7 @@ function ReadingDictionary({
               aria-pressed={bookmarked}
               onClick={onBookmark}
             >
-              {bookmarked ? "★ Bookmarked" : "☆ Bookmark"}
+              <Icon name="star" /> {bookmarked ? "Bookmarked" : "Bookmark"}
             </button>
           )}
           {player && token?.startMs !== undefined && (
@@ -1558,10 +1758,18 @@ function ReadingDictionary({
             disabled={busy}
             onClick={() =>
               void run(async () => {
-                const result = await api.translate(sentence.text, "en", doc.lang);
-                if (!result.text.trim()) throw Error("No translation returned. Try again.");
+                const result = await api.translate(
+                  sentence.text,
+                  "en",
+                  doc.lang,
+                );
+                if (!result.text.trim())
+                  throw Error("No translation returned. Try again.");
                 const saved = await studyCache.saveTranslation(
-                  doc.lang, "en", sentence.text, result.text,
+                  doc.lang,
+                  "en",
+                  sentence.text,
+                  result.text,
                 );
                 setTranslation(result.text);
                 setTranslationSaved(saved);
@@ -1571,7 +1779,11 @@ function ReadingDictionary({
           >
             {translation ? "Update translation" : "Translate sentence"}
           </button>
-          {translation && <button onClick={() => setShowTranslation((show) => !show)}>{showTranslation ? "Hide translation" : "Show translation"}</button>}
+          {translation && (
+            <button onClick={() => setShowTranslation((show) => !show)}>
+              {showTranslation ? "Hide translation" : "Show translation"}
+            </button>
+          )}
         </div>
         {token && (
           <>
@@ -1611,11 +1823,17 @@ function ReadingDictionary({
                   disabled={!player || !cardAudio}
                   onChange={(e) => setIncludeAudio(e.target.checked)}
                 />
-                <span>Original {cardAudio?.kind ?? "sentence"} audio on the back</span>
+                <span>
+                  Original {cardAudio?.kind ?? "sentence"} audio on the back
+                </span>
               </label>
-              {preferences.cardType === "word" && cardAudio?.kind === "sentence" && (
-                <p className="reading-small">Word timing is unavailable. The audio option uses the original sentence.</p>
-              )}
+              {preferences.cardType === "word" &&
+                cardAudio?.kind === "sentence" && (
+                  <p className="reading-small">
+                    Word timing is unavailable. The audio option uses the
+                    original sentence.
+                  </p>
+                )}
               <button
                 disabled={
                   busy || (!daemonApi.hasBaseUrl && !hasAnkiFileExport())
@@ -1624,7 +1842,10 @@ function ReadingDictionary({
                   void run(async () => {
                     let clip: string | undefined;
                     if (includeAudio && cardAudio) {
-                      const blob = await repository.audio(doc.id);
+                      const blob = await loadReadingAudio(
+                        repository,
+                        (await repository.open(doc.id)).record,
+                      );
                       if (!blob)
                         throw Error(
                           "Choose this audiobook on the current device first.",
@@ -1747,7 +1968,7 @@ const ReadingPassage = memo(function ReadingPassage({
             title={`Passage ${index + 1}: play, bookmark or study`}
             onClick={() => onOpen(index)}
           >
-            {bookmarked ? "★" : "·"}
+            {bookmarked ? <Icon name="star" /> : "·"}
           </button>
         </div>
         <p lang={lang}>
@@ -1755,7 +1976,10 @@ const ReadingPassage = memo(function ReadingPassage({
             const rawReading =
               token.reading ??
               sentence.furigana?.find((r) => r.word === token.text)?.reading;
-            const reading = rawReading && lang === "ja" ? hiraganaReading(rawReading) : rawReading;
+            const reading =
+              rawReading && lang === "ja"
+                ? hiraganaReading(rawReading)
+                : rawReading;
             const text =
               furigana && reading && reading !== token.text ? (
                 <ruby>
@@ -1774,7 +1998,14 @@ const ReadingPassage = memo(function ReadingPassage({
                     : undefined
                 }
                 className={`reading-word ${token.status ? `word-${token.status}` : ""} ${wordIndex === i ? "word-speaking" : ""}`}
-                onClick={() => onOpen(index, { ...token, textOffset: tokens.slice(0, i).reduce((n, t) => n + t.text.length, 0) })}
+                onClick={() =>
+                  onOpen(index, {
+                    ...token,
+                    textOffset: tokens
+                      .slice(0, i)
+                      .reduce((n, t) => n + t.text.length, 0),
+                  })
+                }
                 aria-label={`${token.text}${reading ? ` (${reading})` : ""}: look up`}
               >
                 {text}

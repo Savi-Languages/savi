@@ -100,7 +100,7 @@ test("reading library, dictionary, playback and persistent resume fit the viewpo
   ).toBeVisible();
   await expect(page.locator(".reading-reader")).toHaveClass(/reading-night/);
   await page.getByRole("button", { name: "Book contents" }).click();
-  await expect(page.getByRole("button", { name: /★ 2 · 猫/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /2 · 猫/ })).toBeVisible();
 });
 test("imports text without fabricated audio timing and exports unchanged text", async ({
   page,

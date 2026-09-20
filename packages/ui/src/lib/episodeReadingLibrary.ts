@@ -1,0 +1,293 @@
+import { daemonApi, drive } from "./instances";
+import { getAudioSync } from "./audioSyncSettings";
+import {
+  loadDriveLibrary,
+  driveCopyOf,
+  mergeLibrary,
+  type LibraryEpisode,
+} from "./driveLibrary";
+import { buildShowLibrary } from "./showLibrary";
+import {
+  buildEpisodeReading,
+  episodeSidecarDigest,
+  latestEpisodeReadings,
+  readingEpisodeKey,
+} from "./episodeReading";
+import { ReadingRepository, readingAccountScope } from "./readingRepository";
+import type { ReadingRecord } from "./reading";
+import type { Sidecar, SyncManifest } from "./types";
+import {
+  resolveAudioUrl,
+  resolveSidecar,
+  type ResolvedAudio,
+} from "./audioSource";
+
+function check(repository: ReadingRepository) {
+  if (readingAccountScope() !== repository.scope)
+    throw Error("Account changed. Reopen Reading.");
+}
+const cacheKey = (r: ReadingRepository) => `account:${r.scope}:show-catalog`;
+export async function loadReadingCatalog(repository: ReadingRepository) {
+  check(repository);
+  const results = await Promise.allSettled([
+    daemonApi.hasBaseUrl
+      ? daemonApi.getEpisodes().then((r) => r.episodes)
+      : Promise.resolve([]),
+    getAudioSync().enabled ? loadDriveLibrary(drive) : Promise.resolve([]),
+  ]);
+  check(repository);
+  const warnings: string[] = [];
+  const cached =
+    (await repository.cache.get<LibraryEpisode[]>(cacheKey(repository))) ?? [];
+  const local =
+    results[0].status === "fulfilled"
+      ? results[0].value
+      : cached.filter((e) => e.source === "daemon");
+  const remote =
+    results[1].status === "fulfilled"
+      ? results[1].value
+      : cached.flatMap((e) => (e.drive ? [e.drive] : []));
+  if (results[0].status === "rejected")
+    warnings.push("Computer library unavailable. Showing saved entries.");
+  if (results[1].status === "rejected")
+    warnings.push("Drive library unavailable. Showing saved entries.");
+  const episodes: LibraryEpisode[] = mergeLibrary(local, remote).map((ep) => ({
+    ...ep,
+    drive: driveCopyOf(ep, remote),
+  }));
+  check(repository);
+  await repository.cache.put(cacheKey(repository), episodes);
+  return { episodes, shows: buildShowLibrary(episodes).shows, warnings };
+}
+async function daemonResponse(ep: LibraryEpisode, suffix: string) {
+  const response = await daemonApi.fetchRaw(
+    `${daemonApi.baseUrl}/v2/episodes/${encodeURIComponent(ep.id)}${suffix}`,
+    {
+      headers: { authorization: `Bearer ${daemonApi.token ?? ""}` },
+      signal: AbortSignal.timeout(15000),
+    },
+  );
+  if (!response.ok)
+    throw Error(
+      `Episode ${suffix.includes("subtitles") ? "subtitles" : "metadata"} unavailable (${response.status}).`,
+    );
+  return response;
+}
+async function audioRevision(ep: LibraryEpisode): Promise<string | null> {
+  if (ep.source === "drive")
+    return (await drive.getMetadata(ep.drive!.audioFileId)).md5Checksum ?? null;
+  const m: SyncManifest = await (
+    await daemonResponse(ep, "/sync-manifest")
+  ).json();
+  if (m.capturing) return null;
+  return m.files.find((f) => f.kind === "audio")?.md5 ?? null;
+}
+/** A local entry can outlive its deliverables after a verified Drive upload. */
+async function chooseAudioSource(
+  ep: LibraryEpisode,
+  expected?: ReadingRecord["document"]["source"],
+): Promise<{ episode: LibraryEpisode; revision: string | null }> {
+  const candidates = [ep];
+  if (ep.source === "daemon" && ep.drive && getAudioSync().enabled)
+    candidates.push({ ...ep, source: "drive" });
+  let firstRevision: string | null = null;
+  for (const candidate of candidates) {
+    try {
+      const revision = await audioRevision(candidate);
+      if (candidate === ep) firstRevision = revision;
+      if (!revision || (expected && revision !== expected.audioMd5)) continue;
+      if (
+        expected &&
+        (await episodeSidecarDigest(await resolveSidecar(candidate))) !==
+          expected.sidecarHash
+      )
+        continue;
+      return { episode: candidate, revision };
+    } catch {
+      /* A missing local deliverable may still have a verified Drive twin. */
+    }
+  }
+  return { episode: ep, revision: firstRevision };
+}
+async function subtitleTrack(ep: LibraryEpisode): Promise<string | null> {
+  if (ep.source === "daemon") {
+    try {
+      return await (await daemonResponse(ep, "/subtitles")).text();
+    } catch {
+      /* The full track may survive in the matching Drive copy. */
+    }
+  }
+  if (!ep.drive?.subtitlesFileId || !getAudioSync().enabled) return null;
+  try {
+    const r = await drive.getMedia(ep.drive.subtitlesFileId);
+    return r.ok ? await r.text() : null;
+  } catch {
+    return null;
+  }
+}
+export async function prepareEpisodeReading(
+  repository: ReadingRepository,
+  ep: LibraryEpisode,
+): Promise<ReadingRecord> {
+  check(repository);
+  const chosen = await chooseAudioSource(ep);
+  ep = chosen.episode;
+  const before = chosen.revision;
+  check(repository);
+  let s: Sidecar;
+  try {
+    s = await resolveSidecar(ep);
+  } catch (e) {
+    const previous = latestEpisodeReadings(
+      (await repository.list()).books,
+    ).find((b) => b.source?.episodeKey === readingEpisodeKey(ep));
+    if (previous) return (await repository.open(previous.id)).record;
+    throw e;
+  }
+  const raw = await subtitleTrack(ep);
+  const after = await audioRevision(ep).catch(() => null);
+  check(repository);
+  let document;
+  try {
+    document = await buildEpisodeReading(
+      ep,
+      s,
+      raw,
+      before === after ? before : null,
+    );
+  } catch (e) {
+    if (raw === null) throw e;
+    document = await buildEpisodeReading(
+      ep,
+      s,
+      null,
+      before === after ? before : null,
+    );
+  }
+  // Preserve an existing snapshot and its progress on repeat open.
+  const books = (await repository.list()).books;
+  const existing = books.find((b) => b.id === document.id);
+  if (existing) {
+    const opened = await repository.open(existing.id);
+    return opened.record;
+  }
+  const old = latestEpisodeReadings(books).find(
+    (b) => b.source?.episodeKey === document.source!.episodeKey,
+  );
+  if (!document.source!.audioMd5 && old?.source?.audioMd5 &&
+      old.source.transcriptHash === document.source!.transcriptHash &&
+      old.source.sidecarHash === document.source!.sidecarHash) {
+    // A transient metadata outage must not replace a known snapshot with a
+    // permanently unverifiable audio link. Playback still rechecks the source.
+    return (await repository.open(old.id)).record;
+  }
+  const created = await repository.add(document);
+  if (old) {
+    const prev = (await repository.open(old.id)).record;
+    const anchor = prev.document.sentences[prev.progress.sentence];
+    const sentence = document.sentences.findIndex(
+      (s) =>
+        s.sourceCue?.startMs === anchor?.sourceCue?.startMs &&
+        s.text === anchor?.text,
+    );
+    if (sentence >= 0)
+      return (
+        await repository.save(
+          document.id,
+          {
+            ...created.record.progress,
+            sentence,
+            startedAtMs: prev.progress.startedAtMs,
+            lastReadAtMs: prev.progress.lastReadAtMs,
+          },
+          true,
+        )
+      ).record;
+  }
+  return created.record;
+}
+/** Find the same capture, verify the exact timeline/audio revision, then resolve.
+ * Never trust a stored path or Drive id alone. Failure leaves text available. */
+export async function resolveEpisodeReadingAudio(
+  repository: ReadingRepository,
+  record: ReadingRecord,
+): Promise<ResolvedAudio> {
+  const source = record.document.source!;
+  check(repository);
+  const cached = await repository.audio(record.document.id);
+  check(repository);
+  if (cached) {
+    const url = URL.createObjectURL(cached);
+    return { url, revoke: () => URL.revokeObjectURL(url) };
+  }
+  const { episodes } = await loadReadingCatalog(repository);
+  let ep = episodes.find(
+    (e) =>
+      readingEpisodeKey(e) === source.episodeKey ||
+      ((!e.lang || e.lang === record.document.lang) &&
+        (source.captureId
+          ? e.captureId === source.captureId
+          : e.id === source.episodeId)),
+  );
+  if (!ep)
+    throw Error(
+      "Original audio is unavailable on this device. Your text is still saved.",
+    );
+  const chosen = await chooseAudioSource(ep, source);
+  ep = chosen.episode;
+  const before = chosen.revision;
+  check(repository);
+  if (!source.audioMd5 || before !== source.audioMd5)
+    throw Error(
+      "Original audio changed or could not be verified. Reopen this episode from your shows to refresh it.",
+    );
+  const sidecar = await resolveSidecar(ep);
+  if ((await episodeSidecarDigest(sidecar)) !== source.sidecarHash)
+    throw Error(
+      "Episode timing changed. Reopen this episode from your shows to refresh it.",
+    );
+  const audio = await resolveAudioUrl(ep);
+  try {
+    check(repository);
+    if ((await audioRevision(ep)) !== before)
+      throw Error("Episode audio changed while opening. Try again.");
+    check(repository);
+    return audio;
+  } catch (e) {
+    audio.revoke?.();
+    throw e;
+  }
+}
+export async function episodeReadingAudioBlob(
+  repository: ReadingRepository,
+  record: ReadingRecord,
+): Promise<Blob> {
+  const source = await resolveEpisodeReadingAudio(repository, record);
+  try {
+    // Local daemon reads use the host transport, preserving Tauri CORS behavior.
+    const r = source.url.startsWith(daemonApi.baseUrl + "/")
+      ? await daemonApi.fetchRaw(source.url)
+      : await fetch(source.url);
+    if (!r.ok) throw Error("Original episode audio is unavailable.");
+    const blob = await r.blob();
+    check(repository);
+    return blob;
+  } finally {
+    source.revoke?.();
+  }
+}
+
+/** An explicit download, stored under the immutable transcript/audio revision. */
+export async function cacheEpisodeReadingAudio(
+  repository: ReadingRepository,
+  record: ReadingRecord,
+): Promise<void> {
+  const blob = await episodeReadingAudioBlob(repository, record);
+  if (blob.size > 500 * 1024 * 1024)
+    throw Error("Episode audio exceeds the 500 MB offline limit.");
+  // Revalidate after download so an in-place update cannot enter the offline cache.
+  const verified = await resolveEpisodeReadingAudio(repository, record);
+  verified.revoke?.();
+  check(repository);
+  await repository.setAudio(record.document.id, blob);
+}

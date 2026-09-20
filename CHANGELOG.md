@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.70.0 — Read from your shows
+
+- Browse saved shows and episodes directly from Reading; turn original subtitle tracks into readable, resumable transcripts.
+- Show a passage preview in Continue reading, preserve progress locally during slow sync, and continue to the next available episode.
+- Link verified original audio, distinguish partial recordings, and explicitly save episode audio offline.
+- Add backward-compatible episode provenance and reading recency; retain local documents until the server supports episode sync.
+
 ## 0.60.0
 
 - Add an account-owned Reading library with text, PDF, subtitle/JSON, and original-audio imports; synced progress, bookmarks, archive, chapter navigation, and independent reading and listening positions.

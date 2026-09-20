@@ -207,7 +207,9 @@ it.each([401, 409])(
       status,
     });
     expect(await cache.all("account:recoverable:book:")).toHaveLength(1);
-    expect(await cache.get("account:recoverable:audio:" + doc.id)).toBeDefined();
+    expect(
+      await cache.get("account:recoverable:audio:" + doc.id),
+    ).toBeDefined();
   },
 );
 it("reconciles a committed write whose response was lost before saving newer progress", async () => {
@@ -258,10 +260,89 @@ it("uses the local book during a cloud outage but still reports an expired accou
 it("checks audio presence using keys without loading audiobook bytes", async () => {
   const cache = new Cache();
   const keys: string[] = [];
-  const keyed = Object.assign(cache, {has: async (key: string) => {keys.push(key); return key.endsWith(":audio:present");}});
-  cache.get = async () => {throw Error("Audio bytes must not be read by the library");};
+  const keyed = Object.assign(cache, {
+    has: async (key: string) => {
+      keys.push(key);
+      return key.endsWith(":audio:present");
+    },
+  });
+  cache.get = async () => {
+    throw Error("Audio bytes must not be read by the library");
+  };
   const repository = new ReadingRepository("presence-test", keyed);
   expect(await repository.hasAudio("present")).toBe(true);
   expect(await repository.hasAudio("missing")).toBe(false);
-  expect(keys).toEqual(["account:presence-test:audio:present", "account:presence-test:audio:missing"]);
+  expect(keys).toEqual([
+    "account:presence-test:audio:present",
+    "account:presence-test:audio:missing",
+  ]);
+});
+
+it.each([false, true])(
+  "keeps a local checkpoint written during slow sync (network failure: %s)",
+  async (fail) => {
+    const cache = new Cache(),
+      s = server();
+    let release!: () => void,
+      entered!: () => void,
+      slow = false;
+    const waiting = new Promise<void>((r) => (entered = r));
+    const r = new ReadingRepository(
+      "checkpoint",
+      cache,
+      async <T>(...args: Parameters<typeof s.request>) => {
+        if (slow && args[1] === "PUT") {
+          entered();
+          await new Promise<void>((r) => (release = r));
+          if (fail) throw new ApiError(0, "offline");
+        }
+        return s.request<T>(...args);
+      },
+    );
+    await r.add(doc);
+    await r.save(doc.id, { ...emptyReadingProgress(), audioMs: 100 }, true);
+    slow = true;
+    const sync = r.sync(doc.id);
+    await waiting;
+    await r.save(
+      doc.id,
+      { ...emptyReadingProgress(), sentence: 1, audioMs: 200 },
+      true,
+    );
+    release();
+    await sync;
+    const reloaded = new ReadingRepository("checkpoint", cache, s.request);
+    expect((await reloaded.open(doc.id)).record.progress.audioMs).toBe(200);
+    await reloaded.sync(doc.id);
+    expect(s.remote?.progress.audioMs).toBe(200);
+  },
+);
+
+it("does not let a slow open overwrite a newer local checkpoint", async () => {
+  const cache = new Cache(),
+    s = server();
+  let slow = false,
+    entered!: () => void,
+    release!: () => void;
+  const waiting = new Promise<void>((r) => (entered = r));
+  const r = new ReadingRepository(
+    "open-race",
+    cache,
+    async <T>(...args: Parameters<typeof s.request>) => {
+      const result = await s.request<T>(...args);
+      if (slow && args[1] === "GET") {
+        entered();
+        await new Promise<void>((r) => (release = r));
+      }
+      return result;
+    },
+  );
+  await r.add(doc);
+  slow = true;
+  const opening = r.open(doc.id);
+  await waiting;
+  await r.save(doc.id, { ...emptyReadingProgress(), sentence: 1 }, true);
+  release();
+  expect((await opening).record.progress.sentence).toBe(1);
+  expect((await r.open(doc.id)).pending).toBe(true);
 });

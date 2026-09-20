@@ -1,0 +1,245 @@
+import {
+  cleanTitle,
+  displayTitle,
+  episodeLabel,
+  showGroups,
+  showOf,
+} from "./episodeDisplay";
+import type { LibraryEpisode } from "./driveLibrary";
+import type {
+  ReadingDocument,
+  ReadingSentence,
+  ReadingSourceCue,
+  ReadingSummary,
+} from "./reading";
+import { validateReadingDocument } from "./reading";
+import type { Sidecar } from "./types";
+export interface SubtitleCue extends ReadingSourceCue {
+  text: string;
+}
+const normalize = (s: string) => s.replace(/\s+/g, " ").trim();
+function plain(text: string): string {
+  return normalize(
+    text.replace(/<br\s*\/?\s*>/gi, " ").replace(/<[^>]*>|\{\\[^}]*\}/g, ""),
+  );
+}
+function clock(s: string, tickRate = 1): number {
+  const offset = s.match(/^(\d+(?:\.\d+)?)(ms|h|m|s|t)$/);
+  const n = offset
+    ? Number(offset[1]) *
+      { ms: 1, h: 3600000, m: 60000, s: 1000, t: 1000 / tickRate }[offset[2]]!
+    : /^\d+(?::\d{2}){1,2}[.,]\d+$/.test(s)
+      ? s
+          .replace(",", ".")
+          .split(":")
+          .reduce((n, p) => n * 60 + Number(p), 0) * 1000
+      : NaN;
+  if (!Number.isFinite(n) || n < 0 || n > 604800000)
+    throw Error("Invalid subtitle timestamp.");
+  return Math.round(n);
+}
+/** Same canonical cue ordering as savi-core. Does not infer speech or timing. */
+export function parseEpisodeSubtitles(raw: string): SubtitleCue[] {
+  if (raw.length > 4 * 1024 * 1024) throw Error("Subtitle track exceeds 4 MB.");
+  const text = raw.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+  const cues: Omit<SubtitleCue, "index">[] = [];
+  if (/^\s*</.test(text)) {
+    if (/<!DOCTYPE|<!ENTITY/i.test(text))
+      throw Error("Unsupported subtitle XML declarations.");
+    const xml = new DOMParser().parseFromString(text, "application/xml");
+    if (xml.getElementsByTagName("parsererror").length)
+      throw Error("Invalid subtitle XML.");
+    const tt = xml.documentElement;
+    const rate = Number(
+      tt.getAttribute("ttp:tickRate") ?? tt.getAttribute("tickRate") ?? 1,
+    );
+    if (!Number.isFinite(rate) || rate <= 0)
+      throw Error("Invalid subtitle tick rate.");
+    for (const p of Array.from(xml.getElementsByTagNameNS("*", "p"))) {
+      const begin = p.getAttribute("begin"),
+        end = p.getAttribute("end"),
+        dur = p.getAttribute("dur");
+      if (!begin || (!end && !dur)) throw Error("Subtitle cue has no timing.");
+      const startMs = clock(begin, rate),
+        endMs = end ? clock(end, rate) : startMs + clock(dur!, rate);
+      for (const br of Array.from(p.getElementsByTagNameNS("*", "br")))
+        br.replaceWith(xml.createTextNode(" "));
+      const value = normalize(p.textContent ?? "");
+      if (value && endMs > startMs) cues.push({ text: value, startMs, endMs });
+    }
+  } else {
+    if (/\[Script Info\]|\[Events\]/i.test(text))
+      throw Error("Unsupported subtitle format (ASS/SSA).");
+    for (const block of text.split(/\n\s*\n/)) {
+      const lines = block.split("\n");
+      if (/^(NOTE|STYLE|REGION)(\s|$)/.test(lines[0])) continue;
+      const i = lines.findIndex((l) => l.includes("-->"));
+      if (i < 0) continue;
+      const pair = lines[i].match(/^\s*(\S+)\s+-->\s+(\S+)/);
+      if (!pair) throw Error("Invalid subtitle timestamp.");
+      const startMs = clock(pair[1]),
+        endMs = clock(pair[2]);
+      const value = plain(lines.slice(i + 1).join(" "));
+      if (value && endMs > startMs) cues.push({ text: value, startMs, endMs });
+    }
+  }
+  if (!cues.length) throw Error("Subtitle track contains no readable cues.");
+  if (cues.length > 50000) throw Error("Subtitle track exceeds 50,000 cues.");
+  return cues
+    .sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs)
+    .map((c, index) => ({ ...c, index }));
+}
+export async function readingDigest(value: unknown): Promise<string> {
+  const bytes = new TextEncoder().encode(JSON.stringify(value));
+  return Array.from(
+    new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
+    (b) => b.toString(16).padStart(2, "0"),
+  ).join("");
+}
+export function readingEpisodeKey(ep: LibraryEpisode): string {
+  return `${ep.captureId ?? `ingest:${ep.id}`}:${ep.lang ?? "und"}`;
+}
+export function episodeSidecarDigest(s: Sidecar): Promise<string> {
+  return readingDigest({ lines: s.lines, spans: s.spans, lang: s.lang });
+}
+export async function buildEpisodeReading(
+  ep: LibraryEpisode,
+  s: Sidecar,
+  raw: string | null,
+  audioMd5: string | null,
+): Promise<ReadingDocument> {
+  const cues =
+    raw !== null
+      ? parseEpisodeSubtitles(raw)
+      : s.lines.map((l) => ({
+          index: l.index,
+          text: l.text,
+          startMs: l.sourceStartMs,
+          endMs: l.sourceStartMs + l.endMs - l.startMs,
+        }));
+  const byIndex = new Map(s.lines.map((l) => [l.index, l]));
+  let last = -1;
+  const sentences: ReadingSentence[] = cues.map((c) => {
+    const line = byIndex.get(c.index);
+    const matches =
+      line &&
+      line.sourceStartMs === c.startMs &&
+      normalize(line.text) === normalize(c.text) &&
+      Number.isSafeInteger(line.startMs) &&
+      Number.isSafeInteger(line.endMs) &&
+      line.startMs >= last &&
+      line.startMs >= 0 &&
+      line.endMs > line.startMs;
+    if (matches) last = line.startMs;
+    return {
+      text: c.text,
+      sourceCue: { index: c.index, startMs: c.startMs, endMs: c.endMs },
+      ...(matches ? { startMs: line.startMs, endMs: line.endMs } : {}),
+    };
+  });
+  const timed = sentences.filter((s) => s.startMs !== undefined).length;
+  const body: Omit<ReadingDocument, "id"> = {
+    title: displayTitle(ep),
+    author: showOf(ep) ?? "Your shows",
+    lang: ep.lang ?? s.lang ?? "und",
+    sentences,
+    source: {
+      kind: "episode",
+      episodeKey: readingEpisodeKey(ep),
+      episodeId: ep.id,
+      captureId: ep.captureId ?? null,
+      showKey: showGroups([ep]).keyFor(ep) ?? `episode:${ep.id}`,
+      showTitle: showOf(ep) ?? displayTitle(ep),
+      transcriptHash: await readingDigest(cues),
+      sidecarHash: await episodeSidecarDigest(s),
+      audioMd5,
+      adapterVersion: 1,
+      transcriptScope: raw === null ? "captured-only" : "raw-track",
+      audioCoverage:
+        audioMd5 === null || timed === 0
+          ? "none"
+          : timed === sentences.length
+            ? "complete"
+            : "partial",
+    },
+  };
+  // All immutable fields participate; retries/another device cannot send different
+  // content under one ID. Revisions are grouped by episodeKey in the library.
+  const hash = await readingDigest(body);
+  const id = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-5${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+  return validateReadingDocument({ id, ...body });
+}
+function number(ep: LibraryEpisode): [number, number] | null {
+  const m = cleanTitle(ep.title).match(/\bS(\d{1,3})E(\d{1,4})\b/i);
+  return m ? [Number(m[1]), Number(m[2])] : null;
+}
+export function orderedReadingEpisodes(
+  episodes: LibraryEpisode[],
+): LibraryEpisode[] {
+  return [...episodes].sort((a, b) => {
+    const am = number(a),
+      bm = number(b);
+    if (am && bm)
+      return (
+        am[0] - bm[0] ||
+        am[1] - bm[1] ||
+        readingEpisodeKey(a).localeCompare(readingEpisodeKey(b))
+      );
+    if (am) return -1;
+    if (bm) return 1;
+    return (
+      (a.createdAtMs ?? Infinity) - (b.createdAtMs ?? Infinity) ||
+      a.id.localeCompare(b.id)
+    );
+  });
+}
+export function nextReadingEpisode(
+  episodes: LibraryEpisode[],
+  key: string,
+  showKey: string,
+  lang: string,
+): { episode: LibraryEpisode; label: string } | null {
+  const groups = showGroups(episodes);
+  const currentEpisode = episodes.find((e) => readingEpisodeKey(e) === key);
+  const currentShowKey = currentEpisode
+    ? (groups.keyFor(currentEpisode) ?? `episode:${currentEpisode.id}`)
+    : showKey;
+  const ordered = orderedReadingEpisodes(
+    episodes.filter(
+      (e) =>
+        (e.lang === lang || e.lang === null) &&
+        (groups.keyFor(e) ?? `episode:${e.id}`) === currentShowKey,
+    ),
+  );
+  const i = ordered.findIndex((e) => readingEpisodeKey(e) === key);
+  if (i < 0 || i + 1 >= ordered.length) return null;
+  const current = number(ordered[i]),
+    next = ordered[i + 1],
+    n = number(next);
+  const immediate =
+    current &&
+    n &&
+    ((n[0] === current[0] && n[1] === current[1] + 1) ||
+      (n[0] === current[0] + 1 && n[1] === 1));
+  return {
+    episode: next,
+    label: `${immediate ? "Next episode" : "Next available"}: ${episodeLabel(next)}`,
+  };
+}
+export function latestEpisodeReadings(
+  books: ReadingSummary[],
+): ReadingSummary[] {
+  const seen = new Set<string>();
+  return [...books]
+    .sort(
+      (a, b) =>
+        (b.progress.lastReadAtMs ?? b.updatedAtMs) -
+        (a.progress.lastReadAtMs ?? a.updatedAtMs),
+    )
+    .filter((b) => {
+      const key = b.source?.episodeKey ?? b.id;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+}

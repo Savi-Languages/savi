@@ -28,7 +28,7 @@ export type Route =
   | { page: "relisten"; showKey: string }
   /** An episode drill-down. */
   | { page: "relisten"; episode: LibraryEpisode; view: EpisodeView; showKey?: string }
-  | { page: "reading"; bookId?: string }
+  | { page: "reading"; bookId?: string; shows?: boolean; showKey?: string }
   | { page: "review" }
   /** The media selector (SV-30, split into Shows/Movies sub-tabs at SV-48):
    *  watchlist + simulation setup live in-page. */
@@ -72,7 +72,11 @@ export function backTarget(route: Route): Route | null {
   if (route.page === "stats") {
     return route.browse ? { page: "stats", tab: "words" } : null;
   }
-  if (route.page === "reading") return route.bookId ? {page:"reading"} : null;
+  if (route.page === "reading") {
+    if(route.bookId) return route.showKey ? {page:"reading",shows:true,showKey:route.showKey} : {page:"reading"};
+    if(route.showKey) return {page:"reading",shows:true};
+    return route.shows ? {page:"reading"} : null;
+  }
   if (route.page !== "relisten") return null;
 
   if (isEpisodeView(route)) {
