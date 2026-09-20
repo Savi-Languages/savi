@@ -54,6 +54,18 @@ the adapter reloads once at the retained position before playing. It preserves
 metadata, playback speed and active deadlines, and respects a pause or close
 during recovery. Unit regression coverage verifies recovery and cancellation.
 
+The rebuilt app passed the physical-device regression: restored **300359 ms**,
+explicitly stopped the QA playback service to reproduce Android idle cleanup,
+pressed Play in the real player, and observed playback advance to **5:03**.
+Paused again and read a persisted position of **302904 ms**. The timer remained
+off. This used the actual native decoder and service, with no mocked playback.
+
+In the normal installed app, opened **Antihero S01E09**, selected five minutes,
+observed the countdown, replaced it with 15 minutes, and cancelled. All controls
+passed. Played the real recording and paused at **4277 ms**, confirmed by the
+Android media session. Left both apps paused with the timer off. The regular-app
+screenshot is `.test-runtime/sleep-timer/phone-regular.png`.
+
 The hook now forwards start/replacement/cancellation/cleanup deadlines to the
 native adapter's existing `setSleepDeadline` method. This is required: relying
 only on JavaScript timers would not establish locked-screen reliability.
@@ -85,8 +97,6 @@ deadline expiry and saved-position behavior have browser integration coverage.
 
 ## Remaining boundaries
 
-- Physical verification of service recovery and the normal Android app's player
-  is pending an uninterrupted foreground test; both rebuilt APKs are installed.
 - No physical iPhone was connected. Existing iOS native deadline support is wired
   through the same adapter, but this task does not establish physical iOS behavior.
 - No overnight/Doze stress run, interruptions from calls/headphones, or desktop
