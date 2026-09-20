@@ -1247,7 +1247,8 @@ export default function PlayerView({
   // ── Keyboard navigation (desktop dev convenience) ──────────────────────
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || blocksPlayerShortcut(e.target)) return;
+      if (e.defaultPrevented || (e.target instanceof Element &&
+        e.target.closest("button, input, select, textarea, [contenteditable=true]"))) return;
       if (e.key === "ArrowLeft") {
         e.preventDefault();
         goPrev();
