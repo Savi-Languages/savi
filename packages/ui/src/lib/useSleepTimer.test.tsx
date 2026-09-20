@@ -10,11 +10,31 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers(); });
 function setup() {
   const audio = document.createElement("audio");
   const pause = vi.spyOn(audio, "pause").mockImplementation(() => {});
-  const hook = renderHook(() => useSleepTimer({ current: audio }));
+  const ref = { current: audio };
+  const hook = renderHook(() => useSleepTimer(ref));
   return { ...hook, audio, pause };
 }
 
 describe("sleep timer", () => {
+  it("arms, replaces and clears native deadlines so the OS can pause while JS is suspended", () => {
+    const { result, audio, unmount } = setup();
+    const setSleepDeadline = vi.fn();
+    Object.assign(audio, { setSleepDeadline });
+    act(() => result.current.start(5));
+    expect(setSleepDeadline).toHaveBeenLastCalledWith(Date.now() + 300_000);
+    act(() => result.current.start(15));
+    expect(setSleepDeadline).toHaveBeenLastCalledWith(Date.now() + 900_000);
+    act(() => result.current.cancel());
+    expect(setSleepDeadline).toHaveBeenLastCalledWith(null);
+    act(() => result.current.start(5));
+    vi.setSystemTime(Date.now() + 301_000);
+    fireEvent.timeUpdate(audio);
+    expect(setSleepDeadline).toHaveBeenLastCalledWith(null);
+    act(() => result.current.start(5));
+    unmount();
+    expect(setSleepDeadline).toHaveBeenLastCalledWith(null);
+  });
+
   it("pauses once at the deadline and allows later playback", () => {
     const { result, audio, pause } = setup();
     act(() => result.current.start(5));

@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 
+// Capacitor's playback adapter implements this optional seam. The native
+// engine must own the stop deadline when the phone suspends the WebView.
+type SleepAudio = HTMLAudioElement & { setSleepDeadline?: (epochMs: number | null) => void };
+
 /** One timer per mounted player. Elapsed time includes pauses and buffering;
  * media position and playback speed never move the wall-clock deadline. */
 export function useSleepTimer(audioRef: RefObject<HTMLAudioElement | null>) {
@@ -10,9 +14,10 @@ export function useSleepTimer(audioRef: RefObject<HTMLAudioElement | null>) {
 
   const clear = useCallback(() => {
     deadlineRef.current = null;
+    (audioRef.current as SleepAudio | null)?.setSleepDeadline?.(null);
     setDeadline(null);
     setRemainingSeconds(0);
-  }, []);
+  }, [audioRef]);
 
   const sample = useCallback(() => {
     if (deadlineRef.current === null) return;
@@ -32,10 +37,11 @@ export function useSleepTimer(audioRef: RefObject<HTMLAudioElement | null>) {
     if (!Number.isFinite(minutes) || minutes <= 0 || minutes > 90) return;
     const next = Date.now() + minutes * 60_000;
     deadlineRef.current = next;
+    (audioRef.current as SleepAudio | null)?.setSleepDeadline?.(next);
     setDeadline(next);
     setRemainingSeconds(Math.ceil(minutes * 60));
     setMessage(`Playback will pause in ${minutes} minutes.`);
-  }, []);
+  }, [audioRef]);
 
   const cancel = useCallback(() => {
     clear();
@@ -65,6 +71,7 @@ export function useSleepTimer(audioRef: RefObject<HTMLAudioElement | null>) {
     window.addEventListener("pageshow", sample);
     window.addEventListener("focus", sample);
     return () => {
+      (audio as SleepAudio | null)?.setSleepDeadline?.(null);
       audio?.removeEventListener("timeupdate", sample);
       audio?.removeEventListener("play", sample);
       audio?.removeEventListener("ended", ended);
