@@ -371,7 +371,14 @@ const sampleFetch: typeof fetch = async (input, init) => {
   throw new Error(`Unexpected QA API call: ${init?.method ?? "GET"} ${path}`);
 };
 configureHostAudio({
-  audio: async () => ({ url: new URL("/qa-audio.m4a", location.href).href }),
+  audio: async () => {
+    if (new URLSearchParams(location.search).has("sleepTimerQA")) {
+      const { sleepTimerFixture } = await import("./sleepTimerFixture");
+      const url = URL.createObjectURL(sleepTimerFixture());
+      return { url, revoke: () => URL.revokeObjectURL(url) };
+    }
+    return { url: new URL("/qa-audio.m4a", location.href).href };
+  },
   sidecar: async () => ({
     title: "Synthetic audio",
     source: "qa",
@@ -896,7 +903,7 @@ function PlayerSample(){
  return synthesis?<SynthesisView episode={sampleEpisode} onBack={()=>setSynthesis(false)}/>:<PlayerView episode={sampleEpisode} onBack={()=>location.reload()} onSynthesis={()=>setSynthesis(true)}/>;
 }
 function QAShell() {
-  const [tab, setTab] = useState("review");
+  const [tab, setTab] = useState(new URLSearchParams(location.search).has("sleepTimerQA") ? "player" : "review");
   return (
     <>
       <div className="qa-toolbar">
