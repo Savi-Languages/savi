@@ -6,6 +6,10 @@ export async function loadReadingAudio(
   repository: ReadingRepository,
   record: ReadingRecord,
 ): Promise<Blob | undefined> {
+  if (record.document.source) {
+    const { episodeReadingAudioBlob } = await import("./episodeReadingLibrary");
+    return episodeReadingAudioBlob(repository, record);
+  }
   const local = await repository.audio(record.document.id);
   if (local) return local;
   if (!record.progress.audioFileId || !getAudioSync().enabled) return undefined;
@@ -23,6 +27,8 @@ export async function uploadReadingAudio(
   repository: ReadingRepository,
   record: ReadingRecord,
 ): Promise<string> {
+  if (record.document.source)
+    throw Error("Episode audio already belongs to your show library.");
   const setting = getAudioSync();
   if (!setting.enabled)
     throw Error(
