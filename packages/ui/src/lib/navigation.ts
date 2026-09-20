@@ -15,7 +15,7 @@ import { useSyncExternalStore } from "react";
 import type { LibraryEpisode } from "./driveLibrary";
 
 /** The five sidebar destinations. */
-export type PageId = "relisten" | "review" | "media" | "stats" | "settings";
+export type PageId = "relisten" | "reading" | "review" | "media" | "stats" | "settings";
 
 /** Which drill-down of an episode is open. These render OUTSIDE the shell —
  *  they are full-bleed and own their own back affordance. */
@@ -28,6 +28,7 @@ export type Route =
   | { page: "relisten"; showKey: string }
   /** An episode drill-down. */
   | { page: "relisten"; episode: LibraryEpisode; view: EpisodeView; showKey?: string }
+  | { page: "reading"; bookId?: string }
   | { page: "review" }
   /** The media selector (SV-30, split into Shows/Movies sub-tabs at SV-48):
    *  watchlist + simulation setup live in-page. */
@@ -41,10 +42,11 @@ export type StatsTab = "time" | "words";
 /** The Media page's two sub-tabs (SV-48). */
 export type MediaTab = "shows" | "movies";
 
-export const PAGES: readonly PageId[] = ["relisten", "review", "media", "stats", "settings"];
+export const PAGES: readonly PageId[] = ["relisten", "reading", "review", "media", "stats", "settings"];
 
 export const PAGE_LABELS: Record<PageId, string> = {
   relisten: "Re-listen",
+  reading: "Reading",
   review: "Review",
   media: "Media",
   stats: "Stats",
@@ -70,6 +72,7 @@ export function backTarget(route: Route): Route | null {
   if (route.page === "stats") {
     return route.browse ? { page: "stats", tab: "words" } : null;
   }
+  if (route.page === "reading") return route.bookId ? {page:"reading"} : null;
   if (route.page !== "relisten") return null;
 
   if (isEpisodeView(route)) {

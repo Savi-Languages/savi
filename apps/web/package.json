@@ -1,11 +1,12 @@
 {
   "name": "@savi/web",
   "private": true,
-  "version": "0.59.2",
+  "version": "0.60.0",
   "type": "module",
   "scripts": {
     "test:mobile": "playwright test",
     "dev": "vite",
+    "dev:reading": "node qa/reading-dev.mjs",
     "build": "vite build && vite build --config vite.sw.config.ts",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit"
@@ -19,6 +20,7 @@
   "devDependencies": {
     "@playwright/test": "^1.63.0",
     "@tailwindcss/vite": "^4.3.0",
+    "@types/node": "^26.5.1",
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",
     "@vitejs/plugin-react": "^4.6.0",

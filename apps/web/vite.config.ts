@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 
 import { defineConfig } from "vite";
+import { readingDictionaryPlugin } from "./qa/reading-dictionary-plugin";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
@@ -21,10 +22,19 @@ const appVersion: string = JSON.parse(
 const cloudProxy = process.env.SAVI_CLOUD_PROXY ?? "http://localhost:8080";
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    ...(process.env.SAVI_READING_DICTIONARY === "1"
+      ? [readingDictionaryPlugin()]
+      : []),
+  ],
 
   define: {
     __SAVI_VERSION__: JSON.stringify(appVersion),
+    "import.meta.env.VITE_READING_DICTIONARY": JSON.stringify(
+      process.env.SAVI_READING_DICTIONARY === "1" ? "local" : "fixture",
+    ),
   },
   server: {
     proxy: {

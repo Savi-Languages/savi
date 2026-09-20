@@ -51,3 +51,5 @@ No query params or body.
 
 - [`GET /v2/kanji/{lang}/{term}`](get-kanji-lang-term.md) — the heavier full per-kanji breakdown with example words.
 - [`README.md`](README.md) — daemon endpoint index.
+
+The optional `metadata` object matches the cloud dictionary: JMdict commonness and newspaper frequency bands, plus explicitly unofficial per-kanji JLPT study levels. See the source/license notices in `crates/savi-study/src/data/KANJI-LEVELS-ATTRIBUTION.md`. No level is invented for a whole vocabulary word.

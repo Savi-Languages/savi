@@ -11,6 +11,7 @@ import type { ReactNode } from "react";
  *  marker) are solid shapes: a stroked triangle is not a play button. */
 const ICONS = {
   // ── App navigation (AppShell) ─────────────────────────────────────
+  book: <path d="M12 5c-3-2-6-2-9-1v15c3-1 6-1 9 1 3-2 6-2 9-1V4c-3-1-6-1-9 1Zm0 0v15" />,
   headphones: (
     <>
       <path d="M3 18v-6a9 9 0 0 1 18 0v6" />

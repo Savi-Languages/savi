@@ -28,7 +28,7 @@ export interface MintedToken {
  *  appProperties; ≤124 bytes per key+value). See the plan's Drive spec. */
 export interface SaviAppProperties {
   saviV: string;
-  saviType: SyncFileKind;
+  saviType: SyncFileKind | "reading-audio";
   /** The DURABLE episode identity Drive files are keyed on (capture id, or
    *  `ingest:<id>` for storeless legacy episodes). */
   saviCaptureId: string;

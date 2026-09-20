@@ -19,6 +19,7 @@ interface Props {
 
 /** The nav glyph for each page — see `Icon` for why these are inline SVG. */
 const PAGE_ICONS: Record<PageId, IconName> = {
+  reading: "book",
   relisten: "headphones",
   review: "review",
   media: "media",

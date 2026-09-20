@@ -1,0 +1,343 @@
+/** Original reading format. Times are milliseconds; absent times stay absent. */
+export interface ReadingWord {
+  text: string;
+  reading?: string;
+  startMs?: number;
+  endMs?: number;
+}
+export interface ReadingSentence {
+  text: string;
+  startMs?: number;
+  endMs?: number;
+  words?: ReadingWord[];
+  furigana?: { word: string; reading: string }[];
+}
+export interface ReadingDocument {
+  id: string;
+  title: string;
+  author: string;
+  lang: string;
+  sentences: ReadingSentence[];
+  chapters?: { title: string; sentence: number }[];
+}
+export interface ReadingProgress {
+  sentence: number;
+  audioMs: number;
+  finished: boolean;
+  archived: boolean;
+  bookmarks: number[];
+  audioFileId: string | null;
+}
+export interface ReadingRecord {
+  document: ReadingDocument;
+  progress: ReadingProgress;
+  version: number;
+  updatedAtMs: number;
+}
+export interface ReadingSummary {
+  id: string;
+  title: string;
+  author: string;
+  lang: string;
+  sentenceCount: number;
+  durationMs: number | null;
+  progress: ReadingProgress;
+  version: number;
+  updatedAtMs: number;
+}
+export const emptyReadingProgress = (): ReadingProgress => ({
+  sentence: 0,
+  audioMs: 0,
+  finished: false,
+  archived: false,
+  bookmarks: [],
+  audioFileId: null,
+});
+export const MAX_READING_CHARACTERS = 2_000_000;
+const MAX_TIME = 604800000;
+const utf8Length = (value: string) => new TextEncoder().encode(value).length;
+function object(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw Error("Expected a reading document object.");
+  return value as Record<string, unknown>;
+}
+function timePair(s: { startMs?: number; endMs?: number }) {
+  return (
+    (s.startMs === undefined && s.endMs === undefined) ||
+    (Number.isSafeInteger(s.startMs) &&
+      Number.isSafeInteger(s.endMs) &&
+      s.startMs! >= 0 &&
+      s.endMs! > s.startMs! &&
+      s.endMs! <= MAX_TIME)
+  );
+}
+export function validateReadingDocument(value: unknown): ReadingDocument {
+  const d = object(value) as unknown as ReadingDocument;
+  if (
+    typeof d.id !== "string" ||
+    !d.id.match(/^[0-9a-f]{8}-[0-9a-f-]{27}$/i) ||
+    typeof d.title !== "string" ||
+    !d.title.trim() ||
+    utf8Length(d.title) > 512 ||
+    typeof d.author !== "string" ||
+    utf8Length(d.author) > 512 ||
+    typeof d.lang !== "string" ||
+    !d.lang.match(/^[a-z0-9-]{1,20}$/i)
+  )
+    throw Error("Invalid title, author or language.");
+  if (
+    !Array.isArray(d.sentences) ||
+    !d.sentences.length ||
+    d.sentences.length > 50000
+  )
+    throw Error("A reading needs 1–50,000 sentences.");
+  if (
+    d.chapters !== undefined &&
+    (!Array.isArray(d.chapters) ||
+      d.chapters.length > 1000 ||
+      d.chapters.some(
+        (c, i) =>
+          !c ||
+          typeof c.title !== "string" ||
+          !c.title.trim() ||
+          utf8Length(c.title) > 512 ||
+          !Number.isInteger(c.sentence) ||
+          c.sentence < 0 ||
+          c.sentence >= d.sentences.length ||
+          (i > 0 && c.sentence <= d.chapters![i - 1].sentence),
+      ))
+  )
+    throw Error("Invalid chapter boundaries.");
+  let total = 0,
+    last = -1;
+  for (const s of d.sentences) {
+    if (
+      !s ||
+      typeof s.text !== "string" ||
+      !s.text.trim() ||
+      utf8Length(s.text) > 16000 ||
+      !timePair(s)
+    )
+      throw Error("Invalid sentence or timestamps.");
+    total += Array.from(s.text).length;
+    if (s.startMs !== undefined) {
+      if (s.startMs < last) throw Error("Sentence times must be ordered.");
+      last = s.startMs;
+    }
+    if (s.words !== undefined && !Array.isArray(s.words))
+      throw Error("Invalid word annotations.");
+    if ((s.words?.length ?? 0) > 4000)
+      throw Error("Too many word annotations.");
+    let cursor = 0,
+      wordStart = -1;
+    for (const w of s.words ?? []) {
+      if (
+        !w ||
+        typeof w.text !== "string" ||
+        !w.text ||
+        utf8Length(w.text) > 1024 ||
+        !timePair(w) ||
+        (w.reading !== undefined &&
+          (typeof w.reading !== "string" || utf8Length(w.reading) > 1024))
+      )
+        throw Error("Invalid word annotation.");
+      const at = s.text.indexOf(w.text, cursor);
+      if (at < 0)
+        throw Error("Word annotations must match the sentence in order.");
+      cursor = at + w.text.length;
+      if (w.startMs !== undefined) {
+        if (
+          s.startMs === undefined ||
+          s.endMs === undefined ||
+          w.startMs < wordStart ||
+          w.startMs < s.startMs ||
+          w.endMs! > s.endMs
+        )
+          throw Error("Word timing must be within its sentence.");
+        wordStart = w.startMs;
+      }
+    }
+    if (
+      s.furigana !== undefined &&
+      (!Array.isArray(s.furigana) ||
+        s.furigana.length > 4000 ||
+        s.furigana.some(
+          (r) =>
+            !r ||
+            typeof r.word !== "string" ||
+            !r.word ||
+            utf8Length(r.word) > 1024 ||
+            typeof r.reading !== "string" ||
+            !r.reading ||
+            utf8Length(r.reading) > 1024 ||
+            !s.text.includes(r.word),
+        ))
+    )
+      throw Error("Invalid furigana annotations.");
+  }
+  if (total > MAX_READING_CHARACTERS)
+    throw Error("Reading exceeds two million characters.");
+  return d;
+}
+function pair(s: Record<string, unknown>): {
+  startMs?: number;
+  endMs?: number;
+} {
+  const convert = (ms: unknown, seconds: unknown) => {
+    const value = ms ?? seconds;
+    if (
+      ms === null ||
+      seconds === null ||
+      (value !== undefined &&
+        (typeof value !== "number" || !Number.isFinite(value)))
+    )
+      throw Error("Timestamps must be numbers.");
+    return ms !== undefined
+      ? (ms as number)
+      : seconds !== undefined
+        ? Math.round((seconds as number) * 1000)
+        : undefined;
+  };
+  return {
+    startMs: convert(s.startMs, s.start),
+    endMs: convert(s.endMs, s.end),
+  };
+}
+function stamp(value: string): number {
+  const parts = value.replace(",", ".").split(":").map(Number);
+  return Math.round(parts.reduce((n, part) => n * 60 + part, 0) * 1000);
+}
+export function parseReadingImport(
+  filename: string,
+  raw: string,
+  lang: string,
+): ReadingDocument {
+  if (raw.length > 16 * 1024 * 1024) throw Error("Reading file exceeds 16 MB.");
+  let title = filename.replace(/\.[^.]+$/, ""),
+    author = "",
+    sentences: ReadingSentence[],
+    chapters: ReadingDocument["chapters"];
+  const text = raw.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+  if (/\.json$/i.test(filename)) {
+    const source = object(JSON.parse(text));
+    chapters = source.chapters as ReadingDocument["chapters"];
+    if (typeof source.title === "string" && source.title.trim())
+      title = source.title;
+    if (typeof source.author === "string") author = source.author;
+    if (typeof source.lang === "string") lang = source.lang;
+    if (!Array.isArray(source.sentences))
+      throw Error("Alignment JSON needs a sentences array.");
+    sentences = source.sentences.map((v) => {
+      const s = object(v);
+      if (s.words !== undefined && !Array.isArray(s.words))
+        throw Error("Invalid word annotations.");
+      return {
+        text: s.text as string,
+        ...pair(s),
+        ...(s.words === undefined
+          ? {}
+          : {
+              words: (Array.isArray(s.words) ? s.words : []).map((v) => {
+                const w = object(v);
+                return {
+                  text: (w.text ?? w.word) as string,
+                  ...pair(w),
+                  ...(typeof w.reading === "string"
+                    ? { reading: w.reading }
+                    : {}),
+                };
+              }),
+            }),
+        ...(s.furigana === undefined
+          ? {}
+          : { furigana: s.furigana as ReadingSentence["furigana"] }),
+      };
+    });
+  } else if (/\.(srt|vtt)$/i.test(filename)) {
+    sentences = [];
+    for (const block of text.split(/\n\s*\n/)) {
+      const lines = block.split("\n");
+      const i = lines.findIndex((l) => l.includes("-->"));
+      if (i < 0) continue;
+      const match = lines[i].match(
+        /((?:\d+:)?\d{2}:\d{2}[.,]\d{3})\s+-->\s+((?:\d+:)?\d{2}:\d{2}[.,]\d{3})/,
+      );
+      if (!match) throw Error("Invalid subtitle timestamp.");
+      const content = lines
+        .slice(i + 1)
+        .join("\n")
+        .replace(/<[^>]*>/g, "")
+        .trim();
+      if (content)
+        sentences.push({
+          text: content,
+          startMs: stamp(match[1]),
+          endMs: stamp(match[2]),
+        });
+    }
+  } else if (/\.(txt|md)$/i.test(filename)) {
+    if (text.length > MAX_READING_CHARACTERS)
+      throw Error("Reading exceeds two million characters.");
+    sentences = text.split(/\n+/).flatMap((p) => {
+      if (!p.trim()) return [];
+      // Bounded paragraphs: split at Japanese/Latin sentence boundaries, then hard-wrap only pathological long input.
+      return (p.match(/[^。！？!?]+[。！？!?]*|[。！？!?]+/gu) ?? [p])
+        .flatMap((s) =>
+          Array.from(s).length <= 3000
+            ? [s]
+            : (s.match(/[\s\S]{1,3000}/gu) ?? []),
+        )
+        .map((text) => ({ text }));
+    });
+  } else throw Error("Choose TXT, Markdown, SRT, VTT or aligned JSON.");
+  return validateReadingDocument({
+    id: crypto.randomUUID(),
+    title,
+    author,
+    lang,
+    sentences,
+    ...(chapters?.length
+      ? { chapters }
+      : chapters !== undefined
+        ? { chapters }
+        : {}),
+  });
+}
+// Immutable document arrays are indexed once; lookups stay logarithmic for long books.
+const timeIndexes = new WeakMap<
+  readonly { startMs?: number; endMs?: number }[],
+  number[]
+>();
+export function activeReadingIndex(
+  spans: readonly { startMs?: number; endMs?: number }[],
+  time: number,
+): number {
+  let indices = timeIndexes.get(spans);
+  if (!indices) {
+    indices = spans.flatMap((s, i) => (s.startMs === undefined ? [] : [i]));
+    timeIndexes.set(spans, indices);
+  }
+  let lo = 0,
+    hi = indices.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (spans[indices[mid]].startMs! <= time) lo = mid + 1;
+    else hi = mid;
+  }
+  const i = indices[lo - 1];
+  return i !== undefined && time < spans[i].endMs! ? i : -1;
+}
+export function readingSummary(r: ReadingRecord): ReadingSummary {
+  const { sentences, chapters: _chapters, ...meta } = r.document;
+  return {
+    ...meta,
+    sentenceCount: sentences.length,
+    durationMs: sentences.reduce<number | null>(
+      (n, s) => (s.endMs === undefined ? n : Math.max(n ?? 0, s.endMs)),
+      null,
+    ),
+    progress: r.progress,
+    version: r.version,
+    updatedAtMs: r.updatedAtMs,
+  };
+}

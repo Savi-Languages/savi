@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ request: vi.fn(), putSetting: vi.fn(), reviewAudio: vi.fn(), library: vi.fn(), fetch: vi.fn() }));
 vi.mock('../lib/appLang', () => ({ useAppLang: () => 'ja' }));
-vi.mock('../lib/instances', () => ({ daemonApi:{baseUrl:'http://daemon',token:'test',fetchRaw:mocks.fetch}, api: { getSettings: async () => ({ settings: { saviRecordedHistoryComplete: { value: true } } }), putSetting: mocks.putSetting } }));
+vi.mock('../lib/instances', () => ({ daemonApi:{hasBaseUrl:true,baseUrl:'http://daemon',token:'test',fetchRaw:mocks.fetch}, api: { getSettings: async () => ({ settings: { saviRecordedHistoryComplete: { value: true } } }), putSetting: mocks.putSetting } }));
 vi.mock('../lib/immersion', () => ({ immersionLibrary: mocks.library }));
 vi.mock('../lib/watchReview', async original => ({ ...(await original<typeof import('../lib/watchReview')>()), watchReviewRequest: mocks.request, reviewAudio: mocks.reviewAudio }));
 vi.mock('../lib/reviewCard', async original => ({ ...(await original<typeof import('../lib/reviewCard')>()), loadReviewCard: async () => ({ html:'',source:'savi',enriched:false,media:{} }) }));
