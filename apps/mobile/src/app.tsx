@@ -44,10 +44,12 @@ import {
   mobileDownloads,
 } from "./mediaCache";
 import { configureLibraryCache } from "../../../packages/ui/src/lib/driveLibrary";
+import { driveLibraryEpisode } from "../../../packages/ui/src/lib/driveLibrary";
 import { selectAccountCache } from "./accountCache";
-import { authCode } from "./deepLink";
+import { authCode, playerEpisodeId } from "./deepLink";
 import { nativeAudio } from "./nativeAudio";
 import { configurePlaybackElement } from "../../../packages/ui/src/lib/playbackElement";
+import { navigate } from "../../../packages/ui/src/lib/navigation";
 import "./style.css";
 configurePlaybackElement(nativeAudio);
 configureLibraryCache(libraryCache);
@@ -74,9 +76,13 @@ const auth =
 function AccountApp({
   owner,
   signOut,
+  pendingEpisodeId,
+  onEpisodeHandled,
 }: {
   owner: string;
   signOut: () => void;
+  pendingEpisodeId: string | null;
+  onEpisodeHandled: () => void;
 }) {
   const [ready, setReady] = useState(false);
   const [error, setError] = useState(false);
@@ -88,6 +94,28 @@ function AccountApp({
     identifyMobileAnalytics(owner);
     return () => identifyMobileAnalytics(null);
   }, [owner]);
+  useEffect(() => {
+    if (!ready || !pendingEpisodeId) return;
+    let live = true;
+    // The current native player can only have started from this account's
+    // cached library, so this is reliable offline and never reaches across
+    // account storage.
+    void libraryCache
+      .read(owner)
+      .then((episodes) => {
+        if (!live) return;
+        const episode = episodes.find((item) => item.episodeId === pendingEpisodeId);
+        if (episode)
+          navigate({ page: "relisten", episode: driveLibraryEpisode(episode), view: "player" });
+        onEpisodeHandled();
+      })
+      .catch(() => {
+        if (live) onEpisodeHandled();
+      });
+    return () => {
+      live = false;
+    };
+  }, [owner, ready, pendingEpisodeId, onEpisodeHandled]);
   useEffect(() => {
     let live = true;
     setReady(false);
@@ -122,6 +150,7 @@ function AccountApp({
 }
 function MobileApp() {
   const [offline, setOffline] = useState(!navigator.onLine);
+  const [pendingEpisodeId, setPendingEpisodeId] = useState<string | null>(null);
   useEffect(() => {
     const open = NativeApp.addListener("appUrlOpen", ({ url }) => {
       const code = authCode(url);
@@ -132,6 +161,12 @@ function MobileApp() {
               "Sign-in link could not be completed. Sign in with your email and password.",
             );
         });
+      const episode = playerEpisodeId(url);
+      if (episode) setPendingEpisodeId(episode);
+    });
+    void NativeApp.getLaunchUrl().then((launch) => {
+      const episode = launch?.url ? playerEpisodeId(launch.url) : null;
+      if (episode) setPendingEpisodeId(episode);
     });
     const state = NativeApp.addListener("appStateChange", ({ isActive }) => {
       if (isActive) {
@@ -175,6 +210,8 @@ function MobileApp() {
             key={session.user.id}
             owner={session.user.id}
             signOut={signOut}
+            pendingEpisodeId={pendingEpisodeId}
+            onEpisodeHandled={() => setPendingEpisodeId(null)}
           />
         )}
       />

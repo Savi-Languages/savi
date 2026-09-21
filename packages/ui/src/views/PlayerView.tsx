@@ -478,7 +478,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   }, [goPrev, goNext, togglePlay]);
 
   useEffect(()=>{
-    setPlaybackMediaInfo(audioRef.current,{title:sidecar?.title??episode.title,artist:episode.show||undefined,artworkUrl,durationMs:episode.durationMs,lineStartsMs:(sidecar?.lines??[]).map(l=>l.startMs)});
+    setPlaybackMediaInfo(audioRef.current,{title:sidecar?.title??episode.title,artist:episode.show||undefined,artworkUrl,durationMs:episode.durationMs,lineStartsMs:(sidecar?.lines??[]).map(l=>l.startMs),episodeId:episode.id});
   },[audioSrc,sidecar,episode.title,episode.show,episode.durationMs,artworkUrl]);
 
   // ── Lock-screen / earbud controls ──────────────────────────────────────

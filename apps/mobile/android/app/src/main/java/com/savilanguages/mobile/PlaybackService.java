@@ -28,6 +28,10 @@ public class PlaybackService extends Service {
   private float speed = 1;
   private String title="Savi";
   private String artist="Savi";
+  /** The library route to restore when the learner taps Android's Now Playing
+   * notification. This is deliberately the episode id, not the random native
+   * player id that changes every time a source is loaded. */
+  private String episodeId="";
   /** Show artwork for Now Playing, or "" when the library resolved none.
    *  Decoration only: the lock screen simply draws no art without it. */
   private String artworkUri="";
@@ -110,7 +114,7 @@ public class PlaybackService extends Service {
         PendingIntent.getActivity(
             this,
             1,
-            new Intent(this, MainActivity.class),
+            openPlayerIntent(),
             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     Notification.Builder note = new Notification.Builder(this, "savi-playback")
         .setContentTitle(title)
@@ -132,6 +136,18 @@ public class PlaybackService extends Service {
                 .setMediaSession(session.getSessionToken())
                 .setShowActionsInCompactView(1,0,2))
         .build();
+  }
+
+  private Intent openPlayerIntent() {
+    Intent intent = new Intent(this, MainActivity.class).setAction(Intent.ACTION_VIEW);
+    if (!episodeId.isEmpty())
+      intent.setData(
+          new android.net.Uri.Builder()
+              .scheme("savi")
+              .authority("player")
+              .appendQueryParameter("episode", episodeId)
+              .build());
+    return intent;
   }
 
   // Media-session notifications are exempt from POST_NOTIFICATIONS on Android13+.
@@ -225,7 +241,7 @@ public class PlaybackService extends Service {
       if (raw == null || next == null) throw new Exception();
       releasePlayer();
       id = next;
-      title="Savi";artist="Savi";artworkUri="";art=null;artUri="";catalogDurationMs=0;lineStarts=new long[0];
+      title="Savi";artist="Savi";episodeId="";artworkUri="";art=null;artUri="";catalogDurationMs=0;lineStarts=new long[0];
       ended = false;
       endMs = call.getDouble("endMs", -1d).longValue();
       long start = call.getDouble("startMs", 0d).longValue();
@@ -314,6 +330,8 @@ public class PlaybackService extends Service {
       switch (action) {
         case "info":
           title=call.getString("title","Savi");
+          String episode=call.getString("episodeId","");
+          episodeId=episode==null?"":episode;
           String show=call.getString("artist","");
           artist=show==null||show.isEmpty()?"Savi":show;
           String art=call.getString("artworkUrl","");
