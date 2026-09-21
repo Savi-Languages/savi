@@ -403,13 +403,24 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   }, [episode.id]);
 
   // ── Controls ───────────────────────────────────────────────────────────
+  const scrollToLine = useCallback((index: number, behavior: ScrollBehavior = "smooth") => {
+    if (index < 0) return;
+    lineElsRef.current.get(index)?.scrollIntoView({ block: "center", behavior });
+  }, []);
+
   const seekToMs = useCallback(
     (ms: number) => {
       const audio = audioRef.current;
       if (!audio) return;
       // Optimistic UI update regardless of readiness.
       setCurrentMs(ms);
-      setActiveIndex(findActiveLineIndex(linesRef.current, ms));
+      const index = findActiveLineIndex(linesRef.current, ms);
+      setActiveIndex(index);
+      // A direct seek is an explicit request to move through the episode, so
+      // reveal its subtitle immediately. Do this independently of the normal
+      // active-line effect: React may see the same index (or be inside the
+      // short manual-scroll hold) and otherwise leave the target off-screen.
+      requestAnimationFrame(() => scrollToLine(index));
       // Setting currentTime before metadata is loaded silently no-ops / clamps
       // in most browsers; defer the seek to onLoadedMetadata when not ready.
       if (audio.readyState >= 1 /* HAVE_METADATA */) {
@@ -419,7 +430,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         pendingSeekRef.current = ms;
       }
     },
-    [updatePositionState]
+    [scrollToLine, updatePositionState]
   );
 
   const goPrev = useCallback(() => {
@@ -529,8 +540,8 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   useEffect(() => {
     if (activeIndex < 0) return;
     if (Date.now() - userScrollAtRef.current < USER_SCROLL_HOLD_MS) return;
-    lineElsRef.current.get(activeIndex)?.scrollIntoView({ block: "center", behavior: "smooth" });
-  }, [activeIndex]);
+    scrollToLine(activeIndex);
+  }, [activeIndex, scrollToLine]);
 
   const markUserScroll = () => {
     userScrollAtRef.current = Date.now();
