@@ -75,6 +75,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   const [reloadNonce, setReloadNonce] = useState(0);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [playing, setPlaying] = useState(false);
+  const [playerSettingsOpen, setPlayerSettingsOpen] = useState(false);
   const [speed, setSpeed] = useState(storedSpeed);
   const [currentMs, setCurrentMs] = useState(0);
   const [durationMs, setDurationMs] = useState(episode.durationMs);
@@ -592,12 +593,15 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
           ‹
         </button>
         <h1 className="topbar-title">{sidecar?.title ?? episode.title}</h1>
-        {daemonBacked && episode.takeCount > 1 && onTakes && (
-          <button className="icon-btn takes-hdr" aria-label="Takes — choose which capture to keep" onClick={onTakes}>
-            <Icon name="copies" />
-          </button>
-        )}
-        <button className="icon-btn synthesis-btn" aria-label="Synthesis report" onClick={onSynthesis}><Icon name="book" /></button>
+        <button
+          type="button"
+          className="icon-btn synthesis-btn"
+          aria-label="Player settings"
+          aria-expanded={playerSettingsOpen}
+          onClick={() => setPlayerSettingsOpen(true)}
+        >
+          <Icon name="settings" />
+        </button>
       </header>
 
       {error !== null && (
@@ -616,26 +620,6 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
 
       {error === null && sidecar !== null && (
         <main className="transcript" onTouchMove={markUserScroll} onWheel={markUserScroll}>
-          <TargetWordsPanel source={`capture:${episode.captureId ?? episode.id}`} title={episode.show ? `${episode.show}/${episode.title}` : episode.id} lang={episode.lang ?? appLang} playing={playing} onTargets={setTargetWords}/>
-          {annotated.size > 0 && (
-            <div className="transcript-tools">
-              <button
-                className={["chip", furigana ? "on" : ""].filter(Boolean).join(" ")}
-                aria-pressed={furigana}
-                onClick={() => setFurigana((v) => !v)}
-              >
-                Furigana
-              </button>
-              <button
-                className={["chip", wordColor ? "on" : ""].filter(Boolean).join(" ")}
-                aria-pressed={wordColor}
-                onClick={() => setWordColor((v) => !v)}
-              >
-                Colors
-              </button>
-            </div>
-          )}
-          {studyError && <div className="transcript-hint" role="status">{studyError} <button className="linklike" onClick={()=>setStudyRevision(n=>n+1)}>Retry word tools</button></div>}
           <p className="transcript-hint">Tap a word for its meaning · tap a time to play from that line.</p>
           {sidecar.lines.map((line, i) => (
             <div
@@ -662,6 +646,95 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
             </div>
           ))}
         </main>
+      )}
+
+      {playerSettingsOpen && (
+        <>
+          <div
+            className="drawer-backdrop"
+            aria-hidden="true"
+            onClick={() => setPlayerSettingsOpen(false)}
+          />
+          <section className="drawer player-settings" role="dialog" aria-modal="true" aria-label="Player settings">
+            <div className="player-settings-head">
+              <h2 className="drawer-title">Player settings</h2>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Close player settings"
+                onClick={() => setPlayerSettingsOpen(false)}
+              >
+                <Icon name="x" />
+              </button>
+            </div>
+            <div className="player-settings-body">
+              <section className="player-settings-section" aria-label="Playback mode">
+                <h3>Audio</h3>
+                <div className="playback-mode" role="group" aria-label="Episode audio mode">
+                  <button
+                    type="button"
+                    className={!condensed.enabled ? "on" : ""}
+                    aria-pressed={!condensed.enabled}
+                    onClick={() => setCondensedPlayback(api, false)}
+                  >
+                    Full episode
+                  </button>
+                  <button
+                    type="button"
+                    className={condensed.enabled ? "on" : ""}
+                    aria-pressed={condensed.enabled}
+                    onClick={() => setCondensedPlayback(api, true)}
+                  >
+                    Dialogue only
+                  </button>
+                </div>
+                <p className="playback-mode-hint">
+                  {condensed.enabled
+                    ? "Skips long stretches without subtitles."
+                    : "Includes music, ambience, and other non-subtitled audio."}
+                </p>
+              </section>
+
+              {annotated.size > 0 && (
+                <section className="player-settings-section" aria-label="Transcript display">
+                  <h3>Transcript</h3>
+                  <div className="transcript-tools">
+                    <button
+                      type="button"
+                      className={["chip", furigana ? "on" : ""].filter(Boolean).join(" ")}
+                      aria-pressed={furigana}
+                      onClick={() => setFurigana((v) => !v)}
+                    >
+                      Furigana
+                    </button>
+                    <button
+                      type="button"
+                      className={["chip", wordColor ? "on" : ""].filter(Boolean).join(" ")}
+                      aria-pressed={wordColor}
+                      onClick={() => setWordColor((v) => !v)}
+                    >
+                      Colors
+                    </button>
+                  </div>
+                  {studyError && <p className="player-settings-note" role="status">{studyError} <button className="linklike" onClick={() => setStudyRevision((n) => n + 1)}>Retry word tools</button></p>}
+                </section>
+              )}
+
+              <TargetWordsPanel source={`capture:${episode.captureId ?? episode.id}`} title={episode.show ? `${episode.show}/${episode.title}` : episode.id} lang={episode.lang ?? appLang} playing={playing} onTargets={setTargetWords}/>
+
+              <section className="player-settings-section player-settings-actions" aria-label="Episode actions">
+                <button type="button" onClick={() => { setPlayerSettingsOpen(false); onSynthesis(); }}>
+                  <Icon name="book" size={18} /> Study report
+                </button>
+                {daemonBacked && episode.takeCount > 1 && onTakes && (
+                  <button type="button" onClick={() => { setPlayerSettingsOpen(false); onTakes(); }}>
+                    <Icon name="copies" size={18} /> Choose capture
+                  </button>
+                )}
+              </section>
+            </div>
+          </section>
+        </>
       )}
 
       {definition && (
@@ -701,29 +774,6 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       )}
 
       <footer className="controls">
-        <div className="playback-mode" role="group" aria-label="Episode audio mode">
-          <button
-            type="button"
-            className={!condensed.enabled ? "on" : ""}
-            aria-pressed={!condensed.enabled}
-            onClick={() => setCondensedPlayback(api, false)}
-          >
-            Full episode
-          </button>
-          <button
-            type="button"
-            className={condensed.enabled ? "on" : ""}
-            aria-pressed={condensed.enabled}
-            onClick={() => setCondensedPlayback(api, true)}
-          >
-            Dialogue only
-          </button>
-        </div>
-        <p className="playback-mode-hint">
-          {condensed.enabled
-            ? "Skips long stretches without subtitles."
-            : "Includes music, ambience, and other non-subtitled audio."}
-        </p>
         <div className="seek-row">
           <span>{formatDuration(currentMs)}</span>
           <input
