@@ -1,0 +1,60 @@
+import type { SidecarLine } from "./types";
+
+/**
+ * A display-only thought made from neighbouring caption cues.
+ *
+ * Caption files often split one spoken idea over several short timed cues.
+ * We keep each cue (and therefore its timing, word lookup, and active-line
+ * identity) intact, but render natural continuations together in the player.
+ */
+export interface TranscriptGroup {
+  /** Array positions in the source sidecar, used by playback/scroll state. */
+  positions: number[];
+  lines: SidecarLine[];
+  startMs: number;
+  endMs: number;
+}
+
+const TERMINAL = /[.?!。！？…]$/u;
+const MAX_GAP_MS = 2_500;
+const MAX_LINES = 3;
+const MAX_CHARS = 96;
+const MAX_SPAN_MS = 12_000;
+
+function canContinue(previous: SidecarLine, next: SidecarLine, group: TranscriptGroup): boolean {
+  if (TERMINAL.test(previous.text.trim())) return false;
+  if (next.startMs - previous.endMs > MAX_GAP_MS) return false;
+  if (group.lines.length >= MAX_LINES) return false;
+  if (next.endMs - group.startMs > MAX_SPAN_MS) return false;
+  return group.lines.reduce((count, line) => count + line.text.length, 0) + next.text.length <= MAX_CHARS;
+}
+
+/** Group only adjacent, clearly continuing source captions. Never mutates them. */
+export function groupTranscriptLines(lines: readonly SidecarLine[]): TranscriptGroup[] {
+  const groups: TranscriptGroup[] = [];
+  for (const [position, line] of lines.entries()) {
+    const previous = groups[groups.length - 1];
+    const previousLine = previous?.lines[previous.lines.length - 1];
+    if (previous && previousLine && canContinue(previousLine, line, previous)) {
+      previous.positions.push(position);
+      previous.lines.push(line);
+      previous.endMs = line.endMs;
+      continue;
+    }
+    groups.push({ positions: [position], lines: [line], startMs: line.startMs, endMs: line.endMs });
+  }
+  return groups;
+}
+
+/** Separator for two visible captions; Japanese text stays contiguous. */
+export function transcriptJoiner(previous: string, next: string): string {
+  if (/\s$/u.test(previous) || /^\s/u.test(next)) return "";
+  return /[\p{Script=Latin}\p{Number}]$/u.test(previous) && /^[\p{Script=Latin}\p{Number}]/u.test(next)
+    ? " "
+    : "";
+}
+
+/** Join the visible captions without introducing spaces into Japanese text. */
+export function transcriptGroupText(lines: readonly SidecarLine[]): string {
+  return lines.reduce((text, line) => `${text}${text ? transcriptJoiner(text, line.text) : ""}${line.text}`, "");
+}

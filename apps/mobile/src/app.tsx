@@ -45,6 +45,7 @@ import {
 } from "./mediaCache";
 import { configureLibraryCache } from "../../../packages/ui/src/lib/driveLibrary";
 import { driveLibraryEpisode } from "../../../packages/ui/src/lib/driveLibrary";
+import { compareEpisodesLatestFirst, showGroups } from "../../../packages/ui/src/lib/episodeDisplay";
 import { selectAccountCache } from "./accountCache";
 import { authCode, playerEpisodeId } from "./deepLink";
 import { nativeAudio } from "./nativeAudio";
@@ -105,8 +106,19 @@ function AccountApp({
       .then((episodes) => {
         if (!live) return;
         const episode = episodes.find((item) => item.episodeId === pendingEpisodeId);
-        if (episode)
-          navigate({ page: "relisten", episode: driveLibraryEpisode(episode), view: "player" });
+        if (episode) {
+          // A notification opens the player directly rather than through the
+          // episode list. Carry the same oldest-to-newest cached queue so its
+          // completion can continue into the next episode offline as well.
+          const cachedEpisodes = episodes.map(driveLibraryEpisode);
+          const currentEpisode = cachedEpisodes.find((item) => item.id === pendingEpisodeId)!;
+          const groups = showGroups(cachedEpisodes);
+          const showKey = groups.keyFor(currentEpisode);
+          const episodeQueue = cachedEpisodes
+            .filter((candidate) => showKey !== null && groups.keyFor(candidate) === showKey)
+            .sort((a, b) => compareEpisodesLatestFirst(b, a));
+          navigate({ page: "relisten", episode: currentEpisode, view: "player", episodeQueue });
+        }
         onEpisodeHandled();
       })
       .catch(() => {

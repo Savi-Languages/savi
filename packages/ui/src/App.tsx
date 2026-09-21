@@ -69,7 +69,11 @@ export default function App({ onSignOut, openExternal, mobile, mobileCapture }: 
   // affordance, and (for the player) a media session. Rendering them outside
   // the shell is what lets these pre-SV-22 views stay untouched.
   if (isEpisodeView(route)) {
-    const { episode, view, showKey } = route;
+    const { episode, view, showKey, episodeQueue, autoPlay } = route;
+    const currentQueueIndex = episodeQueue?.findIndex((candidate) =>
+      candidate.id === episode.id && candidate.source === episode.source,
+    ) ?? -1;
+    const nextEpisode = currentQueueIndex >= 0 ? episodeQueue?.[currentQueueIndex + 1] : undefined;
     return (
       <div className="app">
         {/* The player stays mounted underneath the synthesis overlay so audio
@@ -78,9 +82,14 @@ export default function App({ onSignOut, openExternal, mobile, mobileCapture }: 
           <PlayerView
             key={episode.id}
             episode={episode}
+            autoPlay={autoPlay}
             onBack={goBack}
-            onSynthesis={() => navigate({ page: "relisten", episode, view: "synthesis", showKey })}
-            onTakes={() => navigate({ page: "relisten", episode, view: "takes", showKey })}
+            onSynthesis={() => navigate({ page: "relisten", episode, view: "synthesis", showKey, episodeQueue })}
+            onTakes={() => navigate({ page: "relisten", episode, view: "takes", showKey, episodeQueue })}
+            onEnded={nextEpisode ? () => navigate({
+              page: "relisten", episode: nextEpisode, view: "player", showKey,
+              episodeQueue, autoPlay: true,
+            }) : undefined}
           />
         )}
         {view === "synthesis" && <SynthesisView episode={episode} onBack={goBack} />}
@@ -101,8 +110,8 @@ export default function App({ onSignOut, openExternal, mobile, mobileCapture }: 
           <EpisodeList
             showKey={route.showKey}
             onBack={goBack}
-            onOpen={(episode) =>
-              navigate({ page: "relisten", episode, view: "player", showKey: route.showKey })
+            onOpen={(episode, episodeQueue) =>
+              navigate({ page: "relisten", episode, view: "player", showKey: route.showKey, episodeQueue })
             }
             onOpenTakes={(episode) =>
               navigate({ page: "relisten", episode, view: "takes", showKey: route.showKey })

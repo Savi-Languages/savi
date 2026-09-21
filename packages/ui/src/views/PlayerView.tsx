@@ -1,7 +1,7 @@
 import {setPlaybackMediaInfo} from '../lib/playbackElement';
 import { hasNativePlayback, PlaybackElement } from "../lib/playbackElement";
 import type { TargetWord } from "../lib/targets";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { resolveAudioUrl, resolveSidecar } from "../lib/audioSource";
 import { trackAnalyticsEvent } from "../lib/analytics";
 import type { LibraryEpisode } from "../lib/driveLibrary";
@@ -21,6 +21,7 @@ import { youtubeThumbnail } from "../lib/showTile";
 import { wordClass } from "../lib/annotation";
 import { offlineReadingDictionary } from "../lib/offlineReadingDictionary";
 import { findActiveLineIndex, nextLineStart, prevLineStart } from "../lib/sidecarSync";
+import { groupTranscriptLines, transcriptJoiner } from "../lib/transcriptGrouping";
 import type {
   AnnotatedToken,
   DictEntry,
@@ -64,12 +65,15 @@ function storedBool(key: string, fallback: boolean): boolean {
 
 interface Props {
   episode: LibraryEpisode;
+  /** Start immediately when this screen was reached by episode completion. */
+  autoPlay?: boolean;
   onBack(): void;
   onSynthesis(): void;
   onTakes?(): void;
+  onEnded?(): void;
 }
 
-export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Props) {
+export default function PlayerView({ episode, autoPlay = false, onBack, onSynthesis, onTakes, onEnded }: Props) {
   const [targetWords, setTargetWords] = useState<TargetWord[]>([]);
   const targetLemmas = new Set(targetWords.map(word => word.lemma));
   const [sidecar, setSidecar] = useState<Sidecar | null>(null);
@@ -176,6 +180,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   const rafRef = useRef<number | null>(null);
   const sampleAtRef = useRef(0); // wall-clock of the last throttled currentMs update
   const pendingSeekRef = useRef<number | null>(null); // a seek requested before metadata loaded
+  const autoStartedRef = useRef(false);
 
   // The <audio> src resolves per source: a daemon URL, the SW-proxied Drive
   // URL, or (no SW) a blob URL that must be revoked on unmount.
@@ -617,6 +622,8 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     });
   };
 
+  const transcriptGroups = useMemo(() => groupTranscriptLines(sidecar?.lines ?? []), [sidecar]);
+
   // ── Render ─────────────────────────────────────────────────────────────
   return (
     <div className="screen">
@@ -653,28 +660,37 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       {error === null && sidecar !== null && (
         <main className="transcript" onTouchMove={markUserScroll} onWheel={markUserScroll}>
           <p className="transcript-hint">Tap a word for its meaning · tap a time to play from that line.</p>
-          {sidecar.lines.map((line, i) => (
+          {transcriptGroups.map((group) => (
             <div
-              key={line.index}
+              key={group.positions[0]}
               ref={(el) => {
-                if (el) lineElsRef.current.set(i, el);
-                else lineElsRef.current.delete(i);
+                for (const position of group.positions) {
+                  if (el) lineElsRef.current.set(position, el);
+                  else lineElsRef.current.delete(position);
+                }
               }}
               className={[
                 "line",
-                i === activeIndex ? "active" : "",
+                group.positions.includes(activeIndex) ? "active" : "",
               ]
                 .filter(Boolean)
                 .join(" ")}
             >
               <button
                 className="line-time"
-                onClick={() => playFromLine(line)}
-                aria-label={`Play from ${formatDuration(line.startMs)}`}
+                onClick={() => playFromLine(group.lines[0])}
+                aria-label={`Play from ${formatDuration(group.startMs)}`}
               >
-                {formatDuration(line.startMs)}
+                {formatDuration(group.startMs)}
               </button>
-              <span className="line-text">{renderLineText(line)}</span>
+              <span className="line-text">
+                {group.lines.map((line, index) => (
+                  <Fragment key={line.index}>
+                    {index > 0 ? transcriptJoiner(group.lines[index - 1].text, line.text) : null}
+                    {renderLineText(line)}
+                  </Fragment>
+                ))}
+              </span>
             </div>
           ))}
         </main>
@@ -922,6 +938,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
           trackAnalyticsEvent({ event: "episode_playback_completed", properties: { source: episode.source } });
           // Finished — next open should start fresh, not resume at the credits.
           positions.clear(episode.id);
+          onEnded?.();
         }}
         onLoadedMetadata={(e) => {
           const audio = e.currentTarget;
@@ -940,6 +957,15 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
             // A user seek that arrived before metadata was ready — apply it now.
             audio.currentTime = pendingSeekRef.current / 1000;
             pendingSeekRef.current = null;
+          } else if (autoPlay && !autoStartedRef.current) {
+            // Reached from the previous episode: start this one at its
+            // beginning, never at a stale saved resume point.
+            autoStartedRef.current = true;
+            audio.currentTime = 0;
+            void audio.play().catch((e: unknown) => {
+              const detail = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+              setError(`Couldn't start the next episode — ${detail}`);
+            });
           } else if (!restoredRef.current) {
             // Otherwise resume where this episode was left off (once per mount).
             restoredRef.current = true;
