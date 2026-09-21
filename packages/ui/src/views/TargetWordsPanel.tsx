@@ -237,18 +237,25 @@ export default function TargetWordsPanel({
       className="mb-4 min-w-0 [overflow-wrap:anywhere] rounded-card border border-border bg-surface p-4"
       aria-label="Target words"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <button
-          type="button"
-          className="flex min-h-11 flex-1 items-center justify-between gap-2 text-left font-medium"
-          aria-expanded={!collapsed}
-          aria-controls="target-words-details"
-          onClick={() => setCollapsed((value) => !value)}
-        >
-          <span>Words to listen for</span>
-          <span aria-hidden="true" className="text-muted">{collapsed ? "⌄" : "⌃"}</span>
-        </button>
-        {!collapsed && (
+      <button
+        type="button"
+        className="flex min-h-11 w-full items-center justify-between gap-2 text-left font-medium"
+        aria-expanded={!collapsed}
+        aria-controls="target-words-details"
+        onClick={() => setCollapsed((value) => !value)}
+      >
+        <span>Words to listen for</span>
+        <span aria-hidden="true" className="text-muted">{collapsed ? "⌄" : "⌃"}</span>
+      </button>
+      {collapsed ? (
+        <p className="text-sm text-muted">A short personalized list from this episode’s subtitles and your learning history.</p>
+      ) : (
+        <div id="target-words-details">
+          <p className="text-sm text-muted">
+            Savi compares this episode’s subtitle vocabulary with words you already know, are learning,
+            or have dismissed, then suggests a short list worth noticing. It never changes playback.
+          </p>
+          <div className="mt-2">
           <button
             type="button"
             className="min-h-11 text-sm text-accent disabled:opacity-50"
@@ -261,16 +268,7 @@ export default function TargetWordsPanel({
                 ? "Refresh words"
                 : "Prepare target words"}
           </button>
-        )}
-      </div>
-      {collapsed ? (
-        <p className="text-sm text-muted">A short personalized list from this episode’s subtitles and your learning history.</p>
-      ) : (
-        <div id="target-words-details">
-          <p className="text-sm text-muted">
-            Savi compares this episode’s subtitle vocabulary with words you already know, are learning,
-            or have dismissed, then suggests a short list worth noticing. It never changes playback.
-          </p>
+          </div>
           {playing && (
             <p className="mt-2 text-xs text-muted">
               This list stays fixed during playback. Pause to prepare or refresh it.
