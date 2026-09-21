@@ -1,5 +1,5 @@
 import {setPlaybackMediaInfo} from '../lib/playbackElement';
-import { PlaybackElement } from "../lib/playbackElement";
+import { hasNativePlayback, PlaybackElement } from "../lib/playbackElement";
 import type { TargetWord } from "../lib/targets";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { resolveAudioUrl, resolveSidecar } from "../lib/audioSource";
@@ -733,6 +733,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       <PlaybackElement
         ref={audioRef}
         src={audioSrc ?? undefined}
+        keepAlive={hasNativePlayback()}
         preload="metadata"
         onError={() => {
           // MediaError codes: 1 aborted, 2 network (auth/unreachable),

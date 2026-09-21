@@ -23,6 +23,12 @@ vi.mock("@capacitor/core", () => ({
 }));
 import { nativeAudio } from "./nativeAudio";
 beforeEach(() => vi.clearAllMocks());
+it("retains an episode player for a transcript remount", () => {
+  const first = nativeAudio("file:///episode.m4a", { keepAlive: true });
+  const remounted = nativeAudio("", { keepAlive: true });
+  expect(remounted).toBe(first);
+  (first as any).dispose();
+});
 it("keeps the native clipping contract and ignores another players state", async () => {
   const audio = nativeAudio("file:///synthetic.m4a", {
     startMs: 2000,

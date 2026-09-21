@@ -34,6 +34,10 @@ interface Player {
   ): Promise<PluginListenerHandle>;
 }
 const player = registerPlugin<Player>("SaviPlayback");
+// The episode player can leave the transcript page while Android's foreground
+// service keeps speaking. Hold its bridge object here so a later visit to the
+// same (or another) player can adopt it instead of tearing the service down.
+let retainedEpisodeAudio: NativeAudio | null = null;
 /** Minimal HTMLAudioElement interface used by the shared player. Native engines
  * own position, clipping, focus/interruption and background playback. */
 class NativeAudio extends EventTarget {
@@ -226,6 +230,7 @@ class NativeAudio extends EventTarget {
       .then(() => file?.dispose())
       .catch((error) => {});
     void this.listener.then((h) => h.remove());
+    if (retainedEpisodeAudio === this) retainedEpisodeAudio = null;
   }
   setPlaybackBoundary(endMs: number | null) {
     this.boundary = endMs;
@@ -250,5 +255,10 @@ export function nativeAudio(
   src: string,
   options?: AudioOptions,
 ): HTMLAudioElement {
-  return new NativeAudio(src, options) as unknown as HTMLAudioElement;
+  if (options?.keepAlive && retainedEpisodeAudio) {
+    return retainedEpisodeAudio as unknown as HTMLAudioElement;
+  }
+  const audio = new NativeAudio(src, options);
+  if (options?.keepAlive) retainedEpisodeAudio = audio;
+  return audio as unknown as HTMLAudioElement;
 }

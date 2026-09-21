@@ -13,7 +13,7 @@ export interface PlaybackMediaInfo {title:string;artist?:string;artworkUrl?:stri
 export function setPlaybackMediaInfo(audio:HTMLAudioElement|null,info:PlaybackMediaInfo):void {
  (audio as (HTMLAudioElement & {setMediaInfo?:(info:PlaybackMediaInfo)=>void})|null)?.setMediaInfo?.(info);
 }
-export type AudioOptions = { startMs?: number; endMs?: number };
+export type AudioOptions = { startMs?: number; endMs?: number; keepAlive?: boolean };
 type Factory = (src: string, options?: AudioOptions) => HTMLAudioElement;
 let factory: Factory | null = null;
 /** Mobile supplies a native media-session-backed element. Other hosts retain HTML audio. */
@@ -33,9 +33,9 @@ export function disposePlaybackAudio(audio: HTMLAudioElement | null): void {
 }
 const NativeElement = forwardRef<
   HTMLAudioElement,
-  AudioHTMLAttributes<HTMLAudioElement>
->(function NativeElement(props, ref) {
-  const [audio] = useState(() => factory!("", {}));
+  AudioHTMLAttributes<HTMLAudioElement> & { keepAlive?: boolean }
+>(function NativeElement({ keepAlive = false, ...props }, ref) {
+  const [audio] = useState(() => factory!("", { keepAlive }));
   const callbacks = useRef(props);
   const [state, setState] = useState({playing:false,position:0,duration:0,error:false});
   callbacks.current = props;
@@ -59,14 +59,23 @@ const NativeElement = forwardRef<
       audio.addEventListener(event, listener);
       return () => audio.removeEventListener(event, listener);
     });
+    // A retained native player may already be playing when the learner
+    // navigates back to its transcript. Reflect that state immediately rather
+    // than waiting for the next native time update.
+    if (!audio.paused) {
+      callbacks.current.onPlay?.({ currentTarget: audio, target: audio } as never);
+    }
     return () => {
       clean.forEach((c) => c());
-      disposePlaybackAudio(audio);
+      if (!keepAlive) disposePlaybackAudio(audio);
     };
   }, [audio]);
   useEffect(() => {
-    if (props.src) {
-      audio.src = String(props.src);
+    const src = props.src ? String(props.src) : "";
+    // A retained native player already owns this recording after the learner
+    // leaves the transcript. Reload only when opening a different recording.
+    if (src && audio.src !== src) {
+      audio.src = src;
       audio.load();
     }
   }, [audio, props.src]);
@@ -84,7 +93,7 @@ const NativeElement = forwardRef<
 });
 export const PlaybackElement = forwardRef<
   HTMLAudioElement,
-  AudioHTMLAttributes<HTMLAudioElement>
+  AudioHTMLAttributes<HTMLAudioElement> & { keepAlive?: boolean }
 >(function PlaybackElement(props, ref) {
   return factory ? (
     <NativeElement {...props} ref={ref} />
