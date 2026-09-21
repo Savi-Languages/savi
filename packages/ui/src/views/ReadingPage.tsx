@@ -31,15 +31,9 @@ export default function ReadingPage() {
       if (sync) await repository.syncAll();
       const r = await repository.list();
       setBooks(latestEpisodeReadings(r.books));
-      setStatus(
-        r.offline
-          ? "Offline · showing books saved on this device"
-          : r.pending
-            ? r.episodeSyncAvailable === false && r.books.some((b) => b.source)
-              ? "Show reading saved on this device · cloud sync needs a server update"
-              : `${r.pending} change${r.pending === 1 ? "" : "s"} waiting to sync`
-            : "Library synced",
-      );
+      // Local progress and background synchronization are normal reader
+      // behavior, not a status task the learner needs to manage.
+      setStatus(r.offline ? "Offline" : "");
     } catch (e) {
       setError(
         e instanceof Error ? e.message : "Could not open your reading library.",
@@ -173,12 +167,9 @@ export default function ReadingPage() {
           Read an original Savi short story
         </button>
       )}
-      {!error && (
+      {!error && status && (
         <div className="reading-sync">
           <span role="status">{status}</span>
-          <button disabled={loading} onClick={() => void load(true)}>
-            Sync now
-          </button>
         </div>
       )}
       {error && (

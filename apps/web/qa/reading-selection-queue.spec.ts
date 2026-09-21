@@ -3,7 +3,7 @@ import { test, expect } from "@playwright/test";
 test("select a phrase across words, or one character inside a token", async ({page})=>{
   await page.goto("/qa/reading.html");
   await page.getByRole("button",{name:/雨上がりの散歩/}).click();
-  await page.getByRole("button",{name:"Open passage 1",exact:true}).click();
+  await page.getByRole("button",{name:"雨 (あめ): look up",exact:true}).click();
   await page.getByText("Choose a word or phrase",{exact:true}).click();
   await page.getByRole("button",{name:"Character 1: 雨",exact:true}).click();
   await page.getByRole("button",{name:"Character 3: 止",exact:true}).click();

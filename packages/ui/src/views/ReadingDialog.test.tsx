@@ -11,3 +11,8 @@ it('keeps the dialog open when its file chooser emits a bubbling cancel event',(
  fireEvent(screen.getByRole('dialog'),new Event('cancel',{bubbles:false,cancelable:true}));
  expect(close).toHaveBeenCalledTimes(1);
 });
+it('closes when the user taps the dialog backdrop',()=>{
+ const close=vi.fn();render(<ReadingDialog title="Study" onClose={close}><p>Word</p></ReadingDialog>);
+ fireEvent.click(screen.getByRole('dialog'));
+ expect(close).toHaveBeenCalledTimes(1);
+});

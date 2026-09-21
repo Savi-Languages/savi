@@ -15,7 +15,7 @@ export default function ReadingTextSelection({ text, lang, tokens, token, onSele
     if (anchor === null) { setAnchor(index); setRange([index, index + 1]); }
     else { setRange([Math.min(anchor, index), Math.max(anchor, index) + 1]); setAnchor(null); }
   }
-  return <details className="reading-study-disclosure reading-text-selection">
+  return <details className="reading-study-disclosure reading-text-selection reading-dialog-bottom">
     <summary>Choose a word or phrase</summary>
     <p className="reading-small" role="status">{anchor === null ? "Tap the first character, then the last. For one character, tap it once." : "Now tap the last character, or study this character on its own."}</p>
     <div className="reading-character-grid" role="group" aria-label="Passage characters" lang={lang}>

@@ -54,6 +54,42 @@ describe("reading audio", () => {
     expect(audio.paused).toBe(true);
     p.dispose();
   });
+  it("starts a selected passage and continues unless sentence mode is enabled", async () => {
+    const audio = new AudioStub(),
+      p = new ReadingPlayer(audio as unknown as HTMLAudioElement, sentences);
+    await p.playFromSentence(0);
+    expect(audio.currentTime).toBe(1);
+    audio.currentTime = 3.1;
+    p.tick();
+    expect(audio.paused).toBe(false);
+    p.setIntensive(true);
+    await p.playFromSentence(1);
+    audio.currentTime = 7.1;
+    p.tick();
+    expect(p.snapshot().waiting).toBe(true);
+    expect(audio.paused).toBe(true);
+    p.dispose();
+  });
+  it("notifies the reader only when the complete audio ends, not at a sentence boundary", () => {
+    const audio = new AudioStub(), ended = vi.fn();
+    const p = new ReadingPlayer(
+      audio as unknown as HTMLAudioElement,
+      sentences,
+      () => () => {},
+      ended,
+    );
+    audio.ended = true;
+    audio.dispatchEvent(new Event("ended"));
+    expect(ended).toHaveBeenCalledTimes(1);
+    audio.ended = false;
+    p.setIntensive(true);
+    void p.play();
+    audio.currentTime = 3;
+    audio.ended = true;
+    audio.dispatchEvent(new Event("ended"));
+    expect(ended).toHaveBeenCalledTimes(1);
+    p.dispose();
+  });
   it("expires sleep by wall clock after background suspension and clears audio holds on disposal", async () => {
     vi.useFakeTimers();
     const audio = new AudioStub(),

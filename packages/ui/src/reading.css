@@ -1347,6 +1347,7 @@ button.reading-primary,
 .reading-dialog-sheet {
   padding: 0;
   overflow: hidden;
+  max-height: 70dvh;
 }
 .reading-dialog-sheet > div {
   display: flex;
@@ -1373,6 +1374,12 @@ button.reading-primary,
 }
 .reading-dialog-sheet .reading-dictionary {
   gap: 16px;
+}
+.reading-dialog-sheet .reading-dialog-bottom {
+  order: 10;
+}
+.reading-dialog-sheet .reading-export-bottom {
+  order: 12;
 }
 .reading-dialog-sheet .reading-dict-pos {
   display: block;
@@ -1411,13 +1418,13 @@ button.reading-primary,
 }
 @media (max-width: 700px) {
   .reading-dialog-sheet {
-    inset: auto 0 0;
-    margin: 0;
-    width: 100%;
-    max-width: 100%;
-    max-height: 86dvh;
-    border-radius: 18px 18px 0 0;
-    border-bottom: 0;
+    inset: auto 12px 15dvh;
+    margin: 0 auto;
+    width: calc(100% - 24px);
+    max-width: 620px;
+    max-height: 70dvh;
+    border-radius: 18px;
+    border: 1px solid var(--border, #2a313c);
   }
   .reading-dialog-sheet header {
     padding: 8px 18px;

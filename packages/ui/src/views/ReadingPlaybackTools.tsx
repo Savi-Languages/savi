@@ -13,7 +13,7 @@ export default function ReadingPlaybackTools({ remaining, onSleep, onReplay, onB
     action();
   }
   return <>
-    <button aria-label="Replay options" aria-haspopup="dialog" onClick={(event) => { event.currentTarget.focus(); setPanel("replay"); }}>↶ Replay</button>
+    <button aria-label="Replay options" aria-haspopup="dialog" onClick={(event) => { event.currentTarget.focus(); setPanel("replay"); }}>Replay options</button>
     <button className={remaining ? "reading-timer-active" : ""} aria-label={remaining ? `Sleep timer, ${remaining} remaining` : "Sleep timer"} aria-haspopup="dialog" onClick={(event) => { event.currentTarget.focus(); setPanel("sleep"); }}>
       {remaining ? `◷ ${remaining}` : "◷ Sleep"}
     </button>
