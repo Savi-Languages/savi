@@ -3,6 +3,7 @@ import type { Session, SupabaseClient } from "@supabase/supabase-js";
 import { loadAudioSync } from "../lib/audioSyncSettings";
 import { loadCaptureConsent, resetCaptureConsent, useConsentState } from "../lib/captureConsent";
 import { loadCondensedPlayback } from "../lib/condensedPlayback";
+import { loadWordToolsPreference, resetWordToolsPreference } from "../lib/wordToolsPreference";
 import { loadAppLang } from "../lib/appLang";
 import { api } from "../lib/instances";
 import { useSession } from "./useSession";
@@ -35,6 +36,7 @@ export default function AuthGate({ client, signedIn }: Props) {
       // Signing out clears the record so the next account is asked on its own
       // terms rather than inheriting this one's answer.
       resetCaptureConsent();
+      resetWordToolsPreference();
     }
     // Load the user's roaming cloud settings (audio-sync config) HERE, right
     // after the token is set — not in <App>. App is a child, so its effects
@@ -47,6 +49,8 @@ export default function AuthGate({ client, signedIn }: Props) {
       void loadAppLang(api);
       // Play-time condensation toggle (skip gaps between dialogue).
       void loadCondensedPlayback(api);
+      // Word annotation is on by default; this loads an explicit opt-out.
+      void loadWordToolsPreference(api);
       // Whether this account has been told what Savi listens to (SV-37).
       if (configuredAccount !== session?.user.id) void loadCaptureConsent(api);
     }

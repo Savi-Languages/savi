@@ -7,7 +7,7 @@ import { trackAnalyticsEvent } from "../lib/analytics";
 import type { LibraryEpisode } from "../lib/driveLibrary";
 import { formatDuration } from "../lib/format";
 import { describeError } from "../lib/api";
-import { api as cloudApi, drainSoon, positions, queue } from "../lib/instances";
+import { drainSoon, positions, queue } from "../lib/instances";
 import { useAppLang } from "../lib/appLang";
 import { useEngagementClock } from "../lib/useEngagementClock";
 import { PlaybackTracker } from "../lib/playbackTracker";
@@ -27,9 +27,9 @@ import type {
   SidecarLine,
 } from "../lib/types";
 
-import { studyEpisode, flaggedActions } from "../lib/episodeStudy";
+import { studyEpisode } from "../lib/episodeStudy";
 import { studyApi } from "../lib/studyApi";
-import { accountSubject } from "../lib/accountSubject";
+import { useWordToolsPreference } from "../lib/wordToolsPreference";
 
 import TargetWordsPanel from "./TargetWordsPanel";
 import Icon from "./Icon";
@@ -94,13 +94,10 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   // here than the 16:9 backdrop the grid prefers.
   const artworkUrl =
     showArt?.posterUrl ?? showArt?.backdropUrl ?? episodeThumb ?? undefined;
-  const [flagged, setFlagged] = useState<ReadonlySet<number>>(new Set<number>());
   // Furigana + word-status coloring (Japanese episodes with an analyzer).
-  const [studyEnabled, setStudyEnabled] = useState(episode.source === "daemon");
-  const [flagLemmas,setFlagLemmas] = useState<ReadonlyMap<number,string[]>>(new Map());
+  const wordTools = useWordToolsPreference();
   const [studyError, setStudyError] = useState<string | null>(null);
   const [studyRevision, setStudyRevision] = useState(0);
-  const [flagNotice, setFlagNotice] = useState<string | null>(null);
   const [annotated, setAnnotated] = useState<ReadonlyMap<number, AnnotatedToken[]>>(new Map());
   const [furigana, setFurigana] = useState(() => storedBool(FURIGANA_KEY, true));
   const [wordColor, setWordColor] = useState(() => storedBool(WORD_COLOR_KEY, true));
@@ -341,14 +338,17 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   // Synced and local episodes use the same analyzer and learning buckets.
   const daemonBacked = episode.source === "daemon";
   useEffect(() => {
-    if (!sidecar || !studyEnabled) return;
+    if (!sidecar || !wordTools.enabled) {
+      setAnnotated(new Map());
+      setStudyError(null);
+      return;
+    }
     let cancelled = false;
     setStudyError(null);
     studyEpisode(episode, sidecar)
       .then(({annotated:r}) => {
         if (!cancelled) {
           setAnnotated(new Map(r.lines.map(l=>[l.index,l.tokens])));
-          setFlagLemmas(new Map(r.lines.map(l=>[l.index,l.flagLemmas ?? []])));
         }
       })
       .catch(() => { if (!cancelled) {
@@ -356,7 +356,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         setStudyError("Word tools could not load. You can still listen to the recording.");
       }});
     return ()=>{cancelled=true;};
-  }, [episode, sidecar, studyRevision, studyEnabled]);
+  }, [episode, sidecar, studyRevision, wordTools.enabled]);
 
   useEffect(() => {
     try {
@@ -440,28 +440,21 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
     else audio.pause();
   }, []);
 
+  const playFromLine = useCallback(
+    (line: SidecarLine) => {
+      seekToMs(line.startMs);
+      const audio = audioRef.current;
+      if (!audio) return;
+      void audio.play().catch((e: unknown) => {
+        const detail = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+        setError(`Playback failed — ${detail}`);
+      });
+    },
+    [seekToMs],
+  );
+
   const cycleSpeed = () =>
     setSpeed((s) => SPEEDS[(SPEEDS.indexOf(s) + 1) % SPEEDS.length]);
-
-  const flagPending = useRef(new Set<number>());
-  const flagLine = async (line: SidecarLine) => {
-    if (flagged.has(line.index) || flagPending.current.has(line.index)) return;
-    flagPending.current.add(line.index);
-    setFlagNotice(null);
-    try {
-      if (daemonBacked) await queue.enqueue("flag", {episodeId:episode.id,lineId:line.index});
-      else {
-        const lemmas = flagLemmas.get(line.index);
-        if (!lemmas) { setFlagNotice("Load word tools before flagging this line."); return; }
-        const actions = flaggedActions(episode.lang ?? sidecar?.lang ?? appLang,episode.id,line.index,lemmas);
-        if (!actions.length) {setFlagNotice("No unknown content words in this line.");return;}
-        await queue.enqueue("flaggedWords", {account:accountSubject(cloudApi.token),actions});
-      }
-      setFlagged(prev=>new Set(prev).add(line.index));
-      drainSoon();
-    } catch {setFlagNotice("This line could not be saved. Try again.");}
-    finally {flagPending.current.delete(line.index);}
-  };
 
   // ── Keyboard navigation (desktop dev convenience) ──────────────────────
   useEffect(() => {
@@ -642,10 +635,8 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
               </button>
             </div>
           )}
-          {!studyEnabled && <div className="transcript-hint"><p>Analyze this synced transcript with Savi for furigana, definitions and word status. This does not record listening activity.</p><button className="chip" onClick={()=>setStudyEnabled(true)}>Load word tools</button></div>}
           {studyError && <div className="transcript-hint" role="status">{studyError} <button className="linklike" onClick={()=>setStudyRevision(n=>n+1)}>Retry word tools</button></div>}
-          {flagNotice && <p className="transcript-hint" role="status">{flagNotice}</p>}
-          <p className="transcript-hint">Tap a word for its meaning · tap the time to flag the line.</p>
+          <p className="transcript-hint">Tap a word for its meaning · tap a time to play from that line.</p>
           {sidecar.lines.map((line, i) => (
             <div
               key={line.index}
@@ -656,24 +647,18 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
               className={[
                 "line",
                 i === activeIndex ? "active" : "",
-                flagged.has(line.index) ? "flagged" : "",
               ]
                 .filter(Boolean)
                 .join(" ")}
             >
               <button
                 className="line-time"
-                onClick={() => flagLine(line)}
-                aria-label="Flag this line for review"
+                onClick={() => playFromLine(line)}
+                aria-label={`Play from ${formatDuration(line.startMs)}`}
               >
                 {formatDuration(line.startMs)}
               </button>
               <span className="line-text">{renderLineText(line)}</span>
-              {flagged.has(line.index) && (
-                <span className="line-flag" aria-label="Flagged">
-                  <Icon name="flag" size={16} />
-                </span>
-              )}
             </div>
           ))}
         </main>

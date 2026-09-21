@@ -40,6 +40,7 @@ export default function TargetWordsPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [matching, setMatching] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
   const revision = useRef(0);
   const playingRef = useRef(playing);
   playingRef.current = playing;
@@ -214,59 +215,74 @@ export default function TargetWordsPanel({
       aria-label="Target words"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-medium">Words to listen for</h2>
         <button
           type="button"
-          className="min-h-11 text-sm text-accent disabled:opacity-50"
-          disabled={busy || playing}
-          onClick={() => void prepare()}
+          className="flex min-h-11 flex-1 items-center justify-between gap-2 text-left font-medium"
+          aria-expanded={!collapsed}
+          aria-controls="target-words-details"
+          onClick={() => setCollapsed((value) => !value)}
         >
-          {busy
-            ? "Preparing…"
-            : result
-              ? "Refresh words"
-              : "Prepare target words"}
+          <span>Words to listen for</span>
+          <span aria-hidden="true" className="text-muted">{collapsed ? "⌄" : "⌃"}</span>
         </button>
+        {!collapsed && (
+          <button
+            type="button"
+            className="min-h-11 text-sm text-accent disabled:opacity-50"
+            disabled={busy || playing}
+            onClick={() => void prepare()}
+          >
+            {busy
+              ? "Preparing…"
+              : result
+                ? "Refresh words"
+                : "Prepare target words"}
+          </button>
+        )}
       </div>
-      <p className="text-sm text-muted">
-        A short list for this episode, based on your vocabulary. Choose what
-        deserves your attention.
-      </p>
-      {playing && (
-        <p className="mt-2 text-xs text-muted">
-          This list stays fixed during playback. Pause to prepare or refresh it.
-        </p>
-      )}
-      {error && (
-        <p className="mt-2 text-sm text-muted" role="alert">
-          {error} Playback is still available.
-        </p>
-      )}
-      {matching && !playing && (
-        <MediaIdentityPicker
-          tvOnly
-          initialTitle={title}
-          onChoose={(media) => void prepare(media)}
-          onCancel={() => setMatching(false)}
-        />
-      )}
-      {identity && (
-        <p className="mt-2 text-xs text-muted">
-          {identity.title} · S{identity.season}E{identity.episode}
-          {!playing && (
-            <button
-              type="button"
-              disabled={busy}
-              className="ml-3 min-h-11 text-accent"
-              onClick={() => setMatching(true)}
-            >
-              Change episode
-            </button>
+      {collapsed ? (
+        <p className="text-sm text-muted">A short personalized list from this episode’s subtitles and your learning history.</p>
+      ) : (
+        <div id="target-words-details">
+          <p className="text-sm text-muted">
+            Savi compares this episode’s subtitle vocabulary with words you already know, are learning,
+            or have dismissed, then suggests a short list worth noticing. It never changes playback.
+          </p>
+          {playing && (
+            <p className="mt-2 text-xs text-muted">
+              This list stays fixed during playback. Pause to prepare or refresh it.
+            </p>
           )}
-        </p>
-      )}
-      {result && (
-        <>
+          {error && (
+            <p className="mt-2 text-sm text-muted" role="alert">
+              {error} Playback is still available.
+            </p>
+          )}
+          {matching && !playing && (
+            <MediaIdentityPicker
+              tvOnly
+              initialTitle={title}
+              onChoose={(media) => void prepare(media)}
+              onCancel={() => setMatching(false)}
+            />
+          )}
+          {identity && (
+            <p className="mt-2 text-xs text-muted">
+              {identity.title} · S{identity.season}E{identity.episode}
+              {!playing && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  className="ml-3 min-h-11 text-accent"
+                  onClick={() => setMatching(true)}
+                >
+                  Change episode
+                </button>
+              )}
+            </p>
+          )}
+          {result && (
+            <>
           <p className="mt-2 text-xs text-muted">
             {result.targets.length} words ·{" "}
             {result.source === "ai"
@@ -324,7 +340,9 @@ export default function TargetWordsPanel({
               </li>
             ))}
           </ul>
-        </>
+            </>
+          )}
+        </div>
       )}
     </section>
   );

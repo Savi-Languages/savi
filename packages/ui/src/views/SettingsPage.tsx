@@ -2,6 +2,7 @@ import TargetSettingsSection from "./TargetSettingsSection";
 import { useEffect, useState } from "react";
 import { LANGS, langName, setAppLang, useAppLang } from "../lib/appLang";
 import { setCondensedPlayback, useCondensedPlayback } from "../lib/condensedPlayback";
+import { setWordToolsPreference, useWordToolsPreference } from "../lib/wordToolsPreference";
 import { api, daemonApi, queue } from "../lib/instances";
 import NetflixImportSection from "./NetflixImportSection";
 import ApiKeysSection from "./ApiKeysSection";
@@ -40,6 +41,7 @@ export default function SettingsPage({ onSignOut, openExternal, mobile, mobileCa
   // App-wide language mode — filters words, episodes, everything.
   const lang = useAppLang();
   const condensedPlayback = useCondensedPlayback();
+  const wordTools = useWordToolsPreference();
   // A stored value may predate the fixed list (or be hand-edited) — keep it
   // selectable instead of silently snapping to another language.
   const langOptions = LANGS.includes(lang) ? LANGS : [lang, ...LANGS];
@@ -131,6 +133,25 @@ export default function SettingsPage({ onSignOut, openExternal, mobile, mobileCa
         <p className="text-sm text-muted">
           Subtitles show a translation label for words the reviewer estimates you'd recall
           less confidently than this. Lower = fewer labels, more retrieval practice.
+        </p>
+      </section>
+
+      <section className="flex flex-col gap-2 rounded-card border border-border bg-surface p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <label htmlFor="savi-word-tools" className="text-sm font-medium">
+            Word help while listening
+          </label>
+          <input
+            id="savi-word-tools"
+            type="checkbox"
+            checked={wordTools.enabled}
+            onChange={(e) => setWordToolsPreference(api, e.target.checked)}
+            className="h-5 w-5 accent-[var(--color-accent)]"
+          />
+        </div>
+        <p className="text-sm text-muted">
+          Show furigana, word-status colors, and tap-for-definition help in episode transcripts.
+          Turn this off when you want a plain transcript.
         </p>
       </section>
 

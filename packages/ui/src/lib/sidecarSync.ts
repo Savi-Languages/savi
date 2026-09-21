@@ -1,13 +1,10 @@
 // Active-line resolution over the condensed-timeline sidecar.
 // Ported from ondoku's alignment.ts (findActiveWord / findActiveSentence):
 // "last entry whose start <= t" is the core rule there; here it is a binary
-// search (sidecars can be thousands of lines) plus an explicit linger window
-// so the highlight does not vanish the instant a line ends.
+// search (sidecars can be thousands of lines). The last spoken line stays
+// selected through pauses so the learner never loses their place.
 
 import type { SidecarLine } from "./types";
-
-/** How long (ms) a finished line keeps being reported as active inside a gap. */
-export const DEFAULT_LINGER_MS = 1500;
 
 /** Grace window (ms): "previous" pressed right after a line started goes one line further back. */
 export const DEFAULT_PREV_GRACE_MS = 800;
@@ -37,20 +34,16 @@ export function lastLineStartingAtOrBefore(lines: SidecarLine[], tMs: number): n
  * The line to highlight at condensed time tMs.
  *
  * - Inside a line (startMs inclusive, endMs exclusive): that line.
- * - In a gap after a line: the previous line "lingers" for up to lingerMs
- *   past its endMs, then -1.
- * - Before the first line, or deep inside a gap: -1.
+ * - In a gap after a line: the previous line remains selected until another
+ *   line starts. This keeps the playback indicator visible through natural
+ *   pauses and scene gaps.
+ * - Before the first line: -1.
  */
 export function findActiveLineIndex(
   lines: SidecarLine[],
   tMs: number,
-  lingerMs: number = DEFAULT_LINGER_MS,
 ): number {
-  const i = lastLineStartingAtOrBefore(lines, tMs);
-  if (i === -1) return -1;
-  const line = lines[i];
-  if (tMs < line.endMs) return i;
-  return tMs - line.endMs <= lingerMs ? i : -1;
+  return lastLineStartingAtOrBefore(lines, tMs);
 }
 
 /** startMs of the first line strictly after tMs, or null when there is none. */
