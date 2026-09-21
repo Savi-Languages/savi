@@ -747,7 +747,24 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
             }`,
           );
         }}
-        onTimeUpdate={handleTimeUpdate}
+        onTimeUpdate={(event) => {
+          const audio = event.currentTarget;
+          // A native foreground service can keep sending clock updates after
+          // this view remounts, but its original `play` event belonged to the
+          // old view. Treat the authoritative native state on every tick as
+          // the source of truth for the visible control.
+          const actuallyPlaying = !audio.paused && !audio.ended;
+          setPlaying((wasPlaying) =>
+            wasPlaying === actuallyPlaying ? wasPlaying : actuallyPlaying,
+          );
+          if (actuallyPlaying) {
+            startClock();
+            holdAudible();
+            if ("mediaSession" in navigator)
+              navigator.mediaSession.playbackState = "playing";
+          }
+          handleTimeUpdate();
+        }}
         onPlay={() => {
           setPlaying(true);
           startClock();
