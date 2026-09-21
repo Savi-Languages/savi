@@ -28,6 +28,7 @@ interface Player {
   stop(options: { id: string }): Promise<void>;
   boundary(options: { id: string; endMs: number }): Promise<void>;
   sleep(options: { id: string; deadline: number }): Promise<void>;
+  status(options: { id: string }): Promise<State>;
   addListener(
     event: "state",
     cb: (state: State) => void,
@@ -124,6 +125,13 @@ class NativeAudio extends EventTarget {
     if (!wasPaused && !s.playing) this.dispatchEvent(new Event("pause"));
     this.dispatchEvent(new Event("timeupdate"));
     if (s.ended && !wasEnded) this.dispatchEvent(new Event("ended"));
+  }
+  /** Pull the foreground service's state when a retained player gets a new
+   * React view.  Events are lossy across a WebView remount, so this makes the
+   * central control reflect the audio that is actually audible right now. */
+  async refresh() {
+    const state = await player.status({ id: this.id });
+    this.update(state);
   }
   private materialized: { dispose(): Promise<void> } | null = null;
   load(resumeMs?: number) {

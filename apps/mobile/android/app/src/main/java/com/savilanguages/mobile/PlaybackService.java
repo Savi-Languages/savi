@@ -385,7 +385,7 @@ public class PlaybackService extends Service {
     }
   }
 
-  private void publish(String error) {
+  private JSObject snapshot(String error) {
     JSObject data = new JSObject();
     data.put("id", id);
     data.put("position", player != null && ready ? player.getCurrentPosition() / 1000d : 0);
@@ -394,6 +394,15 @@ public class PlaybackService extends Service {
     data.put("ended", ended);
     data.put("ready", ready);
     if (error != null) data.put("error", error);
+    return data;
+  }
+
+  void status(PluginCall call) {
+    call.resolve(snapshot(null));
+  }
+
+  private void publish(String error) {
+    JSObject data = snapshot(error);
     if (events != null) events.accept(data);
     boolean playing=player!=null&&ready&&player.isPlaying();
     if(playing!=notifiedPlaying){notifiedPlaying=playing;updateNotification();}

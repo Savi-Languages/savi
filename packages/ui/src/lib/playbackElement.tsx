@@ -62,8 +62,14 @@ const NativeElement = forwardRef<
     // A retained native player may already be playing when the learner
     // navigates back to its transcript. Reflect that state immediately rather
     // than waiting for the next native time update.
+    const nativeAudio = audio as HTMLAudioElement & { refresh?: () => Promise<void> };
+    // Pull once as well as listening for events. Android keeps playback alive
+    // outside the WebView, so the `play` event can have happened before this
+    // screen remounted. `refresh` emits the regular media events afterwards.
+    void nativeAudio.refresh?.();
     if (!audio.paused) {
       callbacks.current.onPlay?.({ currentTarget: audio, target: audio } as never);
+      callbacks.current.onTimeUpdate?.({ currentTarget: audio, target: audio } as never);
     }
     return () => {
       clean.forEach((c) => c());

@@ -50,6 +50,13 @@ public class SaviPlayback extends Plugin {
   }
 
   @PluginMethod public void info(PluginCall call) {action(call,"info");}
+  @PluginMethod public void status(PluginCall call) {
+    getActivity().runOnUiThread(() -> {
+      PlaybackService s = PlaybackService.instance;
+      if (s != null && s.id.equals(call.getString("id"))) s.status(call);
+      else call.reject("Native playback is not available", "PLAYER_UNAVAILABLE");
+    });
+  }
   @PluginMethod public void next(PluginCall call) {action(call,"next");}
   @PluginMethod public void previous(PluginCall call) {action(call,"previous");}
 

@@ -19,10 +19,12 @@ import { resumePositionMs } from "../lib/playbackPosition";
 import { usePoster } from "../lib/usePoster";
 import { youtubeThumbnail } from "../lib/showTile";
 import { wordClass } from "../lib/annotation";
+import { offlineReadingDictionary } from "../lib/offlineReadingDictionary";
 import { findActiveLineIndex, nextLineStart, prevLineStart } from "../lib/sidecarSync";
 import type {
   AnnotatedToken,
   DictEntry,
+  DictResponse,
   Sidecar,
   SidecarLine,
 } from "../lib/types";
@@ -105,8 +107,11 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
   // Tap-to-define popup: the looked-up term + its dictionary entries.
   const [definition, setDefinition] = useState<{
     term: string;
+    sentence: string;
     loading: boolean;
     entries: DictEntry[];
+    metadata?: DictResponse["metadata"];
+    offline?: boolean;
     error?:boolean;
   } | null>(null);
 
@@ -533,16 +538,32 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
 
   // Tap a content word → look up its definition (the lemma, or the surface for
   // function words) and open the popup.
-  const define = (token: AnnotatedToken) => {
+  const define = (token: AnnotatedToken, line: SidecarLine) => {
     if (!(episode.lang ?? sidecar?.lang)) {
       return;
     }
     const term = token.lemma ?? token.text;
-    setDefinition({ term, loading: true, entries: [] });
-    studyApi()
-      .getDict(episode.lang ?? sidecar!.lang, term)
-      .then((r) => setDefinition(current=>current?.term===term?{ term, loading: false, entries: r.entries }:current))
-      .catch(() => setDefinition(current=>current?.term===term?{ term, loading: false, entries: [],error:true }:current));
+    const lang = episode.lang ?? sidecar!.lang;
+    setDefinition({ term, sentence: line.text, loading: true, entries: [] });
+    void (async () => {
+      // Match Reading's useful offline-first behavior. The local JMdict pack
+      // makes familiar Japanese definitions work on a train or weak network;
+      // the cloud response then refreshes it when available.
+      const offline = await offlineReadingDictionary.lookup(lang, term).catch(() => null);
+      if (offline?.entries.length) {
+        setDefinition((current) => current?.term === term
+          ? { ...current, loading: false, entries: offline.entries, metadata: offline.metadata, offline: true }
+          : current);
+      }
+      const response = await studyApi().getDict(lang, term);
+      setDefinition((current) => current?.term === term
+        ? { ...current, loading: false, entries: response.entries, metadata: response.metadata, offline: false }
+        : current);
+    })().catch(() =>
+      setDefinition((current) => current?.term === term
+        ? { ...current, loading: false, error: current.entries.length === 0 }
+        : current),
+    );
   };
 
   // Render a line as plain text, or — when the daemon annotated it — as
@@ -571,7 +592,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
             key={i}
             type="button"
             className={["tok", cls, targetLemmas.has(t.lemma) ? "target" : undefined].filter(Boolean).join(" ")}
-            onClick={() => define(t)}
+            onClick={() => define(t, line)}
           >
             {body}
           </button>
@@ -746,8 +767,22 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
                 <Icon name="x" />
               </button>
             </div>
+            <div className="def-quote-card">
+              <p lang={episode.lang ?? sidecar?.lang}>{definition.sentence}</p>
+              <button
+                type="button"
+                className="def-quote-play"
+                aria-label="Play this subtitle"
+                onClick={() => {
+                  const line = sidecar?.lines.find((candidate) => candidate.text === definition.sentence);
+                  if (line) playFromLine(line);
+                }}
+              >
+                <Icon name="play" size={20} />
+              </button>
+            </div>
             {definition.loading && <p className="def-status">Looking up…</p>}
-            {definition.error && <p role="alert">Dictionary could not load. Close this sheet and tap the word to retry.</p>}
+            {definition.error && <p role="alert">Dictionary unavailable. Close this sheet and tap the word to retry.</p>}
             {!definition.loading && !definition.error && definition.entries.length === 0 && (
               <p className="def-status">No dictionary entry.</p>
             )}
@@ -769,6 +804,20 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
                 </ol>
               </div>
             ))}
+            {definition.offline && (
+              <p className="def-source" role="status">From your offline Japanese dictionary · JMdict / EDRDG</p>
+            )}
+            {definition.metadata && (
+              <div className="def-metadata">
+                {definition.metadata.common && <p>Common word · JMdict</p>}
+                {definition.metadata.frequencyBand && (
+                  <p>Newspaper frequency band: {definition.metadata.frequencyBand.min.toLocaleString()}–{definition.metadata.frequencyBand.max.toLocaleString()}</p>
+                )}
+                {definition.metadata.kanjiLevels.length > 0 && (
+                  <p>Unofficial kanji JLPT: {definition.metadata.kanjiLevels.map((level) => `${level.kanji} N${level.level}`).join(" · ")}</p>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}
