@@ -531,7 +531,10 @@ button {
   flex-shrink: 0;
   border-top: 1px solid var(--border);
   background: var(--surface);
-  padding: 10px 16px calc(env(safe-area-inset-bottom) + 10px);
+  /* Android WebView can report a zero CSS safe-area inset even while the
+     system gesture handle still overlays the bottom of the app. Keep the
+     transport row comfortably above that handle on every native surface. */
+  padding: 10px 16px max(34px, calc(env(safe-area-inset-bottom) + 10px));
   display: flex;
   flex-direction: column;
   gap: 6px;
