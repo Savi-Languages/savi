@@ -15,6 +15,7 @@ import {
 } from "../lib/targets";
 import { accountSubject } from "../lib/accountSubject";
 import { targetAction, type TargetDecision } from "../lib/targets";
+import { readTargetWordsCache, writeTargetWordsCache } from "../lib/targetWordsCache";
 import MediaIdentityPicker from "./MediaIdentityPicker";
 
 interface Props {
@@ -86,6 +87,7 @@ export default function TargetWordsPanel({
     };
     setBusy(true);
     setError("");
+    let usedCachedResult = false;
     try {
       const settings = (await api.getSettings()).settings;
       if (stale()) return;
@@ -108,8 +110,20 @@ export default function TargetWordsPanel({
       if (stale()) return;
       setIdentity(media);
       setMatching(false);
+      const account = accountSubject(accountToken);
+      const cached = readTargetWordsCache(account, media, lang);
+      if (cached) {
+        usedCachedResult = true;
+        resultAccount.current = account;
+        setAccepted(new Set());
+        setResult(cached.response);
+        callback.current?.(cached.response.targets);
+        // Keep the cached list visible while the request below verifies whether
+        // the learner's profile/deck changed on this or another device.
+        setBusy(false);
+      }
       const pendingBefore = await queue.pendingTargetDismissals(
-        accountSubject(accountToken),
+        account,
         lang,
         media.tmdbId,
       );
@@ -129,12 +143,19 @@ export default function TargetWordsPanel({
         (target) =>
           !pendingBefore.has(target.lemma) && !pendingAfter.has(target.lemma),
       );
-      resultAccount.current = accountSubject(accountToken);
+      writeTargetWordsCache(account, media, lang, response);
+      resultAccount.current = account;
       setAccepted(new Set());
       setResult(response);
       callback.current?.(response.targets);
     } catch (e) {
-      if (!stale() && !automatic) setError(targetPreparationError(e));
+      if (!stale() && !automatic) {
+        setError(
+          usedCachedResult
+            ? "Showing the saved list. It will refresh when you are back online."
+            : targetPreparationError(e),
+        );
+      }
     } finally {
       if (generation === revision.current) setBusy(false);
     }
@@ -163,7 +184,9 @@ export default function TargetWordsPanel({
         setAccepted((previous) => new Set([...previous, lemma]));
       else {
         const targets = result.targets.filter((t) => t.lemma !== lemma);
-        setResult({ ...result, targets });
+        const next = { ...result, targets };
+        setResult(next);
+        writeTargetWordsCache(account, identity, lang, next);
         callback.current?.(targets);
       }
       drainSoon();
