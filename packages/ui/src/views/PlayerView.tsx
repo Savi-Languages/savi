@@ -7,14 +7,14 @@ import { trackAnalyticsEvent } from "../lib/analytics";
 import type { LibraryEpisode } from "../lib/driveLibrary";
 import { formatDuration } from "../lib/format";
 import { describeError } from "../lib/api";
-import { drainSoon, positions, queue } from "../lib/instances";
+import { api, drainSoon, positions, queue } from "../lib/instances";
 import { useAppLang } from "../lib/appLang";
 import { useEngagementClock } from "../lib/useEngagementClock";
 import { PlaybackTracker } from "../lib/playbackTracker";
 import { SpeechAccumulator } from "../lib/speechStats";
 import { holdSelfAudio } from "../lib/selfAudio";
 import { markEpisodeOpen } from "../lib/openEpisodes";
-import { skipTarget, useCondensedPlayback } from "../lib/condensedPlayback";
+import { setCondensedPlayback, skipTarget, useCondensedPlayback } from "../lib/condensedPlayback";
 import { resumePositionMs } from "../lib/playbackPosition";
 import { usePoster } from "../lib/usePoster";
 import { youtubeThumbnail } from "../lib/showTile";
@@ -701,6 +701,29 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
       )}
 
       <footer className="controls">
+        <div className="playback-mode" role="group" aria-label="Episode audio mode">
+          <button
+            type="button"
+            className={!condensed.enabled ? "on" : ""}
+            aria-pressed={!condensed.enabled}
+            onClick={() => setCondensedPlayback(api, false)}
+          >
+            Full episode
+          </button>
+          <button
+            type="button"
+            className={condensed.enabled ? "on" : ""}
+            aria-pressed={condensed.enabled}
+            onClick={() => setCondensedPlayback(api, true)}
+          >
+            Dialogue only
+          </button>
+        </div>
+        <p className="playback-mode-hint">
+          {condensed.enabled
+            ? "Skips long stretches without subtitles."
+            : "Includes music, ambience, and other non-subtitled audio."}
+        </p>
         <div className="seek-row">
           <span>{formatDuration(currentMs)}</span>
           <input

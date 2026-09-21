@@ -158,7 +158,7 @@ export default function SettingsPage({ onSignOut, openExternal, mobile, mobileCa
       <section className="flex flex-col gap-2 rounded-card border border-border bg-surface p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <label htmlFor="savi-condensed-playback" className="text-sm font-medium">
-            Condensed playback
+            Default to dialogue only
           </label>
           <input
             id="savi-condensed-playback"
@@ -169,9 +169,9 @@ export default function SettingsPage({ onSignOut, openExternal, mobile, mobileCa
           />
         </div>
         <p className="text-sm text-muted">
-          Skip the long gaps between dialogue lines while re-listening. Episodes are always
-          captured in full — music and scene context stay in the recording — so this only
-          changes how they play, and you can flip it any time, on any device.
+          Skip the long gaps between dialogue lines while re-listening. Leave this off to
+          play the full episode, including music, ambience, and scene context. You can also
+          change this directly in the player at any time.
         </p>
       </section>
 
