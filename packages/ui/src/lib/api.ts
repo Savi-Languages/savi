@@ -152,6 +152,10 @@ export class ApiClient {
   private readonly baseUrlKey: string;
   private readonly tokenKey: string;
   private readonly mediaTokenKey: string;
+  // Identity is deliberately memory-only. A desktop daemon's LAN token is
+  // the capability to use it; an account JWT merely attributes requests to
+  // the already-trusted owner.
+  private accountToken: string | null = null;
 
   constructor(options: ApiClientOptions = {}) {
     // Wrap instead of referencing fetch directly: an unbound window.fetch
@@ -208,6 +212,12 @@ export class ApiClient {
     else this.storage.removeItem(this.mediaTokenKey);
   }
 
+  /** Optional account identity sent separately from the bearer capability. */
+  setAccountToken(token: string): void {
+    const v = token.trim();
+    this.accountToken = v || null;
+  }
+
   /** Swap the underlying fetch after construction. The desktop host injects a
    *  Tauri HTTP-plugin fetch (Rust-side requests) so cloud + daemon calls from
    *  the webview bypass CORS; the default is the browser's fetch. */
@@ -238,6 +248,7 @@ export class ApiClient {
     if (withJsonBody) h["content-type"] = "application/json";
     const token = this.token;
     if (token) h["authorization"] = `Bearer ${token}`;
+    if (this.accountToken) h["x-savi-account"] = this.accountToken;
     return h;
   }
 

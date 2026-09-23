@@ -95,6 +95,15 @@ describe("auth token", () => {
     client.setToken("");
     expect(client.token).toBe(null);
   });
+
+  it("keeps an account identity separate from the bearer capability", async () => {
+    const { client, calls } = makeClient();
+    client.setToken("lan-token");
+    client.setAccountToken("account-jwt");
+    await client.getJson("/v2/episodes");
+    expect(headerOf(calls[0], "authorization")).toBe("Bearer lan-token");
+    expect(headerOf(calls[0], "x-savi-account")).toBe("account-jwt");
+  });
 });
 
 describe("getJson / postJson", () => {
