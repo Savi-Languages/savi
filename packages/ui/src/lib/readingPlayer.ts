@@ -30,6 +30,7 @@ export class ReadingPlayer {
   };
   private timer: ReturnType<typeof setInterval>;
   private stopAt: number | null = null;
+  private stoppedAtBoundary = false;
   private waitingAfter = -1;
   private restoreRate: number | null = null;
   private release: (() => void) | undefined;
@@ -58,7 +59,7 @@ export class ReadingPlayer {
     listen("ended", () => {
       // Native sentence boundaries can surface as `ended`; those still have a
       // stop boundary armed and must never advance the episode.
-      const stoppedAtBoundary = this.stopAt !== null;
+      const stoppedAtBoundary = this.stopAt !== null || this.stoppedAtBoundary;
       this.release?.();
       this.release = undefined;
       this.restore();
@@ -129,6 +130,9 @@ export class ReadingPlayer {
     }
     if (this.stopAt !== null && this.audio.currentTime * 1000 >= this.stopAt) {
       const stop = this.stopAt;
+      // NativeAudio delivers timeupdate before ended. Retain why we stopped
+      // after consuming the boundary, including repeated native snapshots.
+      this.stoppedAtBoundary = true;
       this.stopAt = null;
       this.audio.setPlaybackBoundary?.(null);
       this.audio.pause();
@@ -164,6 +168,7 @@ export class ReadingPlayer {
     }
     if (this.stopAt === null) this.armIntensive();
     try {
+      this.stoppedAtBoundary = false;
       await this.audio.play();
       this.tick();
     } catch (e) {
@@ -183,6 +188,7 @@ export class ReadingPlayer {
     this.tick();
   }
   seek(ms: number) {
+    this.stoppedAtBoundary = false;
     this.restore();
     this.stopAt = null;
     this.audio.setPlaybackBoundary?.(null);

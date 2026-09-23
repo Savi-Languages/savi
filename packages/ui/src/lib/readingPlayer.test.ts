@@ -211,3 +211,28 @@ it("finishes intensive listening at the end of the file without restarting audio
   expect(p.snapshot().waiting).toBe(false);
   p.dispose();
 });
+
+it.each([true, false])("does not advance an episode after native timeupdate consumes a sentence boundary (intensive=%s)", async intensive => {
+  const audio = new AudioStub(), finished = vi.fn();
+  const p = new ReadingPlayer(audio as unknown as HTMLAudioElement, sentences, undefined, finished);
+  p.setIntensive(intensive);
+  if (intensive) await p.play(); else await p.clip(0, 3000);
+  audio.currentTime = 3;
+  audio.paused = true;
+  audio.ended = true;
+  audio.dispatchEvent(new Event("timeupdate"));
+  audio.dispatchEvent(new Event("ended"));
+  // A later bridge snapshot may repeat the ended event after a seek response.
+  audio.ended = true;
+  audio.dispatchEvent(new Event("ended"));
+  expect(finished).not.toHaveBeenCalled();
+  p.setIntensive(false);
+  p.seek(4000);
+  await p.play();
+  audio.currentTime = audio.duration;
+  audio.ended = true;
+  audio.dispatchEvent(new Event("timeupdate"));
+  audio.dispatchEvent(new Event("ended"));
+  expect(finished).toHaveBeenCalledTimes(1);
+  p.dispose();
+});
