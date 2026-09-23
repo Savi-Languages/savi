@@ -86,3 +86,170 @@ async fn reading_evidence_uses_existing_anki_and_never_creates_learning_events()
  assert_eq!(store.event_watermark("evidence","ja").await.unwrap().0,None);
  assert_eq!(call(&app,"other","GET",&format!("/v2/reading/{ID}/evidence"),Value::Null).await.0,StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn episode_reading_provenance_preview_and_old_client_progress() {
+    let app = app();
+    let b = episode_book();
+    let (status, r) = call(&app, "source", "POST", "/v2/reading", b.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{r}");
+    assert_eq!(r["document"]["source"], b["source"]);
+    let path = format!("/v2/reading/{ID}");
+    let (_, r) = call(
+        &app,
+        "source",
+        "PUT",
+        &path,
+        json!({"expectedVersion":1,"progress":{"sentence":0,"startedAtMs":100,"lastReadAtMs":200}}),
+    )
+    .await;
+    assert_eq!(r["progress"]["lastReadAtMs"], 200);
+    let (status, r) = call(
+        &app,
+        "source",
+        "PUT",
+        &path,
+        json!({"expectedVersion":2,"progress":{"sentence":0,"audioMs":100}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(r["progress"]["lastReadAtMs"], 200);
+    let (_, list) = call(&app, "source", "GET", "/v2/reading", Value::Null).await;
+    assert_eq!(list["capabilities"], json!(["episode-reading-v1"]));
+    assert_eq!(list["books"][0]["preview"], "猫が歩く。");
+    assert_eq!(list["books"][0]["source"], b["source"]);
+    assert_eq!(
+        call(&app, "other", "GET", &path, Value::Null).await.0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+fn episode_book() -> Value {
+    let mut b = book();
+    b["source"] = json!({"kind":"episode","episodeKey":"capture:ja","episodeId":"Show/2","captureId":"capture","showKey":"netflix:1","showTitle":"Show","transcriptHash":"a".repeat(64),"sidecarHash":"b".repeat(64),"audioMd5":null,"adapterVersion":1,"transcriptScope":"raw-track","audioCoverage":"complete"});
+    b["sentences"][0]["sourceCue"] = json!({"index":302,"startMs":8000,"endMs":9500});
+    b
+}
+
+#[tokio::test]
+async fn episode_reading_rejects_invalid_metadata_and_stale_or_invalid_progress() {
+    let app = app();
+    for (field, value) in [
+        ("kind", json!("remote")),
+        ("adapterVersion", json!(2)),
+        ("transcriptHash", json!("invalid")),
+        ("audioMd5", json!("invalid")),
+        ("showKey", json!("")),
+        ("episodeKey", json!("x".repeat(2049))),
+        ("transcriptScope", json!("invented")),
+        ("audioCoverage", json!("invented")),
+    ] {
+        let mut b = episode_book();
+        b["source"][field] = value;
+        assert_eq!(
+            call(&app, "source", "POST", "/v2/reading", b).await.0,
+            StatusCode::BAD_REQUEST,
+            "{field}"
+        );
+    }
+    for cue in [
+        json!({"index":50001,"startMs":0,"endMs":1}),
+        json!({"index":0,"startMs":100,"endMs":50}),
+    ] {
+        let mut b = episode_book();
+        b["sentences"][0]["sourceCue"] = cue;
+        assert_eq!(
+            call(&app, "source", "POST", "/v2/reading", b).await.0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let b = episode_book();
+    assert_eq!(
+        call(&app, "source", "POST", "/v2/reading", b.clone())
+            .await
+            .0,
+        StatusCode::CREATED
+    );
+    assert_eq!(
+        call(&app, "source", "POST", "/v2/reading", b.clone())
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let mut changed = b;
+    changed["source"]["showTitle"] = json!("Different");
+    assert_eq!(
+        call(&app, "source", "POST", "/v2/reading", changed).await.0,
+        StatusCode::CONFLICT
+    );
+    let path = format!("/v2/reading/{ID}");
+    for field in ["startedAtMs", "lastReadAtMs"] {
+        for value in [-1i64, 9007199254740992] {
+            let mut progress = json!({"sentence":0});
+            progress[field] = json!(value);
+            assert_eq!(
+                call(
+                    &app,
+                    "source",
+                    "PUT",
+                    &path,
+                    json!({"expectedVersion":1,"progress":progress})
+                )
+                .await
+                .0,
+                StatusCode::BAD_REQUEST
+            );
+        }
+    }
+    assert_eq!(
+        call(
+            &app,
+            "source",
+            "PUT",
+            &path,
+            json!({"expectedVersion":1,"progress":{"audioMs":100,"lastReadAtMs":200}})
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        call(
+            &app,
+            "source",
+            "PUT",
+            &path,
+            json!({"expectedVersion":1,"progress":{"audioMs":0}})
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    let (_, saved) = call(&app, "source", "GET", &path, Value::Null).await;
+    assert_eq!(saved["progress"]["audioMs"], 100);
+    assert_eq!(saved["progress"]["lastReadAtMs"], 200);
+    assert_eq!(
+        call(
+            &app,
+            "other",
+            "PUT",
+            &path,
+            json!({"expectedVersion":2,"progress":{}})
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn episode_reading_accepts_omitted_optional_source_fields() {
+    let app = app();
+    let mut b = episode_book();
+    b["source"].as_object_mut().unwrap().remove("captureId");
+    b["source"].as_object_mut().unwrap().remove("audioMd5");
+    let (status, record) = call(&app, "optional", "POST", "/v2/reading", b).await;
+    assert_eq!(status, StatusCode::CREATED, "{record}");
+    assert!(record["document"]["source"]["captureId"].is_null());
+    assert!(record["document"]["source"]["audioMd5"].is_null());
+}

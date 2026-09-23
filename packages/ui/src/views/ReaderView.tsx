@@ -16,6 +16,7 @@ import { ReadingRepository, readingAccountScope } from "../lib/readingRepository
 import { ReadingStudyCache } from "../lib/readingStudyCache";
 import { readingCardAudio } from "../lib/readingCardAudio";
 import { offlineReadingDictionary } from "../lib/offlineReadingDictionary";
+import Icon from "./Icon";
 import ReadingExportQueue from "./ReadingExportQueue";
 import ReadingTextSelection from "./ReadingTextSelection";
 import ReadingOfflineDictionary from "./ReadingOfflineDictionary";
@@ -648,7 +649,7 @@ export function ReaderSession({
           <h1>{doc.title}</h1>
         </div>
         <button aria-label="Book contents" onClick={() => setContents(true)}>
-          <span aria-hidden="true">☷</span>
+          <Icon name="book" />
         </button>
         <button aria-label="Reader settings" onClick={() => setSettings(true)}>
           Aa
@@ -794,7 +795,7 @@ export function ReaderSession({
               }
             >
               {record.progress.finished
-                ? "✓ Finished · Mark as reading"
+                ? "Finished · Mark as reading"
                 : "Mark book as finished"}
             </button>
           )}
@@ -892,7 +893,7 @@ export function ReaderSession({
                       : void run(() => controller.current!.play())
                   }
                 >
-                  {playback.playing ? "Ⅱ" : "▶"}
+                  <Icon name={playback.playing ? "pause" : "play"} />
                 </button>
               )}
               <select
@@ -1207,7 +1208,7 @@ export function ReaderSession({
                     setContents(false);
                   }}
                 >
-                  ★ {index + 1} · {doc.sentences[index].text.slice(0, 70)}
+                  <Icon name="star" /> {index + 1} · {doc.sentences[index].text.slice(0, 70)}
                 </button>
               ))}
           </div>
@@ -1440,7 +1441,7 @@ function ReadingDictionary({
                 void run(() => player.clip(sentence.startMs!, sentence.endMs!))
               }
             >
-              <span aria-hidden="true">▶</span>
+              <Icon name="play" />
             </button>
           )}
         </div>
@@ -1542,7 +1543,7 @@ function ReadingDictionary({
               aria-pressed={bookmarked}
               onClick={onBookmark}
             >
-              {bookmarked ? "★ Bookmarked" : "☆ Bookmark"}
+              <Icon name="star" /> {bookmarked ? "Bookmarked" : "Bookmark"}
             </button>
           )}
           {player && token?.startMs !== undefined && (
@@ -1747,7 +1748,7 @@ const ReadingPassage = memo(function ReadingPassage({
             title={`Passage ${index + 1}: play, bookmark or study`}
             onClick={() => onOpen(index)}
           >
-            {bookmarked ? "★" : "·"}
+            {bookmarked ? <Icon name="star" size={14} /> : "·"}
           </button>
         </div>
         <p lang={lang}>
