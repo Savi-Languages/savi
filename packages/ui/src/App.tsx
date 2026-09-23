@@ -13,12 +13,17 @@ import MediaPage from "./views/MediaPage";
 import PlayerView from "./views/PlayerView";
 import RelistenPage from "./views/RelistenPage";
 import ReviewPage from "./views/ReviewPage";
+import ReadingShowsPage from "./views/ReadingShowsPage";
+import ReadingPage from "./views/ReadingPage";
+import ReaderView from "./views/ReaderView";
 import SettingsPage from "./views/SettingsPage";
 import StatsPage from "./views/StatsPage";
 import SynthesisView from "./views/SynthesisView";
 import TakesView from "./views/TakesView";
 
 interface Props {
+  mobileCapture?: import("react").ReactNode;
+  mobile?: boolean;
   /** Optional sign-out action, surfaced on the settings page (hosts pass it;
    *  the standalone dev entry omits it). */
   onSignOut?(): void;
@@ -27,7 +32,7 @@ interface Props {
   openExternal?(url: string): void;
 }
 
-export default function App({ onSignOut, openExternal }: Props = {}) {
+export default function App({ onSignOut, openExternal, mobile, mobileCapture }: Props = {}) {
   const route = useRoute();
   const lang = useAppLang();
 
@@ -64,7 +69,11 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
   // affordance, and (for the player) a media session. Rendering them outside
   // the shell is what lets these pre-SV-22 views stay untouched.
   if (isEpisodeView(route)) {
-    const { episode, view, showKey } = route;
+    const { episode, view, showKey, episodeQueue, autoPlay } = route;
+    const currentQueueIndex = episodeQueue?.findIndex((candidate) =>
+      candidate.id === episode.id && candidate.source === episode.source,
+    ) ?? -1;
+    const nextEpisode = currentQueueIndex >= 0 ? episodeQueue?.[currentQueueIndex + 1] : undefined;
     return (
       <div className="app">
         {/* The player stays mounted underneath the synthesis overlay so audio
@@ -73,9 +82,14 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
           <PlayerView
             key={episode.id}
             episode={episode}
+            autoPlay={autoPlay}
             onBack={goBack}
-            onSynthesis={() => navigate({ page: "relisten", episode, view: "synthesis", showKey })}
-            onTakes={() => navigate({ page: "relisten", episode, view: "takes", showKey })}
+            onSynthesis={() => navigate({ page: "relisten", episode, view: "synthesis", showKey, episodeQueue })}
+            onTakes={() => navigate({ page: "relisten", episode, view: "takes", showKey, episodeQueue })}
+            onEnded={nextEpisode ? () => navigate({
+              page: "relisten", episode: nextEpisode, view: "player", showKey,
+              episodeQueue, autoPlay: true,
+            }) : undefined}
           />
         )}
         {view === "synthesis" && <SynthesisView episode={episode} onBack={goBack} />}
@@ -83,6 +97,8 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
       </div>
     );
   }
+
+  if (route.page === "reading" && route.bookId) return <ReaderView key={route.bookId} id={route.bookId} onBack={goBack} />;
 
   return (
     // Remount the shell when its top-level destination changes. WKWebView can
@@ -94,8 +110,8 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
           <EpisodeList
             showKey={route.showKey}
             onBack={goBack}
-            onOpen={(episode) =>
-              navigate({ page: "relisten", episode, view: "player", showKey: route.showKey })
+            onOpen={(episode, episodeQueue) =>
+              navigate({ page: "relisten", episode, view: "player", showKey: route.showKey, episodeQueue })
             }
             onOpenTakes={(episode) =>
               navigate({ page: "relisten", episode, view: "takes", showKey: route.showKey })
@@ -105,11 +121,12 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
           <RelistenPage onOpenShow={(showKey) => navigate({ page: "relisten", showKey })} />
         ))}
 
+      {route.page === "reading" && (route.shows ? <ReadingShowsPage showKey={route.showKey} /> : <ReadingPage />)}
       {route.page === "review" && <ReviewPage />}
       {route.page === "media" && <MediaPage tab={route.tab ?? "shows"} />}
       {route.page === "stats" && <StatsPage tab={route.tab ?? "time"} browse={route.browse} />}
       {route.page === "settings" && (
-        <SettingsPage onSignOut={onSignOut} openExternal={openExternal} />
+        <SettingsPage mobileCapture={mobileCapture} mobile={mobile} onSignOut={onSignOut} openExternal={openExternal} />
       )}
     </AppShell>
   );

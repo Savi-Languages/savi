@@ -1,0 +1,68 @@
+appId: com.savilanguages.mobile.qa
+---
+- launchApp
+- tapOn: "downloads"
+- assertVisible: "Drive preservation QA"
+- tapOn: "Prepare interrupted fixture"
+- scrollUntilVisible:
+    element: "Disconnect Google Drive"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Disconnect Google Drive"
+- scrollUntilVisible:
+    element: "Download & disconnect"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Download & disconnect"
+- extendedWaitUntil:
+    visible: ".*Fixture interrupted transcript download.*"
+    timeout: 30000
+- takeScreenshot: drive-interrupted
+- scrollUntilVisible:
+    element: "Allow retry"
+    direction: UP
+    centerElement: true
+- tapOn: "Allow retry"
+- scrollUntilVisible:
+    element: "Disconnect Google Drive"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Disconnect Google Drive"
+- scrollUntilVisible:
+    element: "Download & disconnect"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Download & disconnect"
+- extendedWaitUntil:
+    visible: ".*Saved 1 recording.*"
+    timeout: 30000
+- scrollUntilVisible:
+    element: "Verify saved files"
+    direction: UP
+    centerElement: true
+- tapOn: "Verify saved files"
+- extendedWaitUntil:
+    visible: ".*PASS: saved audio, transcript, recap, integrity, account isolation; connected false.*"
+    timeout: 30000
+- stopApp
+- launchApp
+- tapOn: "downloads"
+- tapOn: "Verify saved files"
+- extendedWaitUntil:
+    visible: ".*PASS: saved audio, transcript, recap, integrity, account isolation; connected false.*"
+    timeout: 30000
+- scrollUntilVisible:
+    element: "(?s).*Original downloaded recording.*"
+    direction: DOWN
+    centerElement: true
+- takeScreenshot: drive-disconnected-library
+- tapOn: "(?s).*Original downloaded recording.*"
+- scrollUntilVisible:
+    element: "Stop playback"
+    direction: DOWN
+    centerElement: true
+- extendedWaitUntil:
+    visible: "Playback (1[0-9]|2[0-9]) seconds"
+    timeout: 30000
+- tapOn: "Stop playback"
+- takeScreenshot: drive-disconnected-playback

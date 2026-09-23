@@ -1,3 +1,5 @@
+import { createPlaybackAudio, disposePlaybackAudio } from "../lib/playbackElement";
+import { reviewSourceLink, hasReviewTiming } from "../lib/spotifySource";
 import EpisodeDiscoveryPanel from './EpisodeDiscoveryPanel';
 import ReviewSentence from './ReviewSentence';
 import ReviewTargetPicker from './ReviewTargetPicker';
@@ -50,6 +52,12 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
   const [dailyLimit, setDailyLimit] = useState(3);
   const [session, setSession] = useState<{ show: string; title: string; ids: string[]; lang: string } | null>(null);
   const [completed, setCompleted] = useState<string[]>([]);
+  useEffect(() => {
+    if (!session) return;
+    const back = (event: Event) => { event.preventDefault(); setSession(null); };
+    window.addEventListener('savi:native-back', back);
+    return () => window.removeEventListener('savi:native-back', back);
+  }, [session]);
   const [sessionReviewed, setSessionReviewed] = useState(0);
   const [sessionAgain, setSessionAgain] = useState(0);
   const [sessionSkipped, setSessionSkipped] = useState(0);
@@ -124,7 +132,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
     return () => {
       alive.current = false;
       requestGeneration.current++;
-      player.current?.pause();
+      disposePlaybackAudio(player.current);
       audioRevoke.current?.();
     };
   }, []);
@@ -216,7 +224,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [item, session, audioState]);
   async function play(restart = false) {
-    if (!item || audioState === "loading") return;
+    if (!item || (audioState === "loading" && !restart)) return;
     if (audioState === "playing" && !restart) {
       player.current?.pause();
       return;
@@ -238,10 +246,10 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
         );
         return;
       }
-      player.current?.pause();
+      disposePlaybackAudio(player.current);
       audioRevoke.current?.();
       audioRevoke.current = clip.revoke;
-      const audio = new Audio(clip.url);
+      const audio = createPlaybackAudio(clip.url,{startMs:clip.startMs,endMs:clip.endMs});
       player.current = audio;
       const active = () => alive.current && generation === playGeneration.current;
       audio.addEventListener("playing", () => { if (active()) setAudioState("playing"); });
@@ -462,7 +470,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
             <div key={show.show} className="overflow-hidden rounded-2xl border border-border bg-surface">
               <div className="flex items-center justify-between gap-3 bg-surface-2 px-5 py-4">
                 <h2 className="font-semibold">{show.show}</h2>
-                <span className="text-sm text-muted">{show.episodes.length} {show.episodes.length === 1 ? "episode" : "episodes"}</span>
+                <span className="shrink-0 whitespace-nowrap text-sm text-muted">{show.episodes.length} {show.episodes.length === 1 ? "episode" : "episodes"}</span>
               </div>
               <div className="divide-y divide-border">
                 {show.episodes.map(episode => (
@@ -531,10 +539,13 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
               </h2>
             </div>
 
-            <button className={`${primaryButton} w-full sm:w-fit`} disabled={audioState === "loading"} onClick={() => void play()} aria-keyshortcuts="s" title="Press S to replay this card’s audio">
+            {hasReviewTiming(item) && <div className="flex flex-wrap gap-2"><button className={`${primaryButton} w-full sm:w-fit`} disabled={audioState === "loading"} onClick={() => void play()} aria-keyshortcuts="s" title="Press S to replay this card’s audio">
               {audioState === "loading" ? "Loading audio…" : audioState === "playing" ? "Pause audio" : <><Icon name="play" size={14} className="mr-1.5" />Play episode audio</>}
               <kbd aria-hidden="true" className="review-shortcut ml-3 rounded border border-current/30 px-1.5 py-0.5 text-xs font-normal">S</kbd>
             </button>
+            <button className={secondaryButton} onClick={()=>void play(true)} aria-label="Replay from start">Replay from start</button></div>}
+            {!hasReviewTiming(item) && <p className="text-sm text-muted">Untimed text · exact line replay is unavailable. Open the source to listen.</p>}
+            {reviewSourceLink(item) && <a className="text-accent underline py-2" href={reviewSourceLink(item)!.url} target="_blank" rel="noreferrer">{reviewSourceLink(item)!.label}</a>}
             {audioMessage && (
               <p role="status" className="text-sm text-muted">{audioMessage}</p>
             )}

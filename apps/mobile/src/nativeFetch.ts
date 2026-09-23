@@ -1,0 +1,162 @@
+import { Preferences } from "@capacitor/preferences";
+import { accountSubject } from "../../../packages/ui/src/lib/accountSubject";
+const generations = new Map<string, number>();
+const unusable = new Set<string>();
+const digest = async (value: string) =>
+  Array.from(
+    new Uint8Array(
+      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)),
+    ),
+    (b) => b.toString(16).padStart(2, "0"),
+  ).join("");
+/** Cached reads only. Explicit AI calls and activity writes never become fake
+ * successes. Successful mutations invalidate older snapshots of that resource. */
+export function cachedNativeFetch(transport: typeof fetch): typeof fetch {
+  return async (input, init) => {
+    const req = new Request(input, init);
+    let owner: string | null = null;
+    try {
+      owner = accountSubject(
+        req.headers.get("authorization")?.replace(/^Bearer /, ""),
+      );
+    } catch {
+      /* unsigned */
+    }
+    const url = new URL(req.url),
+      resource = url.pathname.split("/")[2];
+    const prefix = owner
+      ? "response:" + (await digest(JSON.stringify([owner, url.origin]))) + ":"
+      : null;
+    const group = prefix + resource + ":",
+      generation = generations.get(group) ?? 0;
+    let cacheIdentity = req.url;
+    let readOnly = req.method === "GET";
+    let saveGeneratedCard = false;
+    if (
+      req.method === "POST" &&
+      ["/v2/review/card", "/v2/tokenize", "/v2/study/episode"].includes(url.pathname)
+    ) {
+      const body = await req.clone().json();
+      if (url.pathname === "/v2/tokenize" || url.pathname === "/v2/study/episode") {
+        readOnly = true;
+        cacheIdentity += JSON.stringify(body);
+      } else if (!body.promptOnly && !body.defaultPrompt) {
+        readOnly = !body.enrich && body.instructions === undefined;
+        saveGeneratedCard = !!body.enrich;
+        cacheIdentity += JSON.stringify([
+          body.episodeId,
+          body.term,
+          body.lineText,
+          body.context ?? [],
+        ]);
+      }
+    }
+    const eligible =
+      prefix &&
+      (readOnly || saveGeneratedCard) &&
+      !/\/(token|keys|screenshot)(\/|$)/.test(url.pathname) &&
+      url.pathname.startsWith("/v2/");
+    const key = eligible ? group + (await digest(cacheIdentity)) : null;
+    let response: Response;
+    try {
+      response = await transport(input, init);
+    } catch (error) {
+      if (
+        key &&
+        readOnly &&
+        !unusable.has(group) &&
+        generation === (generations.get(group) ?? 0)
+      ) {
+        const { value } = await Preferences.get({ key });
+        if (value !== null)
+          return new Response(value, {
+            headers: {
+              "content-type": "application/json",
+              "x-savi-offline": "1",
+            },
+          });
+      }
+      throw error;
+    }
+    if (
+      prefix &&
+      response.ok &&
+      !readOnly &&
+      !saveGeneratedCard &&
+      url.pathname.startsWith("/v2/")
+    ) {
+      const affected = new Set([resource]);
+      if (
+        [
+          "watch-review",
+          "events",
+          "review",
+          "words",
+          "heard",
+          "heard-text",
+        ].includes(resource)
+      )
+        for (const name of [
+          "watch-review",
+          "words",
+          "review",
+          "stats",
+          "knowledge",
+          "study",
+        ])
+          affected.add(name);
+      for (const name of affected) {
+        const g = prefix + name + ":";
+        generations.set(g, (generations.get(g) ?? 0) + 1);
+        unusable.add(g);
+      }
+      try {
+        let settingsPatch: { key: string; value: string } | null = null;
+        if (
+          resource === "settings" &&
+          req.method === "PUT" &&
+          url.pathname.split("/").length === 4
+        ) {
+          const key = group + (await digest(url.origin + "/v2/settings"));
+          const { value } = await Preferences.get({ key });
+          if (value) {
+            const snapshot = JSON.parse(value),
+              row = await response.clone().json();
+            if (snapshot.settings && row && "value" in row) {
+              snapshot.settings[
+                decodeURIComponent(url.pathname.split("/")[3])
+              ] = row;
+              settingsPatch = { key, value: JSON.stringify(snapshot) };
+            }
+          }
+        }
+        const { keys } = await Preferences.keys();
+        await Promise.all(
+          keys
+            .filter((k) =>
+              [...affected].some((name) => k.startsWith(prefix + name + ":")),
+            )
+            .map((key) => Preferences.remove({ key })),
+        );
+        if (settingsPatch) await Preferences.set(settingsPatch);
+        for (const name of affected) unusable.delete(prefix + name + ":");
+      } catch {
+        /* A cache error must not report an accepted write as failed. */
+      }
+    }
+    if (
+      key &&
+      generation === (generations.get(group) ?? 0) &&
+      response.ok &&
+      response.headers.get("content-type")?.includes("json")
+    ) {
+      const text = await response.clone().text();
+      if (
+        text.length < 2_000_000 &&
+        generation === (generations.get(group) ?? 0)
+      )
+        await Preferences.set({ key, value: text }).catch(() => {});
+    }
+    return response;
+  };
+}

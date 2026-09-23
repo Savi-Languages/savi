@@ -20,6 +20,11 @@ export interface ResolvedAudio {
   revoke?: () => void;
 }
 
+type HostAudio = { audio(episode:LibraryEpisode):Promise<ResolvedAudio>; sidecar(episode:LibraryEpisode):Promise<Sidecar> };
+let hostAudio:HostAudio|null=null;
+/** Mobile downloads to native account-scoped files, outside the JS bridge. */
+export function configureHostAudio(host:HostAudio|null):void {hostAudio=host;}
+
 function hasServiceWorker(): boolean {
   return typeof navigator !== "undefined" && Boolean(navigator.serviceWorker?.controller);
 }
@@ -44,6 +49,7 @@ async function daemonApiDriveToken(): Promise<{ accessToken: string }> {
 /** Resolve the `<audio>` src for an episode. For drive-sw, primes the SW token
  *  first; for drive-blob, fetches the file and returns an object URL + revoke. */
 export async function resolveAudioUrl(episode: LibraryEpisode): Promise<ResolvedAudio> {
+  if(hostAudio) return hostAudio.audio(episode);
   if (episode.source === "daemon") {
     return { url: daemonApi.audioUrl(episode.id) };
   }
@@ -65,6 +71,7 @@ export async function resolveAudioUrl(episode: LibraryEpisode): Promise<Resolved
 
 /** Fetch the sidecar for an episode (daemon JSON, or the Drive sidecar file). */
 export async function resolveSidecar(episode: LibraryEpisode): Promise<Sidecar> {
+  if(hostAudio) return hostAudio.sidecar(episode);
   if (episode.source === "daemon") return daemonApi.getSidecar(episode.id);
   const res = await drive.getMedia(episode.drive!.sidecarFileId);
   if (!res.ok) throw new Error(`Drive sidecar ${res.status}`);

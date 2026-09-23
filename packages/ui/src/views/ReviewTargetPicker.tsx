@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { daemonApi } from '../lib/instances';
+import { studyApi } from '../lib/studyApi';
 import { watchReviewRequest, type WatchReviewItem } from '../lib/watchReview';
 type Target = { quote: string; focus: string };
 export default function ReviewTargetPicker({item,onAdded}:{item:WatchReviewItem;onAdded:(items:WatchReviewItem[])=>void}) {
@@ -16,6 +16,7 @@ export default function ReviewTargetPicker({item,onAdded}:{item:WatchReviewItem;
   useEffect(()=>{
     if(!open)return;
     let current=true;
+    const daemonApi = studyApi();
     daemonApi.fetchRaw(`${daemonApi.baseUrl}/v2/tokenize`,{method:'POST',headers:{authorization:`Bearer ${daemonApi.token??''}`,'content-type':'application/json'},body:JSON.stringify({lang:item.lang,text:item.lineText})})
       .then(async r=>{if(!r.ok)throw Error();return r.json();})
       .then(r=>{

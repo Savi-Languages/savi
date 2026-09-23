@@ -218,3 +218,10 @@ describe("folderExists", () => {
     expect(await live.folderExists("f")).toBe(true);
   });
 });
+
+it('does not restore a token whose mint finished after sign-out',async()=>{
+ let finish!:(value:MintedToken)=>void;
+ const drive=new DriveClient({mintToken:()=>new Promise(resolve=>finish=resolve)});
+ const pending=drive.accessToken();drive.clearToken();finish(freshToken());
+ await expect(pending).rejects.toThrow('Account changed');
+});

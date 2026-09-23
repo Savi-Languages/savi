@@ -1,11 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { daemonApi } from '../lib/instances';
+import { studyApi } from '../lib/studyApi';
 
 type Token = { text: string; lemma?: string | null; reading?: string | null };
 type Entry = { readings: string[]; senses: { glosses: string[]; pos: string[] }[] };
 type Kanji = { kanji: string; keyword: string; on: string[]; kun: string[]; components: string[]; communityStory?: string | null };
 type Lookup = { entries: Entry[]; kanji: Kanji[] };
 async function request(path: string, body?: unknown) {
+  const daemonApi = studyApi();
   const response = await daemonApi.fetchRaw(`${daemonApi.baseUrl}/v2/${path}`, {
     method: body === undefined ? 'GET' : 'POST',
     headers: { authorization: `Bearer ${daemonApi.token ?? ''}`, 'content-type': 'application/json' },

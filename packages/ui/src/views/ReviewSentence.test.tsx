@@ -2,7 +2,7 @@
 import { fireEvent, render, screen, waitFor, cleanup, act } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 const fetchRaw=vi.hoisted(()=>vi.fn());
-vi.mock('../lib/instances',()=>({daemonApi:{baseUrl:'http://daemon',token:'test',fetchRaw}}));
+vi.mock('../lib/instances',()=>({daemonApi:{hasBaseUrl:true,baseUrl:'http://daemon',token:'test',fetchRaw}}));
 import ReviewSentence from './ReviewSentence';
 afterEach(()=>{cleanup();vi.resetAllMocks();});
 const tokens=[{text:'手中',lemma:'手中',reading:'しゅちゅう'},{text:'に'},{text:' '},{text:'ある',lemma:'ある'},{text:'？'}];

@@ -4323,7 +4323,7 @@ dependencies = [
 
 [[package]]
 name = "savi"
-version = "0.59.2"
+version = "0.75.1"
 dependencies = [
  "base64 0.22.1",
  "savi-daemon",
@@ -4340,7 +4340,7 @@ dependencies = [
 
 [[package]]
 name = "savi-cloud"
-version = "0.59.2"
+version = "0.75.1"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -4352,6 +4352,7 @@ dependencies = [
  "jsonwebtoken",
  "rand 0.8.6",
  "savi-core",
+ "savi-study",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -4367,7 +4368,7 @@ dependencies = [
 
 [[package]]
 name = "savi-core"
-version = "0.59.2"
+version = "0.75.1"
 dependencies = [
  "lindera",
  "serde",
@@ -4378,7 +4379,7 @@ dependencies = [
 
 [[package]]
 name = "savi-daemon"
-version = "0.59.2"
+version = "0.75.1"
 dependencies = [
  "axum",
  "axum-server",
@@ -4392,6 +4393,7 @@ dependencies = [
  "mime",
  "rusqlite",
  "savi-core",
+ "savi-study",
  "serde",
  "serde_json",
  "tempfile",
@@ -4404,6 +4406,16 @@ dependencies = [
  "whisper-rs",
  "windows",
  "windows-core 0.61.2",
+]
+
+[[package]]
+name = "savi-study"
+version = "0.75.1"
+dependencies = [
+ "jmdict",
+ "savi-core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

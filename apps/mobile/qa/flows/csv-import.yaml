@@ -1,0 +1,34 @@
+# Both platforms: first choose qa/fixtures/Savi-native.csv and enter Native QA.
+# iOS Files grid: tap the document icon; the caption does not reliably select it.
+appId: com.savilanguages.mobile.qa
+---
+- tapOn: "Preview import"
+- scrollUntilVisible:
+    element: "Import 1 viewing record"
+    direction: DOWN
+    centerElement: true
+- waitForAnimationToEnd
+- tapOn: "Import 1 viewing record"
+- scrollUntilVisible:
+    element: "Check imported runtime"
+    direction: DOWN
+    centerElement: true
+- waitForAnimationToEnd
+- tapOn: "Check imported runtime"
+- scrollUntilVisible:
+    element: ".*54 imported minutes in 11 unique chunks.*"
+    direction: DOWN
+- takeScreenshot: native-csv-runtime
+- scrollUntilVisible:
+    element: "Preview import"
+    direction: UP
+    centerElement: true
+- tapOn: "Preview import"
+- scrollUntilVisible:
+    element: "Import 0 viewing records"
+    direction: DOWN
+    centerElement: true
+- assertVisible:
+    text: "Import 0 viewing records"
+    enabled: false
+- takeScreenshot: native-csv-duplicate

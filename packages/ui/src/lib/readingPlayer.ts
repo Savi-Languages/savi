@@ -1,0 +1,271 @@
+import { activeReadingIndex, type ReadingSentence } from "./reading";
+export interface ReadingPlayback {
+  timeMs: number;
+  durationMs: number;
+  playing: boolean;
+  active: number;
+  rate: number;
+  intensive: boolean;
+  waiting: boolean;
+  sleepUntil: number | null;
+  error: string;
+}
+/** Owns one reader audio element. No review, knowledge or exposure writes. */
+type ReaderAudio = HTMLAudioElement & {
+  setPlaybackBoundary?: (ms: number | null) => void;
+  setSleepDeadline?: (ms: number | null) => void;
+};
+export class ReadingPlayer {
+  private listeners = new Set<() => void>();
+  private state: ReadingPlayback = {
+    timeMs: 0,
+    durationMs: 0,
+    playing: false,
+    active: -1,
+    rate: 1,
+    intensive: false,
+    waiting: false,
+    sleepUntil: null,
+    error: "",
+  };
+  private timer: ReturnType<typeof setInterval>;
+  private stopAt: number | null = null;
+  private waitingAfter = -1;
+  private restoreRate: number | null = null;
+  private release: (() => void) | undefined;
+  private handlers: [string, EventListener][] = [];
+  constructor(
+    readonly audio: ReaderAudio,
+    readonly sentences: ReadingSentence[],
+    private hold: () => () => void = () => () => {},
+    private onEpisodeEnded?: () => void,
+  ) {
+    audio.preservesPitch = true;
+    const listen = (name: string, fn: () => void) => {
+      audio.addEventListener(name, fn);
+      this.handlers.push([name, fn]);
+    };
+    listen("playing", () => {
+      this.release ??= this.hold();
+      this.update({ error: "" });
+      this.tick();
+    });
+    listen("pause", () => {
+      this.release?.();
+      this.release = undefined;
+      this.tick();
+    });
+    listen("ended", () => {
+      // Native sentence boundaries can surface as `ended`; those still have a
+      // stop boundary armed and must never advance the episode.
+      const stoppedAtBoundary = this.stopAt !== null;
+      this.release?.();
+      this.release = undefined;
+      this.restore();
+      this.tick();
+      if (!stoppedAtBoundary && this.audio.ended) this.onEpisodeEnded?.();
+    });
+    listen("timeupdate", () => this.tick());
+    listen("loadedmetadata", () => this.tick());
+    listen("error", () => {
+      this.release?.();
+      this.release = undefined;
+      this.restore();
+      this.update({
+        playing: false,
+        error:
+          "This audio could not play. Choose a supported audio file to replace it.",
+      });
+    });
+    this.timer = setInterval(() => this.tick(), 50);
+  }
+  snapshot = () => this.state;
+  subscribe = (fn: () => void) => {
+    this.listeners.add(fn);
+    return () => {
+      this.listeners.delete(fn);
+    };
+  };
+  private update(patch: Partial<ReadingPlayback>) {
+    const next = { ...this.state, ...patch };
+    if (
+      Object.keys(next).every(
+        (k) =>
+          next[k as keyof ReadingPlayback] ===
+          this.state[k as keyof ReadingPlayback],
+      )
+    )
+      return;
+    this.state = next;
+    for (const fn of this.listeners) fn();
+  }
+  private restore() {
+    if (this.restoreRate !== null) {
+      this.audio.playbackRate = this.restoreRate;
+      this.restoreRate = null;
+    }
+  }
+  private armIntensive() {
+    if (!this.state.intensive) return;
+    const time = this.audio.currentTime * 1000;
+    const i = activeReadingIndex(this.sentences, time);
+    const next =
+      i >= 0
+        ? i
+        : this.sentences.findIndex(
+            (s) => s.startMs !== undefined && s.startMs >= time,
+          );
+    if (next >= 0) {
+      this.stopAt = this.sentences[next].endMs!;
+      this.waitingAfter = next;
+    } else this.stopAt = null;
+    this.audio.setPlaybackBoundary?.(this.stopAt);
+  }
+  tick = () => {
+    if (this.state.sleepUntil !== null && Date.now() >= this.state.sleepUntil) {
+      this.update({ sleepUntil: null });
+      this.audio.pause();
+      this.restore();
+    }
+    if (this.stopAt !== null && this.audio.currentTime * 1000 >= this.stopAt) {
+      const stop = this.stopAt;
+      this.stopAt = null;
+      this.audio.setPlaybackBoundary?.(null);
+      this.audio.pause();
+      this.audio.currentTime = stop / 1000;
+      this.restore();
+      this.update({ waiting: this.state.intensive });
+    }
+    this.update({
+      timeMs: Math.max(0, Math.round(this.audio.currentTime * 1000)),
+      durationMs: Number.isFinite(this.audio.duration)
+        ? Math.round(this.audio.duration * 1000)
+        : 0,
+      playing: !this.audio.paused && !this.audio.ended,
+      active: this.state.waiting
+        ? this.waitingAfter
+        : activeReadingIndex(this.sentences, this.audio.currentTime * 1000),
+    });
+  };
+  async play() {
+    if (this.state.waiting) {
+      const next = this.sentences.findIndex(
+        (s, i) => i > this.waitingAfter && s.startMs !== undefined,
+      );
+      this.update({ waiting: false });
+      if (next >= 0)
+        this.audio.currentTime = this.sentences[next].startMs! / 1000;
+      else if (
+        this.audio.ended ||
+        (Number.isFinite(this.audio.duration) &&
+          this.audio.currentTime >= this.audio.duration)
+      )
+        return;
+    }
+    if (this.stopAt === null) this.armIntensive();
+    try {
+      await this.audio.play();
+      this.tick();
+    } catch (e) {
+      this.release?.();
+      this.release = undefined;
+      this.restore();
+      this.update({
+        playing: false,
+        error: e instanceof Error ? e.message : "Tap Play to allow audio.",
+      });
+      throw e;
+    }
+  }
+  pause() {
+    this.audio.pause();
+    this.restore();
+    this.tick();
+  }
+  seek(ms: number) {
+    this.restore();
+    this.stopAt = null;
+    this.audio.setPlaybackBoundary?.(null);
+    this.update({ waiting: false });
+    this.audio.currentTime =
+      Math.max(0, Math.min(ms, this.state.durationMs || Infinity)) / 1000;
+    this.armIntensive();
+    this.tick();
+  }
+  setRate(rate: number) {
+    if (![0.5, 0.75, 1, 1.25, 1.5, 2].includes(rate)) return;
+    this.restoreRate = null;
+    this.audio.playbackRate = rate;
+    this.update({ rate });
+  }
+  setIntensive(enabled: boolean) {
+    this.stopAt = null;
+    this.audio.setPlaybackBoundary?.(null);
+    this.update({ intensive: enabled, waiting: false });
+    this.armIntensive();
+  }
+  async clip(startMs: number, endMs: number, slow = false) {
+    if (endMs <= startMs) return;
+    this.pause();
+    this.seek(startMs);
+    this.stopAt = endMs;
+    this.audio.setPlaybackBoundary?.(endMs);
+    this.waitingAfter = activeReadingIndex(this.sentences, startMs);
+    if (slow) {
+      this.restoreRate = this.state.rate;
+      this.audio.playbackRate = Math.max(0.25, this.state.rate / 2);
+    }
+    await this.play();
+  }
+  /** Start a selected passage and continue naturally into later passages.
+   * Sentence mode still arms its normal stop boundary through seek(). */
+  async playFromSentence(index: number) {
+    const sentence = this.sentences[index];
+    if (sentence?.startMs === undefined) return;
+    this.pause();
+    this.seek(sentence.startMs);
+    await this.play();
+  }
+  async replay(slow = false, previous = false) {
+    const time = this.audio.currentTime * 1000;
+    let i = this.state.waiting
+      ? this.waitingAfter
+      : activeReadingIndex(this.sentences, time);
+    if (i < 0) {
+      for (let n = 0; n < this.sentences.length; n++)
+        if ((this.sentences[n].startMs ?? Infinity) <= time) i = n;
+    }
+    if (previous) {
+      for (let n = i - 1; n >= 0; n--)
+        if (this.sentences[n].startMs !== undefined) {
+          i = n;
+          break;
+        }
+    }
+    if (i < 0) i = this.sentences.findIndex((s) => s.startMs !== undefined);
+    if (i < 0) {
+      this.seek(time - 10000);
+      await this.play();
+      return;
+    }
+    const s = this.sentences[i];
+    await this.clip(s.startMs!, s.endMs!, slow);
+  }
+  setSleep(minutes: number | null) {
+    const deadline =
+      minutes && minutes > 0 ? Date.now() + minutes * 60000 : null;
+    this.audio.setSleepDeadline?.(deadline);
+    this.update({ sleepUntil: deadline });
+  }
+  dispose() {
+    this.audio.setPlaybackBoundary?.(null);
+    this.audio.setSleepDeadline?.(null);
+    this.pause();
+    clearInterval(this.timer);
+    for (const [name, fn] of this.handlers)
+      this.audio.removeEventListener(name, fn);
+    this.release?.();
+    this.release = undefined;
+    this.listeners.clear();
+  }
+}

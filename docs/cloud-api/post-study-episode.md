@@ -1,0 +1,27 @@
+# POST /v2/study/episode
+
+Authenticated, read-only analysis for a user-selected synced recording. Reuses
+`savi-study` annotation, compound decomposition and synthesis with the cloud's
+account-scoped vocabulary buckets. No database migration, AI call, recording,
+encounter, learning action or transcript retention occurs. Request bodies must
+not be logged. This is library transcript processing, not ambient transcript
+sync; the player offers an explicit Load word tools action with disclosure.
+
+Body: `{episodeId, lang, lines: [{index, text}]}`. At most 10,000 unique line
+indexes, 16,000 bytes per line, 500,000 bytes total, and a 1,000-byte episode ID.
+Reject duplicate indexes and unsupported languages with 400; require account
+authentication (401 without it). The response echoes the supplied episode ID;
+it is not a filesystem path or authorization handle.
+
+Response: `{annotated: {lang, lines: [{index, tokens, flagLemmas}]}, synthesis}`.
+Token surfaces reproduce the source text exactly. Tokens include optional
+reading, lemma, knowledge bucket and raw compound parts. `flagLemmas` uses the
+same pre-compound analyzer identities and Known shield as desktop flagging.
+Synthesis matches the existing desktop report, including occurrence counts and
+source line indexes. Clients create immutable UUID actions only when the user
+explicitly flags a line; analysis itself never creates activity.
+
+Native hosts cache successful analysis within the authenticated account for
+offline viewing, and invalidate knowledge-dependent snapshots after learning
+writes. Live failures are shown with Retry; a missing deployment is not an empty
+or successful analysis. No audio is sent to this endpoint.
