@@ -12,6 +12,7 @@ import { generatedTile } from "../lib/showTile";
 import type { ShowSimulationDetail, ShowSimulationSummary } from "../lib/types";
 import type { SeasonTargets } from "../lib/targets";
 import RankHistogram from "./RankHistogram";
+import Icon from "./Icon";
 
 interface Props {
   sim: ShowSimulationSummary;
@@ -130,8 +131,9 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
               {sim.watchGlossed ? "glossed" : "unglossed"}
             </span>
             {sim.rating !== null && (
-              <span className="text-sm text-muted">
-                ★ {sim.rating.toFixed(1)}
+              <span className="inline-flex items-center gap-1 text-sm text-muted">
+                <Icon name="star" size={14} />
+                {sim.rating.toFixed(1)}
               </span>
             )}
           </span>
@@ -143,8 +145,9 @@ export default function SimulationRow({ sim, wpm, onDeleted, onRerun }: Props) {
               {Math.round(sim.wordsPerMinute)} wpm
             </span>
             {tooFast && (
-              <span className="text-xs text-danger" role="note">
-                ⚠ fast speech
+              <span className="inline-flex items-center gap-1 text-xs text-danger" role="note">
+                <Icon name="warning" size={14} />
+                fast speech
               </span>
             )}
           </span>

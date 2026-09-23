@@ -24,6 +24,7 @@ import type {
 } from "../lib/types";
 
 import TargetWordsPanel from "./TargetWordsPanel";
+import Icon from "./Icon";
 
 const SPEED_KEY = "savi.speed";
 const FURIGANA_KEY = "savi.furigana";
@@ -562,14 +563,14 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
         <h1 className="topbar-title">{sidecar?.title ?? episode.title}</h1>
         {daemonBacked && episode.takeCount > 1 && onTakes && (
           <button className="icon-btn takes-hdr" aria-label="Takes — choose which capture to keep" onClick={onTakes}>
-            ⧉
+            <Icon name="copies" />
           </button>
         )}
         {/* Synthesis is a daemon Level-2 projection — unavailable for a
             Drive-sourced episode (no local daemon to compute it). */}
         {daemonBacked && (
           <button className="icon-btn synthesis-btn" aria-label="Synthesis report" onClick={onSynthesis}>
-            📖
+            <Icon name="book" />
           </button>
         )}
       </header>
@@ -635,7 +636,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
               <span className="line-text">{renderLineText(line)}</span>
               {flagged.has(line.index) && (
                 <span className="line-flag" aria-label="Flagged">
-                  ⚑
+                  <Icon name="flag" size={16} />
                 </span>
               )}
             </div>
@@ -649,7 +650,7 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
             <div className="def-head">
               <span className="def-term">{definition.term}</span>
               <button className="icon-btn" aria-label="Close" onClick={() => setDefinition(null)}>
-                ✕
+                <Icon name="x" />
               </button>
             </div>
             {definition.loading && <p className="def-status">Looking up…</p>}
@@ -696,13 +697,13 @@ export default function PlayerView({ episode, onBack, onSynthesis, onTakes }: Pr
             {speed.toFixed(2).replace(/0$/, "")}×
           </button>
           <button className="ctl-btn" onClick={goPrev} aria-label="Previous line">
-            ⏮
+            <Icon name="skip-back" size={22} />
           </button>
           <button className="ctl-btn play-btn" onClick={togglePlay} aria-label={playing ? "Pause" : "Play"}>
-            {playing ? "❚❚" : "▶"}
+            <Icon name={playing ? "pause" : "play"} size={28} />
           </button>
           <button className="ctl-btn" onClick={goNext} aria-label="Next line">
-            ⏭
+            <Icon name="skip-forward" size={22} />
           </button>
           <span className="speed-btn spacer" aria-hidden="true" />
         </div>

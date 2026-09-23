@@ -3,6 +3,7 @@ import EpisodeDiscoveryPanel from './EpisodeDiscoveryPanel';
 import ReviewSentence from './ReviewSentence';
 import ReviewTargetPicker from './ReviewTargetPicker';
 import ReviewCardDetails, { CardDisplayOptions } from "./ReviewCardDetails";
+import Icon from "./Icon";
 import { readCardDisplay, saveCardDisplay } from "../lib/reviewCard";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { immersionLibrary } from "../lib/immersion";
@@ -532,7 +533,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
             </div>
 
             {hasReviewTiming(item) && <button className={`${primaryButton} w-full sm:w-fit`} disabled={audioState === "loading"} onClick={() => void play()} aria-keyshortcuts="s" title="Press S to replay this card’s audio">
-              {audioState === "loading" ? "Loading audio…" : audioState === "playing" ? "Pause audio" : "▶ Play episode audio"}
+              {audioState === "loading" ? "Loading audio…" : audioState === "playing" ? "Pause audio" : <><Icon name="play" size={14} className="mr-1.5" />Play episode audio</>}
               <kbd aria-hidden="true" className="review-shortcut ml-3 rounded border border-current/30 px-1.5 py-0.5 text-xs font-normal">S</kbd>
             </button>}
             {!hasReviewTiming(item) && <p className="text-sm text-muted">Untimed text · exact line replay is unavailable. Open the source to listen.</p>}
@@ -639,7 +640,7 @@ export default function WatchingReview({ onBack }: { onBack: () => void }) {
           </article>
         ) : (
           <div className="flex flex-col items-center gap-3 p-10 text-center">
-            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-accent-dim text-xl text-accent">✓</div>
+            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-accent-dim text-accent"><Icon name="check" size={24} /></div>
             <h2 className="text-xl font-semibold">
               Episode complete
             </h2>

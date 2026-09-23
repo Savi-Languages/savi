@@ -637,3 +637,142 @@ async fn engagement_rollup_decodes_on_real_postgres() {
 
     store.purge_user_events_and_projection(&user).await.unwrap();
 }
+
+/// The prefix clause behind `sessions_rolled_up_by_source_prefix` against
+/// real Postgres: only the matching groups come back (the stats read's
+/// padded import window must not re-transfer the whole rollup), the match is
+/// case-sensitive like the Rust reference, a source-less row never matches,
+/// and `None` keeps `sessions_rolled_up` exactly as it was.
+#[tokio::test]
+async fn rollup_source_prefix_filters_in_sql_on_real_postgres() {
+    let Some(store) = connect().await else {
+        eprintln!("DATABASE_URL unset — skipping rollup-prefix Postgres test");
+        return;
+    };
+    let user = format!("it-rollup-prefix-{}", uuid::Uuid::new_v4());
+    const T0: i64 = 1_753_189_200_000;
+    const BUCKET_MS: i64 = 900_000;
+
+    let session = |source: Option<&str>, at: i64, engaged: i64| {
+        let mut s = savi_core::engagement::EngagementSession::new(
+            savi_core::engagement::ActivityKind::Watch,
+            "ja",
+            engaged,
+            source.map(str::to_string),
+        );
+        s.started_at_ms = at;
+        s.ended_at_ms = at + engaged;
+        s
+    };
+
+    store
+        .ingest(
+            &user,
+            EventBatch {
+                sessions: vec![
+                    // Two imports of the same day in one bucket → one group.
+                    session(Some("import:netflix:70523:S1E1:2026-09-01:a"), T0, 300_000),
+                    session(Some("import:netflix:70523:S1E2:2026-09-01:b"), T0 + 60_000, 120_000),
+                    // Measured rows the prefix read must NOT transfer.
+                    session(Some("watch:ep1"), T0 + 120_000, 60_000),
+                    session(Some("ambient:com.spotify.client"), T0 + 180_000, 30_000),
+                    // Case matters, and a missing source never matches.
+                    session(Some("IMPORT:NETFLIX:70523:S1E3:2026-09-01:c"), T0 + 240_000, 10_000),
+                    session(None, T0 + 300_000, 5_000),
+                ],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    let imports = store
+        .sessions_rolled_up_by_source_prefix(&user, Some("ja"), T0, T0 + BUCKET_MS, BUCKET_MS, "import:netflix:")
+        .await
+        .unwrap();
+    assert_eq!(imports.len(), 2, "one group per import source, nothing else: {imports:?}");
+    assert!(imports.iter().all(|s| s.source.as_deref().unwrap().starts_with("import:netflix:")));
+    let total: i64 = imports.iter().map(|s| s.engaged_ms).sum();
+    assert_eq!(total, 420_000, "SUM over the import groups equals the raw import total");
+
+    let all = store
+        .sessions_rolled_up(&user, Some("ja"), T0, T0 + BUCKET_MS, BUCKET_MS)
+        .await
+        .unwrap();
+    assert_eq!(all.len(), 6, "the unfiltered rollup is untouched by the new clause: {all:?}");
+
+    store.purge_user_events_and_projection(&user).await.unwrap();
+}
+
+/// The SQL behind `deliberate_ambient_sessions` mirrors `is_deliberate_bundle`
+/// clause for clause (SV-49) — prefix match, case-insensitive bundle, the
+/// `maccatalyst.` unwrap — against real Postgres, so the two rules cannot
+/// drift apart unnoticed.
+#[tokio::test]
+async fn deliberate_ambient_filter_on_real_postgres() {
+    let Some(store) = connect().await else {
+        eprintln!("DATABASE_URL unset — skipping deliberate-ambient Postgres test");
+        return;
+    };
+    let user = format!("it-delib-{}", uuid::Uuid::new_v4());
+    const T0: i64 = 1_753_189_200_000;
+
+    let session = |id: &str, kind: savi_core::engagement::ActivityKind, source: &str, at: i64| {
+        let mut s = savi_core::engagement::EngagementSession::new(
+            kind,
+            "es",
+            60_000,
+            Some(source.to_string()),
+        );
+        s.id = format!("{user}-{id}");
+        s.started_at_ms = at;
+        s.ended_at_ms = at + 60_000;
+        s
+    };
+    use savi_core::engagement::ActivityKind::{Ambient, Watch};
+    store
+        .ingest(
+            &user,
+            EventBatch {
+                sessions: vec![
+                    session("hit", Ambient, "ambient:com.rosettastone.Learn", T0),
+                    session(
+                        "wrapped",
+                        Ambient,
+                        "ambient:maccatalyst.com.rosettastone.totale.companionhd",
+                        T0 + 60_000,
+                    ),
+                    session("cased", Ambient, "ambient:com.Rosettastone.Other", T0 + 120_000),
+                    session("noise", Ambient, "ambient:com.spotify.client", T0 + 180_000),
+                    session("watch", Watch, "watch:ep1", T0 + 240_000),
+                    // In the log but outside the asked window.
+                    session("late", Ambient, "ambient:com.rosettastone.Learn", T0 + 7_200_000),
+                ],
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    let bundles = vec!["com.rosettastone".to_string()];
+    let got = store
+        .deliberate_ambient_sessions(&user, Some("es"), T0 - 1, T0 + 3_600_000, &bundles)
+        .await
+        .unwrap();
+    let mut ids: Vec<String> = got.iter().map(|s| s.id.clone()).collect();
+    ids.sort_unstable();
+    let expect: Vec<String> =
+        ["cased", "hit", "wrapped"].iter().map(|id| format!("{user}-{id}")).collect();
+    assert_eq!(ids, expect, "exactly the named app's ambient rows, window-scoped");
+
+    assert!(
+        store
+            .deliberate_ambient_sessions(&user, Some("es"), T0 - 1, T0 + 3_600_000, &[])
+            .await
+            .unwrap()
+            .is_empty(),
+        "no named apps, no rows"
+    );
+
+    store.purge_user_events_and_projection(&user).await.unwrap();
+}
