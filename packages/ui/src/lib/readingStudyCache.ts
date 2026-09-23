@@ -71,14 +71,10 @@ export class ReadingStudyCache {
   translation(source: string, target: string, sentence: string) {
     return this.read<string>("translations", [source, target, sentence]);
   }
-  saveTranslation(
-    source: string,
-    target: string,
-    sentence: string,
-    value: string,
-  ) {
-    return value.trim()
-      ? this.save("translations", [source, target, sentence], value, 100)
-      : Promise.resolve(false);
+  saveTranslation(source: string, target: string, sentence: string, value: string) {
+    // A full episode commonly contains more than 100 complete subtitle
+    // thoughts. Keep several episodes' worth without allowing this device-only
+    // cache to grow without bound.
+    return value.trim() ? this.save("translations", [source, target, sentence], value, 500) : Promise.resolve(false);
   }
 }

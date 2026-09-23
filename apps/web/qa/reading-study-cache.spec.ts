@@ -1,68 +1,35 @@
 import { test, expect } from "@playwright/test";
 
-test(
-  "saved definitions and translations survive reload and unavailable " +
-    "services",
-  async ({ page }) => {
-    await page.goto("/qa/reading.html");
-    await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-    await page
-      .getByRole("button", { name: "雨 (あめ): look up", exact: true })
-      .click();
-    await expect(
-      page.getByText("Definition saved for offline use", { exact: true }),
-    ).toBeVisible();
-    await page
-      .getByRole("button", { name: "Translate sentence", exact: true })
-      .click();
-    await expect(
-      page.getByText("Translation saved on this device", { exact: true }),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("region", { name: "Sentence translation" }),
-    ).toContainText("The rain stopped.");
-    await page
-      .getByRole("button", { name: "Hide translation", exact: true })
-      .click();
-    await expect(
-      page.getByRole("region", { name: "Sentence translation" }),
-    ).toBeHidden();
-    await page.goto("/qa/reading.html?studyOffline=1");
-    await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
-    await page
-      .getByRole("button", { name: "雨 (あめ): look up", exact: true })
-      .click();
-    await expect(
-      page.getByText("Definition saved for offline use", { exact: true }),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("region", { name: "Sentence translation" }),
-    ).toContainText("The rain stopped.");
-    await page
-      .getByRole("button", { name: "Refresh definition", exact: true })
-      .click();
-    await expect(
-      page.getByText(
-        /Could not refresh. Your saved definition is still available./,
-      ),
-    ).toBeVisible();
-    await expect(
-      page.getByText("Definition saved for offline use", { exact: true }),
-    ).toBeVisible();
-    await page
-      .getByRole("button", { name: "Update translation", exact: true })
-      .click();
-    await expect(
-      page
-        .getByRole("alert")
-        .filter({ hasText: "Study services offline" })
-        .last(),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("region", { name: "Sentence translation" }),
-    ).toContainText("The rain stopped.");
-  },
-);
+test("saved definitions and translations survive reload and unavailable services", async ({ page }) => {
+  await page.goto("/qa/reading.html");
+  await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
+  await page.getByRole("button", { name: "Reader settings", exact: true }).click();
+  await page
+    .getByLabel("Show an English subtitle in the word dialog for this episode", {
+      exact: true,
+    })
+    .check();
+  await page
+    .getByRole("button", { name: "Close Reader settings", exact: true })
+    .click();
+  await page.getByRole("button", { name: "雨 (あめ): look up", exact: true }).click();
+  await expect(page.getByText("Definition saved for offline use", { exact: true })).toBeVisible();
+  await expect(page.getByText("Translation saved on this device", { exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Sentence translation" })).toContainText("The rain stopped.");
+  await page.getByRole("button", { name: "Hide translation", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Sentence translation" })).toBeHidden();
+  await page.goto("/qa/reading.html?studyOffline=1");
+  await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
+  await page.getByRole("button", { name: "雨 (あめ): look up", exact: true }).click();
+  await expect(page.getByText("Definition saved for offline use", { exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Sentence translation" })).toContainText("The rain stopped.");
+  await page.getByRole("button", { name: "Refresh definition", exact: true }).click();
+  await expect(page.getByText(/Could not refresh. Your saved definition is still available./)).toBeVisible();
+  await expect(page.getByText("Definition saved for offline use", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Update translation", exact: true }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Study services offline" }).last()).toBeVisible();
+  await expect(page.getByRole("region", { name: "Sentence translation" })).toContainText("The rain stopped.");
+});
 
 test(
   "word cards select precise original word audio and explain sentence " +
