@@ -171,7 +171,7 @@ public class PlaybackService extends Service {
    *  the library already knows when the engine cannot read one. */
   private void metadata() {
     long engine=player!=null&&ready?player.getDuration():C.TIME_UNSET;
-    long duration=engine!=C.TIME_UNSET&&engine>0?engine:catalogDurationMs;
+    long duration=PlaybackDuration.milliseconds(engine,catalogDurationMs);
     MediaMetadata.Builder meta=new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,title)
       .putString(MediaMetadata.METADATA_KEY_ARTIST,artist)
       .putLong(MediaMetadata.METADATA_KEY_DURATION,Math.max(0,duration));
@@ -345,7 +345,7 @@ public class PlaybackService extends Service {
             if(Double.isFinite(value)&&value>=0)clean.add((long)value);
           }
           lineStarts=clean.stream().distinct().sorted().mapToLong(Long::longValue).toArray();
-          metadata();updateNotification();
+          metadata();updateNotification();publish(null);
           break;
         case "next":navigate(true);break;
         case "previous":navigate(false);break;
@@ -389,7 +389,7 @@ public class PlaybackService extends Service {
     JSObject data = new JSObject();
     data.put("id", id);
     data.put("position", player != null && ready ? player.getCurrentPosition() / 1000d : 0);
-    data.put("duration", player != null && ready ? Math.max(0, player.getDuration()) / 1000d : 0);
+    data.put("duration", player != null && ready ? PlaybackDuration.milliseconds(player.getDuration(), catalogDurationMs) / 1000d : 0);
     data.put("playing", player != null && ready && player.isPlaying());
     data.put("ended", ended);
     data.put("ready", ready);
