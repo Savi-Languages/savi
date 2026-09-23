@@ -60,6 +60,12 @@ const SPEEDS = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5];
 /** Pause auto-scroll for this long after the user scrubs the transcript. */
 const USER_SCROLL_HOLD_MS = 3000;
 
+export function blocksPlayerShortcut(target: EventTarget | null) {
+  return target instanceof Element && Boolean(target.closest(
+    '.sleep-timer, input, select, textarea, [contenteditable]:not([contenteditable="false"])',
+  ));
+}
+
 function storedSpeed(): number {
   try {
     const v = parseFloat(localStorage.getItem(SPEED_KEY) ?? "1");
@@ -1241,8 +1247,7 @@ export default function PlayerView({
   // ── Keyboard navigation (desktop dev convenience) ──────────────────────
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || (e.target instanceof Element &&
-        e.target.closest("button, input, select, textarea, [contenteditable=true]"))) return;
+      if (e.defaultPrevented || blocksPlayerShortcut(e.target)) return;
       if (e.key === "ArrowLeft") {
         e.preventDefault();
         goPrev();
