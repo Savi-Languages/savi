@@ -114,6 +114,7 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
       showKey={owner.showKey}
       minimized={!ownerOnScreen}
       autoplay={owner.autoplay === true}
+      startMs={owner.startMs}
       withSidebar={routeEpisode === null}
       reviewActive={route.page === "review"}
       onBack={goBack}
@@ -155,8 +156,8 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
       showKey={previewEpisode.showKey}
       preview
       footerInset
-      onPlayRequest={() =>
-        setNowPlaying(previewEpisode.episode, previewEpisode.showKey, { autoplay: true })
+      onPlayRequest={(startMs) =>
+        setNowPlaying(previewEpisode.episode, previewEpisode.showKey, { autoplay: true, startMs })
       }
       onBack={goBack}
       onSynthesis={() =>

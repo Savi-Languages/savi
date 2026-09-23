@@ -68,4 +68,9 @@ describe("takeover autoplay flag", () => {
     expect(listener).toHaveBeenCalledTimes(2);
     un();
   });
+
+  it("carries the preview seek position into the new owner", () => {
+    setNowPlaying(ep("b"), "s", { autoplay: true, startMs: 42_250 });
+    expect(getNowPlaying()).toMatchObject({ autoplay: true, startMs: 42_250 });
+  });
 });

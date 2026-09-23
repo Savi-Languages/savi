@@ -30,6 +30,8 @@ export interface NowPlaying {
   /** Start playing as soon as the audio can — set by a takeover from preview,
    *  where the user already pressed ▶ once and must not have to again. */
   autoplay?: boolean;
+  /** Preview seek position to apply when ownership transfers. */
+  startMs?: number;
 }
 
 let current: NowPlaying | null = null;
@@ -44,16 +46,21 @@ function emit(): void {
 export function setNowPlaying(
   episode: LibraryEpisode,
   showKey?: string,
-  opts: { autoplay?: boolean } = {},
+  opts: { autoplay?: boolean; startMs?: number } = {},
 ): void {
   const autoplay = opts.autoplay === true;
+  const startMs = Number.isFinite(opts.startMs) ? Math.max(0, opts.startMs!) : undefined;
   if (current?.episode.id === episode.id) {
     // Same episode re-loaded: keep the object identity so the mounted player
     // is not needlessly remounted mid-playback. Only a real change emits.
-    if (current.showKey === showKey && current.autoplay === autoplay) return;
-    current = { episode: current.episode, showKey, autoplay };
+    if (
+      current.showKey === showKey &&
+      current.autoplay === autoplay &&
+      current.startMs === startMs
+    ) return;
+    current = { episode: current.episode, showKey, autoplay, startMs };
   } else {
-    current = { episode, showKey, autoplay };
+    current = { episode, showKey, autoplay, startMs };
   }
   emit();
 }

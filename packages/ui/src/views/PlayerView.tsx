@@ -99,10 +99,12 @@ interface Props {
    *  must never stop the one you are listening to. */
   preview?: boolean;
   /** Preview only: the user pressed ▶ — hand ownership over. */
-  onPlayRequest?(): void;
+  onPlayRequest?(startMs: number): void;
   /** Start playing as soon as the audio can (a takeover from preview — the
    *  press already happened, don't ask for another). */
   autoplay?: boolean;
+  /** Takeover only: seek the new owner to the preview's visible position. */
+  startMs?: number;
   /** Leave room under the controls for another episode's mini bar (a preview
    *  rendered while the owner plays). */
   footerInset?: boolean;
@@ -126,6 +128,7 @@ export default function PlayerView({
   preview = false,
   onPlayRequest,
   autoplay = false,
+  startMs,
   footerInset = false,
   withSidebar = false,
   onBack,
@@ -457,11 +460,13 @@ export default function PlayerView({
   // ── Controls ───────────────────────────────────────────────────────────
   const seekToMs = useCallback(
     (ms: number) => {
-      const audio = audioRef.current;
-      if (!audio) return;
       // Optimistic UI update regardless of readiness.
       setCurrentMs(ms);
       setActiveIndex(findActiveLineIndex(linesRef.current, ms));
+      const audio = audioRef.current;
+      // Preview owns no audio element, but its visible seek position still
+      // travels into the owner if the user presses play.
+      if (!audio) return;
       // Setting currentTime before metadata is loaded silently no-ops / clamps
       // in most browsers; defer the seek to onLoadedMetadata when not ready.
       if (audio.readyState >= 1 /* HAVE_METADATA */) {
@@ -484,23 +489,24 @@ export default function PlayerView({
     if (t !== null) seekToMs(t);
   }, [seekToMs]);
 
+  const playAudio = useCallback((audio: HTMLAudioElement) => {
+    void audio.play().catch((e: unknown) => {
+      const detail = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+      setError(`Playback failed — ${detail}`);
+    });
+  }, []);
+
   const togglePlay = useCallback(() => {
     if (preview) {
-      onPlayRequest?.();
+      onPlayRequest?.(currentMs);
       return;
     }
     const audio = audioRef.current;
     if (!audio) return;
     if (audio.paused)
-      void audio.play().catch((e: unknown) => {
-        // Surface the REAL failure — a DOMException name like
-        // NotSupportedError (source failed to load / codec) or
-        // NotAllowedError (autoplay policy) points straight at the cause.
-        const detail = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
-        setError(`Playback failed — ${detail}`);
-      });
+      playAudio(audio);
     else audio.pause();
-  }, [preview, onPlayRequest]);
+  }, [preview, onPlayRequest, currentMs, playAudio]);
 
   // Autoplay (a takeover from preview): the element usually isn't loaded yet
   // when the flag arrives, so onLoadedMetadata does the real start; this
@@ -509,9 +515,9 @@ export default function PlayerView({
     if (!autoplay) return;
     const audio = audioRef.current;
     if (audio && audio.readyState >= 1 && audio.paused) {
-      void audio.play().catch(() => {});
+      playAudio(audio);
     }
-  }, [autoplay]);
+  }, [autoplay, playAudio]);
 
   const cycleSpeed = () =>
     setSpeed((s) => SPEEDS[(SPEEDS.indexOf(s) + 1) % SPEEDS.length]);
@@ -580,7 +586,8 @@ export default function PlayerView({
       }),
     );
     navigator.mediaSession.setActionHandler("play", () => {
-      void audioRef.current?.play().catch(() => {});
+      const audio = audioRef.current;
+      if (audio) playAudio(audio);
     });
     navigator.mediaSession.setActionHandler("pause", () => audioRef.current?.pause());
     // NOTE: M3 plans to repurpose nexttrack as the earbud-tap "flag" gesture.
@@ -618,6 +625,7 @@ export default function PlayerView({
     goNext,
     seekToMs,
     updatePositionState,
+    playAudio,
   ]);
 
   // ── Auto-scroll to the active line ─────────────────────────────────────
@@ -753,6 +761,11 @@ export default function PlayerView({
             // A user seek that arrived before metadata was ready — apply it now.
             audio.currentTime = pendingSeekRef.current / 1000;
             pendingSeekRef.current = null;
+          } else if (startMs !== undefined) {
+            const target = Math.min(Math.max(0, startMs), durMs);
+            audio.currentTime = target / 1000;
+            setCurrentMs(target);
+            restoredRef.current = true;
           } else if (!restoredRef.current) {
             // Otherwise resume where this episode was left off (once per mount).
             restoredRef.current = true;
@@ -766,7 +779,7 @@ export default function PlayerView({
           if (autoplay && audio.paused) {
             // The takeover's ▶ press is the user gesture; a failure here is
             // the platform's autoplay policy, and the ▶ button still works.
-            void audio.play().catch(() => {});
+            playAudio(audio);
           }
         }}
         onDurationChange={(e) => {
