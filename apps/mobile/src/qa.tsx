@@ -375,13 +375,18 @@ const sampleFetch: typeof fetch = async (input, init) => {
   throw new Error(`Unexpected QA API call: ${init?.method ?? "GET"} ${path}`);
 };
 configureHostAudio({
-  audio: async () => {
+  audio: async (episode) => {
     if (new URLSearchParams(location.search).has("sleepTimerQA")) {
       const { sleepTimerFixture } = await import("./sleepTimerFixture");
       const url = URL.createObjectURL(sleepTimerFixture());
       return { url, revoke: () => URL.revokeObjectURL(url) };
     }
-    return { url: new URL("/qa-audio.m4a", location.href).href };
+    const url = new URL("/qa-audio.m4a", location.href);
+    // Keep the bytes synthetic but make each episode a distinct media source.
+    // The retained native player otherwise sees the same URL and cannot prove
+    // that left/right episode navigation reloads audio.
+    url.searchParams.set("episode", episode.id);
+    return { url: url.href };
   },
   sidecar: async (episode) => ({
     title: episode.title,
