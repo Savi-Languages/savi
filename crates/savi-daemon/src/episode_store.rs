@@ -360,14 +360,22 @@ impl EpisodeStore {
         };
         let mut updated = 0;
         for entry in entries.flatten() {
-            let path = entry.path();
-            let Ok(raw) = std::fs::read_to_string(path.join(RECORD_FILE)) else { continue };
-            let Ok(mut record) = serde_json::from_str::<EpisodeRecord>(&raw) else { continue };
+            let Ok(raw) = std::fs::read_to_string(entry.path().join(RECORD_FILE)) else { continue };
+            let Ok(record) = serde_json::from_str::<EpisodeRecord>(&raw) else { continue };
             if record.show_id.as_deref() != Some(show_id) || record.show.as_deref() == Some(show) {
                 continue;
             }
-            record.show = Some(show.to_string());
-            if (EpisodeStore { dir: path, record }).persist().is_ok() {
+            let capture_id = record.capture_id;
+            let lock = store_lock(&capture_id);
+            let _serialized = lock.lock();
+            let Ok(Some(mut store)) = EpisodeStore::open(library_dir, &capture_id) else { continue };
+            if store.record.show_id.as_deref() != Some(show_id)
+                || store.record.show.as_deref() == Some(show)
+            {
+                continue;
+            }
+            store.record.show = Some(show.to_string());
+            if store.persist().is_ok() {
                 updated += 1;
             }
         }
@@ -770,6 +778,20 @@ pub fn rebuild_deliverable(
 /// left it empty. Returns the library-relative paths actually removed.
 /// Missing pieces are skipped, not errors — the operation is idempotent.
 pub fn delete_episode_artifacts(
+    library_dir: &Path,
+    library_id: &str,
+) -> Result<Vec<String>, CaptureError> {
+    let discovered = EpisodeStore::find_by_library_id(library_dir, library_id)?;
+    let lock_key = discovered
+        .as_ref()
+        .map(|store| store.capture_id().to_string())
+        .unwrap_or_else(|| library_id.to_string());
+    let lock = store_lock(&lock_key);
+    let _serialized = lock.lock();
+    delete_episode_artifacts_unlocked(library_dir, library_id)
+}
+
+pub(crate) fn delete_episode_artifacts_unlocked(
     library_dir: &Path,
     library_id: &str,
 ) -> Result<Vec<String>, CaptureError> {

@@ -818,6 +818,8 @@ pub fn record_finish_failure(dir: &Path, why: &str) {
 /// the library, so it reads as log noise rather than what it is — the restart
 /// recording nothing at all.
 pub fn reclaim_working_dir(manager: &CaptureManager, capture_id: &str, dir: &Path) {
+    let lock = crate::episode_store::store_lock(capture_id);
+    let _serialized = lock.lock();
     if manager.is_active(capture_id) {
         return;
     }
@@ -1284,14 +1286,6 @@ pub fn finish_session(
         });
     }
 
-    // Stitch the session (replays deduped via first-listen-wins) into a single
-    // media-time-true take, encoded straight to AAC for compact storage.
-    let steps = plan_stitch(&timed)?;
-    let take_audio = session.dir.join("take.m4a");
-    stitch_to_wav(&steps, &take_audio)?;
-    let covered = merge_ranges(timed.iter().map(|s| (s.media_start(), s.media_end())).collect());
-    let covered_ms: i64 = covered.iter().map(|(start, end)| end - start).sum();
-
     // Append the take to the durable episode store (keyed by the STABLE
     // episode id, so a re-watch resumes the same store), then rebuild the
     // condensed deliverable from every enabled take.
@@ -1304,26 +1298,34 @@ pub fn finish_session(
     // Without the lock the two interleave and one of the takes is dropped from
     // `take_order`, orphaning its audio. See `episode_store::store_lock`.
     let lock = crate::episode_store::store_lock(&session.capture_id);
-    let _serialized = lock.lock();
-    let mut store = EpisodeStore::open_or_create(
-        library_dir,
-        &session.episode_id,
-        &session.capture_id,
-        session.show.clone(),
-        session.show_id.clone(),
-        session.title.clone(),
-        session.lang.clone(),
-        &format,
-    )?;
-    store.write_subtitles(&content, &format)?;
-    store.add_take(&take_audio, covered, now_ms())?;
+    let (output, library_id, steps, covered_ms) = {
+        let _serialized = lock.lock();
+        let steps = plan_stitch(&timed)?;
+        let take_audio = session.dir.join("take.m4a");
+        stitch_to_wav(&steps, &take_audio)?;
+        let covered = merge_ranges(timed.iter().map(|s| (s.media_start(), s.media_end())).collect());
+        let covered_ms: i64 = covered.iter().map(|(start, end)| end - start).sum();
+        let mut store = EpisodeStore::open_or_create(
+            library_dir,
+            &session.episode_id,
+            &session.capture_id,
+            session.show.clone(),
+            session.show_id.clone(),
+            session.title.clone(),
+            session.lang.clone(),
+            &format,
+        )?;
+        store.write_subtitles(&content, &format)?;
+        store.add_take(&take_audio, covered, now_ms())?;
+        let output = rebuild_deliverable(&store, library_dir)?;
+        (output, store.library_id().to_string(), steps, covered_ms)
+    };
     // This capture read the show's CURRENT display name — propagate it to the
     // show's other episodes so the library doesn't mix naming eras after a
     // profile-language switch.
     if let (Some(show_id), Some(show)) = (session.show_id.as_deref(), session.show.as_deref()) {
         EpisodeStore::refresh_show_name(library_dir, show_id, show);
     }
-    let output = rebuild_deliverable(&store, library_dir)?;
 
     // Distinct segments that contributed at least one clip to THIS take (a
     // fully-replaced take contributes none; a split take still counts once).
@@ -1338,7 +1340,7 @@ pub fn finish_session(
     Ok(FinishOutput {
         condense: output,
         segments_stitched,
-        library_id: store.library_id().to_string(),
+        library_id,
         covered_ms,
     })
 }

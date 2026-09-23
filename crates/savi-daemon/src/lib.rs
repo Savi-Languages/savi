@@ -1519,11 +1519,20 @@ async fn delete_episode(
     if !valid_id(&id) {
         return Err(ApiError::bad_request("invalid episode id"));
     }
-    let store = episode_store::EpisodeStore::find_by_library_id(&state.config.library_dir, &id)?;
-    if let Some(s) = &store {
-        if capture::CaptureManager::global(&state.config.library_dir).is_active(s.capture_id()) {
-            return Err(ApiError::conflict(format!("capture in progress for '{id}'")));
-        }
+    let library = state.config.library_dir.clone();
+    let deleted = tokio::task::spawn_blocking(move || -> Result<Vec<String>, ApiError> {
+        let discovered = episode_store::EpisodeStore::find_by_library_id(&library, &id)?;
+        let lock_key = discovered
+            .as_ref()
+            .map(|store| store.capture_id().to_string())
+            .unwrap_or_else(|| id.clone());
+        let lock = episode_store::store_lock(&lock_key);
+        let _serialized = lock.lock();
+        let store = episode_store::EpisodeStore::find_by_library_id(&library, &id)?;
+        if let Some(s) = &store {
+            if capture::CaptureManager::global(&library).is_active(s.capture_id()) {
+                return Err(ApiError::conflict(format!("capture in progress for '{id}'")));
+            }
         // A store holding a DISABLED take is not recoverable from the cloud.
         //
         // What syncs to Drive is the deliverable, rebuilt from the ENABLED
@@ -1542,20 +1551,22 @@ async fn delete_episode(
         //
         // `?force=true` remains the deliberate override, used by the user's own
         // delete button.
-        if !force && s.takes().map(|t| t.iter().any(|k| !k.enabled)).unwrap_or(false) {
-            return Err(ApiError::conflict(format!(
-                "'{id}' has a disabled take — deleting would discard a choice the cloud copy cannot express"
-            )));
+            if !force && s.takes().map(|t| t.iter().any(|k| !k.enabled)).unwrap_or(false) {
+                return Err(ApiError::conflict(format!(
+                    "'{id}' has a disabled take — deleting would discard a choice the cloud copy cannot express"
+                )));
+            }
         }
-    }
-    if store.is_none() && !state.sidecar_path(&id).exists() && !state.audio_path(&id).exists() {
-        return Err(ApiError::not_found(format!("episode '{id}' not found")));
-    }
-    let library = state.config.library_dir.clone();
-    let deleted =
-        tokio::task::spawn_blocking(move || episode_store::delete_episode_artifacts(&library, &id))
-            .await
-            .map_err(|e| ApiError::internal(format!("delete task: {e}")))??;
+        if store.is_none()
+            && !library.join(format!("{id}.sidecar.json")).exists()
+            && !library.join(format!("{id}.m4a")).exists()
+        {
+            return Err(ApiError::not_found(format!("episode '{id}' not found")));
+        }
+        episode_store::delete_episode_artifacts_unlocked(&library, &id).map_err(ApiError::from)
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("delete task: {e}")))??;
     Ok(Json(serde_json::json!({ "ok": true, "deleted": deleted })))
 }
 
@@ -1675,10 +1686,9 @@ async fn post_take_import(
     let created_at_ms = body.created_at_ms.unwrap_or_else(episode_store::now_ms);
     let source_md5 = body.source_md5.clone();
 
-    let mut store = store;
     let lock_key = store.capture_id().to_string();
-    let (take_id, covered) = tokio::task::spawn_blocking(
-        move || -> Result<(String, Vec<(i64, i64)>), capture::CaptureError> {
+    let imported = tokio::task::spawn_blocking(
+        move || -> Result<Option<(String, Vec<(i64, i64)>)>, capture::CaptureError> {
             // Appending the imported take and rebuilding is one read-modify-
             // write of the store, so it takes the store's lock like a finish
             // does — the 409 above only rules out a capture session that is
@@ -1686,6 +1696,16 @@ async fn post_take_import(
             // condense. See `episode_store::store_lock`.
             let lock = episode_store::store_lock(&lock_key);
             let _serialized = lock.lock();
+            let Some(mut store) = episode_store::EpisodeStore::open(&library, &lock_key)? else {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    format!("take store '{lock_key}' disappeared while importing"),
+                )
+                .into());
+            };
+            if store.has_import(&source_md5)? {
+                return Ok(None);
+            }
             let scratch = library.join(format!(".import-{}", uuid::Uuid::new_v4()));
             std::fs::create_dir_all(&scratch)?;
             let result = (|| {
@@ -1696,7 +1716,7 @@ async fn post_take_import(
                 let take_id =
                     store.add_imported_take(&take, covered.clone(), created_at_ms, &source_md5)?;
                 episode_store::rebuild_deliverable(&store, &library)?;
-                Ok((take_id, covered))
+                Ok(Some((take_id, covered)))
             })();
             let _ = std::fs::remove_dir_all(&scratch);
             result
@@ -1706,6 +1726,9 @@ async fn post_take_import(
     .map_err(|e| ApiError::internal(format!("import task: {e}")))?
     .map_err(ApiError::from)?;
 
+    let Some((take_id, covered)) = imported else {
+        return Ok(Json(serde_json::json!({ "ok": true, "alreadyImported": true })));
+    };
     let covered_ms: i64 = covered.iter().map(|(a, b)| b - a).sum();
     Ok(Json(serde_json::json!({
         "ok": true,
