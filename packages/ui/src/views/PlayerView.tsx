@@ -16,6 +16,7 @@ import { holdSelfAudio } from "../lib/selfAudio";
 import { markEpisodeOpen } from "../lib/openEpisodes";
 import { setCondensedPlayback, skipTarget, useCondensedPlayback } from "../lib/condensedPlayback";
 import { resumePositionMs } from "../lib/playbackPosition";
+import { SubtitlePlaybackBoundary } from "../lib/subtitlePlaybackBoundary";
 import { usePoster } from "../lib/usePoster";
 import { youtubeThumbnail } from "../lib/showTile";
 import { wordClass } from "../lib/annotation";
@@ -67,13 +68,30 @@ interface Props {
   episode: LibraryEpisode;
   /** Start immediately when this screen was reached by episode completion. */
   autoPlay?: boolean;
+  /** Keep the real player mounted but render its compact control above the app shell. */
+  minimized?: boolean;
+  /** The compact control clears the shell's mobile tab bar when present. */
+  withSidebar?: boolean;
   onBack(): void;
+  onExpand?(): void;
+  onDismiss?(): void;
   onSynthesis(): void;
   onTakes?(): void;
   onEnded?(): void;
 }
 
-export default function PlayerView({ episode, autoPlay = false, onBack, onSynthesis, onTakes, onEnded }: Props) {
+export default function PlayerView({
+  episode,
+  autoPlay = false,
+  minimized = false,
+  withSidebar = false,
+  onBack,
+  onExpand,
+  onDismiss,
+  onSynthesis,
+  onTakes,
+  onEnded,
+}: Props) {
   const [targetWords, setTargetWords] = useState<TargetWord[]>([]);
   const targetLemmas = new Set(targetWords.map(word => word.lemma));
   const [sidecar, setSidecar] = useState<Sidecar | null>(null);
@@ -112,6 +130,7 @@ export default function PlayerView({ episode, autoPlay = false, onBack, onSynthe
   const [definition, setDefinition] = useState<{
     term: string;
     sentence: string;
+    lineIndex: number;
     loading: boolean;
     entries: DictEntry[];
     metadata?: DictResponse["metadata"];
@@ -175,12 +194,20 @@ export default function PlayerView({ episode, autoPlay = false, onBack, onSynthe
   // Resume-at-position bookkeeping: whether we've already restored this mount,
   // and the wall-clock of the last throttled position save.
   const restoredRef = useRef(false);
+  const checkpointReadyRef = useRef(false);
+  const restoredTargetRef = useRef<number | null>(null);
   const lastSaveRef = useRef(0);
   // Playback clock + seek-readiness machine.
   const rafRef = useRef<number | null>(null);
   const sampleAtRef = useRef(0); // wall-clock of the last throttled currentMs update
   const pendingSeekRef = useRef<number | null>(null); // a seek requested before metadata loaded
   const autoStartedRef = useRef(false);
+  const subtitleBoundaryRef = useRef(new SubtitlePlaybackBoundary());
+
+  useEffect(() => () => {
+    const audio = audioRef.current;
+    if (audio) subtitleBoundaryRef.current.clear(audio);
+  }, [episode.id]);
 
   // The <audio> src resolves per source: a daemon URL, the SW-proxied Drive
   // URL, or (no SW) a blob URL that must be revoked on unmount.
@@ -286,6 +313,21 @@ export default function PlayerView({ episode, autoPlay = false, onBack, onSynthe
     // firing. Extra ticks are free — credit comes from the delta, not the count.
     engagement.sample();
     const tMs = audio.currentTime * 1000;
+    const restoredTarget = restoredTargetRef.current;
+    if (restoredTarget !== null && Math.abs(tMs - restoredTarget) >= 1000) {
+      // Some Chromium/WebKit media pipelines accept a seek at metadata time
+      // and then reset it to zero while the remaining headers settle. Keep the
+      // saved target visible and reapply it once the element is seekable.
+      setCurrentMs(restoredTarget);
+      if (audio.readyState >= 1) audio.currentTime = restoredTarget / 1000;
+      return;
+    }
+    const subtitleEnd = subtitleBoundaryRef.current.stopIfReached(audio);
+    if (subtitleEnd !== null) {
+      setCurrentMs(subtitleEnd);
+      updatePositionState();
+      return;
+    }
     // Play-time condensation: jump long non-dialogue stretches when the
     // toggle is on. Runs off the same sample loop as everything else, so it
     // also works in a backgrounded tab (timeupdate keeps firing while audio
@@ -308,7 +350,7 @@ export default function PlayerView({ episode, autoPlay = false, onBack, onSynthe
       sampleAtRef.current = now;
       setCurrentMs(tMs);
       updatePositionState();
-      if (now - lastSaveRef.current > 5000) {
+      if (checkpointReadyRef.current && now - lastSaveRef.current > 5000) {
         lastSaveRef.current = now;
         positions.save(episode.id, tMs);
       }
@@ -393,7 +435,9 @@ export default function PlayerView({ episode, autoPlay = false, onBack, onSynthe
   useEffect(() => {
     const persist = () => {
       const audio = audioRef.current;
-      if (audio && !audio.ended) positions.save(episode.id, audio.currentTime * 1000);
+      if (checkpointReadyRef.current && audio && !audio.ended) {
+        positions.save(episode.id, audio.currentTime * 1000);
+      }
     };
     const onVisibility = () => {
       if (document.visibilityState === "hidden") persist();
@@ -417,6 +461,7 @@ export default function PlayerView({ episode, autoPlay = false, onBack, onSynthe
     (ms: number) => {
       const audio = audioRef.current;
       if (!audio) return;
+      subtitleBoundaryRef.current.clear(audio);
       // Optimistic UI update regardless of readiness.
       setCurrentMs(ms);
       const index = findActiveLineIndex(linesRef.current, ms);
@@ -475,11 +520,27 @@ export default function PlayerView({ episode, autoPlay = false, onBack, onSynthe
     [seekToMs],
   );
 
+  const playSubtitleLine = useCallback(
+    (line: SidecarLine) => {
+      seekToMs(line.startMs);
+      const audio = audioRef.current;
+      if (!audio) return;
+      subtitleBoundaryRef.current.arm(audio, line.endMs);
+      void audio.play().catch((e: unknown) => {
+        subtitleBoundaryRef.current.clear(audio);
+        const detail = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+        setError(`Playback failed — ${detail}`);
+      });
+    },
+    [seekToMs],
+  );
+
   const cycleSpeed = () =>
     setSpeed((s) => SPEEDS[(SPEEDS.indexOf(s) + 1) % SPEEDS.length]);
 
   // ── Keyboard navigation (desktop dev convenience) ──────────────────────
   useEffect(() => {
+    if (minimized) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || (e.target instanceof Element &&
         e.target.closest("button, input, select, textarea, [contenteditable=true]"))) return;
@@ -496,7 +557,7 @@ export default function PlayerView({ episode, autoPlay = false, onBack, onSynthe
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [goPrev, goNext, togglePlay]);
+  }, [goPrev, goNext, togglePlay, minimized]);
 
   useEffect(()=>{
     setPlaybackMediaInfo(audioRef.current,{title:sidecar?.title??episode.title,artist:episode.show||undefined,artworkUrl,durationMs:episode.durationMs,lineStartsMs:(sidecar?.lines??[]).map(l=>l.startMs),episodeId:episode.id});
@@ -543,13 +604,28 @@ export default function PlayerView({ episode, autoPlay = false, onBack, onSynthe
 
   // ── Auto-scroll to the active line ─────────────────────────────────────
   useEffect(() => {
+    if (minimized) return;
     if (activeIndex < 0) return;
     if (Date.now() - userScrollAtRef.current < USER_SCROLL_HOLD_MS) return;
     scrollToLine(activeIndex);
-  }, [activeIndex, scrollToLine]);
+  }, [activeIndex, minimized, scrollToLine]);
+
+  // Re-expanding from the compact player recreates the transcript rows. Jump
+  // straight to the active thought after that paint rather than back to line 1.
+  useEffect(() => {
+    if (minimized || activeIndex < 0) return;
+    const frame = requestAnimationFrame(() => scrollToLine(activeIndex, "auto"));
+    return () => cancelAnimationFrame(frame);
+  }, [minimized]);
 
   const markUserScroll = () => {
     userScrollAtRef.current = Date.now();
+  };
+
+  const closeDefinition = () => {
+    const audio = audioRef.current;
+    if (audio) subtitleBoundaryRef.current.clear(audio);
+    setDefinition(null);
   };
 
   // Tap a content word → look up its definition (the lemma, or the surface for
@@ -560,7 +636,9 @@ export default function PlayerView({ episode, autoPlay = false, onBack, onSynthe
     }
     const term = token.lemma ?? token.text;
     const lang = episode.lang ?? sidecar!.lang;
-    setDefinition({ term, sentence: line.text, loading: true, entries: [] });
+    const audio = audioRef.current;
+    if (audio) subtitleBoundaryRef.current.arm(audio, line.endMs);
+    setDefinition({ term, sentence: line.text, lineIndex: line.index, loading: true, entries: [] });
     void (async () => {
       // Match Reading's useful offline-first behavior. The local JMdict pack
       // makes familiar Japanese definitions work on a train or weak network;
@@ -624,9 +702,197 @@ export default function PlayerView({ episode, autoPlay = false, onBack, onSynthe
 
   const transcriptGroups = useMemo(() => groupTranscriptLines(sidecar?.lines ?? []), [sidecar]);
 
+  // One playback element for both the full transcript and compact player.
+  // Keeping it at the same child position prevents React (and Android's
+  // foreground service bridge) from restarting audio when navigation changes.
+  const playbackElement = (
+    <PlaybackElement
+      ref={audioRef}
+      src={audioSrc ?? undefined}
+      keepAlive={hasNativePlayback()}
+      preload="metadata"
+      onError={() => {
+        const me = audioRef.current?.error;
+        const names = ["", "aborted", "network error", "decode error", "source not supported"];
+        setError(
+          `Audio failed to load — ${me ? (names[me.code] ?? `code ${me.code}`) : "unknown"}${
+            me?.message ? ` (${me.message})` : ""
+          }`,
+        );
+      }}
+      onTimeUpdate={(event) => {
+        const audio = event.currentTarget;
+        const restoredTarget = restoredTargetRef.current;
+        if (
+          restoredTarget !== null &&
+          Math.abs(audio.currentTime * 1000 - restoredTarget) < 1000
+        ) {
+          restoredTargetRef.current = null;
+          checkpointReadyRef.current = true;
+        }
+        const actuallyPlaying = !audio.paused && !audio.ended;
+        setPlaying((wasPlaying) =>
+          wasPlaying === actuallyPlaying ? wasPlaying : actuallyPlaying,
+        );
+        if (actuallyPlaying) {
+          startClock();
+          holdAudible();
+          if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing";
+        }
+        handleTimeUpdate();
+      }}
+      onPlay={() => {
+        setPlaying(true);
+        startClock();
+        holdAudible();
+        if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing";
+      }}
+      onPause={() => {
+        setPlaying(false);
+        stopClock();
+        releaseAudible();
+        sample();
+        if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
+        const audio = audioRef.current;
+        if (checkpointReadyRef.current && audio && !audio.ended) {
+          positions.save(episode.id, audio.currentTime * 1000);
+        }
+      }}
+      onEnded={() => {
+        setPlaying(false);
+        stopClock();
+        releaseAudible();
+        const audio = audioRef.current;
+        const subtitleEnd = audio
+          ? subtitleBoundaryRef.current.finishEnded(audio)
+          : null;
+        if (subtitleEnd !== null) {
+          setCurrentMs(subtitleEnd);
+          updatePositionState();
+          if (checkpointReadyRef.current) positions.save(episode.id, subtitleEnd);
+          if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
+          return;
+        }
+        if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "none";
+        trackerRef.current?.flush();
+        trackAnalyticsEvent({
+          event: "episode_playback_completed",
+          properties: { source: episode.source },
+        });
+        positions.clear(episode.id);
+        onEnded?.();
+      }}
+      onLoadedMetadata={(event) => {
+        const audio = event.currentTarget;
+        const reported = audio.duration * 1000;
+        const durMs =
+          Number.isFinite(reported) && reported > 0 ? reported : episode.durationMs;
+        setDurationMs(durMs);
+        audio.playbackRate = speed;
+        if (pendingSeekRef.current !== null) {
+          restoredRef.current = true;
+          restoredTargetRef.current = pendingSeekRef.current;
+          audio.currentTime = pendingSeekRef.current / 1000;
+          pendingSeekRef.current = null;
+        } else if (autoPlay && !autoStartedRef.current) {
+          restoredRef.current = true;
+          checkpointReadyRef.current = true;
+          autoStartedRef.current = true;
+          audio.currentTime = 0;
+          void audio.play().catch((error: unknown) => {
+            const detail = error instanceof Error
+              ? `${error.name}: ${error.message}`
+              : String(error);
+            setError(`Couldn't start the next episode — ${detail}`);
+          });
+        } else if (!restoredRef.current) {
+          restoredRef.current = true;
+          const target = resumePositionMs(positions.load(episode.id), durMs);
+          if (target > 0) {
+            restoredTargetRef.current = target;
+            audio.currentTime = target / 1000;
+            setCurrentMs(target);
+          } else {
+            checkpointReadyRef.current = true;
+          }
+        }
+        updatePositionState();
+      }}
+      onDurationChange={(event) => {
+        const seconds = event.currentTarget.duration;
+        if (Number.isFinite(seconds) && seconds > 0) {
+          setDurationMs(seconds * 1000);
+          updatePositionState();
+        }
+      }}
+    />
+  );
+
+  if (minimized) {
+    return (
+      <>
+        {playbackElement}
+        <div
+          className={
+            "fixed inset-x-2 z-40 md:bottom-3 md:right-3 " +
+            (withSidebar
+              ? "bottom-[calc(64px+env(safe-area-inset-bottom))] md:left-[15rem]"
+              : "bottom-[calc(8px+env(safe-area-inset-bottom))] md:left-2")
+          }
+        >
+          <div className="relative flex items-center gap-2 overflow-hidden rounded-card border border-border bg-surface/95 px-3 py-2 shadow-lg backdrop-blur">
+            <button
+              type="button"
+              onClick={onExpand}
+              className="flex min-w-0 flex-1 flex-col text-left"
+              aria-label="Open the player"
+            >
+              <span className="truncate text-sm font-medium">
+                {sidecar?.title ?? episode.title}
+              </span>
+              <span className="text-xs tabular-nums text-muted">
+                {formatDuration(currentMs)} / {formatDuration(durationMs)}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={togglePlay}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent text-accent-ink"
+              aria-label={playing ? "Pause" : "Play"}
+            >
+              <Icon name={playing ? "pause" : "play"} size={18} />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                audioRef.current?.pause();
+                onDismiss?.();
+              }}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted hover:bg-surface-2"
+              aria-label="Close the player"
+            >
+              <Icon name="x" size={18} />
+            </button>
+            <span
+              aria-hidden
+              className="absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-accent"
+              style={{
+                width: durationMs > 0
+                  ? `${Math.min(100, (currentMs / durationMs) * 100)}%`
+                  : 0,
+              }}
+            />
+          </div>
+        </div>
+      </>
+    );
+  }
+
   // ── Render ─────────────────────────────────────────────────────────────
   return (
-    <div className="screen">
+    <>
+      {playbackElement}
+      <div className="screen">
       <header className="topbar">
         <button className="icon-btn" aria-label="Back" onClick={onBack}>
           ‹
@@ -786,11 +1052,11 @@ export default function PlayerView({ episode, autoPlay = false, onBack, onSynthe
       )}
 
       {definition && (
-        <div className="def-backdrop" onClick={() => setDefinition(null)}>
+        <div className="def-backdrop" onClick={closeDefinition}>
           <div className="def-sheet" role="dialog" aria-modal="true" aria-label={`Definition of ${definition.term}`} onClick={(e) => e.stopPropagation()}>
             <div className="def-head">
               <span className="def-term">{definition.term}</span>
-              <button autoFocus className="icon-btn" aria-label="Close" onClick={() => setDefinition(null)}>
+              <button autoFocus className="icon-btn" aria-label="Close" onClick={closeDefinition}>
                 <Icon name="x" />
               </button>
             </div>
@@ -801,8 +1067,8 @@ export default function PlayerView({ episode, autoPlay = false, onBack, onSynthe
                 className="def-quote-play"
                 aria-label="Play this subtitle"
                 onClick={() => {
-                  const line = sidecar?.lines.find((candidate) => candidate.text === definition.sentence);
-                  if (line) playFromLine(line);
+                  const line = sidecar?.lines.find((candidate) => candidate.index === definition.lineIndex);
+                  if (line) playSubtitleLine(line);
                 }}
               >
                 <Icon name="play" size={20} />
@@ -879,116 +1145,7 @@ export default function PlayerView({ episode, autoPlay = false, onBack, onSynthe
         </div>
       </footer>
 
-      <PlaybackElement
-        ref={audioRef}
-        src={audioSrc ?? undefined}
-        keepAlive={hasNativePlayback()}
-        preload="metadata"
-        onError={() => {
-          // MediaError codes: 1 aborted, 2 network (auth/unreachable),
-          // 3 decode, 4 src-not-supported (load refused). Name the code so a
-          // playback bug report is diagnosable.
-          const me = audioRef.current?.error;
-          const names = ["", "aborted", "network error", "decode error", "source not supported"];
-          setError(
-            `Audio failed to load — ${me ? (names[me.code] ?? `code ${me.code}`) : "unknown"}${
-              me?.message ? ` (${me.message})` : ""
-            }`,
-          );
-        }}
-        onTimeUpdate={(event) => {
-          const audio = event.currentTarget;
-          // A native foreground service can keep sending clock updates after
-          // this view remounts, but its original `play` event belonged to the
-          // old view. Treat the authoritative native state on every tick as
-          // the source of truth for the visible control.
-          const actuallyPlaying = !audio.paused && !audio.ended;
-          setPlaying((wasPlaying) =>
-            wasPlaying === actuallyPlaying ? wasPlaying : actuallyPlaying,
-          );
-          if (actuallyPlaying) {
-            startClock();
-            holdAudible();
-            if ("mediaSession" in navigator)
-              navigator.mediaSession.playbackState = "playing";
-          }
-          handleTimeUpdate();
-        }}
-        onPlay={() => {
-          setPlaying(true);
-          startClock();
-          holdAudible();
-          if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing";
-        }}
-        onPause={() => {
-          setPlaying(false);
-          stopClock();
-          releaseAudible();
-          sample(); // capture the exact stop position
-          if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
-          const audio = audioRef.current;
-          if (audio && !audio.ended) positions.save(episode.id, audio.currentTime * 1000);
-        }}
-        onEnded={() => {
-          setPlaying(false);
-          stopClock();
-          releaseAudible();
-          if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "none";
-          trackerRef.current?.flush();
-          trackAnalyticsEvent({ event: "episode_playback_completed", properties: { source: episode.source } });
-          // Finished — next open should start fresh, not resume at the credits.
-          positions.clear(episode.id);
-          onEnded?.();
-        }}
-        onLoadedMetadata={(e) => {
-          const audio = e.currentTarget;
-          // An engine that cannot read the container's duration reports 0 —
-          // and 0 is finite, so it used to be taken at face value. That
-          // collapsed the seek bar to a 1 ms range (every drag restarted the
-          // episode) and made resume clamp to the start. Keep what the library
-          // already knows.
-          const reported = audio.duration * 1000;
-          const durMs =
-            Number.isFinite(reported) && reported > 0 ? reported : episode.durationMs;
-          setDurationMs(durMs);
-          // Some browsers reset the rate on load() — reapply (ondoku gotcha).
-          audio.playbackRate = speed;
-          if (pendingSeekRef.current !== null) {
-            // A user seek that arrived before metadata was ready — apply it now.
-            audio.currentTime = pendingSeekRef.current / 1000;
-            pendingSeekRef.current = null;
-          } else if (autoPlay && !autoStartedRef.current) {
-            // Reached from the previous episode: start this one at its
-            // beginning, never at a stale saved resume point.
-            autoStartedRef.current = true;
-            audio.currentTime = 0;
-            void audio.play().catch((e: unknown) => {
-              const detail = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
-              setError(`Couldn't start the next episode — ${detail}`);
-            });
-          } else if (!restoredRef.current) {
-            // Otherwise resume where this episode was left off (once per mount).
-            restoredRef.current = true;
-            const target = resumePositionMs(positions.load(episode.id), durMs);
-            if (target > 0) {
-              audio.currentTime = target / 1000;
-              setCurrentMs(target);
-            }
-          }
-          updatePositionState();
-        }}
-        onDurationChange={(e) => {
-          // An engine that cannot read the container's duration reports 0, not
-          // NaN — and 0 is finite. Taking it overwrote the catalog duration,
-          // which collapsed the seek bar to a 1 ms range, so every drag
-          // restarted the episode. Keep what the library already knows.
-          const seconds = e.currentTarget.duration;
-          if (Number.isFinite(seconds) && seconds > 0) {
-            setDurationMs(seconds * 1000);
-            updatePositionState();
-          }
-        }}
-      />
-    </div>
+      </div>
+    </>
   );
 }

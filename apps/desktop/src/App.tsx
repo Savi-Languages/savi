@@ -154,7 +154,14 @@ function SignedIn({ session, onSignOut }: { session: Session; onSignOut: () => v
     };
   }, []);
 
-  return <SaviApp onSignOut={onSignOut} openExternal={openExternal} />;
+  return (
+    <SaviApp
+      key={userId}
+      accountId={userId}
+      onSignOut={onSignOut}
+      openExternal={openExternal}
+    />
+  );
 }
 
 // The SAME shared <AuthGate> as apps/web — the desktop differs only in the

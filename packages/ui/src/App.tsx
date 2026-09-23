@@ -7,6 +7,7 @@ import { useAppLang } from "./lib/appLang";
 import { resetAudioSync } from "./lib/audioSyncSettings";
 import { drainSoon, drive } from "./lib/instances";
 import { goBack, isEpisodeView, navigate, resetRoute, useRoute } from "./lib/navigation";
+import { clearNowPlaying, setNowPlaying, useNowPlaying } from "./lib/nowPlaying";
 import AppShell from "./views/AppShell";
 import EpisodeList from "./views/EpisodeList";
 import MediaPage from "./views/MediaPage";
@@ -22,22 +23,25 @@ import SynthesisView from "./views/SynthesisView";
 import TakesView from "./views/TakesView";
 
 interface Props {
+  /** Stable Supabase user id used to isolate current audio on this device. */
+  accountId: string;
   mobileCapture?: import("react").ReactNode;
   mobile?: boolean;
-  /** Optional sign-out action, surfaced on the settings page (hosts pass it;
-   *  the standalone dev entry omits it). */
   onSignOut?(): void;
-  /** Open a URL in the system browser (Drive OAuth consent). Desktop passes the
-   *  Tauri opener; web omits it and the page falls back to window.open. */
   openExternal?(url: string): void;
 }
 
-export default function App({ onSignOut, openExternal, mobile, mobileCapture }: Props = {}) {
+export default function App({
+  accountId,
+  onSignOut,
+  openExternal,
+  mobile,
+  mobileCapture,
+}: Props) {
   const route = useRoute();
   const lang = useAppLang();
+  const persistedOwner = useNowPlaying(accountId);
 
-  // Drain anything queued from a previous offline session, and again
-  // whenever connectivity returns.
   useEffect(() => {
     drainSoon();
     const onOnline = () => drainSoon();
@@ -45,17 +49,11 @@ export default function App({ onSignOut, openExternal, mobile, mobileCapture }: 
     return () => window.removeEventListener("online", onOnline);
   }, []);
 
-  // Desktop-only in practice: daemonApi has no configured base URL on web.
-  // Read AnkiConnect locally, upload only a compact study-evidence snapshot,
-  // and retry after Anki or connectivity becomes available.
   useEffect(() => startAnkiKnowledgeSync(lang), [lang]);
 
-  // The roaming audio-sync setting is loaded by <AuthGate> right after it sets
-  // the auth token (loading here would race the token — see AuthGate). On
-  // unmount (sign-out) drop the in-memory Drive token, reset the cached
-  // setting, and return to the landing route so the next user doesn't open
-  // inside the previous one's episode. The cloud row survives, so signing back
-  // in restores the setting.
+  // The audio descriptor is account-scoped and deliberately survives this
+  // unmount. The player's own cleanup pauses it and saves the exact position;
+  // signing back into the same account restores the paused mini player.
   useEffect(() => {
     return () => {
       drive.clearToken();
@@ -65,69 +63,158 @@ export default function App({ onSignOut, openExternal, mobile, mobileCapture }: 
     };
   }, []);
 
-  // Episode drill-downs are full-bleed: they own the viewport, their own back
-  // affordance, and (for the player) a media session. Rendering them outside
-  // the shell is what lets these pre-SV-22 views stay untouched.
-  if (isEpisodeView(route)) {
-    const { episode, view, showKey, episodeQueue, autoPlay } = route;
-    const currentQueueIndex = episodeQueue?.findIndex((candidate) =>
-      candidate.id === episode.id && candidate.source === episode.source,
-    ) ?? -1;
-    const nextEpisode = currentQueueIndex >= 0 ? episodeQueue?.[currentQueueIndex + 1] : undefined;
-    return (
-      <div className="app">
-        {/* The player stays mounted underneath the synthesis overlay so audio
-            keeps playing while the report is open. */}
-        {(view === "player" || view === "synthesis") && (
-          <PlayerView
-            key={episode.id}
-            episode={episode}
-            autoPlay={autoPlay}
-            onBack={goBack}
-            onSynthesis={() => navigate({ page: "relisten", episode, view: "synthesis", showKey, episodeQueue })}
-            onTakes={() => navigate({ page: "relisten", episode, view: "takes", showKey, episodeQueue })}
-            onEnded={nextEpisode ? () => navigate({
-              page: "relisten", episode: nextEpisode, view: "player", showKey,
-              episodeQueue, autoPlay: true,
-            }) : undefined}
-          />
-        )}
-        {view === "synthesis" && <SynthesisView episode={episode} onBack={goBack} />}
-        {view === "takes" && <TakesView episode={episode} onBack={goBack} />}
-      </div>
-    );
-  }
+  const routeEpisode = isEpisodeView(route) ? route : null;
+  const routeWantsPlayer =
+    routeEpisode !== null &&
+    (routeEpisode.view === "player" || routeEpisode.view === "synthesis");
+  const routeOwner = routeWantsPlayer && routeEpisode
+    ? {
+        episode: routeEpisode.episode,
+        showKey: routeEpisode.showKey,
+        episodeQueue: routeEpisode.episodeQueue,
+        autoPlay: routeEpisode.autoPlay,
+      }
+    : null;
 
-  if (route.page === "reading" && route.bookId) return <ReaderView key={route.bookId} id={route.bookId} onBack={goBack} />;
+  // A player route replaces the current audio immediately. Everywhere else,
+  // including the landing page after a fresh launch, the durable owner wins.
+  const owner = routeOwner ?? persistedOwner;
+  useEffect(() => {
+    if (!routeOwner) return;
+    setNowPlaying(accountId, routeOwner.episode, {
+      showKey: routeOwner.showKey,
+      episodeQueue: routeOwner.episodeQueue,
+      autoPlay: routeOwner.autoPlay,
+    });
+  }, [
+    accountId,
+    routeOwner?.episode,
+    routeOwner?.showKey,
+    routeOwner?.episodeQueue,
+    routeOwner?.autoPlay,
+  ]);
+
+  const ownerOnScreen =
+    owner !== null &&
+    routeOwner !== null &&
+    routeOwner.episode.id === owner.episode.id &&
+    routeOwner.episode.source === owner.episode.source;
+  const fullBleed = routeEpisode !== null || (route.page === "reading" && Boolean(route.bookId));
+  const shellVisible = routeEpisode === null && !(route.page === "reading" && route.bookId);
+
+  const ownerQueueIndex = owner?.episodeQueue?.findIndex((candidate) =>
+    candidate.id === owner.episode.id && candidate.source === owner.episode.source,
+  ) ?? -1;
+  const nextEpisode = ownerQueueIndex >= 0
+    ? owner?.episodeQueue?.[ownerQueueIndex + 1]
+    : undefined;
+
+  const player = owner !== null && (
+    <PlayerView
+      key={`${owner.episode.source}:${owner.episode.id}`}
+      episode={owner.episode}
+      autoPlay={owner.autoPlay === true}
+      minimized={!ownerOnScreen}
+      withSidebar={shellVisible}
+      onBack={goBack}
+      onExpand={() =>
+        navigate({
+          page: "relisten",
+          episode: owner.episode,
+          view: "player",
+          showKey: owner.showKey,
+          episodeQueue: owner.episodeQueue,
+        })
+      }
+      onDismiss={() => clearNowPlaying(accountId)}
+      onSynthesis={() =>
+        navigate({
+          page: "relisten",
+          episode: owner.episode,
+          view: "synthesis",
+          showKey: owner.showKey,
+          episodeQueue: owner.episodeQueue,
+        })
+      }
+      onTakes={() =>
+        navigate({
+          page: "relisten",
+          episode: owner.episode,
+          view: "takes",
+          showKey: owner.showKey,
+          episodeQueue: owner.episodeQueue,
+        })
+      }
+      onEnded={nextEpisode ? () => {
+        const options = {
+          showKey: owner.showKey,
+          episodeQueue: owner.episodeQueue,
+          autoPlay: true,
+        };
+        setNowPlaying(accountId, nextEpisode, options);
+        if (ownerOnScreen) {
+          navigate({ page: "relisten", episode: nextEpisode, view: "player", ...options });
+        }
+      } : undefined}
+    />
+  );
 
   return (
-    // Remount the shell when its top-level destination changes. WKWebView can
-    // otherwise retain the previous button's painted selected state while the
-    // destination content has already changed.
-    <AppShell key={route.page} route={route}>
-      {route.page === "relisten" &&
-        ("showKey" in route ? (
-          <EpisodeList
-            showKey={route.showKey}
-            onBack={goBack}
-            onOpen={(episode, episodeQueue) =>
-              navigate({ page: "relisten", episode, view: "player", showKey: route.showKey, episodeQueue })
-            }
-            onOpenTakes={(episode) =>
-              navigate({ page: "relisten", episode, view: "takes", showKey: route.showKey })
-            }
-          />
-        ) : (
-          <RelistenPage onOpenShow={(showKey) => navigate({ page: "relisten", showKey })} />
-        ))}
+    <div
+      className={fullBleed ? "app" : undefined}
+      style={fullBleed ? undefined : { display: "contents" }}
+    >
+      {player}
 
-      {route.page === "reading" && (route.shows ? <ReadingShowsPage showKey={route.showKey} /> : <ReadingPage />)}
-      {route.page === "review" && <ReviewPage />}
-      {route.page === "media" && <MediaPage tab={route.tab ?? "shows"} />}
-      {route.page === "stats" && <StatsPage tab={route.tab ?? "time"} browse={route.browse} />}
-      {route.page === "settings" && (
-        <SettingsPage mobileCapture={mobileCapture} mobile={mobile} onSignOut={onSignOut} openExternal={openExternal} />
+      {routeEpisode?.view === "synthesis" && (
+        <SynthesisView episode={routeEpisode.episode} onBack={goBack} />
       )}
-    </AppShell>
+      {routeEpisode?.view === "takes" && (
+        <TakesView episode={routeEpisode.episode} onBack={goBack} />
+      )}
+      {route.page === "reading" && route.bookId && (
+        <ReaderView key={route.bookId} id={route.bookId} onBack={goBack} />
+      )}
+
+      {shellVisible && (
+        <AppShell key={route.page} route={route}>
+          {route.page === "relisten" &&
+            ("showKey" in route ? (
+              <EpisodeList
+                showKey={route.showKey}
+                onBack={goBack}
+                onOpen={(episode, episodeQueue) =>
+                  navigate({
+                    page: "relisten",
+                    episode,
+                    view: "player",
+                    showKey: route.showKey,
+                    episodeQueue,
+                  })
+                }
+                onOpenTakes={(episode) =>
+                  navigate({ page: "relisten", episode, view: "takes", showKey: route.showKey })
+                }
+              />
+            ) : (
+              <RelistenPage onOpenShow={(showKey) => navigate({ page: "relisten", showKey })} />
+            ))}
+
+          {route.page === "reading" &&
+            (route.shows ? <ReadingShowsPage showKey={route.showKey} /> : <ReadingPage />)}
+          {route.page === "review" && <ReviewPage />}
+          {route.page === "media" && <MediaPage tab={route.tab ?? "shows"} />}
+          {route.page === "stats" && <StatsPage tab={route.tab ?? "time"} browse={route.browse} />}
+          {route.page === "settings" && (
+            <SettingsPage
+              mobileCapture={mobileCapture}
+              mobile={mobile}
+              onSignOut={onSignOut}
+              openExternal={openExternal}
+            />
+          )}
+        </AppShell>
+      )}
+    </div>
   );
 }

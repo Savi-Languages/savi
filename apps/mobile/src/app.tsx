@@ -153,6 +153,7 @@ function AccountApp({
   return (<>
     <NativeAnkiImportDialog owner={owner}/>
     <SaviApp
+      accountId={owner}
       mobile
       mobileCapture={captureAvailable?<NativeCapturePanel key={owner} owner={owner}/>:undefined}
       onSignOut={signOut}
