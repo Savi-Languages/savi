@@ -29,7 +29,7 @@ authoritative record of provenance and of what was changed. This page is the
 | [`crates/savi-core/data/lemmatization-de.txt`](../crates/savi-core/data/LEMMATIZATION-DE-ATTRIBUTION.md) | German analyzer (form → lemma), 0.47.0 | **ODbL v1.0** | Attribution. **The file on disk stays verbatim**; German's noun capitalization is folded in memory at load, not written back — doing it on disk would make ours a *modified* database and trigger share-alike. |
 | [`crates/savi-core/data/frequency-fr.txt`](../crates/savi-core/data/FREQUENCY-FR-ATTRIBUTION.md) | Coverage bands; French lemma disambiguation, 0.47.0 | **CC BY-SA 4.0** | Attribution **and** share-alike — same adaptation as the Spanish list (top 20k lines, count column dropped), so the file carries CC BY-SA 4.0 itself. |
 | [`crates/savi-core/data/frequency-de.txt`](../crates/savi-core/data/FREQUENCY-DE-ATTRIBUTION.md) | Coverage bands; German lemma disambiguation, 0.47.0 | **CC BY-SA 4.0** | As above. |
-| [`crates/savi-core/data/frequency-ja.txt`](../crates/savi-core/data/FREQUENCY-JA-ATTRIBUTION.md) | Japanese coverage bands and word-value prior | **CC BY-SA 4.0** | The same top-20k/count-removed adaptation as the other FrequencyWords files. Runtime IPADIC filtering keeps the committed source order intact. |
+| [`crates/savi-core/data/frequency-ja.txt`](../crates/savi-core/data/FREQUENCY-JA-ATTRIBUTION.md) | Japanese coverage bands and word-value prior | **CC BY 2.5** | Attribution and an accurate modification notice. We preserve the Leeds source's 15,000 lemma rows and order, removing only metadata, rank and frequency columns. |
 | [`crates/savi-cloud/data/supersense-fr.tsv`](../crates/savi-cloud/data/SUPERSENSE-FR-ATTRIBUTION.md) | "Where your words come from" domains (French), 0.47.0 | **CeCILL-C** (WOLF, via OMW) + **WordNet 3.0 licence** (Princeton) | Attribution for both. **CeCILL-C is a new licence family here** — a French copyleft-for-components licence: modified versions of *the database* must stay CeCILL-C, but using it as an input to a separate work does not propagate. We do not modify it. |
 
 There is deliberately **no German supersense map**: German has no wordnet in
@@ -56,6 +56,12 @@ Savi includes the following third-party data:
   Modified: top 20,000 entries retained, frequency counts removed.
   This adaptation is distributed under CC BY-SA 4.0.
 
+• University of Leeds Internet Japanese Corpus frequency list — Serge Sharoff
+  https://web.archive.org/web/20230924010025id_/http://corpus.leeds.ac.uk/frqc/internet-jp.num
+  CC BY 2.5 — https://creativecommons.org/licenses/by/2.5/
+  Modified: metadata plus rank/frequency columns removed; all 15,000 lemma rows
+  retained in source order.
+
 • Multilingual Central Repository (MCR) Spanish WordNet, via the Open
   Multilingual Wordnet
   http://adimen.si.ehu.es/web/MCR/ — https://github.com/omwn/omw-data
@@ -76,10 +82,9 @@ Savi includes the following third-party data:
 ```
 
 The Lemmatization Lists entry covers three languages (Spanish, French, German)
-and FrequencyWords covers four (Spanish, French, German, Japanese) from the
-same upstream projects under the same licences, so one notice per project is
-enough — but the *modification* statement must stay accurate for every file it
-covers.
+and FrequencyWords covers those same three languages. Japanese frequency data
+has a separate Leeds notice and licence. One notice per project is enough, but
+the *modification* statement must stay accurate for every file it covers.
 
 ## Notes for whoever ships this
 
@@ -109,7 +114,8 @@ covers.
 - **Adding a language adds obligations.** French and German (0.47.0) each added
   a lemma table and a frequency list; French added a supersense map under a
   licence family — CeCILL-C — that no other file here uses. Japanese frequency
-  support adds a fourth FrequencyWords adaptation and its own attribution file.
+  support adds a separately licensed Leeds lemma list and its own attribution
+  file.
 - **Case folding belongs in the loader, not in the file.** German's form→lemma
   table capitalizes every noun, which the analyzer must fold to look anything
   up. Folding it on disk would make our copy a modified ODbL database and wake

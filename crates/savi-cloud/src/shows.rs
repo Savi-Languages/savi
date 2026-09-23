@@ -1416,15 +1416,22 @@ pub async fn get_simulation(
     AuthUser(user): AuthUser,
     Path(id): Path<String>,
 ) -> ApiResult<Json<SimulationDetail>> {
-    let Some((row, genres, gains)) = state.store.simulation_get(&user, &id).await? else {
+    let Some((row, genres, mut gains)) = state.store.simulation_get(&user, &id).await? else {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "no such simulation"));
     };
-    let distribution_available = state
+    let bands = state
         .analyzers
         .get(&row.lang)
-        .and_then(|analyzer| crate::frequency::bands_for(&row.lang, analyzer.as_ref()))
-        .is_some();
-    Ok(Json(detail_dto(row, genres, &gains, distribution_available)))
+        .and_then(|analyzer| crate::frequency::bands_for(&row.lang, analyzer.as_ref()));
+    // Band data is derived from the current vendored list. Recompute it from
+    // the stored lemma so rows created before a language gained frequency data
+    // (or before a list correction) do not render every gain as off-list.
+    if let Some(bands) = bands {
+        for gain in &mut gains {
+            gain.band = bands.band_of(&gain.lemma).map(|band| band as i32);
+        }
+    }
+    Ok(Json(detail_dto(row, genres, &gains, bands.is_some())))
 }
 
 /// `DELETE /v2/shows/simulations/{id}` — remove one watchlist row (children

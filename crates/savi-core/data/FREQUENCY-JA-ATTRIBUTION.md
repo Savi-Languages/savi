@@ -1,47 +1,51 @@
 # frequency-ja.txt — attribution
 
-Japanese word-frequency order (one surface form per line, most frequent first),
-derived from:
+Japanese lemma-frequency order (one dictionary-form lemma per line, most
+frequent first), derived from the **University of Leeds Internet Japanese
+Corpus** frequency list compiled by Serge Sharoff:
 
-- **FrequencyWords** by Hermit Dave,
-  https://github.com/hermitdave/FrequencyWords —
-  `content/2018/ja/ja_full.txt` at commit
-  `bd9e23103f0a7f89b4c604ecf8638e6f62ee0211`
-- Built from the **OpenSubtitles 2018** corpus
-  (http://opus.nlpl.eu/OpenSubtitles2018.php)
-- **Licence: Creative Commons Attribution-ShareAlike 4.0 International
-  (CC BY-SA 4.0)** (https://creativecommons.org/licenses/by-sa/4.0/) —
-  attribution required; share-alike applies to redistributed adaptations.
+- Archived source:
+  https://web.archive.org/web/20230924010025id_/http://corpus.leeds.ac.uk/frqc/internet-jp.num
+- Source index and format notes:
+  https://web.archive.org/web/20230924010025id_/http://corpus.leeds.ac.uk/list.html
+- Corpus size: 253,071,774 tokens
+- Tokenization, lemmatization and POS tagging: ChaSen
+- Citation: Serge Sharoff (2006), “Creating General-Purpose Corpora Using
+  Automated Search Engine Queries,” in *WaCky! Working Papers on the Web as
+  Corpus*.
+- Licence: **Creative Commons Attribution 2.5 (CC BY 2.5)**,
+  https://creativecommons.org/licenses/by/2.5/
 
 ## What was changed
 
-The upstream file is `<word> <count>` pairs. Ours keeps the **top 20,000 lines
-in their original order** and drops the count column. No word was reordered,
-added or edited. As an adaptation of a CC BY-SA 4.0 database, this file carries
-the same licence.
+The archived source has four metadata lines followed by 15,000 rows in the
+format `<rank> <instances-per-million> <lemma>`. Savi removes the four metadata
+lines and the first two columns, preserving all 15,000 lemma rows in their
+original order. No lemma was filtered, reordered, added or edited.
 
-The committed file's SHA-256 is
-`dbb79abdd591690b1a779a8533fd8dcbf557760f64f116069a91fa7255a05d8f`.
+The archived source file's SHA-256 is
+`d2911d7a3297b0a57893cb796cd15f3d8a2cea5208ed222b9f9fa6f14fed055b`.
+The committed transformed file's SHA-256 is
+`a13a4a582b5da1b0281575dd9ad54f6dedcc6af30446c8d6ad9210a8d69423bf`.
 
 ## Japanese tokenization boundary
 
-This is the upstream `ja_full` list, not its `ja_ignored` list. It intentionally
-preserves the source ranks, including punctuation and function-word entries.
-At runtime Savi runs every line through the same IPADIC-backed analyzer used
-for learner encounters. Punctuation, particles, auxiliaries, pronouns, proper
-nouns and other non-reportable tokens therefore never enter the denominator.
-Several surface forms can collapse onto one dictionary lemma; that lemma keeps
-its earliest band.
+The source is lemma-ranked rather than a list of subtitle surface fragments.
+That matches Savi's IPADIC analyzer output for learner encounters: common verbs
+such as `言う`, `思う`, `見る`, `する`, `食べる` and `行く` have direct ranks.
+At runtime Savi still passes every line through the same reportability policy
+used for encounters. Particles, auxiliaries, symbols, pronouns, proper nouns and
+other non-reportable entries do not enter coverage denominators. If an entry
+produces more than one reportable lemma, each keeps that source band; a lemma
+seen again later keeps its earliest band.
 
-OpenSubtitles data has a noisy rare-word tail, as every subtitle corpus does.
-Savi reports the real post-filter band sizes and does not relabel the list as a
-JLPT vocabulary syllabus. JLPT level remains a separate, useful property; it
-does not answer this chart's question: how much of common televised dialogue
-the learner has met.
+This is a large web corpus, not a subtitle corpus or JLPT syllabus. Its register
+mix can differ from an individual learner's shows, which is why the static rank
+is a prior and the learner's own exposure history is allowed to override it.
 
 ## Who reads it
 
-- `savi-cloud`'s `frequency.rs` builds the Stats coverage bands by reducing the
+- `savi-cloud`'s `frequency.rs` builds Stats coverage bands by filtering the
   list through the Japanese analyzer once per process.
-- `savi-core`'s `WordValue` uses raw rank as its prior until the learner's own
-  exposure history becomes stronger evidence.
+- `savi-core`'s `WordValue` uses raw lemma rank as its prior until the learner's
+  own exposure history becomes stronger evidence.

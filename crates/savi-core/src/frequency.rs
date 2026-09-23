@@ -14,11 +14,12 @@
 //!
 //! ## Ranks, not counts
 //!
-//! One surface form per line, most frequent first; a form's rank is its line
-//! index. Counts were dropped upstream-side (see the attribution files) — every
-//! consumer so far needs only the order.
+//! One entry per line, most frequent first; an entry's rank is its line index.
+//! Counts were dropped upstream-side (see the attribution files) — every
+//! consumer so far needs only the order. Spanish, French and German entries are
+//! surface forms. Japanese entries are already ChaSen dictionary-form lemmas.
 //!
-//! ## These are lists of SURFACE FORMS
+//! ## Spanish, French and German are lists of SURFACE FORMS
 //!
 //! Not lemmas. `pasa` (a conjugation) outranks `pasar` (its infinitive),
 //! because people write the conjugation more often. Any caller estimating how
@@ -33,8 +34,8 @@
 //! matters most for German, whose form→lemma table capitalizes every noun and
 //! is therefore case-folded at load: both sides have to meet on the same keys,
 //! or the disambiguator would score every German noun as off-list. Japanese
-//! preserves its source forms and is reduced through IPADIC at runtime. See
-//! the per-language `data/FREQUENCY-*-ATTRIBUTION.md` files.
+//! keeps the source's Japanese lemma spellings and is filtered through IPADIC
+//! at runtime. See the per-language `data/FREQUENCY-*-ATTRIBUTION.md` files.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -66,7 +67,7 @@ pub fn len(lang: &str) -> Option<usize> {
     ranks(lang).map(HashMap::len)
 }
 
-/// surface form → rank (0 = most frequent). `None` for anything off-list, which
+/// entry → rank (0 = most frequent). `None` for anything off-list, which
 /// is the common case: each list is the top ~20k of a subtitle corpus, so a
 /// proper noun, a typo, or a genuinely rare word simply isn't in it. Also
 /// `None` for a language with no shipped list at all — callers that need to
@@ -135,18 +136,23 @@ mod tests {
     }
 
     #[test]
-    fn japanese_ships_subtitle_frequency_ranks() {
+    fn japanese_ships_lemma_frequency_ranks() {
         assert!(list_for("ja").is_some());
-        assert!(rank("ja", "何").expect("何") < rank("ja", "取経").expect("取経"));
-        assert_eq!(len("ja"), Some(20_000));
+        for common in ["言う", "思う", "見る", "する", "食べる", "行く"] {
+            let common_rank = rank("ja", common).unwrap_or_else(|| panic!("{common} must be ranked"));
+            let rare_rank = rank("ja", "畜産").expect("畜産 must be ranked");
+            assert!(common_rank < rare_rank, "{common} ({common_rank}) must outrank 畜産 ({rare_rank})");
+        }
     }
 
     #[test]
     fn the_lists_are_the_expected_size() {
-        for lang in ["es", "fr", "de", "ja"] {
+        for lang in ["es", "fr", "de"] {
             let n = len(lang).expect("shipped list");
             assert!((19_000..=20_000).contains(&n), "{lang}: expected ~20k entries, got {n}");
         }
+        let ja = len("ja").expect("shipped Japanese list");
+        assert!((14_000..=15_000).contains(&ja), "ja: expected ~15k entries, got {ja}");
     }
 
     #[test]

@@ -242,7 +242,7 @@ async fn japanese_rules_have_dictionary_glosses_and_frequency_bands() {
         .unwrap();
     assert!(word["gloss"].as_str().is_some_and(|s| !s.is_empty()));
     assert!(word["reading"].as_str().is_some_and(|s| !s.is_empty()));
-    assert_eq!(word["band"], 1, "common 手術 should use Japanese band 1");
+    assert_eq!(word["band"], 3, "ranked 手術 should use its Japanese frequency band");
 }
 
 #[tokio::test]

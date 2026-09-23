@@ -23,7 +23,10 @@ PRIMARY KEY `(simulation_id, lemma)`.
 
 ## Semantics
 
-- Band and supersense are stamped **at simulation time** with the then-current data — consistent with the stored metrics, which are also a snapshot. A re-run re-tags.
+- Band and supersense are stamped **at simulation time**. On detail reads, band
+  is re-derived from the stored lemma and current frequency list so simulations
+  created before a language gained bands (or before a list correction) remain
+  coherent without rewriting historical rows. Supersense remains a snapshot.
 - The gain predicate and the counterfactual subtraction are specified in [`../show-simulation.md`](../show-simulation.md).
 
 ## Related

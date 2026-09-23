@@ -890,7 +890,8 @@ async fn japanese_distribution_uses_real_frequency_bands() {
     let bands = body["bands"].as_array().expect("bands array");
     assert!(!bands.is_empty(), "Japanese ships a frequency list");
     assert!(bands[0]["total"].as_u64().unwrap_or_default() > 0);
-    assert_eq!(bands[0]["new"], 1, "the tracked Japanese lemma lands in band 1");
+    let banded_new: u64 = bands.iter().map(|band| band["new"].as_u64().unwrap_or_default()).sum();
+    assert_eq!(banded_new, 1, "the tracked Japanese lemma lands in a real frequency band");
     assert_eq!(body["offList"]["new"], 0);
 }
 

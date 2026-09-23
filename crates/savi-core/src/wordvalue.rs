@@ -293,10 +293,10 @@ mod tests {
     #[test]
     fn japanese_frequency_prior_prefers_common_vocabulary() {
         let v = WordValue::from_counts("ja", HashMap::new(), DEFAULT_PRIOR_STRENGTH);
-        assert!(
-            v.rate("仕事") > v.rate("畜産"),
-            "Japanese frequency should prefer common 仕事 over rare 畜産"
-        );
+        for common in ["言う", "思う", "見る", "する", "食べる", "行く"] {
+            assert!(v.rate(common) > v.rate("畜産"),
+                "Japanese frequency should prefer common {common} over rare 畜産");
+        }
     }
 
     #[test]
