@@ -397,7 +397,7 @@ async fn simulate_rerun_replaces_the_previous_row() {
 }
 
 #[tokio::test]
-async fn simulate_japanese_serves_core_metrics_without_distribution() {
+async fn simulate_japanese_serves_frequency_distribution_with_core_metrics() {
     let app = app();
     let body = json!({
         "lang": "ja", "tmdbId": 12345, "seasonNumber": 2,
@@ -411,8 +411,12 @@ async fn simulate_japanese_serves_core_metrics_without_distribution() {
     });
     let (status, detail) = send(&app, req("POST", "/v2/shows/simulate", "leon", Some(body))).await;
     assert_eq!(status, StatusCode::OK, "body: {detail}");
-    assert_eq!(detail["distributionAvailable"], false, "no JA frequency bands: {detail}");
-    assert_eq!(detail["gainBands"], json!([]));
+    assert_eq!(detail["distributionAvailable"], true, "Japanese has frequency bands: {detail}");
+    assert_eq!(
+        detail["gainBands"],
+        json!([]),
+        "zero matured gains means there is nothing to place in a band"
+    );
     assert_eq!(
         detail["gainedCount"], 0,
         "with zero reviews the settle period cannot mature the seeded words"

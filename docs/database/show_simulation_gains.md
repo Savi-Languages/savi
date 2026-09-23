@@ -16,7 +16,7 @@
 | `simulation_id` | TEXT | no | `REFERENCES show_simulations(id) ON DELETE CASCADE`. |
 | `lemma` | TEXT | no | Analyzer lemma. |
 | `end_stability_days` | DOUBLE PRECISION | no | Governing (lowest presentable) comprehension-sense stability at the end of the combined run — how firmly the word lands. |
-| `band` | INT | yes | 1-based frequency band (1000-lemma bands, `frequency::bands_for`). NULL = off-list, **or** a language with no frequency data (Japanese). |
+| `band` | INT | yes | 1-based frequency band (1000-rank bands, `frequency::bands_for`). NULL = off-list, or a language with no frequency data. |
 | `supersense` | TEXT | yes | WordNet lexicographer domain (`noun.food`). NULL = unmapped or no supersense data for the language. |
 
 PRIMARY KEY `(simulation_id, lemma)`.

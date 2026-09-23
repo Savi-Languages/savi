@@ -40,7 +40,7 @@ pub const DEFAULT_PRIOR_STRENGTH: f64 = 10_000.0;
 /// **`c_w` counts distinct exposure DAYS, not raw occurrences.** One episode
 /// saying a character's name forty times is one day of evidence, not forty —
 /// the standard document-frequency correction. It is also the only guard
-/// against sample skew for a language with no frequency list (Japanese), where
+/// against sample skew for a language with no frequency list, where
 /// the prior is flat and carries no information: day-counting alone halves the
 /// slots such junk captures.
 pub struct WordValue {
@@ -107,8 +107,8 @@ impl WordValue {
     ///
     /// The flat case is not a special path — it is the same formula with an
     /// uninformative prior, so the posterior degenerates to a Lidstone-smoothed
-    /// empirical rate. Japanese therefore works on day one; it is simply
-    /// uninformed until enough material accumulates.
+    /// empirical rate. Unsupported languages therefore work on day one; they
+    /// are simply uninformed until enough material accumulates.
     fn prior(&self, lemma: &str) -> f64 {
         if self.list_len < 1.0 || self.harmonic <= 0.0 {
             // No list: uniform over everything we have ever seen, floored so a
@@ -279,15 +279,24 @@ mod tests {
 
     #[test]
     fn a_language_with_no_list_still_produces_rates() {
-        // Japanese has no frequency list. The formula must degenerate, not
-        // divide by zero or return nothing.
+        // An unsupported language must degenerate, not divide by zero or
+        // return nothing.
         let mut aggs = HashMap::new();
         aggs.insert("猫".to_string(), agg(&[1, 2, 3]));
         aggs.insert("犬".to_string(), agg(&[1]));
-        let v = WordValue::from_aggregates("ja", &aggs, 10.0);
+        let v = WordValue::from_aggregates("xx", &aggs, 10.0);
         assert!(v.rate("猫") > 0.0 && v.rate("猫").is_finite());
         assert!(v.rate("猫") > v.rate("犬"), "own data must still discriminate");
         assert!(v.rate("未知").is_finite(), "an unseen lemma must not be NaN");
+    }
+
+    #[test]
+    fn japanese_frequency_prior_prefers_common_vocabulary() {
+        let v = WordValue::from_counts("ja", HashMap::new(), DEFAULT_PRIOR_STRENGTH);
+        assert!(
+            v.rate("仕事") > v.rate("畜産"),
+            "Japanese frequency should prefer common 仕事 over rare 畜産"
+        );
     }
 
     #[test]

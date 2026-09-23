@@ -27,12 +27,14 @@
 //! is the worked example, and getting this backwards is precisely what made an
 //! early draft of the disambiguator lemmatize `pasa` to the raisin.
 //!
-//! ## Lowercase, on every list
+//! ## Case conventions
 //!
-//! Upstream lowercases before counting. That matters most for German, whose
-//! form→lemma table capitalizes every noun and is therefore case-folded at
-//! load: both sides have to meet on the same keys, or the disambiguator would
-//! score every German noun as off-list. See `data/FREQUENCY-DE-ATTRIBUTION.md`.
+//! Upstream lowercases the alphabetic-language lists before counting. That
+//! matters most for German, whose form→lemma table capitalizes every noun and
+//! is therefore case-folded at load: both sides have to meet on the same keys,
+//! or the disambiguator would score every German noun as off-list. Japanese
+//! preserves its source forms and is reduced through IPADIC at runtime. See
+//! the per-language `data/FREQUENCY-*-ATTRIBUTION.md` files.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -42,6 +44,7 @@ use std::sync::OnceLock;
 pub const ES_FREQUENCY: &str = include_str!("../data/frequency-es.txt");
 pub const FR_FREQUENCY: &str = include_str!("../data/frequency-fr.txt");
 pub const DE_FREQUENCY: &str = include_str!("../data/frequency-de.txt");
+pub const JA_FREQUENCY: &str = include_str!("../data/frequency-ja.txt");
 
 /// The raw rank list for `lang`, or `None` where none is shipped.
 ///
@@ -52,6 +55,7 @@ pub fn list_for(lang: &str) -> Option<&'static str> {
         "es" => Some(ES_FREQUENCY),
         "fr" => Some(FR_FREQUENCY),
         "de" => Some(DE_FREQUENCY),
+        "ja" => Some(JA_FREQUENCY),
         _ => None,
     }
 }
@@ -77,10 +81,12 @@ fn ranks(lang: &str) -> Option<&'static HashMap<&'static str, u32>> {
     static ES: OnceLock<HashMap<&'static str, u32>> = OnceLock::new();
     static FR: OnceLock<HashMap<&'static str, u32>> = OnceLock::new();
     static DE: OnceLock<HashMap<&'static str, u32>> = OnceLock::new();
+    static JA: OnceLock<HashMap<&'static str, u32>> = OnceLock::new();
     let (cell, text) = match lang {
         "es" => (&ES, ES_FREQUENCY),
         "fr" => (&FR, FR_FREQUENCY),
         "de" => (&DE, DE_FREQUENCY),
+        "ja" => (&JA, JA_FREQUENCY),
         _ => return None,
     };
     Some(cell.get_or_init(|| index(text)))
@@ -129,18 +135,15 @@ mod tests {
     }
 
     #[test]
-    fn a_language_without_a_list_has_no_ranks() {
-        // Japanese frequency by surface form is noisy and is deliberately not
-        // shipped; `None` here is what makes the cloud return 501 rather than
-        // an empty-but-confident distribution.
-        assert_eq!(list_for("ja"), None);
-        assert_eq!(rank("ja", "水"), None);
-        assert_eq!(len("ja"), None);
+    fn japanese_ships_subtitle_frequency_ranks() {
+        assert!(list_for("ja").is_some());
+        assert!(rank("ja", "何").expect("何") < rank("ja", "取経").expect("取経"));
+        assert_eq!(len("ja"), Some(20_000));
     }
 
     #[test]
     fn the_lists_are_the_expected_size() {
-        for lang in ["es", "fr", "de"] {
+        for lang in ["es", "fr", "de", "ja"] {
             let n = len(lang).expect("shipped list");
             assert!((19_000..=20_000).contains(&n), "{lang}: expected ~20k entries, got {n}");
         }

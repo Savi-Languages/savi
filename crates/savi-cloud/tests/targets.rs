@@ -213,7 +213,7 @@ async fn provider_profile_is_singleflight_shared_and_never_uses_private_uploads(
 }
 
 #[tokio::test]
-async fn japanese_rules_have_dictionary_glosses_without_a_frequency_list() {
+async fn japanese_rules_have_dictionary_glosses_and_frequency_bands() {
     let store = Arc::new(InMemoryStore::default());
     let analyzer = AnalyzerRegistry::new().get("ja").unwrap();
     let p = build_profile(
@@ -242,7 +242,7 @@ async fn japanese_rules_have_dictionary_glosses_without_a_frequency_list() {
         .unwrap();
     assert!(word["gloss"].as_str().is_some_and(|s| !s.is_empty()));
     assert!(word["reading"].as_str().is_some_and(|s| !s.is_empty()));
-    assert!(word["band"].is_null());
+    assert_eq!(word["band"], 1, "common 手術 should use Japanese band 1");
 }
 
 #[tokio::test]

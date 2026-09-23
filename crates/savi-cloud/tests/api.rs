@@ -868,10 +868,36 @@ async fn distribution_agrees_with_the_words_report_about_buckets() {
 }
 
 #[tokio::test]
+async fn japanese_distribution_uses_real_frequency_bands() {
+    let app = app();
+    send(
+        &app,
+        post(
+            "/v2/events",
+            serde_json::json!({
+                "encounters": [{
+                    "id": "ja-frequency-1", "lang": "ja", "surface": "手術",
+                    "reading": null, "pos": null, "source": null,
+                    "occurredAtMs": T0 + 1, "createdAtMs": T0 + 1
+                }]
+            }),
+        ),
+    )
+    .await;
+
+    let (status, body) = send(&app, get("/v2/words/ja/distribution")).await;
+    assert_eq!(status, StatusCode::OK);
+    let bands = body["bands"].as_array().expect("bands array");
+    assert!(!bands.is_empty(), "Japanese ships a frequency list");
+    assert!(bands[0]["total"].as_u64().unwrap_or_default() > 0);
+    assert_eq!(bands[0]["new"], 1, "the tracked Japanese lemma lands in band 1");
+    assert_eq!(body["offList"]["new"], 0);
+}
+
+#[tokio::test]
 async fn distribution_is_501_for_a_language_with_no_frequency_list() {
-    // Japanese has an analyzer but no shipped list — surface-form frequency is
-    // noisy there, and JLPT levels are the right analogue.
-    let (status, _) = send(&app(), get("/v2/words/ja/distribution")).await;
+    // English has an analyzer but no shipped coverage denominator.
+    let (status, _) = send(&app(), get("/v2/words/en/distribution")).await;
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
 }
 

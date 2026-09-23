@@ -1076,8 +1076,9 @@ pub struct SimulationSummary {
 pub struct SimulationDetail {
     #[serde(flatten)]
     summary: SimulationSummary,
-    /// False for languages without frequency/supersense data (Japanese) —
-    /// the client hides the distribution panel, core metrics still stand.
+    /// False for languages without frequency data — the client hides the
+    /// distribution panel, while core metrics still stand. Supersenses are
+    /// optional inside an otherwise available distribution.
     distribution_available: bool,
     gain_bands: Vec<GainBandDto>,
     /// Gains with no frequency-band assignment (off-list words). Only

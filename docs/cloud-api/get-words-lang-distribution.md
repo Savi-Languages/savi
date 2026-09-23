@@ -128,10 +128,14 @@ Each window is one comparison per lemma against a stored **bucket-entry instant*
 - **Domains are computed over the same bucket map as the bands**, so the two charts on the page describe one vocabulary rather than two.
 - **One domain per lemma.** A polysemous lemma belongs to several synsets and therefore several domains; the build keeps the most frequent. An approximation — *banco* is both furniture and finance — but a distribution only reads if the parts sum to the whole.
 - **The domain map is a committed build artifact**, unlike the frequency list. A word's domain is recoverable only from a 16 MB join of Spanish WordNet against English WordNet's lexicographer assignments, so the join runs offline (`scripts/build-supersenses.mjs`). The cost is the risk the frequency bands avoid: OMW's lemma spelling and our analyzer's output can disagree. Measured coverage of the commonest 3,000 content words is **88%**, and a test fails the build below 70%.
-- **Spanish only for now.** Japanese surface-form frequency is noisy; the useful analogue there is JLPT level, which is a different data source and a separate design question. Japanese WordNet exists and is a separate import.
+- **Frequency bands ship for Spanish, French, German and Japanese.** Every list
+  comes from the same subtitle-frequency source and is reduced through that
+  language's analyzer at runtime. Semantic-domain data remains language
+  specific; a missing WordNet map yields an empty `supersenses` array, not a
+  missing distribution.
 
 ## Related
 
 - [`GET /v2/words/{lang}/report`](./get-words-lang-report.md) — the New/WordBox report
-- `crates/savi-core/data/FREQUENCY-ES-ATTRIBUTION.md` — frequency corpus and licence
+- `crates/savi-core/data/FREQUENCY-*-ATTRIBUTION.md` — frequency corpora and licences
 - `crates/savi-cloud/data/SUPERSENSE-ES-ATTRIBUTION.md` — WordNet sources, licences, and how the join is built

@@ -84,8 +84,8 @@ export default function CoverageBands() {
   if (state === "unavailable") {
     return (
       <Note>
-        Frequency bands aren't available for this language yet — they need a word-frequency
-        list, and only Spanish ships one so far.
+        Frequency bands aren't available for this language yet. You can still browse your
+        tracked words below.
       </Note>
     );
   }
@@ -112,9 +112,9 @@ export default function CoverageBands() {
         <span
           className="cursor-help text-xs text-muted/70 decoration-dotted underline-offset-2 hover:underline"
           title={
-            "Each bin covers 1000 ranks of a Spanish subtitle frequency list, but holds fewer than 1000 bars' worth of words — two reasons. " +
-            "Inflections collapse: es/son/era/fue/ser are five of the commonest words and one lemma, counted once at its best rank. " +
-            "And function words (de, que, no, la…) are dropped everywhere in Savi, so they never enter a bin. " +
+            "Each bin covers 1000 ranks of a subtitle frequency list, but holds fewer than 1000 bars' worth of words — two reasons. " +
+            "Inflected surface forms collapse onto one dictionary lemma, counted once at its best rank. " +
+            "And function words such as particles, auxiliaries, articles and pronouns are dropped everywhere in Savi, so they never enter a bin. " +
             "What's left is the distinct content words you could actually learn, which is the only honest denominator for a coverage claim."
           }
         >

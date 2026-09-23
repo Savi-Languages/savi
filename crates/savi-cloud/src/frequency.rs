@@ -100,11 +100,9 @@ impl FrequencyBands {
 
 /// Bands for `lang`, or `None` where no list is shipped.
 ///
-/// Spanish, French and German — the languages savi vendors a frequency list
-/// for. Japanese frequency by surface form is noisy; the useful analogue there
-/// is JLPT level, which is a different data source and a separate design
-/// question. `None` is what makes the distribution endpoint answer 501 rather
-/// than an empty-but-confident chart.
+/// Spanish, French, German and Japanese — the languages savi vendors a
+/// subtitle-frequency list for. `None` makes the distribution endpoint answer
+/// 501 rather than an empty-but-confident chart for every other language.
 ///
 /// Built once per language: the reduction lemmatizes ~20k lines through the
 /// analyzer, which is far too expensive to repeat per request.
@@ -112,10 +110,12 @@ pub fn bands_for(lang: &str, analyzer: &dyn Analyzer) -> Option<&'static Frequen
     static ES: OnceLock<FrequencyBands> = OnceLock::new();
     static FR: OnceLock<FrequencyBands> = OnceLock::new();
     static DE: OnceLock<FrequencyBands> = OnceLock::new();
+    static JA: OnceLock<FrequencyBands> = OnceLock::new();
     let cell = match lang {
         "es" => &ES,
         "fr" => &FR,
         "de" => &DE,
+        "ja" => &JA,
         _ => return None,
     };
     // The list and the analyzer must agree on the language, or the bands would
@@ -203,11 +203,16 @@ mod tests {
     }
 
     #[test]
-    fn an_unshipped_language_has_no_bands() {
+    fn japanese_has_frequency_bands() {
         let registry = AnalyzerRegistry::new();
-        if let Some(ja) = registry.get("ja") {
-            assert!(bands_for("ja", ja.as_ref()).is_none());
-        }
+        let ja = registry.get("ja").expect("japanese analyzer");
+        let bands = bands_for("ja", ja.as_ref()).expect("japanese bands");
+        assert!(bands.band_count() > 0);
+        assert_eq!(bands.band_of("人"), Some(1), "a common Japanese noun belongs in band 1");
+        assert!(
+            bands.band_of("畜産").is_some_and(|band| band >= 15),
+            "a rare Japanese noun must stay well below the common vocabulary"
+        );
     }
 
     fn analyzer(lang: &str) -> std::sync::Arc<dyn Analyzer> {

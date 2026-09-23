@@ -1,9 +1,9 @@
 # Third-party data — licences and shipping obligations
 
-Savi vendors eight linguistic datasets. **Every one of them requires
+Savi vendors nine linguistic datasets. **Every one of them requires
 attribution**, and none of that attribution is currently visible to a user.
 That is fine while this is a two-person tool and not fine the day a build is
-distributed — hence this page: one checklist, rather than eight attribution
+distributed — hence this page: one checklist, rather than nine attribution
 files nobody re-reads.
 
 Each file also carries its own `*-ATTRIBUTION.md` next to it, which stays the
@@ -29,6 +29,7 @@ authoritative record of provenance and of what was changed. This page is the
 | [`crates/savi-core/data/lemmatization-de.txt`](../crates/savi-core/data/LEMMATIZATION-DE-ATTRIBUTION.md) | German analyzer (form → lemma), 0.47.0 | **ODbL v1.0** | Attribution. **The file on disk stays verbatim**; German's noun capitalization is folded in memory at load, not written back — doing it on disk would make ours a *modified* database and trigger share-alike. |
 | [`crates/savi-core/data/frequency-fr.txt`](../crates/savi-core/data/FREQUENCY-FR-ATTRIBUTION.md) | Coverage bands; French lemma disambiguation, 0.47.0 | **CC BY-SA 4.0** | Attribution **and** share-alike — same adaptation as the Spanish list (top 20k lines, count column dropped), so the file carries CC BY-SA 4.0 itself. |
 | [`crates/savi-core/data/frequency-de.txt`](../crates/savi-core/data/FREQUENCY-DE-ATTRIBUTION.md) | Coverage bands; German lemma disambiguation, 0.47.0 | **CC BY-SA 4.0** | As above. |
+| [`crates/savi-core/data/frequency-ja.txt`](../crates/savi-core/data/FREQUENCY-JA-ATTRIBUTION.md) | Japanese coverage bands and word-value prior | **CC BY-SA 4.0** | The same top-20k/count-removed adaptation as the other FrequencyWords files. Runtime IPADIC filtering keeps the committed source order intact. |
 | [`crates/savi-cloud/data/supersense-fr.tsv`](../crates/savi-cloud/data/SUPERSENSE-FR-ATTRIBUTION.md) | "Where your words come from" domains (French), 0.47.0 | **CeCILL-C** (WOLF, via OMW) + **WordNet 3.0 licence** (Princeton) | Attribution for both. **CeCILL-C is a new licence family here** — a French copyleft-for-components licence: modified versions of *the database* must stay CeCILL-C, but using it as an input to a separate work does not propagate. We do not modify it. |
 
 There is deliberately **no German supersense map**: German has no wordnet in
@@ -74,10 +75,11 @@ Savi includes the following third-party data:
   WordNet 3.0 License (BSD-style)
 ```
 
-The Lemmatization Lists and FrequencyWords entries each cover three languages
-(Spanish, French, German) from the same upstream project under the same
-licence, so one notice per project is enough — but the *modification* statement
-must stay accurate for every file it covers.
+The Lemmatization Lists entry covers three languages (Spanish, French, German)
+and FrequencyWords covers four (Spanish, French, German, Japanese) from the
+same upstream projects under the same licences, so one notice per project is
+enough — but the *modification* statement must stay accurate for every file it
+covers.
 
 ## Notes for whoever ships this
 
@@ -106,9 +108,8 @@ must stay accurate for every file it covers.
   licence review.
 - **Adding a language adds obligations.** French and German (0.47.0) each added
   a lemma table and a frequency list; French added a supersense map under a
-  licence family — CeCILL-C — that no other file here uses. Japanese still has
-  no frequency source of its own. Add a row here in the same commit that
-  vendors the file.
+  licence family — CeCILL-C — that no other file here uses. Japanese frequency
+  support adds a fourth FrequencyWords adaptation and its own attribution file.
 - **Case folding belongs in the loader, not in the file.** German's form→lemma
   table capitalizes every noun, which the analyzer must fold to look anything
   up. Folding it on disk would make our copy a modified ODbL database and wake
