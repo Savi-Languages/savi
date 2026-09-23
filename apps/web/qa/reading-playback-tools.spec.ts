@@ -28,6 +28,12 @@ test("replay controls stay collapsed, rewind starts audio and half-speed restore
   await expect(page.getByRole("button", {name:"Pause", exact:true})).toBeVisible();
   await expect.poll(() => page.locator("audio").evaluate((a:HTMLAudioElement) => a.currentTime)).toBeGreaterThanOrEqual(2);
   await page.getByRole("button", {name:"Pause", exact:true}).click();
+  await page.getByLabel("Audio position", {exact:true}).evaluate((el:HTMLInputElement) => { const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!; setter.call(el, "5000"); el.dispatchEvent(new Event("input", {bubbles:true})); el.dispatchEvent(new Event("change", {bubbles:true})); });
+  await page.getByRole("button", {name:"Replay options", exact:true}).click();
+  await page.getByRole("button", {name:"Replay previous sentence", exact:true}).click();
+  await expect.poll(() => page.locator("audio").evaluate((a:HTMLAudioElement) => a.currentTime)).toBeLessThan(1);
+  await expect(page.getByRole("button", {name:"Pause", exact:true})).toBeVisible();
+  await page.getByRole("button", {name:"Pause", exact:true}).click();
   await page.getByLabel("Audio position", {exact:true}).press("Home");
   await page.getByLabel("Playback speed", {exact:true}).selectOption("1.5");
   await page.getByRole("button", {name:"Replay options", exact:true}).click();

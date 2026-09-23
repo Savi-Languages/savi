@@ -31,6 +31,10 @@ export class ReadingPlayer {
   private timer: ReturnType<typeof setInterval>;
   private stopAt: number | null = null;
   private stoppedAtBoundary = false;
+  /** A native pause event can arrive after a backward seek was requested. Do
+   * not interpret that stale pre-seek position as the new boundary ending
+   * until native playback confirms it started near the requested position. */
+  private awaitingBoundarySeekMs: number | null = null;
   private waitingAfter = -1;
   private restoreRate: number | null = null;
   private release: (() => void) | undefined;
@@ -49,12 +53,12 @@ export class ReadingPlayer {
     listen("playing", () => {
       this.release ??= this.hold();
       this.update({ error: "" });
-      this.tick();
+      this.tick(true);
     });
     listen("pause", () => {
       this.release?.();
       this.release = undefined;
-      this.tick();
+      this.tick(true);
     });
     listen("ended", () => {
       // Native sentence boundaries can surface as `ended`; those still have a
@@ -63,11 +67,11 @@ export class ReadingPlayer {
       this.release?.();
       this.release = undefined;
       this.restore();
-      this.tick();
+      this.tick(true);
       if (!stoppedAtBoundary && this.audio.ended) this.onEpisodeEnded?.();
     });
-    listen("timeupdate", () => this.tick());
-    listen("loadedmetadata", () => this.tick());
+    listen("timeupdate", () => this.tick(true));
+    listen("loadedmetadata", () => this.tick(true));
     listen("error", () => {
       this.release?.();
       this.release = undefined;
@@ -108,6 +112,7 @@ export class ReadingPlayer {
   }
   private armIntensive() {
     if (!this.state.intensive) return;
+    this.awaitingBoundarySeekMs = null;
     const time = this.audio.currentTime * 1000;
     const i = activeReadingIndex(this.sentences, time);
     const next =
@@ -122,18 +127,33 @@ export class ReadingPlayer {
     } else this.stopAt = null;
     this.audio.setPlaybackBoundary?.(this.stopAt);
   }
-  tick = () => {
+  tick = (observedMediaState = false) => {
     if (this.state.sleepUntil !== null && Date.now() >= this.state.sleepUntil) {
       this.update({ sleepUntil: null });
       this.audio.pause();
       this.restore();
     }
-    if (this.stopAt !== null && this.audio.currentTime * 1000 >= this.stopAt) {
+    const time = this.audio.currentTime * 1000;
+    if (
+      this.awaitingBoundarySeekMs !== null &&
+      observedMediaState &&
+      !this.audio.paused &&
+      !this.audio.ended &&
+      time >= Math.max(0, this.awaitingBoundarySeekMs - 100) &&
+      time <= this.awaitingBoundarySeekMs + 1000
+    )
+      this.awaitingBoundarySeekMs = null;
+    if (
+      this.stopAt !== null &&
+      this.awaitingBoundarySeekMs === null &&
+      time >= this.stopAt
+    ) {
       const stop = this.stopAt;
-      // NativeAudio delivers timeupdate before ended. Retain why we stopped
-      // after consuming the boundary, including repeated native snapshots.
+      // Native audio reports timeupdate before ended. Retain why playback
+      // stopped after consuming the boundary, including repeated snapshots.
       this.stoppedAtBoundary = true;
       this.stopAt = null;
+      this.awaitingBoundarySeekMs = null;
       this.audio.setPlaybackBoundary?.(null);
       this.audio.pause();
       this.audio.currentTime = stop / 1000;
@@ -191,12 +211,19 @@ export class ReadingPlayer {
     this.stoppedAtBoundary = false;
     this.restore();
     this.stopAt = null;
+    this.awaitingBoundarySeekMs = null;
     this.audio.setPlaybackBoundary?.(null);
     this.update({ waiting: false });
-    this.audio.currentTime =
-      Math.max(0, Math.min(ms, this.state.durationMs || Infinity)) / 1000;
+    const target = Math.max(
+      0,
+      Math.min(ms, this.state.durationMs || Infinity),
+    );
+    this.audio.currentTime = target / 1000;
     this.armIntensive();
     this.tick();
+    // Set this after the synchronous tick above. Native currentTime setters
+    // optimistically expose the target before the bridge has actually sought.
+    if (this.stopAt !== null) this.awaitingBoundarySeekMs = target;
   }
   setRate(rate: number) {
     if (![0.5, 0.75, 1, 1.25, 1.5, 2].includes(rate)) return;
@@ -206,6 +233,7 @@ export class ReadingPlayer {
   }
   setIntensive(enabled: boolean) {
     this.stopAt = null;
+    this.awaitingBoundarySeekMs = null;
     this.audio.setPlaybackBoundary?.(null);
     this.update({ intensive: enabled, waiting: false });
     this.armIntensive();
@@ -215,13 +243,21 @@ export class ReadingPlayer {
     this.pause();
     this.seek(startMs);
     this.stopAt = endMs;
+    this.awaitingBoundarySeekMs = startMs;
     this.audio.setPlaybackBoundary?.(endMs);
     this.waitingAfter = activeReadingIndex(this.sentences, startMs);
     if (slow) {
       this.restoreRate = this.state.rate;
       this.audio.playbackRate = Math.max(0.25, this.state.rate / 2);
     }
-    await this.play();
+    try {
+      await this.play();
+    } catch (error) {
+      this.stopAt = null;
+      this.awaitingBoundarySeekMs = null;
+      this.audio.setPlaybackBoundary?.(null);
+      throw error;
+    }
   }
   /** Start a selected passage and continue naturally into later passages.
    * Sentence mode still arms its normal stop boundary through seek(). */

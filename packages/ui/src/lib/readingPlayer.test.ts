@@ -7,12 +7,14 @@ class AudioStub extends EventTarget {
   preservesPitch = false;
   paused = true;
   ended = false;
+  pauseCalls = 0;
   async play() {
     this.paused = false;
     this.dispatchEvent(new Event("play"));
     this.dispatchEvent(new Event("playing"));
   }
   pause() {
+    this.pauseCalls++;
     this.paused = true;
     this.dispatchEvent(new Event("pause"));
   }
@@ -36,6 +38,68 @@ describe("reading audio", () => {
     expect(audio.paused).toBe(true);
     expect(audio.playbackRate).toBe(1.5);
     expect(p.snapshot().active).toBe(-1);
+    p.dispose();
+  });
+  it("does not cancel a previous-sentence replay on a delayed native pause update", async () => {
+    const audio = new AudioStub(),
+      boundaries: (number | null)[] = [],
+      native = audio as unknown as HTMLAudioElement & {
+        setPlaybackBoundary: (ms: number | null) => void;
+      };
+    native.setPlaybackBoundary = (ms) => boundaries.push(ms);
+    // Capacitor resolves play() before its native `playing` state event crosses
+    // back into the WebView.
+    audio.play = async () => {};
+    const p = new ReadingPlayer(native, sentences);
+    p.seek(6500);
+
+    await p.replay(false, true);
+    expect(audio.currentTime).toBe(1);
+    expect(boundaries.at(-1)).toBe(3000);
+
+    // Native pause/seek events cross the Capacitor bridge separately. The
+    // pause event can still report the pre-seek position after replay starts.
+    audio.currentTime = 6.5;
+    audio.paused = true;
+    audio.dispatchEvent(new Event("pause"));
+
+    expect(audio.pauseCalls).toBe(1);
+    expect(boundaries.at(-1)).toBe(3000);
+
+    audio.currentTime = 1;
+    audio.paused = false;
+    audio.dispatchEvent(new Event("playing"));
+    audio.currentTime = 3.1;
+    p.tick();
+    expect(audio.pauseCalls).toBe(2);
+    expect(boundaries.at(-1)).toBeNull();
+    p.dispose();
+  });
+  it("keeps half-speed replay active through a delayed boundary-position update", async () => {
+    const audio = new AudioStub(),
+      p = new ReadingPlayer(audio as unknown as HTMLAudioElement, sentences);
+    audio.play = async () => {};
+    p.setRate(1.5);
+    p.seek(7000);
+
+    await p.replay(true);
+    expect(audio.currentTime).toBe(4);
+    expect(audio.playbackRate).toBe(0.75);
+
+    audio.currentTime = 7;
+    audio.paused = true;
+    audio.dispatchEvent(new Event("pause"));
+
+    expect(audio.pauseCalls).toBe(1);
+    expect(audio.playbackRate).toBe(0.75);
+
+    audio.currentTime = 4;
+    audio.paused = false;
+    audio.dispatchEvent(new Event("playing"));
+    audio.currentTime = 7;
+    p.tick();
+    expect(audio.pauseCalls).toBe(2);
+    expect(audio.playbackRate).toBe(1.5);
     p.dispose();
   });
   it("pauses intensive listening at each sentence and continues at the next real start", async () => {
@@ -68,6 +132,48 @@ describe("reading audio", () => {
     p.tick();
     expect(p.snapshot().waiting).toBe(true);
     expect(audio.paused).toBe(true);
+    p.dispose();
+  });
+  it("does not cancel a selected sentence on a delayed native pre-seek update", async () => {
+    const audio = new AudioStub(),
+      boundaries: (number | null)[] = [],
+      native = audio as unknown as HTMLAudioElement & {
+        setPlaybackBoundary: (ms: number | null) => void;
+      };
+    native.setPlaybackBoundary = (ms) => boundaries.push(ms);
+    audio.play = async () => {};
+    const p = new ReadingPlayer(native, sentences);
+    p.seek(6500);
+    p.setIntensive(true);
+
+    await p.playFromSentence(0);
+    audio.currentTime = 6.5;
+    audio.paused = true;
+    audio.dispatchEvent(new Event("pause"));
+
+    expect(audio.pauseCalls).toBe(1);
+    expect(boundaries.at(-1)).toBe(3000);
+    p.dispose();
+  });
+  it("clears a replay boundary when playback is rejected", async () => {
+    const audio = new AudioStub(),
+      boundaries: (number | null)[] = [],
+      native = audio as unknown as HTMLAudioElement & {
+        setPlaybackBoundary: (ms: number | null) => void;
+      };
+    native.setPlaybackBoundary = (ms) => boundaries.push(ms);
+    audio.play = vi.fn().mockRejectedValueOnce(Error("interrupted"));
+    const p = new ReadingPlayer(native, sentences);
+    p.seek(5500);
+
+    await expect(p.replay()).rejects.toThrow("interrupted");
+
+    expect(boundaries.at(-1)).toBeNull();
+    audio.play = AudioStub.prototype.play.bind(audio);
+    await p.play();
+    audio.currentTime = 7.1;
+    p.tick();
+    expect(audio.paused).toBe(false);
     p.dispose();
   });
   it("notifies the reader only when the complete audio ends, not at a sentence boundary", () => {
@@ -212,27 +318,37 @@ it("finishes intensive listening at the end of the file without restarting audio
   p.dispose();
 });
 
-it.each([true, false])("does not advance an episode after native timeupdate consumes a sentence boundary (intensive=%s)", async intensive => {
-  const audio = new AudioStub(), finished = vi.fn();
-  const p = new ReadingPlayer(audio as unknown as HTMLAudioElement, sentences, undefined, finished);
-  p.setIntensive(intensive);
-  if (intensive) await p.play(); else await p.clip(0, 3000);
-  audio.currentTime = 3;
-  audio.paused = true;
-  audio.ended = true;
-  audio.dispatchEvent(new Event("timeupdate"));
-  audio.dispatchEvent(new Event("ended"));
-  // A later bridge snapshot may repeat the ended event after a seek response.
-  audio.ended = true;
-  audio.dispatchEvent(new Event("ended"));
-  expect(finished).not.toHaveBeenCalled();
-  p.setIntensive(false);
-  p.seek(4000);
-  await p.play();
-  audio.currentTime = audio.duration;
-  audio.ended = true;
-  audio.dispatchEvent(new Event("timeupdate"));
-  audio.dispatchEvent(new Event("ended"));
-  expect(finished).toHaveBeenCalledTimes(1);
-  p.dispose();
-});
+it.each([true, false])(
+  "does not advance an episode after native timeupdate consumes a sentence boundary (intensive=%s)",
+  async (intensive) => {
+    const audio = new AudioStub(),
+      finished = vi.fn();
+    const p = new ReadingPlayer(
+      audio as unknown as HTMLAudioElement,
+      sentences,
+      undefined,
+      finished,
+    );
+    p.setIntensive(intensive);
+    if (intensive) await p.play();
+    else await p.clip(1000, 3000);
+    audio.currentTime = 3;
+    audio.paused = true;
+    audio.ended = true;
+    audio.dispatchEvent(new Event("timeupdate"));
+    audio.dispatchEvent(new Event("ended"));
+    // A later bridge snapshot may repeat ended after a seek response.
+    audio.ended = true;
+    audio.dispatchEvent(new Event("ended"));
+    expect(finished).not.toHaveBeenCalled();
+    p.setIntensive(false);
+    p.seek(4000);
+    await p.play();
+    audio.currentTime = audio.duration;
+    audio.ended = true;
+    audio.dispatchEvent(new Event("timeupdate"));
+    audio.dispatchEvent(new Event("ended"));
+    expect(finished).toHaveBeenCalledTimes(1);
+    p.dispose();
+  },
+);
