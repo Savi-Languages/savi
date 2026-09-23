@@ -84,7 +84,7 @@ describe("sleep timer", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  for (const event of ["timeupdate", "play", "visibilitychange", "pageshow"]) {
+  for (const event of ["timeupdate", "visibilitychange", "pageshow"]) {
     it(`checks the wall-clock deadline on ${event} when timers were suspended`, () => {
       const { result, audio, pause } = setup();
       act(() => result.current.start(5));
@@ -95,6 +95,16 @@ describe("sleep timer", () => {
       expect(result.current.active).toBe(false);
     });
   }
+
+  it("silently clears an expired timer on the next deliberate play", () => {
+    const { result, audio, pause } = setup();
+    act(() => result.current.start(5));
+    vi.setSystemTime(Date.now() + 301_000);
+    fireEvent.play(audio);
+    expect(pause).not.toHaveBeenCalled();
+    expect(result.current.active).toBe(false);
+    expect(result.current.message).toBe("");
+  });
 
   it("clears the timer when the episode finishes", () => {
     const { result, audio, pause } = setup();
