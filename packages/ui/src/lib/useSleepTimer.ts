@@ -48,6 +48,17 @@ export function useSleepTimer(audioRef: RefObject<HTMLAudioElement | null>) {
     setMessage("Sleep timer cancelled.");
   }, [clear]);
 
+  const onPlay = useCallback(() => {
+    if (deadlineRef.current !== null && deadlineRef.current <= Date.now()) {
+      // A play gesture after the deadline is a new user decision. Disarm the
+      // stale timer without immediately undoing that deliberate playback.
+      clear();
+      setMessage("");
+      return;
+    }
+    sample();
+  }, [clear, sample]);
+
   useEffect(() => {
     if (deadline === null) return;
     const timeout = window.setTimeout(sample, Math.max(0, deadline - Date.now()));
@@ -65,7 +76,7 @@ export function useSleepTimer(audioRef: RefObject<HTMLAudioElement | null>) {
     // media events and page restoration, as the engagement clock already does.
     // A fully suspended browser can only pause once it delivers an event again.
     audio?.addEventListener("timeupdate", sample);
-    audio?.addEventListener("play", sample);
+    audio?.addEventListener("play", onPlay);
     audio?.addEventListener("ended", ended);
     document.addEventListener("visibilitychange", sample);
     window.addEventListener("pageshow", sample);
@@ -73,13 +84,13 @@ export function useSleepTimer(audioRef: RefObject<HTMLAudioElement | null>) {
     return () => {
       (audio as SleepAudio | null)?.setSleepDeadline?.(null);
       audio?.removeEventListener("timeupdate", sample);
-      audio?.removeEventListener("play", sample);
+      audio?.removeEventListener("play", onPlay);
       audio?.removeEventListener("ended", ended);
       document.removeEventListener("visibilitychange", sample);
       window.removeEventListener("pageshow", sample);
       window.removeEventListener("focus", sample);
     };
-  }, [audioRef, clear, sample]);
+  }, [audioRef, clear, onPlay, sample]);
 
   return { active: deadline !== null, remainingSeconds, message, start, cancel };
 }
