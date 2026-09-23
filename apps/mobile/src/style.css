@@ -76,6 +76,9 @@ summary {
 }
 
 /* The native root already reserves the status bar; avoid reserving it twice. */
+#root .topbar {
+  padding-top: 10px;
+}
 #root .reading-reader-head {
   padding-top: 14px;
 }
@@ -83,6 +86,7 @@ summary {
   #root .reading-reader-head { padding-top: 10px; }
 }
 @media (max-height: 500px) {
+  #root .topbar,
   #root .reading-reader-head { padding-top: 4px; }
 }
 /* Modal dialogs live in the top layer, outside the root's safe-area padding. */
