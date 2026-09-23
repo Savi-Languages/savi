@@ -160,6 +160,8 @@ const sampleFetch: typeof fetch = async (input, init) => {
     const record = records.find((r) => r.document.id === id);
     if (!record) return respond({ error: "Not found" }, 404);
     if (path.endsWith("/evidence")) {
+      if (new URLSearchParams(location.search).has("evidenceOffline"))
+        return respond({ error: "Word analysis offline" }, 503);
       const offset = Number(url.searchParams.get("offset")),
         count = Number(url.searchParams.get("count"));
       return respond({

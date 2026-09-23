@@ -497,9 +497,7 @@ export function ReaderSession({
       })
       .catch(() => {
         if (alive)
-          setEvidenceError(
-            "Word evidence is unavailable. Text and local audio still work.",
-          );
+          setEvidenceError("Word details are temporarily unavailable.");
       });
     return () => {
       alive = false;
@@ -857,7 +855,10 @@ export function ReaderSession({
           {evidenceError && (
             <p className="reading-evidence-status" role="status">
               {evidenceError}{" "}
-              <button onClick={() => setEvidenceRevision((n) => n + 1)}>
+              <button
+                aria-label="Retry word details"
+                onClick={() => setEvidenceRevision((n) => n + 1)}
+              >
                 Retry
               </button>
             </p>
@@ -880,7 +881,6 @@ export function ReaderSession({
                     : -1
                 }
                 furigana={prefs.furigana}
-                bookmarked={record.progress.bookmarks.includes(index)}
                 onOpen={openDictionary}
                 onPlay={audioUrl ? playPassage : undefined}
                 onSeek={audioUrl ? seekWord : undefined}
@@ -1045,6 +1045,7 @@ export function ReaderSession({
                 ))}
               </select>
               <ReadingPlaybackTools
+                pauseAfterSentence={prefs.intensive}
                 remaining={
                   playback.sleepUntil
                     ? time(playback.sleepUntil - Date.now())
@@ -1061,17 +1062,11 @@ export function ReaderSession({
                     await player.play();
                   })
                 }
+                onPauseAfterSentence={(enabled) =>
+                  preferences({ intensive: enabled })
+                }
               />
             </div>
-            <label className="reading-intensive-toggle">
-              <input
-                type="checkbox"
-                aria-label="Sentence mode"
-                checked={prefs.intensive}
-                onChange={(e) => preferences({ intensive: e.target.checked })}
-              />
-              Pause after each sentence
-            </label>
             {playback.error && (
               <p role="alert" className="reading-error">
                 {playback.error}
@@ -2015,7 +2010,6 @@ const ReadingPassage = memo(function ReadingPassage({
   active,
   timeMs,
   furigana,
-  bookmarked,
   onOpen,
   onPlay,
   onSeek,
@@ -2028,7 +2022,6 @@ const ReadingPassage = memo(function ReadingPassage({
   active: boolean;
   timeMs: number;
   furigana: boolean;
-  bookmarked: boolean;
   onOpen: (index: number, token?: ReadingToken) => void;
   onPlay?: (index: number) => void;
   onSeek?: (timeMs: number) => void;
@@ -2044,24 +2037,17 @@ const ReadingPassage = memo(function ReadingPassage({
       <section
         data-sentence={index}
         className={`reading-passage ${active ? "is-active" : ""}`}
+        aria-current={active ? "true" : undefined}
       >
         <div className="reading-line-tools">
           <button
-            aria-label={onPlay ? `Play passage ${index + 1}` : `Open passage ${index + 1}`}
-            title={onPlay ? `Play passage ${index + 1}` : `Passage ${index + 1}: study or bookmark`}
+            className="reading-passage-action"
+            aria-label={onPlay ? `Play passage ${index + 1}` : `Study passage ${index + 1}`}
+            title={onPlay ? `Play passage ${index + 1}` : `Study passage ${index + 1}`}
             onClick={() => (onPlay ? onPlay(index) : onOpen(index))}
           >
-            {bookmarked ? <Icon name="star" /> : "·"}
+            <Icon name={onPlay ? (active ? "waveform" : "play") : "book"} size={18} />
           </button>
-          {onPlay && (
-            <button
-              aria-label={`Study passage ${index + 1}`}
-              title={`Study or bookmark passage ${index + 1}`}
-              onClick={() => onOpen(index)}
-            >
-              <Icon name="book" />
-            </button>
-          )}
         </div>
         <p lang={lang}>
           {tokens.map((token, i) => {

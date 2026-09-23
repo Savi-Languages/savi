@@ -26,7 +26,9 @@ test("sentence study exposes replay, continue and lookup without crowding every 
   await expect(
     page.locator('[data-sentence="0"] .reading-line-tools button'),
   ).toHaveCount(1);
-  await page.getByLabel("Sentence mode", { exact: true }).check();
+  await page.getByRole("button", { name: "Replay options", exact: true }).click();
+  await page.getByRole("switch", { name: "Pause after each sentence", exact: true }).check();
+  await page.getByRole("button", { name: "Close Replay options", exact: true }).click();
   await page.getByRole("button", { name: "Play", exact: true }).click();
   const study = page.getByRole("group", { name: "Sentence study" });
   await expect(study).toBeVisible({ timeout: 7000 });
