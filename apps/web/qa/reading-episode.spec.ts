@@ -81,87 +81,66 @@ test(
     ).toBeGreaterThan(0.001);
     expect(signal.duration * 1000).toBeGreaterThanOrEqual(first.endMs);
 
-    await page
-      .getByRole("checkbox", { name: "Sentence mode", exact: true })
-      .check();
-    await page.getByRole("button", { name: "Play", exact: true }).click();
-    await expect
-      .poll(
-        () =>
-          page
-            .locator("audio")
-            .evaluate((a: HTMLAudioElement) => a.currentTime),
-        { timeout: 10000 },
-      )
-      .toBeGreaterThan(first.startMs / 1000 + 0.1);
-    await expect
-      .poll(
-        () => page.locator("audio").evaluate((a: HTMLAudioElement) => a.paused),
-        { timeout: Math.max(10000, first.endMs - first.startMs + 5000) },
-      )
-      .toBe(true);
-    const stoppedAt = await page
-      .locator("audio")
-      .evaluate((a: HTMLAudioElement) => a.currentTime);
-    expect(Math.abs(stoppedAt - first.endMs / 1000)).toBeLessThan(0.15);
-    await expect(
-      page.getByRole("button", {
-        name: "Continue to next sentence",
-        exact: true,
-      }),
-    ).toBeVisible();
-    await page
-      .getByRole("button", { name: "Study sentence", exact: true })
-      .click();
-    await expect(
-      page.getByRole("dialog", { name: "Passage 1", exact: true }),
-    ).toBeVisible();
-    await page
-      .getByRole("button", { name: "Close Passage 1", exact: true })
-      .click();
-    await page
-      .getByRole("button", { name: "Continue to next sentence", exact: true })
-      .click();
-    await expect(
-      page.getByRole("button", { name: "Pause", exact: true }),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: "Study sentence", exact: true }),
-    ).toBeVisible({ timeout: 10000 });
-    await page
-      .getByRole("button", { name: "Study sentence", exact: true })
-      .click();
-    await expect(
-      page.getByRole("dialog", { name: "Passage 2", exact: true }),
-    ).toBeVisible();
-    await page
-      .getByRole("button", { name: "Close Passage 2", exact: true })
-      .click();
-    for (let i = 2; i < transcript.sentences.length; i++) {
-      await page
-        .getByRole("button", { name: "Continue to next sentence", exact: true })
-        .click();
-      await expect
-        .poll(
-          () =>
-            page
-              .locator("audio")
-              .evaluate((a: HTMLAudioElement) => a.currentTime),
-          { timeout: 10000 },
-        )
-        .toBeGreaterThanOrEqual(transcript.sentences[i].endMs / 1000 - 0.01);
-      await expect(
-        page.getByRole("group", { name: "Sentence study" }),
-      ).toBeVisible();
-    }
-    await page
-      .getByRole("button", { name: "Finish listening", exact: true })
-      .click();
-    await expect(
-      page.getByRole("group", { name: "Sentence study" }),
-    ).toHaveCount(0);
-    expect(
-      await page.locator("audio").evaluate((a: HTMLAudioElement) => a.paused),
-    ).toBe(true);
-  },
-);
+  await page.getByRole("button", { name: "Replay options", exact: true }).click();
+  await page
+    .getByRole("switch", { name: "Pause after each sentence", exact: true })
+    .check();
+  await page.getByRole("button", { name: "Close Replay options", exact: true }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  await expect
+    .poll(
+      () =>
+        page.locator("audio").evaluate((a: HTMLAudioElement) => a.currentTime),
+      { timeout: 10000 },
+    )
+    .toBeGreaterThan(first.startMs / 1000 + 0.1);
+  await expect
+    .poll(
+      () => page.locator("audio").evaluate((a: HTMLAudioElement) => a.paused),
+      { timeout: Math.max(10000, first.endMs - first.startMs + 5000) },
+    )
+    .toBe(true);
+  const stoppedAt = await page
+    .locator("audio")
+    .evaluate((a: HTMLAudioElement) => a.currentTime);
+  expect(Math.abs(stoppedAt - first.endMs / 1000)).toBeLessThan(0.15);
+  await expect(
+    page.getByRole("button", {
+      name: "Continue to next sentence",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Study sentence", exact: true })
+    .click();
+  await expect(
+    page.getByRole("dialog", { name: "Passage 1", exact: true }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Close Passage 1", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Continue to next sentence", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Pause", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Study sentence", exact: true }),
+  ).toBeVisible({ timeout: 10000 });
+  await page
+    .getByRole("button", { name: "Study sentence", exact: true })
+    .click();
+  await expect(
+    page.getByRole("dialog", { name: "Passage 2", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Close Passage 2", exact: true }).click();
+  for (let i = 2; i < transcript.sentences.length; i++) {
+    await page.getByRole("button", { name: "Continue to next sentence", exact: true }).click();
+    await expect.poll(() => page.locator("audio").evaluate((a: HTMLAudioElement) => a.currentTime), { timeout: 10000 }).toBeGreaterThanOrEqual(transcript.sentences[i].endMs / 1000 - .01);
+    await expect(page.getByRole("group", { name: "Sentence study" })).toBeVisible();
+  }
+  await page.getByRole("button", { name: "Finish listening", exact: true }).click();
+  await expect(page.getByRole("group", { name: "Sentence study" })).toHaveCount(0);
+  expect(await page.locator("audio").evaluate((a: HTMLAudioElement) => a.paused)).toBe(true);
+});
