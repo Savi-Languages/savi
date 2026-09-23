@@ -42,6 +42,23 @@ function pickOldest(a: DriveFile, b: DriveFile): DriveFile {
   return (a.createdTime ?? "") <= (b.createdTime ?? "") ? a : b;
 }
 
+interface FullIdentity {
+  saviCaptureId?: string;
+  saviEpisodeId?: string;
+}
+
+/** Full identities live in Drive's larger description field because custom
+ * appProperties cap each key+value at 124 UTF-8 bytes. Older uploads simply
+ * fall back to their fitted properties. */
+function fullIdentity(file: DriveFile): FullIdentity {
+  try {
+    const parsed = JSON.parse(file.description ?? "") as FullIdentity;
+    return typeof parsed === "object" && parsed !== null ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
 /**
  * Build the episode list from a flat Drive file listing. An episode is
  * included only when BOTH its audio and sidecar files exist (the mid-upload
@@ -70,11 +87,14 @@ export function assembleDriveEpisodes(files: DriveFile[]): DriveEpisode[] {
     if (!audio || !sidecar) continue; // not renderable yet
 
     const props = audio.appProperties ?? {};
+    const identity = fullIdentity(audio);
+    const fullCaptureId = identity.saviCaptureId ?? captureId;
+    const fullEpisodeId = identity.saviEpisodeId ?? props.saviEpisodeId ?? captureId;
     episodes.push({
-      captureId,
-      episodeId: props.saviEpisodeId ?? captureId,
+      captureId: fullCaptureId,
+      episodeId: fullEpisodeId,
       lang: props.saviLang ?? null,
-      title: props.saviTitle ?? props.saviEpisodeId ?? captureId,
+      title: props.saviTitle ?? fullEpisodeId,
       lineCount: props.saviLineCount ? Number(props.saviLineCount) : 0,
       durationMs: props.saviDurationMs ? Number(props.saviDurationMs) : 0,
       show: props.saviShow ?? null,

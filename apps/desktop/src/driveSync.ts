@@ -280,6 +280,12 @@ export function fitId(key: string, value: string): string {
   return `${utf8Prefix(value, budget - 9)}~${fnv1a(value)}`;
 }
 
+/** Lossless identity metadata. Drive descriptions allow far more than the
+ * 124-byte appProperties budget while remaining available in the flat list. */
+export function identityDescription(captureId: string, episodeId: string): string {
+  return JSON.stringify({ saviCaptureId: captureId, saviEpisodeId: episodeId });
+}
+
 /** One index key per (episode identity, artifact kind). `captureKey` must be
  *  the FITTED capture id (`fitId("saviCaptureId", …)`) — the same form that
  *  gets stamped into appProperties — or remote lookups miss and every cycle
@@ -472,6 +478,7 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
       const parentId = await folderCache.get(folderKey)!;
 
       let allVerified = true;
+      const description = identityDescription(captureId, manifest.episodeId);
       for (const kind of UPLOAD_ORDER) {
         const entry = manifest.files.find((f) => f.kind === kind);
         if (!entry) continue;
@@ -483,10 +490,11 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
           const desired = appProps(kind, captureKey, manifest, episode, lang);
           const have = existing.appProperties;
           if (
+            existing.description !== description ||
             (desired.saviShowId && have?.saviShowId !== desired.saviShowId) ||
             (desired.saviShow && have?.saviShow !== desired.saviShow)
           ) {
-            await deps.drive.updateMetadata(existing.id, { appProperties: desired });
+            await deps.drive.updateMetadata(existing.id, { appProperties: desired, description });
           }
           continue;
         }
@@ -497,12 +505,16 @@ export async function driveSyncCycle(deps: DriveSyncDeps): Promise<DriveSyncResu
 
         let stored: DriveFile;
         if (existing) {
-          stored = await deps.drive.resumableUpdate(existing.id, bytes, MIME[kind], { appProperties: props });
+          stored = await deps.drive.resumableUpdate(existing.id, bytes, MIME[kind], {
+            appProperties: props,
+            description,
+          });
         } else {
           stored = await deps.drive.resumableCreate(bytes, MIME[kind], {
             name,
             parents: [parentId],
             appProperties: props,
+            description,
           });
           index.set(indexKey(captureKey, kind), stored);
         }

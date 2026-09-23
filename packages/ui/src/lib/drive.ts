@@ -51,6 +51,8 @@ export interface SaviAppProperties {
 export interface DriveFile {
   id: string;
   name: string;
+  /** Larger Drive metadata field used for lossless Savi identity. */
+  description?: string;
   size?: number;
   md5Checksum?: string;
   appProperties?: Partial<SaviAppProperties>;
@@ -228,7 +230,7 @@ export class DriveClient {
   async listSaviFiles(): Promise<DriveFile[]> {
     const q =
       `appProperties has { key='saviV' and value='${SAVI_SCHEMA}' } and trashed = false`;
-    const fields = "nextPageToken,files(id,name,size,md5Checksum,appProperties,createdTime,modifiedTime)";
+    const fields = "nextPageToken,files(id,name,description,size,md5Checksum,appProperties,createdTime,modifiedTime)";
     const files: DriveFile[] = [];
     let pageToken: string | undefined;
     do {
@@ -253,7 +255,7 @@ export class DriveClient {
   async resumableCreate(
     body: Uint8Array | ArrayBuffer,
     mimeType: string,
-    metadata: { name: string; parents: string[]; appProperties: SaviAppProperties },
+    metadata: { name: string; parents: string[]; appProperties: SaviAppProperties; description?: string },
   ): Promise<DriveFile> {
     const session = await this.startResumable(
       `${DRIVE_UPLOAD}/files?uploadType=resumable&fields=id,md5Checksum,size`,
@@ -268,7 +270,7 @@ export class DriveClient {
     fileId: string,
     body: Uint8Array | ArrayBuffer,
     mimeType: string,
-    metadata: { appProperties: SaviAppProperties },
+    metadata: { appProperties: SaviAppProperties; description?: string },
   ): Promise<DriveFile> {
     const session = await this.startResumable(
       `${DRIVE_UPLOAD}/files/${encodeURIComponent(fileId)}?uploadType=resumable&fields=id,md5Checksum,size`,
@@ -320,7 +322,10 @@ export class DriveClient {
   /** PATCH a file's metadata in place (no content upload) — used to backfill
    *  appProperties (e.g. show identity) onto files uploaded before those
    *  properties existed, and to refresh them after a show rename. */
-  async updateMetadata(fileId: string, metadata: { appProperties?: SaviAppProperties }): Promise<void> {
+  async updateMetadata(
+    fileId: string,
+    metadata: { appProperties?: SaviAppProperties; description?: string },
+  ): Promise<void> {
     const res = await this.driveFetch(`${DRIVE_API}/files/${encodeURIComponent(fileId)}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },

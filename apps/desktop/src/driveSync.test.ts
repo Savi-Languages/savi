@@ -657,6 +657,16 @@ describe("appProperties byte fitting", () => {
     expect(a).toMatch(/~[0-9a-f]{8}$/);
   });
 
+  it("carries full long identities losslessly outside fitted properties", async () => {
+    const { identityDescription } = await import("./driveSync");
+    const captureId = `capture:${"長".repeat(100)}`;
+    const episodeId = `番組/${"話".repeat(100)}`;
+    expect(JSON.parse(identityDescription(captureId, episodeId))).toEqual({
+      saviCaptureId: captureId,
+      saviEpisodeId: episodeId,
+    });
+  });
+
   it("never cuts a character in half", async () => {
     const { fitProp } = await import("./driveSync");
     const fitted = fitProp("saviTitle", "字".repeat(200));

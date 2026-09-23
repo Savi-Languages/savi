@@ -146,6 +146,7 @@ describe("listSaviFiles", () => {
     expect(decodeURIComponent(calls[0].url).replace(/\+/g, " ")).toContain(
       "key='saviV' and value='1'",
     );
+    expect(decodeURIComponent(calls[0].url)).toContain("description");
   });
 });
 

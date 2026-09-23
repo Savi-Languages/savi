@@ -51,6 +51,34 @@ describe("assembleDriveEpisodes", () => {
     });
   });
 
+  it("restores full identities from description when Drive properties are fitted", () => {
+    const fullCaptureId = `capture:${"長".repeat(100)}`;
+    const fullEpisodeId = `番組/${"話".repeat(100)}`;
+    const fittedCaptureId = "capture:長~deadbeef";
+    const eps = assembleDriveEpisodes([
+      file({
+        id: "audio-long",
+        description: JSON.stringify({
+          saviCaptureId: fullCaptureId,
+          saviEpisodeId: fullEpisodeId,
+        }),
+        appProperties: {
+          saviV: "1",
+          saviType: "audio",
+          saviCaptureId: fittedCaptureId,
+          saviEpisodeId: "番組/話~cafebabe",
+          saviLang: "ja",
+        },
+      }),
+      file({
+        id: "sidecar-long",
+        appProperties: { saviV: "1", saviType: "sidecar", saviCaptureId: fittedCaptureId },
+      }),
+    ]);
+
+    expect(eps[0]).toMatchObject({ captureId: fullCaptureId, episodeId: fullEpisodeId });
+  });
+
   it("omits an episode missing audio or sidecar (mid-upload window)", () => {
     const sidecarOnly = [
       file({ id: "s", appProperties: { saviV: "1", saviType: "sidecar", saviCaptureId: "c1" } }),
@@ -114,6 +142,12 @@ describe("mergeLibrary", () => {
     expect(merged.map((e) => e.id)).toEqual(["Show/Ep1", "Show/Ep2"]);
     expect(merged.find((e) => e.id === "Show/Ep1")!.source).toBe("daemon");
     expect(merged.find((e) => e.id === "Show/Ep2")!.source).toBe("drive");
+  });
+
+  it("deduplicates a long full capture id instead of its fitted property key", () => {
+    const captureId = `capture:${"長".repeat(100)}`;
+    const episodeId = `番組/${"話".repeat(100)}`;
+    expect(mergeLibrary([localEp(episodeId, captureId)], [driveEp(episodeId, captureId)])).toHaveLength(1);
   });
 
   it("shows BOTH when a new local episode reclaimed a synced episode's freed path", () => {
