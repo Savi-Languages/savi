@@ -145,12 +145,12 @@ export default function App({ onSignOut, openExternal }: Props = {}) {
         <SynthesisView episode={routeEpisode.episode} onBack={goBack} />
       )}
       {routeEpisode?.view === "takes" && (
-        <TakesView episode={routeEpisode.episode} onBack={goBack} />
+        <TakesView episode={routeEpisode.episode} onBack={goBack} playerMinimized={playing !== null} />
       )}
       {routeEpisode === null && (
         // Remount the shell on a tab change to clear WKWebView's stale selected
         // state, while keeping the persistent player mounted outside it.
-        <AppShell key={route.page} route={route}>
+        <AppShell key={route.page} route={route} playerMinimized={playing !== null}>
       {route.page === "relisten" &&
         ("showKey" in route ? (
           <EpisodeList

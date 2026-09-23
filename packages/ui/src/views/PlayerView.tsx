@@ -33,6 +33,21 @@ const SPEEDS = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5];
 /** Pause auto-scroll for this long after the user scrubs the transcript. */
 const USER_SCROLL_HOLD_MS = 3000;
 
+export function relistenClockEnabled(minimized: boolean, visibilityState: DocumentVisibilityState) {
+  return !minimized || visibilityState !== "visible";
+}
+
+export function dismissPlayer(
+  audio: Pick<HTMLAudioElement, "currentTime" | "ended" | "pause"> | null,
+  episodeId: string,
+  save: (episodeId: string, positionMs: number) => void,
+  dismiss?: () => void,
+) {
+  if (audio && !audio.ended) save(episodeId, audio.currentTime * 1000);
+  audio?.pause();
+  dismiss?.();
+}
+
 function storedSpeed(): number {
   try {
     const v = parseFloat(localStorage.getItem(SPEED_KEY) ?? "1");
@@ -134,6 +149,10 @@ export default function PlayerView({
     // Condensed audio has no translation aid — the transcript annotations are
     // readings/colors, not glosses — so the environment is honestly "bare".
     glossMode: "bare",
+    // When the mini player shares a visible page with another activity (most
+    // importantly ReviewView), that foreground surface owns the engagement
+    // clock. Hidden/background playback remains relisten time.
+    enabled: () => relistenClockEnabled(minimized, document.visibilityState),
     playing: () => {
       const a = audioRef.current;
       return a !== null && !a.paused && !a.ended && a.readyState >= 2;
@@ -690,10 +709,10 @@ export default function PlayerView({
           <button
             type="button"
             onClick={() => {
-              // Pause BEFORE unloading: unmount cleanup saves the position,
-              // but the pause is what stops the sound this same instant.
-              audioRef.current?.pause();
-              onDismiss?.();
+              // Persist synchronously before the external-store update
+              // unmounts this component; cleanup timing must not decide
+              // whether the user's last position survives.
+              dismissPlayer(audioRef.current, episode.id, positions.save.bind(positions), onDismiss);
             }}
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted hover:bg-surface-2"
             aria-label="Close the player"

@@ -95,6 +95,10 @@ button {
   min-height: 0;
 }
 
+.screen.with-mini-player {
+  padding-bottom: 5rem;
+}
+
 .topbar {
   display: flex;
   align-items: center;
