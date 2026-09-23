@@ -41,6 +41,23 @@ it('sends the edited prompt verbatim only after explicit regeneration',async()=>
  await screen.findByText(/Explanation updated/);expect(mocks.regenerate).toHaveBeenCalledWith(item,'Edited prompt');expect(onRegenerated).toHaveBeenCalledOnce();
 });
 
+it('uses saved preferences from the collapsed panel after discarding a visible draft',async()=>{
+ mocks.regenerate.mockResolvedValue(card);
+ render(<ReviewPromptEditor item={item} card={card} onRegenerated={vi.fn()}/>);
+ fireEvent.click(screen.getByRole('button',{name:/AI prompt & teaching/}));
+ const editor=await screen.findByRole('textbox',{name:'Teaching preferences'});
+ fireEvent.change(editor,{target:{value:'Unsaved hidden edit'}});
+ fireEvent.click(screen.getByRole('button',{name:/AI prompt & teaching/}));
+ fireEvent.click(screen.getByRole('button',{name:'Generate explanation with AI'}));
+ await screen.findByText(/Explanation updated/);
+ expect(mocks.regenerate).toHaveBeenCalledWith(item,'Use simple English');
+});
+
+it('does not offer Savi regeneration for an Anki-sourced card',()=>{
+ render(<ReviewPromptEditor item={item} card={{...card,source:'anki'}} onRegenerated={vi.fn()}/>);
+ expect(screen.queryByRole('button',{name:'Generate explanation with AI'})).toBeNull();
+});
+
 it('shows AI progress throughout regeneration and clears it on failure',async()=>{
  let fail!:(error:Error)=>void;
  mocks.regenerate.mockImplementation(()=>new Promise((_resolve,reject)=>{fail=reject;}));

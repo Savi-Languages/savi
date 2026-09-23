@@ -33,10 +33,10 @@ export default function ReviewPromptEditor({item,card,onRegenerated,disabled=fal
     }catch(e){if(alive.current)setError(String(e));}
     finally{if(alive.current)setActivity(null);}
   }
-  async function regenerate() {
+  async function regenerate(instructions=draft) {
     setActivity('generating');setError('');setMessage('');
     try {
-      const result=await regenerateReviewCard(item,draft);
+      const result=await regenerateReviewCard(item,instructions);
       if(alive.current){onRegenerated(result);setPrompt(result.prompt??'');setStatus('sent');setDirty(false);setMessage('Explanation updated. Preferences and the exact prompt are saved with this card on this device.');}
     }catch(e){if(alive.current)setError(String(e));}
     finally{if(alive.current)setActivity(null);}
@@ -45,7 +45,7 @@ export default function ReviewPromptEditor({item,card,onRegenerated,disabled=fal
     <button type="button" disabled={disabled||busy} className="flex w-full items-center justify-between gap-3 text-accent disabled:opacity-50" aria-expanded={open} onClick={()=>{setOpen(!open);if(!open&&!prompt)void load();}}>
       <span className="min-w-0 text-left">AI prompt &amp; teaching preferences</span><span className="shrink-0 whitespace-nowrap">{open?'Collapse ▴':'Expand ▾'}</span>
     </button>
-    {!open&&<button type="button" disabled={disabled||busy} onClick={()=>void regenerate()} className="mt-3 w-full rounded-lg bg-accent px-4 py-3 font-medium text-accent-ink disabled:opacity-50 sm:w-auto">{busy?'Working…':'Generate explanation with AI'}</button>}
+    {!open&&card.source==='savi'&&<button type="button" disabled={disabled||busy} onClick={()=>void regenerate(card.instructions??'')} className="mt-3 w-full rounded-lg bg-accent px-4 py-3 font-medium text-accent-ink disabled:opacity-50 sm:w-auto">{busy?'Working…':'Generate explanation with AI'}</button>}
     {busy&&<ReviewLoadingIndicator label={activity==='generating'?'AI is regenerating your explanation…':'Preparing your prompt…'} />}
     {error&&<p role="alert" className="mt-3 text-red-300">{error}</p>}
     {message&&<p role="status" className="mt-3 text-accent">{message}</p>}

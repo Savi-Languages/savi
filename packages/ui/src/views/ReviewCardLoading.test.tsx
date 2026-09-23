@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-const mocks=vi.hoisted(()=>({load:vi.fn()}));
-vi.mock('../lib/reviewCard',async original=>({...await original<typeof import('../lib/reviewCard')>(),loadReviewCard:mocks.load}));
+const mocks=vi.hoisted(()=>({load:vi.fn(),regenerate:vi.fn()}));
+vi.mock('../lib/reviewCard',async original=>({...await original<typeof import('../lib/reviewCard')>(),loadReviewCard:mocks.load,regenerateReviewCard:mocks.regenerate}));
 vi.mock('../lib/watchReview',()=>({watchReviewRequest:async()=>({})}));
 import ReviewCardDetails from './ReviewCardDetails';
 import { readCardDisplay } from '../lib/reviewCard';
@@ -14,7 +14,7 @@ afterEach(()=>{cleanup();vi.resetAllMocks();});
 it('loads dictionary details without requesting AI until Generate is clicked',async()=>{
   let finish!:(value:typeof dictionary)=>void;
   mocks.load.mockResolvedValueOnce(dictionary).mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
-  render(<ReviewCardDetails item={item} display={readCardDisplay()}/>);
+  const {rerender}=render(<ReviewCardDetails item={item} display={{...readCardDisplay(),context:false}}/>);
   const generate=await screen.findByRole('button',{name:'Generate AI details'});
   expect(mocks.load.mock.calls).toEqual([[item]]);
   expect(screen.queryByText(/AI is generating/)).toBeNull();
@@ -24,8 +24,28 @@ it('loads dictionary details without requesting AI until Generate is clicked',as
   expect(screen.getByRole('status').textContent).toContain('AI is generating');
   await act(async()=>finish(enriched));
   expect(screen.queryByRole('status')).toBeNull();
+  rerender(<ReviewCardDetails item={item} display={readCardDisplay()}/>);
   expect(screen.getByText('A marked decrease.')).toBeTruthy();
   expect(screen.queryByRole('button',{name:'Generate AI details'})).toBeNull();
+});
+it('shows one generation action when the prompt editor is visible',async()=>{
+ mocks.load.mockResolvedValueOnce(dictionary);
+ render(<ReviewCardDetails item={item} display={readCardDisplay()}/>);
+ expect(await screen.findByRole('button',{name:'Generate explanation with AI'})).toBeTruthy();
+ expect(screen.queryByRole('button',{name:'Generate AI details'})).toBeNull();
+});
+
+it('clears a parent generation error when prompt regeneration succeeds',async()=>{
+ mocks.load.mockResolvedValueOnce(dictionary).mockRejectedValueOnce(Error('Provider unavailable'));
+ mocks.regenerate.mockResolvedValueOnce(enriched);
+ const {rerender}=render(<ReviewCardDetails item={item} display={{...readCardDisplay(),context:false}}/>);
+ fireEvent.click(await screen.findByRole('button',{name:'Generate AI details'}));
+ await screen.findByRole('alert');
+ rerender(<ReviewCardDetails item={item} display={readCardDisplay()}/>);
+ const quick=await screen.findByRole('button',{name:'Generate explanation with AI'});
+ fireEvent.click(quick);
+ await screen.findByText(/Explanation updated/);
+ expect(screen.queryByRole('alert')).toBeNull();
 });
 it.each(['rejection','unenriched'])('allows explicit retry after %s without automatic retries',async failure=>{
   mocks.load.mockResolvedValueOnce(dictionary);
@@ -52,9 +72,9 @@ it('displays saved AI details without generating again',async()=>{
 it('ignores an old generation result after moving to another card',async()=>{
  let finish!:(value:typeof dictionary)=>void;
  mocks.load.mockResolvedValueOnce(dictionary).mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;})).mockResolvedValueOnce({...dictionary,html:'<div class="reading">つぎ</div>'});
- const {rerender}=render(<ReviewCardDetails item={item} display={readCardDisplay()}/>);
+ const {rerender}=render(<ReviewCardDetails item={item} display={{...readCardDisplay(),context:false}}/>);
  fireEvent.click(await screen.findByRole('button',{name:'Generate AI details'}));
- rerender(<ReviewCardDetails item={{...item,id:'two',focus:'次'}} display={readCardDisplay()}/>);
+ rerender(<ReviewCardDetails item={{...item,id:'two',focus:'次'}} display={{...readCardDisplay(),context:false}}/>);
  await screen.findByText('つぎ');
  await act(async()=>finish(enriched));
  expect(screen.queryByText('A marked decrease.')).toBeNull();
