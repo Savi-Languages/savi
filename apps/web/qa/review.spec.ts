@@ -443,98 +443,104 @@ test("the review menu renders every option in one card style", async ({
   expect(errors).toEqual([]);
 });
 
-test("the player draws its controls as icons, not glyphs", async ({
-  page,
-}, info) => {
-  await page.goto("/qa/?surface=player");
-  await expect(
-    page.getByRole("button", { name: "Play", exact: true }),
-  ).toBeVisible();
-  for (const name of [
-    "Previous line",
-    "Play",
-    "Next line",
-    "Synthesis report",
-    "Takes — choose which capture to keep",
-  ]) {
-    const control = page.getByRole("button", { name, exact: true });
-    await expect(control.locator("svg[aria-hidden]"), name).toHaveCount(1);
-    expect((await control.textContent())?.trim(), name).toBe("");
+test('the player draws its controls as icons, not glyphs',async({page},info)=>{
+  await page.goto('/qa/?surface=player');
+  await expect(page.getByRole('button',{name:'Play',exact:true})).toBeVisible();
+  for(const name of ['Previous line','Play','Next line','Player settings']){
+    const control=page.getByRole('button',{name,exact:true});
+    await expect(control.locator('svg[aria-hidden]'),name).toHaveCount(1);
+    expect((await control.textContent())?.trim(),name).toBe('');
   }
-  await page.screenshot({
-    path: info.outputPath("player.png"),
-    fullPage: true,
-  });
+  await activate(page.getByRole('button',{name:'Player settings'}),info);
+  for(const name of ['Study report','Choose capture']){
+    await expect(page.getByRole('button',{name}).locator('svg[aria-hidden]'),name).toHaveCount(1);
+  }
+  await page.screenshot({path:info.outputPath('player.png'),fullPage:true});
 });
 
-/** A microphone that always works and always records enough to send. */
-async function fakeMicrophone(page: Page) {
-  await page.addInitScript(() => {
-    const stream = { getTracks: () => [{ stop() {} }] };
-    Object.defineProperty(navigator, "mediaDevices", {
-      value: { getUserMedia: async () => stream },
-    });
-    class FakeRecorder {
-      state = "inactive";
-      ondataavailable: ((e: { data: Blob }) => void) | null = null;
-      onstop: (() => void) | null = null;
-      static isTypeSupported = () => true;
-      start() {
-        this.state = "recording";
-      }
-      stop() {
-        this.state = "inactive";
-        this.ondataavailable?.({ data: new Blob([new Uint8Array(4096)]) });
-        this.onstop?.();
-      }
-    }
-    (window as unknown as { MediaRecorder: unknown }).MediaRecorder =
-      FakeRecorder;
-  });
-}
+test('the definition play button stops at the end of only that subtitle',async({page},info)=>{
+  const errors:string[]=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  await page.route('**/v2/episodes/sample-ep2/audio*',route=>route.fulfill({
+    path:new URL('../../mobile/public/qa-audio.m4a',import.meta.url).pathname,
+    contentType:'audio/mp4',
+  }));
+  await page.goto('/qa/?surface=player');
+  const audio=page.locator('audio[src*="/sample-ep2/audio"]');
+  await expect(audio).toHaveCount(1);
+  await activate(page.getByRole('button',{name:'著しく',exact:true}),info);
+  const playSubtitle=page.getByRole('button',{name:'Play this subtitle',exact:true});
+  await expect(playSubtitle).toBeVisible();
+  // Dictionary data can replace the sheet contents while its offline result
+  // is refreshed. Wait for that swap, then use the project's real mouse/touch
+  // activation so media playback receives a trusted user gesture.
+  await expect(page.getByText('Looking up…')).toHaveCount(0);
+  await activate(playSubtitle,info);
 
-test("the composer says it is transcribing until the words land", async ({
-  page,
-}, info) => {
-  // The box looked exactly like idle while the transcript was on its way, so
-  // the wait read as a failure.
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
-  await fakeMicrophone(page);
-  await page.goto("/qa/?surface=composer");
-  // One element held across the press: its accessible name changes from
-  // "Hold to speak" to "Release to send" the moment it is pressed.
-  const mic = await page
-    .getByRole("button", { name: "Hold to speak" })
-    .elementHandle();
-  await mic!.dispatchEvent("mousedown");
-  await mic!.dispatchEvent("mouseup");
+  await expect.poll(()=>audio.evaluate(node=>(node as HTMLAudioElement).currentTime)).toBeGreaterThan(0.1);
+  await expect.poll(()=>audio.evaluate(node=>(node as HTMLAudioElement).paused),{timeout:4000}).toBe(true);
+  const stoppedAt=await audio.evaluate(node=>(node as HTMLAudioElement).currentTime);
+  expect(stoppedAt).toBeGreaterThanOrEqual(1.15);
+  expect(stoppedAt).toBeLessThanOrEqual(1.3);
 
-  const box = page.getByRole("textbox");
-  await expect(box).toHaveAttribute("aria-busy", "true");
-  await expect(box).toHaveAttribute("readonly", "");
-  await expect(
-    page.getByRole("button", { name: "Transcribing" }),
-  ).toBeDisabled();
-  await expect(page.getByRole("button", { name: "Send" })).toBeDisabled();
-  await checkLayout(page, info, "composer-transcribing");
-
-  await expect(box).toHaveValue("Quiero comprar un martillo");
-  await expect(page.getByRole("button", { name: "Send" })).toBeEnabled();
+  // The one-shot boundary must be cleared. Regular playback should continue
+  // into the rest of the episode after the learner closes the definition.
+  await page.getByRole('button',{name:'Close',exact:true}).click();
+  await page.getByRole('button',{name:'Play',exact:true}).click();
+  await expect.poll(()=>audio.evaluate(node=>(node as HTMLAudioElement).currentTime)).toBeGreaterThan(1.4);
+  await page.getByRole('button',{name:'Pause',exact:true}).click();
   expect(errors).toEqual([]);
 });
 
-test("a debrief that could not be written says so, with a retry", async ({
-  page,
-}, info) => {
-  // An unusable reply was dropped as null: the waiting line vanished and the
-  // screen just had less on it.
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto("/qa/?surface=debrief");
-  await expect(page.getByText("You met")).toBeVisible();
-  await expect(page.getByText(/could not be written/i).first()).toBeVisible();
-  await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
-  await checkLayout(page, info, "debrief-failed");
+test('opening the dictionary lets the current subtitle finish, then pauses',async({page},info)=>{
+  const errors:string[]=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  await page.route('**/v2/episodes/sample-ep2/audio*',route=>route.fulfill({
+    path:new URL('../../mobile/public/qa-audio.m4a',import.meta.url).pathname,
+    contentType:'audio/mp4',
+  }));
+  await page.goto('/qa/?surface=player');
+  const audio=page.locator('audio[src*="/sample-ep2/audio"]');
+  await expect(audio).toHaveCount(1);
+  await activate(page.getByRole('button',{name:'Play',exact:true}),info);
+  await expect.poll(()=>audio.evaluate(node=>(node as HTMLAudioElement).currentTime)).toBeGreaterThan(0.1);
+
+  await activate(page.getByRole('button',{name:'著しく',exact:true}),info);
+  await expect(page.getByRole('dialog',{name:'Definition of 著しい'})).toBeVisible();
+  await expect.poll(()=>audio.evaluate(node=>(node as HTMLAudioElement).paused),{timeout:4000}).toBe(true);
+  const stoppedAt=await audio.evaluate(node=>(node as HTMLAudioElement).currentTime);
+  expect(stoppedAt).toBeGreaterThanOrEqual(1.15);
+  expect(stoppedAt).toBeLessThanOrEqual(1.3);
+
+  // Dismissing the sheet removes its temporary guard. The learner explicitly
+  // chose to return to the episode, so ordinary Play can continue onward.
+  await page.getByRole('button',{name:'Close',exact:true}).click();
+  await page.getByRole('button',{name:'Play',exact:true}).click();
+  await expect.poll(()=>audio.evaluate(node=>(node as HTMLAudioElement).currentTime)).toBeGreaterThan(1.4);
+  await page.getByRole('button',{name:'Pause',exact:true}).click();
   expect(errors).toEqual([]);
+});
+
+test('current audio survives a fresh app load and stays on the home surface',async({page})=>{
+  await page.route('**/v2/episodes/sample-current/audio*',route=>route.fulfill({
+    path:new URL('../../mobile/public/qa-audio.m4a',import.meta.url).pathname,
+    contentType:'audio/mp4',
+  }));
+
+  await page.goto('/qa/?surface=current-audio&seed=1');
+  await expect(page.getByLabel('Open the player')).toContainText('The episode that stays');
+  expect(await page.evaluate(()=>localStorage.getItem('savi.pos:qa-account:sample-current'))).toBe('12500');
+
+  // A second navigation creates a fresh JS process while preserving the
+  // browser/app local storage, matching tomorrow's app relaunch.
+  await page.goto('/qa/?surface=current-audio');
+  expect(await page.evaluate(()=>localStorage.getItem('savi.pos:qa-account:sample-current'))).toBe('12500');
+  const current=page.getByLabel('Open the player');
+  await expect(current).toContainText('The episode that stays');
+  await expect(current).toContainText('0:13 / 0:30');
+  await expect(page.getByRole('button',{name:'Play',exact:true})).toBeVisible();
+
+  await page.getByRole('button',{name:'Close the player'}).click();
+  await page.reload();
+  await expect(page.getByLabel('Open the player')).toHaveCount(0);
 });

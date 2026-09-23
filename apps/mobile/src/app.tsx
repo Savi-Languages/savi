@@ -168,21 +168,16 @@ function AccountApp({
       </div>
     );
   if (!ready) return <div className="auth">Opening your library…</div>;
-  return (
-    <>
-      <NativeAnkiImportDialog owner={owner} />
-      <SaviApp
-        mobile
-        mobileCapture={
-          captureAvailable ? (
-            <NativeCapturePanel key={owner} owner={owner} />
-          ) : undefined
-        }
-        onSignOut={signOut}
-        openExternal={(url) => void Browser.open({ url })}
-      />
-    </>
-  );
+  return (<>
+    <NativeAnkiImportDialog owner={owner}/>
+    <SaviApp
+      accountId={owner}
+      mobile
+      mobileCapture={captureAvailable?<NativeCapturePanel key={owner} owner={owner}/>:undefined}
+      onSignOut={signOut}
+      openExternal={(url) => void Browser.open({ url })}
+    />
+  </>);
 }
 function MobileApp() {
   const [offline, setOffline] = useState(!navigator.onLine);
