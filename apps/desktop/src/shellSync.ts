@@ -67,6 +67,20 @@ export async function refreshStaleSession(
   return true;
 }
 
+/** Coalesce repeated shell events while one rotating-token refresh is active. */
+export function staleTokenHandler(
+  client: SessionRefresher,
+  push: (session: Session) => Promise<void> = pushSessionToShell,
+): () => void {
+  let inFlight: Promise<boolean> | null = null;
+  return () => {
+    if (inFlight) return;
+    inFlight = refreshStaleSession(client, push).finally(() => {
+      inFlight = null;
+    });
+  };
+}
+
 /**
  * Subscribe to the shell's stale-token event. This is what keeps the loop fed
  * while the window is HIDDEN: supabase-js's own auto-refresh runs on the same
@@ -75,9 +89,9 @@ export async function refreshStaleSession(
  * needs it. Returns a cleanup fn.
  */
 export function watchForStaleToken(client: SessionRefresher): () => void {
-  const unlisten = listen("savi://cloud-token-stale", () => {
-    void refreshStaleSession(client);
-  }).catch(() => () => {}); // non-Tauri host (tests) — nothing to watch
+  const unlisten = listen("savi://cloud-token-stale", staleTokenHandler(client)).catch(
+    () => () => {},
+  ); // non-Tauri host (tests) — nothing to watch
   return () => {
     void unlisten.then((un) => un());
   };

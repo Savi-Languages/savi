@@ -344,9 +344,20 @@ fn sync_clear_session(state: tauri::State<std::sync::Arc<cloud_sync::SyncState>>
 fn log_drive_cycle(line: String) {
     // Sanitized by the caller (counts + error class, no episode names), but
     // cap it anyway — this goes to a shared terminal.
-    let mut line = line;
-    line.truncate(500);
+    let line = truncate_for_log(line, 500);
     eprintln!("[savi] drive sync: {line}");
+}
+
+fn truncate_for_log(mut line: String, max_bytes: usize) -> String {
+    if line.len() <= max_bytes {
+        return line;
+    }
+    let mut boundary = max_bytes;
+    while !line.is_char_boundary(boundary) {
+        boundary -= 1;
+    }
+    line.truncate(boundary);
+    line
 }
 
 /// Loopback destinations appended to any user-set `NO_PROXY` list.
@@ -720,5 +731,18 @@ mod no_proxy_tests {
             merged_no_proxy("internal.corp,10.0.0.0/8"),
             "internal.corp,10.0.0.0/8,localhost,127.0.0.1,::1"
         );
+    }
+}
+
+#[cfg(test)]
+mod log_tests {
+    use super::truncate_for_log;
+
+    #[test]
+    fn truncates_utf8_only_at_a_character_boundary() {
+        let line = format!("{}界tail", "a".repeat(499));
+        let truncated = truncate_for_log(line, 500);
+        assert_eq!(truncated, "a".repeat(499));
+        assert!(truncated.len() <= 500);
     }
 }

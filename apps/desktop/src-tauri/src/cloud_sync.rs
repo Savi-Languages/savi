@@ -279,7 +279,7 @@ async fn tick(
     state: &SyncState,
     status: &MenuItem<Wry>,
     last_status: &mut String,
-) {
+) -> bool {
     let Some(session) = state.snapshot() else {
         // Signed out (or the webview hasn't restored a session yet). Still
         // count what's waiting, so a pre-sign-in backlog is visible in the
@@ -292,15 +292,18 @@ async fn tick(
                 }
                 n => set_status(status, last_status, &format!("{n} events waiting for sign-in")),
             },
-            Err(_) => set_status(status, last_status, "signed out"),
+            Err(e) => {
+                eprintln!("[savi] cloud sync: daemon unreachable while counting outbox: {e}");
+                set_status(status, last_status, "daemon unreachable");
+            }
         }
-        return;
+        return false;
     };
 
     if session.is_stale(now_epoch_s()) {
         emit_to_main(app, "savi://cloud-token-stale");
         set_status(status, last_status, "waiting for a fresh sign-in token");
-        return;
+        return true;
     }
 
     let mut total = 0usize;
@@ -319,7 +322,7 @@ async fn tick(
                     eprintln!("[savi] cloud sync: pushed {total} event(s)");
                 }
                 set_status(status, last_status, "up to date");
-                return;
+                return false;
             }
             Ok(n) => total += n,
             Err(DrainError::Unauthorized) => {
@@ -327,12 +330,12 @@ async fn tick(
                 // clock skew). Same recovery as staleness: ask the webview.
                 emit_to_main(app, "savi://cloud-token-stale");
                 set_status(status, last_status, "waiting for a fresh sign-in token");
-                return;
+                return true;
             }
             Err(e) => {
                 eprintln!("[savi] cloud sync: {e} — events stay queued; retrying next tick");
                 set_status(status, last_status, "retrying…");
-                return;
+                return false;
             }
         }
     }
@@ -359,8 +362,9 @@ pub fn spawn_loop(
         let mut ticks: u64 = 0;
         let mut last_status = String::new();
         loop {
-            tick(&client, &app, &daemon_base, &daemon_token, &state, &status, &mut last_status)
-                .await;
+            let refresh_requested =
+                tick(&client, &app, &daemon_base, &daemon_token, &state, &status, &mut last_status)
+                    .await;
             // Wake the webview's Drive upload loop on the shell's clock too —
             // its own interval suspends with the hidden window just like the
             // old drain did. Harmless when nothing is listening yet.
@@ -368,9 +372,16 @@ pub fn spawn_loop(
                 emit_to_main(&app, "savi://drive-tick");
             }
             ticks += 1;
-            tokio::select! {
-                _ = tokio::time::sleep(POLL) => {}
-                _ = state.nudge.notified() => {}
+            if refresh_requested {
+                // Ignore nudges until the backoff expires. A stale token may
+                // be handed back by Supabase unchanged, and immediately
+                // re-nudging here otherwise creates an unbounded refresh loop.
+                tokio::time::sleep(POLL).await;
+            } else {
+                tokio::select! {
+                    _ = tokio::time::sleep(POLL) => {}
+                    _ = state.nudge.notified() => {}
+                }
             }
         }
     });
