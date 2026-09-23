@@ -5,13 +5,22 @@ import {
 } from "./lib/ankiKnowledge";
 import { useAppLang } from "./lib/appLang";
 import { resetAudioSync } from "./lib/audioSyncSettings";
+import type { LibraryEpisode } from "./lib/driveLibrary";
 import {
   buildContinuousPlaybackQueue,
   continuousShowKey,
   nextContinuousEpisode,
 } from "./lib/continuousPlaybackQueue";
 import { drainSoon, drive } from "./lib/instances";
-import { goBack, isEpisodeView, navigate, resetRoute, useRoute } from "./lib/navigation";
+import {
+  episodeNeighbors,
+  goBack,
+  isEpisodeView,
+  navigate,
+  resetRoute,
+  useRoute,
+} from "./lib/navigation";
+import { episodeLabel } from "./lib/episodeDisplay";
 import { clearNowPlaying, setNowPlaying, useNowPlaying } from "./lib/nowPlaying";
 import { useShowLibrary } from "./lib/showLibrary";
 import AppShell from "./views/AppShell";
@@ -135,6 +144,16 @@ export default function App({
     : continuousShowKey(ownerQueue, nextEpisode);
   const repeatsCurrent = owner !== null && nextEpisode !== undefined &&
     nextEpisode.id === owner.episode.id && nextEpisode.source === owner.episode.source;
+  const ownerNeighbors = owner === null
+    ? null
+    : episodeNeighbors(ownerQueue, owner.episode);
+
+  const openNeighbor = (episode: LibraryEpisode) => {
+    const showKey = continuousShowKey(ownerQueue, episode);
+    const options = { showKey, episodeQueue: ownerQueue };
+    setNowPlaying(accountId, episode, options);
+    navigate({ page: "relisten", episode, view: "player", ...options });
+  };
 
   // An older saved player may carry only its original show's queue. As soon
   // as the library is available, upgrade it to the full circular queue so a
@@ -192,6 +211,18 @@ export default function App({
           episodeQueue: ownerQueue,
         })
       }
+      episodeNavigation={ownerNeighbors && ownerNeighbors.total > 1 ? {
+        position: ownerNeighbors.index + 1,
+        total: ownerNeighbors.total,
+        previous: ownerNeighbors.previous ? {
+          label: episodeLabel(ownerNeighbors.previous),
+          open: () => openNeighbor(ownerNeighbors.previous!),
+        } : undefined,
+        next: ownerNeighbors.next ? {
+          label: episodeLabel(ownerNeighbors.next),
+          open: () => openNeighbor(ownerNeighbors.next!),
+        } : undefined,
+      } : undefined}
       repeatOnEnded={repeatsCurrent}
       nextEpisode={!repeatsCurrent ? nextEpisode : undefined}
       onEnded={nextEpisode && !repeatsCurrent ? () => {

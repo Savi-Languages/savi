@@ -122,6 +122,12 @@ interface Props {
   /** Successor staged in Android's native service for lock-screen playback. */
   nextEpisode?: LibraryEpisode;
   onEnded?(): void;
+  episodeNavigation?: {
+    position: number;
+    total: number;
+    previous?: { label: string; open(): void };
+    next?: { label: string; open(): void };
+  };
 }
 
 export default function PlayerView({
@@ -138,6 +144,7 @@ export default function PlayerView({
   repeatOnEnded = false,
   nextEpisode,
   onEnded,
+  episodeNavigation,
 }: Props) {
   const [targetWords, setTargetWords] = useState<TargetWord[]>([]);
   const targetLemmas = new Set(targetWords.map((word) => word.lemma));
@@ -1739,7 +1746,46 @@ export default function PlayerView({
         <button className="icon-btn" aria-label="Back" onClick={onBack}>
           ‹
         </button>
-        <h1 className="topbar-title">{sidecar?.title ?? episode.title}</h1>
+        {episodeNavigation && (
+          <button
+            type="button"
+            className="icon-btn episode-step"
+            aria-label={episodeNavigation.previous
+              ? `Previous episode: ${episodeNavigation.previous.label}`
+              : "No previous episode"}
+            title={episodeNavigation.previous
+              ? `Previous: ${episodeNavigation.previous.label}`
+              : "First episode"}
+            disabled={!episodeNavigation.previous}
+            onClick={episodeNavigation.previous?.open}
+          >
+            <Icon name="chevron-left" size={24} />
+          </button>
+        )}
+        <div className="topbar-heading">
+          <h1 className="topbar-title">{sidecar?.title ?? episode.title}</h1>
+          {episodeNavigation && (
+            <span className="episode-position">
+              Episode {episodeNavigation.position} of {episodeNavigation.total}
+            </span>
+          )}
+        </div>
+        {episodeNavigation && (
+          <button
+            type="button"
+            className="icon-btn episode-step"
+            aria-label={episodeNavigation.next
+              ? `Next episode: ${episodeNavigation.next.label}`
+              : "No next episode"}
+            title={episodeNavigation.next
+              ? `Next: ${episodeNavigation.next.label}`
+              : "Latest episode"}
+            disabled={!episodeNavigation.next}
+            onClick={episodeNavigation.next?.open}
+          >
+            <Icon name="chevron-right" size={24} />
+          </button>
+        )}
         <button
           type="button"
           className="icon-btn synthesis-btn"

@@ -115,6 +115,35 @@ button {
   text-overflow: ellipsis;
 }
 
+.topbar-heading {
+  min-width: 0;
+  flex: 1;
+  text-align: center;
+}
+
+.topbar-heading .topbar-title {
+  margin: 0;
+}
+
+.episode-position {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.episode-step {
+  color: var(--text);
+  font-size: 27px;
+}
+
+.episode-step:disabled {
+  opacity: 0.22;
+  cursor: default;
+}
+
 .icon-btn {
   min-width: 44px;
   min-height: 44px;
@@ -595,7 +624,8 @@ button {
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
-  min-width: 34px;
+  min-width: 44px;
+  min-height: 44px;
 }
 
 .line-text {

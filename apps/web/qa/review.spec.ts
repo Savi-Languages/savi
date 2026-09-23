@@ -451,11 +451,35 @@ test('the player draws its controls as icons, not glyphs',async({page},info)=>{
     await expect(control.locator('svg[aria-hidden]'),name).toHaveCount(1);
     expect((await control.textContent())?.trim(),name).toBe('');
   }
+  for(const control of [
+    page.getByRole('button',{name:'Previous episode: S01E01 Episode 1'}),
+    page.getByRole('button',{name:'Next episode: S01E03 Episode 3'}),
+  ]){
+    await expect(control.locator('svg[aria-hidden]')).toHaveCount(1);
+  }
   await activate(page.getByRole('button',{name:'Player settings'}),info);
   for(const name of ['Study report','Choose capture']){
     await expect(page.getByRole('button',{name}).locator('svg[aria-hidden]'),name).toHaveCount(1);
   }
   await page.screenshot({path:info.outputPath('player.png'),fullPage:true});
+});
+
+test('the player moves left and right through neighboring episodes',async({page},info)=>{
+  await page.goto('/qa/?surface=player');
+  await expect(page.getByRole('heading',{name:'S01E02 Episode 2'})).toBeVisible();
+  await expect(page.getByText('Episode 2 of 3',{exact:true})).toBeVisible();
+
+  await page.getByRole('button',{name:'Next episode: S01E03 Episode 3'}).click();
+  await expect(page.getByRole('heading',{name:'S01E03 Episode 3'})).toBeVisible();
+  await expect(page.getByText('Episode 3 of 3',{exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'No next episode'})).toBeDisabled();
+
+  await page.getByRole('button',{name:'Previous episode: S01E02 Episode 2'}).click();
+  await page.getByRole('button',{name:'Previous episode: S01E01 Episode 1'}).click();
+  await expect(page.getByRole('heading',{name:'S01E01 Episode 1'})).toBeVisible();
+  await expect(page.getByText('Episode 1 of 3',{exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'No previous episode'})).toBeDisabled();
+  await checkLayout(page,info,'player-episode-navigation');
 });
 
 test('the definition play button stops at the end of only that subtitle',async({page},info)=>{
