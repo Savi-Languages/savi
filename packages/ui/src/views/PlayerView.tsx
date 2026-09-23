@@ -26,7 +26,15 @@ import { wordClass } from "../lib/annotation";
 import { offlineReadingDictionary } from "../lib/offlineReadingDictionary";
 import { findActiveLineIndex, nextLineStart, prevLineStart } from "../lib/sidecarSync";
 import { SentencePreview } from "../lib/sentencePreview";
-import { groupTranscriptLines, transcriptJoiner } from "../lib/transcriptGrouping";
+import {
+  groupTranscriptLines,
+  transcriptGroupText,
+  transcriptJoiner,
+  type TranscriptGroup,
+} from "../lib/transcriptGrouping";
+import { ReadingRepository } from "../lib/readingRepository";
+import { ReadingStudyCache } from "../lib/readingStudyCache";
+import { SubtitleTranslationLoader } from "../lib/subtitleTranslation";
 import type {
   AnnotatedToken,
   DictEntry,
@@ -46,9 +54,15 @@ import SleepTimerControl from "./SleepTimerControl";
 const SPEED_KEY = "savi.speed";
 const FURIGANA_KEY = "savi.furigana";
 const WORD_COLOR_KEY = "savi.wordColor";
+const TRANSLATIONS_KEY = "savi.player.translations";
 const SPEEDS = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5];
 /** Pause auto-scroll for this long after the user scrubs the transcript. */
 const USER_SCROLL_HOLD_MS = 3000;
+
+type TranslationState =
+  | { status: "loading" }
+  | { status: "ready"; text: string }
+  | { status: "error" };
 
 function storedSpeed(): number {
   try {
@@ -139,10 +153,17 @@ export default function PlayerView({
   const [annotated, setAnnotated] = useState<ReadonlyMap<number, AnnotatedToken[]>>(new Map());
   const [furigana, setFurigana] = useState(() => storedBool(FURIGANA_KEY, true));
   const [wordColor, setWordColor] = useState(() => storedBool(WORD_COLOR_KEY, true));
+  const [showTranslations, setShowTranslations] = useState(() =>
+    storedBool(TRANSLATIONS_KEY, false),
+  );
+  const [translations, setTranslations] = useState<ReadonlyMap<string, TranslationState>>(
+    new Map(),
+  );
   // Tap-to-define popup: the looked-up term + its dictionary entries.
   const [definition, setDefinition] = useState<{
     term: string;
     line: SidecarLine;
+    sentence: SidecarLine;
     loading: boolean;
     entries: DictEntry[];
     metadata?: DictResponse["metadata"];
@@ -152,6 +173,9 @@ export default function PlayerView({
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const appLang = useAppLang();
+  const reportedLang = episode.lang ?? sidecar?.lang;
+  const sourceLang = reportedLang && reportedLang !== "und" ? reportedLang : appLang;
+  const translationTarget = sourceLang.toLowerCase().startsWith("en") ? null : "en";
   // This player IS Savi making noise, so ambient capture must not transcribe
   // it back in as ambient exposure — it is already counted as `relisten`.
   // Bracketed by the element's own play/pause/ended, and released on unmount
@@ -202,6 +226,8 @@ export default function PlayerView({
   const condensedRef = useRef(condensed.enabled);
   condensedRef.current = condensed.enabled;
   const lineElsRef = useRef(new Map<number, HTMLElement>());
+  const groupElsRef = useRef(new Map<number, HTMLElement>());
+  const transcriptRef = useRef<HTMLElement | null>(null);
   const userScrollAtRef = useRef(0);
   // Resume-at-position bookkeeping: whether we've already restored this mount,
   // and the wall-clock of the last throttled position save.
@@ -222,6 +248,21 @@ export default function PlayerView({
   const autoStartedRef = useRef(false);
   const subtitleBoundaryRef = useRef(new SubtitlePlaybackBoundary());
   const sentencePreviewRef = useRef<SentencePreview | null>(null);
+  const translationsRef = useRef<ReadonlyMap<string, TranslationState>>(translations);
+  translationsRef.current = translations;
+  const translationRevisionRef = useRef(0);
+  const translationCache = useMemo(
+    () => new ReadingStudyCache(new ReadingRepository()),
+    [],
+  );
+  const translationLoader = useMemo(
+    () =>
+      new SubtitleTranslationLoader(
+        translationCache,
+        (text, target, source) => api.translate(text, target, source),
+      ),
+    [translationCache],
+  );
 
   useEffect(() => () => {
     const audio = audioRef.current;
@@ -413,7 +454,7 @@ export default function PlayerView({
   useEffect(() => {
     sentencePreviewRef.current?.cancel();
     sentencePreviewRef.current = null;
-  }, [episode.id]);
+  }, [episode.id, sourceLang]);
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -463,6 +504,54 @@ export default function PlayerView({
       // private-mode storage failure — toggle just won't persist
     }
   }, [wordColor]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(TRANSLATIONS_KEY, showTranslations ? "1" : "0");
+    } catch {
+      // private-mode storage failure — toggle just won't persist
+    }
+  }, [showTranslations]);
+
+  useEffect(() => {
+    translationRevisionRef.current += 1;
+    translationsRef.current = new Map();
+    setTranslations(new Map());
+  }, [episode.id, sourceLang]);
+
+  const setTranslationState = useCallback(
+    (text: string, state: TranslationState) => {
+      const next = new Map(translationsRef.current);
+      next.set(text, state);
+      translationsRef.current = next;
+      setTranslations(next);
+    },
+    [],
+  );
+
+  const ensureTranslation = useCallback(
+    (rawText: string, retry = false) => {
+      const text = rawText.trim();
+      if (!text || !translationTarget) return;
+      const current = translationsRef.current.get(text);
+      if (!retry && current && current.status !== "error") return;
+      const revision = translationRevisionRef.current;
+      setTranslationState(text, { status: "loading" });
+      void translationLoader
+        .load(sourceLang, translationTarget, text)
+        .then((translated) => {
+          if (translationRevisionRef.current === revision) {
+            setTranslationState(text, { status: "ready", text: translated });
+          }
+        })
+        .catch(() => {
+          if (translationRevisionRef.current === revision) {
+            setTranslationState(text, { status: "error" });
+          }
+        });
+    },
+    [setTranslationState, sourceLang, translationLoader, translationTarget],
+  );
 
   // ── Resume-at-position persistence ─────────────────────────────────────
   // Save the current offset when the page is hidden/closed/refreshed or the
@@ -705,7 +794,11 @@ export default function PlayerView({
 
   // Tap a content word → look up its definition (the lemma, or the surface for
   // function words) and open the popup.
-  const define = (token: AnnotatedToken, line: SidecarLine) => {
+  const define = (
+    token: AnnotatedToken,
+    line: SidecarLine,
+    group: TranscriptGroup,
+  ) => {
     if (!(episode.lang ?? sidecar?.lang)) {
       return;
     }
@@ -713,7 +806,14 @@ export default function PlayerView({
     const lang = episode.lang ?? sidecar!.lang;
     const audio = audioRef.current;
     if (audio) subtitleBoundaryRef.current.arm(audio, line.endMs);
-    setDefinition({ term, line, loading: true, entries: [] });
+    const sentence = {
+      ...line,
+      text: transcriptGroupText(group.lines),
+      startMs: group.startMs,
+      endMs: group.endMs,
+    };
+    setDefinition({ term, line, sentence, loading: true, entries: [] });
+    ensureTranslation(sentence.text);
     void (async () => {
       // Match Reading's useful offline-first behavior. The local JMdict pack
       // makes familiar Japanese definitions work on a train or weak network;
@@ -738,7 +838,7 @@ export default function PlayerView({
   // Render a line as plain text, or — when the daemon annotated it — as
   // per-token spans with optional furigana (ruby) and word-status color.
   // Content words (with a lemma) are tappable for their definition.
-  const renderLineText = (line: SidecarLine) => {
+  const renderLineText = (line: SidecarLine, group: TranscriptGroup) => {
     const tokens = annotated.get(line.index);
     if (!tokens) return line.text;
     return tokens.map((t, i) => {
@@ -761,7 +861,7 @@ export default function PlayerView({
             key={i}
             type="button"
             className={["tok", cls, targetLemmas.has(t.lemma) ? "target" : undefined].filter(Boolean).join(" ")}
-            onClick={() => define(t, line)}
+            onClick={() => define(t, line, group)}
           >
             {body}
           </button>
@@ -776,6 +876,45 @@ export default function PlayerView({
   };
 
   const transcriptGroups = useMemo(() => groupTranscriptLines(sidecar?.lines ?? []), [sidecar]);
+
+  useEffect(() => {
+    if (!showTranslations || !translationTarget || activeIndex < 0) return;
+    const activeGroup = transcriptGroups.find((group) =>
+      group.positions.includes(activeIndex),
+    );
+    if (activeGroup) ensureTranslation(transcriptGroupText(activeGroup.lines));
+  }, [activeIndex, ensureTranslation, showTranslations, transcriptGroups, translationTarget]);
+
+  useEffect(() => {
+    if (!showTranslations || !translationTarget || transcriptGroups.length === 0) return;
+    if (typeof IntersectionObserver === "undefined") {
+      for (const group of transcriptGroups.slice(0, 6)) {
+        ensureTranslation(transcriptGroupText(group.lines));
+      }
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const firstPosition = Number(
+            (entry.target as HTMLElement).dataset.groupPosition,
+          );
+          const group = transcriptGroups.find(
+            (candidate) => candidate.positions[0] === firstPosition,
+          );
+          if (group) ensureTranslation(transcriptGroupText(group.lines));
+        }
+      },
+      {
+        root: transcriptRef.current,
+        rootMargin: "240px 0px",
+        threshold: 0.01,
+      },
+    );
+    for (const element of groupElsRef.current.values()) observer.observe(element);
+    return () => observer.disconnect();
+  }, [ensureTranslation, showTranslations, transcriptGroups, translationTarget]);
 
   // One playback element for both the full transcript and compact player.
   // Keeping it at the same child position prevents React (and Android's
@@ -1058,12 +1197,19 @@ export default function PlayerView({
       {error === null && sidecar === null && <div className="center-state">Loading transcript…</div>}
 
       {error === null && sidecar !== null && (
-        <main className="transcript" onTouchMove={markUserScroll} onWheel={markUserScroll}>
+        <main
+          ref={transcriptRef}
+          className="transcript"
+          onTouchMove={markUserScroll}
+          onWheel={markUserScroll}
+        >
           <p className="transcript-hint">Tap a word for its meaning · tap a time to play from that line.</p>
           {transcriptGroups.map((group) => (
             <div
               key={group.positions[0]}
               ref={(el) => {
+                if (el) groupElsRef.current.set(group.positions[0], el);
+                else groupElsRef.current.delete(group.positions[0]);
                 for (const position of group.positions) {
                   if (el) lineElsRef.current.set(position, el);
                   else lineElsRef.current.delete(position);
@@ -1075,6 +1221,7 @@ export default function PlayerView({
               ]
                 .filter(Boolean)
                 .join(" ")}
+              data-group-position={group.positions[0]}
             >
               <button
                 className="line-time"
@@ -1083,13 +1230,45 @@ export default function PlayerView({
               >
                 {formatDuration(group.startMs)}
               </button>
-              <span className="line-text">
-                {group.lines.map((line, index) => (
-                  <Fragment key={line.index}>
-                    {index > 0 ? transcriptJoiner(group.lines[index - 1].text, line.text) : null}
-                    {renderLineText(line)}
-                  </Fragment>
-                ))}
+              <span className="line-content">
+                <span className="line-text" lang={sourceLang}>
+                  {group.lines.map((line, index) => (
+                    <Fragment key={line.index}>
+                      {index > 0
+                        ? transcriptJoiner(group.lines[index - 1].text, line.text)
+                        : null}
+                      {renderLineText(line, group)}
+                    </Fragment>
+                  ))}
+                </span>
+                {showTranslations && translationTarget && (() => {
+                  const text = transcriptGroupText(group.lines);
+                  const translation = translations.get(text);
+                  if (!translation) return null;
+                  if (translation.status === "ready") {
+                    return (
+                      <span className="line-translation" lang="en">
+                        {translation.text}
+                      </span>
+                    );
+                  }
+                  if (translation.status === "loading") {
+                    return (
+                      <span className="line-translation loading" role="status">
+                        Translating…
+                      </span>
+                    );
+                  }
+                  return (
+                    <button
+                      type="button"
+                      className="line-translation retry"
+                      onClick={() => ensureTranslation(text, true)}
+                    >
+                      Translation unavailable · Retry
+                    </button>
+                  );
+                })()}
               </span>
             </div>
           ))}
@@ -1143,9 +1322,28 @@ export default function PlayerView({
                 </p>
               </section>
 
-              {annotated.size > 0 && (
-                <section className="player-settings-section" aria-label="Transcript display">
-                  <h3>Transcript</h3>
+              <section className="player-settings-section" aria-label="Transcript display">
+                <h3>Transcript</h3>
+                {translationTarget ? (
+                  <label className="player-setting-toggle">
+                    <span>
+                      <strong>Show translations</strong>
+                      <small>Display an English translation below each subtitle thought.</small>
+                    </span>
+                    <input
+                      aria-label="Show translations"
+                      role="switch"
+                      type="checkbox"
+                      checked={showTranslations}
+                      onChange={(event) => setShowTranslations(event.target.checked)}
+                    />
+                  </label>
+                ) : (
+                  <p className="player-settings-note">
+                    Translations are hidden for English audio.
+                  </p>
+                )}
+                {annotated.size > 0 && (
                   <div className="transcript-tools">
                     <button
                       type="button"
@@ -1164,9 +1362,9 @@ export default function PlayerView({
                       Colors
                     </button>
                   </div>
-                  {studyError && <p className="player-settings-note" role="status">{studyError} <button className="linklike" onClick={() => setStudyRevision((n) => n + 1)}>Retry word tools</button></p>}
-                </section>
-              )}
+                )}
+                {studyError && <p className="player-settings-note" role="status">{studyError} <button className="linklike" onClick={() => setStudyRevision((n) => n + 1)}>Retry word tools</button></p>}
+              </section>
 
               <TargetWordsPanel source={`capture:${episode.captureId ?? episode.id}`} title={episode.show ? `${episode.show}/${episode.title}` : episode.id} lang={episode.lang ?? appLang} playing={playing} onTargets={setTargetWords}/>
 
@@ -1195,7 +1393,31 @@ export default function PlayerView({
               </button>
             </div>
             <div className="def-quote-card">
-              <p lang={episode.lang ?? sidecar?.lang}>{definition.line.text}</p>
+              <div className="def-quote-copy">
+                <p lang={sourceLang}>{definition.sentence.text}</p>
+                {translationTarget && (() => {
+                  const translation = translations.get(definition.sentence.text);
+                  if (translation?.status === "ready") {
+                    return <p className="def-translation" lang="en">{translation.text}</p>;
+                  }
+                  if (translation?.status === "error") {
+                    return (
+                      <button
+                        type="button"
+                        className="def-translation-retry"
+                        onClick={() => ensureTranslation(definition.sentence.text, true)}
+                      >
+                        Translation unavailable · Retry
+                      </button>
+                    );
+                  }
+                  return (
+                    <p className="def-translation loading" role="status">
+                      Translating sentence…
+                    </p>
+                  );
+                })()}
+              </div>
               <button
                 type="button"
                 className="def-quote-play"

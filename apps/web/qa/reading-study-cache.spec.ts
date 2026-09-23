@@ -3,9 +3,17 @@ import { test, expect } from "@playwright/test";
 test("saved definitions and translations survive reload and unavailable services", async ({ page }) => {
   await page.goto("/qa/reading.html");
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
+  await page.getByRole("button", { name: "Reader settings", exact: true }).click();
+  await page
+    .getByLabel("Show an English subtitle in the word dialog for this episode", {
+      exact: true,
+    })
+    .check();
+  await page
+    .getByRole("button", { name: "Close Reader settings", exact: true })
+    .click();
   await page.getByRole("button", { name: "雨 (あめ): look up", exact: true }).click();
   await expect(page.getByText("Definition saved for offline use", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Translate sentence", exact: true }).click();
   await expect(page.getByText("Translation saved on this device", { exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "Sentence translation" })).toContainText("The rain stopped.");
   await page.getByRole("button", { name: "Hide translation", exact: true }).click();

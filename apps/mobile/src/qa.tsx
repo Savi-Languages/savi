@@ -138,9 +138,13 @@ const sampleFetch: typeof fetch = async (input, init) => {
   }
   if(path==='/v2/study/episode'&&body.episodeId==='anki-evidence')return respond({annotated:{lang:'ja',lines:body.lines.map((line:{index:number;text:string})=>({index:line.index,tokens:[{text:line.text,lemma:line.text.includes('秩序')?'秩序':line.text.includes('雨')?'雨':null}]}))},synthesis:{}});
   if(path==='/v2/study/episode')return respond({
-    annotated:{lang:'ja',lines:[{index:0,flagLemmas:['秩序'],tokens:[{text:'秩序',lemma:'秩序',reading:'ちつじょ',bucket:'word_box'},{text:'を守る。',lemma:null}]}]},
+    annotated:{lang:'ja',lines:[
+      {index:0,flagLemmas:['秩序'],tokens:[{text:'弁護士の信用と',lemma:null},{text:'秩序',lemma:'秩序',reading:'ちつじょ',bucket:'word_box'},{text:'を',lemma:null}]},
+      {index:1,flagLemmas:[],tokens:[{text:'著しく低下させたんだぞ。',lemma:null}]},
+    ]},
     synthesis:{episodeId:'sample-synced',lang:'ja',reportableTokens:2,knownTokens:1,new:[],wordBox:[{lemma:'秩序',reading:'ちつじょ',pos:'noun',bucket:'word_box',occurrences:1,lineIndexes:[0]}]},
   });
+  if(path==='/v2/ai/translate')return respond({text:'You significantly undermined the trust and order of the legal profession.'});
   if(path==='/v2/words/ja/report')return respond({lang:'ja',new:[],wordBox:[]});
   if(path==='/v2/review/ja/session')return respond({cards:[{lemma:'秩序',direction:new URL(String(input),location.origin).searchParams.get('mode')??'comprehension',urgency:1,senses:[{senseKey:'order',gloss:'order; discipline',generated:false,urgency:1,retrievability:0.5}],context:{surface:'秩序',source:'episode:sample-ep2:line:0',atMs:1}}],backlogSize:1,throughputPerDay:1,generatedAt:Date.now()});
   if(path==='/v2/events/heard')return respond({lemmas:1});
@@ -388,9 +392,16 @@ configureHostAudio({
       {
         index: 0,
         startMs: 2000,
-        endMs: 5000,
+        endMs: 3300,
         sourceStartMs: 852000,
-        text: "秩序を守る。",
+        text: "弁護士の信用と秩序を",
+      },
+      {
+        index: 1,
+        startMs: 3400,
+        endMs: 5000,
+        sourceStartMs: 853400,
+        text: "著しく低下させたんだぞ。",
       },
     ],
   }),
@@ -897,7 +908,7 @@ function ImportPreviewSample() {
     />
   );
 }
-const sampleEpisode={id:'sample-synced',title:'Synced episode QA',lang:'ja',source:'drive',lineCount:1,durationMs:30000,takeCount:1,captureId:'qa-only',drive:{audioFileId:'qa-only',sidecarFileId:'qa-only'}} as LibraryEpisode;
+const sampleEpisode={id:'sample-synced',title:'Synced episode QA',lang:'ja',source:'drive',lineCount:2,durationMs:30000,takeCount:1,captureId:'qa-only',drive:{audioFileId:'qa-only',sidecarFileId:'qa-only'}} as LibraryEpisode;
 function PlayerSample(){
  const [synthesis,setSynthesis]=useState(false);
  return synthesis?<SynthesisView episode={sampleEpisode} onBack={()=>setSynthesis(false)}/>:<PlayerView episode={sampleEpisode} onBack={()=>location.reload()} onSynthesis={()=>setSynthesis(true)}/>;

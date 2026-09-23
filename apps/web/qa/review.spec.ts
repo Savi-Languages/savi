@@ -288,6 +288,32 @@ test('opening the dictionary lets the current subtitle finish, then pauses',asyn
   expect(errors).toEqual([]);
 });
 
+test('the player translates full subtitle thoughts inline and in word details',async({page},info)=>{
+  await page.goto('/qa/?surface=player');
+  const word=page.getByRole('button',{name:/^秩序/});
+  await expect(word).toBeVisible();
+
+  // Word details translate the whole displayed thought even while persistent
+  // inline translations are still off.
+  await activate(word,info);
+  const definition=page.getByRole('dialog',{name:'Definition of 秩序'});
+  await expect(definition.getByText('弁護士の信用と秩序を著しく低下させたんだぞ。',{exact:true})).toBeVisible();
+  await expect(definition.getByText('You significantly undermined the trust and order of the legal profession.',{exact:true})).toBeVisible();
+  await definition.getByRole('button',{name:'Close'}).click();
+
+  await activate(page.getByRole('button',{name:'Player settings'}),info);
+  const toggle=page.getByRole('switch',{name:'Show translations'});
+  await expect(toggle).not.toBeChecked();
+  await toggle.check();
+  await page.getByRole('button',{name:'Close player settings'}).click();
+  await expect(page.getByText('You significantly undermined the trust and order of the legal profession.',{exact:true})).toBeVisible();
+  await page.screenshot({path:info.outputPath('player-translations.png'),fullPage:true});
+  expect(await page.locator('main').evaluate(main=>main.scrollWidth<=main.clientWidth+1)).toBe(true);
+  await page.reload();
+  await activate(page.getByRole('button',{name:'Player settings'}),info);
+  await expect(page.getByRole('switch',{name:'Show translations'})).toBeChecked();
+});
+
 test('the first resumable seconds are checkpointed before the five-second throttle',async({page})=>{
   await page.route('**/v2/episodes/sample-ep2/audio*',route=>route.fulfill({
     path:new URL('../../mobile/public/qa-audio.m4a',import.meta.url).pathname,

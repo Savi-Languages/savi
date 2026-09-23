@@ -43,3 +43,14 @@ it("never caches empty dictionary responses, and bounds saved entries", async ()
   expect(await study.dictionary("ja", "0")).toBeUndefined();
   expect(await study.dictionary("ja", "204")).toEqual(result);
 });
+
+it("keeps enough sentence translations for a full episode while remaining bounded", async () => {
+  const study = new ReadingStudyCache(repository(new Cache()));
+  for (let n = 0; n < 505; n++) {
+    await study.saveTranslation("ja", "en", `sentence ${n}`, `translation ${n}`);
+  }
+  expect(await study.translation("ja", "en", "sentence 0")).toBeUndefined();
+  expect(await study.translation("ja", "en", "sentence 4")).toBeUndefined();
+  expect(await study.translation("ja", "en", "sentence 5")).toBe("translation 5");
+  expect(await study.translation("ja", "en", "sentence 504")).toBe("translation 504");
+});

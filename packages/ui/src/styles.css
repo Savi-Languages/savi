@@ -448,10 +448,33 @@ button {
 }
 
 .def-quote-card p {
-  flex: 1;
   margin: 0;
   font-size: 17px;
   line-height: 1.6;
+}
+
+.def-quote-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.def-quote-copy .def-translation {
+  margin-top: 7px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.def-translation.loading {
+  font-style: italic;
+}
+
+.def-translation-retry {
+  min-height: 36px;
+  margin-top: 4px;
+  color: var(--accent);
+  font-size: 13px;
+  text-align: left;
 }
 
 .def-quote-play {
@@ -564,6 +587,32 @@ button {
   font-size: 16px;
   line-height: 1.6;
   overflow-wrap: anywhere;
+}
+
+.line-content {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.line-translation {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.line-translation.loading {
+  font-style: italic;
+}
+
+button.line-translation.retry {
+  align-self: flex-start;
+  min-height: 36px;
+  color: var(--accent);
+  text-align: left;
 }
 
 .line-flag {
@@ -1371,6 +1420,76 @@ button {
   margin: 0;
   color: var(--muted);
   font-size: 12px;
+}
+
+.player-setting-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 58px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+  cursor: pointer;
+}
+
+.player-setting-toggle span,
+.player-setting-toggle strong,
+.player-setting-toggle small {
+  display: block;
+}
+
+.player-setting-toggle strong {
+  color: var(--text);
+  font-size: 13px;
+}
+
+.player-setting-toggle small {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.player-setting-toggle input {
+  appearance: none;
+  position: relative;
+  width: 42px;
+  height: 24px;
+  flex: 0 0 42px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--muted);
+  cursor: pointer;
+  transition: background-color 0.16s, border-color 0.16s;
+}
+
+.player-setting-toggle input::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--surface);
+  transition: transform 0.16s;
+}
+
+.player-setting-toggle input:checked {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.player-setting-toggle input:checked::before {
+  transform: translateX(18px);
+}
+
+.player-setting-toggle input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
 }
 
 .player-settings-actions {

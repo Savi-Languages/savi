@@ -21,6 +21,8 @@ import type { NetflixPreviewRow } from '../../../packages/ui/src/lib/netflixPrev
 const spotifyQa = new URLSearchParams(location.search).get('surface') === 'spotify';
 const continuousQa = new URLSearchParams(location.search).get('surface') === 'continuous-audio';
 const line = '弁護士の信用と秩序を\n著しく低下させたんだぞ';
+const playerSentence = '弁護士の信用と秩序を著しく低下させたんだぞ。';
+const playerTranslation = 'You significantly undermined the trust and order of the legal profession.';
 const base: WatchReviewItem = { id:'sample-1', lang:'ja', episodeId:'sample-ep2', show:'Antihero', episodeTitle:'S01E02 Episode 2', lineStartMs:852000, lineEndMs:857000, lineText:line, focus:'著しい', meaning:'Marked, striking, considerable; here, significantly undermining trust and order.', reason:'A useful expression in the dialogue you paused over.', kind:'hover', createdAtMs:1, dueAtMs:1, dismissed:false, state:'scheduled', context:['君たちのしたことは', line, '…ですよね？'] };
 let discoveriesEnabled=false;
 let discoveryUsed=0;
@@ -54,9 +56,15 @@ const sampleFetch:typeof fetch=async(input,init)=>{
   if(path.startsWith('/v2/settings/'))return respond({value:body.value,updatedAtMs:body.updatedAtMs});
   if(path==='/v2/episodes')return respond({episodes:continuousQa?continuousEpisodes.map(({source,...episode})=>episode):new URLSearchParams(location.search).has('discover')?[{id:'sample-ep2',title:'S01E02 Episode 2',lang:'ja',lineCount:1,durationMs:5000,takeCount:1,show:'Antihero',createdAtMs:1}]:[]}); // Exercise the honest unavailable-audio state.
   if(path==='/v2/episodes/1/1/2/targets')return respond({profileHash:'sample',deckVersion:'1',source:'rules',generatedAtMs:1,retryAfterMs:null,timing:'approximate-provider-cues',targets:[{lemma:'著しい',reading:'いちじるしい',gloss:'striking; remarkable; considerable',reason:'A useful formal expression in this episode.',count:2,firstAtMs:852000,firstCueIndex:1,exampleCue:line,band:1,recall:0,score:1,episodesAway:0}]});
-  if(path==='/v2/episodes/sample-ep2/annotated')return respond({lang:'ja',lines:[{index:0,tokens:[{text:'弁護士の信用と秩序を '},{text:'著しく',lemma:'著しい'},{text:'低下させたんだぞ'}]}]});
+  if(path==='/v2/episodes/sample-ep2/annotated')return respond({lang:'ja',lines:[
+    {index:0,tokens:[{text:'弁護士の信用と'},{text:'秩序',lemma:'秩序',reading:'ちつじょ'},{text:'を'}]},
+    {index:1,tokens:[{text:'著しく',lemma:'著しい'},{text:'低下させたんだぞ。'}]},
+  ]});
   if(path==='/v2/episodes/sample-ep2/synthesis')return respond({new:[],wordBox:[]});
-  if(path==='/v2/episodes/sample-ep2')return respond({title:'S01E02 Episode 2',source:'sample',lang:'ja',show:'Antihero',spans:[],lines:[{index:0,startMs:0,endMs:1200,sourceStartMs:852000,text:line}]});
+  if(path==='/v2/episodes/sample-ep2')return respond({title:'S01E02 Episode 2',source:'sample',lang:'ja',show:'Antihero',spans:[],lines:[
+    {index:0,startMs:0,endMs:600,sourceStartMs:852000,text:'弁護士の信用と秩序を'},
+    {index:1,startMs:600,endMs:1200,sourceStartMs:852600,text:'著しく低下させたんだぞ。'},
+  ]});
   if(path==='/v2/episodes/sample-current')return respond({title:'The episode that stays',source:'sample',lang:'ja',show:'Antihero',spans:[],lines:Array.from({length:25},(_,index)=>({index,startMs:index*1200,endMs:(index+1)*1200,sourceStartMs:index*1200,text:index===10?line:`字幕 ${index+1}`}))});
   if(path.startsWith('/v2/episodes/continuous-')){
     const id=decodeURIComponent(path.slice('/v2/episodes/'.length));
@@ -90,6 +98,7 @@ const sampleFetch:typeof fetch=async(input,init)=>{
     return respond({html,media:{},enriched:true,source:'savi',prompt,instructions:body.instructions??'',promptStatus:body.promptOnly?'prepared':'sent'});
   }
   if(path==='/v2/tokenize')return respond({tokens:['弁護士','の','信用','と','秩序','を','\n','著しく','低下','させた','んだぞ'].map(text=>({text,lemma:text==='著しく'?'著しい':text,reading:text==='秩序'?'ちつじょ':null}))});
+  if(path==='/v2/ai/translate')return respond({text:body.text===playerSentence?playerTranslation:'Sample translation'});
   if(path.startsWith('/v2/dict/'))return respond({kanji:[{kanji:'秩',keyword:'regularity',on:['チツ'],kun:[],components:['wheat','lose'],communityStory:'A sample RTK memory aid, shown only when expanded.'},{kanji:'序',keyword:'preface',on:['ジョ'],kun:[],components:['cave','beforehand']}],entries:[{kanji:['秩序'],readings:['ちつじょ'],senses:[{glosses:['order','discipline','regularity','system','method'],pos:['noun']}]}]});
   if(path.endsWith('/targets')){
     const added=body.targets.map((t:{focus:string},i:number)=>({...base,id:`added-${i}`,focus:t.focus}));items.push(...added);return respond({items:added});
@@ -108,7 +117,7 @@ function ImportPreviewSample(){
   return <NetflixImportPreview rows={rows} busy={false} onMatch={()=>{}} onRuntime={(index,minutes)=>setRows(old=>old.map((r,i)=>i===index?{...r,status:'ready',identity:{...r.identity!,runtimeMinutes:minutes}}:r))} onRuntimeBatch={(indices,minutes)=>setRows(old=>old.map((r,i)=>indices.includes(i)?{...r,status:'ready',identity:{...r.identity!,runtimeMinutes:minutes}}:r))} onSkip={(index,skip)=>setRows(old=>old.map((r,i)=>i===index?{...r,skip}:r))} onOverrideCapture={()=>{}}/>;
 }
 const surface=new URLSearchParams(location.search).get('surface');
-const playerEpisode:LibraryEpisode={id:'sample-ep2',title:'S01E02 Episode 2',lang:'ja',lineCount:1,durationMs:5000,takeCount:2,show:'Antihero',createdAtMs:1,source:'daemon'};
+const playerEpisode:LibraryEpisode={id:'sample-ep2',title:'S01E02 Episode 2',lang:'ja',lineCount:2,durationMs:5000,takeCount:2,show:'Antihero',createdAtMs:1,source:'daemon'};
 const currentEpisode:LibraryEpisode={...playerEpisode,id:'sample-current',title:'The episode that stays',durationMs:30261,takeCount:1};
 const currentAudioSeed=new URLSearchParams(location.search).get('seed');
 if(surface==='current-audio'&&currentAudioSeed!==null){
