@@ -28,6 +28,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PACKAGE_JSONS = [
   "package.json",
   "apps/desktop/package.json",
+  "apps/mobile/package.json",
   "apps/web/package.json",
   "packages/ui/package.json",
   "packages/shared/package.json",

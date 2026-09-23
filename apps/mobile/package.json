@@ -1,10 +1,10 @@
 {
   "name": "@savi/mobile",
   "private": true,
-  "version": "0.52.0",
+  "version": "0.59.2",
   "type": "module",
   "scripts": {
-    "build:web": "pnpm --filter @savi/web exec vite build --outDir ../mobile/webdist --emptyOutDir",
+    "build:web": "node ../../scripts/with-env.mjs VITE_SAVI_API_URL=https://savi-languages-prod.web.app -- pnpm --filter @savi/web exec vite build --outDir ../mobile/webdist --emptyOutDir",
     "sync": "pnpm run build:web && cap sync ios",
     "open": "cap open ios"
   },

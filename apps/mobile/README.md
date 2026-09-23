@@ -16,8 +16,11 @@ pnpm --filter @savi/mobile run open   # open in Xcode (or build headless below)
 Headless: build `ios/App/App.xcworkspace`, scheme `App`, for the simulator,
 then `xcrun simctl install` + `launch` the built `.app`.
 
-Env comes from `apps/web/.env` (gitignored): `VITE_SUPABASE_URL`,
-`VITE_SUPABASE_ANON_KEY`, and `VITE_SAVI_API_URL`.
+Shared auth env comes from `apps/web/.env` (gitignored): `VITE_SUPABASE_URL`
+and `VITE_SUPABASE_ANON_KEY`. The mobile-only `build:web` command injects
+`VITE_SAVI_API_URL` directly; do not put that production URL in the web app's
+shared env, because ordinary web builds must keep using their same-origin
+`/v2/**` proxy.
 
 ## Decisions baked in (and why)
 
