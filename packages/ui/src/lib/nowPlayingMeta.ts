@@ -17,7 +17,7 @@ export interface NowPlayingMetaInput {
   /** The sidecar's title, once loaded — same precedence the on-screen header
    *  uses, so the lock screen and the app never disagree about the name. */
   sidecarTitle?: string | null;
-  /** The show name (`episode.show`), where the capture recorded one. */
+  /** The canonical show name (`showOf(episode)`), including path fallback. */
   show?: string | null;
   /** Keyless YouTube thumbnail (`youtubeThumbnail`) — exact art for the very
    *  episode, so it beats a TMDB lookup for the show. */

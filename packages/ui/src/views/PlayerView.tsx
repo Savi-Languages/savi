@@ -15,6 +15,7 @@ import { markEpisodeOpen } from "../lib/openEpisodes";
 import { skipTarget, useCondensedPlayback } from "../lib/condensedPlayback";
 import { resumePositionMs } from "../lib/playbackPosition";
 import { wordClass } from "../lib/annotation";
+import { showOf } from "../lib/episodeDisplay";
 import { nowPlayingMeta } from "../lib/nowPlayingMeta";
 import { youtubeThumbnail } from "../lib/showTile";
 import { usePoster } from "../lib/usePoster";
@@ -517,7 +518,9 @@ export default function PlayerView({
   // poster cache — a network request only when that cache is cold AND we know
   // both what to ask for (the label) and where to file it (the key).
   const artThumb = youtubeThumbnail(episode.captureId);
-  const showLabel = episode.show?.trim() || null;
+  // Use the same canonical fallback as the library: older/Drive episodes may
+  // have no explicit `show` but still carry the show in their library path.
+  const showLabel = showOf(episode);
   const showArt = usePoster(
     showKey ?? "",
     showLabel ?? "",
