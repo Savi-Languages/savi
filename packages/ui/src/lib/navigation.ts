@@ -69,6 +69,34 @@ export function isEpisodeView(route: Route): route is Extract<Route, { episode: 
   return route.page === "relisten" && "episode" in route;
 }
 
+/** Adjacent episodes in the ordered queue that opened the player.
+ *
+ * The queue is oldest-to-newest, so `previous` is the episode immediately to
+ * the left and `next` is immediately to the right. Match both source and id:
+ * a local capture and its synced Drive copy can share an id while pointing at
+ * different audio sources. */
+export function episodeNeighbors(
+  queue: readonly LibraryEpisode[] | undefined,
+  current: Pick<LibraryEpisode, "id" | "source">,
+): {
+  index: number;
+  total: number;
+  previous: LibraryEpisode | undefined;
+  next: LibraryEpisode | undefined;
+} | null {
+  if (!queue?.length) return null;
+  const index = queue.findIndex(
+    (candidate) => candidate.id === current.id && candidate.source === current.source,
+  );
+  if (index < 0) return null;
+  return {
+    index,
+    total: queue.length,
+    previous: queue[index - 1],
+    next: queue[index + 1],
+  };
+}
+
 /**
  * Where "back" goes from here, or `null` when this is already a root.
  *
@@ -93,7 +121,13 @@ export function backTarget(route: Route): Route | null {
     // Synthesis sits ON TOP of a still-playing player; leaving it must not
     // tear the audio down.
     if (route.view === "synthesis") {
-      return { page: "relisten", episode: route.episode, view: "player", showKey: route.showKey };
+      return {
+        page: "relisten",
+        episode: route.episode,
+        view: "player",
+        showKey: route.showKey,
+        ...(route.episodeQueue ? { episodeQueue: route.episodeQueue } : {}),
+      };
     }
     return route.showKey !== undefined
       ? { page: "relisten", showKey: route.showKey }

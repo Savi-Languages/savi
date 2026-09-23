@@ -111,6 +111,8 @@ const ICONS = {
       <path d="m19 16 .7 1.8 1.8.7-1.8.7L19 21l-.7-1.8-1.8-.7 1.8-.7z" />
     </>
   ),
+  "chevron-left": <path d="m15 18-6-6 6-6" />,
+  "chevron-right": <path d="m9 18 6-6-6-6" />,
 
   // ── Transport ─────────────────────────────────────────────────────
   play: <path d="M7 4.5v15a.5.5 0 0 0 .8.4l11.6-7.5a.5.5 0 0 0 0-.8L7.8 4.1a.5.5 0 0 0-.8.4z" fill="currentColor" stroke="none" />,

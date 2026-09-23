@@ -65,6 +65,13 @@ const sampleFetch:typeof fetch=async(input,init)=>{
     {index:0,startMs:0,endMs:600,sourceStartMs:852000,text:'弁護士の信用と秩序を'},
     {index:1,startMs:600,endMs:1200,sourceStartMs:852600,text:'著しく低下させたんだぞ。'},
   ]});
+  if(/^\/v2\/episodes\/sample-ep[13]$/.test(path)){
+    const number=path.endsWith('1')?1:3;
+    return respond({title:`S01E0${number} Episode ${number}`,source:'sample',lang:'ja',show:'Antihero',spans:[],lines:[
+      {index:0,startMs:0,endMs:600,sourceStartMs:852000,text:'弁護士の信用と秩序を'},
+      {index:1,startMs:600,endMs:1200,sourceStartMs:852600,text:'著しく低下させたんだぞ。'},
+    ]});
+  }
   if(path==='/v2/episodes/sample-current')return respond({title:'The episode that stays',source:'sample',lang:'ja',show:'Antihero',spans:[],lines:Array.from({length:25},(_,index)=>({index,startMs:index*1200,endMs:(index+1)*1200,sourceStartMs:index*1200,text:index===10?line:`字幕 ${index+1}`}))});
   if(path.startsWith('/v2/episodes/continuous-')){
     const id=decodeURIComponent(path.slice('/v2/episodes/'.length));
@@ -118,6 +125,29 @@ function ImportPreviewSample(){
 }
 const surface=new URLSearchParams(location.search).get('surface');
 const playerEpisode:LibraryEpisode={id:'sample-ep2',title:'S01E02 Episode 2',lang:'ja',lineCount:2,durationMs:5000,takeCount:2,show:'Antihero',createdAtMs:1,source:'daemon'};
+const playerEpisodes:LibraryEpisode[]=[1,2,3].map(number=>({
+  ...playerEpisode,
+  id:`sample-ep${number}`,
+  title:`S01E0${number} Episode ${number}`,
+  createdAtMs:number,
+}));
+function PlayerSample(){
+  const [index,setIndex]=useState(1);
+  const episode=playerEpisodes[index];
+  return <PlayerView
+    key={episode.id}
+    episode={episode}
+    onBack={()=>location.reload()}
+    onSynthesis={()=>{}}
+    onTakes={()=>{}}
+    episodeNavigation={{
+      position:index+1,
+      total:playerEpisodes.length,
+      previous:index>0?{label:playerEpisodes[index-1].title,open:()=>setIndex(index-1)}:undefined,
+      next:index<playerEpisodes.length-1?{label:playerEpisodes[index+1].title,open:()=>setIndex(index+1)}:undefined,
+    }}
+  />;
+}
 const currentEpisode:LibraryEpisode={...playerEpisode,id:'sample-current',title:'The episode that stays',durationMs:30261,takeCount:1};
 const currentAudioSeed=new URLSearchParams(location.search).get('seed');
 if(surface==='current-audio'&&currentAudioSeed!==null){
@@ -138,6 +168,6 @@ createRoot(document.getElementById('root')!).render(
   surface==='current-audio'||surface==='continuous-audio'
     ? <SaviApp accountId="qa-account"/>
     : surface==='player'
-      ? <PlayerView episode={playerEpisode} onBack={()=>location.reload()} onSynthesis={()=>{}} onTakes={()=>{}}/>
+      ? <PlayerSample/>
       : <AppShell route={{page:surface==='import'?'settings':'review'}}>{surface==='menu'?<ReviewPage/>:surface==='import'?<div className="mx-auto flex max-w-4xl flex-col gap-4 p-3"><NetflixImportSection/><ImportPreviewSample/></div>:surface==='targets'?<div className="mx-auto max-w-4xl p-3"><TargetWordsPanel source="sample-targets" title="Antihero: Season 1: Episode 2" lang="ja"/></div>:<WatchingReview onBack={()=>location.reload()}/>}</AppShell>
 );

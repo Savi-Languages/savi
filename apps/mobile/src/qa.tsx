@@ -383,8 +383,8 @@ configureHostAudio({
     }
     return { url: new URL("/qa-audio.m4a", location.href).href };
   },
-  sidecar: async () => ({
-    title: "Synthetic audio",
+  sidecar: async (episode) => ({
+    title: episode.title,
     source: "qa",
     lang: "ja",
     spans: [],
@@ -908,10 +908,23 @@ function ImportPreviewSample() {
     />
   );
 }
-const sampleEpisode={id:'sample-synced',title:'Synced episode QA',lang:'ja',source:'drive',lineCount:2,durationMs:30000,takeCount:1,captureId:'qa-only',drive:{audioFileId:'qa-only',sidecarFileId:'qa-only'}} as LibraryEpisode;
+const sampleEpisodes=[1,2,3].map(number=>({id:`sample-synced-${number}`,title:`S01E0${number} Episode ${number}`,lang:'ja',source:'drive',lineCount:2,durationMs:30000,takeCount:1,captureId:`qa-only-${number}`,drive:{audioFileId:'qa-only',sidecarFileId:'qa-only'}} as LibraryEpisode));
 function PlayerSample(){
  const [synthesis,setSynthesis]=useState(false);
- return synthesis?<SynthesisView episode={sampleEpisode} onBack={()=>setSynthesis(false)}/>:<PlayerView episode={sampleEpisode} onBack={()=>location.reload()} onSynthesis={()=>setSynthesis(true)}/>;
+ const [index,setIndex]=useState(1);
+ const episode=sampleEpisodes[index];
+ return synthesis?<SynthesisView episode={episode} onBack={()=>setSynthesis(false)}/>:<PlayerView
+   key={episode.id}
+   episode={episode}
+   onBack={()=>location.reload()}
+   onSynthesis={()=>setSynthesis(true)}
+   episodeNavigation={{
+     position:index+1,
+     total:sampleEpisodes.length,
+     previous:index>0?{label:sampleEpisodes[index-1].title,open:()=>setIndex(index-1)}:undefined,
+     next:index<sampleEpisodes.length-1?{label:sampleEpisodes[index+1].title,open:()=>setIndex(index+1)}:undefined,
+   }}
+ />;
 }
 function QAShell() {
   const [tab, setTab] = useState(new URLSearchParams(location.search).has("sleepTimerQA") ? "player" : "review");
