@@ -25,6 +25,7 @@ import { youtubeThumbnail } from "../lib/showTile";
 import { wordClass } from "../lib/annotation";
 import { offlineReadingDictionary } from "../lib/offlineReadingDictionary";
 import { findActiveLineIndex, nextLineStart, prevLineStart } from "../lib/sidecarSync";
+import { SentencePreview } from "../lib/sentencePreview";
 import { groupTranscriptLines, transcriptJoiner } from "../lib/transcriptGrouping";
 import type {
   AnnotatedToken,
@@ -141,8 +142,7 @@ export default function PlayerView({
   // Tap-to-define popup: the looked-up term + its dictionary entries.
   const [definition, setDefinition] = useState<{
     term: string;
-    sentence: string;
-    lineIndex: number;
+    line: SidecarLine;
     loading: boolean;
     entries: DictEntry[];
     metadata?: DictResponse["metadata"];
@@ -221,10 +221,12 @@ export default function PlayerView({
   const pendingSeekRef = useRef<number | null>(null); // a seek requested before metadata loaded
   const autoStartedRef = useRef(false);
   const subtitleBoundaryRef = useRef(new SubtitlePlaybackBoundary());
+  const sentencePreviewRef = useRef<SentencePreview | null>(null);
 
   useEffect(() => () => {
     const audio = audioRef.current;
     if (audio) subtitleBoundaryRef.current.clear(audio);
+    sentencePreviewRef.current?.cancel();
   }, [episode.id]);
 
   // The <audio> src resolves per source: a daemon URL, the SW-proxied Drive
@@ -325,6 +327,7 @@ export default function PlayerView({
   const sample = useCallback(() => {
     const audio = audioRef.current;
     if (!audio) return;
+    sentencePreviewRef.current?.tick();
     // Engaged time (SV-21). Sampled here as well as on the clock's own
     // interval: backgrounded audio is the whole point of `relisten`, and iOS
     // Safari can freeze a hidden tab's timers while the media pipeline keeps
@@ -351,7 +354,12 @@ export default function PlayerView({
     // also works in a backgrounded tab (timeupdate keeps firing while audio
     // plays). Guarded on `playing` so scrubbing a paused episode never
     // fights the user's finger.
-    if (condensedRef.current && !audio.paused && !audio.ended) {
+    if (
+      condensedRef.current &&
+      !sentencePreviewRef.current?.isActive() &&
+      !audio.paused &&
+      !audio.ended
+    ) {
       const target = skipTarget(linesRef.current, tMs);
       if (target !== null) {
         audio.currentTime = target / 1000;
@@ -378,7 +386,10 @@ export default function PlayerView({
     }
   }, [accountId, episode.id, updatePositionState]);
 
-  const handleTimeUpdate = useCallback(() => sample(), [sample]);
+  const handleTimeUpdate = useCallback(() => {
+    sentencePreviewRef.current?.tick(true);
+    sample();
+  }, [sample]);
 
   const stopClock = useCallback(() => {
     if (rafRef.current !== null) {
@@ -398,6 +409,11 @@ export default function PlayerView({
 
   // Cancel the rAF clock on unmount.
   useEffect(() => () => stopClock(), [stopClock]);
+  useEffect(() => () => sentencePreviewRef.current?.cancel(), []);
+  useEffect(() => {
+    sentencePreviewRef.current?.cancel();
+    sentencePreviewRef.current = null;
+  }, [episode.id]);
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -483,6 +499,7 @@ export default function PlayerView({
       const audio = audioRef.current;
       if (!audio) return;
       subtitleBoundaryRef.current.clear(audio);
+      sentencePreviewRef.current?.cancel();
       // Optimistic UI update regardless of readiness.
       setCurrentMs(ms);
       const index = findActiveLineIndex(linesRef.current, ms);
@@ -517,6 +534,7 @@ export default function PlayerView({
   const togglePlay = useCallback(() => {
     const audio = audioRef.current;
     if (!audio) return;
+    sentencePreviewRef.current?.cancel();
     if (audio.paused)
       void audio.play().catch((e: unknown) => {
         // Surface the REAL failure — a DOMException name like
@@ -541,19 +559,26 @@ export default function PlayerView({
     [seekToMs],
   );
 
-  const playSubtitleLine = useCallback(
+  const playSentencePreview = useCallback(
     (line: SidecarLine) => {
-      seekToMs(line.startMs);
       const audio = audioRef.current;
       if (!audio) return;
-      subtitleBoundaryRef.current.arm(audio, line.endMs);
-      void audio.play().catch((e: unknown) => {
-        subtitleBoundaryRef.current.clear(audio);
+      let preview = sentencePreviewRef.current;
+      if (!preview || preview.audio !== audio) {
+        preview?.cancel();
+        preview = new SentencePreview(audio);
+        sentencePreviewRef.current = preview;
+      }
+      const position = linesRef.current.findIndex((candidate) => candidate.index === line.index);
+      setCurrentMs(line.startMs);
+      setActiveIndex(position);
+      requestAnimationFrame(() => scrollToLine(position));
+      void preview.play(line.startMs, line.endMs).catch((e: unknown) => {
         const detail = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
         setError(`Playback failed — ${detail}`);
       });
     },
-    [seekToMs],
+    [scrollToLine],
   );
 
   const cycleSpeed = () =>
@@ -620,6 +645,7 @@ export default function PlayerView({
       artwork: artworkUrl ? [{ src: artworkUrl }] : undefined,
     });
     navigator.mediaSession.setActionHandler("play", () => {
+      sentencePreviewRef.current?.cancel();
       void audioRef.current?.play().catch(() => {});
     });
     navigator.mediaSession.setActionHandler("pause", () => audioRef.current?.pause());
@@ -673,6 +699,7 @@ export default function PlayerView({
   const closeDefinition = () => {
     const audio = audioRef.current;
     if (audio) subtitleBoundaryRef.current.clear(audio);
+    sentencePreviewRef.current?.cancel();
     setDefinition(null);
   };
 
@@ -686,23 +713,23 @@ export default function PlayerView({
     const lang = episode.lang ?? sidecar!.lang;
     const audio = audioRef.current;
     if (audio) subtitleBoundaryRef.current.arm(audio, line.endMs);
-    setDefinition({ term, sentence: line.text, lineIndex: line.index, loading: true, entries: [] });
+    setDefinition({ term, line, loading: true, entries: [] });
     void (async () => {
       // Match Reading's useful offline-first behavior. The local JMdict pack
       // makes familiar Japanese definitions work on a train or weak network;
       // the cloud response then refreshes it when available.
       const offline = await offlineReadingDictionary.lookup(lang, term).catch(() => null);
       if (offline?.entries.length) {
-        setDefinition((current) => current?.term === term
+        setDefinition((current) => current?.term === term && current.line.index === line.index
           ? { ...current, loading: false, entries: offline.entries, metadata: offline.metadata, offline: true }
           : current);
       }
       const response = await studyApi().getDict(lang, term);
-      setDefinition((current) => current?.term === term
+      setDefinition((current) => current?.term === term && current.line.index === line.index
         ? { ...current, loading: false, entries: response.entries, metadata: response.metadata, offline: false }
         : current);
     })().catch(() =>
-      setDefinition((current) => current?.term === term
+      setDefinition((current) => current?.term === term && current.line.index === line.index
         ? { ...current, loading: false, error: current.entries.length === 0 }
         : current),
     );
@@ -799,6 +826,7 @@ export default function PlayerView({
         handleTimeUpdate();
       }}
       onPlay={() => {
+        sentencePreviewRef.current?.observePlay();
         setPlaying(true);
         startClock();
         holdAudible();
@@ -828,6 +856,13 @@ export default function PlayerView({
         setPlaying(false);
         stopClock();
         releaseAudible();
+        if (sentencePreviewRef.current?.consumeEnded()) {
+          if ("mediaSession" in navigator) {
+            navigator.mediaSession.playbackState = "paused";
+          }
+          sample();
+          return;
+        }
         const audio = audioRef.current;
         const subtitleEnd = audio
           ? subtitleBoundaryRef.current.finishEnded(audio)
@@ -889,6 +924,8 @@ export default function PlayerView({
           restoredRef.current = true;
           checkpointReadyRef.current = true;
           autoStartedRef.current = true;
+          sentencePreviewRef.current?.cancel();
+          subtitleBoundaryRef.current.clear(audio);
           audio.currentTime = 0;
           void audio.play().catch((error: unknown) => {
             const detail = error instanceof Error
@@ -1158,15 +1195,12 @@ export default function PlayerView({
               </button>
             </div>
             <div className="def-quote-card">
-              <p lang={episode.lang ?? sidecar?.lang}>{definition.sentence}</p>
+              <p lang={episode.lang ?? sidecar?.lang}>{definition.line.text}</p>
               <button
                 type="button"
                 className="def-quote-play"
                 aria-label="Play this subtitle"
-                onClick={() => {
-                  const line = sidecar?.lines.find((candidate) => candidate.index === definition.lineIndex);
-                  if (line) playSubtitleLine(line);
-                }}
+                onClick={() => playSentencePreview(definition.line)}
               >
                 <Icon name="play" size={20} />
               </button>
