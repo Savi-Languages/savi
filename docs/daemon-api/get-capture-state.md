@@ -8,6 +8,13 @@
 - **Auth:** daemon bearer token (`Authorization: Bearer <token>` or `?token=`), or the pinned owner's Supabase JWT (header only) — the same [auth middleware](README.md#auth--posture) as every route
 - **Handler:** `crates/savi-daemon/src/lib.rs::get_capture_state`
 
+## Implementation status
+
+The endpoint is implemented and shipped on `main`. It was added by
+[`feat(daemon): GET /v2/capture/state`](https://github.com/Savi-Languages/savi/pull/23)
+(`6a0c76a85`); this page documents that existing implementation for clients such
+as the ASB extension.
+
 ## Request
 
 Path params: None. Query params: None. No body.
