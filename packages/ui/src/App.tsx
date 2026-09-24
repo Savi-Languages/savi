@@ -11,6 +11,7 @@ import {
   continuousShowKey,
   nextContinuousEpisode,
 } from "./lib/continuousPlaybackQueue";
+import { resetTranscriptSync } from "./lib/transcriptSyncSettings";
 import { drainSoon, drive } from "./lib/instances";
 import {
   episodeNeighbors,
@@ -81,6 +82,7 @@ export default function App({
       resetAnkiKnowledgeStatus();
       resetAudioSync();
       resetTranscriptSync();
+      resetRoute();
     };
   }, []);
 

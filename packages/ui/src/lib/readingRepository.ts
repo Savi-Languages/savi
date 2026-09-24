@@ -340,9 +340,7 @@ export class ReadingRepository {
     // Captured-show readings contain subtitle text. With transcript sync off
     // (the default, and the state used when settings cannot load), keep the
     // exact same local pending record used offline and make no cloud request.
-    const captured =
-      !!record.document.source || record.document.origin === "device-capture";
-    if (captured && !getTranscriptSync().enabled) return c;
+    if (record.document.source && !getTranscriptSync().enabled) return c;
     try {
       if (captured) {
         const capabilities = await this.requestFn<{ capabilities?: string[] }>(

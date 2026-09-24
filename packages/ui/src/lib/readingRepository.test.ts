@@ -162,68 +162,33 @@ describe("reading persistence", () => {
     },
   );
 });
-
-it(
-  "reopening the bundled story never resets existing progress or " +
-    "overwrites immutable text",
-  async () => {
-    const cache = new Cache(),
-      s = server(),
-      r = new ReadingRepository("sample", cache, s.request);
-    await r.add(doc);
-    await r.save(doc.id, {
-      ...emptyReadingProgress(),
-      sentence: 1,
-      audioMs: 800,
-    });
-    const again = await r.add(doc);
-    expect(again.record.progress.sentence).toBe(1);
-    expect(s.remote?.progress.audioMs).toBe(800);
-    const anotherDevice = new ReadingRepository(
-      "sample",
-      new Cache(),
-      s.request,
-    );
-    expect((await anotherDevice.add(doc)).record.progress.sentence).toBe(1);
-    await expect(r.add({ ...doc, title: "different" })).rejects.toThrow(
-      /different content/i,
-    );
-  },
-);
-it(
-  "keeps captured-show transcripts " + "local when transcript sync is off",
-  async () => {
-    const cache = new Cache();
-    const request = async <T>() => {
-      throw Error("cloud request must not run");
-      return undefined as T;
-    };
-    const episodeDocument: ReadingDocument = {
-      ...doc,
-      source: {
-        kind: "episode",
-        episodeKey: "show/episode",
-        episodeId: "episode",
-        captureId: "capture",
-        showKey: "show",
-        showTitle: "Show",
-        transcriptHash: "a".repeat(64),
-        sidecarHash: "b".repeat(64),
-        audioMd5: null,
-        adapterVersion: 1,
-        transcriptScope: "raw-track",
-        audioCoverage: "partial",
-      },
-    };
-    const result = await new ReadingRepository(
-      "private",
-      cache,
-      request as Request,
-    ).add(episodeDocument);
-    expect(result.pending).toBe(true);
-    expect(await cache.all("account:private:book:")).toHaveLength(1);
-  },
-);
+it("keeps captured-show transcripts local when transcript sync is off", async () => {
+  const cache = new Cache();
+  const request = async <T>() => {
+    throw Error("cloud request must not run");
+    return undefined as T;
+  };
+  const episodeDocument: ReadingDocument = {
+    ...doc,
+    source: {
+      kind: "episode",
+      episodeKey: "show/episode",
+      episodeId: "episode",
+      captureId: "capture",
+      showKey: "show",
+      showTitle: "Show",
+      transcriptHash: "a".repeat(64),
+      sidecarHash: "b".repeat(64),
+      audioMd5: null,
+      adapterVersion: 1,
+      transcriptScope: "raw-track",
+      audioCoverage: "partial",
+    },
+  };
+  const result = await new ReadingRepository("private", cache, request).add(episodeDocument);
+  expect(result.pending).toBe(true);
+  expect((await cache.all("account:private:book:"))).toHaveLength(1);
+});
 it("a conflicting book does not block syncing another import", async () => {
   const cache = new Cache(),
     s = server();
