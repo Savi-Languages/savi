@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.77.5 — Compact Reading word dialog
+
+- Restore the compact Reading word sheet on native mobile so surrounding text remains visible and the backdrop provides a comfortable tap-to-dismiss area.
+
 ## 0.77.4 — Reading passage controls
 
 - Reduce the visible Reading passage play controls while preserving full-size touch targets and clearer active, focus, and pressed feedback.

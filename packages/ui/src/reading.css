@@ -1470,7 +1470,7 @@ button.reading-primary,
 }
 
 .reading-dialog-sheet::backdrop {
-  background: #06090c88;
+  background: #06090c70;
   backdrop-filter: blur(1px);
 }
 
