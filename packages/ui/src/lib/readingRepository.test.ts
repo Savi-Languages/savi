@@ -162,6 +162,33 @@ it("reopening the bundled story never resets existing progress or overwrites imm
     /different content/i,
   );
 });
+it("keeps captured-show transcripts local when transcript sync is off", async () => {
+  const cache = new Cache();
+  const request = async <T>() => {
+    throw Error("cloud request must not run");
+    return undefined as T;
+  };
+  const episodeDocument: ReadingDocument = {
+    ...doc,
+    source: {
+      kind: "episode",
+      episodeKey: "show/episode",
+      episodeId: "episode",
+      captureId: "capture",
+      showKey: "show",
+      showTitle: "Show",
+      transcriptHash: "a".repeat(64),
+      sidecarHash: "b".repeat(64),
+      audioMd5: null,
+      adapterVersion: 1,
+      transcriptScope: "raw-track",
+      audioCoverage: "partial",
+    },
+  };
+  const result = await new ReadingRepository("private", cache, request).add(episodeDocument);
+  expect(result.pending).toBe(true);
+  expect((await cache.all("account:private:book:"))).toHaveLength(1);
+});
 it("a conflicting book does not block syncing another import", async () => {
   const cache = new Cache(),
     s = server();
