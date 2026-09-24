@@ -23,6 +23,14 @@ body,
   min-height: 0;
   height: auto;
 }
+/* Full-screen readers and episode players already live inside the native
+   root's safe-area box. Reusing their web 100dvh height here adds the status
+   bar inset a second time and pushes the transport controls below the screen. */
+#root > .app {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+}
 .connection:empty {
   display: none;
 }
