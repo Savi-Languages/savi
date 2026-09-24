@@ -57,6 +57,7 @@ import {
 } from "../lib/episodeReadingLibrary";
 import { useAudioSync } from "../lib/audioSyncSettings";
 import { readCardDisplay } from "../lib/reviewCard";
+import { SubtitleTranslationLoader } from "../lib/subtitleTranslation";
 import ReadingDialog from "./ReadingDialog";
 import ReadingPlaybackTools from "./ReadingPlaybackTools";
 import ReadingWordButton from "./ReadingWordButton";
@@ -162,6 +163,18 @@ export function ReaderSession({
     update: savePreferences,
     status: preferenceStatus,
   } = useReadingPreferences(repository.scope);
+  const translationCache = useMemo(
+    () => new ReadingStudyCache(repository),
+    [repository],
+  );
+  const translationLoader = useMemo(
+    () =>
+      new SubtitleTranslationLoader(
+        translationCache,
+        (text, target, source) => api.translate(text, target, source),
+      ),
+    [translationCache],
+  );
   const [episodeMode, setEpisodeMode] = useState<"read" | "listen">("read");
   const englishSubtitleKey = `savi.reading.english-subtitle:${repository.scope}:${doc.id}`;
   const [showEnglishSubtitle, setShowEnglishSubtitle] = useState(() => {
@@ -484,7 +497,9 @@ export function ReaderSession({
   useEffect(() => {
     let alive = true;
     setEvidenceError("");
-    readingEvidenceForDocument(doc, page * PAGE_SIZE, PAGE_SIZE)
+    readingEvidenceForDocument(doc, page * PAGE_SIZE, PAGE_SIZE, {
+      enhanceLocalEpisode: prefs.furigana || prefs.wordColor,
+    })
       .then((r) => {
         if (alive)
           setEvidence((previous) => ({
@@ -504,7 +519,7 @@ export function ReaderSession({
     return () => {
       alive = false;
     };
-  }, [doc.id, page, evidenceRevision]);
+  }, [doc.id, page, evidenceRevision, prefs.furigana, prefs.wordColor]);
   function jump(index: number, seek = false) {
     const n = Math.max(0, Math.min(index, doc.sentences.length - 1));
     jumpTo.current = n;
@@ -883,6 +898,9 @@ export function ReaderSession({
                     : -1
                 }
                 furigana={prefs.furigana}
+                wordColor={prefs.wordColor}
+                showTranslation={showEnglishSubtitle}
+                translationLoader={translationLoader}
                 onOpen={openDictionary}
                 onPlay={audioUrl ? playPassage : undefined}
                 onSeek={audioUrl ? seekWord : undefined}
@@ -1151,11 +1169,31 @@ export function ReaderSession({
             </label>
             <label>
               <input
+                aria-label="Show English translations"
                 type="checkbox"
                 checked={showEnglishSubtitle}
                 onChange={(e) => setShowEnglishSubtitle(e.target.checked)}
               />
-              Show an English subtitle in the word dialog for this episode
+              <span>
+                Show English translations
+                <small>
+                  Below each passage and in the word dialog for this episode
+                </small>
+              </span>
+            </label>
+            <label>
+              <input
+                aria-label="Color words by learning status"
+                type="checkbox"
+                checked={prefs.wordColor}
+                onChange={(e) => preferences({ wordColor: e.target.checked })}
+              />
+              <span>
+                Color words by learning status
+                <small>
+                  New, learning, encountered, and known words use distinct colors
+                </small>
+              </span>
             </label>
             <label>
               <input
@@ -2012,6 +2050,9 @@ const ReadingPassage = memo(function ReadingPassage({
   active,
   timeMs,
   furigana,
+  wordColor,
+  showTranslation,
+  translationLoader,
   onOpen,
   onPlay,
   onSeek,
@@ -2024,6 +2065,9 @@ const ReadingPassage = memo(function ReadingPassage({
   active: boolean;
   timeMs: number;
   furigana: boolean;
+  wordColor: boolean;
+  showTranslation: boolean;
+  translationLoader: SubtitleTranslationLoader;
   onOpen: (index: number, token?: ReadingToken) => void;
   onPlay?: (index: number) => void;
   onSeek?: (timeMs: number) => void;
@@ -2077,7 +2121,7 @@ const ReadingPassage = memo(function ReadingPassage({
                     ? () => onSeek(token.startMs ?? sentence.startMs!)
                     : undefined
                 }
-                className={`reading-word ${token.status ? `word-${token.status}` : ""} ${wordIndex === i ? "word-speaking" : ""}`}
+                className={`reading-word ${wordColor && token.status ? `word-${token.status}` : ""} ${wordIndex === i ? "word-speaking" : ""}`}
                 onClick={() =>
                   onOpen(index, {
                     ...token,
@@ -2095,7 +2139,72 @@ const ReadingPassage = memo(function ReadingPassage({
             );
           })}
         </p>
+        {showTranslation && lang.toLowerCase() !== "en" && (
+          <ReadingPassageTranslation
+            loader={translationLoader}
+            source={lang}
+            text={sentence.text}
+          />
+        )}
       </section>
     </Fragment>
   );
 });
+
+function ReadingPassageTranslation({
+  loader,
+  source,
+  text,
+}: {
+  loader: SubtitleTranslationLoader;
+  source: string;
+  text: string;
+}) {
+  const element = useRef<HTMLSpanElement>(null);
+  const [state, setState] = useState<
+    | { status: "idle" | "loading" }
+    | { status: "ready"; text: string }
+    | { status: "error" }
+  >({ status: "idle" });
+  const load = useCallback(() => {
+    setState({ status: "loading" });
+    void loader
+      .load(source, "en", text)
+      .then((translation) => setState({ status: "ready", text: translation }))
+      .catch(() => setState({ status: "error" }));
+  }, [loader, source, text]);
+  useEffect(() => {
+    const node = element.current;
+    if (!node || state.status !== "idle") return;
+    if (typeof IntersectionObserver === "undefined") {
+      load();
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          observer.disconnect();
+          load();
+        }
+      },
+      {
+        root: node.closest(".reading-scroll"),
+        rootMargin: "180px 0px",
+        threshold: 0.01,
+      },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [load, state.status]);
+  return (
+    <span ref={element} className="reading-passage-translation" lang="en">
+      {state.status === "ready" && state.text}
+      {(state.status === "idle" || state.status === "loading") && "Translating…"}
+      {state.status === "error" && (
+        <button type="button" onClick={load}>
+          Translation unavailable · Retry
+        </button>
+      )}
+    </span>
+  );
+}

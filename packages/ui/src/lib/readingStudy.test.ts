@@ -104,6 +104,61 @@ it("keeps local captured transcripts selectable when cloud evidence has no synce
   expect(result.sentences[0].tokens.every((token) => !token.status)).toBe(true);
 });
 
+it("restores furigana and learning buckets for an explicitly enhanced local episode", async () => {
+  const doc: ReadingDocument = {
+    id: "66666666-6666-4666-8666-666666666666",
+    title: "Captured episode",
+    author: "Show",
+    lang: "ja",
+    sentences: [{ text: "猫が歩く。" }],
+    source: {
+      kind: "episode",
+      episodeKey: "show/episode",
+      episodeId: "episode",
+      captureId: "capture",
+      showKey: "show",
+      showTitle: "Show",
+      transcriptHash: "a".repeat(64),
+      sidecarHash: "b".repeat(64),
+      audioMd5: null,
+      adapterVersion: 1,
+      transcriptScope: "raw-track",
+      audioCoverage: "partial",
+    },
+  };
+  const analyze = async () => ({
+    lang: "ja",
+    lines: [
+      {
+        index: 0,
+        tokens: [
+          { text: "猫", lemma: "猫", reading: "ねこ", bucket: "known" as const },
+          { text: "が" },
+          { text: "歩く", lemma: "歩く", reading: "あるく", bucket: "word_box" as const },
+          { text: "。" },
+        ],
+      },
+    ],
+  });
+
+  const result = await readingEvidenceForDocument(doc, 0, 24, {
+    load: async () => {
+      throw new ApiError(404, "Reading not found");
+    },
+    analyze,
+    enhanceLocalEpisode: true,
+  });
+
+  expect(result.sentences[0].tokens).toEqual([
+    expect.objectContaining({ text: "猫", reading: "ねこ", status: "known" }),
+    expect.objectContaining({ text: "が" }),
+    expect.objectContaining({ text: "歩く", reading: "あるく", status: "studied" }),
+    expect.objectContaining({ text: "。" }),
+  ]);
+  expect(result.sentences[0].tokens.map((token) => token.text).join(""))
+    .toBe(doc.sentences[0].text);
+});
+
 it("does not hide evidence failures for cloud-synced books", async () => {
   await expect(
     readingEvidenceForDocument(

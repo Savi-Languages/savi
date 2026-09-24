@@ -317,16 +317,27 @@ button.reading-primary,
   background: var(--surface-2, #20262f);
 }
 .reading-word.word-new_to_baseline {
+  color: var(--color-flag, #ffb454);
   text-decoration: underline;
   text-decoration-color: #cc9d57;
   text-underline-offset: 0.25em;
   text-decoration-thickness: 1px;
 }
 .reading-word.word-studied {
+  color: var(--color-word-learning, #4cc2ff);
   text-decoration: underline;
   text-decoration-color: #71b1cf;
   text-underline-offset: 0.25em;
   text-decoration-thickness: 1px;
+}
+.reading-word.word-known {
+  color: var(--color-word-known, #2e9e5b);
+}
+.reading-word.word-encountered {
+  color: var(--color-word-seen, #2f6f92);
+}
+.reading-word.word-no_evidence {
+  color: var(--color-flag, #ffb454);
 }
 .reading-word.word-speaking {
   background: var(--accent, #4cc2ff) !important;
@@ -635,6 +646,16 @@ button.reading-primary,
   accent-color: var(--accent, #4cc2ff);
   width: 18px;
   height: 18px;
+}
+.reading-settings > label > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.reading-settings > label > span small {
+  color: var(--muted, #98a0ab);
+  font-size: 11px;
+  line-height: 1.35;
 }
 .reading-settings-section {
   border-top: 1px solid var(--border, #2a313c);
@@ -1152,6 +1173,7 @@ button.reading-primary,
 }
 .reading-passage {
   display: flex;
+  flex-wrap: wrap;
   scroll-margin-top: 24px;
   position: relative;
   transition: background-color 0.2s, box-shadow 0.2s;
@@ -1164,9 +1186,23 @@ button.reading-primary,
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   flex: 1;
+  flex-basis: calc(100% - 44px);
   min-width: 0;
   line-height: 2.1;
   letter-spacing: 0.025em;
+}
+.reading-passage-translation {
+  flex: 0 0 calc(100% - 44px);
+  margin: -2px 0 5px 44px;
+  color: var(--muted, #98a0ab);
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+.reading-passage-translation button {
+  min-height: 32px;
+  padding: 4px 0;
+  color: var(--accent, #4cc2ff);
+  text-align: left;
 }
 .reading-passage > p:lang(ja),
 .reading-quote:lang(ja) {
