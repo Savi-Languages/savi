@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.77.6 — Reader display aids
+
+- Show English translations beneath visible Reading passages, restore furigana and learning-status analysis for local episode readings, and add a persistent word-color control to Reader settings.
+
 ## 0.77.5 — Compact Reading word dialog
 
 - Restore the compact Reading word sheet on native mobile so surrounding text remains visible and the backdrop provides a comfortable tap-to-dismiss area.

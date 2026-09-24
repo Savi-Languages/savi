@@ -4,6 +4,7 @@ import { readingAccountScope } from "./readingRepository";
 export interface ReadingPreferences {
   mode: "read" | "listen";
   furigana: boolean;
+  wordColor: boolean;
   night: boolean;
   readSize: number;
   listenSize: number;
@@ -15,6 +16,7 @@ export interface ReadingPreferences {
 const defaults: ReadingPreferences = {
   mode: "listen",
   furigana: true,
+  wordColor: true,
   night: false,
   readSize: 20,
   listenSize: 18,
@@ -29,6 +31,7 @@ function normalize(value: unknown): ReadingPreferences {
     ...defaults,
     mode: v.mode === "read" ? "read" : "listen",
     furigana: v.furigana !== false,
+    wordColor: v.wordColor !== false,
     night: v.night === true,
     readSize: [16, 18, 20, 24].includes(v.readSize!) ? v.readSize! : 20,
     listenSize: [16, 18, 20, 24].includes(v.listenSize!) ? v.listenSize! : 18,

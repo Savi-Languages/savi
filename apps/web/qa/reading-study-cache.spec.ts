@@ -5,7 +5,7 @@ test("saved definitions and translations survive reload and unavailable services
   await page.getByRole("button", { name: /雨上がりの散歩/ }).click();
   await page.getByRole("button", { name: "Reader settings", exact: true }).click();
   await page
-    .getByLabel("Show an English subtitle in the word dialog for this episode", {
+    .getByLabel("Show English translations", {
       exact: true,
     })
     .check();
