@@ -153,6 +153,7 @@ async fn save_inner(
         b.lang.as_str(),
         b.episode_id.as_str(),
         b.line_start_ms,
+        b.kind.as_str(),
         if b.kind == "hover" {
             ""
         } else {

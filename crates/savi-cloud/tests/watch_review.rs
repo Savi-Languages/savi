@@ -196,6 +196,55 @@ async fn hover_requires_opt_in_and_preserves_dismissal() {
     );
 }
 
+#[tokio::test]
+async fn explicit_bookmark_is_distinct_from_a_saved_hover_on_the_same_line() {
+    let completion = r#"{"decision":"save","category":"new_expression","focus":"～に手間取る","quote":"準備に手間取った","meaning":"Took longer than expected getting ready","reason":"Useful for explaining delays","novelty":"A reusable expression for a task that takes longer than expected","confidence":0.95,"targetLemmas":[]}"#;
+    let fake =
+        savi_cloud::ai::FakeLlm::default().with_chat("watch-review-openrouter", Ok(completion));
+    let a = app_with_ai(Some(savi_cloud::ai::AiState::from_parts(
+        vec![savi_cloud::ai::ChatProvider::new(
+            "openrouter",
+            false,
+            "openrouter/free",
+        )],
+        vec![],
+        Arc::new(fake),
+    )));
+    req(
+        &a,
+        "Bearer dev:a",
+        "PUT",
+        "/v2/settings/saviSavePausedHovers",
+        serde_json::json!({"value":true,"updatedAtMs":1}),
+    )
+    .await;
+    let mut hover = item();
+    hover["kind"] = "hover".into();
+    hover["focus"] = "".into();
+    hover["dwellMs"] = 1500.into();
+    let (status, saved_hover) =
+        req(&a, "Bearer dev:a", "POST", "/v2/watch-review", hover).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let mut bookmark = item();
+    bookmark["kind"] = "bookmark".into();
+    bookmark["focus"] = "".into();
+    let (status, saved_bookmark) =
+        req(&a, "Bearer dev:a", "POST", "/v2/watch-review", bookmark).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_ne!(saved_hover["id"], saved_bookmark["id"]);
+    assert_eq!(saved_bookmark["state"], "bookmark");
+    let (_, list) = req(
+        &a,
+        "Bearer dev:a",
+        "GET",
+        "/v2/watch-review",
+        serde_json::Value::Null,
+    )
+    .await;
+    assert_eq!(list["items"].as_array().unwrap().len(), 2);
+}
+
 #[cfg(feature = "postgres")]
 #[tokio::test]
 async fn local_postgres_preserves_review_state_across_connections() {
