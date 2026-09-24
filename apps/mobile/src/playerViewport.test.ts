@@ -10,4 +10,18 @@ describe("full-screen player viewport", () => {
       /#root\s*>\s*\.app\s*\{[^}]*flex:\s*1;[^}]*min-height:\s*0;[^}]*height:\s*auto;/s,
     );
   });
+
+  it("constrains the app shell to the native root below the status bar", async () => {
+    const { readFileSync } = await import("node:fs");
+    const mobileStyles = readFileSync(new URL("./style.css", import.meta.url), "utf8");
+    const appSource = readFileSync(
+      new URL("../../../packages/ui/src/App.tsx", import.meta.url),
+      "utf8",
+    );
+
+    expect(appSource).toContain('className={fullBleed ? "app" : "app-shell-host"}');
+    expect(mobileStyles).toContain(
+      "#root > .app-shell-host > div.h-\\[100dvh\\]",
+    );
+  });
 });
