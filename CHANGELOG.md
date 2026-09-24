@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.77.0 — Persistent, continuous listening
+
+- Keep the current episode and account-scoped progress across navigation, app restarts, desktop/mobile handoffs, and the homepage player dock without covering content.
+- Continue through the full library when an episode or show ends, including Android background and lock-screen playback, while preserving encounter and engagement tracking.
+- Make current-, previous-, and half-speed sentence replay deterministic; pause at the active subtitle boundary while word details are open, and limit its play button to that subtitle line.
+- Add full-sentence translations to word study, optional inline transcript translations, and direct previous/next episode navigation.
+- Isolate newly opened episodes from stale retained-player state, preserve native playback service ownership across handoffs, and fix desktop loopback connectivity.
+
 ## 0.75.2 — Android reading playback
 
 - Keep sentence pauses and replay boundaries from triggering an early next-episode transition.
