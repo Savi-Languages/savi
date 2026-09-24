@@ -72,9 +72,7 @@ pub(crate) fn tool(program: &str) -> std::process::Command {
 /// Reading's isolated Python environment is selected per account and cannot
 /// be represented by the bare tool-name resolver above. It still needs the
 /// same Windows no-console configuration as every bundled executable.
-pub(crate) fn tool_path(
-    program: impl AsRef<std::ffi::OsStr>,
-) -> std::process::Command {
+pub(crate) fn tool_path(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
     // `mut` is load-bearing on Windows only; everywhere else this returns the
     // command untouched, which is the entire point of the abstraction.
     #[cfg_attr(not(target_os = "windows"), allow(unused_mut))]
