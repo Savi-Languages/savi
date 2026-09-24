@@ -25,6 +25,23 @@ const sentences = [
 ];
 afterEach(() => vi.useRealTimers());
 describe("reading audio", () => {
+  it.each([0, Number.NaN, Number.POSITIVE_INFINITY])(
+    "keeps the known transcript duration when native duration is %s",
+    (nativeDuration) => {
+      const audio = new AudioStub();
+      audio.duration = nativeDuration;
+      const p = new ReadingPlayer(
+        audio as unknown as HTMLAudioElement,
+        sentences,
+      );
+
+      p.tick();
+
+      expect(p.snapshot().durationMs).toBe(7000);
+      p.dispose();
+    },
+  );
+
   it("replays the current sentence, restores slow replay speed, and honors silence", async () => {
     const audio = new AudioStub(),
       p = new ReadingPlayer(audio as unknown as HTMLAudioElement, sentences);
