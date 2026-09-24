@@ -1,4 +1,4 @@
-import {setPlaybackMediaInfo} from '../lib/playbackElement';
+import {setNextPlayback, setPlaybackMediaInfo} from '../lib/playbackElement';
 import { hasNativePlayback, PlaybackElement } from "../lib/playbackElement";
 import type { TargetWord } from "../lib/targets";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -15,7 +15,10 @@ import { SpeechAccumulator } from "../lib/speechStats";
 import { holdSelfAudio } from "../lib/selfAudio";
 import { markEpisodeOpen } from "../lib/openEpisodes";
 import { setCondensedPlayback, skipTarget, useCondensedPlayback } from "../lib/condensedPlayback";
-import { resumePositionMs } from "../lib/playbackPosition";
+import {
+  playbackCheckpointDue,
+  resumePositionMs,
+} from "../lib/playbackPosition";
 import { SubtitlePlaybackBoundary } from "../lib/subtitlePlaybackBoundary";
 import { usePoster } from "../lib/usePoster";
 import { youtubeThumbnail } from "../lib/showTile";
@@ -66,22 +69,29 @@ function storedBool(key: string, fallback: boolean): boolean {
 
 interface Props {
   episode: LibraryEpisode;
+  /** Stable account namespace for resume checkpoints across auth startup. */
+  accountId?: string;
   /** Start immediately when this screen was reached by episode completion. */
   autoPlay?: boolean;
   /** Keep the real player mounted but render its compact control above the app shell. */
   minimized?: boolean;
-  /** The compact control clears the shell's mobile tab bar when present. */
+  /** Render the compact control in the app shell's reserved dock. */
   withSidebar?: boolean;
   onBack(): void;
   onExpand?(): void;
   onDismiss?(): void;
   onSynthesis(): void;
   onTakes?(): void;
+  /** Loop this recording when it is the only item in continuous playback. */
+  repeatOnEnded?: boolean;
+  /** Successor staged in Android's native service for lock-screen playback. */
+  nextEpisode?: LibraryEpisode;
   onEnded?(): void;
 }
 
 export default function PlayerView({
   episode,
+  accountId,
   autoPlay = false,
   minimized = false,
   withSidebar = false,
@@ -90,6 +100,8 @@ export default function PlayerView({
   onDismiss,
   onSynthesis,
   onTakes,
+  repeatOnEnded = false,
+  nextEpisode,
   onEnded,
 }: Props) {
   const [targetWords, setTargetWords] = useState<TargetWord[]>([]);
@@ -197,6 +209,12 @@ export default function PlayerView({
   const checkpointReadyRef = useRef(false);
   const restoredTargetRef = useRef<number | null>(null);
   const lastSaveRef = useRef(0);
+  // Set only on the view that owned a track when Android advanced it. That
+  // retiring view must never checkpoint the successor under the old episode;
+  // the freshly keyed successor view starts with this flag clear and can own
+  // native time updates immediately, even though no second metadata event is
+  // required from the already-ready foreground service.
+  const nativeAdvancedAwayRef = useRef(false);
   // Playback clock + seek-readiness machine.
   const rafRef = useRef<number | null>(null);
   const sampleAtRef = useRef(0); // wall-clock of the last throttled currentMs update
@@ -350,12 +368,15 @@ export default function PlayerView({
       sampleAtRef.current = now;
       setCurrentMs(tMs);
       updatePositionState();
-      if (checkpointReadyRef.current && now - lastSaveRef.current > 5000) {
+      if (
+        checkpointReadyRef.current &&
+        playbackCheckpointDue(tMs, now, lastSaveRef.current)
+      ) {
         lastSaveRef.current = now;
-        positions.save(episode.id, tMs);
+        positions.save(episode.id, tMs, accountId);
       }
     }
-  }, [episode.id, updatePositionState]);
+  }, [accountId, episode.id, updatePositionState]);
 
   const handleTimeUpdate = useCallback(() => sample(), [sample]);
 
@@ -436,7 +457,7 @@ export default function PlayerView({
     const persist = () => {
       const audio = audioRef.current;
       if (checkpointReadyRef.current && audio && !audio.ended) {
-        positions.save(episode.id, audio.currentTime * 1000);
+        positions.save(episode.id, audio.currentTime * 1000, accountId);
       }
     };
     const onVisibility = () => {
@@ -449,7 +470,7 @@ export default function PlayerView({
       window.removeEventListener("pagehide", persist);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [episode.id]);
+  }, [accountId, episode.id]);
 
   // ── Controls ───────────────────────────────────────────────────────────
   const scrollToLine = useCallback((index: number, behavior: ScrollBehavior = "smooth") => {
@@ -562,6 +583,33 @@ export default function PlayerView({
   useEffect(()=>{
     setPlaybackMediaInfo(audioRef.current,{title:sidecar?.title??episode.title,artist:episode.show||undefined,artworkUrl,durationMs:episode.durationMs,lineStartsMs:(sidecar?.lines??[]).map(l=>l.startMs),episodeId:episode.id});
   },[audioSrc,sidecar,episode.title,episode.show,episode.durationMs,artworkUrl]);
+
+  useEffect(() => {
+    if (!audioSrc || !nextEpisode || !hasNativePlayback()) return;
+    let cancelled = false;
+    let revoke: (() => void) | undefined;
+    void resolveAudioUrl(nextEpisode)
+      .then(async (resolved) => {
+        revoke = resolved.revoke;
+        if (cancelled) return;
+        await setNextPlayback(audioRef.current, resolved.url, {
+          title: nextEpisode.title,
+          artist: nextEpisode.show || undefined,
+          durationMs: nextEpisode.durationMs,
+          lineStartsMs: [],
+          episodeId: nextEpisode.id,
+        });
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        const detail = error instanceof Error ? error.message : String(error);
+        setError(`Couldn't prepare continuous playback — ${detail}`);
+      });
+    return () => {
+      cancelled = true;
+      revoke?.();
+    };
+  }, [audioSrc, nextEpisode?.id, nextEpisode?.source, nextEpisode?.drive?.audioRevision]);
 
   // ── Lock-screen / earbud controls ──────────────────────────────────────
   useEffect(() => {
@@ -722,6 +770,15 @@ export default function PlayerView({
       }}
       onTimeUpdate={(event) => {
         const audio = event.currentTarget;
+        if (
+          hasNativePlayback() &&
+          !nativeAdvancedAwayRef.current &&
+          !checkpointReadyRef.current &&
+          restoredTargetRef.current === null &&
+          audio.readyState >= 1
+        ) {
+          checkpointReadyRef.current = true;
+        }
         const restoredTarget = restoredTargetRef.current;
         if (
           restoredTarget !== null &&
@@ -754,8 +811,17 @@ export default function PlayerView({
         sample();
         if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
         const audio = audioRef.current;
+        if (
+          hasNativePlayback() &&
+          !nativeAdvancedAwayRef.current &&
+          !checkpointReadyRef.current &&
+          restoredTargetRef.current === null &&
+          audio?.readyState && audio.readyState >= 1
+        ) {
+          checkpointReadyRef.current = true;
+        }
         if (checkpointReadyRef.current && audio && !audio.ended) {
-          positions.save(episode.id, audio.currentTime * 1000);
+          positions.save(episode.id, audio.currentTime * 1000, accountId);
         }
       }}
       onEnded={() => {
@@ -769,7 +835,7 @@ export default function PlayerView({
         if (subtitleEnd !== null) {
           setCurrentMs(subtitleEnd);
           updatePositionState();
-          if (checkpointReadyRef.current) positions.save(episode.id, subtitleEnd);
+          if (checkpointReadyRef.current) positions.save(episode.id, subtitleEnd, accountId);
           if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
           return;
         }
@@ -779,7 +845,32 @@ export default function PlayerView({
           event: "episode_playback_completed",
           properties: { source: episode.source },
         });
-        positions.clear(episode.id);
+        positions.clear(episode.id, accountId);
+        if (repeatOnEnded && audio) {
+          audio.currentTime = 0;
+          void audio.play().catch((error: unknown) => {
+            const detail = error instanceof Error
+              ? `${error.name}: ${error.message}`
+              : String(error);
+            setError(`Couldn't replay this recording — ${detail}`);
+          });
+          return;
+        }
+        onEnded?.();
+      }}
+      onTrackChange={() => {
+        // Native Android can advance while the WebView is frozen. Finish the
+        // same bookkeeping the ordinary ended event would have done, and
+        // disarm this old view's unmount checkpoint so it cannot save the new
+        // track's position under the completed episode id.
+        nativeAdvancedAwayRef.current = true;
+        checkpointReadyRef.current = false;
+        trackerRef.current?.flush();
+        trackAnalyticsEvent({
+          event: "episode_playback_completed",
+          properties: { source: episode.source },
+        });
+        positions.clear(episode.id, accountId);
         onEnded?.();
       }}
       onLoadedMetadata={(event) => {
@@ -807,7 +898,7 @@ export default function PlayerView({
           });
         } else if (!restoredRef.current) {
           restoredRef.current = true;
-          const target = resumePositionMs(positions.load(episode.id), durMs);
+          const target = resumePositionMs(positions.load(episode.id, accountId), durMs);
           if (target > 0) {
             restoredTargetRef.current = target;
             audio.currentTime = target / 1000;
@@ -834,13 +925,19 @@ export default function PlayerView({
         {playbackElement}
         <div
           className={
-            "fixed inset-x-2 z-40 md:bottom-3 md:right-3 " +
-            (withSidebar
-              ? "bottom-[calc(64px+env(safe-area-inset-bottom))] md:left-[15rem]"
-              : "bottom-[calc(8px+env(safe-area-inset-bottom))] md:left-2")
+            withSidebar
+              ? "relative z-20 w-full"
+              : "fixed inset-x-2 bottom-[calc(8px+env(safe-area-inset-bottom))] z-40 md:bottom-3 md:left-2 md:right-3"
           }
         >
-          <div className="relative flex items-center gap-2 overflow-hidden rounded-card border border-border bg-surface/95 px-3 py-2 shadow-lg backdrop-blur">
+          <div
+            className={
+              "relative flex items-center overflow-hidden bg-surface/95 backdrop-blur " +
+              (withSidebar
+                ? "min-h-14 gap-3 border-t border-border px-4 py-2 md:px-5"
+                : "gap-2 rounded-card border border-border px-3 py-2 shadow-lg")
+            }
+          >
             <button
               type="button"
               onClick={onExpand}

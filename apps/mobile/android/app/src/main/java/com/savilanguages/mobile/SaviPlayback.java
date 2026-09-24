@@ -50,6 +50,7 @@ public class SaviPlayback extends Plugin {
   }
 
   @PluginMethod public void info(PluginCall call) {action(call,"info");}
+  @PluginMethod public void queue(PluginCall call) {action(call,"queue");}
   @PluginMethod public void status(PluginCall call) {
     getActivity().runOnUiThread(() -> {
       PlaybackService s = PlaybackService.instance;

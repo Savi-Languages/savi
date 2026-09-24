@@ -3,6 +3,7 @@ import {
   END_GUARD_MS,
   MIN_RESUME_MS,
   PlaybackPositions,
+  playbackCheckpointDue,
   type PositionStore,
   resumePositionMs,
 } from "./playbackPosition";
@@ -77,6 +78,18 @@ describe("PlaybackPositions store", () => {
     expect(positions.load("a")).toBe(10_000);
     expect(positions.load("b")).toBe(20_000);
   });
+
+  it("uses an explicit stable account even if the ambient token changes", () => {
+    const store = new MemoryStorage();
+    let ambientAccount = "before-auth";
+    const positions = new PlaybackPositions(store, () => ambientAccount);
+
+    positions.save("ep", 12_000, "stable-account");
+    ambientAccount = "after-auth";
+
+    expect(positions.load("ep", "stable-account")).toBe(12_000);
+    expect(positions.load("ep")).toBeNull();
+  });
 });
 
 describe("resumePositionMs", () => {
@@ -105,5 +118,17 @@ describe("resumePositionMs", () => {
   it("uses the saved position as-is when duration is unknown", () => {
     expect(resumePositionMs(120_000, NaN)).toBe(120_000);
     expect(resumePositionMs(120_000, 0)).toBe(120_000);
+  });
+});
+
+describe("playbackCheckpointDue", () => {
+  it("does not burn the save interval before playback reaches a resumable position", () => {
+    expect(playbackCheckpointDue(1_000, 10_000, 0)).toBe(false);
+    expect(playbackCheckpointDue(MIN_RESUME_MS, 10_100, 0)).toBe(true);
+  });
+
+  it("throttles later resumable checkpoints", () => {
+    expect(playbackCheckpointDue(8_000, 14_999, 10_000)).toBe(false);
+    expect(playbackCheckpointDue(8_000, 15_001, 10_000)).toBe(true);
   });
 });

@@ -18,6 +18,7 @@ import {
   showGroups,
 } from "../lib/episodeDisplay";
 import { singleEpisodeId } from "../lib/showLibrary";
+import { buildContinuousPlaybackQueue } from "../lib/continuousPlaybackQueue";
 import { useSavedEpisodeLibrary } from "../lib/savedEpisodeLibrary";
 import { accountSubject } from "../lib/accountSubject";
 import { deleteLibraryEpisode } from "../lib/deleteLibraryEpisode";
@@ -125,12 +126,13 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
     // compareEpisodesLatestFirst for why file dates can't be trusted to lead.
     .slice()
     .sort(compareEpisodesLatestFirst);
-  // The list is newest-first for browsing, but a finishing episode should
-  // continue forward through the show (S01E01 → S01E02). Pass this compact
-  // in-memory queue to the player rather than making completion wait on Drive.
+  // Browsing stays newest-first, while playback moves forward within a show,
+  // continues into the next Re-listen show, and wraps after the whole library.
+  // Build it here as well as at App scope so playback can start with the full
+  // queue immediately, before a background transition is possible.
   const playbackQueue = useMemo(
-    () => [...visibleEpisodes].sort((a, b) => compareEpisodesLatestFirst(b, a)),
-    [visibleEpisodes],
+    () => buildContinuousPlaybackQueue(langEpisodes),
+    [langEpisodes],
   );
 
   // Load the Drive library when audio sync is on. Best-effort: a mint failure

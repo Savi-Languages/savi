@@ -13,6 +13,24 @@ export const MIN_RESUME_MS = 3000;
 /** Within this of the end, treat the episode as finished and start fresh
  *  rather than resuming two seconds before the credits. */
 export const END_GUARD_MS = 3000;
+const CHECKPOINT_INTERVAL_MS = 5000;
+
+/**
+ * Whether a periodic checkpoint should be written now. Positions below the
+ * resume threshold deliberately do not consume the throttle window: on fast
+ * playback Android can otherwise reach several media seconds before the next
+ * eligible save, then lose that progress if the process is stopped.
+ */
+export function playbackCheckpointDue(
+  positionMs: number,
+  nowMs: number,
+  lastSavedAtMs: number,
+): boolean {
+  return Number.isFinite(positionMs) &&
+    positionMs >= MIN_RESUME_MS &&
+    Number.isFinite(nowMs) &&
+    nowMs - lastSavedAtMs > CHECKPOINT_INTERVAL_MS;
+}
 
 export interface PositionStore {
   getItem(key: string): string | null;
@@ -38,30 +56,31 @@ export class PlaybackPositions {
     this.storage = storage === undefined ? defaultStorage() : storage;
   }
 
-  private key(episodeId: string): string {
-    return KEY_PREFIX + (this.account ? encodeURIComponent(this.account() ?? "signed-out") + ":" : "") + episodeId;
+  private key(episodeId: string, accountId?: string): string {
+    const owner = accountId ?? (this.account ? this.account() ?? "signed-out" : null);
+    return KEY_PREFIX + (owner === null ? "" : encodeURIComponent(owner) + ":") + episodeId;
   }
 
   /** Persist a position. Positions below {@link MIN_RESUME_MS} clear any stored
    *  value instead (you've effectively restarted the episode). */
-  save(episodeId: string, positionMs: number): void {
+  save(episodeId: string, positionMs: number, accountId?: string): void {
     if (!this.storage) return;
     if (!Number.isFinite(positionMs) || positionMs < MIN_RESUME_MS) {
-      this.clear(episodeId);
+      this.clear(episodeId, accountId);
       return;
     }
     try {
-      this.storage.setItem(this.key(episodeId), String(Math.round(positionMs)));
+      this.storage.setItem(this.key(episodeId, accountId), String(Math.round(positionMs)));
     } catch {
       // storage full / private mode — losing a resume point is non-fatal
     }
   }
 
   /** Stored position in ms, or null if none worth restoring. */
-  load(episodeId: string): number | null {
+  load(episodeId: string, accountId?: string): number | null {
     if (!this.storage) return null;
     try {
-      const raw = this.storage.getItem(this.key(episodeId));
+      const raw = this.storage.getItem(this.key(episodeId, accountId));
       if (raw === null) return null;
       const ms = Number(raw);
       return Number.isFinite(ms) && ms >= MIN_RESUME_MS ? ms : null;
@@ -70,10 +89,10 @@ export class PlaybackPositions {
     }
   }
 
-  clear(episodeId: string): void {
+  clear(episodeId: string, accountId?: string): void {
     if (!this.storage) return;
     try {
-      this.storage.removeItem(this.key(episodeId));
+      this.storage.removeItem(this.key(episodeId, accountId));
     } catch {
       // ignore
     }

@@ -288,6 +288,27 @@ test('opening the dictionary lets the current subtitle finish, then pauses',asyn
   expect(errors).toEqual([]);
 });
 
+test('the first resumable seconds are checkpointed before the five-second throttle',async({page})=>{
+  await page.route('**/v2/episodes/sample-ep2/audio*',route=>route.fulfill({
+    path:new URL('../../mobile/public/qa-audio.m4a',import.meta.url).pathname,
+    contentType:'audio/mp4',
+  }));
+  await page.goto('/qa/?surface=player');
+  expect(await page.evaluate(()=>localStorage.getItem('savi.pos:qa-account:sample-ep2'))).toBeNull();
+
+  await page.getByRole('button',{name:'Play',exact:true}).click();
+  const audio=page.locator('audio[src*="/sample-ep2/audio"]');
+  await expect.poll(()=>audio.evaluate(node=>(node as HTMLAudioElement).currentTime),{timeout:6000}).toBeGreaterThan(3.1);
+  const checkpoint=await expect.poll(
+    ()=>page.evaluate(()=>localStorage.getItem('savi.pos:qa-account:sample-ep2')),
+    {timeout:1500},
+  ).not.toBeNull();
+  void checkpoint;
+  const saved=Number(await page.evaluate(()=>localStorage.getItem('savi.pos:qa-account:sample-ep2')));
+  expect(saved).toBeGreaterThanOrEqual(3000);
+  await page.getByRole('button',{name:'Pause',exact:true}).click();
+});
+
 test('current audio survives a fresh app load and stays on the home surface',async({page})=>{
   await page.route('**/v2/episodes/sample-current/audio*',route=>route.fulfill({
     path:new URL('../../mobile/public/qa-audio.m4a',import.meta.url).pathname,
@@ -307,7 +328,107 @@ test('current audio survives a fresh app load and stays on the home surface',asy
   await expect(current).toContainText('0:13 / 0:30');
   await expect(page.getByRole('button',{name:'Play',exact:true})).toBeVisible();
 
+  // Playwright's path-backed media response is not byte-range seekable, so it
+  // cannot actually play from the synthetic 12.5 s checkpoint. The restore
+  // contract is proven above; start the same durable owner from zero for the
+  // independent live tracking proof below. A dedicated QA seed clears the
+  // checkpoint after the old page's real pagehide persistence has run.
+  await page.goto('/qa/?surface=current-audio&seed=tracking');
+  await expect(current).toContainText('The episode that stays');
+  await expect(current).toContainText('0:00 / 0:30');
+
+  const dock=page.getByTestId('now-playing-dock');
+  await expect(dock).toBeVisible();
+  const layout=await page.locator('main').evaluate((main,dockElement)=>{
+    const mainBox=main.getBoundingClientRect();
+    const dockBox=(dockElement as HTMLElement).getBoundingClientRect();
+    return {
+      dockPosition:getComputedStyle(dockElement as HTMLElement).position,
+      mainBottom:mainBox.bottom,
+      dockTop:dockBox.top,
+    };
+  },await dock.elementHandle());
+  expect(layout.dockPosition).not.toBe('fixed');
+  expect(layout.mainBottom).toBeLessThanOrEqual(layout.dockTop+1);
+
+  const audio=page.locator('audio');
+  await audio.evaluate(node=>node.setAttribute('data-qa-instance','persistent'));
+  await page.getByRole('button',{name:'Stats',exact:true}).click();
+  await expect(dock).toBeVisible();
+  await expect(audio).toHaveCount(1);
+  await expect(audio).toHaveAttribute('data-qa-instance','persistent');
+
+  // Navigation minimizes this same PlayerView instead of unmounting it. Its
+  // playback tracker and engagement clock must therefore keep owning the
+  // audio, not merely leave an untracked native/browser element making noise.
+  await page.getByRole('button',{name:'Play',exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>(window as Window & {
+    __saviQaActivity?:{heard:unknown[]};
+  }).__saviQaActivity?.heard.length??0),{timeout:5000}).toBeGreaterThan(0);
+  await page.waitForTimeout(5200);
+  await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
+  await page.waitForTimeout(50);
+  await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await expect.poll(()=>page.evaluate(()=>(window as Window & {
+    __saviQaActivity?:{sessions:Array<{kind?:string;source?:string;engagedMs?:number}>};
+  }).__saviQaActivity?.sessions.length??0),{timeout:3000}).toBeGreaterThan(0);
+  const activity=await page.evaluate(()=>(window as Window & {
+    __saviQaActivity?:{sessions:Array<{kind?:string;source?:string;engagedMs?:number}>};
+  }).__saviQaActivity?.sessions??[]);
+  expect(activity).toContainEqual(expect.objectContaining({
+    kind:'relisten',
+    source:'relisten:sample-current',
+    engagedMs:expect.any(Number),
+  }));
+  const relisten=activity.find(session=>session.source==='relisten:sample-current');
+  expect(relisten?.engagedMs).toBeGreaterThanOrEqual(5000);
+
+  // With no second library item, completion loops the same recording rather
+  // than leaving the player stopped at its end.
+  await audio.evaluate(node=>(node as HTMLAudioElement).dispatchEvent(new Event('ended')));
+  await expect(page.getByRole('button',{name:'Pause',exact:true})).toBeVisible();
+  await expect.poll(()=>audio.evaluate(node=>(node as HTMLAudioElement).currentTime)).toBeLessThan(2);
+
   await page.getByRole('button',{name:'Close the player'}).click();
-  await page.reload();
+  await page.goto('/qa/?surface=current-audio');
   await expect(page.getByLabel('Open the player')).toHaveCount(0);
+});
+
+test('a show finale keeps playing into the next show and wraps the library',async({page})=>{
+  for(const id of ['continuous-one-1','continuous-one-2','continuous-two-1']){
+    await page.route(`**/v2/episodes/${id}/audio*`,route=>route.fulfill({
+      path:new URL('../../mobile/public/qa-audio.m4a',import.meta.url).pathname,
+      contentType:'audio/mp4',
+    }));
+  }
+  await page.goto('/qa/?surface=continuous-audio&seed=1');
+  const dock=page.getByLabel('Open the player');
+  await expect(dock).toContainText('S01E02 Finale');
+  await page.getByRole('button',{name:'Play',exact:true}).click();
+  await page.evaluate(()=>{
+    Object.defineProperty(document,'hidden',{configurable:true,value:true});
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+
+  async function finishCurrentEpisode(){
+    const audio=page.locator('audio');
+    await expect(audio).toHaveCount(1);
+    await expect.poll(()=>audio.evaluate(node=>(node as HTMLAudioElement).duration)).toBeGreaterThan(1);
+    await audio.evaluate(node=>{
+      const player=node as HTMLAudioElement;
+      player.currentTime=player.duration;
+      // Chromium's mobile emulation can asynchronously undo a near-end seek
+      // while media is playing. Dispatch the browser's real completion event
+      // after moving the clock to the end; WebKit also covers natural EOF.
+      player.dispatchEvent(new Event('ended'));
+    });
+  }
+
+  await finishCurrentEpisode();
+  await expect(dock).toContainText('S01E01 Next show',{timeout:5000});
+  await expect(page.getByRole('button',{name:'Pause',exact:true})).toBeVisible();
+
+  await finishCurrentEpisode();
+  await expect(dock).toContainText('S01E01 First',{timeout:5000});
+  await expect(page.getByRole('button',{name:'Pause',exact:true})).toBeVisible();
 });

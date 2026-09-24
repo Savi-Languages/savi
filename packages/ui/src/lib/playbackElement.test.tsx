@@ -1,0 +1,73 @@
+// @vitest-environment jsdom
+import { cleanup, render } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { configurePlaybackElement, PlaybackElement } from "./playbackElement";
+
+type NativeAudio = HTMLAudioElement & {
+  refresh: ReturnType<typeof vi.fn>;
+};
+
+function retainedAudio(src: string, paused: boolean): NativeAudio {
+  const audio = document.createElement("audio") as NativeAudio;
+  Object.defineProperties(audio, {
+    src: { configurable: true, writable: true, value: src },
+    paused: { configurable: true, value: paused },
+    currentTime: { configurable: true, writable: true, value: 42 },
+    duration: { configurable: true, value: 100 },
+    readyState: { configurable: true, value: 4 },
+  });
+  audio.refresh = vi.fn().mockResolvedValue(undefined);
+  vi.spyOn(audio, "load").mockImplementation(() => {});
+  return audio;
+}
+
+afterEach(() => {
+  cleanup();
+  configurePlaybackElement(null);
+  vi.restoreAllMocks();
+});
+
+describe("retained native playback", () => {
+  it("does not adopt playback state from a different recording", () => {
+    const audio = retainedAudio("file:///episode-a.m4a", false);
+    configurePlaybackElement(() => audio);
+    const onPlay = vi.fn();
+    const onTimeUpdate = vi.fn();
+
+    render(
+      <PlaybackElement
+        keepAlive
+        src="file:///episode-b.m4a"
+        onPlay={onPlay}
+        onTimeUpdate={onTimeUpdate}
+      />,
+    );
+
+    expect(audio.refresh).not.toHaveBeenCalled();
+    expect(onPlay).not.toHaveBeenCalled();
+    expect(onTimeUpdate).not.toHaveBeenCalled();
+    expect(audio.src).toBe("file:///episode-b.m4a");
+    expect(audio.load).toHaveBeenCalledOnce();
+  });
+
+  it("adopts the retained state when reopening the same recording", () => {
+    const audio = retainedAudio("file:///episode-a.m4a", false);
+    configurePlaybackElement(() => audio);
+    const onPlay = vi.fn();
+    const onTimeUpdate = vi.fn();
+
+    render(
+      <PlaybackElement
+        keepAlive
+        src="file:///episode-a.m4a"
+        onPlay={onPlay}
+        onTimeUpdate={onTimeUpdate}
+      />,
+    );
+
+    expect(audio.refresh).toHaveBeenCalledOnce();
+    expect(onPlay).toHaveBeenCalledOnce();
+    expect(onTimeUpdate).toHaveBeenCalledOnce();
+    expect(audio.load).not.toHaveBeenCalled();
+  });
+});
