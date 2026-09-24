@@ -820,7 +820,7 @@ pub fn record_finish_failure(dir: &Path, why: &str) {
 pub fn reclaim_working_dir(manager: &CaptureManager, capture_id: &str, dir: &Path) {
     let lock = crate::episode_store::store_lock(capture_id);
     let _serialized = lock.lock();
-    if manager.is_active(capture_id) {
+    if manager.is_active(capture_id) || lock.has_waiters() {
         return;
     }
     if let Err(e) = std::fs::remove_dir_all(dir) {
@@ -834,6 +834,29 @@ pub fn reclaim_working_dir(manager: &CaptureManager, capture_id: &str, dir: &Pat
             eprintln!("savi: could not remove finished capture dir {}: {e}", dir.display());
         }
     }
+}
+
+/// Finish and reclaim as one serialized operation.
+///
+/// Taking the episode lock before segment measurement closes the old gap where
+/// one finish released the store lock, a second finish queued against the same
+/// working directory, and the first finish deleted that directory before the
+/// second could stitch it. `reclaim_working_dir` observes queued owners and
+/// leaves cleanup to the last one.
+pub fn finish_session_and_reclaim(
+    session: CaptureSession,
+    library_dir: &Path,
+    manager: &CaptureManager,
+) -> Result<FinishOutput, CaptureError> {
+    let capture_id = session.capture_id.clone();
+    let dir = session.dir.clone();
+    let lock = crate::episode_store::store_lock(&capture_id);
+    let _serialized = lock.lock();
+    let result = finish_session(session, library_dir);
+    if result.is_ok() {
+        reclaim_working_dir(manager, &capture_id, &dir);
+    }
+    result
 }
 
 /// A recorded segment paired with its measured wall-clock audio length.
@@ -1772,6 +1795,41 @@ mod tests {
         let session = mgr.take(&id).unwrap();
         reclaim_working_dir(&mgr, &id, &session.dir);
         assert!(!dir.exists(), "an unowned working dir must still be reclaimed");
+    }
+
+    #[test]
+    fn finishing_leaves_working_files_for_an_already_queued_finish() {
+        use std::sync::{mpsc, Arc};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let mgr = CaptureManager {
+            sessions: Mutex::new(HashMap::new()),
+            activity: Mutex::new(HashMap::new()),
+            root: tmp.path().join(".capture"),
+        };
+        let capture_id = "queued-finish";
+        let dir = mgr.root().join(capture_id);
+        std::fs::create_dir_all(&dir).unwrap();
+        let lock = crate::episode_store::store_lock(capture_id);
+        let owner = lock.lock();
+        let (started_tx, started_rx) = mpsc::channel();
+        let waiter_lock = Arc::clone(&lock);
+        let waiter = std::thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            let _guard = waiter_lock.lock();
+        });
+        started_rx.recv().unwrap();
+        while !lock.has_waiters() {
+            std::thread::yield_now();
+        }
+
+        reclaim_working_dir(&mgr, capture_id, &dir);
+        assert!(dir.exists(), "the queued finish still needs its source files");
+
+        drop(owner);
+        waiter.join().unwrap();
+        reclaim_working_dir(&mgr, capture_id, &dir);
+        assert!(!dir.exists(), "the final finish owns cleanup");
     }
 
     fn ffmpeg_available() -> bool {

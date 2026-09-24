@@ -91,14 +91,22 @@ pub fn store_lock(capture_id: &str) -> Arc<StoreLock> {
 ///
 /// `std::sync::ReentrantLock` would do this, but it is still unstable.
 pub struct StoreLock {
-    /// `(holder, depth)`; `depth == 0` means free.
-    state: Mutex<(Option<std::thread::ThreadId>, usize)>,
+    state: Mutex<StoreLockState>,
     free: Condvar,
+}
+
+struct StoreLockState {
+    holder: Option<std::thread::ThreadId>,
+    depth: usize,
+    waiters: usize,
 }
 
 impl StoreLock {
     fn new() -> Self {
-        StoreLock { state: Mutex::new((None, 0)), free: Condvar::new() }
+        StoreLock {
+            state: Mutex::new(StoreLockState { holder: None, depth: 0, waiters: 0 }),
+            free: Condvar::new(),
+        }
     }
 
     /// Block until this thread owns the store. A thread that already owns it
@@ -106,12 +114,26 @@ impl StoreLock {
     pub fn lock(&self) -> StoreGuard<'_> {
         let me = std::thread::current().id();
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        while state.1 > 0 && state.0 != Some(me) {
+        let queued = state.depth > 0 && state.holder != Some(me);
+        if queued {
+            state.waiters += 1;
+        }
+        while state.depth > 0 && state.holder != Some(me) {
             state = self.free.wait(state).unwrap_or_else(|e| e.into_inner());
         }
-        state.0 = Some(me);
-        state.1 += 1;
+        if queued {
+            state.waiters -= 1;
+        }
+        state.holder = Some(me);
+        state.depth += 1;
         StoreGuard { lock: self, _not_send: std::marker::PhantomData }
+    }
+
+    /// Whether another finish has already committed to using this episode's
+    /// working files. The current owner must not reclaim them in that case;
+    /// the final queued finish becomes responsible for cleanup.
+    pub(crate) fn has_waiters(&self) -> bool {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).waiters > 0
     }
 }
 
@@ -127,9 +149,9 @@ pub struct StoreGuard<'a> {
 impl Drop for StoreGuard<'_> {
     fn drop(&mut self) {
         let mut state = self.lock.state.lock().unwrap_or_else(|e| e.into_inner());
-        state.1 -= 1;
-        if state.1 == 0 {
-            state.0 = None;
+        state.depth -= 1;
+        if state.depth == 0 {
+            state.holder = None;
             self.lock.free.notify_one();
         }
     }

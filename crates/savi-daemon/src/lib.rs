@@ -3289,12 +3289,13 @@ async fn finish_capture_session(
         let capture_id: &str = &owned_id;
         let manager = capture::CaptureManager::global(&state.config.library_dir);
         let library = state.config.library_dir.clone();
-        let result = tokio::task::spawn_blocking(move || capture::finish_session(session, &library))
+        let result = tokio::task::spawn_blocking(move || {
+            capture::finish_session_and_reclaim(session, &library, manager)
+        })
             .await
             .map_err(|e| ApiError::internal(format!("capture task: {e}")))?;
         match result {
             Ok(output) => {
-                capture::reclaim_working_dir(&manager, capture_id, &session_dir);
                 // The outcome, on the one path that had nothing to say about
                 // itself. Arming the tap and opening each segment are logged; a
                 // finish printed only when it FAILED, so "did the episode actually
