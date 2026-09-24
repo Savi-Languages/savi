@@ -65,6 +65,12 @@ type TranslationState =
   | { status: "ready"; text: string }
   | { status: "error" };
 
+export function blocksPlayerShortcut(target: EventTarget | null) {
+  return target instanceof Element && Boolean(target.closest(
+    '.sleep-timer, input, select, textarea, [contenteditable]:not([contenteditable="false"])',
+  ));
+}
+
 function storedSpeed(): number {
   try {
     const v = parseFloat(localStorage.getItem(SPEED_KEY) ?? "1");
@@ -685,8 +691,7 @@ export default function PlayerView({
   useEffect(() => {
     if (minimized) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || (e.target instanceof Element &&
-        e.target.closest("button, input, select, textarea, [contenteditable=true]"))) return;
+      if (e.defaultPrevented || blocksPlayerShortcut(e.target)) return;
       if (e.key === "ArrowLeft") {
         e.preventDefault();
         goPrev();
