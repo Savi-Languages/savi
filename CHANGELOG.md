@@ -1,14 +1,14 @@
 # Changelog
 
-## 0.80.0 — Native mobile and offline study
+## 0.77.0 — Persistent, continuous listening
 
-- Refuse normal mobile builds with missing public account/API configuration before packaging, instead of installing an app that cannot sign in. Explicit isolated QA builds remain supported.
-- Add native iOS and Android apps with account-scoped offline study, local transcription, system media playback, and durable recovery across app restarts.
-- Bring captured shows into Reading with resumable transcripts, verified original audio, neighboring-episode continuation, and transcript cloud sync that stays off by default.
-- Add native recording, downloadable speech models, offline dictionary and Anki evidence/import flows without uploading private source collections.
-- Keep sentence pauses and replay boundaries from advancing early, and use known recording duration when a media container omits it.
+- Keep the current episode and account-scoped progress across navigation, app restarts, desktop/mobile handoffs, and the homepage player dock without covering content.
+- Continue through the full library when an episode or show ends, including Android background and lock-screen playback, while preserving encounter and engagement tracking.
+- Make current-, previous-, and half-speed sentence replay deterministic; pause at the active subtitle boundary while word details are open, and limit its play button to that subtitle line.
+- Add full-sentence translations to word study, optional inline transcript translations, and direct previous/next episode navigation.
+- Isolate newly opened episodes from stale retained-player state, preserve native playback service ownership across handoffs, and fix desktop loopback connectivity.
 
-## 0.80.0 — Android reading playback
+## 0.75.2 — Android reading playback
 
 - Keep sentence pauses and replay boundaries from triggering an early next-episode transition.
 - Use the known recording duration for captured audio whose container omits it, keeping the reader seek bar consistent with Android media controls.
