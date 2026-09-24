@@ -36,6 +36,7 @@ const PACKAGE_JSONS = [
 const TAURI_CONF = "apps/desktop/src-tauri/tauri.conf.json";
 const CARGO_TOML = "Cargo.toml";
 const CARGO_LOCK = "Cargo.lock";
+const IOS_PROJECT = "apps/mobile/ios/App/App.xcodeproj/project.pbxproj";
 
 const arg = process.argv[2];
 if (!arg) {
@@ -105,6 +106,11 @@ if (arg === "--check") {
   seen.push([TAURI_CONF, readJson(TAURI_CONF).version]);
   seen.push([CARGO_TOML, cargoVersion(readFileSync(join(root, CARGO_TOML), "utf8"))]);
   seen.push(...lockVersionsSeen(readFileSync(join(root, CARGO_LOCK), "utf8"), workspaceCrates()));
+  const ios = readFileSync(join(root, IOS_PROJECT), "utf8");
+  seen.push([
+    IOS_PROJECT,
+    ios.match(/MARKETING_VERSION = ([^;]+);/)?.[1] ?? "absent",
+  ]);
   const bad = seen.filter(([, v]) => v !== want);
   for (const [p, v] of bad) console.error(`version mismatch: ${p} has ${v}, want ${want}`);
   if (bad.length > 0) process.exit(1);
@@ -146,3 +152,13 @@ const crates = workspaceCrates();
 const lockPath = join(root, CARGO_LOCK);
 writeFileSync(lockPath, lockVersions(readFileSync(lockPath, "utf8"), crates));
 console.log(`${CARGO_LOCK} -> ${arg} (${crates.join(", ")})`);
+
+const nativeVersion = arg.split("-")[0];
+const [major, minor, patch] = nativeVersion.split(".").map(Number);
+const buildNumber = major * 1_000_000 + minor * 1_000 + patch;
+const iosPath = join(root, IOS_PROJECT);
+const ios = readFileSync(iosPath, "utf8")
+  .replace(/MARKETING_VERSION = [^;]+;/g, `MARKETING_VERSION = ${arg};`)
+  .replace(/CURRENT_PROJECT_VERSION = \d+;/g, `CURRENT_PROJECT_VERSION = ${buildNumber};`);
+writeFileSync(iosPath, ios);
+console.log(`${IOS_PROJECT} -> ${arg} (${buildNumber})`);
