@@ -11,5 +11,5 @@ test("contents supports a visible Go action and rejects invalid passage numbers"
   await passage.fill("25");
   await page.getByRole("button", { name: "Go", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Open passage 25", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Play passage 25", exact: true })).toBeVisible();
 });

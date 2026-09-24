@@ -30,7 +30,7 @@ import { api as cloudApi, daemonApi as api, drive, episodeCache } from "../lib/i
 import type { EpisodeSummary } from "../lib/types";
 
 interface Props {
-  onOpen(episode: LibraryEpisode): void;
+  onOpen(episode: LibraryEpisode, episodeQueue: LibraryEpisode[]): void;
   onOpenTakes(episode: LibraryEpisode): void;
   /** Restrict to one show (a `showGroups` key). Empty string = every episode,
    *  which is how the Re-listen page's "browse all" entry point works. */
@@ -125,6 +125,13 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
     // compareEpisodesLatestFirst for why file dates can't be trusted to lead.
     .slice()
     .sort(compareEpisodesLatestFirst);
+  // The list is newest-first for browsing, but a finishing episode should
+  // continue forward through the show (S01E01 → S01E02). Pass this compact
+  // in-memory queue to the player rather than making completion wait on Drive.
+  const playbackQueue = useMemo(
+    () => [...visibleEpisodes].sort((a, b) => compareEpisodesLatestFirst(b, a)),
+    [visibleEpisodes],
+  );
 
   // Load the Drive library when audio sync is on. Best-effort: a mint failure
   // (not connected on this device, revoked) just leaves the Drive list empty.
@@ -367,7 +374,7 @@ export default function EpisodeList({ onOpen, onOpenTakes, showKey, onBack }: Pr
                 className="episode-open"
                 onClick={() => {
                   trackAnalyticsEvent({ event: "episode_opened", properties: { source: ep.source } });
-                  onOpen(ep);
+                  onOpen(ep, playbackQueue);
                 }}
               >
                 <span className="episode-title">

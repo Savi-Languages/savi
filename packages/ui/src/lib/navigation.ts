@@ -27,7 +27,17 @@ export type Route =
   /** One show's episodes, newest first. */
   | { page: "relisten"; showKey: string }
   /** An episode drill-down. */
-  | { page: "relisten"; episode: LibraryEpisode; view: EpisodeView; showKey?: string }
+  | {
+      page: "relisten";
+      episode: LibraryEpisode;
+      view: EpisodeView;
+      showKey?: string;
+      /** Ordered episodes from the list that opened this player. Kept in the
+       * route so completion can advance without a second library fetch. */
+      episodeQueue?: LibraryEpisode[];
+      /** True only for the episode reached automatically at completion. */
+      autoPlay?: boolean;
+    }
   | { page: "reading"; bookId?: string; shows?: boolean; showKey?: string }
   | { page: "review" }
   /** The media selector (SV-30, split into Shows/Movies sub-tabs at SV-48):

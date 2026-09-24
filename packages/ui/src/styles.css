@@ -436,6 +436,54 @@ button {
   margin: 6px 0;
 }
 
+.def-quote-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 8px 0 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+
+.def-quote-card p {
+  flex: 1;
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.6;
+}
+
+.def-quote-play {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: #07141d;
+  background: var(--accent);
+}
+
+.def-source,
+.def-metadata {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.def-metadata {
+  border-top: 1px solid var(--border);
+  margin-top: 10px;
+  padding-top: 8px;
+}
+
+.def-metadata p {
+  margin: 4px 0;
+}
+
 .def-entry {
   border-top: 1px solid var(--border);
   padding: 10px 0;
@@ -481,7 +529,7 @@ button {
 
 .line {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 10px;
   width: 100%;
   text-align: left;
@@ -508,7 +556,6 @@ button {
   color: var(--muted);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
-  margin-top: 4px;
   flex-shrink: 0;
   min-width: 34px;
 }
@@ -531,10 +578,44 @@ button {
   flex-shrink: 0;
   border-top: 1px solid var(--border);
   background: var(--surface);
-  padding: 10px 16px calc(env(safe-area-inset-bottom) + 10px);
+  /* Android WebView can report a zero CSS safe-area inset even while the
+     system gesture handle still overlays the bottom of the app. Keep the
+     transport row comfortably above that handle on every native surface. */
+  padding: 10px 16px max(34px, calc(env(safe-area-inset-bottom) + 10px));
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+.playback-mode {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.playback-mode button {
+  min-height: 36px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.playback-mode button.on {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.playback-mode-hint {
+  min-height: 16px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
 }
 
 .seek-row {
@@ -1245,6 +1326,67 @@ button {
 
 .drawer-close {
   align-self: center;
+}
+
+/* Player settings use the same native-friendly bottom sheet as settings, but
+   need a bounded scroller because target-word lists can be long. */
+.player-settings {
+  max-height: min(82dvh, 760px);
+}
+
+.player-settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.player-settings-body {
+  overflow-y: auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-right: 2px;
+}
+
+.player-settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.player-settings-section h3 {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.player-settings .transcript-tools {
+  justify-content: flex-start;
+  padding: 0;
+}
+
+.player-settings-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.player-settings-actions {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+
+.player-settings-actions button {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
 }
 
 /* ── Drive audio sync (settings section) ───────────────────────────────────── */

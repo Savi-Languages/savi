@@ -28,6 +28,13 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="${saviUrlScheme}" android:host="auth" android:path="/callback" />
             </intent-filter>
+
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="${saviUrlScheme}" android:host="player" />
+            </intent-filter>
         </activity>
 
         <service android:name=".CaptureService" android:exported="false" android:foregroundServiceType="mediaProjection" />

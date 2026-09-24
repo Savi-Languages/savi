@@ -54,6 +54,42 @@ describe("reading audio", () => {
     expect(audio.paused).toBe(true);
     p.dispose();
   });
+  it("starts a selected passage and continues unless sentence mode is enabled", async () => {
+    const audio = new AudioStub(),
+      p = new ReadingPlayer(audio as unknown as HTMLAudioElement, sentences);
+    await p.playFromSentence(0);
+    expect(audio.currentTime).toBe(1);
+    audio.currentTime = 3.1;
+    p.tick();
+    expect(audio.paused).toBe(false);
+    p.setIntensive(true);
+    await p.playFromSentence(1);
+    audio.currentTime = 7.1;
+    p.tick();
+    expect(p.snapshot().waiting).toBe(true);
+    expect(audio.paused).toBe(true);
+    p.dispose();
+  });
+  it("notifies the reader only when the complete audio ends, not at a sentence boundary", () => {
+    const audio = new AudioStub(), ended = vi.fn();
+    const p = new ReadingPlayer(
+      audio as unknown as HTMLAudioElement,
+      sentences,
+      () => () => {},
+      ended,
+    );
+    audio.ended = true;
+    audio.dispatchEvent(new Event("ended"));
+    expect(ended).toHaveBeenCalledTimes(1);
+    audio.ended = false;
+    p.setIntensive(true);
+    void p.play();
+    audio.currentTime = 3;
+    audio.ended = true;
+    audio.dispatchEvent(new Event("ended"));
+    expect(ended).toHaveBeenCalledTimes(1);
+    p.dispose();
+  });
   it("expires sleep by wall clock after background suspension and clears audio holds on disposal", async () => {
     vi.useFakeTimers();
     const audio = new AudioStub(),
@@ -173,5 +209,30 @@ it("finishes intensive listening at the end of the file without restarting audio
   await p.play();
   expect(audio.paused).toBe(true);
   expect(p.snapshot().waiting).toBe(false);
+  p.dispose();
+});
+
+it.each([true, false])("does not advance an episode after native timeupdate consumes a sentence boundary (intensive=%s)", async intensive => {
+  const audio = new AudioStub(), finished = vi.fn();
+  const p = new ReadingPlayer(audio as unknown as HTMLAudioElement, sentences, undefined, finished);
+  p.setIntensive(intensive);
+  if (intensive) await p.play(); else await p.clip(0, 3000);
+  audio.currentTime = 3;
+  audio.paused = true;
+  audio.ended = true;
+  audio.dispatchEvent(new Event("timeupdate"));
+  audio.dispatchEvent(new Event("ended"));
+  // A later bridge snapshot may repeat the ended event after a seek response.
+  audio.ended = true;
+  audio.dispatchEvent(new Event("ended"));
+  expect(finished).not.toHaveBeenCalled();
+  p.setIntensive(false);
+  p.seek(4000);
+  await p.play();
+  audio.currentTime = audio.duration;
+  audio.ended = true;
+  audio.dispatchEvent(new Event("timeupdate"));
+  audio.dispatchEvent(new Event("ended"));
+  expect(finished).toHaveBeenCalledTimes(1);
   p.dispose();
 });

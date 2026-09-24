@@ -4,7 +4,7 @@ appId: com.savilanguages.mobile.qa
     clearState: true
 - tapOn: "Open reading QA"
 - tapOn: "(?s).*雨上がりの散歩.*"
-- tapOn: "Open passage 1"
+- tapOn: "Study passage 1"
 - scrollUntilVisible:
     element: "Choose a word or phrase.*"
     direction: DOWN

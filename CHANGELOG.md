@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.75.2 — Android reading playback
+
+- Keep sentence pauses and replay boundaries from triggering an early next-episode transition.
+- Use the known recording duration for captured audio whose container omits it, keeping the reader seek bar consistent with Android media controls.
+
 ## 0.75.1 — Native show-reading fixes
 
 - Keep saved mobile recordings available in Reading after Drive disconnects.

@@ -10,6 +10,7 @@ const mock = vi.hoisted(() => ({
   boundary: vi.fn().mockResolvedValue(undefined),
   info: vi.fn().mockResolvedValue(undefined),
   sleep: vi.fn().mockResolvedValue(undefined),
+  status: vi.fn(),
   remove: vi.fn(),
 }));
 vi.mock("@capacitor/core", () => ({
@@ -23,6 +24,33 @@ vi.mock("@capacitor/core", () => ({
 }));
 import { nativeAudio } from "./nativeAudio";
 beforeEach(() => vi.clearAllMocks());
+it("retains an episode player for a transcript remount", () => {
+  const first = nativeAudio("file:///episode.m4a", { keepAlive: true });
+  const remounted = nativeAudio("", { keepAlive: true });
+  expect(remounted).toBe(first);
+  (first as any).dispose();
+});
+it("reconciles a remounted player with the native service's live state", async () => {
+  const audio = nativeAudio("file:///episode.m4a", { keepAlive: true }) as any;
+  const playing = vi.fn();
+  audio.addEventListener("play", playing);
+  mock.status.mockImplementationOnce(async ({ id }: { id: string }) => ({
+    id,
+    position: 47,
+    duration: 300,
+    ready: true,
+    playing: true,
+    ended: false,
+  }));
+
+  await audio.refresh();
+
+  expect(mock.status).toHaveBeenCalledWith({ id: audio.id });
+  expect(audio.paused).toBe(false);
+  expect(audio.currentTime).toBe(47);
+  expect(playing).toHaveBeenCalledOnce();
+  audio.dispose();
+});
 it("keeps the native clipping contract and ignores another players state", async () => {
   const audio = nativeAudio("file:///synthetic.m4a", {
     startMs: 2000,

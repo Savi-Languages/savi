@@ -240,6 +240,7 @@ const sampleFetch: typeof fetch = async (input, init) => {
   if (path === "/v2/ai/translate") {
     const translations: Record<string, string> = {
       "雨が止んだ。": "The rain stopped.",
+      "雨": "rain",
       "ありがとうございます！ よろしくお願いします":
         "Thank you! I look forward to working with you.",
     };
