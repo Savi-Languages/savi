@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.78.0 — Credential-safe target mining
+
+- Keep target eligibility checks in the authenticated extension while the local daemon receives only the eligibility decision.
+- Preserve distinct review evidence when a bookmark and hover originate from the same subtitle line.
+- Document LAN-token and owner-JWT authentication for retryable local target mining.
+
 ## 0.58.1 — Relevant Anki evidence
 
 - Rank exact Anki targets ahead of subtitle phrases and broader examples when assessing a deliberate subtitle hover.
