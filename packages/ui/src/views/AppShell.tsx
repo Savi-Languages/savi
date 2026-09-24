@@ -20,6 +20,8 @@ interface Props {
   route: Route;
   /** Optional count badge per page (e.g. cards due for review). */
   badges?: Partial<Record<PageId, number>>;
+  /** Persistent audio controls that reserve their own row instead of covering page content. */
+  nowPlaying?: ReactNode;
   children: ReactNode;
 }
 
@@ -47,7 +49,7 @@ function Badge({ count }: { count: number }): ReactNode {
   );
 }
 
-export default function AppShell({ route, badges, children }: Props) {
+export default function AppShell({ route, badges, nowPlaying, children }: Props) {
   const active = route.page;
 
   const item = (page: PageId, layout: "side" | "bottom"): ReactNode => {
@@ -97,24 +99,28 @@ export default function AppShell({ route, badges, children }: Props) {
         {PAGES.map((p) => item(p, "side"))}
       </nav>
 
-      <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-        {/* Keyed on the route so navigating away from a broken page clears the
-            error rather than stranding the user on it. */}
-        <ErrorBoundary resetKey={route.page}>{children}</ErrorBoundary>
-      </main>
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <main key={route.page} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+          {/* Keyed on the route so navigating away from a broken page clears the
+              error rather than stranding the user on it. */}
+          <ErrorBoundary resetKey={route.page}>{children}</ErrorBoundary>
+        </main>
 
-      {/* Bottom bar — narrow viewports. The safe-area inset matters on iOS,
-          where the home indicator would otherwise sit on top of the labels. */}
-      <nav
-        aria-label="Main"
-        className={
-          "flex shrink-0 items-stretch gap-1 border-t border-border " +
-          "bg-surface px-2 pt-1 " +
-          "pb-[max(0.25rem,env(safe-area-inset-bottom))] md:hidden"
-        }
-      >
-        {PAGES.map((p) => item(p, "bottom"))}
-      </nav>
+        {nowPlaying && (
+          <div data-testid="now-playing-dock" className="shrink-0">
+            {nowPlaying}
+          </div>
+        )}
+
+        {/* Bottom bar — narrow viewports. The safe-area inset matters on iOS,
+            where the home indicator would otherwise sit on top of the labels. */}
+        <nav
+          aria-label="Main"
+          className="flex shrink-0 items-stretch gap-1 border-t border-border bg-surface px-2 pt-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] md:hidden"
+        >
+          {PAGES.map((p) => item(p, "bottom"))}
+        </nav>
+      </div>
     </div>
   );
 }

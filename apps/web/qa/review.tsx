@@ -19,10 +19,13 @@ import { identitySettingKey } from '../../../packages/ui/src/lib/mediaIdentity';
 import type { NetflixPreviewRow } from '../../../packages/ui/src/lib/netflixPreview';
 
 const spotifyQa = new URLSearchParams(location.search).get('surface') === 'spotify';
+const continuousQa = new URLSearchParams(location.search).get('surface') === 'continuous-audio';
 const line = '弁護士の信用と秩序を\n著しく低下させたんだぞ';
 const base: WatchReviewItem = { id:'sample-1', lang:'ja', episodeId:'sample-ep2', show:'Antihero', episodeTitle:'S01E02 Episode 2', lineStartMs:852000, lineEndMs:857000, lineText:line, focus:'著しい', meaning:'Marked, striking, considerable; here, significantly undermining trust and order.', reason:'A useful expression in the dialogue you paused over.', kind:'hover', createdAtMs:1, dueAtMs:1, dismissed:false, state:'scheduled', context:['君たちのしたことは', line, '…ですよね？'] };
 let discoveriesEnabled=false;
 let discoveryUsed=0;
+const qaActivity={heard:[] as unknown[],sessions:[] as unknown[]};
+(window as Window & {__saviQaActivity?:typeof qaActivity}).__saviQaActivity=qaActivity;
 let items = [base, {...base,id:'sample-2',focus:'秩序'}, {...base,id:'sample-long',episodeId:'sample-long-episode',show:'A show with a very long title that should still fit on a small phone',episodeTitle:'The unexpectedly long episode title — an investigation with many questions', focus:'国際連合教育科学文化機関'}];
 if (spotifyQa) items = [{...base, id:'spotify-untimed', episodeId:'spotify:track:1234567890123456789012',show:'Synthetic artist',episodeTitle:'Synthetic song',textTiming:'untimed',lineStartMs:0,lineEndMs:0}, {...base,id:'spotify-podcast',episodeId:'spotify:episode:abcdefghijklmnopqrstuv',show:'Synthetic podcast',episodeTitle:'Synthetic episode',textTiming:'timed'}];
 const canvas = document.createElement('canvas'); canvas.width=1600;canvas.height=900;
@@ -37,6 +40,11 @@ const html=`<div class="reading">いちじるしい</div><div class="pitch">Dict
 const prompt='You are a Japanese language card generator.\nWord: 著しい\nSubtitle: '+line+'\nOutput ONLY JSON with the protected fields.\n'+('Additional sample context for the read-only prompt.\n'.repeat(12));
 const respond = (body:unknown,status=200)=>Promise.resolve(new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json'}}));
 const identity={mediaType:'tv' as const,tmdbId:1,title:'Antihero',season:1,episode:2,runtimeMinutes:54};
+const continuousEpisodes:LibraryEpisode[]=[
+  {id:'continuous-one-1',title:'S01E01 First',lang:'ja',lineCount:1,durationMs:30261,takeCount:1,show:'First show',showId:'show-one',createdAtMs:10,source:'daemon'},
+  {id:'continuous-one-2',title:'S01E02 Finale',lang:'ja',lineCount:1,durationMs:30261,takeCount:1,show:'First show',showId:'show-one',createdAtMs:30,source:'daemon'},
+  {id:'continuous-two-1',title:'S01E01 Next show',lang:'ja',lineCount:1,durationMs:30261,takeCount:1,show:'Second show',showId:'show-two',createdAtMs:20,source:'daemon'},
+];
 const identityKey=(await identitySettingKey('sample-targets')).split('.')[1];
 const sampleFetch:typeof fetch=async(input,init)=>{
   const path=new URL(String(input),location.origin).pathname;
@@ -44,12 +52,17 @@ const sampleFetch:typeof fetch=async(input,init)=>{
   if(path==='/v2/settings')return respond({settings:{saviDailyAdmissions:{value:20},saviRecordedHistoryComplete:{value:true},mediaIdentity:{value:{[identityKey]:{schema:1,source:'sample-targets',identity}}}}});
   if(path==='/v2/settings/saviEpisodeDiscoveries')discoveriesEnabled=body.value;
   if(path.startsWith('/v2/settings/'))return respond({value:body.value,updatedAtMs:body.updatedAtMs});
-  if(path==='/v2/episodes')return respond({episodes:new URLSearchParams(location.search).has('discover')?[{id:'sample-ep2',title:'S01E02 Episode 2',lang:'ja',lineCount:1,durationMs:5000,takeCount:1,show:'Antihero',createdAtMs:1}]:[]}); // Exercise the honest unavailable-audio state.
+  if(path==='/v2/episodes')return respond({episodes:continuousQa?continuousEpisodes.map(({source,...episode})=>episode):new URLSearchParams(location.search).has('discover')?[{id:'sample-ep2',title:'S01E02 Episode 2',lang:'ja',lineCount:1,durationMs:5000,takeCount:1,show:'Antihero',createdAtMs:1}]:[]}); // Exercise the honest unavailable-audio state.
   if(path==='/v2/episodes/1/1/2/targets')return respond({profileHash:'sample',deckVersion:'1',source:'rules',generatedAtMs:1,retryAfterMs:null,timing:'approximate-provider-cues',targets:[{lemma:'著しい',reading:'いちじるしい',gloss:'striking; remarkable; considerable',reason:'A useful formal expression in this episode.',count:2,firstAtMs:852000,firstCueIndex:1,exampleCue:line,band:1,recall:0,score:1,episodesAway:0}]});
   if(path==='/v2/episodes/sample-ep2/annotated')return respond({lang:'ja',lines:[{index:0,tokens:[{text:'弁護士の信用と秩序を '},{text:'著しく',lemma:'著しい'},{text:'低下させたんだぞ'}]}]});
   if(path==='/v2/episodes/sample-ep2/synthesis')return respond({new:[],wordBox:[]});
   if(path==='/v2/episodes/sample-ep2')return respond({title:'S01E02 Episode 2',source:'sample',lang:'ja',show:'Antihero',spans:[],lines:[{index:0,startMs:0,endMs:1200,sourceStartMs:852000,text:line}]});
-  if(path==='/v2/episodes/sample-current')return respond({title:'The episode that stays',source:'sample',lang:'ja',show:'Antihero',spans:[],lines:[{index:0,startMs:0,endMs:50000,sourceStartMs:0,text:line}]});
+  if(path==='/v2/episodes/sample-current')return respond({title:'The episode that stays',source:'sample',lang:'ja',show:'Antihero',spans:[],lines:Array.from({length:25},(_,index)=>({index,startMs:index*1200,endMs:(index+1)*1200,sourceStartMs:index*1200,text:index===10?line:`字幕 ${index+1}`}))});
+  if(path.startsWith('/v2/episodes/continuous-')){
+    const id=decodeURIComponent(path.slice('/v2/episodes/'.length));
+    const episode=continuousEpisodes.find(candidate=>candidate.id===id);
+    return respond({title:episode?.title??'Continuous playback fixture',source:'sample',lang:'ja',show:episode?.show??'Fixture',spans:[],lines:[{index:0,startMs:0,endMs:30000,sourceStartMs:0,text:line}]});
+  }
   if(path==='/v2/episodes/sample-ep2/subtitles')return new Response('1\n00:14:12,000 --> 00:14:17,000\n'+line+'\n');
   if(path==='/v2/watch-review/discover'){
     if(init?.method==='POST'){
@@ -60,6 +73,14 @@ const sampleFetch:typeof fetch=async(input,init)=>{
     return respond({enabled:discoveriesEnabled,used:discoveryUsed,limit:10,remaining:10-discoveryUsed,resetsAtMs:Date.now()+86400000});
   }
   if(path==='/v2/watch-review')return respond({items,savePausedHovers:true});
+  if(path==='/v2/events/heard'){
+    qaActivity.heard.push(body);
+    return respond({ok:true});
+  }
+  if(path==='/v2/events'){
+    qaActivity.sessions.push(...(Array.isArray(body.sessions)?body.sessions:[]));
+    return respond({accepted:1});
+  }
   if(path.endsWith('/screenshot'))return respond({dataUrl:shot});
   if(path==='/v2/review/card'){
     if(new URLSearchParams(location.search).get('ai')==='slow'){
@@ -89,12 +110,23 @@ function ImportPreviewSample(){
 const surface=new URLSearchParams(location.search).get('surface');
 const playerEpisode:LibraryEpisode={id:'sample-ep2',title:'S01E02 Episode 2',lang:'ja',lineCount:1,durationMs:5000,takeCount:2,show:'Antihero',createdAtMs:1,source:'daemon'};
 const currentEpisode:LibraryEpisode={...playerEpisode,id:'sample-current',title:'The episode that stays',durationMs:30261,takeCount:1};
-if(surface==='current-audio'&&new URLSearchParams(location.search).has('seed')){
+const currentAudioSeed=new URLSearchParams(location.search).get('seed');
+if(surface==='current-audio'&&currentAudioSeed!==null){
   setNowPlaying('qa-account',currentEpisode,{showKey:'sample-show',episodeQueue:[currentEpisode]});
-  positions.save(currentEpisode.id,12500);
+  if(currentAudioSeed==='1')positions.save(currentEpisode.id,12500,'qa-account');
+  else positions.clear(currentEpisode.id,'qa-account');
+  // Reproduce mobile startup: the durable owner is already known while the
+  // ambient API token can still change. Player resume must stay pinned to the
+  // App account instead of switching storage namespaces underneath it.
+  api.setToken(`x.${btoa(JSON.stringify({sub:'startup-token-race'}))}.x`);
+}
+if(surface==='continuous-audio'&&new URLSearchParams(location.search).has('seed')){
+  // Deliberately seed the old show-only queue. App must upgrade it from the
+  // live library before this finale ends, then cross into the next show.
+  setNowPlaying('qa-account',continuousEpisodes[1],{showKey:'show-one',episodeQueue:continuousEpisodes.slice(0,2)});
 }
 createRoot(document.getElementById('root')!).render(
-  surface==='current-audio'
+  surface==='current-audio'||surface==='continuous-audio'
     ? <SaviApp accountId="qa-account"/>
     : surface==='player'
       ? <PlayerView episode={playerEpisode} onBack={()=>location.reload()} onSynthesis={()=>{}} onTakes={()=>{}}/>

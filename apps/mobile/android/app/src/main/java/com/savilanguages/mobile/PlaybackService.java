@@ -47,6 +47,21 @@ public class PlaybackService extends Service {
    *  MP4 captures carry no mehd box, so ExoPlayer never resolves one itself. */
   private long catalogDurationMs=0;
   private long[] lineStarts=new long[0];
+  /** One fully materialized successor lets Media3 cross an episode boundary
+   *  even while Android has frozen the WebView behind the lock screen. */
+  private QueuedTrack queued;
+  private boolean advancingQueued=false;
+  private static final class QueuedTrack {
+    final android.net.Uri uri;
+    final String title,artist,episodeId,artworkUri;
+    final long durationMs;
+    final long[] lineStarts;
+    QueuedTrack(android.net.Uri uri,String title,String artist,String episodeId,
+        String artworkUri,long durationMs,long[] lineStarts) {
+      this.uri=uri;this.title=title;this.artist=artist;this.episodeId=episodeId;
+      this.artworkUri=artworkUri;this.durationMs=durationMs;this.lineStarts=lineStarts;
+    }
+  }
   private boolean notifiedPlaying=false;
   private final Handler timer = new Handler(Looper.getMainLooper());
   private AudioFocusRequest focus;
@@ -235,65 +250,91 @@ public class PlaybackService extends Service {
         }
       };
 
+  private android.net.Uri playbackUri(String raw) throws Exception {
+    int marker = raw.indexOf("/_capacitor_file_");
+    if (marker >= 0 || raw.startsWith("file:")) {
+      String path = marker >= 0
+          ? android.net.Uri.decode(raw.substring(marker + "/_capacitor_file_".length()))
+          : android.net.Uri.parse(raw).getPath();
+      return android.net.Uri.fromFile(AudioSandbox.resolve(getApplicationInfo().dataDir, path));
+    }
+    if (getPackageName().endsWith(".qa")
+        && "/qa-audio.m4a".equals(android.net.Uri.parse(raw).getPath()))
+      return android.net.Uri.parse("asset:///public/qa-audio.m4a");
+    throw new Exception();
+  }
+
+  private ExoPlayer prepare(android.net.Uri uri,long start,boolean autoPlay) {
+    final ExoPlayer candidate = new ExoPlayer.Builder(this).build();
+    player = candidate;
+    candidate.setWakeMode(C.WAKE_MODE_LOCAL);
+    candidate.setAudioAttributes(new androidx.media3.common.AudioAttributes.Builder()
+        .setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(), false);
+    candidate.addListener(new Player.Listener() {
+      @Override public void onPlaybackStateChanged(int state) {
+        if (player != candidate) return;
+        if (state == Player.STATE_ENDED && queued != null && !advancingQueued) {
+          advancingQueued=true;
+          timer.post(() -> advanceQueued(candidate));
+          return;
+        }
+        if (state == Player.STATE_READY || state == Player.STATE_ENDED) {
+          ready = true;
+          metadata();
+          if (state == Player.STATE_ENDED) ended = true;
+          publish(null);
+        }
+      }
+      @Override public void onIsPlayingChanged(boolean playing) {
+        if (player == candidate && ready) publish(null);
+      }
+      @Override public void onPositionDiscontinuity(
+          Player.PositionInfo oldPosition, Player.PositionInfo newPosition, int reason) {
+        if (player == candidate && ready) publish(null);
+      }
+      @Override public void onPlayerError(PlaybackException error) {
+        if (player != candidate) return;
+        ready = false;
+        publish("Recording could not be decoded");
+        releasePlayer();
+        stopForeground(STOP_FOREGROUND_REMOVE);
+        stopSelf();
+      }
+    });
+    // Preparing at the initial position keeps ready=false until that seek
+    // has resolved, so an early Play cannot leak audio from the beginning.
+    candidate.setMediaItem(MediaItem.fromUri(uri), Math.max(0, start));
+    candidate.setPlaybackSpeed(speed);
+    candidate.prepare();
+    if(autoPlay)candidate.play();
+    return candidate;
+  }
+
+  private void advanceQueued(ExoPlayer completed) {
+    if(player!=completed||queued==null){advancingQueued=false;return;}
+    QueuedTrack next=queued;queued=null;
+    releasePlayer();
+    title=next.title;artist=next.artist;episodeId=next.episodeId;
+    artworkUri=next.artworkUri;art=null;artUri="";
+    catalogDurationMs=next.durationMs;lineStarts=next.lineStarts;
+    ended=false;endMs=-1;advancingQueued=false;
+    metadata();updateNotification();
+    getSystemService(AudioManager.class).requestAudioFocus(focus);
+    prepare(next.uri,0,true);
+  }
+
   public void load(PluginCall call) {
     try {
       String raw = call.getString("url"), next = call.getString("id");
       if (raw == null || next == null) throw new Exception();
+      queued=null;advancingQueued=false;
       releasePlayer();
       id = next;
       title="Savi";artist="Savi";episodeId="";artworkUri="";art=null;artUri="";catalogDurationMs=0;lineStarts=new long[0];
       ended = false;
       endMs = call.getDouble("endMs", -1d).longValue();
       long start = call.getDouble("startMs", 0d).longValue();
-      // Savi captures are CMAF/fMP4. Framework MediaPlayer cannot discover
-      // their duration/seek map; Media3 reads the trailing mfra index.
-      android.net.Uri uri;
-      int marker = raw.indexOf("/_capacitor_file_");
-      if (marker >= 0 || raw.startsWith("file:")) {
-        String path = marker >= 0
-            ? android.net.Uri.decode(raw.substring(marker + "/_capacitor_file_".length()))
-            : android.net.Uri.parse(raw).getPath();
-        uri = android.net.Uri.fromFile(AudioSandbox.resolve(getApplicationInfo().dataDir, path));
-      } else if (getPackageName().endsWith(".qa")
-          && "/qa-audio.m4a".equals(android.net.Uri.parse(raw).getPath())) {
-        uri = android.net.Uri.parse("asset:///public/qa-audio.m4a");
-      } else throw new Exception();
-      final ExoPlayer candidate = new ExoPlayer.Builder(this).build();
-      player = candidate;
-      candidate.setWakeMode(C.WAKE_MODE_LOCAL);
-      candidate.setAudioAttributes(new androidx.media3.common.AudioAttributes.Builder()
-          .setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(), false);
-      candidate.addListener(new Player.Listener() {
-        @Override public void onPlaybackStateChanged(int state) {
-          if (player != candidate) return;
-          if (state == Player.STATE_READY || state == Player.STATE_ENDED) {
-            ready = true;
-            metadata();
-            if (state == Player.STATE_ENDED) ended = true;
-            publish(null);
-          }
-        }
-        @Override public void onIsPlayingChanged(boolean playing) {
-          if (player == candidate && ready) publish(null);
-        }
-        @Override public void onPositionDiscontinuity(
-            Player.PositionInfo oldPosition, Player.PositionInfo newPosition, int reason) {
-          if (player == candidate && ready) publish(null);
-        }
-        @Override public void onPlayerError(PlaybackException error) {
-          if (player != candidate) return;
-          ready = false;
-          publish("Recording could not be decoded");
-          releasePlayer();
-          stopForeground(STOP_FOREGROUND_REMOVE);
-          stopSelf();
-        }
-      });
-      // Preparing at the initial position keeps ready=false until that seek
-      // has resolved, so an early Play cannot leak audio from the beginning.
-      candidate.setMediaItem(MediaItem.fromUri(uri), Math.max(0, start));
-      candidate.setPlaybackSpeed(speed);
-      candidate.prepare();
+      prepare(playbackUri(raw),start,false);
       call.resolve();
     } catch (Exception e) {
       if (getPackageName().endsWith(".qa"))
@@ -347,6 +388,25 @@ public class PlaybackService extends Service {
           lineStarts=clean.stream().distinct().sorted().mapToLong(Long::longValue).toArray();
           metadata();updateNotification();publish(null);
           break;
+        case "queue":
+          String raw=call.getString("url","");
+          if(raw==null||raw.isEmpty()){queued=null;break;}
+          String queuedTitle=call.getString("title","Savi");
+          String queuedArtist=call.getString("artist","Savi");
+          String queuedEpisode=call.getString("episodeId","");
+          String queuedArtwork=call.getString("artworkUrl","");
+          Double queuedDuration=call.getDouble("durationMs",0d);
+          org.json.JSONArray queuedStarts=call.getArray("lineStartsMs",new JSArray());
+          java.util.ArrayList<Long> queuedClean=new java.util.ArrayList<>();
+          for(int n=0;n<Math.min(queuedStarts.length(),10000);n++) {
+            double value=queuedStarts.optDouble(n,-1);
+            if(Double.isFinite(value)&&value>=0)queuedClean.add((long)value);
+          }
+          queued=new QueuedTrack(
+              playbackUri(raw),queuedTitle,queuedArtist,queuedEpisode,queuedArtwork,
+              queuedDuration==null||!Double.isFinite(queuedDuration)||queuedDuration<0?0:queuedDuration.longValue(),
+              queuedClean.stream().distinct().sorted().mapToLong(Long::longValue).toArray());
+          break;
         case "next":navigate(true);break;
         case "previous":navigate(false);break;
         case "play":
@@ -393,6 +453,7 @@ public class PlaybackService extends Service {
     data.put("playing", player != null && ready && player.isPlaying());
     data.put("ended", ended);
     data.put("ready", ready);
+    data.put("episodeId", episodeId);
     if (error != null) data.put("error", error);
     return data;
   }

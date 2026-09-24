@@ -46,9 +46,9 @@ import {
 import { configureLibraryCache } from "@ui/lib/driveLibrary";
 import { driveLibraryEpisode } from "../../../packages/ui/src/lib/driveLibrary";
 import {
-  compareEpisodesLatestFirst,
-  showGroups,
-} from "../../../packages/ui/src/lib/episodeDisplay";
+  buildContinuousPlaybackQueue,
+  continuousShowKey,
+} from "../../../packages/ui/src/lib/continuousPlaybackQueue";
 import { selectAccountCache } from "./accountCache";
 import { authCode, playerEpisodeId } from "./deepLink";
 import { nativeAudio } from "./nativeAudio";
@@ -116,24 +116,16 @@ function AccountApp({
         );
         if (episode) {
           // A notification opens the player directly rather than through the
-          // episode list. Carry the same oldest-to-newest cached queue so its
-          // completion can continue into the next episode offline as well.
+          // episode list. Carry the full circular cached-library queue so its
+          // completion crosses show boundaries offline as well.
           const cachedEpisodes = episodes.map(driveLibraryEpisode);
-          const currentEpisode = cachedEpisodes.find(
-            (item) => item.id === pendingEpisodeId,
-          )!;
-          const groups = showGroups(cachedEpisodes);
-          const showKey = groups.keyFor(currentEpisode);
-          const episodeQueue = cachedEpisodes
-            .filter(
-              (candidate) =>
-                showKey !== null && groups.keyFor(candidate) === showKey,
-            )
-            .sort((a, b) => compareEpisodesLatestFirst(b, a));
+          const currentEpisode = cachedEpisodes.find((item) => item.id === pendingEpisodeId)!;
+          const episodeQueue = buildContinuousPlaybackQueue(cachedEpisodes);
           navigate({
             page: "relisten",
             episode: currentEpisode,
             view: "player",
+            showKey: continuousShowKey(episodeQueue, currentEpisode),
             episodeQueue,
           });
         }

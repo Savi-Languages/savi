@@ -6,6 +6,7 @@ import type {
 } from "../../../packages/ui/src/lib/playbackElement";
 type State = {
   id: string;
+  episodeId?: string;
   position: number;
   duration: number;
   playing: boolean;
@@ -21,6 +22,7 @@ interface Player {
     endMs?: number;
   }): Promise<void>;
   info(options: PlaybackMediaInfo & { id: string }): Promise<void>;
+  queue(options: PlaybackMediaInfo & { id: string; url: string }): Promise<void>;
   play(options: { id: string }): Promise<void>;
   pause(options: { id: string }): Promise<void>;
   seek(options: { id: string; position: number }): Promise<void>;
@@ -68,6 +70,12 @@ class NativeAudio extends EventTarget {
   private resolveReady: (() => void) | null = null;
   private rejectReady: ((error: Error) => void) | null = null;
   private playIntent = 0;
+  private queueIntent = 0;
+  private queued: {
+    src: string;
+    source: { url: string; dispose(): Promise<void> };
+    info: PlaybackMediaInfo;
+  } | null = null;
   constructor(src: string, options: AudioOptions = {}) {
     super();
     this.src = src;
@@ -98,6 +106,20 @@ class NativeAudio extends EventTarget {
   }
   private update(s: State) {
     if (s.id !== this.id) return;
+    let adoptedTrack = false;
+    if (
+      s.episodeId &&
+      this.queued?.info.episodeId === s.episodeId &&
+      this.mediaInfo?.episodeId !== s.episodeId
+    ) {
+      const previous = this.materialized;
+      this.src = this.queued.src;
+      this.materialized = this.queued.source;
+      this.mediaInfo = this.queued.info;
+      this.queued = null;
+      void previous?.dispose();
+      adoptedTrack = true;
+    }
     const wasReady = this.readyState > 0;
     const wasPaused = this.paused;
     const wasEnded = this.ended;
@@ -106,6 +128,10 @@ class NativeAudio extends EventTarget {
     this.paused = !s.playing;
     this.ended = s.ended;
     this.readyState = s.ready ? 4 : 0;
+    // A trackchange listener represents the newly adopted source. Publish it
+    // only after its native clock/duration/play state have been copied so the
+    // React handoff cannot observe the completed episode's final timestamp.
+    if (adoptedTrack) this.dispatchEvent(new Event("trackchange"));
     if (s.error) {
       this.diagnostic = s.error;
       this.rejectReady?.(new Error(s.error));
@@ -137,14 +163,17 @@ class NativeAudio extends EventTarget {
   load(resumeMs?: number) {
     const gen = ++this.generation;
     this.playIntent++;
+    this.queueIntent++;
+    const oldQueued = this.queued;
+    this.queued = null;
+    void oldQueued?.source.dispose();
     this.rejectReady?.(new Error("Playback source changed"));
     this.readiness = new Promise<void>((resolve, reject) => {
       this.resolveReady = resolve;
       this.rejectReady = reject;
     });
     void this.readiness.catch(() => {});
-    const oldId = this.id,
-      oldFile = this.materialized;
+    const oldFile = this.materialized;
     this.materialized = null;
     if (!this.src) {
       void player.stop({ id: this.id });
@@ -159,8 +188,6 @@ class NativeAudio extends EventTarget {
     this.loading = this.listener
       .then(async () => {
         if (gen !== this.generation) return;
-        await player.stop({ id: oldId });
-        await oldFile?.dispose();
         const source = await materializeAudio(
           this.src,
           () => gen === this.generation,
@@ -176,6 +203,12 @@ class NativeAudio extends EventTarget {
           startMs: resumeMs ?? this.options.startMs ?? 0,
           endMs: this.boundary ?? this.options.endMs,
         });
+        // Loading a new id already releases the service's previous ExoPlayer.
+        // Do not stop the foreground service first: stopSelf() races the next
+        // load and can destroy the freshly-created player between episodes.
+        // Keep the old materialized file alive until native playback has let
+        // it go, then reclaim it after the replacement is accepted.
+        await oldFile?.dispose();
         if (this.mediaInfo)
           await player.info({ id: this.id, ...this.mediaInfo });
         await player.rate({ id: this.id, value: this.speed });
@@ -230,15 +263,48 @@ class NativeAudio extends EventTarget {
       await this.playNative(false);
     }
   }
+  async queueNext(src: string, info: PlaybackMediaInfo): Promise<void> {
+    const intent = ++this.queueIntent;
+    const generation = this.generation;
+    const id = this.id;
+    // The PlayerView can resolve its successor almost immediately from cache.
+    // Do not race that queue call ahead of the current source's native load.
+    await this.loading;
+    if (intent !== this.queueIntent || generation !== this.generation) return;
+    const source = await materializeAudio(
+      src,
+      () => intent === this.queueIntent && generation === this.generation,
+    );
+    if (intent !== this.queueIntent || generation !== this.generation) {
+      await source.dispose();
+      return;
+    }
+    const previous = this.queued;
+    this.queued = { src, source, info };
+    try {
+      await player.queue({ id, url: source.url, ...info });
+      await previous?.source.dispose();
+    } catch (error) {
+      if (this.queued?.source === source) this.queued = previous;
+      await source.dispose();
+      throw error;
+    }
+  }
   dispose() {
     this.generation++;
     this.playIntent++;
+    this.queueIntent++;
     this.rejectReady?.(new Error("Playback was closed"));
     const file = this.materialized;
     this.materialized = null;
+    const queued = this.queued;
+    this.queued = null;
     void player
       .stop({ id: this.id })
-      .then(() => file?.dispose())
+      .then(async () => {
+        await file?.dispose();
+        await queued?.source.dispose();
+      })
       .catch((error) => {});
     void this.listener.then((h) => h.remove());
     if (retainedEpisodeAudio === this) retainedEpisodeAudio = null;

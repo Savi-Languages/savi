@@ -1,14 +1,19 @@
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import {
   resetAnkiKnowledgeStatus,
   startAnkiKnowledgeSync,
 } from "./lib/ankiKnowledge";
 import { useAppLang } from "./lib/appLang";
 import { resetAudioSync } from "./lib/audioSyncSettings";
-import { resetTranscriptSync } from "./lib/transcriptSyncSettings";
+import {
+  buildContinuousPlaybackQueue,
+  continuousShowKey,
+  nextContinuousEpisode,
+} from "./lib/continuousPlaybackQueue";
 import { drainSoon, drive } from "./lib/instances";
 import { goBack, isEpisodeView, navigate, resetRoute, useRoute } from "./lib/navigation";
 import { clearNowPlaying, setNowPlaying, useNowPlaying } from "./lib/nowPlaying";
+import { useShowLibrary } from "./lib/showLibrary";
 import AppShell from "./views/AppShell";
 import EpisodeList from "./views/EpisodeList";
 import EpisodeResolver from "./views/EpisodeResolver";
@@ -43,6 +48,11 @@ export default function App({
   const route = useRoute();
   const lang = useAppLang();
   const persistedOwner = useNowPlaying(accountId);
+  const library = useShowLibrary();
+  const continuousQueue = useMemo(
+    () => buildContinuousPlaybackQueue(library.episodes),
+    [library.episodes],
+  );
 
   useEffect(() => {
     drainSoon();
@@ -104,17 +114,52 @@ export default function App({
   const fullBleed = routeEpisode !== null || (route.page === "reading" && Boolean(route.bookId));
   const shellVisible = routeEpisode === null && !(route.page === "reading" && route.bookId);
 
-  const ownerQueueIndex = owner?.episodeQueue?.findIndex((candidate) =>
+  const libraryContainsOwner = owner !== null && continuousQueue.some((candidate) =>
     candidate.id === owner.episode.id && candidate.source === owner.episode.source,
-  ) ?? -1;
-  const nextEpisode = ownerQueueIndex >= 0
-    ? owner?.episodeQueue?.[ownerQueueIndex + 1]
-    : undefined;
+  );
+  const ownerQueue = owner === null
+    ? []
+    : libraryContainsOwner
+      ? continuousQueue
+      : (owner.episodeQueue ?? []);
+  const ownerShowKey = owner === null
+    ? undefined
+    : libraryContainsOwner
+      ? continuousShowKey(continuousQueue, owner.episode)
+      : owner.showKey;
+  const nextEpisode = owner === null
+    ? undefined
+    : nextContinuousEpisode(ownerQueue, owner.episode);
+  const nextShowKey = nextEpisode === undefined
+    ? undefined
+    : continuousShowKey(ownerQueue, nextEpisode);
+  const repeatsCurrent = owner !== null && nextEpisode !== undefined &&
+    nextEpisode.id === owner.episode.id && nextEpisode.source === owner.episode.source;
+
+  // An older saved player may carry only its original show's queue. As soon
+  // as the library is available, upgrade it to the full circular queue so a
+  // background completion never reaches a stale end-of-show boundary.
+  useEffect(() => {
+    if (owner === null || !libraryContainsOwner) return;
+    setNowPlaying(accountId, owner.episode, {
+      showKey: ownerShowKey,
+      episodeQueue: ownerQueue,
+      autoPlay: owner.autoPlay,
+    });
+  }, [
+    accountId,
+    owner?.episode,
+    owner?.autoPlay,
+    libraryContainsOwner,
+    ownerShowKey,
+    ownerQueue,
+  ]);
 
   const player = owner !== null && (
     <PlayerView
       key={`${owner.episode.source}:${owner.episode.id}`}
       episode={owner.episode}
+      accountId={accountId}
       autoPlay={owner.autoPlay === true}
       minimized={!ownerOnScreen}
       withSidebar={shellVisible}
@@ -124,8 +169,8 @@ export default function App({
           page: "relisten",
           episode: owner.episode,
           view: "player",
-          showKey: owner.showKey,
-          episodeQueue: owner.episodeQueue,
+          showKey: ownerShowKey,
+          episodeQueue: ownerQueue,
         })
       }
       onDismiss={() => clearNowPlaying(accountId)}
@@ -134,8 +179,8 @@ export default function App({
           page: "relisten",
           episode: owner.episode,
           view: "synthesis",
-          showKey: owner.showKey,
-          episodeQueue: owner.episodeQueue,
+          showKey: ownerShowKey,
+          episodeQueue: ownerQueue,
         })
       }
       onTakes={() =>
@@ -143,14 +188,16 @@ export default function App({
           page: "relisten",
           episode: owner.episode,
           view: "takes",
-          showKey: owner.showKey,
-          episodeQueue: owner.episodeQueue,
+          showKey: ownerShowKey,
+          episodeQueue: ownerQueue,
         })
       }
-      onEnded={nextEpisode ? () => {
+      repeatOnEnded={repeatsCurrent}
+      nextEpisode={!repeatsCurrent ? nextEpisode : undefined}
+      onEnded={nextEpisode && !repeatsCurrent ? () => {
         const options = {
-          showKey: owner.showKey,
-          episodeQueue: owner.episodeQueue,
+          showKey: nextShowKey,
+          episodeQueue: ownerQueue,
           autoPlay: true,
         };
         setNowPlaying(accountId, nextEpisode, options);
@@ -166,7 +213,7 @@ export default function App({
       className={fullBleed ? "app" : undefined}
       style={fullBleed ? undefined : { display: "contents" }}
     >
-      {player}
+      {(!shellVisible || ownerOnScreen) && player}
 
       {routeEpisode?.view === "synthesis" && (
         <SynthesisView episode={routeEpisode.episode} onBack={goBack} />
@@ -179,7 +226,10 @@ export default function App({
       )}
 
       {shellVisible && (
-        <AppShell key={route.page} route={route}>
+        <AppShell
+          route={route}
+          nowPlaying={!ownerOnScreen ? player : undefined}
+        >
           {route.page === "relisten" &&
             ("showKey" in route ? (
               <EpisodeList

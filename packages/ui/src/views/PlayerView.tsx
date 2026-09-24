@@ -1,4 +1,4 @@
-import { setPlaybackMediaInfo } from "../lib/playbackElement";
+import {setNextPlayback, setPlaybackMediaInfo} from '../lib/playbackElement';
 import { hasNativePlayback, PlaybackElement } from "../lib/playbackElement";
 import type { TargetWord } from "../lib/targets";
 import {
@@ -30,7 +30,10 @@ import { SpeechAccumulator } from "../lib/speechStats";
 import { holdSelfAudio } from "../lib/selfAudio";
 import { markEpisodeOpen } from "../lib/openEpisodes";
 import { setCondensedPlayback, skipTarget, useCondensedPlayback } from "../lib/condensedPlayback";
-import { resumePositionMs } from "../lib/playbackPosition";
+import {
+  playbackCheckpointDue,
+  resumePositionMs,
+} from "../lib/playbackPosition";
 import { SubtitlePlaybackBoundary } from "../lib/subtitlePlaybackBoundary";
 import { usePoster } from "../lib/usePoster";
 import { youtubeThumbnail } from "../lib/showTile";
@@ -105,22 +108,29 @@ function storedBool(key: string, fallback: boolean): boolean {
 
 interface Props {
   episode: LibraryEpisode;
+  /** Stable account namespace for resume checkpoints across auth startup. */
+  accountId?: string;
   /** Start immediately when this screen was reached by episode completion. */
   autoPlay?: boolean;
   /** Keep the real player mounted but render its compact control above the app shell. */
   minimized?: boolean;
-  /** The compact control clears the shell's mobile tab bar when present. */
+  /** Render the compact control in the app shell's reserved dock. */
   withSidebar?: boolean;
   onBack(): void;
   onExpand?(): void;
   onDismiss?(): void;
   onSynthesis(): void;
   onTakes?(): void;
+  /** Loop this recording when it is the only item in continuous playback. */
+  repeatOnEnded?: boolean;
+  /** Successor staged in Android's native service for lock-screen playback. */
+  nextEpisode?: LibraryEpisode;
   onEnded?(): void;
 }
 
 export default function PlayerView({
   episode,
+  accountId,
   autoPlay = false,
   minimized = false,
   withSidebar = false,
@@ -129,6 +139,8 @@ export default function PlayerView({
   onDismiss,
   onSynthesis,
   onTakes,
+  repeatOnEnded = false,
+  nextEpisode,
   onEnded,
 }: Props) {
   const [targetWords, setTargetWords] = useState<TargetWord[]>([]);
@@ -266,15 +278,12 @@ export default function PlayerView({
   const checkpointReadyRef = useRef(false);
   const restoredTargetRef = useRef<number | null>(null);
   const lastSaveRef = useRef(0);
-  const mountedRef = useRef(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-  // A recovery (`recoverAudio`) in flight — one at a time.
-  const recoveringRef = useRef(false);
+  // Set only on the view that owned a track when Android advanced it. That
+  // retiring view must never checkpoint the successor under the old episode;
+  // the freshly keyed successor view starts with this flag clear and can own
+  // native time updates immediately, even though no second metadata event is
+  // required from the already-ready foreground service.
+  const nativeAdvancedAwayRef = useRef(false);
   // Playback clock + seek-readiness machine.
   const rafRef = useRef<number | null>(null);
   // wall-clock of the last throttled currentMs update
@@ -751,12 +760,15 @@ export default function PlayerView({
       sampleAtRef.current = now;
       setCurrentMs(displayMs);
       updatePositionState();
-      if (checkpointReadyRef.current && now - lastSaveRef.current > 5000) {
+      if (
+        checkpointReadyRef.current &&
+        playbackCheckpointDue(tMs, now, lastSaveRef.current)
+      ) {
         lastSaveRef.current = now;
-        positions.save(episode.id, tMs);
+        positions.save(episode.id, tMs, accountId);
       }
     }
-  }, [posKey, updatePositionState]);
+  }, [accountId, episode.id, updatePositionState]);
 
   const handleTimeUpdate = useCallback(() => sample(), [sample]);
 
@@ -864,7 +876,7 @@ export default function PlayerView({
       if (!dirtyRef.current) return; // nothing changed since the last flush
       const audio = audioRef.current;
       if (checkpointReadyRef.current && audio && !audio.ended) {
-        positions.save(episode.id, audio.currentTime * 1000);
+        positions.save(episode.id, audio.currentTime * 1000, accountId);
       }
     };
     const onLeave = () => persist(true);
@@ -881,162 +893,7 @@ export default function PlayerView({
       document.removeEventListener("freeze", onLeave);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- refs + stable
-    // store
-  }, [posKey]);
-
-  // ── Cross-device resume ────────────────────────────────────────────────
-  // Move the playhead to a cloud position. Only while the listener isn't
-  // using this player: not after they played or seeked here, not mid-reload.
-  // Returns whether it moved; when it didn't, the caller sends what was held.
-  const seekToStored = useCallback(
-    (saved: StoredPosition | null): boolean => {
-      const audio = audioRef.current;
-      // Not over a held seek of the listener's or a recovery's; a held
-      // automatic restore (an older resume point waiting for the element to
-      // learn more of the file) is exactly what a newer answer replaces.
-      if (
-        !audio ||
-        audio.readyState < 1 ||
-        (pendingSeekRef.current !== null && !heldRestoreRef.current)
-      )
-        return false;
-      const target = resumePositionMs(
-        saved?.positionMs ?? null,
-        lengthMs(audio),
-      );
-      if (Math.abs(target - logicalMs(audio)) < 1000) return false;
-      // Following the other device is not listening here — re-anchor. Past
-      // what the element knows yet: held, applied when it gets there.
-      if (reachable(audio, target)) {
-        pendingSeekRef.current = null;
-        reanchoredSeek(audio, target);
-      } else {
-        pendingSeekRef.current = target;
-        heldRestoreRef.current = true;
-        showSeekTarget(target);
-      }
-      restoreAnchorRef.current = target;
-      lastSampleMsRef.current = target;
-      lastGoodRef.current = {
-        posMs: target,
-        durMs: lengthMs(audio),
-        atMs: saved?.updatedAtMs ?? Date.now(),
-      };
-      // The stored row must match the screen: a reopen here resumes at the
-      // followed spot, not at whatever this device saved before following.
-      // Local only, stamped with the followed row's own time — the cloud
-      // already holds it — and what was held back is superseded.
-      positions.save(posKey, target, lengthMs(audio), {
-        localOnly: true,
-        observedAtMs: saved?.updatedAtMs ?? Date.now(),
-      });
-      dirtyRef.current = false;
-      setCurrentMs(target);
-      setActiveIndex(findActiveLineIndex(linesRef.current, target));
-      updatePositionState();
-      return true;
-    },
-    [posKey, updatePositionState],
-  );
-
-  // The first cloud answer, applied once per mount — however late it is.
-  // The local copy was already applied at metadata; this only moves the
-  // playhead when the cloud knows a NEWER spot and the listener hasn't
-  // started using the player yet.
-  const applyCloudOnce = useCallback(() => {
-    if (
-      !cloudSettledRef.current ||
-      cloudAppliedRef.current ||
-      !restoredRef.current
-    )
-      return;
-    const cloud = cloudRef.current;
-    if (userSeekedRef.current) {
-      cloudAppliedRef.current = true; // their choice stands
-      flushHeldBack();
-      return;
-    }
-    const audio = audioRef.current;
-    if (!audio || audio.readyState < 1) return; // metadata will call again
-    cloudAppliedRef.current = true;
-    // Listened on past the restore point by more than a few seconds: that
-    // listening is the position now, whatever arrives late. Weighed against
-    // the local copy as it was at open (or the row it was built on).
-    const follow = followsCloud(
-      cloud,
-      decidedUpdatedAtMs(localAtOpenRef.current),
-      logicalMs(audio),
-      restoreAnchorRef.current,
-    );
-    if (!(follow && seekToStored(cloud))) flushHeldBack();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- flushHeldBack
-    // reads refs + posKey
-  }, [seekToStored]);
-
-  // Back on a PAUSED player (phone in the pocket, desktop tab left open): the
-  // other device may have moved on since. Ask again, and follow it if its
-  // write is newer than anything this device saved — otherwise pressing Play
-  // here would resume the old spot and overwrite the newer one.
-  // A quick Play while that read is pending gets the first read's rules:
-  // saves stay provisional, and the answer is followed within the late-answer
-  // window of where this player was — not dropped because it is now playing.
-  // Like the first read, a refresh that can't get an answer keeps asking,
-  // and this device's saves stay provisional meanwhile (a seek is a decision
-  // of its own and ends that). Cancelled on unmount.
-  const refreshCancelRef = useRef<(() => void) | null>(null);
-  useEffect(() => () => refreshCancelRef.current?.(), []);
-  const refreshFromCloud = useCallback(() => {
-    const audio = audioRef.current;
-    if (
-      !audio ||
-      !audio.paused ||
-      dirtyRef.current ||
-      !restoredRef.current ||
-      refreshRef.current
-    )
-      return;
-    const pending = {
-      anchorMs: logicalMs(audio),
-      baseUpdatedAtMs: decidedUpdatedAtMs(
-        positions.loadLocal(posKey, episode.id),
-      ),
-      seeks: seekCountRef.current,
-    };
-    refreshRef.current = pending;
-    refreshCancelRef.current = positions.readUntilAnswered(posKey, (cloud) => {
-      if (refreshRef.current !== pending) return;
-      refreshCancelRef.current = null;
-      const a = audioRef.current;
-      const seeked = seekCountRef.current !== pending.seeks;
-      refreshRef.current = null;
-      if (!mountedRef.current || !a) return;
-      const follow =
-        !seeked &&
-        followsCloud(
-          cloud,
-          pending.baseUpdatedAtMs,
-          logicalMs(a),
-          pending.anchorMs,
-        );
-      if (!(follow && seekToStored(cloud))) flushHeldBack();
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- flushHeldBack +
-    // logicalMs read refs + posKey
-  }, [posKey, episode.id, seekToStored]);
-
-  useEffect(() => {
-    cloudSettledRef.current = false;
-    cloudRef.current = undefined;
-    localAtOpenRef.current = positions.loadLocal(posKey, episode.id);
-    // Asked until the cloud really answers; until then nothing is decided and
-    // this device's saves stay provisional (on the device).
-    return positions.readUntilAnswered(posKey, (cloud) => {
-      cloudRef.current = cloud;
-      cloudSettledRef.current = true;
-      applyCloudOnce();
-    });
-  }, [posKey, episode.id, applyCloudOnce]);
+  }, [accountId, episode.id]);
 
   // ── Controls ───────────────────────────────────────────────────────────
   // The seek bar SCRUBS while a finger or the mouse button is down: it shows
@@ -1303,6 +1160,33 @@ export default function PlayerView({
     artworkUrl,
   ]);
 
+  useEffect(() => {
+    if (!audioSrc || !nextEpisode || !hasNativePlayback()) return;
+    let cancelled = false;
+    let revoke: (() => void) | undefined;
+    void resolveAudioUrl(nextEpisode)
+      .then(async (resolved) => {
+        revoke = resolved.revoke;
+        if (cancelled) return;
+        await setNextPlayback(audioRef.current, resolved.url, {
+          title: nextEpisode.title,
+          artist: nextEpisode.show || undefined,
+          durationMs: nextEpisode.durationMs,
+          lineStartsMs: [],
+          episodeId: nextEpisode.id,
+        });
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        const detail = error instanceof Error ? error.message : String(error);
+        setError(`Couldn't prepare continuous playback — ${detail}`);
+      });
+    return () => {
+      cancelled = true;
+      revoke?.();
+    };
+  }, [audioSrc, nextEpisode?.id, nextEpisode?.source, nextEpisode?.drive?.audioRevision]);
+
   // ── Lock-screen / earbud controls ──────────────────────────────────────
   useEffect(() => {
     if (!("mediaSession" in navigator)) return;
@@ -1523,6 +1407,15 @@ export default function PlayerView({
       }}
       onTimeUpdate={(event) => {
         const audio = event.currentTarget;
+        if (
+          hasNativePlayback() &&
+          !nativeAdvancedAwayRef.current &&
+          !checkpointReadyRef.current &&
+          restoredTargetRef.current === null &&
+          audio.readyState >= 1
+        ) {
+          checkpointReadyRef.current = true;
+        }
         const restoredTarget = restoredTargetRef.current;
         if (
           restoredTarget !== null &&
@@ -1555,8 +1448,17 @@ export default function PlayerView({
         sample();
         if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
         const audio = audioRef.current;
+        if (
+          hasNativePlayback() &&
+          !nativeAdvancedAwayRef.current &&
+          !checkpointReadyRef.current &&
+          restoredTargetRef.current === null &&
+          audio?.readyState && audio.readyState >= 1
+        ) {
+          checkpointReadyRef.current = true;
+        }
         if (checkpointReadyRef.current && audio && !audio.ended) {
-          positions.save(episode.id, audio.currentTime * 1000);
+          positions.save(episode.id, audio.currentTime * 1000, accountId);
         }
       }}
       onEnded={() => {
@@ -1570,7 +1472,7 @@ export default function PlayerView({
         if (subtitleEnd !== null) {
           setCurrentMs(subtitleEnd);
           updatePositionState();
-          if (checkpointReadyRef.current) positions.save(episode.id, subtitleEnd);
+          if (checkpointReadyRef.current) positions.save(episode.id, subtitleEnd, accountId);
           if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
           return;
         }
@@ -1580,7 +1482,32 @@ export default function PlayerView({
           event: "episode_playback_completed",
           properties: { source: episode.source },
         });
-        positions.clear(episode.id);
+        positions.clear(episode.id, accountId);
+        if (repeatOnEnded && audio) {
+          audio.currentTime = 0;
+          void audio.play().catch((error: unknown) => {
+            const detail = error instanceof Error
+              ? `${error.name}: ${error.message}`
+              : String(error);
+            setError(`Couldn't replay this recording — ${detail}`);
+          });
+          return;
+        }
+        onEnded?.();
+      }}
+      onTrackChange={() => {
+        // Native Android can advance while the WebView is frozen. Finish the
+        // same bookkeeping the ordinary ended event would have done, and
+        // disarm this old view's unmount checkpoint so it cannot save the new
+        // track's position under the completed episode id.
+        nativeAdvancedAwayRef.current = true;
+        checkpointReadyRef.current = false;
+        trackerRef.current?.flush();
+        trackAnalyticsEvent({
+          event: "episode_playback_completed",
+          properties: { source: episode.source },
+        });
+        positions.clear(episode.id, accountId);
         onEnded?.();
       }}
       onLoadedMetadata={(event) => {
@@ -1608,7 +1535,7 @@ export default function PlayerView({
           });
         } else if (!restoredRef.current) {
           restoredRef.current = true;
-          const target = resumePositionMs(positions.load(episode.id), durMs);
+          const target = resumePositionMs(positions.load(episode.id, accountId), durMs);
           if (target > 0) {
             restoredTargetRef.current = target;
             audio.currentTime = target / 1000;
@@ -1635,13 +1562,19 @@ export default function PlayerView({
         {playbackElement}
         <div
           className={
-            "fixed inset-x-2 z-40 md:bottom-3 md:right-3 " +
-            (withSidebar
-              ? "bottom-[calc(64px+env(safe-area-inset-bottom))] md:left-[15rem]"
-              : "bottom-[calc(8px+env(safe-area-inset-bottom))] md:left-2")
+            withSidebar
+              ? "relative z-20 w-full"
+              : "fixed inset-x-2 bottom-[calc(8px+env(safe-area-inset-bottom))] z-40 md:bottom-3 md:left-2 md:right-3"
           }
         >
-          <div className="relative flex items-center gap-2 overflow-hidden rounded-card border border-border bg-surface/95 px-3 py-2 shadow-lg backdrop-blur">
+          <div
+            className={
+              "relative flex items-center overflow-hidden bg-surface/95 backdrop-blur " +
+              (withSidebar
+                ? "min-h-14 gap-3 border-t border-border px-4 py-2 md:px-5"
+                : "gap-2 rounded-card border border-border px-3 py-2 shadow-lg")
+            }
+          >
             <button
               type="button"
               onClick={onExpand}

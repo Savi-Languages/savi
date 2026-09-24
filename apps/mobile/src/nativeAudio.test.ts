@@ -9,6 +9,7 @@ const mock = vi.hoisted(() => ({
   stop: vi.fn().mockResolvedValue(undefined),
   boundary: vi.fn().mockResolvedValue(undefined),
   info: vi.fn().mockResolvedValue(undefined),
+  queue: vi.fn().mockResolvedValue(undefined),
   sleep: vi.fn().mockResolvedValue(undefined),
   status: vi.fn(),
   remove: vi.fn(),
@@ -49,75 +50,149 @@ it(
 
     await audio.refresh();
 
-    expect(mock.status).toHaveBeenCalledWith({ id: audio.id });
-    expect(audio.paused).toBe(false);
-    expect(audio.currentTime).toBe(47);
-    expect(playing).toHaveBeenCalledOnce();
-    audio.dispose();
-  },
-);
-it(
-  "keeps the native clipping contract " + "and ignores another players state",
-  async () => {
-    const audio = nativeAudio("file:///synthetic.m4a", {
-      startMs: 2000,
-      endMs: 5000,
-    });
-    audio.load();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    const id = mock.load.mock.calls.at(-1)![0].id;
-    expect(mock.load).toHaveBeenCalledWith({
-      id,
-      url: "file:///synthetic.m4a",
-      startMs: 2000,
-      endMs: 5000,
-    });
-    const end = vi.fn();
-    audio.addEventListener("ended", end);
-    const state = {
-      id,
-      position: 5,
-      duration: 10,
-      ready: true,
-      playing: false,
-      ended: true,
-    };
-    mock.callback!({ ...state, id: "other" });
-    expect(audio.currentTime).toBe(0);
-    mock.callback!(state);
-    mock.callback!(state);
-    expect(audio.currentTime).toBe(5);
-    expect(end).toHaveBeenCalledTimes(1);
-    (audio as any).dispose();
-    await Promise.resolve();
-    expect(mock.stop).toHaveBeenCalledWith({ id });
-    expect(mock.remove).toHaveBeenCalledOnce();
-  },
-);
-it(
-  "assigns each load a new generation so stale media cannot update a new " +
-    "source",
-  async () => {
-    const audio = nativeAudio("file:///first.m4a");
-    audio.load();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    const first = mock.load.mock.calls.at(-1)![0].id;
-    audio.src = "file:///second.m4a";
-    audio.load();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    const second = mock.load.mock.calls.at(-1)![0].id;
-    expect(second).not.toBe(first);
-    mock.callback!({
-      id: first,
-      position: 9,
-      duration: 10,
-      ready: true,
-      playing: true,
-      ended: false,
-    });
-    expect(audio.currentTime).toBe(0);
-  },
-);
+  expect(mock.status).toHaveBeenCalledWith({ id: audio.id });
+  expect(audio.paused).toBe(false);
+  expect(audio.currentTime).toBe(47);
+  expect(playing).toHaveBeenCalledOnce();
+  audio.dispose();
+});
+it("keeps the native clipping contract and ignores another players state", async () => {
+  const audio = nativeAudio("file:///synthetic.m4a", {
+    startMs: 2000,
+    endMs: 5000,
+  });
+  audio.load();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const id = mock.load.mock.calls.at(-1)![0].id;
+  expect(mock.load).toHaveBeenCalledWith({
+    id,
+    url: "file:///synthetic.m4a",
+    startMs: 2000,
+    endMs: 5000,
+  });
+  const end = vi.fn();
+  audio.addEventListener("ended", end);
+  const state = {
+    id,
+    position: 5,
+    duration: 10,
+    ready: true,
+    playing: false,
+    ended: true,
+  };
+  mock.callback!({ ...state, id: "other" });
+  expect(audio.currentTime).toBe(0);
+  mock.callback!(state);
+  mock.callback!(state);
+  expect(audio.currentTime).toBe(5);
+  expect(end).toHaveBeenCalledTimes(1);
+  (audio as any).dispose();
+  await Promise.resolve();
+  expect(mock.stop).toHaveBeenCalledWith({ id });
+  expect(mock.remove).toHaveBeenCalledOnce();
+});
+it("assigns each load a new generation so stale media cannot update a new source", async () => {
+  const audio = nativeAudio("file:///first.m4a");
+  audio.load();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const first = mock.load.mock.calls.at(-1)![0].id;
+  audio.src = "file:///second.m4a";
+  audio.load();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const second = mock.load.mock.calls.at(-1)![0].id;
+  expect(second).not.toBe(first);
+  mock.callback!({
+    id: first,
+    position: 9,
+    duration: 10,
+    ready: true,
+    playing: true,
+    ended: false,
+  });
+  expect(audio.currentTime).toBe(0);
+});
+it("replaces an ended episode without stopping the foreground service between loads", async () => {
+  const audio = nativeAudio("file:///first.m4a");
+  audio.load();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const first = mock.load.mock.calls.at(-1)![0].id;
+  mock.callback!({
+    id: first,
+    position: 10,
+    duration: 10,
+    ready: true,
+    playing: false,
+    ended: true,
+  });
+
+  audio.src = "file:///second.m4a";
+  audio.load();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const second = mock.load.mock.calls.at(-1)![0].id;
+
+  expect(second).not.toBe(first);
+  expect(mock.stop).not.toHaveBeenCalled();
+  mock.callback!({
+    id: second,
+    position: 0,
+    duration: 20,
+    ready: true,
+    playing: false,
+    ended: false,
+  });
+  await audio.play();
+  expect(mock.play).toHaveBeenLastCalledWith({ id: second });
+  (audio as any).dispose();
+});
+it("adopts a successor advanced by the native service while the WebView was frozen", async () => {
+  const audio = nativeAudio("file:///first.m4a") as any;
+  audio.setMediaInfo({ title: "Episode 1", episodeId: "episode-1", lineStartsMs: [] });
+  audio.load();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const id = mock.load.mock.calls.at(-1)![0].id;
+  mock.callback!({
+    id,
+    episodeId: "episode-1",
+    position: 8,
+    duration: 10,
+    ready: true,
+    playing: true,
+    ended: false,
+  });
+  let changedAt = -1;
+  const changed = vi.fn(() => { changedAt = audio.currentTime; });
+  audio.addEventListener("trackchange", changed);
+
+  await audio.queueNext("file:///second.m4a", {
+    title: "Episode 2",
+    episodeId: "episode-2",
+    lineStartsMs: [],
+  });
+  expect(mock.queue).toHaveBeenCalledWith({
+    id,
+    url: "file:///second.m4a",
+    title: "Episode 2",
+    episodeId: "episode-2",
+    lineStartsMs: [],
+  });
+
+  mock.callback!({
+    id,
+    episodeId: "episode-2",
+    position: 1,
+    duration: 20,
+    ready: true,
+    playing: true,
+    ended: false,
+  });
+  expect(changed).toHaveBeenCalledOnce();
+  // The event sees the successor's state, rather than the completed source's
+  // final clock, before React changes the keyed PlayerView.
+  expect(changedAt).toBe(1);
+  expect(audio.src).toBe("file:///second.m4a");
+  expect(audio.currentTime).toBe(1);
+  audio.dispose();
+});
 it("cannot start a pending load after the view has unmounted", async () => {
   const audio = nativeAudio("file:///synthetic.m4a");
   audio.load();
